@@ -25,6 +25,7 @@ export interface UsdtOrder {
 export interface UsdtCampaignLedger {
   campaign: UsdtFollowCampaign;
   missingOpeningPlan?: boolean;
+  nativeStop?: { id: string; pct: number; price?: number; exitAt?: number };
   managed?: BinanceManualPosition;
   orders: Record<string, UsdtOrder>;
   skipped: string[];

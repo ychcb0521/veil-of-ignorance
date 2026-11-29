@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { initialLimitedDrawdownPct } from '../src/lib/fish/qualityStaticDrawdownSell.ts';
+import type { createUsdtPositionControls } from './usdt-position-controls.ts';
 import { deskOrderParameters } from './usdt-order-desk.ts';
 import { usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
 import { openUsdtFollowStore, type UsdtCampaignLedger, type UsdtOrder } from './usdt-follow-store.ts';
@@ -29,7 +32,8 @@ type Store = ReturnType<typeof openUsdtFollowStore>;
 export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: string, mode: UsdtPositionMode, startedAt: number,
   readManaged?: (anchor: BinanceManualAnchor) => Promise<UsdtLiveCampaign>, managedClock = Date.now,
   protectionIds?: (symbol: string, campaignId: string) => string[], readPositions?: () => Promise<UsdtMirrorSnapshot>,
-  protection?: { cleanup: (symbol: string) => Promise<void>; beforeOpening: (symbol: string) => Promise<void> }) {
+  protection?: { cleanup: (symbol: string) => Promise<void>; beforeOpening: (symbol: string) => Promise<void> },
+  nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition'> | null) {
   const rows = new Map(store.readAll().map(row => [row.campaign.id, row]));
   const markets = new Map<string, { value: UsdtMarket; at: number }>();
   const cooldown = new Map<string, number>();
@@ -306,7 +310,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   }
 
   function reconcileExit(row: UsdtCampaignLedger, actual: UsdtLiveCampaign, market: UsdtMarket) {
-    const fullExit = row.managed ? row.managed.pending?.kind === 'close' : row.campaign.actions.some(a => a.action === 'close');
+    const fullExit = !!row.nativeStop?.exitAt || (row.managed ? row.managed.pending?.kind === 'close' : row.campaign.actions.some(a => a.action === 'close'));
     const next = structuredClone(row);
     const pendingBuy = Object.values(next.orders).some(order => order.side === 'BUY' && !order.terminal);
     if (pendingBuy) {
@@ -364,13 +368,43 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     return actual;
   }
 
+  const lastGuardCheck = new Map<string, number>();
+  async function checkStop(row: UsdtCampaignLedger, market: UsdtMarket) {
+    const stop = row.nativeStop;
+    const fills = row.orders.open?.fills;
+    if (!stop || stop.exitAt || !fills?.length || balance(row).held <= 0) return;
+    if (!nativeProtection) throw Error('交易所止损执行接口不可用，暂停加仓');
+    const actual = await readOriginalPosition(row, market);
+    if (actual.closedAt) { reconcileExit(row, actual, market); return; }
+    const total = fills.reduce((sum, fill) => sum + fill.quantity, 0);
+    const entry = fills.reduce((sum, fill) => sum + fill.quantity * fill.price, 0) / total;
+    const tick = market.priceTick!;
+    const trigger = Number(formatQuantity(Math.ceil(entry * (1 - stop.pct / 100) / Number(tick)), tick));
+    if (stop.price === undefined || trigger > stop.price) {
+      if (stop.price !== undefined) stop.id = randomUUID();
+      stop.price = trigger;
+      write(row);
+    }
+    const result = await nativeProtection.guardFollowPosition(stop.id, actual, stop.price);
+    if (result === 'covered') { lastGuardCheck.set(row.campaign.id, Date.now()); return; }
+    if (result === 'exit') {
+      stop.exitAt = Date.now();
+      row.status.issue = '交易所止损未覆盖余仓，已启动市价平仓';
+      write(row);
+      return;
+    }
+    if (result === 'replace') { stop.id = randomUUID(); write(row); }
+    throw Error('交易所止损尚未确认，正在核对，暂停加仓');
+  }
+
   async function step(row: UsdtCampaignLedger, now: number) {
     if (row.status.state === 'closed' || row.status.state === 'ignored') return;
     const { campaign } = row;
     const opened = row.orders.open;
     const outstanding = Object.entries(row.orders).filter(([,order]) => !order.terminal);
     const existing = outstanding.find(([,order]) => order.side === 'SELL') ?? outstanding[0];
-    const closing = row.managed
+    const closing: UsdtFollowAction | undefined = row.nativeStop?.exitAt
+      ? {id:'exchange-stop-close', action:'close', at:row.nativeStop.exitAt} : row.managed
       ? row.managed.pending?.action.action === 'close' ? row.managed.pending.action : undefined
       : campaign.actions.find(action => action.action === 'close');
     if (!opened && !existing && (closing || !accepting || campaign.actions[0].at < entryAfter
@@ -388,6 +422,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       row.status.issue = '当前标的缺少同一币安 USDT 永续合约';
       return write(row);
     }
+    if (!existing && !closing && row.nativeStop && balance(row).held > 0 && (lastGuardCheck.get(campaign.id) ?? 0) + 10000 < Date.now()) {
+      await checkStop(row, market);
+      if (row.nativeStop.exitAt || rows.get(campaign.id) !== row) return;
+    }
     let current = syncBalance(row, market);
     let unsettledBuyId: string | undefined;
     if (existing) {
@@ -397,7 +435,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         if (!canCheckExit) throw error;
         return undefined;
       });
-      if (report) applyReport(row, key, market, report);
+      if (report) {
+        applyReport(row, key, market, report);
+        if (key === 'open' && !closing && row.nativeStop && (report.terminal || !lastGuardCheck.has(campaign.id))) await checkStop(row, market);
+      }
       if (report?.terminal) return;
       if (!report && order.sentAt === undefined) {
         // Ledgers from older executors have no submission time; start the missing-order clock now.
@@ -411,7 +452,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       unsettledBuyId = order.id;
       current = syncBalance(row, market);
     }
-    if (row.managed) {
+    if (row.managed && !row.nativeStop?.exitAt) {
       if (!readManaged) throw Error('当前执行器无法核对手动托管仓位');
       const pending = row.managed.pending;
       if (!pending && (managedChecked.get(campaign.id) ?? 0) + 12_000 > now) return;
@@ -550,6 +591,21 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const confirmOpening = () => {
       if (!maySendBuy()) throw Error('开仓条件已失效，暂缓修改实盘合约设置');
     };
+    if (action.action === 'open' && nativeProtection !== undefined) {
+      const frozen = campaign.frozenMonitor?.admission.round.instantMonitor;
+      const pct = frozen && initialLimitedDrawdownPct(frozen.plan);
+      if (!nativeProtection || !readManaged || !market.priceTick || !pct || !(pct > 0 && pct < 100)) {
+        row.status.state = 'ignored';
+        row.status.issue = '缺少可核验的首仓止损价或交易所保护接口，已跳过实盘开仓';
+        return write(row);
+      }
+      row.nativeStop ??= {id:randomUUID(), pct};
+    }
+    if (action.action === 'add' && nativeProtection !== undefined) {
+      if (!row.nativeStop) throw Error('原仓位缺少已冻结交易所止损，暂停加仓');
+      await checkStop(row, market);
+      if (row.nativeStop.exitAt || rows.get(campaign.id) !== row) return;
+    }
     if (action.action === 'open') await protection?.beforeOpening(market.symbol);
     const openingArgs: [confirm?: () => void, notional?: number, reducing?: boolean] = action.action === 'open' ? [confirmOpening, Number(quantity) * price] : side === 'SELL' ? [undefined, undefined, true] : [];
     const executionLeverage = await exchange.check(market, mode, current.held, current.entry, action.action === 'open',
@@ -581,6 +637,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const report = await exchange.order(market, mode, order, true);
     if (!report) throw Error('币安订单回报未齐，正在按原编号核对');
     applyReport(row, key, market, report);
+    if (key === 'open') await checkStop(row, market);
   }
 
   function applyReport(row: UsdtCampaignLedger, key: string, market: UsdtMarket, report: NonNullable<Awaited<ReturnType<UsdtExchange['order']>>>) {

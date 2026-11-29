@@ -256,3 +256,22 @@ it('does not treat a previously acknowledged stop as active after it disappears 
     expect(v.request.mock.calls.filter(([method]) => method === 'POST')).toHaveLength(1);
   } finally { v.store.close(); }
 });
+
+it.each(['rejected','timeout'] as const)('distinguishes a definite exchange refusal from a lost stop submission (%s)',async failure=>{
+  const v=venue();
+  try {
+    const original=v.request.getMockImplementation()!;
+    v.request.mockImplementation(async(method,path,params)=>{
+      if(method==='POST' && path.endsWith('/algoOrder')){
+        if(failure==='rejected')throw new UsdtApiError(400,-2021);
+        throw new TypeError('network timeout');
+      }
+      return original(method,path,params);
+    });
+    const id=randomUUID();
+    const state=failure==='rejected'?'exit':'pending';
+    expect(await v.controls.guardFollowPosition(id,v.actual,0.07)).toBe(state);
+    expect(await v.controls.guardFollowPosition(id,v.actual,0.07)).toBe(state);
+    expect(v.request.mock.calls.filter(([method])=>method==='POST')).toHaveLength(1);
+  }finally{v.store.close();}
+});

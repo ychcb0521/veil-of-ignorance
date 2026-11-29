@@ -902,3 +902,23 @@ it('allows a verified reducing order alongside existing orders and still rejects
   await expect(api.check(market,'hedge',1000,4,false,0,'existing-position',[],undefined,undefined,undefined,true)).resolves.toBeUndefined();
   await expect(api.check(market,'hedge',1000,4,false,5,'existing-position')).rejects.toThrow('外部挂单');
 });
+
+it.each(['covered','exit','pending','absent'] as const)('guards live entry and resumes its exchange stop without page contact (%s)',async outcome=>{
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  if(outcome==='absent') delete signal.frozenMonitor;
+  else signal.frozenMonitor!.admission.round.instantMonitor!.plan=freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]));
+  const guard={guardFollowPosition:vi.fn(async()=>outcome==='absent'?'pending' as const:outcome)};
+  const make=()=>createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  const runner=make();
+  runner.ingest([signal],at); await runner.tick(at);
+  if(outcome==='absent'){
+    expect(venue.order).not.toHaveBeenCalled();
+    expect(runner.statuses()[0].issue).toContain('止损');
+    return;
+  }
+  expect(guard.guardFollowPosition).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({symbol}),3.922);
+  const restored=make();
+  await restored.tick(at+46000);
+  expect(venue.order.mock.calls.filter(call=>call[3]).map(call=>call[2].side))
+    .toEqual(outcome==='exit'?['BUY','SELL']:['BUY']);
+});

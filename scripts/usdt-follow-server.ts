@@ -120,7 +120,7 @@ export function serveUsdtFollower({
   const controls = positionRequest && positionReader && campaignReader ?
     createUsdtPositionControls(positionRequest, store, owner, exchange.market, campaignReader, positionReader.invalidate, managedClock, exchange.book) : undefined;
   const follower = createUsdtFollower(store, exchange, owner, mode, startedAt, readManaged, managedClock,
-    controls?.protectionIds, controls ? positionReader?.positions : undefined, controls);
+    controls?.protectionIds, controls ? positionReader?.positions : undefined, controls, controls ?? null);
   const desk = controls && positionRequest && createUsdtOrderDesk(positionRequest, exchange, store, owner, mode, async symbol => {
     if (follower.statuses().some(row => (row.market ?? row.symbol) === symbol && !['closed','ignored'].includes(row.state)))
       throw Error('该合约存在策略跟随的仓位或待核对委托，请先处理原仓位');

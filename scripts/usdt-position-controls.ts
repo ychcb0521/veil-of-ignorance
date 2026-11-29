@@ -3,7 +3,7 @@ import { definitelyRejected, formatQuantity, quantityUnits, UsdtApiError, usdtOr
 import type { openUsdtFollowStore } from './usdt-follow-store.ts';
 import type { createUsdtCampaignReader } from './usdt-campaign-reader.ts';
 import { deskOrderParameters, validDeskOrder } from './usdt-order-desk.ts';
-import { isUsdtLiveCampaignId, usdtLiveCampaignId } from '../src/lib/fish/usdtLiveCampaign.ts';
+import { isUsdtLiveCampaignId, usdtLiveCampaignId, type UsdtLiveCampaign } from '../src/lib/fish/usdtLiveCampaign.ts';
 import { usdtMirrorRevision, usdtPositionDecimal, type UsdtMirrorPosition, type UsdtMirrorSnapshot } from '../src/lib/fish/usdtPositionMirror.ts';
 import type {
   UsdtPositionControlRequest, UsdtPositionControlResult, UsdtPositionTarget, UsdtProtectionOrder,
@@ -20,13 +20,13 @@ const numberId = /^\d{1,25}$/;
 const marketSymbol = /^[A-Z0-9]{2,24}USDT$/;
 const positiveDecimal = /^\d{1,20}(?:\.\d{1,18})?$/;
 const closingSide = (position: Pick<UsdtPositionTarget, 'direction'>) => position.direction === 'long' ? 'SELL' : 'BUY';
-const matchingLeg = (row: UsdtMirrorPosition, target: UsdtPositionTarget) =>
+const matchingLeg = (row: UsdtMirrorPosition, target: Pick<UsdtPositionTarget, 'symbol' | 'positionSide' | 'direction'>) =>
   row.symbol === target.symbol && row.positionSide === target.positionSide && row.direction === target.direction;
 const percent = (value: number) => Number.isFinite(value) && value > 0 && value <= 1;
 
 type Algo = UsdtProtectionOrder & { clientId?: string };
 type Step = { method: 'POST' | 'DELETE'; path: string; params: Record<string, string>;
-  replacementId?: string; state?: 'sent' | 'done' | 'failed'; sentAt?: number;
+  exchangeRejected?: boolean; replacementId?: string; state?: 'sent' | 'done' | 'failed'; sentAt?: number;
   issue?: string; filledQuantity?: string; retired?: boolean };
 type Stored = { id: string; target: UsdtPositionTarget; fingerprint: string; steps: Step[]; checkedRevision?: string };
 type Store = ReturnType<typeof openUsdtFollowStore>;
@@ -158,6 +158,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       if (response.algoStatus === 'NEW') step.state = 'done';
       else if (['CANCELED', 'EXPIRED', 'REJECTED', 'TRIGGERING', 'TRIGGERED', 'FINISHED'].includes(response.algoStatus)) {
         step.state = 'failed';
+        step.exchangeRejected = response.algoStatus === 'REJECTED';
         step.issue = '币安未确认新保护单仍在挂单中';
       }
     } else if (step.path === leveragePath && response?.symbol === step.params.symbol && Number(response.leverage) === Number(step.params.leverage)) {
@@ -316,6 +317,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         }
         catch (error) {
           if (definitelyRejected(error)) {
+            step.exchangeRejected = true;
             step.state = 'failed';
             step.issue = error instanceof Error ? error.message : '币安拒绝实盘委托';
           } else await recover(step);
@@ -396,15 +398,48 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         order.algoStatus === 'NEW' && order.orderType === 'STOP_MARKET' && order.closePosition === true &&
         order.workingType === 'MARK_PRICE' && Number(order.triggerPrice) === triggerPrice);
     };
-    await freshTarget(target);
+    if (!store.getPositionControl<Stored>(id)) await freshTarget(target);
     if (await check()) return true;
     await execute({ id, target, action: { kind: 'protect', fraction: 1, tp: null, sl: triggerPrice } }, true);
     return check();
+  }
+
+  async function guardFollowPosition(id: string, actual: UsdtLiveCampaign, triggerPrice: number) {
+    const targetId = usdtLiveCampaignId(actual);
+    const position = (await risk(actual.symbol)).find(p => matchingLeg(p, actual));
+    if (!position || actual.closedAt || usdtPositionDecimal(actual.quantity) !== usdtPositionDecimal(position.quantity))
+      throw Error('币安余仓等待核对，暂不能确认交易所止损');
+    const target = {symbol:actual.symbol, direction:actual.direction, positionSide:actual.positionSide,
+      openedAt:actual.openedAt, campaignId:targetId, revision:usdtMirrorRevision(position)};
+    const covered = async () => {
+      const rows = await rawOrders(actual.symbol);
+      if (!Array.isArray(rows)) throw Error('币安保护单状态暂不可读');
+      return rows.some(order => order.symbol === actual.symbol && order.positionSide === actual.positionSide &&
+        order.side === closingSide(target) && order.algoStatus === 'NEW' && order.orderType === 'STOP_MARKET' &&
+        order.closePosition === true && order.workingType === 'MARK_PRICE' && numberId.test(String(order.algoId)) &&
+        Number.isFinite(Number(order.triggerPrice)) && Number(order.triggerPrice) >= triggerPrice);
+    };
+    if (await covered()) return 'covered' as const;
+    if (Number(position.markPrice) > 0 && Number(position.markPrice) <= triggerPrice) return 'exit' as const;
+    const stored = store.getPositionControl<Stored>(id);
+    const original = stored?.target ?? target;
+    if (original.campaignId !== targetId) throw Error('保护单与实盘首仓不一致');
+    if (await confirmFollowStop(id, original, triggerPrice)) return 'covered' as const;
+    if (await covered()) return 'covered' as const;
+    const step = store.getPositionControl<Stored>(id)?.steps[0];
+    if (step?.exchangeRejected) return 'exit' as const;
+    if (step?.state === 'done') {
+      const report = await request('GET', algoPath, {clientAlgoId:step.params.clientAlgoId});
+      if (protectionMatches(report, step) && ['CANCELED','EXPIRED'].includes(report.algoStatus)) return 'replace' as const;
+      if (protectionMatches(report, step) && report.algoStatus === 'REJECTED') return 'exit' as const;
+    }
+    if (step?.state === 'failed' && !step.sentAt) return 'replace' as const;
+    return 'pending' as const;
   }
 
   const protectionIds = (symbol: string, campaignId: string) => store.pendingPositionControls<Stored>().flatMap(row =>
     row.target.symbol === symbol && row.target.campaignId === campaignId ?
     row.steps.filter(step => isTrackedProtection(step) && step.state === 'done')
       .map(step => step.params.clientAlgoId) : []);
-  return { execute, confirmFollowStop, cleanup, beforeOpening, readDetails, protectionIds, hasPending: () => store.pendingPositionControls<Stored>().length > 0 };
+  return { execute, confirmFollowStop, guardFollowPosition, cleanup, beforeOpening, readDetails, protectionIds, hasPending: () => store.pendingPositionControls<Stored>().length > 0 };
 }
