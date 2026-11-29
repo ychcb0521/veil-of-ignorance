@@ -78,6 +78,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if (incoming.frozenMonitor && !store.local('imported-monitor:' + row.campaign.id)) {
         const previous = row.campaign.frozenMonitor?.checkpoint?.endTime ?? 0;
         if ((incoming.frozenMonitor.checkpoint?.endTime ?? 0) >= previous) {
+          if (!row.campaign.frozenMonitor) row.missingOpeningPlan = true;
           row.campaign.frozenMonitor = incoming.frozenMonitor;
           write(row);
         }
@@ -242,7 +243,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (!current?.managed || current.status.state === 'closed') throw Error('找不到仍在持有的手动托管仓位');
     if (current.managed.revision !== revision || current.managed.pending || current.managed.planEpoch !== planEpoch) return current.managed;
     if (current.managed.followBasis && followBasisVersion !== USDT_FOLLOW_MONITOR_BASIS) throw Error('请更新网页后继续实盘策略');
-    if (current.status.state !== 'tracking') throw Error('币安实盘仓位等待对账');
+    if (current.status.state !== 'tracking' && !(current.status.state === 'blocked' && decision?.kind === 'close')) throw Error('币安实盘仓位等待对账');
     const row = structuredClone(current);
     const managed = row.managed!;
     const entry = managed.followBasis?.effectiveAt ?? Math.ceil(managed.anchor.openedAt / MANAGED_MINUTE) * MANAGED_MINUTE;
@@ -417,7 +418,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       const actual = await readManaged(row.managed.anchor);
       if (row !== rows.get(campaign.id)) return;
       managedChecked.set(campaign.id, now);
-      if (readPositions && reconcileExit(row, actual, market)) return;
+      if ((readPositions || closing) && reconcileExit(row, actual, market)) return;
       if (verifyManagedUsdtFills(row, actual, market)) {
         syncBalance(row, market);
         row.status.state = 'closed';
@@ -435,6 +436,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         }
         return;
       }
+    }
+    if (!row.managed && closing && !readPositions && readManaged && current.held) {
+      const actual = await readOriginalPosition(row, market);
+      if (reconcileExit(row, actual, market)) return;
     }
     if (!row.managed && readPositions && readManaged && opened?.exchangeId && opened.fills?.length && current.held) {
       const positionSide = mode === 'hedge' ? 'LONG' : 'BOTH';
@@ -478,7 +483,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const price = Number(limitPrice ?? book);
     const notional = action.action === 'open' ? campaign.notional : action.action === 'add' ? action.notional : 0;
     if (action.action === 'add') {
-      const plan = row.managed?.monitor.plan ?? campaign.frozenMonitor?.admission.round.instantMonitor?.plan;
+      const plan = row.managed?.monitor.plan ?? (row.missingOpeningPlan ? undefined : campaign.frozenMonitor?.admission.round.instantMonitor?.plan);
       const rule = plan?.addition;
       const rounds = Object.entries(row.orders).filter(([id, order]) => id !== 'open' && order.side === 'BUY' && order.fills?.length && !id.startsWith('binance:')).length;
       const config = rule?.rounds ? rule.rounds[rounds] && { ...rule, ...rule.rounds[rounds] } : rule;
@@ -486,7 +491,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if (rule?.enabled && config && !plan?.router && !rule.alternativeRounds?.length &&
           rounds < (rule.maxRounds ?? (rule.quantityMode === 'calculator' && rule.repeat !== false ? Infinity : 1))) {
         if (config.quantityMode === 'fixed') ceiling = Number(config.quantity) * price;
-        else if (!config.quantityMode) ceiling = config.amountMode === 'entry' ? campaign.notional : config.amountUsdt;
+        else if (config.quantityMode === 'entry' && row.orders.mirror?.terminal && row.orders.mirror.fills?.length) {
+          const reduced = row.orders.mirror.fills.reduce((sum, fill) => sum + fill.quantity, 0);
+          ceiling = (current.initial - reduced) * Number(market.step) * price;
+        } else if (!config.quantityMode) ceiling = config.amountMode === 'entry' ? campaign.notional : config.amountUsdt;
       }
       if (!(ceiling !== undefined && Number.isFinite(ceiling) && ceiling > 0 && notional <= ceiling)) {
         row.skipped.push(action.id);

@@ -551,7 +551,7 @@ it('按方案的 U 本位名义额下首仓，使用逐笔成交跟随镜像、�
   ]);
   expect(runner.statuses()[0]).toMatchObject({ state: 'closed', quantity: 0, realizedUsdt: 2 });
   expect(runner.statuses()[0].executions).toHaveLength(6);
-  expect(venue.readCampaign).toHaveBeenCalledTimes(5);
+  expect(venue.readCampaign).toHaveBeenCalledTimes(6);
 });
 
 it('确认超时只按原订单号对账，重启后也只发一次', async () => {
@@ -861,4 +861,44 @@ it.each([10, 50])('账户档位上限 %s 倍，首仓优先 20 倍且保持原�
   expect(venue.order.mock.calls[0][2].quantity).toBe('24.734');
   expect(createUsdtFollower(makeStore(name), venue, owner, 'hedge', at).statuses()[0])
     .toMatchObject({ executionLeverage: target, limitUsdt: 100, quantity: 24.734 });
+});
+
+it.each(['missing','excess'] as const)('refuses an unverifiable addition (%s) while the full exit remains executable', async reason => {
+  const at=Date.now(), signal=campaign(at), venue=exchange();
+  if(reason==='missing') delete signal.frozenMonitor;
+  const runner=createUsdtFollower(makeStore(file()),venue,owner,'hedge',at,venue.readCampaign);
+  runner.ingest([signal],at); await runner.tick(at);
+  signal.actions.push({id:'add-1',at:at+1,action:'add',notional:1_000});
+  runner.ingest([signal],at+1); await runner.tick(at+1);
+  expect(runner.statuses()[0].issue).toContain('跳过加仓');
+  signal.actions.push({id:'close',at:at+2,action:'close'});
+  runner.ingest([signal],at+2); await runner.tick(at+2);
+  expect(venue.order.mock.calls.filter(call=>call[3]).map(call=>call[2].side)).toEqual(['BUY','SELL']);
+});
+
+it('exits the verified original position including a later manual addition',async()=>{
+  const at=Date.now(), signal=campaign(at), venue=exchange();
+  const read=async (anchor:Parameters<typeof venue.readCampaign>[0])=>{
+    const actual=await venue.readCampaign(anchor);
+    actual.quantity=String(Number(actual.quantity)+2);
+    actual.fills.push({...actual.fills[0],id:'980',orderId:'981',at:at+1,action:'add',quantity:'2',positionQuantity:'2'});
+    return actual;
+  };
+  const runner=createUsdtFollower(makeStore(file()),venue,owner,'hedge',at,read);
+  runner.ingest([signal],at); await runner.tick(at);
+  signal.actions.push({id:'close',at:at+2,action:'close'});
+  runner.ingest([signal],at+2); await runner.tick(at+2); await runner.tick(at+3);
+  expect(venue.order.mock.calls.at(-1)?.[2]).toMatchObject({side:'SELL',quantity:'26.734'});
+});
+
+it('allows a verified reducing order alongside existing orders and still rejects increases',async()=>{
+  const api=createUsdtExchange(async(_method,path)=>{
+    if(path.endsWith('/openOrders'))return [{clientOrderId:'desk-limit'}];
+    if(path.endsWith('/openAlgoOrders'))return [{clientAlgoId:'stop'}];
+    if(path.endsWith('/positionRisk'))return [{symbol,positionSide:'LONG',positionAmt:'1',entryPrice:'4'}];
+    if(path.endsWith('/dual'))return {dualSidePosition:true};
+    return [];
+  });
+  await expect(api.check(market,'hedge',1000,4,false,0,'existing-position',[],undefined,undefined,undefined,true)).resolves.toBeUndefined();
+  await expect(api.check(market,'hedge',1000,4,false,5,'existing-position')).rejects.toThrow('外部挂单');
 });
