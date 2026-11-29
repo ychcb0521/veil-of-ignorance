@@ -16,6 +16,8 @@ export interface UsdtOrder {
   side: 'BUY' | 'SELL';
   quantity: string;
   limitPrice?: string;
+  /** When this order was first submitted, or first found unsettled in an older ledger. */
+  sentAt?: number;
   terminal: boolean;
   exchangeId?: string;
   fills?: UsdtFill[];

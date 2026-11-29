@@ -31,6 +31,12 @@ export class UsdtApiError extends Error {
     this.code = code;
   }
 }
+/** A 4xx reply that Binance did not mark as "execution status unknown": the request never created an order. */
+export const definitelyRejected = (error: unknown) => error instanceof UsdtApiError && error.status < 500 &&
+  (error.status >= 400 || error.code !== undefined) && error.status !== 408 && error.status !== 429 &&
+  ![-1000, -1001, -1006, -1007, -4116].includes(error.code ?? 0);
+/** An order ID that Binance still cannot find this long after submission was never accepted. */
+export const USDT_MISSING_ORDER_MS = 60_000;
 export const usdtOrderId = (owner: string, campaign: string, action: string) =>
   'veil-' + createHash('sha256').update(JSON.stringify([owner, campaign, action])).digest('hex').slice(0, 30);
 
@@ -227,14 +233,25 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
             quantity: order.quantity, newClientOrderId: order.id, newOrderRespType: 'RESULT',
             ...(mode === 'one-way' && order.side === 'SELL' ? { reduceOnly: 'true' } : {}) });
         } catch (error) {
-          if (error instanceof UsdtApiError && [-1013, -1021, -1102, -1111, -2014, -2015, -2018, -2019, -2022, -4164].includes(error.code ?? 0)) {
+          // Any definite rejection ends this order now. Otherwise an unlisted code (e.g. -2027, -4131) left it
+          // "unsettled" forever, because Binance can never return an order it did not accept.
+          if (error instanceof UsdtApiError && ([-1013, -1021, -1102, -1111, -2014, -2015, -2018, -2019, -2022, -4164].includes(error.code ?? 0)
+            || definitelyRejected(error))) {
             return { terminal: true, fills: [], ...((error.code === -2018 || error.code === -2019) ? { insufficientMargin: true as const } : {}), issue: error.message };
           }
         }
       }
       if (!report) {
         try { report = await request('GET', '/fapi/v1/order', { symbol, origClientOrderId: order.id }); }
-        catch (error) { if (error instanceof UsdtApiError && error.code === -2013) return; throw error; }
+        catch (error) {
+          if (error instanceof UsdtApiError && error.code === -2013) {
+            // Ambiguous submissions (timeouts, 5xx, rate limits) are queried by the same ID for a while; after that it was never placed.
+            if (order.sentAt !== undefined && Date.now() - order.sentAt > USDT_MISSING_ORDER_MS)
+              return { terminal: true, fills: [], issue: '币安查询不到原委托，已按未成交结束' };
+            return;
+          }
+          throw error;
+        }
       }
       if (report.symbol !== symbol || report.clientOrderId !== order.id || report.side !== order.side || report.positionSide !== position
         || !/^\d+$/.test(String(report.orderId)) || quantityUnits(String(report.origQty), market.step) !== quantityUnits(order.quantity, market.step)) {

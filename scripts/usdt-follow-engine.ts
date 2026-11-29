@@ -14,6 +14,9 @@ import { USDT_FOLLOW_MONITOR_BASIS } from '../src/lib/fish/usdtFollowMonitorBasi
 
 const increaseAgeMs = 120_000;
 const positionTimeout = 45_000;
+// Strategy and adopted positions both get up to three unfilled market closes before waiting for a manual check.
+const maxFailedCloses = 3;
+const closeRetryMs = 5000;
 const unsettledBuyIssue = '买单回报尚未核实，继续按原订单编号对账';
 const externalReductionIssue = '币安出现策略外减仓，请按实际余仓重新确认切换';
 const freshIncrease = (action:UsdtFollowAction, at:number) =>
@@ -391,6 +394,11 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       });
       if (report) applyReport(row, key, market, report);
       if (report?.terminal) return;
+      if (!report && order.sentAt === undefined) {
+        // Ledgers from older executors have no submission time; start the missing-order clock now.
+        order.sentAt = Date.now();
+        write(row);
+      }
       if (!canCheckExit) {
         if (!report) throw Error(order.side === 'BUY' ? unsettledBuyIssue : '币安订单回报未齐，正在按原编号核对');
         return;
@@ -525,7 +533,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (side === 'BUY' && !maySendBuy()) return;
     const attempts = Object.entries(row.orders).filter(([key]) => key === closing?.id || key.startsWith(closing?.id + ':'));
     const failedCloses = attempts.filter(([, order]) => !order.fills?.length).length;
-    if (action.action === 'close' && (row.managed ? failedCloses >= 3 : attempts.length && !attempts.at(-1)?.[1].fills?.length)) {
+    if (action.action === 'close' && failedCloses >= maxFailedCloses) {
       row.skipped.push(action.id);
       row.status.state = 'blocked';
       row.status.issue = '平仓未成交，币安仍有余仓，等待人工核对';
@@ -533,7 +541,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
     const priorCloses = attempts.length;
     const key = action.action === 'close' && priorCloses ? action.id + ':' + priorCloses : action.id;
-    const order: UsdtOrder = { id: usdtOrderId(owner, campaign.id, key), side, quantity, terminal: false };
+    const order: UsdtOrder = { id: usdtOrderId(owner, campaign.id, key), side, quantity, terminal: false, sentAt: Date.now() };
     row.orders[key] = order;
     row.status.state = 'waiting';
     row.status.issue = unsettledBuyId ? unsettledBuyIssue : undefined;
@@ -559,8 +567,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       row.status.issue = pendingBuy && report.terminal ? unsettledBuyIssue : report.issue ?? (report.terminal && report.fills.reduce((sum, fill) => sum + fill.quantity, 0)
         < quantityUnits(previous.quantity, market.step) ? '订单部分成交，余仓按币安回报跟踪' : undefined);
       settleManagedUsdtDecision(row, key, market, held, report.insufficientMargin);
-      if (row.managed?.pending?.kind === 'close' && report.terminal && !report.fills.length) {
-        cooldown.set(row.campaign.id, Date.now() + 5000);
+      const closingId = row.managed ? row.managed.pending?.kind === 'close' ? row.managed.pending.action.id : undefined
+        : row.campaign.actions.find(action => action.action === 'close')?.id;
+      if (closingId && (key === closingId || key.startsWith(closingId + ':')) && report.terminal && !report.fills.length) {
+        cooldown.set(row.campaign.id, Date.now() + closeRetryMs); // Retry an unfilled close after a short pause.
       }
       write(row);
     } catch (error) {

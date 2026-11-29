@@ -1,5 +1,5 @@
 import { decodePositions } from './usdt-position-reader.ts';
-import { formatQuantity, quantityUnits, UsdtApiError, usdtOrderId, type UsdtMarket, type UsdtRequest } from './usdt-exchange.ts';
+import { definitelyRejected, formatQuantity, quantityUnits, UsdtApiError, usdtOrderId, type UsdtMarket, type UsdtRequest } from './usdt-exchange.ts';
 import type { openUsdtFollowStore } from './usdt-follow-store.ts';
 import type { createUsdtCampaignReader } from './usdt-campaign-reader.ts';
 import { deskOrderParameters, validDeskOrder } from './usdt-order-desk.ts';
@@ -82,10 +82,6 @@ function protectionRows(raw: unknown, position: UsdtMirrorPosition): Algo[] {
     }];
   });
 }
-
-const definitelyRejected = (error: unknown) => error instanceof UsdtApiError && error.status < 500 &&
-  (error.status >= 400 || error.code !== undefined) && error.status !== 408 && error.status !== 429 &&
-  ![-1000, -1001, -1006, -1007, -4116].includes(error.code ?? 0);
 
 export function createUsdtPositionControls(request: UsdtRequest, store: Store, owner: string,
   readMarket: (symbol: string) => Promise<UsdtMarket | undefined>, readCampaigns: ReturnType<typeof createUsdtCampaignReader>,

@@ -653,6 +653,103 @@ it('即时买入发送市价单，盘口仅参与数量计算', async () => {
   });
 });
 
+it.each([-2027, -4131])('币安明确拒单（代码 %i）时立即结束该委托，不再无限按原编号查询', async code => {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'POST') throw new UsdtApiError(400, code);
+    throw new UsdtApiError(400, -2013);
+  });
+  const reply = await createUsdtExchange(request).order(market, 'hedge', { id: 'veil-x', side: 'SELL', quantity: '3.010', terminal: false }, true);
+  expect(reply).toMatchObject({ terminal: true, fills: [] });
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it('提交结果不明的委托，60 秒后仍查不到才按未成交结束', async () => {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'POST') throw new UsdtApiError(503);
+    throw new UsdtApiError(400, -2013);
+  });
+  const exchange = createUsdtExchange(request);
+  const order: UsdtOrder = { id: 'veil-x', side: 'SELL', quantity: '3.010', terminal: false, sentAt: Date.now() };
+  expect(await exchange.order(market, 'hedge', order, true)).toBeUndefined();
+  expect(await exchange.order(market, 'hedge', { ...order, sentAt: Date.now() - 61_000 }, false))
+    .toMatchObject({ terminal: true, fills: [], issue: expect.stringContaining('查询不到') });
+  expect(await exchange.order(market, 'hedge', { ...order, sentAt: undefined }, false)).toBeUndefined();
+});
+
+it('旧账本中查不到的未决委托，从首次发现起 60 秒后结束并重新平仓', async () => {
+  const at = Date.now(), venue = exchange(), name = file();
+  const runner = createUsdtFollower(makeStore(name), venue, owner, 'hedge', at, venue.readCampaign);
+  const open = campaign(at);
+  runner.ingest([open], at);
+  await runner.tick(at);
+  const original = venue.order.getMockImplementation()!;
+  venue.order.mockImplementation(async (m, mode, order, send) => order.side === 'SELL' ? undefined : original(m, mode, order, send));
+  runner.ingest([{ ...open, actions: [...open.actions, { id: 'close', at: at + 1000, action: 'close' }] }], at + 1000);
+  await runner.tick(at + 1000);
+  expect(runner.statuses()[0]).toMatchObject({ state: 'blocked', issue: expect.stringContaining('回报未齐') });
+  // Simulate a ledger written by an older executor: the unsettled close has no submission time.
+  const store = stores.at(-1)!;
+  const saved = store.readAll()[0];
+  delete saved.orders.close.sentAt;
+  store.save(saved);
+  const resumed = createUsdtFollower(makeStore(name), venue, owner, 'hedge', at, venue.readCampaign);
+  const now = vi.spyOn(Date, 'now');
+  try {
+    await resumed.tick(at + 5000);
+    expect(store.readAll()[0].orders.close.sentAt).toBeTypeOf('number');
+    venue.order.mockImplementation(async (m, mode, order, send) => order.side === 'SELL' && !send
+      ? (Date.now() - order.sentAt! > 60_000 ? { terminal: true, fills: [], issue: '币安查询不到原委托，已按未成交结束' } : undefined)
+      : original(m, mode, order, send));
+    now.mockReturnValue(at + 70_000);
+    await resumed.tick(at + 70_000);
+    now.mockReturnValue(at + 80_000);
+    await resumed.tick(at + 80_000);
+  } finally { now.mockRestore(); }
+  expect(venue.order.mock.calls.filter(([, , order, send]) => order.side === 'SELL' && send)).toHaveLength(2);
+  expect(resumed.statuses()[0]).toMatchObject({ state: 'closed' });
+});
+
+it('跟单平仓未成交时稍后重试，三次都未成交才停下等人工核对', async () => {
+  const at = Date.now(), venue = exchange();
+  const runner = createUsdtFollower(makeStore(file()), venue, owner, 'hedge', at, venue.readCampaign);
+  const open = campaign(at);
+  runner.ingest([open], at);
+  await runner.tick(at);
+  const original = venue.order.getMockImplementation()!;
+  let rejections = 2;
+  venue.order.mockImplementation(async (m, mode, order, send) => order.side === 'SELL' && send && rejections-- > 0
+    ? { terminal: true, fills: [], issue: '币安 U 本位请求失败（HTTP 400，代码 -4131）' }
+    : original(m, mode, order, send));
+  runner.ingest([{ ...open, actions: [...open.actions, { id: 'close', at: at + 1000, action: 'close' }] }], at + 1000);
+  const now = vi.spyOn(Date, 'now');
+  try {
+    for (const step of [1, 2, 3]) {
+      now.mockReturnValue(at + step * 10_000);
+      await runner.tick(at + step * 10_000);
+    }
+  } finally { now.mockRestore(); }
+  const sells = venue.order.mock.calls.filter(([, , order, send]) => order.side === 'SELL' && send).map(([, , order]) => order.id);
+  expect(sells).toEqual([usdtOrderId(owner, open.id, 'close'), usdtOrderId(owner, open.id, 'close:1'), usdtOrderId(owner, open.id, 'close:2')]);
+  expect(runner.statuses()[0]).toMatchObject({ state: 'closed' });
+
+  const stuck = exchange(), blocked = createUsdtFollower(makeStore(file()), stuck, owner, 'hedge', at, stuck.readCampaign);
+  const reopened = campaign(at); // The first runner keeps a live reference to its ingested campaign.
+  blocked.ingest([reopened], at);
+  await blocked.tick(at);
+  const fill = stuck.order.getMockImplementation()!;
+  stuck.order.mockImplementation(async (m, mode, order, send) => order.side === 'SELL' ? { terminal: true, fills: [] } : fill(m, mode, order, send));
+  blocked.ingest([{ ...reopened, actions: [...reopened.actions, { id: 'close', at: at + 1000, action: 'close' }] }], at + 1000);
+  const later = vi.spyOn(Date, 'now');
+  try {
+    for (const step of [1, 2, 3, 4, 5]) {
+      later.mockReturnValue(at + step * 10_000);
+      await blocked.tick(at + step * 10_000);
+    }
+  } finally { later.mockRestore(); }
+  expect(stuck.order.mock.calls.filter(([, , order, send]) => order.side === 'SELL' && send)).toHaveLength(3);
+  expect(blocked.statuses()[0]).toMatchObject({ state: 'blocked', issue: expect.stringContaining('等待人工核对') });
+});
+
 it('用实际成交回报校验数量和方向，单向卖出发 reduceOnly', async () => {
   const order: UsdtOrder = { id: 'veil-fixture', side: 'SELL', quantity: '3.010', terminal: false };
   const request = vi.fn(async (_method, path, _params) => path === '/fapi/v1/order'
