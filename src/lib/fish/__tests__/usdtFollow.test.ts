@@ -27,7 +27,7 @@ import {makeQualityHoldingVeto} from '../qualityFilters';
 import {MIRROR_DEADLINE_KIND} from '../qualityMirrorDeadline';
 import {MIRROR_LOSS_REVIEW_KIND,MIRROR_LOSS_THRESHOLD_VERSION,MIRROR_REVIEW_SCHEDULE_VERSION} from '../qualityMirrorLossReview';
 
-const symbol = 'NIGHTUSDT', market = { symbol, step: '0.001', min: 1, max: 100000, minNotional: 5 };
+const symbol = 'NIGHTUSDT', market = { symbol, priceTick: '0.001', step: '0.001', min: 1, max: 100000, minNotional: 5 };
 const owner = 'fixture-user';
 const directory = mkdtempSync(join(tmpdir(), 'veil-usdt-follow-test-'));
 let count = 0;
@@ -42,9 +42,11 @@ afterEach(() => {
   for (const store of stores.splice(0)) store.close();
 });
 process.once('exit', () => rmSync(directory, { recursive: true, force: true }));
+const fixedBudget = { ...defaultQualityAddition(), enabled:true, quantityMode:'fixed' as const, quantity:20 };
 const campaign = (at: number, source: UsdtFollowCampaign['source'] = { symbol, exchange: 'binance' }): UsdtFollowCampaign => ({
   id: 'fish-instant-fixture', source, admittedAt: at, notional: 100, leverage: 5,
   liveEntry: { version: 1, capturedAt: at, templateId: 'fixture', notional: 100, leverage: 5 },
+  frozenMonitor: { version:1,admission:{round:{instantMonitor:{plan:{addition:fixedBudget}}}} } as UsdtFollowCampaign['frozenMonitor'],
   actions: [{ id: 'open', at, action: 'open' }],
 });
 
@@ -153,7 +155,7 @@ it.each([
   const record:PreEntryRecord={id:'hit-row',roundId:'round',status:'matched',matchedAt:signalTime,updatedAt:now+1000,
     startTime:signalTime,cursor:signalTime,readings:[],sample:{id:'sample',source,basis:'signal',groups:[],importedAt:now,enteredAt:signalTime}};
   const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]),
-    positionManagement:{version:QUALITY_POSITION_MANAGEMENT_VERSION,leverage:5,notional:100}});
+    addition:fixedBudget,positionManagement:{version:QUALITY_POSITION_MANAGEMENT_VERSION,leverage:5,notional:100}});
   const round:PreEntryRound={id:'round',state:'complete',instantTrading:true,startedAt:detected,updatedAt:now,
     liveCapturedAt:detected,liveConfirmedAt:now,hours:1,filters:[],instantMonitor:{version:INSTANT_TEMPLATE_MONITOR,templateId:'plan',name:'plan',plan}};
   const tracking={admitted:[{round,record}],alerts:new Map(),enabled:false,active:0,awaitingMail:0,error:'',saving:false,setEnabled:async()=>{}};
@@ -168,7 +170,7 @@ it.each([
   expect(sent).toHaveLength(expected);
   if (expected) {
     expect(sent[0][2].side).toBe('BUY');
-    expect(sent[0][2].limitPrice).toBeUndefined();
+    expect(Number(sent[0][2].limitPrice)).toBeLessThanOrEqual(4.003*1.01);
   }
 });
 
@@ -179,7 +181,7 @@ it('submits the first verified impulse open once, before the minute closes', asy
   const record:PreEntryRecord={id:source.id,roundId:'round',status:'matched',startTime:entry,cursor:entry,
     matchedAt:entry,updatedAt:entry,readings:[],sample:{id:source.id,source,basis:'signal',groups:[],enteredAt:entry,importedAt:entry}};
   const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]),
-    positionManagement:{version:QUALITY_POSITION_MANAGEMENT_VERSION,leverage:5,notional:100}});
+    addition:fixedBudget,positionManagement:{version:QUALITY_POSITION_MANAGEMENT_VERSION,leverage:5,notional:100}});
   const round:PreEntryRound={id:'round',startedAt:entry,updatedAt:entry,state:'complete',instantTrading:true,
     liveCapturedAt:entry,hours:1,filters:[],instantMonitor:{version:INSTANT_TEMPLATE_MONITOR,templateId:'fixture',name:'fixture',plan}};
   const monitor={status:'open' as const,endTime:boundary,openingAdditionPreview:{at:boundary,quantity:10,price:4,round:1,line:3.9,detail:'opening'}};
@@ -298,7 +300,7 @@ it('接手币安手动首仓后用冻结卖出条件，按实际部分成交续�
   const read = vi.fn(async () => structuredClone(actual));
   const venue = exchange(), name = file();
   const monitor = { version: INSTANT_TEMPLATE_MONITOR, templateId: 'frozen-plan', name: '原方案',
-    plan: freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 5, [])) };
+    plan: freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 5, []),addition:fixedBudget}) };
   const runner = createUsdtFollower(makeStore(name), venue, owner, 'hedge', at, read, () => clock);
   const managed = (await runner.adopt(anchor, monitor))!;
   const id = binanceManualId(anchor);
@@ -350,7 +352,7 @@ it('接手币安手动首仓后用冻结卖出条件，按实际部分成交续�
       fills: [{ ...fill, price: Number(fill.price), quantity: quantityUnits(order.quantity, market.step) }] };
   });
   await resumed.tick();
-  expect(venue.order.mock.calls.map(([, , order]) => [order.side, order.quantity])).toEqual([['BUY', '5.308'], ['SELL', '12.000']]);
+  expect(venue.order.mock.calls.map(([, , order]) => [order.side, order.quantity])).toEqual([['BUY', '5.255'], ['SELL', '12.000']]);
   expect(resumed.statuses()[0]).toMatchObject({ state: 'closed', quantity: 0 });
   expect(resumed.managedArchive(id)).toMatchObject({ monitor, exitReason: expect.stringContaining('回撤') });
   expect(resumed.managed()).toHaveLength(0);
@@ -366,7 +368,7 @@ it('switches a confirmed live campaign without sending orders and refuses update
   const venue = exchange(), name = file();
   const runner = createUsdtFollower(makeStore(name), venue, owner, 'hedge', clock, read, () => clock);
   const monitor = { version: INSTANT_TEMPLATE_MONITOR, templateId: 'before', name: '原方案',
-    plan: freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 5, [])) };
+    plan: freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 5, []),addition:fixedBudget}) };
   const target = { ...monitor, templateId: 'after', name: '新方案', plan: freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 3, [])) };
   await runner.adopt(anchor, monitor);
   const id = binanceManualId(anchor);
@@ -414,7 +416,7 @@ it('takes over a followed trade in place using its Binance remainder, counts ord
     direction: 'long' as const, quantity: actual.quantity, entryPrice: '4.75', markPrice: '8', unrealizedPnl: '48.75', updatedAt: clock }] });
   const makeRunner = (from: ReturnType<typeof makeStore>) => createUsdtFollower(from, venue, owner, 'hedge', openedAt, read, () => clock, undefined, readPositions);
   const runner = makeRunner(store);
-  const original = { version: INSTANT_TEMPLATE_MONITOR, templateId: 'fixture', name: '跟单原方案', plan: freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 5, [])) };
+  const original = { version: INSTANT_TEMPLATE_MONITOR, templateId: 'fixture', name: '跟单原方案', plan: freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 5, []),addition:fixedBudget}) };
   const target = { ...original, templateId: 'next', name: '接续方案', plan: freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 3, [])) };
   await expect(runner.switchFollowMonitor(id, { ...anchor, openingTradeId: '999' }, 0, target)).rejects.toThrow('首仓编号');
   const allowedOrigin = 'https://fixture.test', token = 'b'.repeat(64);
@@ -531,7 +533,7 @@ it('按方案的 U 本位名义额下首仓，使用逐笔成交跟随镜像、�
   const open = campaign(at);
   runner.ingest([open], at);
   await runner.tick(at);
-  expect(venue.order.mock.calls[0][2]).toMatchObject({ quantity: '24.981', side: 'BUY' });
+  expect(venue.order.mock.calls[0][2]).toMatchObject({ quantity: '24.734', side: 'BUY' });
   expect(Number(venue.order.mock.calls[0][2].quantity) * 4.003).toBeLessThanOrEqual(100);
   for (const action of [
     { id: 'mirror', at: at + 1, action: 'mirror', fraction: .4 },
@@ -545,7 +547,7 @@ it('按方案的 U 本位名义额下首仓，使用逐笔成交跟随镜像、�
     await runner.tick(at + 5);
   }
   expect(venue.order.mock.calls.map(([, , order]) => [order.side, order.quantity])).toEqual([
-    ['BUY', '24.981'], ['SELL', '9.992'], ['BUY', '9.992'], ['SELL', '4.996'], ['SELL', '9.992'], ['SELL', '9.993'],
+    ['BUY', '24.734'], ['SELL', '9.893'], ['BUY', '9.893'], ['SELL', '4.946'], ['SELL', '9.894'], ['SELL', '9.894'],
   ]);
   expect(runner.statuses()[0]).toMatchObject({ state: 'closed', quantity: 0, realizedUsdt: 2 });
   expect(runner.statuses()[0].executions).toHaveLength(6);
@@ -565,7 +567,7 @@ it('确认超时只按原订单号对账，重启后也只发一次', async () =
   expect(venue.order.mock.calls.map(([, , order, send]) => [order.id, send])).toEqual([
     [venue.order.mock.calls[0][2].id, true], [venue.order.mock.calls[0][2].id, false],
   ]);
-  expect(recovered.statuses()[0]).toMatchObject({ state: 'tracking', quantity: 24.981 });
+  expect(recovered.statuses()[0]).toMatchObject({ state: 'tracking', quantity: 24.734 });
 });
 
 it('核实原首仓后，买单回报不明仍可市价只减仓，重启继续按原单号对账', async () => {
@@ -591,8 +593,8 @@ it('核实原首仓后，买单回报不明仍可市价只减仓，重启继续�
   runner.ingest([{ ...signal, actions: [...actions, { id: 'close', action: 'close', at: at + 5000 }] }], at + 5000);
   await runner.tick(at + 5000);
   expect(sentClose).toBe(true);
-  expect(venue.check).toHaveBeenLastCalledWith(market, 'one-way', 24981, 4.003, false, 0, undefined, undefined, addId);
-  expect(venue.order.mock.calls.find(([, , order]) => order.id === closeId)?.[2]).toMatchObject({ side: 'SELL', quantity: '24.981' });
+  expect(venue.check).toHaveBeenLastCalledWith(market, 'one-way', 24734, 4.043, false, 0, undefined, undefined, addId, undefined, undefined, true);
+  expect(venue.order.mock.calls.find(([, , order]) => order.id === closeId)?.[2]).toMatchObject({ side: 'SELL', quantity: '24.734' });
   const recovered = createUsdtFollower(makeStore(name), venue, owner, 'one-way', at + 6000, venue.readCampaign);
   await recovered.tick(at + 6000);
   expect(venue.order.mock.calls.at(-1)?.slice(2)).toEqual([expect.objectContaining({ id: closeId }), false]);
@@ -644,12 +646,12 @@ it('排除历史开仓、非币安来源和重复输入，暂停后仍处理已�
   expect(venue.order.mock.calls.map(([, , order]) => order.side)).toEqual(['BUY', 'SELL']);
 });
 
-it('即时买入发送市价单，盘口仅参与数量计算', async () => {
+it('即时买入按已冻结的 IOC 价格下单', async () => {
   const request = vi.fn(async () => ({ orderId: '42', executedQty: '0', origQty: '3.010', symbol,
     clientOrderId: 'fixture', side: 'BUY', positionSide: 'LONG', status: 'NEW' }));
-  await createUsdtExchange(request).order(market, 'hedge', { id: 'fixture', side: 'BUY', quantity: '3.010', terminal: false }, true);
+  await createUsdtExchange(request).order(market, 'hedge', { id: 'fixture', side: 'BUY', limitPrice:'4.043', quantity: '3.010', terminal: false }, true);
   expect(request).toHaveBeenCalledWith('POST', '/fapi/v1/order', {
-    symbol, side: 'BUY', positionSide: 'LONG', type: 'MARKET', quantity: '3.010', newClientOrderId: 'fixture', newOrderRespType: 'RESULT',
+    symbol, side: 'BUY', positionSide: 'LONG', type: 'LIMIT', timeInForce:'IOC',price:'4.043', quantity: '3.010', newClientOrderId: 'fixture', newOrderRespType: 'RESULT',
   });
 });
 
@@ -795,7 +797,7 @@ it.each([[true,true],[false,true],[true,false]])('records rejected round only fo
   const venue = exchange(), name = file();
   const monitor = { version: INSTANT_TEMPLATE_MONITOR, templateId: 'frozen-plan', name: '原方案',
     plan: freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 5, []),
-      addition:{...defaultQualityAddition(),enabled:true,...(enabled?{marginRejectExit:'margin-reject-exit-v1' as const}:{})}}) };
+      addition:{...fixedBudget,...(enabled?{marginRejectExit:'margin-reject-exit-v1' as const}:{})}}) };
   const runner = createUsdtFollower(makeStore(name), venue, owner, 'hedge', at, read, () => clock);
   const managed = (await runner.adopt(anchor, monitor))!;
   const id = binanceManualId(anchor);
@@ -816,7 +818,7 @@ it.each([[true,true],[false,true],[true,false]])('records rejected round only fo
 });
 
 it('按币安账户回读区分杠杆已设置和超出合约上限', async () => {
-  const market = { symbol: 'BULLAUSDT', step: '1', min: 1, max: 100000, minNotional: 5 };
+  const market = { symbol: 'BULLAUSDT', priceTick:'0.000001', step: '1', min: 1, max: 100000, minNotional: 5 };
   for (const confirmed of [false, true]) {
     let configReads = 0;
     const exchange = createUsdtExchange(async (method, path) => {
@@ -856,7 +858,7 @@ it.each([10, 50])('账户档位上限 %s 倍，首仓优先 20 倍且保持原�
   await runner.tick(at);
   const target = Math.min(20, maximum);
   expect(setLeverage).toHaveBeenCalledWith(target);
-  expect(venue.order.mock.calls[0][2].quantity).toBe('24.981');
+  expect(venue.order.mock.calls[0][2].quantity).toBe('24.734');
   expect(createUsdtFollower(makeStore(name), venue, owner, 'hedge', at).statuses()[0])
-    .toMatchObject({ executionLeverage: target, limitUsdt: 100, quantity: 24.981 });
+    .toMatchObject({ executionLeverage: target, limitUsdt: 100, quantity: 24.734 });
 });

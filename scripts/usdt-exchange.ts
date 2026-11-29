@@ -163,7 +163,7 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       return price;
     },
     async check(market: UsdtMarket, mode: UsdtPositionMode, held: number, entry: number, opening: boolean, leverage: number,
-      managed?: 'existing-position' | 'frozen-leverage', knownProtection?: readonly string[], unsettledBuyId?: string, confirmOpening?: () => void, openingNotional?: number) {
+      managed?: 'existing-position' | 'frozen-leverage', knownProtection?: readonly string[], unsettledBuyId?: string, confirmOpening?: () => void, openingNotional?: number, reducing = false) {
       const { symbol } = market;
       const [positions, regular, algo, settings, modes, tiers] = await Promise.all([
         request('GET', '/fapi/v3/positionRisk', { symbol }),
@@ -177,7 +177,7 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       if (![positions, regular, algo, settings].every(Array.isArray)) throw Error('币安仓位或挂单读数不可用');
       if (unsettledBuyId && regular.some((order: Json) => order.clientOrderId === unsettledBuyId))
         throw Error('币安仍有这笔买入委托在挂单中，等待完成后退出');
-      if ((regular.length || algo.some((row: Json) => !knownProtection?.includes(row.clientAlgoId))) && (leverage !== 0 || managed))
+      if (!reducing && (regular.length || algo.some((row: Json) => !knownProtection?.includes(row.clientAlgoId))) && (leverage !== 0 || managed))
         throw Error('该合约有外部挂单，需核对仓位');
       const active = positions.filter((row: Json) => Number(row.positionAmt) !== 0);
       const row = active.find((item: Json) => item.symbol === symbol && item.positionSide === positionSide(mode));
@@ -226,10 +226,12 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       const { symbol } = market;
       const position = positionSide(mode);
       let report: Json;
+      if (send && order.side === 'BUY' && (!market.priceTick || !order.limitPrice || quantityUnits(order.limitPrice, market.priceTick) <= 0))
+        throw Error('买单缺少有效滑点限价');
       if (send) {
         try {
           report = await request('POST', '/fapi/v1/order', { symbol, side: order.side, positionSide: position,
-            type: 'MARKET',
+            ...(order.side === 'BUY' ? { type: 'LIMIT', price: order.limitPrice!, timeInForce: 'IOC' } : { type: 'MARKET' }),
             quantity: order.quantity, newClientOrderId: order.id, newOrderRespType: 'RESULT',
             ...(mode === 'one-way' && order.side === 'SELL' ? { reduceOnly: 'true' } : {}) });
         } catch (error) {

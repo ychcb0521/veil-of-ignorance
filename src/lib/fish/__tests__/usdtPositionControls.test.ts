@@ -226,3 +226,33 @@ it('requires the paired origin, token and account for a real position control co
     v.store.close();
   }
 });
+
+it('confirms a full position exchange stop and keeps manual protection when following', async () => {
+  const v = venue();
+  try {
+    const manual = v.command({kind:'protect', fraction:0.5, sl:0.073, tp:null});
+    await v.controls.execute(manual);
+    const id = randomUUID();
+    expect(await v.controls.confirmFollowStop(id, manual.target, 0.07)).toBe(true);
+    expect(await v.controls.confirmFollowStop(id, manual.target, 0.07)).toBe(true);
+    const writes = v.request.mock.calls.filter(([method]) => method !== 'GET');
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toEqual(['POST','/fapi/v1/algoOrder',expect.objectContaining({
+      type:'STOP_MARKET', closePosition:'true', workingType:'MARK_PRICE', triggerPrice:'0.07'
+    })]);
+  } finally { v.store.close(); }
+});
+
+it('does not treat a previously acknowledged stop as active after it disappears on Binance', async () => {
+  const v = venue();
+  try {
+    const { target } = v.command({kind:'protect', fraction:1, sl:0.07, tp:null});
+    const id = randomUUID();
+    expect(await v.controls.confirmFollowStop(id,target,0.07)).toBe(true);
+    const original = v.request.getMockImplementation()!;
+    v.request.mockImplementation(async (method,path,params) =>
+      path.endsWith('/openAlgoOrders') ? [] : original(method,path,params));
+    expect(await v.controls.confirmFollowStop(id,target,0.07)).toBe(false);
+    expect(v.request.mock.calls.filter(([method]) => method === 'POST')).toHaveLength(1);
+  } finally { v.store.close(); }
+});

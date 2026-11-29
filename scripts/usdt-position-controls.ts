@@ -199,7 +199,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
   const trackedLimit = (step: Step) => step.path === orderPath && step.params.type === 'LIMIT' &&
     ['GTC','GTX'].includes(step.params.timeInForce) && isDone(step) && !step.retired;
 
-  async function execute(value: UsdtPositionControlRequest): Promise<UsdtPositionControlResult> {
+  async function execute(value: UsdtPositionControlRequest, preserveExisting = false): Promise<UsdtPositionControlResult> {
     const { id, target, action } = parseCommand(value, clock());
     const fingerprint = JSON.stringify([target, action]);
     let row = store.getPositionControl<Stored>(id);
@@ -255,7 +255,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
             steps.push({ method: 'POST', path: algoPath, params: { ...base, ...size, algoType: 'CONDITIONAL',
               type: kind === 'tp' ? 'TAKE_PROFIT_MARKET' : 'STOP_MARKET', workingType: 'MARK_PRICE',
               triggerPrice: String(value), clientAlgoId: replacementId } });
-            for (const order of existing.filter(order => order.kind === kind)) {
+            for (const order of existing.filter(order => !preserveExisting && order.kind === kind)) {
               steps.push({ method: 'DELETE', path: algoPath, replacementId, params: { symbol: position.symbol, algoId: order.id } });
             }
           }
@@ -385,9 +385,26 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       throw Error('原实盘仓位的平仓或保护委托待核对，暂缓新开仓');
   }
 
+  // A stored acknowledgement alone cannot establish that coverage still exists on Binance.
+  async function confirmFollowStop(id: string, target: UsdtPositionTarget, triggerPrice: number) {
+    const clientAlgoId = usdtOrderId(owner, target.campaignId, id + 'sl');
+    const check = async () => {
+      const orders = await rawOrders(target.symbol);
+      if (!Array.isArray(orders)) throw Error('币安保护单状态暂不可读');
+      return orders.some(order => order.clientAlgoId === clientAlgoId && numberId.test(String(order.algoId)) &&
+        order.symbol === target.symbol && order.positionSide === target.positionSide && order.side === closingSide(target) &&
+        order.algoStatus === 'NEW' && order.orderType === 'STOP_MARKET' && order.closePosition === true &&
+        order.workingType === 'MARK_PRICE' && Number(order.triggerPrice) === triggerPrice);
+    };
+    await freshTarget(target);
+    if (await check()) return true;
+    await execute({ id, target, action: { kind: 'protect', fraction: 1, tp: null, sl: triggerPrice } }, true);
+    return check();
+  }
+
   const protectionIds = (symbol: string, campaignId: string) => store.pendingPositionControls<Stored>().flatMap(row =>
     row.target.symbol === symbol && row.target.campaignId === campaignId ?
     row.steps.filter(step => isTrackedProtection(step) && step.state === 'done')
       .map(step => step.params.clientAlgoId) : []);
-  return { execute, cleanup, beforeOpening, readDetails, protectionIds, hasPending: () => store.pendingPositionControls<Stored>().length > 0 };
+  return { execute, confirmFollowStop, cleanup, beforeOpening, readDetails, protectionIds, hasPending: () => store.pendingPositionControls<Stored>().length > 0 };
 }
