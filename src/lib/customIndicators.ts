@@ -703,11 +703,7 @@ export function registerCustomIndicators() {
     name: 'ADX_CUSTOM',
     shortName: 'ADX',
     calcParams: [14],
-    figures: [
-      { key: 'adx', title: 'ADX: ', type: 'line' },
-      { key: 'pdi', title: '+DI: ', type: 'line' },
-      { key: 'mdi', title: '-DI: ', type: 'line' },
-    ],
+    figures: [{ key: 'adx', title: 'ADX: ', type: 'line' }],
     calc: (dataList, indicator) => {
       const period = indicator.calcParams[0] ?? 14;
       try {
@@ -715,7 +711,7 @@ export function registerCustomIndicators() {
         const offset = dataList.length - result.length;
         return dataList.map((_, i) => {
           const r = result[i - offset];
-          return r ? { adx: r.adx, pdi: r.pdi, mdi: r.mdi } : {};
+          return r ? { adx: r.adx } : {};
         });
       } catch { return dataList.map(() => ({})); }
     },

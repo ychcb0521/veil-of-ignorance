@@ -187,7 +187,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
   { id: 'MOVRUB', nameZh: '移动揉搓线',              nameEn: 'Moving Rubbing Lines',        isOverlay: false, defaultPeriod: 6,  color: '#CBD5E1', category: 'momentum' },
 
   // --- Trend Strength ---
-  { id: 'ADX',    nameZh: '平均趋向指数',            nameEn: 'ADX',                         isOverlay: false, defaultPeriod: 14, color: '#7C3AED', category: 'trend' },
+  { id: 'ADX', nameZh: 'ADX 平均趋向指数', nameEn: 'ADX', isOverlay: false, defaultPeriod: 14, periodUnit: '根', color: '#7C3AED', category: 'custom', rawOnly: true },
   { id: 'AROON',  nameZh: '阿隆指标',                nameEn: 'Aroon',                       isOverlay: false, defaultPeriod: 25, color: '#06B6D4', category: 'trend' },
   { id: 'VORTEX', nameZh: '旋涡指标',                nameEn: 'Vortex Indicator',            isOverlay: false, defaultPeriod: 14, color: '#D946EF', category: 'trend' },
   { id: 'TII',    nameZh: '趋势强度指数',            nameEn: 'Trend Intensity Index',       isOverlay: false, defaultPeriod: 30, color: '#34D399', category: 'trend' },

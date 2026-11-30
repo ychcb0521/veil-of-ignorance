@@ -32,6 +32,16 @@ describe('自制区的十个特征值', () => {
       }
     }
   });
+  it('adds the single-line ADX from the trend strength group', () => {
+    const change = vi.fn();
+    render(<IndicatorMenu open indicators={[]} onClose={()=>{}} onIndicatorsChange={change}/>);
+    fireEvent.click(within(screen.getByRole('region', {name:'趋势强度'})).getByText('ADX 平均趋向指数'));
+    expect(change.mock.lastCall![0][0]).toMatchObject({type:'ADX', period:14, enabled:true});
+    const chart = registered.get(CUSTOM_INDICATOR_MAP.ADX);
+    expect(chart.figures.map((f:{key:string})=>f.key)).toEqual(['adx']);
+    const bars = Array.from({length:60}, (_,i)=>({open:i+1,high:i+2,low:i,close:i+1}));
+    expect(chart.calc(bars,{calcParams:[14]}).at(-1)).toEqual({adx:100});
+  });
   it('lets the user add the 1116 acceleration line as an independent 5m overlay', () => {
     const changed = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={()=>{}} onIndicatorsChange={changed}/>);
@@ -111,7 +121,7 @@ describe('自制区的十个特征值', () => {
     expect(within(group).getByText('5m · 定义参数')).toBeInTheDocument();expect(registered.has('SBS5M_CUSTOM')).toBe(true);
   });
   it('按 Deep dig 图示的顺序集中列出十项，均可添加；成交量分类不再混入这些特征值', () => {
-    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, ...ids]);
+    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', ...ids]);
     const changed = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={() => {}} onIndicatorsChange={changed} />);
     expect(screen.getByRole('button', { name: '自制区' })).toHaveAttribute('aria-pressed', 'true');
