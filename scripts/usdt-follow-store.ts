@@ -36,6 +36,7 @@ export interface UsdtCampaignLedger {
   entryGuards?: Record<string, UsdtEntryGuard[]>;
   campaign: UsdtFollowCampaign;
   missingOpeningPlan?: boolean;
+  waitingForEntryStop?: true;
   nativeStop?: { id: string; pct?: number; fixedEntry?: number; price?: number; exitAt?: number };
   managed?: BinanceManualPosition;
   orders: Record<string, UsdtOrder>;

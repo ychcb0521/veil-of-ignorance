@@ -276,6 +276,20 @@ it.each(['rejected','timeout'] as const)('distinguishes a definite exchange refu
   }finally{v.store.close();}
 });
 
+it.each(['BOTH','LONG'] as const)('verifies the quantity-bound pre-entry stop can only close longs (%s)', async leg => {
+  const v=venue();
+  try {
+    const stop={id:'veil-pre-sl',type:'STOP_MARKET',price:'0.075',workingType:'CONTRACT_PRICE',quantity:'100',state:'sent'} as const;
+    await v.controls.entryGuard(symbol,leg,stop,'place');
+    await v.controls.entryGuard(symbol,leg,stop,'verify');
+    const post=v.request.mock.calls.find(([method])=>method==='POST')![2];
+    expect(post).toMatchObject({side:'SELL',positionSide:leg,type:'STOP_MARKET',quantity:'100'});
+    expect(post).not.toHaveProperty('closePosition');
+    if(leg==='BOTH') expect(post.reduceOnly).toBe('true');
+    else expect(post).not.toHaveProperty('reduceOnly');
+  } finally {v.store.close();}
+});
+
 it('confirms separate close-all stop and quantity-limited mirror on contract price', async () => {
   const v = venue();
   try {

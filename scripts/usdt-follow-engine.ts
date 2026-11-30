@@ -105,7 +105,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
 
   const mayIncrease = (row: UsdtCampaignLedger, action: UsdtFollowAction, at: number, signalTime: number) =>
     accepting && at - lastContactAt <= positionTimeout && action.at >= entryAfter
-    && (row.managed || validUsdtLiveEntry(row.campaign) && (action.action !== 'open' || row.campaign.liveEntry.capturedAt >= entryAfter))
+    && (row.managed || validUsdtLiveEntry(row.campaign) && (action.action !== 'open' ||
+      row.campaign.liveEntry.capturedAt >= entryAfter && (!row.waitingForEntryStop || at - row.campaign.liveEntry.capturedAt <= entryAgeMs)))
     && freshIncrease(action, signalTime);
 
   function balance(row: UsdtCampaignLedger) {
@@ -403,7 +404,16 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       write(row);
     }
     const result = await nativeProtection.guardFollowPosition(stop.id, actual, stop.price, stop.fixedEntry ? 'CONTRACT_PRICE' : 'MARK_PRICE');
-    if (result === 'covered') { lastGuardCheck.set(row.campaign.id, Date.now()); return; }
+    if (result === 'covered') {
+      const initial = row.entryGuards?.open?.find(g => g.type === 'STOP_MARKET' && g.quantity && g.state === 'active');
+      if (initial && row.orders.open.terminal) {
+        await nativeProtection.entryGuard(market.symbol, mode === 'hedge' ? 'LONG' : 'BOTH', initial, 'cancel');
+        initial.state = 'retired';
+        write(row);
+      }
+      lastGuardCheck.set(row.campaign.id, Date.now());
+      return;
+    }
     if (result === 'exit') {
       stop.exitAt = Date.now();
       row.status.issue = '交易所止损未覆盖余仓，已启动市价平仓';
@@ -488,10 +498,13 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       ? row.managed.pending?.action.action === 'close' ? row.managed.pending.action : undefined
       : campaign.actions.find(action => action.action === 'close' && action.id !== 'mirror') ?? campaign.actions.find(action => action.action === 'close');
     if (!opened && !existing && (closing || !accepting || campaign.actions[0].at < entryAfter
-      || !validUsdtLiveEntry(campaign) || campaign.liveEntry.capturedAt < entryAfter || now > campaign.actions[0].at + entryAgeMs)) {
+      || !validUsdtLiveEntry(campaign) || campaign.liveEntry.capturedAt < entryAfter ||
+      row.waitingForEntryStop && now - campaign.liveEntry.capturedAt > entryAgeMs || now > campaign.actions[0].at + entryAgeMs)) {
       const previousIssue = row.status.state === 'blocked' ? row.status.issue : undefined;
       row.status.state = 'ignored';
-      row.status.issue = [previousIssue, '开仓信号已过时或已平仓，未追单'].filter(Boolean).join('。');
+      row.status.issue = row.waitingForEntryStop && previousIssue?.includes('正在等候本次信号的独立止损价')
+        ? '首仓信号失效前未取得策略确认的独立止损价，未提交买单'
+        : [previousIssue, '开仓信号已过时或已平仓，未追单'].filter(Boolean).join('。');
       return write(row);
     }
     const market = (!campaign.source.market && (!campaign.source.exchange || campaign.source.exchange === 'binance'))
@@ -696,10 +709,18 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         sample?.source.symbol === market.symbol && checkpoint.sampleId === sample.id && checkpoint.groupId === frozen.plan.id &&
         Number.isFinite(checkpoint.endTime) && checkpoint.endTime! <= now &&
         independentEntryStop(frozen.plan, checkpoint.boxStopStates, checkpoint.endTime!);
-      if (frozen && !checkpoint) throw Error('正在等候本次信号的独立止损价，过期跳过首仓');
-      if (!nativeProtection || !readManaged || !market.priceTick || !fixed || fixed >= Number(book)) {
+      if (!frozen || !nativeProtection || !readManaged || !market.priceTick) {
         row.status.state = 'ignored';
-        row.status.issue = '缺少可核验的首仓止损价或交易所保护接口，已跳过实盘开仓';
+        row.status.issue = !frozen ? '首仓缺少冻结的买后方案，无法核验独立止损价' : '交易所止损接口或合约价格精度不可用，已跳过首仓';
+        return write(row);
+      }
+      if (!fixed) {
+        row.waitingForEntryStop = true;
+        throw Error('正在等候本次信号的独立止损价，过期跳过首仓');
+      }
+      if (fixed >= Number(book)) {
+        row.status.state = 'ignored';
+        row.status.issue = '独立止损价已达到或高于卖一价，已跳过首仓';
         return write(row);
       }
       row.nativeStop ??= {id:randomUUID(), fixedEntry:fixed, pct:persistentStaticStopPct(frozen!.plan)};
@@ -744,7 +765,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         const trigger = formatQuantity(Math.floor(row.nativeStop.fixedEntry! / Number(tick) + 1e-9), tick);
         if (!(Number(trigger) > 0)) throw Error('独立止损低于合约最小价位');
         guards.push({id:usdtOrderId(owner,campaign.id,key + ':sl'), type:'STOP_MARKET', price:trigger,
-          workingType:'CONTRACT_PRICE', state:'planned'});
+          quantity, workingType:'CONTRACT_PRICE', state:'planned'});
       } else {
         const checkpoint = campaign.frozenMonitor?.checkpoint;
         const additions = [...qualityAdditionFills(checkpoint ?? {})];
@@ -772,10 +793,13 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         await Promise.all(guards.map(guard => nativeProtection.entryGuard(market.symbol, leg, guard, 'verify')));
         confirmOpening();
       } catch (error) {
-        row.status.issue = error instanceof Error ? error.message : '预挂保护单未确认，已取消本次买入';
+        const rejected = guards.some(guard => guard.state === 'retired');
+        const reason = error instanceof Error ? error.message : '交易所未确认';
+        row.status.issue = `首仓预挂止损${rejected ? '被拒' : '未确认'}，未提交买单。${reason}`;
         write(row);
         await retireGuards(row);
-        throw error;
+        if (rejected) { row.status.state = 'ignored'; return write(row); }
+        throw Error(row.status.issue);
       }
     }
     row.orders[key] = order;

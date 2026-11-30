@@ -4,6 +4,7 @@ type Report = { id: string; symbol: string; issue: string };
 type MissedEntry = Report & { at?: number; solution: string };
 
 function solution(issue: string) {
+  if (issue.includes('-4509')) return '核对首仓前的止损回报。空仓时使用按首仓数量预挂的平多止损，待币安确认后再提交首仓。';
   if (/止损|保护单|交易所保护/.test(issue)) return '核对买后模板的独立止损价、监测检查点和币安保护单回报，确认保护可用后等待下次信号。';
   if (/外部挂单|另一笔实盘战役|实际仓位/.test(issue)) return '展开该合约的实盘战役，对照币安持仓和挂单，核清归属后再跟随。';
   if (/杠杆|逐仓/.test(issue)) return '核对币安该合约的保证金模式、杠杆档位与方案设置。';
@@ -33,7 +34,7 @@ export function recentMissedEntries(reports: Report[], statuses: UsdtFollowStatu
     if (s.state === 'ignored') return true;
     // A blocked state alone can mean the original order is still being reconciled.
     return s.state === 'blocked' && !s.orderId &&
-      /正在等候本次信号的独立止损价|未提交买单|同一合约已有另一笔实盘战役|该合约有外部挂单|暂缓修改实盘合约设置/.test(report.issue);
+      /未提交买单|同一合约已有另一笔实盘战役|该合约有外部挂单|暂缓修改实盘合约设置/.test(report.issue);
   }).map((report, index) => ({ report, index, sortAt: times.get(report.id) ?? ledgerOrder.get(report.id) ?? 0 }));
   candidates.sort((a,b) => b.sortAt - a.sortAt || b.index - a.index);
   const rows: MissedEntry[] = [];

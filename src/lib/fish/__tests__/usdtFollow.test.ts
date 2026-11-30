@@ -932,6 +932,10 @@ it.each(['covered','exit','pending','absent'] as const)('guards live entry and r
     return;
   }
   expect(guard.guardFollowPosition).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({symbol}),3.921,'CONTRACT_PRICE');
+  const quantity = venue.order.mock.calls[0][2].quantity;
+  expect(guard.entryGuard).toHaveBeenCalledWith(symbol,'LONG',expect.objectContaining({type:'STOP_MARKET',quantity}),'verify');
+  const cancels = guard.entryGuard.mock.calls.filter((call: unknown[]) => call[3] === 'cancel');
+  expect(cancels).toHaveLength(outcome === 'covered' ? 1 : 0);
   const restored=make();
   await restored.tick(at+46000);
   expect(venue.order.mock.calls.filter(call=>call[3]).map(call=>call[2].side))
@@ -962,6 +966,21 @@ it.each(['rejected','unknown','expired'] as const)('keeps only the necessary pre
     const sequence = ['place STOP_MARKET','verify STOP_MARKET','submit'];
     expect(events).toEqual(outcome === 'expired' ? [...sequence,'cancel STOP_MARKET'] : sequence);
   }
+});
+
+it.each([false,true])('rechecks the same frozen signal for a confirmed stop within its original deadline (expired=%s)', async expired => {
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedSignal(signal,at);
+  const next=structuredClone(signal);
+  signal.frozenMonitor!.checkpoint!.boxStopStates={};
+  const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>'covered' as const)};
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  runner.ingest([signal],at); await runner.tick(at);
+  expect(venue.order).not.toHaveBeenCalled();
+  expect(runner.statuses()[0].issue).toContain('等候');
+  const later=at+(expired?120001:5000);
+  runner.ingest([next],later); await runner.tick(later);
+  expect(venue.order.mock.calls.filter(call=>call[3])).toHaveLength(expired?0:1);
 });
 
 it('distinguishes entry-independent prices, percentages and close-confirmed exits', () => {
