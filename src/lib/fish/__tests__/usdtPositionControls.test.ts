@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { createUsdtPositionControls } from '../../../../scripts/usdt-position-controls';
 import { createUsdtPositionReader, decodePositions } from '../../../../scripts/usdt-position-reader';
 import { openUsdtFollowStore } from '../../../../scripts/usdt-follow-store';
-import { createUsdtExchange, UsdtApiError } from '../../../../scripts/usdt-exchange';
+import { createUsdtExchange, readUsdtMarket, UsdtApiError } from '../../../../scripts/usdt-exchange';
 import { serveUsdtFollower } from '../../../../scripts/usdt-follow-server';
 import { usdtLiveCampaignId, type UsdtLiveCampaign } from '../usdtLiveCampaign';
 import { usdtMirrorRevision } from '../usdtPositionMirror';
@@ -35,7 +35,8 @@ function venue({ short = false } = {}) {
       if (path.endsWith('/positionRisk')) return [raw];
       if (path.endsWith('/openAlgoOrders')) return [...conditional.values()];
       if (path.endsWith('/order')) return orders.get(params.origClientOrderId);
-      if (path.endsWith('/algoOrder')) return [...conditional.values()].find(row => row.clientAlgoId === params.clientAlgoId);
+      if (path.endsWith('/algoOrder')) return params.algoId ? conditional.get(params.algoId) :
+        [...conditional.values()].find(row => row.clientAlgoId === params.clientAlgoId);
       if (path.endsWith('/symbolConfig')) return [{ symbol, leverage: 5, marginType: 'ISOLATED' }];
     }
     if (method === 'POST' && path.endsWith('/order')) {
@@ -288,6 +289,36 @@ it.each(['BOTH','LONG'] as const)('verifies the quantity-bound pre-entry stop ca
     if(leg==='BOTH') expect(post.reduceOnly).toBe('true');
     else expect(post).not.toHaveProperty('reduceOnly');
   } finally {v.store.close();}
+});
+
+it('checks a one-letter asset against the actual trading perpetual contract', async () => {
+  const fetcher = vi.fn(async () => Response.json({symbols:[{symbol:'OUSDT', quoteAsset:'USDT', marginAsset:'USDT',
+    contractType:'PERPETUAL', status:'TRADING', filters:[
+      {filterType:'LOT_SIZE',stepSize:'1',minQty:'1',maxQty:'1000'},
+      {filterType:'MARKET_LOT_SIZE',stepSize:'1',minQty:'1',maxQty:'1000'}, {filterType:'MIN_NOTIONAL',notional:'5'},
+    ]}]}));
+  expect(await readUsdtMarket('OUSDT', fetcher)).toMatchObject({symbol:'OUSDT',step:'1'});
+  expect(await readUsdtMarket('QUSDT', fetcher)).toBeUndefined();
+});
+
+it.each([true,false])('checks the exact open stop when its individual lookup lags (matching price %s)', async matches => {
+  const v = venue();
+  try {
+    const original = v.request.getMockImplementation()!;
+    v.request.mockImplementation(async (method,path,params) => {
+      if (method === 'GET' && path.endsWith('/algoOrder')) throw new UsdtApiError(400,-2013);
+      const result = await original(method,path,params);
+      if (path.endsWith('/openAlgoOrders') && !matches && Array.isArray(result)) return result.map(row => ({...row,triggerPrice:'0.01'}));
+      return result;
+    });
+    const stop = {id:'veil-pre-sl',type:'STOP_MARKET',price:'0.075',workingType:'CONTRACT_PRICE',quantity:'100',state:'sent'} as const;
+    const placed = v.controls.entryGuard(symbol,'LONG',stop,'place');
+    if (matches) {
+      await placed;
+      await v.controls.entryGuard(symbol,'LONG',stop,'verify');
+    } else await expect(placed).rejects.toThrow('身份或参数待确认');
+    expect(v.request.mock.calls.filter(([method]) => method !== 'GET')).toHaveLength(1);
+  } finally { v.store.close(); }
 });
 
 it('confirms separate close-all stop and quantity-limited mirror on contract price', async () => {

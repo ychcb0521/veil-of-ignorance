@@ -120,7 +120,7 @@ export function createUsdtRequest(credentials: { apiKey: string; secret: Buffer 
 }
 
 export async function readUsdtMarket(symbol: string, fetcher: typeof fetch = fetch): Promise<UsdtMarket | undefined> {
-  if (!/^[A-Z0-9]{2,24}USDT$/.test(symbol)) return;
+  if (!/^[A-Z0-9]{1,24}USDT$/.test(symbol)) return;
   const response = await fetcher(futures + '/fapi/v1/exchangeInfo', { signal: AbortSignal.timeout(9000), redirect: 'error' });
   if (!response.ok) throw new UsdtApiError(response.status);
   const body = await response.json();

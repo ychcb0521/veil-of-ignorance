@@ -4,7 +4,7 @@ import { formatQuantity, quantityUnits, readUsdtMark, UsdtApiError, usdtOrderId,
 import type { openUsdtFollowStore } from './usdt-follow-store.ts';
 
 export const regularOrderPath = '/fapi/v1/order', conditionalOrderPath = '/fapi/v1/algoOrder';
-const symbolPattern = /^[A-Z0-9]{2,24}USDT$/;
+const symbolPattern = /^[A-Z0-9]{1,24}USDT$/;
 const decimal = /^\d{1,20}(?:\.\d{1,18})?$/;
 const positive = (value: unknown): value is string => typeof value === 'string' && decimal.test(value) && Number(value) > 0;
 const validId = (value: unknown) => typeof value === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(value);

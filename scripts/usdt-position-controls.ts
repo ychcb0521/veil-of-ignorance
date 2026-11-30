@@ -17,7 +17,7 @@ const configPath = '/fapi/v1/symbolConfig';
 const leveragePath = '/fapi/v1/leverage';
 const marginPath = '/fapi/v1/positionMargin';
 const numberId = /^\d{1,25}$/;
-const marketSymbol = /^[A-Z0-9]{2,24}USDT$/;
+const marketSymbol = /^[A-Z0-9]{1,24}USDT$/;
 const positiveDecimal = /^\d{1,20}(?:\.\d{1,18})?$/;
 const closingSide = (position: Pick<UsdtPositionTarget, 'direction'>) => position.direction === 'long' ? 'SELL' : 'BUY';
 const matchingLeg = (row: UsdtMirrorPosition, target: Pick<UsdtPositionTarget, 'symbol' | 'positionSide' | 'direction'>) =>
@@ -444,12 +444,29 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
   async function entryGuard(symbol: string, positionSide: 'BOTH' | 'LONG', guard: UsdtEntryGuard, operation: 'place' | 'verify' | 'cancel' | 'inspect'): Promise<void | {id:string;exchangeId:string;quantity:string}> {
     const identity = {clientAlgoId:guard.id};
     if (operation === 'place') {
-      try { await request('POST', algoPath, {symbol, positionSide, side:'SELL', algoType:'CONDITIONAL', type:guard.type,
-        triggerPrice:guard.price, workingType:guard.workingType ?? 'MARK_PRICE', ...(guard.quantity ? {quantity:guard.quantity, ...(positionSide === 'BOTH' ? {reduceOnly:'true'} : {})} : {closePosition:'true'}), ...identity}); }
-      catch (error) { if (definitelyRejected(error)) guard.state = 'retired'; throw error; }
+      try {
+        const ack = await request('POST', algoPath, {symbol, positionSide, side:'SELL', algoType:'CONDITIONAL', type:guard.type,
+          triggerPrice:guard.price, workingType:guard.workingType ?? 'MARK_PRICE', ...(guard.quantity ? {quantity:guard.quantity, ...(positionSide === 'BOTH' ? {reduceOnly:'true'} : {})} : {closePosition:'true'}), ...identity});
+        if (ack?.clientAlgoId === guard.id && ack.symbol === symbol && numberId.test(String(ack.algoId))) guard.exchangeId = String(ack.algoId);
+      } catch (error) {
+        if (definitelyRejected(error)) { guard.state = 'retired'; throw error; }
+        // A lost acknowledgement can still have created this exact stop. Only read from here.
+      }
     }
-    const report = await request('GET', algoPath, identity);
+    const lookup = () => request('GET', algoPath, guard.exchangeId ? {algoId:guard.exchangeId} : identity);
+    let report;
+    try { report = await lookup(); }
+    catch (error) {
+      if (!(error instanceof UsdtApiError && error.code === -2013)) throw error;
+      const active = await request('GET', openAlgoPath, {symbol});
+      report = Array.isArray(active) && active.find(row => row.clientAlgoId === guard.id);
+      if (!report) {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        report = await request('GET', algoPath, identity);
+      }
+    }
     if (!report || report.clientAlgoId !== guard.id || report.symbol !== symbol || report.positionSide !== positionSide ||
+        (guard.exchangeId !== undefined && String(report.algoId) !== guard.exchangeId) ||
         report.side !== 'SELL' || report.orderType !== guard.type || (guard.quantity
           ? report.closePosition === true || Number(report.quantity) !== Number(guard.quantity) || (positionSide === 'BOTH' && report.reduceOnly !== true)
           : report.closePosition !== true) ||

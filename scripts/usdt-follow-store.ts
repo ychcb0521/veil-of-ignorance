@@ -26,6 +26,7 @@ export interface UsdtOrder {
 }
 export interface UsdtEntryGuard {
   id: string;
+  exchangeId?: string;
   type: 'STOP_MARKET' | 'TAKE_PROFIT_MARKET';
   price: string;
   quantity?: string;

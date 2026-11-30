@@ -80,7 +80,7 @@ const json = (res: ServerResponse, status: number, data: unknown) => {
 };
 
 function manualAnchor(value: BinanceManualAnchor, now: number) {
-  if (!value || !/^[A-Z0-9]{2,24}USDT$/.test(value.symbol) ||
+  if (!value || !/^[A-Z0-9]{1,24}USDT$/.test(value.symbol) ||
     (value.positionSide !== 'LONG' && value.positionSide !== 'BOTH') ||
     !Number.isSafeInteger(value.openedAt) || value.openedAt <= 0 || value.openedAt > now + 1000 ||
     typeof value.openingTradeId !== 'string' || !/^\d{1,25}$/.test(value.openingTradeId) ||

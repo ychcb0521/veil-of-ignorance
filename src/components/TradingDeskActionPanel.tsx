@@ -29,7 +29,7 @@ export function TradingDeskActionPanel({ preview, activeSymbol, replayActive, on
   const positionKey = previewKey ?? (positions.length === 1 ? usdtMirrorKey(positions[0]) : undefined);
   const selected = positions.find(position => usdtMirrorKey(position) === positionKey);
   const ticketSymbol = (selected?.symbol ?? preview?.symbol ?? activeSymbol)?.replace(/\//g,'').toUpperCase();
-  const ticket = follow?.orderDesk === 1 && live && ticketSymbol && /^[A-Z0-9]{2,24}USDT$/.test(ticketSymbol) ?
+  const ticket = follow?.orderDesk === 1 && live && ticketSymbol && /^[A-Z0-9]{1,24}USDT$/.test(ticketSymbol) ?
     <UsdtLiveOrderTicket key={follow.owner+':'+ticketSymbol} symbol={ticketSymbol} follow={follow} issue={live.issue}
       refresh={live.retryPositions} legs={positions.filter(row=>row.symbol===ticketSymbol).map(position=>({position,target:usdtLivePositionTarget(position,live)}))}/> : null;
 
