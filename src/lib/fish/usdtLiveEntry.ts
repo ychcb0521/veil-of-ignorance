@@ -2,7 +2,7 @@ export const USDT_ENTRY_MAX_AGE_MS = 120_000;
 export const USDT_EXECUTION_SAFETY = 2 as const;
 export const USDT_EXECUTION_PATH = '/api/usdt-follow/safe';
 
-// A new document cannot claim a capture made by a page that has since closed.
+// Preserve the originating document in the capture record across same-account tab handoffs.
 let pageId: string | undefined;
 export const instantCapturePage = () => pageId ??= crypto.randomUUID();
 

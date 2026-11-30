@@ -179,11 +179,44 @@ it('screens a fresh live capture before overdue work, then processes the backlog
   const view = renderHook(() => useFishScreeningAutomation('fresh-first', true, monitor as never, {config:{enabled:false}} as never));
   await act(async () => {
     view.result.current.enqueue(signal('BACKLOG'), T - 121_000);
-    view.result.current.enqueue(signal('FRESH'), T);
+    view.result.current.enqueue({...signal('FRESH'),instantCapture:{at:T,page:'other-tab'}}, T);
   });
   monitor.running = false;
   await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
   expect(startAutomatic.mock.calls.map(([,source]) => source.symbol)).toEqual(['FRESH','BACKLOG']);
+});
+
+it('lets two ready tabs claim a fresh catch once while the capture tab has no settings', async () => {
+  vi.useFakeTimers({now:T});
+  const owner = 'shared-live-catch', held = new Set<string>();
+  const locks = {request: async (name:string, _options:unknown, run:(lock:object|null)=>Promise<void>) => {
+    if (held.has(name)) return run(null);
+    held.add(name);
+    try { return await run({name}); } finally { held.delete(name); }
+  }};
+  const source = {...signal('NEW'),instantCapture:{at:T,page:'capture-tab'}};
+  const key = 'veil.fish-screening-queue.v1:' + owner + ':instant-job:shared';
+  localStorage.setItem(key, JSON.stringify({key,id:'shared',source,liveCapturedAt:T,instantTrading:true,
+    optionalScreening:true,nextCheckAt:0}));
+  let finish: () => void;
+  const startAutomatic = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+  const monitor = {ready:true,library:{rounds:[],records:[]},startAutomatic};
+  const mount = () => renderHook(() => useFishScreeningAutomation(owner,true,monitor as never,{config:{enabled:false}} as never));
+  const descriptor = Object.getOwnPropertyDescriptor(navigator,'locks');
+  Object.defineProperty(navigator,'locks',{configurable:true,value:locks});
+  try {
+    const first = mount(), second = mount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+    expect(startAutomatic).toHaveBeenCalledTimes(1);
+    expect(startAutomatic).toHaveBeenCalledWith('shared',source,false,expect.any(Function),
+      expect.objectContaining({screeningEnabled:false}),true,T);
+    await act(async () => { finish(); await vi.advanceTimersByTimeAsync(1200); });
+    expect(startAutomatic).toHaveBeenCalledTimes(1);
+    first.unmount(); second.unmount();
+  } finally {
+    if (descriptor) Object.defineProperty(navigator,'locks',descriptor);
+    else Reflect.deleteProperty(navigator,'locks');
+  }
 });
 
 it('freezes direct admission for a new catch without inheriting manual conditions',async()=>{

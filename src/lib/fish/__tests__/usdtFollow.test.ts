@@ -148,7 +148,8 @@ it.each([
   { delay:19_000, recovered:false, expected:1 },
   { delay:120_000, recovered:false, expected:1 },
   { delay:120_001, recovered:false, expected:0 },
-  { delay:19_000, recovered:true, expected:0 },
+  { delay:19_000, recovered:true, expected:1 },
+  { delay:120_001, recovered:true, expected:0 },
 ])('checks first capture at confirmation before sending a current-book limit buy ($delay ms, recovered=$recovered)', async ({delay,recovered,expected})=>{
   const now=Date.now(), detected=now-delay, signalTime=now-520_000;
   const source={id:'hit',symbol,exchange:'binance' as const,timeMs:signalTime,timeLabel:'',fallbackZone:'',

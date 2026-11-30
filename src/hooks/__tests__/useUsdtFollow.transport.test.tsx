@@ -59,6 +59,23 @@ it.each(['historical','expired'] as const)('does not submit a %s admission as a 
   expect(sync().every(command=>command.campaigns.length===0)).toBe(true);
 });
 
+it.each([19_000,120_001])('uses the original capture clock for direct admission from a different tab (%i ms)',async delay => {
+  const caught = T - delay;
+  const {tracking,id} = admission(caught,T);
+  const {record,round} = tracking.admitted[0];
+  record.sample.source.instantCapture = {at:caught,page:'capture-tab'};
+  round.liveConfirmedAt = T;
+  round.directAdmission = true;
+  const view = renderHook(() => useUsdtFollow('fixture',tracking));
+  await waitFor(() => expect(sync().length).toBeGreaterThan(0));
+  if (delay <= USDT_ENTRY_MAX_AGE_MS) {
+    expect(sync().at(-1)?.campaigns).toMatchObject([{id,liveEntry:{capturedAt:caught,confirmedAt:T}}]);
+  } else {
+    expect(sync().every(command => command.campaigns.length === 0)).toBe(true);
+    expect(view.result.current.missedEntries[0]?.issue).toContain('直接入选超过 2 分钟');
+  }
+});
+
 it('keeps synchronizing an executor-confirmed existing position without authorizing a new historical entry',async () => {
   const {tracking,id}=admission(undefined,T-180_000);tracking.admitted[0].round.liveCapturedAt=undefined;
   known=[{id,symbol:'JTOUSDT',state:'tracking'}];renderHook(()=>useUsdtFollow('fixture',tracking));

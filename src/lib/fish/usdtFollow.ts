@@ -6,7 +6,7 @@ import type { FishCdaTracking, ScreenedFishAdmission } from '@/hooks/useFishCdaT
 import type { QualityGroup, QualityResult } from './quality';
 import { INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue } from './instantMonitorSettings';
 import { isLegacyQualityPlan } from './qualityLegacyEngine';
-import { instantCapturePage, timelyCaptureConfirmation, validUsdtLiveEntry, type UsdtLiveEntry } from './usdtLiveEntry';
+import { timelyCaptureConfirmation, validUsdtLiveEntry, type UsdtLiveEntry } from './usdtLiveEntry';
 import type { UsdtFrozenMonitor } from './usdtFrozenMonitor';
 
 export type UsdtFollowAction =
@@ -84,7 +84,7 @@ function followCampaign({ record, round }: ScreenedFishAdmission, tracking: Fish
   const confirmedAt = capture && round.liveConfirmedAt;
   const openAt = confirmedAt ?? input.buyAt;
   const admittedAt = confirmedAt ?? record.updatedAt;
-  const mayOpen = !capture || capture.at === round.liveCapturedAt && capture.page === instantCapturePage()
+  const mayOpen = !capture || capture.at === round.liveCapturedAt && typeof capture.page === 'string' && capture.page.length > 0
     && confirmedAt !== undefined && input.buyAt <= confirmedAt && timelyCaptureConfirmation(capture.at, confirmedAt);
   let liveEntry: UsdtLiveEntry | undefined;
   if (mayOpen && (!input.instantPosition || input.instantPosition.balanceObservedAt) && round.instantTrading && round.liveCapturedAt !== undefined && frozen?.version === INSTANT_TEMPLATE_MONITOR &&
