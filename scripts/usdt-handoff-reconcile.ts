@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { planVersionChanges } from '../src/lib/fish/qualityPlanVersions.ts';
 import { instantPositionInput } from '../src/lib/fish/instantCampaign.ts';
-import { formatQuantity, quantityUnits, type UsdtExchange, type UsdtRequest, type UsdtPositionMode } from './usdt-exchange.ts';
+import { openingLookup, pendingOpening, UnresolvedFlatOpening, formatQuantity, quantityUnits, type UsdtExchange, type UsdtRequest, type UsdtPositionMode } from './usdt-exchange.ts';
 import type { openUsdtFollowStore } from './usdt-follow-store.ts';
 import { handoffHash } from './usdt-handoff.ts';
 
@@ -85,6 +85,8 @@ export async function reconcileUsdtHandoff(store: Store, exchange: UsdtExchange,
     if (value.steps?.some((step: Row) => !step.state && !step.retired)) fail('存在尚未完成的多步实盘操作');
   }
   for (const row of active) {
+    if (pendingOpening(row, owner) && ![...before.positions, ...before.regular, ...before.algo]
+      .some(item => item.symbol === row.campaign.source.symbol)) continue; // Verified again by original ID below.
     const frozen = row.campaign.frozenMonitor;
     const monitor = row.managed?.monitor ?? frozen?.admission?.round.instantMonitor;
     if (!monitor?.plan?.frozenVersions?.length || planVersionChanges(monitor.plan).length) fail('持仓缺少原冻结模板或原执行版本');
@@ -129,7 +131,14 @@ export async function reconcileUsdtHandoff(store: Store, exchange: UsdtExchange,
       const side = row.managed?.anchor.positionSide ?? (identity.mode === 'hedge' ? 'LONG' : 'BOTH');
       for (const order of Object.values(row.orders)) {
         if (!order.terminal) {
-          const report = await exchange.order(market, identity.mode, order, false);
+          let report;
+          try { report = await exchange.order(market, identity.mode, openingLookup(row, order), false); }
+          catch (error) {
+            if (error instanceof UnresolvedFlatOpening && pendingOpening(row, owner) &&
+              ![...before.positions, ...before.regular, ...before.algo].some(item => item.symbol === s)) continue;
+            throw error;
+          }
+          if (pendingOpening(row, owner)) fail('原委托状态已变化，请重新核验');
           if (!report || report.terminal || report.exchangeId !== order.exchangeId ||
             handoffHash(report.fills) !== handoffHash(order.fills ?? [])) fail('未决订单尚未稳定，原编号需继续核对');
         }

@@ -10,7 +10,7 @@ import { openUsdtFollowStore, type UsdtCampaignLedger } from '../../../../script
 import { createUsdtHandoff, handoffHash } from '../../../../scripts/usdt-handoff';
 import { createUsdtHandoffService } from '../../../../scripts/usdt-handoff-service';
 import { reconcileUsdtHandoff, readOnlyUsdtRequest } from '../../../../scripts/usdt-handoff-reconcile';
-import { createUsdtRequest, createUsdtExchange } from '../../../../scripts/usdt-exchange';
+import { UnresolvedFlatOpening, usdtOrderId, createUsdtRequest, createUsdtExchange } from '../../../../scripts/usdt-exchange';
 import { createUsdtFollower } from '../../../../scripts/usdt-follow-engine';
 import { serveUsdtFollower } from '../../../../scripts/usdt-follow-server';
 import { freezeQualityPlan } from '../qualityPlanVersions';
@@ -132,6 +132,28 @@ it('在时间接口 await 期间冻结，最终签名发送前再次拦截所有
   await expect(pending).rejects.toThrow('frozen');expect(fetcher).toHaveBeenCalledTimes(1);
   await expect(readOnlyUsdtRequest(request)('DELETE','/fapi/v1/order')).rejects.toThrow(/只允许读取/);
 });
+it('空仓旧首单可保留原编号跨重启核对；遇到新仓或接口故障拒绝交接', async () => {
+  const s = makeStore(), original = row(), v = venue();
+  delete original.managed;
+  original.status.state = 'blocked';
+  const id = usdtOrderId(owner, original.campaign.id, 'open');
+  original.orders = {open:{id,side:'BUY',quantity:'10',terminal:false}};
+  s.save(original);
+  v.setPositions([]);
+  v.exchange.order.mockRejectedValue(new UnresolvedFlatOpening('待核对'));
+  const runner = createUsdtFollower(s, v.exchange, owner, 'hedge', now);
+  await runner.reconcileForHandoff();
+  await reconcileUsdtHandoff(s,v.exchange,v.read,owner);
+  await runner.tick(now);
+  expect(s.readAll()[0].orders).toEqual(original.orders);
+  for (const call of v.exchange.order.mock.calls as unknown as any[][])
+    expect(call.slice(2)).toEqual([{...original.orders.open,sentAt:original.campaign.actions[0].at}, false]);
+  v.exchange.order.mockRejectedValue(Error('timeout'));
+  await expect(reconcileUsdtHandoff(s,v.exchange,v.read,owner)).rejects.toThrow('timeout');
+  v.setPositions([{symbol,positionSide:'LONG',positionAmt:'1',entryPrice:'10'}]);
+  await expect(reconcileUsdtHandoff(s,v.exchange,v.read,owner)).rejects.toThrow();
+});
+
 it('逐笔成交、账户、余仓、挂单、冻结版本及配置完整核对后仍只读',async()=>{
   const s=makeStore(),original=row();s.save(original);const v=venue(),e=await reconcileUsdtHandoff(s,v.exchange,v.read,owner);
   expect(e.account).toBe(fingerprint);expect(e.cursors[symbol]).toBe('1');

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { independentEntryStop, persistentStaticStopPct } from '../src/lib/fish/qualityStaticDrawdownSell.ts';
 import type { createUsdtPositionControls } from './usdt-position-controls.ts';
 import { deskOrderParameters } from './usdt-order-desk.ts';
-import { usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
+import { openingLookup, pendingOpening, UnresolvedFlatOpening, usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
 import { openUsdtFollowStore, type UsdtCampaignLedger, type UsdtEntryGuard, type UsdtOrder } from './usdt-follow-store.ts';
 import type { UsdtFollowAction, UsdtFollowCampaign } from '../src/lib/fish/usdtFollow.ts';
 import { BINANCE_MANUAL_MONITOR_VERSION, MANAGED_MINUTE, binanceManualId, initialBinanceManualCheckpoint, type BinanceManualAnchor, type BinanceManualDecision, type BinanceManualPosition } from '../src/lib/fish/binanceManualMonitor.ts';
@@ -516,7 +516,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (existing) {
       const [key, order] = existing;
       const canCheckExit = closing && order.side === 'BUY' && current.held > 0;
-      const report = await exchange.order(market, mode, order, false).catch(async error => {
+      const report = await exchange.order(market, mode, openingLookup(row, order), false).catch(async error => {
         if (!canCheckExit) {
           if (order.fixedExit && order.fills?.length) await checkStop(row, market);
           throw error;
@@ -879,7 +879,12 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         if (!market) throw Error('交接缺少原合约规格');
         for (const [key, order] of Object.entries(row.orders)) {
           if (order.terminal) continue;
-          const report = await exchange.order(market, mode, order, false);
+          let report;
+          try { report = await exchange.order(market, mode, openingLookup(row, order), false); }
+          catch (error) {
+            if (error instanceof UnresolvedFlatOpening && pendingOpening(row, owner)) continue;
+            throw error;
+          }
           if (!report) throw Error('未决订单尚未查明，交接保持冻结，禁止换编号补单');
           applyReport(row, key, market, report);
         }
@@ -926,7 +931,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
             row.status.state = 'blocked';
             row.status.issue = error instanceof Error ? error.message : '币安同步暂不可用';
             write(row);
-            cooldown.set(row.campaign.id, Date.now() + 3000);
+            cooldown.set(row.campaign.id, Date.now() + (error instanceof UnresolvedFlatOpening ? 60_000 : 3000));
           }
           if (rows.get(row.campaign.id)?.status.state === 'closed') {
             await protection?.cleanup(row.campaign.source.symbol).catch(() => undefined);

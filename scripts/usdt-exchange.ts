@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import type { UsdtFill, UsdtOrder } from './usdt-follow-store.ts';
+import type { UsdtCampaignLedger, UsdtFill, UsdtOrder } from './usdt-follow-store.ts';
 
 const spot = 'https://api.binance.com';
 const futures = 'https://fapi.binance.com';
@@ -39,6 +39,22 @@ export const definitelyRejected = (error: unknown) => error instanceof UsdtApiEr
 export const USDT_MISSING_ORDER_MS = 60_000;
 export const usdtOrderId = (owner: string, campaign: string, action: string) =>
   'veil-' + createHash('sha256').update(JSON.stringify([owner, campaign, action])).digest('hex').slice(0, 30);
+
+/** The original ID remains unresolved after a successful read-only check of position and trade history. */
+export class UnresolvedFlatOpening extends Error {}
+
+export function pendingOpening(row: UsdtCampaignLedger, owner: string) {
+  const open = row.orders.open;
+  return row.status.state === 'blocked' && !row.managed && !row.nativeStop && !Object.keys(row.entryGuards ?? {}).length &&
+    Object.keys(row.orders).length === 1 && open?.side === 'BUY' && open.terminal === false &&
+    !open.exchangeId && !open.fills?.length && open.id === usdtOrderId(owner, row.campaign.id, 'open') &&
+    row.campaign.actions[0]?.action === 'open' && Number.isSafeInteger(row.campaign.actions[0].at) && row.campaign.actions[0].at > 0;
+}
+
+export function openingLookup(row: UsdtCampaignLedger, order: UsdtOrder) {
+  return order === row.orders.open && !order.exchangeId && !order.fills?.length && order.sentAt === undefined
+    ? { ...order, sentAt: row.campaign.actions[0].at } : order;
+}
 
 const quantityText = /^\d+(?:\.\d+)?$/;
 export function quantityUnits(raw: string, step: string) {
@@ -275,6 +291,9 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
                 }
               }
             }
+            if (!report && order.side === 'BUY' && !Number(actual?.positionAmt ?? 0) &&
+              !executions.length && history.length < 1000 && !order.exchangeId && !order.fills?.length)
+              throw new UnresolvedFlatOpening('原委托仍待核对，币安仓位 0，同期逐笔成交 0 笔，尚无法归属原订单');
             if (!report) throw Error('原委托仍待核对，币安仓位 ' + (actual?.positionAmt ?? '0') +
               '，同期逐笔成交 ' + executions.length + ' 笔，尚无法归属原订单');
             if (Number(report.executedQty) === 0 && (order.heldBefore === undefined ||
