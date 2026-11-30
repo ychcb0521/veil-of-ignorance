@@ -3,7 +3,7 @@ import { FishUsdtPositions } from './FishUsdtPositions';
 import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import type {QualityTemplateName} from '@/lib/fish/qualityTemplateNames';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, BookOpen, BriefcaseBusiness, ChevronRight, Clock3, Filter, List, Pause, Pickaxe, Play, Plug, Settings2, SlidersHorizontal, Zap } from 'lucide-react';
+import { ArrowLeft, BriefcaseBusiness, ChevronRight, Clock3, Filter, Pause, Pickaxe, Play, Plug, Settings2, SlidersHorizontal, Zap } from 'lucide-react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
 import { instantMonitorTemplateIssue, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
@@ -247,23 +247,9 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
             {follow.paused ? '开仓和加仓已暂停，已有仓位继续减仓和平仓。' : '请更新本机执行端。开仓和加仓暂缓，已有仓位可继续减仓和平仓。'}
           </p>}
           {!follow.connected && follow.issue && <p role="status" className="break-words px-2.5 py-2 leading-5 text-destructive">{follow.issue}</p>}
-          {!!follow.entryReports?.length && <details className="group">
-            <summary className={liveSummary}>
-              <List aria-hidden className="size-3.5 text-muted-foreground"/>实盘跟随回报
-              <span className="text-[11px] tabular-nums text-muted-foreground">{follow.entryReports.length}</span>
-              <ChevronRight aria-hidden className={detailArrow}/>
-            </summary>
-            <ul className="mx-2.5 mb-2 max-h-36 divide-y overflow-auto rounded-md bg-muted/50 px-2.5">{follow.entryReports.map(row =>
-              <li key={row.id} className="break-words py-2 leading-5"><span className="font-medium">{row.symbol}</span> · {row.issue}
-                {row.orderId && <span className="block break-all text-[11px] text-muted-foreground">订单 {row.orderId}</span>}</li>)}</ul>
-          </details>}
           <button type="button" onClick={() => setSettingsView('missed')} className={settingsItem}>
             <Clock3 aria-hidden className="size-3.5 text-muted-foreground"/>最近未触发实盘<ChevronRight aria-hidden className={detailArrow}/>
           </button>
-          <details className="group">
-            <summary className={liveSummary}><BookOpen aria-hidden className="size-3.5 text-muted-foreground"/>跟随规则<ChevronRight aria-hidden className={detailArrow}/></summary>
-            <p className="px-2.5 pb-2 leading-5 text-muted-foreground">新鱼入选后，按币安可用余额、保证金比例和杠杆计算首仓。买后模板负责持仓监测。币安手动仓位须逐笔确认托管。</p>
-          </details>
           <details open={!follow.connected} className="group">
             <summary className={liveSummary}><Plug aria-hidden className="size-3.5 text-muted-foreground"/>本机配对<ChevronRight aria-hidden className={detailArrow}/></summary>
             <div className="space-y-2 px-2.5 pb-2 pt-1">

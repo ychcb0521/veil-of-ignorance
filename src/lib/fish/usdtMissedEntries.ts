@@ -15,7 +15,7 @@ function solution(issue: string) {
   if (issue.includes('直接入选超过 2 分钟')) return '核对首次捕到、开始处理和直接入选的时间，以及即时交易页面的仓位设置和执行器连接。';
   if (/超过 2 分钟|过时|时限|已失效/.test(issue)) return '对照捕捞、筛选确认及平仓时间，检查页面与执行器连接，等待新的有效信号。';
   if (/超时|timeout|网络/i.test(issue)) return '检查本机执行器到币安的网络连接，按原记录核对回报。';
-  return '在实盘跟随回报中查看该战役详情，按原订单号或信号时间核对执行器与币安记录。';
+  return '按原订单号或信号时间，核对本机执行器账本和币安订单记录。';
 }
 
 export function recentMissedEntries(reports: Report[], statuses: UsdtFollowStatus[], campaigns: UsdtFollowCampaign[]): MissedEntry[] {
