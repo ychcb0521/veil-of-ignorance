@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
+import { formatAmount, formatPrice, formatUSDT } from '@/lib/formatters';
 import { formatUTC8 } from '@/lib/timeFormat';
 import {
   usdtMirrorKey, usdtMirrorRevision, usdtPositionDecimal, usdtPositionQuantityUnit, usdtPositionValue, usdtSettlementAsset,
@@ -55,7 +56,9 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
   const inRouter = useInRouterContext();
   const asset = usdtSettlementAsset(position.symbol);
   const unit = usdtPositionQuantityUnit(position.symbol);
-  const quantity = usdtPositionDecimal(position.quantity);
+  const quantity = formatAmount(position.quantity);
+  const entryPrice = formatPrice(position.entryPrice, position.symbol);
+  const markPrice = formatPrice(position.markPrice, position.symbol);
   const {history,campaign} = liveCampaignFor(position,live);
   const openedAt = history?.openedAt ?? campaign?.openedAt;
   const campaignId = campaign && usdtLiveCampaignId(campaign);
@@ -105,24 +108,23 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
   const mode = position.marginMode === 'isolated' ? '逐仓' : position.marginMode === 'cross' ? '全仓' : undefined;
   const long=position.direction==='long';
   const protection=(kind:'tp'|'sl')=>[...new Set(position.protectionOrders?.filter(order=>order.kind===kind)
-    .map(order=>usdtPositionDecimal(order.triggerPrice))??[])].join(' / ')||undefined;
+    .map(order=>formatPrice(order.triggerPrice, position.symbol))??[])].join(' / ')||undefined;
   const renderRow=(actions?:LivePositionControls)=><PositionTableRow long={long} testId="usdt-live-position" label={position.symbol+' 实盘持仓'} cells={{
     symbol:<PositionContract symbol={position.symbol} leverage={position.leverage} long={long} onOpen={onOpenChart}
       onLeverage={actions?.onLeverage} badge={<span className="text-primary">币安实盘</span>}/>,
     quantity:<PositionNumber value={quantity+' '+unit} tone={long?'text-trading-green':'text-trading-red'}/>,
-    entry:<PositionNumber value={usdtPositionDecimal(position.entryPrice)}/>,
-    breakeven:<PositionNumber value={positive(position.breakEvenPrice)??'—'} title="币安返回的损益两平价"/>,
-    mark:<PositionNumber value={usdtPositionDecimal(position.markPrice)}/>,
-    liquidation:<PositionNumber value={positive(position.liquidationPrice)??'—'} tone="text-trading-red"/>,
+    entry:<PositionNumber value={entryPrice}/>,
+    breakeven:<PositionNumber value={positive(position.breakEvenPrice) ? formatPrice(position.breakEvenPrice, position.symbol) : '—'} title="币安返回的损益两平价"/>,
+    mark:<PositionNumber value={markPrice}/>,
+    liquidation:<PositionNumber value={positive(position.liquidationPrice) ? formatPrice(position.liquidationPrice, position.symbol) : '—'} tone="text-trading-red"/>,
     ratio:<PositionNumber value={ratio==null?'—':ratio.toFixed(2)+'%'}
       title={ratio==null?'暂无计算所需的保证金余额':'维持保证金 ÷ 逐仓保证金余额'}/>,
     margin:<div className="flex items-center gap-1">
-      <div><PositionNumber value={margin?margin+' '+asset:'—'}/>{mode&&<div className="text-muted-foreground">（{mode}）</div>}</div>
+      <div><PositionNumber value={margin?formatUSDT(margin)+' '+asset:'—'}/>{mode&&<div className="text-muted-foreground">（{mode}）</div>}</div>
       {actions?.margin}
     </div>,
-    pnl:<PositionPnl pnl={pnl} roe={initialMargin>0?pnl/initialMargin*100:null} asset={asset}
-      pnlText={pnl===0?'0':(pnl>0?'+':'')+usdtPositionDecimal(position.unrealizedPnl)}/>,
-    close:actions?.market??<PositionMarketClose marketOnly mark={usdtPositionDecimal(position.markPrice)} quantity={quantity}/>,
+    pnl:<PositionPnl pnl={pnl} roe={initialMargin>0?pnl/initialMargin*100:null} asset={asset}/>,
+    close:actions?.market??<PositionMarketClose marketOnly mark={markPrice} quantity={quantity}/>,
     protection:<PositionProtectionPrices tp={protection('tp')} sl={protection('sl')}>{actions?.editProtection}</PositionProtectionPrices>,
     addProtection:actions?.addProtection??<PositionProtectionButton/>,
     details:<div title={`名义仓位 ${notional} ${asset}`}>
@@ -151,12 +153,11 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
       </div>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
         <dt className="text-muted-foreground">持仓数量</dt><dd className="text-right font-mono">{quantity} {unit}</dd>
-        <dt className="text-muted-foreground">开仓均价</dt><dd className="text-right font-mono">{usdtPositionDecimal(position.entryPrice)}</dd>
-        <dt className="text-muted-foreground">标记价格</dt><dd className="text-right font-mono">{usdtPositionDecimal(position.markPrice)}</dd>
-        <dt className="text-muted-foreground">保证金</dt><dd className="text-right font-mono">{margin ? margin + ' ' + asset : '—'}</dd>
+        <dt className="text-muted-foreground">开仓均价</dt><dd className="text-right font-mono">{entryPrice}</dd>
+        <dt className="text-muted-foreground">标记价格</dt><dd className="text-right font-mono">{markPrice}</dd>
+        <dt className="text-muted-foreground">保证金</dt><dd className="text-right font-mono">{margin ? formatUSDT(margin) + ' ' + asset : '—'}</dd>
         <dt className="text-muted-foreground">盈亏（回报率）</dt>
-        <dd className="text-right"><PositionPnl pnl={pnl} roe={initialMargin > 0 ? pnl / initialMargin * 100 : null} asset={asset}
-          pnlText={pnl > 0 ? '+' + usdtPositionDecimal(position.unrealizedPnl) : usdtPositionDecimal(position.unrealizedPnl)} /></dd>
+        <dd className="text-right"><PositionPnl pnl={pnl} roe={initialMargin > 0 ? pnl / initialMargin * 100 : null} asset={asset} /></dd>
         <dt className="text-muted-foreground">止盈 / 止损</dt>
         <dd className="flex justify-end"><PositionProtectionPrices tp={protection('tp')} sl={protection('sl')} /></dd>
       </dl>

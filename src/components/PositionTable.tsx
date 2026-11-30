@@ -63,12 +63,12 @@ export function PositionContract({symbol,leverage,long,badge,onOpen,onLeverage}:
   </div>;
 }
 
-export function PositionPnl({pnl,roe,asset='USDT',pnlText}:{
-  pnl:number|null;roe:number|null;asset?:string;pnlText?:string;
+export function PositionPnl({pnl,roe,asset='USDT'}:{
+  pnl:number|null;roe:number|null;asset?:string;
 }) {
   const tone = pnl==null?'text-muted-foreground':pnl>=0?'text-trading-green':'text-trading-red';
   return <div className={`space-y-0.5 font-mono tabular-nums ${tone}`}>
-    <div>{pnl==null?'—':(pnlText??formatSignedUSDT(pnl))+' '+asset}</div>
+    <div>{pnl==null?'—':formatSignedUSDT(pnl)+' '+asset}</div>
     <div>{roe==null?'—':(roe>=0?'+':'')+roe.toFixed(2)+'%'}</div>
   </div>;
 }

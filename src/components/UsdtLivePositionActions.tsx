@@ -2,7 +2,7 @@ import {useRef,useState,type ReactNode} from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
-import { formatPrice, getPriceDecimals } from '@/lib/formatters';
+import { formatAmount, formatPrice, getPriceDecimals } from '@/lib/formatters';
 import { USDT_MARKET_EXIT_ORDER, type UsdtPositionAction, type UsdtPositionControlRequest, type UsdtPositionTarget, type UsdtProtectionOrder } from '@/lib/fish/usdtPositionControls';
 import { usdtPositionDecimal, usdtPositionQuantityUnit, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
 import type { Position } from '@/types/trading';
@@ -134,8 +134,8 @@ export function UsdtLivePositionActions({position,target,targetIssue,control,ref
     </Dialog>}
   </>;
   return children({
-    market:<PositionMarketClose marketOnly disabled={disabled} mark={usdtPositionDecimal(position.markPrice)}
-      quantity={usdtPositionDecimal(position.quantity)} onClick={()=>open('close')}/>,
+    market:<PositionMarketClose marketOnly disabled={disabled} mark={formatPrice(position.markPrice, position.symbol)}
+      quantity={formatAmount(position.quantity)} onClick={()=>open('close')}/>,
     margin:position.marginMode==='isolated'&&<PositionEditButton label="调整保证金" disabled={disabled} onClick={()=>open('margin')}/>,
     addProtection:<PositionProtectionButton disabled={disabled||!protectionReady} onClick={()=>open('protect')}/>,
     editProtection:<PositionEditButton label="编辑仓位止盈止损" disabled={disabled||!protectionReady} onClick={()=>open('protect')}/>,

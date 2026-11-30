@@ -39,17 +39,20 @@ it('shows and clears real exchange positions in both views with one shared read 
   expect(fish.getByRole('button',{name:/币安实盘持仓/})).toHaveAttribute('aria-expanded','false');
   expect(table.getByRole('button',{name:'仓位(0)'})).toBeVisible();
   const short:UsdtMirrorPosition={...position,positionSide:'SHORT',direction:'short',quantity:'21.005',unrealizedPnl:'-0.001'};
-  positions = [position, short];
+  positions = [{...position, marginMode:'isolated', isolatedWallet:'10.39770284', positionInitialMargin:'1'}, short];
   fireEvent(document, new Event('visibilitychange'));
   expect(await table.findByRole('button',{name:'仓位(2)'})).toBeVisible();
   await waitFor(() => expect(fish.getByRole('button',{name:/币安实盘持仓/})).toHaveAttribute('aria-expanded','true'));
   expect(fish.getByText('数量 100 BEAT')).toBeVisible();
   expect(fish.getAllByText('均价 0.0822712')).toHaveLength(2);
-  expect(table.getByText('100 BEAT')).toBeVisible();
-  expect(table.getByText('21.005 BEAT')).toBeVisible();
+  expect(table.getByText('100.0000 BEAT')).toBeVisible();
+  expect(table.getByText('21.0050 BEAT')).toBeVisible();
   expect(table.getByTitle('名义仓位 8.236 USDT')).toBeVisible();
-  expect(table.getAllByRole('cell', {name:'开仓价格'}).map(cell=>cell.textContent)).toEqual(['0.0822712','0.0822712']);
-  expect(table.getByText('-0.001 USDT')).toBeVisible();
+  expect(table.getAllByRole('cell', {name:'开仓价格'}).map(cell=>cell.textContent)).toEqual(['0.082271','0.082271']);
+  expect(table.getByText('-0.00 USDT')).toBeVisible();
+  expect(table.getByText('10.40 USDT')).toBeVisible();
+  expect(table.getByText('+0.01 USDT')).toBeVisible();
+  expect(table.getByText('+0.89%')).toBeVisible();
   fireEvent.click(table.getAllByRole('button', {name:'BEATUSDT'})[0]);
   expect(openChart).toHaveBeenCalledWith('BEATUSDT', undefined, 'BEATUSDT:LONG');
   expect(table.queryByRole('region',{name:'币安实盘持仓'})).not.toBeInTheDocument();
@@ -58,7 +61,7 @@ it('shows and clears real exchange positions in both views with one shared read 
   expect(readPositionHistory).toHaveBeenCalledTimes(2);
   expect(table.queryByRole('button',{name:'一键平仓'})).not.toBeInTheDocument();
   fireEvent.click(table.getByRole('checkbox',{name:'隐藏其他合约'}));
-  expect(table.queryByText('100 BEAT')).not.toBeInTheDocument();
+  expect(table.queryByText('100.0000 BEAT')).not.toBeInTheDocument();
   expect(fish.getByText('数量 100 BEAT')).toBeVisible();
   fireEvent.click(table.getByRole('checkbox',{name:'隐藏其他合约'}));
   positions = [];
@@ -89,7 +92,7 @@ it('shows the single real position on the right before replay and keeps simulati
 
   const { rerender } = render(right(false));
   const panel = screen.getByRole('region', { name: '币安实盘仓位管理' });
-  expect(panel).toHaveTextContent('100 BEAT');
+  expect(panel).toHaveTextContent('100.0000 BEAT');
   expect(manage).toHaveBeenLastCalledWith('BEATUSDT:LONG');
   fireEvent.click(screen.getByRole('button', { name: '查看盘面' }));
   expect(open).toHaveBeenCalledWith('BEATUSDT', 'BEATUSDT:LONG');
