@@ -1,4 +1,4 @@
-import { ATR_PRICE_PCT_DEF } from '@/lib/deepDig/features';
+import { ADX_DEF, ATR_PRICE_PCT_DEF } from '@/lib/deepDig/features';
 import {it,expect,afterEach} from 'vitest';
 import {render,screen,fireEvent,cleanup} from '@testing-library/react';
 import {useState} from 'react';
@@ -9,7 +9,7 @@ afterEach(cleanup);
 it.each([false,true])('saves and restores two independent algorithm vetoes with custom periods (screening=%s)',entry=>{
  function Editor(){
   const [draft,setDraft]=useState(()=>vetoDraftOf());
-  return <><FishQualityEntryVetoEditor entry={entry} definitions={[ATR_PRICE_PCT_DEF]} draft={draft} setDraft={setDraft}/>
+  return <><FishQualityEntryVetoEditor entry={entry} definitions={[ATR_PRICE_PCT_DEF, ADX_DEF]} draft={draft} setDraft={setDraft}/>
    <button onClick={()=>setDraft(vetoDraftOf(JSON.parse(JSON.stringify(parseAdditionVetoDraft(draft)))))}>重新载入</button></>;
  }
  render(<Editor/>);
@@ -19,7 +19,10 @@ it.each([false,true])('saves and restores two independent algorithm vetoes with 
  fireEvent.change(screen.getByLabelText('算法否决 1 比较方式'),{target:{value:'<'}});
  fireEvent.change(screen.getByLabelText('算法否决 1 K 线周期'),{target:{value:'15m'}});
  fireEvent.change(screen.getByLabelText('算法否决 1 ATR 周期（根）'),{target:{value:'7'}});
- fireEvent.change(add,{target:{value:'atr-price-pct-v1:ATRP'}});
+ fireEvent.change(add,{target:{value:'adx-v1:ADX'}});
+ expect(screen.getByLabelText('算法否决 2 K 线周期')).toHaveValue('5m');
+ fireEvent.change(screen.getByLabelText('算法否决 2 K 线周期'),{target:{value:'1h'}});
+ fireEvent.change(screen.getByLabelText('算法否决 2 ADX 周期（根）'),{target:{value:'21'}});
  fireEvent.change(screen.getByLabelText('算法否决 2 阈值'),{target:{value:'6'}});
  fireEvent.click(screen.getByLabelText('启用算法否决 2'));
  fireEvent.click(screen.getByText('重新载入'));
@@ -29,6 +32,8 @@ it.each([false,true])('saves and restores two independent algorithm vetoes with 
  expect(screen.getByLabelText('算法否决 1 比较方式')).toHaveValue('<');
  expect(screen.getByLabelText('启用算法否决 2')).not.toBeChecked();
  expect(screen.getByLabelText('算法否决 2 阈值')).toHaveValue(6);
+ expect(screen.getByLabelText('算法否决 2 K 线周期')).toHaveValue('1h');
+ expect(screen.getByLabelText('算法否决 2 ADX 周期（根）')).toHaveValue(21);
 });
 it.each([false,true])('exposes every registered veto independently in entry=%s without mutating the source',entry=>{
  const original=vetoDraftOf(),before=JSON.stringify(original);

@@ -84,7 +84,10 @@ function convergenceHistory(program: Program,params: Record<string,number>,minut
     else if(n.name==='beta')extra=hours(2)-1;
     else if(n.name==='retain')extra=(n.args.length===6?Math.max(1,Math.ceil(48*60/minutes)):hours(4,48))-1;
     else if(n.name==='ema')extra=32*hours(1);
-    else if(n.name==='atr'){const size=arg(3);extra=size+(size===1?0:Math.ceil(32*-Math.LN2/Math.log1p(-1/size)));}
+    else if(n.name==='atr'||n.name==='adx'){
+      const size=arg(3), warm=size+(size===1?0:Math.ceil(32*-Math.LN2/Math.log1p(-1/size)));
+      extra=n.name==='adx'?2*warm-1:warm;
+    }
     else if(n.name==='ctba')extra=Math.max(arg(7),5*arg(9),arg(10))+1;
     else if(n.name==='mbiz')extra=5*arg(1);
     if(!Number.isFinite(extra))throw new Error(`${n.name} 的窗口或平滑参数必须是固定的有限数字`);

@@ -1125,6 +1125,13 @@ export const BSS_COMPONENT_FEATURES = [
     chartCore: core, definition, formula: formula + '\n' + core + ' = ' + core };
 });
 
+export const ADX_DEF: DeepDigFeatureDef = {
+  id: 'adx-v1', name: '平均趋向指数 ADX', short: 'ADX', chartCore: 'ADX',
+  definition: '以 Wilder 平滑衡量趋势强度，取值 0–100。默认使用 5 分钟 K 线和 14 根周期。',
+  formula: appendResearchAverages('ADX = adx(H, L, C, 14)', new Set(['ADX']), {core:'ADX', avg:'avg_ADX', avg2:'avg_ADX_2'}) + '\nADX = ADX', interval: '5m', scale: 1, unit: '', source: 'campaigns',
+  groupVars: 2, positive: DEFAULT_POSITIVE, control: DEFAULT_CONTROL, builtin: true,
+};
+
 export const ATR_PRICE_PCT_DEF: DeepDigFeatureDef = {
   id: 'atr-price-pct-v1', name: '真实波动率占现价（%）', short: '真实波动率占现价（%）',
   definition: '所选 K 线周期的 Wilder ATR 除以计算时点的价格，乘以 100。默认取 14 根 K 线。',
@@ -1133,7 +1140,7 @@ export const ATR_PRICE_PCT_DEF: DeepDigFeatureDef = {
   positive: DEFAULT_POSITIVE, control: DEFAULT_CONTROL, builtin: true,
 };
 
-export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES];
+export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF];
 
 /** 新增特征值的模板。 */
 export function newFeatureTemplate(now: number): DeepDigFeatureDef {
