@@ -1,3 +1,4 @@
+import { useFishDeviceRole } from '@/lib/fish/deviceRoles';
 import { FishUsdtPositions } from './FishUsdtPositions';
 import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import type {QualityTemplateName} from '@/lib/fish/qualityTemplateNames';
@@ -109,6 +110,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   const instant = useScreenedInstantPositions();
   const follow = instant?.usdtFollow;
+  const tradeRole = useFishDeviceRole(follow?.owner,'trade');
   const live = instant?.usdtLive;
   const [pairCode, setPairCode] = useState('');
   const [pairIssue, setPairIssue] = useState('');
@@ -186,6 +188,13 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         className={settingsView === 'missed' ? 'w-[36rem] max-w-[calc(100vw-24px)] p-3' : settingsView === 'live' ? 'w-80 max-w-[calc(100vw-24px)] p-3' : 'w-36 p-1'}
         onCloseAutoFocus={event => { if (settingsDialog) event.preventDefault(); }}>
         {settingsView === 'menu' && <>
+          {follow?.owner && <label className={settingsItem}>
+            <input type="checkbox" checked={tradeRole.enabled} onChange={e=>tradeRole.setEnabled(e.target.checked)}/>
+            开启本机即时交易
+          </label>}
+          {follow?.owner && <p className="px-2 py-1 text-[10px] text-muted-foreground">
+            {automatic?.deviceStatus || (tradeRole.enabled ? '本机处理新信号' : '已停止接收新信号')}。已有仓位继续按原方案管理。
+          </p>}
           <button type="button" className={settingsItem} disabled={!state.preEntry || !automatic?.saveSettings}
             title={automatic?.settings?.screeningEnabled === false ? '未启用买前筛选' : automatic?.settings?.plans[0]?.label ?? '未启用买前筛选'} onClick={() => setSettingsView('before')}>
             <Settings2 aria-hidden className="h-3 w-3"/>买前设置

@@ -129,7 +129,7 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
     return persist(job.key, value);
   }, [queue, publish, persist]);
 
-  const enqueue = useCallback((source: TradeSignal, liveCapturedAt?: number) => {
+  const enqueueSaved = useCallback((source: TradeSignal, liveCapturedAt?: number) => {
     if (!owner) return;
     const identity = encodeURIComponent(signalDedupKey(source));
     const legacyKey = prefix + 'job:' + identity;
@@ -139,16 +139,23 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       optionalScreening:true, settings, instantTrading: true,
       ...(liveCapturedAt !== undefined ? { liveCapturedAt } : {}) };
     const add = async () => {
-      if (queue.entries.has(legacyKey) || queue.entries.has(instantKey)) return;
-      if (readLocalScreeningValue(legacyKey) || readLocalScreeningValue(instantKey)) return;
+      for (const key of [legacyKey,instantKey]) {
+        const pending = queue.pendingWrites.get(key);
+        if (pending) return queue.tails.get(key) ?? persist(key,pending);
+        if (queue.entries.has(key) || readLocalScreeningValue(key)) return true;
+      }
       const prior = typeof indexedDB === 'undefined' ? [] : await Promise.all([readScreeningValue(legacyKey), readScreeningValue(instantKey)]);
-      if (prior.some(Boolean) || queue.entries.has(instantKey)) return;
-      await save(job);
+      if (prior.some(Boolean) || queue.entries.has(instantKey)) return true;
+      return save(job);
     };
     const lock = navigator.locks;
     const added = lock ? lock.request(instantKey + ':enqueue', add).catch(add) : add();
-    void added.then(() => { if (currentQueue.current === queue) wake.current?.(); });
-  }, [owner, prefix, queue, save]);
+    return added.then(saved => {
+      if (currentQueue.current === queue) wake.current?.();
+      if (!saved) throw Error('本机待处理队列尚未保存');
+    });
+  }, [owner, prefix, queue, save, persist]);
+  const enqueue = useCallback((source: TradeSignal, at?: number) => { void enqueueSaved(source,at)?.catch(() => undefined); },[enqueueSaved]);
 
   const setAutoPaused = useCallback((value: boolean) => {
     if (!pauseKey) return;
@@ -416,6 +423,6 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       waitingReason = monitor?.missingCheckpoint ? '正在恢复该信号的原始筛选进度' : '正在恢复待处理信号的原始条件';
     }
   }
-  return { enqueue, paused, setAutoPaused, pending, directPending, needsHistory, waitingReason, screeningPending, awaitingMail: jobs.length - pending, storageIssue,
+  return { enqueue, enqueueSaved, paused, setAutoPaused, pending, directPending, needsHistory, waitingReason, screeningPending, awaitingMail: jobs.length - pending, storageIssue,
     attemptIssue: attemptIssues.scan || attemptIssues.mail, settings, saveSettings };
 }

@@ -18,6 +18,7 @@ import { signalDedupKey, type TradeSignal } from '@/lib/signalLibrary';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 
 import { instantCapturePage } from '@/lib/fish/usdtLiveEntry';
+import { deviceRole, useFishDeviceRole } from '@/lib/fish/deviceRoles';
 
 /** 去掉「新鱼」标记（归入「鱼舱」）。 */
 export function withoutFresh(signal: TradeSignal): TradeSignal {
@@ -95,6 +96,8 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const ownerRef = useRef(userId); ownerRef.current = userId;
   const scanner = useRef<FishScanner | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const capture = useFishDeviceRole(userId,'capture');
+  useEffect(() => { if (!capture.enabled) controller.current?.abort(); },[capture.enabled]);
   const [progress, setProgress] = useState<FishProgress | null>(null);
   const writesRef = useRef<RoundWrites>(emptyWrites());
   const roundRef = useRef<{ data: FishCombinationRound; mode: FishCombination; keys:string[] } | null>(null);
@@ -148,9 +151,10 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const recombineRef=useRef<((mode:FishCombination,keys:readonly string[],plans?:readonly FishProgram[])=>boolean)|null>(null);
   const hitRateBusy = useRef(false);
   const startWithProgress = useCallback(async (settings: FishScanSettings = {}, liveCapture = false) => {
-    if (controller.current || hitRateBusy.current) return;
+    if (controller.current || hitRateBusy.current || deviceRole(ownerRef.current,'capture') < 0) return;
     // 持续挖掘让路：先打断这一档，等取数器空出来（这一档之后原地重扫）
     if (mineController.current) { mineController.current.abort(); await minePromise.current?.catch(() => undefined); if (controller.current || hitRateBusy.current) return; }
+    if (deviceRole(ownerRef.current,'capture') < 0) return;
     // Move the previous round immediately. Background persistence must never gate market scanning.
     const at = Date.now();
     recoveryArchiveBefore.current ??= at;

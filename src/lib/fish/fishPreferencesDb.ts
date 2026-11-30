@@ -67,6 +67,10 @@ export function writeFishPreference<T>(key: string, value: T): Promise<void> {
   return transact('readwrite', store => { store.put(value, key); });
 }
 
+export function deleteFishPreference(key: string): Promise<void> {
+  return transact('readwrite', store => { store.delete(key); });
+}
+
 export function writeFishPreferences(entries: readonly (readonly [key: string, value: unknown])[]): Promise<void> {
   return transact('readwrite', store => {
     for (const [key, value] of entries) store.put(value, key);

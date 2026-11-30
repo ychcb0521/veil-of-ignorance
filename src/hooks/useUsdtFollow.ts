@@ -1,4 +1,5 @@
 import { recentMissedEntries } from '@/lib/fish/usdtMissedEntries';
+import { deviceRole } from '@/lib/fish/deviceRoles';
 import { watchMinuteBoundary } from '@/lib/fish/instantMinuteStream';
 import { MANAGED_CLOSE_GRACE } from '@/lib/fish/binanceManualMonitor';
 import { usdtMirrorRevision, type UsdtMirrorHistory, type UsdtMirrorPosition, type UsdtMirrorSnapshot } from '@/lib/fish/usdtPositionMirror';
@@ -124,9 +125,12 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       const pendingCommand = commandPending.current;
       const command = pendingCommand?.kind ?? (connectedOnce ? 'sync' : 'status');
       const now=Date.now();
+      const tradeSince = deviceRole(owner,'trade');
       const current = latest.current
         .filter(row => known.has(row.id) || control.current.executionSafety === USDT_EXECUTION_SAFETY
-          && row.liveEntry && row.admittedAt >= startedAt && now - row.admittedAt <= USDT_ENTRY_MAX_AGE_MS)
+          && tradeSince >= 0 && row.liveEntry && row.liveEntry.capturedAt >= tradeSince
+          && (!row.frozenMonitor?.admission.record.sample.source.instantCapture?.relayed || now-row.liveEntry.capturedAt <= USDT_ENTRY_MAX_AGE_MS)
+          && row.admittedAt >= startedAt && now - row.admittedAt <= USDT_ENTRY_MAX_AGE_MS)
         .flatMap(row => {
           const campaign = currentUsdtFollowCampaign(row, supportsGuardPlus, now);
           if (!campaign) return [];

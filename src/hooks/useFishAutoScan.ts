@@ -1,4 +1,5 @@
 import { useFishAccountSettings } from './useFishAccountSettings';
+import { deviceRole, useFishDeviceRole } from '@/lib/fish/deviceRoles';
 import { readFishLookbackPreference, resolveFishCaptureLookback } from '@/lib/fish/lookback';
 /**
  * 定时自动捕捞的调度：网站开着（哪怕在后台标签页）就按设定的间隔自动捕一次。
@@ -27,6 +28,7 @@ export interface FishAutoScan {
 }
 export function useFishAutoScan(o: { account?: string; selection: FishScanSelection; start: (settings: FishScanSettings) => Promise<FishProgress | void> | void; busy: () => boolean }): FishAutoScan {
   const defs = useFishFeatures();
+  const capture = useFishDeviceRole(o.account,'capture');
   const { settings: accountSettings } = useFishAccountSettings();
   const [state, setStateRaw] = useState<FishAutoState>(readFishAuto);
   const [error, setError] = useState('');
@@ -50,7 +52,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
   const tick = useCallback(async () => {
     const s = stateRef.current, now = Date.now();
     setOnline(online());
-    if (s.mode !== 'auto' || runningRef.current) return;
+    if (s.mode !== 'auto' || runningRef.current || deviceRole(latest.current.account,'capture') < 0) return;
     const nextAt = fishAutoNextAt(s)!;
     if (now < nextAt || now < retryAt.current) { setWaiting(false); return; }
     if (!online()) { setWaiting(true); return; }
@@ -99,7 +101,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     return () => { clearInterval(timer); window.removeEventListener('online', run); window.removeEventListener('offline', run); window.removeEventListener('focus', run); document.removeEventListener('visibilitychange', onVisible); releaseFishAutoLease(owner.current); };
   }, [o.account]);
   // 打开自动模式 / 改间隔后马上看一眼（刚打开自动就会立刻捕第一次）
-  useEffect(() => { void tickRef.current(); }, [state.mode, state.hours]);
+  useEffect(() => { void tickRef.current(); }, [state.mode, state.hours, capture.enabled]);
 
   const setMode = useCallback((mode: FishAutoMode) => { retryAt.current = 0; setError(''); setState({ ...stateRef.current, mode, retry: undefined, ...(mode === 'auto' && stateRef.current.mode !== 'auto' ? { lastRunAt: null } : {}) }); }, [setState]);
   const setHours = useCallback((hours: number) => setState({ ...stateRef.current, hours }), [setState]);

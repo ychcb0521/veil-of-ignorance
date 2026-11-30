@@ -12,6 +12,7 @@ import { fishWickDuration, readFishDownwardWick, readLegacyFishDownwardWick } fr
 import {readPersistedStateRaw,writePersistedStateRaw} from '@/lib/persistedStateStorage';
 import {FishAlgorithmCard,FishCheck,RECORDED_RANGES,type FishCard} from './FishAlgorithmCard';
 import {getUserId,getUserPrefix} from '@/lib/userStoragePrefix';
+import {useFishDeviceRole} from '@/lib/fish/deviceRoles';
 import { useFishFeatures } from '@/hooks/useFishFeatures';
 import {type FishProgram} from '@/lib/fish/algorithm';
 import {fishTightenable,sameFamily} from '@/lib/fish/refilter';
@@ -30,7 +31,7 @@ import { Activity, ChevronDown, CircleHelp, Clock3, ListChecks, Play, Plus, Sett
 import { fishInfoTrigger, fishRail, fishSectionHeading, fishSubHeading } from './FishSection';
 import { FishQualityInfo } from './FishQualityModule';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
-import { signalChartSymbol, type TradeSignal } from '@/lib/signalLibrary';
+import { signalChartSymbol, signalDedupKey, type TradeSignal } from '@/lib/signalLibrary';
 import { fishSelectionKey, parseFishSettings, type FishScanSettings, type FishProgress } from '@/lib/fishScanner';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { formatUTC8 } from '@/lib/timeFormat';
@@ -124,6 +125,7 @@ export function FishPanel(p: FishPanelProps) {
   });
 
   const userId = getUserId(), owner = getUserPrefix();
+  const captureDevice = useFishDeviceRole(userId,'capture');
   const jumpQuality = (source: TradeSignal) => p.onJumpQuality ? p.onJumpQuality(source) : p.onJump(source.id);
   const canJumpQuality = (source: TradeSignal) => (!p.jumpingSignalId || p.qualityJumpPending && p.jumpingSignalId !== source.id) && !!signalChartSymbol(source)
     && (!!p.onJumpQuality || p.signals.some(signal => signal.id === source.id));
@@ -298,7 +300,12 @@ export function FishPanel(p: FishPanelProps) {
     : null;
   const {fresh,old}=useMemo(()=>{const fresh:TradeSignal[]=[],old:TradeSignal[]=[];for(const signal of p.signals)(signal.freshCatch&&fishSignalInRoundWindow(signal,{anchorMs:windowAnchor,lookbackHours:windowHours})?fresh:old).push(signal);return {fresh,old};},[p.signals,windowAnchor,windowHours]);
   const screenedKeys = useMemo(() => screenedSourceKeys(p.quality?.preEntry?.library), [p.quality?.preEntry?.library.rounds, p.quality?.preEntry?.library.records]);
-  const visibleFresh = useMemo(() => fresh.filter(signal => !isScreenedSource(signal, screenedKeys)), [fresh, screenedKeys]);
+  const remoteFish = p.quality?.automaticScreening?.remoteFish;
+  const visibleFresh = useMemo(() => {
+    const localKeys = new Set(fresh.map(signalDedupKey));
+    const combined = [...fresh,...(remoteFish ?? []).filter(signal => !localKeys.has(signalDedupKey(signal)))];
+    return combined.filter(signal => !isScreenedSource(signal,screenedKeys));
+  },[fresh,remoteFish,screenedKeys]);
   const x = p.progress, auto = p.auto;
   const saveSchedule = (mode: NonNullable<FishPanelProps['auto']>['mode'], hours: number) => {
     setError(auto?.setSchedule({ mode, hours }) ? '' : '捕捞频率未写入浏览器，请保留页面并重试');
@@ -409,14 +416,14 @@ export function FishPanel(p: FishPanelProps) {
         </div>
         {running
           ?<button type="button" disabled={!scanning&&!suggesting} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border/70 bg-background px-3 font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-40" onClick={()=>suggesting?suggestionController.current?.abort():p.onCancel()}><Square aria-hidden className="h-2.5 w-2.5 fill-current"/>取消</button>
-          :<button type="button" className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:opacity-40 disabled:shadow-none" disabled={running||!!multiple.error&&!(p.onRecombine&&multiple.error==='请启用至少一个算法')} onClick={()=>void start()}><Play aria-hidden className="h-2.5 w-2.5 fill-current"/>开始捕捞</button>}
+          :<button type="button" className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:opacity-40 disabled:shadow-none" disabled={!captureDevice.enabled||running||!!multiple.error&&!(p.onRecombine&&multiple.error==='请启用至少一个算法')} onClick={()=>void start()}><Play aria-hidden className="h-2.5 w-2.5 fill-current"/>开始捕捞</button>}
         <button type="button" aria-expanded={open.settings} aria-controls="fish-capture-settings"
           onClick={() => { setOpen({ settings: !open.settings }); }}
           className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border/60 px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground">
           <Settings aria-hidden className="h-3.5 w-3.5"/>捕捞设置
           <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${open.settings ? 'rotate-180' : ''}`}/>
         </button>
-        {p.auto?.mode === 'auto' && <span className="text-[10.5px] text-muted-foreground" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'到点了，等当前任务结束':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,16)}`:'即将开始'}</span>}
+        {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="text-[10.5px] text-muted-foreground" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'到点了，等当前任务结束':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,16)}`:'即将开始'}</span>}
         {x && <div className="inline-flex shrink-0 items-center gap-1.5">
           <p role="status" aria-live="polite" className="inline-flex items-center gap-1.5 whitespace-nowrap" data-testid="fish-status" title={[
             ...(x.lookbackHours !== undefined ? [`本轮覆盖过去 ${coverageText(x.lookbackHours)}${x.counts.outside ? `，${x.counts.outside} 个起点超出范围` : ''}`] : []),
@@ -441,6 +448,11 @@ export function FishPanel(p: FishPanelProps) {
       </header>
     <section id="fish-capture-settings" aria-label="捕捞设置" hidden={!open.settings}
       className="min-w-0 max-w-3xl space-y-3 rounded-lg border border-border/60 bg-background p-3 text-[11px] sm:p-4">
+      {userId && <label className="flex items-center gap-2 font-medium">
+        <input type="checkbox" checked={captureDevice.enabled} onChange={e=>captureDevice.setEnabled(e.target.checked)}/>
+        开启本机捕捞
+      </label>}
+      {p.quality?.automaticScreening?.deviceStatus && <p role="status">{p.quality.automaticScreening.deviceStatus}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
           snapshot={captureTemplate} apply={applyCaptureTemplate}/>}

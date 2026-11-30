@@ -1,4 +1,5 @@
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { useFishDeviceRole } from '@/lib/fish/deviceRoles';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import { freezeQualityPlan } from '@/lib/fish/qualityPlanVersions';
@@ -82,4 +83,21 @@ it('keeps synchronizing an executor-confirmed existing position without authoriz
   await waitFor(()=>expect(sync().some(command=>command.campaigns.length===1)).toBe(true));
   expect(sync().at(-1)?.campaigns[0]).toMatchObject({id});
   expect(sync().at(-1)?.campaigns[0]).not.toHaveProperty('liveEntry');
+});
+
+it('retains an existing campaign while the device switch blocks a fresh first entry',async () => {
+  const {tracking} = admission();
+  const existing = admission(T-10_000,T-10_000);
+  existing.tracking.admitted[0].record.id = 'prior-position';
+  const prior = existing.tracking.admitted[0];
+  const id = instantPositionInput(prior.record,prior.round)!.id;
+  tracking.admitted.push(prior);
+  known = [{id,symbol:'JTOUSDT',state:'tracking'}];
+  const role = renderHook(() => useFishDeviceRole('fixture','trade'));
+  try {
+    act(() => role.result.current.setEnabled(false));
+    renderHook(() => useUsdtFollow('fixture',tracking));
+    await waitFor(() => expect(sync().length).toBeGreaterThan(0));
+    expect(sync().at(-1)?.campaigns.map((row:{id:string}) => row.id)).toEqual([id]);
+  } finally { localStorage.removeItem('veil.device-role.v1:fixture:trade'); }
 });
