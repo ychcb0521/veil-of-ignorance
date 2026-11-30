@@ -27,10 +27,21 @@ export async function persistFishAccountPreference(userId: string, key: string, 
 }
 
 const fishPreferenceKeys = [FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
+const confirmedReads = new Set<(owner: string) => void>();
+export function onFishAccountPreferencesConfirmed(listener: (owner: string) => void) {
+  confirmedReads.add(listener);
+  return () => { confirmedReads.delete(listener); };
+}
 async function hydrateFishPreferences(owner: string) {
+  if (getUserId() !== owner) return false;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
-  try { return await hydrateSimState(owner, fishPreferenceKeys, controller.signal); }
+  try {
+    const result = await hydrateSimState(owner, fishPreferenceKeys, controller.signal);
+    if (getUserId() !== owner || (result.status !== 'hydrated' && result.status !== 'empty')) return false;
+    for (const listener of confirmedReads) listener(owner);
+    return true;
+  }
   finally { clearTimeout(timer); }
 }
 
@@ -38,11 +49,7 @@ const initialReads = new Map<string, Promise<boolean>>();
 export function loadFishAccountPreferences(owner: string) {
   const pending = initialReads.get(owner);
   if (pending) return pending;
-  const read = readFishLibrary(owner, 'instant', async () => {
-    if (getUserId() !== owner) return false;
-    const result = await hydrateFishPreferences(owner);
-    return result.status === 'hydrated' || result.status === 'empty';
-  });
+  const read = readFishLibrary(owner, 'instant', () => hydrateFishPreferences(owner));
   initialReads.set(owner, read);
   const release = () => { if (initialReads.get(owner) === read) initialReads.delete(owner); };
   void read.then(release, release);

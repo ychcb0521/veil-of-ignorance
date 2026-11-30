@@ -20,7 +20,7 @@ import { useFishDeviceRole } from '@/lib/fish/deviceRoles';
 
 import { useInstantBalanceCalibration } from '@/hooks/useInstantBalanceCalibration';
 import {prioritizeInstantScreening} from '@/lib/fish/libraryLoadQueue';
-import {loadFishAccountPreferences} from '@/hooks/useFishAccountSettings';
+import {loadFishAccountPreferences, onFishAccountPreferencesConfirmed} from '@/hooks/useFishAccountSettings';
 import { useInstantPositionSettings } from '@/hooks/useInstantPositionSettings';
 import { useInstantMonitorSettings } from '@/hooks/useInstantMonitorSettings';
 
@@ -47,12 +47,38 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   const [preferenceAttempt, setPreferenceAttempt] = useState(0);
   const [preferences, setPreferences] = useState<{owner: string; ready: boolean}>();
   useEffect(() => {
+    setPreferences(undefined);
     if (!owner) return;
     let active = true;
-    setPreferences(undefined);
-    const finish = (ready: boolean) => { if (active) setPreferences({owner, ready}); };
-    void loadFishAccountPreferences(owner).then(finish, () => finish(false));
-    return () => { active = false; };
+    let confirmed = false;
+    let pending = false;
+    let delay = 2_000;
+    let timer: ReturnType<typeof setTimeout>;
+    const finish = (ready: boolean) => {
+      if (!active || confirmed) return;
+      confirmed = ready;
+      clearTimeout(timer);
+      setPreferences({owner, ready});
+      if (!ready) {
+        timer = setTimeout(read, delay);
+        delay = Math.min(15_000, delay * 2);
+      }
+    };
+    function read() {
+      if (confirmed || pending || !active) return;
+      clearTimeout(timer);
+      pending = true;
+      void loadFishAccountPreferences(owner!).then(finish, () => finish(false)).finally(() => { pending = false; });
+    }
+    const unsubscribe = onFishAccountPreferencesConfirmed(id => { if (id === owner) finish(true); });
+    window.addEventListener('online', read);
+    read();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      unsubscribe();
+      window.removeEventListener('online', read);
+    };
   }, [owner, preferenceAttempt]);
   const preferenceStatus = preferences && preferences.owner === owner ? (preferences.ready ? 'ready' : 'error') : 'loading';
   const notify = useFishNotify(owner, undefined, undefined, true);
@@ -76,7 +102,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   const relay = useFishDeviceRelay(owner,automatic.enqueueSaved,!!(usdtFollow.connected && usdtFollow.handoff?.authorized && !usdtFollow.paused && balanceCalibration.ready && preferenceStatus === 'ready' && !automatic.paused && (automaticReady || fastReady)));
   let waitingReason = automatic.waitingReason;
   if (!automaticReady && automatic.pending && !automatic.paused) {
-    if (preferenceStatus !== 'ready') waitingReason = preferenceStatus === 'error' ? '账号设置读取失败' : '正在读取即时交易设置';
+    if (preferenceStatus !== 'ready') waitingReason = preferenceStatus === 'error' ? '账号设置读取失败，正在自动重试' : '正在读取即时交易设置';
     else if (instantMonitor.restoreStatus !== 'ready') waitingReason = instantMonitor.restoreStatus === 'error' ? '买后设置读取失败，正在重试' : '正在核对买后设置';
     else if (!preEntry.instantReady) waitingReason = preEntry.instantLoadError || '正在核对即时持仓记录';
     else if (!holdingsReady) waitingReason = '正在核对实盘连接与持仓';

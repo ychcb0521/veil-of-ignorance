@@ -69,6 +69,45 @@ it('screens from the normal capture entry point before the history opens and wai
   }
 });
 
+it('retries a failed account read and accepts recovery only for the active account', async () => {
+  let confirm!: (owner: string) => void;
+  const unsubscribe = vi.fn();
+  vi.spyOn(preferences, 'onFishAccountPreferencesConfirmed').mockImplementation(listener => {
+    confirm = listener;
+    return unsubscribe;
+  });
+  const reads = vi.spyOn(preferences, 'loadFishAccountPreferences').mockResolvedValue(false);
+  function Status() {
+    const state = usePageFishQuality(EMPTY, EMPTY, EMPTY, false, false);
+    return <output>{state.instantPreferenceStatus}</output>;
+  }
+  const page = (owner: string) => <MemoryRouter><FishQualityProvider owner={owner}><Status/></FishQualityProvider></MemoryRouter>;
+  const view = render(page('a'));
+  try {
+    await flush();
+    expect(screen.getByText('error')).toBeVisible();
+    await flush(2_000);
+    expect(reads).toHaveBeenCalledTimes(2);
+    const oldConfirmation = confirm;
+    view.rerender(page('b'));
+    await flush();
+    act(() => { oldConfirmation('a'); confirm('a'); });
+    expect(screen.getByText('error')).toBeVisible();
+    let finish!: (value: boolean) => void;
+    reads.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    act(() => { window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('online')); });
+    expect(reads.mock.calls.map(call => call[0])).toEqual(['a', 'a', 'b', 'b']);
+    act(() => confirm('b'));
+    await act(async () => finish(false));
+    await flush(30_000);
+    expect(screen.getByText('ready')).toBeVisible();
+    expect(reads).toHaveBeenCalledTimes(4);
+  } finally {
+    view.unmount();
+    vi.restoreAllMocks();
+  }
+});
+
 it('does not load or save the research archive during a campaign-only visit, then activates once on demand', async () => {
   render(<MemoryRouter initialEntries={['/other']}><FishQualityProvider owner="a" run={vi.fn(async () => {})}><Routes><Route path="/" element={<Controls/>}/><Route path="/other" element={<Other/>}/></Routes></FishQualityProvider></MemoryRouter>);
   await flush(20_000);

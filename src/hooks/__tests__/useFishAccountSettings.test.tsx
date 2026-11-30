@@ -15,7 +15,7 @@ vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
     }};
   }})})
 })}}));
-import { useFishAccountSettings } from '../useFishAccountSettings';
+import { onFishAccountPreferencesConfirmed, useFishAccountSettings } from '../useFishAccountSettings';
 import { __resetSimStateSyncForTests, hydrateSimState } from '@/lib/simStateSync';
 import { FISH_ACCOUNT_SETTINGS_KEY, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { readFishCards, readFishCombination } from '@/lib/fish/cards';
@@ -43,11 +43,16 @@ it('explicit save is acknowledged by the account server; a clean second computer
 });
 it('an already open computer adopts another computer’s save on focus, while other accounts stay isolated',async()=>{
   await hydrateSimState('A');
+  const confirmed = vi.fn();
+  const unsubscribe = onFishAccountPreferencesConfirmed(confirmed);
   const view=renderHook(()=>useFishAccountSettings(true));
   await act(async()=>{await Promise.resolve();});
+  confirmed.mockClear();
   cloud.rows.set('A'+FISH_ACCOUNT_SETTINGS_KEY,{key:FISH_ACCOUNT_SETTINGS_KEY,value,updated_at:new Date(Date.now()+1000).toISOString()});
   await act(async()=>{window.dispatchEvent(new Event('focus'));});
   await waitFor(()=>expect(view.result.current.settings).toEqual(value));
+  expect(confirmed.mock.calls).toEqual([['A']]);
+  unsubscribe();
   login('B');view.rerender();
   await waitFor(()=>expect(view.result.current.settings).toBeNull());
   expect(readFishCards()).toEqual([]);
