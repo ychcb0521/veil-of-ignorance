@@ -983,13 +983,41 @@ it.each([false,true])('rechecks the same frozen signal for a confirmed stop with
   expect(venue.order.mock.calls.filter(call=>call[3])).toHaveLength(expired?0:1);
 });
 
+it.each(['overlay','replace'] as const)('verifies the opening stop before the IOC in a staged %s plan', async mode => {
+  const at=Date.now(), signal=campaign(at), venue=exchange(), store=makeStore(file());
+  armedSignal(signal,at);
+  const frozen=signal.frozenMonitor!, plan=frozen.admission.round.instantMonitor!.plan, checkpoint=frozen.checkpoint!;
+  const stage={afterAdditions:1,conditions:[{...plan.holdingVetoes![0],id:'later-floor'}]};
+  plan.vetoStageMode=mode;
+  plan.vetoStages=[stage];
+  checkpoint.boxStopStates!['later-floor']={line:3.99,count:0,confirmedAt:at};
+  const switched={...checkpoint,activeVetoStage:{...stage,mode,at,peakBasis:'stage' as const}};
+  expect(independentEntryStop(plan,switched)).toBeUndefined();
+  if(mode==='overlay'){
+    const unrelated={...stage,conditions:[{...stage.conditions[0],kind:'static-drawdown' as const}]};
+    expect(independentEntryStop({...plan,vetoStages:[unrelated]},switched)).toBe(3.8);
+  }
+  const events:string[]=[];
+  const guard={entryGuard:vi.fn(async (_symbol,_leg,g,op)=>{
+    if(g.type==='STOP_MARKET' && op!=='cancel'){
+      expect(Number(g.price)).toBe(3.8);
+      expect(venue.order).not.toHaveBeenCalled();
+      events.push(op);
+    }
+  }),guardFollowPosition:vi.fn(async ()=>'covered' as const)};
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  runner.ingest([signal],at); await runner.tick(at);
+  expect(events).toEqual(['place','verify']);
+  expect(venue.order.mock.calls.filter(call=>call[3])).toHaveLength(1);
+});
+
 it('distinguishes entry-independent prices, percentages and close-confirmed exits', () => {
   const at = Date.now(), signal = campaign(at);
   armedSignal(signal,at);
   const frozen = signal.frozenMonitor!, plan = frozen.admission.round.instantMonitor!.plan;
-  expect(independentEntryStop(plan,frozen.checkpoint!.boxStopStates,at-1)).toBeUndefined();
-  expect(independentEntryStop(plan,{},at)).toBeUndefined();
-  expect(independentEntryStop(plan,frozen.checkpoint!.boxStopStates,at)).toBe(3.8);
+  expect(independentEntryStop(plan,{...frozen.checkpoint!,endTime:at-1})).toBeUndefined();
+  expect(independentEntryStop(plan,{...frozen.checkpoint!,boxStopStates:{}})).toBeUndefined();
+  expect(independentEntryStop(plan,frozen.checkpoint!)).toBe(3.8);
   expect(persistentStaticStopPct(plan)).toBe(3);
   const free = {...plan, rule:undefined, holdingVetoes:[{id:'free',label:'自由回撤',enabled:true,
     kind:'static-drawdown' as const,direction:'>=' as const,threshold:4}]};

@@ -1,5 +1,6 @@
 import { boxStopRuleEntries, isBoxBreak } from './qualityBoxStop';
-import type { BoxStopState } from './qualityBoxStop';
+import { qualityAdditionFills } from './qualityAddition';
+import { stagedHoldingVetoes } from './qualityVetoStages';
 import { dbl5SellAsBox } from './qualityDbl5Sell';
 import { definitionKey, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import type { FishSnapshot } from './algorithm';
@@ -100,11 +101,16 @@ function limitedDrawdownPct(rule?: QualityExitRule) {
 type LimitedDrawdownPlan = Pick<QualityGroup, 'rule' | 'combo' | 'router' | 'holdingVetoes' | 'vetoStages'>;
 
 /** Read the same confirmed, buffered line and channel identity used by the holding monitor. */
-export function independentEntryStop(plan: QualityGroup, states: Record<string, BoxStopState> | undefined, asOf: number) {
-  if (!states || plan.router) return;
-  const rules = (plan.holdingVetoes ?? []).filter(v => !plan.vetoStages?.length && v.enabled &&
+export function independentEntryStop(plan: QualityGroup, checkpoint: QualityResult) {
+  const {boxStopStates: states, endTime: asOf} = checkpoint;
+  if (!states || !Number.isFinite(asOf) || plan.router) return;
+  const count = (checkpoint.followBasis?.carriedAdditions ?? 0) + qualityAdditionFills(checkpoint).length
+    + (checkpoint.marginRejectedAdditions?.length ?? 0) + (checkpoint.atrRejectedAdditions?.length ?? 0);
+  // Only opening rules still represented by this checkpoint may supply the first stop.
+  const active = stagedHoldingVetoes(plan, Math.max(count, checkpoint.activeVetoStage?.afterAdditions ?? 0));
+  const rules = (plan.holdingVetoes ?? []).filter(v => active?.includes(v) && v.enabled &&
     v.kind === 'box-stop' && !v.activation && !v.mirrorStage);
-  if (!plan.combo && !plan.sellStages?.length && isDbl5Sell(plan.rule))
+  if (!plan.combo && !checkpoint.activeSellStage && !plan.sellStages?.some(s => s.afterAdditions <= count) && isDbl5Sell(plan.rule))
     rules.push(dbl5SellAsBox(plan.rule, 'ordinary-box-sell-before'));
   const prices: number[] = [];
   for (const veto of rules) {

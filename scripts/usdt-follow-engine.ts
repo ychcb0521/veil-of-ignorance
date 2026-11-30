@@ -708,7 +708,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       const fixed = frozen && checkpoint?.status === 'open' && !checkpoint.pendingExit &&
         sample?.source.symbol === market.symbol && checkpoint.sampleId === sample.id && checkpoint.groupId === frozen.plan.id &&
         Number.isFinite(checkpoint.endTime) && checkpoint.endTime! <= now &&
-        independentEntryStop(frozen.plan, checkpoint.boxStopStates, checkpoint.endTime!);
+        independentEntryStop(frozen.plan, checkpoint);
       if (!frozen || !nativeProtection || !readManaged || !market.priceTick) {
         row.status.state = 'ignored';
         row.status.issue = !frozen ? '首仓缺少冻结的买后方案，无法核验独立止损价' : '交易所止损接口或合约价格精度不可用，已跳过首仓';
