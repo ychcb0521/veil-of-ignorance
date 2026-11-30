@@ -20,7 +20,7 @@ export function AuthBootRecoveryScreen({ issue }: { issue: AuthBootIssue }) {
           >
             重试
           </button>
-          {!serviceUnavailable && <button
+          {!serviceUnavailable && !waiting && <button
             type="button"
             onClick={() => { forgetStoredSession(); reloadPage(); }}
             className="rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-secondary"
@@ -28,7 +28,7 @@ export function AuthBootRecoveryScreen({ issue }: { issue: AuthBootIssue }) {
             重新登录
           </button>}
         </div>
-        {!serviceUnavailable && <p className="text-xs leading-relaxed text-muted-foreground">
+        {!serviceUnavailable && !waiting && <p className="text-xs leading-relaxed text-muted-foreground">
           重新登录只清掉这台浏览器里的登录令牌（开着的其它无知之幕标签页会一并退出）；持仓、成交和日志都不动，登录同一个账号后原样接上。
         </p>}
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-border pt-3 font-mono text-xs">

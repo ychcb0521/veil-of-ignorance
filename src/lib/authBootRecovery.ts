@@ -10,11 +10,12 @@ import {loginStorage} from './loginStorage';
  * 这里不碰登录库本身：只负责认出是哪一种、能自救的自救一次、救不回来就把原因和现场读数
  * 摆到屏幕上。读数只取长度、数量与到期时刻，不读令牌内容。
  */
+import { AUTH_REQUEST_TIMEOUT_MS } from './authTransport';
 import { BUILD_STAMP } from '@/lib/buildStamp';
 import { describeStorageUsage, ensureCriticalStorageHeadroom, measureRebuildableCaches, type StorageHeadroom } from '@/lib/persistedStateStorage';
 
 /** 超过这么久还没恢复出登录态，就不再只转圈。刷新令牌自带的重试最长 30 秒，页面继续等它。 */
-export const AUTH_BOOT_TIMEOUT_MS = 12_000;
+export const AUTH_BOOT_TIMEOUT_MS = AUTH_REQUEST_TIMEOUT_MS;
 /** 同一个标签页在这段时间内最多自动重载一次：自救不能变成重载循环。 */
 export const AUTH_BOOT_AUTO_RELOAD_WINDOW_MS = 60_000;
 const AUTO_RELOAD_KEY = 'veil.authBoot.autoReloadAt';
@@ -59,8 +60,8 @@ export function authBootReason(kind: AuthBootIssueKind, headroom?: StorageHeadro
       ? '浏览器给本站的本地存储写满了，新的登录令牌存不进去；可重建的缓存与消息记录都已清掉，剩下的全是交易数据（见下方占用）。'
       : '浏览器给本站的本地存储写满了，新的登录令牌存不进去。可重建的缓存已经清掉腾出了位置，重试即可。';
   }
-  if (kind === 'timeout') return `向登录服务刷新令牌已经等了 ${AUTH_BOOT_TIMEOUT_MS / 1000} 秒没有回应，多半是这个浏览器到登录服务的连接卡住了。页面还在等，回应一到会自动进入。`;
-  if (kind === 'service-unavailable') return '登录服务暂时无法验证当前会话。浏览器会保留登录令牌，服务恢复后可重试。';
+  if (kind === 'timeout') return `正在恢复登录，已经等待  ${AUTH_BOOT_TIMEOUT_MS / 1000} 秒。页面会继续等待，回应一到会自动进入。`;
+  if (kind === 'service-unavailable') return '登录服务暂时无法验证当前会话。浏览器会保留登录令牌，页面会自动重试。';
   return '恢复登录态时出错。';
 }
 

@@ -72,6 +72,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Set up auth listener BEFORE getSession
   useEffect(() => {
     let active=true,settled=false,authRevision=0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryDelay = 5000;
     const watchdog=setTimeout(()=>{if(!settled)void report('timeout');},AUTH_BOOT_TIMEOUT_MS);
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
@@ -79,7 +81,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // The SDK also emits INITIAL_SESSION with null when token refresh fails.
         // getSession distinguishes a temporary backend error from a signed-out session.
         if (event === 'INITIAL_SESSION' && !session) return;
-        authRevision++;settled=true;clearTimeout(watchdog);
+        authRevision++;settled=true;clearTimeout(watchdog);clearTimeout(retryTimer);
         currentUser.current=session?.user?.id??null;
         setLoading(false);setBootIssue(null);
         restoreAuthStorageReserve();
@@ -108,14 +110,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     // Then get initial session
-    supabase.auth.getSession().then(({ data: { session }, error }) => {
+    const restore = () => supabase.auth.getSession().then(({ data: { session }, error }) => {
       if(!active||authRevision>0)return;
       settled = true;
       clearTimeout(watchdog);
       if (isAuthRetryableFetchError(error)) {
         void report('service-unavailable', error);
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          if (active && authRevision === 0) void restore();
+        }, retryDelay);
+        retryDelay = Math.min(60_000, retryDelay * 2);
         return;
       }
+      authRevision++;
       setBootIssue(null);
       setSession(session);
       currentUser.current=session?.user?.id??null;
@@ -143,7 +151,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       void report(kind, error, headroom);
     });
 
+    const onOnline = () => {
+      if (retryTimer === undefined) return;
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+      if (active && authRevision === 0) void restore();
+    };
+    void restore();
+    window.addEventListener('online', onOnline);
     return () => {
+      window.removeEventListener('online', onOnline);
+      clearTimeout(retryTimer);
       active = false;
       clearTimeout(watchdog);
       subscription.unsubscribe();

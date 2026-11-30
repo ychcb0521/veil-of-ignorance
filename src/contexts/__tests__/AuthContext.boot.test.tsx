@@ -70,6 +70,15 @@ describe('登录态恢复不再无限转圈', () => {
     expect(view.getByTestId('state').textContent).toBe('signed-in');
     expect(latest.bootIssue).toBeNull();
   });
+  it('recovers after a retryable refresh without a reload or another auth event', async () => {
+    auth.getSession.mockResolvedValueOnce({data:{session:null},error:new AuthRetryableFetchError('timeout',0)})
+      .mockResolvedValueOnce({data:{session},error:null});
+    const view = mount(); await flush(); await flush(5000);
+    expect(view.getByTestId('state')).toHaveTextContent('signed-in');
+    await flush(60000);
+    expect(auth.getSession).toHaveBeenCalledTimes(2);
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
   it('a successful auth event wins over a late stale startup session response',async()=>{
     let finish!:(value:unknown)=>void;auth.getSession.mockReturnValue(new Promise(resolve=>{finish=resolve;}));
     mount();await flush();

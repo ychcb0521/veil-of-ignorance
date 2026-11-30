@@ -33,11 +33,11 @@ it('rewrites only this backend auth to the same hosted origin, preserving encode
  expect(authGatewayUrl(AUTH_BACKEND_ORIGIN+'/rest/v1/profiles',site)).toBeNull();
 });
 
-it('keeps login payload, bearer and API headers, avoids cookies/cache, and needs no browser call to Supabase when the gateway works',async()=>{
+it('keeps login payload, bearer and API headers, includes only same-origin credentials and avoids caching, and needs no browser call to Supabase when the gateway works',async()=>{
  const fetcher=vi.fn<typeof fetch>(async()=>reply(200,'{"access_token":"test-only"}')),body=JSON.stringify({email:'fixture@example.invalid',password:'test-only-not-a-real-password'});
  const result=await createAuthFetch(fetcher,30000,site)(token,{method:'POST',headers:{apikey:'fixture-anon',Authorization:'Bearer fixture'},body});
  expect(fetcher).toHaveBeenCalledOnce();expect(fetcher.mock.calls[0][0]).toBe(site+'/auth-api/token?grant_type=password');
- expect(fetcher.mock.calls[0][1]).toMatchObject({method:'POST',body,headers:{apikey:'fixture-anon',Authorization:'Bearer fixture'},credentials:'omit',cache:'no-store'});
+ expect(fetcher.mock.calls[0][1]).toMatchObject({method:'POST',body,headers:{apikey:'fixture-anon',Authorization:'Bearer fixture'},credentials:'same-origin',cache:'no-store'});
  expect(await result.json()).toEqual({access_token:'test-only'});
 });
 
@@ -80,6 +80,13 @@ it.each(['token?grant_type=refresh_token','signup','verify','resend','logout'])(
  const fetcher=vi.fn<typeof fetch>(async()=>{throw new TypeError('network');});
  await expect(createAuthFetch(fetcher,30000,site)(AUTH_BACKEND_ORIGIN+'/auth/v1/'+path,{method:'POST',body:'{}'})).rejects.toThrow('network');
  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it('keeps site verification retryable without replaying a refresh token',async()=>{
+ const fetcher=vi.fn<typeof fetch>(async()=>new Response('<html/>',{status:403,headers:{'x-vercel-mitigated':'challenge','content-type':'text/html'}}));
+ await expect(createAuthFetch(fetcher,30000,site)(AUTH_BACKEND_ORIGIN+'/auth/v1/token?grant_type=refresh_token',{method:'POST'})).rejects.toThrow('本站安全验证');
+ expect(fetcher).toHaveBeenCalledTimes(1);
+ expect(fetcher.mock.calls[0][1]?.credentials).toBe('same-origin');
 });
 
 it('shares one total deadline across routes and never starts another attempt after cancellation',async()=>{

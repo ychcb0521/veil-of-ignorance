@@ -91,7 +91,7 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
       return await Promise.race([(async()=>{
         const read=async(target:string|URL|Request,routed:boolean)=>{
           const request=input instanceof Request?new Request(typeof target==='string'?target:url,input.clone()):target;
-          const response=await fetcher(request,{...init,cache:'no-store',...(routed?{credentials:'omit' as const}:{}),signal:controller.signal});
+          const response=await fetcher(request,{...init,cache:'no-store',...(routed?{credentials:'same-origin' as const}:{}),signal:controller.signal});
           const body=await response.arrayBuffer();
           if(response.status>=500)return new DescribedAuthResponse(body,response);
           return new Response(body.byteLength?body:null,{status:response.status,statusText:response.statusText,headers:response.headers});
@@ -100,6 +100,10 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
         let response:Response;
         try{response=await read(gateway,true);}
         catch(error){if(!repeatable||controller.signal.aborted)throw error;return read(input,false);}
+        if (response.headers.get('x-vercel-mitigated') === 'challenge') {
+          // The SDK treats fetch exceptions as retryable and retains the stored session.
+          throw new Error('本站安全验证尚未完成。请在新标签页打开本站完成验证，当前页面会自动恢复。');
+        }
         // An Auth error from Supabase already reached the same backend used by
         // the direct route. Replaying it adds load and can mask the original failure.
         if (response instanceof DescribedAuthResponse && response.authCode) return response;
