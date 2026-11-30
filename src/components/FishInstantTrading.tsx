@@ -3,7 +3,7 @@ import { FishUsdtPositions } from './FishUsdtPositions';
 import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import type {QualityTemplateName} from '@/lib/fish/qualityTemplateNames';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, BriefcaseBusiness, Clock3, Ellipsis, Filter, Pause, Pickaxe, Play, Settings2, Zap } from 'lucide-react';
+import { ArrowLeft, BriefcaseBusiness, ChevronRight, Clock3, Ellipsis, Filter, Pause, Pickaxe, Play, Settings2, SlidersHorizontal, Zap } from 'lucide-react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
 import { instantMonitorTemplateIssue, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
@@ -20,6 +20,7 @@ import { FishQualityInfo, FishQualityModule, qualityPauseAction, qualityPrimaryA
 import { fishRail } from './FishSection';
 import { Popover, PopoverTrigger } from './ui/popover';
 import { Dialog } from './ui/dialog';
+import { Switch } from './ui/switch';
 import { USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
 
 function InstantHoldingPlanEditor({ state, plan, save, templateName }: { state: FishQualityState; plan: QualityGroup; save: (plan: QualityGroup) => Promise<void>;templateName?:QualityTemplateName }) {
@@ -102,7 +103,7 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
   </FishConditionSettings>;
 }
 
-const settingsItem = 'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[11px] outline-none hover:bg-muted focus-visible:bg-muted disabled:opacity-40';
+const settingsItem = 'flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:bg-muted disabled:opacity-40';
 const focusSettings = (panel: HTMLDivElement | null) => panel?.focus({ preventScroll: true });
 
 export function FishInstantTrading({ state, capturing, children }: { state: FishQualityState; capturing?: boolean; children: ReactNode }) {
@@ -143,8 +144,8 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
     : automatic?.paused && pending > 0 ? { label: directProcessing ? '信号处理已暂停' : '筛选已暂停', icon: Pause }
     : capturing ? { label: '捕捞中', icon: Pickaxe } : { label: '等待中', icon: Clock3 };
   const followStatus = follow?.connected
-    ? follow.paused ? '已暂停开仓和加仓' : verifiedExecutor ? '本机实盘跟随中' : '本机执行端待更新'
-    : follow?.issue ? '实盘跟随未连通' : '实盘跟随连接中';
+    ? follow.paused ? '开仓已暂停' : verifiedExecutor ? '已连接' : '待更新'
+    : follow?.issue ? '未连通' : '连接中';
   const screeningIssue = state.preEntry?.automaticError || automatic?.attemptIssue;
   return <FishQualityModule title="即时交易" icon={Zap} testId="quality-instant-controls" defaultOpen subsection={<div className={fishRail + ' mt-2 space-y-1'}>
     {children}{follow && <FishUsdtPositions key={follow.owner} follow={follow} live={live}
@@ -185,31 +186,36 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       </PopoverTrigger>
       <FishPopoverContent align="start" collisionPadding={12}
         aria-label={settingsView === 'missed' ? '最近未触发实盘' : settingsView === 'live' ? '币安 U 本位实盘' : '即时交易条件设置'}
-        className={settingsView === 'missed' ? 'w-[36rem] max-w-[calc(100vw-24px)] p-3' : settingsView === 'live' ? 'w-80 max-w-[calc(100vw-24px)] p-3' : 'w-36 p-1'}
+        className={settingsView === 'missed' ? 'w-[36rem] max-w-[calc(100vw-24px)] p-3' : settingsView === 'live' ? 'w-80 max-w-[calc(100vw-24px)] p-3' : 'w-56 rounded-xl p-1.5'}
         onCloseAutoFocus={event => { if (settingsDialog) event.preventDefault(); }}>
         {settingsView === 'menu' && <>
-          {follow?.owner && <label className={settingsItem}>
-            <input type="checkbox" checked={tradeRole.enabled} onChange={e=>tradeRole.setEnabled(e.target.checked)}/>
-            开启本机即时交易
-          </label>}
-          {follow?.owner && <p className="px-2 py-1 text-[10px] text-muted-foreground">
-            {automatic?.deviceStatus || (tradeRole.enabled ? '本机处理新信号' : '已停止接收新信号')}。已有仓位继续按原方案管理。
-          </p>}
+          {follow?.owner && <div className="mb-1 border-b px-2.5 pb-2.5 pt-2">
+            <label className="flex cursor-pointer items-center justify-between gap-3 text-sm font-medium">
+              本机即时交易
+              <Switch checked={tradeRole.enabled} onCheckedChange={tradeRole.setEnabled} aria-label="本机即时交易"/>
+            </label>
+            <div role="status" className="mt-1.5 space-y-0.5 text-[11px] leading-4 text-muted-foreground">
+              {automatic?.deviceStatus && <p>{automatic.deviceStatus}</p>}
+              {!tradeRole.enabled && <p>已有仓位仍按原方案管理</p>}
+            </div>
+          </div>}
           <button type="button" className={settingsItem} disabled={!state.preEntry || !automatic?.saveSettings}
             title={automatic?.settings?.screeningEnabled === false ? '未启用买前筛选' : automatic?.settings?.plans[0]?.label ?? '未启用买前筛选'} onClick={() => setSettingsView('before')}>
-            <Settings2 aria-hidden className="h-3 w-3"/>买前设置
+            <Filter aria-hidden className="size-3.5 text-muted-foreground"/>买前设置
+            <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
           </button>
           <button type="button" className={settingsItem} disabled={!state.instantMonitor}
             title={state.instantMonitor?.settings?.name ?? '即时交易默认规则'} onClick={() => setSettingsView('after')}>
-            <Settings2 aria-hidden className="h-3 w-3"/>买后设置
+            <SlidersHorizontal aria-hidden className="size-3.5 text-muted-foreground"/>买后设置
+            <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
           </button>
-          {follow && <button type="button" className={settingsItem} onClick={() => { setPairCode(''); setPairIssue(''); setSettingsView('live'); }}>
-            <Zap aria-hidden className="h-3 w-3 shrink-0"/>
-            <span>
-              <span className="block">币安 U 本位</span>
-              {follow.paired && <span className="mt-0.5 block text-[10px] text-muted-foreground">{followStatus}</span>}
-            </span>
-          </button>}
+          {follow && <div className="mt-1 border-t pt-1">
+            <button type="button" className={settingsItem} onClick={() => { setPairCode(''); setPairIssue(''); setSettingsView('live'); }}>
+              <Zap aria-hidden className="size-3.5 shrink-0 text-muted-foreground"/>币安 U 本位
+              {follow.paired && <span className="ml-auto text-[11px] text-muted-foreground">{followStatus}</span>}
+              <ChevronRight aria-hidden className={`size-3.5 text-muted-foreground ${follow.paired ? '' : 'ml-auto'}`}/>
+            </button>
+          </div>}
         </>}
         {settingsView === 'missed' && follow && <div className="space-y-2 text-xs">
           <div className="flex items-center gap-2">

@@ -29,7 +29,7 @@ export function useFishDeviceRelay(owner: string | undefined, enqueue: Enqueue, 
     setReceived([]);
     if (!owner || capture.enabled === trade.enabled) return;
     const sender = capture.enabled, lifetime = new AbortController(), seen = new Map<string,number>();
-    if (!sender && !executionReady) { setStatus('等待本机实盘执行器就绪'); return; }
+    if (!sender && !executionReady) { setStatus('跨机接收等待就绪'); return; }
     let timer: ReturnType<typeof setTimeout>,busy = false,again = false,device: string | undefined;
     const tick = async () => {
       clearTimeout(timer);
