@@ -84,7 +84,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   if (automatic.pending && !automatic.paused && usdtFollow.paired && !balanceCalibration.ready) {
     waitingReason = balanceCalibration.issue ?? (usdtFollow.connected ? '正在后台校准实盘金额' : '正在核对实盘连接与持仓');
   }
-  const automaticScreening = { ...automatic, enqueue:relay.onCatch, deviceStatus:relay.status, remoteFish:relay.received, waitingReason };
+  const automaticScreening = { ...automatic, enqueue:relay.onCatch, deviceStatus:relay.status, waitingReason };
   useEffect(() => owner ? registerInstantHoldingCheck(owner, symbol => {
     const code = symbol.replace(/\//g, '').toUpperCase();
     if ((!automaticReady && !holdingsReady) || (usdtFollow.connected && (!usdtLive.snapshot || usdtLive.issue))) {

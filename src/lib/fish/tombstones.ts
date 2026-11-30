@@ -10,7 +10,7 @@
  *   - 记号只压住删除时刻之前捕到的那条（caughtAt ≤ 删除时刻）；之后重新捕到同一条，照常留下。
  */
 import type { TradeSignal } from '@/lib/signalLibrary';
-import { collapseVisibleFish, demoteSupersededFreshFish, fishDedupKey, fishVisibleCatchKey, fishVisibleKey, legacyFishVisibleCatchKey, mergeFishSignals, migrateFishSignal, withoutArchivedFreshCopies } from './records';
+import { collapseVisibleFish, demoteSupersededFreshFish, fishDedupKey, fishVisibleCatchKey, fishVisibleKey, legacyFishVisibleCatchKey, mergeFishSignals, mergeFishListState, migrateFishSignal, withoutArchivedFreshCopies } from './records';
 
 /** 鱼的键 → 删除时刻（ms）。 */
 export type FishTombstones = Record<string, number>;
@@ -45,15 +45,20 @@ export function applyFishTombstones(list: readonly TradeSignal[], tombstones: Fi
 }
 const asList = (v: unknown): TradeSignal[] => Array.isArray(v) ? v.filter((s): s is TradeSignal => !!s && typeof s.id === 'string' && typeof s.symbol === 'string' && Number.isFinite(s.timeMs) && typeof s.timeLabel === 'string' && typeof s.fallbackZone === 'string') : [];
 /** 两份鱼列表取并集（本地在前：同一条鱼的评分以本地为准，读数取较新的那次捕获），再按删除记号去掉删过的。 */
-export function mergeFishLists(local: unknown, remote: unknown, tombstones: FishTombstones = {}): TradeSignal[] {
+export function mergeFishLists(local: unknown, remote: unknown, tombstones: FishTombstones = {}, adoptLegacyMembership = false): TradeSignal[] {
   let l = asList(local).map(migrateFishSignal), r = asList(remote).map(migrateFishSignal);
+  if (adoptLegacyMembership) {
+    const localFresh = new Set(l.filter(s => s.freshCatch && !s.fishListUpdatedAt).map(fishDedupKey));
+    r = r.map(s => !s.fishArchive && !s.fishListUpdatedAt && (s.freshCatch || localFresh.has(fishDedupKey(s)))
+      ? { ...s, fishListUpdatedAt: s.caughtAt || 1, fishLiveCaughtAt: s.instantCapture?.at ?? s.fishLiveCaughtAt } : s);
+  }
   const retained = new Set(withoutArchivedFreshCopies([...l, ...r]));
   l = applyFishTombstones(l.filter(s => retained.has(s)), tombstones); r = applyFishTombstones(r.filter(s => retained.has(s)), tombstones);
   const newer = new Map<string, TradeSignal>();
   for (const s of [...l, ...r]) { const k = fishDedupKey(s), prev = newer.get(k); if (!prev || fishPresenceTime(s) > fishPresenceTime(prev)) newer.set(k, s); }
   const merged = mergeFishSignals(l, r).map(s => {
     const best = newer.get(fishDedupKey(s));
-    return best && best !== s ? { ...s, ...best, quality: s.quality ?? best.quality, freshCatch: s.freshCatch || best.freshCatch || undefined } : s;
+    return best && best !== s ? mergeFishListState({ ...s, ...best, quality: s.quality ?? best.quality, freshCatch: s.freshCatch || best.freshCatch || undefined }, s, best) : s;
   });
   return collapseVisibleFish(applyFishTombstones(demoteSupersededFreshFish(merged), tombstones));
 }

@@ -65,11 +65,34 @@ export function demoteSupersededFreshFish(list: TradeSignal[]): TradeSignal[] {
   return changed ? next : list;
 }
 
+/** Merge display edits independently of catch payload and archive identity. */
+export function mergeFishListState(merged: TradeSignal, a: TradeSignal, b: TradeSignal): TradeSignal {
+  if (a.fishListUpdatedAt || b.fishListUpdatedAt) {
+    const at = a.fishListUpdatedAt ?? a.caughtAt ?? 0, bt = b.fishListUpdatedAt ?? b.caughtAt ?? 0;
+    let winner = at > bt ? a : b;
+    if (at === bt) {
+      if (!a.fishListUpdatedAt) winner = b;
+      else if (!b.fishListUpdatedAt) winner = a;
+      else winner = a.freshCatch ? b : a;
+    }
+    merged = { ...merged, fishListUpdatedAt: Math.max(at, bt), freshCatch: winner.freshCatch };
+  }
+  const liveAt = Math.min(a.fishLiveCaughtAt ?? Infinity, b.fishLiveCaughtAt ?? Infinity);
+  if (Number.isFinite(liveAt)) merged.fishLiveCaughtAt = liveAt;
+  if (a.fishAdmitted || b.fishAdmitted) merged.fishAdmitted = true;
+  if (a.fishRatingUpdatedAt || b.fishRatingUpdatedAt) {
+    const winner = (a.fishRatingUpdatedAt ?? 0) > (b.fishRatingUpdatedAt ?? 0) ? a : b;
+    merged.quality = winner.quality;
+    merged.fishRatingUpdatedAt = winner.fishRatingUpdatedAt;
+  }
+  return merged;
+}
+
 export function mergeFishSignals(existing: readonly TradeSignal[],incoming: readonly TradeSignal[]): TradeSignal[] {
   const map=new Map<string,TradeSignal>();
   for(const raw of withoutArchivedFreshCopies([...existing,...incoming])){
     const s=migrateFishSignal(raw),key=fishDedupKey(s),previous=map.get(key);
-    map.set(key,previous?{...previous,...s,quality:previous.quality??s.quality,freshCatch:previous.freshCatch||s.freshCatch||undefined}:s);
+    map.set(key,previous?mergeFishListState({...previous,...s,quality:previous.quality??s.quality,freshCatch:previous.freshCatch||s.freshCatch||undefined},previous,s):s);
   }
   return [...map.values()];
 }

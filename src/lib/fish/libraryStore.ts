@@ -16,7 +16,7 @@ export const mergeFishLibraryBackups = (latest: FishLibraryBackup, previous?: Fi
     const now = current.get(fishDedupKey(s));
     // Preserve explicit local edits without reviving a fresh flag rejected by archive evidence.
     return now && fishPresenceTime(now) === fishPresenceTime(s)
-      ? { ...s, freshCatch: s.freshCatch && now.freshCatch, quality: now.quality }
+      ? { ...s, freshCatch: s.fishListUpdatedAt ? s.freshCatch : s.freshCatch && now.freshCatch, quality: s.fishRatingUpdatedAt ? s.quality : now.quality }
       : s;
   });
   return { signals, tombstones, updatedAt: latest.updatedAt ?? previous?.updatedAt };

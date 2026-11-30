@@ -15,7 +15,15 @@ import { InstantPositionsContext } from '@/contexts/FishQualityContext';
 import type { InstantPositionFill } from '@/lib/fish/instantCampaign';
 
 const mocks = vi.hoisted(() => ({ scan: vi.fn(), push: vi.fn(), recentArchive: vi.fn() }));
-vi.mock('@/lib/fishScanner', async original => ({ ...await original<typeof import('@/lib/fishScanner')>(), FishScanner: class { scan = mocks.scan; isBusy = () => false; } }));
+vi.mock('@/lib/fishScanner', async original => ({ ...await original<typeof import('@/lib/fishScanner')>(), FishScanner: class {
+  scan(options: Parameters<import('@/lib/fishScanner').FishScanner['scan']>[0]) {
+    const anchorMs = options.anchorMs ?? 1_000;
+    const progress = (p: ReturnType<typeof initialFishProgress>) => options.onProgress?.({...p, anchorMs, lookbackHours:options.lookbackHours});
+    progress(initialFishProgress());
+    return mocks.scan({...options, onProgress:progress});
+  }
+  isBusy = () => false;
+} }));
 vi.mock('@/lib/simStateSync', () => ({ queueSimStatePush: mocks.push }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'fish-owner' } }) }));
 vi.mock('@/contexts/TradingContext', () => ({ useTradingContext: () => ({ tradeHistory: [], positionsMap: {}, priceMap: {}, getEffectiveTime: () => 0, getTimelineId: () => null }) }));
@@ -188,7 +196,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     render(control()); expect(mocks.scan).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button',{name:/^渔/}));
     fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
-    await waitFor(() => expect(within(screen.getByTestId('fish-catching')).getByRole('status')).toHaveTextContent('捕捞完成'));
+    await waitFor(() => expect(within(screen.getByTestId('fish-catching')).getByText(/捕捞完成/)).toBeInTheDocument());
     expect(loadFishSignals()).toHaveLength(2);
     let aborted = false;
     mocks.scan.mockImplementation(async o => { o.onProgress(initialFishProgress()); await new Promise<void>(resolve => o.signal.addEventListener('abort',() => { aborted = true; resolve(); },{once:true})); const result = { ...initialFishProgress(), status:'cancelled' as const }; o.onProgress(result); return result; });
@@ -198,9 +206,11 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     expect(screen.getByLabelText('捕捞阈值')).toBeDisabled();
     fireEvent.click(screen.getByRole('button',{name:'取消'}));
     await waitFor(() => expect(aborted).toBe(true));
-    expect(within(screen.getByTestId('fish-catching')).getByRole('status')).toHaveTextContent('已取消');
+    expect(within(screen.getByTestId('fish-catching')).getByText(/已取消/)).toBeInTheDocument();
   });
   it('算法阈值保留，收起重开恢复当前时间；校验输入；同一信号换阈值再捕到合并成一条并保留原评分', async () => {
+    const source = {...SIGNAL, timeMs:Date.UTC(2026,9,18,4,34,0)};
+    localStorage.setItem(FISH_STORAGE_KEY, JSON.stringify([source]));
     render(control());
     const toggle = screen.getByRole('button',{name:/^渔/});
     fireEvent.click(toggle);
@@ -211,7 +221,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     fireEvent.change(screen.getByLabelText('捕捞时间（UTC+8）'), { target: { value: '2026-10-18 12:34:56' } });
     expect(screen.getByLabelText('捕捞阈值')).toHaveValue(0.2);
     fireEvent.click(screen.getByRole('radio',{name:'4 星'}));
-    mocks.scan.mockImplementation(async o => { o.onSignal({ ...SIGNAL, fish: { ...SIGNAL.fish, threshold: o.threshold, cutoffMs: o.anchorMs, average: 0.25 } }); const p = { ...initialFishProgress(), anchorMs: o.anchorMs, cutoffMs: o.anchorMs, threshold: o.threshold, status: 'complete' }; o.onProgress(p); return p; });
+    mocks.scan.mockImplementation(async o => { o.onSignal({ ...source, fish: { ...SIGNAL.fish, threshold: o.threshold, cutoffMs: o.anchorMs, average: 0.25 } }); const p = { ...initialFishProgress(), anchorMs: o.anchorMs, cutoffMs: o.anchorMs, threshold: o.threshold, status: 'complete' }; o.onProgress(p); return p; });
     fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
     await waitFor(() => expect(mocks.scan).toHaveBeenCalledWith(expect.objectContaining({ anchorMs: Date.UTC(2026,9,18,4,34,56), threshold: 0.2 })));
     // 【用户要求】2026-10-21「整行完全重复时，只留一个」：同一信号只换了阈值，列表里显示一样——合并成一条，读数用这一轮的，评分沿用
@@ -228,7 +238,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     await waitFor(() => expect(screen.queryByRole('dialog',{name:'捕捞说明'})).not.toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('捕捞时间（UTC+8）'), { target: { value: '2026-02-30 12:00' } });
     fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
-    expect(screen.getByRole('alert')).toHaveTextContent('捕捞时间无效');
+    expect(screen.getByText(/捕捞时间无效/)).toHaveAttribute('role','alert');
     expect(mocks.scan).toHaveBeenCalledTimes(1);
   });
 
@@ -281,7 +291,10 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     fireEvent.click(screen.getByRole('button',{name:/^渔/}));
     expect(screen.getByRole('button',{name:/^新鱼/})).toHaveTextContent('0');
     fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
-    await waitFor(() => expect(screen.getByTestId('fish-new-panel')).toHaveTextContent('BBBUSDT'));
+    const newFish = within(screen.getByTestId('fish-new')).getByRole('button',{name:/^新鱼/});
+    await waitFor(() => expect(newFish).toHaveTextContent('1'));
+    if (newFish.getAttribute('aria-expanded') !== 'true') fireEvent.click(newFish);
+    expect(screen.getByTestId('fish-new-panel')).toHaveTextContent('BBBUSDT');
     expect(screen.getByRole('button',{name:'鱼舱'})).toHaveTextContent(/^鱼舱$/);
     expect(loadFishSignals().filter(s => s.freshCatch).map(s => s.symbol)).toEqual(['BBBUSDT']);
     // 第二轮：命中 AAA（以前就有），BBB 归入鱼
@@ -355,11 +368,11 @@ it('默认只币安、不选美股；其他交易所与美股仅明确勾选后�
  for(const name of ['OKX','Bitget','Gate','美股'])expect(screen.getByRole('checkbox',{name})).not.toBeChecked();
  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(1));
  expect(mocks.scan.mock.calls[0][0]).toMatchObject({exchanges:['binance'],includeUsStocks:false});
- await waitFor(()=>expect(within(screen.getByTestId('fish-catching')).getByRole('status')).toHaveTextContent('捕捞完成'));
+ await waitFor(()=>expect(within(screen.getByTestId('fish-catching')).getByText(/捕捞完成/)).toBeInTheDocument());
  fireEvent.click(screen.getByRole('checkbox',{name:'Bitget'}));fireEvent.click(screen.getByRole('checkbox',{name:'美股'}));expect(mocks.scan).toHaveBeenCalledTimes(1);
  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(2));
  expect(mocks.scan.mock.calls[1][0]).toMatchObject({exchanges:['binance','bitget'],includeUsStocks:true});
- await waitFor(()=>expect(within(screen.getByTestId('fish-catching')).getByRole('status')).toHaveTextContent('捕捞完成'));
+ await waitFor(()=>expect(within(screen.getByTestId('fish-catching')).getByText(/捕捞完成/)).toBeInTheDocument());
  fireEvent.click(screen.getByRole('checkbox',{name:'币安'}));fireEvent.click(screen.getByRole('checkbox',{name:'美股'}));
  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(3));
  expect(mocks.scan.mock.calls[2][0]).toMatchObject({exchanges:['bitget'],includeUsStocks:false});

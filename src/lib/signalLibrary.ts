@@ -42,6 +42,11 @@ export interface TradeSignal {
    * 【用户要求】2026-10-19「点击了开始捕捞，原来的新鱼就放在鱼中，新捕捞到的放在新鱼中」：每次开始捕捞先将上一轮完整入舱，本次命中另存新鱼。
    */
   freshCatch?: boolean;
+  /** Account list membership, separate from permission to execute a live signal. */
+  fishListUpdatedAt?: number;
+  fishLiveCaughtAt?: number;
+  fishAdmitted?: true;
+  fishRatingUpdatedAt?: number;
   /** 「鱼」最近一次被捕到的时刻（ms）：删除记号只压住在它之前捕到的那条（见 fish/tombstones.ts）。 */
   caughtAt?: number;
   /** Issued only to the instant queue on the first hit of an unanchored live scan. */

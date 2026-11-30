@@ -58,7 +58,7 @@ const EXCLUDED_KEYS = new Set(['price_map', 'symbol_settlement_mode', 'fish-mini
  * 只在水化时合并：推送仍是整键 upsert，两台设备**同时**在跑时后推的那台会盖掉先推的节点，
  * 直到先推的那台下一次水化再把自己的节点并回去。
  */
-const UNION_MERGE_KEYS: Record<string, (local: unknown, remote: unknown) => unknown> = {
+const UNION_MERGE_KEYS: Record<string, (local: unknown, remote: unknown, adoptLegacyMembership?: boolean) => unknown> = {
   quality_plan_templates_v1: mergeQualityPlanCatalogValues,
   quality_sell_plans_v1: mergeQualityPlanCatalogValues,
   [FISH_CAPTURE_TEMPLATES_KEY]: mergeQualityPlanCatalogValues,
@@ -68,10 +68,10 @@ const UNION_MERGE_KEYS: Record<string, (local: unknown, remote: unknown) => unkn
   // 「鱼」只要没删就一直留着：两份取并集，再按（两边合并后的）删除记号去掉用户删过的。
   // 【用户要求】2026-10-20「渔部分的鱼只要没删除，就一直保留。我发现有的鱼突然就没了」——
   // 以前整键后推者胜，另一个浏览器里的 30 条会把这里的 162 条整份盖掉。
-  fish_signals_v1: (local, remote) => {
+  fish_signals_v1: (local, remote, adoptLegacyMembership) => {
     let tombstones = {};
     try { tombstones = normalizeFishTombstones(JSON.parse(readPersistedStateRaw('veil.fishDeleted.v1') ?? '{}')); } catch { /* 记号坏了按没有处理 */ }
-    return mergeFishLists(local, remote, tombstones);
+    return mergeFishLists(local, remote, tombstones, adoptLegacyMembership);
   },
   fish_deleted_v1: (local, remote) => mergeFishTombstones(local, remote),
   // 持续挖掘采用最新轮次，同一轮内取挖得更远的进度。
@@ -155,6 +155,8 @@ function writePersistedValueShadowTs(fullKey: string, raw: string | undefined, t
   }
 }
 
+const byFishId = (a: {id?: string} | null, b: {id?: string} | null) => String(a?.id).localeCompare(String(b?.id));
+
 /** JSONB 可能重排对象属性；数组顺序与实际字段内容仍须完全相同。 */
 function sameJsonContent(localRaw: string, remoteRaw: string): boolean {
   if (localRaw === remoteRaw) return true;
@@ -180,7 +182,7 @@ function isMissingSimStateTableError(error: { code?: string; message?: string } 
     || (/user_sim_state/i.test(message) && /schema cache|could not find|does not exist/i.test(message));
 }
 
-type PendingPush = { value: unknown; gen: number; timer: ReturnType<typeof setTimeout> };
+type PendingPush = { value: unknown; gen: number; dueAt: number; timer: ReturnType<typeof setTimeout> };
 
 const pending = new Map<string, PendingPush>();
 /**
@@ -376,13 +378,15 @@ export function queueSimStatePush(userId: string, key: string, value: unknown, s
   const existing = pending.get(key);
   if (existing) clearTimeout(existing.timer);
   const delay = SLOW_SYNC_KEYS.has(key) ? SLOW_DEBOUNCE_MS : FAST_DEBOUNCE_MS;
+  // Continuous catches must still publish while the scanner is running.
+  const dueAt = key === 'fish_signals_v1' && existing ? existing.dueAt : Date.now() + delay;
   pending.set(key, {
-    value,
+    value, dueAt,
     gen,
     timer: setTimeout(() => {
       pending.delete(key);
       void pushNow(userId, key, value, gen);
-    }, delay),
+    }, Math.max(0, dueAt - Date.now())),
   });
 }
 
@@ -396,12 +400,16 @@ export interface HydrateResult {
  * 仅当远端行比本地影子时间戳更新（或本地没有该键）时才覆盖——
  * 新浏览器拿到全量，旧浏览器更新的本地值不被回滚。
  */
+export function hasUnsyncedState(userId: string, keys: readonly string[]) {
+  return keys.some(key => unsyncedGeneration.has(genKey(userId, key)));
+}
+
 export async function hydrateSimState(userId: string, keys?: readonly string[], signal?: AbortSignal): Promise<HydrateResult> {
   if (!userId || signal?.aborted) return { status: 'error', applied: 0 };
   // 水化发生在交易组件树挂载之前，是认定会话归属最早、也最可靠的时机。
   setActiveSyncUser(userId);
   // A different device may have edited the server since our last acknowledgement.
-  for (const key of acknowledged.keys()) if (key.startsWith(`${userId}\u0000`)) acknowledged.delete(key);
+  for (const key of acknowledged.keys()) if (key.startsWith(`${userId}\u0000`) && (!keys || keys.includes(key.slice(userId.length + 1)))) acknowledged.delete(key);
   // Saved account preferences use the server row as authority, independent of device clock skew.
   const preferenceGenerations = new Map(
     [FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY].map(key => [key, generation.get(genKey(userId, key)) ?? 0]),
@@ -456,14 +464,20 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
         } catch { /* Malformed local data follows the normal recovery path. */ }
       }
       const merge = UNION_MERGE_KEYS[row.key];
-      if (merge && hasLocal) {
+      const sharedFish = row.key === 'fish_signals_v1' && keys?.includes('fish_deleted_v1');
+      if (merge && (hasLocal || sharedFish)) {
         // 并集合并与新旧无关：本地更新也不能丢远端独有的节点，远端更新也不能丢本地独有的。
         try {
           let localValue: unknown = null;
           try { localValue = JSON.parse(localRaw); } catch { /* 坏的本地值按空登记表处理 */ }
-          const merged = merge(localValue, row.value);
+          const merged = sharedFish ? merge(localValue, row.value, !unsyncedGeneration.has(genKey(userId,row.key))) : merge(localValue, row.value);
           const mergedJson = JSON.stringify(merged);
-          const needsPush = mergedJson !== JSON.stringify(row.value)
+          // Fish table order and JSONB object property order carry no edits.
+          // Ignore these differences so two open devices cannot echo the same library forever.
+          const sameRemote = row.key === 'fish_signals_v1' && Array.isArray(merged) && Array.isArray(row.value)
+            ? sameJsonContent(JSON.stringify([...merged].sort(byFishId)), JSON.stringify([...row.value].sort(byFishId)))
+            : row.key === 'fish_deleted_v1' ? sameJsonContent(mergedJson, JSON.stringify(row.value)) : mergedJson === JSON.stringify(row.value);
+          const needsPush = !sameRemote
             || (mergedJson !== localRaw && unsyncedGeneration.has(genKey(userId, row.key)));
           if (mergedJson !== localRaw) {
             writePersistedStateRaw(fullKey, mergedJson, needsPush ? undefined : { source: 'remote', updatedAt: remoteTs });
@@ -505,6 +519,12 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
     // 数据（历史成交、旧持仓……）永远等不到一次 setState。这里把「本地有、
     // 云端没有」的键补推一次，让迁移方案上线前的数据也上云。
     if (!keys) backfillLocalOnlyKeys(userId, new Set(rows.map(row => row.key)));
+    else for (const key of keys) {
+      if ((key !== 'fish_signals_v1' && key !== 'fish_deleted_v1') || rows.some(row => row.key === key)
+        || !unsyncedGeneration.has(genKey(userId,key)) || pending.has(key)) continue;
+      const raw = readPersistedStateRaw(storageKeyFor(key,userId));
+      if (raw !== null) queueSimStatePush(userId,key,JSON.parse(raw),raw);
+    }
     return { status: rows.length === 0 ? 'empty' : 'hydrated', applied };
   } catch (e) {
     console.warn('[simStateSync] 水化异常：', e);

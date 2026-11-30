@@ -30,6 +30,7 @@ import { hydrateSimState } from '@/lib/simStateSync';
 import { isTuringCupSymbol, turingCupSymbol, turingCupTicker } from '@/lib/turingCupSymbol';
 import { reconstructionMatches } from '@/components/FishReconstruction';
 import { useFish } from '@/hooks/useFish';
+import { isScreenedSource, screenedSourceKeys } from '@/lib/fish/screenedSources';
 import { useFishCaptureAutomation, usePageFishQuality } from '@/contexts/FishQualityContext';
 import { armQualityReturn } from '@/lib/fish/qualityReturn';
 import type { FishExchange } from '@/lib/fish/exchanges';
@@ -251,6 +252,14 @@ export function TimeControl({
     return replaySamples.length ? mergeSignals(saved, replaySamples) : saved;
   }, [savedTuringSignals, replaySamples, replayIds]);
   const fishQuality = usePageFishQuality(fish.signals, onlineSignals, turingInputs, workspaceRequested || (signalLibOpen && !entryPeriod), false);
+  const admittedSources = useMemo(() => screenedSourceKeys(fishQuality.preEntry?.library),
+    [fishQuality.preEntry?.library.records, fishQuality.preEntry?.library.rounds]);
+  useEffect(() => {
+    const current = fish.signalsRef.current;
+    if (!admittedSources.size || !current.some(s => s.freshCatch && !s.fishAdmitted && isScreenedSource(s, admittedSources))) return;
+    fish.commit(current.map(s => s.freshCatch && !s.fishAdmitted && isScreenedSource(s, admittedSources)
+      ? { ...s, fishAdmitted: true } : s));
+  }, [admittedSources, fish.signals, fish.signalsRef, fish.commit]);
   const panelQuality = {
     ...fishQuality,
     ...(!workspaceRequested ? { requestWorkspace: () => setWorkspaceRequested(true) } : {}),
@@ -610,7 +619,8 @@ export function TimeControl({
   const handleRateQualitySource=useCallback((source:TradeSignal,value:number)=>{
     const quality=normalizeSignalQuality(source.quality)===value?undefined:value,key=signalDedupKey(source);
     if(qualityRatingsReady)saveSourceRating?.(source,quality);
-    if(fishSourcesRef.current.some(signal=>signalDedupKey(signal)===key))commitFish(setMatchingSourceQuality(fishSourcesRef.current,source,quality));
+    if(fishSourcesRef.current.some(signal=>signalDedupKey(signal)===key))commitFish(fishSourcesRef.current.map(s => signalDedupKey(s) === key
+      ? { ...s, quality, fishRatingUpdatedAt: Math.max(Date.now(), (s.fishRatingUpdatedAt ?? 0) + 1) } : s));
     if(onlineSignals.some(signal=>signalDedupKey(signal)===key))setOnlineSignals(previous=>setMatchingSourceQuality(previous,source,quality));
     if(turingSignals.some(signal=>signalDedupKey(signal)===key))setTuringSignals(previous=>setMatchingSourceQuality(previous,source,quality));
   },[commitFish,fishSourcesRef,qualityRatingsReady,saveSourceRating,onlineSignals,setOnlineSignals,turingSignals,setTuringSignals]);

@@ -4,6 +4,7 @@ import { readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/ac
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
 import { FISH_DEFAULT_LOOKBACK_HOURS, resolveFishCaptureLookback, validateFishLookback, fishProgramForLookback } from '@/lib/fish/lookback';
+import { useVisibleFreshFish } from '@/hooks/useVisibleFreshFish';
 import {fishSignalInRoundWindow} from '@/lib/fish/roundWindow';
 import { downloadFishCabin } from '@/lib/fish/export';
 import { groupFishCabin } from '@/lib/fish/cabinRows';
@@ -31,7 +32,7 @@ import { Activity, ChevronDown, CircleHelp, Clock3, ListChecks, Play, Plus, Sett
 import { fishInfoTrigger, fishRail, fishSectionHeading, fishSubHeading } from './FishSection';
 import { FishQualityInfo } from './FishQualityModule';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
-import { signalChartSymbol, signalDedupKey, type TradeSignal } from '@/lib/signalLibrary';
+import { signalChartSymbol, type TradeSignal } from '@/lib/signalLibrary';
 import { fishSelectionKey, parseFishSettings, type FishScanSettings, type FishProgress } from '@/lib/fishScanner';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { formatUTC8 } from '@/lib/timeFormat';
@@ -50,7 +51,7 @@ import { FishScreened } from './FishScreened';
 import { FishLibraryDataManager } from './FishLibraryDataManager';
 import { ModuleErrorBoundary } from '@/components/ModuleErrorBoundary';
 import type { FishQualityState } from '@/hooks/useFishQuality';
-import { screenedSourceKeys, isScreenedSource } from '@/lib/fish/screenedSources';
+import { screenedSourceKeys } from '@/lib/fish/screenedSources';
 
 import {fishSuggestionKey,readFishSuggestion,latestFishSuggestion,saveFishSuggestion,suggestedFishThreshold,mayFillFishThreshold,fishSuggestionTitle,type FishSuggestion,type FishSuggestionOptions,type FishSuggestionProgress} from '@/lib/fish/suggestions';
 
@@ -298,14 +299,9 @@ export function FishPanel(p: FishPanelProps) {
   const scanWindow = windowAnchor != null && Number.isFinite(windowAnchor) && windowHours !== undefined
     ? { start: formatUTC8(windowAnchor - windowHours * 3_600_000), end: formatUTC8(windowAnchor) }
     : null;
-  const {fresh,old}=useMemo(()=>{const fresh:TradeSignal[]=[],old:TradeSignal[]=[];for(const signal of p.signals)(signal.freshCatch&&fishSignalInRoundWindow(signal,{anchorMs:windowAnchor,lookbackHours:windowHours})?fresh:old).push(signal);return {fresh,old};},[p.signals,windowAnchor,windowHours]);
+  const {fresh,old}=useMemo(()=>{const fresh:TradeSignal[]=[],old:TradeSignal[]=[];for(const signal of p.signals)(signal.freshCatch&&(signal.fishListUpdatedAt||fishSignalInRoundWindow(signal,{anchorMs:windowAnchor,lookbackHours:windowHours}))?fresh:old).push(signal);return {fresh,old};},[p.signals,windowAnchor,windowHours]);
   const screenedKeys = useMemo(() => screenedSourceKeys(p.quality?.preEntry?.library), [p.quality?.preEntry?.library.rounds, p.quality?.preEntry?.library.records]);
-  const remoteFish = p.quality?.automaticScreening?.remoteFish;
-  const visibleFresh = useMemo(() => {
-    const localKeys = new Set(fresh.map(signalDedupKey));
-    const combined = [...fresh,...(remoteFish ?? []).filter(signal => !localKeys.has(signalDedupKey(signal)))];
-    return combined.filter(signal => !isScreenedSource(signal,screenedKeys));
-  },[fresh,remoteFish,screenedKeys]);
+  const visibleFresh = useVisibleFreshFish(fresh, screenedKeys);
   const x = p.progress, auto = p.auto;
   const saveSchedule = (mode: NonNullable<FishPanelProps['auto']>['mode'], hours: number) => {
     setError(auto?.setSchedule({ mode, hours }) ? '' : '捕捞频率未写入浏览器，请保留页面并重试');

@@ -17,7 +17,9 @@ export function fishSignalInRoundWindow(signal:TradeSignal,window?:FishRoundWind
 export function reconcileFreshFish(list:TradeSignal[],keys:ReadonlySet<string>|null,window?:FishRoundWindow):TradeSignal[]{
   let changed=false;
   const next=list.map(signal=>{
-    if(!signal.freshCatch||(!keys||keys.has(fishDedupKey(signal)))&&fishSignalInRoundWindow(signal,window))return signal;
+    // A published catch was checked against the scanner's own round. Other devices
+    // may have a different local scan window or may never have run a scan.
+    if(!signal.freshCatch||signal.fishListUpdatedAt||(!keys||keys.has(fishDedupKey(signal)))&&fishSignalInRoundWindow(signal,window))return signal;
     changed=true;const {freshCatch:_fresh,...saved}=signal;return saved;
   });
   return changed?next:list;

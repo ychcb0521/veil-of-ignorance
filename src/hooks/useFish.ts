@@ -1,5 +1,5 @@
 import {loadFishSession,saveFishSession} from '@/lib/fish/session';
-import { archiveFishForNextRound, collapseVisibleFish, mergeFishSignals, fishCatchKey, fishDedupKey, fishVisibleCatchKey } from '@/lib/fish/records';
+import { archiveFishForNextRound, collapseVisibleFish, mergeFishSignals, fishCatchKey, fishDedupKey } from '@/lib/fish/records';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FishScanner, initialFishProgress, combineFishRound, selectFishRound, deriveFishRound, saveFishMemberRound, fishSelectionKey, saveFishCombinationRound, type FishCombinationRound, type FishProgress, type FishScanSettings } from '@/lib/fishScanner';
 import type { OnScreenedCdaRead, ScreenedCdaTask } from '@/lib/fish/screenedCda';
@@ -17,6 +17,7 @@ import {fishSignalInRoundWindow,reconcileFreshFish,type FishRoundWindow} from '@
 import { signalDedupKey, type TradeSignal } from '@/lib/signalLibrary';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 
+import { watchAccountFish } from '@/lib/fish/accountFishSync';
 import { instantCapturePage } from '@/lib/fish/usdtLiveEntry';
 import { deviceRole, useFishDeviceRole } from '@/lib/fish/deviceRoles';
 
@@ -24,27 +25,43 @@ import { deviceRole, useFishDeviceRole } from '@/lib/fish/deviceRoles';
 export function withoutFresh(signal: TradeSignal): TradeSignal {
   if (!signal.freshCatch) return signal;
   const { freshCatch: _drop, ...rest } = signal;
-  return rest;
+  return { ...rest, fishListUpdatedAt: Math.max(Date.now(), (signal.fishListUpdatedAt ?? 0) + 1) };
 }
 
 /** 这一轮写进鱼列表的改动：新加的记录、以及被这一轮改成「新鱼」的原有记录（改之前的样子）。切换交集 / 并集时据此撤销重做。 */
 interface RoundWrites { added: Set<string>; refreshed: Map<string, TradeSignal> }
 const emptyWrites = (): RoundWrites => ({ added: new Set(), refreshed: new Map() });
+
+function undoRoundCatch(source: TradeSignal, writes: RoundWrites): TradeSignal {
+  const key = fishDedupKey(source);
+  if (writes.added.has(key)) return withoutFresh(source);
+  const old = writes.refreshed.get(key);
+  return old ? { ...old, quality:source.quality, fishRatingUpdatedAt:source.fishRatingUpdatedAt,
+    fishAdmitted:source.fishAdmitted, fishLiveCaughtAt:source.fishLiveCaughtAt,
+    fishListUpdatedAt:Math.max(Date.now(), (source.fishListUpdatedAt ?? 0) + 1) } : source;
+}
 /** 把一条捕到的鱼记进列表（标「新鱼」）；没有变化返回 null。同时记下这一轮的改动。 */
-function applyCatch(list: TradeSignal[], signal: TradeSignal, writes: RoundWrites): TradeSignal[] | null {
+function applyCatch(list: TradeSignal[], signal: TradeSignal, writes: RoundWrites, liveAt?: number): TradeSignal[] | null {
   const key = fishDedupKey(signal);
   // 记下捕到的时刻：之前的删除记号压不住这次新捕到的（见 fish/tombstones.ts）
   const past = list.filter(s => fishCatchKey(s) === fishCatchKey(signal));
   const archivedAt = Math.max(0, ...past.map(s => s.fishArchive?.at ?? 0));
   const caughtAt = Math.max(Date.now(), archivedAt + 1);
-  const rated = list.filter(s=>fishVisibleCatchKey(s)===fishVisibleCatchKey(signal)).sort((a,b)=>(b.caughtAt??0)-(a.caughtAt??0)).find(s=>s.quality!==undefined);
-  const merged = mergeFishSignals(list, [{ ...signal, quality: signal.quality ?? rated?.quality, freshCatch: true, caughtAt }]);
+  const identity = signalDedupKey(signal);
+  const rated = list.filter(s => signalDedupKey(s) === identity && (s.quality !== undefined || s.fishRatingUpdatedAt))
+    .sort((a,b) => (b.fishRatingUpdatedAt ?? 0) - (a.fishRatingUpdatedAt ?? 0) || (b.caughtAt ?? 0) - (a.caughtAt ?? 0))[0];
+  const prior = list.find(s => fishDedupKey(s) === key);
+  const firstLiveAt = list.reduce((at,s) => s.fishLiveCaughtAt && signalDedupKey(s) === identity
+    ? Math.min(at, s.fishLiveCaughtAt) : at, liveAt ?? Infinity);
+  const membership = { fishListUpdatedAt: Math.max(caughtAt, (prior?.fishListUpdatedAt ?? 0) + 1),
+    fishLiveCaughtAt: Number.isFinite(firstLiveAt) ? firstLiveAt : undefined };
+  const merged = mergeFishSignals(list, [{ ...signal, ...membership, quality: rated?.fishRatingUpdatedAt ? rated.quality : signal.quality ?? rated?.quality, fishRatingUpdatedAt:rated?.fishRatingUpdatedAt, freshCatch: true, caughtAt }]);
   if (merged.length !== list.length) { writes.added.add(key); return merged; }
   // 已经在列表里（同一标的@时间）：标成新鱼、读数换成这一轮的，评分保留
-  const previous = list.find(s => fishDedupKey(s) === key);
+  const previous = prior;
   if (!previous || (previous.freshCatch && JSON.stringify(previous.fish) === JSON.stringify(signal.fish) && previous.binanceSymbol === signal.binanceSymbol)) return null;
   if (!writes.added.has(key) && !writes.refreshed.has(key)) writes.refreshed.set(key, previous);
-  return list.map(s => s === previous ? { ...s, fish: signal.fish, binanceSymbol: signal.binanceSymbol, freshCatch: true, caughtAt } : s);
+  return list.map(s => s === previous ? { ...s, ...membership, fish: signal.fish, binanceSymbol: signal.binanceSymbol, freshCatch: true, caughtAt } : s);
 }
 
 // Shared across TimeControl instances and panel remounts in this browser page.
@@ -142,11 +159,12 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       const next = restoreFishSignals(backup, signalsRef.current, userId ?? null, recoveryArchiveBefore.current);
       const recovered=reconcile(next);signalsRef.current = recovered; setSignals(recovered);
       return loadFishSession(userId);
-    }).then(saved=>{if(!saved||cancelled||version!==generation.current)return;captureWindow.current={anchorMs:saved.data?.anchorMs,lookbackHours:saved.data?.lookbackHours};if(saved.needsRescan){const next={...(saved.progress??initialFishProgress()),status:'complete' as const,notice:saved.needsRescan};progressRef.current=next;setProgress(next);signalsRef.current=reconcile(signalsRef.current);setSignals(signalsRef.current);return;}roundRef.current={data:saved.data,mode:saved.mode,keys:['pending']};writesRef.current={added:new Set(saved.added),refreshed:new Map(saved.refreshed)};edits.current=new Map(saved.edits);progressRef.current=saved.progress;setProgress(saved.progress);signalsRef.current=reconcile(signalsRef.current);setSignals(signalsRef.current);recombineRef.current?.(saved.mode,saved.keys);setHasRound(true);setRoundPlans(saved.data.plans);}).catch(()=>{});
+    }).then(saved=>{if(!saved||cancelled||version!==generation.current)return;captureWindow.current={anchorMs:saved.data?.anchorMs,lookbackHours:saved.data?.lookbackHours};if(saved.needsRescan){const next={...(saved.progress??initialFishProgress()),status:'complete' as const,notice:saved.needsRescan};progressRef.current=next;setProgress(next);signalsRef.current=reconcile(signalsRef.current);setSignals(signalsRef.current);return;}roundRef.current={data:saved.data,mode:saved.mode,keys:saved.keys};writesRef.current={added:new Set(saved.added),refreshed:new Map(saved.refreshed)};edits.current=new Map(saved.edits);progressRef.current=saved.progress;setProgress(saved.progress);signalsRef.current=reconcile(signalsRef.current);setSignals(signalsRef.current);setHasRound(true);setRoundPlans(saved.data.plans);}).catch(()=>{});
     const unsubscribe = subscribePersistedStateHydration(FISH_STORAGE_KEY, hydrated), unsubscribeDeleted = subscribePersistedStateHydration(FISH_DELETED_KEY, hydrated);
     const storage = (e: StorageEvent) => { if (e.key === FISH_STORAGE_KEY || e.key === FISH_DELETED_KEY || e.key === null) hydrated(); };
+    const stopSync = userId ? watchAccountFish(userId) : undefined;
     window.addEventListener('storage', storage);
-    return () => { cancelled = true; ++generation.current; controller.current?.abort(); controller.current = null; mineController.current?.abort(); scanner.current = null; unsubscribe(); unsubscribeDeleted(); window.removeEventListener('storage', storage); };
+    return () => { cancelled = true; stopSync?.(); ++generation.current; controller.current?.abort(); controller.current = null; mineController.current?.abort(); scanner.current = null; unsubscribe(); unsubscribeDeleted(); window.removeEventListener('storage', storage); };
   }, [userId,reconcile]);
   const recombineRef=useRef<((mode:FishCombination,keys:readonly string[],plans?:readonly FishProgram[])=>boolean)|null>(null);
   const hitRateBusy = useRef(false);
@@ -180,15 +198,15 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         onSignal: signal => {
           if (valid() && !mine.signal.aborted && fishSignalInRoundWindow(signal, captureWindow.current ?? undefined)) {
             const key = fishDedupKey(signal);
-            const next = applyCatch(signalsRef.current, signal, writesRef.current);
+            const detectedAt = liveCapture && settings.anchorMs == null ? Date.now() : undefined;
+            const next = applyCatch(signalsRef.current, signal, writesRef.current, detectedAt);
             if (!next) return;
             const identity = signalDedupKey(signal);
             if (!knownSignals.has(identity) && writesRef.current.added.has(key)) {
               const caught = next.find(source => fishDedupKey(source) === key);
               if (caught) {
                 knownSignals.add(identity);
-                if (liveCapture && settings.anchorMs == null) {
-                  const detectedAt = Date.now();
+                if (detectedAt !== undefined) {
                   onNewFish.current?.({ ...caught, instantCapture: { at: detectedAt, page: instantCapturePage() } }, detectedAt);
                 } else onNewFish.current?.(caught);
               }
@@ -298,7 +316,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const undo = writesRef.current;
     // 【用户要求】2026-10-21「鱼那里的数据只要没删除，就一直要保存，不能轻易删除」：换口径时这一轮捕到、新口径不要的鱼不再丢掉，
     // 移进「鱼」留着（以前是直接从列表拿掉）；只有用户手动删除才会删
-    let list = signalsRef.current.map(s => {const k=fishDedupKey(s);if(undo.added.has(k))return withoutFresh(s);const old=undo.refreshed.get(k);return old?{...old,quality:s.quality}:s;});
+    let list = signalsRef.current.map(s => undoRoundCatch(s, undo));
     const writes = emptyWrites(), { signals: combined, counts } = combineFishRound(selected, mode);
     for (const raw of combined) { const edit=edits.current.get(fishDedupKey(raw));if(edit?.deleted)continue;const signal=edit?.signal?{...raw,quality:edit.signal.quality}:raw; const next = applyCatch(list, signal, writes); if (next) list = next; }
     writesRef.current = writes; roundRef.current = { ...round, mode,keys:[...algorithmKeys] };
@@ -323,7 +341,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     if (!live) return true;
     const picked = (live.keys && selectFishRound(live.round, live.keys)) || live.round;
     const undo = writesRef.current;
-    let list = signalsRef.current.map(s => {const k=fishDedupKey(s);if(undo.added.has(k))return withoutFresh(s);const old=undo.refreshed.get(k);return old?{...old,quality:s.quality}:s;});
+    let list = signalsRef.current.map(s => undoRoundCatch(s, undo));
     const writes = emptyWrites();
     const combined = combineFishRound(picked, mode).signals;
     for (const raw of combined) { if (edits.current.get(fishDedupKey(raw))?.deleted) continue; const next = applyCatch(list, raw, writes); if (next) list = next; }
