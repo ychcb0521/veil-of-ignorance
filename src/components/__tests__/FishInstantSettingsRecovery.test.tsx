@@ -105,3 +105,22 @@ it('keeps the dialog and restores the save button when persistence fails', async
   expect(screen.getByRole('dialog')).toBeVisible();
   expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
 });
+
+it('从实盘面板右上角打开未触发表，面板打开时也更新', () => {
+  const state = setup({});
+  const renderPanel = (rows: {id:string;symbol:string;issue:string;solution:string}[]) =>
+    <InstantPositionsContext.Provider value={{positions:[], usdtFollow:{connected:true,statuses:[],missedEntries:rows}} as never}>
+      {view(state)}
+    </InstantPositionsContext.Provider>;
+  const page = render(renderPanel([]));
+  fireEvent.click(screen.getByRole('button',{name:'即时交易条件设置'}));
+  fireEvent.click(screen.getByRole('button',{name:/币安 U 本位/}));
+  fireEvent.click(screen.getByRole('button',{name:'最近未触发实盘'}));
+  expect(screen.getByRole('table',{name:'最近未触发实盘的标的'})).toBeVisible();
+  expect(screen.getByText('暂无已确认的未触发记录')).toBeVisible();
+  page.rerender(renderPanel([{id:'a',symbol:'ABCUSDT',issue:'首仓信号过期',solution:'核对筛选确认时间'}]));
+  expect(screen.getByText('ABCUSDT')).toBeVisible();
+  expect(screen.getByText('核对筛选确认时间')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'返回币安实盘设置'}));
+  expect(screen.getByRole('button',{name:'最近未触发实盘'})).toBeVisible();
+});

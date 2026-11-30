@@ -1,3 +1,4 @@
+import { recentMissedEntries } from '@/lib/fish/usdtMissedEntries';
 import { watchMinuteBoundary } from '@/lib/fish/instantMinuteStream';
 import { MANAGED_CLOSE_GRACE } from '@/lib/fish/binanceManualMonitor';
 import { usdtMirrorRevision, type UsdtMirrorHistory, type UsdtMirrorPosition, type UsdtMirrorSnapshot } from '@/lib/fish/usdtPositionMirror';
@@ -339,6 +340,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     }
     return rows;
   }, [campaigns, data.statuses]);
-  return { ...data, entryReports, owner, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readPositions, readPositionHistory, readCampaigns,
+  const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
+  return { ...data, entryReports, missedEntries, owner, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }

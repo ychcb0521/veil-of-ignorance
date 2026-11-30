@@ -1,0 +1,48 @@
+import type { UsdtFollowCampaign, UsdtFollowStatus } from './usdtFollow';
+
+type Report = { id: string; symbol: string; issue: string };
+type MissedEntry = Report & { at?: number; solution: string };
+
+function solution(issue: string) {
+  if (/止损|保护单|交易所保护/.test(issue)) return '核对买后模板的独立止损价、监测检查点和币安保护单回报，确认保护可用后等待下次信号。';
+  if (/外部挂单|另一笔实盘战役|实际仓位/.test(issue)) return '展开该合约的实盘战役，对照币安持仓和挂单，核清归属后再跟随。';
+  if (/杠杆|逐仓/.test(issue)) return '核对币安该合约的保证金模式、杠杆档位与方案设置。';
+  if (/最小委托|最小名义/.test(issue)) return '对照币安最小数量和最小名义金额，检查方案换算后的首仓数量。';
+  if (/-2018|-2019|保证金不足|余额不足/.test(issue)) return '核对 U 本位可用保证金和方案冻结的首仓额度。';
+  if (/永续合约/.test(issue)) return '核对标的代码以及币安是否有对应的 U 本位永续合约。';
+  if (/未成交/.test(issue)) return '查看币安原订单的终态和成交明细；若为 IOC，核对当时卖盘是否在允许价差内。';
+  if (/超过 2 分钟|过时|时限|已失效/.test(issue)) return '对照捕捞、筛选确认及平仓时间，检查页面与执行器连接，等待新的有效信号。';
+  if (/超时|timeout|网络/i.test(issue)) return '检查本机执行器到币安的网络连接，按原记录核对回报。';
+  return '在实盘跟随回报中查看该战役详情，按原订单号或信号时间核对执行器与币安记录。';
+}
+
+export function recentMissedEntries(reports: Report[], statuses: UsdtFollowStatus[], campaigns: UsdtFollowCampaign[]): MissedEntry[] {
+  const times = new Map(campaigns.map(c => [c.id, c.admittedAt]));
+  const byId = new Map(statuses.map(s => [s.id, s]));
+  // Older executors return ledger insertion order but omit signal timestamps.
+  let lastKnown = 0;
+  const ledgerOrder = new Map(statuses.map(s => {
+    lastKnown = Math.max(lastKnown, times.get(s.id) ?? 0);
+    return [s.id, lastKnown] as const;
+  }));
+  const candidates = reports.filter(report => {
+    const s = byId.get(report.id);
+    if (!s) return true; // The page recorded an explicit pre-submission skip.
+    if ((s.quantity ?? 0) > 0 || s.executions?.some(e => e.fills.length)) return false;
+    if (s.state === 'ignored') return true;
+    // A blocked state alone can mean the original order is still being reconciled.
+    return s.state === 'blocked' && !s.orderId &&
+      /正在等候本次信号的独立止损价|未提交买单|同一合约已有另一笔实盘战役|该合约有外部挂单|暂缓修改实盘合约设置/.test(report.issue);
+  }).map((report, index) => ({ report, index, sortAt: times.get(report.id) ?? ledgerOrder.get(report.id) ?? 0 }));
+  candidates.sort((a,b) => b.sortAt - a.sortAt || b.index - a.index);
+  const rows: MissedEntry[] = [];
+  const seen = new Set<string>();
+  for (const { report } of candidates) {
+    const symbol = report.symbol.toUpperCase().replace(/\//g, '');
+    if (seen.has(symbol)) continue;
+    seen.add(symbol);
+    rows.push({ ...report, at: times.get(report.id), solution: solution(report.issue) });
+    if (rows.length === 10) break;
+  }
+  return rows;
+}

@@ -2,7 +2,7 @@ import { FishUsdtPositions } from './FishUsdtPositions';
 import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import type {QualityTemplateName} from '@/lib/fish/qualityTemplateNames';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BriefcaseBusiness, Clock3, Filter, Pause, Pickaxe, Play, Settings2, Zap } from 'lucide-react';
+import { ArrowLeft, BriefcaseBusiness, Clock3, Ellipsis, Filter, Pause, Pickaxe, Play, Settings2, Zap } from 'lucide-react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
 import { instantMonitorTemplateIssue, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
@@ -105,7 +105,7 @@ const settingsItem = 'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text
 const focusSettings = (panel: HTMLDivElement | null) => panel?.focus({ preventScroll: true });
 
 export function FishInstantTrading({ state, capturing, children }: { state: FishQualityState; capturing?: boolean; children: ReactNode }) {
-  const [settingsView, setSettingsView] = useState<'menu' | 'before' | 'after' | 'live' | null>(null);
+  const [settingsView, setSettingsView] = useState<'menu' | 'before' | 'after' | 'live' | 'missed' | null>(null);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   const instant = useScreenedInstantPositions();
   const follow = instant?.usdtFollow;
@@ -175,15 +175,15 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       onClick={() => automatic?.setAutoPaused(!automatic.paused)}>
       {automatic?.paused ? <><Play className="h-3 w-3"/>{direct ? '继续处理' : '继续筛选'}</> : <><Pause className="h-3 w-3"/>{direct ? '暂停处理' : '暂停筛选'}</>}
     </button>
-    <Popover open={settingsView === 'menu' || settingsView === 'live'} onOpenChange={open => open ? setSettingsView('menu') : closeSettings()}>
+    <Popover open={settingsView === 'menu' || settingsView === 'live' || settingsView === 'missed'} onOpenChange={open => open ? setSettingsView('menu') : closeSettings()}>
       <PopoverTrigger asChild>
         <button ref={settingsTrigger} type="button" aria-label="即时交易条件设置" className={qualitySettingsAction}>
           <Settings2 aria-hidden className="h-3 w-3"/>条件设置
         </button>
       </PopoverTrigger>
       <FishPopoverContent align="start" collisionPadding={12}
-        aria-label={settingsView === 'live' ? '币安 U 本位实盘' : '即时交易条件设置'}
-        className={settingsView === 'live' ? 'w-80 max-w-[calc(100vw-24px)] p-3' : 'w-36 p-1'}
+        aria-label={settingsView === 'missed' ? '最近未触发实盘' : settingsView === 'live' ? '币安 U 本位实盘' : '即时交易条件设置'}
+        className={settingsView === 'missed' ? 'w-[36rem] max-w-[calc(100vw-24px)] p-3' : settingsView === 'live' ? 'w-80 max-w-[calc(100vw-24px)] p-3' : 'w-36 p-1'}
         onCloseAutoFocus={event => { if (settingsDialog) event.preventDefault(); }}>
         {settingsView === 'menu' && <>
           <button type="button" className={settingsItem} disabled={!state.preEntry || !automatic?.saveSettings}
@@ -202,8 +202,30 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
             </span>
           </button>}
         </>}
+        {settingsView === 'missed' && follow && <div className="space-y-2 text-xs">
+          <div className="flex items-center gap-2">
+            <button autoFocus type="button" aria-label="返回币安实盘设置" onClick={() => setSettingsView('live')} className="rounded p-1 hover:bg-muted"><ArrowLeft aria-hidden className="size-4"/></button>
+            <h3 className="font-medium">最近未触发实盘 · 最多 10 个标的</h3>
+          </div>
+          {!follow.connected && <p role="status" className="text-muted-foreground">执行器未连接，回报暂未更新。</p>}
+          <div className="max-h-[55vh] overflow-auto rounded border">
+            <table aria-label="最近未触发实盘的标的" className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-muted text-muted-foreground"><tr>{['标的', '未触发原因', '解决方案'].map(title => <th key={title} className="px-2 py-2 font-medium">{title}</th>)}</tr></thead>
+              <tbody>{follow.missedEntries?.length ? follow.missedEntries.map(row => <tr key={row.id} className="border-t align-top">
+                <td className="px-2 py-2"><span className="font-medium">{row.symbol}</span>{row.at != null && <div className="mt-1 text-[10px] text-muted-foreground" title="北京时间">{new Date(row.at).toLocaleString('zh-CN', { timeZone:'Asia/Shanghai', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false })}</div>}</td>
+                <td className="break-words px-2 py-2">{row.issue}</td><td className="px-2 py-2">{row.solution}</td>
+              </tr>) : <tr><td colSpan={3} className="p-4 text-center text-muted-foreground">暂无已确认的未触发记录</td></tr>}</tbody>
+            </table>
+          </div>
+        </div>}
         {settingsView === 'live' && follow && <div ref={focusSettings} tabIndex={-1} className="space-y-3 text-xs outline-none">
-          <p className="font-medium">币安 U 本位实盘</p>
+          <div className="flex items-center justify-between">
+            <p className="font-medium">币安 U 本位实盘</p>
+            <button type="button" title="最近未触发实盘" aria-label="最近未触发实盘" onClick={() => setSettingsView('missed')}
+              className="rounded p-1 text-muted-foreground/60 hover:bg-muted hover:text-foreground focus-visible:text-foreground">
+              <Ellipsis aria-hidden className="size-4"/>
+            </button>
+          </div>
           <p role="status" className="text-muted-foreground">{follow.connected
             ? follow.paused ? '已暂停开仓和加仓，现有实盘战役继续处理减仓和平仓。' : verifiedExecutor
               ? '实时新鱼入选后，按币安可用余额、保证金比例与杠杆确定首仓，买后模板负责持仓监测。币安手动仓位须逐笔确认托管。'
