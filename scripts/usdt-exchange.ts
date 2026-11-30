@@ -33,9 +33,9 @@ export class UsdtApiError extends Error {
 }
 /** A 4xx reply that Binance did not mark as "execution status unknown": the request never created an order. */
 export const definitelyRejected = (error: unknown) => error instanceof UsdtApiError && error.status < 500 &&
-  (error.status >= 400 || error.code !== undefined) && error.status !== 408 && error.status !== 429 &&
-  ![-1000, -1001, -1006, -1007, -4116].includes(error.code ?? 0);
-/** An order ID that Binance still cannot find this long after submission was never accepted. */
+  typeof error.code === 'number' && error.code < 0 && ![408, 418, 429].includes(error.status) &&
+  ![-1000, -1001, -1003, -1006, -1007, -1008, -4111, -4116].includes(error.code ?? 0);
+/** Escalate missing-order reconciliation after this delay. Absence never proves zero execution. */
 export const USDT_MISSING_ORDER_MS = 60_000;
 export const usdtOrderId = (owner: string, campaign: string, action: string) =>
   'veil-' + createHash('sha256').update(JSON.stringify([owner, campaign, action])).digest('hex').slice(0, 30);
@@ -86,7 +86,7 @@ export function createUsdtRequest(credentials: { apiKey: string; secret: Buffer 
       ...(method === 'POST' ? { body: query.toString() } : {}),
     });
     const body = await response.text().then(text => JSON.parse(text, (key, value, context?: { source?: string }) =>
-      ['orderId', 'uid', 'id', 'algoId'].includes(key) && typeof value === 'number' && /^\d+$/.test(context?.source ?? '') ? context!.source : value,
+      ['orderId', 'uid', 'id', 'algoId', 'actualOrderId'].includes(key) && typeof value === 'number' && /^\d+$/.test(context?.source ?? '') ? context!.source : value,
     )).catch(() => undefined);
     if (body?.code === -1021) clocks.delete(base);
     if (!response.ok || body?.code < 0) throw new UsdtApiError(response.status, typeof body?.code === 'number' ? body.code : undefined);
@@ -226,6 +226,7 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       const { symbol } = market;
       const position = positionSide(mode);
       let report: Json;
+      let checkedPosition = false;
       if (send && order.side === 'BUY' && (!market.priceTick || !order.limitPrice || quantityUnits(order.limitPrice, market.priceTick) <= 0))
         throw Error('买单缺少有效滑点限价');
       if (send) {
@@ -247,12 +248,42 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
         try { report = await request('GET', '/fapi/v1/order', { symbol, origClientOrderId: order.id }); }
         catch (error) {
           if (error instanceof UsdtApiError && error.code === -2013) {
-            // Ambiguous submissions (timeouts, 5xx, rate limits) are queried by the same ID for a while; after that it was never placed.
-            if (order.sentAt !== undefined && Date.now() - order.sentAt > USDT_MISSING_ORDER_MS)
-              return { terminal: true, fills: [], issue: '币安查询不到原委托，已按未成交结束' };
-            return;
+            if (order.sentAt === undefined || Date.now() - order.sentAt <= USDT_MISSING_ORDER_MS) return;
+            const start = Math.max(0, order.sentAt - 60_000);
+            const window = { symbol, startTime: String(start), endTime: String(Math.min(Date.now(), start + 86_400_000)), limit: '1000' };
+            const [positions, history, executions] = await Promise.all([
+              request('GET', '/fapi/v3/positionRisk', { symbol }),
+              request('GET', '/fapi/v1/allOrders', window),
+              request('GET', '/fapi/v1/userTrades', window),
+            ]);
+            if (![positions, history, executions].every(Array.isArray)) throw Error('币安订单、持仓或逐笔成交历史尚未齐全');
+            const actual = positions.find((p: Json) => p.symbol === symbol && p.positionSide === position);
+            if (actual && !Number.isFinite(Number(actual.positionAmt))) throw Error('币安持仓数量不可核验');
+            checkedPosition = true;
+            report = history.find((o: Json) => o.clientOrderId === order.id && o.symbol === symbol);
+            if (!report) {
+              const ids = order.exchangeId ? [order.exchangeId] : [...new Set<string>(executions
+                .filter((t: Json) => t.symbol === symbol && t.positionSide === position && t.side === order.side)
+                .map((t: Json) => String(t.orderId)))];
+              for (const id of ids.slice(0, 8)) {
+                if (!/^\d+$/.test(id)) continue;
+                try {
+                  const candidate = await request('GET', '/fapi/v1/order', {symbol, orderId:id});
+                  if (candidate?.clientOrderId === order.id) { report = candidate; break; }
+                } catch (lookupError) {
+                  if (!(lookupError instanceof UsdtApiError && lookupError.code === -2013)) throw lookupError;
+                }
+              }
+            }
+            if (!report) throw Error('原委托仍待核对，币安仓位 ' + (actual?.positionAmt ?? '0') +
+              '，同期逐笔成交 ' + executions.length + ' 笔，尚无法归属原订单');
+            if (Number(report.executedQty) === 0 && (order.heldBefore === undefined ||
+              Number(actual?.positionAmt ?? 0) !== Number(order.heldBefore))) throw Error('实际仓位与原委托前的数量尚未核实，继续对账');
+            if (executions.some((t: Json) => String(t.orderId) === String(report.orderId)) && Number(report.executedQty) === 0)
+              throw Error('原订单成交量与币安逐笔成交冲突，继续核对');
+          } else {
+            throw error;
           }
-          throw error;
         }
       }
       if (report.symbol !== symbol || report.clientOrderId !== order.id || report.side !== order.side || report.positionSide !== position
@@ -264,7 +295,16 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       if (!terminal && !['NEW', 'PARTIALLY_FILLED'].includes(report.status)) throw Error('币安订单状态不可识别');
       if (filled > quantityUnits(order.quantity, market.step)
         || report.status === 'FILLED' && filled !== quantityUnits(order.quantity, market.step)) throw Error('币安累计成交量超过委托');
-      const trades = filled ? await request('GET', '/fapi/v1/userTrades', { symbol, orderId: String(report.orderId), limit: '1000' }) : [];
+      const overdue = !send && order.sentAt !== undefined && Date.now() - order.sentAt > USDT_MISSING_ORDER_MS;
+      if (overdue && !checkedPosition) {
+        const positions = await request('GET', '/fapi/v3/positionRisk', {symbol});
+        if (!Array.isArray(positions)) throw Error('币安持仓读取失败，继续核对原委托');
+        const actual = positions.find((p: Json) => p.symbol === symbol && p.positionSide === position);
+        if (!Number.isFinite(Number(actual?.positionAmt ?? 0)) || (!filled &&
+          (order.heldBefore === undefined || Number(actual?.positionAmt ?? 0) !== Number(order.heldBefore))))
+          throw Error('原单回报与实际仓位尚未核实，继续对账');
+      }
+      const trades = filled || overdue ? await request('GET', '/fapi/v1/userTrades', { symbol, orderId: String(report.orderId), limit: '1000' }) : [];
       if (!Array.isArray(trades)) throw Error('币安逐笔成交回报无效');
       const ids = new Set<string>();
       const fills: UsdtFill[] = trades.map((trade: Json) => {
@@ -277,7 +317,12 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
         ids.add(id);
         return { id, quantity, price, at, commission, commissionAsset: trade.commissionAsset, realized };
       });
-      if (fills.reduce((units, fill) => units + fill.quantity, 0) !== filled) return;
+      const verified = fills.reduce((units, fill) => units + fill.quantity, 0);
+      if (verified !== filled) {
+        if (order.side === 'BUY' && verified > 0 && verified < filled && order.fixedExit)
+          return { exchangeId:String(report.orderId), terminal:false, fills, issue:'已核实部分加仓成交，其余继续按原委托核对' };
+        return;
+      }
       return { exchangeId: String(report.orderId), terminal, fills, issue: terminal && !filled ? '币安订单已终止，未成交' : undefined };
     },
   };

@@ -1,3 +1,6 @@
+import { boxStopRuleEntries, isBoxBreak } from './qualityBoxStop';
+import type { BoxStopState } from './qualityBoxStop';
+import { dbl5SellAsBox } from './qualityDbl5Sell';
 import { definitionKey, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import type { FishSnapshot } from './algorithm';
 import type { QualityExitRule, QualityGroup, QualityResult } from './quality';
@@ -95,6 +98,43 @@ function limitedDrawdownPct(rule?: QualityExitRule) {
 }
 
 type LimitedDrawdownPlan = Pick<QualityGroup, 'rule' | 'combo' | 'router' | 'holdingVetoes' | 'vetoStages'>;
+
+/** Read the same confirmed, buffered line and channel identity used by the holding monitor. */
+export function independentEntryStop(plan: QualityGroup, states: Record<string, BoxStopState> | undefined, asOf: number) {
+  if (!states || plan.router) return;
+  const rules = (plan.holdingVetoes ?? []).filter(v => !plan.vetoStages?.length && v.enabled &&
+    v.kind === 'box-stop' && !v.activation && !v.mirrorStage);
+  if (!plan.combo && !plan.sellStages?.length && isDbl5Sell(plan.rule))
+    rules.push(dbl5SellAsBox(plan.rule, 'ordinary-box-sell-before'));
+  const prices: number[] = [];
+  for (const veto of rules) {
+    if (!veto.boxStop) continue;
+    for (const {channel, enabled, rule} of boxStopRuleEntries(veto.boxStop)) {
+      if (!enabled || rule.confirmation !== 'touch' || rule.update !== 'raise-only' || isBoxBreak(rule)) continue;
+      const state = states[channel ? veto.id + ':' + channel : veto.id];
+      if (state?.confirmedAt && state.confirmedAt <= asOf && Number.isFinite(state.line) && state.line! > 0)
+        prices.push(state.line!);
+    }
+  }
+  return prices.length ? Math.max(...prices) : undefined;
+}
+
+/** Only thresholds that stay in force for the entire holding can back a standing full-position order. */
+export function persistentStaticStopPct(plan: QualityGroup) {
+  if (plan.router) return;
+  const thresholds: number[] = [];
+  const rule = plan.rule;
+  if (!plan.combo && !plan.sellStages?.length && isStaticDrawdownSell(rule) &&
+      !rule.bandThresholds && !rule.mirrorScopeVersion) thresholds.push(rule.threshold);
+  if (!plan.vetoStages?.length) {
+    for (const veto of plan.holdingVetoes ?? []) {
+      if (veto.enabled && veto.kind === 'static-drawdown' && !veto.activation && !veto.mirrorStage &&
+          veto.direction === '>=') thresholds.push(veto.threshold);
+    }
+  }
+  const fixed = thresholds.filter(pct => Number.isFinite(pct) && pct > 0 && pct < 100);
+  return fixed.length ? Math.min(...fixed) : undefined;
+}
 
 export function initialLimitedDrawdownPct(plan: LimitedDrawdownPlan){
   const initial=plan.router?.structure??plan,ordinary=limitedDrawdownPct(initial.rule);

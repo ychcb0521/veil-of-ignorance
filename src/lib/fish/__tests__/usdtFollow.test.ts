@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createUsdtFollower } from '../../../../scripts/usdt-follow-engine';
+import { createUsdtFollower, fixedAdditionExit } from '../../../../scripts/usdt-follow-engine';
 import { createUsdtExchange, UsdtApiError, formatQuantity, quantityUnits, usdtOrderId, type UsdtExchange } from '../../../../scripts/usdt-exchange';
 import { openUsdtFollowStore, type UsdtOrder } from '../../../../scripts/usdt-follow-store';
 import { serveUsdtFollower } from '../../../../scripts/usdt-follow-server';
@@ -16,8 +16,9 @@ import { binanceManualSeed, binanceManualSample, binanceManualAdvance } from '..
 import type { UsdtCampaignFill, UsdtLiveCampaign } from '../usdtLiveCampaign';
 import { INSTANT_TEMPLATE_MONITOR } from '../instantMonitorSettings';
 import { evaluateInstantMonitor } from '../instantMonitorExecution';
+import { defaultBoxStop } from '../qualityBoxStop';
 import { makeQualitySellPlan } from '../qualitySellPlans';
-import { STATIC_DRAWDOWN_SELL_CHOICE } from '../qualityStaticDrawdownSell';
+import { independentEntryStop, persistentStaticStopPct, STATIC_DRAWDOWN_SELL_CHOICE } from '../qualityStaticDrawdownSell';
 import { freezeQualityPlan } from '../qualityPlanVersions';
 import { instantCapturePage } from '../usdtLiveEntry';
 import { QUALITY_POSITION_MANAGEMENT_VERSION } from '../qualityPositionManagement';
@@ -665,20 +666,27 @@ it.each([-2027, -4131])('币安明确拒单（代码 %i）时立即结束该委�
   expect(request).toHaveBeenCalledOnce();
 });
 
-it('提交结果不明的委托，60 秒后仍查不到才按未成交结束', async () => {
-  const request = vi.fn(async (method: string) => {
-    if (method === 'POST') throw new UsdtApiError(503);
-    throw new UsdtApiError(400, -2013);
+it('60 秒后反复核对原编号、持仓和成交，只接受有订单身份的成交', async () => {
+  const at = Date.now(), order: UsdtOrder = { id:'veil-x', side:'BUY', quantity:'3.010', terminal:false, sentAt:at - 70_000 };
+  const execution = { symbol, orderId:'42', id:'123', price:'4', time:at, qty:'3.010', side:'BUY',
+    positionSide:'LONG', commission:'0.01', commissionAsset:'USDT', realizedPnl:'0' };
+  let visible = false;
+  const request = vi.fn(async (method: string, path: string) => {
+    if (path.endsWith('/order')) throw new UsdtApiError(400, -2013);
+    if (path.endsWith('/positionRisk')) return [{symbol, positionSide:'LONG', positionAmt:'3.010'}];
+    if (path.endsWith('/userTrades')) return [execution];
+    if (path.endsWith('/allOrders')) return visible ? [{symbol, orderId:'42', clientOrderId:order.id,
+      side:'BUY', positionSide:'LONG', status:'FILLED', executedQty:'3.010', origQty:'3.010'}] : [];
+    throw Error(method + path);
   });
-  const exchange = createUsdtExchange(request);
-  const order: UsdtOrder = { id: 'veil-x', side: 'SELL', quantity: '3.010', terminal: false, sentAt: Date.now() };
-  expect(await exchange.order(market, 'hedge', order, true)).toBeUndefined();
-  expect(await exchange.order(market, 'hedge', { ...order, sentAt: Date.now() - 61_000 }, false))
-    .toMatchObject({ terminal: true, fills: [], issue: expect.stringContaining('查询不到') });
-  expect(await exchange.order(market, 'hedge', { ...order, sentAt: undefined }, false)).toBeUndefined();
+  const venue = createUsdtExchange(request);
+  for (let i = 0; i < 2; i++) await expect(venue.order(market, 'hedge', order, false)).rejects.toThrow('尚无法归属');
+  visible = true;
+  expect(await venue.order(market, 'hedge', order, false)).toMatchObject({ terminal:true, exchangeId:'42', fills:[{id:'123'}] });
+  expect(request.mock.calls.every(([method]) => method === 'GET')).toBe(true);
 });
 
-it('旧账本中查不到的未决委托，从首次发现起 60 秒后结束并重新平仓', async () => {
+it('旧账本中查不到的未决委托，多次回查期间不重复平仓', async () => {
   const at = Date.now(), venue = exchange(), name = file();
   const runner = createUsdtFollower(makeStore(name), venue, owner, 'hedge', at, venue.readCampaign);
   const open = campaign(at);
@@ -699,16 +707,13 @@ it('旧账本中查不到的未决委托，从首次发现起 60 秒后结束并
   try {
     await resumed.tick(at + 5000);
     expect(store.readAll()[0].orders.close.sentAt).toBeTypeOf('number');
-    venue.order.mockImplementation(async (m, mode, order, send) => order.side === 'SELL' && !send
-      ? (Date.now() - order.sentAt! > 60_000 ? { terminal: true, fills: [], issue: '币安查询不到原委托，已按未成交结束' } : undefined)
-      : original(m, mode, order, send));
     now.mockReturnValue(at + 70_000);
     await resumed.tick(at + 70_000);
     now.mockReturnValue(at + 80_000);
     await resumed.tick(at + 80_000);
   } finally { now.mockRestore(); }
-  expect(venue.order.mock.calls.filter(([, , order, send]) => order.side === 'SELL' && send)).toHaveLength(2);
-  expect(resumed.statuses()[0]).toMatchObject({ state: 'closed' });
+  expect(venue.order.mock.calls.filter(([, , order, send]) => order.side === 'SELL' && send)).toHaveLength(1);
+  expect(store.readAll()[0].orders.close.terminal).toBe(false);
 });
 
 it('跟单平仓未成交时稍后重试，三次都未成交才停下等人工核对', async () => {
@@ -903,11 +908,20 @@ it('allows a verified reducing order alongside existing orders and still rejects
   await expect(api.check(market,'hedge',1000,4,false,5,'existing-position')).rejects.toThrow('外部挂单');
 });
 
+function armedSignal(signal: UsdtFollowCampaign, at: number) {
+  const plan = makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]);
+  plan.holdingVetoes = [{id:'floor', label:'独立触价止损',kind:'box-stop',direction:'<=',threshold:0,enabled:true,boxStop:defaultBoxStop([])}];
+  plan.mirrorTakeProfit = {enabled:true,gainPct:5,sellPct:50};
+  signal.frozenMonitor!.admission.round.instantMonitor!.plan = freezeQualityPlan(plan);
+  signal.frozenMonitor!.admission.record = {sample:{id:'signal',source:{symbol}}} as typeof signal.frozenMonitor.admission.record;
+  signal.frozenMonitor!.checkpoint = {key:'fixture',sampleId:'signal',groupId:plan.id,evaluatedAt:at,status:'open',endTime:at,boxStopStates:{floor:{count:0,line:3.8,confirmedAt:at}}};
+}
+
 it.each(['covered','exit','pending','absent'] as const)('guards live entry and resumes its exchange stop without page contact (%s)',async outcome=>{
   const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
   if(outcome==='absent') delete signal.frozenMonitor;
-  else signal.frozenMonitor!.admission.round.instantMonitor!.plan=freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]));
-  const guard={guardFollowPosition:vi.fn(async()=>outcome==='absent'?'pending' as const:outcome)};
+  else armedSignal(signal,at);
+  const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>outcome==='absent'?'pending' as const:outcome)};
   const make=()=>createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
   const runner=make();
   runner.ingest([signal],at); await runner.tick(at);
@@ -916,9 +930,111 @@ it.each(['covered','exit','pending','absent'] as const)('guards live entry and r
     expect(runner.statuses()[0].issue).toContain('止损');
     return;
   }
-  expect(guard.guardFollowPosition).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({symbol}),3.922);
+  expect(guard.guardFollowPosition).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({symbol}),3.921,'CONTRACT_PRICE');
   const restored=make();
   await restored.tick(at+46000);
   expect(venue.order.mock.calls.filter(call=>call[3]).map(call=>call[2].side))
     .toEqual(outcome==='exit'?['BUY','SELL']:['BUY']);
+});
+
+it.each(['rejected','unknown','expired'] as const)('keeps only the necessary pre-entry protection after %s', async outcome => {
+  const at = Date.now(), venue = exchange(), signal = campaign(at), store = makeStore(file());
+  armedSignal(signal,at);
+  const events: string[] = [];
+  const guard = {guardFollowPosition:vi.fn(async ()=>'covered' as const),
+    entryGuard:vi.fn(async (_symbol, _leg, guard, operation) => {
+      events.push(operation + ' ' + guard.type);
+      if (outcome === 'rejected' && operation === 'place' && guard.type === 'STOP_MARKET') {
+        guard.state = 'retired';
+        throw Error('拒单');
+      }
+    })};
+  venue.order.mockImplementation(async (_market,_mode,_order,send) => {
+    events.push(send ? 'submit' : 'lookup');
+    return outcome === 'expired' ? {terminal:true,fills:[]} : undefined;
+  });
+  const runner = createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  runner.ingest([signal],at);
+  await runner.tick(at);
+  if (outcome === 'rejected') expect(events).toEqual(['place STOP_MARKET']);
+  else {
+    const sequence = ['place STOP_MARKET','verify STOP_MARKET','submit'];
+    expect(events).toEqual(outcome === 'expired' ? [...sequence,'cancel STOP_MARKET'] : sequence);
+  }
+});
+
+it('distinguishes entry-independent prices, percentages and close-confirmed exits', () => {
+  const at = Date.now(), signal = campaign(at);
+  armedSignal(signal,at);
+  const frozen = signal.frozenMonitor!, plan = frozen.admission.round.instantMonitor!.plan;
+  expect(independentEntryStop(plan,frozen.checkpoint!.boxStopStates,at-1)).toBeUndefined();
+  expect(independentEntryStop(plan,{},at)).toBeUndefined();
+  expect(independentEntryStop(plan,frozen.checkpoint!.boxStopStates,at)).toBe(3.8);
+  expect(persistentStaticStopPct(plan)).toBe(3);
+  const free = {...plan, rule:undefined, holdingVetoes:[{id:'free',label:'自由回撤',enabled:true,
+    kind:'static-drawdown' as const,direction:'>=' as const,threshold:4}]};
+  expect(persistentStaticStopPct(free)).toBe(4);
+  const evidence = {sizing:{support:2},structureEvidence:{guardCloses:2}} as Parameters<typeof fixedAdditionExit>[0];
+  expect(fixedAdditionExit(evidence)).toBeUndefined();
+  expect(fixedAdditionExit({...evidence!,sizing:{...evidence!.sizing!,profitFloor:2.2}})).toBe(2.2);
+});
+
+it('waits for actual entry fills before sizing a fixed percentage mirror', async () => {
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedSignal(signal,at);
+  const original = venue.order.getMockImplementation()!;
+  venue.order.mockImplementation((m,mode,order,send) => original(m,mode,{...order,quantity:'8.000',limitPrice:'3.950'},send));
+  const guard={guardFollowPosition:vi.fn(async ()=>'covered' as const),entryGuard:vi.fn(async (_symbol,_leg,guard,op)=>{
+    if (op==='place' && guard.type==='TAKE_PROFIT_MARKET') expect(venue.order).toHaveBeenCalledOnce();
+  })};
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  runner.ingest([signal],at); await runner.tick(at);
+  expect(guard.entryGuard).toHaveBeenCalledWith(symbol,'LONG',expect.objectContaining({
+    type:'TAKE_PROFIT_MARKET',quantity:'4.000',price:'4.148',workingType:'CONTRACT_PRICE'}),'place');
+});
+
+it.each(['partial','zero','unknown'] as const)('arms the addition floor only on confirmed execution (%s)', async outcome=>{
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedSignal(signal,at);
+  const frozen=signal.frozenMonitor!;
+  const plan=frozen.admission.round.instantMonitor!.plan;
+  plan.addition=fixedBudget;
+  delete plan.mirrorTakeProfit;
+  const checks: {price:number;quantity:number}[]=[];
+  const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async (_id,actual,price)=>{
+    checks.push({price,quantity:Number(actual.quantity)});
+    return 'covered' as const;
+  })};
+  const start=()=>createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  const runner=start();
+  runner.ingest([signal],at);
+  await runner.tick(at);
+  const initial=Number(store.readAll()[0].status.quantity);
+  const addAt=at+1;
+  frozen.checkpoint!.additionFills=[{at:addAt,price:4,quantity:3,notional:12,sizing:{profitFloor:3.98}} as NonNullable<typeof frozen.checkpoint.additionFill>];
+  signal.actions.push({id:'add-1',action:'add',at:addAt,notional:12});
+  const original=venue.order.getMockImplementation()!;
+  let reveal=false;
+  venue.order.mockImplementation(async(m,mode,o,send)=>{
+    expect(o.fixedExit).toBe(3.98);
+    if (outcome==='zero') return {terminal:true,fills:[]};
+    const partial=await original(m,mode,{...o,quantity:'0.500'},send);
+    if (outcome==='unknown'&&!reveal) return;
+    return {...partial!,terminal:false};
+  });
+  runner.ingest([signal],addAt);
+  await runner.tick(addAt);
+  expect(checks.filter(c=>c.price===3.98)).toEqual(outcome==='partial'?[{price:3.98,quantity:initial+0.5}]:[]);
+  const order=store.readAll()[0].orders['add-1'];
+  expect(order.fixedExit).toBe(3.98);
+  if (outcome==='zero') {
+    expect(order).toMatchObject({terminal:true,fills:[]});
+    expect(store.readAll()[0].nativeStop!.price).toBeLessThan(3.98);
+  } else {
+    reveal=true;
+    await start().tick(addAt+70000);
+    expect(checks.at(-1)).toEqual({price:3.98,quantity:initial+0.5});
+    const calls=venue.order.mock.calls.filter(([, ,o])=>o.id===order.id);
+    expect(calls.map(c=>c[3])).toEqual([true,false]);
+  }
 });

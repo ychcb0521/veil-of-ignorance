@@ -18,14 +18,25 @@ export interface UsdtOrder {
   limitPrice?: string;
   /** When this order was first submitted, or first found unsettled in an older ledger. */
   sentAt?: number;
+  heldBefore?: string;
+  fixedExit?: number;
   terminal: boolean;
   exchangeId?: string;
   fills?: UsdtFill[];
 }
+export interface UsdtEntryGuard {
+  id: string;
+  type: 'STOP_MARKET' | 'TAKE_PROFIT_MARKET';
+  price: string;
+  quantity?: string;
+  workingType?: 'CONTRACT_PRICE';
+  state: 'planned' | 'sent' | 'active' | 'retired';
+}
 export interface UsdtCampaignLedger {
+  entryGuards?: Record<string, UsdtEntryGuard[]>;
   campaign: UsdtFollowCampaign;
   missingOpeningPlan?: boolean;
-  nativeStop?: { id: string; pct: number; price?: number; exitAt?: number };
+  nativeStop?: { id: string; pct?: number; fixedEntry?: number; price?: number; exitAt?: number };
   managed?: BinanceManualPosition;
   orders: Record<string, UsdtOrder>;
   skipped: string[];

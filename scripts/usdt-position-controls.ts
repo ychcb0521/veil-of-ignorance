@@ -1,6 +1,6 @@
 import { decodePositions } from './usdt-position-reader.ts';
 import { definitelyRejected, formatQuantity, quantityUnits, UsdtApiError, usdtOrderId, type UsdtMarket, type UsdtRequest } from './usdt-exchange.ts';
-import type { openUsdtFollowStore } from './usdt-follow-store.ts';
+import type { openUsdtFollowStore, UsdtEntryGuard } from './usdt-follow-store.ts';
 import type { createUsdtCampaignReader } from './usdt-campaign-reader.ts';
 import { deskOrderParameters, validDeskOrder } from './usdt-order-desk.ts';
 import { isUsdtLiveCampaignId, usdtLiveCampaignId, type UsdtLiveCampaign } from '../src/lib/fish/usdtLiveCampaign.ts';
@@ -200,7 +200,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
   const trackedLimit = (step: Step) => step.path === orderPath && step.params.type === 'LIMIT' &&
     ['GTC','GTX'].includes(step.params.timeInForce) && isDone(step) && !step.retired;
 
-  async function execute(value: UsdtPositionControlRequest, preserveExisting = false): Promise<UsdtPositionControlResult> {
+  async function execute(value: UsdtPositionControlRequest, preserveExisting = false, workingType = 'MARK_PRICE'): Promise<UsdtPositionControlResult> {
     const { id, target, action } = parseCommand(value, clock());
     const fingerprint = JSON.stringify([target, action]);
     let row = store.getPositionControl<Stored>(id);
@@ -249,12 +249,12 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
           const existing = protectionRows(await rawOrders(position.symbol), position);
           for (const [kind, value] of [['sl', action.sl], ['tp', action.tp]] as const) {
             if (value === null) continue;
-            if (!(mark > 0) || ((position.direction === 'long') === (kind === 'tp') ? value <= mark : value >= mark))
+            if (workingType === 'MARK_PRICE' && (!(mark > 0) || ((position.direction === 'long') === (kind === 'tp') ? value <= mark : value >= mark)))
               throw Error('触发价与当前币安标记价格方向不符');
             if (!market.priceTick || !quantityUnits(String(value), market.priceTick)) throw Error('触发价与币安价格步长不符');
             const replacementId = usdtOrderId(owner, target.campaignId, id + kind);
             steps.push({ method: 'POST', path: algoPath, params: { ...base, ...size, algoType: 'CONDITIONAL',
-              type: kind === 'tp' ? 'TAKE_PROFIT_MARKET' : 'STOP_MARKET', workingType: 'MARK_PRICE',
+              type: kind === 'tp' ? 'TAKE_PROFIT_MARKET' : 'STOP_MARKET', workingType,
               triggerPrice: String(value), clientAlgoId: replacementId } });
             for (const order of existing.filter(order => !preserveExisting && order.kind === kind)) {
               steps.push({ method: 'DELETE', path: algoPath, replacementId, params: { symbol: position.symbol, algoId: order.id } });
@@ -388,7 +388,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
   }
 
   // A stored acknowledgement alone cannot establish that coverage still exists on Binance.
-  async function confirmFollowStop(id: string, target: UsdtPositionTarget, triggerPrice: number) {
+  async function confirmFollowStop(id: string, target: UsdtPositionTarget, triggerPrice: number, workingType = 'MARK_PRICE') {
     const clientAlgoId = usdtOrderId(owner, target.campaignId, id + 'sl');
     const check = async () => {
       const orders = await rawOrders(target.symbol);
@@ -396,15 +396,15 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       return orders.some(order => order.clientAlgoId === clientAlgoId && numberId.test(String(order.algoId)) &&
         order.symbol === target.symbol && order.positionSide === target.positionSide && order.side === closingSide(target) &&
         order.algoStatus === 'NEW' && order.orderType === 'STOP_MARKET' && order.closePosition === true &&
-        order.workingType === 'MARK_PRICE' && Number(order.triggerPrice) === triggerPrice);
+        order.workingType === workingType && Number(order.triggerPrice) === triggerPrice);
     };
     if (!store.getPositionControl<Stored>(id)) await freshTarget(target);
     if (await check()) return true;
-    await execute({ id, target, action: { kind: 'protect', fraction: 1, tp: null, sl: triggerPrice } }, true);
+    await execute({ id, target, action: { kind: 'protect', fraction: 1, tp: null, sl: triggerPrice } }, true, workingType);
     return check();
   }
 
-  async function guardFollowPosition(id: string, actual: UsdtLiveCampaign, triggerPrice: number) {
+  async function guardFollowPosition(id: string, actual: UsdtLiveCampaign, triggerPrice: number, workingType = 'MARK_PRICE') {
     const targetId = usdtLiveCampaignId(actual);
     const position = (await risk(actual.symbol)).find(p => matchingLeg(p, actual));
     if (!position || actual.closedAt || usdtPositionDecimal(actual.quantity) !== usdtPositionDecimal(position.quantity))
@@ -416,15 +416,15 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       if (!Array.isArray(rows)) throw Error('币安保护单状态暂不可读');
       return rows.some(order => order.symbol === actual.symbol && order.positionSide === actual.positionSide &&
         order.side === closingSide(target) && order.algoStatus === 'NEW' && order.orderType === 'STOP_MARKET' &&
-        order.closePosition === true && order.workingType === 'MARK_PRICE' && numberId.test(String(order.algoId)) &&
+        order.closePosition === true && order.workingType === workingType && numberId.test(String(order.algoId)) &&
         Number.isFinite(Number(order.triggerPrice)) && Number(order.triggerPrice) >= triggerPrice);
     };
     if (await covered()) return 'covered' as const;
-    if (Number(position.markPrice) > 0 && Number(position.markPrice) <= triggerPrice) return 'exit' as const;
+    if (workingType === 'MARK_PRICE' && Number(position.markPrice) > 0 && Number(position.markPrice) <= triggerPrice) return 'exit' as const;
     const stored = store.getPositionControl<Stored>(id);
     const original = stored?.target ?? target;
     if (original.campaignId !== targetId) throw Error('保护单与实盘首仓不一致');
-    if (await confirmFollowStop(id, original, triggerPrice)) return 'covered' as const;
+    if (await confirmFollowStop(id, original, triggerPrice, workingType)) return 'covered' as const;
     if (await covered()) return 'covered' as const;
     const step = store.getPositionControl<Stored>(id)?.steps[0];
     if (step?.exchangeRejected) return 'exit' as const;
@@ -441,5 +441,36 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     row.target.symbol === symbol && row.target.campaignId === campaignId ?
     row.steps.filter(step => isTrackedProtection(step) && step.state === 'done')
       .map(step => step.params.clientAlgoId) : []);
-  return { execute, confirmFollowStop, guardFollowPosition, cleanup, beforeOpening, readDetails, protectionIds, hasPending: () => store.pendingPositionControls<Stored>().length > 0 };
+  async function entryGuard(symbol: string, positionSide: 'BOTH' | 'LONG', guard: UsdtEntryGuard, operation: 'place' | 'verify' | 'cancel' | 'inspect'): Promise<void | {id:string;exchangeId:string;quantity:string}> {
+    const identity = {clientAlgoId:guard.id};
+    if (operation === 'place') {
+      try { await request('POST', algoPath, {symbol, positionSide, side:'SELL', algoType:'CONDITIONAL', type:guard.type,
+        triggerPrice:guard.price, workingType:guard.workingType ?? 'MARK_PRICE', ...(guard.quantity ? {quantity:guard.quantity, ...(positionSide === 'BOTH' ? {reduceOnly:'true'} : {})} : {closePosition:'true'}), ...identity}); }
+      catch (error) { if (definitelyRejected(error)) guard.state = 'retired'; throw error; }
+    }
+    const report = await request('GET', algoPath, identity);
+    if (!report || report.clientAlgoId !== guard.id || report.symbol !== symbol || report.positionSide !== positionSide ||
+        report.side !== 'SELL' || report.orderType !== guard.type || (guard.quantity
+          ? report.closePosition === true || Number(report.quantity) !== Number(guard.quantity) || (positionSide === 'BOTH' && report.reduceOnly !== true)
+          : report.closePosition !== true) ||
+        report.workingType !== (guard.workingType ?? 'MARK_PRICE') || Number(report.triggerPrice) !== Number(guard.price) || !numberId.test(String(report.algoId)))
+      throw Error('币安预挂保护单身份或参数待确认');
+    if (operation === 'inspect') {
+      if (report.algoStatus === 'NEW') return;
+      if (['CANCELED','EXPIRED','REJECTED'].includes(report.algoStatus) && !Number(report.actualOrderId))
+        throw Error('币安镜像委托已经终止，等待核对实际仓位');
+      if (!numberId.test(String(report.actualOrderId)) || String(report.actualOrderId) === '0') throw Error('镜像触发后等待币安子委托');
+      const child = await request('GET',orderPath,{symbol,orderId:String(report.actualOrderId)});
+      if (child.symbol !== symbol || child.side !== 'SELL' || child.positionSide !== positionSide ||
+          String(child.orderId) !== String(report.actualOrderId) || !child.clientOrderId) throw Error('镜像成交子委托身份待核对');
+      return {id:String(child.clientOrderId), exchangeId:String(child.orderId),quantity:String(child.origQty)};
+    }
+    if (operation === 'cancel') {
+      if (['CANCELED','EXPIRED','REJECTED','FINISHED'].includes(report.algoStatus)) return;
+      if (report.algoStatus !== 'NEW') throw Error('预挂保护单正在触发，等待币安终态');
+      const canceled = await request('DELETE', algoPath, identity);
+      if (canceled?.clientAlgoId !== guard.id || String(canceled.code) !== '200') throw Error('预挂保护单撤销待确认');
+    } else if (report.algoStatus !== 'NEW') throw Error('预挂保护单已失效，取消本次买入');
+  }
+  return { entryGuard, execute, confirmFollowStop, guardFollowPosition, cleanup, beforeOpening, readDetails, protectionIds, hasPending: () => store.pendingPositionControls<Stored>().length > 0 };
 }

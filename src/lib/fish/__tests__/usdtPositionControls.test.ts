@@ -275,3 +275,19 @@ it.each(['rejected','timeout'] as const)('distinguishes a definite exchange refu
     expect(v.request.mock.calls.filter(([method])=>method==='POST')).toHaveLength(1);
   }finally{v.store.close();}
 });
+
+it('confirms separate close-all stop and quantity-limited mirror on contract price', async () => {
+  const v = venue();
+  try {
+    const stop = {id:'veil-stop',type:'STOP_MARKET',price:'0.075',workingType:'CONTRACT_PRICE',state:'sent'} as const;
+    const mirror = {...stop,id:'veil-tp',type:'TAKE_PROFIT_MARKET',price:'0.085',quantity:'50'} as const;
+    await v.controls.entryGuard(symbol,'BOTH',stop,'place');
+    await v.controls.entryGuard(symbol,'BOTH',mirror,'place');
+    const writes = v.request.mock.calls.filter(([method])=>method==='POST');
+    expect(writes[0][2]).toMatchObject({closePosition:'true',workingType:'CONTRACT_PRICE'});
+    expect(writes[1][2]).toMatchObject({reduceOnly:'true',quantity:'50',workingType:'CONTRACT_PRICE'});
+    expect(writes[1][2]).not.toHaveProperty('closePosition');
+    await v.controls.entryGuard(symbol,'BOTH',mirror,'cancel');
+    await v.controls.entryGuard(symbol,'BOTH',stop,'verify');
+  } finally { v.store.close(); }
+});
