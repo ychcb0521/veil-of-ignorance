@@ -32,6 +32,48 @@ describe('自制区的十个特征值', () => {
       }
     }
   });
+  it('toggles ADX panes independently and applies the configured hours to both areas', () => {
+    const onChange=vi.fn(), initial={type:'ADX',period:14,enabled:true};
+    render(<IndicatorMenu open indicators={[initial]} onClose={()=>{}} onIndicatorsChange={onChange}/>);
+    const label=name('ADX');
+    for(const [button,flag,value] of [['原值','showRaw',false],['avg_x','showAverage',true],['avg_x_2','showAverage2',false]] as const){
+      fireEvent.click(screen.getByLabelText(label+' 显示 '+button));
+      expect(onChange.mock.lastCall![0][0]).toEqual({...initial,[flag]:value});
+    }
+    const hours=screen.getByLabelText(label+' 均线时长 N（小时）');
+    expect(hours).toHaveValue(24);
+    fireEvent.change(hours,{target:{value:'12'}});fireEvent.blur(hours);
+    expect(onChange.mock.lastCall![0][0]).toEqual({...initial,avgHours:12});
+    expect(visibleIndicatorCompanions({...initial,showAverage2:false})).toEqual([]);
+    const data=Array.from({length:800},(_,i)=>{
+      const close=100+Math.sin(i/11)*7+i/100;
+      return {timestamp:i*300000,open:close,high:close+1,low:close-1,close};
+    });
+    for (const id of ['ADX_CUSTOM','ADX_AVG_CUSTOM','ADX_AVG2_CUSTOM']) {
+      const stops=vi.fn(), fill=vi.fn(), fillText=vi.fn();
+      const ctx={save:vi.fn(),restore:vi.fn(),beginPath:vi.fn(),rect:vi.fn(),clip:vi.fn(),fill,fillText,
+        createLinearGradient:()=>({addColorStop:stops}),moveTo:vi.fn(),lineTo:vi.fn(),closePath:vi.fn(),setLineDash:vi.fn(),stroke:vi.fn()};
+      expect(registered.get(id).draw({ctx,bounding:{width:100,height:100},visibleRange:{from:0,to:2},
+        xAxis:{convertToPixel:(x:number)=>x*20},yAxis:{convertToPixel:(v:number)=>100-v,convertFromPixel:(y:number)=>100-y},
+        indicator:{result:[{adx:20},{adx:30}]}})).toBe(true);
+      expect(fill).toHaveBeenCalled();
+      expect(fillText).toHaveBeenCalledWith('ADX 25',8,expect.any(Number));
+      expect(stops).toHaveBeenCalledWith(0.75,expect.stringContaining('14,203,129'));
+      expect(stops).toHaveBeenCalledWith(0.75,expect.stringContaining('246,70,93'));
+    }
+    const raw=registered.get('ADX_CUSTOM').calc(data,{calcParams:[14]}).map((r:{adx:number})=>r.adx);
+    for (const h of [12,24]){
+      const window=raw.slice(-12*h), quarter=window.length/4;
+      const mean=(a:number[])=>a.reduce((s,v)=>s+v,0)/a.length;
+      const weighted=[0,1,2,3].reduce((s,i)=>s+(i+1)*mean(window.slice(i*quarter,(i+1)*quarter)),0)/10;
+      for(const [index,line] of INDICATOR_COMPANIONS.ADX.entries()){
+        const params=indicatorCalcParams(line.kcName,{...initial,avgHours:h});
+        const chart=registered.get(line.kcName);
+        expect(chart.calc(data,{calcParams:params}).at(-1).adx).toBeCloseTo(index?weighted:mean(window),9);
+        expect(chart.minValue).toBe(25);expect(chart.maxValue).toBe(25);
+      }
+    }
+  });
   it('adds the single-line ADX from the trend strength group', () => {
     const change = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={()=>{}} onIndicatorsChange={change}/>);

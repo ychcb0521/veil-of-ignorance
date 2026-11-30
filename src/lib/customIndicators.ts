@@ -38,7 +38,7 @@ import { BUILTIN_FEATURES,compileFeatureFormula,evaluateOnBars } from '@/lib/dee
 import { researchHistoryVersion } from '@/lib/researchChartHistory';
 import { btcClosesAt, btcReferenceVersion, requestBtcReference } from '@/lib/btcReference';
 import { barsForHours, rollingMean } from '@/lib/deepDig/formula';
-import { AVG_HIGHLIGHT_SPECS, AVG_HIGHLIGHT_COLORS, type AverageKind } from '@/lib/avgHighlight';
+import { AVG_HIGHLIGHT_SPECS, AVG_HIGHLIGHT_COLORS, displayAverage, type AverageKind } from '@/lib/avgHighlight';
 import { avgCalibrationContext, avgCalibrationVersion } from '@/lib/avgHighlightClient';
 import { drawChartLine } from './drawChartLine';
 import { averageAreaColor, drawAverageArea } from './drawAverageArea';
@@ -300,7 +300,7 @@ export function bssPoints(dataList: KLineData[], recentHours: number | undefined
  */
 export const AVG_DEFAULT_HOURS = 24;
 /** 均线副图（第二个参数 = 均线时长 N）。 */
-export const AVG_PARAM_INDICATORS = new Set(['DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
+export const AVG_PARAM_INDICATORS = new Set(['ADX_AVG_CUSTOM', 'ADX_AVG2_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
 
 const validHours = (h: unknown, fallback: number) => {
   const n = Number(h);
@@ -338,6 +338,7 @@ export const INDICATOR_COMPANIONS: Record<string, { key: string; kcName: string 
     { key: 'DSP_Z#AVG2', kcName: 'DSP_Z_V_AVG2_CUSTOM' },
   ],
   // 【用户要求】avg_BSS 独立一个副图，紧挨在 BSS 副图下面
+  ADX: [{ key: 'ADX#AVG', kcName: 'ADX_AVG_CUSTOM' }, { key: 'ADX#AVG2', kcName: 'ADX_AVG2_CUSTOM' }],
   BSS: [{ key: 'BSS#AVG', kcName: 'BSS_AVG_CUSTOM' }, { key: 'BSS#AVG2', kcName: 'BSS_AVG2_CUSTOM' }],
   CBA: [{ key: 'CBA#AVG', kcName: 'CBA_AVG_CUSTOM' }, { key: 'CBA#AVG2', kcName: 'CBA_AVG2_CUSTOM' }],
   CBI2: [{ key: 'CBI2#AVG', kcName: 'CBI2_AVG_CUSTOM' }, { key: 'CBI2#AVG2', kcName: 'CBI2_AVG2_CUSTOM' }],
@@ -392,7 +393,12 @@ export function registerAccountFeatureIndicators(definitions: readonly DeepDigFe
 }
 
 export type CustomPaneVisibility = 'showRaw' | 'showAverage' | 'showAverage2';
+const adxPaneVisibility: Readonly<Record<string, CustomPaneVisibility | undefined>> = {
+  ADX_CUSTOM: 'showRaw', ADX_AVG_CUSTOM: 'showAverage', ADX_AVG2_CUSTOM: 'showAverage2',
+};
 export function customIndicatorPane(name: string) {
+  const adxVisibility = adxPaneVisibility[name];
+  if (adxVisibility) return {type:'ADX', visibility:adxVisibility};
   const item = researchIndicatorForKc(name);
   if (!item) return undefined;
   const level = [0, 1, 2].find(level => researchKcName(item.id, level) === name)!;
@@ -698,24 +704,35 @@ export function registerCustomIndicators() {
     },
   });
 
-  // ─── ADX ───
-  registerIndicator({
-    name: 'ADX_CUSTOM',
-    shortName: 'ADX',
-    calcParams: [14],
-    figures: [{ key: 'adx', title: 'ADX: ', type: 'line' }],
-    calc: (dataList, indicator) => {
-      const period = indicator.calcParams[0] ?? 14;
-      try {
-        const result = ADX.calculate({ close: closes(dataList), high: highs(dataList), low: lows(dataList), period });
-        const offset = dataList.length - result.length;
-        return dataList.map((_, i) => {
-          const r = result[i - offset];
-          return r ? { adx: r.adx } : {};
-        });
-      } catch { return dataList.map(() => ({})); }
-    },
-  });
+  const adxScale = { center: 25, range: [0, 100] as const };
+  const drawAdxThreshold = zeroLine(ORANGE_DASH_LINE, adxScale.center, 'ADX 25');
+  for (const kind of ['raw', 'avg', 'avg2'] as const) {
+    const name = kind === 'raw' ? 'ADX_CUSTOM' : kind === 'avg' ? 'ADX_AVG_CUSTOM' : 'ADX_AVG2_CUSTOM';
+    const label = kind === 'raw' ? 'ADX' : kind === 'avg' ? 'ADX avg' : 'ADX avg₂';
+    registerIndicator({
+      name, shortName: label, minValue: 25, maxValue: 25,
+      calcParams: kind === 'raw' ? [14] : [14, AVG_DEFAULT_HOURS],
+      figures: [{ key: 'adx', title: label + ': ', type: 'line',
+        styles: data => ({color: averageAreaColor(data.current.indicatorData?.adx ?? NaN, adxScale), size: 2}) }],
+      draw: args => {
+        const drawn = drawAverageArea(args, 'adx', adxScale);
+        drawAdxThreshold(args);
+        return drawn;
+      },
+      calc: (dataList, indicator) => {
+        const period = indicator.calcParams[0] ?? 14;
+        try {
+          const result = ADX.calculate({ close: closes(dataList), high: highs(dataList), low: lows(dataList), period });
+          const raw = new Float64Array(dataList.length).fill(NaN);
+          raw.set(result.map(row => row.adx), raw.length - result.length);
+          const hours = validHours(indicator.calcParams[1], AVG_DEFAULT_HOURS);
+          const barMinutes = kind === 'raw' ? 5 : (inferIntervalMs(dataList.map(d => ({time:d.timestamp}))) ?? DSP_BASE_INTERVAL_MS) / 60000;
+          const values = kind === 'raw' ? raw : displayAverage(raw, hours, kind, barMinutes);
+          return Array.from(values, value => Number.isFinite(value) ? { adx: value } : {});
+        } catch { return dataList.map(() => ({})); }
+      },
+    });
+  }
 
   // ─── VWAP ───
   registerIndicator({
