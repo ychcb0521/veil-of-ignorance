@@ -19,7 +19,7 @@ import { TickerBar } from "@/components/TickerBar";
 import { ReplayDeskPanels, useReplayDeskVisibility } from "@/components/ReplayDeskPanels";
 import { OrderPanel } from "@/components/OrderPanel";
 import { PositionPanel } from "@/components/PositionPanel";
-import { TradingDeskActionPanel } from "@/components/TradingDeskActionPanel";
+import { TradingDeskActionPanel, type DeskMode } from "@/components/TradingDeskActionPanel";
 import { PositionMarketPreview, usePositionMarketPreview, type PositionChartPreview } from "@/components/PositionMarketPreview";
 import { SymbolSelector } from "@/components/SymbolSelector";
 import { AccountInfo } from "@/components/AccountInfo";
@@ -236,6 +236,7 @@ const Index = () => {
     return { status: ct.status, time: ct.time, speed: ct.speed, originTime: ct.originTime };
   }, [timeMode, sim.status, sim.currentSimulatedTime, sim.speed, coinTimelines, activeSymbol, syncedOriginTime]);
 
+  const [deskMode, setDeskMode] = useState<DeskMode>("live");
   const [positionPreview,setPositionPreview] = useState<PositionChartPreview|null>(null);
   const [managedLivePositionKey, setManagedLivePositionKey] = useState<string>();
   const [instantCloseOpen, setInstantCloseOpen] = useState(false);
@@ -1867,6 +1868,7 @@ const Index = () => {
       selectInstantClosePosition(instantPositionId);
       setInstantCloseOpen(true);
     }
+    setDeskMode(livePositionKey ? "live" : "simulation");
     setPositionPreview({ symbol, source, livePositionKey, at: replayTime || Date.now(), live: !replayTime });
   }, [timeMode, coinTimelines, activeCoinState, effectiveSimTime, setReplayDeskExpanded]);
   const selectDefaultReplaySymbol = useCallback((symbol: string) => {
@@ -2637,6 +2639,7 @@ const Index = () => {
               positions={
                 <div className="h-full w-full bg-gray-50 dark:bg-[#0b0e11] flex flex-col overflow-hidden min-h-0">
                   <PositionPanel
+                    deskMode={deskMode}
                     positionsMap={positionsMap}
                     ordersMap={ordersMap}
                     tradeHistory={tradeHistory}
@@ -2671,7 +2674,8 @@ const Index = () => {
               <TradingDeskActionPanel
                 preview={positionPreview}
                 activeSymbol={activeSymbol}
-                replayActive={activeCoinState.status !== "stopped"}
+                mode={deskMode}
+                onModeChange={setDeskMode}
                 onManagePosition={setManagedLivePositionKey}
                 onOpenChart={(symbol, key) => handleOpenPositionChart(symbol, undefined, key)}
                 onClosePreview={() => setPositionPreview(null)}

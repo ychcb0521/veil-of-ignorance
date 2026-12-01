@@ -70,7 +70,10 @@ import {
   hasCompletedJournalReview,
 } from '@/lib/journalReviewIdentity';
 
+import type { DeskMode } from './TradingDeskActionPanel';
+
 interface Props {
+  deskMode?: DeskMode;
   positionsMap: PositionsMap;
   ordersMap: OrdersMap;
   tradeHistory: TradeRecord[];
@@ -260,7 +263,7 @@ function syntheticCardPosition(symbol: string, legs: readonly Position[]): Posit
 }
 
 export function PositionPanel({
-  positionsMap, ordersMap, tradeHistory, priceMap, activeSymbol, onOpenPositionChart, sidebarPositionKey,
+  deskMode, positionsMap, ordersMap, tradeHistory, priceMap, activeSymbol, onOpenPositionChart, sidebarPositionKey,
   onClosePosition, onCancelOrder, onAdjustMargin, onApplySymbolLeverage, availableBalance = 0, balance = 0, initialCapital = 1_000_000,
   onClearSymbolData,
   activeTab, onTabChange, onCloseAllPositions, pricePrecision, onPlaceTpSl,
@@ -305,8 +308,8 @@ export function PositionPanel({
   const [closingKey, setClosingKey] = useState<string | null>(null);
   const [hideOtherContracts, setHideOtherContracts] = useState(false);
   const instant = useScreenedInstantPositions();
-  const instantPositions = (instant?.positions ?? []).filter(row => !hideOtherContracts || row.source.symbol === activeSymbol);
-  const live = instant?.usdtFollow?.connected && instant.usdtFollow.positionMirror === 1 ? instant.usdtLive : undefined;
+  const instantPositions = deskMode === 'live' ? [] : (instant?.positions ?? []).filter(row => !hideOtherContracts || row.source.symbol === activeSymbol);
+  const live = deskMode !== 'simulation' && instant?.usdtFollow?.connected && instant.usdtFollow.positionMirror === 1 ? instant.usdtLive : undefined;
   const livePositions = live?.snapshot?.positions.filter(row => !hideOtherContracts || row.symbol === activeSymbol.replace(/\//g, '')) ?? [];
   const [closeAllConfirmOpen, setCloseAllConfirmOpen] = useState(false);
   // Rollback modal state
@@ -526,7 +529,7 @@ export function PositionPanel({
     });
   }
 
-  const displayedPositions = hideOtherContracts
+  const displayedPositions = deskMode === 'live' ? [] : hideOtherContracts
     ? allPositions.filter(p => p.symbol === activeSymbol)
     : allPositions;
 
@@ -864,7 +867,7 @@ export function PositionPanel({
             </p>}
             <PositionTable onCloseAll={displayedPositions.length||instantPositions.length?()=>setCloseAllConfirmOpen(true):undefined}
               empty={mergedPositions.length+instantPositions.length+livePositions.length===0?
-                <div className="flex justify-center py-16 text-sm text-muted-foreground">{hideOtherContracts?`${activeSymbol} 暂无持仓`:'暂无持仓'}</div>:undefined}>
+                <div className="flex justify-center py-16 text-sm text-muted-foreground">{deskMode === 'live' && !live?.snapshot ? (live?.issue ? '暂无实盘仓位数据' : live ? '正在同步币安实盘仓位' : '等待连接本机实盘执行器') : hideOtherContracts ? `${activeSymbol} 暂无持仓` : '暂无持仓'}</div>:undefined}>
               {live&&livePositions.map(position=><UsdtLivePositionCard key={usdtMirrorKey(position)}
                 position={position} live={live} follow={instant?.usdtFollow}
                 managementInSidebar={sidebarPositionKey === usdtMirrorKey(position)}

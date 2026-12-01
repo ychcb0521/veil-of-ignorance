@@ -1,13 +1,15 @@
+import { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { InstantPositionsContext } from '@/contexts/FishQualityContext';
 import { useUsdtLiveTrading } from '@/hooks/useUsdtLiveTrading';
 import { FishUsdtPositions } from '../FishUsdtPositions';
 import { PositionPanel } from '../PositionPanel';
-import { TradingDeskActionPanel } from '../TradingDeskActionPanel';
+import { TradingDeskActionPanel, type DeskMode } from '../TradingDeskActionPanel';
 import type { PositionChartPreview } from '../PositionMarketPreview';
 import { usdtPositionValue, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
 
+vi.mock('@/hooks/useInstantPositionQuote', () => ({ useInstantPositionQuote: () => ({ value: null }) }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'mirror-owner' } }) }));
 vi.mock('@/contexts/TradingContext', () => ({ useTradingContext: () => ({ tradingMode: 'direct' }) }));
 
@@ -28,7 +30,7 @@ it('shows and clears real exchange positions in both views with one shared read 
     const live = useUsdtLiveTrading('mirror-owner', follow);
     return <InstantPositionsContext.Provider value={{ positions: [], usdtFollow: follow, usdtLive: live } as never}>
       <div data-testid="fish"><FishUsdtPositions follow={follow as never} live={live}/></div>
-      <div data-testid="main-positions"><PositionPanel positionsMap={{}} ordersMap={{}} tradeHistory={[]} priceMap={{}}
+      <div data-testid="main-positions"><PositionPanel deskMode="live" positionsMap={{}} ordersMap={{}} tradeHistory={[]} priceMap={{}}
         activeSymbol="EVAAUSDT" activeTab="positions" onOpenPositionChart={openChart} onClosePosition={vi.fn()} onCancelOrder={vi.fn()} onTabChange={vi.fn()}/></div>
     </InstantPositionsContext.Provider>;
   }
@@ -75,37 +77,48 @@ it('keeps decimal precision when calculating quote values', () => {
   expect(usdtPositionValue('0.000000000000000123','0.0081')).toBe('0.0000000000000000009963');
 });
 
-it('shows the single real position on the right before replay and keeps simulation selectable', () => {
+it('switches the position list and its controls together with the trading desk', () => {
   const manage = vi.fn();
   const open = vi.fn();
   const closePreview = vi.fn();
-  const follow = { connected: true, positionMirror: 1 };
-  const live = { snapshot: { observedAt: at, positions: [position] }, histories: new Map(), retryPositions: vi.fn() };
-  const right = (replayActive: boolean, preview: PositionChartPreview | null = null) => (
-    <InstantPositionsContext.Provider value={{ positions: [], usdtFollow: follow, usdtLive: live } as never}>
-      <TradingDeskActionPanel preview={preview} replayActive={replayActive} onManagePosition={manage}
-        onOpenChart={open} onClosePreview={closePreview}>
-        <p>模拟面板</p>
-      </TradingDeskActionPanel>
-    </InstantPositionsContext.Provider>
-  );
+  const follow = { connected: true, positionMirror: 1, statuses: [] };
+  const instantPosition = { id: 'sim', recordId: 'fish', source: {id:'signal', symbol:position.symbol, timeMs:at},
+    buyAt:at, detectors:[], entryPrice:0.08, marginUsdt:10, leverage:5 };
 
-  const { rerender } = render(right(false));
-  const panel = screen.getByRole('region', { name: '币安实盘仓位管理' });
-  expect(panel).toHaveTextContent('100.0000 BEAT');
+  function Desk({ positions, preview = null }: { positions: UsdtMirrorPosition[], preview?: PositionChartPreview | null }) {
+    const [mode, setMode] = useState<DeskMode>('live');
+    const live = { snapshot: { observedAt: at, positions }, histories: new Map(), retryPositions: vi.fn() };
+    return <InstantPositionsContext.Provider value={{ positions: [instantPosition], usdtFollow: follow, usdtLive: live } as never}>
+      <TradingDeskActionPanel preview={preview} mode={mode} onModeChange={setMode} onManagePosition={manage}
+        onOpenChart={open} onClosePreview={closePreview}><p>模拟面板</p></TradingDeskActionPanel>
+      <PositionPanel deskMode={mode} positionsMap={{}} ordersMap={{}} tradeHistory={[]} priceMap={{}}
+        activeSymbol={position.symbol} activeTab="positions" onClosePosition={vi.fn()} onCancelOrder={vi.fn()} onTabChange={vi.fn()}/>
+    </InstantPositionsContext.Provider>;
+  }
+
+  const { rerender } = render(<Desk positions={[]}/>);
+  expect(screen.getByRole('button', {name:'币安实盘', pressed:true})).toBeVisible();
+  expect(screen.getByRole('button', {name:'仓位(0)'})).toBeVisible();
+  expect(screen.queryByTestId('instant-position')).not.toBeInTheDocument();
+
+  rerender(<Desk positions={[position]} preview={{symbol:position.symbol, livePositionKey:'BEATUSDT:LONG', live:true, at}}/>);
+  expect(screen.getByRole('region', { name: '币安实盘仓位管理' })).toHaveTextContent('100.0000 BEAT');
+  expect(screen.getByTestId('usdt-live-position')).toBeVisible();
   expect(manage).toHaveBeenLastCalledWith('BEATUSDT:LONG');
-  fireEvent.click(screen.getByRole('button', { name: '查看盘面' }));
-  expect(open).toHaveBeenCalledWith('BEATUSDT', 'BEATUSDT:LONG');
+  expect(screen.getByRole('button', {name:'仓位(1)'})).toBeVisible();
 
-  rerender(right(true));
-  expect(screen.getByText('模拟面板')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: '币安实盘' }));
-  expect(screen.getByRole('region', { name: '币安实盘仓位管理' })).toBeVisible();
-
-  rerender(right(true, { symbol: 'BEATUSDT', livePositionKey: 'BEATUSDT:LONG', live: true, at }));
   fireEvent.click(screen.getByRole('button', { name: '模拟交易' }));
   expect(closePreview).toHaveBeenCalledOnce();
-  rerender(right(true));
   expect(screen.getByText('模拟面板')).toBeVisible();
+  expect(screen.getByTestId('instant-position')).toBeVisible();
+  expect(screen.queryByTestId('usdt-live-position')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name:'仓位(1)'})).toBeVisible();
   expect(manage).toHaveBeenLastCalledWith(undefined);
+
+  rerender(<Desk positions={[position]}/>);
+  fireEvent.click(screen.getByRole('button', { name: '币安实盘' }));
+  expect(screen.getByTestId('usdt-live-position')).toBeVisible();
+  expect(screen.queryByTestId('instant-position')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '查看盘面' }));
+  expect(open).toHaveBeenCalledWith('BEATUSDT', 'BEATUSDT:LONG');
 });
