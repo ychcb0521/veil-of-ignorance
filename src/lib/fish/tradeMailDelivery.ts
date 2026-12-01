@@ -4,7 +4,7 @@ import {getUserId,getUserPrefix} from '@/lib/userStoragePrefix';
 import {tradeMailContent,type TradeNotice} from './tradeMailEvents';
 import {readTradeRoutes,type TradeRoutes} from './tradeMailRoutes';
 
-interface Delivery {notice:TradeNotice; sent:string[]; pending:string[]; retryAt:number}
+interface Delivery {queuedAt?:number;notice:TradeNotice; sent:string[]; pending:string[]; retryAt:number}
 export function tradeRecipients(notice:TradeNotice,routes:TradeRoutes){
   const route=routes[notice.route];
   if(!route?.enabledAt||notice.at<route.enabledAt)return [];
@@ -20,11 +20,13 @@ export async function deliverTradeNotices(owner:string,notices:TradeNotice[],sig
     if(recorded.has(notice.id))continue;
     const pending=tradeRecipients(notice,routes);
     if(!pending.length)continue;
-    await updateFishPreference<Delivery>(prefix+notice.id,old=>old??{notice,pending,sent:[],retryAt:0});
+    await updateFishPreference<Delivery>(prefix+notice.id,old=>old??{queuedAt:Date.now(),notice,pending,sent:[],retryAt:0});
     recorded.add(notice.id);
   }
   const jobs=await readFishPreferenceEntries<Delivery>(prefix,job=>job.pending.length>0&&Date.now()>=job.retryAt);
+  if (!jobs.length) return;
   let problem:Error|undefined;
+  const latest = new Map(notices.map(notice => [notice.id,notice]));
   for(const [id] of jobs){
     if(!active())return;
     // Claim and checkpoint a single delivery even in browsers without Web Locks.
@@ -33,7 +35,17 @@ export async function deliverTradeNotices(owner:string,notices:TradeNotice[],sig
     const mutate=(fn:(job:Claimed)=>Claimed)=>updateFishPreference<Claimed>(prefix+id,fn);
     const job=await mutate(current=>current.pending.length&&Date.now()>=current.retryAt?{...current,lease,retryAt:Date.now()+90_000}:current);
     if(job.lease!==lease)continue;
+    let retryDelay = 60_000;
     try{
+      const current = latest.get(job.notice.id) ?? job.notice;
+      const notice = current.route === 'liveSell' || current.route === 'paperSell'
+        ? await import('./tradeMailSettlement').then(({settledTradeNotice}) => settledTradeNotice(owner,current)).catch(() => current)
+        : current;
+      // The exchange archive polls separately. Give a final sell one sync cycle before sending a missing value.
+      if (notice.fullExit && notice.payoffPercent === undefined && job.queuedAt && Date.now() < job.queuedAt + 30_000) {
+        retryDelay = 5_000;
+        continue;
+      }
       for(const email of job.pending){
         if(!active())return;
         const subscribed=tradeRecipients(job.notice,readTradeRoutes(owner)).includes(email);
@@ -43,13 +55,13 @@ export async function deliverTradeNotices(owner:string,notices:TradeNotice[],sig
           if(missing){problem=new Error(missing);break;}
           if(fishEmailQuotaRetryAt(config,getUserPrefix(owner))){problem=new Error('发信额度暂时用完');break;}
           // Single-recipient requests never expose another subscription's address.
-          try{await sendFishEmail(config,tradeMailContent(job.notice),undefined,{signal,onRecipient:()=>mutate(current=>({...current,
+          try{await sendFishEmail(config,tradeMailContent(notice),undefined,{signal,onRecipient:()=>mutate(current=>({...current,
             sent:[...new Set([...current.sent,email])],pending:current.pending.filter(e=>e!==email),retryAt:Date.now()+90_000})).then(()=>{})});}
           catch(error){if(signal.aborted)return;problem=error instanceof Error?error:new Error('邮件发送失败');}
         }else await mutate(current=>({...current,pending:current.pending.filter(e=>e!==email)}));
       }
     }finally{
-      await mutate(current=>current.lease===lease?{...current,lease:undefined,retryAt:Date.now()+60_000}:current);
+      await mutate(current=>current.lease===lease?{...current,lease:undefined,retryAt:Date.now()+retryDelay}:current);
     }
   }
   if(problem)throw problem;

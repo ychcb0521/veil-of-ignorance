@@ -15,13 +15,23 @@ describe('trade email routes',()=>{
     const fills=[...receipt.executions[0].fills,{...receipt.executions[0].fills[0],id:'2',at:24}];
     const events=tradeMailEvents([job],{},[{...receipt,executions:[{...receipt.executions[0],fills}]},receipt]);
     expect(events.map(e=>e.route)).toEqual(['paperBuy','liveBuy']);
-    expect(tradeMailContent(events[1]).message).toContain('币安订单号 b1');
-    expect(events[1]).toMatchObject({paper:{price:3},exchange:{price:3.1,at:22}});
+    expect(tradeMailContent(events[1]).message).toContain('币安订单号　b1');
+    expect(events[1].exchange).toMatchObject({price:3.1,at:22});
+    expect(tradeMailContent({...events[1],paper:events[0].paper}).message).not.toContain('模拟成交');
   });
   it('keeps partial sells and their confirmed Binance fills on the two sell routes',()=>{
     const tracking={mirrorFills:new Map([['admission',{at:28,price:4,fraction:0.5,gainPct:1,atOpen:false}]])};
     const executions=[{...receipt.executions[0],side:'SELL' as const,actionId:'mirror',orderId:'s2',fills:[{...receipt.executions[0].fills[0],at:29,price:4.2}]}];
-    expect(tradeMailEvents([job],tracking,[{...receipt,executions}]).map(e=>e.route)).toEqual(['paperBuy','paperSell','liveSell']);
+    const events=tradeMailEvents([job],tracking,[{...receipt,executions}]);
+    expect(events.map(e=>e.route)).toEqual(['paperBuy','paperSell','liveSell']);
+    const mail=tradeMailContent(events[2]);
+    expect(mail.message).toContain('卖出理由　镜像止盈');
+    expect(mail.message).toContain('部分减仓，待整场结算');
+    expect(mail.message_html).toContain('<table');
+    expect(mail.message_html).not.toMatch(/<pre>|模拟成交/);
+    const settled=tradeMailContent({...events[2],sellReason:'F < K',fullExit:true,payoffPercent:-75});
+    expect(settled.message).toContain('战役盈亏比 b　-0.75');
+    expect(settled.message_html).toContain('F &lt; K');
   });
   it('alerts once per campaign for a delayed full exit and a verified same-side balance',()=>{
     const tracking={mirrorFills:new Map([['admission',{at:28,price:4,fraction:1,gainPct:1,atOpen:false}]])};

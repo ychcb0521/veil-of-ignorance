@@ -1,4 +1,7 @@
 import {formatUTC8} from '@/lib/timeFormat';
+import { screenedSellReason } from './screenedCda';
+import { instantManualReason } from './instantManualExecution';
+import {formatCampaignPayoffRatio} from '@/lib/campaignAnalysis';
 import {qualityAdditionFills} from './qualityAddition';
 import {shortFishHash} from './algorithm';
 import type {FishCdaTracking} from '@/hooks/useFishCdaTracking';
@@ -11,7 +14,7 @@ import {usdtMirrorRevision,type UsdtMirrorSnapshot,type UsdtMirrorHistory} from 
 type Job = Awaited<ReturnType<typeof readLocalInstantCampaignJobs>>[number];
 type Tracking = Pick<FishCdaTracking,'mirrorFills'|'monitorResults'|'manualPositions'> & Partial<Pick<FishCdaTracking,'alerts'>>;
 export interface TradeFill {at:number;price:number;quantity?:number}
-export interface TradeNotice {id:string;route:MailRoute;symbol:string;at:number;paper?:TradeFill;exchange?:TradeFill;orderId?:string;unexpectedExit?:UsdtFollowStatus['unexpectedExit']}
+export interface TradeNotice {id:string;route:MailRoute;symbol:string;at:number;paper?:TradeFill;exchange?:TradeFill;orderId?:string;campaignId?:string;market?:string;fillId?:string;sellReason?:string;fullExit?:boolean;payoffPercent?:number|null;unexpectedExit?:UsdtFollowStatus['unexpectedExit']}
 const positive=(v:number)=>Number.isFinite(v)&&v>0;
 function confirmed(fill:TradeFill){return positive(fill.price)&&Number.isSafeInteger(fill.at)&&fill.at>0;}
 export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:readonly UsdtFollowStatus[],
@@ -25,10 +28,10 @@ export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:r
     if(!open)continue;
     const {id,recordId}=input;
     const symbol=input.source.symbol;
-    const add=(action:string,route:'paperBuy'|'paperSell',fill:TradeFill)=>{
+    const add=(action:string,route:'paperBuy'|'paperSell',fill:TradeFill,sellReason?:string,fullExit?:boolean)=>{
       if(!confirmed(fill))return;
       const key=JSON.stringify([id,action]);
-      const notice={id:key,route,symbol,at:fill.at,paper:{at:fill.at,price:fill.price,...(fill.quantity&&positive(fill.quantity)?{quantity:fill.quantity}:{})}};
+      const notice={id:key,route,symbol,at:fill.at,campaignId:id,sellReason,fullExit,paper:{at:fill.at,price:fill.price,...(fill.quantity&&positive(fill.quantity)?{quantity:fill.quantity}:{})}};
       result.set(key,notice);paper.set(key,notice);
     };
     add('open','paperBuy',{at:input.buyAt,price:open.entryPrice});
@@ -38,17 +41,17 @@ export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:r
     const mirror=monitor?.mirrorFill??sell?.mirror??tracking.mirrorFills?.get(recordId);
     const exitAt=sell?.at??tracking.alerts?.get(recordId)?.at??manual?.fills.find(fill=>fill.fraction===1)?.at??(mirror?.fraction===1?mirror.at:undefined);
     if(exitAt && exitAt>=input.buyAt)exits.set(id,exitAt);
-    if(mirror)add('mirror','paperSell',mirror);
+    if(mirror)add('mirror','paperSell',mirror,'镜像止盈',mirror.fraction===1);
     qualityAdditionFills(monitor??{}).forEach((fill,i)=>{
       const evidence=fill.structureEvidence;
       const impulse=evidence?.guardPlus?.early_impulse_event;
       const action=evidence?.impulseClassification?'add-class-'+shortFishHash(evidence.eventId):impulse?'add-'+impulse.impulse_id:'add-'+(i+1);
       add(action,'paperBuy',fill);
     });
-    monitor?.additionReductions?.forEach((fill,i)=>add('support-'+(i+1),'paperSell',fill));
-    manual?.fills.forEach((fill,i)=>add('manual-'+(i+1),'paperSell',fill));
+    monitor?.additionReductions?.forEach((fill,i)=>add('support-'+(i+1),'paperSell',fill,'加仓支撑下移减仓',fill.fraction===1));
+    manual?.fills.forEach((fill,i)=>add('manual-'+(i+1),'paperSell',fill,instantManualReason(fill.reason),fill.fraction===1));
     if(snapshot&&mirror?.fraction!==1&&!manual?.fills.some(fill=>fill.fraction===1)){
-      add('close','paperSell',{at:snapshot.sell.at,price:snapshot.exitPrice});
+      add('close','paperSell',{at:snapshot.sell.at,price:snapshot.exitPrice},screenedSellReason(snapshot.sell),true);
     }
   }
   for(const status of statuses){
@@ -76,27 +79,41 @@ export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:r
       if(!fill)continue;
       const id=JSON.stringify([status.id,execution.orderId,execution.side]);
       result.set(id,{id,route:execution.side==='BUY'?'liveBuy':'liveSell',symbol:simulated.symbol,at:Math.max(simulated.at,fill.at),
-        paper:simulated.paper,exchange:{at:fill.at,price:fill.price,quantity:fill.quantity},orderId:execution.orderId});
+        campaignId:status.id,market:symbol.replace('/','').toUpperCase(),fillId:fill.id,sellReason:simulated.sellReason,fullExit:simulated.fullExit,exchange:{at:fill.at,price:fill.price,quantity:fill.quantity},orderId:execution.orderId});
     }
   }
   return [...result.values()].sort((a,b)=>a.at-b.at);
 }
 export function tradeMailContent(notice:TradeNotice){
   const subject=tradeMailLabels[notice.route]+' · '+notice.symbol;
-  const lines=[subject];
-  function describe(label:string,fill?:TradeFill){
-    if(fill)lines.push(label+' '+formatUTC8(fill.at)+'（北京时间） · 成交价 '+fill.price+(fill.quantity?' · 数量 '+fill.quantity:''));
+  const rows: [string,string][] = [];
+  const live = notice.route === 'liveSell' || notice.route === 'liveBuy';
+  const fill = live ? notice.exchange : notice.paper;
+  if (notice.route === 'liveSell' || notice.route === 'paperSell') {
+    rows.push(['卖出理由', notice.sellReason || '未记录'],
+      ['战役盈亏比 b', notice.payoffPercent == null
+        ? (notice.fullExit === false ? '部分减仓，待整场结算' : '暂无结算数据')
+        : formatCampaignPayoffRatio(notice.payoffPercent)]);
   }
-  describe('模拟成交',notice.paper);
-  describe('币安首笔成交',notice.exchange);
-  if(notice.orderId)lines.push('币安订单号 '+notice.orderId);
-  if(notice.unexpectedExit){
-    const {exitAt,observedAt,quantity,issue}=notice.unexpectedExit;
-    lines.push('模拟全部退出 '+formatUTC8(exitAt)+'（北京时间）',
-      '核对时间 '+formatUTC8(observedAt)+'（北京时间），当时币安同合约多仓数量 '+quantity+'。');
-    if(issue)lines.push('执行器回报 '+issue);
+  if (fill) {
+    rows.push([live ? '币安首笔成交' : '成交时间', formatUTC8(fill.at)],
+      ['成交价', String(fill.price)]);
+    if (fill.quantity != null) rows.push(['成交数量', String(fill.quantity)]);
   }
-  const message=lines.join('\n');
-  const escaped=message.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  return {subject,message,message_html:'<pre>'+escaped+'</pre>',count:1};
+  if (notice.orderId) rows.push(['币安订单号', notice.orderId]);
+  if (notice.unexpectedExit) {
+    const {exitAt,observedAt,quantity,issue} = notice.unexpectedExit;
+    rows.push(['策略退出时间',formatUTC8(exitAt)], ['持仓核对时间',formatUTC8(observedAt)],
+      ['币安剩余多仓',String(quantity)]);
+    if (issue) rows.push(['执行器回报',issue]);
+  }
+  const message = [subject, '', ...rows.map(([label,value]) => label+'　'+value), '', '时间均为北京时间'].join('\n');
+  const escape = (value:string) => value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const message_html = '<div style="max-width:520px;font:15px/1.55 Arial,sans-serif;color:#1d2939">'
+    + '<h2 style="margin:0 0 12px;font-size:19px">'+escape(subject)+'</h2>'
+    + '<table style="width:100%;border-collapse:collapse;table-layout:fixed">'
+    + rows.map(([label,value]) => '<tr><th scope="row" style="width:104px;padding:8px 8px 8px 0;border-top:1px solid #e5e7eb;text-align:left;vertical-align:top;color:#475467;font-weight:500">'+escape(label)
+      + '</th><td style="padding:8px 0;border-top:1px solid #e5e7eb;overflow-wrap:anywhere">'+escape(value)+'</td></tr>').join('')
+    + '</table><p style="margin:10px 0 0;font-size:12px;color:#667085">时间均为北京时间</p></div>';
+  return {subject,message,message_html,count:1};
 }
