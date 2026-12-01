@@ -35,8 +35,8 @@ export function FishTradeMailSettings(){
   const owner=getUserId();
   const routes=useTradeRoutes(owner??undefined);
   if(!owner)return null;
-  return <fieldset className="space-y-2 rounded-md border p-2"><legend className="px-1 font-medium">即时交易成交通知</legend>
-    <p className="text-muted-foreground">勾选需要推送的类型，并分别添加收件人。实盘通知在同一操作的模拟成交和币安成交都确认后发送。四类共用下方 EmailJS 发信设置。</p>
+  return <fieldset className="space-y-2 rounded-md border p-2"><legend className="px-1 font-medium">即时交易邮件通知</legend>
+    <p className="text-muted-foreground">每类可单独启用并设置收件邮箱。模拟全部退出满 1 分钟后，若币安同合约仍有多仓，将发送意外提醒。各类共用下方 EmailJS 发信设置。</p>
     {routeNames.map(name=><RouteRow key={owner+name} owner={owner} name={name} route={routes[name]}/>)}
   </fieldset>;
 }

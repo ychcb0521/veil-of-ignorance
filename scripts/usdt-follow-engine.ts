@@ -487,6 +487,22 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
   }
 
+  const anomalyChecked = new Map<string, number>();
+  async function recordDelayedExit(row: UsdtCampaignLedger, now: number) {
+    if (!readPositions || row.status.unexpectedExit || row.status.state === 'closed' || row.status.state === 'ignored'
+      || !row.orders.open?.fills?.length || row.managed && !row.managed.followBasis) return;
+    const close = row.campaign.actions.find(action => action.action === 'close' && action.at !== row.status.withheldExitAt);
+    if (!close || close.at + 60_000 > now || (anomalyChecked.get(row.campaign.id) ?? 0) + 15_000 > now) return;
+    anomalyChecked.set(row.campaign.id, now);
+    const snapshot = await readPositions();
+    const symbol = row.status.market ?? row.campaign.source.symbol;
+    const position = snapshot.positions.find(p => p.symbol === symbol && p.direction === 'long'
+      && p.positionSide === (mode === 'hedge' ? 'LONG' : 'BOTH'));
+    if (!position || snapshot.observedAt < close.at + 60_000 || rows.get(row.campaign.id) !== row) return;
+    row.status.unexpectedExit = { exitAt: close.at, observedAt: snapshot.observedAt, quantity: position.quantity, issue: row.status.issue };
+    write(row);
+  }
+
   async function step(row: UsdtCampaignLedger, now: number) {
     if (row.status.state === 'closed' || row.status.state === 'ignored') return;
     const { campaign } = row;
@@ -496,7 +512,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const closing: UsdtFollowAction | undefined = row.nativeStop?.exitAt
       ? {id:'exchange-stop-close', action:'close', at:row.nativeStop.exitAt} : row.managed
       ? row.managed.pending?.action.action === 'close' ? row.managed.pending.action : undefined
-      : campaign.actions.find(action => action.action === 'close' && action.id !== 'mirror') ?? campaign.actions.find(action => action.action === 'close');
+      : campaign.actions.filter(action => action.action === 'close' && action.at !== row.status.withheldExitAt)
+        .sort((a, b) => Number(a.id === 'mirror') - Number(b.id === 'mirror'))[0];
     if (!opened && !existing && (closing || !accepting || campaign.actions[0].at < entryAfter
       || !validUsdtLiveEntry(campaign) || campaign.liveEntry.capturedAt < entryAfter ||
       row.waitingForEntryStop && now - campaign.liveEntry.capturedAt > entryAgeMs || now > campaign.actions[0].at + entryAgeMs)) {
@@ -519,7 +536,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       await checkStop(row, market);
       if (row.nativeStop.exitAt || rows.get(campaign.id) !== row) return;
     }
-    if (!existing && !closing && !row.managed?.pending && (lastMirrorCheck.get(campaign.id) ?? 0) + 5000 < now) {
+    if (!existing && !closing && !row.status.withheldExitAt && !row.managed?.pending && (lastMirrorCheck.get(campaign.id) ?? 0) + 5000 < now) {
       lastMirrorCheck.set(campaign.id, now);
       await maintainMirror(row, market);
       if (row.orders.mirror && !row.orders.mirror.terminal) return;
@@ -605,7 +622,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
     let action: UsdtFollowAction | undefined = unsettledBuyId ? closing
       : row.managed?.followBasis ? row.managed.pending?.action
-      : campaign.actions.find(event => !row.orders[event.id] && !row.skipped.includes(event.id));
+      : campaign.actions.find(event => !row.orders[event.id] && !row.skipped.includes(event.id)
+        && !(event.action === 'close' && event.at === row.status.withheldExitAt));
     if (closing && current.held && action?.action !== 'close') {
       // If the position is already closing, replaying missed buys or partial exits could add risk.
       row.skipped.push(...campaign.actions.filter(event => event.action !== 'close' && !row.orders[event.id] && !row.skipped.includes(event.id)).map(event => event.id));
@@ -1012,7 +1030,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
             write(row);
             cooldown.set(row.campaign.id, Date.now() + (error instanceof UnresolvedFlatOpening ? 60_000 : 3000));
           }
-          if (rows.get(row.campaign.id)?.status.state === 'closed') {
+          const updated = rows.get(row.campaign.id);
+          if (updated) await recordDelayedExit(updated, now).catch(() => undefined);
+          if (updated?.status.state === 'closed') {
             await protection?.cleanup(row.campaign.source.symbol).catch(() => undefined);
           }
         }

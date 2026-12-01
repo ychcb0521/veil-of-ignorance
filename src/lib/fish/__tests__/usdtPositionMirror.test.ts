@@ -16,6 +16,7 @@ function venue(rows:ReturnType<typeof raw>[],orders:typeof fills) {
  return vi.fn(async (method:'GET',path:string,params?:Record<string,string>)=>{
    expect(method).toBe('GET');
    if(path==='/fapi/v3/positionRisk')return rows;
+   if(path==='/fapi/v1/income')return [];
    expect(path).toBe('/fapi/v1/userTrades');
    return orders.filter(row=>row.time>=Number(params?.startTime)&&row.time<=Number(params?.endTime)).slice(0,1000);
  });

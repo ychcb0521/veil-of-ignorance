@@ -175,6 +175,22 @@ it('agrees with the position reader when the exchange timestamps differ by one m
 });
 
 
+it.each([true,false])('requires exact funding income before accepting an older final trade (%s)',async matching=>{
+  const time=at+10000;
+  const read=vi.fn(async (_method:string,path:string,params?:Record<string,string>)=>{
+    if(path.endsWith('positionRisk'))return [{symbol:'BEATUSDT',positionSide:'LONG',positionAmt:'60',entryPrice:buy.price,
+      markPrice:buy.price,updateTime:time,unRealizedProfit:'0'}];
+    if(path.endsWith('income')){
+      expect(params).toMatchObject({symbol:'BEATUSDT',startTime:String(time),endTime:String(time),incomeType:'FUNDING_FEE'});
+      return [{symbol:'BEATUSDT',time:matching?time:time-1,asset:'USDT',incomeType:'FUNDING_FEE',income:'-0.001'}];
+    }
+    return [buy,{...sell,quantity:'40',at:at+1000}].map(t=>({...t,symbol:'BEATUSDT',time:t.at,qty:t.quantity,realizedPnl:'0',commission:'0'}));
+  });
+  const result=createUsdtCampaignReader(read,()=>time+1000)(at-1,[], 'BEATUSDT');
+  if(matching)expect((await result).campaigns[0]).toMatchObject({openedAt:at,quantity:'60'});
+  else await expect(result).rejects.toThrow('币安最新成交还未返回');
+});
+
 it('reconciles the SEI position history amounts and reports ROI only with confirmed leverage', () => {
   const quantity = '13318';
   const [position] = reconstructUsdtCampaigns('SEIUSDT', [], [

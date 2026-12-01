@@ -1,5 +1,5 @@
 import type { UsdtMirrorFill, UsdtMirrorHistory, UsdtMirrorPosition, UsdtMirrorSide, UsdtMirrorSnapshot } from '../src/lib/fish/usdtPositionMirror.ts';
-import { usdtMirrorKey, usdtMirrorRevision } from '../src/lib/fish/usdtPositionMirror.ts';
+import { usdtMirrorKey, usdtMirrorRevision, usdtSettlementAsset } from '../src/lib/fish/usdtPositionMirror.ts';
 
 type Read = (method: 'GET', path: string, params?: Record<string, string>) => Promise<unknown>;
 const validSymbol = (symbol: unknown): symbol is string => typeof symbol === 'string' && /^[A-Z0-9_]{3,32}$/.test(symbol);
@@ -24,6 +24,23 @@ const pageSize = 1000;
 
 // Binance can publish the position revision one millisecond after its fill.
 export const positionTradeCaughtUp = (fillAt: number, positionUpdatedAt: number) => fillAt >= positionUpdatedAt - 1;
+
+// Funding settlements also advance positionRisk.updateTime without creating a trade.
+export function createFundingRevisionCheck(read: Read) {
+  const verified = new Map<string, number>();
+  return async ({symbol, updatedAt}: UsdtMirrorPosition) => {
+    if (verified.get(symbol) === updatedAt) return true;
+    const time = String(updatedAt);
+    const rows = await read('GET', '/fapi/v1/income', {
+      symbol, incomeType: 'FUNDING_FEE', startTime: time, endTime: time, limit: '100',
+    });
+    const matched = Array.isArray(rows) && rows.some(row => row?.symbol === symbol && row.time === updatedAt
+      && row.incomeType === 'FUNDING_FEE' && row.asset === usdtSettlementAsset(symbol)
+      && typeof row.income === 'string' && decimal.test(row.income) && asUnits(row.income) !== 0n);
+    if (matched) verified.set(symbol, updatedAt);
+    return matched;
+  };
+}
 
 export function decodePositions(value: unknown): UsdtMirrorPosition[] {
   if (!Array.isArray(value)) throw Error('币安 U 本位持仓回报无效');
@@ -70,6 +87,7 @@ function decodeTrade(row: any, position: UsdtMirrorPosition, start: number, end:
 const descending = (a: RawTrade, b: RawTrade) => b.at - a.at || (BigInt(a.id) > BigInt(b.id) ? -1 : a.id === b.id ? 0 : 1);
 
 export function createUsdtPositionReader(read: Read, clock = Date.now) {
+  const fundingRevision = createFundingRevisionCheck(read);
   let snapshot: UsdtMirrorSnapshot | undefined;
   let loading: Promise<UsdtMirrorSnapshot> | undefined;
   const histories = new Map<string, { revision: string; history: UsdtMirrorHistory }>();
@@ -131,7 +149,7 @@ export function createUsdtPositionReader(read: Read, clock = Date.now) {
     } catch (error) {
       return {fills:[],issue:error instanceof Error ? error.message : '无法读取实际成交'};
     }
-    if (history.openedAt && position.updatedAt && !positionTradeCaughtUp(history.fills.at(-1)!.at, position.updatedAt)) {
+    if (history.openedAt && position.updatedAt && !positionTradeCaughtUp(history.fills.at(-1)!.at, position.updatedAt) && !await fundingRevision(position)) {
       return {fills:[],issue:'成交记录尚无法与当前仓位核对，请稍后重试'};
     }
     const current = decodePositions(await read('GET','/fapi/v3/positionRisk',{symbol:position.symbol})).find(row=>row.positionSide===position.positionSide);

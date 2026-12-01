@@ -41,6 +41,8 @@ export interface UsdtFollowStatus {
   limitUsdt?: number;
   orderId?: string;
   issue?: string;
+  withheldExitAt?: number;
+  unexpectedExit?: { exitAt: number; observedAt: number; quantity: string; issue?: string };
   executions?: { actionId: string; orderId: string; side: 'BUY' | 'SELL';
     fills: { id: string; at: number; price: number; quantity: number; realized: number; commission: number; commissionAsset: string }[] }[];
 }

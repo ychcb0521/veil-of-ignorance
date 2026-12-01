@@ -1,6 +1,6 @@
 import type { UsdtCampaignBatch, UsdtCampaignFill, UsdtLiveCampaign } from '../src/lib/fish/usdtLiveCampaign.ts';
 import type { UsdtMirrorPosition, UsdtMirrorSide } from '../src/lib/fish/usdtPositionMirror.ts';
-import { decodePositions, positionTradeCaughtUp } from './usdt-position-reader.ts';
+import { createFundingRevisionCheck, decodePositions, positionTradeCaughtUp } from './usdt-position-reader.ts';
 
 type Read = (method: 'GET', path: string, params?: Record<string, string>) => Promise<unknown>;
 const DAY = 86_400_000;
@@ -89,6 +89,7 @@ export function reconstructUsdtCampaigns(symbol: string, positions: readonly Usd
 }
 
 export function createUsdtCampaignReader(read: Read, clock = Date.now) {
+  const fundingRevision = createFundingRevisionCheck(read);
   let running: Promise<UsdtCampaignBatch> | undefined;
   let cached: { key: string; data: UsdtCampaignBatch } | undefined;
   async function scan(since: number, known: ReadonlyMap<string, ReadonlySet<number>>, target?: string): Promise<UsdtCampaignBatch> {
@@ -137,16 +138,21 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now) {
         from = prior;
       }
       if (before()) incomplete = true;
-      if (current.some(pos => pos.updatedAt >= from && !trades.some(trade =>
-        trade.positionSide === pos.positionSide && positionTradeCaughtUp(trade.at, pos.updatedAt))))
-        throw Error('币安最新成交还未返回，正在重新核对');
+      const initial = startingBalances(current, unique());
+      for (const pos of current) {
+        if (pos.updatedAt < from) continue;
+        const fills = trades.filter(trade => trade.positionSide === pos.positionSide);
+        if (fills.some(trade => positionTradeCaughtUp(trade.at, pos.updatedAt))) continue;
+        if (!fills.length || initial.get(pos.positionSide) !== 0n || !await fundingRevision(pos))
+          throw Error('币安最新成交还未返回，正在重新核对');
+      }
       campaigns.push(...reconstructUsdtCampaigns(symbol, current, unique())
         .filter(row => !row.closedAt || row.closedAt >= start || openingTimes?.has(row.openedAt)));
     };
     const queue = [...symbols];
     for (let i = 0; i < queue.length; i += 3) await Promise.all(queue.slice(i, i + 3).map(scanSymbol));
     const current = decodePositions(await read('GET', '/fapi/v3/positionRisk', params));
-    const anchor = (rows: UsdtMirrorPosition[]) => JSON.stringify(rows.map(p => [p.symbol, p.positionSide, p.direction, p.quantity, p.updatedAt]));
+    const anchor = (rows: UsdtMirrorPosition[]) => JSON.stringify(rows.map(p => [p.symbol, p.positionSide, p.direction, p.quantity, p.entryPrice, p.updatedAt]));
     if (anchor(positions) !== anchor(current)) throw Error('币安仓位刚发生变化，正在重新核对成交');
     return { observedAt, campaigns, ...(incomplete ? { incomplete } : {}) };
   }

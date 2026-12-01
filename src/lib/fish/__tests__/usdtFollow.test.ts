@@ -872,6 +872,24 @@ it.each([10, 50])('账户档位上限 %s 倍，首仓优先 20 倍且保持原�
     .toMatchObject({ executionLeverage: target, limitUsdt: 100, quantity: 24.734 });
 });
 
+it('preserves an operator-withheld full exit across restart and repeated page sync',async()=>{
+  const at=Date.now(),signal=campaign(at),venue=exchange(),store=makeStore(file());
+  const initial=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign);
+  initial.ingest([signal],at);await initial.tick(at);
+  signal.actions.push({id:'close',at:at+1,action:'close'});
+  initial.ingest([signal],at+1);
+  const [row]=store.readAll();
+  row.skipped.push('close');
+  row.status.withheldExitAt=at+1;
+  store.save(row);
+  const next=createUsdtFollower(store,venue,owner,'hedge',at+2,venue.readCampaign);
+  next.ingest([signal],at+3);
+  await next.tick(at+62_000);
+  expect(venue.order.mock.calls.filter(call=>call[3]&&call[2].side==='SELL')).toEqual([]);
+  expect(store.readAll()[0].orders.close).toBeUndefined();
+  expect(next.statuses()[0].quantity).toBeGreaterThan(0);
+});
+
 it.each(['missing','excess'] as const)('refuses an unverifiable addition (%s) while the full exit remains executable', async reason => {
   const at=Date.now(), signal=campaign(at), venue=exchange();
   if(reason==='missing') delete signal.frozenMonitor;

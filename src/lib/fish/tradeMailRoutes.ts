@@ -4,7 +4,7 @@ import { readPersistedStateRaw,subscribePersistedStateHydration,writePersistedSt
 import { queueSimStatePush } from '@/lib/simStateSync';
 import { FISH_NOTIFY_MAX_EMAILS,isEmail } from './notify';
 
-export const tradeMailLabels = {paperBuy:'模拟买入',paperSell:'模拟卖出',liveBuy:'实盘买入',liveSell:'实盘卖出'} as const;
+export const tradeMailLabels = {paperBuy:'模拟买入',paperSell:'模拟卖出',liveBuy:'实盘买入',liveSell:'实盘卖出',unexpected:'意外提醒'} as const;
 export type MailRoute = keyof typeof tradeMailLabels;
 export const routeNames = Object.keys(tradeMailLabels) as MailRoute[];
 export interface TradeRoute { enabledAt:number; recipients:{email:string;since:number}[] }

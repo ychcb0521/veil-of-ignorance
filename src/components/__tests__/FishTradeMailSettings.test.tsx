@@ -14,6 +14,11 @@ it('saves each category independently and clears the previous account view on sw
   await screen.findByLabelText('删除实盘买入邮箱 alice@example.com');
   expect(readTradeRoutes('one').liveBuy?.recipients).toHaveLength(2);
   expect(readTradeRoutes('one').paperBuy).toBeUndefined();
+  fireEvent.click(screen.getByRole('checkbox',{name:'意外提醒'}));
+  fireEvent.change(screen.getByLabelText('意外提醒收件邮箱'),{target:{value:'alert@example.com'}});
+  fireEvent.click(screen.getByLabelText('添加意外提醒邮箱'));
+  expect(readTradeRoutes('one').unexpected?.recipients.map(r=>r.email)).toEqual(['alert@example.com']);
+  expect(readTradeRoutes('one').liveBuy?.recipients).toHaveLength(2);
   auth.owner='two';
   ui.rerender(<FishTradeMailSettings/>);
   expect(screen.queryByText(/alice@example.com/)).toBeNull();

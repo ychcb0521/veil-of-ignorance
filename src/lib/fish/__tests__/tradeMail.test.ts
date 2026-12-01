@@ -23,6 +23,22 @@ describe('trade email routes',()=>{
     const executions=[{...receipt.executions[0],side:'SELL' as const,actionId:'mirror',orderId:'s2',fills:[{...receipt.executions[0].fills[0],at:29,price:4.2}]}];
     expect(tradeMailEvents([job],tracking,[{...receipt,executions}]).map(e=>e.route)).toEqual(['paperBuy','paperSell','liveSell']);
   });
+  it('alerts once per campaign for a delayed full exit and a verified same-side balance',()=>{
+    const tracking={mirrorFills:new Map([['admission',{at:28,price:4,fraction:1,gainPct:1,atOpen:false}]])};
+    const snapshot={observedAt:60_028,positions:[{symbol:'AAAUSDT',direction:'long' as const,positionSide:'LONG' as const,
+      quantity:'0.7',entryPrice:'3',markPrice:'4',unrealizedPnl:'0',updatedAt:30}]};
+    const events=(s=receipt as UsdtFollowStatus,view=snapshot)=>tradeMailEvents([job],tracking,[s],view).filter(n=>n.route==='unexpected');
+    expect(events(receipt,{...snapshot,observedAt:60_027})).toEqual([]);
+    expect(events(receipt,{...snapshot,positions:[]})).toEqual([]);
+    expect(events({...receipt,withheldExitAt:28})).toEqual([]);
+    expect(events({...receipt,id:'other'})).toEqual([]);
+    const [notice]=events();
+    expect(tradeMailContent(notice).message).toContain('0.7');
+    expect(events(receipt,{...snapshot,observedAt:65_000})[0].id).toBe(notice.id);
+    expect(tradeMailEvents([],{},[{...receipt,state:'closed',unexpectedExit:notice.unexpectedExit}])).toEqual([notice]);
+    expect(tradeRecipients(notice,{liveSell:{enabledAt:10,recipients:[{email:'sell@example.com',since:10}]}})).toEqual([]);
+    expect(tradeRecipients(notice,{unexpected:{enabledAt:10,recipients:[{email:'alert@example.com',since:10}]}})).toEqual(['alert@example.com']);
+  });
   it('isolates recipient lists and excludes events predating enablement or subscription',()=>{
     const routes=parseTradeRoutes(JSON.stringify({paperBuy:{enabledAt:18,recipients:[{email:'A@site.com',since:15},{email:'late@site.com',since:21}]},
       liveBuy:{enabledAt:21,recipients:[{email:'private@site.com',since:21}]},paperSell:{enabledAt:0,recipients:[{email:'other@site.com',since:10}]}}));

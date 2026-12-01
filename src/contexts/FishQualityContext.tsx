@@ -89,9 +89,9 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   const executionMonitor = { ...preEntry,...preEntry.automaticState,ready:automaticReady, library: preEntry.automaticLibrary };
   const cdaTracking = useFishCdaTracking(owner, executionMonitor.library, automaticReady || preEntry.instantReady && preferenceStatus === 'ready', notify, true);
   const usdtFollow = useUsdtFollow(owner, cdaTracking);
-  const tradeMailIssue=useInstantTradeMail(owner,cdaTracking,usdtFollow.statuses);
   const balanceCalibration = useInstantBalanceCalibration(owner, usdtFollow);
   const usdtLive = useUsdtLiveTrading(owner, usdtFollow, balanceCalibration.campaigns);
+  const tradeMailIssue=useInstantTradeMail(owner,cdaTracking,usdtFollow.statuses,usdtLive.issue?undefined:usdtLive.snapshot,usdtLive.histories);
   const management = useBinanceManualMonitor(usdtFollow, usdtLive, instantMonitor.settings);
   const { issue: campaignIssue, positions, history } = useInstantCampaigns(owner, cdaTracking, true);
   const holdingsReady = usdtFollow.pairingReady && (!usdtFollow.paired || usdtFollow.connected && !!usdtLive.snapshot && !usdtLive.issue);
