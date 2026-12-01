@@ -5,6 +5,28 @@ import { DBL5_MIRROR_MODE, type QualityMirrorTakeProfit } from './qualityMirror'
 import { canonicalRouterJson, isRaceRouter, mergedRacePlan, validateQualityRouter, type QualityRouteDecision } from './qualityPlanRouter';
 import { hasIndependentEntryStopRule, persistentStaticStopPct } from './qualityStaticDrawdownSell';
 
+import { isLimitedStaticDrawdownVeto } from './qualityVeto';
+import { LIVE_FEE_MIRROR } from './qualityMirror';
+
+export function wantsFeeMirror(plan?: QualityGroup): boolean {
+  if (!plan) return false;
+  if (plan.router) return wantsFeeMirror(plan.router.structure) || wantsFeeMirror(plan.router.attack);
+  return !!plan.mirrorTakeProfit?.enabled && plan.mirrorTakeProfit.liveSizing === LIVE_FEE_MIRROR;
+}
+
+/** Before the first addition, resolve the free static drawdown active after the mirror. */
+export function feeMirrorDrawdown(plan?: QualityGroup): number | undefined {
+  if (!plan) return;
+  if (plan.router) {
+    const a = feeMirrorDrawdown(plan.router.structure);
+    return a === feeMirrorDrawdown(plan.router.attack) ? a : undefined;
+  }
+  const thresholds = (plan.holdingVetoes ?? []).filter(v => v.enabled && v.kind === 'static-drawdown' &&
+    v.direction === '>=' && !isLimitedStaticDrawdownVeto(v) && v.mirrorStage?.stage !== 'before')
+    .map(v => v.threshold);
+  if (thresholds.length && thresholds.every(v => Number.isFinite(v) && v > 0 && v < 100)) return Math.min(...thresholds);
+}
+
 export interface ResolvedLiveAdditionRound {
   plan: QualityGroup;
   rule: QualityAdditionRule;
@@ -140,10 +162,13 @@ export function assessUsdtLiveCompatibility(plan: QualityGroup): UsdtLiveCompati
   const hasStatic = staticPct !== undefined;
   const entryStopKind: UsdtLiveCompatibility['entryStopKind'] =
     hasBox && hasStatic ? 'both' : hasBox ? 'box' : hasStatic ? 'static' : 'none';
-  const canAutoOpen = entryStopKind !== 'none';
+  const invalidFeeMirror = wantsFeeMirror(plan) && (!nativeMirrorTakeProfitRule(plan) || !feeMirrorDrawdown(plan));
+  const canAutoOpen = entryStopKind !== 'none' && !invalidFeeMirror;
   let liveOpenBlockReason: string | undefined;
   if (!routerValid) {
     liveOpenBlockReason = '条件分支配置未通过校验，币安实盘将拒绝自动开仓。';
+  } else if (invalidFeeMirror) {
+    liveOpenBlockReason = '手续费保本需要固定涨幅镜像及镜像后有效的自由静态最大回撤，分支方案须有相同的镜像和回撤配置。';
   } else if (!canAutoOpen) {
     liveOpenBlockReason = '该模板未配置全程有效的触价箱体止损或静态最大回撤，币安实盘将跳过自动开仓（模拟持仓仍可运行）。';
   } else if (entryStopKind === 'box') {

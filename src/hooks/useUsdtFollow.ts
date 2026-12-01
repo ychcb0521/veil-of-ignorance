@@ -7,6 +7,7 @@ import type { UsdtCampaignBatch, UsdtLiveCampaign } from '@/lib/fish/usdtLiveCam
 import type { BinanceManualAnchor, BinanceManualDecision, BinanceManualState } from '@/lib/fish/binanceManualMonitor';
 import type { InstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { instantPositionInput } from '@/lib/fish/instantCampaign';
+import { wantsFeeMirror } from '@/lib/fish/usdtLiveCompatibility';
 import { USDT_FOLLOW_MONITOR_BASIS } from '@/lib/fish/usdtFollowMonitorBasis';
 import type { QualityResult } from '@/lib/fish/quality';
 import type { UsdtPositionControlRequest, UsdtPositionControlResult } from '@/lib/fish/usdtPositionControls';
@@ -49,6 +50,7 @@ interface FollowState {
   followMonitorSwitch?: typeof USDT_FOLLOW_MONITOR_BASIS;
   positionControls?: 1;
   orderDesk?: 1;
+  feeMirrorSizing?: number;
   executionSafety?: number;
   controlRevision?: number;
   handoff?: { stage: string; authorized: boolean; issue?: string };
@@ -108,6 +110,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     if (!owner || !token) return;
     const lifetime = new AbortController();
     let running = false, pending = false, startedAt = 0;
+    let supportsFeeMirror = false;
     let supportsGuardPlus = false;
     let supportsHandoff = false;
     let known = new Set<string>();
@@ -133,7 +136,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           && row.admittedAt >= startedAt && now - row.admittedAt <= USDT_ENTRY_MAX_AGE_MS)
         .flatMap(row => {
           const campaign = currentUsdtFollowCampaign(row, supportsGuardPlus, now);
-          if (!campaign) return [];
+          if (!campaign || campaign.liveEntry?.version === 2 && !supportsFeeMirror) return [];
           const { frozenMonitor, ...legacy } = campaign;
           const safe = supportsHandoff ? campaign : legacy;
           return [control.current.executionSafety === USDT_EXECUTION_SAFETY ? safe
@@ -183,6 +186,8 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           startedAt = payload.startedAt;
           const capabilityChanged=supportsGuardPlus!==(payload.guardPlusAdditions===1);
           supportsGuardPlus=payload.guardPlusAdditions===1;
+          if (supportsFeeMirror !== (payload.feeMirrorSizing === 1)) pending = true;
+          supportsFeeMirror = payload.feeMirrorSizing === 1;
           if(capabilityChanged)pending=true;
           if (supportsHandoff !== (payload.handoff?.protocol === 1)) pending = true;
           supportsHandoff = payload.handoff?.protocol === 1;
@@ -241,6 +246,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
   const readMirror = useCallback(async <T,>(content:Record<string,unknown>, signal:AbortSignal, timeout:number, safe = false):Promise<T> => {
     if (!owner || !token) throw Error('请先连接本机 U 本位执行端');
     const monitor = content.monitor as InstantMonitorSettings | undefined;
+    if (wantsFeeMirror(monitor?.plan)) throw Error('手续费保本镜像需从新战役首仓开始使用');
     if (monitor?.plan.addition?.atrRejectExit && control.current.atrRejectExit !== 1)
       throw Error('该模板已启用真实波动率否决后的卖出设置，请先更新本机实盘执行器');
     if (monitor?.plan.addition?.marginRejectExit && control.current.marginRejectExit !== 1)
@@ -335,7 +341,9 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       const open = campaign.actions[0];
       const admission = campaign.frozenMonitor?.admission;
       const capture = admission?.record.sample.source.instantCapture;
-      if (!reported.has(campaign.id) && capture && admission.round.liveConfirmedAt !== undefined &&
+      if (!reported.has(campaign.id) && campaign.liveEntry?.version === 2 && data.connected && data.feeMirrorSizing !== 1) {
+        rows.push({id:campaign.id,symbol:campaign.source.symbol,issue:'本机执行器尚不支持手续费保本镜像，未提交首仓',orderId:undefined});
+      } else if (!reported.has(campaign.id) && capture && admission.round.liveConfirmedAt !== undefined &&
           admission.round.liveConfirmedAt - capture.at > USDT_ENTRY_MAX_AGE_MS) {
         const admissionType = admission.round.directAdmission ? '直接入选' : '筛选确认';
         rows.push({ id: campaign.id, symbol: campaign.source.symbol, issue: `首次捕到至${admissionType}超过 2 分钟，未提交首仓`, orderId: undefined });
@@ -344,7 +352,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       }
     }
     return rows;
-  }, [campaigns, data.statuses]);
+  }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
   return { ...data, entryReports, missedEntries, owner, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };

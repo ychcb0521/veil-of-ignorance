@@ -15,6 +15,9 @@ for(const [file,entry] of Object.entries(entries))
 await writeFile(join(out,'启动Mac交接执行器.command'),'#!/bin/bash\nset -eu\ncd -- "$(dirname -- "$0")"\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\nnode -e \'if(Number(process.versions.node.split(".")[0])!==24)throw Error("请安装 Node.js 24.22.2")\'\nnode ./handoff-menu.mjs\n');
 await writeFile(join(out,'Windows执行器开关.cmd'),'@echo off\r\nsetlocal\r\nchcp 65001 >nul\r\ncd /d "%~dp0"\r\nnode.exe handoff-menu.mjs %*\r\npause\r\n');
 await copyFile('docs/usdt-executor-handoff.md',join(out,'交接与恢复说明.md'));
+const stampSource = await readFile('src/lib/buildStamp.ts','utf8');
+const source = stampSource.match(/veil-build:\d{4}-\d{2}-\d{2}-\d+/)?.[0];
+if (!source) throw Error('缺少执行器构建版本');
 const runtime=createHash('sha256').update(await readFile(join(out,'usdt-follow-server.mjs'))).digest('hex');
-await writeFile(join(out,'version.json'),JSON.stringify({protocol:'veil-usdt-handoff-v1',runtime,node:'24.22.2',source:'aadc2d47 + executor-handoff',realAccountCutoverTested:false})+'\n');
+await writeFile(join(out,'version.json'),JSON.stringify({protocol:'veil-usdt-handoff-v1',runtime,node:'24.22.2',source,realAccountCutoverTested:false})+'\n');
 console.log('Windows / Mac 共用交接包已生成；运行代码指纹：'+runtime);

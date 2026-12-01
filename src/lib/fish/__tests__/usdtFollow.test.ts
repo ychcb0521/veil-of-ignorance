@@ -1,5 +1,8 @@
 // @vitest-environment node
 import {defaultQualityAddition} from '../qualityAddition';
+import { sizeFeeMirror, readMirrorFees } from '../../../../scripts/usdt-fee-mirror';
+import { LIVE_FEE_MIRROR, mirrorIdentity } from '../qualityMirror';
+import { feeMirrorDrawdown } from '../usdtLiveCompatibility';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -248,6 +251,7 @@ function exchange() {
     market: vi.fn(async () => market),
     book: vi.fn(async () => '4.003'),
     check: vi.fn(async () => undefined),
+    mirrorFees: vi.fn<UsdtExchange['mirrorFees']>(async () => ({openingFeeUsdt:0.02,takerRate:0.0005})),
     order: vi.fn<UsdtExchange['order']>(async (_market, _mode, order, send) => {
       if (send) orders.set(order.id, { id: String(++id), order, at: Date.now() });
       const saved = orders.get(order.id);
@@ -1046,6 +1050,52 @@ it('distinguishes entry-independent prices, percentages and close-confirmed exit
   const evidence = {sizing:{support:2},structureEvidence:{guardCloses:2}} as Parameters<typeof fixedAdditionExit>[0];
   expect(fixedAdditionExit(evidence)).toBeUndefined();
   expect(fixedAdditionExit({...evidence!,sizing:{...evidence!.sizing!,profitFloor:2.2}})).toBe(2.2);
+});
+
+it('rounds the BLESS fee-neutral mirror upward using all three original entry executions', async () => {
+  const fills = [[2800,.017441,.02441740],[316,.017444,.00275615],[24024,.017445,.20954934]]
+    .map(([quantity,price,commission], i) => ({id:String(i),at:1,quantity,price,commission,commissionAsset:'USDT',realized:0}));
+  const instrument = {...market,symbol:'BLESSUSDT',step:'1',marketStep:'1'};
+  const request = vi.fn(async () => ({symbol:'BLESSUSDT',takerCommissionRate:'0.000500'}));
+  const fees = await readMirrorFees(request,fetch,'BLESSUSDT',fills);
+  expect(request).toHaveBeenCalledWith('GET','/fapi/v1/commissionRate',{symbol:'BLESSUSDT'});
+  expect(fees.openingFeeUsdt).toBe(.23672289);
+  expect(sizeFeeMirror(fills,instrument,2.5,3.5,fees).quantity).toBe('16285');
+  const entry = 473.445784 / 27140;
+  expect(sizeFeeMirror(fills,instrument,(.017867/entry-1)*100,(1-.016845/entry)*100,fees).quantity).toBe('16386');
+  expect(() => sizeFeeMirror(fills,instrument,.01,3.5,fees)).toThrow('部分减仓');
+  await expect(readMirrorFees(async () => ({}), fetch,'BLESSUSDT',fills)).rejects.toThrow('费率');
+  const bnb = fills.slice(0,2).map(f=>({...f,commissionAsset:'BNB',commission:.0001}));
+  const spot = vi.fn(async () => new Response(JSON.stringify([[0,'1','2','1','900',0,999]])));
+  expect((await readMirrorFees(request,spot,'BLESSUSDT',bnb)).openingFeeUsdt).toBe(.18);
+  expect(spot).toHaveBeenCalledTimes(1);
+});
+
+it.each([true,false])('uses only the opted-in fee mirror and retains protection when fee inputs are missing (%s)', async available => {
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedSignal(signal,at);
+  const plan=signal.frozenMonitor!.admission.round.instantMonitor!.plan;
+  const old = mirrorIdentity(plan.mirrorTakeProfit);
+  plan.mirrorTakeProfit!.liveSizing=LIVE_FEE_MIRROR;
+  plan.holdingVetoes!.push({id:'free',label:'自由回撤',enabled:true,kind:'static-drawdown',direction:'>=',threshold:3.5});
+  expect(feeMirrorDrawdown(plan)).toBe(3.5);
+  expect(mirrorIdentity(plan.mirrorTakeProfit)).toEqual([...old,LIVE_FEE_MIRROR]);
+  signal.liveEntry!.version=2;
+  if (!available) venue.mirrorFees.mockRejectedValue(Error('费率待核验'));
+  const guard={guardFollowPosition:vi.fn(async ()=>'covered' as const),entryGuard:vi.fn(async (_symbol,_leg,_guard,_op)=>{})};
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  runner.ingest([signal],at); await runner.tick(at);
+  const row=store.readAll()[0];
+  const mirrors=guard.entryGuard.mock.calls.filter(([, ,g,op])=>g.type==='TAKE_PROFIT_MARKET' && op==='place');
+  expect(mirrors).toHaveLength(available ? 1 : 0);
+  expect(guard.guardFollowPosition).toHaveBeenCalled();
+  if (available) expect(mirrors[0][2].quantity).toBe(row.status.feeMirror!.quantity);
+  else {
+    expect(row.status.feeMirrorIssue).toBe('费率待核验');
+    signal.actions.push({id:'mirror',action:'mirror',at:at+1,fraction:.5});
+    runner.ingest([signal],at+1); await runner.tick(at+5_001);
+    expect(venue.order.mock.calls.filter(([, ,o,send])=>send && o.side==='SELL')).toHaveLength(0);
+  }
 });
 
 it('waits for actual entry fills before sizing a fixed percentage mirror', async () => {

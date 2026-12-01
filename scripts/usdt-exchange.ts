@@ -1,6 +1,8 @@
 import { createHash, createHmac } from 'node:crypto';
 import type { UsdtCampaignLedger, UsdtFill, UsdtOrder } from './usdt-follow-store.ts';
 
+import { readMirrorFees } from './usdt-fee-mirror.ts';
+
 const spot = 'https://api.binance.com';
 const futures = 'https://fapi.binance.com';
 const tradingPaths = new Set(['/fapi/v1/order', '/fapi/v1/algoOrder', '/fapi/v1/leverage', '/fapi/v1/marginType', '/fapi/v1/positionMargin']);
@@ -155,6 +157,7 @@ export async function readUsdtMark(symbol: string, fetcher: typeof fetch = fetch
 export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch = fetch) {
   const positionSide = (mode: UsdtPositionMode) => mode === 'hedge' ? 'LONG' : 'BOTH';
   return {
+    mirrorFees(symbol: string, fills: UsdtFill[]) { return readMirrorFees(request, fetcher, symbol, fills); },
     async account() {
       const [user, key, account, mode] = await Promise.all([
         request('GET', '/api/v3/account', { omitZeroBalances: 'true' }),

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct } from '../src/lib/fish/qualityStaticDrawdownSell.ts';
-import { nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
+import { sizeFeeMirror } from './usdt-fee-mirror.ts';
+import { wantsFeeMirror, feeMirrorDrawdown, nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
 import type { createUsdtPositionControls } from './usdt-position-controls.ts';
 import { deskOrderParameters } from './usdt-order-desk.ts';
 import { openingLookup, pendingOpening, UnresolvedFlatOpening, usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
@@ -69,7 +70,13 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         const open = incoming.actions[0];
         if (!validUsdtLiveEntry(incoming) || incoming.liveEntry.capturedAt < entryAfter || !accepting || incoming.admittedAt < entryAfter || open.at < entryAfter || now - incoming.admittedAt > entryAgeMs ||
           now - open.at > entryAgeMs || incoming.actions.some(action => action.action === 'close')) continue;
-        write({ campaign: incoming, orders: {}, skipped: [], status: { id: incoming.id, symbol: incoming.source.symbol, state: 'waiting' } });
+        const plan = incoming.frozenMonitor?.admission.round.instantMonitor?.plan;
+        const feeSized = wantsFeeMirror(plan);
+        const invalidFeeMirror = (incoming.liveEntry.version === 2) !== feeSized ||
+          feeSized && (!nativeMirrorTakeProfitRule(plan) || !feeMirrorDrawdown(plan));
+        const issue = invalidFeeMirror ? '手续费保本镜像缺少匹配的冻结配置或镜像后自由静态回撤，已跳过首仓' : undefined;
+        write({ campaign: incoming, orders: {}, skipped: [], status: { id: incoming.id, symbol: incoming.source.symbol,
+          state: issue ? 'ignored' : 'waiting', ...(issue ? {issue} : {}) } });
         continue;
       }
       if (row.campaign.notional !== incoming.notional || row.campaign.leverage !== incoming.leverage ||
@@ -142,6 +149,17 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         fills: order.fills.map(fill => ({ ...fill, quantity: Number(formatQuantity(fill.quantity, market.step)) })),
       }] : []),
     });
+    const sizing = row.status.feeMirror;
+    if (sizing) {
+      const sales = Object.values(row.orders).filter(o => o !== row.orders.open && o.fills?.length);
+      // The entry fee was already valued in USDT when the mirror was sized.
+      if (row.orders.mirror?.fills?.length && sales.every(o => o.side === 'SELL' && o.fills!.every(f => f.commissionAsset === 'USDT'))) {
+        const sellFees = sales.reduce((sum, o) => sum + o.fills!.reduce((v,f) => v + f.commission, 0), 0);
+        const remaining = Number(formatQuantity(current.held, market.step));
+        sizing.projectedNetUsdt = current.realized - sizing.openingFeeUsdt - sellFees +
+          remaining * (sizing.exitPrice * (1 - sizing.takerRate) - current.entry);
+      } else delete sizing.projectedNetUsdt;
+    }
     return current;
   };
 
@@ -439,7 +457,28 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       const units = open.fills.reduce((sum,f) => sum + f.quantity, 0);
       const entry = open.fills.reduce((sum,f) => sum + f.price * f.quantity, 0) / units;
       const step = market.marketStep && Number(market.marketStep) > 0 ? market.marketStep : market.step;
-      const quantity = formatQuantity(Math.floor(units * Number(market.step) * rule.sellPct / 100 / Number(step) + 1e-9), step);
+      let quantity: string;
+      if (rule.liveSizing) {
+        try {
+          if (row.campaign.liveEntry?.version !== 2 || Object.keys(row.orders).some(key => key !== 'open'))
+            throw Error('首仓后已有其他委托，原始镜像保本量待核对');
+          const drawdown = feeMirrorDrawdown(plan);
+          if (!drawdown) throw Error('镜像后自由静态回撤尚未确认');
+          const fees = await exchange.mirrorFees(market.symbol, open.fills);
+          if (rows.get(row.campaign.id) !== row || row.nativeStop.exitAt || row.campaign.actions.some(a => a.action === 'close' && a.id !== 'mirror'))
+            return;
+          const sizing = sizeFeeMirror(open.fills, market, rule.gainPct, drawdown, fees);
+          quantity = sizing.quantity;
+          row.status.feeMirror = sizing;
+          delete row.status.feeMirrorIssue;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : '账户费用待核对';
+          if (row.status.feeMirrorIssue !== message) { row.status.feeMirrorIssue = message; write(row); }
+          return;
+        }
+      } else {
+        quantity = formatQuantity(Math.floor(units * Number(market.step) * rule.sellPct / 100 / Number(step) + 1e-9), step);
+      }
       const sized = quantityUnits(quantity, market.step);
       if (sized < market.min || sized > market.max || sized > balance(row).held) return;
       guard = {id:usdtOrderId(owner,row.campaign.id,'open:tp'), type:'TAKE_PROFIT_MARKET',
@@ -631,7 +670,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
     if (closing && current.held && !action && !row.skipped.includes(closing.id)) action = closing;
     if (!action || row.skipped.includes(action.id)) return;
-    if ((action.action === 'mirror' || action.id === 'mirror') && row.entryGuards?.open?.some(g => g.type === 'TAKE_PROFIT_MARKET')) {
+    if ((action.action === 'mirror' || action.id === 'mirror') && (row.campaign.liveEntry?.version === 2 || row.entryGuards?.open?.some(g => g.type === 'TAKE_PROFIT_MARKET'))) {
       await maintainMirror(row, market);
       return;
     }

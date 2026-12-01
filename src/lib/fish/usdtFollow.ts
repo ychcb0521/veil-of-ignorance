@@ -1,4 +1,5 @@
 import {shortFishHash} from './algorithm';
+import { wantsFeeMirror } from './usdtLiveCompatibility';
 import { instantMonitorSize } from './instantMonitorExecution';
 import { instantPositionInput } from './instantCampaign';
 import { qualityAdditionFills, type QualityAdditionFill } from './qualityAddition';
@@ -25,6 +26,8 @@ export interface UsdtFollowCampaign {
   actions: UsdtFollowAction[];
 }
 export interface UsdtFollowStatus {
+  feeMirror?: { quantity: string; percent: number; openingFeeUsdt: number; takerRate: number; exitPrice: number; projectedNetUsdt?: number };
+  feeMirrorIssue?: string;
   executionLeverage?: number;
   id: string;
   followMonitorTemplateId?: string;
@@ -93,7 +96,7 @@ function followCampaign({ record, round }: ScreenedFishAdmission, tracking: Fish
     sizing && !isLegacyQualityPlan(frozen.plan)) {
     try {
       if (!instantMonitorTemplateIssue({ id: frozen.templateId, name: frozen.name, plan: frozen.plan })) {
-        liveEntry = { version: 1, capturedAt: round.liveCapturedAt, ...(confirmedAt !== undefined ? {confirmedAt} : {}), templateId: frozen.templateId,
+        liveEntry = { version: wantsFeeMirror(frozen.plan) ? 2 : 1, capturedAt: round.liveCapturedAt, ...(confirmedAt !== undefined ? {confirmedAt} : {}), templateId: frozen.templateId,
           notional: sizing.notional, leverage: sizing.leverage };
       }
     } catch { /* Invalid historical template data cannot authorize a live entry. */ }

@@ -12,7 +12,7 @@ export function timelyCaptureConfirmation(capturedAt: number, confirmedAt: numbe
 }
 
 export interface UsdtLiveEntry {
-  version: 1;
+  version: 1 | 2;
   capturedAt: number;
   confirmedAt?: number;
   templateId: string;
@@ -26,7 +26,7 @@ type LiveEntryCandidate = {
 
 export function validUsdtLiveEntry(campaign: LiveEntryCandidate): campaign is LiveEntryCandidate & { liveEntry: UsdtLiveEntry } {
   const entry = campaign.liveEntry;
-  return !!entry && entry.version === 1 && Number.isSafeInteger(entry.capturedAt) && entry.capturedAt > 0
+  return !!entry && (entry.version === 1 || entry.version === 2) && Number.isSafeInteger(entry.capturedAt) && entry.capturedAt > 0
     && (entry.confirmedAt === undefined || entry.confirmedAt === campaign.admittedAt
       && timelyCaptureConfirmation(entry.capturedAt, entry.confirmedAt))
     && entry.capturedAt <= campaign.admittedAt && typeof entry.templateId === 'string'

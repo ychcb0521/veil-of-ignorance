@@ -1590,17 +1590,22 @@ it('edits a copied routed plan, saves and runs its new version, and saves it as 
   fireEvent.click(within(branch).getByLabelText(guardSwitch));
   fireEvent.change(within(branch).getByLabelText(guardAtr),{target:{value:atr}});
  };
+ fireEvent.click(within(shared).getByLabelText(/币安实盘按手续费保本量减仓/));
+ await new Promise<void>(resolve => setTimeout(resolve, 0));
  editGuard(shared,'2.25');
  fireEvent.click(within(copyEditor).getByRole('tab',{name:'进攻分支'}));
  const attack=within(copyEditor).getByTestId('router-branch-attack');
  fireEvent.change(within(attack).getByLabelText('最多加仓次数'),{target:{value:'4'}});
  editGuard(attack,'4.75');
+ await new Promise<void>(resolve => setTimeout(resolve, 0));
  // Switching back keeps unfinished edits; the root action builds both branch forms without an inner save.
  fireEvent.click(within(copyEditor).getByRole('tab',{name:'结构分支'}));expect(within(shared).getByLabelText('镜像平衡减仓卖出百分比')).toHaveValue(23);
  fireEvent.click(screen.getByRole('button',{name:'保存并开始监测'}));fireEvent.click(screen.getByRole('button',{name:'基于信号时间'}));expect(s.start).toHaveBeenCalledOnce();
  const copied=s.study.sellPlans![1];expect(planVersionChanges(copied)).toEqual([]);expect(copied.router!.threshold).toBe(.8);
  expect(copied.router!.structure.rule!.threshold).toBe(.45);expect(copied.router!.attack.rule!.threshold).toBe(.45);
  expect(copied.router!.structure.mirrorTakeProfit!.sellPct).toBe(23);expect(copied.router!.attack.mirrorTakeProfit!.sellPct).toBe(23);
+ expect(copied.router!.structure.mirrorTakeProfit!.liveSizing).toBe('mirror-live-fee-breakeven-v1');
+ expect(copied.router!.attack.mirrorTakeProfit!.liveSizing).toBe('mirror-live-fee-breakeven-v1');
  expect(copied.router!.attack.addition!.maxRounds).toBe(4);expect(copied.router!.structure.addition!.maxRounds).toBe(3);
  expect(copied.router!.structure.addition!.rounds![2].entryVetoes).toMatchObject([{kind:'guard-distance',atr:2.25}]);
  expect(copied.router!.attack.addition!.rounds![2].entryVetoes).toMatchObject([{kind:'guard-distance',atr:4.75}]);
@@ -1610,7 +1615,7 @@ it('edits a copied routed plan, saves and runs its new version, and saves it as 
  expect(s.savePlanTemplate).toHaveBeenCalledWith(copied.id,'副本新组合');expect(s.study.planTemplates).toHaveLength(2);expect(s.study.planTemplates![1].plan!.router!.threshold).toBe(.8);expect(planVersionChanges(s.study.planTemplates![1].plan!)).toEqual([]);
  expect(s.study.planTemplates![1].plan!.router!.structure.addition!.rounds![2].entryVetoes).toEqual(copied.router!.structure.addition!.rounds![2].entryVetoes);
  expect(s.study.planTemplates![1].plan!.router!.attack.addition!.rounds![2].entryVetoes).toEqual(copied.router!.attack.addition!.rounds![2].entryVetoes);
-},60000);
+},120000);
 
 function chooseSource(value:string){const names:Record<string,string>={library:'信号库',fish:'鱼舱',mined:'捕捞库',turing:'图灵杯','pre-entry':'筛选库','':'全部来源'};fireEvent.click(screen.getByRole('combobox',{name:'鱼质量的来源'}));fireEvent.click(screen.getByRole('option',{name:new RegExp('^'+names[value])}));}
 

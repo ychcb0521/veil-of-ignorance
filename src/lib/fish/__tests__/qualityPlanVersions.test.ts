@@ -16,6 +16,15 @@ const plan = { id: 'p1', label: '组合算法1', metric: 'state', snapshot: snap
   vetoStages: [{ afterAdditions: 2, conditions: [{ id: 'c', label: '1分钟内跌幅', kind: 'drop-1m', direction: '>=', threshold: 5, enabled: true }] }], vetoStageMode: 'overlay' } as unknown as QualityGroup;
 
 describe('plan version manifest', () => {
+  it('freezes fee-aware live mirror sizing only on explicitly enabled copies', () => {
+    const original = freezeQualityPlan(plan);
+    const copy = freezeQualityPlan({...plan,mirrorTakeProfit:{...plan.mirrorTakeProfit!,liveSizing:'mirror-live-fee-breakeven-v1'}});
+    expect(planVersionChanges(original)).toEqual([]);
+    expect(planVersionChanges(copy)).toEqual([]);
+    expect(JSON.stringify(original.frozenVersions)).not.toContain('mirror-live-fee-breakeven-v1');
+    expect(JSON.stringify(copy.frozenVersions)).toContain('mirror-live-fee-breakeven-v1');
+    expect(planVersionChanges({...copy,mirrorTakeProfit:original.mirrorTakeProfit})).not.toEqual([]);
+  });
   it('freezes parallel 1115 selection only when the combined and independent positions are both active', () => {
     const combined: StructureAdditionRule = { ...structure, kSource: 'guard', guardPlusVersion: DBL5_GUARD_PLUS_VERSION };
     const saved = freezeQualityPlan({ ...plan, addition: { ...plan.addition!, structure: combined, maxRounds: 1,

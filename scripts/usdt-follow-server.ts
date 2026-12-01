@@ -14,6 +14,7 @@ import { createUsdtFollower } from './usdt-follow-engine.ts';
 import type { UsdtFollowCampaign } from '../src/lib/fish/usdtFollow.ts';
 import type { BinanceManualAnchor, BinanceManualDecision } from '../src/lib/fish/binanceManualMonitor.ts';
 import type { InstantMonitorSettings } from '../src/lib/fish/instantMonitorSettings.ts';
+import { wantsFeeMirror } from '../src/lib/fish/usdtLiveCompatibility.ts';
 import type { QualityResult } from '../src/lib/fish/quality.ts';
 import { matchesManualAnchor } from './usdt-managed-execution.ts';
 import { createUsdtPositionControls } from './usdt-position-controls.ts';
@@ -90,6 +91,7 @@ function manualAnchor(value: BinanceManualAnchor, now: number) {
 }
 
 function manualMonitor(value: InstantMonitorSettings) {
+  if (wantsFeeMirror(value?.plan)) throw Error('手续费保本镜像需从新战役首仓开始使用');
   if (!value || value.version !== 'instant-template-monitor-v1' || typeof value.templateId !== 'string' ||
     typeof value.name !== 'string' || value.name.length > 200 || typeof value.plan?.id !== 'string' ||
     !Array.isArray(value.plan.frozenVersions) || !value.plan.frozenVersions.length ||
@@ -129,7 +131,7 @@ export function serveUsdtFollower({
   void handoff?.begin(follower);
   const tokenDigest = digest(token);
   const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
-    guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
+    feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),
