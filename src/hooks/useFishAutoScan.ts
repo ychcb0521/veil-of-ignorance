@@ -26,7 +26,7 @@ export interface FishAutoScan {
   setMode: (mode: FishAutoMode) => void; setHours: (hours: number) => void; noteManualRun: () => void; resetDefaults: () => void;
   setSchedule: (schedule: FishAutoSchedule) => boolean;
 }
-export function useFishAutoScan(o: { account?: string; selection: FishScanSelection; start: (settings: FishScanSettings) => Promise<FishProgress | void> | void; busy: () => boolean }): FishAutoScan {
+export function useFishAutoScan(o: { account?: string; selection: FishScanSelection; start: (settings: FishScanSettings, reportProgress?: (value: FishProgress) => void) => Promise<FishProgress | void> | void; busy: () => boolean }): FishAutoScan {
   const defs = useFishFeatures();
   const capture = useFishDeviceRole(o.account,'capture');
   const { settings: accountSettings } = useFishAccountSettings();
@@ -37,6 +37,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
   const stateRef = useRef(state); stateRef.current = state;
   const latest = useRef(o); latest.current = o;
   const defsRef = useRef(defs); defsRef.current = defs;
+  const generation = useRef(0);
   const owner = useRef(`tab-${Math.random().toString(36).slice(2)}-${Date.now()}`);
   const runningRef = useRef(false), retryAt = useRef(0);
   const setState = useCallback((next: FishAutoState) => { stateRef.current = next; setStateRaw(next); saveFishAuto(next); }, []);
@@ -73,18 +74,28 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     const built = buildFishScanSettings({ cards, defs: defsRef.current, combination: readFishCombination(), selection: latest.current.selection, time: '', lookbackHours: resolveFishCaptureLookback(readFishLookbackPreference(), fresh), turnoverFloors: turnover.enabled ? turnover.floors : [] });
     if (built.error !== undefined) { setError(`自动捕捞没开始：${built.error}`); retryAt.current = now + RETRY_MS; releaseFishAutoLease(owner.current); return; }
     setError(''); setWaiting(false); runningRef.current = true;
-    const account = latest.current.account;
+    const account = latest.current.account, epoch = generation.current;
+    const ownsRun = () => epoch === generation.current && latest.current.account === account &&
+      stateRef.current.mode === 'auto' && stateRef.current.lastRunAt === now;
     const anchorMs = fresh.retry?.anchorMs;
-    setState({ ...fresh, lastRunAt: now, retry: undefined });
-    const renew = setInterval(() => takeFishAutoLease(owner.current, Date.now()), TICK_MS);
+    setState({ ...fresh, lastRunAt: now });
+    const renew = setInterval(() => { if (generation.current === epoch) takeFishAutoLease(owner.current, Date.now()); }, TICK_MS);
     try {
-      const result = (await latest.current.start(anchorMs ? { ...built.settings, anchorMs } : built.settings)) || undefined;
+      const result = (await latest.current.start(anchorMs ? { ...built.settings, anchorMs } : built.settings, progress => {
+        const current = stateRef.current;
+        if (!progress.cooldownUntil || current.retry?.until === progress.cooldownUntil || !ownsRun()) return;
+        setState({ ...current, retry: { anchorMs: anchorMs ?? progress.anchorMs ?? now, until: progress.cooldownUntil } });
+      })) || undefined;
       const cooldown = readBinanceCooldown();
       const errors = [result?.error, ...Object.values(result?.venues ?? {}).flatMap(venue => [venue.error, venue.skippedReason])];
       const limited = result?.status !== 'cancelled' && errors.some(message => /币安.*HTTP (?:429|418)\b/.test(message ?? ''));
       const current = stateRef.current;
-      if (limited && cooldown && latest.current.account === account && current.mode === 'auto' && current.lastRunAt === now) {
-        setState({ ...current, retry: { anchorMs: anchorMs ?? result?.anchorMs ?? now, until: cooldown.until } });
+      if (ownsRun()) {
+        if (limited && cooldown) {
+          setState({ ...current, retry: { anchorMs: anchorMs ?? result?.anchorMs ?? now, until: cooldown.until } });
+        } else if (current.retry) {
+          setState({ ...current, retry: undefined });
+        }
       }
     }
     catch (e) { setError(`自动捕捞出错：${e instanceof Error ? e.message : String(e)}`); }
@@ -98,8 +109,20 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     const onVisible = () => { if (typeof document === 'undefined' || !document.hidden) run(); };
     window.addEventListener('online', run); window.addEventListener('offline', run); window.addEventListener('focus', run); document.addEventListener('visibilitychange', onVisible);
     run();
-    return () => { clearInterval(timer); window.removeEventListener('online', run); window.removeEventListener('offline', run); window.removeEventListener('focus', run); document.removeEventListener('visibilitychange', onVisible); releaseFishAutoLease(owner.current); };
+    return () => { generation.current++; clearInterval(timer); window.removeEventListener('online', run); window.removeEventListener('offline', run); window.removeEventListener('focus', run); document.removeEventListener('visibilitychange', onVisible); releaseFishAutoLease(owner.current); };
   }, [o.account]);
+  const nextAt = fishAutoNextAt(state);
+  // Wake at the actual deadline and promptly claim an overdue scan once the scanner is free.
+  useEffect(() => {
+    if (state.mode !== 'auto' || !capture.enabled || !isOnline) return;
+    if (waiting) {
+      const timer = setInterval(() => void tickRef.current(), 1000);
+      return () => clearInterval(timer);
+    }
+    if (!nextAt || nextAt <= Date.now()) return;
+    const timer = setTimeout(() => void tickRef.current(), nextAt - Date.now());
+    return () => clearTimeout(timer);
+  }, [state.mode, nextAt, capture.enabled, isOnline, waiting]);
   // 打开自动模式 / 改间隔后马上看一眼（刚打开自动就会立刻捕第一次）
   useEffect(() => { void tickRef.current(); }, [state.mode, state.hours, capture.enabled]);
 
@@ -114,5 +137,5 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     return saved;
   }, [setState]);
   const noteManualRun = useCallback(() => { if (stateRef.current.mode === 'auto') setState({ ...stateRef.current, lastRunAt: Date.now(), retry: undefined }); }, [setState]);
-  return { mode: state.mode, hours: state.hours, nextAt: fishAutoNextAt(state), cooldownUntil: state.mode === 'auto' ? state.retry?.until : undefined, lastRunAt: state.lastRunAt, error, online: isOnline, waiting, setMode, setHours, setSchedule, noteManualRun, resetDefaults };
+  return { mode: state.mode, hours: state.hours, nextAt, cooldownUntil: state.mode === 'auto' ? state.retry?.until : undefined, lastRunAt: state.lastRunAt, error, online: isOnline, waiting, setMode, setHours, setSchedule, noteManualRun, resetDefaults };
 }

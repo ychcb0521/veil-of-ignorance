@@ -84,7 +84,7 @@ it('电脑睡眠 / 关着错过好几次：打开后只补一次；断网时等�
  expect(start).not.toHaveBeenCalled();expect(view.result.current.online).toBe(false);
  online=true;await act(async()=>{window.dispatchEvent(new Event('online'));});await flush();
  expect(start).not.toHaveBeenCalled();expect(view.result.current.waiting).toBe(true);
- busy=false;await flush(30_000);expect(start).toHaveBeenCalledTimes(1);
+ busy=false;await flush(1000);expect(start).toHaveBeenCalledTimes(1);
  await flush(30*60_000);expect(start).toHaveBeenCalledTimes(1);
 });
 it('同一台电脑开了两个标签页只有一个去捕；自动模式下手动点开始，下次从手动那次往后数',async()=>{
@@ -190,7 +190,7 @@ it('waits through a real capture cooldown, preserves the missed window across mo
  const anchor = Date.now();
  const start = vi.fn(async (_settings: FishScanSettings) => {
   if (start.mock.calls.length === 1) {
-   noteBinanceRateLimit(new Response('{}', {status: 429, headers: {'Retry-After': '90'}}));
+   noteBinanceRateLimit(new Response('{}', {status: 429, headers: {'Retry-After': '93'}}));
    return {...initialFishProgress(), status: 'aborted' as const, error: '币安 HTTP 429'};
   }
   return {...initialFishProgress(), status: 'complete' as const};
@@ -198,15 +198,38 @@ it('waits through a real capture cooldown, preserves the missed window across mo
  const a = renderHook(() => useFishAutoScan({account: 'a', selection, start, busy: () => false}));
  await flush();
  expect(start).toHaveBeenCalledTimes(1);
- expect(a.result.current.cooldownUntil).toBe(anchor + 90_000);
- expect(readFishAuto().retry).toEqual({anchorMs: anchor, until: anchor + 90_000});
+ expect(a.result.current.cooldownUntil).toBe(anchor + 93_000);
+ expect(readFishAuto().retry).toEqual({anchorMs: anchor, until: anchor + 93_000});
  a.unmount();
  const b = renderHook(() => useFishAutoScan({account: 'a', selection, start, busy: () => false}));
- await flush(89_999);
+ await flush(92_999);
  expect(start).toHaveBeenCalledTimes(1);
  await flush(1);
  expect(start).toHaveBeenCalledTimes(2);
  expect(start.mock.calls[1][0]).toMatchObject({anchorMs: anchor});
  expect(readFishAuto().retry).toBeUndefined();
- expect(b.result.current.nextAt).toBe(anchor + 90_000 + HOUR);
+ expect(b.result.current.nextAt).toBe(anchor + 93_000 + HOUR);
+});
+
+it('remembers an in-flight cooldown across reopening and ignores the old page cancelling its scan', async () => {
+  const anchor = Date.now(), until = anchor + 63_000;
+  let finish!: () => void;
+  const view = renderHook(() => useFishAutoScan({account:'a', selection, busy:() => false,
+    start: async (_settings, report) => {
+      report?.({...initialFishProgress(), anchorMs:anchor, cooldownUntil:until});
+      await new Promise<void>(resolve => { finish = resolve; });
+      return {...initialFishProgress(), status:'cancelled'};
+    },
+  }));
+  await flush();
+  expect(readFishAuto().retry).toEqual({anchorMs:anchor, until});
+  view.unmount();
+  finish();
+  await flush();
+  const reopened = hook();
+  await flush(62_999);
+  expect(reopened.start).not.toHaveBeenCalled();
+  await flush(1);
+  expect(reopened.start.mock.calls[0][0]).toMatchObject({anchorMs:anchor});
+  expect(readFishAuto().retry).toBeUndefined();
 });

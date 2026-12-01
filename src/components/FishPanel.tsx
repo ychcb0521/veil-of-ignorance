@@ -419,14 +419,14 @@ export function FishPanel(p: FishPanelProps) {
           <Settings aria-hidden className="h-3.5 w-3.5"/>捕捞设置
           <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${open.settings ? 'rotate-180' : ''}`}/>
         </button>
-        {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="text-[10.5px] text-muted-foreground" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'到点了，等当前任务结束':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,16)}`:'即将开始'}</span>}
+        {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="text-[10.5px] text-muted-foreground" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':!scanning&&p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'到点了，等当前任务结束':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,16)}`:'即将开始'}</span>}
         {x && <div className="inline-flex shrink-0 items-center gap-1.5">
           <p role="status" aria-live="polite" className="inline-flex items-center gap-1.5 whitespace-nowrap" data-testid="fish-status" title={[
             ...(x.lookbackHours !== undefined ? [`本轮覆盖过去 ${coverageText(x.lookbackHours)}${x.counts.outside ? `，${x.counts.outside} 个起点超出范围` : ''}`] : []),
             ...(lookbackHours !== x.lookbackHours ? [`覆盖时间改为过去 ${coverageText(lookbackHours)}，下一轮生效`] : []),
             ...(x.algorithmHits?.map((n, i) => `算法 ${enabledCardNumbers[i] ?? i+1} 命中 ${n}`) ?? []),
           ].join('\n') || undefined}>
-            <span className="inline-flex items-center gap-1.5"><span aria-hidden className={`h-1.5 w-1.5 rounded-full ${scanning?'animate-pulse bg-primary':x.status==='complete'?'bg-primary/60':x.status==='aborted'?'bg-destructive':'bg-muted-foreground/50'}`}/>{STATUS[x.status]}</span>
+            <span className="inline-flex items-center gap-1.5"><span aria-hidden className={`h-1.5 w-1.5 rounded-full ${scanning?'animate-pulse bg-primary':x.status==='complete'?'bg-primary/60':x.status==='aborted'?'bg-destructive':'bg-muted-foreground/50'}`}/>{scanning && x.cooldownUntil && x.cooldownUntil > Date.now() ? `币安限频 · ${formatUTC8(x.cooldownUntil).slice(11,19)} 后继续本轮` : STATUS[x.status]}</span>
             <span aria-hidden className="text-muted-foreground/40">·</span>
             <span className="text-muted-foreground">命中 <span className="font-mono font-semibold tabular-nums text-primary">{x.counts.hit}</span></span>
             <span aria-hidden className="text-muted-foreground/40">·</span>

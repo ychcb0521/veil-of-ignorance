@@ -168,7 +168,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   }, [userId,reconcile]);
   const recombineRef=useRef<((mode:FishCombination,keys:readonly string[],plans?:readonly FishProgram[])=>boolean)|null>(null);
   const hitRateBusy = useRef(false);
-  const startWithProgress = useCallback(async (settings: FishScanSettings = {}, liveCapture = false) => {
+  const startWithProgress = useCallback(async (settings: FishScanSettings = {}, liveCapture = false, reportProgress?: (value: FishProgress) => void) => {
     if (controller.current || hitRateBusy.current || deviceRole(ownerRef.current,'capture') < 0) return;
     // 持续挖掘让路：先打断这一档，等取数器空出来（这一档之后原地重扫）
     if (mineController.current) { mineController.current.abort(); await minePromise.current?.catch(() => undefined); if (controller.current || hitRateBusy.current) return; }
@@ -192,9 +192,9 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const knownSignals = new Set(signalsRef.current.map(signalDedupKey));
     const valid = () => controller.current === mine && ownerRef.current === owner;
     try {
-      return await scanner.current.scan({ ...settings, signal: mine.signal, combinationRef,
+      return await scanner.current.scan({ ...settings, signal: mine.signal, resumeOnRateLimit: liveCapture, combinationRef,
         onLiveRound: round => { if (valid()) liveRef.current = { round, keys: settings.displayAlgorithmKeys }; },
-        onProgress: value => { if (valid()) {captureWindow.current={anchorMs:value.anchorMs??settings.anchorMs,lookbackHours:settings.lookbackHours};progressRef.current=value;setProgress(value);} },
+        onProgress: value => { if (valid()) {captureWindow.current={anchorMs:value.anchorMs??settings.anchorMs,lookbackHours:settings.lookbackHours};progressRef.current=value;setProgress(value);reportProgress?.(value);} },
         onSignal: signal => {
           if (valid() && !mine.signal.aborted && fishSignalInRoundWindow(signal, captureWindow.current ?? undefined)) {
             const key = fishDedupKey(signal);

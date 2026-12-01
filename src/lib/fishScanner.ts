@@ -56,6 +56,7 @@ export interface FishProgress {
   turnoverDetails?: FishTurnoverDetail[];
   turnoverFloors?: readonly FishTurnoverFloor[];
   lookbackHours?:number;
+  cooldownUntil?: number;
   /** 本轮跳过了某家但扫描仍在继续时的说明（如 BTC 参考取不到），淡色显示。 */
   notice?: string;
   algorithmHits?: number[];
@@ -199,7 +200,9 @@ export function saveFishCombinationRound(round: FishCombinationRound, mode: Fish
 }
 /** Completed per-market decisions for one background mining attempt; transient failures are retried. */
 export type FishScanCheckpoint = Map<string, Map<string, FishMemberResult>>;
+type ScanMarket = { adapters: Map<FishExchange, FishDataAdapter>; onlineClock: () => Promise<number> };
 type ScanOptions = FishScanSettings & {
+  resumeOnRateLimit?: boolean;
   checkpoint?: FishScanCheckpoint;
   targetMarkets?: ReadonlySet<string>;
   windowPeakMarkets?: ReadonlySet<string>;
@@ -362,25 +365,30 @@ export class FishScanner {
     finally { if (abortOnFinish) task.abort(); signal.removeEventListener('abort', cancel); release(); }
   }
 
-  private async qualityMarket(symbols: readonly string[], signal: AbortSignal, onWaiting?: (until?:number)=>void) {
-    const retry=createQualityMarketRetry(signal, until => {
-      this.pool.setPriorityWaiting(signal, !!until);
-      onWaiting?.(until);
-    });
+  private marketForTask(signal: AbortSignal, onWaiting?: (until?: number) => void): ScanMarket {
+    const retry = onWaiting ? createQualityMarketRetry(signal, onWaiting) : <T>(read: () => Promise<T>) => read();
     const adapters=new Map(this.adapters);
     const binance=adapters.get('binance');
-    if(binance)adapters.set('binance',{
+    if(onWaiting && binance)adapters.set('binance',{
       exchange:'binance',btc:()=>binance.btc(),
       list:s=>retry(()=>binance.list(s)),
       candles:(...args)=>retry(()=>binance.candles(...args)),
       taker:(...args)=>retry(()=>binance.taker(...args)),
     });
-    const hasOffline = symbols.some(isTuringCupSymbol);
     const onlineClock = async () => {
       const response = await retry(()=>this.requests.get('binance')!('time', 1, signal)) as { serverTime?: number };
       if (!Number.isFinite(response.serverTime) || response.serverTime! <= 0) throw new FishError('币安服务器时间无效', 'failed');
       return response.serverTime!;
     };
+    return { adapters, onlineClock };
+  }
+
+  private async qualityMarket(symbols: readonly string[], signal: AbortSignal, onWaiting?: (until?:number)=>void) {
+    const { adapters, onlineClock } = this.marketForTask(signal, until => {
+      this.pool.setPriorityWaiting(signal, !!until);
+      onWaiting?.(until);
+    });
+    const hasOffline = symbols.some(isTuringCupSymbol);
     const now = hasOffline ? Date.now() : await onlineClock();
     const load = createFishReconstructionLoader(adapters, hasOffline ? onlineClock : async () => now);
     if (!hasOffline) return { now, load };
@@ -614,7 +622,7 @@ export class FishScanner {
     return { outcome: 'readings', cutoffMs: cut, lines: [head, `${name}：截止处读数不是有限数（${atCut}）`] };
   }
 
-  private async scanIntersection(options: ScanOptions): Promise<FishProgress> {
+  private async scanIntersection(options: ScanOptions, market: ScanMarket): Promise<FishProgress> {
     if(this.running)throw new Error('扫描正在进行');
     this.running=true;
     const progress={...initialFishProgress(),lookbackHours:options.lookbackHours,turnoverFloors:options.turnoverFloors}, states:FishProgress[]=[], results=new Map<string,Map<number,FishMemberResult>>();
@@ -624,8 +632,7 @@ export class FishScanner {
       if(options.algorithms!.length>FISH_MAX_ALGORITHMS)throw new Error(`最多 ${FISH_MAX_ALGORITHMS} 个算法`);
       const plans=options.algorithms!.map(a=>fishProgramForLookback(compileFishProgram(a.feature,a.algorithm),options.lookbackHours,options.turnoverFloors));
       const algorithmRules = plans.map(plan => fishRuleText(plan.def, plan.settings.direction, plan.settings.threshold, plan.texts.length, plan.settings.statistic,plan.settings.range));
-      const clock=await this.requests.get('binance')!('time',1,options.signal) as {serverTime:number};
-      if(!Number.isFinite(clock.serverTime)||clock.serverTime<=0)throw new Error('服务器时间无效');
+      const clock = { serverTime: await market.onlineClock() };
       const anchorMs=options.anchorMs??clock.serverTime;
       const startMode:FishCombination=options.combination??'and',currentMode=()=>options.combinationRef?.current??startMode;
       let mode:FishCombination=currentMode();
@@ -642,7 +649,7 @@ export class FishScanner {
         progress.venues=Object.fromEntries(Object.entries(skips).map(([exchange,reason])=>[exchange,{...initialFishProgress(),status:'skipped',skippedReason:reason}]));
         return progress;
       }
-      const adapters=sharedFishAdapters(this.adapters,plans,anchorMs,options.retainMembers?(exchange,p)=>!p.unavailable&&!fishRetentionReason(exchange,Math.floor(anchorMs/p.step)*p.step,clock.serverTime,p.N,p.step,p.usesTaker,intervalOf(p.def)):undefined,options.downwardWick?.enabled?fishWickCount(options.downwardWick):0);
+      const adapters=sharedFishAdapters(market.adapters,plans,anchorMs,options.retainMembers?(exchange,p)=>!p.unavailable&&!fishRetentionReason(exchange,Math.floor(anchorMs/p.step)*p.step,clock.serverTime,p.N,p.step,p.usesTaker,intervalOf(p.def)):undefined,options.downwardWick?.enabled?fishWickCount(options.downwardWick):0);
       const publish=()=>{
         syncMode();
         const base=states[0];if(!base)return;
@@ -676,12 +683,12 @@ export class FishScanner {
       };
       await Promise.all(plans.map(async(plan,i)=>{
         const a={feature:plan.def,algorithm:plan.settings};
-        const scanner=new FishScanner(async()=>new Response(JSON.stringify(clock)),undefined,this.calculate,adapters);
-        states[i]=await scanner.scan({...options,...a,algorithms:undefined,anchorMs,skipReasons:options.retainMembers||mode==='or'?undefined:skips,onRound:undefined,onSignal:()=>{},onProgress:p=>{states[i]=p;publish();},onResult:(key,r)=>{
+        const scanner=new FishScanner(this.request, undefined, this.calculate, adapters);
+        states[i]=await scanner.scanSingle({...options,...a,algorithms:undefined,anchorMs,skipReasons:options.retainMembers||mode==='or'?undefined:skips,onRound:undefined,onSignal:()=>{},onProgress:p=>{states[i]=p;publish();},onResult:(key,r)=>{
           const members=results.get(key)??new Map<number,FishMemberResult>();members.set(i,r);results.set(key,members);
           if (r.outcome === 'thin') turnoverRejections.record(key, r.turnover, algorithmRules[i]);
           if(members.size===plans.length&&!decided.has(key)&&!options.signal.aborted){settle(key,members);publish();}
-        }});
+        }}, { adapters: scanner.adapters, onlineClock: async () => clock.serverTime });
       }));
       syncMode();
       const intersectionCounts={...initialFishProgress().counts};
@@ -710,10 +717,23 @@ export class FishScanner {
   }
 
   async scan(options: ScanOptions): Promise<FishProgress> {
-    if(options.algorithms?.length){
-      if(options.algorithms.length===1)return this.scan({...options,...options.algorithms[0],algorithms:undefined,onSignal:options.retainMembers&&options.displayAlgorithmKeys?.length===0?()=>{}:options.onSignal});
-      return this.scanIntersection(options);
-    }
+    let progress = initialFishProgress();
+    let cooldownUntil: number | undefined;
+    const publish = () => options.onProgress({ ...progress, cooldownUntil });
+    const market = this.marketForTask(options.signal, options.resumeOnRateLimit ? until => {
+      cooldownUntil = until;
+      publish();
+    } : undefined);
+    const run = options.resumeOnRateLimit ? { ...options, onProgress: (next: FishProgress) => { progress = next; publish(); } } : options;
+    if (run.algorithms && run.algorithms.length > 1) return this.scanIntersection(run, market);
+    const algorithm = run.algorithms?.[0];
+    return this.scanSingle(algorithm ? {
+      ...run, ...algorithm, algorithms: undefined,
+      onSignal: run.retainMembers && run.displayAlgorithmKeys?.length === 0 ? () => {} : run.onSignal,
+    } : run, market);
+  }
+
+  private async scanSingle(options: ScanOptions, market: ScanMarket): Promise<FishProgress> {
     if (this.running) throw new Error('扫描正在进行');
     const { anchorMs, includeDuplicates = false, includeUsStocks = false } = options;
     let plan:FishProgram;
@@ -770,8 +790,7 @@ export class FishScanner {
       for(const e of selected){const part=():FishProgress=>({...initialFishProgress(),threshold,history:0,blocked:0,constraintBlocked:plan.texts.map(()=>0),failures:{failed:[],readings:[]}});venues[e]={...part(),markets:{crypto:part(),...(includeUsStocks&&US_STOCK_EXCHANGES.includes(e)?{us_stock:part()}:{})}};}
 
       publish();
-      const clock=await this.requests.get('binance')!('time',1,controller.signal) as {serverTime?:number};
-      if(!Number.isFinite(clock.serverTime)||clock.serverTime!<=0) throw new Error('服务器时间无效');
+      const clock = { serverTime: await market.onlineClock() };
       this.latestServerTime=Math.max(this.latestServerTime,clock.serverTime!);
       if(anchorMs!==undefined&&anchorMs>clock.serverTime!) throw new Error('捕捞时间不能晚于币安服务器当前时间');
       const node=anchorMs??clock.serverTime!,cut=Math.floor(node/plan.step)*plan.step;
@@ -789,7 +808,7 @@ export class FishScanner {
       const needed=AUDITED_EXCHANGES.filter(e=>e==='binance'||selected.includes(e)||(!includeDuplicates&&EXCHANGE_PRIORITY.indexOf(e)<highest));
       const universes:Partial<Record<FishExchange,FishMarket[]>>={},errors:Partial<Record<FishExchange,string>>={};
       await Promise.all(needed.map(async e=>{
-        try{universes[e]=await this.adapters.get(e)!.list(controller.signal);}
+        try{universes[e]=await market.adapters.get(e)!.list(controller.signal);}
         catch(error){errors[e]=error instanceof Error?error.message:String(error);}
       }));
       const binanceByBase=new Map((universes.binance??[]).filter(m=>m.market!=='us_stock').map(m=>[fishBase(m.base),m.symbol]));
@@ -799,7 +818,7 @@ export class FishScanner {
       const references=new Map<FishExchange,ResearchBar[]>();
       if(plan.compiled.usesBtc){
         await Promise.all(selected.filter(e=>venues[e]!.status!=='skipped').map(async exchange=>{
-          const adapter=this.adapters.get(exchange)!;
+          const adapter=market.adapters.get(exchange)!;
           try {const btc=await adapter.candles(adapter.btc(),cut,controller.signal,query);validateFishBars(btc,cut,plan.N,plan.step);if(btc.some(b=>!(b.close>0)))throw new Error('BTC收盘价无效');references.set(exchange,btc);}
           catch(error){
             if(controller.signal.aborted)throw error;
@@ -812,7 +831,7 @@ export class FishScanner {
         if(selected.every(e=>venues[e]!.status==='skipped'))throw new Error(selected.map(e=>`${EXCHANGE_NAMES[e]}：${venues[e]!.skippedReason}`).join('；'));
       }
       const runVenue=async(exchange:FishExchange)=>{
-        const p=venues[exchange]!,adapter=this.adapters.get(exchange)!;
+        const p=venues[exchange]!,adapter=market.adapters.get(exchange)!;
         if(p.status==='skipped'){publish();return;}
         const local=new AbortController(); const stop=()=>local.abort(); controller.signal.addEventListener('abort',stop,{once:true}); if(controller.signal.aborted)stop();
         try {

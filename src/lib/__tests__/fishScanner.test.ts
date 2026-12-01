@@ -92,6 +92,43 @@ function market(symbols = ['BTCUSDT','AAAUSDT','BBBUSDT']) {
 }
 const options = (found: TradeSignal[] = [], signal = new AbortController().signal) => ({ signal, onProgress: (_: FishProgress) => {}, onSignal: (s: TradeSignal) => found.push(s) });
 
+it.each(['single','combined','cancel'] as const)('keeps live capture in the same round across a Binance cooldown (%s)', async mode => {
+  vi.useFakeTimers();
+  try {
+    const m = market(['BTCUSDT', 'AAAUSDT']);
+    let limited = false;
+    const fetcher: typeof fetch = (url, init) => {
+      if (!limited && String(url).includes('symbol=AAAUSDT')) {
+        limited = true;
+        return Promise.resolve(new Response('{}', { status: 429, headers: { 'Retry-After': '64' } }));
+      }
+      return m.fetcher(url, init);
+    };
+    const controller = new AbortController();
+    const progress: FishProgress[] = [];
+    const algorithm = { feature: CBI2_DEF, algorithm: { H:24, direction:'>' as const,threshold:.3,constraints:[] } };
+    const scanner = new FishScanner(fetcher, undefined, values);
+    const work = scanner.scan({ ...options([], controller.signal), resumeOnRateLimit:true,
+      algorithms: mode === 'combined' ? [algorithm, algorithm] : undefined,
+      onProgress: p => progress.push(p) });
+    await vi.advanceTimersByTimeAsync(100);
+    const paused = progress.at(-1)!;
+    expect(paused.status).toBe('running');
+    expect(paused.cooldownUntil).toBeGreaterThan(Date.now());
+    expect(scanner.isBusy()).toBe(true);
+    const calls = m.calls.length;
+    await vi.advanceTimersByTimeAsync(paused.cooldownUntil! - Date.now() - 1);
+    expect(m.calls).toHaveLength(calls);
+    if (mode === 'cancel') controller.abort();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await work).status).toBe(mode === 'cancel' ? 'cancelled' : 'complete');
+    expect(m.calls.filter(u => u.pathname.endsWith('/time'))).toHaveLength(1);
+    expect(m.calls.filter(u => u.pathname.endsWith('/exchangeInfo'))).toHaveLength(1);
+    if (mode === 'cancel') expect(m.calls).toHaveLength(calls);
+    else expect(progress.at(-1)).toMatchObject({anchorMs:paused.anchorMs,done:2,total:2,cooldownUntil:undefined});
+  } finally { vi.useRealTimers(); }
+});
+
 describe('渔的CBI-2口径', { timeout: 60000 }, () => {
   it('A与evaluateOnBars和computeCbi2逐位一致；1455与3000根最终读数差小于1e-9', () => {
     const b = research(3000);
