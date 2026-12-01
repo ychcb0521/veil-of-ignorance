@@ -2,8 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Pencil, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { OpenOrdersTable } from './OpenOrdersTable';
-import { formatBeijingTime } from '@/lib/timeFormat';
+import { OpenOrdersTable, OrderContract, OrderTime } from './OpenOrdersTable';
 import { formatPrice } from '@/lib/formatters';
 import { restingOrderSize } from '@/lib/restingOrderSize';
 import { isCoinSettled } from '@/lib/tradingSettlement';
@@ -95,7 +94,6 @@ export function PaperOpenOrdersTable({ tickets, conditions, onSelectSymbol }: {
         const o = ticket?.order;
         const buy = o ? o.side === 'LONG' : condition?.side === 'buy';
         const reduce = o ? !!o.reduceOnly : !buy;
-        const [day,time] = formatBeijingTime(at).split(' ');
         const limitPrice = o && (o.type === 'CONDITIONAL' ? o.conditionalExecType === 'LIMIT' && o.conditionalLimitPrice
           : o.type === 'TRAILING_STOP' ? o.trailingExecType === 'LIMIT' && o.trailingLimitPrice
           : ['LIMIT','LIMIT_TP_SL','POST_ONLY','SCALED'].includes(o.type) && o.price);
@@ -104,15 +102,15 @@ export function PaperOpenOrdersTable({ tickets, conditions, onSelectSymbol }: {
         const quantityText = units == null || (o && isCoinSettled(o)) ? null
           : units.toLocaleString('en-US', { maximumFractionDigits: 12 }) + ' ' + unit;
         const conditionText = condition && [condition.label,condition.price != null && formatPrice(condition.price,symbol)].filter(Boolean).join(' · ');
-        return <tr key={key} className="hover:bg-muted/40">
-          <td>{day}<br/>{time}</td><td>{onSelectSymbol ? <button className="hover:underline" onClick={()=>onSelectSymbol(symbol)}>{symbol}</button> : symbol}
-            <br/><span className="rounded-sm bg-muted px-1">永续</span></td>
+        return <tr key={key} className="bg-muted/25 hover:bg-muted/50">
+          <td><OrderTime at={at}/></td>
+          <td><OrderContract symbol={symbol} onSelect={onSelectSymbol}/></td>
           <td>{o ? orderType(o) : '持仓算法条件'}{ticket?.badges}</td>
           <td className={buy ? 'text-trading-green' : 'text-trading-red'}>{reduce ? buy ? '平空' : '平多' : buy ? '开多' : '开空'}</td>
-          <td>{typeof limitPrice === 'number' && limitPrice > 0 ? formatPrice(limitPrice,symbol) : '市价'}{ticket && basic(ticket.order) && editButton(ticket,'修改价格')}</td>
-          <td>{o?.reducePercentage === 100 ? '全部平仓' : quantityText}
+          <td className="text-right font-mono">{typeof limitPrice === 'number' && limitPrice > 0 ? formatPrice(limitPrice,symbol) : '市价'}{ticket && basic(ticket.order) && editButton(ticket,'修改价格')}</td>
+          <td className="text-right font-mono">{o?.reducePercentage === 100 ? '全部平仓' : quantityText}
             {ticket && basic(ticket.order) && editButton(ticket,'修改数量')}{ticket?.quantityDetail}</td>
-          <td>{o && basic(o) ? '0' : o?.twapFilledQty ?? '--'}</td><td>{reduce ? '是' : '否'}</td><td>{o?.type === 'POST_ONLY' ? '是' : '否'}</td>
+          <td className="text-right font-mono">{o && basic(o) ? '0' : o?.twapFilledQty ?? '--'}</td><td>{reduce ? '是' : '否'}</td><td>{o?.type === 'POST_ONLY' ? '是' : '否'}</td>
           <td><span className="inline-block max-w-72 truncate align-middle" title={conditionText}>{o ? triggerText(o,symbol) : conditionText}</span>
             {ticket && !basic(ticket.order) && editButton(ticket,'修改触发价')}</td>
           <td>{o?.attachedTpPrice || o?.attachedSlPrice ? (o.attachedTpPrice || '--') + ' / ' + (o.attachedSlPrice || '--') : '--'}</td>

@@ -1107,7 +1107,7 @@ export function PositionPanel({
 
         {/* ===== PENDING ORDERS ===== */}
         {activeTab === 'pending' && (
-          <div className="flex-1 overflow-y-auto overflow-x-auto scrollbar-pro min-h-0">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {liveDesk && <>
               {orderMirror.issue && <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{orderMirror.issue}
                 {orderMirror.snapshot && ' · 上次同步 ' + formatBeijingTime(orderMirror.snapshot.observedAt)}</p>}

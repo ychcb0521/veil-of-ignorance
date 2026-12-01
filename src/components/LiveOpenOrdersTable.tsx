@@ -5,10 +5,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import type { UsdtOpenOrder, UsdtOpenOrderChange } from '@/lib/fish/usdtOpenOrders';
 import type { UsdtPositionTarget } from '@/lib/fish/usdtPositionControls';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
-import { formatBeijingTime } from '@/lib/timeFormat';
 import { usdtPositionDecimal } from '@/lib/fish/usdtPositionMirror';
 
-import { OpenOrdersTable } from './OpenOrdersTable';
+import { OpenOrdersTable, OrderContract, OrderTime } from './OpenOrdersTable';
 const types: Record<string, string> = { LIMIT: '限价', MARKET: '市价', STOP: '限价止盈止损', TAKE_PROFIT: '限价止盈止损',
   STOP_MARKET: '市价止盈止损', TAKE_PROFIT_MARKET: '市价止盈止损', TRAILING_STOP_MARKET: '跟踪止损' };
 const orderKey = (o: UsdtOpenOrder) => [o.source, o.symbol, o.id].join(':');
@@ -106,17 +105,15 @@ export function LiveOpenOrdersTable({ orders, status, stale, follow, targetFor, 
       cancelAll={rows => rows.length > 0 && !rows.every(canCancel) ? <a href={exchangeUrl(rows[0].symbol)} target="_blank" rel="noopener noreferrer" title="在币安全撤">全撤 ↗</a> :
             <button type="button" disabled={stale || busy || !rows.length} onClick={() => open(rows, 'cancel')} className="rounded bg-muted px-2 py-1 text-foreground disabled:opacity-40">全撤</button>}
       renderRow={o => {
-        const [date,time] = formatBeijingTime(o.createdAt ?? o.updatedAt).split(' ');
         const market = marketPrice(o.type);
         const tif = market ? '-' : o.timeInForce || '--';
-        return <tr key={orderKey(o)} className="hover:bg-muted/40" title={'币安订单号 ' + o.id}>
-          <td>{date}<br/>{time}</td>
-          <td>{onSelectSymbol ? <button type="button" className="hover:underline" onClick={() => onSelectSymbol(o.symbol)}>{o.symbol}</button> : o.symbol}
-            <br/><span className="rounded-sm bg-muted px-1">{o.symbol.includes('_') ? '交割' : '永续'}</span></td>
+        return <tr key={orderKey(o)} className="bg-muted/25 hover:bg-muted/50" title={'币安订单号 ' + o.id}>
+          <td><OrderTime at={o.createdAt ?? o.updatedAt}/></td>
+          <td><OrderContract symbol={o.symbol} onSelect={onSelectSymbol}/></td>
           <td>{types[o.type] ?? o.type}</td><td className={o.side === 'BUY' ? 'text-trading-green' : 'text-trading-red'}>{direction(o)}</td>
-          <td>{market ? '市价' : o.price || '--'}{editType(o) === 'limit' && edit(o)}</td>
-          <td>{o.closePosition ? '全部平仓' : o.quantity ? usdtPositionDecimal(o.quantity) : '--'}{editType(o) === 'limit' && edit(o, '修改数量')}</td>
-          <td>{o.executed == null ? '--' : usdtPositionDecimal(o.executed)}</td>
+          <td className="text-right font-mono">{market ? '市价' : o.price || '--'}{editType(o) === 'limit' && edit(o)}</td>
+          <td className="text-right font-mono">{o.closePosition ? '全部平仓' : o.quantity ? usdtPositionDecimal(o.quantity) : '--'}{editType(o) === 'limit' && edit(o, '修改数量')}</td>
+          <td className="text-right font-mono">{o.executed == null ? '--' : usdtPositionDecimal(o.executed)}</td>
           <td>{o.reduceOnly || o.closePosition ? '是' : '否'}</td><td>{market ? '否' : o.timeInForce ? (['GTX','RPI'].includes(o.timeInForce) ? '是' : '否') : '--'}</td>
           <td>{triggerCondition(o)}{o.source === 'algo' && edit(o)}</td><td>{o.takeProfit || o.stopLoss ? (o.takeProfit || '--') + ' / ' + (o.stopLoss || '--') : '--'}</td><td>{tif}</td>
           <td>{canCancel(o) ? <button type="button" disabled={disabled} title="撤销挂单" aria-label={'撤销挂单 ' + o.symbol}

@@ -79,7 +79,7 @@ it('切换交易盘仅显示该盘委托，回报未到时不显示零笔', asyn
     expect(screen.getByText('ADAUSDT')).toBeInTheDocument();
     fireEvent.click(screen.getByText('隐藏其他合约'));
     expect(screen.queryByText('ADAUSDT')).toBeNull();
-    expect(screen.getByText('条件委托(0)')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '条件委托(0)'})).toBeInTheDocument();
     pane.rerender(<PositionPanel {...props} deskMode="simulation"/>);
     expect(screen.getByText('当前委托(1)')).toBeInTheDocument();
     expect(screen.queryByText('ADAUSDT')).toBeNull();
