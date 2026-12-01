@@ -1,3 +1,5 @@
+import { timelyCaptureConfirmation } from '@/lib/fish/usdtLiveEntry';
+import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct } from '@/lib/fish/qualityStaticDrawdownSell';
 import { watchInstantMinuteStreams } from '@/lib/fish/instantMinuteStream';
 import { toast } from 'sonner';
 import { instantMonitorSale, instantMonitorExitDue } from '@/lib/fish/instantMonitorExecution';
@@ -343,13 +345,17 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     const start = (record: PreEntryRecord) => initialCursor(record, autoPositions ? 0 : settings?.enabledAt ?? Infinity);
     const cursor = (record: PreEntryRecord, checkpoint?: Checkpoint) => !autoPositions || checkpoint?.progress?.version === SCREENED_CDA_GUARD_RULE
       ? checkpoint?.after ?? start(record) : start(record);
+    const pendingLiveEntry = ({ record, round }: ScreenedFishAdmission) =>
+      autoPositions && !!round.instantTrading && round.liveCapturedAt === record.sample.source.instantCapture?.at &&
+      timelyCaptureConfirmation(round.liveCapturedAt ?? 0, Date.now()) && !read(record)?.monitorResult?.entryStopPreparedAt;
     const eligible = (entry: ScreenedFishAdmission, target: number) => {
       const checkpoint = read(entry.record);
       if ((checkpoint?.alert && !awaitingSimulatedExit(checkpoint)) || hasManualIntent(entry.record.id) || (retry.get(entry.record.id) ?? 0) > Date.now()) return false;
       if (checkpoint?.manual) return !!checkpoint.manual.orders && checkpoint.manual.through < target;
       if (entry.round.instantMonitor) {
         const preview = checkpoint?.monitorResult?.openingAdditionPreview;
-        return (checkpoint?.after ?? Math.floor(entry.record.matchedAt! / 60_000) * 60_000) < target
+        return (!checkpoint?.monitorResult && pendingLiveEntry(entry)) ||
+          (checkpoint?.after ?? Math.floor(entry.record.matchedAt! / 60_000) * 60_000) < target
           || preview?.at === target && preview.price == null && openingInputs.get(entry.record.id)?.through === target;
       }
       return !!settings && (autoPositions
@@ -369,6 +375,13 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       const prior = read(record);
       const previous = prior?.monitorResult;
       if (awaitingSimulatedExit(prior) && result.status !== 'closed') return;
+      if (previous?.entryStopPreparedAt) {
+        result = { ...result, entryStopPreparedAt: previous.entryStopPreparedAt };
+      } else if (result.status === 'open' && !result.pendingExit && pendingLiveEntry({record, round})) {
+        const plan = round.instantMonitor!.plan;
+        const priceReady = hasIndependentEntryStopRule(plan) ? independentEntryStop(plan, result) : persistentStaticStopPct(plan);
+        if (priceReady) result = { ...result, entryStopPreparedAt: Date.now() };
+      }
       const alert = instantMonitorExitDue(result) ? { ...instantMonitorSale(result), observedAt: prior?.alert?.observedAt ?? Date.now() } : undefined;
       await save(record, { ...prior, after: through, monitorResult: result, alert });
       changes.current?.postMessage('alert');
@@ -463,7 +476,11 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         return awaitingSimulatedExit(checkpoint)
           ? Math.min(templateTarget, checkpoint!.alert!.at + 60_000) : templateTarget;
       };
-      const due = current.current.entries.filter(entry => eligible(entry, targetFor(entry)));
+      const eligibleEntries = current.current.entries.filter(entry => eligible(entry, targetFor(entry)));
+      const fresh = eligibleEntries.filter(pendingLiveEntry);
+      const due = fresh.length
+        ? eligibleEntries.filter(entry => pendingLiveEntry(entry) || read(entry.record)?.manual || read(entry.record)?.alert)
+        : eligibleEntries;
       if (!due.length) return;
       scanning = true;
       let continueScan = false;
@@ -498,10 +515,12 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         const templateQueue = admitted.filter(entry => entry.round.instantMonitor && !read(entry.record)?.manual);
         const cursorOf = (entry: ScreenedFishAdmission) => read(entry.record)?.after ?? entry.record.matchedAt!;
         // Protect the current candle's window when several historical positions also need recovery.
-        templateQueue.sort((a, b) => Number(cursorOf(b) >= templateTarget - step) - Number(cursorOf(a) >= templateTarget - step)
+        templateQueue.sort((a, b) => Number(!!read(b.record)?.alert) - Number(!!read(a.record)?.alert)
+          || Number(pendingLiveEntry(b)) - Number(pendingLiveEntry(a))
+          || Number(cursorOf(b) >= templateTarget - step) - Number(cursorOf(a) >= templateTarget - step)
           || cursorOf(a) - cursorOf(b));
         const templates = templateQueue.slice(0, 3);
-        continueScan = templateQueue.length > templates.length;
+        continueScan = templateQueue.length > templates.length || due.length < eligibleEntries.length;
         const legacy = admitted.filter(entry => !entry.round.instantMonitor && !read(entry.record)?.manual);
         await Promise.all([
           ...manualEntries.map(async entry => {

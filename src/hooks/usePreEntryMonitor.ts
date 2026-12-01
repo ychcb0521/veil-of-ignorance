@@ -326,7 +326,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
     }
   }, [commit, persistence, owner, persistAdmission]);
   type ManualScreeningStudy = FishQualityStudy & {screeningTime?:{basis:QualityMonitorTimeBasis;times:NonNullable<FishQualityStudy['staticTimeByEntry']>;skipped:number}};
-  const start = useCallback(async (study: ManualScreeningStudy, hours: number, automaticId?: string, recover = false, onMatch?: (match: AutomaticScreeningMatch) => void, automaticSettings?: PreEntrySettings, instantTrading?: true, liveCapturedAt?: number) => {
+  const start = useCallback(async (study: ManualScreeningStudy, hours: number, automaticId?: string, recover = false, onMatch?: (match: AutomaticScreeningMatch) => void, automaticSettings?: PreEntrySettings, instantTrading?: true, liveCapturedAt?: number, liveClaimedAt?: number) => {
     const settings = automaticSettings ?? current.current.settings;
     const lane = automaticId ? lanes.current.automatic : lanes.current.manual;
     const reportError = automaticId ? setAutomaticError : setError;
@@ -401,7 +401,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         if (samples.length !== 1 || !Number.isSafeInteger(startTime) || startTime <= 0 || startTime > at) {
           reportError('直接入选需要有效的原信号时间'); return;
         }
-        const round: PreEntryRound = {id:automaticId, instantTrading, liveCapturedAt, directAdmission:true,
+        const round: PreEntryRound = {id:automaticId, instantTrading, liveCapturedAt, liveClaimedAt, directAdmission:true,
           startedAt:at, updatedAt:at, filters:[], hours:0, state:'running'};
         const record: PreEntryRecord = {id:automaticId + ':0:' + DIRECT_ADMISSION_RECORD, roundId:automaticId,
           sample:structuredClone(sample), startTime, cursor:startTime, status:'queued', readings:[], updatedAt:at};
@@ -428,7 +428,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
     if (!plans.length || !threeStage&&!filters.length || !samples.length) { reportError('请设置筛选条件，并勾选要监测的信号'); return; }
     if (!Number.isFinite(hours) || hours < 0 || hours > 8784) { reportError('监测时长须为 0～8784 小时'); return; }
     const at = Date.now(), id = automaticId ?? `pre-entry-${crypto.randomUUID()}`;
-    const round: PreEntryRound = { id, ...(study.screeningTime?{timeBasis:study.screeningTime.basis,skippedTimeRows:study.screeningTime.skipped}:{}), startedAt: at, updatedAt: at, filters: structuredClone(filters), hours, state: 'running', engine: threeStage?(plans.some(p=>p.preEntryThreeStage?.version===PRE_ENTRY_THREE_STAGE_VERSION)?PRE_ENTRY_THREE_STAGE_VERSION:plans[0].preEntryThreeStage!.version):PRE_ENTRY_CONDITIONS_VERSION, plans: structuredClone(plans.map(freezeQualityPlan)), ...(automaticId ? instantTrading ? { instantTrading, liveCapturedAt } : { automatic: true } : workspaceMode ? {workspaceDraft:true as const} : {}) };
+    const round: PreEntryRound = { id, ...(study.screeningTime?{timeBasis:study.screeningTime.basis,skippedTimeRows:study.screeningTime.skipped}:{}), startedAt: at, updatedAt: at, filters: structuredClone(filters), hours, state: 'running', engine: threeStage?(plans.some(p=>p.preEntryThreeStage?.version===PRE_ENTRY_THREE_STAGE_VERSION)?PRE_ENTRY_THREE_STAGE_VERSION:plans[0].preEntryThreeStage!.version):PRE_ENTRY_CONDITIONS_VERSION, plans: structuredClone(plans.map(freezeQualityPlan)), ...(automaticId ? instantTrading ? { instantTrading, liveCapturedAt, liveClaimedAt } : { automatic: true } : workspaceMode ? {workspaceDraft:true as const} : {}) };
     const records: PreEntryRecord[] = samples.flatMap((sample, i) => plans.map(plan => {
       const startTime = study.screeningTime ? study.screeningTime.times[qualityEntryIdentity(sample.source,sample.enteredAt)]!.at!
         : usesSignalTimeGate(round.engine) ? qualitySignalTime(sample.source) : sample.enteredAt ?? sample.source.timeMs;
@@ -532,8 +532,8 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
   return { library: sameOwner ? displayLibrary : emptyPreEntryLibrary(), automaticLibrary: sameOwner ? library : emptyPreEntryLibrary(),
     instantReady: sameOwner && (instantReady || ready), instantLoadError, missingCheckpoint,
     savedLibrary: sameOwner ? savedLibrary : emptyPreEntryLibrary(), saveWorkspaceScreening, savingWorkspaceDraft, ready: sameOwner && ready, running, automaticRunning, automaticError, error, progress, start, resume, restart, configure, useSavedSettings,importLibrary,clearTableResults,
-    startAutomatic: (id: string, study: FishQualityStudy, recover: boolean, onMatch?: (match: AutomaticScreeningMatch) => void, settings?: PreEntrySettings, instantTrading?: true, liveCapturedAt?: number) =>
-      start(study, newPreEntryHours((settings ?? current.current.settings)?.hours), id, recover, onMatch, settings, instantTrading, liveCapturedAt),
+    startAutomatic: (id: string, study: FishQualityStudy, recover: boolean, onMatch?: (match: AutomaticScreeningMatch) => void, settings?: PreEntrySettings, instantTrading?: true, liveCapturedAt?: number, liveClaimedAt?: number) =>
+      start(study, newPreEntryHours((settings ?? current.current.settings)?.hours), id, recover, onMatch, settings, instantTrading, liveCapturedAt, liveClaimedAt),
     pauseAutomatic: () => lanes.current.automatic.controller?.abort(),
     pause: () => lanes.current.manual.controller?.abort(), retry: () => setReload(n => n + 1) };
 }

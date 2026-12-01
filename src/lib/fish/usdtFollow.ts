@@ -25,7 +25,19 @@ export interface UsdtFollowCampaign {
   frozenMonitor?: UsdtFrozenMonitor;
   actions: UsdtFollowAction[];
 }
+export interface UsdtEntryTrace {
+  capturedAt?: number;
+  claimedAt?: number;
+  admittedAt?: number;
+  stopPreparedAt?: number;
+  receivedAt?: number;
+  checkpointReceivedAt?: number;
+  stopReceivedAt?: number;
+  decidedAt?: number;
+  waitingFor?: 'checkpoint' | 'invalid-checkpoint' | 'line' | 'connection';
+}
 export interface UsdtFollowStatus {
+  entryTrace?: UsdtEntryTrace;
   feeMirror?: { quantity: string; percent: number; openingFeeUsdt: number; takerRate: number; exitPrice: number; projectedNetUsdt?: number };
   feeMirrorIssue?: string;
   executionLeverage?: number;

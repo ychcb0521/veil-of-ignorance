@@ -7,6 +7,13 @@ const status = (n: number, symbol = 'S' + n): UsdtFollowStatus => ({
 });
 const reports = (rows: UsdtFollowStatus[]) => rows.map(s => ({ ...s, issue: s.issue! }));
 describe('最近未触发实盘', () => {
+  it('shows pre-executor admission times and keeps missing receipts unknown', () => {
+    const campaign = {id:'late',admittedAt:122000, frozenMonitor:{admission:{record:{sample:{source:{instantCapture:{at:1000}}}},
+      round:{liveClaimedAt:120500,liveConfirmedAt:122000}}}} as UsdtFollowCampaign;
+    const [row]=recentMissedEntries([{id:'late',symbol:'AAVEUSDT',issue:'首次捕到至直接入选超过 2 分钟，未提交首仓'}],[],[campaign]);
+    expect(row.trace).toEqual({capturedAt:1000,claimedAt:120500,admittedAt:122000,decidedAt:122000});
+    expect(row.trace?.receivedAt).toBeUndefined();
+  });
   it('保留最新十个不同标的，重复回报不会占位，旧版无时间戳时沿用账本顺序', () => {
     const rows = Array.from({length:12}, (_, i) => status(i));
     rows.push(status(12, 'S5'));

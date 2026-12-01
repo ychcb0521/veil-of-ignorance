@@ -1241,9 +1241,9 @@ export function useFishQuality(owner: string | undefined, signals: readonly Trad
     start:(hours:number)=>historicalPreEntry.start(scoped(current.current),hours),
     restart:(hours:number)=>historicalPreEntry.restart(scoped(current.current),hours),
     resume:async(roundId:string)=>{if(canResumeScreening(roundId))await historicalPreEntry.resume(roundId,current.current);},
-    startAutomatic: (id: string, signal: TradeSignal, recover: boolean, onMatch?: (match: AutomaticScreeningMatch) => void, settings?: PreEntrySettings, instantTrading?: true, liveCapturedAt?: number) => historicalPreEntry.startAutomatic(id, importQualityFish({
+    startAutomatic: (id: string, signal: TradeSignal, recover: boolean, onMatch?: (match: AutomaticScreeningMatch) => void, settings?: PreEntrySettings, instantTrading?: true, liveCapturedAt?: number, liveClaimedAt?: number) => historicalPreEntry.startAutomatic(id, importQualityFish({
       ...newQualityStudy(current.current.startedAt), entryMode: current.current.entryMode,
-    }, [signal]), recover, onMatch, settings, instantTrading, liveCapturedAt),
+    }, [signal]), recover, onMatch, settings, instantTrading, liveCapturedAt, liveClaimedAt),
   };
   const preEntryState = { ...preEntry,automaticReady:historicalPreEntry.ready,automaticLibrary:historicalPreEntry.automaticLibrary,instantReady:historicalPreEntry.instantReady,instantLoadError:historicalPreEntry.instantLoadError,missingCheckpoint:historicalPreEntry.missingCheckpoint,automaticRunning:historicalPreEntry.automaticRunning,automaticError:historicalPreEntry.automaticError,pauseAutomatic:historicalPreEntry.pauseAutomatic,
     automaticState,startAutomatic:automaticState.startAutomatic,

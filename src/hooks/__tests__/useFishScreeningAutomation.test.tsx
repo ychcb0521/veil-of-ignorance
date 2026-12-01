@@ -143,12 +143,12 @@ it('runs a fresh capture once with its frozen settings while legacy work waits f
   h.rerender({ready:true});
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(monitor.startAutomatic.mock.calls).toHaveLength(1);
-  expect(monitor.startAutomatic).toHaveBeenCalledWith(expect.any(String),signal('NEW'),false,expect.any(Function),saved,true,T);
+  expect(monitor.startAutomatic).toHaveBeenCalledWith(expect.any(String),signal('NEW'),false,expect.any(Function),saved,true,T,expect.any(Number));
   expect(h.result.current.needsHistory).toBe(true);
   monitor.ready=true; h.rerender({ready:true});
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(monitor.startAutomatic).toHaveBeenCalledTimes(2);
-  expect(monitor.startAutomatic).toHaveBeenLastCalledWith('old', legacy.source, false, expect.any(Function), saved, undefined, undefined);
+  expect(monitor.startAutomatic).toHaveBeenLastCalledWith('old', legacy.source, false, expect.any(Function), saved, undefined, undefined, undefined);
   h.unmount();
 });
 
@@ -209,7 +209,7 @@ it('lets two ready tabs claim a fresh catch once while the capture tab has no se
     await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
     expect(startAutomatic).toHaveBeenCalledTimes(1);
     expect(startAutomatic).toHaveBeenCalledWith('shared',source,false,expect.any(Function),
-      expect.objectContaining({screeningEnabled:false}),true,T);
+      expect.objectContaining({screeningEnabled:false}),true,T,expect.any(Number));
     await act(async () => { finish(); await vi.advanceTimersByTimeAsync(1200); });
     expect(startAutomatic).toHaveBeenCalledTimes(1);
     first.unmount(); second.unmount();
@@ -229,5 +229,5 @@ it('freezes direct admission for a new catch without inheriting manual condition
   writePersistedStateRaw('sim_'+owner+'_'+FISH_AUTOMATIC_SCREENING_KEY,JSON.stringify(config));
   await act(async()=>{h.result.current.setAutoPaused(false);await vi.advanceTimersByTimeAsync(2000);});
   expect(startAutomatic).toHaveBeenCalledWith(expect.any(String),signal('NEW'),false,expect.any(Function),
-    expect.objectContaining({screeningEnabled:false,plans:[]}),true,T);
+    expect.objectContaining({screeningEnabled:false,plans:[]}),true,T,expect.any(Number));
 });

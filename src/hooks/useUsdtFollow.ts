@@ -135,7 +135,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       const current = latest.current
         .filter(row => known.has(row.id) || control.current.executionSafety === USDT_EXECUTION_SAFETY
           && tradeSince >= 0 && row.liveEntry && row.liveEntry.capturedAt >= tradeSince
-          && (!row.frozenMonitor?.admission.record.sample.source.instantCapture?.relayed || now-row.liveEntry.capturedAt <= USDT_ENTRY_MAX_AGE_MS)
+          && now - row.liveEntry.capturedAt <= USDT_ENTRY_MAX_AGE_MS
           && row.admittedAt >= startedAt && now - row.admittedAt <= USDT_ENTRY_MAX_AGE_MS)
         .flatMap(row => {
           const campaign = currentUsdtFollowCampaign(row, supportsGuardPlus, now);
@@ -154,7 +154,10 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
             body: JSON.stringify({ owner, command: kind, campaigns: entries,
               ...(pendingCommand?.revision === undefined ? {} : { controlRevision: pendingCommand.revision }) }),
           });
-          const batches = command === 'sync' && supportsHandoff ? usdtFollowBatches(current.slice(-250)) : [command === 'sync' ? current.slice(-250) : []];
+          const priority = (campaign: UsdtFollowCampaign) => campaign.actions.some(a => a.action === 'close') ? 0
+            : campaign.liveEntry && now - campaign.liveEntry.capturedAt <= USDT_ENTRY_MAX_AGE_MS ? 1 : 2;
+          const batches = command === 'sync' && supportsHandoff ? usdtFollowBatches(current.sort((a,b) => priority(a) - priority(b)))
+            : [command === 'sync' ? current.slice(-250) : []];
           let response = await send(command, batches[0]);
           let payload = await response.json();
           for (const batch of batches.slice(1)) {
@@ -362,12 +365,15 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           admission.round.liveConfirmedAt - capture.at > USDT_ENTRY_MAX_AGE_MS) {
         const admissionType = admission.round.directAdmission ? '直接入选' : '筛选确认';
         rows.push({ id: campaign.id, symbol: campaign.source.symbol, issue: `首次捕到至${admissionType}超过 2 分钟，未提交首仓`, orderId: undefined });
+      } else if (!reported.has(campaign.id) && data.connected && data.handoff?.authorized && campaign.liveEntry &&
+          admission?.round.liveClaimedAt && Date.now() > campaign.liveEntry.capturedAt + USDT_ENTRY_MAX_AGE_MS) {
+        rows.push({id:campaign.id, symbol:campaign.source.symbol, issue:'首仓窗口已过，本机账本未见该信号接收回执，交接状态待核对', orderId:undefined});
       } else if (!reported.has(campaign.id) && campaign.liveEntry && open?.action === 'open' && campaign.admittedAt - open.at > USDT_ENTRY_MAX_AGE_MS) {
         rows.push({ id: campaign.id, symbol: campaign.source.symbol, issue: '筛选确认时已超过 2 分钟开仓时限', orderId: undefined });
       }
     }
     return rows;
-  }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing]);
+  }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing, data.handoff?.authorized]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
   return { ...data, entryReports, missedEntries, owner, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readOpenOrders, changeOpenOrder, readPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };

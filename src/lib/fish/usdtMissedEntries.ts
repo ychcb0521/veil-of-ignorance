@@ -1,9 +1,14 @@
-import type { UsdtFollowCampaign, UsdtFollowStatus } from './usdtFollow';
+import type { UsdtEntryTrace, UsdtFollowCampaign, UsdtFollowStatus } from './usdtFollow';
 
 type Report = { id: string; symbol: string; issue: string };
-type MissedEntry = Report & { at?: number; solution: string };
+type MissedEntry = Report & { at?: number; solution: string; trace?: UsdtEntryTrace };
 
 function solution(issue: string) {
+  if (issue.includes('接收回执')) return '核对交易机接手和入选时间、页面连接及同账号执行器记录。';
+  if (issue.includes('未收到持仓监测检查点')) return '核对入选后的持仓监测计算和检查点送达时间。';
+  if (issue.includes('匹配本信号')) return '核对检查点的标的、样本、冻结方案、行情时刻和退出状态。';
+  if (issue.includes('连接中断')) return '核对该信号最后一次同步及连接恢复时间，超过首次捕到后 120 秒即结束。';
+  if (issue.includes('检查点已收到')) return '查看当时已收盘行情是否形成模板认可的止损线。';
   if (issue.includes('-4509')) return '核对首仓前的止损回报。空仓时使用按首仓数量预挂的平多止损，待币安确认后再提交首仓。';
   if (/止损|保护单|交易所保护/.test(issue)) return '核对买后模板的独立止损价、监测检查点和币安保护单回报，确认保护可用后等待下次信号。';
   if (/外部挂单|另一笔实盘战役|实际仓位/.test(issue)) return '展开该合约的实盘战役，对照币安持仓和挂单，核清归属后再跟随。';
@@ -20,11 +25,12 @@ function solution(issue: string) {
 
 export function recentMissedEntries(reports: Report[], statuses: UsdtFollowStatus[], campaigns: UsdtFollowCampaign[]): MissedEntry[] {
   const times = new Map(campaigns.map(c => [c.id, c.admittedAt]));
+  const admissions = new Map(campaigns.map(c => [c.id, c.frozenMonitor?.admission]));
   const byId = new Map(statuses.map(s => [s.id, s]));
   // Older executors return ledger insertion order but omit signal timestamps.
   let lastKnown = 0;
   const ledgerOrder = new Map(statuses.map(s => {
-    lastKnown = Math.max(lastKnown, times.get(s.id) ?? 0);
+    lastKnown = Math.max(lastKnown, times.get(s.id) ?? s.entryTrace?.admittedAt ?? 0);
     return [s.id, lastKnown] as const;
   }));
   const candidates = reports.filter(report => {
@@ -43,7 +49,13 @@ export function recentMissedEntries(reports: Report[], statuses: UsdtFollowStatu
     const symbol = report.symbol.toUpperCase().replace(/\//g, '');
     if (seen.has(symbol)) continue;
     seen.add(symbol);
-    rows.push({ ...report, at: times.get(report.id), solution: solution(report.issue) });
+    const admission = admissions.get(report.id);
+    const trace = byId.get(report.id)?.entryTrace ?? (admission?.record.sample.source.instantCapture ? {
+      capturedAt: admission.record.sample.source.instantCapture.at,
+      claimedAt: admission.round.liveClaimedAt, admittedAt: admission.round.liveConfirmedAt,
+      ...(!byId.has(report.id) && report.issue.includes('超过 2 分钟') ? {decidedAt:admission.round.liveConfirmedAt} : {}),
+    } : undefined);
+    rows.push({ ...report, at: times.get(report.id) ?? trace?.admittedAt, solution: solution(report.issue), trace });
     if (rows.length === 10) break;
   }
   return rows;

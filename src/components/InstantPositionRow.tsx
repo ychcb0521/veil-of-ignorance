@@ -4,6 +4,7 @@ import { Link, useInRouterContext } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useInstantPositionQuote } from '@/hooks/useInstantPositionQuote';
 import type { UsdtFollowStatus } from '@/lib/fish/usdtFollow';
+import { UsdtEntryTimeline } from './UsdtEntryTimeline';
 import type { QualityResult } from '@/lib/fish/quality';
 import type { QualityMirrorFill } from '@/lib/fish/qualityMirror';
 import { instantPositionDisplay, instantPositionValuation, type InstantPositionFill } from '@/lib/fish/instantCampaign';
@@ -138,6 +139,7 @@ export function InstantPositionRow({ position, mirror, monitor, manual, live, ma
                 live.state==='ignored'?'未跟单':live.state==='waiting'?'等待成交回报':'待核对'}</p>
               {live.quantity!=null&&<p>币安余仓 {live.quantity} {live.asset}</p>}
               {live.orderId&&<p className="font-mono">订单 {live.orderId}</p>}
+              <UsdtEntryTimeline trace={live.entryTrace}/>
               {live.feeMirror && <p>实盘镜像保本量 {live.feeMirror.quantity} {live.asset}（{live.feeMirror.percent.toFixed(3)}%）· 首仓手续费折合 {live.feeMirror.openingFeeUsdt.toFixed(6)} USDT · taker {(live.feeMirror.takerRate*100).toFixed(4)}%</p>}
               {live.feeMirror?.projectedNetUsdt != null && <p>按实际成交及计划回撤价估算净盈亏 {formatSignedUSDT(live.feeMirror.projectedNetUsdt)} USDT</p>}
               {live.feeMirrorIssue && <p role="status">实盘镜像待核对 · {live.feeMirrorIssue}</p>}

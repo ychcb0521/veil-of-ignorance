@@ -11,6 +11,7 @@ const diskPrefix = (prefix: string) => 'idb:' + prefix;
 
 export interface ScreeningJob {
   liveCapturedAt?: number;
+  liveClaimedAt?: number;
   key: string;
   id: string;
   source: TradeSignal;

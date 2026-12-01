@@ -172,8 +172,12 @@ it.each([
   expect(row.admittedAt).toBe(now);
   expect(record.matchedAt).toBe(signalTime);
   const venue=exchange(), runner=createUsdtFollower(makeStore(file()),venue,owner,'hedge',detected-1);
-  runner.ingest([row],now);await runner.tick(now);
-  runner.ingest([row],now+1);await runner.tick(now+1);
+  const clock=vi.spyOn(Date,'now').mockReturnValue(now);
+  try {
+    runner.ingest([row],now);await runner.tick(now);
+    clock.mockReturnValue(now+1);
+    runner.ingest([row],now+1);await runner.tick(now+1);
+  } finally { clock.mockRestore(); }
   const sent=venue.order.mock.calls.filter(call=>call[3]);
   expect(sent).toHaveLength(expected);
   if (expected) {
@@ -1006,6 +1010,43 @@ it.each([false,true])('rechecks the same frozen signal for a confirmed stop with
   const later=at+(expired?120001:5000);
   runner.ingest([next],later); await runner.tick(later);
   expect(venue.order.mock.calls.filter(call=>call[3])).toHaveLength(expired?0:1);
+});
+
+it.each(['fresh', 'expired'] as const)('holds a disconnected opening for the same signal only (%s)', async recovery => {
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedSignal(signal,at);
+  const restored=structuredClone(signal);
+  restored.frozenMonitor!.checkpoint!.entryStopPreparedAt=at+54000;
+  delete signal.frozenMonitor!.checkpoint;
+  const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>'covered' as const)};
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  runner.ingest([signal],at); await runner.tick(at);
+  expect(runner.statuses()[0].entryTrace?.waitingFor).toBe('checkpoint');
+  runner.ingest([],at+55000); await runner.tick(at+55000);
+  expect(runner.statuses()[0]).toMatchObject({state:'waiting', entryTrace:{waitingFor:'connection'}});
+  expect(store.readAll()[0].skipped).not.toContain('open');
+  const when=at+(recovery==='fresh'?77000:120001);
+  runner.ingest([restored],when); await runner.tick(when);
+  expect(venue.order.mock.calls.filter(call=>call[3])).toHaveLength(recovery==='fresh'?1:0);
+  expect(store.readAll()[0].status.entryTrace).toMatchObject({capturedAt:at,receivedAt:at,
+    checkpointReceivedAt:when,stopPreparedAt:at+54000,decidedAt:expect.any(Number)});
+});
+
+it('requires the reconnecting page to acknowledge the latest checkpoint for a pending buy', async () => {
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedSignal(signal,at);
+  const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>'covered' as const)};
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  runner.ingest([signal],at);
+  await runner.tick(at+55000);
+  const stale=structuredClone(signal);
+  delete stale.frozenMonitor!.checkpoint;
+  runner.ingest([stale],at+60000);
+  await runner.tick(at+60000);
+  expect(venue.order).not.toHaveBeenCalled();
+  runner.ingest([signal],at+65000);
+  await runner.tick(at+65000);
+  expect(venue.order.mock.calls.filter(call=>call[3])).toHaveLength(1);
 });
 
 it.each(['overlay','replace'] as const)('verifies the opening stop before the IOC in a staged %s plan', async mode => {

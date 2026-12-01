@@ -338,7 +338,8 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
         // Persist the next attempt before starting, so a reload can safely resume the same frozen round.
         const settings = jobSettings(job);
         resumeJobs.delete(job.key);
-        if (!await save({ ...job, settings,
+        const liveClaimedAt = job.liveCapturedAt ? job.liveClaimedAt ?? Date.now() : undefined;
+        if (!await save({ ...job, settings, liveClaimedAt,
           runner: tab.current, nextCheckAt: Date.now() + MINUTE })) return;
         if (lifetime.signal.aborted || current.current.paused || !current.current.ready) return;
         let matchedWrite: Promise<boolean> | undefined;
@@ -347,7 +348,7 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
           if (!isScreeningJob(latest) || lifetime.signal.aborted) return;
           matchedWrite = save({ ...latest, matched: true });
           void matchedWrite.then(() => mail(job, match));
-        }, settings, job.instantTrading, job.liveCapturedAt);
+        }, settings, job.instantTrading, job.liveCapturedAt, liveClaimedAt);
         if (lifetime.signal.aborted) return;
         setAttemptIssues(issues => issues.scan ? { ...issues, scan: '' } : issues);
         if (matchedWrite) { await matchedWrite; return true; }

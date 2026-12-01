@@ -59,7 +59,43 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   let lastContactAt = 0;
   let accepting = !store.paused();
   let entryAfter = startedAt;
-  const write = (row: UsdtCampaignLedger) => { store.save(row); rows.set(row.campaign.id, row); };
+  const openingSync = new Map<string, number>();
+  const write = (row: UsdtCampaignLedger) => {
+    const trace = row.status.entryTrace;
+    if (trace && !trace.decidedAt && (row.status.state === 'ignored' || row.orders.open)) {
+      trace.decidedAt = Date.now();
+      openingSync.delete(row.campaign.id);
+    }
+    store.save(row);
+    rows.set(row.campaign.id, row);
+  };
+  const checkOpeningCheckpoint = (campaign: UsdtFollowCampaign, symbol: string, now: number) => {
+    const monitor = campaign.frozenMonitor;
+    const plan = monitor?.admission.round.instantMonitor?.plan;
+    const checkpoint = monitor?.checkpoint;
+    const sample = monitor?.admission.record?.sample;
+    const valid = !!plan && checkpoint?.status === 'open' && !checkpoint.pendingExit &&
+      sample?.source.symbol === symbol && checkpoint.sampleId === sample.id && checkpoint.groupId === plan.id &&
+      Number.isFinite(checkpoint.endTime) && checkpoint.endTime! <= now;
+    return {valid, fixed: valid ? independentEntryStop(plan, checkpoint) : undefined};
+  };
+  const syncCheckpoint = (row: UsdtCampaignLedger, incoming: UsdtFollowCampaign, now: number) => {
+    const trace = row.status.entryTrace;
+    const checkpoint = incoming.frozenMonitor?.checkpoint;
+    if (!trace || trace.decidedAt || !checkpoint) return;
+    trace.checkpointReceivedAt ??= now;
+    if (!trace.stopReceivedAt) {
+      const plan = incoming.frozenMonitor!.admission.round.instantMonitor?.plan;
+      const {valid, fixed} = checkOpeningCheckpoint(incoming, row.campaign.source.symbol, now);
+      if (valid && plan && (fixed || !hasIndependentEntryStopRule(plan) && persistentStaticStopPct(plan))) {
+        trace.stopReceivedAt = now;
+        cooldown.delete(row.campaign.id);
+      }
+    }
+    const prepared = checkpoint.entryStopPreparedAt;
+    if (prepared && Number.isSafeInteger(prepared) && prepared >= (trace.capturedAt ?? 0) && prepared <= now)
+      trace.stopPreparedAt ??= prepared;
+  };
 
   const ingest = (campaigns: UsdtFollowCampaign[], now = Date.now(), recovering = false) => {
     for (const incoming of campaigns) {
@@ -75,8 +111,13 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         const invalidFeeMirror = (incoming.liveEntry.version === 2) !== feeSized ||
           feeSized && (!nativeMirrorTakeProfitRule(plan) || !feeMirrorDrawdown(plan));
         const issue = invalidFeeMirror ? '手续费保本镜像缺少匹配的冻结配置或镜像后自由静态回撤，已跳过首仓' : undefined;
-        write({ campaign: incoming, orders: {}, skipped: [], status: { id: incoming.id, symbol: incoming.source.symbol,
-          state: issue ? 'ignored' : 'waiting', ...(issue ? {issue} : {}) } });
+        const next: UsdtCampaignLedger = { campaign: incoming, orders: {}, skipped: [], status: { id: incoming.id, symbol: incoming.source.symbol,
+          entryTrace: { capturedAt: incoming.liveEntry.capturedAt, claimedAt: incoming.frozenMonitor?.admission.round.liveClaimedAt,
+            admittedAt: incoming.admittedAt, receivedAt: now },
+          state: issue ? 'ignored' : 'waiting', ...(issue ? {issue} : {}) } };
+        if (!recovering) openingSync.set(incoming.id, now);
+        syncCheckpoint(next, incoming, now);
+        write(next);
         continue;
       }
       if (row.campaign.notional !== incoming.notional || row.campaign.leverage !== incoming.leverage ||
@@ -88,6 +129,16 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if (row.campaign.frozenMonitor && incoming.frozenMonitor &&
         JSON.stringify(row.campaign.frozenMonitor.admission.round.instantMonitor) !== JSON.stringify(incoming.frozenMonitor.admission.round.instantMonitor))
         throw Error('同一实盘战役的冻结监测模板不一致');
+      if (!row.orders.open && !recovering) {
+        const last = openingSync.get(incoming.id) ?? 0;
+        const priorCheckpoint = row.campaign.frozenMonitor?.checkpoint;
+        const current = incoming.frozenMonitor?.checkpoint;
+        // A reconnecting page must acknowledge this signal and its latest saved strategy state.
+        // Other rows, missing checkpoints and old tab snapshots cannot release a waiting buy.
+        const currentEnough = !priorCheckpoint || current && current.sampleId === priorCheckpoint.sampleId &&
+          current.groupId === priorCheckpoint.groupId && (current.endTime ?? 0) >= (priorCheckpoint.endTime ?? 0);
+        if (now - last <= positionTimeout || currentEnough) openingSync.set(incoming.id, now);
+      }
       const prior = new Map(row.campaign.actions.map(action => [action.id, action]));
       let changed = false;
       for (const action of incoming.actions) {
@@ -103,6 +154,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         const previous = row.campaign.frozenMonitor?.checkpoint?.endTime ?? 0;
         if ((incoming.frozenMonitor.checkpoint?.endTime ?? 0) >= previous) {
           if (!row.campaign.frozenMonitor) row.missingOpeningPlan = true;
+          syncCheckpoint(row, incoming, now);
           row.campaign.frozenMonitor = incoming.frozenMonitor;
           write(row);
         }
@@ -114,7 +166,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   const mayIncrease = (row: UsdtCampaignLedger, action: UsdtFollowAction, at: number, signalTime: number) =>
     accepting && at - lastContactAt <= positionTimeout && action.at >= entryAfter
     && (row.managed || validUsdtLiveEntry(row.campaign) && (action.action !== 'open' ||
-      row.campaign.liveEntry.capturedAt >= entryAfter && (!row.waitingForEntryStop || at - row.campaign.liveEntry.capturedAt <= entryAgeMs)))
+      row.campaign.liveEntry.capturedAt >= entryAfter && at - row.campaign.liveEntry.capturedAt <= entryAgeMs &&
+      at - (openingSync.get(row.campaign.id) ?? 0) <= positionTimeout))
     && freshIncrease(action, signalTime);
 
   function balance(row: UsdtCampaignLedger) {
@@ -542,6 +595,20 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     write(row);
   }
 
+  function missedOpeningReason(row: UsdtCampaignLedger, now: number, closing: boolean) {
+    const campaign = row.campaign, trace = row.status.entryTrace;
+    if (closing) return '策略已要求平仓';
+    if (!accepting) return '执行器已暂停新增仓位';
+    if (!validUsdtLiveEntry(campaign) || campaign.liveEntry.capturedAt < entryAfter) return '首仓授权不适用于本次执行';
+    if (trace?.stopReceivedAt && trace.stopReceivedAt > campaign.liveEntry.capturedAt + entryAgeMs) return '可用止损价送达时首仓窗口已过';
+    if (now - (openingSync.get(campaign.id) ?? 0) > positionTimeout || trace?.waitingFor === 'connection')
+      return '连接中断，有效期内未恢复本信号同步';
+    if (!trace?.checkpointReceivedAt && trace) return '有效期内未收到持仓监测检查点';
+    if (trace?.waitingFor === 'invalid-checkpoint') return '有效期内未收到匹配本信号且可开仓的检查点';
+    if (trace?.waitingFor === 'line' && !trace.stopReceivedAt) return '检查点已收到，有效期内未取得策略确认的独立止损价';
+    if (trace?.stopReceivedAt && row.waitingForEntryStop) return '已收到可用止损价，首仓复核未在有效期内完成';
+    return row.status.issue ?? '首仓未在有效期内完成';
+  }
   async function step(row: UsdtCampaignLedger, now: number) {
     if (row.status.state === 'closed' || row.status.state === 'ignored') return;
     const { campaign } = row;
@@ -555,13 +622,20 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         .sort((a, b) => Number(a.id === 'mirror') - Number(b.id === 'mirror'))[0];
     if (!opened && !existing && (closing || !accepting || campaign.actions[0].at < entryAfter
       || !validUsdtLiveEntry(campaign) || campaign.liveEntry.capturedAt < entryAfter ||
-      row.waitingForEntryStop && now - campaign.liveEntry.capturedAt > entryAgeMs || now > campaign.actions[0].at + entryAgeMs)) {
-      const previousIssue = row.status.state === 'blocked' ? row.status.issue : undefined;
+      now - campaign.liveEntry.capturedAt > entryAgeMs || now > campaign.actions[0].at + entryAgeMs)) {
+      const reason = missedOpeningReason(row, now, !!closing);
       row.status.state = 'ignored';
-      row.status.issue = row.waitingForEntryStop && previousIssue?.includes('正在等候本次信号的独立止损价')
-        ? '首仓信号失效前未取得策略确认的独立止损价，未提交买单'
-        : [previousIssue, '开仓信号已过时或已平仓，未追单'].filter(Boolean).join('。');
+      row.status.issue = reason + '，未提交买单';
       return write(row);
+    }
+    if (!opened && !existing && now - (openingSync.get(campaign.id) ?? 0) > positionTimeout) {
+      if (row.status.entryTrace) row.status.entryTrace.waitingFor = 'connection';
+      if (row.status.issue !== '连接中断，等候本信号在有效期内重新同步') {
+        row.status.state = 'waiting';
+        row.status.issue = '连接中断，等候本信号在有效期内重新同步';
+        write(row);
+      }
+      return;
     }
     const market = (!campaign.source.market && (!campaign.source.exchange || campaign.source.exchange === 'binance'))
       ? await readMarket(campaign.source.symbol) : undefined;
@@ -796,8 +870,16 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       fills: [{ id:opening.id, orderId:opened.exchangeId }],
     }) : undefined;
     const liveLeverage = !campaign.frozenMonitor?.admission.round.instantPosition && readPositions && liveId ? store.positionLeverage(liveId)?.leverage : undefined;
+    let checkedCheckpoint: QualityResult | undefined;
     const maySendBuy = () => {
       const checkedAt = Math.max(now, Date.now());
+      if (action.action === 'open' && checkedCheckpoint && campaign.frozenMonitor?.checkpoint !== checkedCheckpoint) {
+        const latest = campaign.frozenMonitor?.checkpoint;
+        const plan = campaign.frozenMonitor?.admission.round.instantMonitor?.plan;
+        if (!plan || latest?.status !== 'open' || latest.pendingExit || latest.sampleId !== checkedCheckpoint.sampleId ||
+            latest.groupId !== plan.id || !latest.endTime || latest.endTime > checkedAt ||
+            independentEntryStop(plan, latest) !== row.nativeStop?.fixedEntry) return false;
+      }
       return mayIncrease(row, action, checkedAt, row.managed ? managedClock() : checkedAt) &&
         !(row.managed ? row.managed.pending?.action.action === 'close' : row.campaign.actions.some(event => event.action === 'close'));
     };
@@ -807,16 +889,14 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (action.action === 'open' && nativeProtection !== undefined) {
       const frozen = campaign.frozenMonitor?.admission.round.instantMonitor;
       const openCheckpoint = campaign.frozenMonitor?.checkpoint;
-      const sample = campaign.frozenMonitor?.admission.record?.sample;
+      if (row.status.entryTrace) delete row.status.entryTrace.waitingFor;
       if (!frozen || !nativeProtection || !readManaged || !market.priceTick) {
         row.status.state = 'ignored';
         row.status.issue = !frozen ? '首仓缺少冻结的买后方案，无法核验独立止损价' : '交易所止损接口或合约价格精度不可用，已跳过首仓';
         return write(row);
       }
-      const validCheckpoint = openCheckpoint?.status === 'open' && !openCheckpoint.pendingExit &&
-        sample?.source.symbol === market.symbol && openCheckpoint.sampleId === sample.id && openCheckpoint.groupId === frozen.plan.id &&
-        Number.isFinite(openCheckpoint.endTime) && openCheckpoint.endTime! <= now;
-      const fixed = validCheckpoint ? independentEntryStop(frozen.plan, openCheckpoint) : undefined;
+      const {valid: validCheckpoint, fixed} = checkOpeningCheckpoint(campaign, market.symbol, now);
+      checkedCheckpoint = validCheckpoint ? openCheckpoint : undefined;
       const hasBoxRule = hasIndependentEntryStopRule(frozen.plan);
       const pct = persistentStaticStopPct(frozen.plan);
       const validPct = pct !== undefined && pct > 0 && pct < 100;
@@ -830,7 +910,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
             return write(row);
           }
           row.waitingForEntryStop = true;
-          throw Error('正在等候本次信号的独立止损价，过期跳过首仓');
+          if (row.status.entryTrace) row.status.entryTrace.waitingFor = !openCheckpoint ? 'checkpoint' : !validCheckpoint ? 'invalid-checkpoint' : 'line';
+          throw Error(!openCheckpoint ? '等候本信号的持仓监测检查点' : !validCheckpoint
+            ? '等候匹配本信号且可开仓的检查点' : '检查点已收到，等候本次信号的独立止损价');
         }
       } else {
         if (fixed >= Number(book)) {
@@ -1054,8 +1136,13 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if (active || manual || frozen) return;
       active = true;
       try {
-        const prioritized = [...rows.values()].sort((a, b) =>
-          Number(b.campaign.actions.some(event => event.action === 'close')) - Number(a.campaign.actions.some(event => event.action === 'close')));
+        const priority = (row: UsdtCampaignLedger) => {
+          if (row.nativeStop?.exitAt || row.orders.open && (row.status.quantity ?? 0) > 0 &&
+              row.campaign.actions.some(event => event.action === 'close')) return 0;
+          if (!row.orders.open && row.campaign.liveEntry && now - row.campaign.liveEntry.capturedAt <= entryAgeMs) return 1;
+          return 2;
+        };
+        const prioritized = [...rows.values()].sort((a,b) => priority(a) - priority(b));
         for (const row of prioritized) {
           if (manual || frozen) break;
           if (row !== rows.get(row.campaign.id)) continue;

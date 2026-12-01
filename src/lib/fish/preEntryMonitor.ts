@@ -47,6 +47,7 @@ export interface PreEntryRound {
   directAdmission?: true;
   instantTrading?: true;
   liveCapturedAt?: number;
+  liveClaimedAt?: number;
   liveConfirmedAt?: number;
   instantPosition?: import('./instantPositionSettings').InstantPositionSettings;
   instantMonitor?: import('./instantMonitorSettings').InstantMonitorSettings;

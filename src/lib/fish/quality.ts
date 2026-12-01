@@ -125,6 +125,8 @@ export interface QualitySample {
   signalId?: string; detectorId?: string;
 }
 export interface QualityResult {
+  /** Wall-clock time the live page first calculated an eligible opening stop. */
+  entryStopPreparedAt?: number;
   mirrorLossReviews?:MirrorLossReviewStates;
   impulse1115Classification?:HoldingImpulse1115Reading;
   followBasis?: import('./usdtFollowMonitorBasis').UsdtFollowMonitorBasis;

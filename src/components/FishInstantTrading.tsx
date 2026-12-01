@@ -1,5 +1,6 @@
 import { useFishDeviceRole } from '@/lib/fish/deviceRoles';
 import { FishUsdtPositions } from './FishUsdtPositions';
+import { UsdtEntryTimeline } from './UsdtEntryTimeline';
 import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import type {QualityTemplateName} from '@/lib/fish/qualityTemplateNames';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -238,7 +239,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
               <thead className="sticky top-0 bg-muted text-muted-foreground"><tr>{['标的', '未触发原因', '解决方案'].map(title => <th key={title} className="px-2 py-2 font-medium">{title}</th>)}</tr></thead>
               <tbody>{follow.missedEntries?.length ? follow.missedEntries.map(row => <tr key={row.id} className="border-t align-top">
                 <td className="px-2 py-2"><span className="font-medium">{row.symbol}</span>{row.at != null && <div className="mt-1 text-[10px] text-muted-foreground" title="北京时间">{new Date(row.at).toLocaleString('zh-CN', { timeZone:'Asia/Shanghai', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false })}</div>}</td>
-                <td className="break-words px-2 py-2">{row.issue}</td><td className="px-2 py-2">{row.solution}</td>
+                <td className="break-words px-2 py-2">{row.issue}<UsdtEntryTimeline trace={row.trace}/></td><td className="px-2 py-2">{row.solution}</td>
               </tr>) : <tr><td colSpan={3} className="p-4 text-center text-muted-foreground">暂无已确认的未触发记录</td></tr>}</tbody>
             </table>
           </div>

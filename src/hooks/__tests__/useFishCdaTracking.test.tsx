@@ -160,6 +160,34 @@ it('starts all due template batches on the minute boundary without waiting for t
   } finally { view.unmount(); }
 });
 
+it('checks a fresh opening immediately with the last closed minute before catching up older positions', async () => {
+  const minute=60_000, minuteEnd=Date.UTC(2026,10,26,15,35), now=minuteEnd+11000;
+  vi.useFakeTimers({now});
+  const monitor={version:INSTANT_TEMPLATE_MONITOR, templateId:'entry',name:'entry',
+    plan:freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]))};
+  const records:PreEntryRecord[]=['old','fresh'].map(id=>{
+    const time=id==='fresh'?now:minuteEnd-4*minute;
+    return {id,roundId:id,matchedAt:time,status:'matched',updatedAt:time,startTime:time,cursor:time,readings:[],
+      sample:{id,groups:[],enteredAt:time,importedAt:time,basis:'signal',source:{id,symbol:'OPUSDT',timeMs:time,timeLabel:'',fallbackZone:'',
+        ...(id==='fresh'?{instantCapture:{at:now,page:'test'}}:{})}}};
+  });
+  const rounds:PreEntryRound[]=records.map(r=>({id:r.id,instantTrading:true,startedAt:r.updatedAt,updatedAt:r.updatedAt,
+    state:'complete',filters:[],hours:1,instantMonitor:monitor, ...(r.id==='fresh'?{liveCapturedAt:now}:{})}));
+  for (const r of records) preferences.set(SCREENED_POSITION_KEY+'priority:'+r.id,{after:Math.floor(r.updatedAt/minute)*minute});
+  const calls:string[]=[];
+  vi.mocked(readPageInstantMonitor).mockImplementation(async (sample,_settings,_buyAt,through)=>{
+    calls.push(sample.id);
+    expect(through).toBe(minuteEnd);
+    return {key:sample.id,sampleId:sample.id,groupId:monitor.plan.id,status:'open',evaluatedAt:through,endTime:through};
+  });
+  const view=renderHook(()=>useFishCdaTracking('priority',{version:1,records,rounds},true,{config:{enabled:false,emails:[]}} as never,true));
+  try {
+    await act(async()=>{});
+    expect(calls).toEqual(['fresh','old']);
+    expect(view.result.current.monitorResults?.get('fresh')?.entryStopPreparedAt).toBe(now);
+  } finally { view.unmount(); }
+});
+
 it('watches newly admitted automatic fish after enabling, survives reload and retries only unsent mail', async () => {
   const T=Date.UTC(2026,10,12), M=60000;
   vi.useFakeTimers({now:T+M});
