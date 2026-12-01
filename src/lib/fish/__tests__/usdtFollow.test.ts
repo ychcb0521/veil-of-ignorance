@@ -27,6 +27,9 @@ import { USDT_FOLLOW_MONITOR_BASIS } from '../usdtFollowMonitorBasis';
 import {makeQualityHoldingVeto} from '../qualityFilters';
 import {MIRROR_DEADLINE_KIND} from '../qualityMirrorDeadline';
 import {MIRROR_LOSS_REVIEW_KIND,MIRROR_LOSS_THRESHOLD_VERSION,MIRROR_REVIEW_SCHEDULE_VERSION} from '../qualityMirrorLossReview';
+import { BUILTIN_FEATURES } from '@/lib/deepDig/features';
+import { buildFusionV4TemplatePlan } from '../qualityBuiltinTemplates';
+import { HOLDING_LEDGER_ADDITION_VERSION } from '../qualityHoldingLedger';
 
 const symbol = 'NIGHTUSDT', market = { symbol, priceTick: '0.001', step: '0.001', min: 1, max: 100000, minNotional: 5 };
 const owner = 'fixture-user';
@@ -1085,4 +1088,87 @@ it.each(['partial','zero','unknown'] as const)('arms the addition floor only on 
     const calls=venue.order.mock.calls.filter(([, ,o])=>o.id===order.id);
     expect(calls.map(c=>c[3])).toEqual([true,false]);
   }
+});
+
+it('guards static-drawdown-only live entries with a pre-entry stop, tightens to MARK_PRICE, retires the temp stop, and places native mirror', async () => {
+  const at = Date.now(), venue = exchange(), signal = campaign(at), store = makeStore(file());
+  const plan = freezeQualityPlan({
+    ...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 3, []),
+    mirrorTakeProfit: { enabled: true, gainPct: 5, sellPct: 50 },
+  });
+  signal.frozenMonitor!.admission.round.instantMonitor!.plan = plan;
+  signal.frozenMonitor!.admission.record = { sample: { id: 'signal', source: { symbol } } } as typeof signal.frozenMonitor.admission.record;
+  signal.frozenMonitor!.checkpoint = { key: 'fixture', sampleId: 'signal', groupId: plan.id, evaluatedAt: at, status: 'open', endTime: at };
+  const events: string[] = [];
+  const guard = {
+    guardFollowPosition: vi.fn(async () => 'covered' as const),
+    entryGuard: vi.fn(async (_symbol, _leg, item, op) => {
+      events.push(`${op}:${item.type}:${item.price}`);
+    }),
+  };
+  const runner = createUsdtFollower(store, venue, owner, 'hedge', at, venue.readCampaign, undefined, undefined, undefined, undefined, guard);
+  runner.ingest([signal], at);
+  await runner.tick(at);
+  expect(events).toEqual([
+    'place:STOP_MARKET:3.844',
+    'verify:STOP_MARKET:3.844',
+    'cancel:STOP_MARKET:3.844',
+    'place:TAKE_PROFIT_MARKET:4.246',
+    'inspect:TAKE_PROFIT_MARKET:4.246',
+  ]);
+  expect(guard.guardFollowPosition).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ symbol }), 3.922, 'MARK_PRICE');
+});
+
+it('verifies router and calculator additions against the live holding ledger, enforces attackFromRound, and rejects excess requests', async () => {
+  const at = Date.now(), venue = exchange(), signal = campaign(at), store = makeStore(file());
+  const baseV4 = buildFusionV4TemplatePlan(BUILTIN_FEATURES, 'fusion-v4-live', '融合 v4 实盘');
+  baseV4.router!.structure.addition!.positionVersion = HOLDING_LEDGER_ADDITION_VERSION;
+  baseV4.router!.attack.addition!.positionVersion = HOLDING_LEDGER_ADDITION_VERSION;
+  baseV4.router!.structure.mirrorTakeProfit = { enabled: true, gainPct: 5, sellPct: 50 };
+  baseV4.router!.attack.mirrorTakeProfit = { enabled: true, gainPct: 5, sellPct: 50 };
+  const plan = freezeQualityPlan(baseV4);
+  signal.frozenMonitor!.admission.round.instantMonitor!.plan = plan;
+  signal.frozenMonitor!.admission.record = { sample: { id: 'signal', source: { symbol } } } as typeof signal.frozenMonitor.admission.record;
+  signal.frozenMonitor!.checkpoint = { key: 'fixture', sampleId: 'signal', groupId: plan.id, evaluatedAt: at, status: 'open', endTime: at };
+  const guard = { entryGuard: vi.fn(async () => {}), guardFollowPosition: vi.fn(async () => 'covered' as const) };
+  const runner = createUsdtFollower(store, venue, owner, 'hedge', at, venue.readCampaign, undefined, undefined, undefined, undefined, guard);
+  runner.ingest([signal], at);
+  await runner.tick(at);
+  expect(guard.entryGuard).toHaveBeenCalledWith(symbol, 'LONG', expect.objectContaining({ type: 'TAKE_PROFIT_MARKET' }), 'place');
+
+  venue.book.mockResolvedValue('5.000');
+  const add1At = at + 1;
+  signal.frozenMonitor!.checkpoint!.additionFills = [{
+    at: add1At, price: 5.0, quantity: 34, notional: 170, lane: 'structure',
+    sizing: { support: 4.6, profitFloor: 4.6 },
+  } as NonNullable<typeof signal.frozenMonitor.checkpoint.additionFill>];
+  signal.actions.push({ id: 'add-1', action: 'add', at: add1At, notional: 170 });
+  runner.ingest([signal], add1At);
+  await runner.tick(add1At);
+  const addOrder = store.readAll()[0].orders['add-1'];
+  expect(addOrder?.terminal).toBe(true);
+  expect(Number(addOrder.quantity)).toBeGreaterThan(29);
+  expect(Number(addOrder.quantity)).toBeLessThanOrEqual(30.78);
+
+  const add2At = at + 2;
+  signal.frozenMonitor!.checkpoint!.additionFills!.push({
+    at: add2At, price: 5.0, quantity: 5, notional: 25, lane: 'attack',
+    sizing: { support: 4.6, profitFloor: 4.6 },
+  } as NonNullable<typeof signal.frozenMonitor.checkpoint.additionFill>);
+  signal.actions.push({ id: 'add-2', action: 'add', at: add2At, notional: 25 });
+  runner.ingest([signal], add2At);
+  await runner.tick(add2At);
+  expect(store.readAll()[0].orders['add-2']).toBeUndefined();
+  expect(runner.statuses()[0].issue).toContain('无法独立核验本轮冻结额度');
+
+  const add3At = at + 3;
+  signal.frozenMonitor!.checkpoint!.additionFills!.push({
+    at: add3At, price: 5.0, quantity: 2000, notional: 10_000, lane: 'structure',
+    sizing: { support: 4.6, profitFloor: 4.6 },
+  } as NonNullable<typeof signal.frozenMonitor.checkpoint.additionFill>);
+  signal.actions.push({ id: 'add-3', action: 'add', at: add3At, notional: 10_000 });
+  runner.ingest([signal], add3At);
+  await runner.tick(add3At);
+  expect(store.readAll()[0].orders['add-3']).toBeUndefined();
+  expect(runner.statuses()[0].issue).toContain('超过本轮冻结加仓额度');
 });

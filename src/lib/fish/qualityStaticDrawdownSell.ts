@@ -1,6 +1,6 @@
 import { boxStopRuleEntries, isBoxBreak } from './qualityBoxStop';
 import { qualityAdditionFills } from './qualityAddition';
-import { stagedHoldingVetoes } from './qualityVetoStages';
+import { orderedVetoStages, stagedHoldingVetoes } from './qualityVetoStages';
 import { dbl5SellAsBox } from './qualityDbl5Sell';
 import { definitionKey, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import type { FishSnapshot } from './algorithm';
@@ -100,10 +100,35 @@ function limitedDrawdownPct(rule?: QualityExitRule) {
 
 type LimitedDrawdownPlan = Pick<QualityGroup, 'rule' | 'combo' | 'router' | 'holdingVetoes' | 'vetoStages'>;
 
+/** Whether the plan has at least one opening touch non-lowering box stop rule across all branches. */
+export function hasIndependentEntryStopRule(plan: QualityGroup): boolean {
+  if (plan.router) {
+    return hasIndependentEntryStopRule(plan.router.structure) && hasIndependentEntryStopRule(plan.router.attack);
+  }
+  const active = stagedHoldingVetoes(plan, 0);
+  const rules = (plan.holdingVetoes ?? []).filter(v => active?.includes(v) && v.enabled &&
+    v.kind === 'box-stop' && !v.activation && !v.mirrorStage);
+  if (!plan.combo && !plan.sellStages?.some(s => s.afterAdditions <= 0) && isDbl5Sell(plan.rule))
+    rules.push(dbl5SellAsBox(plan.rule, 'ordinary-box-sell-before'));
+  for (const veto of rules) {
+    if (!veto.boxStop) continue;
+    for (const { enabled, rule } of boxStopRuleEntries(veto.boxStop)) {
+      if (enabled && rule.confirmation === 'touch' && (rule.update === 'raise-only' || rule.update === 'fixed') && !isBoxBreak(rule))
+        return true;
+    }
+  }
+  return false;
+}
+
 /** Read the same confirmed, buffered line and channel identity used by the holding monitor. */
-export function independentEntryStop(plan: QualityGroup, checkpoint: QualityResult) {
+export function independentEntryStop(plan: QualityGroup, checkpoint: QualityResult): number | undefined {
   const {boxStopStates: states, endTime: asOf} = checkpoint;
-  if (!states || !Number.isFinite(asOf) || plan.router) return;
+  if (!states || !Number.isFinite(asOf)) return;
+  if (plan.router) {
+    const structure = independentEntryStop(plan.router.structure, checkpoint);
+    const attack = independentEntryStop(plan.router.attack, checkpoint);
+    return structure !== undefined && attack !== undefined ? Math.min(structure, attack) : undefined;
+  }
   const count = (checkpoint.followBasis?.carriedAdditions ?? 0) + qualityAdditionFills(checkpoint).length
     + (checkpoint.marginRejectedAdditions?.length ?? 0) + (checkpoint.atrRejectedAdditions?.length ?? 0);
   // Only opening rules still represented by this checkpoint may supply the first stop.
@@ -116,7 +141,7 @@ export function independentEntryStop(plan: QualityGroup, checkpoint: QualityResu
   for (const veto of rules) {
     if (!veto.boxStop) continue;
     for (const {channel, enabled, rule} of boxStopRuleEntries(veto.boxStop)) {
-      if (!enabled || rule.confirmation !== 'touch' || rule.update !== 'raise-only' || isBoxBreak(rule)) continue;
+      if (!enabled || rule.confirmation !== 'touch' || (rule.update !== 'raise-only' && rule.update !== 'fixed') || isBoxBreak(rule)) continue;
       const state = states[channel ? veto.id + ':' + channel : veto.id];
       if (state?.confirmedAt && state.confirmedAt <= asOf && Number.isFinite(state.line) && state.line! > 0)
         prices.push(state.line!);
@@ -125,18 +150,48 @@ export function independentEntryStop(plan: QualityGroup, checkpoint: QualityResu
   return prices.length ? Math.max(...prices) : undefined;
 }
 
+function staticDrawdownRuleMaxPct(rule?: QualityExitRule): number | undefined {
+  if (!isStaticDrawdownSell(rule) || rule.mirrorScopeVersion) return;
+  if (rule.bandThresholds?.length) {
+    const valid = rule.bandThresholds.every(pct => Number.isFinite(pct) && pct > 0 && pct < 100);
+    return valid ? Math.max(...rule.bandThresholds) : undefined;
+  }
+  return Number.isFinite(rule.threshold) && rule.threshold > 0 && rule.threshold < 100 ? rule.threshold : undefined;
+}
+
+function stageStaticDrawdownPct(vetoes?: readonly import('./qualityVeto').QualityHoldingVeto[]): number | undefined {
+  const active = (vetoes ?? [])
+    .filter(v => v.enabled && v.kind === 'static-drawdown' && !v.activation && !v.mirrorStage && v.direction === '>=' &&
+      Number.isFinite(v.threshold) && v.threshold > 0 && v.threshold < 100)
+    .map(v => v.threshold);
+  return active.length ? Math.min(...active) : undefined;
+}
+
 /** Only thresholds that stay in force for the entire holding can back a standing full-position order. */
-export function persistentStaticStopPct(plan: QualityGroup) {
-  if (plan.router) return;
+export function persistentStaticStopPct(plan: QualityGroup): number | undefined {
+  if (plan.router) {
+    const structure = persistentStaticStopPct(plan.router.structure);
+    const attack = persistentStaticStopPct(plan.router.attack);
+    return structure !== undefined && attack !== undefined ? Math.max(structure, attack) : undefined;
+  }
   const thresholds: number[] = [];
-  const rule = plan.rule;
-  if (!plan.combo && !plan.sellStages?.length && isStaticDrawdownSell(rule) &&
-      !rule.bandThresholds && !rule.mirrorScopeVersion) thresholds.push(rule.threshold);
-  if (!plan.vetoStages?.length) {
-    for (const veto of plan.holdingVetoes ?? []) {
-      if (veto.enabled && veto.kind === 'static-drawdown' && !veto.activation && !veto.mirrorStage &&
-          veto.direction === '>=') thresholds.push(veto.threshold);
+  if (!plan.sellStages?.length) {
+    if (!plan.combo) {
+      const pct = staticDrawdownRuleMaxPct(plan.rule);
+      if (pct !== undefined) thresholds.push(pct);
+    } else {
+      const beforePct = staticDrawdownRuleMaxPct(plan.rule);
+      const afterPct = staticDrawdownRuleMaxPct(plan.combo.after.rule);
+      if (beforePct !== undefined && afterPct !== undefined) thresholds.push(Math.max(beforePct, afterPct));
     }
+  }
+  if (!plan.vetoStages?.length) {
+    const pct = stageStaticDrawdownPct(plan.holdingVetoes);
+    if (pct !== undefined) thresholds.push(pct);
+  } else {
+    const counts = [0, ...orderedVetoStages(plan).map(stage => stage.afterAdditions)];
+    const perStage = counts.map(count => stageStaticDrawdownPct(stagedHoldingVetoes(plan, count)));
+    if (perStage.every((pct): pct is number => pct !== undefined)) thresholds.push(Math.max(...perStage));
   }
   const fixed = thresholds.filter(pct => Number.isFinite(pct) && pct > 0 && pct < 100);
   return fixed.length ? Math.min(...fixed) : undefined;

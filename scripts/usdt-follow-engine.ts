@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { independentEntryStop, persistentStaticStopPct } from '../src/lib/fish/qualityStaticDrawdownSell.ts';
+import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct } from '../src/lib/fish/qualityStaticDrawdownSell.ts';
+import { nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
 import type { createUsdtPositionControls } from './usdt-position-controls.ts';
 import { deskOrderParameters } from './usdt-order-desk.ts';
 import { openingLookup, pendingOpening, UnresolvedFlatOpening, usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
@@ -426,13 +427,12 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
 
   async function maintainMirror(row: UsdtCampaignLedger, market: UsdtMarket) {
     const open = row.orders.open;
-    if (!nativeProtection || !row.nativeStop?.fixedEntry || !open?.terminal || !open.fills?.length || row.orders.mirror ||
+    if (!nativeProtection || !row.nativeStop || !open?.terminal || !open.fills?.length || row.orders.mirror ||
         row.nativeStop.exitAt || !market.priceTick || balance(row).held <= 0) return;
     const plan = row.managed?.monitor.plan ?? row.campaign.frozenMonitor?.admission.round.instantMonitor?.plan;
-    const rule = plan?.mirrorTakeProfit;
+    const rule = nativeMirrorTakeProfitRule(plan);
     const guards = row.entryGuards?.open;
-    if (!guards || !rule?.enabled || rule.mode || plan?.router || !(rule.sellPct > 0 && rule.sellPct <= 100) ||
-        !(Number.isFinite(rule.gainPct) && rule.gainPct > 0)) return;
+    if (!guards || !rule) return;
     let guard = guards.find(g => g.type === 'TAKE_PROFIT_MARKET');
     const leg = mode === 'hedge' ? 'LONG' : 'BOTH';
     if (!guard) {
@@ -633,24 +633,68 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       '', 0, async () => book!)).params.price : undefined;
     const price = Number(limitPrice ?? book);
     const notional = action.action === 'open' ? campaign.notional : action.action === 'add' ? action.notional : 0;
+    const checkpoint = row.managed?.checkpoint ?? campaign.frozenMonitor?.checkpoint;
+    const decision = row.managed?.pending;
+    const addEvidence = action.action === 'add' ? (() => {
+      if (decision?.kind === 'add') return decision.evidence;
+      const additions = [...qualityAdditionFills(checkpoint ?? {})];
+      const openingImpulse = openingImpulseFill(checkpoint);
+      if (openingImpulse) additions.push(openingImpulse);
+      return additions.find((fill, i) => followAdditionId(fill, i) === action.id && fill.at === action.at);
+    })() : undefined;
+    let calculatorMaxCoins: number | undefined;
     if (action.action === 'add') {
-      const plan = row.managed?.monitor.plan ?? (row.missingOpeningPlan ? undefined : campaign.frozenMonitor?.admission.round.instantMonitor?.plan);
-      const rule = plan?.addition;
-      const rounds = Object.entries(row.orders).filter(([id, order]) => id !== 'open' && order.side === 'BUY' && order.fills?.length && !id.startsWith('binance:')).length;
-      const config = rule?.rounds ? rule.rounds[rounds] && { ...rule, ...rule.rounds[rounds] } : rule;
+      const basePlan = row.managed?.monitor.plan ?? (row.missingOpeningPlan ? undefined : campaign.frozenMonitor?.admission.round.instantMonitor?.plan);
+      const completedRounds = Object.entries(row.orders).filter(([id, order]) => id !== 'open' && order.side === 'BUY' && order.fills?.length && !id.startsWith('binance:')).length;
+      const rejectedRounds = (checkpoint?.marginRejectedAdditions?.length ?? 0) + (checkpoint?.atrRejectedAdditions?.length ?? 0);
+      const resolved = resolveLiveAdditionRound(basePlan, completedRounds + rejectedRounds, checkpoint?.routeDecision, addEvidence?.lane);
       let ceiling: number | undefined;
-      if (rule?.enabled && config && !plan?.router && !rule.alternativeRounds?.length &&
-          rounds < (rule.maxRounds ?? (rule.quantityMode === 'calculator' && rule.repeat !== false ? Infinity : 1))) {
+      if (resolved) {
+        const { rule, round: config } = resolved;
         if (config.quantityMode === 'fixed') ceiling = Number(config.quantity) * price;
         else if (config.quantityMode === 'entry' && row.orders.mirror?.terminal && row.orders.mirror.fills?.length) {
           const reduced = row.orders.mirror.fills.reduce((sum, fill) => sum + fill.quantity, 0);
           ceiling = (current.initial - reduced) * Number(market.step) * price;
         } else if (!config.quantityMode) ceiling = config.amountMode === 'entry' ? campaign.notional : config.amountUsdt;
+        else if (config.quantityMode === 'calculator') {
+          const mirrorReady = rule.positionVersion === HOLDING_LEDGER_ADDITION_VERSION
+            || !!(row.orders.mirror?.terminal && row.orders.mirror.fills?.length)
+            || !!row.managed?.checkpoint?.mirrorFill;
+          const support = addEvidence?.sizing?.support;
+          const signalPrice = addEvidence?.price;
+          if (mirrorReady && support !== undefined && signalPrice !== undefined &&
+              Number.isFinite(support) && support > 0 && Number.isFinite(signalPrice) && signalPrice > support) {
+            const step = Number(market.step);
+            const heldCoins = current.held * step;
+            const realized = current.realized - (row.managed?.followBasis?.realizedBefore ?? 0);
+            const ledger = { held: heldCoins, cost: heldCoins * current.entry, realized };
+            const atExec = calculateHoldingLedgerAddition(ledger, price, support);
+            if (!atExec.error && atExec.addCoins > 0) {
+              calculatorMaxCoins = atExec.addCoins;
+              const atSignal = calculateHoldingLedgerAddition(ledger, signalPrice, support);
+              const liveExecNotional = atExec.addCoins * price;
+              const liveSignalNotional = !atSignal.error && atSignal.addCoins > 0 ? atSignal.addCoins * signalPrice : 0;
+              // Allow up to the 1% opening IOC slippage cushion when validating paper-vs-live notional;
+              // the submitted order quantity is still strictly capped to atExec.addCoins without cushion.
+              let slipNotional = 0;
+              if (!row.managed) {
+                const slipBudget = calculateHoldingLedgerAddition(
+                  { held: heldCoins, cost: heldCoins * current.entry * 0.99, realized }, signalPrice, support);
+                if (!slipBudget.error && slipBudget.addCoins > 0) slipNotional = slipBudget.addCoins * signalPrice;
+              }
+              ceiling = Math.max(liveExecNotional, liveSignalNotional, slipNotional) * (1 + 1e-6);
+            } else {
+              ceiling = 0;
+            }
+          }
+        }
       }
       if (!(ceiling !== undefined && Number.isFinite(ceiling) && ceiling > 0 && notional <= ceiling)) {
         row.skipped.push(action.id);
         skipManagedAction(row, market, action, current);
-        row.status.issue = ceiling === undefined ? '执行器无法独立核验本轮冻结额度，已跳过加仓' : '请求超过本轮冻结加仓额度，已跳过加仓';
+        row.status.issue = ceiling === undefined ? '执行器无法独立核验本轮冻结额度，已跳过加仓'
+          : ceiling === 0 ? '实盘风险预算不足，已跳过加仓'
+          : '请求超过本轮冻结加仓额度，已跳过加仓';
         return write(row);
       }
     }
@@ -659,8 +703,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       : 'fraction' in action ? Math.floor((action.action === 'mirror'
         ? row.managed?.followBasis ? Math.round(row.managed.followBasis.quantity / stepSize) : current.initial : current.held) * action.fraction + 1e-9)
       : Math.floor(notional / price / stepSize + 1e-9);
-    const decision = row.managed?.pending;
     let limit = side === 'BUY' ? market.max : current.held;
+    if (calculatorMaxCoins !== undefined) {
+      limit = Math.min(limit, Math.floor(calculatorMaxCoins / stepSize + 1e-9));
+    }
     if (decision?.kind === 'add' && decision.evidence.sizing) {
       const { support } = decision.evidence.sizing;
       if (price <= support) limit = 0;
@@ -703,27 +749,40 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     };
     if (action.action === 'open' && nativeProtection !== undefined) {
       const frozen = campaign.frozenMonitor?.admission.round.instantMonitor;
-      const checkpoint = campaign.frozenMonitor?.checkpoint;
+      const openCheckpoint = campaign.frozenMonitor?.checkpoint;
       const sample = campaign.frozenMonitor?.admission.record?.sample;
-      const fixed = frozen && checkpoint?.status === 'open' && !checkpoint.pendingExit &&
-        sample?.source.symbol === market.symbol && checkpoint.sampleId === sample.id && checkpoint.groupId === frozen.plan.id &&
-        Number.isFinite(checkpoint.endTime) && checkpoint.endTime! <= now &&
-        independentEntryStop(frozen.plan, checkpoint);
       if (!frozen || !nativeProtection || !readManaged || !market.priceTick) {
         row.status.state = 'ignored';
         row.status.issue = !frozen ? '首仓缺少冻结的买后方案，无法核验独立止损价' : '交易所止损接口或合约价格精度不可用，已跳过首仓';
         return write(row);
       }
+      const validCheckpoint = openCheckpoint?.status === 'open' && !openCheckpoint.pendingExit &&
+        sample?.source.symbol === market.symbol && openCheckpoint.sampleId === sample.id && openCheckpoint.groupId === frozen.plan.id &&
+        Number.isFinite(openCheckpoint.endTime) && openCheckpoint.endTime! <= now;
+      const fixed = validCheckpoint ? independentEntryStop(frozen.plan, openCheckpoint) : undefined;
+      const hasBoxRule = hasIndependentEntryStopRule(frozen.plan);
+      const pct = persistentStaticStopPct(frozen.plan);
+      const validPct = pct !== undefined && pct > 0 && pct < 100;
       if (!fixed) {
-        row.waitingForEntryStop = true;
-        throw Error('正在等候本次信号的独立止损价，过期跳过首仓');
+        if (!hasBoxRule && validPct && validCheckpoint) {
+          row.nativeStop ??= { id: randomUUID(), pct };
+        } else {
+          if (!hasBoxRule && !validPct && validCheckpoint) {
+            row.status.state = 'ignored';
+            row.status.issue = '缺少可核验的首仓止损价或交易所保护接口，已跳过实盘开仓';
+            return write(row);
+          }
+          row.waitingForEntryStop = true;
+          throw Error('正在等候本次信号的独立止损价，过期跳过首仓');
+        }
+      } else {
+        if (fixed >= Number(book)) {
+          row.status.state = 'ignored';
+          row.status.issue = '独立止损价已达到或高于卖一价，已跳过首仓';
+          return write(row);
+        }
+        row.nativeStop ??= { id: randomUUID(), fixedEntry: fixed, ...(validPct ? { pct } : {}) };
       }
-      if (fixed >= Number(book)) {
-        row.status.state = 'ignored';
-        row.status.issue = '独立止损价已达到或高于卖一价，已跳过首仓';
-        return write(row);
-      }
-      row.nativeStop ??= {id:randomUUID(), fixedEntry:fixed, pct:persistentStaticStopPct(frozen!.plan)};
     }
     if (action.action === 'add' && nativeProtection !== undefined) {
       if (!row.nativeStop) throw Error('原仓位缺少已冻结交易所止损，暂停加仓');
@@ -762,21 +821,17 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if (!nativeProtection || !row.nativeStop || !tick || !plan) throw Error('缺少已核验的交易所保护');
       const guards: UsdtEntryGuard[] = [];
       if (action.action === 'open') {
-        const trigger = formatQuantity(Math.floor(row.nativeStop.fixedEntry! / Number(tick) + 1e-9), tick);
-        if (!(Number(trigger) > 0)) throw Error('独立止损低于合约最小价位');
+        const rawTrigger = row.nativeStop.fixedEntry !== undefined
+          ? row.nativeStop.fixedEntry
+          : Number(book) * (1 - row.nativeStop.pct! / 100) * 0.99;
+        const trigger = formatQuantity(Math.floor(rawTrigger / Number(tick) + 1e-9), tick);
+        if (!(Number(trigger) > 0) || Number(trigger) >= Number(book)) throw Error('独立止损低于合约最小价位');
         guards.push({id:usdtOrderId(owner,campaign.id,key + ':sl'), type:'STOP_MARKET', price:trigger,
           quantity, workingType:'CONTRACT_PRICE', state:'planned'});
       } else {
-        const checkpoint = campaign.frozenMonitor?.checkpoint;
-        const additions = [...qualityAdditionFills(checkpoint ?? {})];
-        const openingImpulse = openingImpulseFill(checkpoint);
-        if (openingImpulse) additions.push(openingImpulse);
-        const evidence = decision?.kind === 'add' ? decision.evidence :
-          additions.find((fill,i) => followAdditionId(fill,i) === key && fill.at === action.at);
-        const floor = fixedAdditionExit(evidence);
+        const floor = fixedAdditionExit(addEvidence);
         if (floor !== undefined && (!(floor > 0) || !Number.isFinite(floor))) throw Error('加仓固定卖出价无效');
         if (floor) order.fixedExit = floor;
-
       }
       (row.entryGuards ??= {})[key] = guards;
       write(row);

@@ -18,6 +18,13 @@ export function stagedHoldingVetoes(g:QualityGroup,count:number):QualityHoldingV
  let conditions=g.holdingVetoes;for(const stage of orderedVetoStages(g)){if(stage.afterAdditions>count)break;if(g.vetoStageMode==='replace')conditions=stage.conditions;else{const changed=new Set(stage.conditions.map(slot));conditions=[...(conditions??[]).filter(v=>!changed.has(slot(v))),...stage.conditions];}}
  return conditions;
 }
+/** Whether an initial holding veto remains active across every configured veto stage. */
+export function vetoSurvivesStages(g:Pick<QualityGroup,'vetoStages'|'vetoStageMode'>,veto:QualityHoldingVeto):boolean{
+ if(!g.vetoStages?.length)return true;
+ if(g.vetoStageMode==='replace')return false;
+ const key=slot(veto);
+ return !g.vetoStages.some(stage=>stage.conditions.some(next=>slot(next)===key));
+}
 /** Reset observations, never replay a past drawdown against a newly tightened limit. */
 export function beginVetoStagePath(g:QualityGroup,r:QualityResult):QualityHoldingPath{
  const entry=r.entryPrice!,price=r.endPrice!,peak=(g.vetoPeakBasis??'stage')==='stage'?price:Math.max(price,r.vetoPath?.peak??entry*(1+(r.peakPct??0)/100));

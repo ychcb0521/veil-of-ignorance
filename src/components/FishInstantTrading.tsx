@@ -7,6 +7,7 @@ import { ArrowLeft, BriefcaseBusiness, ChevronRight, Clock3, Filter, Pause, Pick
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
 import { instantMonitorTemplateIssue, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
+import { assessUsdtLiveCompatibility } from '@/lib/fish/usdtLiveCompatibility';
 import { activeQualityPlanTemplates } from '@/lib/fish/qualityPlanTemplates';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
 import { FishPopoverContent } from './FishPopoverContent';
@@ -53,6 +54,7 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
     : template, [id, selected, template]);
   const choiceName=choice&&names?.forMonitor(choice.plan,choice.id);
   const issue = choice && instantMonitorTemplateIssue(choice);
+  const liveCompat = useMemo(() => choice && !issue ? assessUsdtLiveCompatibility(choice.plan) : undefined, [choice, issue]);
   const save = async (plan?: QualityGroup) => {
     if (!monitor || id && !choice || issue) return;
     setError('');
@@ -92,6 +94,12 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
       ? '自动入选和已接手的币安手动多仓各自冻结当时的模板，按模板执行加仓、减仓和卖出。'
       : 'CDA-5mins 原始值低于 −10 或 DBL-5-5mins 防守线断裂时，按 5 分钟收盘确认卖出。另有下跌 5% 止损，以及上涨 2% 时卖出原始数量的 71.5%。可在持仓监测模板中选择 CDA-1h 或 DBL-5-1h。'}</p>
     {choiceName&&<p className="text-muted-foreground">原名：{choiceName.originalName}</p>}
+    {liveCompat && (liveCompat.liveOpenBlockReason || liveCompat.warnings.length > 0) && (
+      <div role="status" className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
+        {liveCompat.liveOpenBlockReason && <p className="font-medium text-amber-300">币安实盘提示：{liveCompat.liveOpenBlockReason}</p>}
+        {liveCompat.warnings.map((warning, index) => <p key={index}>币安实盘提示：{warning}</p>)}
+      </div>
+    )}
     {saveNotice && <p role="status" className="text-muted-foreground">{saveNotice}</p>}
     {(error || issue) && <p role="alert" className="text-destructive">{error || issue}</p>}
     <div className="sticky bottom-0 -mx-4 flex flex-wrap justify-end gap-2 border-t px-4">
