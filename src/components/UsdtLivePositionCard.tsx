@@ -109,7 +109,7 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
   const long=position.direction==='long';
   const protection=(kind:'tp'|'sl')=>[...new Set(position.protectionOrders?.filter(order=>order.kind===kind)
     .map(order=>formatPrice(order.triggerPrice, position.symbol))??[])].join(' / ')||undefined;
-  const renderRow=(actions?:LivePositionControls)=><PositionTableRow long={long} testId="usdt-live-position" label={position.symbol+' 实盘持仓'} cells={{
+  const renderRow=(actions?:LivePositionControls)=><PositionTableRow pnl={pnl} ratio={ratio} long={long} testId="usdt-live-position" label={position.symbol+' 实盘持仓'} cells={{
     symbol:<PositionContract symbol={position.symbol} leverage={position.leverage} long={long} onOpen={onOpenChart}
       onLeverage={actions?.onLeverage} badge={<span className="text-primary">币安实盘</span>}/>,
     quantity:<PositionNumber value={quantity+' '+unit} tone={long?'text-trading-green':'text-trading-red'}/>,

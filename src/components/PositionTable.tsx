@@ -1,5 +1,5 @@
-import type {ReactNode} from 'react';
-import {Pencil,Plus} from 'lucide-react';
+import { Children, createContext, isValidElement, useContext, useLayoutEffect, useReducer, useState, type ReactNode } from 'react';
+import {ArrowDown,ArrowUp,ArrowUpDown,Pencil,Plus} from 'lucide-react';
 import {formatSignedUSDT} from '@/lib/formatters';
 import {formatBeijingTime} from '@/lib/timeFormat';
 
@@ -13,30 +13,81 @@ const tableWidth = columns.reduce((sum,column)=>sum+column[2],0);
 type Cell = typeof columns[number][0];
 export type PositionTableCells = Partial<Record<Cell,ReactNode>>;
 
+type SortField = 'pnl' | 'ratio';
+type SortOrder = { field: SortField; direction: 'ascending' | 'descending' };
+type SortValue = { key: string; value: number | null };
+const RowSortContext = createContext<{
+  key: string;
+  field: SortField;
+  reportValue: (update: SortValue) => void;
+} | null>(null);
+
+function updateSortValues(previous: Map<string, number>, {key, value}: SortValue) {
+  if ((previous.get(key) ?? null) === value) return previous;
+  const next = new Map(previous);
+  if (value === null) next.delete(key);
+  else next.set(key, value);
+  return next;
+}
+
 export function PositionTable({children,empty,onCloseAll}:{
   children:ReactNode; empty?:ReactNode; onCloseAll?:()=>void;
 }) {
+  const [sort, setSort] = useState<SortOrder>();
+  const [values, reportValue] = useReducer(updateSortValues, new Map<string, number>());
+  // Keep stable React keys when moving rows with their own quote subscriptions and controls.
+  const rows = Children.toArray(children).filter(isValidElement);
+  if (sort) rows.sort((a, b) => {
+    const left = values.get(String(a.key));
+    const right = values.get(String(b.key));
+    if (left === undefined) return right === undefined ? 0 : 1;
+    if (right === undefined) return -1;
+    return sort.direction === 'descending' ? right - left : left - right;
+  });
+  function toggleSort(field: SortField) {
+    setSort(current => ({field, direction: current?.field === field && current.direction === 'descending' ? 'ascending' : 'descending'}));
+  }
+  const DirectionIcon = sort?.direction === 'ascending' ? ArrowUp : ArrowDown;
   return <div className="min-h-0 flex-1 overflow-auto scrollbar-pro" tabIndex={0} role="region" aria-label="仓位表格">
     <table className="w-full table-fixed border-separate border-spacing-0 text-left text-xs" style={{minWidth:tableWidth}} aria-label="仓位">
       <colgroup>{columns.map(([key,,width])=><col key={key} style={{width}}/>)}</colgroup>
       <thead className="sticky top-0 z-10 bg-background text-[11px] leading-4 text-muted-foreground">
-        <tr>{columns.map(([key,label])=><th key={key} scope="col" className="whitespace-nowrap border-b border-border/60 px-3 py-2 font-medium">
+        <tr>{columns.map(([key,label])=><th key={key} scope="col" aria-sort={sort?.field === key ? sort.direction : undefined} className="whitespace-nowrap border-b border-border/60 px-3 py-2 font-medium">
           {key==='close' ? <div className="flex items-center gap-2">
             {onCloseAll?<button type="button" title="市价平掉列表中的模拟仓位" aria-label="一键平仓"
               className="text-[#B38518] hover:text-foreground" onClick={onCloseAll}>市价全部平仓</button>:<span>市价全部平仓</span>}
             <span className="border-l border-border pl-2">基于盈亏的全平仓</span>
-          </div> : label}
+          </div> : key === 'pnl' || key === 'ratio' ? (
+            <button type="button" title={key === 'pnl' ? '按盈亏金额排序' : '按保证金比率排序'}
+              className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => toggleSort(key)}>
+              {label}{sort?.field === key ? <DirectionIcon aria-hidden="true" size={12}/> : <ArrowUpDown aria-hidden="true" size={12}/>}
+            </button>
+          ) : label}
         </th>)}</tr>
       </thead>
-      <tbody>{children}</tbody>
+      <tbody>
+        {rows.map(row => <RowSortContext.Provider key={row.key}
+          value={sort ? {key: String(row.key), field: sort.field, reportValue} : null}>
+          {row}
+        </RowSortContext.Provider>)}
+      </tbody>
     </table>
     {empty}
   </div>;
 }
 
-export function PositionTableRow({long,cells,testId,label}:{
+export function PositionTableRow({long,cells,testId,label,pnl,ratio}:{
+  pnl:number|null|undefined; ratio:number|null|undefined;
   long:boolean; cells:PositionTableCells; testId?:string; label?:string;
 }) {
+  const {key, field, reportValue} = useContext(RowSortContext) ?? {};
+  const value = field === 'ratio' ? ratio : pnl;
+  useLayoutEffect(() => {
+    if (key !== undefined) reportValue?.({key, value: value != null && Number.isFinite(value) ? value : null});
+  }, [field, key, value, reportValue]);
+  useLayoutEffect(() => () => {
+    if (key !== undefined) reportValue?.({key, value: null});
+  }, [key, reportValue]);
   return <tr data-testid={testId} aria-label={label} className="group bg-muted/25 text-foreground hover:bg-muted/50">
     {columns.map(([key,header])=><td key={key} data-column={key} aria-label={header}
       className={`relative h-[62px] border-b border-background px-3 py-1.5 align-middle ${key==='symbol'?'pl-4':'whitespace-nowrap'}`}>

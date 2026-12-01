@@ -1047,7 +1047,7 @@ export function PositionPanel({
                   `保证金比率（最高）：与左边的「强平价格（最先）」是同一笔。整组合计是 ${pooledMarginRatio.toFixed(2)}%，逐仓保证金不共用。`;
                 const isLong = mg.side==='LONG';
                 const funding = price>0 ? (isLong?-1:1)*notional*FUNDING_RATE : null;
-                return <PositionTableRow key={`${mg.symbol}_${mg.side}`} long={isLong} testId="personal-position" cells={{
+                return <PositionTableRow key={`${mg.symbol}_${mg.side}`} long={isLong} pnl={totalPnl} ratio={marginRatio} testId="personal-position" cells={{
                   symbol:<PositionContract symbol={baseCoin+quoteUnitLabel} long={isLong} leverage={mg.leverage}
                     onLeverage={()=>setLeverageModal({symbol:mg.symbol,settlement:limitSettlementOf(firstChild)})}
                     badge={mg.children.length>1?<span className="text-muted-foreground">{mg.children.length} 笔合并</span>:undefined}/>,

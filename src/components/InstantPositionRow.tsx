@@ -107,7 +107,7 @@ export function InstantPositionRow({ position, mirror, monitor, manual, live, ma
     {closeDialog}
   </div>;
 
-  return <PositionTableRow long testId="instant-position" cells={{
+  return <PositionTableRow pnl={held.pnl} ratio={ratio} long testId="instant-position" cells={{
     symbol: <PositionContract symbol={symbol} leverage={leverage} long onOpen={onOpenChart}
       badge={<span className="text-muted-foreground" title={EXCHANGE_NAMES[source.exchange??'binance']}>即时·模拟{monitor?.status === 'open' && monitor.pendingExit && !manual ? ' · 待平仓成交' : ''}</span>}/>,
     quantity: <PositionNumber value={formatAmount(held.remainingQuantity)+' '+symbol.replace(/USDT$/,'')} tone="text-trading-green"/>,
