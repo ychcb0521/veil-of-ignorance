@@ -6039,6 +6039,9 @@ export default function JournalCampaignsPage() {
           </div>
         ) : null}
 
+        {section === 'instant' && !campaignRowsComplete && sourceRows.length > 0 && (
+          <p role="status" className="mb-2 text-xs text-muted-foreground">已加载 {sourceRows.length} 场战役，正在读取其余记录…</p>
+        )}
         {loading ? (
           <div className="border border-border rounded p-10 text-center text-[12px] text-muted-foreground">{comparing ? `正在恢复账号中的${sectionLabel}记录…` : '加载中…'}</div>
         ) : sortedRows.length === 0 ? (

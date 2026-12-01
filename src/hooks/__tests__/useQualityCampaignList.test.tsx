@@ -129,3 +129,23 @@ it('deduplicates repair checkpoints even before the first async checkpoint has f
   act(() => window.dispatchEvent(new Event('focus')));
   expect(load).toHaveBeenCalledTimes(count + 1);
 });
+
+it('keeps the first ten instant campaigns visible while the remaining archive loads', async () => {
+  const example = listQualityCampaignDataFromStudy('paged', workspaceCampaignFixture(), 'quality', []);
+  const rows = Array.from({length: 13}, (_, index) => ({
+    ...example.rows[0], campaign: {...example.rows[0].campaign, id: 'instant-' + index},
+  }));
+  let finish!: () => void;
+  vi.mocked(listQualityCampaignData).mockImplementationOnce(async (_owner, _section, _signal, publish) => {
+    publish?.({...example, rows: rows.slice(0, 10)});
+    await new Promise<void>(resolve => { finish = resolve; });
+    publish?.({...example, rows: rows.slice(10)});
+    return {...example, rows, warning: undefined};
+  });
+  const hook = renderHook(() => useQualityCampaignList('paged', 'instant'));
+  await waitFor(() => expect(hook.result.current.rows).toHaveLength(10));
+  expect(hook.result.current.complete).toBe(false);
+  await act(async () => finish());
+  await waitFor(() => expect(hook.result.current.complete).toBe(true));
+  expect(hook.result.current.rows.map(row => row.campaign.id)).toEqual(rows.map(row => row.campaign.id));
+});

@@ -1,3 +1,4 @@
+import { instantCampaignPages } from './instantCampaignPages';
 import { supabase } from '@/integrations/supabase/client';
 import { INSTANT_CAMPAIGN_HEADER } from '@/lib/authGateway';
 import { runAccountSyncRequest } from '@/lib/accountSyncTransport';
@@ -150,23 +151,20 @@ export async function loadUsdtCampaign(owner: string, id: string, signal?: Abort
   return withManagedReceipt(owner, decoded.campaign);
 }
 
-export async function listCloudUsdtCampaigns(owner: string, signal?: AbortSignal) {
+export async function listCloudUsdtCampaigns(owner: string, signal?: AbortSignal, onPage?: (rows: UsdtLiveCampaign[]) => void) {
   const campaigns: UsdtLiveCampaign[] = [];
-  let after: string | undefined;
-  for (;;) {
-    const query = readCloud(owner, signal).lt('key', CLOUD_END).order('key').limit(250);
-    const { data, error } = await (after ? query.gt('key', after) : query.gte('key', CLOUD_START));
-    if (error) throw Error('币安实盘战役云端暂未读完');
-    const rows = (data ?? []) as { key: string; value: unknown }[];
-    for (const row of rows) {
-      const decoded = decodeSaved(row.value);
-      if (!decoded?.campaign.closedAt || row.key !== CLOUD + usdtLiveCampaignId(decoded.campaign)) continue;
-      campaigns.push(decoded.campaign);
-      await saveUsdtCampaign(owner, { ...decoded, synced: true }, false).catch(() => undefined);
+  for await (const rows of instantCampaignPages(owner, CLOUD_START, CLOUD_END, 'value->campaign->openedAt', signal)) {
+    const batch = rows.flatMap(row => {
+      const saved = decodeSaved(row.value);
+      return saved?.campaign.closedAt && row.key === CLOUD + usdtLiveCampaignId(saved.campaign) ? [saved] : [];
+    });
+    const page = batch.map(saved => saved.campaign);
+    campaigns.push(...page);
+    onPage?.(page);
+    for (const saved of batch) {
+      signal?.throwIfAborted();
+      await saveUsdtCampaign(owner, { ...saved, synced: true }, false).catch(() => undefined);
     }
-    if (rows.length < 250) return campaigns;
-    const key = rows.at(-1)?.key;
-    if (!key || key === after) throw Error('币安实盘战役分页失效');
-    after = key;
   }
+  return campaigns;
 }

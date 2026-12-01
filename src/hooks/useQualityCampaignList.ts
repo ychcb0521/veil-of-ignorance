@@ -7,8 +7,8 @@ import { loadQualityCampaignTrash, readQualityCampaignTrash, subscribeQualityCam
 import { buildUsdtLiveCampaignData } from '@/lib/fish/usdtLiveCampaignProjection';
 import { subscribeInstantCampaigns } from '@/lib/fish/instantCampaignStore';
 
-function mergeInstantCampaignCards(current: CampaignCardData[], incoming: CampaignCardData[]) {
-  const byId = new Map(current.filter(row => row.campaign.closed_at || row.campaign.comparison?.liveUsdt)
+function mergeInstantCampaignCards(current: CampaignCardData[], incoming: CampaignCardData[], partial = false) {
+  const byId = new Map(current.filter(row => partial || row.campaign.closed_at || row.campaign.comparison?.liveUsdt)
     .map(row => [row.campaign.id, row]));
   for (const row of incoming) {
     const previous = byId.get(row.campaign.id);
@@ -73,10 +73,20 @@ export function useQualityCampaignList(owner: string | undefined, section: Campa
     let observedRepair: { id: string; state: string } | undefined;
     const cards = (rows: Awaited<ReturnType<typeof listLocalInstantCampaignData>>) =>
       rows.map(row => ({ ...buildCampaignCardData(row), peakPriceChangePct: row.campaign.comparison?.instant ? row.campaign.comparison.holdingMetrics?.peakPct : row.campaign.peak_unrealized_pnl }));
+    const appendInstantPage = (incoming: CampaignCardData[]) => {
+      if (!incoming.length) return;
+      setSnapshot(previous => {
+        const same = previous.owner === owner && previous.section === section;
+        return {owner, section, rows: mergeInstantCampaignCards(same ? previous.rows : [], incoming, true),
+          complete: same && previous.complete, error: same ? previous.error : null, selectedSellKey: undefined, buyFilterLabel: ''};
+      });
+    };
     const showLocal = async () => {
       const epoch = ++localGeneration;
       try {
-        const rows = cards(await listLocalInstantCampaignData(owner));
+        const rows = cards(await listLocalInstantCampaignData(owner, page => {
+          if (active && epoch === localGeneration) appendInstantPage(cards(page));
+        }, controller.signal));
         if (!active || epoch !== localGeneration) return;
         setSnapshot(previous => {
           const sameSection = previous.owner === owner && previous.section === section;
@@ -94,6 +104,10 @@ export function useQualityCampaignList(owner: string | undefined, section: Campa
         const showWorking: NonNullable<Parameters<typeof listQualityCampaignData>[3]> = data => {
           if (!active || epoch !== generation || !data.rows.length) return;
           const incoming = cards(data.rows);
+          if (section === 'instant') {
+            appendInstantPage(incoming);
+            return;
+          }
           setSnapshot(previous => {
             const sameSection = previous.owner === owner && previous.section === section;
             const rows = new Map((sameSection ? previous.rows : []).map(row => [row.campaign.id, row]));
@@ -102,9 +116,7 @@ export function useQualityCampaignList(owner: string | undefined, section: Campa
               error: sameSection ? previous.error : null, selectedSellKey: data.selectedSellKey, buyFilterLabel: data.buyFilterLabel };
           });
         };
-        const data = section === 'quality'
-          ? await listQualityCampaignData(owner, section, controller.signal, showWorking)
-          : await listQualityCampaignData(owner, section, controller.signal);
+        const data = await listQualityCampaignData(owner, section, controller.signal, showWorking);
         if (active && epoch === generation) observedRepair = data.repair;
         if (active && epoch === generation) {
           const rows = cards(data.rows);

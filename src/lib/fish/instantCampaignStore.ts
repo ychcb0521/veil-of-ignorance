@@ -1,3 +1,4 @@
+import { instantCampaignPages } from './instantCampaignPages';
 import { supabase } from '@/integrations/supabase/client';
 import { INSTANT_CAMPAIGN_HEADER } from '@/lib/authGateway';
 import { runAccountSyncRequest } from '@/lib/accountSyncTransport';
@@ -243,34 +244,28 @@ export async function readLocalInstantCampaignSnapshots(owner: string) {
   return (await readInstantJobs(owner, job => !!job.snapshot)).map(job => job.snapshot!);
 }
 
-export async function listInstantCampaignSnapshots(owner: string, signal?: AbortSignal) {
+export async function listInstantCampaignSnapshots(owner: string, signal?: AbortSignal, onPage?: (rows: InstantCampaignSnapshot[]) => void) {
   let warning: string | undefined;
   const snapshots = new Map<string, InstantCampaignSnapshot>();
   let cacheChanged = false;
   try {
-    const pageSize = 250;
-    let after: string | undefined;
-    for (;;) {
-      const deadline = AbortSignal.timeout(CLOUD_READ_MS);
-      const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-      const query = table().select('key,value').eq('user_id', owner).lt('key', KEY_END)
-        .order('key').limit(pageSize).setHeader(INSTANT_CAMPAIGN_HEADER, '1');
-      const { data, error } = await (after ? query.gt('key', after) : query.gte('key', KEY_START)).abortSignal(requestSignal);
-      if (error) throw Error(error.message);
-      for (const row of data ?? []) {
+    for await (const page of instantCampaignPages(owner, KEY_START, KEY_END, 'value->sell->at', signal)) {
+      const batch: InstantCampaignSnapshot[] = [];
+      for (const row of page) {
         const snapshot = decodeSnapshot(row);
         if (!snapshot) {
           warning = '有即时交易云端记录无法读取，已显示其余存档。';
           continue;
         }
         snapshots.set(snapshot.id, snapshot);
+        batch.push(snapshot);
+      }
+      onPage?.(batch);
+      for (const snapshot of batch) {
+        signal?.throwIfAborted();
         try { if (await cacheRemote(owner, snapshot, false)) cacheChanged = true; }
         catch { warning = '云端战役已读取，本机暂时无法缓存。'; }
       }
-      if (!data || data.length < pageSize) break;
-      const last = (data.at(-1) as { key?: string } | undefined)?.key;
-      if (!last || last === after || !last.startsWith(KEY)) throw Error('即时交易分页游标无效');
-      after = last;
     }
   } catch (error) {
     if (signal?.aborted) throw error;

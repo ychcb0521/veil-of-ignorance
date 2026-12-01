@@ -1,3 +1,4 @@
+import { CAMPAIGN_BATCH, RECENT_CAMPAIGNS } from './instantCampaignPages';
 import { accountFeatureDefs } from '@/lib/featureSource';
 import { loadQualityStudy, prepareQualityCampaignRead } from './qualityStore';
 import { monitorCampaignRecordId } from './qualityMonitorCampaign';
@@ -74,12 +75,11 @@ function projectPendingTemplateSale(owner: string, sale: InstantCampaignInput) {
   return buildSettlingInstantCampaignData(owner, { ...sale, ...instantMonitorSize(sale.monitor, sale.instantPosition), entryPrice }, sale);
 }
 
-export async function listLocalInstantCampaignData(owner: string) {
-  const [jobs, live] = await Promise.all([readLocalInstantCampaignJobs(owner), readUsdtCampaigns(owner).catch(() => [])]);
+async function projectLocalInstantJobs(owner: string, jobs: Awaited<ReturnType<typeof readLocalInstantCampaignJobs>>) {
   const openJobs = jobs.filter(job => job.opened && !job.snapshot);
   const progress = await readInstantPositionProgress(owner, openJobs.map(job => job.input.recordId));
   const progressById = new Map(openJobs.map((job, index) => [job.input.id, progress[index]]));
-  const paper = jobs.flatMap(job => {
+  return jobs.flatMap(job => {
     if (job.snapshot) return [buildInstantCampaignData(owner, job.snapshot)];
     const saved = progressById.get(job.input.id);
     const position = job.opened;
@@ -92,14 +92,49 @@ export async function listLocalInstantCampaignData(owner: string) {
     if (!position || saved?.monitorResult?.status === 'closed') return [];
     return [buildOpenInstantCampaignData(owner, position, saved?.monitorResult, saved?.risk?.mirror, saved?.risk?.through, saved?.manual)];
   });
-  return mergeUsdtLiveCampaignRows([...paper, ...live.map(({ campaign }) => buildUsdtLiveCampaignData(owner, campaign))]);
+}
+
+export async function listLocalInstantCampaignData(owner: string, onPage?: (rows: QualityCampaignData[]) => void, signal?: AbortSignal) {
+  const [jobs, live] = await Promise.all([readLocalInstantCampaignJobs(owner), readUsdtCampaigns(owner).catch(() => [])]);
+  throwIfReadAborted(signal);
+  if (!onPage) {
+    const paper = await projectLocalInstantJobs(owner, jobs);
+    return mergeUsdtLiveCampaignRows([...paper, ...live.map(({campaign}) => buildUsdtLiveCampaignData(owner, campaign))]);
+  }
+
+  const candidates = [
+    ...jobs.map(job => ({job, at: job.snapshot?.sell.at ?? ('sell' in job.input ? job.input.sell.at : job.input.buyAt)})),
+    ...live.map(({campaign}) => ({campaign, at: campaign.openedAt})),
+  ].sort((a, b) => b.at - a.at);
+  const project = async (batch: typeof candidates) => {
+    const paper = await projectLocalInstantJobs(owner, batch.flatMap(item => 'job' in item ? [item.job] : []));
+    return [...paper, ...batch.flatMap(item => 'campaign' in item ? [buildUsdtLiveCampaignData(owner, item.campaign)] : [])];
+  };
+  const all: QualityCampaignData[] = [];
+  for (let start = 0; start < candidates.length;) {
+    const limit = start === 0 ? RECENT_CAMPAIGNS : CAMPAIGN_BATCH;
+    const batch = await project(candidates.slice(start, start + limit));
+    throwIfReadAborted(signal);
+    all.push(...batch);
+    onPage(mergeUsdtLiveCampaignRows(batch));
+    start += limit;
+    if (start < candidates.length) await new Promise(resolve => setTimeout(resolve, 0));
+    throwIfReadAborted(signal);
+  }
+  return mergeUsdtLiveCampaignRows(all);
 }
 
 export async function listQualityCampaignData(owner: string, section: 'sell' | 'detect' | 'quality' | 'instant' = 'quality',signal?:AbortSignal,
   onLocal?: (data: ReturnType<typeof listQualityCampaignDataFromStudy>) => void) {
   if (section === 'instant') {
-    const [{ snapshots, warning }, live] = await Promise.all([listInstantCampaignSnapshots(owner, signal),
-      listCloudUsdtCampaigns(owner, signal).catch(() => undefined)]);
+    const publish = (rows: QualityCampaignData[]) => {
+      if (rows.length && !signal?.aborted) onLocal?.({rows, selectedSellKey: undefined, buyFilterLabel: '', repair: undefined});
+    };
+    const [{ snapshots, warning }, live] = await Promise.all([
+      listInstantCampaignSnapshots(owner, signal, onLocal && (page => publish(page.map(row => buildInstantCampaignData(owner, row))))),
+      listCloudUsdtCampaigns(owner, signal, onLocal && (page => publish(page.map(row => buildUsdtLiveCampaignData(owner, row))))).catch(() => undefined),
+    ]);
+    throwIfReadAborted(signal);
     const closedIds = new Set(snapshots.map(snapshot => snapshot.id));
     const local = await listLocalInstantCampaignData(owner).catch(() => []);
     const rows = mergeUsdtLiveCampaignRows([...(live ?? []).map(campaign => buildUsdtLiveCampaignData(owner, campaign)),
