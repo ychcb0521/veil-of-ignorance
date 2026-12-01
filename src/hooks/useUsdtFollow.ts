@@ -1,3 +1,4 @@
+import type { UsdtOpenOrderSnapshot } from '@/lib/fish/usdtOpenOrders';
 import { recentMissedEntries } from '@/lib/fish/usdtMissedEntries';
 import { deviceRole } from '@/lib/fish/deviceRoles';
 import { watchMinuteBoundary } from '@/lib/fish/instantMinuteStream';
@@ -43,6 +44,7 @@ interface FollowState {
   startedAt: number;
   statuses: UsdtFollowStatus[];
   positionMirror?: 1;
+  openOrderMirror?: 1;
   campaignMirror?: 1;
   guardPlusAdditions?: 1;
   manualMonitor?: 1;
@@ -243,7 +245,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     commandPending.current = { kind: 'resume', revision: control.current.controlRevision };
     wake.current?.();
   }, []);
-  const readMirror = useCallback(async <T,>(content:Record<string,unknown>, signal:AbortSignal, timeout:number, safe = false):Promise<T> => {
+  const readMirror = useCallback(async <T,>(content:Record<string,unknown>, signal:AbortSignal, timeout:number, safe = false, ordersOnly = false):Promise<T> => {
     if (!owner || !token) throw Error('请先连接本机 U 本位执行端');
     const monitor = content.monitor as InstantMonitorSettings | undefined;
     if (wantsFeeMirror(monitor?.plan)) throw Error('手续费保本镜像需从新战役首仓开始使用');
@@ -251,8 +253,10 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       throw Error('该模板已启用真实波动率否决后的卖出设置，请先更新本机实盘执行器');
     if (monitor?.plan.addition?.marginRejectExit && control.current.marginRejectExit !== 1)
       throw Error('该模板已启用本金不足时的卖出设置，请先更新本机实盘执行器');
-    const response = await fetch(safe ? executionEndpoint : endpoint, {
-      method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Bearer '+token },
+    const auth = ordersOnly ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+      new TextEncoder().encode('veil-open-orders-v1:' + token))), byte => byte.toString(16).padStart(2, '0')).join('') : token;
+    const response = await fetch(ordersOnly ? 'http://127.0.0.1:47322/api/usdt-follow' : safe ? executionEndpoint : endpoint, {
+      method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Bearer '+auth },
       credentials:'omit', redirect:'error', signal:AbortSignal.any([signal,AbortSignal.timeout(timeout)]),
       body:JSON.stringify({...content,owner}),
     });
@@ -260,6 +264,12 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     if (!response.ok) throw Error(typeof payload?.error === 'string' ? payload.error : '本机执行端拒绝读取币安仓位');
     return payload as T;
   },[owner,token]);
+  const nativeOrders = state.owner === owner && state.data.openOrderMirror === 1;
+  const readOpenOrders = useCallback(async (signal: AbortSignal) => {
+    const data = await readMirror<UsdtOpenOrderSnapshot>({command:'open-orders'}, signal, 25_000, false, !nativeOrders);
+    if (!Array.isArray(data.orders) || !Number.isSafeInteger(data.observedAt)) throw Error('币安当前委托回报无效');
+    return data;
+  }, [readMirror, nativeOrders]);
   const readPositions=useCallback(async (signal:AbortSignal) => {
     const result=await readMirror<UsdtMirrorSnapshot>({command:'positions',withDetails:true},signal,25000);
     if(!Array.isArray(result.positions)||!Number.isSafeInteger(result.observedAt)) throw Error('币安持仓回报无效');
@@ -354,6 +364,6 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     return rows;
   }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
-  return { ...data, entryReports, missedEntries, owner, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readPositions, readPositionHistory, readCampaigns,
+  return { ...data, entryReports, missedEntries, owner, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readOpenOrders, readPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }

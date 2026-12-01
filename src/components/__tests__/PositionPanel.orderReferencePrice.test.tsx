@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { PositionPanel } from '@/components/PositionPanel';
 import type { PendingOrder } from '@/types/trading';
@@ -18,6 +18,9 @@ vi.mock('@/lib/journalApi', () => ({
   getJournalById: vi.fn(),
   syncTradeRecordCorrectionToJournals: vi.fn(async () => []),
 }));
+
+const { deskContext } = vi.hoisted(() => ({ deskContext: vi.fn() }));
+vi.mock('@/contexts/FishQualityContext', () => ({ useScreenedInstantPositions: deskContext }));
 
 /**
  * 「当前委托」里那一格币数，要按**这单会成交的价**折算。
@@ -53,6 +56,27 @@ function renderOrders(order: PendingOrder, price = MARKET) {
     />,
   );
 }
+
+it('切换交易盘仅显示该盘委托，回报未到时不显示零笔', async () => {
+  let finish!: (data: unknown) => void;
+  const read = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  deskContext.mockReturnValue({ usdtFollow: { connected: true, readOpenOrders: read } });
+  const props = { positionsMap:{}, ordersMap:{ NOMUSD:[coinOrder()] }, tradeHistory:[], priceMap:{ NOMUSD:MARKET },
+    activeSymbol:'NOMUSD', onClosePosition:vi.fn(), onCancelOrder:vi.fn(), activeTab:'pending', onTabChange:vi.fn() };
+  try {
+    const pane = render(<PositionPanel {...props} deskMode="live"/>);
+    expect(screen.getByText('当前委托(—)')).toBeInTheDocument();
+    expect(screen.queryByTestId('order-qty-coin')).toBeNull();
+    finish({observedAt:1, orders:[{id:'123',symbol:'ADAUSDT',source:'algo',type:'STOP_MARKET',side:'SELL',positionSide:'LONG',
+      status:'NEW',updatedAt:1,trigger:'0.14',closePosition:true}]});
+    await waitFor(() => expect(screen.getByText('ADAUSDT')).toBeInTheDocument());
+    expect(screen.getByText('当前委托(1)')).toBeInTheDocument();
+    pane.rerender(<PositionPanel {...props} deskMode="simulation"/>);
+    expect(screen.getByText('当前委托(1)')).toBeInTheDocument();
+    expect(screen.queryByText('ADAUSDT')).toBeNull();
+    expect(screen.getByTestId('order-qty-coin')).toBeInTheDocument();
+  } finally { deskContext.mockReset(); }
+});
 
 describe('当前委托的币数按挂单自己的价折算', () => {
   it('【回归】条件单按触发价：966.744006 NOM，不是市价折出来的 892.94', () => {

@@ -3,6 +3,9 @@ import { Link } from 'react-router-dom';
 import { formatBeijingTime } from '@/lib/timeFormat';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import { InstantPositionRow } from '@/components/InstantPositionRow';
+import { useOpenOrderMirror } from '@/hooks/useOpenOrderMirror';
+import { instantPendingConditions } from '@/lib/fish/instantPendingConditions';
+import { LiveOpenOrdersTable, PaperConditionsTable } from './OpenOrdersTable';
 import { UsdtLivePositionCard } from '@/components/UsdtLivePositionCard';
 import { usdtMirrorKey } from '@/lib/fish/usdtPositionMirror';
 import { instantPositionDisplay, instantPositionValuation, type InstantPositionFill } from '@/lib/fish/instantCampaign';
@@ -621,12 +624,19 @@ export function PositionPanel({
     return out;
   }, [positionsMap, tradeHistory]);
 
+  const liveDesk = deskMode === 'live';
+  const orderReader = liveDesk && instant?.usdtFollow?.connected ? instant.usdtFollow.readOpenOrders : undefined;
+  const orderMirror = useOpenOrderMirror(orderReader);
+  const paperConditions = useMemo(() => liveDesk ? [] : (instant?.positions ?? []).flatMap(position =>
+    instant?.manualPositions?.has(position.recordId) ? [] : instantPendingConditions(position,
+      instant?.monitorResults?.get(position.recordId), instant?.mirrorFills?.get(position.recordId))),
+    [liveDesk, instant?.positions, instant?.manualPositions, instant?.monitorResults, instant?.mirrorFills]);
   const allOrders: { symbol: string; order: PendingOrder }[] = [];
-  for (const [sym, orders] of Object.entries(ordersMap)) {
+  for (const [sym, orders] of (liveDesk ? [] : Object.entries(ordersMap))) {
     for (const o of orders) allOrders.push({ symbol: sym, order: o });
   }
   const instantOrderOwners = new Map<string, InstantPositionFill>();
-  for (const position of instant?.positions ?? []) {
+  for (const position of liveDesk ? [] : instant?.positions ?? []) {
     const manual = instant?.manualPositions?.get(position.recordId);
     if (!manual?.orders) continue;
     const held = instantPositionValuation(position, instant?.monitorResults?.get(position.recordId),
@@ -735,7 +745,7 @@ export function PositionPanel({
   const positionHistoryCount = tradeRecords.length + (paperHistory?.length ?? 0);
   const TABS = [
     { key: 'positions', label: '仓位', count: mergedPositions.length + instantPositions.length + livePositions.length, showCount: true },
-    { key: 'pending', label: '当前委托', count: allOrders.length, showCount: true },
+    { key: 'pending', label: '当前委托', count: liveDesk ? orderMirror.issue ? '—' : orderMirror.snapshot?.orders.length ?? '—' : allOrders.length + paperConditions.length, showCount: true },
     { key: 'history', label: '历史委托', count: 0, showCount: false },
     { key: 'trades', label: '历史成交', count: tradeRecords.length, showCount: true },
     { key: 'funding', label: '资金流水', count: fundingRecords.length, showCount: true },
@@ -832,6 +842,8 @@ export function PositionPanel({
           })}
         </div>
         <div className="flex shrink-0 items-center gap-3 pl-3">
+          {activeTab === 'pending' && orderReader && <button type="button" className="text-xs text-muted-foreground hover:text-foreground"
+            onClick={orderMirror.retry}>同步实盘委托</button>}
           {activeTab === 'positions' && (
             <>
               {live && <button type="button" onClick={live.retryPositions}
@@ -1086,8 +1098,16 @@ export function PositionPanel({
         {/* ===== PENDING ORDERS ===== */}
         {activeTab === 'pending' && (
           <div className="flex-1 overflow-y-auto overflow-x-auto scrollbar-pro min-h-0">
-            {allOrders.length === 0 ? (
-              <div className="px-4 py-20 text-center text-xs text-gray-500 dark:text-[#848e9c]">暂无委托</div>
+            {liveDesk && <>
+              {orderMirror.issue && <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{orderMirror.issue}
+                {orderMirror.snapshot && ' · 上次同步 ' + formatBeijingTime(orderMirror.snapshot.observedAt)}</p>}
+              {orderMirror.snapshot?.orders.length ? <LiveOpenOrdersTable orders={orderMirror.snapshot.orders}/> :
+                <p className="py-20 text-center text-xs text-muted-foreground">{!orderReader ? '等待连接本机实盘执行器'
+                  : orderMirror.issue ? '当前委托待核实' : orderMirror.snapshot ? '币安暂无当前委托' : '正在同步币安当前委托'}</p>}
+            </>}
+            {!liveDesk && paperConditions.length > 0 && <PaperConditionsTable rows={paperConditions}/>}
+            {!liveDesk && (allOrders.length === 0 ? (
+              paperConditions.length === 0 && <div className="px-4 py-20 text-center text-xs text-gray-500 dark:text-[#848e9c]">暂无委托</div>
             ) : (
               <table className="w-full text-[11px] font-mono tabular-nums">
                 <thead className="sticky top-0 bg-white dark:bg-[#1e2329] z-10">
@@ -1263,7 +1283,7 @@ export function PositionPanel({
                   })}
                 </tbody>
               </table>
-            )}
+            ))}
           </div>
         )}
 

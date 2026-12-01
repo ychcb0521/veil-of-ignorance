@@ -1,3 +1,4 @@
+import { createOpenOrderReader } from './usdt-open-orders.ts';
 import { createUsdtPositionReader } from './usdt-position-reader.ts';
 import { loadUsdtCredentials, readUsdtConfig, usdtRuntime, lockUsdtDirectory } from './usdt-executor-context.ts';
 import { createUsdtHandoffService } from './usdt-handoff-service.ts';
@@ -99,6 +100,40 @@ function manualMonitor(value: InstantMonitorSettings) {
   return value;
 }
 
+function pairedServer(owner: string, token: string, allowedOrigin: string,
+  handle: (content: Awaited<ReturnType<typeof jsonBody>>, req: IncomingMessage, res: ServerResponse) => Promise<void>) {
+  const tokenDigest = digest(token);
+  const server = createServer({ maxHeaderSize: 4000, requestTimeout: 10_000, headersTimeout: 6000 }, (req, res) => {
+    const work = async () => {
+      if (req.headers.origin !== allowedOrigin ||
+          req.headers.host !== '127.0.0.1:' + (server.address() as { port: number }).port ||
+          (req.url !== '/api/usdt-follow' && req.url !== USDT_EXECUTION_PATH)) {
+        json(res, 403, { error: '本机执行端只接受配对页面' });
+        return;
+      }
+      res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+      res.setHeader('Vary', 'Origin');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, { 'Access-Control-Allow-Methods': 'POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' }).end();
+        return;
+      }
+      if (req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json') ||
+          !timingSafeEqual(tokenDigest, digest(req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : ''))) {
+        json(res, 401, { error: '本机配对码无效' });
+        return;
+      }
+      const content = await jsonBody(req);
+      if (content.owner !== owner) return json(res, 403, { error: '本机执行端绑定了另一个无知之幕账号' });
+      await handle(content, req, res);
+    };
+    void work().catch(error => {
+      if (!res.headersSent) json(res, 400, { error: error instanceof SyntaxError ? '本机请求格式无效' : error instanceof Error ? error.message : '本机执行端拒绝请求' });
+    });
+  });
+  return server;
+}
+
 export function serveUsdtFollower({
   owner, token, exchange, store, mode, startedAt, positionReader, campaignReader, managedClock, positionRequest,
   allowedOrigin = origin, port = dashPort, statusFile, handoff,
@@ -129,35 +164,15 @@ export function serveUsdtFollower({
     await controls.beforeOpening(symbol);
   }, managedClock);
   void handoff?.begin(follower);
-  const tokenDigest = digest(token);
+  const readOrders = positionRequest && createOpenOrderReader(positionRequest);
   const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
     feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
-    ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
+    ...(readOrders ? { openOrderMirror: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),
     ...(desk ? { orderDesk: 1 } : {}), ...(handoff ? { handoff: handoff.describe() } : {}) });
-  const server = createServer({ maxHeaderSize: 4000, requestTimeout: 10_000, headersTimeout: 6000 }, (req, res) => {
-    const work = async () => {
-      if (req.headers.origin !== allowedOrigin ||
-          req.headers.host !== '127.0.0.1:' + (server.address() as { port: number }).port ||
-          (req.url !== '/api/usdt-follow' && req.url !== USDT_EXECUTION_PATH)) {
-        json(res, 403, { error: '本机执行端只接受配对页面' });
-        return;
-      }
-      res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
-      res.setHeader('Vary', 'Origin');
-      if (req.method === 'OPTIONS') {
-        res.writeHead(204, { 'Access-Control-Allow-Methods': 'POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' }).end();
-        return;
-      }
-      if (req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json') ||
-          !timingSafeEqual(tokenDigest, digest(req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : ''))) {
-        json(res, 401, { error: '本机配对码无效' });
-        return;
-      }
-      const content = await jsonBody(req);
-      if (content.owner !== owner) return json(res, 403, { error: '本机执行端绑定了另一个无知之幕账号' });
+  const server = pairedServer(owner, token, allowedOrigin, async (content, req, res) => {
+      if (content.command === 'open-orders' && readOrders) return json(res, 200, await readOrders());
       if (content.command === 'status') return json(res, 200, snapshot());
       if (handoff && ['handoff-freeze','handoff-export','handoff-resume','handoff-cancellation','handoff-initialize','handoff-request'].includes(content.command))
         return json(res, 200, await handoff.command(content, follower));
@@ -259,10 +274,6 @@ export function serveUsdtFollower({
       } else follower.ingest(campaigns);
       json(res, 200, snapshot());
       void follower.tick();
-    };
-    void work().catch(error => {
-      if (!res.headersSent) json(res, 400, { error: error instanceof SyntaxError ? '本机请求格式无效' : error instanceof Error ? error.message : '本机执行端拒绝请求' });
-    });
   });
   let nextCleanup = 0;
   const timer = setInterval(() => {
@@ -300,6 +311,19 @@ async function main() {
     const account = createHash('sha256').update(verified.id).digest('hex');
     credentials.secret.fill(0);
     console.log(JSON.stringify({ connected: true, market: 'USDT-M', mode: verified.mode, account }));
+    return;
+  }
+  if (process.argv.includes('--orders-only')) {
+    const config = readUsdtConfig(directory);
+    if (config.account !== createHash('sha256').update(verified.id).digest('hex')) throw Error('只读委托账户与配对账户不符');
+    const readOrders = createOpenOrderReader(request);
+    const readToken = digest('veil-open-orders-v1:' + config.token).toString('hex');
+    const mirror = pairedServer(config.owner, readToken, origin, async (content, _, res) => {
+      if (content.command !== 'open-orders') return json(res, 400, { error: '此接口仅支持查询当前委托' });
+      json(res, 200, await readOrders());
+    });
+    process.once('exit', () => credentials.secret.fill(0));
+    mirror.listen(47322, '127.0.0.1');
     return;
   }
   if (!live) {
