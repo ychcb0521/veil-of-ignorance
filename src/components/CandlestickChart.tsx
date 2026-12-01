@@ -259,6 +259,7 @@ export interface AnalysisDraggableVerticalLine {
 }
 
 interface Props {
+  layoutControls?: React.ReactNode;
   data: KlineData[];
   symbol: string;
   /** Changes when the host switches viewport/layout so native panes can reflow after CSS settles. */
@@ -519,6 +520,7 @@ export function hashTimeAxis(count: number, timeAt: (index: number) => number): 
 }
 
 function CandlestickChartComponent({
+  layoutControls,
   data,
   symbol,
   viewportRevision,
@@ -2423,7 +2425,7 @@ function CandlestickChartComponent({
             }`}
           >
             <BarChart3 className="w-3.5 h-3.5" />
-            <span>指标</span>
+            <span className="chart-action-label">指标</span>
             {indicators.length > 0 && <span aria-hidden className="rounded bg-muted px-1 font-mono text-[10px] text-muted-foreground">{indicators.length}</span>}
           </button>
 
@@ -2471,6 +2473,7 @@ function CandlestickChartComponent({
             onIndicatorsChange={setIndicators}
           />
         </div>
+        {layoutControls}
       </ChartReadout>
       {/* Chart area with toolbar */}
       <div className="flex-1 min-h-0 relative overflow-hidden">
@@ -2524,6 +2527,7 @@ function areChartPropsEqual(prev: Props, next: Props) {
 
   return (
     sameDataShape &&
+    prev.layoutControls === next.layoutControls &&
     prev.symbol === next.symbol &&
     prev.viewportRevision === next.viewportRevision &&
     prev.accelerationClock === next.accelerationClock &&

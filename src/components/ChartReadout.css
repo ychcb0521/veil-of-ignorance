@@ -1,4 +1,5 @@
 .chart-readout { container-type: inline-size; }
+.chart-readout:has([data-chart-layout-controls]) { position: relative; z-index: 21; }
 .chart-quote-button {
   container-type: inline-size;
   flex: 1 1 0%;
@@ -33,3 +34,11 @@
 @container (max-width: 185px) { .chart-quote-line > b { display: none; } .chart-quote-line { gap: 4px; } }
 
 @container (max-width: 360px) { .chart-action-label { display: none; } }
+
+@container (max-width: 280px) {
+  .chart-readout-toolbar { padding-inline: 2px; gap: 2px; overflow-x: auto; }
+  .chart-readout-toolbar .chart-quote-button { min-width: 16px; }
+  .chart-readout-toolbar button[aria-label="指标"],
+  .chart-readout-toolbar button[aria-label="挂单"],
+  .chart-readout-toolbar button[aria-label="标记"] { padding-inline: 3px; }
+}

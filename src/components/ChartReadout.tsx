@@ -99,7 +99,7 @@ export const ChartReadout = forwardRef<ChartReadoutHandle, Props>(function Chart
   const field = ([key, value]: string[]) => <span className="chart-quote-field" key={key} data-field={key}><span>{key}</span><b>{value}</b></span>;
 
   return <div className="chart-readout flex min-h-[30px] max-h-[50%] shrink-0 flex-col border-b border-border/70 bg-card">
-    <div className="flex min-w-0 shrink-0 items-center justify-between gap-1 px-2">
+    <div className="chart-readout-toolbar flex min-w-0 shrink-0 items-center justify-between gap-1 px-2">
       <button type="button" className="chart-quote-button" aria-label="行情与指标读数" aria-expanded={expanded}
         aria-controls={panelId} onClick={onToggle} title={expanded ? '收起读数' : '展开行情与指标读数'}>
         <span className="chart-quote-line">

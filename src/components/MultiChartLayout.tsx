@@ -1,5 +1,5 @@
 import { fetchSignalMarketKlines } from '@/lib/turingCupMarketData';
-import { useState, useCallback, useEffect, useRef, type MutableRefObject } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef, type MutableRefObject } from "react";
 import type { ChartImperativeApi } from "./CandlestickChart";
 import { CandlestickChart } from "./CandlestickChart";
 import { TimeframeSelector } from "./TimeframeSelector";
@@ -216,6 +216,35 @@ export function MultiChartLayout({
     return () => window.removeEventListener("keydown", onKey);
   }, [isFullscreen, updateFullscreen]);
 
+  const layoutControls = useMemo(() => (
+    <div role="group" aria-label="视图布局" data-chart-layout-controls
+      className="flex shrink-0 items-center border-l border-border/60 pl-1">
+      {[
+        { mode: "1x1" as LayoutMode, icon: <Square className="w-3 h-3" />, label: "单图" },
+        { mode: "1x2" as LayoutMode, icon: <Columns className="w-3 h-3" />, label: "双图" },
+        { mode: "2x2" as LayoutMode, icon: <LayoutGrid className="w-3 h-3" />, label: "四图" },
+      ].map((opt) => (
+        <button
+          key={opt.mode}
+          onClick={() => setLayout(opt.mode)}
+          title={opt.label}
+          className={`p-1 rounded transition-colors ${layout === opt.mode ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}
+        >
+          {opt.icon}
+        </button>
+      ))}
+      <button
+        type="button"
+        onClick={() => updateFullscreen(!isFullscreen)}
+        title={isFullscreen ? "退出全屏 (Esc)" : "全屏"}
+        aria-pressed={isFullscreen}
+        className="p-1 rounded transition-colors text-muted-foreground hover:text-foreground hover:bg-accent/50"
+      >
+        {isFullscreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+      </button>
+    </div>
+  ), [layout, isFullscreen, updateFullscreen]);
+
   return (
     <div
       data-chart-layout-root
@@ -225,64 +254,26 @@ export function MultiChartLayout({
           : "isolate h-full flex flex-col relative"
       }
     >
-      <div
-        data-chart-layout-controls
-        className={`relative z-30 my-0.5 mr-2 flex shrink-0 flex-wrap items-center justify-end self-end ${
-          isFullscreen
-            ? "gap-2"
-            : "gap-0.5 rounded border border-border/50 bg-card/90 px-1 py-0.5"
-        }`}
-      >
-        {isFullscreen && onMainIntervalChange && (
-          <div
-            role="group"
-            aria-label="周期选择"
-            className="flex items-center gap-1 rounded-md border border-border/70 bg-card/95 p-1 shadow-sm"
-          >
-            <span className="flex h-6 items-center gap-1 border-r border-border/60 px-1.5 text-[10px] font-medium text-muted-foreground">
-              <Clock3 className="h-3 w-3" />
-              周期
-            </span>
-            <TimeframeSelector interval={mainInterval} onIntervalChange={onMainIntervalChange} />
-          </div>
-        )}
-        {isFullscreen && onSetSpeed && (
-          <FullscreenSpeedSelector speed={speed} onSetSpeed={onSetSpeed} />
-        )}
-        <div
-          role="group"
-          aria-label="视图布局"
-          className={`flex items-center ${
-            isFullscreen
-              ? "rounded-md border border-border/70 bg-card/95 p-1 shadow-sm"
-              : ""
-          }`}
-        >
-          {[
-            { mode: "1x1" as LayoutMode, icon: <Square className="w-3 h-3" />, label: "单图" },
-            { mode: "1x2" as LayoutMode, icon: <Columns className="w-3 h-3" />, label: "双图" },
-            { mode: "2x2" as LayoutMode, icon: <LayoutGrid className="w-3 h-3" />, label: "四图" },
-          ].map((opt) => (
-            <button
-              key={opt.mode}
-              onClick={() => setLayout(opt.mode)}
-              title={opt.label}
-              className={`p-1 rounded transition-colors ${layout === opt.mode ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}
+      {isFullscreen && (onMainIntervalChange || onSetSpeed) && (
+        <div className="relative z-30 my-0.5 mr-2 flex shrink-0 flex-wrap items-center justify-end gap-2">
+          {onMainIntervalChange && (
+            <div
+              role="group"
+              aria-label="周期选择"
+              className="flex items-center gap-1 rounded-md border border-border/70 bg-card/95 p-1 shadow-sm"
             >
-              {opt.icon}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => updateFullscreen(!isFullscreen)}
-            title={isFullscreen ? "退出全屏 (Esc)" : "全屏"}
-            aria-pressed={isFullscreen}
-            className="p-1 rounded transition-colors text-muted-foreground hover:text-foreground hover:bg-accent/50"
-          >
-            {isFullscreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-          </button>
+              <span className="flex h-6 items-center gap-1 border-r border-border/60 px-1.5 text-[10px] font-medium text-muted-foreground">
+                <Clock3 className="h-3 w-3" />
+                周期
+              </span>
+              <TimeframeSelector interval={mainInterval} onIntervalChange={onMainIntervalChange} />
+            </div>
+          )}
+          {onSetSpeed && (
+            <FullscreenSpeedSelector speed={speed} onSetSpeed={onSetSpeed} />
+          )}
         </div>
-      </div>
+      )}
 
       {isRunning && mainData.length === 0 && (
         <div className="absolute inset-x-0 bottom-0 top-12 z-20 flex items-center justify-center bg-background/95" data-testid="chart-data-recovery">
@@ -297,6 +288,7 @@ export function MultiChartLayout({
         <div className="flex-1 min-h-0">
           <CandlestickChart
             key={mainChartIdentity}
+            layoutControls={layoutControls}
             data={mainData}
             symbol={`${mainSymbol} ${mainInterval}`}
             accelerationClock={accelerationClock || undefined}
@@ -321,6 +313,7 @@ export function MultiChartLayout({
           <div className="bg-background min-h-0 overflow-hidden">
             <CandlestickChart
               key={mainChartIdentity}
+              layoutControls={layoutControls}
               data={mainData}
               symbol={`${mainSymbol} ${mainInterval}`}
               accelerationClock={accelerationClock || undefined}
@@ -373,6 +366,7 @@ export function MultiChartLayout({
           <div className="bg-background min-h-0 overflow-hidden">
             <CandlestickChart
               key={mainChartIdentity}
+              layoutControls={layoutControls}
               data={mainData}
               symbol={`${mainSymbol} ${mainInterval}`}
               accelerationClock={accelerationClock || undefined}

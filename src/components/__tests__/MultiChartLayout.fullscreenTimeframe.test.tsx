@@ -4,11 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MultiChartLayout } from "@/components/MultiChartLayout";
 
 vi.mock("@/components/CandlestickChart", () => ({
-  CandlestickChart: ({ viewportRevision }: { viewportRevision?: string | number }) => (
+  CandlestickChart: ({ viewportRevision, layoutControls }: { viewportRevision?: string | number; layoutControls?: React.ReactNode }) => (
     <div
       data-testid="candlestick-chart"
       data-viewport-revision={String(viewportRevision)}
-    />
+    >{layoutControls}</div>
   ),
 }));
 
