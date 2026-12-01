@@ -174,6 +174,7 @@ export interface IndicatorConfig {
   guardVersion?: Dbl5GuardVersion;
   /** 【用户要求】副图均线 avg(·, N) 的时长 N（小时）：BSS、DSP 的 a 副图用；没写 = 24。 */
   avgHours?: number;
+  returnWeight?: number;
   /** 自制区副图独立可见性：原值与 avg2 默认显示，普通 avg 默认隐藏。 */
   showRaw?: boolean;
   showAverage?: boolean;

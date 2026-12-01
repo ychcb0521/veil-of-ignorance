@@ -188,6 +188,9 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
 
   // --- Trend Strength ---
   { id: 'ADX', nameZh: 'ADX 平均趋向指数', nameEn: 'ADX', isOverlay: false, defaultPeriod: 14, periodUnit: '根', color: '#7C3AED', category: 'custom', avgDefault: AVG_DEFAULT_HOURS, avgHint: '普通均值和分段加权均值的总回看时长（小时）' },
+  { id: 'ADX_SIGNED_RETURN', nameZh: 'ADX-自制', nameEn: 'Signed ADX with Return', isOverlay: false,
+    defaultPeriod: 14, periodUnit: '根', color: '#0ECB81', category: 'custom', rawOnly: true,
+    periodHint: '方向平滑与收盘涨跌幅共用的 K 线根数', description: '带符号的 Wilder 方向分 + 涨跌幅权重 × 最近 N 根收盘涨跌幅（按百分数）。' },
   { id: 'AROON',  nameZh: '阿隆指标',                nameEn: 'Aroon',                       isOverlay: false, defaultPeriod: 25, color: '#06B6D4', category: 'trend' },
   { id: 'VORTEX', nameZh: '旋涡指标',                nameEn: 'Vortex Indicator',            isOverlay: false, defaultPeriod: 14, color: '#D946EF', category: 'trend' },
   { id: 'TII',    nameZh: '趋势强度指数',            nameEn: 'Trend Intensity Index',       isOverlay: false, defaultPeriod: 30, color: '#34D399', category: 'trend' },
@@ -425,7 +428,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
     const mbi2Feature=item.id==='MBI2'?'mbi2':item.id==='MBI2_BEAR'?'mbi2-bear':null;
     const mbi2Auto=!!mbi2Feature&&definitions.find(d=>d.id===mbi2Feature)?.MBI2_T_HOURS==null;
     const defaultPeriod = mbi2Auto?25*mbi2ChartMinutes/60:research ? researchDefaultPeriod(research) : legacyDef ? chartFeaturePeriod(legacyDef, item.defaultPeriod) : item.defaultPeriod;
-    onIndicatorsChange([...kept, { type: item.id, period: replaced?.period ?? defaultPeriod, ...(['MBI2','MBI2_BEAR'].includes(item.id)?{mbi2AutoHours:mbi2Auto}:{}), ...(avgHours == null ? {} : { avgHours }), ...(zscore ? { zscore } : {}), ...(guardVersion ? {guardVersion} : {}), color: item.color, enabled: true }]);
+    onIndicatorsChange([...kept, { type: item.id, ...(item.id === 'ADX_SIGNED_RETURN' ? {returnWeight: replaced?.returnWeight ?? 10} : {}), period: replaced?.period ?? defaultPeriod, ...(['MBI2','MBI2_BEAR'].includes(item.id)?{mbi2AutoHours:mbi2Auto}:{}), ...(avgHours == null ? {} : { avgHours }), ...(zscore ? { zscore } : {}), ...(guardVersion ? {guardVersion} : {}), color: item.color, enabled: true }]);
   };
 
   const updateGuardVersion = (item: IndicatorCatalogItem, guardVersion?: Dbl5GuardVersion) => {
@@ -444,6 +447,9 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
 
   const updatePeriod = (id: string, period: number) => {
     onIndicatorsChange(indicators.map(i => i.type === id ? { ...i, period, ...(['MBI2','MBI2_BEAR'].includes(id)?{mbi2AutoHours:false}:{}) } : i));
+  };
+  const updateReturnWeight = (id: string, returnWeight: number) => {
+    onIndicatorsChange(indicators.map(i => i.type === id ? { ...i, returnWeight } : i));
   };
   const updateAvgHours = (id: string, avgHours: number) => {
     onIndicatorsChange(indicators.map(i => i.type === id ? { ...i, avgHours } : i));
@@ -555,7 +561,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
               主图叠加 · Overlays ({overlays.length})
             </div>
             {overlays.map(item => (
-              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />
+              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />
             ))}
           </>
         )}
@@ -566,7 +572,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
               <div className="text-[11px] font-semibold text-foreground">{group.title} <span className="text-muted-foreground">({group.items.length})</span></div>
               <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground" title={'detail' in group ? group.detail : group.note}>{group.note}</p>
             </div>
-            {group.items.map(item => <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />)}
+            {group.items.map(item => <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />)}
           </section>
         ))}
         {!customGroups && INDICATOR_CATALOG?.length > 0 && oscillators.length > 0 && (
@@ -575,7 +581,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
               副图指标 · Sub-pane ({oscillators.length})
             </div>
             {oscillators.map(item => (
-              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />
+              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />
             ))}
           </>
         )}
@@ -602,11 +608,12 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
   indicators: IndicatorConfig[];
   onToggle: (item: IndicatorCatalogItem) => void;
   onUpdatePeriod: (id: string, period: number) => void;
+  onUpdateReturnWeight: (id: string, weight: number) => void;
   onUpdateAvgHours: (id: string, avgHours: number) => void;
   onToggleZ: (id: string) => void;
   onTogglePane: (id: string, visibility: CustomPaneVisibility) => void;
   onUpdateGuardVersion: (item: IndicatorCatalogItem, version?: Dbl5GuardVersion) => void;
-}>(function IndicatorRow({ item, indicators, onToggle, onUpdatePeriod, onUpdateAvgHours, onToggleZ, onTogglePane, onUpdateGuardVersion }, ref) {
+}>(function IndicatorRow({ item, indicators, onToggle, onUpdatePeriod, onUpdateAvgHours, onUpdateReturnWeight, onToggleZ, onTogglePane, onUpdateGuardVersion }, ref) {
   const active = indicators.find(i => i.type === item.id);
   const supported = isSupported(item.id);
   const custom = item.category === 'custom';
@@ -675,6 +682,13 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
               label={`${item.nameZh} 参数`}
             />}
             {!item.fixedPeriod&&item.periodUnit && <span className="-ml-1 text-[10px] text-muted-foreground">{item.periodUnit}</span>}
+            {item.id === 'ADX_SIGNED_RETURN' && <>
+              <span className="text-[10px] text-muted-foreground">涨跌幅权重</span>
+              <ParamInput value={active.returnWeight ?? 10} label="ADX-自制 涨跌幅权重"
+                title="区间每涨跌 1% 对应的加减分，可设为 0"
+                parse={raw => raw.trim() && Number.isFinite(Number(raw)) && Number(raw) >= 0 ? Number(raw) : null}
+                onCommit={weight => onUpdateReturnWeight(item.id, weight)} />
+            </>}
             {(item.avgDefault != null || AVG_HIGHLIGHT_SPECS.some(spec => spec.id === item.id)) && (
               <>
                 <span className="ml-0.5 text-[10px] text-muted-foreground" title={item.avgHint}>avg</span>

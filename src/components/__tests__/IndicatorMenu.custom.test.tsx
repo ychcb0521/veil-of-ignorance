@@ -74,6 +74,41 @@ describe('自制区的十个特征值', () => {
       }
     }
   });
+  it('edits signed ADX independently and scores the return in percentage points', () => {
+    const original = {type:'ADX', period:14, enabled:true};
+    const change = vi.fn();
+    const renderMenu = (configs: IndicatorConfig[]) =>
+      <IndicatorMenu open indicators={configs} onClose={()=>{}} onIndicatorsChange={change}/>;
+    const view = render(renderMenu([original]));
+    fireEvent.click(within(screen.getByRole('region', {name:'趋势强度'})).getByText('ADX-自制'));
+    const configs = change.mock.lastCall![0];
+    expect(configs).toMatchObject([original, {type:'ADX_SIGNED_RETURN', period:14, returnWeight:10}]);
+    view.rerender(renderMenu(configs));
+    fireEvent.change(screen.getByLabelText('ADX-自制 参数'), {target:{value:'3'}});
+    const updated = change.mock.lastCall![0];
+    view.rerender(renderMenu(updated));
+    fireEvent.change(screen.getByLabelText('ADX-自制 涨跌幅权重'), {target:{value:'2.5'}});
+    const [standard, signed] = change.mock.lastCall![0];
+    expect(standard).toEqual(original);
+    const key = CUSTOM_INDICATOR_MAP[signed.type];
+    const chart = registered.get(key);
+    expect(indicatorCalcParams(key,signed)).toEqual([3,2.5]);
+    const bars = [[100,96,99],[102,97,101],[103,94,96],[102,95,100],[94,91,92],[93,89,90],[92,87,88]]
+      .map(([high,low,close])=>({high,low,close}));
+    const run = (weight:number) => chart.calc(bars,{calcParams:[3,weight]});
+    const raw = run(0);
+    expect(raw.slice(0,5)).toEqual(Array.from({length:5},()=>({})));
+    expect(raw[5].value).toBeCloseTo(-52.60997067,7);
+    expect(run(10)[6].value).toBeCloseTo(-62.41413775 - 120,7);
+    expect(run(2.5)[6].value).toBeCloseTo(raw[6].value - 30,8);
+    const rising = bars.map((_,i)=>({high:101+i,low:99+i,close:100+i}));
+    expect(chart.calc(rising,{calcParams:[3,10]})[6].value).toBeCloseTo(100+1000*(106/103-1),8);
+    expect(chart.calc(bars.map(()=>bars[0]),{calcParams:[3,10]})[6].value).toBe(0);
+    const color = (value:number)=>chart.figures[0].styles({current:{indicatorData:{value}}}).color;
+    expect(color(10)).toContain('14,203,129');
+    expect(color(-10)).toContain('246,70,93');
+    expect(color(0)).toContain('132,142,156');
+  });
   it('adds the single-line ADX from the trend strength group', () => {
     const change = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={()=>{}} onIndicatorsChange={change}/>);
@@ -163,7 +198,7 @@ describe('自制区的十个特征值', () => {
     expect(within(group).getByText('5m · 定义参数')).toBeInTheDocument();expect(registered.has('SBS5M_CUSTOM')).toBe(true);
   });
   it('按 Deep dig 图示的顺序集中列出十项，均可添加；成交量分类不再混入这些特征值', () => {
-    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', ...ids]);
+    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', ...ids]);
     const changed = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={() => {}} onIndicatorsChange={changed} />);
     expect(screen.getByRole('button', { name: '自制区' })).toHaveAttribute('aria-pressed', 'true');
