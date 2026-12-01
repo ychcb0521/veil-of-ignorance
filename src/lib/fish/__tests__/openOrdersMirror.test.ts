@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { createOpenOrderReader } from '../../../../scripts/usdt-open-orders';
+import { changeOpenOrder, createOpenOrderReader } from '../../../../scripts/usdt-open-orders';
 import { instantPendingConditions } from '../instantPendingConditions';
 import type { InstantPositionFill } from '../instantCampaign';
 import type { QualityResult } from '../quality';
@@ -33,4 +33,24 @@ it('projects the active simulated mirror and stop, then switches to the after-mi
   const result = {endTime:200,mirrorFill:{at:190,atOpen:true,price:2.1,fraction:.4,gainPct:5}} as QualityResult;
   expect(instantPendingConditions(position,result)).toMatchObject([{price:1.94,quantity:30}]);
   expect(instantPendingConditions(position,{...result,status:'closed'})).toEqual([]);
+});
+
+it('amends only the selected limit order and rejects a stale revision before a write', async () => {
+  const order = {source:'regular' as const, symbol:'ABCUSDT', id:'9007199254740993888', type:'LIMIT', side:'SELL' as const, updatedAt:22};
+  const row = {...order, orderId:order.id, updateTime:22, origQty:'10', executedQty:'2', status:'PARTIALLY_FILLED'};
+  const request = vi.fn().mockResolvedValue(row);
+  const action = {kind:'limit' as const, quantity:'6', price:'1.0370'};
+  await changeOpenOrder(request,{ order, action });
+  expect(request.mock.calls[1]).toEqual(['PUT','/fapi/v1/order',{symbol:order.symbol,orderId:order.id,side:'SELL',quantity:'6',price:'1.0370'}]);
+  request.mockClear().mockResolvedValue({...row, updateTime:23});
+  await expect(changeOpenOrder(request,{ order, action })).rejects.toThrow('已变化');
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('cancels just the verified algo id and checks the exchange acknowledgement', async () => {
+  const order = {source:'algo' as const, symbol:'ABCUSDT', id:'321', type:'STOP_MARKET', side:'SELL' as const, updatedAt:22};
+  const request = vi.fn().mockResolvedValueOnce({...order, algoId:order.id, orderType:order.type, algoStatus:'NEW',updateTime:22})
+    .mockResolvedValueOnce({algoId:'999',code:'200'});
+  await expect(changeOpenOrder(request,{order,action:{kind:'cancel'}})).rejects.toThrow('待核实');
+  expect(request.mock.calls[1]).toEqual(['DELETE','/fapi/v1/algoOrder',{algoId:'321'}]);
 });

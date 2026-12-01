@@ -15,6 +15,14 @@ export interface UsdtOpenOrder {
   executed?: string;
   closePosition: boolean;
   reduceOnly: boolean;
+  takeProfit?: string;
+  stopLoss?: string;
+  timeInForce?: string;
+  createdAt?: number;
   updatedAt: number;
+}
+export interface UsdtOpenOrderChange {
+  order: Pick<UsdtOpenOrder, 'source' | 'symbol' | 'id' | 'updatedAt' | 'type' | 'side'>;
+  action: { kind: 'cancel' } | { kind: 'limit'; price: string; quantity: string };
 }
 export interface UsdtOpenOrderSnapshot { observedAt: number; orders: UsdtOpenOrder[] }

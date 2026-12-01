@@ -76,12 +76,13 @@ export function formatQuantity(units: number, step: string) {
 }
 
 type Json = any;
-export type UsdtRequest = (method: 'GET' | 'POST' | 'DELETE', path: string, params?: Record<string, string>) => Promise<Json>;
+export type UsdtRequest = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, params?: Record<string, string>) => Promise<Json>;
 export function createUsdtRequest(credentials: { apiKey: string; secret: Buffer }, fetcher: typeof fetch = fetch, authorizeWrite?: () => void): UsdtRequest {
   const clocks = new Map<string, { offset: number; sampled: number }>();
   const send = async (method: Parameters<UsdtRequest>[0], path: string, params: Record<string, string>) => {
     const base = path.startsWith('/fapi/') ? futures : spot;
     if (!/^\/(?:fapi|sapi|api)\/v\d+\/(?:[a-zA-Z]+\/)*[a-zA-Z0-9]+$/.test(path)
+      || method === 'PUT' && path !== '/fapi/v1/order'
       || method === 'POST' && !tradingPaths.has(path) || method === 'DELETE' && path !== '/fapi/v1/algoOrder' && path !== '/fapi/v1/order')
       throw Error('币安签名请求路径无效');
     const signal = AbortSignal.timeout(10_000);

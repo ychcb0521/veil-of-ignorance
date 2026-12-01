@@ -1,4 +1,4 @@
-import type { UsdtOpenOrderSnapshot } from '@/lib/fish/usdtOpenOrders';
+import type { UsdtOpenOrderChange, UsdtOpenOrderSnapshot } from '@/lib/fish/usdtOpenOrders';
 import { recentMissedEntries } from '@/lib/fish/usdtMissedEntries';
 import { deviceRole } from '@/lib/fish/deviceRoles';
 import { watchMinuteBoundary } from '@/lib/fish/instantMinuteStream';
@@ -45,6 +45,7 @@ interface FollowState {
   statuses: UsdtFollowStatus[];
   positionMirror?: 1;
   openOrderMirror?: 1;
+  openOrderControls?: 1;
   campaignMirror?: 1;
   guardPlusAdditions?: 1;
   manualMonitor?: 1;
@@ -270,6 +271,10 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     if (!Array.isArray(data.orders) || !Number.isSafeInteger(data.observedAt)) throw Error('币安当前委托回报无效');
     return data;
   }, [readMirror, nativeOrders]);
+  const changeOpenOrder = useCallback(async (change: UsdtOpenOrderChange, signal: AbortSignal) => {
+    const response = await readMirror<{ confirmed: boolean }>({ command: 'change-open-order', change }, signal, 60_000, true);
+    if (response.confirmed !== true) throw Error('币安操作回报待核实');
+  }, [readMirror]);
   const readPositions=useCallback(async (signal:AbortSignal) => {
     const result=await readMirror<UsdtMirrorSnapshot>({command:'positions',withDetails:true},signal,25000);
     if(!Array.isArray(result.positions)||!Number.isSafeInteger(result.observedAt)) throw Error('币安持仓回报无效');
@@ -364,6 +369,6 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     return rows;
   }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
-  return { ...data, entryReports, missedEntries, owner, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readOpenOrders, readPositions, readPositionHistory, readCampaigns,
+  return { ...data, entryReports, missedEntries, owner, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readOpenOrders, changeOpenOrder, readPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }

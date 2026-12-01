@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { PositionPanel } from '@/components/PositionPanel';
 import type { PendingOrder } from '@/types/trading';
@@ -71,6 +71,15 @@ it('切换交易盘仅显示该盘委托，回报未到时不显示零笔', asyn
       status:'NEW',updatedAt:1,trigger:'0.14',closePosition:true}]});
     await waitFor(() => expect(screen.getByText('ADAUSDT')).toBeInTheDocument());
     expect(screen.getByText('当前委托(1)')).toBeInTheDocument();
+    expect(screen.getByText('市价止盈止损')).toBeInTheDocument();
+    expect(screen.getByText('平多')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'基础单(0)'}));
+    expect(screen.queryByText('ADAUSDT')).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'条件委托(1)'}));
+    expect(screen.getByText('ADAUSDT')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('隐藏其他合约'));
+    expect(screen.queryByText('ADAUSDT')).toBeNull();
+    expect(screen.getByText('条件委托(0)')).toBeInTheDocument();
     pane.rerender(<PositionPanel {...props} deskMode="simulation"/>);
     expect(screen.getByText('当前委托(1)')).toBeInTheDocument();
     expect(screen.queryByText('ADAUSDT')).toBeNull();

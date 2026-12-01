@@ -1,4 +1,4 @@
-import { createOpenOrderReader } from './usdt-open-orders.ts';
+import { changeOpenOrder, createOpenOrderReader } from './usdt-open-orders.ts';
 import { createUsdtPositionReader } from './usdt-position-reader.ts';
 import { loadUsdtCredentials, readUsdtConfig, usdtRuntime, lockUsdtDirectory } from './usdt-executor-context.ts';
 import { createUsdtHandoffService } from './usdt-handoff-service.ts';
@@ -167,7 +167,7 @@ export function serveUsdtFollower({
   const readOrders = positionRequest && createOpenOrderReader(positionRequest);
   const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
     feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
-    ...(readOrders ? { openOrderMirror: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
+    ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),
     ...(desk ? { orderDesk: 1 } : {}), ...(handoff ? { handoff: handoff.describe() } : {}) });
@@ -195,6 +195,14 @@ export function serveUsdtFollower({
         store.setLocal('monitor-revision:' + id, content.revision + 1);
         return json(res, 200, { ok: true });
       }
+      if (req.url === USDT_EXECUTION_PATH && content.command === 'change-open-order' && positionRequest) {
+        await follower.runPositionControl(async () => {
+          try { await changeOpenOrder(positionRequest, content.change); }
+          finally { readOrders?.invalidate(); }
+          return {};
+        });
+        return json(res, 200, { confirmed: true });
+      }
       if (req.url === USDT_EXECUTION_PATH && desk) {
         if (content.command === 'desk-info') return json(res, 200, await desk.info(content.symbol));
         if (content.command === 'desk-open')
@@ -204,7 +212,10 @@ export function serveUsdtFollower({
       }
       if (content.command === 'position-control') {
         if (!controls) return json(res, 501, { error: '请更新 Windows 本机执行端以操作币安实盘仓位' });
-        return json(res, 200, await follower.runPositionControl(() => controls.execute(content.request)));
+        return json(res, 200, await follower.runPositionControl(async () => {
+          try { return await controls.execute(content.request); }
+          finally { readOrders?.invalidate(); }
+        }));
       }
       if (readManaged && managedClock) {
         if (content.command === 'manual-monitor-status') {

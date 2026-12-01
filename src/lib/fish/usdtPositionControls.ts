@@ -21,6 +21,7 @@ export interface UsdtProtectionOrder {
 export type UsdtPositionAction =
   | { kind: 'close'; fraction: number; order?: UsdtDeskOrderSpec }
   | { kind: 'protect'; tp: number | null; sl: number | null; fraction: number }
+  | { kind: 'edit-trigger'; orderId: string; previousPrice: string; triggerPrice: string; updatedAt: number }
   | { kind: 'cancel'; orderId: string }
   | { kind: 'leverage'; leverage: number }
   | { kind: 'margin'; delta: number };

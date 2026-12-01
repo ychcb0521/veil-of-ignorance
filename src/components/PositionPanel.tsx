@@ -5,8 +5,9 @@ import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import { InstantPositionRow } from '@/components/InstantPositionRow';
 import { useOpenOrderMirror } from '@/hooks/useOpenOrderMirror';
 import { instantPendingConditions } from '@/lib/fish/instantPendingConditions';
-import { LiveOpenOrdersTable, PaperConditionsTable } from './OpenOrdersTable';
-import { UsdtLivePositionCard } from '@/components/UsdtLivePositionCard';
+import { LiveOpenOrdersTable } from './LiveOpenOrdersTable';
+import { PaperConditionsTable } from './OpenOrdersTable';
+import { UsdtLivePositionCard, usdtLivePositionTarget } from '@/components/UsdtLivePositionCard';
 import { usdtMirrorKey } from '@/lib/fish/usdtPositionMirror';
 import { instantPositionDisplay, instantPositionValuation, type InstantPositionFill } from '@/lib/fish/instantCampaign';
 import { buildTpSlOrders } from '@/lib/tpSlOrders';
@@ -82,6 +83,8 @@ interface Props {
   tradeHistory: TradeRecord[];
   priceMap: PriceMap;
   activeSymbol: string;
+  onSelectOrderSymbol?: (symbol: string) => void;
+  liveOrderSymbol?: string;
   onOpenPositionChart?: (symbol: string, source?: InstantPositionFill['source'], livePositionKey?: string, instantPositionId?: string) => void;
   sidebarPositionKey?: string;
   onClosePosition: (symbol: string, index: number, percentage?: number) => void;
@@ -266,7 +269,7 @@ function syntheticCardPosition(symbol: string, legs: readonly Position[]): Posit
 }
 
 export function PositionPanel({
-  deskMode, positionsMap, ordersMap, tradeHistory, priceMap, activeSymbol, onOpenPositionChart, sidebarPositionKey,
+  deskMode, positionsMap, ordersMap, tradeHistory, priceMap, activeSymbol, liveOrderSymbol, onSelectOrderSymbol, onOpenPositionChart, sidebarPositionKey,
   onClosePosition, onCancelOrder, onAdjustMargin, onApplySymbolLeverage, availableBalance = 0, balance = 0, initialCapital = 1_000_000,
   onClearSymbolData,
   activeTab, onTabChange, onCloseAllPositions, pricePrecision, onPlaceTpSl,
@@ -627,6 +630,8 @@ export function PositionPanel({
   const liveDesk = deskMode === 'live';
   const orderReader = liveDesk && instant?.usdtFollow?.connected ? instant.usdtFollow.readOpenOrders : undefined;
   const orderMirror = useOpenOrderMirror(orderReader);
+  const visibleLiveOrders = orderMirror.snapshot?.orders.filter(order =>
+    !hideOtherContracts || order.symbol === (liveOrderSymbol ?? activeSymbol).replace(/\//g, ''));
   const paperConditions = useMemo(() => liveDesk ? [] : (instant?.positions ?? []).flatMap(position =>
     instant?.manualPositions?.has(position.recordId) ? [] : instantPendingConditions(position,
       instant?.monitorResults?.get(position.recordId), instant?.mirrorFills?.get(position.recordId))),
@@ -745,7 +750,7 @@ export function PositionPanel({
   const positionHistoryCount = tradeRecords.length + (paperHistory?.length ?? 0);
   const TABS = [
     { key: 'positions', label: '仓位', count: mergedPositions.length + instantPositions.length + livePositions.length, showCount: true },
-    { key: 'pending', label: '当前委托', count: liveDesk ? orderMirror.issue ? '—' : orderMirror.snapshot?.orders.length ?? '—' : allOrders.length + paperConditions.length, showCount: true },
+    { key: 'pending', label: '当前委托', count: liveDesk ? visibleLiveOrders?.length ?? '—' : allOrders.length + paperConditions.length, showCount: true },
     { key: 'history', label: '历史委托', count: 0, showCount: false },
     { key: 'trades', label: '历史成交', count: tradeRecords.length, showCount: true },
     { key: 'funding', label: '资金流水', count: fundingRecords.length, showCount: true },
@@ -844,9 +849,9 @@ export function PositionPanel({
         <div className="flex shrink-0 items-center gap-3 pl-3">
           {activeTab === 'pending' && orderReader && <button type="button" className="text-xs text-muted-foreground hover:text-foreground"
             onClick={orderMirror.retry}>同步实盘委托</button>}
-          {activeTab === 'positions' && (
+          {(activeTab === 'positions' || (activeTab === 'pending' && liveDesk)) && (
             <>
-              {live && <button type="button" onClick={live.retryPositions}
+              {activeTab === 'positions' && live && <button type="button" onClick={live.retryPositions}
                 className="px-2 py-0.5 whitespace-nowrap text-xs text-muted-foreground hover:text-foreground">同步实盘</button>}
               <label className="flex items-center gap-1.5 cursor-pointer select-none">
                 <Checkbox
@@ -1101,9 +1106,16 @@ export function PositionPanel({
             {liveDesk && <>
               {orderMirror.issue && <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{orderMirror.issue}
                 {orderMirror.snapshot && ' · 上次同步 ' + formatBeijingTime(orderMirror.snapshot.observedAt)}</p>}
-              {orderMirror.snapshot?.orders.length ? <LiveOpenOrdersTable orders={orderMirror.snapshot.orders}/> :
-                <p className="py-20 text-center text-xs text-muted-foreground">{!orderReader ? '等待连接本机实盘执行器'
-                  : orderMirror.issue ? '当前委托待核实' : orderMirror.snapshot ? '币安暂无当前委托' : '正在同步币安当前委托'}</p>}
+              <LiveOpenOrdersTable orders={visibleLiveOrders} stale={!!orderMirror.issue} follow={instant?.usdtFollow}
+                status={!orderReader ? '等待连接本机实盘执行器' : !orderMirror.snapshot ?
+                  (orderMirror.issue ? '当前委托待核实' : '正在同步币安当前委托') : ''}
+                onSelectSymbol={onSelectOrderSymbol} refresh={() => { orderMirror.retry(); live?.retryPositions(); }}
+                targetFor={order => {
+                  if (!live || order.source !== 'algo') return;
+                  const position = live.snapshot?.positions.find(row => row.symbol === order.symbol && row.positionSide === order.positionSide &&
+                    row.protectionOrders?.some(protection => protection.id === order.id));
+                  return position && usdtLivePositionTarget(position, live);
+                }}/>
             </>}
             {!liveDesk && paperConditions.length > 0 && <PaperConditionsTable rows={paperConditions}/>}
             {!liveDesk && (allOrders.length === 0 ? (

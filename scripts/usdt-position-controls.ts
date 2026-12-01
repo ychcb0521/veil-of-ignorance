@@ -47,6 +47,10 @@ function parseCommand(value: UsdtPositionControlRequest, now: number) {
       if (percent(action.fraction) && (action.tp !== null || action.sl !== null) &&
         [action.tp, action.sl].every(price => price === null || Number.isFinite(price) && price > 0)) return value;
       break;
+    case 'edit-trigger':
+      if (numberId.test(action.orderId) && positiveDecimal.test(action.previousPrice) && positiveDecimal.test(action.triggerPrice) &&
+        Number(action.triggerPrice) > 0 && Number.isSafeInteger(action.updatedAt)) return value;
+      break;
     case 'cancel': if (typeof action.orderId === 'string' && numberId.test(action.orderId)) return value; break;
     case 'leverage': if (Number.isInteger(action.leverage) && action.leverage >= 1 && action.leverage <= 125) return value; break;
     case 'margin': if (Number.isFinite(action.delta) && action.delta !== 0 && positiveDecimal.test(String(Math.abs(action.delta)))) return value; break;
@@ -220,6 +224,24 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         if (!protectionRows(await rawOrders(position.symbol), position).some(order => order.id === action.orderId))
           throw Error('这张止盈止损单已成交或已撤销');
         steps.push({ method: 'DELETE', path: algoPath, params: { symbol: position.symbol, algoId: action.orderId } });
+      } else if (action.kind === 'edit-trigger') {
+        const orders = await rawOrders(position.symbol);
+        const prior = protectionRows(orders, position).find(order => order.id === action.orderId);
+        const raw = orders.find((order: any) => String(order.algoId) === action.orderId);
+        if (!prior || !['STOP_MARKET', 'TAKE_PROFIT_MARKET'].includes(raw.orderType) || raw.algoStatus !== 'NEW' ||
+            Number(raw.updateTime || raw.createTime) !== action.updatedAt || action.previousPrice !== prior.triggerPrice ||
+            !['MARK_PRICE','CONTRACT_PRICE'].includes(raw.workingType)) throw Error('原保护单已变化，请同步后重新确认');
+        const market = await readMarket(position.symbol);
+        if (!market?.priceTick || !quantityUnits(action.triggerPrice, market.priceTick)) throw Error('触发价与币安价格步长不符');
+        const replacementId = usdtOrderId(owner, target.campaignId, id + prior.kind);
+        const size: Record<string, string> = raw.closePosition ? { closePosition: 'true' } : { quantity: prior.quantity! };
+        if (!raw.closePosition && position.positionSide === 'BOTH') size.reduceOnly = 'true';
+        steps.push({ method: 'POST', path: algoPath, params: {
+          ...base, ...size, algoType: 'CONDITIONAL', type: raw.orderType, workingType: prior.workingType,
+          priceProtect: String(raw.priceProtect === true || raw.priceProtect === 'TRUE').toUpperCase(),
+          triggerPrice: action.triggerPrice, clientAlgoId: replacementId,
+        }});
+        steps.push({ method: 'DELETE', path: algoPath, replacementId, params: {symbol: position.symbol, algoId: prior.id} });
       } else if (action.kind === 'leverage') {
         steps.push({ method: 'POST', path: leveragePath, params: { symbol: position.symbol, leverage: String(action.leverage) } });
       } else if (action.kind === 'margin') {
@@ -265,7 +287,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       row = { id, target, fingerprint, steps };
       save(row);
     }
-    await advance(row, action.kind === 'protect');
+    await advance(row, action.kind === 'protect' || action.kind === 'edit-trigger');
     const pending = row.steps.some(step => step.state === 'sent');
     const filledQuantity = row.steps.find(step => step.path === orderPath)?.filledQuantity;
     let issue = row.steps.find(step => step.issue)?.issue;

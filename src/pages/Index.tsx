@@ -2645,6 +2645,8 @@ const Index = () => {
                     tradeHistory={tradeHistory}
                     priceMap={displayPriceMap}
                     activeSymbol={activeSymbol}
+                    onSelectOrderSymbol={handleSymbolChange}
+                    liveOrderSymbol={positionPreview?.symbol ?? activeSymbol}
                     onOpenPositionChart={handleOpenPositionChart}
                     sidebarPositionKey={managedLivePositionKey}
                     onClosePosition={handleClosePositionForSymbol}

@@ -67,7 +67,7 @@ function venue({ short = false } = {}) {
   const target: UsdtPositionControlRequest['target'] = { symbol, positionSide, openedAt, direction: actual.direction, campaignId: usdtLiveCampaignId(actual),
     revision: usdtMirrorRevision(position) };
   const command = (action: UsdtPositionControlRequest['action']): UsdtPositionControlRequest => ({ id: randomUUID(), target, action });
-  return { request, actual, raw, controls, store, command, readCampaigns, position, dropResponse: () => { dropResponse = true; } };
+  return { request, actual, raw, conditional, controls, store, command, readCampaigns, position, dropResponse: () => { dropResponse = true; } };
 }
 
 it('closes the selected fraction reduce-only and queries the original order after a lost response', async () => {
@@ -334,5 +334,23 @@ it('confirms separate close-all stop and quantity-limited mirror on contract pri
     expect(writes[1][2]).not.toHaveProperty('closePosition');
     await v.controls.entryGuard(symbol,'BOTH',mirror,'cancel');
     await v.controls.entryGuard(symbol,'BOTH',stop,'verify');
+  } finally { v.store.close(); }
+});
+
+it('edits one exact partial TP while preserving its sibling, quantity and trigger basis', async () => {
+  const v = venue();
+  try {
+    const old = {symbol,positionSide:'BOTH',side:'SELL',orderType:'TAKE_PROFIT_MARKET',algoStatus:'NEW',triggerPrice:'0.09000',
+      updateTime:String(now),workingType:'CONTRACT_PRICE',priceProtect:true,quantity:'37',reduceOnly:true,closePosition:false};
+    v.conditional.set('91',{...old,algoId:'91'});
+    v.conditional.set('92',{...old,algoId:'92'});
+    const cmd = v.command({kind:'edit-trigger',orderId:'91',previousPrice:'0.09000',triggerPrice:'0.09200',updatedAt:now});
+    await expect(v.controls.execute(cmd)).resolves.toMatchObject({pending:false});
+    await v.controls.execute(cmd);
+    expect(v.request.mock.calls.filter(([m])=>m!=='GET')).toEqual([
+      ['POST','/fapi/v1/algoOrder',expect.objectContaining({type:'TAKE_PROFIT_MARKET',quantity:'37',triggerPrice:'0.09200',
+        workingType:'CONTRACT_PRICE',priceProtect:'TRUE',reduceOnly:'true'})],
+      ['DELETE','/fapi/v1/algoOrder',{algoId:'91'}]]);
+    expect(v.conditional.has('92')).toBe(true);
   } finally { v.store.close(); }
 });
