@@ -3,9 +3,9 @@ import {ChevronDown,ChevronUp} from 'lucide-react';
 import {ResizableHandle,ResizablePanel,ResizablePanelGroup} from '@/components/ui/resizable';
 
 export function useReplayDeskVisibility(activeReplaySymbol: string | null) {
-  const [expanded,setExpanded] = useState(activeReplaySymbol!==null);
+  const [expanded,setExpanded] = useState(false);
   useEffect(()=>{
-    setExpanded(activeReplaySymbol!==null);
+    if (activeReplaySymbol === null) setExpanded(false);
   },[activeReplaySymbol]);
   return [expanded,setExpanded] as const;
 }

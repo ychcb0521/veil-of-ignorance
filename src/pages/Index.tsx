@@ -1895,7 +1895,6 @@ const Index = () => {
   const handleStart = useCallback(
     async (timestamp: number) => {
       replayDefaultBlocked.current = true;
-      setReplayDeskExpanded(true);
       setPositionPreview(null);
       const data = await initLoad(activeSymbol, interval, timestamp, { reverse: timeDirection === -1 });
       // 取数期间用户又切了标的 / 周期：以后一次操作为准，这次静默放弃，不报「数据获取失败」。
@@ -1946,7 +1945,7 @@ const Index = () => {
         toast.error("数据获取失败", { description: "请检查时间范围和交易对" });
       }
     },
-    [activeSymbol, interval, iMs, initLoad, sim, timeMode, timeDirection, setActiveSymbol, setReverseCapTime, profile, forkReplayTimeline, setReplayDeskExpanded],
+    [activeSymbol, interval, iMs, initLoad, sim, timeMode, timeDirection, setActiveSymbol, setReverseCapTime, profile, forkReplayTimeline],
   );
 
   // ===== Signal-library jump: switch symbol + start time machine atomically =====
