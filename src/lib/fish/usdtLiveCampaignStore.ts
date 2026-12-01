@@ -6,7 +6,8 @@ import { readFishPreferenceEntries, readFishPreferences, updateFishPreference } 
 import { publishInstantCampaigns } from './instantCampaignStore';
 import { binanceManualId, type BinanceManualPosition } from './binanceManualMonitor';
 import type { QualityResult } from './quality';
-import { isUsdtLiveCampaignId, usdtLiveCampaignId, type UsdtLiveCampaign } from './usdtLiveCampaign';
+import type { UsdtFollowStatus } from './usdtFollow';
+import { isUsdtLiveCampaignId, isUsdtMirrorAction, usdtLiveCampaignId, withUsdtOrderActions, type UsdtLiveCampaign } from './usdtLiveCampaign';
 import { binanceReplayEntry, laterInstantReplayEntry, type InstantReplayEntry } from './latestScreenedReplaySymbol';
 
 const CLOUD = 'idb:usdt-live-campaign-v1/';
@@ -120,8 +121,25 @@ export async function saveUsdtCampaignBatch(owner: string, campaigns: readonly U
   }
 }
 
-export async function syncClosedUsdtCampaigns(owner: string, signal: AbortSignal) {
+export async function syncClosedUsdtCampaigns(owner: string, signal: AbortSignal, statuses: readonly UsdtFollowStatus[] = []) {
   if (!navigator.onLine || signal.aborted) return;
+  // A confirmed receipt can arrive after the corresponding campaign was archived.
+  const mirrorOrders = new Set(statuses.flatMap(status => (status.executions ?? [])
+    .filter(order => isUsdtMirrorAction(order.actionId) && order.fills.length > 0)
+    .map(order => order.orderId)));
+  if (mirrorOrders.size) {
+    const missingMirror = (campaign: UsdtLiveCampaign) => campaign.fills.some(fill =>
+      fill.action === 'reduce' && mirrorOrders.has(fill.orderId) && !isUsdtMirrorAction(campaign.actionByOrder?.[fill.orderId]));
+    const candidates = await readUsdtCampaigns(owner, ({campaign}) => !!campaign.closedAt && missingMirror(campaign));
+    for (const row of candidates) {
+      if (signal.aborted) return;
+      const campaign = withUsdtOrderActions(row.campaign, statuses);
+      if (campaign !== row.campaign && campaign.fills.some(fill => isUsdtMirrorAction(campaign.actionByOrder?.[fill.orderId]) &&
+        !isUsdtMirrorAction(row.campaign.actionByOrder?.[fill.orderId]))) {
+        await saveUsdtCampaign(owner, { observedAt: row.observedAt, campaign });
+      }
+    }
+  }
   for (const row of await readUsdtCampaigns(owner, saved => !!saved.campaign.closedAt && !saved.synced)) {
     if (signal.aborted) return;
     const key = CLOUD + usdtLiveCampaignId(row.campaign);
@@ -131,7 +149,7 @@ export async function syncClosedUsdtCampaigns(owner: string, signal: AbortSignal
     if (!result || signal.aborted) return;
     if (result.error) throw Error(result.error.message);
     await updateFishPreference<Saved>(localKey(owner, usdtLiveCampaignId(row.campaign)), previous =>
-      previous?.observedAt === row.observedAt ? { ...previous, synced: true } : previous ?? { ...row, synced: true });
+      previous?.observedAt === row.observedAt && JSON.stringify(previous.campaign) === JSON.stringify(row.campaign) ? { ...previous, synced: true } : previous ?? { ...row, synced: true });
   }
 }
 

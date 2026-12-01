@@ -1,3 +1,4 @@
+import { campaignAchievedMirrorTp } from '@/lib/mirrorTpSummary';
 import { buildCampaignLegsExportRows } from '@/lib/campaignLegsPngExport';
 import { expect, it, vi } from 'vitest';
 import { createUsdtCampaignReader, reconstructUsdtCampaigns, type UsdtActualTrade } from '../../../../scripts/usdt-campaign-reader';
@@ -70,6 +71,8 @@ it('uses the actual first order, net fills and directed exit price across detail
   expect(data.legs[0].pre_entry_price).toBe(105);
   expect(data.tradeRecords.reduce((sum, record) => sum + record.pnl, 0)).toBeCloseTo(40.3);
   const mirrored = buildUsdtLiveCampaignData('owner', {...live, actionByOrder:{[sell.orderId]:'mirror'}});
+  expect(campaignAchievedMirrorTp(data.legs, data.tradeRecords)).toBe(false);
+  expect(campaignAchievedMirrorTp(mirrored.legs, mirrored.tradeRecords)).toBe(true);
   const rows = buildCampaignLegsExportRows({ campaign:data.campaign, legs:data.legs, tradeRecords:data.tradeRecords, reverseHedgeOrders:[] });
   expect(JSON.stringify(rows)).toContain('0.7 USDT');
   expect(JSON.stringify(rows)).toContain('加仓1');

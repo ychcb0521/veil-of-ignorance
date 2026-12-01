@@ -67,6 +67,12 @@ export interface MirrorTpSummary {
 /** 判定一个战役是否达成镜像止盈：存在成交的 mirror_tp 腿。 */
 export function campaignAchievedMirrorTp(legs: TradeJournal[], tradeRecords: TradeRecord[]): boolean {
   const recordIds = new Set(tradeRecords.map(record => record.id));
+  // 实盘的一次镜像减仓可能对应多笔逐笔成交，它们用同一个镜像仓位编号归组。
+  for (const record of tradeRecords) {
+    if (record.positionId && record.action === 'CLOSE' && record.quantity > 0 && record.exit_reason_text === '镜像止盈') {
+      recordIds.add(record.positionId);
+    }
+  }
   return legs.some(leg =>
     leg.leg_role === 'mirror_tp'
     && leg.trade_record_id != null

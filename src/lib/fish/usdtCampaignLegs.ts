@@ -1,6 +1,6 @@
 import type { TradeJournal } from '@/types/journal';
 import type { TradeRecord } from '@/types/trading';
-import type { UsdtLiveCampaign } from './usdtLiveCampaign';
+import { isUsdtMirrorAction, type UsdtLiveCampaign } from './usdtLiveCampaign';
 
 type Fees = Record<string, number>;
 function addFee(fees: Fees, asset: string, amount: number) {
@@ -53,12 +53,12 @@ export function projectUsdtCampaignLegs(owner: string, id: string, live: UsdtLiv
       continue;
     }
     if (held <= 0) continue;
+    const mirror = isUsdtMirrorAction(live.actionByOrder?.[fill.orderId]);
     const fraction = Math.min(1, qty / held);
     const open = [...entries.values()].filter(entry => entry.held > 0);
     const cost = open.reduce((sum, entry) => sum + entry.heldCost, 0) / held;
     for (const entry of open) {
       const share = entry.held / held;
-      const mirror = live.actionByOrder?.[fill.orderId] === 'mirror';
       addFee(entry.fees, fill.commissionAsset, fill.commission * share);
       if (mirror) addFee(entry.mirrorFees, fill.commissionAsset, fill.commission * share);
       for (const [asset, amount] of Object.entries(entry.heldFees)) {
@@ -74,7 +74,7 @@ export function projectUsdtCampaignLegs(owner: string, id: string, live: UsdtLiv
       const positionId = id + '-entry-' + entry.orderId;
       tradeRecords.push({id:positionId + '-close-' + fill.id, positionId, symbol:live.symbol, side,
         action:'CLOSE', type:null, quantity,
-        exit_reason_text:live.actionByOrder?.[fill.orderId] === 'mirror' ? '镜像止盈' : undefined, entryPrice:basis, exitPrice:price,
+        exit_reason_text:mirror ? '镜像止盈' : undefined, entryPrice:basis, exitPrice:price,
         leverage:null, pnl, fee:closeFee, openFeeUsd:openFee, slippage:0, settlementMode:'usdt', settlementAsset:live.asset,
         openTime:entry.at, openedRealAt:entry.at, closeTime:fill.at, closedRealAt:fill.at});
       entry.closed += quantity;

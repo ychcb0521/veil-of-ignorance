@@ -147,7 +147,7 @@ export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follo
       setOpenCampaigns({ owner, rows: campaigns.filter(row => !row.closedAt) });
       await updateFishPreference<number>(cursorKey, cursor =>
         resetCursor && cursor === previous ? batch.observedAt : Math.max(cursor ?? 0, batch.observedAt));
-      await syncClosedUsdtCampaigns(owner, signal);
+      await syncClosedUsdtCampaigns(owner, signal, statuses.current);
       if (!signal.aborted) setArchiveView({ owner, issue: batch.incomplete ? '部分较早成交超出币安可查询范围' : undefined });
     };
     let queued = false;
