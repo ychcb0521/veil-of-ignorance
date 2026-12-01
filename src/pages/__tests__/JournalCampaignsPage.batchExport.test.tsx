@@ -679,37 +679,59 @@ it('exports spreadsheet rows and risk aggregates from exactly the same selected 
 }, 15_000);
 
 
-it('keeps only 40 of 2011 campaign cards mounted while statistics, default-all and exports use the complete sample', async () => {
-  fixture.rows = Array.from({length:2011},(_,i)=>row(`large-${String(i).padStart(4,'0')}`,`Large ${i}`,new Date(Date.UTC(2026,0,1,0,i)).toISOString(),2,100,6));
-  renderPage('?sort=time&direction=desc');
-  expect(screen.getAllByTestId('campaign-card')).toHaveLength(40);
-  expect(screen.getByTestId('campaign-valid-count')).toHaveAccessibleName(/有效战役 2011 场/);
-  const top = screen.getByRole('navigation',{name:'战役列表分页（上方）'});
-  expect(top).toHaveTextContent('1–40 / 2011');
-  selectMode(false);
-  expect(screen.getByTestId('campaign-batch-selected-count')).toHaveTextContent('2011');
-  fireEvent.click(within(top).getByRole('button',{name:'下一页'}));
-  expect(top).toHaveTextContent('41–80 / 2011');
-  expect(screen.getAllByTestId('campaign-card')).toHaveLength(40);
-  expect(screen.getByTestId('campaign-valid-count')).toHaveAccessibleName(/有效战役 2011 场/);
-  fireEvent.change(screen.getByRole('spinbutton',{name:'选择前几场'}),{target:{value:'3'}});
-  fireEvent.click(screen.getByRole('button',{name:'按当前排序选择'}));
-  expect(screen.getByTestId('campaign-valid-count')).toHaveAccessibleName(/有效战役 3 场/);
-  await openPreview();
-  expect(queueIds()).toEqual(['large-2010','large-2009','large-2008']);
-},30_000);
+it('scrolls past the old 40-card boundary and through the last record while statistics and exports cover all campaigns', async () => {
+  const { observers } = stubIntersectionObserver();
+  try {
+    fixture.rows = Array.from({ length: 2011 }, (_, i) =>
+      row('large-' + String(i).padStart(4, '0'), 'Large ' + i, new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), 2, 100, 6));
+    renderPage('?sort=time&direction=desc');
+    const list = screen.getByTestId('campaign-card-list');
+    const showBatch = (index: number, isIntersecting: boolean) => {
+      const observer = observers.filter(item => item.target === list.children[index]).at(-1)!;
+      act(() => observer.callback([{ isIntersecting } as IntersectionObserverEntry], observer as unknown as IntersectionObserver));
+    };
 
-it('restores the list page after returning from details and starts changed sorting on its first page', () => {
-  fixture.rows = Array.from({length:85},(_,i)=>row(`page-${i}`,`Page ${i}`,new Date(Date.UTC(2026,0,1,0,i)).toISOString(),2,100,6));
+    expect(screen.getAllByTestId('campaign-card')).toHaveLength(10);
+    expect(screen.queryByRole('button', { name: '下一页' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('campaign-valid-count')).toHaveAccessibleName(/有效战役 2011 场/);
+    selectMode(false);
+    expect(screen.getByTestId('campaign-batch-selected-count')).toHaveTextContent('2011');
+    showBatch(0, false);
+    showBatch(4, true);
+    expect(screen.getAllByTestId('campaign-card')).toHaveLength(10);
+    expect(within(list).getByRole('heading', { name: 'Large 1970' })).toBeInTheDocument();
+    showBatch(4, false);
+    showBatch(201, true);
+    expect(screen.getAllByTestId('campaign-card')).toHaveLength(1);
+    expect(within(list).getByRole('heading', { name: 'Large 0' })).toBeInTheDocument();
+    showBatch(201, false);
+    showBatch(0, true);
+    expect(within(list).getByRole('heading', { name: 'Large 2010' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('spinbutton', { name: '选择前几场' }), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: '按当前排序选择' }));
+    expect(screen.getByTestId('campaign-valid-count')).toHaveAccessibleName(/有效战役 3 场/);
+    await openPreview();
+    expect(queueIds()).toEqual(['large-2010', 'large-2009', 'large-2008']);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 30_000);
+
+it('starts at the top of the sorted list when changing the sort deep in the cards', () => {
   renderPage('?sort=time&direction=desc');
-  const top = () => screen.getByRole('navigation',{name:'战役列表分页（上方）'});
-  fireEvent.click(within(top()).getByRole('button',{name:'下一页'}));
-  expect(top()).toHaveTextContent('41–80 / 85');
-  const title = within(screen.getAllByTestId('campaign-card')[0]).getByRole('heading').textContent;
-  fireEvent.click(screen.getAllByTestId('campaign-card')[0]);
-  fireEvent.click(screen.getByRole('button',{name:'返回战役列表'}));
-  expect(top()).toHaveTextContent('41–80 / 85');
-  expect(within(screen.getAllByTestId('campaign-card')[0]).getByRole('heading')).toHaveTextContent(title!);
-  fireEvent.click(screen.getByTestId('campaign-sort-time'));
-  expect(top()).toHaveTextContent('1–40 / 85');
-},20_000);
+  const list = screen.getByTestId('campaign-card-list');
+  vi.spyOn(list, 'getBoundingClientRect').mockReturnValue({ top: -4000 } as DOMRect);
+  vi.stubGlobal('scrollY', 4400);
+  const scroll = vi.fn<(options: ScrollToOptions) => void>();
+  vi.stubGlobal('scrollTo', scroll);
+  try {
+    fireEvent.click(screen.getByTestId('campaign-sort-mirrorTp'));
+    expect(scroll).toHaveBeenCalledWith({ top: expect.any(Number), behavior: 'auto' });
+    const top = scroll.mock.lastCall?.[0].top;
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top).toBeLessThan(401);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

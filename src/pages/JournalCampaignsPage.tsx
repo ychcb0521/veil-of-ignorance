@@ -1,5 +1,4 @@
-import { CampaignListPagination } from '@/components/journal/CampaignListPagination';
-import { useCampaignPagination } from '@/hooks/useCampaignPagination';
+import { CampaignCardWindow } from '@/components/journal/CampaignCardWindow';
 import { CampaignSectionControls } from '@/components/journal/CampaignSectionControls';
 import {QualityCampaignCardTitle} from '@/components/journal/QualityCampaignCardTitle';
 import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from 'react';
@@ -3015,27 +3014,23 @@ export default function JournalCampaignsPage() {
     if (sortGroupStats.reduce((sum, group) => sum + group.count, 0) !== sortedRows.length) return null;
     let offset = 0;
     return sortGroupStats.map((group, index) => {
-      const start = offset, rows = sortedRows.slice(offset, offset + group.count);
+      const rows = sortedRows.slice(offset, offset + group.count);
       offset += group.count;
-      return { id: `${index}:${JSON.stringify(group.key)}`, index, start, end: offset, group, rows };
+      return { id: `${index}:${JSON.stringify(group.key)}`, index, group, rows };
     });
   }, [sortGroupStats, sortedRows]);
-  const cardPagination = useCampaignPagination({ count: sortedRows.length, ready: campaignRowsComplete,
-    historyKey: `${userId}:${location.key}`,
-    scope: JSON.stringify([userId, section, binView, operationRange, sortChain, sellFilter, detectorFilter, categoryFilter]),
-  });
-  const pagedCardRows = useMemo(() => sortedRows.slice(cardPagination.start, cardPagination.end), [sortedRows, cardPagination.start, cardPagination.end]);
-  const pagedCardSections = useMemo(() => cardSections?.flatMap(group => {
-    const start = Math.max(group.start, cardPagination.start), end = Math.min(group.end, cardPagination.end);
-    return end > start ? [{ ...group, rows: sortedRows.slice(start, end) }] : [];
-  }), [cardSections, sortedRows, cardPagination.start, cardPagination.end]);
   const cardListRef = useRef<HTMLDivElement>(null);
-  const changeCardPage = (page: number) => {
-    cardPagination.setPage(page);
-    window.requestAnimationFrame(() => cardListRef.current?.scrollIntoView?.({ block: 'start', behavior: 'auto' }));
-  };
-  const renderCardPagination = (placement: '上方' | '下方') => <CampaignListPagination {...cardPagination}
-    total={sortedRows.length} ready={campaignRowsComplete} placement={placement} onChange={changeCardPage}/>;
+  const listScope = JSON.stringify([section, binView, operationRange, sortChainKeyForSections, sellFilter, detectorFilter, categoryFilter]);
+  const previousListScope = useRef(listScope);
+  useLayoutEffect(() => {
+    if (previousListScope.current === listScope) return;
+    previousListScope.current = listScope;
+    const list = cardListRef.current;
+    const topInset = CAMPAIGN_PAGE_HEADER_HEIGHT + stickyControlsHeight;
+    if (list && list.getBoundingClientRect().top < topInset && window.scrollY > 0) {
+      window.scrollTo({ top: Math.max(0, window.scrollY + list.getBoundingClientRect().top - topInset), behavior: 'auto' });
+    }
+  }, [listScope, stickyControlsHeight]);
   /** 收起的分区：换了排序链就全部展开（组都变了）。 */
   const [collapsedSections, setCollapsedSections] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => { setCollapsedSections(new Set()); }, [sortChainKeyForSections]);
@@ -5210,7 +5205,6 @@ export default function JournalCampaignsPage() {
               }))}
             </div>
             <div data-testid="campaign-list-toolbar-actions" className="flex shrink-0 items-center gap-1 border-l border-border/40 pl-1">
-              {renderCardPagination('上方')}
               {/* 【用户要求】不常用的指标折在这里：很小、很淡的「›」，点开排序行与封面多出这几项，「‹」收起 */}
               <button
                 type="button"
@@ -6095,8 +6089,8 @@ export default function JournalCampaignsPage() {
           </div>
         ) : (
           // 列宽变量挂在列表容器上：每张卡的同名项读同一个宽度，上下对齐；宽度随时间段里的战役变（不随排序变），卡片本身不重画。
-          <div ref={cardListRef} data-testid="campaign-card-list" style={{ ...cardMetricGridStyle, scrollMarginTop: CAMPAIGN_PAGE_HEADER_HEIGHT + stickyControlsHeight + 8 }}>
-            {pagedCardSections ? pagedCardSections.map(({ id, index: sectionIndex, group, rows: sectionRows }) => {
+          <div ref={cardListRef} data-testid="campaign-card-list" style={cardMetricGridStyle}>
+            {cardSections ? cardSections.map(({ id, index: sectionIndex, group, rows: sectionRows }) => {
               const collapsed = collapsedSections.has(id);
               const winRate = group.payoffCount > 0 ? `${Math.round((group.wins / group.payoffCount) * 100)}%` : '—';
               return (
@@ -6127,11 +6121,10 @@ export default function JournalCampaignsPage() {
                     </span>
                     <span aria-hidden="true" className="ml-2 h-px min-w-6 flex-1 bg-border/80" />
                   </button>
-                  {!collapsed && sectionRows.map(renderCampaignCard)}
+                  {!collapsed && <CampaignCardWindow rows={sectionRows} first={sectionIndex === 0} renderCard={renderCampaignCard} />}
                 </section>
               );
-            }) : pagedCardRows.map(renderCampaignCard)}
-            {renderCardPagination('下方')}
+            }) : <CampaignCardWindow rows={sortedRows} first renderCard={renderCampaignCard} />}
           </div>
         )}
         </div>
