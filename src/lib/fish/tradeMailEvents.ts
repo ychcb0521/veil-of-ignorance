@@ -107,9 +107,11 @@ export function tradeMailContent(notice:TradeNotice){
       ['币安剩余多仓',String(quantity)]);
     if (issue) rows.push(['执行器回报',issue]);
   }
-  const message = [subject, '', ...rows.map(([label,value]) => label+'　'+value), '', '时间均为北京时间'].join('\n');
+  const isUnexpected = notice.route === 'unexpected';
+  const message = [...(isUnexpected ? ['⚠️⚠️⚠️'] : []), subject, '', ...rows.map(([label,value]) => label+'　'+value), '', '时间均为北京时间'].join('\n');
   const escape = (value:string) => value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const message_html = '<div style="max-width:520px;font:15px/1.55 Arial,sans-serif;color:#1d2939">'
+    + (isUnexpected ? '<p style="margin:0 0 6px;color:#eab308;font-size:24px;font-weight:bold;line-height:1.2">！！！</p>' : '')
     + '<h2 style="margin:0 0 12px;font-size:19px">'+escape(subject)+'</h2>'
     + '<table style="width:100%;border-collapse:collapse;table-layout:fixed">'
     + rows.map(([label,value]) => '<tr><th scope="row" style="width:104px;padding:8px 8px 8px 0;border-top:1px solid #e5e7eb;text-align:left;vertical-align:top;color:#475467;font-weight:500">'+escape(label)

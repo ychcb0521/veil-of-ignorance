@@ -41,6 +41,8 @@ describe('trade email routes',()=>{
     expect(mail.message).toContain('卖出理由　镜像止盈');
     expect(mail.message).toContain('部分减仓，待整场结算');
     expect(mail.message_html).toContain('<table');
+    expect(mail.message.split('\n')[0]).toBe(mail.subject);
+    expect(mail.message_html).not.toContain('！！！');
     expect(mail.message_html).not.toMatch(/<pre>|模拟成交/);
     const settled=tradeMailContent({...events[2],sellReason:'F < K',fullExit:true,payoffPercent:-75});
     expect(settled.message).toContain('战役盈亏比 b　-0.75');
@@ -56,7 +58,13 @@ describe('trade email routes',()=>{
     expect(events({...receipt,withheldExitAt:28})).toEqual([]);
     expect(events({...receipt,id:'other'})).toEqual([]);
     const [notice]=events();
-    expect(tradeMailContent(notice).message).toContain('0.7');
+    const mail=tradeMailContent(notice);
+    expect(mail.message.split('\n').slice(0,2)).toEqual(['⚠️⚠️⚠️',mail.subject]);
+    expect(mail.message).toContain('0.7');
+    const body=new DOMParser().parseFromString(mail.message_html,'text/html').body.firstElementChild!;
+    expect(body.firstElementChild?.textContent).toBe('！！！');
+    expect(body.querySelector('p')?.style.color).toBe('rgb(234, 179, 8)');
+    expect(body.firstElementChild?.nextElementSibling?.textContent).toBe(mail.subject);
     expect(events(receipt,{...snapshot,observedAt:65_000})[0].id).toBe(notice.id);
     expect(tradeMailEvents([],{},[{...receipt,state:'closed',unexpectedExit:notice.unexpectedExit}])).toEqual([notice]);
     expect(tradeRecipients(notice,{liveSell:{enabledAt:10,recipients:[{email:'sell@example.com',since:10}]}})).toEqual([]);
