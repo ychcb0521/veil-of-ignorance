@@ -2497,9 +2497,9 @@ const Index = () => {
                           订单簿
                         </button>
                       )}
-                      {positionPreview && <div className="absolute inset-0 z-30">
+                      {positionPreview && (
                         <PositionMarketPreview preview={positionPreview} market={positionMarket} onClose={() => setPositionPreview(null)} />
-                      </div>}
+                      )}
                       {activeCoinState.status === "stopped" && visibleData.length === 0 ? (
                         <div className="h-full flex items-center justify-center bg-gray-50 dark:bg-[#0b0e11]">
                           <div className="text-center space-y-3">

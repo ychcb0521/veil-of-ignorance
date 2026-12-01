@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Maximize2, Minimize2, X } from 'lucide-react';
 import { intervalToMs } from '@/hooks/useBinanceData';
 import { useReplayKlines } from '@/hooks/useReplayKlines';
 import { assertBinancePublicAllowed, noteBinanceRateLimit } from '@/lib/binanceRateLimit';
@@ -122,10 +122,19 @@ export function PositionMarketPreview({ preview, market, onClose }: {
   onClose: () => void;
 }) {
   const { data, loading, error, reload, interval, step, through, setInterval } = market;
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setFullscreen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fullscreen]);
   const venue = isTuringCupSymbol(preview.symbol) ? '离线行情' : EXCHANGE_NAMES[preview.source?.exchange ?? 'binance'];
   // Keep the full history for panning while giving the recent candles enough space to read.
   const visibleStart = data[Math.max(0, data.length - INITIAL_BARS)]?.time;
-  return <div className="flex h-full min-h-0 flex-col bg-background">
+  return <div className={`inset-0 flex min-h-0 flex-col bg-background ${fullscreen ? 'fixed z-50' : 'absolute z-30'}`}>
     <div className="flex min-h-8 shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1">
       <div className="flex min-w-0 items-center gap-3">
         <span className="truncate text-xs font-medium">{preview.symbol} · {venue} · {preview.live ? '行情预览' : '历史行情预览'}</span>
@@ -134,9 +143,16 @@ export function PositionMarketPreview({ preview, market, onClose }: {
           {RESEARCH_INTERVALS.map(value => <option key={value} value={value}>{value}</option>)}
         </select>
       </div>
-      <button type="button" aria-label="关闭行情预览" className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted" onClick={onClose}>
-        <X aria-hidden="true" className="h-4 w-4" />
-      </button>
+      <div className="flex shrink-0 items-center gap-1">
+        <button type="button" aria-label={fullscreen ? '退出全屏' : '放大盘面'} title={fullscreen ? '退出全屏 (Esc)' : '放大盘面'}
+          aria-pressed={fullscreen} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          onClick={() => setFullscreen(value => !value)}>
+          {fullscreen ? <Minimize2 aria-hidden="true" className="h-4 w-4" /> : <Maximize2 aria-hidden="true" className="h-4 w-4" />}
+        </button>
+        <button type="button" aria-label="关闭行情预览" className="rounded p-1 text-muted-foreground hover:bg-muted" onClick={onClose}>
+          <X aria-hidden="true" className="h-4 w-4" />
+        </button>
+      </div>
     </div>
     <div className="min-h-0 flex-1">
       {loading || error || data.length === 0 ? <div role="status" className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
