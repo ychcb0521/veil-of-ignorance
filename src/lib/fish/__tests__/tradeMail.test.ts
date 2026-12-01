@@ -12,11 +12,17 @@ describe('trade email routes',()=>{
   it('waits for actual paper and Binance executions and associates the exact action and campaign',()=>{
     expect(tradeMailEvents([{input}],{},[receipt])).toEqual([]);
     expect(tradeMailEvents([job],{},[{...receipt,id:'campaign-b'},{...receipt,executions:[{...receipt.executions[0],fills:[]}]}]).map(e=>e.route)).toEqual(['paperBuy']);
-    const fills=[...receipt.executions[0].fills,{...receipt.executions[0].fills[0],id:'2',at:24}];
+    const fills=[...receipt.executions[0].fills,...receipt.executions[0].fills,{...receipt.executions[0].fills[0],id:'2',at:24,price:4,quantity:3}];
     const events=tradeMailEvents([job],{},[{...receipt,executions:[{...receipt.executions[0],fills}]},receipt]);
     expect(events.map(e=>e.route)).toEqual(['paperBuy','liveBuy']);
     expect(tradeMailContent(events[1]).message).toContain('币安订单号　b1');
-    expect(events[1].exchange).toMatchObject({price:3.1,at:22});
+    expect(events[1].exchange).toMatchObject({at:22,amount:18.2});
+    expect(events[1].exchange!.price).toBeCloseTo(3.64);
+    expect(tradeMailContent(events[0]).subject).toBe('【买入】模拟 · AAAUSDT · 50.00 USDT');
+    const live=tradeMailContent(events[1]);
+    expect(live.subject).toBe('【买入】币安实盘 · AAAUSDT · 18.20 USDT');
+    expect(live.message).toContain('成交金额　18.20 USDT');
+    expect(live.message_html).not.toContain('成交数量');
     expect(tradeMailContent({...events[1],paper:events[0].paper}).message).not.toContain('模拟成交');
   });
   it('keeps partial sells and their confirmed Binance fills on the two sell routes',()=>{
@@ -38,6 +44,8 @@ describe('trade email routes',()=>{
       expect(tradeRecipients(notice,routes)).toEqual(['sells@example.com']);
     }
     const mail=tradeMailContent(events[2]);
+    expect(mail.subject).toBe('【卖出】币安实盘 · AAAUSDT · 8.40 USDT');
+    expect(tradeMailContent(events[1]).subject).toBe('【卖出】模拟 · AAAUSDT · 33.33333333 USDT');
     expect(mail.message).toContain('卖出理由　镜像止盈');
     expect(mail.message).toContain('部分减仓，待整场结算');
     expect(mail.message_html).toContain('<table');

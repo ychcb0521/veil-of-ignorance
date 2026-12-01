@@ -191,7 +191,7 @@ export function composeScreenedFishEmail(record: Pick<PreEntryRecord, 'sample' |
  * 使用中性的名称和主题，正文 {{message}} 就是信号列表。
  * 【用户要求】2026-10-21「还是找不到编辑的」「还有别的办法拿 Template ID 吗」
  */
-const contactUsParams = (recipient: string, subject: string) => ({ name: '信号通知', title: subject, time: formatUTC8(Date.now()).slice(0, 16), email: recipient });
+const contactUsParams = (recipient: string, subject: string, name = '信号通知') => ({ name, title: subject, time: formatUTC8(Date.now()).slice(0, 16), email: recipient });
 /** EmailJS permits one request per second. Serialize sends, including manual tests and automatic sends. */
 export const FISH_EMAIL_SEND_INTERVAL_MS = 1100;
 const QUOTA_RECHECK_MS = 60 * 60_000;
@@ -218,7 +218,7 @@ async function privateDelivery(task: () => Promise<void>): Promise<void> {
   return run;
 }
 /** Each request contains one recipient; the private template parameter also blocks legacy group-send pages. */
-export async function sendFishEmail(config: FishNotifyConfig, content: { subject: string; message: string; message_html: string; count: number }, request: typeof fetch = fetch,
+export async function sendFishEmail(config: FishNotifyConfig, content: { subject: string; message: string; message_html: string; count: number; name?: string }, request: typeof fetch = fetch,
   delivery?: { onRecipient: (recipient: string) => void | Promise<void>; signal: AbortSignal }, retryQuota = false): Promise<void> {
   // Normalize again at the network boundary: a manually altered saved string cannot inject a recipient list.
   const normalized = normalizeFishNotify(config), missing = fishNotifyMissing(normalized);
@@ -237,7 +237,7 @@ export async function sendFishEmail(config: FishNotifyConfig, content: { subject
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             signal,
             body: JSON.stringify({ service_id: normalized.serviceId, template_id: normalized.templateId, user_id: normalized.publicKey,
-              template_params: { ...content, count: String(content.count), ...contactUsParams(recipient, content.subject), to_email: recipient, private_to_email: recipient } }),
+              template_params: { ...content, count: String(content.count), ...contactUsParams(recipient, content.subject, content.name), to_email: recipient, private_to_email: recipient } }),
           });
           return { ok: response.ok, status: response.status, detail: response.ok ? '' : (await response.text().catch(() => '')).slice(0, 200) };
         }, delivery?.signal ?? new AbortController().signal, 20_000);

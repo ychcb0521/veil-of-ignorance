@@ -195,9 +195,14 @@ export async function freezeInstantCampaign(input: InstantCampaignInput, load: F
   };
 }
 
+export function instantOpeningNotional(position: InstantPositionFill) {
+  return position.instantPosition ? position.marginUsdt * position.leverage
+    : position.monitor?.plan.positionManagement?.notional ?? position.marginUsdt * position.leverage;
+}
+
 export function instantPositionValuation(position: InstantPositionFill, monitor?: QualityResult, legacyMirror?: QualityMirrorFill, mark?: number, manual?: InstantManualExecution) {
   const entryPrice = monitor?.entryPrice ?? position.entryPrice;
-  const notional = position.instantPosition ? position.marginUsdt * position.leverage : position.monitor?.plan.positionManagement?.notional ?? position.marginUsdt * position.leverage;
+  const notional = instantOpeningNotional(position);
   const mirror = monitor?.mirrorFill ?? legacyMirror;
   const additions = qualityAdditionFills(monitor ?? {});
   const reductions = monitor?.additionReductions ?? [];
@@ -278,9 +283,12 @@ export function buildOpenInstantCampaignData(owner: string, position: InstantPos
   return data;
 }
 
+export function sizedInstantPosition(position: InstantPositionFill | InstantCampaignSnapshot): InstantPositionFill {
+  return 'marginUsdt' in position ? position : { ...position, ...LEGACY_POSITION };
+}
+
 export function buildInstantCampaignData(owner: string, frozen: InstantCampaignSnapshot): QualityCampaignData {
-  const sizing = frozen.version === 1 ? LEGACY_POSITION : frozen;
-  const position = { ...frozen, marginUsdt: sizing.marginUsdt, leverage: sizing.leverage };
+  const position = sizedInstantPosition(frozen);
   if (frozen.sell.manual) {
     const data = buildOpenInstantCampaignData(owner, position, frozen.monitorResult, frozen.sell.mirror, frozen.sell.at, frozen.sell.manual);
     const comparison = data.campaign.comparison!;

@@ -7,6 +7,7 @@ import {fishVisibleCatchKey} from '@/lib/fish/records';
 import {notifyPersistedStateHydrated} from '@/lib/persistedStateStorage';
 import * as sync from '@/lib/simStateSync';
 import {FishNotifySettings} from '@/components/FishNotifySettings';
+import {tradeMailContent} from '@/lib/fish/tradeMailEvents';
 import type {TradeSignal} from '@/lib/signalLibrary';
 const fish=(symbol:string,h:number,extra:Partial<TradeSignal>={}):TradeSignal=>({id:symbol,symbol,timeMs:Date.UTC(2026,9,21,h),timeLabel:'',fallbackZone:'',fish:{average:1,cbi2:1,startAverage:1,previousAverage:0,cutoffMs:1,threshold:1,featureShort:'CBI-2'},...extra});
 // 共振：命中的算法里同时有 CBI-2·avg₂ 与 CBA·avg₂（【用户要求】2026-10-27 邮件只发共振信号）
@@ -51,6 +52,14 @@ it('逐个私密发送：每封只含一位收件人，兼容回复地址也不�
  for (const content of [body.template_params.subject, body.template_params.name, body.template_params.title, body.template_params.message, body.template_params.message_html]) expect(content).not.toMatch(/https?:|href=|渔|新鱼|无知之幕|veil-of-ignorance/i);
  await expect(sendFishEmail(ready,composeFishEmail([fish('A',1)]),(async()=>new Response('The public key is invalid',{status:400})) as any)).rejects.toThrow('EmailJS 拒绝发送（400）：The public key is invalid');
  await expect(sendFishEmail({...ready,emails:[]},composeFishEmail([fish('A',1)]),request as any)).rejects.toThrow('收件邮箱');expect(request).toHaveBeenCalledTimes(2);
+});
+it('成交邮件将买卖方向传给 EmailJS 的主题、兼容标题和发件人名称',async()=>{
+ const request=vi.fn<typeof fetch>().mockResolvedValue(new Response('OK'));
+ const content=tradeMailContent({id:'order',route:'liveSell',symbol:'AAAUSDT',at:10,exchange:{at:10,price:2,amount:6}});
+ await sendFishEmail(ready,content,request);
+ const params=JSON.parse(String(request.mock.calls[0][1]?.body)).template_params;
+ expect(params).toMatchObject({subject:'【卖出】币安实盘 · AAAUSDT · 6.00 USDT',title:content.subject,name:'【卖出】币安实盘'});
+ expect(params.message_html).toContain('成交金额');
 });
 it('没勾选不发；勾选后发并记下结果；测试邮件照常可发',async()=>{
  const request=vi.fn(async()=>new Response('OK'));
