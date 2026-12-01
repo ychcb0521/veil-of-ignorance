@@ -672,7 +672,14 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         const [stored] = await readCheckpoints([key]);
         const saved = stored ?? checkpoints.current.get(key) ?? readLocal<Checkpoint>(key);
         if (validScreenedSale(saved?.alert)) throw Error('这笔仓位已经卖出');
+        const orders = saved?.manual?.orders;
+        if (action.kind === 'protect' && action.expectedOrders &&
+          (!orders || orders.tp !== action.expectedOrders.tp || orders.sl !== action.expectedOrders.sl ||
+            orders.percentage !== action.expectedOrders.percentage)) throw Error('保护委托已变化，请重新选择');
         if (action.kind === 'cancel') {
+          if (action.side && action.expectedPrice != null && orders?.[action.side] !== action.expectedPrice) {
+            throw Error('保护委托已变化，请重新选择');
+          }
           if (!saved?.manual?.orders) return;
           await saveManual(input, saved, cancelInstantProtection(saved.manual, action.side));
           toast.success('止盈/止损委托已撤销');

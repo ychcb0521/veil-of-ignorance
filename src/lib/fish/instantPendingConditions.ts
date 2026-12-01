@@ -10,7 +10,7 @@ import { activeHoldingVetoes, holdingVetoLabel } from './qualityVeto';
 import { qualityExitAlgorithmLabel, qualityExitThresholdText, isStaticDrawdownSell, staticDrawdownThresholdAt } from './qualityStaticDrawdownSell';
 import { SCREENED_CDA_LIMIT, SCREENED_MIRROR, SCREENED_STOP_PCT } from './screenedCda';
 
-export interface PaperCondition { key: string; symbol: string; label: string; price?: number; quantity: number; side: 'buy' | 'sell' }
+export interface PaperCondition { key: string; at: number; symbol: string; label: string; price?: number; quantity: number; side: 'buy' | 'sell' }
 
 export function instantPendingConditions(position: InstantPositionFill, result?: QualityResult, mirror?: QualityMirrorFill): PaperCondition[] {
   if (result?.status === 'closed') return [];
@@ -18,7 +18,7 @@ export function instantPendingConditions(position: InstantPositionFill, result?:
   if (!(held.remainingQuantity > 0)) return [];
   const rows: PaperCondition[] = [];
   const add = (id: string, label: string, price?: number, quantity = held.remainingQuantity, side: PaperCondition['side'] = 'sell') =>
-    rows.push({key: position.id + ':' + id, symbol: position.source.symbol, label, price, quantity, side});
+    rows.push({key: position.id + ':' + id, at: id === 'addition' ? result?.openingAdditionPreview?.at ?? position.buyAt : position.buyAt, symbol: position.source.symbol, label, price, quantity, side});
   const routed = position.monitor && routedQualityPlan(position.monitor.plan, result ?? {});
   const plan = routed && result ? effectiveQualitySellPlan(routed, result) : routed;
   const entry = result?.vetoPath?.entry ?? held.entryPrice;

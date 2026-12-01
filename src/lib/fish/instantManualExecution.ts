@@ -24,8 +24,8 @@ export interface InstantManualExecution {
 
 export type InstantManualAction =
   | { kind: 'close'; fraction: number; all?: boolean }
-  | { kind: 'protect'; levels: TpSlLevels }
-  | { kind: 'cancel'; side?: 'tp' | 'sl' };
+  | { kind: 'protect'; levels: TpSlLevels; expectedOrders?: TpSlLevels }
+  | { kind: 'cancel'; side?: 'tp' | 'sl'; expectedPrice?: number };
 
 export const instantManualReason = (reason: InstantManualFill['reason']) =>
   reason === 'take-profit' ? '手动止盈触发' : reason === 'stop-loss' ? '手动止损触发' : '手动卖出';

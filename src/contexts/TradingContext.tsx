@@ -287,6 +287,7 @@ interface TradingState {
   handlePlaceOrder: (symbol: string, order: PlaceOrderParams) => { id: string } | null;
   handleClosePosition: (symbol: string, index: number, percentage?: number, method?: 'manual' | 'sl' | 'tp1' | 'tp2' | 'tp3' | 'liquidation') => void;
   handleCancelOrder: (symbol: string, orderId: string) => void;
+  handleAmendOrder: (symbol: string, expected: PendingOrder, price: number, quantity: number) => void;
   handlePlaceTpSl: (symbol: string, pos: Position, tp: number | null, sl: number | null, pct: number) => void;
   /**
    * 调整标的杠杆：持仓、挂单、余额一起重述；被拒绝时返回原因，不做任何写入。
@@ -3044,6 +3045,49 @@ export function TradingProvider({ children }: { children: React.ReactNode }) {
     return execution;
   }, [getEffectiveTime, getTimelineId, stampClock, setBalance, setCancelledOrders, setFilledOrders, setOrdersMap, setPositionsMap, setTradeHistory]);
 
+  const handleAmendOrder = useCallback((symbol: string, expected: PendingOrder, price: number, quantity: number) => {
+    const orders = ordersMapRef.current[symbol] ?? [];
+    const order = orders.find(candidate => candidate.id === expected.id);
+    if (order !== expected) throw Error('委托已变化，请重新选择');
+    const limit = order.type === 'LIMIT' || order.type === 'POST_ONLY';
+    if (!limit && !['CONDITIONAL','LIMIT_TP_SL','MARKET_TP_SL'].includes(order.type)) throw Error('该委托类型不支持修改');
+    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(quantity) || quantity <= 0 ||
+      (isCoinSettled(order) && !Number.isSafeInteger(quantity))) throw Error('价格或数量无效，币本位数量须为整数张');
+    const mark = priceMapRef.current[symbol];
+    if (!(mark > 0)) throw Error('等待当前合约价格');
+    const mode = positionLimitModeRef.current;
+    const next = limit ? { ...order, price, quantity, ...(isCoinSettled(order) ? { contracts: quantity } : {}) } : { ...order, stopPrice: price, ...('triggerPrice' in order ? { triggerPrice: price } : {}) };
+    if (!limit) {
+      const rises = order.operator ? order.operator === '>=' : order.triggerDirection ? order.triggerDirection === 'UP' : order.side === 'LONG';
+      if (rises ? price <= mark : price >= mark) throw Error('该触发价将立即触发');
+    }
+    if (order.type === 'POST_ONLY' && (order.side === 'LONG' ? price >= mark : price <= mark)) throw Error('只做 Maker 的价格不能立即成交');
+    if (order.reduceOnly) {
+      if (!isWholePositionCloseOrder(order) && !isUnlimitedLimitMode(mode)) {
+        const lot = checkLotSize({symbol, settlement:order.settlementMode, kind:'market', units:order.quantity, price});
+        if (!lot.ok) throw Error(lot.title);
+      }
+    } else {
+      const reference = orderReferencePrice(next, mark).price;
+      const valuation = placementOrderValuation(symbol, next, reference, mark);
+      const second = placementCheckPrice(next, mark);
+      const cap = checkPlacementPositionLimit({symbol, settlement:limitSettlementOf(next), leverage:next.leverage,
+        positions:positionsMapRef.current[symbol] ?? [], orders:orders.filter(o => o !== order), markPrice:mark,
+        orderNotionalUsd:valuation.usd, orderPrice:valuation.price, side:next.side, triggerPrice:second.price, triggerKind:second.kind, mode});
+      if (!cap.ok) throw Error(cap.message ?? '超过当前杠杆的持仓上限');
+      const lot = placementLotSize(symbol, {...next, tpTriggerPrice:next.attachedTpPrice, slTriggerPrice:next.attachedSlPrice,
+        tpSlPercentage:next.attachedTpSlPercentage}, mark, mode);
+      if (lot.refusal) throw Error(lot.refusal.title);
+      if (fillCostUsd(symbol,next,reference).totalUsd > calcAvailable(balanceRef.current,positionsMapRef.current)) throw Error('可用余额不足');
+      if (next.attachedTpPrice || next.attachedSlPrice) {
+        const invalid = validateTpSlLevels(next.side, {tp:next.attachedTpPrice ?? null, sl:next.attachedSlPrice ?? null,
+          percentage:next.attachedTpSlPercentage ?? 100}, reference);
+        if (invalid) throw Error(invalid.message);
+      }
+    }
+    setOrdersMap(prev => ({...prev, [symbol]:orders.map(o => o === order ? {...next, createdAt:getLiveSimTime(symbol)} : o)}));
+  }, [getLiveSimTime, setOrdersMap]);
+
   // ===== Cancel Order =====
   const handleCancelOrder = useCallback((symbol: string, orderId: string) => {
     // 撤单即删——删之前先存一份快照（委托价/委托时间/取消时间），供战役页「反向对冲挂单」展示。
@@ -3268,7 +3312,7 @@ export function TradingProvider({ children }: { children: React.ReactNode }) {
     getSymbolMarginMode, setSymbolMarginMode,
     getSymbolSettlementMode, setSymbolSettlementMode,
     activeSymbols,
-    handlePlaceOrder, handleClosePosition, handleCancelOrder, handlePlaceTpSl, applyAttachedTpSl, applyMergeSideEffects, judgePlannedAddFill, liquidateIsolatedOnCandle, settleFillDebit, applySymbolLeverage, executeReduceOnlyTrigger,
+    handlePlaceOrder, handleClosePosition, handleCancelOrder, handleAmendOrder, handlePlaceTpSl, applyAttachedTpSl, applyMergeSideEffects, judgePlannedAddFill, liquidateIsolatedOnCandle, settleFillDebit, applySymbolLeverage, executeReduceOnlyTrigger,
     handleAdjustMargin, handleClearSymbolData,
     fundingRate: FUNDING_RATE,
     liquidationOpen, liquidationDetails, closeLiquidationModal,

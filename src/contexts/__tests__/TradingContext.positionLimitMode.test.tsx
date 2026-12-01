@@ -99,6 +99,19 @@ describe('持仓限制模式：保存与默认', () => {
   });
 });
 
+it('模拟条件单改单保留原委托，更新旧存档的触发价，并拒绝过期或立即触发的修改', () => {
+  const saved = ordiConditional({ triggerPrice: 33, quantity: 8, contracts: 8 });
+  localStorage.setItem(KEY('orders_map'), JSON.stringify({ ORDIUSD: [saved] }));
+  const view = mount('ORDIUSD', 30);
+  const original = view.result.current.ordersMap.ORDIUSD[0];
+  expect(() => view.result.current.handleAmendOrder('ORDIUSD', original, 29, 8)).toThrow('立即触发');
+  act(() => view.result.current.handleAmendOrder('ORDIUSD', original, 34, 8));
+  expect(view.result.current.ordersMap.ORDIUSD).toHaveLength(1);
+  expect(view.result.current.ordersMap.ORDIUSD[0]).toMatchObject({ id: saved.id, stopPrice: 34, triggerPrice: 34, contracts: 8 });
+  expect(() => view.result.current.handleAmendOrder('ORDIUSD', original, 35, 8)).toThrow('已变化');
+  stop(view);
+});
+
 describe('杠杆的读写跟着模式走', () => {
   it('保存的 150x：无限制下 ORDIUSDT 读 150x，切到币安标准读 50x（保存值不改写），切回来又是 150x', () => {
     localStorage.setItem(KEY('symbol_leverage'), JSON.stringify({ ORDIUSDT: 150 }));

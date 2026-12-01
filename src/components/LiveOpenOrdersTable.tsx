@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Info, Pencil, X } from 'lucide-react';
+import { Pencil, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { UsdtOpenOrder, UsdtOpenOrderChange } from '@/lib/fish/usdtOpenOrders';
@@ -8,7 +8,7 @@ import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import { formatBeijingTime } from '@/lib/timeFormat';
 import { usdtPositionDecimal } from '@/lib/fish/usdtPositionMirror';
 
-const tabs = { all: '全部', regular: '基础单', algo: '条件委托' } as const;
+import { OpenOrdersTable } from './OpenOrdersTable';
 const types: Record<string, string> = { LIMIT: '限价', MARKET: '市价', STOP: '限价止盈止损', TAKE_PROFIT: '限价止盈止损',
   STOP_MARKET: '市价止盈止损', TAKE_PROFIT_MARKET: '市价止盈止损', TRAILING_STOP_MARKET: '跟踪止损' };
 const orderKey = (o: UsdtOpenOrder) => [o.source, o.symbol, o.id].join(':');
@@ -46,12 +46,10 @@ interface Props {
 }
 
 export function LiveOpenOrdersTable({ orders, status, stale, follow, targetFor, refresh, onSelectSymbol }: Props) {
-  const [tab, setTab] = useState<keyof typeof tabs>('all');
   const [selection, setSelection] = useState<Selection>();
   const [message, setMessage] = useState('');
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
-  const rows = orders?.filter(o => tab === 'all' || o.source === tab) ?? [];
   const native = follow?.openOrderControls === 1;
   const disabled = busy || stale;
   const canCancel = (o: UsdtOpenOrder) => native || (follow?.positionControls === 1 && !!targetFor(o));
@@ -104,24 +102,10 @@ export function LiveOpenOrdersTable({ orders, status, stale, follow, targetFor, 
       : <a className={cls} href={exchangeUrl(o.symbol)} target="_blank" rel="noopener noreferrer" title="在币安修改订单" aria-label={label + '（在币安打开）'}>{icon}</a>;
   };
   return <>
-    <div className="sticky left-0 flex items-center gap-1 px-3 py-2" aria-label="委托分类">
-      {Object.entries(tabs).map(([key, label]) => <button type="button" key={key} aria-pressed={tab === key}
-        onClick={() => setTab(key as keyof typeof tabs)} className={'rounded-md px-2 py-1 text-xs font-medium ' +
-          (tab === key ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground')}>
-        {label}({orders ? orders.filter(o => key === 'all' || o.source === key).length : '—'})</button>)}
-      <span title="条件委托达到触发条件后才进入撮合。" aria-label="条件委托说明"><Info size={14} className="text-muted-foreground"/></span>
-    </div>
-    {message && <p role="status" className="px-4 py-1 text-xs">{message}</p>}
-    <table className="w-full min-w-[1120px] text-left text-xs tabular-nums whitespace-nowrap [&_td]:px-3 [&_td]:py-2">
-      <thead className="sticky top-0 bg-white text-muted-foreground dark:bg-[#1e2329]"><tr>
-        {['时间','合约','类型','方向','价格','数量','成交数量','只减仓','只做Maker','触发条件','止盈/止损','生效时间'].map(label =>
-          <th key={label} className="px-3 py-2 font-normal">{label}</th>)}
-        <th className="px-3 py-2 font-normal">
-          {rows.length > 0 && !rows.every(canCancel) ? <a href={exchangeUrl(rows[0].symbol)} target="_blank" rel="noopener noreferrer" title="在币安全撤">全撤 ↗</a> :
+    <OpenOrdersTable rows={orders} category={order => order.source} status={status} message={message}
+      cancelAll={rows => rows.length > 0 && !rows.every(canCancel) ? <a href={exchangeUrl(rows[0].symbol)} target="_blank" rel="noopener noreferrer" title="在币安全撤">全撤 ↗</a> :
             <button type="button" disabled={stale || busy || !rows.length} onClick={() => open(rows, 'cancel')} className="rounded bg-muted px-2 py-1 text-foreground disabled:opacity-40">全撤</button>}
-        </th>
-      </tr></thead>
-      <tbody>{rows.map(o => {
+      renderRow={o => {
         const [date,time] = formatBeijingTime(o.createdAt ?? o.updatedAt).split(' ');
         const market = marketPrice(o.type);
         const tif = market ? '-' : o.timeInForce || '--';
@@ -139,9 +123,7 @@ export function LiveOpenOrdersTable({ orders, status, stale, follow, targetFor, 
             className="text-muted-foreground hover:text-foreground disabled:opacity-40" onClick={() => open([o], 'cancel')}><X size={15}/></button>
             : <a href={exchangeUrl(o.symbol)} target="_blank" rel="noopener noreferrer" title="在币安撤销挂单" aria-label={'在币安撤销挂单 ' + o.symbol}><X size={15}/></a>}</td>
         </tr>;
-      })}</tbody>
-    </table>
-    {!rows.length && <p className="sticky left-0 py-16 text-center text-xs text-muted-foreground">{status || '暂无委托'}</p>}
+      }}/>
     {selection && <Dialog open onOpenChange={value => { if (!value && !inFlight.current) setSelection(undefined); }}>
       <DialogContent><DialogHeader><DialogTitle>{selection.kind === 'cancel' ? '撤销实盘委托' : '修改实盘委托'}</DialogTitle>
         <DialogDescription>{selection.orders.length === 1 ? selection.orders[0].symbol + ' · ' + selection.orders[0].id :

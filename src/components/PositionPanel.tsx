@@ -6,7 +6,7 @@ import { InstantPositionRow } from '@/components/InstantPositionRow';
 import { useOpenOrderMirror } from '@/hooks/useOpenOrderMirror';
 import { instantPendingConditions } from '@/lib/fish/instantPendingConditions';
 import { LiveOpenOrdersTable } from './LiveOpenOrdersTable';
-import { PaperConditionsTable } from './OpenOrdersTable';
+import { PaperOpenOrdersTable } from './PaperOpenOrdersTable';
 import { UsdtLivePositionCard, usdtLivePositionTarget } from '@/components/UsdtLivePositionCard';
 import { usdtMirrorKey } from '@/lib/fish/usdtPositionMirror';
 import { instantPositionDisplay, instantPositionValuation, type InstantPositionFill } from '@/lib/fish/instantCampaign';
@@ -275,7 +275,7 @@ export function PositionPanel({
   activeTab, onTabChange, onCloseAllPositions, pricePrecision, onPlaceTpSl,
 }: Props) {
   const {
-    setSymbolLeverage: setSharedSymbolLeverage, tradingMode, setTradeHistory, setBalance, positionLimitMode,
+    setSymbolLeverage: setSharedSymbolLeverage, tradingMode, setTradeHistory, setBalance, positionLimitMode, handleAmendOrder,
   } = useTradingContext();
   /**
    * 持仓限制模式（顶栏「模式」菜单的「持仓」一行）：无限制时不标「触发时将超限」「触发时将超单笔上限」、市价平仓与按成数的
@@ -658,6 +658,11 @@ export function PositionPanel({
     }
   }
 
+  const selectedContract = (liveOrderSymbol ?? activeSymbol).replace(/\//g, '');
+  const matchesContract = (row: {symbol: string}) => !hideOtherContracts || row.symbol.replace(/\//g, '') === selectedContract;
+  const visiblePaperOrders = allOrders.filter(matchesContract);
+  const visibleConditions = paperConditions.filter(matchesContract);
+
   const fundingRecords = tradeHistory.filter(t => t.action === 'FUNDING');
   const tradeRecords = useMemo(() => tradeHistory.filter(t => t.action === 'CLOSE' || t.action === 'LIQUIDATION'), [tradeHistory]);
   /**
@@ -750,7 +755,7 @@ export function PositionPanel({
   const positionHistoryCount = tradeRecords.length + (paperHistory?.length ?? 0);
   const TABS = [
     { key: 'positions', label: '仓位', count: mergedPositions.length + instantPositions.length + livePositions.length, showCount: true },
-    { key: 'pending', label: '当前委托', count: liveDesk ? visibleLiveOrders?.length ?? '—' : allOrders.length + paperConditions.length, showCount: true },
+    { key: 'pending', label: '当前委托', count: liveDesk ? visibleLiveOrders?.length ?? '—' : visiblePaperOrders.length + visibleConditions.length, showCount: true },
     { key: 'history', label: '历史委托', count: 0, showCount: false },
     { key: 'trades', label: '历史成交', count: tradeRecords.length, showCount: true },
     { key: 'funding', label: '资金流水', count: fundingRecords.length, showCount: true },
@@ -849,7 +854,7 @@ export function PositionPanel({
         <div className="flex shrink-0 items-center gap-3 pl-3">
           {activeTab === 'pending' && orderReader && <button type="button" className="text-xs text-muted-foreground hover:text-foreground"
             onClick={orderMirror.retry}>同步实盘委托</button>}
-          {(activeTab === 'positions' || (activeTab === 'pending' && liveDesk)) && (
+          {(activeTab === 'positions' || activeTab === 'pending') && (
             <>
               {activeTab === 'positions' && live && <button type="button" onClick={live.retryPositions}
                 className="px-2 py-0.5 whitespace-nowrap text-xs text-muted-foreground hover:text-foreground">同步实盘</button>}
@@ -1117,185 +1122,107 @@ export function PositionPanel({
                   return position && usdtLivePositionTarget(position, live);
                 }}/>
             </>}
-            {!liveDesk && paperConditions.length > 0 && <PaperConditionsTable rows={paperConditions}/>}
-            {!liveDesk && (allOrders.length === 0 ? (
-              paperConditions.length === 0 && <div className="px-4 py-20 text-center text-xs text-gray-500 dark:text-[#848e9c]">暂无委托</div>
-            ) : (
-              <table className="w-full text-[11px] font-mono tabular-nums">
-                <thead className="sticky top-0 bg-white dark:bg-[#1e2329] z-10">
-                  <tr className="text-gray-500 dark:text-[#848e9c] border-b border-gray-200 dark:border-[#2b3139]">
-                    {['合约', '类型', '方向', '价格', '触发价', '数量', '杠杆', '模式', '操作'].map(h => (
-                      <th key={h} className="px-3 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {allOrders.map(({ symbol, order }) => {
-                    const instantOwner = instantOrderOwners.get(order.id);
-                    // 折算价 = 引擎真正会成交的那个价，不是「渲染这一帧的市价」。
-                    // 条件单成交在触发价上：0.010344 的触发价配 0.011199 的市价，
-                    // 按市价折出来的 892.960966 NOM 是一个永不发生的数。
-                    const orderRef = orderReferencePrice(order, priceMap[symbol] || 0);
-                    const orderMark = orderRef.price;
-                    const orderQuoteLabel = isCoinSettled(order) ? 'USD' : 'USDT';
-                    // TWAP 的 quantity 从不递减，只有 twapFilledQty 在涨——
-                    // 直接读 order 的话，一张走完九成的单子和一张还没开始的长得一样。
-                    const orderSize = restingOrderSize(order);
-                    const remainingOrder = withRemainingUnits(order);
-                    const orderNotional = getPositionNotionalUsd(symbol, remainingOrder, orderMark);
-                    // 币本位委托以「币计名义」为主读数：USD 面值是合约的记账口径，
-                    // 但交易者关心的是这笔相当于多少枚币，与下单面板的币计订单金额同口径。
-                    const orderNotionalCoin = isCoinSettled(order)
-                      ? coinNotionalAmount(orderNotional, orderMark)
-                      : null;
-                    const unitWord = isCoinSettled(order) ? '张' : '';
-                    /**
-                     * 本次更新之后下的触发类开仓单，触发那一刻按当时的敞口再判分层上限（币安在触发时才真正下单）；
-                     * 靠对冲豁免挂出的单（含限价单）触发 / 成交那一刻再判豁免是否仍成立。
-                     * 价格直接走到它的价、或先到另一侧某张挂单的价再折回来（doomedAtTrigger），路上成交 / 触发的挂单到时已是持仓。
-                     * 按此刻的持仓与挂单它到时会被拒：标出来，别等到止损换对冲的那一刻才发现对冲单被撤了。
-                     */
-                    const triggerDoom = doomedAtTrigger(
-                      symbol, order, positionsMap[symbol] ?? [], ordersMap[symbol] ?? [], priceMap[symbol] || 0, limitMode,
-                    );
-                    /**
-                     * 按市价成交、触发 / 执行时要再判单笔市价上限的挂单（本次更新之后下的条件单、跟踪委托、TWAP、
-                     * 按成数的止盈止损），按此刻能知道的价会被拒：标出来，别等触发那一刻保护单或对冲单才没了。
-                     */
-                    const lotRisk = pendingLotSizeRisk(symbol, order, priceMap[symbol] || 0, limitMode);
-                    return (
-                      <tr key={order.id} className="border-b border-gray-100 dark:border-[#2b3139]/50 hover:bg-gray-50 dark:hover:bg-white/5">
-                        <td className="px-3 py-2">
-                          <span className="text-gray-900 dark:text-white font-medium">{getSettlementAsset(symbol)}</span>
-                          <span className="text-gray-500 dark:text-[#848e9c] text-[10px]">/{orderQuoteLabel}</span>
-                        </td>
-                        <td className="px-3 py-2 text-gray-500 dark:text-[#848e9c]">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {order.reduceOnly && order.reduceKind === 'TP' ? (
-                              <span className="font-bold text-[#0ecb81]">止盈</span>
-                            ) : order.reduceOnly && order.reduceKind === 'SL' ? (
-                              <span className="font-bold text-[#f6465d]">止损</span>
-                            ) : (
-                              <span>
-                                {({ LIMIT: '限价', POST_ONLY: '只做Maker', MARKET: '市价', LIMIT_TP_SL: '限价TP/SL', MARKET_TP_SL: '市价TP/SL', CONDITIONAL: '条件', TRAILING_STOP: '跟踪', TWAP: 'TWAP', SCALED: '分段' } as Record<string, string>)[order.type] || order.type}
-                              </span>
-                            )}
-                            {order.reduceOnly && (
-                              <span className="text-[9px] px-1 py-0 rounded bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-[#848e9c] border border-gray-200 dark:border-[#2b3139] whitespace-nowrap">
-                                只减仓
-                              </span>
-                            )}
-                            {instantOwner && <span className="text-[9px] text-muted-foreground">即时交易 · 模拟</span>}
-                            {triggerDoom && (
-                              <span
-                                data-testid="order-trigger-limit-risk"
-                                title={`${triggerCheckLead(triggerDoom)}：${triggerDoom.message ?? ''}`}
-                                className="text-[9px] px-1 py-0 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40 whitespace-nowrap"
-                              >
-                                {triggerDoom.kind === 'limit' ? '成交时将超限' : '触发时将超限'}
-                              </span>
-                            )}
-                            {lotRisk && (
-                              <span
-                                data-testid="order-lot-size-risk"
-                                title={order.reduceOnly
-                                  ? `${lotRisk.title}（${lotRisk.source}）。到时这张单会被撤销，仓位就没有它的保护：`
-                                    + '改成 100%（平掉整个仓位的止盈止损不受此限），或把成数调小。'
-                                  : `${lotRisk.title}。${lotRisk.detail}`}
-                                className="text-[9px] px-1 py-0 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40 whitespace-nowrap"
-                              >
-                                {pendingLotSizeBadge(order)}
-                              </span>
-                            )}
-                            {/* 减仓单按触发价折币，主读数会比按标记价折的持仓卡小一截
-                                （0.015 的止盈对 0.011199 的标记价，小 25%），看着像部分平仓。
-                                成数就在 order 上，此前从没渲染过；写出来才是一眼能定性的那个数。 */}
-                            {order.reduceOnly && order.reducePercentage != null && (
-                              <span
-                                data-testid="order-reduce-percentage"
-                                className="text-[9px] px-1 py-0 rounded bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-[#848e9c] border border-gray-200 dark:border-[#2b3139] whitespace-nowrap"
-                              >
-                                {order.reducePercentage}% 仓位
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className={`px-3 py-2 font-bold ${order.side === 'LONG' ? 'text-[#0ecb81]' : 'text-[#f6465d]'}`}>
-                          {order.side === 'LONG' ? '多' : '空'}
-                        </td>
-                        <td className="px-3 py-2 text-gray-900 dark:text-white">
-                          {order.reduceOnly ? (
-                            <span className="text-gray-500 dark:text-[#848e9c]">市价平仓</span>
-                          ) : order.price > 0 ? formatPrice(order.price, symbol) : '市价'}
-                        </td>
-                        <td className="px-3 py-2 text-gray-900 dark:text-white">
-                          {order.stopPrice > 0 ? (
-                            <span className={order.reduceKind === 'TP' ? 'text-[#0ecb81]' : order.reduceKind === 'SL' ? 'text-[#f6465d]' : 'text-amber-400'}>
-                              {formatPrice(order.stopPrice, symbol)}
-                            </span>
-                          ) : '-'}
-                        </td>
-                        <td className="px-3 py-2 text-gray-900 dark:text-white">
-                          {orderNotionalCoin != null ? (
-                            <>
-                              <div data-testid="order-qty-coin">
-                                {formatCoinAmount(orderNotionalCoin, getSettlementAsset(symbol))}
-                              </div>
-                              {/* 张数写出来：币本位的量只能是整数张，而折成币是随价浮动的小数。
-                                  不写张，用户就无从理解为什么自己填的数和这里的数对不上。 */}
-                              <div className="text-[10px] text-gray-500 dark:text-[#848e9c]">
-                                {getCoinContracts(remainingOrder)} 张 · ≈ {formatUSDT(orderNotional)} USD
-                                {' · 按'}{orderPriceKindLabel(orderRef.kind)}{'折算'}
-                              </div>
-                            </>
-                          ) : (
-                            <>
-                              <div>{formatUSDT(orderNotional)} {orderQuoteLabel}</div>
-                              {/* U 本位的名义 = 数量 × 折算价,基准同样跟着这次改动移动了
-                                  （条件单从现价挪到触发价，60000 → 50000 差 17%）。
-                                  只给币本位挂标签，等于对另一半用户重犯「不说按哪个价算」。 */}
-                              <div className="text-[10px] text-gray-500 dark:text-[#848e9c]">
-                                {'按'}{orderPriceKindLabel(orderRef.kind)}{'折算'}
-                              </div>
-                            </>
-                          )}
-                          {orderSize.partial && (
-                            <div
-                              data-testid="order-remaining-units"
-                              className="text-[10px] text-amber-500 dark:text-amber-400"
-                            >
-                              剩余 {formatAmount(orderSize.units)} / 总 {formatAmount(orderSize.totalUnits)} {unitWord}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-gray-900 dark:text-white">{order.leverage}x</td>
-                        <td className="px-3 py-2">
-                          <Badge
-                            variant={order.marginMode === 'cross' ? 'default' : 'secondary'}
-                            className="text-[9px] px-1.5 py-0"
-                          >
-                            {order.marginMode === 'cross' ? '全仓' : '逐仓'}
-                          </Badge>
-                        </td>
-                        <td className="px-3 py-2">
-                          <button
-                            onClick={() => {
-                              if (instantOwner) {
-                                void instant?.manage?.(instantOwner, { kind: 'cancel', side: order.reduceKind === 'TP' ? 'tp' : 'sl' })
-                                  .catch(cause => toast.error(cause instanceof Error ? cause.message : '撤销失败，请重试'));
-                              } else onCancelOrder(symbol, order.id);
-                            }}
-                            className="p-0.5 rounded hover:bg-[#f6465d]/20 text-gray-500 dark:text-[#848e9c] hover:text-[#f6465d] transition-colors"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            ))}
+            {!liveDesk && <PaperOpenOrdersTable conditions={visibleConditions} onSelectSymbol={onSelectOrderSymbol}
+              tickets={visiblePaperOrders.map(({ symbol, order }) => {
+                const owner = instantOrderOwners.get(order.id);
+                const orderRef = orderReferencePrice(order, priceMap[symbol] || 0);
+                const orderMark = orderRef.price;
+                const orderQuoteLabel = isCoinSettled(order) ? 'USD' : 'USDT';
+                // TWAP 的 quantity 从不递减，只有 twapFilledQty 在涨——
+                // 直接读 order 的话，一张走完九成的单子和一张还没开始的长得一样。
+                const orderSize = restingOrderSize(order);
+                const remainingOrder = withRemainingUnits(order);
+                const orderNotional = getPositionNotionalUsd(symbol, remainingOrder, orderMark);
+                // 币本位委托以「币计名义」为主读数：USD 面值是合约的记账口径，
+                // 但交易者关心的是这笔相当于多少枚币，与下单面板的币计订单金额同口径。
+                const orderNotionalCoin = isCoinSettled(order)
+                  ? coinNotionalAmount(orderNotional, orderMark)
+                  : null;
+                const unitWord = isCoinSettled(order) ? '张' : '';
+
+                const triggerDoom = doomedAtTrigger(
+                  symbol, order, positionsMap[symbol] ?? [], ordersMap[symbol] ?? [], priceMap[symbol] || 0, limitMode,
+                );
+
+                const lotRisk = pendingLotSizeRisk(symbol, order, priceMap[symbol] || 0, limitMode);
+                const manual = owner && instant?.manualPositions?.get(owner.recordId)?.orders;
+                return { symbol, order, badges: <div className="flex gap-1">
+                  {triggerDoom && (
+                    <span
+                      data-testid="order-trigger-limit-risk"
+                      title={`${triggerCheckLead(triggerDoom)}：${triggerDoom.message ?? ''}`}
+                      className="text-[9px] px-1 py-0 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40 whitespace-nowrap"
+                    >
+                      {triggerDoom.kind === 'limit' ? '成交时将超限' : '触发时将超限'}
+                    </span>
+                  )}
+                  {lotRisk && (
+                    <span
+                      data-testid="order-lot-size-risk"
+                      title={order.reduceOnly
+                        ? `${lotRisk.title}（${lotRisk.source}）。到时这张单会被撤销，仓位就没有它的保护：`
+                          + '改成 100%（平掉整个仓位的止盈止损不受此限），或把成数调小。'
+                        : `${lotRisk.title}。${lotRisk.detail}`}
+                      className="text-[9px] px-1 py-0 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40 whitespace-nowrap"
+                    >
+                      {pendingLotSizeBadge(order)}
+                    </span>
+                  )}
+                  {/* 减仓单按触发价折币，主读数会比按标记价折的持仓卡小一截
+                      （0.015 的止盈对 0.011199 的标记价，小 25%），看着像部分平仓。
+                      成数就在 order 上，此前从没渲染过；写出来才是一眼能定性的那个数。 */}
+                  {order.reduceOnly && order.reducePercentage != null && (
+                    <span
+                      data-testid="order-reduce-percentage"
+                      className="text-[9px] px-1 py-0 rounded bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-[#848e9c] border border-gray-200 dark:border-[#2b3139] whitespace-nowrap"
+                    >
+                      {order.reducePercentage}% 仓位
+                    </span>
+                  )}
+                </div>, quantityDetail: <div className="text-[10px] text-muted-foreground">
+                  {orderNotionalCoin != null ? (
+                    <>
+                      <div data-testid="order-qty-coin">
+                        {formatCoinAmount(orderNotionalCoin, getSettlementAsset(symbol))}
+                      </div>
+                      {/* 张数写出来：币本位的量只能是整数张，而折成币是随价浮动的小数。
+                          不写张，用户就无从理解为什么自己填的数和这里的数对不上。 */}
+                      <div className="text-[10px] text-gray-500 dark:text-[#848e9c]">
+                        {getCoinContracts(remainingOrder)} 张 · ≈ {formatUSDT(orderNotional)} USD
+                        {' · 按'}{orderPriceKindLabel(orderRef.kind)}{'折算'}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div>{formatUSDT(orderNotional)} {orderQuoteLabel}</div>
+                      {/* U 本位的名义 = 数量 × 折算价,基准同样跟着这次改动移动了
+                          （条件单从现价挪到触发价，60000 → 50000 差 17%）。
+                          只给币本位挂标签，等于对另一半用户重犯「不说按哪个价算」。 */}
+                      <div className="text-[10px] text-gray-500 dark:text-[#848e9c]">
+                        {'按'}{orderPriceKindLabel(orderRef.kind)}{'折算'}
+                      </div>
+                    </>
+                  )}
+                  {orderSize.partial && (
+                    <div
+                      data-testid="order-remaining-units"
+                      className="text-[10px] text-amber-500 dark:text-amber-400"
+                    >
+                      剩余 {formatAmount(orderSize.units)} / 总 {formatAmount(orderSize.totalUnits)} {unitWord}
+                    </div>
+                  )}
+                </div>,
+                  cancel: async () => {
+                    if (!owner) return onCancelOrder(symbol, order.id);
+                    if (!instant?.manage) throw Error('模拟持仓管理暂不可用');
+                    await instant.manage(owner, { kind: 'cancel', expectedPrice: order.stopPrice, side: order.reduceKind === 'TP' ? 'tp' : 'sl' });
+                  },
+                  amend: owner ? manual && instant?.manage ? async (price: number) => {
+                    await instant.manage!(owner, { kind: 'protect', expectedOrders: manual, levels: { ...manual, [order.reduceKind === 'TP' ? 'tp' : 'sl']: price } });
+                  } : undefined : handleAmendOrder && ['LIMIT','POST_ONLY','CONDITIONAL','LIMIT_TP_SL','MARKET_TP_SL'].includes(order.type)
+                    ? (price: number, quantity: number) => handleAmendOrder(symbol, order, price, quantity) : undefined,
+                };
+              })}/>}
           </div>
         )}
 
