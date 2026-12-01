@@ -8,13 +8,16 @@ export const tradeMailLabels = {paperBuy:'模拟买入',paperSell:'模拟卖出'
 export type MailRoute = keyof typeof tradeMailLabels;
 export const routeNames = Object.keys(tradeMailLabels) as MailRoute[];
 export interface TradeRoute { enabledAt:number; recipients:{email:string;since:number}[] }
-export type TradeRoutes = Partial<Record<MailRoute,TradeRoute>>;
+export type TradeRoutes = Partial<Record<MailRoute,TradeRoute>> & { mirrorReductionsSince?: number };
 const key = 'fish_trade_email_routes_v1';
 const localKey=(owner:string)=>getUserPrefix(owner)+key;
 export function parseTradeRoutes(raw:string|null):TradeRoutes {
   let saved;
   try { saved=JSON.parse(raw??'{}'); } catch {return {};}
   const routes:TradeRoutes={};
+  if (Number.isSafeInteger(saved?.mirrorReductionsSince) && saved.mirrorReductionsSince > 0) {
+    routes.mirrorReductionsSince = saved.mirrorReductionsSince;
+  }
   for(const name of routeNames){
     const value=saved?.[name];
     if(!value||!Number.isSafeInteger(value.enabledAt)||value.enabledAt<0||!Array.isArray(value.recipients))continue;
@@ -30,13 +33,22 @@ export function parseTradeRoutes(raw:string|null):TradeRoutes {
   return routes;
 }
 export const readTradeRoutes=(owner:string)=>parseTradeRoutes(readPersistedStateRaw(localKey(owner)));
-export function saveTradeRoute(owner:string,name:MailRoute,edit:(prior:TradeRoute)=>TradeRoute){
+function updateTradeRoutes(owner:string, edit:(routes:TradeRoutes)=>void){
   if(!owner||owner!==getUserId())return;
   const routes=readTradeRoutes(owner);
-  routes[name]=edit(routes[name]??{enabledAt:0,recipients:[]});
+  edit(routes);
   const next=parseTradeRoutes(JSON.stringify(routes));
   writePersistedStateRaw(localKey(owner),JSON.stringify(next));
   queueSimStatePush(owner,key,next);
+}
+export function saveTradeRoute(owner:string,name:MailRoute,edit:(prior:TradeRoute)=>TradeRoute){
+  updateTradeRoutes(owner, routes => { routes[name] = edit(routes[name] ?? {enabledAt:0,recipients:[]}); });
+}
+export function setMirrorReductionMail(owner:string, enabled:boolean){
+  updateTradeRoutes(owner, routes => {
+    if (enabled) routes.mirrorReductionsSince ??= Date.now();
+    else delete routes.mirrorReductionsSince;
+  });
 }
 export function useTradeRoutes(owner?:string){
   const subscribe=useCallback((refresh:()=>void)=>{

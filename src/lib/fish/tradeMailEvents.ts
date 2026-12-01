@@ -14,7 +14,7 @@ import {usdtMirrorRevision,type UsdtMirrorSnapshot,type UsdtMirrorHistory} from 
 type Job = Awaited<ReturnType<typeof readLocalInstantCampaignJobs>>[number];
 type Tracking = Pick<FishCdaTracking,'mirrorFills'|'monitorResults'|'manualPositions'> & Partial<Pick<FishCdaTracking,'alerts'>>;
 export interface TradeFill {at:number;price:number;quantity?:number}
-export interface TradeNotice {id:string;route:MailRoute;symbol:string;at:number;paper?:TradeFill;exchange?:TradeFill;orderId?:string;campaignId?:string;market?:string;fillId?:string;sellReason?:string;fullExit?:boolean;payoffPercent?:number|null;unexpectedExit?:UsdtFollowStatus['unexpectedExit']}
+export interface TradeNotice {id:string;route:MailRoute;symbol:string;at:number;paper?:TradeFill;exchange?:TradeFill;orderId?:string;campaignId?:string;market?:string;fillId?:string;sellReason?:string;mirrorReduction?:true;fullExit?:boolean;payoffPercent?:number|null;unexpectedExit?:UsdtFollowStatus['unexpectedExit']}
 const positive=(v:number)=>Number.isFinite(v)&&v>0;
 function confirmed(fill:TradeFill){return positive(fill.price)&&Number.isSafeInteger(fill.at)&&fill.at>0;}
 export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:readonly UsdtFollowStatus[],
@@ -31,7 +31,7 @@ export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:r
     const add=(action:string,route:'paperBuy'|'paperSell',fill:TradeFill,sellReason?:string,fullExit?:boolean)=>{
       if(!confirmed(fill))return;
       const key=JSON.stringify([id,action]);
-      const notice={id:key,route,symbol,at:fill.at,campaignId:id,sellReason,fullExit,paper:{at:fill.at,price:fill.price,...(fill.quantity&&positive(fill.quantity)?{quantity:fill.quantity}:{})}};
+      const notice={id:key,route,symbol,at:fill.at,campaignId:id,sellReason,fullExit,...(action==='mirror' && fullExit===false && {mirrorReduction:true as const}),paper:{at:fill.at,price:fill.price,...(fill.quantity&&positive(fill.quantity)?{quantity:fill.quantity}:{})}};
       result.set(key,notice);paper.set(key,notice);
     };
     add('open','paperBuy',{at:input.buyAt,price:open.entryPrice});
@@ -79,7 +79,7 @@ export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:r
       if(!fill)continue;
       const id=JSON.stringify([status.id,execution.orderId,execution.side]);
       result.set(id,{id,route:execution.side==='BUY'?'liveBuy':'liveSell',symbol:simulated.symbol,at:Math.max(simulated.at,fill.at),
-        campaignId:status.id,market:symbol.replace('/','').toUpperCase(),fillId:fill.id,sellReason:simulated.sellReason,fullExit:simulated.fullExit,exchange:{at:fill.at,price:fill.price,quantity:fill.quantity},orderId:execution.orderId});
+        campaignId:status.id,market:symbol.replace('/','').toUpperCase(),fillId:fill.id,sellReason:simulated.sellReason,mirrorReduction:simulated.mirrorReduction,fullExit:simulated.fullExit,exchange:{at:fill.at,price:fill.price,quantity:fill.quantity},orderId:execution.orderId});
     }
   }
   return [...result.values()].sort((a,b)=>a.at-b.at);

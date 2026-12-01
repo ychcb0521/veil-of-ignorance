@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {getUserId} from '@/lib/userStoragePrefix';
 import {FISH_NOTIFY_MAX_EMAILS,isEmail} from '@/lib/fish/notify';
-import {routeNames,saveTradeRoute,tradeMailLabels,useTradeRoutes,type MailRoute,type TradeRoute} from '@/lib/fish/tradeMailRoutes';
+import {routeNames,saveTradeRoute,setMirrorReductionMail,tradeMailLabels,useTradeRoutes,type MailRoute,type TradeRoute} from '@/lib/fish/tradeMailRoutes';
 import {FishCheck} from './FishAlgorithmCard';
 
 function RouteRow({owner,name,route}:{owner:string;name:MailRoute;route?:TradeRoute}){
@@ -38,5 +38,8 @@ export function FishTradeMailSettings(){
   return <fieldset className="space-y-2 rounded-md border p-2"><legend className="px-1 font-medium">即时交易邮件通知</legend>
     <p className="text-muted-foreground">每类可单独启用并设置收件邮箱。模拟全部退出满 1 分钟后，若币安同合约仍有多仓，将发送意外提醒。各类共用下方 EmailJS 发信设置。</p>
     {routeNames.map(name=><RouteRow key={owner+name} owner={owner} name={name} route={routes[name]}/>)}
+    <label className="inline-flex items-center gap-1.5"><FishCheck checked={!!routes.mirrorReductionsSince}
+      onChange={e=>setMirrorReductionMail(owner,e.target.checked)}/>推送镜像平衡减仓</label>
+    <p className="text-muted-foreground">开启后，模拟和实盘的镜像部分减仓分别发给对应的卖出收件邮箱。</p>
   </fieldset>;
 }

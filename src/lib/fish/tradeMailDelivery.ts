@@ -8,6 +8,9 @@ interface Delivery {queuedAt?:number;notice:TradeNotice; sent:string[]; pending:
 export function tradeRecipients(notice:TradeNotice,routes:TradeRoutes){
   const route=routes[notice.route];
   if(!route?.enabledAt||notice.at<route.enabledAt)return [];
+  // Queued notices written before the explicit flag used this reason for mirror fills.
+  const mirrorReduction = notice.mirrorReduction || (notice.fullExit === false && notice.sellReason === '镜像止盈');
+  if (mirrorReduction && (!routes.mirrorReductionsSince || (notice.exchange?.at ?? notice.at) < routes.mirrorReductionsSince)) return [];
   return route.recipients.filter(r=>notice.at>=r.since).map(r=>r.email);
 }
 export async function deliverTradeNotices(owner:string,notices:TradeNotice[],signal:AbortSignal,recorded:Set<string>){
@@ -48,7 +51,7 @@ export async function deliverTradeNotices(owner:string,notices:TradeNotice[],sig
       }
       for(const email of job.pending){
         if(!active())return;
-        const subscribed=tradeRecipients(job.notice,readTradeRoutes(owner)).includes(email);
+        const subscribed=tradeRecipients(current,readTradeRoutes(owner)).includes(email);
         if(subscribed){
           const config={...readFishNotify(),emails:[email]};
           const missing=fishNotifyMissing(config);

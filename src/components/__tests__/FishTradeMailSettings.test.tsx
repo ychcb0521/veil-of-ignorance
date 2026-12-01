@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from 'vitest';
-import {cleanup,fireEvent,render,screen} from '@testing-library/react';
+import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {FishTradeMailSettings} from '../FishTradeMailSettings';
 import {readTradeRoutes} from '@/lib/fish/tradeMailRoutes';
 const auth=vi.hoisted(()=>({owner:'one'}));
@@ -8,6 +8,11 @@ vi.mock('@/lib/simStateSync',()=>({queueSimStatePush:vi.fn()}));
 afterEach(()=>{cleanup();localStorage.clear();});
 it('saves each category independently and clears the previous account view on switch',async()=>{
   const ui=render(<FishTradeMailSettings/>);
+  const mirror=()=>screen.getByRole('checkbox',{name:'推送镜像平衡减仓'});
+  expect(mirror()).not.toBeChecked();
+  fireEvent.click(mirror());
+  await waitFor(()=>expect(mirror()).toBeChecked());
+  expect(readTradeRoutes('one').mirrorReductionsSince).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole('checkbox',{name:'实盘买入'}));
   fireEvent.change(screen.getByLabelText('实盘买入收件邮箱'),{target:{value:'alice@example.com bob@example.com'}});
   fireEvent.click(screen.getByLabelText('添加实盘买入邮箱'));
@@ -19,9 +24,16 @@ it('saves each category independently and clears the previous account view on sw
   fireEvent.click(screen.getByLabelText('添加意外提醒邮箱'));
   expect(readTradeRoutes('one').unexpected?.recipients.map(r=>r.email)).toEqual(['alert@example.com']);
   expect(readTradeRoutes('one').liveBuy?.recipients).toHaveLength(2);
+  await waitFor(()=>expect(mirror()).toBeChecked());
+  fireEvent.click(mirror());
+  await waitFor(()=>expect(mirror()).not.toBeChecked());
+  expect(readTradeRoutes('one').mirrorReductionsSince).toBeUndefined();
+  expect(readTradeRoutes('one').liveBuy?.recipients).toHaveLength(2);
+  fireEvent.click(mirror());
   auth.owner='two';
   ui.rerender(<FishTradeMailSettings/>);
   expect(screen.queryByText(/alice@example.com/)).toBeNull();
   expect(screen.getByRole('checkbox',{name:'实盘买入'})).not.toBeChecked();
+  expect(mirror()).not.toBeChecked();
   expect(readTradeRoutes('two')).toEqual({});
 });

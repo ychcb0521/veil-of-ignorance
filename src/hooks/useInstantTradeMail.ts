@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {readLocalInstantCampaignJobs,subscribeInstantCampaigns} from '@/lib/fish/instantCampaignStore';
 import {tradeMailEvents} from '@/lib/fish/tradeMailEvents';
 import {deliverTradeNotices} from '@/lib/fish/tradeMailDelivery';
-import {useTradeRoutes} from '@/lib/fish/tradeMailRoutes';
+import {routeNames,useTradeRoutes} from '@/lib/fish/tradeMailRoutes';
 import type {UsdtFollowStatus} from '@/lib/fish/usdtFollow';
 import type {FishCdaTracking} from './useFishCdaTracking';
 
@@ -10,7 +10,7 @@ import type {UsdtMirrorSnapshot,UsdtMirrorHistory} from '@/lib/fish/usdtPosition
 
 export function useInstantTradeMail(owner:string|undefined,tracking:FishCdaTracking,statuses:UsdtFollowStatus[],snapshot?:UsdtMirrorSnapshot,histories?:ReadonlyMap<string,UsdtMirrorHistory>){
   const routes=useTradeRoutes(owner);
-  const enabled=Object.values(routes).some(route=>route.enabledAt&&route.recipients.length);
+  const enabled=routeNames.some(name => routes[name]?.enabledAt && routes[name]?.recipients.length);
   const [status,setStatus]=useState<{owner:string;issue:string}>();
   const wake=useRef<()=>void>();
   const current=useRef({tracking,statuses,snapshot,histories});
