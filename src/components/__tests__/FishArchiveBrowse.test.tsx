@@ -1,3 +1,4 @@
+import { BtcPhaseContext } from '../BtcSignalPhase';
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {FishFilterLibrary} from '../FishFilterLibrary';
@@ -13,12 +14,15 @@ it('expands mining families without reading bodies, loads only a selected subtyp
   ]}]});
   calls.body.mockResolvedValue([['BTCUSDT',1,'avg_BSS_2 0','chosen'],['UNPICKED',2,'avg_BSS_2 1','other']]);
   const pick=vi.fn(),onDelete=vi.fn();
-  render(<FishArchiveBrowse owner="alice" scope="mining" query="" selectBeforeLoad legacySelection pickRecords onSelectRecords={pick} onDelete={onDelete}/>);
+  render(<BtcPhaseContext.Provider value={time=>time===1?'进场期':'退场期'}><FishArchiveBrowse owner="alice" scope="mining" query="" selectBeforeLoad legacySelection pickRecords onSelectRecords={pick} onDelete={onDelete}/></BtcPhaseContext.Provider>);
   fireEvent.click(await screen.findByRole('button',{name:/^BSS 系列 ·/}));
   expect(screen.getByRole('button',{name:'原值 0 条'})).toBeVisible();expect(calls.body).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button',{name:'avg-2 2 条'}));expect(calls.body).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button',{name:'载入所选目录'}));
   fireEvent.click(await screen.findByRole('checkbox',{name:/勾选 BTCUSDT/}));fireEvent.click(screen.getByRole('button',{name:'导入至组合表'}));
+  expect(screen.getByRole('columnheader',{name:'场外周期'})).toBeVisible();
+  expect(screen.getByRole('row',{name:/BTCUSDT/})).toHaveTextContent('进场期');
+  expect(screen.getByRole('row',{name:/UNPICKED/})).toHaveTextContent('退场期');
   expect(calls.body.mock.calls.map(call=>call[1])).toEqual(['avg2-page']);
   expect(pick).toHaveBeenCalledWith('avg2',new Set(['chosen']),[['BTCUSDT',1,'avg_BSS_2 0','chosen']]);
   fireEvent.click(screen.getByRole('button',{name:'原值 0 条'}));expect(screen.getByText('本目录没有记录')).toBeVisible();

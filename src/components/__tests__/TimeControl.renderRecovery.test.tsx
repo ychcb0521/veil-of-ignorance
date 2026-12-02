@@ -7,7 +7,7 @@ import { saveFishAuto } from '@/lib/fish/autoScan';
 
 const mocks = vi.hoisted(() => ({ scan: vi.fn(), broken: false }));
 vi.mock('@/lib/fishScanner', async original => ({ ...await original<typeof import('@/lib/fishScanner')>(), FishScanner: class { scan = mocks.scan; isBusy = () => false; } }));
-vi.mock('@/lib/simStateSync', () => ({ queueSimStatePush: vi.fn() }));
+vi.mock('@/lib/simStateSync', () => ({ hydrateSimState: vi.fn().mockResolvedValue({status:'empty'}), queueSimStatePush: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'recovery-owner' } }) }));
 vi.mock('@/contexts/TradingContext', () => ({ useTradingContext: () => ({ tradeHistory: [], positionsMap: {}, priceMap: {}, getEffectiveTime: () => 0, getTimelineId: () => null }) }));
 vi.mock('@/lib/journalApi', () => ({ listAllCampaigns: vi.fn(async () => []) }));

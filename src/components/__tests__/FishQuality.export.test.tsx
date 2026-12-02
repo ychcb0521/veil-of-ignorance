@@ -62,6 +62,7 @@ it('shows download errors and allows a retry instead of silently remaining busy'
 it('exports only the column groups currently shown in the combination table',async()=>{
  const s=state(3);s.study.selectedRowIds=qualityDisplayRows(s.study).map(row=>row.id);render(<FishQuality state={s}/>);
  fireEvent.click(screen.getByRole('button',{name:'导出已选组合表数据'}));await waitFor(()=>expect(capture.download).toHaveBeenCalledTimes(1));expect(capture.download.mock.calls[0][0].columns.map(c=>c.header)).toContain('探测算法');
+ fireEvent.click(within(screen.getByTestId('quality-filter-controls')).getByRole('button',{name:'买前过滤'}));
  fireEvent.click(screen.getByRole('button',{name:'隐藏组合表中的静态过滤结果'}));fireEvent.click(screen.getByRole('button',{name:'导出已选组合表数据'}));await waitFor(()=>expect(capture.download).toHaveBeenCalledTimes(2));expect(capture.download.mock.calls[1][0].columns.map(c=>c.header)).not.toContain('探测算法');expect(capture.download.mock.calls[1][0].rows).toHaveLength(3);
 });
 it('exports the actual capture time column only when it appears on the table',async()=>{

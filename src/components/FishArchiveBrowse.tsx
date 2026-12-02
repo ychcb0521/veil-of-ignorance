@@ -1,3 +1,4 @@
+import { BtcSignalPhase } from './BtcSignalPhase';
 import {LocalResultAction,useOpenLocalResult} from './FishLocalResultFiles';
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {detectorReadingText,percentilePosition} from '@/lib/fish/filterDetectorReadings';
@@ -32,8 +33,8 @@ type ArchiveStream = {rows: BrowseRow[]; next: number; loading: boolean; error: 
 const archiveRowKey = (row: BrowseRow, index:number) => row[3]+'/'+index;
 const collator=new Intl.Collator('zh-CN',{numeric:true});
 
-function ArchiveRecords({owner, directory, pages, reload, pick, filter}: {
-  owner: string; directory: Directory; pages: string[]; reload: () => void; pick?:(ids:ReadonlySet<string>,rows:BrowseRow[])=>void; filter?:boolean;
+function ArchiveRecords({owner, directory, pages, reload, pick, filter, mining}: {
+  owner: string; directory: Directory; pages: string[]; reload: () => void; pick?:(ids:ReadonlySet<string>,rows:BrowseRow[])=>void; filter?:boolean; mining:boolean;
 }) {
   const [stream, setStream] = useState<ArchiveStream>({rows: [], next: 0, loading: true, error: ''});
   const {rows, next, loading, error} = stream;
@@ -103,12 +104,12 @@ function ArchiveRecords({owner, directory, pages, reload, pick, filter}: {
         导入至组合表
       </button>
     </div>}
-    <FishContinuousTable items={sorted} getKey={archiveRowKey} columns={(pick?1:0)+(filter?5:3)} resetKey={JSON.stringify([owner,sort])}
+    <FishContinuousTable items={sorted} getKey={archiveRowKey} columns={(pick?1:0)+(filter?5:3)+Number(mining)} resetKey={JSON.stringify([owner,sort])}
       label="归档记录连续滚动列表" testId="archive-record-scroll" estimate={24} className="max-h-72"
-      tableClassName="text-left" header={<tr>{pick&&<th scope="col">选取</th>}{sortHeader(0,'标的')}{sortHeader(1,'信号时间（北京时间）')}{filter?<>{sortHeader('metric','探测算法')}{sortHeader('reading','探测值')}{sortHeader('percentile','百分位位置')}</>:sortHeader(2,'归档记录')}</tr>}
+      tableClassName="text-left" header={<tr>{pick&&<th scope="col">选取</th>}{sortHeader(0,'标的')}{sortHeader(1,'信号时间（北京时间）')}{filter?<>{sortHeader('metric','探测算法')}{sortHeader('reading','探测值')}{sortHeader('percentile','百分位位置')}</>:sortHeader(2,'归档记录')}{mining&&<th scope="col">场外周期</th>}</tr>}
       row={row => <tr className="[&>td]:border-t">{pick&&<td><input type="checkbox" aria-label={'勾选 '+row[0]+' '+formatUTC8(row[1])} checked={checked(row[3])}
         onChange={()=>setExceptions(prior=>{const ids=new Set(prior);if(ids.has(row[3]))ids.delete(row[3]);else ids.add(row[3]);return ids;})}/></td>}
-        <td className="pr-2 font-mono">{row[0]}</td><td className="whitespace-nowrap pr-2">{formatUTC8(row[1])}</td>{filter?(['metric','reading','percentile'] as const).map(field=><td key={field} className="whitespace-nowrap pr-2 tabular-nums">{row[4]?.length?row[4].map((r,i)=><div key={i}>{field==='percentile'?percentilePosition(r):field==='metric'?r.metric:detectorReadingText(r)}</div>):'未记录'}</td>):<td>{row[2]}</td>}</tr>}
+        <td className="pr-2 font-mono">{row[0]}</td><td className="whitespace-nowrap pr-2">{formatUTC8(row[1])}</td>{filter?(['metric','reading','percentile'] as const).map(field=><td key={field} className="whitespace-nowrap pr-2 tabular-nums">{row[4]?.length?row[4].map((r,i)=><div key={i}>{field==='percentile'?percentilePosition(r):field==='metric'?r.metric:detectorReadingText(r)}</div>):'未记录'}</td>):<td>{row[2]}</td>}{mining&&<td><BtcSignalPhase timeMs={row[1]}/></td>}</tr>}
       footer={!loading && !error && next < pages.length ? <FishScrollBoundary key={next} onReach={loadNext}/> : null}/>
     {loading && <p role="status">{rows.length ? '正在读取后续记录…' : '正在读取归档记录…'}</p>}
     {error && <p role="alert">{error} <button type="button" className="underline" onClick={loadNext}>重试读取</button>
@@ -209,7 +210,7 @@ export function FishArchiveBrowse({owner,scope,query,edits,marks,onDelete,onSele
           {onViewDetectors&&'cloud' in directory&&!directory.cloud.detectorPreview&&item.count>0&&<button type="button" className="underline" onClick={()=>onViewDetectors(item.id)}>{legacySelection?'载入旧版完整档案查看探测值和百分位':'查看原始探测值和百分位'}</button>}
           {onSelectRecords&&!legacySelection&&item.count>0&&<button type="button" className="rounded-md border px-2 py-1 text-primary hover:bg-muted" onClick={()=>onSelectRecords(item.id)}>选取本目录记录</button>}
           {item.pages.length ? (!selectBeforeLoad||opened===item.id)&&<ArchiveRecords key={JSON.stringify([owner,item.id,'local' in directory?directory.local.id:directory.cloud.revisions,item.pages])}
-            owner={owner} directory={directory} filter={scope==='filter'} pages={item.pages} reload={reload} pick={pickRecords&&onSelectRecords?(ids,rows)=>onSelectRecords(item.id,ids,rows):undefined}/> : <p>{item.count?'该目录尚未建立记录索引':'本目录没有记录'}</p>}
+            owner={owner} directory={directory} filter={scope==='filter'} mining={scope==='mining'} pages={item.pages} reload={reload} pick={pickRecords&&onSelectRecords?(ids,rows)=>onSelectRecords(item.id,ids,rows):undefined}/> : <p>{item.count?'该目录尚未建立记录索引':'本目录没有记录'}</p>}
         </>}
       </div>}
     </div>;

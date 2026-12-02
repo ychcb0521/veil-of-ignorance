@@ -11,7 +11,7 @@ import type { FishReconstructionMetrics, FishReconstructionOptions, FishReconstr
 
 const mocks = vi.hoisted(() => ({ reconstruct: vi.fn(), scan: vi.fn(), suggest: vi.fn(), push: vi.fn() }));
 vi.mock('@/lib/fishScanner', async original => ({ ...await original<typeof import('@/lib/fishScanner')>(), FishScanner: class { reconstruct = mocks.reconstruct; scan = mocks.scan; suggest = mocks.suggest; } }));
-vi.mock('@/lib/simStateSync', () => ({ queueSimStatePush: mocks.push }));
+vi.mock('@/lib/simStateSync', () => ({ hydrateSimState: vi.fn().mockResolvedValue({status:'empty'}), queueSimStatePush: mocks.push }));
 vi.mock('@/hooks/useFishFeatures', async () => { const { CBI2_DEF } = await import('@/lib/deepDig/features'); const defs = [{ ...CBI2_DEF, formula: 'avg_X = avg(C, 1)' }]; return { useFishFeatures: () => defs }; });
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'reconstruction-owner' } }) }));
 vi.mock('@/contexts/TradingContext', () => ({ useTradingContext: () => ({ tradeHistory: [], positionsMap: {}, priceMap: {}, getEffectiveTime: () => 0, getTimelineId: () => null }) }));

@@ -1,3 +1,7 @@
+import { usePersistedState } from '@/hooks/usePersistedState';
+import { hydrateSimState } from '@/lib/simStateSync';
+import { buildBtcPhaseLookup, ENTRY_PERIOD_SIGNALS_KEY } from '@/lib/entryPeriodSignals';
+import { BtcPhaseContext, BtcSignalPhase } from './BtcSignalPhase';
 import {selectedDirectoryRecords} from '@/lib/fish/libraryBrowseProjection';
 import { captureLimitText } from '@/lib/fish/thresholdRange';
 import {FishDeferredDetails,FishLibraryTimeDirectory,libraryDirectoryAction,type FishDirectoryItem,type FishDirectoryRequest} from './FishLibraryTimeDirectory';
@@ -30,6 +34,21 @@ type FishMiningRow = FishMiningRecord & { ids: string[]; minedAt: number | null 
 
 
 type MiningDirectoryProps={openRequest?:FishDirectoryRequest;onSelectDirectory?:(id:string,s:FishQualityStudy,ids?:string[])=>Promise<boolean>;directoryEdits?:Record<string,{hidden:boolean;at:number}>;onSetHidden?:(id:string,hidden:boolean)=>Promise<boolean>;account?:string;holdKeys?:()=>ReadonlySet<string>;onJump?:(s:TradeSignal)=>void;canJump?:(s:TradeSignal)=>boolean;onSelectInTable?:(signals:readonly TradeSignal[])=>boolean;renderStudy?:(s:FishQualityStudy, close:() => void, directory:MiningDirectoryEvidence)=>ReactNode;onCopyStudy?:(s:FishQualityStudy)=>Promise<boolean>};
+const emptyPeriods: TradeSignal[] = [];
+
+export function StandaloneMiningLibrary({ account }: { account: string }) {
+  const [periods] = usePersistedState(ENTRY_PERIOD_SIGNALS_KEY, emptyPeriods);
+  const lookup = useMemo(() => buildBtcPhaseLookup(periods), [periods]);
+  useEffect(() => {
+    const request = new AbortController();
+    void hydrateSimState(account, [ENTRY_PERIOD_SIGNALS_KEY], request.signal).catch(() => undefined);
+    return () => request.abort();
+  }, [account]);
+  return <BtcPhaseContext.Provider value={lookup}>
+    <FishMiningLibrary account={account} openRequest={{key:1}}/>
+  </BtcPhaseContext.Provider>;
+}
+
 export function FishMiningLibrary(props:MiningDirectoryProps){
  const {account,renderStudy,onCopyStudy,directoryEdits,openRequest,onSelectDirectory}=props;
  const bulk=useFishBulkDelete(); const [library,setLibrary]=useState<FishMiningLibrary>(emptyMiningLibrary),[open,setOpen]=useState(false),[loadError,setLoadError]=useState(''),[loading,setLoading]=useState(false),[attempt,setAttempt]=useState(0);
@@ -135,7 +154,7 @@ function FishMiningRecords({ onJump, canJump, onSelectInTable,librarySource,allR
   return <FishLibraryDialog embedded name="捕捞库" roundLabel="档位" rounds={options} placeholder="搜索标的、捕捞时间、指标或门槛…" onOpenChange={next => { if(!next)onClose(); setTableError(''); if (!next) setSelected(new Set()); }}
     description={`${items.length} 条信号 · ${library.anchors.length} 档${errors ? ` · ${errors} 档出错` : ''}`}
     info={<><p>批量捕捞逐档记录：扫到几条、新增几条、出错原因；挖到的每条信号保存当时的读数快照。命中算法逐条显示具体序列、方向、门槛、周期与历史公式版本，可展开核对公式和参数。</p><p>捕捞库、鱼舱和信号库独立并行，均可进入过滤库与监测库。删除一个来源不影响另两个库；同标的、同信号和入场时刻的下游结果合并显示，仍有其他来源时保留。「捕捞时间」是实际捕捞到信号的北京时间。每轮结果单独保留，同一轮内相同档位与算法条件的重复记录合并显示。可搜索旧门槛，再勾选要删除的记录。随账号保存。</p>{latestRun && <p className="text-muted-foreground">批量捕捞方案：{runText(latestRun)}；从 {short(latestRun.startMs)} 起，{latestRun.scan?.continuous ? '连续扫描' : `每 ${latestRun.stepMs / 3_600_000} 小时一档`}</p>}</>}
-    headers={['标的', '信号时间', '扫描档位', '命中算法', '读数', '捕捞时间']}
+    headers={['标的', '信号时间', '扫描档位', '命中算法', '读数', '捕捞时间', '场外周期']}
     sortColumn={{ label: '捕捞时间', direction, toggle: () => setDirection(current => current === 'descending' ? 'ascending' : 'descending') }}
     items={items} match={match} detail={tableError && <p role="alert" className="text-xs text-destructive">{tableError}</p>}
     selection={bulk || onSelectInTable ? {
@@ -163,6 +182,7 @@ function FishMiningRecords({ onJump, canJump, onSelectInTable,librarySource,allR
         <td className={`${libraryCell} min-w-[320px] max-w-[440px] align-top`}><p className="mb-1 text-[9px] text-muted-foreground">{saved.combination}</p><div className="space-y-1.5">{saved.conditions.map((c,i)=><FishLibraryCondition key={i} condition={c}/>)}</div>{saved.note&&<p className="mt-1 whitespace-normal text-[10px] text-muted-foreground">{saved.note}</p>}</td>
         <td className={`${libraryCell} min-w-[180px] align-top font-mono tabular-nums`}><p className="mb-1 font-sans text-[9px] text-muted-foreground">与左侧算法逐项对应</p><div className="space-y-1.5">{saved.conditions.map((c,i)=><div key={i} className="min-h-9"><p className="text-foreground">{c.metric} = {libraryReading(c.reading)}</p>{c.rawReading!==undefined&&c.reading===undefined?<p className="text-[9px] text-muted-foreground">原值 {libraryReading(c.rawReading)} · 显示倍率未记录</p>:<p className="text-[9px] text-muted-foreground">{c.snapshot.scale===1?'原值':`原值 × ${c.snapshot.scale??'未知'}`}</p>}</div>)}</div></td>
         <td className={`${libraryCell} font-mono text-muted-foreground`} title={`入库时间：${date(r.firstSavedAt)}`} data-testid="mining-library-mined-at">{date(r.minedAt)}</td>
+        <td className={libraryCell}><BtcSignalPhase timeMs={r.signal.timeMs}/></td>
       </tr>;
     }}/>;
 }

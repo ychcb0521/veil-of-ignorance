@@ -33,6 +33,8 @@ import { entryPeriodDurationDays, entryPeriodEndLabel, entryPeriodMarketLabel } 
 import { SignalMatchCell, type SignalReconstructionMatch } from '@/components/FishReconstruction';
 import { FishProcessButton } from '@/components/FishProcess';
 import { screenedSellReason, type ScreenedCdaTrigger } from '@/lib/fish/screenedCda';
+import { BtcSignalPhase } from './BtcSignalPhase';
+import { qualitySignalTime } from '@/lib/fish/qualityAdmissionTime';
 import { ENTRY_PERIOD_SIGNAL_GRID, SIGNAL_LIBRARY_GRID, SIGNAL_LIBRARY_MATCH_GRID, SIGNAL_LIBRARY_FISH_GRID, SIGNAL_LIBRARY_SCREENED_GRID } from '@/components/SignalLibraryHeader';
 import { formatBeijingTime } from '@/lib/timeFormat';
 import { normalizeSignalQuality, signalChartSymbol } from '@/lib/signalLibrary';
@@ -193,6 +195,7 @@ export function measureSignalRowMetrics(el: HTMLElement): SignalRowMetrics | nul
 }
 
 interface RowProps {
+  phaseTime?: number;
   selected?:boolean;onSelect?:(id:string)=>void;
   /** 「渔」的鱼：兜底区这一列换成「算法类型」（捕到它的算法）。 */
   algorithmTypes?: string[];
@@ -243,7 +246,7 @@ interface RowProps {
  * 这样回调本身可以恒定，不必每行每次渲染各造一个闭包。
  */
 function SignalLibraryRowImpl({
-  id, symbol, timeLabel, caughtAt, showCda, cda, fallbackZone, quality, jumpIssue, exchange, chartUnavailable, market, entryPeriod, entryDurationDays, turingReplaySample,
+  id, symbol, timeLabel, phaseTime, caughtAt, showCda, cda, fallbackZone, quality, jumpIssue, exchange, chartUnavailable, market, entryPeriod, entryDurationDays, turingReplaySample,
   traded, hasDayCampaign, jumping, disabled,
   onJump, onDelete, onSwitchMonitor, onRate, onFocusRow, extraTitle, algorithm, match, showMatch, processSignal, processCaptures, algorithmTypes, confirmDelete = false, selected, onSelect,
 }: RowProps) {
@@ -258,7 +261,7 @@ function SignalLibraryRowImpl({
 
   return (
     <div
-      data-testid="signal-library-row" className={`relative group ${showCda ? SIGNAL_LIBRARY_SCREENED_GRID : algorithmTypes ? SIGNAL_LIBRARY_FISH_GRID : entryPeriod ? ENTRY_PERIOD_SIGNAL_GRID : showMatch ? SIGNAL_LIBRARY_MATCH_GRID : SIGNAL_LIBRARY_GRID} min-w-0 px-2 py-0.5 leading-4 transition-colors hover:bg-accent/60`}
+      data-testid="signal-library-row" className={`relative group ${phaseTime !== undefined ? 'grid-flow-col auto-cols-[60px]' : ''} ${showCda ? SIGNAL_LIBRARY_SCREENED_GRID : algorithmTypes ? SIGNAL_LIBRARY_FISH_GRID : entryPeriod ? ENTRY_PERIOD_SIGNAL_GRID : showMatch ? SIGNAL_LIBRARY_MATCH_GRID : SIGNAL_LIBRARY_GRID} min-w-0 px-2 py-0.5 leading-4 transition-colors hover:bg-accent/60`}
       onFocus={handleFocus}
       title={extraTitle || undefined}
     >
@@ -364,6 +367,7 @@ function SignalLibraryRowImpl({
         >
           <X className="w-3.5 h-3.5" />
         </button>}
+      {phaseTime !== undefined && <BtcSignalPhase timeMs={phaseTime} />}
     </div>
   );
 }
@@ -372,6 +376,7 @@ export const SignalLibraryRow = memo(SignalLibraryRowImpl);
 
 export interface SignalScrollPosition { top: number; anchorId?: string; index?: number; offset?: number }
 interface Props {
+  showBtcPhase?: boolean;
   switchableMonitorIds?: ReadonlySet<string>;
   onSwitchMonitor?: (id: string) => void;
   selectedIds?:ReadonlySet<string>;onSelect?:(id:string)=>void;
@@ -423,7 +428,7 @@ const sameView = (a: ListView, b: ListView) => (
 );
 
 function SignalLibraryListImpl({
-  rows, tradedDayIndex, campaignDayIndex, jumpingSignalId, resetKey, selectedIds,onSelect, switchableMonitorIds, onSwitchMonitor,
+  rows, showBtcPhase, tradedDayIndex, campaignDayIndex, jumpingSignalId, resetKey, selectedIds,onSelect, switchableMonitorIds, onSwitchMonitor,
   restoreScroll, onScrollPositionChange, onJump, onDelete, onRate, rowTitle, rowAlgorithm, nested = false, matches, showProcess = false, showScreeningTime = false, cdaAlerts, rowAlgorithmTypes, rowProcessSignals, confirmDelete = false,
 }: Props) {
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -631,6 +636,7 @@ function SignalLibraryListImpl({
         entryDurationDays={entryPeriodDurationDays(sig.timeMs, sig.entryPeriod?.endTimeMs)}
         chartUnavailable={!signalChartSymbol(sig)}
         timeLabel={sig.timeLabel}
+        phaseTime={showBtcPhase ? qualitySignalTime(sig) : undefined}
         caughtAt={rowAlgorithmTypes ? (showScreeningTime ? sig.preEntryMonitor?.matchedAt : sig.caughtAt) : undefined}
         showCda={!!cdaAlerts}
         cda={sig.preEntryMonitor ? cdaAlerts?.get(sig.preEntryMonitor.recordId) : undefined}

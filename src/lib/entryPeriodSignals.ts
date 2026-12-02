@@ -31,6 +31,33 @@ export type EntryPeriodMetadata = {
 };
 export type EntryPeriodSignal = TradeSignal & { entryPeriod: EntryPeriodMetadata };
 
+export type BtcPhase = '进场期' | '退场期' | '—';
+
+export function buildBtcPhaseLookup(signals: readonly TradeSignal[]) {
+  const periods = signals.flatMap(({ symbol, timeMs, entryPeriod }) => {
+    if (!entryPeriod || !Number.isFinite(timeMs) || !/^(BTC|BTC\/?USDT)$/i.test(symbol.trim())) return [];
+    // Older imports may omit the market for a BTC/USDT ticker.
+    if (entryPeriod.market !== 'crypto' && entryPeriod.market !== 'unknown') return [];
+    return [{ start: timeMs, end: entryPeriod.endTimeMs }];
+  }).sort((a, b) => a.start - b.start || Number(a.end !== undefined) - Number(b.end !== undefined));
+
+  return (timeMs: number): BtcPhase => {
+    if (!Number.isFinite(timeMs)) return '—';
+    let left = 0;
+    let right = periods.length;
+    while (left < right) {
+      const mid = Math.floor((left + right) / 2);
+      if (periods[mid].start <= timeMs) left = mid + 1;
+      else right = mid;
+    }
+    const period = periods[left - 1];
+    if (!period) return '—';
+    if (period.end === undefined) return '进场期';
+    if (!Number.isFinite(period.end) || period.end <= period.start) return '—';
+    return timeMs < period.end ? '进场期' : '退场期';
+  };
+}
+
 export function entryPeriodTime(date: string): number | undefined {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
   const midnight = Date.parse(date + 'T00:00:00Z');

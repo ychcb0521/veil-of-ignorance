@@ -1,3 +1,4 @@
+import { BtcSignalPhase } from './BtcSignalPhase';
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import {monitorFolder,readBlock,type MonitorFolder} from '@/lib/fish/localMonitorFiles';
 import {localScopeName,resultIndex,resultPage,type DiskResultRow,type LocalResultIndex,type ResultDirectory} from '@/lib/fish/localResultFiles';
@@ -11,7 +12,8 @@ const message=(e:unknown)=>e instanceof Error?e.message:'读取本机归档失�
 type Selection={group:ResultDirectory;file:File};
 type Header=Pick<LocalResultIndex,'owner'|'scope'|'savedAt'|'revision'|'source'> & {groups:Pick<ResultDirectory,'id'|'title'|'count'|'parent'|'data'>[]};
 
-function ResultPages({group,file}:Selection){
+function ResultPages({group,file,mining}:Selection & {mining:boolean}){
+  const grid = mining ? 'grid-cols-[1fr_2fr_2fr_60px]' : 'grid-cols-[1fr_2fr_2fr]';
   const rowHeight = 36;
   const pageSize = 32;
   const [page, setPage] = useState(0);
@@ -29,13 +31,14 @@ function ResultPages({group,file}:Selection){
   return <>
     <button type="button" className={link+' self-start'} onClick={()=>void readBlock(file,group.settings).then(setDetail,e=>setIssue(message(e)))}>查看归档设置</button>
     {issue&&<p role="alert">{issue}</p>}
-    <div className="grid grid-cols-[1fr_2fr_2fr] px-2 text-xs"><span>标的</span><span>信号时间（北京时间）</span><span>记录</span></div>
+    <div className={`grid ${grid} px-2 text-xs`}><span>标的</span><span>信号时间（北京时间）</span><span>记录</span>{mining&&<span>场外周期</span>}</div>
     <div className="relative h-72 shrink-0 overflow-y-auto border-y" onScroll={e=>setPage(Math.floor(e.currentTarget.scrollTop/(rowHeight*pageSize)))}>
       <div className="relative" style={{height:rowHeight*group.count}}>
         {loaded?.page===page&&loaded.rows.map((r,i)=><button key={page*pageSize+i} type="button"
-          className="absolute grid w-full grid-cols-[1fr_2fr_2fr] items-center border-b px-2 text-left text-xs hover:bg-muted"
+          className={`absolute grid w-full ${grid} items-center border-b px-2 text-left text-xs hover:bg-muted`}
           style={{height:rowHeight,top:(page*pageSize+i)*rowHeight}} onClick={()=>setDetail(r.record)}>
           <span>{r.symbol}</span><span>{formatUTC8(r.time)}</span><span className="truncate" title={r.summary}>{r.summary}</span>
+          {mining&&<BtcSignalPhase timeMs={r.time}/>}
         </button>)}
       </div>
     </div>
@@ -128,6 +131,6 @@ export function FishLocalResultFiles({owner,scope,active,hidden,children}:{owner
     {children(toolbar)}
     {selected&&<Dialog open onOpenChange={open=>{if(!open)setSelected(undefined);}}><DialogContent className="flex max-h-[85dvh] max-w-3xl flex-col">
       <DialogHeader><DialogTitle>{selected.group.title}</DialogTitle><DialogDescription>{selected.group.count} 条本机记录 · {disk&&formatUTC8(disk.savedAt)} 归档</DialogDescription></DialogHeader>
-      <ResultPages key={selected.group.data} {...selected}/></DialogContent></Dialog>}
+      <ResultPages key={selected.group.data} mining={scope==='mining'} {...selected}/></DialogContent></Dialog>}
   </DiskAction.Provider>;
 }

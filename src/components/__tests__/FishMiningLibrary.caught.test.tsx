@@ -51,7 +51,8 @@ it('sorts the entire searched family by its own frozen hit readings and keeps im
   const firstRow=()=>view.getAllByRole('row')[1];
   const sort=(label:string)=>fireEvent.click(view.getByRole('button',{name:'按'+label+'排序'}));
   const host=view.getByRole('region',{name:'捕捞明细'});
-  expect(view.getAllByRole('columnheader')).toHaveLength(7);
+  expect(view.getAllByRole('columnheader')).toHaveLength(8);
+  expect(view.getByRole('columnheader',{name:'场外周期'})).toBeVisible();
   expect(view.queryByRole('button',{name:'下一页'})).toBeNull();
   expect(view.getByRole('table')).toHaveAttribute('aria-rowcount','66');
   expect(firstRow()).toHaveTextContent('FISH64');
@@ -74,10 +75,10 @@ it('sorts the entire searched family by its own frozen hit readings and keeps im
   await waitFor(()=>expect(host.querySelector('tr[aria-rowindex="65"]')).toBeInTheDocument());
   const tail=view.getAllByRole('row').slice(-2);
   expect(tail.map(r=>r.textContent).join(' ')).toContain('未记录');
-  expect(tail.map(r=>r.textContent).join(' ')).toContain('原值 -5.9（倍率未记录）');
+  expect(tail.map(r=>r.textContent).join(' ')).toContain('原值 -5.90（倍率未记录）');
   expect(tail.map(r=>within(r).getAllByRole('cell')[4].textContent)).toEqual(['—','—']);
   fireEvent.change(view.getByRole('textbox'),{target:{value:'fish6'}});
-  expect(within(firstRow()).getAllByRole('cell')[3]).toHaveTextContent(/^0$/);
+  expect(within(firstRow()).getAllByRole('cell')[3]).toHaveTextContent(/^0\.00$/);
   expect(view.getAllByText('98.36%')).toHaveLength(2);
   sort('百分位');
   expect(firstRow()).toHaveTextContent('FISH64');

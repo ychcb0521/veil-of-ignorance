@@ -1,3 +1,4 @@
+import { BtcSignalPhase } from './BtcSignalPhase';
 import { createContext, useContext, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Database, Download } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -113,7 +114,7 @@ function StandaloneWorkspaceRows({snapshot,onImport,onDone,mining,prepareImport,
     for (const id of ids) if (enabled) next.add(id); else next.delete(id);
     return next;
   });
-  const headings=<tr>{onImport&&header('selected')}{header('symbol')}{header('market')}{filterRecords&&header('algorithm')}{showDetectors&&header('reading')}{showDetectors&&header('percentile')}{header('signalTime')}{header('entryTime')}</tr>;
+  const headings=<tr>{onImport&&header('selected')}{header('symbol')}{header('market')}{filterRecords&&header('algorithm')}{showDetectors&&header('reading')}{showDetectors&&header('percentile')}{header('signalTime')}{header('entryTime')}{mining&&<th scope="col" className="px-2 py-1">场外周期</th>}</tr>;
   const renderRow=(row:typeof rows[number])=><tr key={row.id} className="[&>td]:border-t [&>td]:border-border/50">
     {onImport&&<td className="px-2 py-1"><input type="checkbox" aria-label={`选取 ${row.symbol} ${formatUTC8(row.signalTime)}`} checked={selected.has(row.id)} onChange={e=>toggle([row.id],e.target.checked)}/></td>}
     <td className="px-2 py-1 font-medium">{row.symbol}</td>
@@ -128,6 +129,7 @@ function StandaloneWorkspaceRows({snapshot,onImport,onDone,mining,prepareImport,
     </>}
     <td className="px-2 py-1 font-mono">{formatUTC8(row.signalTime)}</td>
     <td className="px-2 py-1 font-mono">{row.entryTime ? formatUTC8(row.entryTime) : '—'}</td>
+    {mining&&<td className="px-2 py-1"><BtcSignalPhase timeMs={row.signalTime}/></td>}
   </tr>;
   const empty=<p className="py-3 text-muted-foreground">{onImport?'没有可导入的记录。':'没有匹配的记录。'}</p>;
   return <div className="space-y-2 text-[11px]" data-testid="quality-workspace-source-rows">
@@ -143,7 +145,7 @@ function StandaloneWorkspaceRows({snapshot,onImport,onDone,mining,prepareImport,
     </div>
     {error && <p role="alert" className="text-destructive">{error}</p>}
     <FishContinuousTable items={sorted} getKey={rowKey} row={renderRow} header={headings}
-      columns={(filterRecords?7:mining?6:4)+(onImport?1:0)} resetKey={JSON.stringify([family,query,sort.column,sort.direction])}
+      columns={(filterRecords?7:mining?6:4)+Number(!!mining)+(onImport?1:0)} resetKey={JSON.stringify([family,query,sort.column,sort.direction])}
       label={mining?'捕捞明细':'归档来源明细'} testId={mining?'mining-directory-table':'workspace-directory-table'}
       estimate={28} empty={empty} className={`rounded-md border border-border/60 ${mining?'max-h-[50dvh]':'max-h-64'}`}
       tableClassName="whitespace-nowrap text-left" headClassName="bg-card"/>

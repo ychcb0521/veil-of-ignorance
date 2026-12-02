@@ -12,7 +12,7 @@ import { ArchiveCampaignTemplates, FishQualityProvider } from "@/contexts/FishQu
 import { RouteLoadBoundary } from './components/RouteLoadBoundary';
 import { loadRouteModule } from './lib/loadRouteModule';
 const Index = lazy(() => loadRouteModule(() => import('./pages/Index.tsx'), 'Index'));
-const MiningLibrary = lazy(() => import('./components/FishMiningLibrary').then(module => ({default:module.FishMiningLibrary})));
+const MiningLibrary = lazy(() => import('./components/FishMiningLibrary').then(module => ({default:module.StandaloneMiningLibrary})));
 const AuthPage = lazy(() => import('./pages/AuthPage.tsx'));
 const OnboardingPage = lazy(() => import('./pages/OnboardingPage.tsx'));
 const JournalTagsPage = lazy(() => import('./pages/JournalTagsPage.tsx'));
@@ -95,7 +95,7 @@ function AppRoutes() {
   }
 
   // The account library can open in a second tab without mounting a second trading engine.
-  if (libraryOnly) return <RouteLoadBoundary><MiningLibrary key={user.id} account={user.id} openRequest={{key:1}} /></RouteLoadBoundary>;
+  if (libraryOnly) return <RouteLoadBoundary><MiningLibrary key={user.id} account={user.id} /></RouteLoadBoundary>;
 
   if (archiveOnly) return <RouteLoadBoundary key={user.id}><ArchiveCampaignTemplates owner={user.id}><Routes>
     <Route path="/journal/campaigns/:id" element={<ArchivedCampaignPage />} />

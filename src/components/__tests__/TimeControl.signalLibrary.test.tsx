@@ -60,6 +60,18 @@ beforeEach(() => {
 });
 
 describe('信号库展开面板', () => {
+  it('直接打开潜力区即可看到历史信号对应的 BTC 周期', () => {
+    localStorage.setItem('sim_anon_entry_period_signals_v1', JSON.stringify([{
+      ...SIGNALS[1], symbol:'BTC', entryPeriod:{market:'crypto', mark:'进1', endTimeMs:SIGNALS[3].timeMs},
+    }]));
+    renderControl();
+    openLibrary();
+    const rows = within(libraryRoot()).getAllByTestId('signal-library-row');
+    const phase = (symbol: string) => rows.find(row=>within(row).queryByText(symbol))?.lastElementChild?.textContent;
+    expect(phase('A50USDT')).toBe('—');
+    expect(phase('ACEUSDT')).toBe('进场期');
+    expect(phase('AAVEUSDT')).toBe('退场期');
+  });
   it.each([
     ['进场期信号库', 'entry-period-signal-library-panel'],
     ['潜力区信号库', 'signal-library-panel'],

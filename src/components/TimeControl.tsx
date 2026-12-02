@@ -24,7 +24,8 @@ import {
 } from '@/lib/signalLibrary';
 import { useFishReconstruction } from '@/hooks/useFishReconstruction';
 import { useSignalLibrary } from '@/hooks/useSignalLibrary';
-import { ENTRY_PERIOD_SIGNALS_KEY, ENTRY_PERIOD_MARKETS, entryPeriodEndLabel, entryPeriodMarketGroup, entryPeriodMarketLabel, mergeEntryPeriodSignals, type EntryPeriodMarket } from '@/lib/entryPeriodSignals';
+import { BtcPhaseContext } from './BtcSignalPhase';
+import { buildBtcPhaseLookup, ENTRY_PERIOD_SIGNALS_KEY, ENTRY_PERIOD_MARKETS, entryPeriodEndLabel, entryPeriodMarketGroup, entryPeriodMarketLabel, mergeEntryPeriodSignals, type EntryPeriodMarket } from '@/lib/entryPeriodSignals';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { hydrateSimState } from '@/lib/simStateSync';
 import { isTuringCupSymbol, turingCupSymbol, turingCupTicker } from '@/lib/turingCupSymbol';
@@ -209,11 +210,14 @@ export function TimeControl({
   } });
   const [onlineSignals, setOnlineSignals] = useSignalLibrary();
   const [entrySignals, setEntrySignals] = usePersistedState(ENTRY_PERIOD_SIGNALS_KEY, EMPTY_SIGNALS);
+  const btcPhase = useMemo(() => buildBtcPhaseLookup(entrySignals), [entrySignals]);
+  const needsEntryPeriods = fishOpen || (signalLibOpen && !turing);
   const [entrySyncStatus, setEntrySyncStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [entrySyncAttempt, setEntrySyncAttempt] = useState(0);
   useEffect(() => {
     const account = user?.id;
-    if (!entryLibraryOpen || !account) return;
+    if (!needsEntryPeriods || !account) return;
+    setEntrySyncStatus('loading');
     const request = new AbortController();
     const timeout = window.setTimeout(() => {
       request.abort();
@@ -231,7 +235,7 @@ export function TimeControl({
       window.clearTimeout(timeout);
       request.abort();
     };
-  }, [entryLibraryOpen, entrySyncAttempt, user?.id]);
+  }, [needsEntryPeriods, entrySyncAttempt, user?.id]);
   const entryNeedsSync = entryLibraryOpen && !!user?.id && entrySignals.length === 0 && entrySyncStatus !== 'ready';
 
   const entrySignalsRef = useRef(entrySignals);
@@ -332,7 +336,6 @@ export function TimeControl({
   const toggleLibrary = (next: SignalLibraryKind) => {
     signalLibraryView.current += 1;
     setFishOpen(false);
-    if (next === 'entry-period' && !entryLibraryOpen) setEntrySyncStatus('loading');
     if (next !== library) {
       setLibrary(next);
       const nextSignals = next === 'entry-period' ? entrySignals : next === 'turing' ? turingSignals : onlineSignals;
@@ -793,6 +796,7 @@ export function TimeControl({
   );
 
   return (
+    <BtcPhaseContext.Provider value={btcPhase}>
     <div className="panel px-4 py-3 bg-card">
       <div className="flex items-center gap-x-2.5 gap-y-2 flex-wrap">
         <div className="flex items-center gap-2">
@@ -1059,10 +1063,11 @@ export function TimeControl({
                 </div>}
                 <div className="overflow-x-auto rounded border border-border/60"><div className="min-w-[900px]">
                 {/* 表头：与行共用同一套列宽，四列各有名分，不再靠位置猜 */}
-                <SignalLibraryHeader showMatch={!entryPeriod} showEntryPeriod={entryPeriod} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                <SignalLibraryHeader showBtcPhase={library === 'library'} showMatch={!entryPeriod} showEntryPeriod={entryPeriod} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
                 {/* 列表整块 memo 化 + 窗口化：它既不该跟着时钟重渲染，
                     也不该为了 791 条信号一次铺出两万多个节点。 */}
                 <SignalLibraryList
+                  showBtcPhase={library === 'library'}
                   matches={entryPeriod ? undefined : signalMatches}
                   rows={sortedFiltered}
                   tradedDayIndex={tradedDayIndex}
@@ -1094,5 +1099,6 @@ export function TimeControl({
         pricePrecision={2}
       />
     </div>
+    </BtcPhaseContext.Provider>
   );
 }

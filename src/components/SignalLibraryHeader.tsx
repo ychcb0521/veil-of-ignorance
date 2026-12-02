@@ -12,13 +12,14 @@ export const SIGNAL_LIBRARY_FISH_GRID = 'grid grid-cols-[148px_128px_128px_52px_
 export const SIGNAL_LIBRARY_SCREENED_GRID = 'grid grid-cols-[148px_128px_128px_176px_52px_var(--fish-algorithm-width,160px)_36px_74px_minmax(96px,1fr)_20px_20px_20px] items-center gap-2';
 
 /** Shared column widths and sort controls for the main library and 鱼. */
-export function SignalLibraryHeader({ sortKey, sortDir, onSort, showMatch = false, showProcess = false, showScreeningTime = false, showCda = false, showEntryPeriod = false, algorithmSort, algorithmCountSort, caughtAtSort, selection }: {
+export function SignalLibraryHeader({ sortKey, sortDir, onSort, showMatch = false, showBtcPhase = false, showProcess = false, showScreeningTime = false, showCda = false, showEntryPeriod = false, algorithmSort, algorithmCountSort, caughtAtSort, selection }: {
   selection?:{checked:boolean;toggle:()=>void};
   /** 「渔」的鱼：兜底区换成可排序的「算法类型」。 */
   algorithmSort?: { active: boolean; onClick: () => void };
   algorithmCountSort?: { active: boolean; onClick: () => void };
   caughtAtSort?: { active: boolean; onClick: () => void };
   showMatch?: boolean;
+  showBtcPhase?: boolean;
   showScreeningTime?: boolean;
   showCda?: boolean;
   showEntryPeriod?: boolean;
@@ -26,7 +27,7 @@ export function SignalLibraryHeader({ sortKey, sortDir, onSort, showMatch = fals
   showProcess?: boolean;
   sortKey: SignalSortKey | undefined; sortDir: 'asc' | 'desc'; onSort: (key: SignalSortKey) => void;
 }) {
-  return <div data-testid="signal-library-header" className={`${showCda ? SIGNAL_LIBRARY_SCREENED_GRID : algorithmSort ? SIGNAL_LIBRARY_FISH_GRID : showEntryPeriod ? ENTRY_PERIOD_SIGNAL_GRID : showMatch ? SIGNAL_LIBRARY_MATCH_GRID : SIGNAL_LIBRARY_GRID} border-b border-border/60 bg-muted/40 px-2 py-1 text-[9px] leading-3 font-medium text-muted-foreground`}>
+  return <div data-testid="signal-library-header" className={`${showBtcPhase ? 'grid-flow-col auto-cols-[60px]' : ''} ${showCda ? SIGNAL_LIBRARY_SCREENED_GRID : algorithmSort ? SIGNAL_LIBRARY_FISH_GRID : showEntryPeriod ? ENTRY_PERIOD_SIGNAL_GRID : showMatch ? SIGNAL_LIBRARY_MATCH_GRID : SIGNAL_LIBRARY_GRID} border-b border-border/60 bg-muted/40 px-2 py-1 text-[9px] leading-3 font-medium text-muted-foreground`}>
     <span className={`relative grid grid-cols-[12px_minmax(0,1fr)] items-center gap-1 ${selection?'pl-4':''}`}>
       {selection&&<input type="checkbox" className="absolute left-0 h-3 w-3" aria-label="全选当前筛选的鱼" checked={selection.checked} onChange={selection.toggle}/>}
       <span aria-hidden/>
@@ -51,6 +52,7 @@ export function SignalLibraryHeader({ sortKey, sortDir, onSort, showMatch = fals
       : <span>市场</span>}
     <SortHeader label="评分" active={sortKey === 'quality'} dir={sortDir} onClick={() => onSort('quality')} />
     {showMatch ? <span>匹配</span> : showProcess ? <span>捕捞过程</span> : <span aria-hidden />}<span aria-hidden /><span aria-hidden /><span aria-hidden />
+    {showBtcPhase && <span>场外周期</span>}
   </div>;
 }
 

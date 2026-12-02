@@ -1,3 +1,5 @@
+import { BtcPhaseContext } from '../BtcSignalPhase';
+import { buildBtcPhaseLookup, createEntryPeriodSignal } from '@/lib/entryPeriodSignals';
 import {it,expect,vi} from 'vitest';
 import {render,screen,within,fireEvent} from '@testing-library/react';
 import {SignalLibraryHeader,SIGNAL_LIBRARY_GRID,SIGNAL_LIBRARY_FISH_GRID} from '@/components/SignalLibraryHeader';
@@ -5,6 +7,23 @@ import {SignalLibraryList} from '@/components/SignalLibraryList';
 import {FishLibrary} from '@/components/FishLibrary';
 import type {TradeSignal} from '@/lib/signalLibrary';
 const coin:TradeSignal={id:'coin',symbol:'COINUSDT',timeMs:1000,timeLabel:'2026-10-19 10:00:00',fallbackZone:'1.2 ~ 3.4'};
+it('两个库按原发生时间显示历史信号，周期到达后自动更新', () => {
+  const signal = {...coin, caughtAt: 3000};
+  const props = {tradedDayIndex:new Set<string>(), campaignDayIndex:new Set<string>(), jumpingSignalId:null, onJump:vi.fn(), onRate:vi.fn()};
+  const renderLibraries = (lookup: ReturnType<typeof buildBtcPhaseLookup>) => <BtcPhaseContext.Provider value={lookup}>
+    <SignalLibraryHeader sortDir="asc" sortKey="time" onSort={()=>{}} showBtcPhase/>
+    <SignalLibraryList rows={[signal]} resetKey="period" showBtcPhase {...props}/>
+    <FishLibrary signals={[signal]} defaultOpen title="鱼舱" {...props}/>
+  </BtcPhaseContext.Provider>;
+  const view = render(renderLibraries(buildBtcPhaseLookup([])));
+  expect(screen.getAllByText('场外周期')).toHaveLength(2);
+  const labels = () => screen.getAllByTestId('signal-library-row').map(r=>r.lastElementChild?.textContent);
+  expect(labels()).toEqual(['—','—']);
+  const btc = createEntryPeriodSignal('BTC','2026-12-01','进1')!;
+  view.rerender(renderLibraries(buildBtcPhaseLookup([{...btc,timeMs:900,entryPeriod:{...btc.entryPeriod,endTimeMs:2000}}])));
+  expect(labels()).toEqual(['进场期','进场期']);
+});
+
 const stock:TradeSignal={...coin,id:'stock',market:'us_stock',underlying:'COIN',exchange:'bitget'};
 it('信号库、鱼、新鱼均有市场列，各自的表头与数据行对齐；美股跳转禁用，评分/删除仍可操作，鱼和新鱼无加入入口',()=>{
  const onJump=vi.fn(),onDelete=vi.fn(),onRate=vi.fn(),props={tradedDayIndex:new Set<string>(),campaignDayIndex:new Set<string>(),jumpingSignalId:null,onJump,onDelete,onRate};

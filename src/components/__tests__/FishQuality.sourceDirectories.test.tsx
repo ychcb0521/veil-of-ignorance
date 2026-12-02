@@ -44,7 +44,7 @@ it('opens the filter library from the source picker and changes the table only a
  fireEvent.click(within(dialog).getByLabelText('打开过滤归档 '+filterId));
  const board=within(await within(dialog).findByTestId('quality-archive-board'));
  expect(board.getAllByRole('button',{name:'按探测算法排序'})).toHaveLength(1);
- expect(board.getByTestId('quality-fish-table')).toHaveTextContent('96.125%');
+ expect(board.getByTestId('quality-fish-table')).toHaveTextContent('96.13%');
  fireEvent.click(within(dialog).getByRole('button',{name:'选择此目录'}));
  await waitFor(()=>expect(state.restoreMonitorStudy).toHaveBeenCalledWith(expect.objectContaining({buyFilters:expect.arrayContaining([expect.objectContaining({threshold:.7})])}),undefined,true));
  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());expect(screen.getByRole('combobox',{name:'鱼质量的来源'})).toHaveTextContent('过滤库');

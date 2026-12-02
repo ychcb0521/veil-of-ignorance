@@ -197,13 +197,13 @@ export const FishLibrary = memo(function FishLibrary(p: Props) {
   const renderTable = (tableRows: typeof rows, sold = false) => (
     <div className="isolate min-w-0 overflow-x-auto rounded-lg border border-border/60">
       <div data-testid={sold ? 'fish-library-sold-table' : 'fish-library-table'}
-        style={{ '--fish-algorithm-width': `${algorithmWidth}px`, minWidth: `calc(${p.cdaAlerts ? 1018 : 834}px + var(--fish-algorithm-width))` } as CSSProperties}>
-        <SignalLibraryHeader selection={bulk?{checked:!!tableRows.length&&tableRows.every(r=>selected.has(selectedKey(r))),toggle:()=>setSelected(s=>{const n=new Set(s),all=tableRows.every(r=>n.has(selectedKey(r)));for(const r of tableRows)if(all)n.delete(selectedKey(r));else n.add(selectedKey(r));return n;})}:undefined}
+        style={{ '--fish-algorithm-width': `${algorithmWidth}px`, minWidth: `calc(${(p.cdaAlerts ? 1018 : 834) + (isCabin ? 68 : 0)}px + var(--fish-algorithm-width))` } as CSSProperties}>
+        <SignalLibraryHeader showBtcPhase={isCabin} selection={bulk?{checked:!!tableRows.length&&tableRows.every(r=>selected.has(selectedKey(r))),toggle:()=>setSelected(s=>{const n=new Set(s),all=tableRows.every(r=>n.has(selectedKey(r)));for(const r of tableRows)if(all)n.delete(selectedKey(r));else n.add(selectedKey(r));return n;})}:undefined}
           sortKey={sortKey === 'algorithm' || sortKey === 'algorithmCount' || sortKey === 'caughtAt' ? undefined : sortKey} sortDir={sortDir} onSort={toggleSort} showProcess showScreeningTime={p.showScreeningTime} showCda={!!p.cdaAlerts}
           algorithmSort={{ active: sortKey === 'algorithm', onClick: () => toggleSort('algorithm') }}
           algorithmCountSort={{ active: sortKey === 'algorithmCount', onClick: () => toggleSort('algorithmCount') }}
           caughtAtSort={canSortCaughtAt ? { active: sortKey === 'caughtAt', onClick: () => toggleSort('caughtAt') } : undefined} />
-        <SignalLibraryList rows={tableRows} resetKey={`fish:${resetKey}`} tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex} jumpingSignalId={p.jumpingSignalId} onJump={onJump} restoreScroll={sold ? undefined : scroll.current} onScrollPositionChange={sold ? undefined : onScrollPositionChange} onDelete={p.onDelete ? deleteRow : undefined} selectedIds={bulk?selectedIds:undefined} onSelect={bulk?toggleSelection:undefined} onRate={onRate} rowAlgorithmTypes={rowAlgorithmTypes} rowProcessSignals={rowProcessSignals} nested showProcess showScreeningTime={p.showScreeningTime} cdaAlerts={p.cdaAlerts} confirmDelete={!bulk}
+        <SignalLibraryList showBtcPhase={isCabin} rows={tableRows} resetKey={`fish:${resetKey}`} tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex} jumpingSignalId={p.jumpingSignalId} onJump={onJump} restoreScroll={sold ? undefined : scroll.current} onScrollPositionChange={sold ? undefined : onScrollPositionChange} onDelete={p.onDelete ? deleteRow : undefined} selectedIds={bulk?selectedIds:undefined} onSelect={bulk?toggleSelection:undefined} onRate={onRate} rowAlgorithmTypes={rowAlgorithmTypes} rowProcessSignals={rowProcessSignals} nested showProcess showScreeningTime={p.showScreeningTime} cdaAlerts={p.cdaAlerts} confirmDelete={!bulk}
           switchableMonitorIds={sold ? undefined : p.switchableMonitorIds} onSwitchMonitor={p.onSwitchMonitor} />
       </div>
     </div>

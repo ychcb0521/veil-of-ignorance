@@ -24,7 +24,7 @@ vi.mock('@/lib/fishScanner', async original => ({ ...await original<typeof impor
   }
   isBusy = () => false;
 } }));
-vi.mock('@/lib/simStateSync', () => ({ queueSimStatePush: mocks.push }));
+vi.mock('@/lib/simStateSync', () => ({ hydrateSimState: vi.fn().mockResolvedValue({status:'empty'}), queueSimStatePush: mocks.push }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'fish-owner' } }) }));
 vi.mock('@/contexts/TradingContext', () => ({ useTradingContext: () => ({ tradeHistory: [], positionsMap: {}, priceMap: {}, getEffectiveTime: () => 0, getTimelineId: () => null }) }));
 vi.mock('@/hooks/useLatestInstantReplay', () => ({ useLatestInstantReplay: mocks.recentArchive }));
@@ -249,10 +249,11 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     render(control());
     fireEvent.click(screen.getByRole('button',{name:/^渔/}));
     expect(screen.getByTestId('fish-old-panel')).toBeInTheDocument();
-    const button = screen.getByRole('button',{name:/^鱼舱/});
+    const button = within(screen.getByTestId('fish-old')).getByRole('button',{name:'鱼舱'});
     expect(button).toHaveAttribute('aria-expanded','true');
     const library = screen.getByTestId('fish-old-panel');
     expect(screen.getByTestId('fish-panel')).toContainElement(library);
+    expect(within(library).getByText('场外周期')).toBeVisible();
     // 鱼的第三列是「算法类型」（2026-10-20 替换兜底区）
     expect(within(library).getByText('算法类型')).toBeInTheDocument();expect(within(library).queryByText('兜底区')).toBeNull();
     const first = () => within(library).getByTestId('signal-library-scroller').querySelector('.group')!;
@@ -276,7 +277,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     fireEvent.click(screen.getByRole('button',{name:/^渔/}));
     fireEvent.click(screen.getByRole('button',{name:/^渔/}));
     expect(screen.queryByTestId('fish-old-panel')).toBeNull();
-    fireEvent.click(screen.getByRole('button',{name:/^鱼舱/}));
+    fireEvent.click(within(screen.getByTestId('fish-old')).getByRole('button',{name:'鱼舱'}));
     expect(screen.getByLabelText('鱼舱的月份')).toHaveValue('2026-09');
     expect(screen.getByLabelText('筛选鱼舱信号')).toHaveValue('AAA');
     expect(loadFishSignals()).toHaveLength(2);

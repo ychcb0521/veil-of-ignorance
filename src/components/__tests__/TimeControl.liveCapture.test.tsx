@@ -21,7 +21,7 @@ vi.mock('@/hooks/useFishAutoScan', async original => {
     mocks.schedules(options); return actual.useFishAutoScan(options);
   } };
 });
-vi.mock('@/lib/simStateSync', () => ({ queueSimStatePush: vi.fn() }));
+vi.mock('@/lib/simStateSync', () => ({ hydrateSimState: vi.fn().mockResolvedValue({status:'empty'}), queueSimStatePush: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'capture-isolation' } }) }));
 vi.mock('@/contexts/TradingContext', () => ({ useTradingContext: () => ({ tradeHistory: [], positionsMap: {}, priceMap: {},
   getEffectiveTime: () => 0, getTimelineId: () => null }) }));
