@@ -1,3 +1,4 @@
+import { MiningPhaseContext } from '../MiningPhaseFilter';
 import { BtcPhaseContext } from '../BtcSignalPhase';
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
@@ -27,6 +28,25 @@ it('expands mining families without reading bodies, loads only a selected subtyp
   expect(pick).toHaveBeenCalledWith('avg2',new Set(['chosen']),[['BTCUSDT',1,'avg_BSS_2 0','chosen']]);
   fireEvent.click(screen.getByRole('button',{name:'原值 0 条'}));expect(screen.getByText('本目录没有记录')).toBeVisible();
   expect(calls.body).toHaveBeenCalledOnce();
+});
+
+it('进场期筛选会接续历史页，且全选只导入匹配记录',async()=>{
+ calls.directory.mockResolvedValue({miningSeries:true,groups:[{id:'series',title:'BSS',at:1,count:3,pages:['first','second']}]});
+ calls.body.mockImplementation(async (_catalog,key)=>key==='first'?[['OUT',1,'','out']]:[['IN',2,'','in'],['NONE',3,'','none']]);
+ const pick=vi.fn();
+ render(<BtcPhaseContext.Provider value={t=>t===2?'进场期':t===1?'退场期':'—'}>
+   <MiningPhaseContext.Provider value={{phase:'进场期',setPhase:vi.fn()}}>
+     <FishArchiveBrowse owner="account" scope="mining" query="" pickRecords selectBeforeLoad legacySelection onSelectRecords={pick}/>
+   </MiningPhaseContext.Provider>
+ </BtcPhaseContext.Provider>);
+ fireEvent.click(await screen.findByRole('button',{name:/^BSS/}));
+ expect(calls.body).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'载入所选目录'}));
+ await screen.findByRole('checkbox',{name:/勾选 IN/});
+ expect(screen.queryByRole('checkbox',{name:/勾选 OUT|勾选 NONE/})).toBeNull();
+ fireEvent.click(screen.getByRole('checkbox',{name:'全选目录预览记录'}));
+ fireEvent.click(screen.getByRole('button',{name:'导入至组合表'}));
+ expect(pick).toHaveBeenCalledWith('series',new Set(['in']),[['IN',2,'','in']]);
 });
 
 it.each([{picker:true,readyBeforeClick:false},{picker:false,readyBeforeClick:false},{picker:false,readyBeforeClick:true}])('imports checked information directly without loading the original archive or workspace (%j)',async({picker,readyBeforeClick})=>{

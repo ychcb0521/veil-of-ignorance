@@ -1,3 +1,4 @@
+import { BtcPhaseContext } from '../BtcSignalPhase';
 // 【用户要求】2026-10-27「捕捞库中命中算法这里只显示探测算法（也就是被哪个算法捕捉到的）」
 import { fireEvent, render, screen, within,waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
@@ -117,6 +118,28 @@ it('shows only the detectors that actually caught each signal, merges identical 
 
 });
 
+
+it('从捕捞库顶部按原信号时间筛选完整库，并能切回全部',async()=>{
+ const records=['ENTRY','EXIT','UNKNOWN'].map((name,i)=>{
+   const s={...signal(name,[1]),timeMs:A+i,caughtAt:A+100};
+   return record(s,name,name,A+200);
+ });
+ store.library={...emptyMiningLibrary(),records};
+ render(<BtcPhaseContext.Provider value={t=>t===A?'进场期':t===A+1?'退场期':'—'}><FishMiningLibrary/></BtcPhaseContext.Provider>);
+ fireEvent.click(screen.getByRole('button',{name:'打开捕捞库'}));
+ const filter=screen.getByRole('combobox',{name:'场外周期'});
+ expect(filter).toHaveValue('');
+ fireEvent.change(filter,{target:{value:'进场期'}});
+ await openFamily();
+ const symbols=()=>screen.getAllByTestId('mining-library-row').map(row=>within(row).getAllByRole('cell')[0].textContent);
+ expect(symbols()).toEqual(['ENTRY']);
+ for(const [phase,expected] of [['退场期','EXIT'],['—','UNKNOWN']]){
+   fireEvent.change(filter,{target:{value:phase}});
+   await waitFor(()=>expect(symbols()).toEqual([expected]));
+ }
+ fireEvent.change(filter,{target:{value:''}});
+ await waitFor(()=>expect(symbols().sort()).toEqual(['ENTRY','EXIT','UNKNOWN']));
+});
 
 it('keeps different historical thresholds visible even when their old shorthand labels and signal times are identical',async()=>{
  const a=signal('AAAUSDT',[1]),b=structuredClone(a);a.fish!.algorithms![0]={...a.fish!.algorithms![0],direction:'>',threshold:.04};b.fish!.algorithms![0]={...b.fish!.algorithms![0],direction:'>',threshold:.05};

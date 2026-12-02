@@ -1,3 +1,4 @@
+import { MiningPhaseContext, useMiningPhaseMatch, type MiningPhase } from './MiningPhaseFilter';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { hydrateSimState } from '@/lib/simStateSync';
 import { buildBtcPhaseLookup, ENTRY_PERIOD_SIGNALS_KEY } from '@/lib/entryPeriodSignals';
@@ -52,9 +53,13 @@ export function StandaloneMiningLibrary({ account }: { account: string }) {
 export function FishMiningLibrary(props:MiningDirectoryProps){
  const {account,renderStudy,onCopyStudy,directoryEdits,openRequest,onSelectDirectory}=props;
  const bulk=useFishBulkDelete(); const [library,setLibrary]=useState<FishMiningLibrary>(emptyMiningLibrary),[open,setOpen]=useState(false),[loadError,setLoadError]=useState(''),[loading,setLoading]=useState(false),[attempt,setAttempt]=useState(0);
+ const [phase,setPhase]=useState<MiningPhase>('');
+ const phaseControl=useMemo(()=>({phase,setPhase}),[phase]);
+ const matchesPhase=useMiningPhaseMatch(phase);
+ const matchingIds=useMemo(()=>matchesPhase ? new Set(library.records.filter(r=>matchesPhase(r.signal.timeMs)).map(r=>r.id)) : undefined,[library.records,matchesPhase]);
  const [fullOwner,setFullOwner]=useState<string>();
  const directoryOnly=!!account&&fullOwner!==account;
- const changeOpen=(next:boolean)=>{setOpen(next);if(!next)setFullOwner(undefined);};
+ const changeOpen=(next:boolean)=>{setOpen(next);if(!next){setFullOwner(undefined);setPhase('');}};
  const generation=useRef(0);
  useEffect(()=>{
   const epoch=++generation.current;
@@ -85,22 +90,25 @@ export function FishMiningLibrary(props:MiningDirectoryProps){
   bulk?.({kind:'mining',ids,targets:miningRecordDeleteTargets(library.records,new Set(ids)),clearAll});
  };
  const runs=useMemo(()=>new Map(library.runs.map(run=>[run.id,run])),[library.runs]);
- const item=(d:{id:string;family:string;records:FishMiningRecord[];series?:string;label?:string}):FishDirectoryItem=>({
+ const item=(d:{id:string;family:string;records:FishMiningRecord[];series?:string;label?:string}):FishDirectoryItem=>{
+   const records=matchingIds ? d.records.filter(r=>matchingIds.has(r.id)) : d.records;
+   return {
    renderStudy:(snapshot,close)=>renderStudy?renderStudy(snapshot,close,{family:d.family,series:d.series,records:d.records,runs}):
     <div className="px-4 py-3"><FishWorkspaceRows snapshot={snapshot} mining={{family:d.family,series:d.series,records:d.records,runs}}/></div>,
-   id:d.id,at:0,label:d.label??d.family+' 系列',summary:d.records.length+' 条记录',revision:library,selectedStudy:ids=>miningDirectoryStudy(selectedDirectoryRecords(d.records,ids),d.family,d.series),study:()=>miningDirectoryStudy(d.records,d.family,d.series),details:close=><FishDeferredDetails summary="挖掘记录详情" className="m-4 text-[11px]">{()=> <FishMiningRecords {...props} librarySource={miningFamilyLibrary(library,d.records)} allRecords={library.records} onClose={close}/>}</FishDeferredDetails>});
+   id:d.id,at:0,label:d.label??d.family+' 系列',summary:matchingIds ? `筛中 ${records.length} / ${d.records.length} 条记录` : records.length+' 条记录',revision:matchingIds??library,selectedStudy:ids=>miningDirectoryStudy(selectedDirectoryRecords(records,ids),d.family,d.series),study:()=>miningDirectoryStudy(records,d.family,d.series),details:close=><FishDeferredDetails summary="挖掘记录详情" className="m-4 text-[11px]">{()=> <FishMiningRecords {...props} librarySource={miningFamilyLibrary(library,records)} allRecords={library.records} onClose={close}/>}</FishDeferredDetails>};
+ };
  const seriesDirectories=useMemo(()=>miningSeriesDirectories(library),[library]);
  const items:FishDirectoryItem[]=directories.map(d=>{
    const allowed=new Set(d.records.map(record=>record.id));
    return {...item(d),children:seriesDirectories.find(parent=>parent.id===d.id)?.children.map(child=>item({...child,family:d.family,records:child.records.filter(r=>allowed.has(r.id))}))};
  });
- return <FishLibraryTimeDirectory selectBeforeLoad={!!account} browseArchive={{owner:account,scope:'mining',directoryOnly,loadFull:()=>setFullOwner(account)}} openRequest={openRequest} onSelectDirectory={onSelectDirectory} name="捕捞库" prefix="mining" kind="algorithm" loading={loading} loadError={loadError} onRetry={()=>setAttempt(a=>a+1)} items={items} edits={edits} onDeleteRecords={bulk?id=>{const directory=directories.find(d=>d.id===id);if(directory)requestDelete(directory.records);}:undefined} onCopyStudy={onCopyStudy} onOpenChange={changeOpen} recordCount={library.records.length}
+ return <MiningPhaseContext.Provider value={phaseControl}><FishLibraryTimeDirectory selectBeforeLoad={!!account} browseArchive={{owner:account,scope:'mining',directoryOnly,loadFull:()=>setFullOwner(account)}} openRequest={openRequest} onSelectDirectory={onSelectDirectory} name="捕捞库" prefix="mining" kind="algorithm" loading={loading} loadError={loadError} onRetry={()=>setAttempt(a=>a+1)} items={items} edits={edits} onDeleteRecords={bulk?id=>{const directory=directories.find(d=>d.id===id);if(directory)requestDelete(directory.records);}:undefined} onCopyStudy={onCopyStudy} onOpenChange={changeOpen} recordCount={library.records.length}
   description={(!library.records.length && !library.anchors.length && (loading || loadError)) ? (loadError ? '账号捕捞库尚未读出' : '正在核对账号捕捞记录') : `${loading?'正在核对云端 · ':loadError?'本机 · ':''}${library.records.length} 条记录 · ${directories.length} 类算法 · ${library.anchors.length} 档`}
   transferMenu={({exportLibrary,canExportLibrary})=><FishMiningTransfer key={account} account={account} onExport={exportLibrary} canExport={canExportLibrary}/>}
   dataActions={bulk&&<button type="button" className={libraryDirectoryAction+" text-destructive"} disabled={loading||!!loadError||(!library.records.length&&!library.anchors.length)} onClick={()=>requestDelete(library.records,true)}>清空捕捞库</button>}
   download={()=>downloadDirectoryTables('捕捞库',directories.map(d=>({id:d.id,study:miningDirectoryStudy(d.records,d.family)})))}
   info={<><p>与监测库共用目录布局和操作，按实际命中的算法大类归档。每个算法系列细分为原值、avg、avg-2，按捕获时实际保存的指标归类。门槛、周期、版本、原始条件和读数分别保留。</p><p>同一记录命中多个系列或指标时，分别计入对应子目录；原始信号不复制入库。展开后展示组合表，可复制至主组合表，复制前先完整归档当前表。</p></>}
-  empty="暂无挖掘记录。开始批量捕捞后，每一档会自动保存。"/>;
+  empty="暂无挖掘记录。开始批量捕捞后，每一档会自动保存。"/></MiningPhaseContext.Provider>;
 }
 function FishMiningRecords({ onJump, canJump, onSelectInTable,librarySource,allRecords,onClose }: MiningDirectoryProps & {librarySource:FishMiningLibrary;allRecords:readonly FishMiningRecord[];onClose:()=>void}) {
   const bulk=useFishBulkDelete(),[selected,setSelected]=useState<Set<string>>(()=>new Set());

@@ -1,3 +1,4 @@
+import { MiningPhaseSelect } from './MiningPhaseFilter';
 import {FishLocalResultFiles,LocalResultAction} from './FishLocalResultFiles';
 import {browseInformationStudy} from '@/lib/fish/browseInformationStudy';
 import type {BrowseRow} from '@/lib/fish/libraryBrowse';
@@ -418,6 +419,7 @@ export function FishLibraryTimeDirectory({name,prefix,description,info,dataActio
               setBrowseByRound(label==='按轮次');setTemplateQuery('');resetDirectorySelection();
             }}>{label}</button>)}
         </div>}
+        {!trashView && browseArchive?.scope === 'mining' && <MiningPhaseSelect/>}
         {!trashView&&(directorySearch??((directoryOnly||templateView||roundsView||searchAlgorithms||hasDirectContent)&&<FishDirectorySearch
           value={templateQuery} onChange={setTemplateQuery} label={'搜索'+name+(searchAlgorithms?'目录':roundsView?'轮次':'模板')}
           placeholder={searchAlgorithms?'搜索算法系列或日期…':roundsView?'搜索轮次名称或日期…':'搜索模板编号、原名或日期…'}/>))}

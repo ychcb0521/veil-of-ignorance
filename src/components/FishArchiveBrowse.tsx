@@ -1,6 +1,7 @@
+import { MiningPhaseContext, useMiningPhaseMatch, type MiningPhase } from './MiningPhaseFilter';
 import { BtcSignalPhase } from './BtcSignalPhase';
 import {LocalResultAction,useOpenLocalResult} from './FishLocalResultFiles';
-import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {detectorReadingText,percentilePosition} from '@/lib/fish/filterDetectorReadings';
 import {formatUTC8} from '@/lib/timeFormat';
 import {readBrowseCatalog,readBrowsePage,type BrowseCatalog,type BrowseGroup,type BrowseRow,type BrowseScope} from '@/lib/fish/libraryBrowse';
@@ -33,11 +34,13 @@ type ArchiveStream = {rows: BrowseRow[]; next: number; loading: boolean; error: 
 const archiveRowKey = (row: BrowseRow, index:number) => row[3]+'/'+index;
 const collator=new Intl.Collator('zh-CN',{numeric:true});
 
-function ArchiveRecords({owner, directory, pages, reload, pick, filter, mining}: {
-  owner: string; directory: Directory; pages: string[]; reload: () => void; pick?:(ids:ReadonlySet<string>,rows:BrowseRow[])=>void; filter?:boolean; mining:boolean;
+function ArchiveRecords({owner, directory, pages, reload, pick, filter, mining, phase}: {
+  owner: string; directory: Directory; pages: string[]; reload: () => void; pick?:(ids:ReadonlySet<string>,rows:BrowseRow[])=>void; filter?:boolean; mining:boolean; phase:MiningPhase;
 }) {
   const [stream, setStream] = useState<ArchiveStream>({rows: [], next: 0, loading: true, error: ''});
-  const {rows, next, loading, error} = stream;
+  const {next, loading, error} = stream;
+  const matchesPhase = useMiningPhaseMatch(phase);
+  const rows = useMemo(() => matchesPhase ? stream.rows.filter(row => matchesPhase(row[1])) : stream.rows, [stream.rows,matchesPhase]);
   const [sort,setSort]=useState<{column:0|1|2|'metric'|'reading'|'percentile';ascending:boolean}>();
   const [all,setAll]=useState(false);
   const [exceptions,setExceptions]=useState<ReadonlySet<string>>(()=>new Set());
@@ -57,7 +60,7 @@ function ArchiveRecords({owner, directory, pages, reload, pick, filter, mining}:
     return sort.ascending ? cmp : -cmp;
   }) : rows,[rows,sort]);
   const checked=(id:string)=>all!==exceptions.has(id);
-  const count=all ? rows.length-exceptions.size : exceptions.size;
+  const count=matchesPhase ? rows.reduce((total,row)=>total+Number(checked(row[3])),0) : all ? rows.length-exceptions.size : exceptions.size;
   const sortHeader=(column:0|1|2|'metric'|'reading'|'percentile',label:string)=>{
     const active=sort?.column===column;
     return <th scope="col" aria-sort={active?(sort.ascending?'ascending':'descending'):undefined}>
@@ -68,8 +71,8 @@ function ArchiveRecords({owner, directory, pages, reload, pick, filter, mining}:
     </th>;
   };
   useEffect(()=>{
-    if(readRemaining&&!loading&&!error&&!complete)setStream(s=>({...s,loading:true}));
-  },[readRemaining,loading,error,complete,next]);
+    if((readRemaining||(matchesPhase&&rows.length<24))&&!loading&&!error&&!complete)setStream(s=>({...s,loading:true}));
+  },[readRemaining,matchesPhase,rows.length,loading,error,complete,next]);
   const loadNext = () => setStream(s => s.loading ? s : {...s, loading: true, error: ''});
 
   useEffect(() => {
@@ -114,7 +117,7 @@ function ArchiveRecords({owner, directory, pages, reload, pick, filter, mining}:
     {loading && <p role="status">{rows.length ? '正在读取后续记录…' : '正在读取归档记录…'}</p>}
     {error && <p role="alert">{error} <button type="button" className="underline" onClick={loadNext}>重试读取</button>
       {' · '}<button type="button" className="underline" onClick={reload}>重新读取目录</button></p>}
-    {!loading && !error && !rows.length && next === pages.length && <p>本轮没有记录</p>}
+    {!loading && !error && !rows.length && next === pages.length && <p>{phase ? '所选目录没有符合该场外周期的记录' : '本轮没有记录'}</p>}
   </>;
 }
 
@@ -163,6 +166,8 @@ function RebuildHistoricalIndex({owner,onReady}:{owner:string;onReady:()=>void})
 }
 
 export function FishArchiveBrowse({owner,scope,query,edits,marks,onDelete,onSelectRecords,onViewDetectors,pickRecords,selectBeforeLoad,legacySelection}:Props){
+  const phaseControl=useContext(MiningPhaseContext);
+  const phase=scope==='mining' ? phaseControl?.phase??'' : '';
   const openLocal=useOpenLocalResult();
   const [historicalOnly,setHistoricalOnly]=useState(false);
   const [directory,setDirectory]=useState<Directory>(),[issue,setIssue]=useState(''),[attempt,setAttempt]=useState(0);
@@ -209,7 +214,7 @@ export function FishArchiveBrowse({owner,scope,query,edits,marks,onDelete,onSele
             onClick={()=>{if(pickRecords||!openLocal(item.id,'cloud' in directory?directory.cloud.revisions:undefined,item.count))setOpened(item.id);}}>载入所选目录</button>}
           {onViewDetectors&&'cloud' in directory&&!directory.cloud.detectorPreview&&item.count>0&&<button type="button" className="underline" onClick={()=>onViewDetectors(item.id)}>{legacySelection?'载入旧版完整档案查看探测值和百分位':'查看原始探测值和百分位'}</button>}
           {onSelectRecords&&!legacySelection&&item.count>0&&<button type="button" className="rounded-md border px-2 py-1 text-primary hover:bg-muted" onClick={()=>onSelectRecords(item.id)}>选取本目录记录</button>}
-          {item.pages.length ? (!selectBeforeLoad||opened===item.id)&&<ArchiveRecords key={JSON.stringify([owner,item.id,'local' in directory?directory.local.id:directory.cloud.revisions,item.pages])}
+          {item.pages.length ? (!selectBeforeLoad||opened===item.id)&&<ArchiveRecords phase={phase} key={JSON.stringify([owner,item.id,phase,'local' in directory?directory.local.id:directory.cloud.revisions,item.pages])}
             owner={owner} directory={directory} filter={scope==='filter'} mining={scope==='mining'} pages={item.pages} reload={reload} pick={pickRecords&&onSelectRecords?(ids,rows)=>onSelectRecords(item.id,ids,rows):undefined}/> : <p>{item.count?'该目录尚未建立记录索引':'本目录没有记录'}</p>}
         </>}
       </div>}
