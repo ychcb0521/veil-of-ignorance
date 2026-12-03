@@ -104,6 +104,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
 
   const ingest = (campaigns: UsdtFollowCampaign[], now = Date.now(), recovering = false) => {
     for (const incoming of campaigns) {
+      if (mappingOnly.has(incoming.id)) continue;
       const row = rows.get(incoming.id);
       if (row && store.local('imported-monitor:' + incoming.id) && !recovering) continue;
       if (row?.managed) continue; // Only the managed-position protocol may advance this ledger.
