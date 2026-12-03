@@ -30,6 +30,7 @@ interface AuthState {
   loading: boolean;
   /** 登录态没能恢复出来的原因；有值时 loading 可能一直为 true，界面不能只转圈。 */
   bootIssue: AuthBootIssue | null;
+  retryBoot: () => void;
   signUp: (email: string, password: string) => Promise<{ error: string | null; requiresReload?: boolean }>;
   signIn: (email: string, password: string) => Promise<{ error: string | null; requiresReload?: boolean }>;
   signOut: () => Promise<void>;
@@ -51,6 +52,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [bootIssue, setBootIssue] = useState<AuthBootIssue | null>(null);
+  const retryBootRef = useRef<(() => void) | null>(null);
+  const retryBoot = useCallback(() => retryBootRef.current?.(), []);
   const currentUser=useRef<string|null>(null);
 
   const fetchProfile = useCallback(async (userId: string) => {
@@ -110,17 +113,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     // Then get initial session
+    const retryAfterFailure = (error: unknown) => {
+      void report('service-unavailable', error);
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        if (active && authRevision === 0) void restore();
+      }, retryDelay);
+      retryDelay = Math.min(60_000, retryDelay * 2);
+    };
     const restore = () => supabase.auth.getSession().then(({ data: { session }, error }) => {
       if(!active||authRevision>0)return;
       settled = true;
       clearTimeout(watchdog);
       if (isAuthRetryableFetchError(error)) {
-        void report('service-unavailable', error);
-        retryTimer = setTimeout(() => {
-          retryTimer = undefined;
-          if (active && authRevision === 0) void restore();
-        }, retryDelay);
-        retryDelay = Math.min(60_000, retryDelay * 2);
+        retryAfterFailure(error);
         return;
       }
       authRevision++;
@@ -138,7 +144,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if(!active||authRevision>0)return;
       settled = true;
       clearTimeout(watchdog);
-      if (!active) return;
+      if (isAuthRetryableFetchError(error)) { retryAfterFailure(error); return; }
       const kind = classifyAuthBootError(error);
       // 锁被抢之后这个客户端此后每次取登录态都会失败，只有重载才换得到新的客户端；
       // 存储写满则要先腾出位置，否则重载后令牌照样存不进去。各自动重载一次，再不行就摆出原因。
@@ -157,9 +163,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       retryTimer = undefined;
       if (active && authRevision === 0) void restore();
     };
+    retryBootRef.current = onOnline;
     void restore();
     window.addEventListener('online', onOnline);
     return () => {
+      retryBootRef.current = null;
       window.removeEventListener('online', onOnline);
       clearTimeout(retryTimer);
       active = false;
@@ -237,7 +245,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      user, session, profile, loading, bootIssue,
+      user, session, profile, loading, bootIssue, retryBoot,
       signUp, signIn, signOut,
       initializeAccount, refreshProfile,
     }}>

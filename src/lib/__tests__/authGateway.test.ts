@@ -89,6 +89,21 @@ it('keeps site verification retryable without replaying a refresh token',async()
  expect(fetcher.mock.calls[0][1]?.credentials).toBe('same-origin');
 });
 
+it('checks canonical auth health after a timed out refresh and sends each SDK request only once',async()=>{
+ vi.useFakeTimers();
+ const refresh=AUTH_BACKEND_ORIGIN+'/auth/v1/token?grant_type=refresh_token';
+ const fetcher=vi.fn<typeof fetch>().mockImplementationOnce(()=>new Promise(()=>{}))
+   .mockResolvedValueOnce(Response.json({name:'GoTrue'})).mockResolvedValueOnce(reply());
+ const transport=createAuthFetch(fetcher,30000,site);
+ const init={method:'POST',headers:{apikey:'public-fixture',Authorization:'Bearer fixture'},body:'{"refresh_token":"fixture"}'};
+ const first=expect(transport(refresh,init)).rejects.toThrow('30 秒');
+ await vi.advanceTimersByTimeAsync(30000);await first;
+ expect(fetcher).toHaveBeenCalledTimes(1);
+ await transport(refresh,init);
+ expect(fetcher.mock.calls.map(([url])=>url)).toEqual([site+'/auth-api/token?grant_type=refresh_token',AUTH_BACKEND_ORIGIN+'/auth/v1/health',refresh]);
+ expect(fetcher.mock.calls[1][1]).toMatchObject({method:'GET',headers:{apikey:'public-fixture'},credentials:'omit'});
+ expect(fetcher.mock.calls[1][1]?.body).toBeUndefined();
+});
 it('shares one total deadline across routes and never starts another attempt after cancellation',async()=>{
  vi.useFakeTimers();
  const fetcher=vi.fn<typeof fetch>().mockImplementationOnce(()=>new Promise<Response>((_r,reject)=>setTimeout(()=>reject(new TypeError('network')),20000))).mockImplementationOnce(()=>new Promise<Response>(()=>{}));

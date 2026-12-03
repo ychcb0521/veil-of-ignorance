@@ -32,6 +32,7 @@ export async function boundedAuthAction<T>(action:()=>Promise<T>, timeoutMs=AUTH
 }
 export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,init),timeoutMs=AUTH_REQUEST_TIMEOUT_MS,siteOrigin=productionAuthOrigin()):typeof fetch {
   let campaignRetryAt = 0;
+  let probeRefreshRouteUntil = 0;
   const challengeResponse = () => Response.json({
     code: 'SITE_VERIFICATION_REQUIRED',
     message: '站点安全验证待完成。可在新标签页打开本站完成验证，随后会自动重试。',
@@ -79,6 +80,8 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
     const gateway=authGatewayUrl(url,siteOrigin),method=(init?.method??(input instanceof Request?input.method:'GET')).toUpperCase();
     // Refresh rotation, signup and OTP requests must never be duplicated by this transport.
     const repeatable=method==='GET'||method==='HEAD'||method==='POST'&&new URL(url).pathname==='/auth/v1/token'&&new URL(url).searchParams.get('grant_type')==='password';
+    const refresh = !!gateway && method === 'POST' && parsed.pathname === '/auth/v1/token' && parsed.searchParams.get('grant_type') === 'refresh_token';
+    let sentRefreshToGateway = false;
     const controller=new AbortController(),external=init?.signal??(input instanceof Request?input.signal:undefined);
     let expired=false,timer:ReturnType<typeof setTimeout>;
     const abort=()=>controller.abort(external?.reason);
@@ -98,7 +101,30 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
           return new Response(body.byteLength?body:null,{status:response.status,statusText:response.statusText,headers:response.headers});
         };
         if(!gateway)return read(input,false);
+        // Only choose a different route for a subsequent SDK refresh. Never race or replay a token POST.
+        if (refresh && Date.now() < probeRefreshRouteUntil) {
+          probeRefreshRouteUntil = 0;
+          const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+          const apiKey = headers.get('apikey');
+          if (apiKey) {
+            const probe = new AbortController();
+            const deadline = setTimeout(() => probe.abort(), Math.min(4000, timeoutMs));
+            let healthy = false;
+            try {
+              const health = await fetcher(parsed.origin + '/auth/v1/health', {
+                method: 'GET', headers: { apikey: apiKey }, cache: 'no-store', credentials: 'omit',
+                redirect: 'error', signal: AbortSignal.any([probe.signal, controller.signal]),
+              });
+              if (health.ok) healthy = (await health.json()).name === 'GoTrue';
+              else await health.body?.cancel();
+            } catch { /* The normal same-site route is still available to try. */ }
+            finally { clearTimeout(deadline); }
+            controller.signal.throwIfAborted();
+            if (healthy) return read(input, false);
+          }
+        }
         let response:Response;
+        sentRefreshToGateway = refresh;
         try{response=await read(gateway,true);}
         catch(error){if(!repeatable||controller.signal.aborted)throw error;return read(input,false);}
         if (response.headers.get('x-vercel-mitigated') === 'challenge') {
@@ -114,6 +140,9 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
         if(response.headers.get('Content-Type')?.includes('text/html'))throw Error('登录通道暂不可用，请稍后重试。');
         return response;
       })(),stopped]);
+    } catch (error) {
+      if (sentRefreshToGateway && expired && !external?.aborted) probeRefreshRouteUntil = Date.now() + 120_000;
+      throw error;
     } finally { clearTimeout(timer!);external?.removeEventListener('abort',abort); }
   };
 }

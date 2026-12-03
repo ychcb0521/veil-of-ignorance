@@ -70,6 +70,17 @@ describe('登录态恢复不再无限转圈', () => {
     expect(view.getByTestId('state').textContent).toBe('signed-in');
     expect(latest.bootIssue).toBeNull();
   });
+  it('retries a thrown network failure in place and coalesces repeated clicks', async()=>{
+    auth.getSession.mockRejectedValueOnce(new AuthRetryableFetchError('timeout',0))
+      .mockResolvedValueOnce({data:{session},error:null});
+    const view=mount(); await flush();
+    const retry=view.getByRole('button',{name:'重试'});
+    act(()=>{retry.click();retry.click();}); await flush();
+    expect(latest.user?.id).toBe('user-1');
+    await flush(60000);
+    expect(auth.getSession).toHaveBeenCalledTimes(2);
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
   it('recovers after a retryable refresh without a reload or another auth event', async () => {
     auth.getSession.mockResolvedValueOnce({data:{session:null},error:new AuthRetryableFetchError('timeout',0)})
       .mockResolvedValueOnce({data:{session},error:null});
