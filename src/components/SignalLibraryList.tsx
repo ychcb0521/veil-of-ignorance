@@ -663,7 +663,7 @@ function SignalLibraryListImpl({
     <div
       ref={scrollerRef}
       data-testid="signal-library-scroller"
-      className={`min-w-0 max-h-56 divide-y divide-border/30 overflow-x-hidden overflow-y-auto ${nested ? 'overscroll-auto' : 'overscroll-contain'} [overflow-anchor:none]`}
+      className={`min-w-0 max-h-56 divide-y divide-border/30 overflow-x-hidden overflow-y-auto ${showBtcPhase ? '[scrollbar-gutter:stable]' : ''} ${nested ? 'overscroll-auto' : 'overscroll-contain'} [overflow-anchor:none]`}
       onBlur={handleBlur}
     >
       {/* 首行始终是第一个子节点：前面不放垫片，它才不会被 divide-y 平白加上一条上边线

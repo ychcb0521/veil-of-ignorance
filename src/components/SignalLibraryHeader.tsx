@@ -27,7 +27,7 @@ export function SignalLibraryHeader({ sortKey, sortDir, onSort, showMatch = fals
   showProcess?: boolean;
   sortKey: SignalSortKey | undefined; sortDir: 'asc' | 'desc'; onSort: (key: SignalSortKey) => void;
 }) {
-  return <div data-testid="signal-library-header" className={`${showBtcPhase ? 'grid-flow-col auto-cols-[60px]' : ''} ${showCda ? SIGNAL_LIBRARY_SCREENED_GRID : algorithmSort ? SIGNAL_LIBRARY_FISH_GRID : showEntryPeriod ? ENTRY_PERIOD_SIGNAL_GRID : showMatch ? SIGNAL_LIBRARY_MATCH_GRID : SIGNAL_LIBRARY_GRID} border-b border-border/60 bg-muted/40 px-2 py-1 text-[9px] leading-3 font-medium text-muted-foreground`}>
+  return <div data-testid="signal-library-header" className={`${showBtcPhase ? 'grid-flow-col auto-cols-[60px] overflow-hidden [scrollbar-gutter:stable]' : ''} ${showCda ? SIGNAL_LIBRARY_SCREENED_GRID : algorithmSort ? SIGNAL_LIBRARY_FISH_GRID : showEntryPeriod ? ENTRY_PERIOD_SIGNAL_GRID : showMatch ? SIGNAL_LIBRARY_MATCH_GRID : SIGNAL_LIBRARY_GRID} border-b border-border/60 bg-muted/40 px-2 py-1 text-[9px] leading-3 font-medium text-muted-foreground`}>
     <span className={`relative grid grid-cols-[12px_minmax(0,1fr)] items-center gap-1 ${selection?'pl-4':''}`}>
       {selection&&<input type="checkbox" className="absolute left-0 h-3 w-3" aria-label="全选当前筛选的鱼" checked={selection.checked} onChange={selection.toggle}/>}
       <span aria-hidden/>
