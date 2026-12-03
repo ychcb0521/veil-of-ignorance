@@ -4,8 +4,8 @@ import { PaperOpenOrdersTable, type PaperOrder } from '../PaperOpenOrdersTable';
 import type { PendingOrder } from '@/types/trading';
 
 const rule = {
-  key: 'risk-01', at: 100, symbol: 'RIVERUSDT', side: 'sell' as const,
-  label: 'DBL-5 防守线第二次断裂，下一分钟开盘卖出', quantity: 32,
+  key: 'risk-01', at: 100, symbol: 'RIVERUSDT', kind: 'stop' as const, price: 1.25,
+  label: 'DBL-5 已确认触价止损', quantity: 32,
 };
 
 function ticket(id: string, type: PendingOrder['type']): PaperOrder {
@@ -17,14 +17,14 @@ function ticket(id: string, type: PendingOrder['type']): PaperOrder {
 }
 
 describe('模拟当前委托', () => {
-  it('在条件委托中查看完整策略，全撤只处理该分类中的模拟挂单', async () => {
+  it('在条件委托中查看当前保护，全撤只处理该分类中的模拟挂单', async () => {
     const basic = ticket('limit', 'LIMIT');
     const conditional = ticket('trigger', 'CONDITIONAL');
     render(<PaperOpenOrdersTable tickets={[basic, conditional]} conditions={[rule]}/>);
     fireEvent.click(screen.getByRole('button', {name: '条件委托(2)'}));
-    const row = screen.getByRole('button', {name: '查看条件'}).closest('tr')!;
+    const row = screen.getByRole('button', {name: '查看保护'}).closest('tr')!;
     expect(within(row).getAllByRole('button')).toHaveLength(1);
-    fireEvent.click(within(row).getByRole('button', {name: '查看条件'}));
+    fireEvent.click(within(row).getByRole('button', {name: '查看保护'}));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText(rule.label)).toBeTruthy();
     fireEvent.keyDown(dialog, {key: 'Escape'});
@@ -32,7 +32,7 @@ describe('模拟当前委托', () => {
     fireEvent.click(screen.getByRole('button', {name: '确认撤单'}));
     await waitFor(() => expect(conditional.cancel).toHaveBeenCalledTimes(1));
     expect(basic.cancel).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', {name: '查看条件'})).toBeTruthy();
+    expect(screen.getByRole('button', {name: '查看保护'})).toBeTruthy();
   });
 
   it('基础单的改单提交价格和数量，已变化的委托禁止提交', async () => {

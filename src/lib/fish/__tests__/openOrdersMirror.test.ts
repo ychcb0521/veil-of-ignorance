@@ -3,6 +3,8 @@ import { changeOpenOrder, createOpenOrderReader } from '../../../../scripts/usdt
 import { instantPendingConditions } from '../instantPendingConditions';
 import type { InstantPositionFill } from '../instantCampaign';
 import type { QualityResult } from '../quality';
+import { defaultBoxStop } from '../qualityBoxStop';
+import { DBL5_MIRROR_MODE } from '../qualityMirror';
 import { mirrorHardStopStage } from '../qualityMirrorHardStopStages';
 
 it('reads all symbols in both books, preserves IDs, shares concurrent reads and replaces removed orders', async () => {
@@ -33,6 +35,26 @@ it('projects the active simulated mirror and stop, then switches to the after-mi
   const result = {endTime:200,mirrorFill:{at:190,atOpen:true,price:2.1,fraction:.4,gainPct:5}} as QualityResult;
   expect(instantPendingConditions(position,result)).toMatchObject([{price:1.94,quantity:30}]);
   expect(instantPendingConditions(position,{...result,status:'closed'})).toEqual([]);
+});
+
+it('counts only priced protections and selects the first full-position stop a falling price reaches', () => {
+  const veto = {enabled:true, direction:'>=', label:'回撤', kind:'static-drawdown'};
+  const position = {id:'paper',source:{symbol:'ADAUSDT'},buyAt:100,entryPrice:2,marginUsdt:10,leverage:10,
+    monitor:{plan:{rule:{metric:'raw',direction:'<',threshold:-10}, holdingVetoes:[
+      {...veto,id:'loose',threshold:10},{...veto,id:'tight',threshold:5},
+      {...veto,id:'trail',kind:'dynamic-drawdown',threshold:10},
+      {...veto,id:'indicator',kind:'indicator',threshold:25},
+      {...veto,id:'box',kind:'box-stop',boxStop:{...defaultBoxStop(),confirmation:'touch'}},
+    ], mirrorTakeProfit:{enabled:true,mode:DBL5_MIRROR_MODE,sellPct:50}}}} as unknown as InstantPositionFill;
+  const result = {endTime:200,openingAdditionPreview:{at:200,round:1,price:1.9,quantity:7},
+    boxStopStates:{box:{confirmedAt:201,line:1.99}},peakPct:0} as unknown as QualityResult;
+  const rows = instantPendingConditions(position,result);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({kind:'stop',price:1.9,quantity:50});
+  expect(instantPendingConditions(position,{...result, endTime:201})[0].price).toBe(1.99);
+  expect(instantPendingConditions(position,{...result, peakPct:20})[0].price).toBeCloseTo(2.16);
+  const onlySignals = {...position, monitor:{...position.monitor!,plan:{...position.monitor!.plan,holdingVetoes:[]}}};
+  expect(instantPendingConditions(onlySignals,result)).toEqual([]);
 });
 
 it('amends only the selected limit order and rejects a stale revision before a write', async () => {
