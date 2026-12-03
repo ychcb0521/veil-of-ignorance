@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { expect, it, vi } from 'vitest';
 import { InstantPositionsContext } from '@/contexts/FishQualityContext';
 import { useUsdtLiveTrading } from '@/hooks/useUsdtLiveTrading';
+import { manualPositionAnchor } from '@/hooks/useBinanceManualMonitor';
+import { usdtMirrorRevision } from '@/lib/fish/usdtPositionMirror';
 import { FishUsdtPositions } from '../FishUsdtPositions';
 import { PositionPanel } from '../PositionPanel';
 import { TradingDeskActionPanel, type DeskMode } from '../TradingDeskActionPanel';
@@ -75,6 +77,17 @@ it('shows and clears real exchange positions in both views with one shared read 
   fireEvent(document,new Event('visibilitychange'));
   await waitFor(()=>expect(table.queryByTestId('usdt-live-position')).not.toBeInTheDocument());
   expect(table.getByRole('button',{name:'仓位(0)'})).toBeVisible();
+});
+
+it('offers a monitoring anchor only for a verified manual USDT long', () => {
+  const fill = {id:'11',orderId:'10',at,side:'BUY',action:'open'};
+  const live = {histories:new Map([[usdtMirrorRevision(position),{openedAt:at,fills:[fill]}]])} as never;
+  const anchor = manualPositionAnchor(live, position, []);
+  expect(anchor).toEqual({symbol:position.symbol,positionSide:'LONG',openedAt:at,openingTradeId:'11',openingOrderId:'10'});
+  expect(manualPositionAnchor(live, {...position,direction:'short',positionSide:'SHORT'}, [])).toBeUndefined();
+  expect(manualPositionAnchor(live, position, [{id:'follow-campaign',symbol:position.symbol,
+    executions:[{actionId:'open',orderId:'10',fills:[fill]}]}] as never)).toBeUndefined();
+  expect(manualPositionAnchor(live, {...position,updatedAt:at+1}, [])).toBeUndefined();
 });
 
 it('keeps decimal precision when calculating quote values', () => {
