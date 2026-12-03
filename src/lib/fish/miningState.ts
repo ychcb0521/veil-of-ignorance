@@ -11,6 +11,7 @@ export const MINING_STEP_MS = 12 * 3_600_000;
 export const MINING_DEFAULT_TARGET = 1000;
 export interface FishMiningRule { id: string; featureId: string; statistic: string; threshold: string; direction?: '>' | '<'; enabled?: boolean; time?:AdditionMetricTime }
 export interface FishMiningScanConfig {
+  exclusions?: import('./captureExclusions').CaptureExclusions;
   combination: 'and' | 'or';
   downwardWick: FishDownwardWick;
   turnover: FishTurnoverSettings;

@@ -7,6 +7,7 @@ import {intervalMs} from '@/lib/deepRsa/marketData';
 import type {FishDataAdapter} from '@/lib/fish/adapters';
 vi.mock('@/hooks/useFishAccountSettings', async original => ({
   ...await original<typeof import('@/hooks/useFishAccountSettings')>(),
+  ensureCaptureExclusionsReady: async () => {},
   ensureCaptureBlacklistReady: async (owner: string) => {
     const key = 'sim_' + owner + '_fish-capture-blacklist.v1';
     if (localStorage.getItem(key) === null) localStorage.setItem(key, '[]');

@@ -43,6 +43,8 @@ import { FishWickDetails } from '@/components/FishWickDetails';
 import { FishWickSettings } from '@/components/FishWickSettings';
 import { FishCaptureOpenSettings } from '@/components/FishCaptureSettings';
 import { FishCaptureBlacklist } from './FishCaptureBlacklist';
+import { FishCaptureExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
+import { readCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
 import { FishCaptureTemplates } from './FishCaptureTemplates';
 import { captureCardDefinition, type FishCaptureDefinition } from '@/lib/fish/captureDefinition';
 import { freezeFishCaptureTemplate, validateFishCaptureTemplate, type FishCaptureTemplateSettings } from '@/lib/fish/captureTemplates';
@@ -296,7 +298,7 @@ export function FishPanel(p: FishPanelProps) {
     const currentTurnover = readCaptureTurnoverSettings(owner);
     const turnoverFloors = currentTurnover.enabled ? currentTurnover.floors : [];
     for(const plan of plans){const checked=fishProgramForLookback(plan,hours,turnoverFloors);if(checked.unavailable)throw new Error(checked.unavailable);}
-    p.onStart({...settings,lookbackHours:hours,downwardWick:readFishDownwardWick(owner),feature:plans[0].def,algorithm:plans[0].settings,algorithms:plans.map(p=>({feature:p.def,algorithm:p.settings})),retainMembers:!!p.onRecombine,displayAlgorithmKeys:p.onRecombine?selectionKeys:undefined,combination,exchanges:[...exchanges],includeDuplicates,includeUsStocks,turnoverFloors});}catch(e){setError(e instanceof Error?e.message:String(e));}};
+    p.onStart({...settings,exclusions:readCaptureExclusions(owner),lookbackHours:hours,downwardWick:readFishDownwardWick(owner),feature:plans[0].def,algorithm:plans[0].settings,algorithms:plans.map(p=>({feature:p.def,algorithm:p.settings})),retainMembers:!!p.onRecombine,displayAlgorithmKeys:p.onRecombine?selectionKeys:undefined,combination,exchanges:[...exchanges],includeDuplicates,includeUsStocks,turnoverFloors});}catch(e){setError(e instanceof Error?e.message:String(e));}};
   const windowAnchor=p.progress?.anchorMs,windowHours=p.progress?.lookbackHours;
   const scanWindow = windowAnchor != null && Number.isFinite(windowAnchor) && windowHours !== undefined
     ? { start: formatUTC8(windowAnchor - windowHours * 3_600_000), end: formatUTC8(windowAnchor) }
@@ -316,18 +318,19 @@ export function FishPanel(p: FishPanelProps) {
       cards: draft.cards, combination, selection: p.selection,
       lookback: { hours: draft.lookbackHours, followsInterval: draft.lookbackFollowsInterval },
       ...(auto && { schedule: { mode: auto.mode, hours: auto.hours } }),
+      exclusions: readCaptureExclusions(owner),
       wick: readFishDownwardWick(owner), turnover: readCaptureTurnoverSettings(owner),
     }, defs);
   };
   const applyCaptureSettings = async (profile: FishAccountSettings, wick: FishCaptureTemplateSettings['wick'],
-    turnover: FishCaptureTemplateSettings['turnover'], schedule?: FishCaptureTemplateSettings['schedule']) => {
+    turnover: FishCaptureTemplateSettings['turnover'], exclusions: CaptureExclusions, schedule?: FishCaptureTemplateSettings['schedule']) => {
     setSavingParameters(true);
     setError('');
     try {
       const pending = suggestionRun.current;
       if (pending) { suggestionController.current?.abort(); await pending.done; }
       if (getUserPrefix() !== owner) throw Error('登录账号已切换');
-      const writes = [saveDownwardWick(wick), saveTurnover(turnover), saveAccountSettings(profile)];
+      const writes = [saveCaptureExclusions(userId, exclusions), saveDownwardWick(wick), saveTurnover(turnover), saveAccountSettings(profile)];
       const scheduleSaved = !schedule || !auto || auto.setSchedule(schedule);
       replaceCards(profile.cards);
       setCombinationState(profile.combination);
@@ -355,7 +358,7 @@ export function FishPanel(p: FishPanelProps) {
       auto: schedule ? fishAutoAccountSchedule(schedule, savedAccountSettings?.auto) : savedAccountSettings?.auto,
       captureScheduleRevision: schedule ? crypto.randomUUID() : savedAccountSettings?.captureScheduleRevision,
     };
-    await applyCaptureSettings(profile, wick, turnover, schedule);
+    await applyCaptureSettings(profile, wick, turnover, settings.exclusions ?? [], schedule);
     if (getUserPrefix() === owner) toast.success('捕捞模板已载入');
   };
   const saveCaptureOpening = (expanded: boolean) => {
@@ -538,6 +541,7 @@ export function FishPanel(p: FishPanelProps) {
           onSaveTurnover={async value => { await saveTurnover(value); toast.success('成交额设置已保存'); }}
           onSave={async value => { await saveDownwardWick(value); toast.success('插针回看设置已保存'); }}/>
       </fieldset>
+      <FishCaptureExclusions key={owner + captureCopyRevision} owner={userId} locked={running || savingParameters}/>
       <FishCaptureBlacklist key={owner} userId={userId} locked={running}/>
       <details className="rounded-md border border-border/60 p-3">
         <summary className="cursor-pointer font-medium">默认展开</summary>
@@ -548,6 +552,11 @@ export function FishPanel(p: FishPanelProps) {
         <div className="pt-2"><FishNotifySettings notify={p.notify}/></div>
       </details>}
     </section>
+    {!!x?.exclusionDetails?.length && <details className="px-3 text-[11px]">
+      <summary className="cursor-pointer">本轮排除 {x.exclusionDetails.length} 个标的</summary>
+      <ul className="max-h-48 overflow-auto">{x.exclusionDetails.map(row =>
+        <li key={row.exchange + row.symbol + row.reason}>{EXCHANGE_NAMES[row.exchange]} · {row.symbol} · {row.reason}</li>)}</ul>
+    </details>}
     {(error||multiple.error&&!(p.onRecombine&&multiple.error==='请启用至少一个算法')) && <p role="alert" className="text-[11px] text-destructive">{error||multiple.error}</p>}
     {x?.error && <p className="text-[11px] text-destructive">{x.error}</p>}
     {p.auto?.error && <p className="text-[11px] text-destructive/80" data-testid="fish-auto-error">{p.auto.error}</p>}

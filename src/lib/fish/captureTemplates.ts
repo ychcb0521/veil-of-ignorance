@@ -12,7 +12,10 @@ import { buildFishScanSettings, type FishScanSelection } from './scanPlan';
 import { FISH_MAX_ALGORITHMS } from './shared';
 import { validateFishTurnoverSettings, type FishTurnoverSettings } from './turnoverSettings';
 
+import { validateCaptureExclusions, type CaptureExclusions } from './captureExclusions';
+
 export interface FishCaptureTemplateSettings {
+  exclusions?: CaptureExclusions;
   cards: FishCard[];
   combination: 'or' | 'and';
   selection: FishScanSelection;
@@ -51,6 +54,7 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
   validateFishLookback(lookback.hours);
   validateFishDownwardWick(wick);
   validateFishTurnoverSettings(turnover);
+  if (settings.exclusions !== undefined) validateCaptureExclusions(settings.exclusions);
   const built = buildFishScanSettings({
     cards, defs: [], combination, selection, time: '',
     lookbackHours: resolveFishCaptureLookback(lookback, schedule),

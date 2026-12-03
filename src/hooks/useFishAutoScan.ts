@@ -74,7 +74,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     }
     const cards = loadFishCardsForScan(defsRef.current.map(d => d.id));
     const turnover = readCaptureTurnoverSettings();
-    const built = buildFishScanSettings({ cards, defs: defsRef.current, combination: readFishCombination(), selection: latest.current.selection, time: '', lookbackHours: resolveFishCaptureLookback(readFishLookbackPreference(), fresh), turnoverFloors: turnover.enabled ? turnover.floors : [] });
+    const built = buildFishScanSettings({ useAccountExclusions:true, cards, defs: defsRef.current, combination: readFishCombination(), selection: latest.current.selection, time: '', lookbackHours: resolveFishCaptureLookback(readFishLookbackPreference(), fresh), turnoverFloors: turnover.enabled ? turnover.floors : [] });
     if (built.error !== undefined) { setError(`自动捕捞没开始：${built.error}`); retryAt.current = now + RETRY_MS; releaseFishAutoLease(owner.current); return; }
     setError(''); setWaiting(false); runningRef.current = true;
     const account = latest.current.account, epoch = generation.current;
@@ -102,6 +102,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
           !result.counts.failed && !Object.values(result.venues ?? {}).some(v=>v.status !== 'complete')) {
           const periods = (built.settings.algorithms ?? []).map(a=>intervalMs(intervalOf(a.feature)));
           if (built.settings.downwardWick?.enabled) periods.push(300000);
+          periods.push(...(result.exclusionPeriods ?? []));
           const interval = fresh.hours * HOUR_MS;
           if (periods.length && Math.min(...periods) <= 300000 && periods.every(period=>period >= interval)) {
             const anchor = result.anchorMs;

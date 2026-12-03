@@ -7,6 +7,10 @@ import {fishAlgorithmShort,fishDedupKey,mergeFishSignals} from '@/lib/fish/recor
 import {CBI2_DEF} from '@/lib/deepDig/features';
 import {intervalMs} from '@/lib/deepRsa/marketData';
 import type {FishDataAdapter} from '@/lib/fish/adapters';
+import {makeQualityBuyFilter} from '@/lib/fish/qualityFilters';
+import {INDICATOR_ENTRY_VETO_VERSION} from '@/lib/fish/qualityAdditionVeto';
+import {type CaptureExclusions} from '@/lib/fish/captureExclusions';
+import {combineFishRound, type FishCombinationRound, type FishScanCheckpoint} from '@/lib/fishScanner';
 const cut=Date.UTC(2026,9,19,3),signal=new AbortController().signal;
 const def={...CBI2_DEF,id:'price',short:'C',formula:'P = C\nM = avg(C,0.25)\nC',scale:1,unit:'USDT'};
 const a={statistic:'结果',direction:'>' as const,threshold:100,constraints:[]};
@@ -17,6 +21,53 @@ const market={symbol:'AAAUSDT',instrument:'AAAUSDT',base:'AAA',multiplier:1};
 function setup(){const candles=vi.fn(async(_m:any,c:number,_s:AbortSignal,q:any)=>Array.from({length:q.count},(_,i)=>{const step=intervalMs(q.interval),t=c-(q.count-i)*step;const close=t<cut-5*300000?99:101;return {openTime:t,open:close,close,high:close+1,low:close-1,volume:10,quoteVolume:1000,takerBuyQuoteVolume:600,takerBuyVolume:null};}));const adapter:FishDataAdapter={exchange:'binance',list:vi.fn(async()=>[market]),btc:()=>({...market,symbol:'BTCUSDT',instrument:'BTCUSDT',base:'BTC'}),candles,taker:vi.fn(async(_m,b)=>b)};const scanner=new FishScanner(vi.fn(async()=>new Response(JSON.stringify({serverTime:cut+600000}))) as typeof fetch,undefined,undefined,{binance:adapter,bitget:adapter});return {scanner,candles};}
 async function scan(algorithms:any[],combination?:'and'|'or',f=setup()){const hits:any[]=[];const progress=await f.scanner.scan({algorithms,combination,anchorMs:cut+123456,signal,onProgress:()=>{},onSignal:s=>hits.push(s)});return {hits,progress,f};}
 const single=async(algorithm:any)=>(await scan([{feature:def,algorithm}])).hits;
+
+it('freezes the last closed veto reading for both cards; equality blocks every emission and checkpoint replay', async () => {
+  const {scanner,candles}=setup();
+  const {snapshot,label,metric}=makeQualityBuyFilter('price:结果','>',101,true,[def]);
+  const rules:CaptureExclusions=[{kind:'indicator',enabled:true,indicator:{
+    version:INDICATOR_ENTRY_VETO_VERSION,snapshot,label,metric,direction:'>=',threshold:101,
+  }}];
+  const checkpoint:FishScanCheckpoint = new Map();
+  const onSignal=vi.fn();
+  let round:FishCombinationRound;
+  const options={algorithms:[{feature:def,algorithm:a},{feature:def,algorithm:b}],anchorMs:cut+123456,
+    combination:'or' as const, checkpoint,signal,onProgress:()=>{},onSignal,onRound:(r:FishCombinationRound)=>{round=r;}};
+  const active=await scanner.scan({...options,exclusions:rules});
+  expect(active.exclusionDetails).toHaveLength(1);
+  expect(active.exclusionDetails![0].reason).toContain('已收盘读数 101');
+  expect(candles.mock.calls.filter(call=>call[3].beforeCutoff).map(call=>call[1])).toEqual([cut]);
+  expect(onSignal).not.toHaveBeenCalled();
+  for (const mode of ['or','and'] as const) expect(combineFishRound(round!,mode).signals).toEqual([]);
+  await scanner.scan({...options,exclusions:[{...rules[0],enabled:false}]});
+  expect(onSignal).toHaveBeenCalledTimes(1);
+  expect(candles.mock.calls.filter(call=>call[3].beforeCutoff)).toHaveLength(1);
+  onSignal.mockClear();
+  await scanner.scan({...options,exclusions:rules});
+  expect(onSignal).not.toHaveBeenCalled();
+  expect(candles.mock.calls.filter(call=>call[3].beforeCutoff)).toHaveLength(1);
+});
+
+it('withholds new fish when exclusion history is incomplete, and admits a positive hit when all exclusions clear',async()=>{
+  const {scanner,candles}=setup();
+  const source=candles.getMockImplementation()!;
+  let missing=true;
+  candles.mockImplementation(async(m,c,s,q)=>q.beforeCutoff && missing ? [] : source(m,c,s,q));
+  const {snapshot,label,metric}=makeQualityBuyFilter('price:结果','>',101,true,[def]);
+  const exclusions:CaptureExclusions=[{kind:'indicator',enabled:true,indicator:{
+    version:INDICATOR_ENTRY_VETO_VERSION,snapshot,label,metric,direction:'>',threshold:101,
+  }}];
+  const onSignal=vi.fn();
+  const options={feature:def,algorithm:a,anchorMs:cut,exclusions,signal,onSignal,onProgress:()=>{}};
+  const failed=await scanner.scan(options);
+  expect(failed.counts.readings).toBe(1);
+  expect(failed.venues?.binance?.failures?.readings[0]?.reason).toContain('捕捞排除');
+  expect(onSignal).not.toHaveBeenCalled();
+  missing=false;
+  const admitted=await scanner.scan(options);
+  expect(admitted.counts.hit).toBe(1);
+  expect(onSignal).toHaveBeenCalledOnce();
+});
 
 it('只要一个算法命中就留下：另一个未达标时交集为空、并集保留，起点 = 该算法自己的起点',async()=>{
  const inputs=[{feature:def,algorithm:a},{feature:def,algorithm:never}];

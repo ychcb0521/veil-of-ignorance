@@ -8,6 +8,35 @@ import { initialFishProgress } from '@/lib/fishScanner';
 import { buildFishScanSettings } from '@/lib/fish/scanPlan';
 import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
 import { readFishCards } from '@/lib/fish/cards';
+import { readCaptureExclusions } from '@/lib/fish/captureExclusions';
+
+it('persists only submitted capture exclusions and restores the frozen threshold and comparison', async () => {
+  const view = render(<FishPanel {...props}/>);
+  const openExclusions = async () => {
+    const settings = await openSettings();
+    const summary = settings.getByText(/^排除模块 · 已启用/);
+    fireEvent.click(summary);
+    return settings.findByLabelText('添加算法否决');
+  };
+  const add = await openExclusions();
+  const option = Array.from((add as HTMLSelectElement).options).find(o => o.value.startsWith('adx-v1:'));
+  expect(option).toBeDefined();
+  fireEvent.change(add, {target:{value:option!.value}});
+  fireEvent.change(screen.getByLabelText('算法否决 1 阈值'), {target:{value:'30'}});
+  fireEvent.change(screen.getByLabelText('算法否决 1 比较方式'), {target:{value:'<='}});
+  expect(readCaptureExclusions()).toEqual([]);
+  fireEvent.click(screen.getByRole('button',{name:'保存排除条件'}));
+  await waitFor(() => expect(readCaptureExclusions()[0]?.indicator?.direction).toBe('<='));
+  const saved = readCaptureExclusions();
+  expect(saved[0]?.indicator?.snapshot.featureId).toBe('adx-v1');
+  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  await waitFor(() => expect(start.mock.calls.at(-1)?.[0]?.exclusions).toEqual(saved));
+  view.unmount();
+  render(<FishPanel {...props}/>);
+  await openExclusions();
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(30);
+  expect(screen.getByLabelText('算法否决 1 比较方式')).toHaveValue('<=');
+});
 
 vi.mock('@/hooks/useFishFeatures',()=>({useFishFeatures:()=>[CBI2_DEF]}));
 const start=vi.fn();

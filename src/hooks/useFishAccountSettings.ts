@@ -6,7 +6,7 @@ import { hydrateSimState, pushSimStateImmediately } from '@/lib/simStateSync';
 import { FISH_INSTANT_POSITION_KEY } from '@/lib/fish/instantPositionSettings';
 import { FISH_INSTANT_MONITOR_KEY } from '@/lib/fish/instantMonitorSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
-import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, readFishLookbackPreference, saveFishLookback } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick, saveFishDownwardWick, validateFishDownwardWick, type FishDownwardWick } from '@/lib/fish/downwardWick';
 
@@ -27,7 +27,19 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   }
 }
 
-const fishPreferenceKeys = [FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
+const fishPreferenceKeys = [FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
+const exclusionsCheckedAt = new Map<string, number>();
+export async function ensureCaptureExclusionsReady(owner: string, signal: AbortSignal) {
+  if (getUserId() !== owner) throw Error('捕捞账号已切换');
+  const age = Date.now() - (exclusionsCheckedAt.get(owner) ?? 0);
+  if (age >= 0 && age < 30_000) return;
+  const result = await hydrateSimState(owner, [FISH_CAPTURE_EXCLUSIONS_KEY],
+    AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
+  if (signal.aborted || getUserId() !== owner || !['hydrated', 'empty'].includes(result.status)) {
+    throw Error('尚未确认账号的捕捞排除条件，请稍后重试');
+  }
+  exclusionsCheckedAt.set(owner, Date.now());
+}
 const confirmedReads = new Set<(owner: string) => void>();
 const blacklistReads = new Map<string, Promise<void>>();
 const blacklistCheckedAt = new Map<string, number>();
@@ -46,6 +58,7 @@ async function hydrateFishPreferences(owner: string) {
       ensureCaptureBlacklistReady(owner).catch(() => undefined),
     ]);
     if (getUserId() !== owner || (result.status !== 'hydrated' && result.status !== 'empty')) return false;
+    exclusionsCheckedAt.set(owner, Date.now());
     for (const listener of confirmedReads) listener(owner);
     return true;
   }

@@ -29,6 +29,7 @@ import { FISH_INSTANT_MONITOR_KEY } from '@/lib/fish/instantMonitorSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY } from '@/lib/fish/downwardWick';
+import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
 import { FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
 import { FISH_CAPTURE_TURNOVER_KEY } from '@/lib/fish/turnoverSettings';
 import {
@@ -413,7 +414,7 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
   for (const key of acknowledged.keys()) if (key.startsWith(`${userId}\u0000`) && (!keys || keys.includes(key.slice(userId.length + 1)))) acknowledged.delete(key);
   // Saved account preferences use the server row as authority, independent of device clock skew.
   const preferenceGenerations = new Map(
-    [FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY].map(key => [key, generation.get(genKey(userId, key)) ?? 0]),
+    [FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_EXCLUSIONS_KEY].map(key => [key, generation.get(genKey(userId, key)) ?? 0]),
   );
   try {
     const query = supabase

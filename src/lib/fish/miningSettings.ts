@@ -16,6 +16,7 @@ import { MINING_COMBINATION } from './defaultRules';
 import { MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY, type FishMiningScanConfig, type FishMiningState } from './miningState';
 import { buildFishScanSettings, type FishScanSelection } from './scanPlan';
 import { FISH_MAX_ALGORITHMS, FISH_TURNOVER_FLOORS } from './shared';
+import { readCaptureExclusions, validateCaptureExclusions, type CaptureExclusions } from './captureExclusions';
 import { readCaptureTurnoverSettings, validateFishTurnoverSettings } from './turnoverSettings';
 
 const MINUTE_MS = 60_000;
@@ -43,6 +44,9 @@ const schema = z.object({
     downwardWick: z.object({ enabled: z.boolean(), hours: z.number(), atrMultiple: z.number() }),
     turnover: z.object({ enabled: z.boolean(), floors: z.array(z.object({ hours: z.number(), min: z.number() })) }),
     lookbackHours: z.number().positive().max(8784).nullable().optional(),
+    exclusions: z.custom<CaptureExclusions>(value => {
+      try { validateCaptureExclusions(value); return true; } catch { return false; }
+    }).optional(),
     continuous: z.literal(true).optional(),
     linkedLookback: z.literal(true).optional(),
   }),
@@ -106,7 +110,7 @@ export function copyCaptureToMining(settings: FishMiningSettings, selection: Fis
     ...settings, selection: structuredClone(selection), rules: rules.length ? rules : settings.rules,
     scan: {
       combination: readFishCombination(), downwardWick: readFishDownwardWick(),
-      turnover: readCaptureTurnoverSettings(), lookbackHours: readFishLookback(),
+      exclusions: readCaptureExclusions(), turnover: readCaptureTurnoverSettings(), lookbackHours: readFishLookback(),
     },
   };
 }
@@ -157,5 +161,5 @@ export function buildConfiguredMiningScan(settings: FishMiningSettings, defs: re
     lookbackHours, downwardWick, turnoverFloors: turnover.enabled ? turnover.floors : [],
   });
   if (!result.settings) throw new Error(result.error);
-  return result.settings;
+  return settings.scan.exclusions ? { ...result.settings, exclusions: settings.scan.exclusions } : result.settings;
 }

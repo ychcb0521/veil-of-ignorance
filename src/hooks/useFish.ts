@@ -1,6 +1,7 @@
 import { accountCaptureAllows, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
-import { ensureCaptureBlacklistReady } from './useFishAccountSettings';
+import { captureExclusionKey, readCaptureExclusions } from '@/lib/fish/captureExclusions';
+import { ensureCaptureBlacklistReady, ensureCaptureExclusionsReady } from './useFishAccountSettings';
 import {loadFishSession,saveFishSession} from '@/lib/fish/session';
 import { archiveFishForNextRound, collapseVisibleFish, mergeFishSignals, fishCatchKey, fishDedupKey } from '@/lib/fish/records';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -190,12 +191,13 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     try {
       if ((owner ?? null) !== getUserId()) throw new Error('捕捞账号已切换');
       if (owner) {
-        await ensureCaptureBlacklistReady(owner);
+        await Promise.all([ensureCaptureBlacklistReady(owner), ensureCaptureExclusionsReady(owner, mine.signal)]);
         if (!valid()) return;
         if (mine.signal.aborted) throw new DOMException('捕捞已中断', 'AbortError');
         if (owner !== getUserId()) throw new Error('捕捞账号已切换');
       }
       const blockedBases = readCaptureBlacklist(getUserPrefix(owner ?? null));
+      const exclusions = readCaptureExclusions(getUserPrefix(owner ?? null));
       // Move the previous round immediately. Background persistence must never gate market scanning.
       const at = Date.now();
       recoveryArchiveBefore.current ??= at;
@@ -210,7 +212,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       const starting={...initialFishProgress(),anchorMs:settings.anchorMs??null,lookbackHours:settings.lookbackHours};progressRef.current=starting;setProgress(starting);
       scanner.current ??= pageScanner ??= new FishScanner();
       combinationRef.current = settings.combination ?? 'and'; liveRef.current = null;
-      return await scanner.current.scan({ ...settings, blockedBases, signal: mine.signal, resumeOnRateLimit: liveCapture, combinationRef,
+      return await scanner.current.scan({ ...settings, exclusions, blockedBases, signal: mine.signal, resumeOnRateLimit: liveCapture, combinationRef,
         onLiveRound: round => { if (valid()) liveRef.current = { round, keys: settings.displayAlgorithmKeys }; },
         onProgress: progress => {
           if (!valid()) return;
@@ -362,6 +364,9 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const recombine = useCallback((mode: FishCombination, algorithmKeys: readonly string[], plans?: readonly FishProgram[]): boolean => {
     const round = roundRef.current;
     if (!round || controller.current) return false;
+    try {
+      if (round.data.exclusionKey !== captureExclusionKey(readCaptureExclusions(getUserPrefix(ownerRef.current ?? null)))) return false;
+    } catch { return false; }
     const selected=selectFishRound(round.data,algorithmKeys)??(plans?deriveFishRound(round.data,plans):null);if(!selected)return false;
     const same=(a:readonly string[],b:readonly string[])=>JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
     if(round.mode===mode&&same(round.keys,algorithmKeys))return true;

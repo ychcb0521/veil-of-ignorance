@@ -18,6 +18,8 @@ import type { FishMiningApi } from '@/hooks/useFishMining';
 import { FishCheck } from './FishAlgorithmCard';
 import { FishNumberField, FishScanScopeFields, FishScanWickFields } from './FishScanSettingsFields';
 import { FishTurnoverSettingsFields } from './FishTurnoverSettings';
+import { CaptureExclusionFields } from './FishCaptureExclusions';
+import { indicatorVetoDrafts, parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { buildConfiguredMiningScan, continuousMiningSettings, copyCaptureToMining, initialMiningSettings, loadMiningSettings, readMiningSettings, saveMiningSettings, type FishMiningSettings } from '@/lib/fish/miningSettings';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -92,6 +94,7 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
   const capture = mining.captureSelection;
   const [settings, setSettings] = useState(() => loaded ?? readMiningSettings() ?? initialMiningSettings(mining.state, capture));
   const [draft, setDraft] = useState(settings.rules);
+  const [exclusionDraft, setExclusionDraft] = useState<IndicatorVetoDraft[]>();
   const [target, setTarget] = useState(String(settings.target));
   const [error, setError] = useState('');
   const [copiedFrom, setCopiedFrom] = useState<'捕捞'>();
@@ -106,6 +109,7 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
     try {
       const copied = copyCaptureToMining(current, capture);
       setSettings(copied);
+      setExclusionDraft(undefined);
       setDraft(copied.rules);
       setCopiedFrom('捕捞');
       setError('');
@@ -128,7 +132,8 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
     }
     let configured;
     try {
-      configured = continuousMiningSettings({ ...settings, target: count, rules: draft });
+      const scan = exclusionDraft ? { ...settings.scan, exclusions: parseIndicatorVetoRows(exclusionDraft) } : settings.scan;
+      configured = continuousMiningSettings({ ...settings, scan, target: count, rules: draft });
       buildConfiguredMiningScan(configured, mining.defs);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); return; }
     if (restart) {
@@ -191,6 +196,12 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
           <p className="text-muted-foreground">回看时长也是每档的推进时长。设为 1 小时，9 点扫 8–9 点，10 点接着扫 9–10 点。留空时每小时扫一档，按算法的历史范围收录。</p>
         </fieldset>
       </div>
+      <fieldset className="space-y-2 rounded-md border border-border/60 px-3 pb-3">
+        <legend className="px-1 font-medium">排除模块</legend>
+        <p className="text-muted-foreground">按每档捕捞时刻的已收盘指标判断。任一启用条件命中或读数缺失，本档跳过该标的。</p>
+        <CaptureExclusionFields rows={exclusionDraft ?? indicatorVetoDrafts(settings.scan.exclusions) ?? []}
+          onChange={setExclusionDraft} enabled/>
+      </fieldset>
       <fieldset className="space-y-2 rounded-md border border-border/60 px-3 pb-3">
         <legend className="px-1 font-medium">插针过滤</legend>
         <FishScanWickFields value={settings.scan.downwardWick} onChange={downwardWick=>setSettings({...settings,scan:{...settings.scan,downwardWick}})}/>

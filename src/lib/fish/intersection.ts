@@ -10,7 +10,7 @@ import type { FishTail } from './refilter';
 import type { FishWickRejection } from './downwardWick';
 import type { FishTurnoverRejection } from './turnoverRejections';
 /** reading = 截止那根的读数；tail = 命中 / 起点不明的币可用区间的读数（阈值往严里调时据此重判，见 refilter.ts）。 */
-export interface FishMemberResult { outcome: string; signal?: TradeSignal; snapshot?: FishSnapshot; boundaryMs?: number; reading?: number; blockedBy?: number[]; tail?: FishTail; wick?: FishWickRejection; turnover?: FishTurnoverRejection;
+export interface FishMemberResult { exclusion?: string; outcome: string; signal?: TradeSignal; snapshot?: FishSnapshot; boundaryMs?: number; reading?: number; blockedBy?: number[]; tail?: FishTail; wick?: FishWickRejection; turnover?: FishTurnoverRejection;
   outsideStartMs?: number;
   windowPeak?: { cutoffMs: number; maximum?: { value: number; timeMs: number } };
 }
