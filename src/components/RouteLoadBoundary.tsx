@@ -7,7 +7,7 @@ export function RouteLoading() {
   useEffect(() => {
     let mounted = true;
     const started = Date.now();
-    const stop = watchPageFailure(() => {
+    const { stop } = watchPageFailure(() => {
       if (Date.now() - started >= PAGE_CHECK_MS) void recoverFailedDocument(() => mounted);
     });
     return () => { mounted = false; stop(); };

@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Windows.Automation;
 
@@ -35,8 +36,9 @@ internal static class WindowsPageRecovery {
     static AutomationElement RepairButton(AutomationElement doc, out bool legacy) {
         legacy = false;
         var heading = Named(doc, "页面所需资源未能加载", ControlType.Text);
+        if (heading == null || !SameDocument(heading, doc)) return null;
         var detail = Named(doc, "已有交易数据不会被清空。", ControlType.Text);
-        if (heading == null || detail == null || !SameDocument(heading, doc) || !SameDocument(detail, doc)) return null;
+        if (detail == null || !SameDocument(detail, doc)) return null;
         var button = Named(doc, "重试页面资源", ControlType.Button);
         if (button == null) { legacy = true; button = Named(doc, "重新加载页面", ControlType.Button); }
         return button != null && button.Current.IsEnabled && SameDocument(button, doc) ? button : null;
@@ -63,10 +65,22 @@ internal static class WindowsPageRecovery {
         }
     }
 
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr window);
+
+    // Chrome's accessibility provider may move focus when invoking a control.
+    // Hidden tabs and minimized/unfocused windows recover through their own page timer.
+    static bool InForeground(AutomationElement window) {
+        var hwnd = new IntPtr(window.Current.NativeWindowHandle);
+        return hwnd != IntPtr.Zero && hwnd == GetForegroundWindow() && !IsIconic(hwnd);
+    }
     static int inspected, faults;
     static bool Check(AutomationElement window, bool dryRun) {
         using (var proc = Process.GetProcessById(window.Current.ProcessId))
             if (!String.Equals(proc.ProcessName, "chrome", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!dryRun && !InForeground(window)) return false;
         var doc = window.FindFirst(Within, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
         if (doc == null) return false;
         string url = Address(doc);
@@ -76,13 +90,20 @@ internal static class WindowsPageRecovery {
         var button = RepairButton(doc, out legacy);
         if (button == null) return false;
         faults++;
-        if (dryRun || (legacy && !ShellAvailable())) return false;
+        if (dryRun || !InForeground(window)) return false;
+        if (legacy) {
+            // Only the initial-script fallback proves the page has not mounted any trading work.
+            // Older route error buttons reload immediately and cannot check their trading provider.
+            var startup = Named(doc, "每 20 分钟自动检查并重试。", ControlType.Text);
+            if (startup == null || !SameDocument(startup, doc) || !ShellAvailable()) return false;
+        }
         bool latestLegacy;
         var current = RepairButton(doc, out latestLegacy);
         object invoke;
         var selected = window.FindFirst(Within, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
         if (selected == null || !Automation.Compare(selected,doc) || current == null || !Automation.Compare(button,current) || Address(doc) != url ||
             !current.TryGetCurrentPattern(InvokePattern.Pattern, out invoke)) return false;
+        if (!InForeground(window)) return false;
         ((InvokePattern)invoke).Invoke();
         return true;
     }

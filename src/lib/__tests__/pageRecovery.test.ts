@@ -1,12 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { guardPageReload, PAGE_CHECK_MS, recoverFailedDocument, watchPageFailure } from '../pageRecovery';
+import { guardPageReload, pageWorkFinished, PAGE_CHECK_MS, recoverFailedDocument, watchPageFailure } from '../pageRecovery';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); sessionStorage.clear(); });
 it('checks a hidden tab after twenty minutes and catches up on network restoration', () => {
   vi.useFakeTimers(); const repair = vi.fn();
   vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden');
   const online=vi.spyOn(navigator,'onLine','get').mockReturnValue(true);
-  const stop=watchPageFailure(repair);
+  const { stop }=watchPageFailure(repair);
   vi.advanceTimersByTime(PAGE_CHECK_MS-1); expect(repair).not.toHaveBeenCalled();
   vi.advanceTimersByTime(1); expect(repair).toHaveBeenCalledTimes(1);
   online.mockReturnValue(false); window.dispatchEvent(new Event('offline'));
@@ -14,6 +14,48 @@ it('checks a hidden tab after twenty minutes and catches up on network restorati
   online.mockReturnValue(true); window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('pageshow'));
   expect(repair).toHaveBeenCalledTimes(2);
   stop(); vi.advanceTimersByTime(PAGE_CHECK_MS); expect(repair).toHaveBeenCalledTimes(2);
+});
+
+it('defers a due or requested repair while trading and catches up after resume while still hidden', () => {
+  vi.useFakeTimers();
+  let now = 100;
+  let trading = true;
+  const release = guardPageReload(() => trading);
+  const repair = vi.fn();
+  const watch = watchPageFailure(repair, () => now);
+  try {
+    now += PAGE_CHECK_MS;
+    document.dispatchEvent(new Event('resume'));
+    watch.request();
+    vi.advanceTimersByTime(10_000);
+    expect(repair).not.toHaveBeenCalled();
+    trading = false;
+    vi.advanceTimersByTime(5_000);
+    expect(repair).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(repair).toHaveBeenCalledTimes(1);
+    trading = true;
+    watch.request();
+    watch.stop();
+    trading = false;
+    vi.advanceTimersByTime(5_000);
+    expect(repair).toHaveBeenCalledTimes(1);
+  } finally { watch.stop(); release(); }
+});
+
+it('can retry in an idle gap between coalesced background timers', async () => {
+  const repair = vi.fn();
+  let syncing = true;
+  const release = guardPageReload(() => syncing);
+  const watch = watchPageFailure(repair);
+  try {
+    watch.request();
+    expect(repair).not.toHaveBeenCalled();
+    syncing = false;
+    pageWorkFinished();
+    await Promise.resolve();
+    expect(repair).toHaveBeenCalledTimes(1);
+  } finally { watch.stop(); release(); }
 });
 
 const html=()=>new Response('<script type="module" crossorigin src="/assets/index-abcdef12.js"></script>',{headers:{'Content-Type':'text/html'}});

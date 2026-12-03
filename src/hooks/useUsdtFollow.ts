@@ -13,7 +13,7 @@ import { USDT_FOLLOW_MONITOR_BASIS } from '@/lib/fish/usdtFollowMonitorBasis';
 import type { QualityResult } from '@/lib/fish/quality';
 import type { UsdtPositionControlRequest, UsdtPositionControlResult } from '@/lib/fish/usdtPositionControls';
 import type { UsdtDeskOpenRequest, UsdtDeskQuote } from '@/lib/fish/usdtOrderDesk';
-import { guardPageReload } from '@/lib/pageRecovery';
+import { guardPageReload, pageWorkFinished } from '@/lib/pageRecovery';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FishCdaTracking } from './useFishCdaTracking';
 import { readFishPreferences, writeFishPreference } from '@/lib/fish/fishPreferencesDb';
@@ -217,6 +217,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         } finally {
           running = false;
           if (pending) { pending = false; tick(); }
+          else pageWorkFinished();
         }
       })();
     };
