@@ -189,7 +189,8 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
   // --- Trend Strength ---
   { id: 'ADX', nameZh: 'ADX 平均趋向指数', nameEn: 'ADX', isOverlay: false, defaultPeriod: 14, periodUnit: '根', color: '#7C3AED', category: 'custom', avgDefault: AVG_DEFAULT_HOURS, avgHint: '普通均值和分段加权均值的总回看时长（小时）' },
   { id: 'ADX_SIGNED_RETURN', nameZh: 'ADX-自制', nameEn: 'Signed ADX with Return', isOverlay: false,
-    defaultPeriod: 14, periodUnit: '根', color: '#0ECB81', category: 'custom', rawOnly: true,
+    defaultPeriod: 14, periodUnit: '根', color: '#0ECB81', category: 'custom',
+    avgDefault: AVG_DEFAULT_HOURS, avgHint: '普通均值和分段加权均值的总回看时长（小时）',
     periodHint: '方向平滑与收盘涨跌幅共用的 K 线根数', description: '带符号的 Wilder 方向分 + 涨跌幅权重 × 最近 N 根收盘涨跌幅（按百分数）。' },
   { id: 'AROON',  nameZh: '阿隆指标',                nameEn: 'Aroon',                       isOverlay: false, defaultPeriod: 25, color: '#06B6D4', category: 'trend' },
   { id: 'VORTEX', nameZh: '旋涡指标',                nameEn: 'Vortex Indicator',            isOverlay: false, defaultPeriod: 14, color: '#D946EF', category: 'trend' },

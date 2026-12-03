@@ -109,6 +109,42 @@ describe('自制区的十个特征值', () => {
     expect(color(-10)).toContain('246,70,93');
     expect(color(0)).toContain('132,142,156');
   });
+  it('averages the signed scores in separate panes using the chart interval and return weight', () => {
+    const signed = { type: 'ADX_SIGNED_RETURN', period: 3, returnWeight: 2.5, enabled: true };
+    const change = vi.fn();
+    render(<IndicatorMenu open indicators={[signed]} onClose={()=>{}} onIndicatorsChange={change}/>);
+    const hours = screen.getByLabelText('ADX-自制 均线时长 N（小时）');
+    expect(hours).toHaveValue(24);
+    fireEvent.change(hours, {target:{value:'2'}});
+    fireEvent.blur(hours);
+    const configured = change.mock.lastCall![0][0];
+    expect(configured).toEqual({...signed, avgHours:2});
+    for (const [label, flag, value] of [['原值','showRaw',false], ['avg_x','showAverage',true], ['avg_x_2','showAverage2',false]] as const) {
+      fireEvent.click(screen.getByLabelText('ADX-自制 显示 ' + label));
+      expect(change.mock.lastCall![0][0]).toEqual({...signed, [flag]:value});
+    }
+    const companions = visibleIndicatorCompanions({...configured, showAverage:true});
+    expect(companions.map(p => p.key)).toEqual(['ADX_SIGNED_RETURN#AVG', 'ADX_SIGNED_RETURN#AVG2']);
+    const bars = Array.from({length:30}, (_, i) => {
+      const close = 100 + 5 * Math.sin(i / 2);
+      return { timestamp:i * 15 * 60000, open:close, high:close+1, low:close-1, close };
+    });
+    const scores = registered.get(signed.type).calc(bars, {calcParams:[3, 2.5]}).map((row: {value?:number}) => row.value);
+    const tail: number[] = scores.slice(-8);
+    const expectedAvg = tail.reduce((sum, value) => sum + value, 0) / 8;
+    const expectedWeighted = tail.reduce((sum, value, i) => sum + value * (1 + Math.floor(i / 2)), 0) / 20;
+    companions.forEach(({kcName}, i) => {
+      const calcParams = indicatorCalcParams(kcName, configured);
+      expect(calcParams).toEqual([3, 2.5, 2]);
+      const pane = registered.get(kcName);
+      const rows = pane.calc(bars, {calcParams});
+      const firstValue = i === 0 ? 5 : 11;
+      expect(rows[firstValue - 1]).toEqual({});
+      expect(rows[firstValue].value).toEqual(expect.any(Number));
+      expect(rows.at(-1).value).toBeCloseTo(i === 0 ? expectedAvg : expectedWeighted, 9);
+      expect(pane.minValue).toBe(0);
+    });
+  });
   it('adds the single-line ADX from the trend strength group', () => {
     const change = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={()=>{}} onIndicatorsChange={change}/>);

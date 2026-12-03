@@ -338,6 +338,10 @@ export const INDICATOR_COMPANIONS: Record<string, { key: string; kcName: string 
     { key: 'DSP_Z#AVG2', kcName: 'DSP_Z_V_AVG2_CUSTOM' },
   ],
   // 【用户要求】avg_BSS 独立一个副图，紧挨在 BSS 副图下面
+  ADX_SIGNED_RETURN: [
+    { key: 'ADX_SIGNED_RETURN#AVG', kcName: 'ADX_SIGNED_RETURN_AVG' },
+    { key: 'ADX_SIGNED_RETURN#AVG2', kcName: 'ADX_SIGNED_RETURN_AVG2' },
+  ],
   ADX: [{ key: 'ADX#AVG', kcName: 'ADX_AVG_CUSTOM' }, { key: 'ADX#AVG2', kcName: 'ADX_AVG2_CUSTOM' }],
   BSS: [{ key: 'BSS#AVG', kcName: 'BSS_AVG_CUSTOM' }, { key: 'BSS#AVG2', kcName: 'BSS_AVG2_CUSTOM' }],
   CBA: [{ key: 'CBA#AVG', kcName: 'CBA_AVG_CUSTOM' }, { key: 'CBA#AVG2', kcName: 'CBA_AVG2_CUSTOM' }],
@@ -393,12 +397,17 @@ export function registerAccountFeatureIndicators(definitions: readonly DeepDigFe
 }
 
 export type CustomPaneVisibility = 'showRaw' | 'showAverage' | 'showAverage2';
-const adxPaneVisibility: Readonly<Record<string, CustomPaneVisibility | undefined>> = {
-  ADX_CUSTOM: 'showRaw', ADX_AVG_CUSTOM: 'showAverage', ADX_AVG2_CUSTOM: 'showAverage2',
+const adxPanes: Readonly<Record<string, { type: string; visibility: CustomPaneVisibility } | undefined>> = {
+  ADX_CUSTOM: { type: 'ADX', visibility: 'showRaw' },
+  ADX_AVG_CUSTOM: { type: 'ADX', visibility: 'showAverage' },
+  ADX_AVG2_CUSTOM: { type: 'ADX', visibility: 'showAverage2' },
+  ADX_SIGNED_RETURN: { type: 'ADX_SIGNED_RETURN', visibility: 'showRaw' },
+  ADX_SIGNED_RETURN_AVG: { type: 'ADX_SIGNED_RETURN', visibility: 'showAverage' },
+  ADX_SIGNED_RETURN_AVG2: { type: 'ADX_SIGNED_RETURN', visibility: 'showAverage2' },
 };
 export function customIndicatorPane(name: string) {
-  const adxVisibility = adxPaneVisibility[name];
-  if (adxVisibility) return {type:'ADX', visibility:adxVisibility};
+  const pane = adxPanes[name];
+  if (pane) return pane;
   const item = researchIndicatorForKc(name);
   if (!item) return undefined;
   const level = [0, 1, 2].find(level => researchKcName(item.id, level) === name)!;
@@ -417,7 +426,11 @@ export function visibleIndicatorCompanions(ind: { type: string; showRaw?: boolea
  * 【用户要求】DSP 的 a / avg_a 副图最后多一个 Z 开关（1 = Z 分数版，0 = 原始），图例里不显示这一位。
  */
 export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
-  if (kcName === 'ADX_SIGNED_RETURN') return [ind.period, ind.returnWeight ?? 10];
+  if (adxPanes[kcName]?.type === 'ADX_SIGNED_RETURN') {
+    const params = [ind.period, ind.returnWeight ?? 10];
+    if (kcName !== 'ADX_SIGNED_RETURN') params.push(validHours(ind.avgHours, AVG_DEFAULT_HOURS));
+    return params;
+  }
   const averaged = calibratedAverageForName(kcName);
   if (averaged) return [ind.period, validHours(ind.avgHours, researchAverageHours(averaged.item)), btcReferenceVersion() + researchHistoryVersion(), researchDefinitionVersion(averaged.item), avgCalibrationVersion()];
   const base = DSP_Z_BASE_NAMES[kcName];
@@ -707,42 +720,55 @@ export function registerCustomIndicators() {
 
   const signedScale = { center: 0, lower: -100, upper: 100 };
   const drawSignedZero = zeroLine(ORANGE_DASH_LINE, 0, '0');
-  registerIndicator({
-    name: 'ADX_SIGNED_RETURN', shortName: 'ADX-自制', calcParams: [14, 10], minValue: 0, maxValue: 0,
-    figures: [{ key: 'value', title: 'ADX-自制: ', type: 'line',
-      styles: data => ({ color: averageAreaColor(data.current.indicatorData?.value ?? NaN, signedScale), size: 2 }) }],
-    draw: args => {
-      const drawn = drawAverageArea(args, 'value', signedScale);
-      drawSignedZero(args);
-      return drawn;
-    },
-    calc: (bars, indicator) => {
-      const [period = 14, weight = 10] = indicator.calcParams;
-      let positive = 0, negative = 0, direction = 0;
-      return bars.map((bar, i) => {
-        if (!i) return {};
-        const up = bar.high - bars[i - 1].high;
-        const down = bars[i - 1].low - bar.low;
-        // Both DI values share the same TR divisor, which cancels in signed DX.
-        if (i > period) {
-          positive -= positive / period;
-          negative -= negative / period;
+  for (const [kind, name, label] of [
+    ['raw', 'ADX_SIGNED_RETURN', 'ADX-自制'],
+    ['avg', 'ADX_SIGNED_RETURN_AVG', 'ADX-自制 avg'],
+    ['avg2', 'ADX_SIGNED_RETURN_AVG2', 'ADX-自制 avg₂'],
+  ] as const) {
+    registerIndicator({
+      name, shortName: label, minValue: 0, maxValue: 0,
+      calcParams: kind === 'raw' ? [14, 10] : [14, 10, AVG_DEFAULT_HOURS],
+      figures: [{ key: 'value', title: label + ': ', type: 'line',
+        styles: data => ({ color: averageAreaColor(data.current.indicatorData?.value ?? NaN, signedScale), size: 2 }) }],
+      draw: args => {
+        const drawn = drawAverageArea(args, 'value', signedScale);
+        drawSignedZero(args);
+        return drawn;
+      },
+      calc: (bars, indicator) => {
+        const [period = 14, weight = 10, hours = AVG_DEFAULT_HOURS] = indicator.calcParams;
+        let positive = 0, negative = 0, direction = 0;
+        const raw = Float64Array.from(bars, (bar, i) => {
+          if (!i) return NaN;
+          const up = bar.high - bars[i - 1].high;
+          const down = bars[i - 1].low - bar.low;
+          // Both DI values share the same TR divisor, which cancels in signed DX.
+          if (i > period) {
+            positive -= positive / period;
+            negative -= negative / period;
+          }
+          if (up > 0 && up > down) positive += up;
+          if (down > 0 && down > up) negative += down;
+          if (i < period) return NaN;
+          const total = positive + negative;
+          const dx = total > 0 ? 100 * (positive - negative) / total : 0;
+          const firstScore = 2 * period - 1;
+          if (i <= firstScore) direction += dx / period;
+          else direction += (dx - direction) / period;
+          if (i < firstScore) return NaN;
+          const base = bars[i - period].close;
+          if (!(base > 0)) return NaN;
+          return direction + weight * 100 * (bar.close / base - 1);
+        });
+        let values: Float64Array = raw;
+        if (kind !== 'raw') {
+          const intervalMs = inferIntervalMs(bars.map(bar => ({ time: bar.timestamp }))) ?? DSP_BASE_INTERVAL_MS;
+          values = displayAverage(raw, hours, kind, intervalMs / 60000);
         }
-        if (up > 0 && up > down) positive += up;
-        if (down > 0 && down > up) negative += down;
-        if (i < period) return {};
-        const total = positive + negative;
-        const dx = total > 0 ? 100 * (positive - negative) / total : 0;
-        const firstScore = 2 * period - 1;
-        if (i <= firstScore) direction += dx / period;
-        else direction += (dx - direction) / period;
-        if (i < firstScore) return {};
-        const base = bars[i - period].close;
-        if (!(base > 0)) return {};
-        return { value: direction + weight * 100 * (bar.close / base - 1) };
-      });
-    },
-  });
+        return Array.from(values, value => Number.isFinite(value) ? { value } : {});
+      },
+    });
+  }
 
   const adxScale = { center: 25, range: [0, 100] as const };
   const drawAdxThreshold = zeroLine(ORANGE_DASH_LINE, adxScale.center, 'ADX 25');
