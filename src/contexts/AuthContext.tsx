@@ -109,7 +109,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const { diagnostics, headroom } = await collectAuthBootDiagnostics(error, Date.now(), knownHeadroom);
       // 读现场要等一拍：这期间登录态可能已经恢复，迟到的超时提示不能再盖上去。
       if (!active || revision !== authRevision || (kind === 'timeout' && settled)) return;
-      setBootIssue({ kind, reason: authBootReason(kind, headroom), diagnostics });
+      const verification = kind === 'service-unavailable' && error instanceof Error && error.message.includes('本站安全验证尚未完成');
+      const reason = verification ? '本站需要完成安全验证。请在新标签页打开本站完成验证，此页会自动重试。' : authBootReason(kind, headroom);
+      setBootIssue({ kind, reason, diagnostics });
     };
 
     // Then get initial session

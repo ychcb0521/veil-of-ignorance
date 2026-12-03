@@ -36,12 +36,12 @@ export function AuthBootRecoveryScreen({ issue }: { issue: AuthBootIssue }) {
         <details open={serviceUnavailable ? undefined : true}>
           <summary className="cursor-pointer text-xs text-muted-foreground">连接详情</summary>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-border pt-3 font-mono text-xs">
-          {issue.diagnostics.map(item => (
-            <div key={item.label} className="contents">
-              <dt className="text-muted-foreground">{item.label}</dt>
-              <dd className="break-all text-foreground">{item.value}</dd>
-            </div>
-          ))}
+            {issue.diagnostics.map(item => (
+              <div key={item.label} className="contents">
+                <dt className="text-muted-foreground">{item.label}</dt>
+                <dd className="break-all text-foreground">{item.value}</dd>
+              </div>
+            ))}
           </dl>
         </details>
       </div>

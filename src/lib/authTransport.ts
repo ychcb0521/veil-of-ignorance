@@ -19,6 +19,7 @@ class DescribedAuthResponse extends Response {
 }
 // A measured slow connection returned a normal credential response after 17s.
 // Keep a finite deadline, with time left for SDK/session persistence afterwards.
+class SiteVerificationRequired extends Error {}
 export const AUTH_REQUEST_TIMEOUT_MS = 30_000;
 export const AUTH_ACTION_TIMEOUT_MS = 45_000;
 export class AuthActionTimeout extends Error {
@@ -95,7 +96,17 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
       return await Promise.race([(async()=>{
         const read=async(target:string|URL|Request,routed:boolean)=>{
           const request=input instanceof Request?new Request(typeof target==='string'?target:url,input.clone()):target;
-          const response=await fetcher(request,{...init,cache:'no-store',...(routed?{credentials:'same-origin' as const}:{}),signal:controller.signal});
+          const response=await fetcher(request,{...init,cache:'no-store',...(routed?{credentials:'same-origin' as const}:{}),...(refresh?{redirect:'error' as const}:{}),signal:controller.signal});
+          if (response.headers.get('x-vercel-mitigated') === 'challenge') {
+            probeRefreshRouteUntil = 0;
+            sentRefreshToGateway = false;
+            void response.body?.cancel().catch(() => undefined);
+            throw new SiteVerificationRequired('本站安全验证尚未完成。请在新标签页打开本站完成验证，当前页面会自动恢复。');
+          }
+          if (!routed && refresh && /text\/html/i.test(response.headers.get('content-type') ?? '')) {
+            void response.body?.cancel().catch(() => undefined);
+            throw Error('登录通道暂不可用，请稍后重试。');
+          }
           const body=await response.arrayBuffer();
           if(response.status>=500)return new DescribedAuthResponse(body,response);
           return new Response(body.byteLength?body:null,{status:response.status,statusText:response.statusText,headers:response.headers});
@@ -108,7 +119,7 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
           const apiKey = headers.get('apikey');
           if (apiKey) {
             const probe = new AbortController();
-            const deadline = setTimeout(() => probe.abort(), Math.min(4000, timeoutMs));
+            const deadline = setTimeout(() => probe.abort(), Math.min(8000, timeoutMs));
             let healthy = false;
             try {
               const health = await fetcher(parsed.origin + '/auth/v1/health', {
@@ -126,11 +137,7 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
         let response:Response;
         sentRefreshToGateway = refresh;
         try{response=await read(gateway,true);}
-        catch(error){if(!repeatable||controller.signal.aborted)throw error;return read(input,false);}
-        if (response.headers.get('x-vercel-mitigated') === 'challenge') {
-          // The SDK treats fetch exceptions as retryable and retains the stored session.
-          throw new Error('本站安全验证尚未完成。请在新标签页打开本站完成验证，当前页面会自动恢复。');
-        }
+        catch(error){if(error instanceof SiteVerificationRequired||!repeatable||controller.signal.aborted)throw error;return read(input,false);}
         // An Auth error from Supabase already reached the same backend used by
         // the direct route. Replaying it adds load and can mask the original failure.
         if (response instanceof DescribedAuthResponse && response.authCode) return response;

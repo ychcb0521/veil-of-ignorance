@@ -104,6 +104,22 @@ it('checks canonical auth health after a timed out refresh and sends each SDK re
  expect(fetcher.mock.calls[1][1]).toMatchObject({method:'GET',headers:{apikey:'public-fixture'},credentials:'omit'});
  expect(fetcher.mock.calls[1][1]?.body).toBeUndefined();
 });
+it('retains the gateway and forwards no token to a failed health probe',async()=>{
+ vi.useFakeTimers();
+ const refresh=AUTH_BACKEND_ORIGIN+'/auth/v1/token?grant_type=refresh_token';
+ const fetcher=vi.fn<typeof fetch>().mockImplementationOnce(()=>new Promise(()=>{}))
+   .mockResolvedValueOnce(reply(401)).mockResolvedValueOnce(reply());
+ const transport=createAuthFetch(fetcher,30000,site),init={method:'POST',headers:{apikey:'fixture'},body:'fixture'};
+ const first=expect(transport(refresh,init)).rejects.toThrow('30 秒');
+ await vi.advanceTimersByTimeAsync(30000);await first;await transport(refresh,init);
+ expect(fetcher.mock.calls.map(([url])=>url)).toEqual([site+'/auth-api/token?grant_type=refresh_token',AUTH_BACKEND_ORIGIN+'/auth/v1/health',site+'/auth-api/token?grant_type=refresh_token']);
+});
+it('keeps explicit verification on the gateway even for repeatable sign-in requests',async()=>{
+ const fetcher=vi.fn<typeof fetch>(()=>Promise.resolve(new Response(null,{status:403,headers:{'x-vercel-mitigated':'challenge'}})));
+ const transport=createAuthFetch(fetcher,30000,site);
+ for(let i=0;i<2;i++) await expect(transport(token,{method:'POST'})).rejects.toThrow('本站安全验证');
+ expect(fetcher.mock.calls.map(([url])=>url)).toEqual([site+'/auth-api/token?grant_type=password',site+'/auth-api/token?grant_type=password']);
+});
 it('shares one total deadline across routes and never starts another attempt after cancellation',async()=>{
  vi.useFakeTimers();
  const fetcher=vi.fn<typeof fetch>().mockImplementationOnce(()=>new Promise<Response>((_r,reject)=>setTimeout(()=>reject(new TypeError('network')),20000))).mockImplementationOnce(()=>new Promise<Response>(()=>{}));
