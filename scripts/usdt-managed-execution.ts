@@ -73,7 +73,7 @@ export function verifyManagedUsdtFills(row: UsdtCampaignLedger, actual: UsdtLive
 export function settleManagedUsdtDecision(row: UsdtCampaignLedger, key: string, market: UsdtMarket,
   remaining: { held: number; entry: number; realized: number }, insufficientMargin = false) {
   const managed = row.managed, pending = managed?.pending, order = row.orders[key];
-  if (!managed || !pending || !order?.terminal ||
+  if (!managed || !pending || !order || (!order.terminal && !(pending.kind === 'add' && order.fills?.length)) ||
     (pending.action.id !== key && !key.startsWith(pending.action.id + ':'))) return;
   if (pending.kind === 'close' && remaining.held > 0) {
     if (!order.fills?.length) {
@@ -87,6 +87,7 @@ export function settleManagedUsdtDecision(row: UsdtCampaignLedger, key: string, 
   const fills = Object.values(row.orders).flatMap(o => o.fills ?? []);
   const actual = order.fills ?? [];
   const units = actual.reduce((sum, fill) => sum + fill.quantity, 0);
+  if (!order.terminal && pending.kind === 'add' && order.appliedAdditionUnits === units) return;
   const through = Math.max(prior.endTime ?? 0, pending.through, minuteCeiling(Math.max(...fills.map(f => f.at))));
   let checkpoint: QualityResult = { ...prior, endTime: through, pendingExit: undefined,
     remainingQuantity: Number(formatQuantity(remaining.held, market.step)), averageEntryPrice: remaining.entry,
@@ -113,7 +114,10 @@ export function settleManagedUsdtDecision(row: UsdtCampaignLedger, key: string, 
     checkpoint = { ...checkpoint, endPrice: price };
     if (pending.kind === 'add') {
       const addition = { ...pending.evidence, executedAt:Math.max(...actual.map(fill=>fill.at)), price, quantity, notional: price * quantity };
-      const additions = [...(prior.additionFills ?? (prior.additionFill ? [prior.additionFill] : [])), addition];
+      const recorded = prior.additionFills ?? (prior.additionFill ? [prior.additionFill] : []);
+      if (order.appliedAdditionUnits && recorded.at(-1)?.at !== pending.evidence.at) throw Error('部分加仓与当前实盘轮次不一致');
+      const additions = [...(order.appliedAdditionUnits ? recorded.slice(0,-1) : recorded), addition];
+      order.appliedAdditionUnits = units;
       const newVetoStage = pending.vetoStageSwitches?.at(-1);
       const peak = Math.max(price, prior.vetoPath?.peak ?? managed.entryPrice * (1 + (prior.peakPct ?? 0) / 100));
       checkpoint = { ...checkpoint, additionFill: additions[0], additionFills: additions,
@@ -135,6 +139,6 @@ export function settleManagedUsdtDecision(row: UsdtCampaignLedger, key: string, 
     }
   }
   managed.checkpoint = checkpoint;
-  managed.pending = undefined;
+  if (order.terminal) managed.pending = undefined;
   managed.revision++;
 }

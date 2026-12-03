@@ -110,7 +110,7 @@ export interface QualitySample {
   /** Exact information copied from a selected directory; no archive or detector recomputation. */
   directoryInformation?: {scope: import('./libraryBrowse').BrowseScope; directoryId: string; recordId: string; detail?: string; detectors?: import('./filterDetectorReadings').FilterDetectorReading[]};
   /** Verified first exchange order for a position adopted by the live monitor. */
-  binanceEntry?: { version: 'binance-manual-monitor-v1'; orderId: string; price: number; quantity: number };
+  binanceEntry?: { version: 'binance-manual-monitor-v1'; exchangeMirror?: 'exchange-mirror-fill-v1'; orderId: string; price: number; quantity: number };
   /** First-match admission for holding only; never changes the original scan/capture input. */
   monitorEntry?: QualityMonitorEntry;
   counterfactualAt?: number;
@@ -917,7 +917,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         }
         const conditions:QualityIntrabarCondition[]=vetoes.filter(v=>v.kind==='indicator').map(v=>({...qualityMetricPlan(v.snapshot!,v.metric),...(v.activation?{activation:v.activation}:{}),...(v.mirrorStage?{mirrorStage:v.mirrorStage}:{}),rule:{direction:v.direction,threshold:v.threshold},cause:{id:v.id,label:holdingVetoName(v),kind:v.kind,direction:v.direction,threshold:v.threshold}}));
         if (combo && !afterStaticSell && !afterBoxSell) conditions.push({ ...qualityMetricPlan(combo.after.snapshot, combo.after.rule.metric), rule: { direction: combo.after.rule.direction, threshold: combo.after.rule.threshold }, stage: 'after' as const });
-        const replay = await findQualityIntrabarExit({ row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:group.mirrorTakeProfit,mirrorFill,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
+        const replay = await findQualityIntrabarExit({ row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' ? undefined : group.mirrorTakeProfit,mirrorFill,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
         openingBlock = replay.openingBlock;
         trigger = replay.trigger; boxStopStates = replay.boxStopStates; boxStopStateAt = replay.boxStopStateAt; replayedPrices = replay.prices; mirrorFill = replay.mirrorFill;

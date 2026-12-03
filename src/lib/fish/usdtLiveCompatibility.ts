@@ -5,6 +5,7 @@ import { DBL5_MIRROR_MODE, type QualityMirrorTakeProfit } from './qualityMirror'
 import { canonicalRouterJson, isRaceRouter, mergedRacePlan, validateQualityRouter, type QualityRouteDecision } from './qualityPlanRouter';
 import { hasIndependentEntryStopRule, persistentStaticStopPct } from './qualityStaticDrawdownSell';
 
+import { stagedHoldingVetoes } from './qualityVetoStages';
 import { isLimitedStaticDrawdownVeto } from './qualityVeto';
 import { LIVE_FEE_MIRROR } from './qualityMirror';
 
@@ -25,6 +26,21 @@ export function feeMirrorDrawdown(plan?: QualityGroup): number | undefined {
     v.direction === '>=' && !isLimitedStaticDrawdownVeto(v) && v.mirrorStage?.stage !== 'before')
     .map(v => v.threshold);
   if (thresholds.length && thresholds.every(v => Number.isFinite(v) && v > 0 && v < 100)) return Math.min(...thresholds);
+}
+
+/** The exchange stop follows the active frozen branch and the number of real addition rounds. */
+export function liveFreeStaticDrawdown(plan: QualityGroup | undefined, additions: number, route?: QualityRouteDecision): number | undefined {
+  if (!plan) return;
+  if (plan.router) {
+    const router = plan.router;
+    if (!isRaceRouter(router)) {
+      const branch = additions < router.afterAdditions ? 'structure' : route?.branch;
+      if (branch === 'structure' || branch === 'attack') return liveFreeStaticDrawdown(router[branch],additions);
+    }
+    const a = liveFreeStaticDrawdown(router.structure,additions);
+    return a === liveFreeStaticDrawdown(router.attack,additions) ? a : undefined;
+  }
+  return feeMirrorDrawdown({...plan,holdingVetoes:stagedHoldingVetoes(plan,additions)});
 }
 
 export interface ResolvedLiveAdditionRound {

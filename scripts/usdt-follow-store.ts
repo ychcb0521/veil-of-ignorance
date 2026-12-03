@@ -20,6 +20,8 @@ export interface UsdtOrder {
   sentAt?: number;
   heldBefore?: string;
   fixedExit?: number;
+  role?: 'add' | 'mirror';
+  appliedAdditionUnits?: number;
   terminal: boolean;
   exchangeId?: string;
   fills?: UsdtFill[];
@@ -37,8 +39,13 @@ export interface UsdtCampaignLedger {
   entryGuards?: Record<string, UsdtEntryGuard[]>;
   campaign: UsdtFollowCampaign;
   missingOpeningPlan?: boolean;
+  /** Most recent confirmed pre-mirror checkpoint, for a late native fill arriving after a page update. */
+  beforeMirror?: NonNullable<BinanceManualPosition['checkpoint']>;
   waitingForEntryStop?: true;
-  nativeStop?: { id: string; pct?: number; fixedEntry?: number; price?: number; exitAt?: number };
+  nativeStop?: { id: string; pct?: number; fixedEntry?: number; price?: number; exitAt?: number;
+    phase?: 'entry' | 'mirror' | 'addition'; workingType?: 'MARK_PRICE' | 'CONTRACT_PRICE';
+    confirmed?: {id:string; phase:'entry'|'mirror'|'addition'; price:number; at:number};
+    replacement?: { previous: string[]; bridge: string } };
   managed?: BinanceManualPosition;
   orders: Record<string, UsdtOrder>;
   skipped: string[];

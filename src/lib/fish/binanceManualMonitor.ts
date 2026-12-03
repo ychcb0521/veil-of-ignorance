@@ -27,6 +27,8 @@ export interface BinanceManualPosition {
   entryQuantity: number;
   revision: number;
   planEpoch?: number;
+  /** The executor follows the exchange-native mirror child by its original order ID. */
+  exchangeMirror?: 'exchange-mirror-fill-v1';
   followBasis?: UsdtFollowMonitorBasis;
   followSample?: Pick<QualitySample, 'groups' | 'readings'> & { fish?: QualitySample['source']['fish'] };
   checkpoint?: QualityResult;

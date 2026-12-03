@@ -30,13 +30,15 @@ function venue({ short = false } = {}) {
   const orders = new Map<string, Record<string, string>>();
   const conditional = new Map<string, Record<string, string | boolean>>();
   let dropResponse = false;
+  const terminal = new Map<string,Record<string,string | boolean>>();
+  let nextAlgoId = 301;
   const request = vi.fn(async (method: 'GET' | 'POST' | 'DELETE', path: string, params: Record<string, string> = {}) => {
     if (method === 'GET') {
       if (path.endsWith('/positionRisk')) return [raw];
       if (path.endsWith('/openAlgoOrders')) return [...conditional.values()];
       if (path.endsWith('/order')) return orders.get(params.origClientOrderId);
-      if (path.endsWith('/algoOrder')) return params.algoId ? conditional.get(params.algoId) :
-        [...conditional.values()].find(row => row.clientAlgoId === params.clientAlgoId);
+      if (path.endsWith('/algoOrder')) return params.algoId ? conditional.get(params.algoId) ?? terminal.get(params.algoId) :
+        [...conditional.values(),...terminal.values()].find(row => row.clientAlgoId === params.clientAlgoId);
       if (path.endsWith('/symbolConfig')) return [{ symbol, leverage: 5, marginType: 'ISOLATED' }];
     }
     if (method === 'POST' && path.endsWith('/order')) {
@@ -46,7 +48,7 @@ function venue({ short = false } = {}) {
       return result;
     }
     if (method === 'POST' && path.endsWith('/algoOrder')) {
-      const id = String(301 + conditional.size);
+      const id = String(nextAlgoId++);
       const result = { ...params, algoId: id, orderType: params.type, algoStatus: 'NEW',
         reduceOnly: params.reduceOnly === 'true', closePosition: params.closePosition === 'true' };
       conditional.set(id, result);
@@ -54,6 +56,7 @@ function venue({ short = false } = {}) {
     }
     if (method === 'DELETE' && path.endsWith('/algoOrder')) {
       const [key, order] = [...conditional.entries()].find(([id, row]) => id === params.algoId || row.clientAlgoId === params.clientAlgoId)!;
+      terminal.set(key,{...order,algoStatus:'CANCELED'});
       conditional.delete(key);
       return { algoId: key, clientAlgoId: order.clientAlgoId, code: '200', msg: 'success' };
     }
@@ -69,6 +72,55 @@ function venue({ short = false } = {}) {
   const command = (action: UsdtPositionControlRequest['action']): UsdtPositionControlRequest => ({ id: randomUUID(), target, action });
   return { request, actual, raw, conditional, controls, store, command, readCampaigns, position, dropResponse: () => { dropResponse = true; } };
 }
+
+it('exchanges close-all stops with continuous coverage and retains unrelated protection',async()=>{
+  const v=venue();
+  try {
+    const first=randomUUID(), next=randomUUID(), bridge=randomUUID();
+    await v.controls.guardFollowPosition(first,v.actual,.07,'CONTRACT_PRICE');
+    const other=v.command({kind:'protect',tp:.095,sl:null,fraction:.5});
+    await v.controls.execute(other,true,'CONTRACT_PRICE');
+    const before=v.request.mock.calls.length;
+    await expect(v.controls.guardFollowPosition(next,v.actual,.065,'CONTRACT_PRICE',{previous:[first],bridge})).resolves.toBe('covered');
+    const writes=v.request.mock.calls.slice(before).filter(([m])=>m!=='GET');
+    expect(writes.map(([m])=>m)).toEqual(['POST','DELETE','POST','DELETE']);
+    expect(writes[0][2]).toMatchObject({quantity:'100',reduceOnly:'true',triggerPrice:'0.065'});
+    expect(writes[2][2]).toMatchObject({closePosition:'true',triggerPrice:'0.065'});
+    expect([...v.conditional.values()].map(o=>o.orderType).sort()).toEqual(['STOP_MARKET','TAKE_PROFIT_MARKET']);
+    await expect(v.controls.guardFollowPosition(next,v.actual,.065,'CONTRACT_PRICE',{previous:[first],bridge})).resolves.toBe('covered');
+    expect(v.request.mock.calls.slice(before).filter(([m])=>m!=='GET')).toHaveLength(4);
+  } finally {v.store.close();}
+});
+
+it('keeps the prior stop and resumes the same bridge after an ambiguous exchange response',async()=>{
+  const v=venue();
+  try {
+    const old=randomUUID(), next=randomUUID(), bridge=randomUUID();
+    await v.controls.guardFollowPosition(old,v.actual,.07,'CONTRACT_PRICE');
+    const original=v.request.getMockImplementation()!;
+    let hidden=true;
+    let bridgeId:string|undefined;
+    v.request.mockImplementation(async(m,path,p={})=>{
+      if(m==='POST' && p.quantity && p.type==='STOP_MARKET') {
+        bridgeId=p.clientAlgoId;
+        await original(m,path,p);
+        throw new TypeError('lost acknowledgement');
+      }
+      if(hidden && bridgeId && m==='GET') {
+        if(p.clientAlgoId===bridgeId)throw new UsdtApiError(400,-2013);
+        if(path.endsWith('/openAlgoOrders'))return [...v.conditional.values()].filter(o=>o.clientAlgoId!==bridgeId);
+      }
+      return original(m,path,p);
+    });
+    const swap=()=>v.controls.guardFollowPosition(next,v.actual,.075,'CONTRACT_PRICE',{previous:[old],bridge});
+    await expect(swap()).rejects.toThrow();
+    expect(v.request.mock.calls.filter(([m])=>m==='DELETE')).toHaveLength(0);
+    hidden=false;
+    await expect(swap()).resolves.toBe('covered');
+    expect(v.request.mock.calls.filter(([m,,p])=>m==='POST' && p?.clientAlgoId===bridgeId)).toHaveLength(1);
+    expect([...v.conditional.values()]).toEqual([expect.objectContaining({triggerPrice:'0.075',closePosition:true})]);
+  } finally {v.store.close();}
+});
 
 it('closes the selected fraction reduce-only and queries the original order after a lost response', async () => {
   const v = venue();

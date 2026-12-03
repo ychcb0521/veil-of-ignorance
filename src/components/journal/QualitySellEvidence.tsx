@@ -33,7 +33,7 @@ export function QualitySellTiming({ evidence }: { evidence: SellEvidence }) {
     return <aside className="mx-2 mb-2 space-y-1 rounded border border-primary/20 bg-primary/5 px-2 py-1.5 text-[11px]" data-testid="quality-sell-timing">
       <b className="font-medium">{label} · 止损卖出剩余持仓</b>
       <p>{label} {cause.threshold.toPrecision(9)} · {formatUTC8(evidence.executedAt??evidence.confirmedAt)}</p>
-      <p className="text-muted-foreground">{cause.confirmCloses?`5 分钟收盘连续 ${cause.confirmCloses} 根低于 K，按下一分钟开盘价成交。`:evidence.triggerAtOpen?'开盘跳空越线，按开盘价成交。':'分钟内触线，按触发价成交。'}</p>
+      <p className="text-muted-foreground">{cause.confirmCloses?`5 分钟收盘连续 ${cause.confirmCloses} 根低于 K，按下一分钟开盘价成交。`:evidence.triggerAtOpen?`开盘跳空越过 ${floor?'F':cause.id==='geometric-lock'?'锁盈线':'K'}，按开盘价成交。`:'分钟内触线，按触发价成交。'}</p>
     </aside>;
   }
   const box=evidence.triggerCause?.kind==='box-stop'&&evidence.triggerCause.boxStopEvidence;

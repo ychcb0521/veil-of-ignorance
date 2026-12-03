@@ -166,7 +166,7 @@ export function serveUsdtFollower({
   void handoff?.begin(follower);
   const readOrders = positionRequest && createOpenOrderReader(positionRequest);
   const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
-    feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
+    liveFillProtection: 'exchange-mirror-fill-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),
@@ -236,7 +236,7 @@ export function serveUsdtFollower({
         }
         if (content.command === 'manual-monitor-update') {
           if (typeof content.id !== 'string' || !Number.isSafeInteger(content.revision) || !content.checkpoint) throw Error('手动托管进度无效');
-          follower.updateManaged(content.id, content.revision, content.checkpoint as QualityResult, content.decision as BinanceManualDecision | undefined, content.planEpoch, content.followBasisVersion);
+          await follower.runPositionControl(async () => follower.acceptManagedUpdate(content.id, content.revision, content.checkpoint as QualityResult, content.decision as BinanceManualDecision | undefined, content.planEpoch, content.followBasisVersion));
           json(res, 200, { ok: true });
           void follower.tick();
           return;

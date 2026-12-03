@@ -10,7 +10,7 @@ export function binanceManualSample(position: BinanceManualPosition): QualitySam
   const id = binanceManualId(anchor);
   return { id, source: { id, symbol: anchor.symbol, exchange: 'binance', timeMs: anchor.openedAt, timeLabel: '', fallbackZone: '', fish: followSample?.fish },
     groups: followSample?.groups ?? [], readings: followSample?.readings, enteredAt: followBasis?.effectiveAt ?? anchor.openedAt, basis: 'signal', importedAt: position.armedAt,
-    binanceEntry: { version, orderId: anchor.openingOrderId, price: entryPrice, quantity: entryQuantity } };
+    binanceEntry: { version, exchangeMirror: position.exchangeMirror, orderId: anchor.openingOrderId, price: entryPrice, quantity: entryQuantity } };
 }
 
 export function binanceManualSeed(position: BinanceManualPosition, sample: QualitySample): QualityResult {

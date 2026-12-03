@@ -41,7 +41,7 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
     if (!owner || !connected || manualMonitor !== 1) { setView(undefined); return; }
     const lifetime = new AbortController();
     const { signal } = lifetime;
-    const evaluated = new Map<string, number>();
+    const evaluated = new Map<string, {revision:number; end:number}>();
     let busy = false;
     let hasManaged = false;
     const sync = async () => {
@@ -61,7 +61,8 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
           const base = binanceManualSeed(position, sample);
           const end = Math.floor((state.observedAt - MANAGED_CLOSE_GRACE) / MANAGED_MINUTE) * MANAGED_MINUTE;
           const evaluationKey = id + ':' + (position.planEpoch ?? 0);
-          if (end <= base.endTime! || (evaluated.get(evaluationKey) ?? 0) >= end) continue;
+          const cached = evaluated.get(evaluationKey);
+          if (end <= base.endTime! || cached?.revision === position.revision && cached.end >= end) continue;
           try {
             const result = await readPageInstantMonitor(sample, position.monitor, sample.enteredAt!, end, signal, base, state.observedAt);
             if (signal.aborted) return;
@@ -75,7 +76,7 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
               void saveUsdtMonitorReceipt(owner, position, next.decision?.kind === 'close' ? result : next.checkpoint,
                 next.decision?.kind === 'close' ? next.decision.reason : undefined).catch(() => undefined);
             }
-            if (result.status !== 'waiting' && (result.endTime ?? 0) >= end - MANAGED_MINUTE) evaluated.set(evaluationKey, end);
+            if (result.status !== 'waiting' && (result.endTime ?? 0) >= end - MANAGED_MINUTE) evaluated.set(evaluationKey, {revision:position.revision,end});
           } catch (error) {
             issues.push(position.anchor.symbol + ' · ' + (error instanceof Error ? error.message : '持仓策略等待数据'));
           }

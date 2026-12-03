@@ -25,6 +25,22 @@ const run=async(g=group(),minutes=20,l=path(),prior?:Awaited<ReturnType<typeof e
 const actual=features.evaluateOnBars;
 beforeEach(()=>{vi.spyOn(features,'evaluateOnBars').mockImplementation((bars,compiled,params,cache)=>compiled.usesDbl5?({vars:new Map(),DBL5_details:bars.map(b=>({at:b.openTime+5*M,data_valid:true,darvas_5m_guard:95,darvas_5m_available:true,darvas_5m_guard_broken:[T+5*M,T+15*M,T+25*M].includes(b.openTime+5*M),active:{D:96}}))} as unknown as ReturnType<typeof actual>):actual(bars,compiled,params,cache));});
 afterEach(()=>vi.restoreAllMocks());
+it('实盘以交易所成交切换回撤；已触及镜像价的分钟线仍使用前段，实际减仓后使用后段',async()=>{
+ const live:QualitySample={...sample,binanceEntry:{version:'binance-manual-monitor-v1',orderId:'201',price:100,quantity:1,exchangeMirror:'exchange-mirror-fill-v1'}};
+ const plan=group([risk('before',3),risk('after',8)]);
+ const high=loader(t=>bar(t,100,110,100,100));
+ const before=await evaluateQualitySample(live,plan,0,T+2*M,high,signal,undefined,100);
+ expect(before.status,before.reason).toBe('open');
+ expect(before.mirrorFill).toBeUndefined();
+ const drawdown=loader(t=>t===T+3*M?bar(t,100,100,96,96):t===T+4*M?bar(t,96,96,90,90):bar(t));
+ const beforeExit=await evaluateQualitySample(live,plan,0,T+5*M,drawdown,signal,before,100);
+ expect(beforeExit.exitSnapshot?.cause?.id).toBe('risk-before');
+ const confirmed={...before,mirrorFill:{at:T+M,executedAt:T+M+10,price:105,fraction:.5,gainPct:5,atOpen:false}};
+ const after=await evaluateQualitySample(live,plan,0,T+5*M,drawdown,signal,confirmed,100);
+ expect(after.exitSnapshot?.cause?.id).toBe('risk-after');
+ expect(after.endTime).toBe(T+4*M);
+});
+
 it('镜像前保持第一次断裂即退出，尚未发生减仓就由前段保护',async()=>{
  const r=await run(group(),20,path(9));expect(r).toMatchObject({status:'closed',endTime:T+5*M,exitSnapshot:{cause:{id:'before',mirrorStage:{version:V,stage:'before'}}}});expect(r.mirrorFill).toBeUndefined();
 });
