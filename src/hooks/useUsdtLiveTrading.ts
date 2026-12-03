@@ -24,7 +24,7 @@ function usePositionHistories(snapshot: UsdtMirrorSnapshot | undefined, read: Fo
     const retryAt = new Map<string, number>();
     let busy = false;
     const tick = async () => {
-      if (busy || signal.aborted || document.hidden) return;
+      if (busy || signal.aborted) return;
       busy = true;
       try {
         const rows = positions.current ?? [];
@@ -36,7 +36,7 @@ function usePositionHistories(snapshot: UsdtMirrorSnapshot | undefined, read: Fo
           }
         }
         for (const position of rows) {
-          if (signal.aborted || document.hidden) return;
+          if (signal.aborted) return;
           const revision = usdtMirrorRevision(position);
           if (history.has(revision) && Date.now() < (retryAt.get(revision) ?? Infinity)) continue;
           let result: UsdtMirrorHistory;
@@ -96,7 +96,7 @@ export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follo
     const lifetime = new AbortController();
     let busy = false;
     const refresh = () => {
-      if (busy || document.hidden || lifetime.signal.aborted) return;
+      if (busy || lifetime.signal.aborted) return;
       busy = true;
       void readPositions(lifetime.signal).then(snapshot => {
         if (!lifetime.signal.aborted) setPositionView({ owner, snapshot, receivedAt: performance.now() });

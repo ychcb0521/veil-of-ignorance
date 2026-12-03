@@ -3,6 +3,7 @@ import { captureBlacklistIsCurrent, ensureCaptureBlacklistReady } from './useFis
 import { accountCaptureAllows } from '@/lib/fish/captureBlacklist';
 import { recentMissedEntries } from '@/lib/fish/usdtMissedEntries';
 import { deviceRole } from '@/lib/fish/deviceRoles';
+import { watchExecutorHeartbeat } from '@/lib/fish/usdtHeartbeat';
 import { watchMinuteBoundary } from '@/lib/fish/instantMinuteStream';
 import { MANAGED_CLOSE_GRACE } from '@/lib/fish/binanceManualMonitor';
 import { usdtMirrorRevision, type UsdtMirrorHistory, type UsdtMirrorPosition, type UsdtMirrorSnapshot } from '@/lib/fish/usdtPositionMirror';
@@ -28,15 +29,18 @@ import { usdtFollowBatches } from '@/lib/fish/usdtFollowBatches';
 const endpoint = 'http://127.0.0.1:47321/api/usdt-follow';
 const executionEndpoint = 'http://127.0.0.1:47321' + USDT_EXECUTION_PATH;
 const key = (owner: string) => 'veil.usdt-follow-pairing.v1:' + owner;
+const manuallyDisconnected = 'disconnected';
 const pairingCode = /^[0-9a-f]{64}$/;
 
 async function readPairing(owner: string) {
   const storageKey = key(owner);
   let verified = true;
   const [saved] = await readFishPreferences<string>([storageKey]).catch(() => { verified = false; return []; });
+  if (saved === manuallyDisconnected) return { token: undefined, verified: true, manual: true };
   if (typeof saved === 'string' && pairingCode.test(saved)) return { token: saved, verified: true };
   try {
     const legacy = localStorage.getItem(storageKey);
+    if (legacy === manuallyDisconnected) return { token: undefined, verified, manual: true };
     if (legacy && pairingCode.test(legacy)) return { token: legacy, verified: true };
     return { token: undefined, verified };
   } catch { return { token: undefined, verified: false }; }
@@ -69,7 +73,7 @@ const disconnected: FollowState = { connected: false, paused: false, startedAt: 
 export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracking) {
   const trackingRef = useRef(tracking);
   trackingRef.current = tracking;
-  const [pairing, setPairing] = useState<{ owner?: string; token?: string; verified?: boolean }>({});
+  const [pairing, setPairing] = useState<{ owner?: string; token?: string; verified?: boolean; manual?: boolean }>({});
   const [state, setState] = useState<{ owner?: string; data: FollowState }>({ data: disconnected });
   const [issue, setIssue] = useState('');
   const token = pairing.owner === owner ? pairing.token : undefined;
@@ -92,7 +96,8 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       const write = pairingWrite.current;
       const pairing = await readPairing(owner);
       if (active && request === revision && write === pairingWrite.current) {
-        setPairing({ owner, ...pairing });
+        setPairing(previous => !pairing.verified && !pairing.manual && previous.owner === owner && previous.token
+          ? previous : { owner, ...pairing });
         if (!pairing.verified) retry = setTimeout(refresh, 15_000);
       }
     };
@@ -131,13 +136,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     let lastLegacyProbe = 0;
     control.current = {};
     commandPending.current = undefined;
-    const tick = () => {
-      if (lifetime.signal.aborted) return;
-      if (running) { pending = true; return; }
-      running = true;
-      const pendingCommand = commandPending.current;
-      const command = pendingCommand?.kind ?? (connectedOnce ? 'sync' : 'status');
-      const now=Date.now();
+    const syncCampaigns = (now: number) => {
       const tradeSince = deviceRole(owner,'trade');
       // A missing account read can postpone new entries without holding up existing stops or exits.
       let needsBlacklist = false;
@@ -161,107 +160,144 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
             : { ...safe, actions: safe.actions.filter(action => action.action !== 'add') }];
         });
       if (needsBlacklist) void ensureCaptureBlacklistReady(owner).catch(() => undefined);
-      void (async () => {
+      return current;
+    };
+    const request = (kind: 'status' | 'sync' | 'pause' | 'resume', entries: UsdtFollowCampaign[], revision?: number) =>
+      fetch(kind === 'sync' || revision !== undefined ? executionEndpoint : endpoint, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        credentials: 'omit', redirect: 'error', priority: 'high',
+        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(kind === 'status' ? 6000 : 12000)]),
+        body: JSON.stringify({ owner, command: kind, campaigns: entries,
+          ...(revision === undefined ? {} : {controlRevision: revision}) }),
+      });
+    const tick = async () => {
+      if (lifetime.signal.aborted) return;
+      if (running) { pending = true; return; }
+      running = true;
+      const pendingCommand = commandPending.current;
+      let command: 'status' | 'sync' | 'pause' | 'resume' = pendingCommand?.kind ?? (connectedOnce ? 'sync' : 'status');
+      const now = Date.now();
+      try {
+        let response: Response;
+        let payload;
+        let syncIssue = '';
         try {
-          const target = command === 'sync' || pendingCommand?.revision !== undefined ? executionEndpoint : endpoint;
-          const send = (kind: typeof command, entries: typeof current) => fetch(target, {
-            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-            credentials: 'omit', redirect: 'error', signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(6000)]),
-            body: JSON.stringify({ owner, command: kind, campaigns: entries,
-              ...(pendingCommand?.revision === undefined ? {} : { controlRevision: pendingCommand.revision }) }),
-          });
+          const current = command === 'sync' ? syncCampaigns(now) : [];
           const priority = (campaign: UsdtFollowCampaign) => campaign.actions.some(a => a.action === 'close') ? 0
             : campaign.liveEntry && now - campaign.liveEntry.capturedAt <= USDT_ENTRY_MAX_AGE_MS ? 1 : 2;
           const batches = command === 'sync' && supportsHandoff ? usdtFollowBatches(current.sort((a,b) => priority(a) - priority(b)))
             : [command === 'sync' ? current.slice(-250) : []];
-          let response = await send(command, batches[0]);
-          let payload = await response.json();
+          response = await request(command, batches[0], pendingCommand?.revision);
+          payload = await response.json();
           for (const batch of batches.slice(1)) {
             if (!response.ok) break;
-            response = await send(command,batch);
+            response = await request(command, batch, pendingCommand?.revision);
             payload = await response.json();
           }
-          if (command === 'status' && response.status === 400 && payload.error === '未知的实盘指令') {
-            if (!legacyMirror || now - lastLegacyProbe >= 15_000) {
-              response = await fetch(endpoint, {
-                method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-                credentials: 'omit', redirect: 'error', signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)]),
-                body: JSON.stringify({ owner, command: 'positions', withDetails: true }),
-              });
-              payload = await response.json();
-              if (!response.ok || !Array.isArray(payload.positions)) throw Error(payload.error || '本机币安持仓暂不可读');
-              lastLegacyProbe = now;
-              legacyMirror = { ...disconnected, connected: true, positionMirror: 1, campaignMirror: 1,
-                ...(payload.positions.some((row: UsdtMirrorPosition) => row.protectionOrders !== undefined || row.protectionIssue)
-                  ? { positionControls: 1 } : {}) };
-            }
-            payload = { ...legacyMirror, paused: legacyPaused };
-            response = new Response(null, { status: 200 });
-          }
-          const stale = response.status === 409 && payload.staleControl === true;
-          if (!response.ok && !stale) throw Error(typeof payload.error === 'string' ? payload.error : '本机执行端拒绝连接');
-          if (payload.connected !== true || !Array.isArray(payload.statuses)) throw Error('本机执行端回报无效');
-          if (lifetime.signal.aborted) return;
-          connectedOnce = payload.executionSafety === USDT_EXECUTION_SAFETY;
-          if (pendingCommand?.kind === 'pause' && !connectedOnce) legacyPaused = true;
-          control.current = { atrRejectExit:payload.atrRejectExit, marginRejectExit:payload.marginRejectExit, executionSafety: payload.executionSafety, controlRevision: payload.controlRevision };
-          startedAt = payload.startedAt;
-          const capabilityChanged=supportsGuardPlus!==(payload.guardPlusAdditions===1);
-          supportsGuardPlus=payload.guardPlusAdditions===1;
-          if (supportsFeeMirror !== (payload.feeMirrorSizing === 1)) pending = true;
-          supportsFeeMirror = payload.feeMirrorSizing === 1;
-          if(capabilityChanged)pending=true;
-          if (supportsHandoff !== (payload.handoff?.protocol === 1)) pending = true;
-          supportsHandoff = payload.handoff?.protocol === 1;
-          known = new Set(payload.statuses.filter((row: UsdtFollowStatus) => !['ignored', 'closed'].includes(row.state)).map((row: UsdtFollowStatus) => row.id));
-          awaitingFirstOrder = new Set(payload.statuses.filter((row: UsdtFollowStatus) =>
-            (row.state === 'waiting' || row.state === 'blocked') && !row.orderId && !(row.quantity && row.quantity > 0)
-            && !row.executions?.some(execution => execution.side === 'BUY' && execution.fills.length)
-          ).map((row: UsdtFollowStatus) => row.id));
-          if (commandPending.current === pendingCommand) commandPending.current = undefined;
-          const wire = JSON.stringify(payload);
-          if (wire !== lastResponse) {
-            lastResponse = wire;
-            setState({ owner, data: payload as FollowState });
-          }
-          setIssue(stale ? payload.error : '');
+          if (command !== 'status' && ((!response.ok && !payload?.staleControl) || payload?.connected !== true || !Array.isArray(payload.statuses)))
+            throw Error(payload?.error || '同步回报无效');
         } catch (error) {
           if (lifetime.signal.aborted) return;
-          connectedOnce = false;
-          lastResponse = '';
-          setState(previous => !previous.data.connected ? previous : { owner, data: { ...previous.data, connected: false } });
-          setIssue(error instanceof TypeError || error instanceof DOMException ? '本机 U 本位执行端未连通' : error instanceof Error ? error.message : '本机执行端未连通');
-        } finally {
-          running = false;
-          if (pending) { pending = false; tick(); }
-          else pageWorkFinished();
+          if (command !== 'status') syncIssue = '执行器同步待核对：' + (error instanceof Error ? error.message : '未收到回报');
+          if (pendingCommand && commandPending.current === pendingCommand) commandPending.current = undefined;
+          // Confirm liveness separately. A lost write response must never be replayed as a heartbeat.
+          command = 'status';
+          response = await request('status', []);
+          payload = await response.json();
         }
-      })();
+        if (command === 'status' && response.status === 400 && payload.error === '未知的实盘指令') {
+          if (!legacyMirror || now - lastLegacyProbe >= 15_000) {
+            response = await fetch(endpoint, {
+              method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+              credentials: 'omit', redirect: 'error', signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)]),
+              body: JSON.stringify({ owner, command: 'positions', withDetails: true }),
+            });
+            payload = await response.json();
+            if (!response.ok || !Array.isArray(payload.positions)) throw Error(payload.error || '本机币安持仓暂不可读');
+            lastLegacyProbe = now;
+            legacyMirror = { ...disconnected, connected: true, positionMirror: 1, campaignMirror: 1,
+              ...(payload.positions.some((row: UsdtMirrorPosition) => row.protectionOrders !== undefined || row.protectionIssue)
+                ? { positionControls: 1 } : {}) };
+          }
+          payload = { ...legacyMirror, paused: legacyPaused };
+          response = new Response(null, { status: 200 });
+        }
+        const stale = response.status === 409 && payload.staleControl === true;
+        if (!response.ok && !stale) throw Error(typeof payload.error === 'string' ? payload.error : '本机执行端拒绝连接');
+        if (payload.connected !== true || !Array.isArray(payload.statuses)) throw Error('本机执行端回报无效');
+        if (lifetime.signal.aborted) return;
+        if (command === 'status' && !connectedOnce && payload.executionSafety === USDT_EXECUTION_SAFETY) pending = true;
+        connectedOnce = payload.executionSafety === USDT_EXECUTION_SAFETY;
+        if (command === 'pause' && !connectedOnce) legacyPaused = true;
+        control.current = { atrRejectExit:payload.atrRejectExit, marginRejectExit:payload.marginRejectExit, executionSafety: payload.executionSafety, controlRevision: payload.controlRevision };
+        startedAt = payload.startedAt;
+        const capabilityChanged=supportsGuardPlus!==(payload.guardPlusAdditions===1);
+        supportsGuardPlus=payload.guardPlusAdditions===1;
+        if (supportsFeeMirror !== (payload.feeMirrorSizing === 1)) pending = true;
+        supportsFeeMirror = payload.feeMirrorSizing === 1;
+        if(capabilityChanged)pending=true;
+        if (supportsHandoff !== (payload.handoff?.protocol === 1)) pending = true;
+        supportsHandoff = payload.handoff?.protocol === 1;
+        known = new Set(payload.statuses.filter((row: UsdtFollowStatus) => !['ignored', 'closed'].includes(row.state)).map((row: UsdtFollowStatus) => row.id));
+        awaitingFirstOrder = new Set(payload.statuses.filter((row: UsdtFollowStatus) =>
+          (row.state === 'waiting' || row.state === 'blocked') && !row.orderId && !(row.quantity && row.quantity > 0)
+          && !row.executions?.some(execution => execution.side === 'BUY' && execution.fills.length)
+        ).map((row: UsdtFollowStatus) => row.id));
+        if (command !== 'status' && commandPending.current === pendingCommand) commandPending.current = undefined;
+        const wire = JSON.stringify(payload);
+        if (wire !== lastResponse) {
+          lastResponse = wire;
+          setState({ owner, data: payload as FollowState });
+        }
+        setIssue(stale ? payload.error : syncIssue);
+      } catch (error) {
+        if (lifetime.signal.aborted) return;
+        connectedOnce = false;
+        lastResponse = '';
+        setState(previous => !previous.data.connected ? previous : { owner, data: { ...previous.data, connected: false } });
+        setIssue(error instanceof TypeError || error instanceof DOMException ? '执行端暂时无响应，正在后台重连' :
+          error instanceof Error ? error.message : '正在后台重连本机执行端');
+      } finally {
+        running = false;
+        if (pending && !lifetime.signal.aborted) { pending = false; void tick(); }
+        else pageWorkFinished();
+      }
     };
     wake.current = tick;
     const releaseReloadGuard = guardPageReload(() => running || !!commandPending.current);
-    const interval = setInterval(tick, 2000);
+    const stopHeartbeat = watchExecutorHeartbeat(tick);
     tick();
-    return () => { releaseReloadGuard(); lifetime.abort(); clearInterval(interval); wake.current = undefined; };
+    return () => { releaseReloadGuard(); lifetime.abort(); stopHeartbeat(); wake.current = undefined; };
   }, [owner, token]);
   useEffect(() => { wake.current?.(); }, [campaigns]);
 
-  const connect = useCallback(async (value: string) => {
-    const token = value.trim().toLowerCase();
-    if (!owner || !pairingCode.test(token)) throw Error('请输入本机执行端的 64 位配对码');
+  const savePairing = useCallback(async (value: string) => {
+    if (!owner) throw Error('请先登录');
     const write = ++pairingWrite.current;
     const channel = pairingChannel.current;
     try {
-      await writeFishPreference(key(owner), token);
+      await writeFishPreference(key(owner), value);
     } catch {
       throw Error('浏览器暂时无法保存配对码，请稍后重试。');
     }
     if (write !== pairingWrite.current) return;
     // Ignore a read that started before this transaction committed.
     pairingWrite.current++;
-    setPairing({ owner, token });
+    const manual = value === manuallyDisconnected;
+    try {
+      // Notify tabs without BroadcastChannel and retire the legacy plaintext token.
+      if (manual) localStorage.setItem(key(owner), manuallyDisconnected);
+      else localStorage.removeItem(key(owner));
+    } catch { /* IndexedDB remains authoritative. */ }
+    setPairing({ owner, token: manual ? undefined : value, verified: true, manual });
     if (pairingChannel.current === channel) channel?.postMessage('saved');
   }, [owner]);
+  const connect = useCallback(async (value: string) => {
+    const token = value.trim().toLowerCase();
+    if (!pairingCode.test(token)) throw Error('请输入本机执行端的 64 位配对码');
+    await savePairing(token);
+  }, [savePairing]);
+  const disconnect = useCallback(() => savePairing(manuallyDisconnected), [savePairing]);
   const pause = useCallback(() => {
     commandPending.current = { kind: 'pause', revision: control.current.controlRevision };
     wake.current?.();
@@ -357,7 +393,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     readMirror<UsdtPositionControlResult>({command:'desk-open',request},signal,60_000,true),[readMirror]);
   const deskClose = useCallback((request: UsdtPositionControlRequest, signal: AbortSignal) =>
     readMirror<UsdtPositionControlResult>({command:'desk-close',request},signal,70_000,true),[readMirror]);
-  const data = state.owner === owner ? state.data : disconnected;
+  const data = token && state.owner === owner ? state.data : disconnected;
   useEffect(() => {
     if (!owner || !token || !data.connected || !data.handoff?.authorized || data.handoff.stage !== 'active') return;
     const abort = new AbortController();
@@ -411,6 +447,6 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     return rows;
   }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing, data.handoff?.authorized]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
-  return { ...data, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
+  return { ...data, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, selectManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }

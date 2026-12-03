@@ -10,6 +10,7 @@ import * as db from '@/lib/fish/fishPreferencesDb';
 import * as checkpoints from '@/lib/fish/preEntryPersistence';
 import { emptyPreEntryThreeStage } from '@/lib/fish/preEntryThreeStage';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
+import { FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
 import { writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { BSS_DEF, definitionKey } from '@/lib/deepDig/features';
 
@@ -32,6 +33,9 @@ beforeEach(() => { vi.useFakeTimers(); storage.load.mockReset().mockResolvedValu
 afterEach(() => { cleanup(); vi.clearAllTimers(); vi.useRealTimers(); });
 const flush = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 it('screens from the normal capture entry point before the history opens and waits for verified account settings', async () => {
+  vi.setSystemTime(T);
+  writePersistedStateRaw('sim_priority_' + FISH_CAPTURE_BLACKLIST_KEY, '[]');
+  vi.spyOn(preferences, 'ensureCaptureBlacklistReady').mockResolvedValue(undefined);
   vi.stubGlobal('indexedDB', {});
   vi.spyOn(db, 'readFishPreferences').mockImplementation(async keys => keys.map(() => undefined));
   vi.spyOn(db, 'readFishPreferenceEntries').mockResolvedValue([]);

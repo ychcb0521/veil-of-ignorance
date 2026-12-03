@@ -16,8 +16,10 @@ vi.mock('../useFishAccountSettings', () => ({
   ensureCaptureBlacklistReady: vi.fn(async () => {}),
 }));
 const pairing = vi.hoisted(() => 'a'.repeat(64));
+let savedPairing: string;
 vi.mock('@/lib/fish/fishPreferencesDb', async original => ({ ...await original<typeof import('@/lib/fish/fishPreferencesDb')>(),
-  readFishPreferences: vi.fn(async () => [pairing]) }));
+  readFishPreferences: vi.fn(async () => [savedPairing]),
+  writeFishPreference: vi.fn(async (_key: string, value: string) => { savedPairing = value; }) }));
 const T = Date.UTC(2026,10,22,12,30);
 let commands: {url:string;command:string;campaigns:unknown[]}[];
 let known: {id:string;symbol:string;state:string}[];
@@ -37,7 +39,8 @@ function admission(capturedAt:number|undefined=T, admittedAt=T) {
 
 beforeEach(() => {
   vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(T);
-  commands=[];known=[];
+  commands=[];known=[];savedPairing=pairing;
+  localStorage.removeItem('veil.usdt-follow-pairing.v1:fixture');
   localStorage.setItem('sim_fixture_fish-capture-blacklist.v1', '[]');
   // jsdom lacks AbortSignal.any; transport is mocked, so the lifetime signal is sufficient here.
   vi.stubGlobal('AbortSignal',{any:(signals:AbortSignal[])=>signals[0],timeout:()=>new AbortController().signal});
@@ -49,6 +52,67 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup();vi.unstubAllGlobals();vi.useRealTimers(); });
 const sync=()=>commands.filter(command=>command.command==='sync');
+
+it('confirms liveness with a read-only probe when a sync loses its response', async () => {
+  const {tracking} = admission();
+  const view = renderHook(() => useUsdtFollow('fixture',tracking));
+  await waitFor(() => expect(sync().length).toBeGreaterThan(0));
+  const transport = vi.mocked(fetch);
+  transport.mockRejectedValueOnce(new DOMException('timeout','TimeoutError'));
+  const start = transport.mock.calls.length;
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(transport.mock.calls.slice(start).map(([,init]) => JSON.parse(String(init?.body)).command)).toEqual(['sync','status']);
+  expect(view.result.current).toMatchObject({paired:true,connected:true});
+  expect(view.result.current.issue).toContain('同步待核对');
+});
+
+it('keeps trying in a hidden page, verifies recovery and drops expired entries', async () => {
+  let pulse: () => void;
+  class Heartbeat {
+    onmessage = () => {};
+    postMessage() { pulse = () => this.onmessage(); }
+    terminate() {}
+  }
+  vi.stubGlobal('Worker', Heartbeat);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  try {
+    const {tracking} = admission();
+    const view = renderHook(() => useUsdtFollow('fixture',tracking));
+    await waitFor(() => expect(sync().length).toBeGreaterThan(0));
+    const transport = vi.mocked(fetch);
+    const offline = () => Promise.reject(TypeError('offline'));
+    for (let i = 0; i < 4; i++) transport.mockImplementationOnce(offline);
+    await act(async () => pulse());
+    expect(view.result.current).toMatchObject({paired:true,connected:false});
+    await act(async () => pulse());
+    expect(view.result.current.connected).toBe(false);
+    vi.setSystemTime(T + USDT_ENTRY_MAX_AGE_MS + 1);
+    const start = commands.length;
+    await act(async () => pulse());
+    expect(commands.slice(start).map(row => row.command)).toEqual(['status','sync']);
+    expect(sync().at(-1)?.campaigns).toEqual([]);
+    expect(view.result.current).toMatchObject({paired:true,connected:true,issue:''});
+  } finally { hidden.mockRestore(); }
+});
+
+it('persists an explicit disconnect across wakeups and remounts until the user connects again', async () => {
+  const {tracking} = admission();
+  const mount = () => renderHook(() => useUsdtFollow('fixture', tracking));
+  const first = mount();
+  await waitFor(() => expect(first.result.current.connected).toBe(true));
+  localStorage.setItem('veil.usdt-follow-pairing.v1:fixture',pairing);
+  await act(() => first.result.current.disconnect());
+  expect(first.result.current).toMatchObject({paired:false,connected:false,manuallyDisconnected:true});
+  const count = commands.length;
+  first.unmount();
+  const next = mount();
+  await waitFor(() => expect(next.result.current.manuallyDisconnected).toBe(true));
+  await act(async () => { window.dispatchEvent(new Event('pageshow')); window.dispatchEvent(new Event('online')); });
+  expect(commands).toHaveLength(count);
+  await act(() => next.result.current.connect(pairing));
+  await waitFor(() => expect(next.result.current.connected).toBe(true));
+  expect(commands[count].command).toBe('status');
+});
 
 it('sends a fresh calibrated admission to the safe executor endpoint with its original capture time',async () => {
   const {tracking,id}=admission();renderHook(()=>useUsdtFollow('fixture',tracking));

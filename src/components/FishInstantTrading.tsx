@@ -156,7 +156,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
     : capturing ? { label: '捕捞中', icon: Pickaxe } : { label: '等待中', icon: Clock3 };
   const followStatus = follow?.connected
     ? follow.paused ? '开仓已暂停' : verifiedExecutor ? '已连接' : '待更新'
-    : follow?.issue ? '未连通' : '连接中';
+    : follow?.manuallyDisconnected ? '已手动断开' : follow?.issue ? '后台重连中' : '连接中';
   const screeningIssue = state.preEntry?.automaticError || automatic?.attemptIssue;
   return <FishQualityModule title="即时交易" icon={Zap} testId="quality-instant-controls" defaultOpen subsection={<div className={fishRail + ' mt-2 space-y-1'}>
     {children}{follow && <FishUsdtPositions key={follow.owner} follow={follow} live={live}
@@ -230,7 +230,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
           {follow && <div className="mt-1 border-t pt-1">
             <button type="button" className={settingsItem} onClick={() => { setPairCode(''); setPairIssue(''); setSettingsView('live'); }}>
               <Zap aria-hidden className="size-3.5 shrink-0 text-muted-foreground"/>币安 U 本位
-              {follow.paired && <span className="ml-auto text-[11px] text-muted-foreground">{followStatus}</span>}
+              {(follow.paired || follow.manuallyDisconnected) && <span className="ml-auto text-[11px] text-muted-foreground">{followStatus}</span>}
               <ChevronRight aria-hidden className={`size-3.5 text-muted-foreground ${follow.paired ? '' : 'ml-auto'}`}/>
             </button>
           </div>}
@@ -256,13 +256,13 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
             <h3 className="text-sm font-semibold">币安 U 本位实盘</h3>
             <span role="status" className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
               <span aria-hidden className={`size-1.5 rounded-full ${follow.connected && verifiedExecutor && !follow.paused ? 'bg-emerald-500' : 'bg-amber-500'}`}/>
-              {follow.paired || follow.connected ? followStatus : '未配对'}
+              {follow.paired || follow.connected || follow.manuallyDisconnected ? followStatus : '未配对'}
             </span>
           </div>
           {follow.connected && (follow.paused || !verifiedExecutor) && <p role="status" className="px-2.5 py-2 leading-5 text-muted-foreground">
             {follow.paused ? '开仓和加仓已暂停，已有仓位继续减仓和平仓。' : '请更新本机执行端。开仓和加仓暂缓，已有仓位可继续减仓和平仓。'}
           </p>}
-          {!follow.connected && follow.issue && <p role="status" className="break-words px-2.5 py-2 leading-5 text-destructive">{follow.issue}</p>}
+          {follow.paired && follow.issue && <p role="status" className="break-words px-2.5 py-2 leading-5 text-destructive">{follow.issue}</p>}
           <button type="button" onClick={() => setSettingsView('missed')} className={settingsItem}>
             <Clock3 aria-hidden className="size-3.5 text-muted-foreground"/>最近未触发实盘<ChevronRight aria-hidden className={detailArrow}/>
           </button>
@@ -283,6 +283,14 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
                   onChange={event => setPairCode(event.target.value)} className="min-w-0 flex-1 rounded border bg-background px-2 py-1.5"/>
                 <button type="submit" disabled={!pairCode || pairSaving} className="rounded border px-2 py-1.5 disabled:opacity-40">{pairSaving ? '保存中…' : '连接'}</button>
               </form>
+              {follow.paired && <button type="button" disabled={pairSaving} className="rounded border px-2 py-1"
+                title="停止本机网页自动重连；再次连接需输入配对码。Windows 执行器继续运行。"
+                onClick={async () => {
+                  setPairSaving(true); setPairIssue('');
+                  try { await follow.disconnect(); setPairCode(''); }
+                  catch (error) { setPairIssue(error instanceof Error ? error.message : '断开失败'); }
+                  finally { setPairSaving(false); }
+                }}>断开本机连接</button>}
               {pairIssue && <p role="alert" className="text-destructive">{pairIssue}</p>}
             </div>
           </details>
