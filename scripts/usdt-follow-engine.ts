@@ -562,6 +562,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       Object.assign(stop,{price:trigger,phase,workingType,venueCampaignId});
       write(row);
     }
+    if (stop.replacement && !stop.replacement.bridge) {
+      stop.replacement.bridge = randomUUID();
+      write(row);
+    }
     const transition = phase === 'mirror' ? row.status.mirrorTransitions?.at(-1) : undefined;
     const addition = phase === 'addition' ? additions.at(-1)?.[1] : undefined;
     const confirm = (proof:{at:number;algoId:string;clientAlgoId:string}) => {
@@ -603,6 +607,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       write(row);
       return;
     }
+    if (result === 'retry-formal') { stop.id = randomUUID(); write(row); }
+    if (result === 'retry-bridge' && stop.replacement) { stop.replacement.bridge = randomUUID(); write(row); }
     if (result === 'replace') { rotate(); write(row); }
     throw Error('交易所止损尚未确认，正在核对，暂停加仓');
   }

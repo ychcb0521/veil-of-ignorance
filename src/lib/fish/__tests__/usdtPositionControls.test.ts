@@ -17,8 +17,8 @@ const symbol = 'BEATUSDT';
 const openedAt = now - 50_000;
 const market = { symbol, step: '1', marketStep: '1', priceTick: '0.00001', min: 1, max: 100_000, minNotional: 5 };
 
-function venue({ short = false } = {}) {
-  const positionSide = short ? 'SHORT' : 'BOTH';
+function venue({ short = false, hedge = false } = {}) {
+  const positionSide = short ? 'SHORT' : hedge ? 'LONG' : 'BOTH';
   const actual: UsdtLiveCampaign = {
     symbol, positionSide, openedAt, direction: short ? 'short' : 'long', asset: 'USDT', quantity: '100',
     fills: [{ id: '101', orderId: '201', at: openedAt, price: '0.08', action: 'open', side: short ? 'SELL' : 'BUY',
@@ -81,19 +81,94 @@ it('exchanges close-all stops with continuous coverage and retains unrelated pro
     const other=v.command({kind:'protect',tp:.095,sl:null,fraction:.5});
     await v.controls.execute(other,true,'CONTRACT_PRICE');
     const before=v.request.mock.calls.length;
-    const proof=vi.fn(() => expect(v.request.mock.calls.slice(before).some(([m])=>m==='DELETE')).toBe(false));
+    const proof=vi.fn(() => expect([...v.conditional.values()].filter(o=>o.orderType==='STOP_MARKET')).toHaveLength(2));
     await expect(v.controls.guardFollowPosition(next,v.actual,.065,'CONTRACT_PRICE',{previous:[first],bridge},true,proof)).resolves.toBe('covered');
     expect(proof).toHaveBeenCalledWith({at:now,algoId:expect.any(String),clientAlgoId:expect.any(String)});
     const writes=v.request.mock.calls.slice(before).filter(([m])=>m!=='GET');
-    expect(writes.map(([m])=>m)).toEqual(['POST','DELETE']);
-    expect(writes[0][2]).toMatchObject({closePosition:'true',triggerPrice:'0.065'});
+    expect(writes.map(([m])=>m)).toEqual(['POST','DELETE','POST','DELETE']);
+    expect(writes[0][2]).toMatchObject({quantity:'100', reduceOnly:'true', triggerPrice:'0.065'});
+    expect(writes[2][2]).toMatchObject({closePosition:'true',triggerPrice:'0.065'});
     expect([...v.conditional.values()].map(o=>o.orderType).sort()).toEqual(['STOP_MARKET','TAKE_PROFIT_MARKET']);
     await expect(v.controls.guardFollowPosition(next,v.actual,.065,'CONTRACT_PRICE',{previous:[first],bridge})).resolves.toBe('covered');
-    expect(v.request.mock.calls.slice(before).filter(([m])=>m!=='GET')).toHaveLength(2);
+    expect(v.request.mock.calls.slice(before).filter(([m])=>m!=='GET')).toHaveLength(4);
   } finally {v.store.close();}
 });
 
-it('keeps the prior stop and resumes the same full-position stop after an ambiguous exchange response',async()=>{
+it.each([false,true])('prepares the exact exchange remainder before replacing a close-all stop (hedge=%s)',async hedge=>{
+  const v=venue({hedge});
+  try {
+    const old=randomUUID(), next=randomUUID(), bridge=randomUUID();
+    await v.controls.guardFollowPosition(old,v.actual,.02457,'CONTRACT_PRICE');
+    v.actual.quantity=v.raw.positionAmt='42';
+    const original=v.request.getMockImplementation()!;
+    v.request.mockImplementation(async(m,path,p={})=>{
+      if (m==='POST' && p.closePosition==='true' && [...v.conditional.values()].some(o=>o.closePosition===true))
+        throw new UsdtApiError(400,-4130);
+      const result=await original(m,path,p);
+      if (m==='DELETE') expect([...v.conditional.values()].some(o=>o.triggerPrice==='0.02458' &&
+        (o.closePosition===true || o.quantity==='42' && (hedge ? o.positionSide==='LONG' && o.side==='SELL' : o.reduceOnly===true)))).toBe(true);
+      return result;
+    });
+    const changes=v.request.mock.calls.length;
+    await expect(v.controls.guardFollowPosition(next,v.actual,.02458,'CONTRACT_PRICE',{previous:[old],bridge})).resolves.toBe('covered');
+    const writes=v.request.mock.calls.slice(changes).filter(([method])=>method!=='GET');
+    expect(writes.map(([method])=>method)).toEqual(['POST','DELETE','POST','DELETE']);
+    expect(writes[0][2]).toMatchObject({quantity:'42',side:'SELL',positionSide:hedge?'LONG':'BOTH',triggerPrice:'0.02458'});
+    expect(writes[0][2]?.reduceOnly).toBe(hedge ? undefined : 'true');
+    expect([...v.conditional.values()]).toEqual([expect.objectContaining({closePosition:true,triggerPrice:'0.02458'})]);
+  } finally {v.store.close();}
+});
+
+it.each(['bridge','formal'] as const)('keeps verified coverage after an explicit %s order refusal',async rejected=>{
+  const v=venue();
+  try {
+    const old=randomUUID(),next=randomUUID(),bridge=randomUUID();
+    await v.controls.guardFollowPosition(old,v.actual,.07,'CONTRACT_PRICE');
+    const original=v.request.getMockImplementation()!;
+    v.request.mockImplementation(async(m,path,p={})=>{
+      if(m==='POST' && p.triggerPrice==='0.075' && (p.closePosition==='true')===(rejected==='formal')) throw new UsdtApiError(400,-4130);
+      return original(m,path,p);
+    });
+    const swap=()=>v.controls.guardFollowPosition(next,v.actual,.075,'CONTRACT_PRICE',{previous:[old],bridge});
+    await expect(swap()).resolves.toBe('pending');
+    await expect(swap()).resolves.toBe('pending');
+    expect([...v.conditional.values()]).toEqual([expect.objectContaining(rejected==='bridge' ?
+      {closePosition:true,triggerPrice:'0.07'} : {closePosition:false,quantity:'100',triggerPrice:'0.075'})]);
+    expect(v.request.mock.calls.filter(([m,p])=>m==='POST' && p.endsWith('/order'))).toHaveLength(0);
+  } finally {v.store.close();}
+});
+
+it('leaves the old stop active when the bridge response is lost or the position has changed',async()=>{
+  const v=venue();
+  try {
+    const old=randomUUID(), next=randomUUID(), bridge=randomUUID();
+    await v.controls.guardFollowPosition(old,v.actual,.07,'CONTRACT_PRICE');
+    const original=v.request.getMockImplementation()!;
+    let bridgeClient:string|undefined,hidden=true;
+    v.request.mockImplementation(async(m,path,p={})=>{
+      if(m==='POST' && p.quantity==='100' && p.type==='STOP_MARKET') {
+        bridgeClient=p.clientAlgoId;
+        await original(m,path,p);
+        throw new TypeError('lost bridge response');
+      }
+      if(hidden && bridgeClient && m==='GET') {
+        if(p.clientAlgoId===bridgeClient) throw new UsdtApiError(400,-2013);
+        if(path.endsWith('/openAlgoOrders')) return [...v.conditional.values()].filter(o=>o.clientAlgoId!==bridgeClient);
+      }
+      if(!hidden && m==='GET' && p.clientAlgoId && p.clientAlgoId!==bridgeClient) v.raw.positionAmt='85';
+      return original(m,path,p);
+    });
+    const swap=()=>v.controls.guardFollowPosition(next,v.actual,.075,'CONTRACT_PRICE',{previous:[old],bridge});
+    await expect(swap()).rejects.toThrow();
+    expect(v.request.mock.calls.filter(([m])=>m==='DELETE')).toHaveLength(0);
+    hidden=false;
+    await expect(swap()).rejects.toThrow('仓位已变化');
+    expect(v.request.mock.calls.filter(([m])=>m==='DELETE')).toHaveLength(0);
+    expect(v.request.mock.calls.filter(([m,,p])=>m==='POST' && p?.clientAlgoId===bridgeClient)).toHaveLength(1);
+  } finally {v.store.close();}
+});
+
+it('keeps the verified quantity stop and resumes the same full-position stop after an ambiguous exchange response',async()=>{
   const v=venue();
   try {
     const old=randomUUID(), next=randomUUID(), bridge=randomUUID();
@@ -115,7 +190,8 @@ it('keeps the prior stop and resumes the same full-position stop after an ambigu
     });
     const swap=()=>v.controls.guardFollowPosition(next,v.actual,.075,'CONTRACT_PRICE',{previous:[old],bridge});
     await expect(swap()).resolves.toBe('pending');
-    expect(v.request.mock.calls.filter(([m])=>m==='DELETE')).toHaveLength(0);
+    expect(v.request.mock.calls.filter(([m])=>m==='DELETE')).toHaveLength(1);
+    expect([...v.conditional.values()]).toContainEqual(expect.objectContaining({closePosition:false,quantity:'100',triggerPrice:'0.075'}));
     hidden=false;
     await expect(swap()).resolves.toBe('covered');
     expect(v.request.mock.calls.filter(([m,,p])=>m==='POST' && p?.clientAlgoId===newStopId)).toHaveLength(1);
@@ -137,7 +213,7 @@ it('keeps the original protection on explicit rejection or if the new full stop 
       const swap=v.controls.guardFollowPosition(next,v.actual,.075,'CONTRACT_PRICE',{previous:[old]},true,proof=>{
         if (!reject) v.conditional.delete(proof.algoId);
       });
-      if (reject) await expect(swap).resolves.toBe('exit');
+      if (reject) await expect(swap).resolves.toBe('pending');
       else await expect(swap).rejects.toThrow('保留原保护');
       expect(v.request.mock.calls.filter(([m])=>m==='DELETE')).toHaveLength(0);
       expect([...v.conditional.values()]).toEqual([expect.objectContaining({triggerPrice:'0.07',closePosition:true})]);
