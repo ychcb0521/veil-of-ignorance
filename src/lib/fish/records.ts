@@ -144,7 +144,7 @@ export function fishSourceLabel(a: Partial<FishSnapshot> | undefined): string {
   const metric = savedFishMetric(a);
   const average = metric ? /^avg_(.+?)(?:_(\d+))?$/.exec(metric) : null;
   const normalize = (name: string) => name.replace(/[-_\s]/g, '').toLowerCase();
-  const aliases = state ? ['state'] : id === 'drift-speed-z' ? ['az', 'a'] : id === 'drift-speed' ? ['a'] : id === 'seller-control' ? ['bc'] : [];
+  const aliases = state ? ['state'] : id === 'adx-signed-return-v1' ? ['ADX_SIGNED_RETURN'] : id === 'drift-speed-z' ? ['az', 'a'] : id === 'drift-speed' ? ['a'] : id === 'seller-control' ? ['bc'] : [];
   const raw = !!metric && [id, short, ...aliases].some(name=>name && normalize(name)===normalize(metric));
   const label = average ? `${short}·avg${average[2]?.replace(/\d/g, d => '₀₁₂₃₄₅₆₇₈₉'[Number(d)]) ?? ''}`
     : raw ? `${short} 原值` : metric ? `${short} [${metric}]` : state ? 'S（序列不详）' : short;

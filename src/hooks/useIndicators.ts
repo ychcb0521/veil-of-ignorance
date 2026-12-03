@@ -8,6 +8,7 @@ import {
   Stochastic, StochasticRSI, WilliamsR, MFI, OBV, VWAP, ROC,
   TRIX, ForceIndex, IchimokuCloud, PSAR, KeltnerChannels,
 } from 'technicalindicators';
+import { signedAdx } from '@/lib/signedAdx';
 import type { KlineData } from './useBinanceData';
 
 // ===== Output types =====
@@ -428,6 +429,7 @@ export const INDICATOR_PRESETS: {
   { type: 'RSI',  label: '相对强弱指标 (RSI)',     defaultPeriod: 14, isOverlay: false, color: '#F59E0B' },
   { type: 'MACD', label: 'MACD',                   defaultPeriod: 12, isOverlay: false, color: '#10B981' },
   { type: 'ATR',  label: '真实波动幅度 (ATR)',     defaultPeriod: 14, isOverlay: false, color: '#EF4444' },
+  { type: 'ADX_SIGNED_RETURN', label: 'ADX-自制', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
   { type: 'ADX',  label: '平均趋向指数 (ADX)',     defaultPeriod: 14, isOverlay: false, color: '#FB923C' },
   { type: 'CCI',  label: '顺势指标 (CCI)',         defaultPeriod: 20, isOverlay: false, color: '#94A3B8' },
   { type: 'STOCH', label: '随机指数 (KDJ)',        defaultPeriod: 14, isOverlay: false, color: '#A855F7' },
@@ -502,6 +504,10 @@ export function calculateIndicator(type: string, data: KlineData[], period: numb
       case 'RSI': return { kind: 'line', data: calcRSI(data, period) };
       case 'MACD': return { kind: 'macd', data: calcMACD(data, period) };
       case 'ATR': return { kind: 'line', data: calcATR(data, period) };
+      case 'ADX_SIGNED_RETURN': {
+        const scores = signedAdx(data.map(b => b.high), data.map(b => b.low), data.map(b => b.close), period, 10);
+        return { kind: 'line', data: data.flatMap((b, i) => Number.isFinite(scores[i]) ? [{time:b.time, value:scores[i]}] : []) };
+      }
       case 'ADX': return { kind: 'dmi', data: calcADX(data, period) };
       case 'CCI': return { kind: 'line', data: calcCCI(data, period) };
       case 'STOCH': return { kind: 'stoch', data: calcStochastic(data, period) };

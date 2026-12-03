@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { FishAlgorithmCard, type FishCard } from '@/components/FishAlgorithmCard';
 afterEach(cleanup);
-import { BTC_FREE_FEATURES, CBI2_DEF } from '@/lib/deepDig/features';
+import { BTC_FREE_FEATURES, CBI2_DEF, ADX_DEF, SIGNED_ADX_DEF } from '@/lib/deepDig/features';
 
 it('changes the visible indicator tag with the selected subtype and resolves the result alias', () => {
   const def={...CBI2_DEF,formula:'CBI2=C\navg_CBI2=avg(CBI2,24)\navg_CBI2_2=avg(CBI2,12)\navg_CBI2_3=avg(CBI2,6)'};
@@ -58,4 +58,20 @@ it('hides no-BTC choices but keeps the exact selection and threshold on a saved 
   const avg = Array.from(select.options).find(option=>option.label==='CBI-2·avg')!;
   fireEvent.change(select,{target:{value:avg.value}});
   expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({featureId:ordinary.id,pref:expect.objectContaining({statistic:'avg_CBI2'})}));
+});
+
+it('selects signed ADX with its own period, weight and average in the fishing dropdown', () => {
+  function Harness() {
+    const [card,setCard]=useState<FishCard>({id:'first',featureId:ADX_DEF.id,enabled:true,pref:{statistic:'ADX',direction:'>',threshold:'0',constraints:[]}});
+    return <FishAlgorithmCard card={card} defs={[ADX_DEF, SIGNED_ADX_DEF]} locked={false} index={1} onChange={setCard} onDelete={vi.fn()}/>;
+  }
+  render(<Harness/>);
+  const select = screen.getByLabelText('捕捞算法') as HTMLSelectElement;
+  const options = Array.from(select.options).filter(o => o.label.startsWith('ADX-自制'));
+  expect(options.map(o=>o.label)).toEqual(['ADX-自制','ADX-自制·avg','ADX-自制·avg₂']);
+  for (const option of options) expect(option).toBeEnabled();
+  fireEvent.change(select,{target:{value:options[2].value}});
+  expect(screen.getByLabelText('捕捞统计量')).toHaveValue('avg_ADX_SIGNED_RETURN_2');
+  expect(screen.getByLabelText(/ADX-自制 周期（根）/)).toHaveAttribute('placeholder','14');
+  expect(screen.getByLabelText(/涨跌幅权重/)).toHaveAttribute('placeholder','10');
 });

@@ -1,3 +1,4 @@
+import { signedAdx } from '@/lib/signedAdx';
 import { CDA_HOURLY_CHART_ID } from '@/lib/cdaPeriods';
 import { researchAverageHours, supportsAverageWindow } from '@/lib/researchIndicators';
 import { isTuringCupSymbol } from '@/lib/turingCupSymbol';
@@ -737,29 +738,7 @@ export function registerCustomIndicators() {
       },
       calc: (bars, indicator) => {
         const [period = 14, weight = 10, hours = AVG_DEFAULT_HOURS] = indicator.calcParams;
-        let positive = 0, negative = 0, direction = 0;
-        const raw = Float64Array.from(bars, (bar, i) => {
-          if (!i) return NaN;
-          const up = bar.high - bars[i - 1].high;
-          const down = bars[i - 1].low - bar.low;
-          // Both DI values share the same TR divisor, which cancels in signed DX.
-          if (i > period) {
-            positive -= positive / period;
-            negative -= negative / period;
-          }
-          if (up > 0 && up > down) positive += up;
-          if (down > 0 && down > up) negative += down;
-          if (i < period) return NaN;
-          const total = positive + negative;
-          const dx = total > 0 ? 100 * (positive - negative) / total : 0;
-          const firstScore = 2 * period - 1;
-          if (i <= firstScore) direction += dx / period;
-          else direction += (dx - direction) / period;
-          if (i < firstScore) return NaN;
-          const base = bars[i - period].close;
-          if (!(base > 0)) return NaN;
-          return direction + weight * 100 * (bar.close / base - 1);
-        });
+        const raw = signedAdx(highs(bars), lows(bars), closes(bars), period, weight);
         let values: Float64Array = raw;
         if (kind !== 'raw') {
           const intervalMs = inferIntervalMs(bars.map(bar => ({ time: bar.timestamp }))) ?? DSP_BASE_INTERVAL_MS;

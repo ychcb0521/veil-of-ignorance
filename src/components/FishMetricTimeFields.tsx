@@ -61,6 +61,17 @@ export function FishMetricTimeFields({ label, metric, definition, snapshot, time
         }}/>
       根
     </label>}
+    {barPeriod?.returnWeight !== undefined && <label className="inline-flex items-center gap-1">
+      涨跌幅权重
+      <input aria-label={`${label} 涨跌幅权重`} type="number" min="0" step="any" disabled={disabled}
+        value={time?.returnWeight ?? ''} placeholder={String(barPeriod.returnWeight)} className={field + ' w-24 font-mono tabular-nums'}
+        onChange={event => {
+          const updated = { ...time };
+          if (event.target.value) updated.returnWeight = event.target.value;
+          else delete updated.returnWeight;
+          onChange(updated);
+        }}/>
+    </label>}
     {hours.map(key => {
       const name = key === 'window' ? '均值窗口' : key === 'avgh' ? '公式回看' : '半衰期';
       const value = time?.[key] ?? '';

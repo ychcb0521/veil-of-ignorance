@@ -1,6 +1,8 @@
+import { signedAdx } from '@/lib/signedAdx';
+import { displayAverage } from '@/lib/avgHighlight';
 import { expect, it } from 'vitest';
 import { ADX } from 'technicalindicators';
-import { ADX_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
+import { ADX_DEF, SIGNED_ADX_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
 import { compileFishProgram, evaluateFishProgram } from '../algorithm';
 import { qualityMetricPlan } from '../quality';
 import { additionMetricTime, withMetricSnapshotTime } from '../qualityAdditionMetric';
@@ -39,5 +41,44 @@ it.each([['5m', 14, 300000], ['1h', 7, 3600000]] as const)('restores and execute
     const values = evaluateFishProgram(gap,plan).value;
     expect(values.slice(60,60+2*period).every(Number.isNaN)).toBe(true);
     expect(Number.isFinite(values[60+2*period])).toBe(true);
+  }
+});
+
+it('offers all three signed ADX series and restores their executable settings across algorithm selectors', () => {
+  const defs = mergeFeatureDefs([]).filter(d => d.id === ADX_DEF.id || d.id === SIGNED_ADX_DEF.id);
+  const core = 'ADX_SIGNED_RETURN';
+  const metrics = [core, 'avg_' + core, 'avg_' + core + '_2'];
+  expect(defs.map(d => d.id)).toEqual([ADX_DEF.id, SIGNED_ADX_DEF.id]);
+  for (const original of [true,false]) {
+    const choices = qualityFilterMenuChoices(defs, original).filter(c => c.featureId === SIGNED_ADX_DEF.id);
+    expect(choices.map(c => c.metric)).toEqual(metrics);
+  }
+  const bars = Array.from({length:100}, (_, i) => {
+    const close = 110 + 7 * Math.cos(i / 4);
+    return {openTime:i * 3600000, open:close, high:close+1, low:close-1, close, volume:1, quoteVolume:close,
+      takerBuyVolume:null, takerBuyQuoteVolume:null, refClose:null};
+  });
+  const raw = signedAdx(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, 2.5);
+  for (const [i, metric] of metrics.entries()) {
+    const key = SIGNED_ADX_DEF.id + ':' + metric;
+    const time = {interval:'1h' as const, adxBars:'3', returnWeight:'2.5', ...(i ? {window:'8'} : {})};
+    const buy = makeQualityBuyFilter(key,'>',0,true,defs);
+    const frozenBase = JSON.stringify(buy.snapshot);
+    const snapshots = [buy, makeQualitySellPlan(key,'<',0,defs), makeQualitySignalMetrics([key],defs)[0]]
+      .map(f => withMetricSnapshotTime(f,time).snapshot);
+    snapshots.push(parseHoldingVetoDraft([{choice:key,direction:'<',threshold:'0',enabled:true,time}],defs)[0].snapshot!);
+    const expected = i === 0 ? raw : displayAverage(raw, 8, i === 1 ? 'avg' : 'avg2', 60);
+    for (const snapshot of snapshots) {
+      const restored = JSON.parse(JSON.stringify(snapshot));
+      expect(additionMetricTime(restored)).toEqual(time);
+      const {plan} = qualityMetricPlan(restored, metric);
+      expect(plan.step).toBe(3600000);
+      const values = evaluateFishProgram(bars,plan).value;
+      expect(Array.from(values)).toEqual(Array.from(expected));
+    }
+    expect(JSON.stringify(buy.snapshot)).toBe(frozenBase);
+    const zero = withMetricSnapshotTime(buy, {returnWeight:'0'});
+    expect(additionMetricTime(zero.snapshot)).toEqual({returnWeight:'0'});
+    expect(withMetricSnapshotTime(zero, {}).snapshot.definitionKey).toBe(buy.snapshot.definitionKey);
   }
 });

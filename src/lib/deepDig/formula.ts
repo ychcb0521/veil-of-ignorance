@@ -12,6 +12,7 @@
  *   - 算不出来（除以 0、ln 负数、序列开头没有前一根……）记为「空」：空参与运算结果还是空，nz() 可以把空换成 0。
  */
 
+import { signedAdx } from '../signedAdx';
 import { ADX } from 'technicalindicators';
 import { computeCtbaSeries } from '@/lib/ctba';
 import { computeMbi } from '@/lib/mbi';
@@ -69,6 +70,7 @@ const ORIGINAL_FUNCTIONS: readonly FunctionSpec[] = [
   { name: 'msum', min: 2, max: 2, usage: 'msum(x, n)', help: '最近 n 根（含当根）的和：空值跳过，一个都没有记空（sum 要求 n 根都有值）' },
   { name: 'beta', min: 3, max: 3, usage: 'beta(y, x, h)', help: '过去 h 小时（含当根）y 对 x 的回归斜率：两个都有值的根才算，少于 2 根记空' },
   { name: 'clip', min: 3, max: 3, usage: 'clip(x, lo, hi)', help: '截断到 lo ~ hi' },
+  { name: 'signed_adx', min: 5, max: 5, usage: 'signed_adx(H, L, C, n, weight)', help: 'ADX-自制。带符号的 Wilder 方向分加上 n 根收盘涨跌幅（百分数）乘以权重。' },
   { name: 'adx', min: 4, max: 4, usage: 'adx(H, L, C, n)', help: 'Wilder 平均趋向指数，周期以 K 线根数计算。' },
   { name: 'atr', min: 4, max: 4, usage: 'atr(H, L, C, n)', help: '平均真实波幅：真实波幅 = max(H − L, |H − 前收|, |L − 前收|)，Wilder 平滑 n 根（前 n 根的平均起算，不满 n 根记空）' },
   { name: 'avg', min: 2, max: 2, usage: 'avg(x, h)', help: '过去 h 小时的平均（含当根；h 可写 avgh = 上面选的平均时长）：按 K 线周期换算成根数，周期变了时长不变；x 为空的那根跳过；开头不满 h 小时的用已有的' },
@@ -181,7 +183,7 @@ export function programHistoryBars(program: Program, params: Record<string, numb
     else if (n.name === 'prev') extra = arg(1, 1);
     else if (n.name === 'ago') extra = barsForHours(arg(1), barMinutes);
     else if (n.name === 'beta') extra = barsForHours(arg(2), barMinutes) - 1;
-    else if (n.name === 'adx') extra = 2 * arg(3) - 1;
+    else if (n.name === 'adx' || n.name === 'signed_adx') extra = 2 * arg(3) - 1;
     else if (n.name === 'atr') extra = arg(3);
     else if (n.name === 'ctba') extra = Math.max(arg(7), 5*arg(9),arg(10)) + 1;
     else if (n.name === 'mbiz' || n.name === 'mbiz2') extra = 5 * arg(1);
@@ -823,6 +825,13 @@ function call(name: string, args: Value[], line: number, barMinutes: number, res
       if (!Number.isInteger(n) || n < 1) throw new FormulaError('wsum 的根数要是正整数', line);
       if (!isSeries(x)) { let t = 0; for (let j = 0; j < n; j++) t += 2 ** (-j / h); return x * t; }
       return wsumBars(x, h, n, resume);
+    }
+    case 'signed_adx': {
+      const period = scalarArg(args[3], name, '根数', line);
+      const weight = scalarArg(args[4], name, '涨跌幅权重', line);
+      if (!Number.isSafeInteger(period) || period < 1) throw new FormulaError('ADX-自制的周期须为正整数', line);
+      if (weight < 0) throw new FormulaError('ADX-自制的涨跌幅权重须为非负数', line);
+      return isSeries(x) && isSeries(y) && isSeries(z) ? signedAdx(x, y, z, period, weight) : NaN;
     }
     case 'adx': {
       const period = scalarArg(args[3], 'adx', '根数', line);
