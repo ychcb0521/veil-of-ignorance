@@ -20,7 +20,7 @@ import { ReplayDeskPanels, useReplayDeskVisibility } from "@/components/ReplayDe
 import { OrderPanel } from "@/components/OrderPanel";
 import { PositionPanel } from "@/components/PositionPanel";
 import { TradingDeskActionPanel, type DeskMode } from "@/components/TradingDeskActionPanel";
-import { PositionMarketPreview, usePositionMarketPreview, type PositionChartPreview } from "@/components/PositionMarketPreview";
+import { createPositionChartPreview, PositionMarketPreview, usePositionMarketPreview, type PositionChartPreview } from "@/components/PositionMarketPreview";
 import { SymbolSelector } from "@/components/SymbolSelector";
 import { AccountInfo } from "@/components/AccountInfo";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -1862,14 +1862,14 @@ const Index = () => {
     replayDefaultBlocked.current = true;
     const target = timeMode === 'isolated' ? coinTimelines[symbol] : activeCoinState;
     const targetTime = target && target.status !== 'stopped' && target.time > 0 ? target.time : 0;
-    const replayTime = livePositionKey ? 0 : targetTime || (activeCoinState.status !== 'stopped' ? effectiveSimTime : 0);
+    const replayTime = targetTime || (activeCoinState.status !== 'stopped' ? effectiveSimTime : 0);
     setReplayDeskExpanded(true);
     if (instantPositionId) {
       selectInstantClosePosition(instantPositionId);
       setInstantCloseOpen(true);
     }
     setDeskMode(livePositionKey ? "live" : "simulation");
-    setPositionPreview({ symbol, source, livePositionKey, at: replayTime || Date.now(), live: !replayTime });
+    setPositionPreview(createPositionChartPreview({ symbol, source, livePositionKey, instantPositionId }, replayTime));
   }, [timeMode, coinTimelines, activeCoinState, effectiveSimTime, setReplayDeskExpanded]);
   const selectDefaultReplaySymbol = useCallback((symbol: string) => {
     if (replayDefaultBlocked.current) return;

@@ -19,6 +19,15 @@ export interface PositionChartPreview {
   source?: InstantPositionFill['source'];
 }
 
+export function createPositionChartPreview(
+  { symbol, source, livePositionKey, instantPositionId }: Pick<PositionChartPreview, 'symbol' | 'source' | 'livePositionKey'> & { instantPositionId?: string },
+  replayTime: number,
+): PositionChartPreview {
+  // Both exchange positions and instant paper positions trade on the current market clock.
+  const live = !!(livePositionKey || instantPositionId) || !(replayTime > 0);
+  return { symbol, source, livePositionKey, live, at: live ? Date.now() : replayTime };
+}
+
 const HISTORY_MS = 3 * 24 * 60 * 60_000;
 const INITIAL_BARS = 240;
 const QUOTE_REFRESH_MS = 15_000;
