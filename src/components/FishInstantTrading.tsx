@@ -162,11 +162,15 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
     {children}{follow && <FishUsdtPositions key={follow.owner} follow={follow} live={live}
       monitorTemplates={activeQualityPlanTemplates({ planTemplates: state.study.planTemplates ?? state.templateCatalog })}/>}
   </div>}
-    summary={<FishQualityInfo label="即时交易说明"><p>捕捞信号按买前设置入选，入选后建立模拟持仓，最终平仓后归入交易战役的「即时交易」。</p></FishQualityInfo>}
-    status={<>
-      {follow?.simulatedExitAudit ? <span role="status">模拟单执行器巡检（每 30 分钟） · {follow.handoff?.authorized
+    summary={<FishQualityInfo label="即时交易说明">
+      <p>捕捞信号按买前设置入选，入选后建立模拟持仓，最终平仓后归入交易战役的「即时交易」。</p>
+      <p>模拟单和实盘每 30 分钟在交易空闲时核对退出条件。确认漏退后处理余仓，错过的加仓不补。</p>
+      {follow?.simulatedExitAudit ? <p>模拟单执行器巡检 · {follow.handoff?.authorized
         ? follow.simulatedExitAudit.issue || (follow.simulatedExitAudit.running ? '检查中' : '托管 '+follow.simulatedExitAudit.watching+' 笔 · 待回写平仓 '+follow.simulatedExitAudit.closed+' 笔')
-        : '执行权已冻结'}</span> : live?.simulatedAudit && <span role="status">模拟单巡检（每 30 分钟） · {live.simulatedAudit}</span>}
+        : '执行权已冻结'}</p> : live?.simulatedAudit && <p>模拟单巡检 · {live.simulatedAudit}</p>}
+      {live?.exitAudit && <p>实盘巡检 · {live.exitAudit}</p>}
+    </FishQualityInfo>}
+    status={<>
       {instant?.positions.map(position => {
         const preview = cda?.monitorResults?.get(position.recordId)?.openingAdditionPreview;
         if (!preview || cda?.manualPositions?.has(position.recordId) || cda?.alerts.has(position.recordId)) return null;
@@ -255,9 +259,6 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
               {follow.paired || follow.connected ? followStatus : '未配对'}
             </span>
           </div>
-          {live?.exitAudit && <p role="status" className="px-2.5 py-2 text-xs text-muted-foreground">
-            策略执行检查（每 30 分钟） · {live.exitAudit}
-          </p>}
           {follow.connected && (follow.paused || !verifiedExecutor) && <p role="status" className="px-2.5 py-2 leading-5 text-muted-foreground">
             {follow.paused ? '开仓和加仓已暂停，已有仓位继续减仓和平仓。' : '请更新本机执行端。开仓和加仓暂缓，已有仓位可继续减仓和平仓。'}
           </p>}

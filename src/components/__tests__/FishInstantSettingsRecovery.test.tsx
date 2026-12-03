@@ -106,6 +106,26 @@ it('keeps the dialog and restores the save button when persistence fails', async
   expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
 });
 
+it.each([true, false])('巡检明细只在即时交易说明中显示（执行器托管 %s）', async native => {
+  const reason = '拒绝开仓：ADX 12 根 <= 25（已收盘读数 18.175264735556265）';
+  const instant = {
+    positions: [],
+    usdtFollow: {connected:true, statuses:[], handoff:{authorized:true},
+      simulatedExitAudit: native ? {issue:reason} : undefined},
+    usdtLive: {simulatedAudit: native ? undefined : reason, exitAudit:'到期，等待交易空闲'},
+  };
+  render(<InstantPositionsContext.Provider value={instant as never}>{view(setup({}))}</InstantPositionsContext.Provider>);
+  expect(screen.queryByText(/已收盘读数/)).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'即时交易说明'}));
+  expect(await screen.findByText(/已收盘读数/)).toBeVisible();
+  expect(screen.getByText(/实盘巡检 · 到期/)).toBeVisible();
+  fireEvent.keyDown(document.activeElement!, {key:'Escape', code:'Escape'});
+  fireEvent.click(screen.getByRole('button',{name:'即时交易条件设置'}));
+  fireEvent.click(screen.getByRole('button',{name:/币安 U 本位/}));
+  expect(screen.queryByText(/到期，等待交易空闲/)).toBeNull();
+  expect(screen.getByRole('button',{name:'最近未触发实盘'})).toBeVisible();
+});
+
 it('从实盘面板右上角打开未触发表，面板打开时也更新', () => {
   const state = setup({});
   const renderPanel = (rows: {id:string;symbol:string;issue:string;solution:string}[]) =>
