@@ -46,19 +46,22 @@ export function subscribeInstantCampaigns(owner: string, refresh: () => void) {
   };
 }
 
-async function projectInstantJobs<T>(owner: string, project: (job: Saved) => T | undefined): Promise<T[]> {
+async function projectInstantJobs<T>(owner: string, project: (job: Saved, prefix: string) => T | undefined, signal?: AbortSignal): Promise<T[]> {
   // Filter after resolving the two queue generations. A stale open copy must
   // never win over a confirmed sale, even when the caller only requests opens.
   const winners = new Map<string, { rank: number; value?: T }>();
-  const collect = (job: Saved) => {
+  const collect = (prefix: string) => (job: Saved) => {
     const rank = jobRank(job);
     if (rank >= (winners.get(job.input.id)?.rank ?? -1)) {
-      winners.set(job.input.id, { rank, value: project(job) });
+      winners.set(job.input.id, { rank, value: project(job, prefix) });
     }
     return false;
   };
-  await readFishPreferenceEntries(localPrefix(owner), collect);
-  await readFishPreferenceEntries(templatePrefix(owner), collect);
+  for (const prefix of [localPrefix(owner), templatePrefix(owner)]) {
+    signal?.throwIfAborted();
+    await readFishPreferenceEntries(prefix, collect(prefix), signal);
+  }
+  signal?.throwIfAborted();
   return [...winners.values()].flatMap(({ value }) => value === undefined ? [] : [value]);
 }
 
@@ -217,6 +220,19 @@ export function readLocalInstantCampaignJobs(owner: string) {
   return readInstantJobs(owner, job => !!job.snapshot || !!job.opened || 'sell' in job.input);
 }
 
+// Rank both legacy and template copies before reading the winning bodies in small batches.
+export function readLocalInstantCampaignIndex(owner: string, signal?: AbortSignal, exclude?: ReadonlySet<string>) {
+  return projectInstantJobs(owner, (job, prefix) => {
+    if (exclude?.has(job.input.id) || !(job.snapshot || job.opened || 'sell' in job.input)) return;
+    const at = job.snapshot?.sell.at ?? ('sell' in job.input ? job.input.sell.at : job.input.buyAt);
+    return { key: prefix + job.input.id, at };
+  }, signal);
+}
+
+export function readIndexedInstantCampaignJobs(keys: string[]) {
+  return readFishPreferences<Saved>(keys).then(jobs => jobs.filter((job): job is Saved => !!job));
+}
+
 export async function readLatestLocalInstantReplay(owner: string) {
   let latest: InstantReplayEntry | undefined;
   await readInstantJobs(owner, job => {
@@ -240,13 +256,8 @@ export async function readLatestCloudInstantReplay(owner: string, signal: AbortS
   return latest;
 }
 
-export async function readLocalInstantCampaignSnapshots(owner: string) {
-  return (await readInstantJobs(owner, job => !!job.snapshot)).map(job => job.snapshot!);
-}
-
-export async function listInstantCampaignSnapshots(owner: string, signal?: AbortSignal, onPage?: (rows: InstantCampaignSnapshot[]) => void) {
+export async function readCloudInstantCampaignPages(owner: string, signal: AbortSignal | undefined, onPage: (rows: InstantCampaignSnapshot[]) => void) {
   let warning: string | undefined;
-  const snapshots = new Map<string, InstantCampaignSnapshot>();
   let cacheChanged = false;
   try {
     for await (const page of instantCampaignPages(owner, KEY_START, KEY_END, 'value->sell->at', signal)) {
@@ -257,10 +268,9 @@ export async function listInstantCampaignSnapshots(owner: string, signal?: Abort
           warning = '有即时交易云端记录无法读取，已显示其余存档。';
           continue;
         }
-        snapshots.set(snapshot.id, snapshot);
         batch.push(snapshot);
       }
-      onPage?.(batch);
+      onPage(batch);
       for (const snapshot of batch) {
         signal?.throwIfAborted();
         try { if (await cacheRemote(owner, snapshot, false)) cacheChanged = true; }
@@ -273,14 +283,7 @@ export async function listInstantCampaignSnapshots(owner: string, signal?: Abort
   } finally {
     if (cacheChanged) publishInstantCampaigns(owner);
   }
-  try {
-    for (const local of await readLocalInstantCampaignSnapshots(owner)) {
-      if (!snapshots.has(local.id)) snapshots.set(local.id, local);
-    }
-  } catch {
-    warning ??= '即时交易的本机存档暂时无法读取。';
-  }
-  return { snapshots: [...snapshots.values()], warning };
+  return warning;
 }
 
 export async function readInstantCampaignJob(owner: string, id: string) {

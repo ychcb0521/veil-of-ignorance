@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { readActiveInstantRecordIds, readInstantCampaignJob, readInstantPositionLedger, readOpenInstantPositions, readPendingInstantCampaignJobs } from '../instantCampaignStore';
+import { readIndexedInstantCampaignJobs, readLocalInstantCampaignIndex, readActiveInstantRecordIds, readInstantCampaignJob, readInstantPositionLedger, readOpenInstantPositions, readPendingInstantCampaignJobs } from '../instantCampaignStore';
 
 const records = vi.hoisted(() => new Map<string, unknown>());
 vi.mock('../fishPreferencesDb', () => ({
@@ -20,6 +20,13 @@ it.each([false, true])('uses confirmed exits across both queues without hiding a
   records.set((archivedInTemplate ? legacy : template) + 'first', { input: position, opened: position });
   records.set(template + 'second', { input: next, opened: next });
   records.set(legacy + 'second', { input: next });
+  const index = await readLocalInstantCampaignIndex(owner);
+  expect(index).toEqual([
+    { key: (archivedInTemplate ? template : legacy) + 'first', at: 120_000 },
+    { key: template + 'second', at: 180_000 },
+  ]);
+  expect((await readIndexedInstantCampaignJobs([index[0].key]))[0].snapshot).toEqual(closed);
+  expect(await readLocalInstantCampaignIndex(owner, undefined, new Set(['first']))).toEqual(index.slice(1));
   const ledger = await readInstantPositionLedger(owner);
   expect(ledger.positions).toEqual([next]);
   expect(ledger.history).toEqual([{ id:'first', symbol:'YBUSDT', buyAt:60_000, sellAt:120_000, entryPrice:10, exitPrice:9 }]);

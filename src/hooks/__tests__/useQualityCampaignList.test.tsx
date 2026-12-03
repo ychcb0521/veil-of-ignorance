@@ -42,6 +42,21 @@ it('keeps a new exchange campaign through a delayed list read and closes the sam
     [id, new Date(closeAt).toISOString()],
   ]));
 });
+it('reads local history once at a time and folds a save burst into one final read', async () => {
+  const local = vi.mocked(listLocalInstantCampaignData);
+  let finish!: (rows: []) => void;
+  local.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const hook = renderHook(() => useQualityCampaignList('burst-instant', 'instant'));
+  act(() => {
+    for (let i = 0; i < 100; i++) publishInstantCampaigns('burst-instant');
+  });
+  expect(local).toHaveBeenCalledTimes(1);
+  await act(async () => finish([]));
+  await waitFor(() => expect(local).toHaveBeenCalledTimes(2));
+  hook.unmount();
+  expect(local.mock.calls[1][2]?.aborted).toBe(true);
+});
+
 it('does no comparison loading for the personal board and isolates board/account switches and stale responses', async () => {
   const load = vi.mocked(listQualityCampaignData);
   // 【用户要求】2026-10-26 卖出比较与探测比较合并为「卖出与探测（控制变量法）」一个板块

@@ -17,7 +17,7 @@ import { qualitySignalTime } from './qualityAdmissionTime';
 import { readInstantPositionProgress } from './instantPositionProgress';
 import { buildInstantCampaignData, buildOpenInstantCampaignData, buildSettlingInstantCampaignData, type InstantCampaignInput } from './instantCampaign';
 import { instantMonitorSize } from './instantMonitorExecution';
-import { listInstantCampaignSnapshots, loadInstantCampaignSnapshot, readInstantCampaignJob, readLocalInstantCampaignJobs } from './instantCampaignStore';
+import { readCloudInstantCampaignPages, loadInstantCampaignSnapshot, readInstantCampaignJob, readLocalInstantCampaignIndex, readIndexedInstantCampaignJobs } from './instantCampaignStore';
 import { linkedUsdtEntryRiskPct, matchesUsdtFollowCampaign } from './usdtLiveCampaignMetrics';
 import { screenedSellReason, validScreenedSale } from './screenedCda';
 import { hasQualityCampaign } from './qualityCampaignArchive';
@@ -75,7 +75,7 @@ function projectPendingTemplateSale(owner: string, sale: InstantCampaignInput) {
   return buildSettlingInstantCampaignData(owner, { ...sale, ...instantMonitorSize(sale.monitor, sale.instantPosition), entryPrice }, sale);
 }
 
-async function projectLocalInstantJobs(owner: string, jobs: Awaited<ReturnType<typeof readLocalInstantCampaignJobs>>) {
+async function projectLocalInstantJobs(owner: string, jobs: Awaited<ReturnType<typeof readIndexedInstantCampaignJobs>>) {
   const openJobs = jobs.filter(job => job.opened && !job.snapshot);
   const progress = await readInstantPositionProgress(owner, openJobs.map(job => job.input.recordId));
   const progressById = new Map(openJobs.map((job, index) => [job.input.id, progress[index]]));
@@ -94,20 +94,19 @@ async function projectLocalInstantJobs(owner: string, jobs: Awaited<ReturnType<t
   });
 }
 
-export async function listLocalInstantCampaignData(owner: string, onPage?: (rows: QualityCampaignData[]) => void, signal?: AbortSignal) {
-  const [jobs, live] = await Promise.all([readLocalInstantCampaignJobs(owner), readUsdtCampaigns(owner).catch(() => [])]);
+export async function listLocalInstantCampaignData(owner: string, onPage?: (rows: QualityCampaignData[]) => void, signal?: AbortSignal, exclude?: ReadonlySet<string>) {
+  const [jobs, live] = await Promise.all([readLocalInstantCampaignIndex(owner, signal, exclude), readUsdtCampaigns(owner).catch(() => [])]);
   throwIfReadAborted(signal);
-  if (!onPage) {
-    const paper = await projectLocalInstantJobs(owner, jobs);
-    return mergeUsdtLiveCampaignRows([...paper, ...live.map(({campaign}) => buildUsdtLiveCampaignData(owner, campaign))]);
-  }
 
   const candidates = [
-    ...jobs.map(job => ({job, at: job.snapshot?.sell.at ?? ('sell' in job.input ? job.input.sell.at : job.input.buyAt)})),
+    ...jobs,
     ...live.map(({campaign}) => ({campaign, at: campaign.openedAt})),
   ].sort((a, b) => b.at - a.at);
   const project = async (batch: typeof candidates) => {
-    const paper = await projectLocalInstantJobs(owner, batch.flatMap(item => 'job' in item ? [item.job] : []));
+    const keys = batch.flatMap(item => 'key' in item ? [item.key] : []);
+    const jobs = keys.length ? await readIndexedInstantCampaignJobs(keys) : [];
+    throwIfReadAborted(signal);
+    const paper = await projectLocalInstantJobs(owner, jobs);
     return [...paper, ...batch.flatMap(item => 'campaign' in item ? [buildUsdtLiveCampaignData(owner, item.campaign)] : [])];
   };
   const all: QualityCampaignData[] = [];
@@ -116,7 +115,7 @@ export async function listLocalInstantCampaignData(owner: string, onPage?: (rows
     const batch = await project(candidates.slice(start, start + limit));
     throwIfReadAborted(signal);
     all.push(...batch);
-    onPage(mergeUsdtLiveCampaignRows(batch));
+    onPage?.(mergeUsdtLiveCampaignRows(batch));
     start += limit;
     if (start < candidates.length) await new Promise(resolve => setTimeout(resolve, 0));
     throwIfReadAborted(signal);
@@ -130,15 +129,24 @@ export async function listQualityCampaignData(owner: string, section: 'sell' | '
     const publish = (rows: QualityCampaignData[]) => {
       if (rows.length && !signal?.aborted) onLocal?.({rows, selectedSellKey: undefined, buyFilterLabel: '', repair: undefined});
     };
-    const [{ snapshots, warning }, live] = await Promise.all([
-      listInstantCampaignSnapshots(owner, signal, onLocal && (page => publish(page.map(row => buildInstantCampaignData(owner, row))))),
+    const closedRows = new Map<string, QualityCampaignData>();
+    const [cloudWarning, live] = await Promise.all([
+      readCloudInstantCampaignPages(owner, signal, page => {
+        const rows = page.map(snapshot => buildInstantCampaignData(owner, snapshot));
+        for (const row of rows) closedRows.set(row.campaign.id, row);
+        publish(rows);
+      }),
       listCloudUsdtCampaigns(owner, signal, onLocal && (page => publish(page.map(row => buildUsdtLiveCampaignData(owner, row))))).catch(() => undefined),
     ]);
     throwIfReadAborted(signal);
-    const closedIds = new Set(snapshots.map(snapshot => snapshot.id));
-    const local = await listLocalInstantCampaignData(owner).catch(() => []);
+    let warning = cloudWarning;
+    const local = await listLocalInstantCampaignData(owner, undefined, signal, new Set(closedRows.keys())).catch(() => {
+      warning ??= '即时交易的本机存档暂时无法读取。';
+      return [];
+    });
+    throwIfReadAborted(signal);
     const rows = mergeUsdtLiveCampaignRows([...(live ?? []).map(campaign => buildUsdtLiveCampaignData(owner, campaign)),
-      ...snapshots.map(snapshot => buildInstantCampaignData(owner, snapshot)), ...local.filter(data => !closedIds.has(data.campaign.id))]);
+      ...closedRows.values(), ...local]);
     return { rows, warning: warning ?? (live ? undefined : '币安实盘战役云端暂未读完'),
       selectedSellKey: undefined, buyFilterLabel: '', repair: undefined };
   }

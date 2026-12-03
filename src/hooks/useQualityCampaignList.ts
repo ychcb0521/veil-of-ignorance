@@ -68,11 +68,19 @@ export function useQualityCampaignList(owner: string | undefined, section: Campa
   }, [owner, section, revision]);
   useEffect(() => {
     if (!owner || section === 'personal') return;
-    let active = true, generation = 0, localGeneration = 0, inFlight = false, queued = false;
+    let active = true, generation = 0, inFlight = false, queued = false;
+    let localInFlight = false, localQueued = false;
     const controller=new AbortController();
     let observedRepair: { id: string; state: string } | undefined;
-    const cards = (rows: Awaited<ReturnType<typeof listLocalInstantCampaignData>>) =>
-      rows.map(row => ({ ...buildCampaignCardData(row), peakPriceChangePct: row.campaign.comparison?.instant ? row.campaign.comparison.holdingMetrics?.peakPct : row.campaign.peak_unrealized_pnl }));
+    type Detail = Awaited<ReturnType<typeof listLocalInstantCampaignData>>[number];
+    const projected = new WeakMap<Detail, CampaignCardData>();
+    const cards = (rows: Detail[]) => rows.map(row => {
+      const previous = projected.get(row);
+      if (previous) return previous;
+      const card = { ...buildCampaignCardData(row), peakPriceChangePct: row.campaign.comparison?.instant ? row.campaign.comparison.holdingMetrics?.peakPct : row.campaign.peak_unrealized_pnl };
+      projected.set(row, card);
+      return card;
+    });
     const appendInstantPage = (incoming: CampaignCardData[]) => {
       if (!incoming.length) return;
       setSnapshot(previous => {
@@ -81,19 +89,32 @@ export function useQualityCampaignList(owner: string | undefined, section: Campa
           complete: same && previous.complete, error: same ? previous.error : null, selectedSellKey: undefined, buyFilterLabel: ''};
       });
     };
+    let localTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleLocal = () => {
+      if (localInFlight) { localQueued = true; return; }
+      if (localTimer === undefined) localTimer = setTimeout(() => {
+        localTimer = undefined;
+        if (active) void showLocal();
+      }, 150);
+    };
     const showLocal = async () => {
-      const epoch = ++localGeneration;
+      localInFlight = true;
       try {
-        const rows = cards(await listLocalInstantCampaignData(owner, page => {
-          if (active && epoch === localGeneration) appendInstantPage(cards(page));
-        }, controller.signal));
-        if (!active || epoch !== localGeneration) return;
+        const data = await listLocalInstantCampaignData(owner, page => {
+          if (active && !localQueued) appendInstantPage(cards(page));
+        }, controller.signal);
+        if (!active || localQueued) return;
+        const rows = cards(data);
         setSnapshot(previous => {
           const sameSection = previous.owner === owner && previous.section === section;
           return { owner, section, rows: mergeInstantCampaignCards(sameSection ? previous.rows : [], rows), complete: sameSection && previous.complete,
             error: sameSection ? previous.error : null, selectedSellKey: undefined, buyFilterLabel: '' };
         });
       } catch { /* The cloud read can still succeed when browser storage is unavailable. */ }
+      finally {
+        localInFlight = false;
+        if (active && localQueued) { localQueued = false; scheduleLocal(); }
+      }
     };
     const load = async () => {
       if (!active) return;
@@ -143,13 +164,13 @@ export function useQualityCampaignList(owner: string | undefined, section: Campa
       if (detail.repair) observedRepair = detail.repair;
       void load();
     };
-    const unsubscribe = section === 'instant' ? subscribeInstantCampaigns(owner, () => void showLocal()) : undefined;
+    const unsubscribe = section === 'instant' ? subscribeInstantCampaigns(owner, scheduleLocal) : undefined;
     if (section === 'instant') void showLocal();
     if (section === 'quality') window.addEventListener('fish-quality-saved', saved);
     void load();
     window.addEventListener('focus', load);
     if (section === 'instant') window.addEventListener('online', load);
-    return () => { active = false; controller.abort(); unsubscribe?.(); window.removeEventListener('fish-quality-saved', saved); window.removeEventListener('focus', load); window.removeEventListener('online', load); };
+    return () => { active = false; controller.abort(); clearTimeout(localTimer); unsubscribe?.(); window.removeEventListener('fish-quality-saved', saved); window.removeEventListener('focus', load); window.removeEventListener('online', load); };
   }, [owner, section, revision]);
   const visible = snapshot.owner === owner && snapshot.section === section;
   const trashVisible = trash.owner === owner && trash.section === section;

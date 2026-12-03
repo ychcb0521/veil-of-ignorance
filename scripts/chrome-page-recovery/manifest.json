@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "无知之幕 · 标签页恢复",
+  "version": "1.0.0",
+  "description": "每五分钟检查已打开的无知之幕标签，在后台恢复失去渲染进程的页面。",
+  "permissions": [
+    "alarms",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://veil-of-ignorance-ten.vercel.app/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  }
+}
