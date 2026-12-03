@@ -25,6 +25,7 @@ afterEach(() => { vi.useRealTimers(); localStorage.clear(); });
 it('retains a due check across a disconnect, waits for idle, and schedules one new interval after completion', async () => {
   vi.useFakeTimers();
   const owner='audit-test';
+  localStorage.setItem('veil.usdt.exit-audit.v1:'+owner, JSON.stringify({due:Date.now()+30*60_000,last:Date.now(),result:'上一轮'}));
   const follow={owner, paired:true, connected:true, handoff:{stage:'active',authorized:true}, executionSafety:USDT_EXECUTION_SAFETY, statuses:[],
     readAuditPositions:vi.fn(async()=>({observedAt:Date.now(),positions:[]})),
     readManualMonitor:vi.fn(async()=>({observedAt:Date.now(),positions:[]})),advanceManualMonitor:vi.fn()};

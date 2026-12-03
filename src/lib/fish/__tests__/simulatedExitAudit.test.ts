@@ -14,7 +14,7 @@ const quote=()=>Promise.resolve({kind:'mark' as const,price:8,at:through});
 const fresh=()=>new AbortController().signal;
 
 it('将模拟巡检从三十分钟缩短至十分钟，同时保留已到期的轮次',()=>{
-  expect(EXIT_AUDIT_PERIOD).toBe(30*minute);
+  expect(EXIT_AUDIT_PERIOD).toBe(10*minute);
   expect(SIMULATED_AUDIT_PERIOD).toBe(10*minute);
   expect(migrateSimulatedAuditDue(start+30*minute,start+minute)).toBe(start+10*minute);
   expect(migrateSimulatedAuditDue(start+30*minute,start+15*minute)).toBe(start+15*minute);

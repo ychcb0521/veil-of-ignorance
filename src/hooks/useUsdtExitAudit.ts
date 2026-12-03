@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { auditUsdtExits, EXIT_AUDIT_PERIOD } from '@/lib/fish/usdtExitAudit';
+import { auditUsdtExits, EXIT_AUDIT_PERIOD, restoreExitAuditSchedule, type ExitAuditSchedule } from '@/lib/fish/usdtExitAudit';
 import { USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
 import { readPageInstantMonitor, whenPageTradingIdle } from './useFish';
 import type { useUsdtFollow } from './useUsdtFollow';
-
-interface Schedule { due: number; last?: number; result?: string }
 
 type AuditConnection = Pick<ReturnType<typeof useUsdtFollow>, 'owner' | 'paired' | 'connected' | 'handoff' | 'executionSafety' |
   'nativeExitAudit' | 'statuses' | 'readAuditPositions' | 'readManualMonitor' | 'advanceManualMonitor'>;
@@ -24,12 +22,12 @@ export function useUsdtExitAudit(follow: AuditConnection, busy: boolean, enabled
     const key = 'veil.usdt.exit-audit.v1:' + owner;
     const life = new AbortController();
     const show = (text:string) => { if (!life.signal.aborted) setView(previous => previous?.owner === owner && previous.text === text ? previous : {owner,text}); };
-    let schedule: Schedule = {due:Date.now() + EXIT_AUDIT_PERIOD};
+    let schedule = restoreExitAuditSchedule(undefined, Date.now());
     function restore() {
       try {
-        const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as Schedule | null;
-        if (saved && Number.isSafeInteger(saved.due) && saved.due > 0) schedule = saved;
-        else localStorage.setItem(key, JSON.stringify(schedule));
+        const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as ExitAuditSchedule | null;
+        if (saved) schedule = restoreExitAuditSchedule(saved, Date.now());
+        if (schedule !== saved) localStorage.setItem(key, JSON.stringify(schedule));
       } catch { /* The in-memory schedule remains available. */ }
     }
     const stamp = (ms:number) => new Date(ms).toLocaleTimeString('zh-CN', {hour:'2-digit',minute:'2-digit'});
@@ -61,7 +59,7 @@ export function useUsdtExitAudit(follow: AuditConnection, busy: boolean, enabled
           return;
         }
         completed.clear();
-        schedule = {last:now,result:result.summary,due:now+EXIT_AUDIT_PERIOD};
+        schedule = {period:EXIT_AUDIT_PERIOD,last:now,result:result.summary,due:now+EXIT_AUDIT_PERIOD};
         try { localStorage.setItem(key, JSON.stringify(schedule)); } catch { /* Keep this tab's schedule. */ }
         show(summary());
       } finally { if (controller.current === task) controller.current = undefined; }

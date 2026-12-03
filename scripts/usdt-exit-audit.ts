@@ -1,27 +1,24 @@
-import { auditUsdtExits, EXIT_AUDIT_PERIOD } from '../src/lib/fish/usdtExitAudit';
+import { auditUsdtExits, EXIT_AUDIT_PERIOD, restoreExitAuditSchedule, type ExitAuditSchedule } from '../src/lib/fish/usdtExitAudit';
 import type { createUsdtFollower } from './usdt-follow-engine';
 import type { openUsdtFollowStore } from './usdt-follow-store';
 import type { UsdtMirrorSnapshot } from '../src/lib/fish/usdtPositionMirror';
 import type { readPageInstantMonitor } from '../src/hooks/useFish';
 import { setTimeout as delay } from 'node:timers/promises';
 
-type Schedule = { due:number; last?:number; result?:string };
 const key = 'native-usdt-exit-audit-v1';
 
 export function createNativeExitAudit(store: Pick<ReturnType<typeof openUsdtFollowStore>,'local'|'setLocal'>,
   follower: ReturnType<typeof createUsdtFollower>, positions: () => Promise<UsdtMirrorSnapshot>,
   authority: () => {authorized:boolean;epoch?:unknown}, clock: () => number, evaluate: typeof readPageInstantMonitor) {
-  let schedule = store.local<Schedule>(key);
-  if (!schedule || !Number.isSafeInteger(schedule.due)) {
-    schedule = {due:clock()+EXIT_AUDIT_PERIOD};
-    store.setLocal(key,schedule);
-  }
+  const saved = store.local<ExitAuditSchedule>(key);
+  let schedule = restoreExitAuditSchedule(saved, clock());
+  if (schedule !== saved) store.setLocal(key, schedule);
   let running: AbortController | undefined, retryAt = 0, issue = '', stopped = false;
   const idle = () => !stopped && authority().authorized && follower.auditIdle();
-  const describe = () => ({...schedule!, running:!!running, issue});
+  const describe = () => ({...schedule, running:!!running, issue});
   const interrupt = () => running?.abort();
   async function poll() {
-    if (stopped || clock() < Math.max(schedule!.due,retryAt)) return;
+    if (stopped || clock() < Math.max(schedule.due,retryAt)) return;
     if (!idle()) { interrupt(); return; }
     if (running || follower.processing) return;
     const task = new AbortController(), {signal} = task, epoch = authority().epoch;
@@ -47,7 +44,7 @@ export function createNativeExitAudit(store: Pick<ReturnType<typeof openUsdtFoll
       signal.throwIfAborted();
       if (result.retry) { issue = result.summary; retryAt = clock()+15000; return; }
       const now=clock();
-      schedule={due:now+EXIT_AUDIT_PERIOD,last:now,result:result.summary};
+      schedule={due:now+EXIT_AUDIT_PERIOD,period:EXIT_AUDIT_PERIOD,last:now,result:result.summary};
       store.setLocal(key,schedule);
       issue='';
     } catch (error) {

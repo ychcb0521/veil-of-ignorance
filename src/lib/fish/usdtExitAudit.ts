@@ -5,7 +5,18 @@ import type { UsdtMirrorSnapshot } from './usdtPositionMirror';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import type { readPageInstantMonitor } from '@/hooks/useFish';
 
-export const EXIT_AUDIT_PERIOD = 30 * MANAGED_MINUTE;
+export const EXIT_AUDIT_PERIOD = 10 * MANAGED_MINUTE;
+export interface ExitAuditSchedule { due:number; period?:number; last?:number; result?:string }
+
+export function restoreExitAuditSchedule(saved: ExitAuditSchedule | null | undefined, now: number): ExitAuditSchedule {
+  if (!saved || !Number.isSafeInteger(saved.due) || saved.due <= 0) {
+    return {due:now + EXIT_AUDIT_PERIOD, period:EXIT_AUDIT_PERIOD};
+  }
+  if (saved.period === EXIT_AUDIT_PERIOD) return saved;
+  // Older schedules counted thirty minutes from the end of the previous round.
+  const due = Math.min(saved.due, Math.max(now, saved.due - 30 * MANAGED_MINUTE + EXIT_AUDIT_PERIOD));
+  return {...saved, due, period:EXIT_AUDIT_PERIOD};
+}
 type Follow = Pick<ReturnType<typeof useUsdtFollow>, 'readManualMonitor' | 'advanceManualMonitor' | 'statuses'>;
 type Managed = BinanceManualState['positions'][number];
 const networkIssue = /network|fetch|timed? ?out|timeout|socket|econn|网络|连接中断|超时/i;
