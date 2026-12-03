@@ -11,21 +11,30 @@ import { readPersistedStateRaw, writePersistedStateRaw } from '@/lib/persistedSt
 const SHORT_INTERVAL_MINUTES = [5, 15] as const;
 const HOURLY_INTERVALS = [0.5, 1, 2, 4, 8, 16, 32, 64] as const;
 export const FISH_AUTO_INTERVALS = [...SHORT_INTERVAL_MINUTES.map(minutes => minutes / 60), ...HOURLY_INTERVALS];
-export const fishAutoIntervalLabel = (hours: number) => hours < 1 ? `每 ${Math.round(hours * 60)} 分钟` : `每 ${hours} 小时`;
+export const validFishInterval = (hours: unknown): hours is number =>
+  typeof hours === 'number' && Number.isFinite(hours) && hours >= 0.5 / 60 && hours <= 64;
+export const fishIntervalMinutes = (hours: number) => Number((hours * 60).toFixed(8));
+export function parseFishIntervalMinutes(value: string) {
+  const hours = Number(value) / 60;
+  if (!validFishInterval(hours)) throw Error('扫描间隔须在 0.5 至 3840 分钟之间');
+  return hours;
+}
 export type FishAutoMode = 'manual' | 'auto';
 export interface FishAutoState {
   mode: FishAutoMode;
   hours: number;
   lastRunAt: number | null;
+  nextCandle?: {at:number; intervalHours:number};
   retry?: { anchorMs: number; until: number };
 }
 export type FishAutoSchedule = Pick<FishAutoState, 'mode' | 'hours'>;
-export type FishAccountAutoSchedule = FishAutoSchedule & { intervalMinutes?: typeof SHORT_INTERVAL_MINUTES[number] };
+export type FishAccountAutoSchedule = FishAutoSchedule & { intervalMinutes?: number };
 
 export function fishAutoAccountSchedule(schedule: FishAutoSchedule, previous?: FishAccountAutoSchedule): FishAccountAutoSchedule {
-  const intervalMinutes = SHORT_INTERVAL_MINUTES.find(minutes => minutes / 60 === schedule.hours);
+  if (!validFishInterval(schedule.hours)) throw Error('扫描间隔无效');
+  const legacy = (HOURLY_INTERVALS as readonly number[]).includes(schedule.hours);
   // Keep the hours field readable by open pages that predate minute intervals.
-  return intervalMinutes ? { mode: schedule.mode, hours: previous?.hours ?? 0.5, intervalMinutes } : schedule;
+  return legacy ? schedule : { mode: schedule.mode, hours: previous?.hours ?? 0.5, intervalMinutes: schedule.hours * 60 };
 }
 const HOUR = 3_600_000;
 export const fishAutoKey = () => `${getUserPrefix()}fish-auto.v1`;
@@ -37,7 +46,9 @@ export function readFishAuto(): FishAutoState {
   try {
     const x = JSON.parse(readPersistedStateRaw(fishAutoKey()) ?? 'null');
     if (!x) return DEFAULT_FISH_AUTO;
-    const state: FishAutoState = { mode: x.mode === 'manual' ? 'manual' : 'auto', hours: (FISH_AUTO_INTERVALS as readonly number[]).includes(x.hours) ? x.hours : 1, lastRunAt: Number.isFinite(x.lastRunAt) ? x.lastRunAt : null };
+    const state: FishAutoState = { mode: x.mode === 'manual' ? 'manual' : 'auto', hours: validFishInterval(x.hours) ? x.hours : 1, lastRunAt: Number.isFinite(x.lastRunAt) ? x.lastRunAt : null };
+    if (Number.isSafeInteger(x.nextCandle?.at) && x.nextCandle.at > 0 && x.nextCandle.intervalHours === state.hours &&
+        state.lastRunAt !== null && x.nextCandle.at <= state.lastRunAt + 32 * 86_400_000) state.nextCandle = x.nextCandle;
     if (Number.isFinite(x.retry?.anchorMs) && x.retry.anchorMs > 0 && Number.isFinite(x.retry.until) && x.retry.until > 0) {
       state.retry = { anchorMs: x.retry.anchorMs, until: x.retry.until };
     }
@@ -57,25 +68,30 @@ function readFishAutoSchedule(account?: FishAccountAutoSchedule, revision?: stri
     const value = JSON.parse(readPersistedStateRaw(fishAutoScheduleKey()) ?? 'null');
     // A late account hydration must not replace an explicit choice in this browser.
     if ((value?.mode === 'manual' || value?.mode === 'auto')
-      && (FISH_AUTO_INTERVALS as readonly number[]).includes(value.hours) && (!revision || value.revision === revision)) {
+      && validFishInterval(value.hours) && (!revision || value.revision === revision)) {
       return { mode: value.mode, hours: value.hours };
     }
   } catch { /* Fall back to the saved account schedule. */ }
   if (!account) return undefined;
-  const interval = SHORT_INTERVAL_MINUTES.find(minutes => minutes === account.intervalMinutes);
-  return { mode: account.mode, hours: interval ? interval / 60 : account.hours };
+  const hours = Number(account.intervalMinutes) / 60;
+  return { mode: account.mode, hours: validFishInterval(hours) ? hours : account.hours };
 }
 
 /** Restore an explicit local schedule or the latest account schedule when reopening. */
 export function resetFishAuto(): FishAutoState {
-  const { lastRunAt, retry } = readFishAuto();
+  const { lastRunAt, retry, nextCandle } = readFishAuto();
   const account = readFishAccountSettings();
-  const state = { ...DEFAULT_FISH_AUTO, ...readFishAutoSchedule(account?.auto, account?.captureScheduleRevision), lastRunAt, retry };
+  const state = { ...DEFAULT_FISH_AUTO, ...readFishAutoSchedule(account?.auto, account?.captureScheduleRevision), lastRunAt, retry, nextCandle };
   saveFishAuto(state);
   return state;
 }
-/** 下次自动捕捞的时刻：手动模式没有；自动模式从没捕过就是现在。 */
-export const fishAutoNextAt = (s: FishAutoState): number | null => s.mode !== 'auto' ? null : s.retry ? s.retry.until : s.lastRunAt === null ? 0 : s.lastRunAt + s.hours * HOUR;
+/** Keep a pending rate-limit retry on its original anchor. Short live schedules wake at the next applicable close. */
+export function fishAutoNextAt(s:FishAutoState):number | null {
+  if (s.mode !== 'auto') return null;
+  if (s.retry) return s.retry.until;
+  if (s.lastRunAt === null) return 0;
+  return s.nextCandle?.intervalHours === s.hours ? s.nextCandle.at : s.lastRunAt + s.hours * HOUR;
+}
 
 /**
  * 同一台电脑开着好几个标签页时，只让一个去捕：谁先拿到「租约」谁捕，租约到期没续就让别人接手。

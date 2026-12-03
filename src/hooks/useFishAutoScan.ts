@@ -15,10 +15,13 @@ import { useFishFeatures } from './useFishFeatures';
 import { loadFishCardsForScan, readFishCombination } from '@/lib/fish/cards';
 import { buildFishScanSettings, type FishScanSelection } from '@/lib/fish/scanPlan';
 import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
-import { fishAutoNextAt, fishAutoScheduleKey, readFishAuto, resetFishAuto, releaseFishAutoLease, saveFishAuto, saveFishAutoSchedule, takeFishAutoLease, type FishAutoMode, type FishAutoSchedule, type FishAutoState } from '@/lib/fish/autoScan';
+import { validFishInterval, fishAutoNextAt, fishAutoScheduleKey, readFishAuto, resetFishAuto, releaseFishAutoLease, saveFishAuto, saveFishAutoSchedule, takeFishAutoLease, type FishAutoMode, type FishAutoSchedule, type FishAutoState } from '@/lib/fish/autoScan';
 import type { FishProgress, FishScanSettings } from '@/lib/fishScanner';
+import { intervalOf } from '@/lib/deepDig/features';
+import { intervalMs } from '@/lib/deepRsa/marketData';
 import { readBinanceCooldown } from '@/lib/binanceRateLimit';
 
+const HOUR_MS = 3_600_000;
 const TICK_MS = 30_000, RETRY_MS = 5 * 60_000;
 const online = () => typeof navigator === 'undefined' || navigator.onLine !== false;
 export interface FishAutoScan {
@@ -61,7 +64,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     if (!takeFishAutoLease(owner.current, now)) { setWaiting(true); return; }
     // 另一个标签页刚捕过（租约交接期间）：以本机保存的最新时刻为准
     const saved = readFishAuto();
-    const fresh = { ...s, lastRunAt: Math.max(s.lastRunAt ?? 0, saved.lastRunAt ?? 0) || null, retry: saved.retry };
+    const fresh = { ...s, lastRunAt: Math.max(s.lastRunAt ?? 0, saved.lastRunAt ?? 0) || null, nextCandle:saved.lastRunAt !== null && saved.lastRunAt >= (s.lastRunAt ?? 0) ? saved.nextCandle : s.nextCandle, retry: saved.retry };
     if ((fishAutoNextAt(fresh) ?? Infinity) > now) { stateRef.current = fresh; setStateRaw(fresh); releaseFishAutoLease(owner.current); return; }
     const cooldown = readBinanceCooldown(now);
     if (cooldown) {
@@ -78,10 +81,12 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     const ownsRun = () => epoch === generation.current && latest.current.account === account &&
       stateRef.current.mode === 'auto' && stateRef.current.lastRunAt === now;
     const anchorMs = fresh.retry?.anchorMs;
-    setState({ ...fresh, lastRunAt: now });
+    setState({ ...fresh, lastRunAt: now, nextCandle: undefined });
+    let observedAt: number | undefined;
     const renew = setInterval(() => { if (generation.current === epoch) takeFishAutoLease(owner.current, Date.now()); }, TICK_MS);
     try {
       const result = (await latest.current.start(anchorMs ? { ...built.settings, anchorMs } : built.settings, progress => {
+        if (progress.anchorMs) observedAt ??= Date.now();
         const current = stateRef.current;
         if (!progress.cooldownUntil || current.retry?.until === progress.cooldownUntil || !ownsRun()) return;
         setState({ ...current, retry: { anchorMs: anchorMs ?? progress.anchorMs ?? now, until: progress.cooldownUntil } });
@@ -93,6 +98,18 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
       if (ownsRun()) {
         if (limited && cooldown) {
           setState({ ...current, retry: { anchorMs: anchorMs ?? result?.anchorMs ?? now, until: cooldown.until } });
+        } else if (!anchorMs && result?.status === 'complete' && result.anchorMs && result.total && current.hours === fresh.hours && fresh.hours <= 5/60 &&
+          !result.counts.failed && !Object.values(result.venues ?? {}).some(v=>v.status !== 'complete')) {
+          const periods = (built.settings.algorithms ?? []).map(a=>intervalMs(intervalOf(a.feature)));
+          if (built.settings.downwardWick?.enabled) periods.push(300000);
+          const interval = fresh.hours * HOUR_MS;
+          if (periods.length && Math.min(...periods) <= 300000 && periods.every(period=>period >= interval)) {
+            const anchor = result.anchorMs;
+            const toNext = Math.min(...periods.map(period=>period-anchor%period));
+            // A fresh closed candle is the first point at which any selected input can change.
+            const at = (observedAt ?? now) + toNext + 1000;
+            setState({...current,retry:undefined,nextCandle:{at,intervalHours:fresh.hours}});
+          }
         } else if (current.retry) {
           setState({ ...current, retry: undefined });
         }
@@ -115,7 +132,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
   // Wake at the actual deadline and promptly claim an overdue scan once the scanner is free.
   useEffect(() => {
     if (state.mode !== 'auto' || !capture.enabled || !isOnline) return;
-    if (waiting) {
+    if (waiting || (nextAt !== null && nextAt > 0 && nextAt <= Date.now())) {
       const timer = setInterval(() => void tickRef.current(), 1000);
       return () => clearInterval(timer);
     }
@@ -126,16 +143,17 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
   // 打开自动模式 / 改间隔后马上看一眼（刚打开自动就会立刻捕第一次）
   useEffect(() => { void tickRef.current(); }, [state.mode, state.hours, capture.enabled]);
 
-  const setMode = useCallback((mode: FishAutoMode) => { retryAt.current = 0; setError(''); setState({ ...stateRef.current, mode, retry: undefined, ...(mode === 'auto' && stateRef.current.mode !== 'auto' ? { lastRunAt: null } : {}) }); }, [setState]);
-  const setHours = useCallback((hours: number) => setState({ ...stateRef.current, hours }), [setState]);
+  const setMode = useCallback((mode: FishAutoMode) => { retryAt.current = 0; setError(''); setState({ ...stateRef.current, mode, nextCandle: undefined, retry: undefined, ...(mode === 'auto' && stateRef.current.mode !== 'auto' ? { lastRunAt: null } : {}) }); }, [setState]);
+  const setHours = useCallback((hours: number) => setState({ ...stateRef.current, hours, nextCandle:undefined }), [setState]);
   const setSchedule = useCallback((schedule: FishAutoSchedule) => {
+    if (!validFishInterval(schedule.hours)) return false;
     const saved = saveFishAutoSchedule(schedule);
     retryAt.current = 0;
     setError('');
     const current = stateRef.current;
-    setState({ ...current, ...schedule, retry: schedule.mode === 'auto' ? current.retry : undefined, lastRunAt: schedule.mode === 'auto' && current.mode !== 'auto' ? null : current.lastRunAt });
+    setState({ ...current, ...schedule, nextCandle:undefined, retry: schedule.mode === 'auto' ? current.retry : undefined, lastRunAt: schedule.mode === 'auto' && current.mode !== 'auto' ? null : current.lastRunAt });
     return saved;
   }, [setState]);
-  const noteManualRun = useCallback(() => { if (stateRef.current.mode === 'auto') setState({ ...stateRef.current, lastRunAt: Date.now(), retry: undefined }); }, [setState]);
+  const noteManualRun = useCallback(() => { if (stateRef.current.mode === 'auto') setState({ ...stateRef.current, lastRunAt: Date.now(), nextCandle:undefined, retry: undefined }); }, [setState]);
   return { mode: state.mode, hours: state.hours, nextAt, cooldownUntil: state.mode === 'auto' ? state.retry?.until : undefined, lastRunAt: state.lastRunAt, error, online: isOnline, waiting, setMode, setHours, setSchedule, noteManualRun, resetDefaults };
 }

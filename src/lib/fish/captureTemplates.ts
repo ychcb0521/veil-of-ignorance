@@ -2,7 +2,7 @@ import type { FishCard } from '@/components/FishAlgorithmCard';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
-import { FISH_AUTO_INTERVALS, type FishAutoSchedule } from './autoScan';
+import { validFishInterval, type FishAutoSchedule } from './autoScan';
 import { FISH_CAPTURE_TEMPLATES_KEY } from './accountSettings';
 import { captureCardDefinition, freezeCaptureDefinition } from './captureDefinition';
 import { validateFishDownwardWick, type FishDownwardWick } from './downwardWick';
@@ -44,7 +44,7 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
       !['and', 'or'].includes(combination) || !Array.isArray(selection?.exchanges) ||
       !selection.exchanges.every(exchange => AUDITED_EXCHANGES.includes(exchange)) ||
       typeof selection.includeDuplicates !== 'boolean' || typeof lookback?.followsInterval !== 'boolean' ||
-      (schedule && (!['auto', 'manual'].includes(schedule.mode) || !FISH_AUTO_INTERVALS.includes(schedule.hours)))) {
+      (schedule && (!['auto', 'manual'].includes(schedule.mode) || !validFishInterval(schedule.hours)))) {
     throw Error('捕捞模板设置无效');
   }
   cards.forEach(card => captureCardDefinition(card));

@@ -6,7 +6,7 @@ import {fishFeatureDefinitions} from '@/lib/fish/features';
 const DEFS=fishFeatureDefinitions([CBI2_DEF,STATE_DEF,CBA_DEF,DRIFT_SPEED_Z_DEF,BSS_DEF]);
 vi.mock('@/hooks/useFishFeatures',()=>({useFishFeatures:()=>DEFS}));
 import {useFishAutoScan} from '@/hooks/useFishAutoScan';
-import {readFishAuto,saveFishAuto,FISH_AUTO_INTERVALS,fishAutoKey,fishAutoAccountSchedule} from '@/lib/fish/autoScan';
+import {readFishAuto,saveFishAuto,saveFishAutoSchedule,FISH_AUTO_INTERVALS,fishAutoKey,fishAutoAccountSchedule} from '@/lib/fish/autoScan';
 import {writePersistedStateRaw,notifyPersistedStateHydrated} from '@/lib/persistedStateStorage';
 import {FISH_ACCOUNT_SETTINGS_KEY} from '@/lib/fish/accountSettings';
 import {buildFishScanSettings} from '@/lib/fish/scanPlan';
@@ -170,7 +170,22 @@ it('retains an explicitly saved five-minute interval after a late account restor
   expect(reopened.start.mock.calls[0][0]).toMatchObject({lookbackHours:5/60});
 });
 
-it.each([5,15] as const)('uses the chosen %s minute interval after reopening and keeps a legacy hours fallback', async minutes => {
+it('两次五分钟收盘之间不重复全扫，忙过三个收盘也只补一次',async()=>{
+  const interval=300000, boundary=Date.now()+interval;
+  vi.setSystemTime(boundary-90000);
+  saveFishAutoSchedule({mode:'auto',hours:0.5/60});
+  let busy=false;
+  const start=vi.fn(async()=>({...initialFishProgress(),status:'complete' as const,total:3,done:3,anchorMs:Date.now()}));
+  const h=renderHook(()=>useFishAutoScan({account:'a',selection,start,busy:()=>busy}));
+  await flush();expect(start).toHaveBeenCalledTimes(1);
+  expect(h.result.current.nextAt).toBe(boundary+1000);
+  await flush(90000);expect(start).toHaveBeenCalledTimes(1);
+  busy=true;await flush(2*interval+2000);expect(start).toHaveBeenCalledTimes(1);
+  busy=false;await flush(1000);expect(start).toHaveBeenCalledTimes(2);
+  expect(h.result.current.nextAt).toBe(boundary+3*interval+1000);
+});
+
+it.each([0.5,1,2,3,5,15,7.5] as const)('uses the chosen %s minute interval after reopening and keeps a legacy hours fallback', async minutes => {
   const schedule = {mode:'auto' as const,hours:minutes/60};
   expect(fishAutoAccountSchedule(schedule,{mode:'auto',hours:1})).toEqual({mode:'auto',hours:1,intervalMinutes:minutes});
   const {view}=hook();

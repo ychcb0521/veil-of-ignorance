@@ -30,12 +30,14 @@ it('persists a fixed five-minute coverage entered with the unit picker', async (
  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
  await waitFor(()=>expect(props.onStart).toHaveBeenCalledWith(expect.objectContaining({lookbackHours:5/60})));
 });
-it('shows the frozen range of the previous round and prevents invalid or mid-run edits',()=>{
+it('keeps each round frozen and allows entering the next coverage during a scan',()=>{
  const progress={...initialFishProgress(),lookbackHours:12,status:'complete' as const};const h=render(<FishPanel {...props} progress={progress}/>);
  fireEvent.change(screen.getByLabelText('扫描覆盖时间（小时）'),{target:{value:'2'}});fireEvent.blur(screen.getByLabelText('扫描覆盖时间（小时）'));
  expect(screen.getByTestId('fish-status')).toHaveAttribute('title',expect.stringContaining('本轮覆盖过去 12 小时'));expect(screen.getByTestId('fish-status')).toHaveAttribute('title',expect.stringContaining('覆盖时间改为过去 2 小时，下一轮生效'));
  fireEvent.change(screen.getByLabelText('扫描覆盖时间（小时）'),{target:{value:'0'}});fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));expect(props.onStart).not.toHaveBeenCalled();expect(screen.getByText('扫描覆盖时间须大于 0 且不超过 8784 小时')).toBeInTheDocument();
- h.rerender(<FishPanel {...props} progress={{...progress,status:'running'}}/>);expect(screen.getByLabelText('扫描覆盖时间（小时）')).toBeDisabled();
+ h.rerender(<FishPanel {...props} progress={{...progress,status:'running'}}/>);const next=screen.getByLabelText('扫描覆盖时间（小时）');
+ expect(next).toBeEnabled(); fireEvent.change(next,{target:{value:'0.5'}});fireEvent.blur(next);
+ expect(readFishLookback()).toBe(0.5);expect(progress.lookbackHours).toBe(12);
 });
 it('autosaves coverage over an older fixed account value without resetting algorithm edits', async () => {
  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'coverage-user'}}));

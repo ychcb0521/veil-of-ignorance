@@ -20,7 +20,7 @@ import {fishTightenable,sameFamily} from '@/lib/fish/refilter';
 import {FISH_DEFAULT_ALGORITHMS,fishCardsKey as cardsKey,readFishCards as readCards,fishDefaultCards as defaultCards,fishCombinationKey as combinationKey,readFishCombination as readCombination} from '@/lib/fish/cards';
 import { FISH_MAX_ALGORITHMS, formatTurnoverWan } from '@/lib/fish/shared';
 import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
-import { FISH_AUTO_INTERVALS, fishAutoAccountSchedule, fishAutoIntervalLabel } from '@/lib/fish/autoScan';
+import { fishAutoAccountSchedule, fishIntervalMinutes, parseFishIntervalMinutes } from '@/lib/fish/autoScan';
 import type {FishAutoScan} from '@/hooks/useFishAutoScan';
 import type {FishNotify} from '@/hooks/useFishNotify';
 import {FishNotifySettings} from './FishNotifySettings';
@@ -112,8 +112,8 @@ function readOpen(): FishOpen {
   try { const v = JSON.parse(sessionStorage.getItem(OPEN_KEY) ?? '{}'); return { settings: v.settings === true, catching: pick(v.catching, catching), cabin: pick(v.cabin, FISH_PANEL_DEFAULTS.cabin), algorithms: pick(v.algorithms, FISH_PANEL_DEFAULTS.secondary) }; }
   catch { return { settings: false, catching, cabin: FISH_PANEL_DEFAULTS.cabin, algorithms: FISH_PANEL_DEFAULTS.secondary }; }
 }
-const coverageUnits = (hours: number) => hours < 1 && Number.isInteger(hours * 60) ? 60 : 1;
-const coverageText = (hours: number) => coverageUnits(hours) === 60 ? (hours * 60) + ' 分钟' : hours + ' 小时';
+const coverageUnits = (hours: number) => hours < 1 ? 60 : 1;
+const coverageText = (hours: number) => coverageUnits(hours) === 60 ? fishIntervalMinutes(hours) + ' 分钟' : hours + ' 小时';
 const STATUS: Record<FishProgress['status'], string> = { running: '捕捞中', complete: '捕捞完成', cancelled: '已取消', aborted: '已中止', skipped: '已跳过' };
 
 export function FishPanel(p: FishPanelProps) {
@@ -133,8 +133,9 @@ export function FishPanel(p: FishPanelProps) {
   const {settings: savedAccountSettings, save: saveAccountSettings, lookback, saveLookback, downwardWick, saveDownwardWick, turnover, saveTurnover}=useFishAccountSettings();
   const [savingParameters,setSavingParameters]=useState(false);
   const [lookbackDraft, setLookbackDraft] = useState<{ value: string; units: number } | null>(null);
+  const [intervalDraft, setIntervalDraft] = useState<string | null>(null);
   const [preferredUnits, setPreferredUnits] = useState<number>();
-  useEffect(() => { setLookbackDraft(null); setPreferredUnits(undefined); }, [owner]);
+  useEffect(() => { setLookbackDraft(null); setIntervalDraft(null); setPreferredUnits(undefined); }, [owner]);
   const lookbackHours = resolveFishCaptureLookback(lookback, p.auto);
   const units = lookbackDraft?.units ?? preferredUnits ?? coverageUnits(lookbackHours);
   const draftHours = () => lookbackDraft ? validateFishLookback(Number(lookbackDraft.value) / lookbackDraft.units) : lookbackHours;
@@ -330,6 +331,7 @@ export function FishPanel(p: FishPanelProps) {
       replaceCards(profile.cards);
       setCombinationState(profile.combination);
       setLookbackDraft(null);
+      setIntervalDraft(null);
       setPreferredUnits(undefined);
       p.onSelectionChange(profile.selection);
       setCaptureCopyRevision(value => value + 1);
@@ -401,11 +403,11 @@ export function FishPanel(p: FishPanelProps) {
         </label>
         <div className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-muted/50 px-2 text-muted-foreground" title="只收录起点在所选时长内、截止时仍满足条件的信号。自动捕捞默认随频率；手动修改后按回车或离开输入框保存。">扫描过去
           <input aria-label={units === 60 ? '扫描覆盖时间（分钟）' : '扫描覆盖时间（小时）'} type="number" min="0" max={8784 * units} step="any"
-            disabled={running} value={lookbackDraft?.value ?? String(lookbackHours * units)}
+            value={lookbackDraft?.value ?? String(lookbackHours * units)}
             onChange={event => setLookbackDraft({ value: event.target.value, units })}
             onBlur={applyLookback} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
             className="h-6 w-12 rounded bg-transparent px-1 text-center font-mono tabular-nums text-foreground outline-none focus:bg-background disabled:opacity-40"/>
-          <select aria-label="扫描覆盖时间单位" className="rounded bg-transparent text-muted-foreground hover:text-foreground" value={units} disabled={running}
+          <select aria-label="扫描覆盖时间单位" className="rounded bg-transparent text-muted-foreground hover:text-foreground" value={units}
             onChange={event => setPreferredUnits(Number(event.target.value))}>
             <option value={60}>分钟</option><option value={1}>小时</option>
           </select>
@@ -419,7 +421,7 @@ export function FishPanel(p: FishPanelProps) {
           <Settings aria-hidden className="h-3.5 w-3.5"/>捕捞设置
           <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${open.settings ? 'rotate-180' : ''}`}/>
         </button>
-        {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="text-[10.5px] text-muted-foreground" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':!scanning&&p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'到点了，等当前任务结束':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,16)}`:'即将开始'}</span>}
+        {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="text-[10.5px] text-muted-foreground" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':!scanning&&p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'到点了，等当前任务结束':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,19)}`:'即将开始'}</span>}
         {x && <div className="inline-flex shrink-0 items-center gap-1.5">
           <p role="status" aria-live="polite" className="inline-flex items-center gap-1.5 whitespace-nowrap" data-testid="fish-status" title={[
             ...(x.lookbackHours !== undefined ? [`本轮覆盖过去 ${coverageText(x.lookbackHours)}${x.counts.outside ? `，${x.counts.outside} 个起点超出范围` : ''}`] : []),
@@ -431,6 +433,7 @@ export function FishPanel(p: FishPanelProps) {
             <span className="text-muted-foreground">命中 <span className="font-mono font-semibold tabular-nums text-primary">{x.counts.hit}</span></span>
             <span aria-hidden className="text-muted-foreground/40">·</span>
             <span className="font-mono tabular-nums text-muted-foreground">{x.done} / {x.total}</span>
+            {x.elapsedMs != null && <span>耗时 {(x.elapsedMs/1000).toFixed(1)} 秒</span>}
           </p>
           {!!(x.wickSkipped || x.thin) && <FishWickDetails progress={x} onJump={p.onJumpQuality} jumpingSignalId={p.jumpingSignalId}/>}
         </div>}
@@ -482,15 +485,21 @@ export function FishPanel(p: FishPanelProps) {
               </button>)}
             </div>
             {auto.mode === 'auto' && <span className="relative shrink-0">
-              <select aria-label="自动捕捞间隔" value={auto.hours} onChange={event => saveSchedule(auto.mode, Number(event.target.value))}
-                className="h-7 appearance-none rounded-md border border-transparent bg-muted/50 pl-2 pr-6 tabular-nums outline-none hover:bg-muted focus-visible:border-ring/60">
-                {FISH_AUTO_INTERVALS.map(hours => <option key={hours} value={hours}>{fishAutoIntervalLabel(hours)}</option>)}
-              </select>
-              <ChevronDown aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60"/>
+              <label className="inline-flex h-7 items-center gap-1 rounded-md bg-muted/50 px-2">每
+                <input aria-label="自动捕捞间隔" type="number" min="0.5" max="3840" step="any"
+                  className="w-16 bg-transparent text-center tabular-nums" value={intervalDraft ?? fishIntervalMinutes(auto.hours)}
+                  onChange={event => setIntervalDraft(event.target.value)}
+                  onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+                  onBlur={() => {
+                    if (intervalDraft === null) return;
+                    try { saveSchedule(auto.mode, parseFishIntervalMinutes(intervalDraft)); setIntervalDraft(null); }
+                    catch (cause) { setError(cause instanceof Error ? cause.message : '扫描间隔无效'); }
+                  }}/>分钟</label>
             </span>}
+            {auto.mode === 'auto' && auto.hours <= 5/60 && <span className="text-[10.5px] text-muted-foreground">按已收盘 K 线捕捞，忙时顺延</span>}
             {lookback.followsInterval
               ? <span className="text-[10.5px] text-muted-foreground">自动捕捞覆盖时间随频率</span>
-              : <button type="button" disabled={running} onClick={() => void updateLookback(FISH_DEFAULT_LOOKBACK_HOURS, true)}
+              : <button type="button" onClick={() => void updateLookback(FISH_DEFAULT_LOOKBACK_HOURS, true)}
                   className="rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40">覆盖时间跟随频率</button>}
           </div>
         </fieldset>}

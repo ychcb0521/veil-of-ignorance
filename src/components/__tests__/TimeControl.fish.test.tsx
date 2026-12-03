@@ -128,17 +128,18 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     const toggle=screen.getByRole('button',{name:/^渔/});fireEvent.click(toggle);
     fireEvent.click(screen.getByRole('button',{name:'捕捞设置'}));
     expect(screen.getByRole('radio',{name:'自动'})).toHaveAttribute('aria-checked','true');
-    expect(screen.getByLabelText('自动捕捞间隔')).toHaveValue('1');
+    expect(screen.getByLabelText('自动捕捞间隔')).toHaveValue(60);
     fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'0.123'}});
-    fireEvent.change(screen.getByLabelText('自动捕捞间隔'),{target:{value:String(5/60)}});
-    expect(screen.getByLabelText('扫描覆盖时间（分钟）')).toHaveValue(5);
+    fireEvent.change(screen.getByLabelText('自动捕捞间隔'),{target:{value:'0.5'}});
+    fireEvent.blur(screen.getByLabelText('自动捕捞间隔'));
+    expect(screen.getByLabelText('扫描覆盖时间（分钟）')).toHaveValue(0.5);
     fireEvent.click(toggle);fireEvent.click(toggle);
-    expect(screen.getByLabelText('自动捕捞间隔')).toHaveValue(String(5/60));
+    expect(screen.getByLabelText('自动捕捞间隔')).toHaveValue(0.5);
     fireEvent.click(screen.getByRole('radio',{name:'手动'}));
     fireEvent.click(toggle);fireEvent.click(toggle);
     expect(screen.getByRole('radio',{name:'手动'})).toHaveAttribute('aria-checked','true');
     fireEvent.click(screen.getByRole('radio',{name:'自动'}));
-    expect(screen.getByLabelText('自动捕捞间隔')).toHaveValue(String(5/60));
+    expect(screen.getByLabelText('自动捕捞间隔')).toHaveValue(0.5);
     expect(screen.getByLabelText('捕捞阈值')).toHaveValue(.123);
   },90000);
   it('插针过滤详情打开历史盘面，不把被过滤标的加入鱼或信号库', async () => {

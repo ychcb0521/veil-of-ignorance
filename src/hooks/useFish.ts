@@ -194,12 +194,22 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     combinationRef.current = settings.combination ?? 'and'; liveRef.current = null;
     const mine = new AbortController(); controller.current = mine;
     const owner = ownerRef.current;
+    const scanStarted = performance.now();
     const knownSignals = new Set(signalsRef.current.map(signalDedupKey));
     const valid = () => controller.current === mine && ownerRef.current === owner;
     try {
       return await scanner.current.scan({ ...settings, signal: mine.signal, resumeOnRateLimit: liveCapture, combinationRef,
         onLiveRound: round => { if (valid()) liveRef.current = { round, keys: settings.displayAlgorithmKeys }; },
-        onProgress: value => { if (valid()) {captureWindow.current={anchorMs:value.anchorMs??settings.anchorMs,lookbackHours:settings.lookbackHours};progressRef.current=value;setProgress(value);reportProgress?.(value);} },
+        onProgress: progress => {
+          if (!valid()) return;
+          const value = progress.status === 'running'
+            ? progress
+            : { ...progress, elapsedMs: Math.round(performance.now() - scanStarted) };
+          captureWindow.current = { anchorMs: value.anchorMs ?? settings.anchorMs, lookbackHours: settings.lookbackHours };
+          progressRef.current = value;
+          setProgress(value);
+          reportProgress?.(value);
+        },
         onSignal: signal => {
           if (valid() && !mine.signal.aborted && fishSignalInRoundWindow(signal, captureWindow.current ?? undefined)) {
             const key = fishDedupKey(signal);

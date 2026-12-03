@@ -1,5 +1,7 @@
 import { LiveAdditionVetoCache } from './fish/liveAdditionVeto';
 import { instantMinuteOpening } from './fish/instantMinuteStream';
+import { captureMarketOrder } from '@/lib/fish/captureMarketOrder';
+import { CaptureBarCache } from '@/lib/fish/captureBarCache';
 import { fishProgramForLookback, limitFishLookback } from '@/lib/fish/lookback';
 import { checkFishDownwardWick, describeFishWick, fishWickCount, type FishDownwardWick, type FishWickRejection } from '@/lib/fish/downwardWick';
 import { saveFishRound, summarizeFishRound, type FishRoundRow } from '@/lib/fish/roundSummary';
@@ -51,6 +53,7 @@ const formula = compileFeatureFormula(`${CBI2_FORMULA}\nfishAvg = avg(CBI2, 24)`
 export type FishReading = FishSnapshot;
 export type FishOutcome = 'hit' | 'below' | 'unknown' | 'gap' | 'readings' | 'failed' | 'outside';
 export interface FishProgress {
+  elapsedMs?: number;
   /** One rejection per venue/market/instrument, even when several algorithms reject it. */
   wickDetails?: FishWickRejection[];
   turnoverDetails?: FishTurnoverDetail[];
@@ -424,6 +427,8 @@ export class FishScanner {
     }
     return { now, load, marketEnd, marketStart };
   }
+  private filteredBinanceMarkets = new Set<string>();
+  private captureBarCache = new CaptureBarCache();
   private latestServerTime = 0;
   private pool = new FishRequestPool(true);
   readonly budget: FishWeightBudget;
@@ -729,13 +734,36 @@ export class FishScanner {
       cooldownUntil = until;
       publish();
     } : undefined);
-    const run = options.resumeOnRateLimit ? { ...options, onProgress: (next: FishProgress) => { progress = next; publish(); } } : options;
-    if (run.algorithms && run.algorithms.length > 1) return this.scanIntersection(run, market);
+    const live = options.resumeOnRateLimit === true && options.anchorMs === undefined;
+    const onRound = (round:FishCombinationRound) => {
+      if (live && round.complete) {
+        const filtered = new Set<string>();
+        for (const [key,members] of round.results) {
+          if (key.startsWith('binance|crypto|') && members.size === round.plans.length &&
+              [...members.values()].every(m=>m.outcome === 'thin' || m.outcome === 'wick'))
+            filtered.add(key.slice('binance|crypto|'.length));
+        }
+        this.filteredBinanceMarkets = filtered;
+      }
+      options.onRound?.(round);
+    };
+    const run = {
+      ...options,
+      onRound: live ? onRound : options.onRound,
+      onProgress: options.resumeOnRateLimit ? (next: FishProgress) => { progress = next; publish(); } : options.onProgress,
+    };
+    const binance = market.adapters.get('binance');
+    if (live && binance && this.adapters.get('binance') instanceof FishAdapter) {
+      const cached = this.captureBarCache.wrap(binance);
+      cached.list = async s => captureMarketOrder(await binance.list(s),this.filteredBinanceMarkets);
+      market.adapters.set('binance',cached);
+    }
     const algorithm = run.algorithms?.[0];
-    return this.scanSingle(algorithm ? {
+    const result = run.algorithms && run.algorithms.length > 1 ? await this.scanIntersection(run,market) : await this.scanSingle(algorithm ? {
       ...run, ...algorithm, algorithms: undefined,
       onSignal: run.retainMembers && run.displayAlgorithmKeys?.length === 0 ? () => {} : run.onSignal,
     } : run, market);
+    return result;
   }
 
   private async scanSingle(options: ScanOptions, market: ScanMarket): Promise<FishProgress> {

@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { FISH_AUTO_INTERVALS, fishAutoIntervalLabel, type FishAutoSchedule } from '@/lib/fish/autoScan';
+import { fishIntervalMinutes, parseFishIntervalMinutes, type FishAutoSchedule } from '@/lib/fish/autoScan';
 import { FishCheck } from './FishAlgorithmCard';
 
 const fieldClass = 'h-8 w-full rounded-md border border-border/70 bg-background px-2.5 text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60';
@@ -46,7 +46,7 @@ export function FishCaptureTimeSettings({ value, duration, locked, onSave }: {
     </label>
     <label className="block space-y-1">
       <span>扫描过去（小时）</span>
-      <input type="number" min="0.01" max="8784" step="any" className={`${fieldClass} font-mono`} value={hours} onChange={event => setHours(event.target.value)} />
+      <input type="number" min="0" max="8784" step="any" className={`${fieldClass} font-mono`} value={hours} onChange={event => setHours(event.target.value)} />
     </label>
     <p className="text-muted-foreground">截止时间留空即用当前时间。自动捕捞始终从当前时间往回扫描。</p>
   </SettingsForm>;
@@ -67,8 +67,8 @@ export function FishCaptureFrequencySettings({ value, onSave }: {
   value: FishAutoSchedule; onSave: (schedule: FishAutoSchedule) => void;
 }) {
   const [mode, setMode] = useState(value.mode);
-  const [hours, setHours] = useState(value.hours);
-  return <SettingsForm label="保存扫描频率" onSave={() => onSave({ mode, hours })}>
+  const [minutes, setMinutes] = useState(String(fishIntervalMinutes(value.hours)));
+  return <SettingsForm label="保存扫描频率" onSave={() => onSave({ mode, hours: parseFishIntervalMinutes(minutes) })}>
     <label className="block space-y-1">
       <span>扫描模式</span>
       <select className={fieldClass} value={mode} onChange={event => setMode(event.target.value === 'auto' ? 'auto' : 'manual')}>
@@ -77,10 +77,8 @@ export function FishCaptureFrequencySettings({ value, onSave }: {
       </select>
     </label>
     <label className="block space-y-1">
-      <span>自动扫描间隔</span>
-      <select className={fieldClass} disabled={mode === 'manual'} value={hours} onChange={event => setHours(Number(event.target.value))}>
-        {FISH_AUTO_INTERVALS.map(interval => <option key={interval} value={interval}>{fishAutoIntervalLabel(interval)}</option>)}
-      </select>
+      <span>自动扫描间隔（分钟）</span>
+      <input type="number" min="0.5" max="3840" step="any" className={fieldClass} disabled={mode === 'manual'} value={minutes} onChange={event => setMinutes(event.target.value)}/>
     </label>
     <p className="text-muted-foreground">保存在此浏览器。切到自动时，空闲且联网就会开始捕捞。</p>
   </SettingsForm>;
