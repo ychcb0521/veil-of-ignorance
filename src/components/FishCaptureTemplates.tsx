@@ -7,7 +7,7 @@ import { persistFishAccountPreference } from '@/hooks/useFishAccountSettings';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { FISH_CAPTURE_TEMPLATES_KEY } from '@/lib/fish/accountSettings';
-import { validateFishCaptureTemplate, readFishCaptureTemplates, type FishCaptureTemplateSettings } from '@/lib/fish/captureTemplates';
+import { captureTemplateVersion, validateFishCaptureTemplate, readFishCaptureTemplates, type FishCaptureTemplateSettings } from '@/lib/fish/captureTemplates';
 
 const action = 'inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border/60 px-2 py-1 hover:bg-muted disabled:opacity-40';
 
@@ -67,13 +67,13 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
         </DialogHeader>
         <FishTemplateImport key={owner} disabled={busy || !!draft} save={async text => {
           const row = JSON.parse(text);
-          if (row?.version !== 1 || row.deleted || !row.settings || typeof row.name !== 'string' || !row.name.trim())
+          if (!row?.settings || row.version !== captureTemplateVersion(row.settings) || row.deleted || typeof row.name !== 'string' || !row.name.trim())
             throw Error('请选择从捕捞模板库导出的完整模板 JSON。');
           validateFishCaptureTemplate(row.settings);
           if (getUserId() !== owner) throw Error('账号已切换，请重新打开捕捞模板库。');
           const current = readFishCaptureTemplates(owner);
           await persistFishAccountPreference(owner, FISH_CAPTURE_TEMPLATES_KEY, [...current, {
-            id: crypto.randomUUID(), version: 1, name: row.name, updatedAt: Date.now(), settings: row.settings,
+            id: crypto.randomUUID(), version: row.version, name: row.name, updatedAt: Date.now(), settings: row.settings,
           }]);
           return row.name;
         }}/>
@@ -84,7 +84,7 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
             if (!title) throw Error('请填写模板名称');
             await persistFishAccountPreference(owner, FISH_CAPTURE_TEMPLATES_KEY, [
               ...readFishCaptureTemplates(owner).filter(row => row.id !== draft.id),
-              { id: draft.id, version: 1, name: title, updatedAt: Date.now(), settings: draft.settings },
+              { id: draft.id, version: captureTemplateVersion(draft.settings), name: title, updatedAt: Date.now(), settings: draft.settings },
             ]);
             setDraft(undefined);
             setName('');
@@ -107,7 +107,7 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
           {entries.map(row => <li key={row.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5">
             <span className="min-w-0 flex-1 break-all">{row.name}</span>
             <button type="button" className={action} aria-label={`载入模板 ${row.name}`} disabled={locked || busy || !!draft}
-              onClick={() => void perform(async () => { if (row.version !== 1) throw Error('当前版本无法核验此模板'); await apply(row.settings); setOpen(false); setDraft(undefined); setName(''); })}>载入</button>
+              onClick={() => void perform(async () => { if (row.version !== captureTemplateVersion(row.settings)) throw Error('当前版本无法核验此模板'); await apply(row.settings); setOpen(false); setDraft(undefined); setName(''); })}>载入</button>
             <button type="button" className={action} aria-label={`导出模板 ${row.name}`} title="下载完整捕捞模板 JSON"
               onClick={() => void perform(async () => {
                 const filename = safeExportFileName(row.name) || '捕捞模板';

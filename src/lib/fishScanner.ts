@@ -696,6 +696,7 @@ export class FishScanner {
       const publish=()=>{
         syncMode();
         const base=states[0];if(!base)return;
+        const previousExclusions = progress.exclusionDetails;
         Object.assign(progress,base,{anchorMs,rule:displayPlans.map(p=>fishRuleText(p.def,p.settings.direction,p.settings.threshold,p.texts.length,p.settings.statistic,p.settings.range)).join(mode==='or'?' 或 ':' 且 '),algorithmHits:displayIndices.map(i=>states[i]?.counts.hit??0),counts:{...base.counts,hit:emitted.size},status:'running'});
         // 各算法的币数可能不同（某家在某个算法里整家跳过）：扫完的算法按「已完成」计，进度才能走到头
         const total=Math.max(0,...states.map(p=>p?.total??0));
@@ -703,7 +704,7 @@ export class FishScanner {
         progress.notice=[...new Set(states.flatMap(p=>p?.notice?p.notice.split('；'):[]))].join('；')||undefined;
         progress.total=total;
         progress.thin = turnoverRejections.count;
-        if (exclusionKey) progress.exclusionDetails = [...exclusions.values()];
+        if (exclusionKey) progress.exclusionDetails = previousExclusions?.length === exclusions.size ? previousExclusions : [...exclusions.values()];
         progress.turnoverDetails = turnoverRejections.details;
         progress.wickSkipped=[...results.values()].filter(m=>[...m.values()].some(r=>r.outcome==='wick')).length;
         progress.wickDetails=[...results.values()].flatMap(m=>{
@@ -852,7 +853,7 @@ export class FishScanner {
         }
       }
       const all = Object.values(venues);
-      if (exclusionKey) progress.exclusionDetails = exclusionDetails.slice();
+      if (exclusionKey && progress.exclusionDetails?.length !== exclusionDetails.length) progress.exclusionDetails = exclusionDetails.slice();
       progress.turnoverDetails = turnoverRejections.details;
       progress.wickDetails=[...memberResults.values()].flatMap(m=>m.get(0)?.wick?[m.get(0)!.wick!]:[]);
       if(all.length) {
@@ -947,7 +948,7 @@ export class FishScanner {
                   p.done++; publish(); await fishDelay(0, local.signal); continue;
                 }
                 const candles = btc && market.instrument === adapter.btc().instrument ? btc : adapter.candles(market,cut,local.signal,query);
-                const [raw, exclusion] = await Promise.all([candles, options.checkExclusion?.(exchange, market, node)]);
+                const [raw, exclusion] = await Promise.all([candles, options.checkExclusion?.(exchange, market, node, {bars:candles, step:plan.step, cut, count:plan.N})]);
                 if (local.signal.aborted) return;
                 if (exclusion) {
                   const member: FishMemberResult = { outcome: 'blocked', exclusion };

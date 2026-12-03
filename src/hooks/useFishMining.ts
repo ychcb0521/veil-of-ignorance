@@ -22,10 +22,10 @@ import { adoptMinedFish, recordMinedAnchor, recordMiningError } from '@/lib/fish
 import { MINING_COMBINATION } from '@/lib/fish/defaultRules';
 import { buildConfiguredMiningScan, continuousMiningSettings, miningAnchorLookbackHours, readMiningSettings, saveMiningSettings, type FishMiningSettings } from '@/lib/fish/miningSettings';
 import { updateMiningLibrary } from '@/lib/fish/miningLibraryStore';
-import { acceptMinedAnchor, resolveMiningRuleAliases, currentDefaultRules, miningCards, miningDueAnchor, miningKey, newMiningState, readMiningState, reconcileMiningWithFish, releaseMiningLease, saveMiningState, takeMiningLease, miningFailureState, MINING_STALL_MS, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, type FishMiningState } from '@/lib/fish/mining';
+import { acceptMinedAnchor, resolveMiningRuleAliases, currentDefaultRules, miningCards, miningDueAnchor, miningKey, newMiningState, readMiningState, reconcileMiningWithFish, releaseMiningLease, saveMiningState, takeMiningLease, miningFailureState, MINING_STALL_MS, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, type FishMiningState } from '@/lib/fish/mining';
 
 const TICK_MS = 30_000;
-const MINING_STATE_KEYS = [MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY];
+const MINING_STATE_KEYS = [MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY];
 const hasMiningWork = (s: FishMiningState) => s.enabled && s.mined < s.target && (s.endMs == null || s.cursorMs <= s.endMs);
 type MiningRestart = Pick<FishMiningState, 'startMs' | 'target' | 'rules' | 'endMs'> & { settings?: FishMiningSettings };
 export interface FishMiningApi {

@@ -13,7 +13,7 @@ import { readSavedFishHitRateSettings } from './hitRateSettings';
 import { FISH_DEFAULT_LOOKBACK_HOURS, readFishLookback, validateFishLookback } from './lookback';
 import { currentDefaultRules, miningCards, readMiningState } from './mining';
 import { MINING_COMBINATION } from './defaultRules';
-import { MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY, type FishMiningScanConfig, type FishMiningState } from './miningState';
+import { MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY, type FishMiningScanConfig, type FishMiningState } from './miningState';
 import { buildFishScanSettings, type FishScanSelection } from './scanPlan';
 import { FISH_MAX_ALGORITHMS, FISH_TURNOVER_FLOORS } from './shared';
 import { readCaptureExclusions, validateCaptureExclusions, type CaptureExclusions } from './captureExclusions';
@@ -22,6 +22,7 @@ import { readCaptureTurnoverSettings, validateFishTurnoverSettings } from './tur
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const MINING_SETTINGS_KEY = 'fish-mining-settings.v1';
+const MINING_EXCLUSION_SETTINGS_KEY = 'fish-mining-settings.v2';
 export type FishMiningSettings = Pick<FishMiningState, 'rules' | 'target' | 'stepMs'> & {
   selection: FishScanSelection;
   scan: FishMiningScanConfig;
@@ -53,7 +54,8 @@ const schema = z.object({
 });
 
 export function readMiningSettings(userId = getUserId(), strict = false): FishMiningSettings | null {
-  const raw = readPersistedStateRaw(getUserPrefix(userId) + MINING_SETTINGS_KEY);
+  const prefix = getUserPrefix(userId);
+  const raw = readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_SETTINGS_KEY);
   if (raw == null) return null;
   try {
     const result = schema.parse(JSON.parse(raw));
@@ -73,16 +75,19 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
     if (result.status !== 'hydrated' && result.status !== 'empty') throw new Error('无法读取账号的批量捕捞设置');
   };
 
-  await hydrate([MINING_SETTINGS_KEY]);
+  await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY]);
   const saved = readMiningSettings(userId, true);
   if (saved) return saved;
-  await hydrate([MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY]);
+  await hydrate([MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY]);
   return readMiningSettings(userId, true) ?? initialMiningSettings(readMiningState({ userId, persistPresetUpgrade: false }), capture);
 }
 
 export function saveMiningSettings(settings: FishMiningSettings, userId = getUserId()) {
-  writePersistedStateRaw(getUserPrefix(userId) + MINING_SETTINGS_KEY, JSON.stringify(settings));
-  if (userId) queueSimStatePush(userId, MINING_SETTINGS_KEY, settings);
+  const prefix = getUserPrefix(userId);
+  const key = settings.scan.exclusions?.length || readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) !== null
+    ? MINING_EXCLUSION_SETTINGS_KEY : MINING_SETTINGS_KEY;
+  writePersistedStateRaw(prefix + key, JSON.stringify(settings));
+  if (userId) queueSimStatePush(userId, key, settings);
 }
 
 export function initialMiningSettings(state: FishMiningState, capture: FishScanSelection): FishMiningSettings {

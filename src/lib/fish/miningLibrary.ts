@@ -1,3 +1,4 @@
+import { captureExclusionKey } from './captureExclusions';
 import { encodeFishRange } from '@/lib/fish/thresholdRange';
 import {pruneMiningDeletions,mergeSourceDeletions} from './libraryDeletion';
 /**
@@ -58,7 +59,7 @@ function withRun(library: FishMiningLibrary, state: FishMiningState, at: number,
   const scanKey = scan ? JSON.stringify([scan.combination, scan.lookbackHours, scan.downwardWick.enabled,
     scan.downwardWick.hours, scan.downwardWick.atrMultiple, scan.turnover.enabled,
     scan.turnover.floors.map(floor => [floor.hours, floor.min]),
-    ...(scan.exclusions?.some(rule => rule.enabled) ? [scan.exclusions.filter(rule => rule.enabled)] : [])]) : '';
+    ...(scan.exclusions?.some(rule => rule.enabled) ? [captureExclusionKey(scan.exclusions)] : [])]) : '';
   const signature = runSignature(state) + (combination === 'and' ? '|and' : '') + (state.endMs!=null?`|end:${state.endMs}`:'') + (state.round ? `|round:${state.round.id}` : '') + (scanKey ? `|scan:${scanKey}` : '');
   const existing = library.runs.find(r => r.signature === signature);
   if (existing) {

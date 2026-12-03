@@ -2,18 +2,34 @@ import type { FishExchange, FishMarket } from './exchanges';
 import { createIndicatorEntryVetoReader } from './qualityIndicatorEntryVeto';
 import type { FishReconstructionLoader } from './reconstruction';
 import type { CaptureExclusions } from './captureExclusions';
-import { FishError } from './shared';
+import type { ResearchBar } from '../deepRsa/window';
+import { FishError, validateFishBars } from './shared';
+
+type CaptureWindow = { bars: ResearchBar[] | Promise<ResearchBar[]>; step: number; cut: number; count: number };
 
 /** One decision per market and frozen capture time, shared by all positive algorithms in this scan. */
 export function createCaptureExclusionCheck(rules: CaptureExclusions, load: FishReconstructionLoader, signal: AbortSignal) {
   const decisions = new Map<string, Promise<string | undefined>>();
-  return (exchange: FishExchange, market: FishMarket, at: number) => {
+  return (exchange: FishExchange, market: FishMarket, at: number, capture?: CaptureWindow) => {
     const key = JSON.stringify([exchange, market.market, market.instrument, at]);
     const existing = decisions.get(key);
     if (existing) return existing;
     const row = { id: key, symbol: market.symbol, market: market.market, underlying: market.underlying,
       exchange, timeMs: at, timeLabel: '', fallbackZone: '' };
-    const decision = createIndicatorEntryVetoReader(rules, { row, load, signal })(at).then(result => {
+    const read: FishReconstructionLoader = async (source, from, cut, plan, cancel) => {
+      const needsExtraData = plan.usesTaker || plan.compiled.usesBtc || plan.requiresMarketEvidence
+        || plan.compiled.usesDbl5 || plan.compiled.usesSbs5m || plan.compiled.usesPrs6h || plan.compiled.usesAti6h;
+      if (capture && !needsExtraData && capture.step === plan.step && capture.cut === cut && from >= cut - capture.count * plan.step) {
+        try {
+          const count = (cut - from) / plan.step;
+          const bars = (await capture.bars).slice(-count);
+          validateFishBars(bars, cut, count, plan.step);
+          if (!plan.compiled.usesAmounts || bars.every(bar => Number.isFinite(bar.quoteVolume))) return bars;
+        } catch { /* A short or failed positive window cannot decide the common exclusion. */ }
+      }
+      return load(source, from, cut, plan, cancel);
+    };
+    const decision = createIndicatorEntryVetoReader(rules, { row, load: read, signal })(at).then(result => {
       if (result.pending) throw new FishError(result.pending, 'readings');
       if (result.hit) return result.hit.label + ' · ' + result.hit.reading;
     }).catch((cause: unknown) => {

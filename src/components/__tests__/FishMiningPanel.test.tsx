@@ -6,6 +6,11 @@ import { fishFeatureDefinitions } from '@/lib/fish/features';
 import { FISH_HIT_RATE_SETTINGS_KEY, type FishHitRateSettings } from '@/lib/fish/hitRateSettings';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { initialMiningSettings, readMiningSettings } from '@/lib/fish/miningSettings';
+import { buildConfiguredMiningScan, copyCaptureToMining, saveMiningSettings } from '@/lib/fish/miningSettings';
+import { readMiningState, saveMiningState, MINING_EXCLUSION_ROUND_KEY } from '@/lib/fish/mining';
+import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
+import { makeQualityBuyFilter } from '@/lib/fish/qualityFilters';
+import { INDICATOR_ENTRY_VETO_VERSION } from '@/lib/fish/qualityAdditionVeto';
 import { DetectCategoryStats } from '@/components/DetectCategoryStats';
 import { MINING_START_MS, MINING_STEP_MS, newMiningState, currentDefaultRules } from '@/lib/fish/mining';
 const hydrate = vi.hoisted(() => vi.fn<typeof import('@/lib/simStateSync').hydrateSimState>());
@@ -15,6 +20,23 @@ vi.mock('@/lib/simStateSync', async original => ({
 }));
 beforeEach(() => { localStorage.clear(); hydrate.mockReset(); });
 afterEach(cleanup);
+it('freezes copied exclusions for historical capture and resumes them from their own round slot',()=>{
+  const scope={exchanges:['binance' as const],includeDuplicates:false};
+  const defs=fishFeatureDefinitions(BUILTIN_FEATURES);
+  const base=initialMiningSettings(newMiningState(),scope);
+  expect(buildConfiguredMiningScan(base,defs).exclusions).toBeUndefined();
+  const {label,metric,snapshot}=makeQualityBuyFilter('adx-v1:ADX','<',30,true,BUILTIN_FEATURES);
+  const exclusions=[{kind:'indicator',enabled:true,indicator:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'<=',threshold:30}}];
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,JSON.stringify(exclusions));
+  const copied=copyCaptureToMining(base,scope);
+  saveMiningSettings(copied);
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
+  expect(buildConfiguredMiningScan(readMiningSettings()!,defs).exclusions).toEqual(exclusions);
+  const state={...newMiningState(),round:{id:'copy',startedAt:1},scan:copied.scan,rules:copied.rules};
+  saveMiningState(state);
+  expect(localStorage.getItem(getUserPrefix()+MINING_EXCLUSION_ROUND_KEY)).toBeTruthy();
+  expect(readMiningState().scan?.exclusions).toEqual(exclusions);
+});
 const api = (patch: object = {}, state: object = {}) => ({ state: { ...newMiningState(), ...state }, running: false, anchorMs: null, progress: null, waiting: '', start: vi.fn(), pause: vi.fn(), stop: vi.fn(), setTarget: vi.fn(), defs: fishFeatureDefinitions(BUILTIN_FEATURES), captureSelection: { exchanges: ['binance'], includeDuplicates: false }, ...patch });
 
 it('opens with the last saved profile after hydration and preserves a draft through mining progress', async () => {
@@ -35,7 +57,7 @@ it('opens with the last saved profile after hydration and preserves a draft thro
   const form = within(screen.getByRole('dialog'));
   expect(form.getByRole('status')).toHaveTextContent('正在读取上次保存的批量捕捞设置');
   expect(form.queryByLabelText('批量捕捞目标条数')).toBeNull();
-  expect(hydrate).toHaveBeenCalledWith(account, ['fish-mining-settings.v1'], expect.any(AbortSignal));
+  expect(hydrate).toHaveBeenCalledWith(account, ['fish-mining-settings.v1','fish-mining-settings.v2'], expect.any(AbortSignal));
   await act(async () => finish());
   expect(form.getByLabelText('批量捕捞目标条数')).toHaveValue(50);
   expect(form.getByLabelText('每档回看（小时）')).toHaveValue(1);

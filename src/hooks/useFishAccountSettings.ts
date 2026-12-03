@@ -10,6 +10,7 @@ import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TE
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, readFishLookbackPreference, saveFishLookback } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick, saveFishDownwardWick, validateFishDownwardWick, type FishDownwardWick } from '@/lib/fish/downwardWick';
 
+import { withFishRequestDeadline } from '@/lib/fish/shared';
 import { captureBlacklistMode, captureBlacklistNeedsConfirmation, confirmCaptureBlacklistMode, subscribeCaptureBlacklistMode, FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
 import { FISH_CAPTURE_TURNOVER_KEY, readCaptureTurnoverSettings, validateFishTurnoverSettings, type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 
@@ -33,8 +34,7 @@ export async function ensureCaptureExclusionsReady(owner: string, signal: AbortS
   if (getUserId() !== owner) throw Error('捕捞账号已切换');
   const age = Date.now() - (exclusionsCheckedAt.get(owner) ?? 0);
   if (age >= 0 && age < 30_000) return;
-  const result = await hydrateSimState(owner, [FISH_CAPTURE_EXCLUSIONS_KEY],
-    AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
+  const result = await withFishRequestDeadline(cancel => hydrateSimState(owner, [FISH_CAPTURE_EXCLUSIONS_KEY], cancel), signal, 15_000);
   if (signal.aborted || getUserId() !== owner || !['hydrated', 'empty'].includes(result.status)) {
     throw Error('尚未确认账号的捕捞排除条件，请稍后重试');
   }

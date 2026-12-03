@@ -54,7 +54,7 @@ export function FishCaptureExclusions({ owner, locked }: {
   return <details className="min-w-0 rounded-md border border-border/60 p-3" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-medium">排除模块 · 已启用 {saved.filter(rule => rule.enabled).length} 项</summary>
     {open && <div className="mt-2 space-y-2">
-      <p className="text-muted-foreground">捕捞达标后，只有全部排除条件均未命中才入选新鱼。按本轮捕捞时刻的已收盘 K 线判断，读数缺失时本轮跳过。</p>
+      <p className="text-muted-foreground">捕捞达标且所有启用的排除条件均未命中，才入选新鱼。指标取本轮捕捞时刻已收盘的 K 线，读数缺失时跳过该标的。</p>
       {error && <p role="alert" className="text-destructive">{error}</p>}
       <CaptureExclusionFields rows={draft ?? indicatorVetoDrafts(saved) ?? []}
         enabled={!locked && !busy} onChange={rows => { setDraft(rows); setMessage(''); }}/>

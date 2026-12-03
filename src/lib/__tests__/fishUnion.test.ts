@@ -7,6 +7,7 @@ import {fishAlgorithmShort,fishDedupKey,mergeFishSignals} from '@/lib/fish/recor
 import {CBI2_DEF} from '@/lib/deepDig/features';
 import {intervalMs} from '@/lib/deepRsa/marketData';
 import type {FishDataAdapter} from '@/lib/fish/adapters';
+import {withMetricSnapshotTime} from '@/lib/fish/qualityAdditionMetric';
 import {makeQualityBuyFilter} from '@/lib/fish/qualityFilters';
 import {INDICATOR_ENTRY_VETO_VERSION} from '@/lib/fish/qualityAdditionVeto';
 import {type CaptureExclusions} from '@/lib/fish/captureExclusions';
@@ -24,7 +25,7 @@ const single=async(algorithm:any)=>(await scan([{feature:def,algorithm}])).hits;
 
 it('freezes the last closed veto reading for both cards; equality blocks every emission and checkpoint replay', async () => {
   const {scanner,candles}=setup();
-  const {snapshot,label,metric}=makeQualityBuyFilter('price:结果','>',101,true,[def]);
+  const {snapshot,label,metric}=withMetricSnapshotTime(makeQualityBuyFilter('price:P','>',101,true,[def]), {interval:'1m'});
   const rules:CaptureExclusions=[{kind:'indicator',enabled:true,indicator:{
     version:INDICATOR_ENTRY_VETO_VERSION,snapshot,label,metric,direction:'>=',threshold:101,
   }}];
@@ -36,7 +37,7 @@ it('freezes the last closed veto reading for both cards; equality blocks every e
   const active=await scanner.scan({...options,exclusions:rules});
   expect(active.exclusionDetails).toHaveLength(1);
   expect(active.exclusionDetails![0].reason).toContain('已收盘读数 101');
-  expect(candles.mock.calls.filter(call=>call[3].beforeCutoff).map(call=>call[1])).toEqual([cut]);
+  expect(candles.mock.calls.filter(call=>call[3].beforeCutoff).map(call=>call[1])).toEqual([cut+120000]);
   expect(onSignal).not.toHaveBeenCalled();
   for (const mode of ['or','and'] as const) expect(combineFishRound(round!,mode).signals).toEqual([]);
   await scanner.scan({...options,exclusions:[{...rules[0],enabled:false}]});
@@ -53,7 +54,7 @@ it('withholds new fish when exclusion history is incomplete, and admits a positi
   const source=candles.getMockImplementation()!;
   let missing=true;
   candles.mockImplementation(async(m,c,s,q)=>q.beforeCutoff && missing ? [] : source(m,c,s,q));
-  const {snapshot,label,metric}=makeQualityBuyFilter('price:结果','>',101,true,[def]);
+  const {snapshot,label,metric}=withMetricSnapshotTime(makeQualityBuyFilter('price:P','>',101,true,[def]), {interval:'1m'});
   const exclusions:CaptureExclusions=[{kind:'indicator',enabled:true,indicator:{
     version:INDICATOR_ENTRY_VETO_VERSION,snapshot,label,metric,direction:'>',threshold:101,
   }}];
@@ -67,6 +68,19 @@ it('withholds new fish when exclusion history is incomplete, and admits a positi
   const admitted=await scanner.scan(options);
   expect(admitted.counts.hit).toBe(1);
   expect(onSignal).toHaveBeenCalledOnce();
+});
+
+it('reuses sufficient same-period OHLC from capture for the exclusion without fetching a second window', async()=>{
+  const {scanner,candles}=setup();
+  const {snapshot,label,metric}=makeQualityBuyFilter('price:P','<',101,true,[def]);
+  const exclusions:CaptureExclusions=[{kind:'indicator',enabled:true,indicator:{
+    version:INDICATOR_ENTRY_VETO_VERSION,snapshot,label,metric,direction:'<=',threshold:101,
+  }}];
+  const onSignal=vi.fn();
+  const result=await scanner.scan({feature:def,algorithm:a,anchorMs:cut,signal,onProgress:()=>{},onSignal,exclusions});
+  expect(result.exclusionDetails?.[0].reason).toContain('已收盘读数 101');
+  expect(onSignal).not.toHaveBeenCalled();
+  expect(candles.mock.calls.filter(call=>call[0].symbol===market.symbol)).toHaveLength(1);
 });
 
 it('只要一个算法命中就留下：另一个未达标时交集为空、并集保留，起点 = 该算法自己的起点',async()=>{

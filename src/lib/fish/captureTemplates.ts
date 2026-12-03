@@ -11,7 +11,6 @@ import { resolveFishCaptureLookback, validateFishLookback, type FishLookbackPref
 import { buildFishScanSettings, type FishScanSelection } from './scanPlan';
 import { FISH_MAX_ALGORITHMS } from './shared';
 import { validateFishTurnoverSettings, type FishTurnoverSettings } from './turnoverSettings';
-
 import { validateCaptureExclusions, type CaptureExclusions } from './captureExclusions';
 
 export interface FishCaptureTemplateSettings {
@@ -28,7 +27,10 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2; name: string; settings: FishCaptureTemplateSettings });
+
+// Older pages already reject unknown template versions at load and import.
+export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => settings.exclusions?.length ? 2 : 1;
 
 export function readFishCaptureTemplates(owner: string): FishCaptureTemplate[] {
   try {
