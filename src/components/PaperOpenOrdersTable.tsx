@@ -92,8 +92,8 @@ export function PaperOpenOrdersTable({ tickets, conditions, onSelectSymbol }: {
       }}
       renderRow={({key,symbol,at,ticket,condition}) => {
         const o = ticket?.order;
-        const buy = o ? o.side === 'LONG' : condition?.side === 'buy';
-        const reduce = o ? !!o.reduceOnly : !buy;
+        const buy = o?.side === 'LONG';
+        const reduce = o ? !!o.reduceOnly : true;
         const limitPrice = o && (o.type === 'CONDITIONAL' ? o.conditionalExecType === 'LIMIT' && o.conditionalLimitPrice
           : o.type === 'TRAILING_STOP' ? o.trailingExecType === 'LIMIT' && o.trailingLimitPrice
           : ['LIMIT','LIMIT_TP_SL','POST_ONLY','SCALED'].includes(o.type) && o.price);
@@ -101,28 +101,28 @@ export function PaperOpenOrdersTable({ tickets, conditions, onSelectSymbol }: {
         const units = o ? restingOrderSize(o).units : condition?.quantity;
         const quantityText = units == null || (o && isCoinSettled(o)) ? null
           : units.toLocaleString('en-US', { maximumFractionDigits: 12 }) + ' ' + unit;
-        const conditionText = condition && [condition.label,condition.price != null && formatPrice(condition.price,symbol)].filter(Boolean).join(' · ');
+        const conditionText = condition && (condition.kind === 'stop' ? '≤ ' : '≥ ') + formatPrice(condition.price,symbol);
         return <tr key={key} className="bg-muted/25 hover:bg-muted/50">
           <td><OrderTime at={at}/></td>
           <td><OrderContract symbol={symbol} onSelect={onSelectSymbol}/></td>
-          <td>{o ? orderType(o) : '持仓算法条件'}{ticket?.badges}</td>
+          <td>{o ? orderType(o) : condition?.kind === 'stop' ? '模拟止损' : '模拟镜像止盈'}{ticket?.badges}</td>
           <td className={buy ? 'text-trading-green' : 'text-trading-red'}>{reduce ? buy ? '平空' : '平多' : buy ? '开多' : '开空'}</td>
           <td className="text-right font-mono">{typeof limitPrice === 'number' && limitPrice > 0 ? formatPrice(limitPrice,symbol) : '市价'}{ticket && basic(ticket.order) && editButton(ticket,'修改价格')}</td>
           <td className="text-right font-mono">{o?.reducePercentage === 100 ? '全部平仓' : quantityText}
             {ticket && basic(ticket.order) && editButton(ticket,'修改数量')}{ticket?.quantityDetail}</td>
           <td className="text-right font-mono">{o && basic(o) ? '0' : o?.twapFilledQty ?? '--'}</td><td>{reduce ? '是' : '否'}</td><td>{o?.type === 'POST_ONLY' ? '是' : '否'}</td>
-          <td><span className="inline-block max-w-72 truncate align-middle" title={conditionText}>{o ? triggerText(o,symbol) : conditionText}</span>
+          <td><span className="inline-block max-w-72 truncate align-middle" title={condition?.label}>{o ? triggerText(o,symbol) : conditionText}</span>
             {ticket && !basic(ticket.order) && editButton(ticket,'修改触发价')}</td>
           <td>{o?.attachedTpPrice || o?.attachedSlPrice ? (o.attachedTpPrice || '--') + ' / ' + (o.attachedSlPrice || '--') : '--'}</td>
           <td>{o?.type === 'POST_ONLY' ? 'GTX' : limitPrice ? 'GTC' : '--'}</td>
           <td>{ticket ? <button disabled={busy} aria-label={'撤销挂单 '+symbol} title="撤销挂单" className="text-muted-foreground hover:text-foreground" onClick={()=>select([ticket])}><X size={15}/></button> :
-            <button onClick={()=>setDetails(condition)} className="text-muted-foreground hover:text-foreground">查看条件</button>}</td>
+            <button onClick={()=>setDetails(condition)} className="text-muted-foreground hover:text-foreground">查看保护</button>}</td>
         </tr>;
       }}/>
     {details && <Dialog open onOpenChange={v=>{if (!v) setDetails(undefined);}}><DialogContent>
-      <DialogHeader><DialogTitle>{details.symbol} · 持仓算法条件</DialogTitle><DialogDescription>{details.label}</DialogDescription></DialogHeader>
-      <div className="grid gap-2 text-sm"><p>触发价　{details.price == null ? '按策略判定' : formatPrice(details.price,details.symbol)}</p>
-      <p>方向　{details.side === 'sell' ? '平多' : '开多'}</p><p>数量　{details.quantity.toLocaleString('en-US',{maximumFractionDigits:12})}</p></div>
+      <DialogHeader><DialogTitle>{details.symbol} · {details.kind === 'stop' ? '模拟止损' : '模拟镜像止盈'}</DialogTitle><DialogDescription>{details.label}</DialogDescription></DialogHeader>
+      <div className="grid gap-2 text-sm"><p>触发价　{formatPrice(details.price,details.symbol)}</p>
+      <p>方向　平多</p><p>数量　{details.quantity.toLocaleString('en-US',{maximumFractionDigits:12})}</p></div>
     </DialogContent></Dialog>}
     {selection && <Dialog open onOpenChange={v=>{if (!v && !locked.current) setSelection(undefined);}}><DialogContent>
       <DialogHeader><DialogTitle>{selection.edit ? '修改模拟委托' : '撤销模拟委托'}</DialogTitle>
