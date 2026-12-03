@@ -92,6 +92,21 @@ function market(symbols = ['BTCUSDT','AAAUSDT','BBBUSDT']) {
 }
 const options = (found: TradeSignal[] = [], signal = new AbortController().signal) => ({ signal, onProgress: (_: FishProgress) => {}, onSignal: (s: TradeSignal) => found.push(s) });
 
+it('excludes blacklisted candidates before candle requests, retaining BTC as an algorithm reference', async () => {
+  const venue = market(['BTCUSDT', '1000PEPEUSDT', 'AAAUSDT']);
+  const scanner = new FishScanner(venue.fetcher, undefined, values);
+  const found: TradeSignal[] = [];
+  const run = { ...options(found), blockedBases: ['BTC', 'PEPE'], threshold: 0.3 };
+  expect(await scanner.estimateMarkets(run, run.signal)).toBe(1);
+  const result = await scanner.scan(run);
+  expect(result.status).toBe('complete');
+  expect(result.total).toBe(1);
+  expect(found.map(hit => hit.symbol)).toEqual(['AAAUSDT']);
+  const symbols = venue.calls.map(url => url.searchParams.get('symbol'));
+  expect(symbols).toContain('BTCUSDT');
+  expect(symbols).not.toContain('1000PEPEUSDT');
+});
+
 it.each(['single','combined','cancel'] as const)('keeps live capture in the same round across a Binance cooldown (%s)', async mode => {
   vi.useFakeTimers();
   try {

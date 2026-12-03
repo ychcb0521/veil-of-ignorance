@@ -35,7 +35,10 @@ import type { TradeSignal } from '@/lib/signalLibrary';
 import { formatUTC8 } from '@/lib/timeFormat';
 import { FISH_STEP, FISH_FIRST_USABLE, FISH_THRESHOLD, FishWeightBudget, FishError, FishRequestPool, fishDelay } from '@/lib/fish/shared';
 export { FISH_STEP, FISH_BARS, FISH_FIRST_USABLE, FISH_THRESHOLD, FishWeightBudget, FishError, fishDelay, validateFishBars } from '@/lib/fish/shared';
-export interface FishScanSettings { /** Signal starts within this many hours before the frozen anchor; omitted = legacy unrestricted capture. */ lookbackHours?: number; downwardWick?: FishDownwardWick; /** 成交额门槛：截止前各时长的 USDT 成交额下限，任一条不够就跳过、不判定；不填不限。 */ turnoverFloors?: readonly FishTurnoverFloor[]; anchorMs?: number; threshold?: number; exchanges?: FishExchange[]; includeDuplicates?: boolean; includeUsStocks?: boolean; feature?: DeepDigFeatureDef; algorithm?: FishAlgorithmSettings; algorithms?: FishAlgorithmInput[]; /** 多重算法：and 交集（缺省）/ or 并集 */ combination?: FishCombination; /** 保留所有卡的独立结果，勾选只控制本轮显示。 */ retainMembers?: boolean; displayAlgorithmKeys?: string[]; }
+export interface FishScanSettings {
+  /** Canonical base coins excluded from this capture across selected venues. */
+  blockedBases?: readonly string[];
+  /** Signal starts within this many hours before the frozen anchor; omitted = legacy unrestricted capture. */ lookbackHours?: number; downwardWick?: FishDownwardWick; /** 成交额门槛：截止前各时长的 USDT 成交额下限，任一条不够就跳过、不判定；不填不限。 */ turnoverFloors?: readonly FishTurnoverFloor[]; anchorMs?: number; threshold?: number; exchanges?: FishExchange[]; includeDuplicates?: boolean; includeUsStocks?: boolean; feature?: DeepDigFeatureDef; algorithm?: FishAlgorithmSettings; algorithms?: FishAlgorithmInput[]; /** 多重算法：and 交集（缺省）/ or 并集 */ combination?: FishCombination; /** 保留所有卡的独立结果，勾选只控制本轮显示。 */ retainMembers?: boolean; displayAlgorithmKeys?: string[]; }
 /** Explicit UTC+8 parsing; independent of the browser's local timezone. */
 export function parseFishSettings(time: string, value: string): FishScanSettings {
   const threshold = value.trim() ? Number(value) : NaN;
@@ -524,7 +527,8 @@ export class FishScanner {
     const needed=AUDITED_EXCHANGES.filter(e=>selected.includes(e)||(!settings.includeDuplicates&&EXCHANGE_PRIORITY.indexOf(e)<highest));
     const universes:Partial<Record<FishExchange,FishMarket[]>>={};
     await Promise.all(needed.map(async e=>{universes[e]=await this.adapters.get(e)!.list(signal);}));
-    return selected.reduce((n,e)=>n+selectFishMarkets(e,universes,!!settings.includeDuplicates).filter(m=>settings.includeUsStocks===true||m.market!=='us_stock').length,0);
+    const blocked = new Set(settings.blockedBases);
+    return selected.reduce((n,e)=>n+selectFishMarkets(e,universes,!!settings.includeDuplicates,blocked).filter(m=>settings.includeUsStocks===true||m.market!=='us_stock').length,0);
   }
   /**
    * 查单个币：用与捕捞完全相同的取数与判定，说清楚它在当前设置下为什么命中 / 没命中。
@@ -830,7 +834,7 @@ export class FishScanner {
       const node=anchorMs??clock.serverTime!,cut=Math.floor(node/plan.step)*plan.step;
       // A blank time means this run's sampled server time, not an undefined key
       // that could reuse an earlier run's conclusions with a new timestamp.
-      const cacheKey=JSON.stringify([node,definitionKey(plan.def),plan.algorithmKey,options.exchanges,options.includeDuplicates,options.includeUsStocks,options.downwardWick,options.turnoverFloors,options.lookbackHours]);
+      const cacheKey=JSON.stringify([node,definitionKey(plan.def),plan.algorithmKey,options.exchanges,options.includeDuplicates,options.includeUsStocks,options.downwardWick,options.turnoverFloors,options.lookbackHours,options.blockedBases]);
       completed=options.checkpoint?.get(cacheKey)??new Map<string,FishMemberResult>();
       options.checkpoint?.set(cacheKey,completed);
       progress.lookbackHours=options.lookbackHours;progress.anchorMs=node;progress.cutoffMs=cut;roundCut=cut;roundAnchor=node;
@@ -864,6 +868,7 @@ export class FishScanner {
         publish();
         if(selected.every(e=>venues[e]!.status==='skipped'))throw new Error(selected.map(e=>`${EXCHANGE_NAMES[e]}：${venues[e]!.skippedReason}`).join('；'));
       }
+      const blocked = new Set(options.blockedBases);
       const runVenue=async(exchange:FishExchange)=>{
         const p=venues[exchange]!,adapter=market.adapters.get(exchange)!;
         if(p.status==='skipped'){publish();return;}
@@ -871,7 +876,7 @@ export class FishScanner {
         try {
           const missing=needed.find(e=>errors[e]&&(e===exchange||(!includeDuplicates&&EXCHANGE_PRIORITY.indexOf(e)<EXCHANGE_PRIORITY.indexOf(exchange))));
           if(missing) throw new Error(`${EXCHANGE_NAMES[missing]}标的表获取失败，无法确定优先级：${errors[missing]}`);
-          const markets=selectFishMarkets(exchange,universes,includeDuplicates).filter(m=>
+          const markets=selectFishMarkets(exchange,universes,includeDuplicates,blocked).filter(m=>
             (includeUsStocks||m.market!=='us_stock')&&(!options.targetMarkets||options.targetMarkets.has(`${exchange}|${m.market??'crypto'}|${m.symbol}`)));for(const [kind,part] of Object.entries(p.markets!))part.total=markets.filter(m=>(m.market??'crypto')===kind).length;publish();
           const btc=references.get(exchange);
           const btcClose=new Map((btc??[]).map(b=>[b.openTime,b.close]));

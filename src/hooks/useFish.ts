@@ -1,3 +1,6 @@
+import { readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
+import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
+import { ensureCaptureBlacklistReady } from './useFishAccountSettings';
 import {loadFishSession,saveFishSession} from '@/lib/fish/session';
 import { archiveFishForNextRound, collapseVisibleFish, mergeFishSignals, fishCatchKey, fishDedupKey } from '@/lib/fish/records';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -199,7 +202,15 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const knownSignals = new Set(signalsRef.current.map(signalDedupKey));
     const valid = () => controller.current === mine && ownerRef.current === owner;
     try {
-      return await scanner.current.scan({ ...settings, signal: mine.signal, resumeOnRateLimit: liveCapture, combinationRef,
+      if (owner && getUserId()) {
+        if (owner !== getUserId()) throw new Error('捕捞账号已切换');
+        await ensureCaptureBlacklistReady(owner);
+        if (!valid()) return;
+        mine.signal.throwIfAborted();
+        if (owner !== getUserId()) throw new Error('捕捞账号已切换');
+      }
+      const blockedBases = readCaptureBlacklist(getUserPrefix(owner ?? null));
+      return await scanner.current.scan({ ...settings, blockedBases, signal: mine.signal, resumeOnRateLimit: liveCapture, combinationRef,
         onLiveRound: round => { if (valid()) liveRef.current = { round, keys: settings.displayAlgorithmKeys }; },
         onProgress: progress => {
           if (!valid()) return;
@@ -234,7 +245,8 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       });
     } catch (error) {
       if (valid()) {
-        const next = { ...initialFishProgress(), status: 'aborted' as const, error: error instanceof Error ? error.message : String(error) };
+        const next = mine.signal.aborted ? { ...initialFishProgress(), status: 'cancelled' as const }
+          : { ...initialFishProgress(), status: 'aborted' as const, error: error instanceof Error ? error.message : String(error) };
         progressRef.current = next; setProgress(next);
         return next;
       }

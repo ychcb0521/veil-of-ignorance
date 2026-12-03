@@ -1,11 +1,12 @@
 // 持续挖掘让路：挖掘不算「忙」（定时捕捞不用等），一开始捕捞就打断这一档、等取数器空出来再捕
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
 vi.mock('@/lib/simStateSync', () => ({ queueSimStatePush: vi.fn() }));
 vi.mock('@/lib/fish/session', () => ({ saveFishSession: vi.fn(async () => {}), loadFishSession: vi.fn(async () => null) }));
 const runHitRate = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
 vi.mock('@/lib/fish/hitRate', async original => ({...await original<typeof import('@/lib/fish/hitRate')>(),runFishHitRate:runHitRate}));
-const calls = vi.hoisted(() => [] as { anchorMs?: number; aborted: () => boolean; checkpoint?: unknown }[]);
+const calls = vi.hoisted(() => [] as { anchorMs?: number; aborted: () => boolean; checkpoint?: unknown; blockedBases?: string[] }[]);
 vi.mock('@/lib/fishScanner', async original => {
   const real = await original<typeof import('@/lib/fishScanner')>();
   class FakeScanner {
@@ -13,7 +14,7 @@ vi.mock('@/lib/fishScanner', async original => {
     isBusy() { return this.running; }
     async scan(o: any) {
       if (this.running) throw new Error('扫描正在进行');
-      this.running = true; calls.push({ anchorMs: o.anchorMs, aborted: () => o.signal.aborted, checkpoint: o.checkpoint });
+      this.running = true; calls.push({ anchorMs: o.anchorMs, aborted: () => o.signal.aborted, checkpoint: o.checkpoint, blockedBases: o.blockedBases });
       try {
         await new Promise<void>(resolve => { const t = setTimeout(resolve, o.anchorMs ? 10_000 : 10); o.signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }); });
         if (!o.signal.aborted) o.onSignal({ id: 'x', symbol: 'XUSDT', timeMs: 1, timeLabel: '', fallbackZone: '', fish: { cutoffMs: 2, threshold: 1, average: 1, cbi2: 1, startAverage: 1, previousAverage: 0 } });
@@ -25,6 +26,16 @@ vi.mock('@/lib/fishScanner', async original => {
 });
 const { useFish } = await import('@/hooks/useFish');
 beforeEach(() => { localStorage.clear(); calls.length = 0; vi.useRealTimers(); });
+
+it('manual and scheduled capture read the current account blacklist for each round', async () => {
+  const { result } = renderHook(() => useFish(undefined));
+  const key = 'sim_anon_' + FISH_CAPTURE_BLACKLIST_KEY;
+  localStorage.setItem(key, '["AAA"]');
+  await act(() => result.current.start({}, true));
+  localStorage.setItem(key, '["BBB"]');
+  await act(async () => { await result.current.startWithProgress({}, true); });
+  expect(calls.map(call => call.blockedBases)).toEqual([['AAA'], ['BBB']]);
+});
 
 it('mines without counting as busy, yields to a capture, and the capture runs once the fetcher is free', async () => {
   const { result } = renderHook(() => useFish(undefined));

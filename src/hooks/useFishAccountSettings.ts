@@ -1,7 +1,7 @@
 import {readFishLibrary} from '@/lib/fish/libraryLoadQueue';
 import { useCallback, useEffect, useState } from 'react';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
-import { notifyPersistedStateHydrated, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
+import { notifyPersistedStateHydrated, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { hydrateSimState, pushSimStateImmediately } from '@/lib/simStateSync';
 import { FISH_INSTANT_POSITION_KEY } from '@/lib/fish/instantPositionSettings';
 import { FISH_INSTANT_MONITOR_KEY } from '@/lib/fish/instantMonitorSettings';
@@ -10,6 +10,7 @@ import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountS
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, readFishLookbackPreference, saveFishLookback } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick, saveFishDownwardWick, validateFishDownwardWick, type FishDownwardWick } from '@/lib/fish/downwardWick';
 
+import { FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
 import { FISH_CAPTURE_TURNOVER_KEY, readCaptureTurnoverSettings, validateFishTurnoverSettings, type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 
 export async function persistFishAccountPreference(userId: string, key: string, value: unknown) {
@@ -26,8 +27,9 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   }
 }
 
-const fishPreferenceKeys = [FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
+const fishPreferenceKeys = [FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY];
 const confirmedReads = new Set<(owner: string) => void>();
+let confirmedPreferenceOwner: string | undefined;
 export function onFishAccountPreferencesConfirmed(listener: (owner: string) => void) {
   confirmedReads.add(listener);
   return () => { confirmedReads.delete(listener); };
@@ -39,6 +41,7 @@ async function hydrateFishPreferences(owner: string) {
   try {
     const result = await hydrateSimState(owner, fishPreferenceKeys, controller.signal);
     if (getUserId() !== owner || (result.status !== 'hydrated' && result.status !== 'empty')) return false;
+    confirmedPreferenceOwner = owner;
     for (const listener of confirmedReads) listener(owner);
     return true;
   }
@@ -54,6 +57,11 @@ export function loadFishAccountPreferences(owner: string) {
   const release = () => { if (initialReads.get(owner) === read) initialReads.delete(owner); };
   void read.then(release, release);
   return read;
+}
+/** A new device may mount the capture panel before account hydration finishes. */
+export async function ensureCaptureBlacklistReady(owner: string) {
+  if (confirmedPreferenceOwner === owner || readPersistedStateRaw(getUserPrefix(owner) + FISH_CAPTURE_BLACKLIST_KEY) !== null) return;
+  if (!await loadFishAccountPreferences(owner)) throw new Error('尚未读取账号的捕捞黑名单，请联网后重试');
 }
 export function useFishAccountSettings(refreshOnFocus = false) {
   const userId = getUserId(), prefix = getUserPrefix();

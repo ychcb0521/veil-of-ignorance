@@ -15,7 +15,8 @@ vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
     }};
   }})})
 })}}));
-import { onFishAccountPreferencesConfirmed, useFishAccountSettings } from '../useFishAccountSettings';
+import { ensureCaptureBlacklistReady, loadFishAccountPreferences, onFishAccountPreferencesConfirmed, persistFishAccountPreference, useFishAccountSettings } from '../useFishAccountSettings';
+import { FISH_CAPTURE_BLACKLIST_KEY, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
 import { __resetSimStateSyncForTests, hydrateSimState } from '@/lib/simStateSync';
 import { FISH_ACCOUNT_SETTINGS_KEY, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { readFishCards, readFishCombination } from '@/lib/fish/cards';
@@ -26,6 +27,25 @@ const login=(id:string)=>localStorage.setItem('sb-test-auth-token',JSON.stringif
 const value:FishAccountSettings={version:1,cards:[{id:'first',featureId:'cbi2',enabled:true,pref:{statistic:'avg_CBI2_2',direction:'<',threshold:'0.987',constraints:[]}}],combination:'or',lookbackHours:24,downwardWick:{enabled:false,hours:12,atrMultiple:2},selection:{exchanges:['binance'],includeDuplicates:true},auto:{mode:'manual',hours:8}};
 beforeEach(()=>{localStorage.clear();__resetSimStateSyncForTests();cloud.rows.clear();cloud.fail=false;cloud.writes=0;login('A');});
 afterEach(()=>__resetSimStateSyncForTests());
+it('shares the first account read before scanning or merging an import on a new device', async () => {
+  login('new-device');
+  const key = FISH_CAPTURE_BLACKLIST_KEY;
+  cloud.rows.set('new-device' + key, {key, value:['PEPE'], updated_at:new Date().toISOString()});
+  await Promise.all([ensureCaptureBlacklistReady('new-device'), ensureCaptureBlacklistReady('new-device')]);
+  expect(readCaptureBlacklist()).toEqual(['PEPE']);
+  expect(cloud.writes).toBe(0);
+});
+it('restores the separate capture blacklist on a clean device and isolates accounts', async () => {
+  await persistFishAccountPreference('A', FISH_CAPTURE_BLACKLIST_KEY, ['龙虾', '1INCH']);
+  expect(cloud.rows.get('A' + FISH_CAPTURE_BLACKLIST_KEY)?.value).toEqual(['龙虾', '1INCH']);
+  localStorage.clear();
+  __resetSimStateSyncForTests();
+  login('A');
+  expect(await loadFishAccountPreferences('A')).toBe(true);
+  expect(readCaptureBlacklist()).toEqual(['龙虾', '1INCH']);
+  login('B');
+  expect(readCaptureBlacklist()).toEqual([]);
+});
 it('explicit save is acknowledged by the account server; a clean second computer restores the entire configuration',async()=>{
   const first=renderHook(()=>useFishAccountSettings());
   expect(cloud.writes).toBe(0);

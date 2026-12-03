@@ -42,6 +42,7 @@ import { buildFishScanSettings, compileFishPreference } from '@/lib/fish/scanPla
 import { FishWickDetails } from '@/components/FishWickDetails';
 import { FishWickSettings } from '@/components/FishWickSettings';
 import { FishCaptureOpenSettings } from '@/components/FishCaptureSettings';
+import { FishCaptureBlacklist } from './FishCaptureBlacklist';
 import { FishCaptureTemplates } from './FishCaptureTemplates';
 import { captureCardDefinition, type FishCaptureDefinition } from '@/lib/fish/captureDefinition';
 import { freezeFishCaptureTemplate, validateFishCaptureTemplate, type FishCaptureTemplateSettings } from '@/lib/fish/captureTemplates';
@@ -537,6 +538,7 @@ export function FishPanel(p: FishPanelProps) {
           onSaveTurnover={async value => { await saveTurnover(value); toast.success('成交额设置已保存'); }}
           onSave={async value => { await saveDownwardWick(value); toast.success('插针回看设置已保存'); }}/>
       </fieldset>
+      <FishCaptureBlacklist key={owner} userId={userId} locked={running}/>
       <details className="rounded-md border border-border/60 p-3">
         <summary className="cursor-pointer font-medium">默认展开</summary>
         <div className="pt-2"><FishCaptureOpenSettings value={readCatchingDefault()} onSave={saveCaptureOpening}/></div>

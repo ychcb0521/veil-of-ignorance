@@ -23,8 +23,9 @@ export const FISH_STABLECOINS: ReadonlySet<string> = new Set([
   'EUR', 'EURC', 'EURI', 'AEUR', 'EURT', 'EURS',
 ]);
 export const isFishStablecoin = (base: string): boolean => FISH_STABLECOINS.has(fishBase(base));
-export function selectFishMarkets(exchange: FishExchange, universes: Partial<Record<FishExchange, readonly FishMarket[]>>, includeDuplicates: boolean): FishMarket[] {
-  const own = (universes[exchange] ?? []).filter(m => m.market === 'us_stock' || !isFishStablecoin(m.base));
+export function selectFishMarkets(exchange: FishExchange, universes: Partial<Record<FishExchange, readonly FishMarket[]>>, includeDuplicates: boolean, blockedBases?: ReadonlySet<string>): FishMarket[] {
+  const own = (universes[exchange] ?? []).filter(m => m.market === 'us_stock' ||
+    (!isFishStablecoin(m.base) && !blockedBases?.has(fishBase(m.base))));
   if (includeDuplicates) return own;
   const earlier = new Set(EXCHANGE_PRIORITY.slice(0, EXCHANGE_PRIORITY.indexOf(exchange)).flatMap(e => (universes[e] ?? []).map(m => fishMarketKey(m))));
   return own.filter(m => !earlier.has(fishMarketKey(m)));
