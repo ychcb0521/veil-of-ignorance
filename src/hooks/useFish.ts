@@ -1,7 +1,7 @@
 import { accountCaptureAllows, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { captureExclusionKey, readCaptureExclusions } from '@/lib/fish/captureExclusions';
-import { ensureCaptureBlacklistReady, ensureCaptureExclusionsReady } from './useFishAccountSettings';
+import { CapturePreferenceUnavailable, ensureCaptureBlacklistReady, ensureCaptureExclusionsReady } from './useFishAccountSettings';
 import {loadFishSession,saveFishSession} from '@/lib/fish/session';
 import { archiveFishForNextRound, collapseVisibleFish, mergeFishSignals, fishCatchKey, fishDedupKey } from '@/lib/fish/records';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -9,7 +9,7 @@ import { FishScanner, initialFishProgress, combineFishRound, selectFishRound, de
 import type { OnScreenedCdaRead, ScreenedCdaTask } from '@/lib/fish/screenedCda';
 import type { FishProgram, FishSnapshot } from '@/lib/fish/algorithm';
 import { runFishHitRate, type FishHitRateOptions } from '@/lib/fish/hitRate';
-import { fishDelay } from '@/lib/fish/shared';
+import { fishDelay, FishTimeoutError, withFishRequestDeadline } from '@/lib/fish/shared';
 import { fishRuleText } from '@/lib/fishRule';
 import type { FishCombination } from '@/lib/fish/intersection';
 import { backupFishSignals, restoreFishSignals, loadFishSignals, loadFishTombstones, saveFishSignals, recordFishDeletion, FISH_STORAGE_KEY, FISH_DELETED_KEY } from '@/lib/fishSignals';
@@ -24,6 +24,27 @@ import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 import { watchAccountFish } from '@/lib/fish/accountFishSync';
 import { instantCapturePage } from '@/lib/fish/usdtLiveEntry';
 import { deviceRole, useFishDeviceRole } from '@/lib/fish/deviceRoles';
+
+async function waitForCapturePreferences(owner: string, signal: AbortSignal, onWaiting: (notice: string) => void) {
+  for (let retryMs = 2000; ; retryMs = Math.min(retryMs * 2, 30_000)) {
+    if (signal.aborted) throw new DOMException('捕捞已取消', 'AbortError');
+    if (owner !== getUserId()) throw Error('捕捞账号已切换');
+    try {
+      await withFishRequestDeadline(async signal => {
+        const checks = await Promise.allSettled([ensureCaptureBlacklistReady(owner), ensureCaptureExclusionsReady(owner, signal)]);
+        for (const check of checks) if (check.status === 'rejected') throw check.reason;
+      }, signal, 20_000);
+      return;
+    } catch (error) {
+      if (signal.aborted) throw new DOMException('捕捞已取消', 'AbortError');
+      if (owner !== getUserId()) throw Error('捕捞账号已切换');
+      if (!(error instanceof CapturePreferenceUnavailable || error instanceof FishTimeoutError)) throw error;
+      const reason = error instanceof CapturePreferenceUnavailable ? error.message : '账号捕捞条件读取超时';
+      onWaiting(`${reason}，${retryMs / 1000} 秒后自动重试`);
+      await fishDelay(retryMs, signal);
+    }
+  }
+}
 
 /** 去掉「新鱼」标记（归入「鱼舱」）。 */
 export function withoutFresh(signal: TradeSignal): TradeSignal {
@@ -169,7 +190,11 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       const next = restoreFishSignals(backup, signalsRef.current, userId ?? null, recoveryArchiveBefore.current);
       const recovered=reconcile(next);signalsRef.current = recovered; setSignals(recovered);
       return loadFishSession(userId);
-    }).then(saved=>{if(!saved||cancelled||version!==generation.current)return;captureWindow.current={anchorMs:saved.data?.anchorMs,lookbackHours:saved.data?.lookbackHours};if(saved.needsRescan){const next={...(saved.progress??initialFishProgress()),status:'complete' as const,notice:saved.needsRescan};progressRef.current=next;setProgress(next);signalsRef.current=reconcile(signalsRef.current);setSignals(signalsRef.current);return;}roundRef.current={data:saved.data,mode:saved.mode,keys:saved.keys};writesRef.current={added:new Set(saved.added),refreshed:new Map(saved.refreshed)};edits.current=new Map(saved.edits);progressRef.current=saved.progress;setProgress(saved.progress);signalsRef.current=reconcile(signalsRef.current);setSignals(signalsRef.current);setHasRound(true);setRoundPlans(saved.data.plans);}).catch(()=>{});
+    }).then(saved=>{if(!saved||cancelled||version!==generation.current)return;
+      const restoreProgress = (value: FishProgress | null) => {
+        if (!controller.current && !progressRef.current) { progressRef.current = value; setProgress(value); }
+      };
+      captureWindow.current={anchorMs:saved.data?.anchorMs,lookbackHours:saved.data?.lookbackHours};if(saved.needsRescan){const next={...(saved.progress??initialFishProgress()),status:'complete' as const,notice:saved.needsRescan};restoreProgress(next);signalsRef.current=reconcile(signalsRef.current);setSignals(signalsRef.current);return;}roundRef.current={data:saved.data,mode:saved.mode,keys:saved.keys};writesRef.current={added:new Set(saved.added),refreshed:new Map(saved.refreshed)};edits.current=new Map(saved.edits);restoreProgress(saved.progress);signalsRef.current=reconcile(signalsRef.current);setSignals(signalsRef.current);setHasRound(true);setRoundPlans(saved.data.plans);}).catch(()=>{});
     const unsubscribe = subscribePersistedStateHydration(FISH_STORAGE_KEY, hydrated), unsubscribeDeleted = subscribePersistedStateHydration(FISH_DELETED_KEY, hydrated);
     const storage = (e: StorageEvent) => { if (e.key === FISH_STORAGE_KEY || e.key === FISH_DELETED_KEY || e.key === null) hydrated(); };
     const stopSync = userId ? watchAccountFish(userId) : undefined;
@@ -188,16 +213,25 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const scanStarted = performance.now();
     const knownSignals = new Set(signalsRef.current.map(signalDedupKey));
     const valid = () => controller.current === mine && ownerRef.current === owner;
+    let scanStartedThisRound = false;
     try {
       if ((owner ?? null) !== getUserId()) throw new Error('捕捞账号已切换');
       if (owner) {
-        await Promise.all([ensureCaptureBlacklistReady(owner), ensureCaptureExclusionsReady(owner, mine.signal)]);
+        const showWaiting = (notice: string) => {
+          const value = { ...initialFishProgress(), notice };
+          progressRef.current = value;
+          setProgress(value);
+          reportProgress?.(value);
+        };
+        showWaiting('正在确认账号的捕捞条件');
+        await waitForCapturePreferences(owner, mine.signal, showWaiting);
         if (!valid()) return;
         if (mine.signal.aborted) throw new DOMException('捕捞已中断', 'AbortError');
         if (owner !== getUserId()) throw new Error('捕捞账号已切换');
       }
       const blockedBases = readCaptureBlacklist(getUserPrefix(owner ?? null));
       const exclusions = readCaptureExclusions(getUserPrefix(owner ?? null));
+      scanStartedThisRound = true;
       // Move the previous round immediately. Background persistence must never gate market scanning.
       const at = Date.now();
       recoveryArchiveBefore.current ??= at;
@@ -252,8 +286,17 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         progressRef.current = next; setProgress(next);
         return next;
       }
-    } finally { if (controller.current === mine) {controller.current = null;liveRef.current=null;const r=roundRef.current;if(r&&settings.retainMembers)recombineRef.current?.(combinationRef.current,settings.displayAlgorithmKeys??r.data.plans.map(fishSelectionKey));persist();
-    } }
+    } finally {
+      if (controller.current === mine) {
+        controller.current = null;
+        liveRef.current = null;
+        if (scanStartedThisRound) {
+          const round = roundRef.current;
+          if (round && settings.retainMembers) recombineRef.current?.(combinationRef.current, settings.displayAlgorithmKeys ?? round.data.plans.map(fishSelectionKey));
+          persist();
+        }
+      }
+    }
   }, [commit,persist]);
   const start = useCallback(async (settings?: FishScanSettings, liveCapture?: boolean) => {
     await startWithProgress(settings, liveCapture);

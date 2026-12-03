@@ -10,7 +10,7 @@ import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TE
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, readFishLookbackPreference, saveFishLookback } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick, saveFishDownwardWick, validateFishDownwardWick, type FishDownwardWick } from '@/lib/fish/downwardWick';
 
-import { withFishRequestDeadline } from '@/lib/fish/shared';
+import { FishTimeoutError, withFishRequestDeadline } from '@/lib/fish/shared';
 import { loadCaptureBlacklistMode, captureBlacklistMode, captureBlacklistNeedsConfirmation, confirmCaptureBlacklistMode, subscribeCaptureBlacklistMode, FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
 import { FISH_CAPTURE_TURNOVER_KEY, readCaptureTurnoverSettings, validateFishTurnoverSettings, type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 
@@ -30,14 +30,20 @@ export async function persistFishAccountPreference(userId: string, key: string, 
 
 const fishPreferenceKeys = [FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
 const exclusionsCheckedAt = new Map<string, number>();
+export class CapturePreferenceUnavailable extends Error {}
 export async function ensureCaptureExclusionsReady(owner: string, signal: AbortSignal) {
   if (getUserId() !== owner) throw Error('捕捞账号已切换');
-  const age = Date.now() - (exclusionsCheckedAt.get(owner) ?? 0);
+  const age = Date.now() - (exclusionsCheckedAt.get(owner) ?? -Infinity);
   if (age >= 0 && age < 30_000) return;
-  const result = await withFishRequestDeadline(cancel => hydrateSimState(owner, [FISH_CAPTURE_EXCLUSIONS_KEY], cancel), signal, 15_000);
-  if (signal.aborted || getUserId() !== owner || !['hydrated', 'empty'].includes(result.status)) {
-    throw Error('尚未确认账号的捕捞排除条件，请稍后重试');
-  }
+  const result = await withFishRequestDeadline(cancel => hydrateSimState(owner, [FISH_CAPTURE_EXCLUSIONS_KEY], cancel), signal, 15_000)
+    .catch(error => {
+      if (error instanceof FishTimeoutError) throw new CapturePreferenceUnavailable('账号捕捞排除条件读取超时');
+      throw error;
+    });
+  if (signal.aborted) throw new DOMException('捕捞已取消', 'AbortError');
+  if (getUserId() !== owner) throw Error('捕捞账号已切换');
+  if (result.status === 'table-missing') throw Error('账号捕捞排除条件的云端存储不可用');
+  if (result.status === 'error') throw new CapturePreferenceUnavailable('尚未确认账号的捕捞排除条件');
   exclusionsCheckedAt.set(owner, Date.now());
 }
 const confirmedReads = new Set<(owner: string) => void>();
@@ -101,7 +107,7 @@ export async function ensureCaptureBlacklistReady(owner: string) {
   try { await Promise.race([readAccountCaptureBlacklist(owner), disabled]); }
   finally { unsubscribe(); }
   if (owner !== getUserId()) throw new Error('捕捞账号已切换');
-  if (!captureBlacklistIsCurrent(owner)) throw new Error('黑名单设置已变更，请重试');
+  if (!captureBlacklistIsCurrent(owner)) throw new CapturePreferenceUnavailable('黑名单设置已变更，需重新确认');
 }
 
 export async function readAccountCaptureBlacklist(owner: string) {
@@ -117,19 +123,23 @@ export async function readAccountCaptureBlacklist(owner: string) {
   if (pending) return pending;
   const read = async () => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15_000);
     const unsubscribe = subscribeCaptureBlacklistMode(() => {
       if (captureBlacklistMode(prefix) !== mode) controller.abort();
     });
-    const result = await hydrateSimState(owner, [FISH_CAPTURE_BLACKLIST_KEY], controller.signal)
-      .finally(() => { clearTimeout(timer); unsubscribe(); });
+    const result = await withFishRequestDeadline(signal => hydrateSimState(owner, [FISH_CAPTURE_BLACKLIST_KEY], signal), controller.signal, 15_000)
+      .catch(error => {
+        if (error instanceof FishTimeoutError) throw new CapturePreferenceUnavailable('账号捕捞黑名单读取超时');
+        if (controller.signal.aborted) throw new CapturePreferenceUnavailable('黑名单设置已变更，需重新确认');
+        throw error;
+      }).finally(unsubscribe);
     if (owner !== getUserId()) throw new Error('捕捞账号已切换');
     if (result.status === 'empty' && readPersistedStateRaw(key) === null) {
       writePersistedStateRaw(key, '[]', {source:'remote', updatedAt:Date.now()});
       notifyPersistedStateHydrated(key);
     }
-    if ((result.status !== 'hydrated' && result.status !== 'empty') || readPersistedStateRaw(key) === null) {
-      throw new Error('尚未读取账号的捕捞黑名单，请联网后重试');
+    if (result.status === 'table-missing') throw new Error('账号捕捞黑名单的云端存储不可用');
+    if (result.status === 'error' || readPersistedStateRaw(key) === null) {
+      throw new CapturePreferenceUnavailable('尚未读取账号的捕捞黑名单');
     }
     if (captureBlacklistMode(prefix) === mode) {
       confirmCaptureBlacklistMode(prefix, mode);

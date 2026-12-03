@@ -9,7 +9,8 @@ vi.mock('@/hooks/useFishAccountSettings', async original => ({
     if (localStorage.getItem(key) === null) localStorage.setItem(key, '[]');
   },
 }));
-vi.mock('@/lib/simStateSync', () => ({ queueSimStatePush: vi.fn() }));
+const hydrate = vi.hoisted(() => vi.fn(async () => ({ status: 'empty', applied: 0 })));
+vi.mock('@/lib/simStateSync', () => ({ queueSimStatePush: vi.fn(), hydrateSimState: hydrate }));
 vi.mock('@/lib/fish/session', () => ({ saveFishSession: vi.fn(async () => {}), loadFishSession: vi.fn(async () => null) }));
 const runHitRate = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
 vi.mock('@/lib/fish/hitRate', async original => ({...await original<typeof import('@/lib/fish/hitRate')>(),runFishHitRate:runHitRate}));
@@ -32,7 +33,41 @@ vi.mock('@/lib/fishScanner', async original => {
   return { ...real, FishScanner: FakeScanner };
 });
 const { useFish } = await import('@/hooks/useFish');
-beforeEach(() => { localStorage.clear(); calls.length = 0; vi.useRealTimers(); });
+beforeEach(() => { localStorage.clear(); calls.length = 0; hydrate.mockClear(); vi.useRealTimers(); });
+
+it('keeps the same capture pending across a 15-second exclusion read timeout, then scans exactly once', async () => {
+  vi.useFakeTimers();
+  const owner = 'capture-timeout';
+  localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:owner}}));
+  hydrate.mockImplementationOnce(() => new Promise(() => {}));
+  const {result} = renderHook(() => useFish(owner));
+  let pending!: Promise<unknown>;
+  act(() => { pending = result.current.startWithProgress({}, true); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(result.current.progress).toMatchObject({status:'running', notice:expect.stringContaining('账号捕捞排除条件读取超时')});
+  expect(calls).toHaveLength(0);
+  await act(async () => { await result.current.startWithProgress({}, true); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(2010); });
+  expect(await pending).toMatchObject({status:'complete'});
+  expect(hydrate).toHaveBeenCalledTimes(2);
+  expect(calls).toHaveLength(1);
+});
+
+it('cancels during the account retry delay without scanning or issuing another read', async () => {
+  vi.useFakeTimers();
+  const owner = 'cancel-account-read';
+  localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:owner}}));
+  hydrate.mockResolvedValueOnce({status:'error',applied:0});
+  const {result} = renderHook(() => useFish(owner));
+  let pending!: Promise<unknown>;
+  act(() => { pending = result.current.startWithProgress({}); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(result.current.progress?.notice).toContain('自动重试');
+  await act(async () => { result.current.cancel(); await pending; await vi.advanceTimersByTimeAsync(60_000); });
+  expect(result.current.progress?.status).toBe('cancelled');
+  expect(calls).toHaveLength(0);
+  expect(hydrate).toHaveBeenCalledTimes(1);
+});
 
 it('manual and scheduled capture read the current account blacklist for each round', async () => {
   const { result } = renderHook(() => useFish(undefined));
