@@ -107,6 +107,7 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
   const saveManaged = db.prepare('INSERT INTO managed_campaigns VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload');
   const getControl = db.prepare('SELECT payload FROM position_controls WHERE id=?');
   const listControls = db.prepare('SELECT payload FROM position_controls WHERE pending=1 ORDER BY rowid');
+  const campaignControls = db.prepare("SELECT payload FROM position_controls WHERE json_extract(payload, '$.target.campaignId') = ?");
   const saveControl = db.prepare('INSERT INTO position_controls VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, pending=excluded.pending');
   const getDesk = db.prepare('SELECT payload FROM desk_orders WHERE id=?');
   const listDesk = db.prepare('SELECT payload FROM desk_orders WHERE pending=1');
@@ -201,6 +202,9 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
       return row && JSON.parse(String(row.payload));
     },
     pendingPositionControls<T>(): T[] { return listControls.all().map(row => JSON.parse(String(row.payload))); },
+    campaignControlSteps(campaignId: string): import('./usdt-campaign-reader.ts').ControlOrderStep[] {
+      return campaignControls.all(campaignId).flatMap(row => JSON.parse(String(row.payload)).steps ?? []);
+    },
     savePositionControl(id: string, value: unknown, pending: boolean) { saveControl.run(id, JSON.stringify(value), Number(pending)); },
     getDeskOrder<T>(id: string): T | undefined {
       const row = getDesk.get(id);

@@ -3,6 +3,7 @@ import { monitorCampaignRecordId } from '@/lib/fish/qualityMonitorCampaign';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import { InstantOpenCampaignQuote } from '@/components/journal/InstantOpenCampaignQuote';
 import { UsdtLiveCampaignFills, usdtCampaignFillLabel, usdtFillTime } from '@/components/journal/UsdtLiveCampaignFills';
+import { finalUsdtExit, usdtSellReason } from '@/lib/fish/usdtSellReason';
 import { useCampaignTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import { positionHistoryPnlText, usdtLiveRiskMetrics } from '@/lib/fish/usdtLiveCampaignMetrics';
 import { usdtAmountText, usdtPositionQuantityUnit } from '@/lib/fish/usdtPositionMirror';
@@ -1273,6 +1274,7 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
   const evidenceCampaign = monitorDetail?.campaign ?? campaign;
   const sellEvidence = evidenceCampaign?.comparison?.sellEvidence;
   const liveExitSignal = monitorDetail?.signal;
+  const liveClosingFill = liveUsdt && finalUsdtExit(liveUsdt);
   const liveMonitorPlan = monitorDetail?.campaign.comparison?.monitorPlan ?? liveUsdt?.management?.monitor.plan;
   const liveMetrics = useMemo(() => usdtLiveRiskMetrics(campaign), [campaign]);
   const instantCampaignId = campaign?.comparison?.section === 'instant' ? campaign.id : undefined;
@@ -3100,10 +3102,10 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
             ? <>{liveUsdt.management ? '实盘托管监测' : '跟单信号的持仓监测'} · {monitorDetail?.campaign.comparison?.planLabel ?? liveUsdt.management?.monitor.name}。币安实际成交时间、价格和数量见下方「逐笔成交」。</>
             : liveUsdt.followId ? '这笔跟单的持仓监测记录暂不可用。' : '这笔币安成交没有关联持仓监测记录。'}
         </div>}
-        {liveUsdt && sellEvidence?.executedAt == null && (liveExitSignal || liveUsdt.management?.exitReason) &&
+        {liveUsdt && liveClosingFill &&
           <div className="rounded border border-border/70 bg-card px-3 py-2 text-xs">
-            <span className="mr-2 font-medium">卖出原因</span>{liveExitSignal?.reason ?? liveUsdt.management?.exitReason}
-            {liveExitSignal && <span className="ml-2 text-muted-foreground">信号时间 {formatBeijingTime(liveExitSignal.at)}</span>}
+            <span className="mr-2 font-medium">卖出原因</span>{usdtSellReason(liveUsdt, liveClosingFill, liveExitSignal)}
+            <span className="ml-2 text-muted-foreground">币安平仓成交 {usdtFillTime(liveClosingFill.at)} · 委托号 {liveClosingFill.orderId}</span>
           </div>}
         {evidenceCampaign && <QualitySellEvidence live={!!liveUsdt} evidence={sellEvidence} repair={evidenceCampaign.comparison?.repair}><ArchivedImpulseWindows key={evidenceCampaign.id} campaign={evidenceCampaign}/></QualitySellEvidence>}
         {/* 回收站里的战役：克制的一条提示配「恢复」，其余内容照常可读（数据本来就不过滤已删除的行） */}

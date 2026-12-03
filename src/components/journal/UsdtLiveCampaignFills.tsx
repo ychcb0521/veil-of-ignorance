@@ -3,6 +3,7 @@ import { qualityAdditionFills } from '@/lib/fish/qualityAddition';
 import { followAdditionId } from '@/lib/fish/usdtFollow';
 import { formatUTC8 } from '@/lib/timeFormat';
 import type { UsdtLiveCampaign } from '@/lib/fish/usdtLiveCampaign';
+import { usdtSellReason } from '@/lib/fish/usdtSellReason';
 import { usdtAmountText, usdtPositionQuantityUnit } from '@/lib/fish/usdtPositionMirror';
 
 export function usdtFillTime(at: number) {
@@ -22,16 +23,15 @@ type MonitorDetail = NonNullable<TradeCampaign['comparison']>['liveMonitorDetail
 export function UsdtLiveCampaignFills({ campaign, monitor }: { campaign: UsdtLiveCampaign; monitor?: MonitorDetail }) {
   const evidence = monitor?.campaign.comparison?.sellEvidence;
   const reasons = new Map<string, string>([['open', '跟单开仓'], ['mirror', '镜像止盈']]);
-  if (monitor?.signal || evidence?.exitReason) reasons.set('close', monitor?.signal?.reason ?? evidence!.exitReason!);
   qualityAdditionFills(evidence ?? {}).forEach((fill, index) => {
     reasons.set(followAdditionId(fill, index), `第 ${index + 1} 轮 · ${fill.label} · ${fill.reading} ${fill.direction} ${fill.threshold}`);
   });
-  const showReasons = !!campaign.actionByOrder;
-  function reason(orderId: string) {
+  const showReasons = !!campaign.actionByOrder || campaign.fills.some(fill => fill.action === 'reduce');
+  function reason(fill: UsdtLiveCampaign['fills'][number]) {
+    const orderId = fill.orderId;
+    if (fill.action === 'reduce') return usdtSellReason(campaign, fill, monitor?.signal);
     const action = campaign.actionByOrder?.[orderId];
     if (!action) return '未记录';
-    if (action.startsWith('manual-')) return '手动卖出';
-    if (action.startsWith('support-')) return '支撑线减仓';
     if (action.startsWith('managed-')) return '持仓监测委托';
     return reasons.get(action) ?? '未记录';
   }
@@ -49,7 +49,7 @@ export function UsdtLiveCampaignFills({ campaign, monitor }: { campaign: UsdtLiv
         <td className="px-3 py-2 font-mono">{usdtAmountText(Number(fill.price) * Number(fill.positionQuantity))} {campaign.asset}</td>
         <td className="px-3 py-2 font-mono">{usdtAmountText(fill.realized)} {campaign.asset}</td>
         <td className="px-3 py-2 font-mono">{usdtAmountText(fill.commission)} {fill.commissionAsset}</td>
-        {showReasons && <td className="max-w-md whitespace-normal px-3 py-2">{reason(fill.orderId)}</td>}
+        {showReasons && <td className="max-w-md whitespace-normal px-3 py-2">{reason(fill)}</td>}
       </tr>)}</tbody>
     </table>
   </section>;

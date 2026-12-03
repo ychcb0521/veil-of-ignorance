@@ -1,4 +1,6 @@
 import type { UsdtCampaignBatch, UsdtCampaignFill, UsdtLiveCampaign } from '../src/lib/fish/usdtLiveCampaign.ts';
+import { usdtLiveCampaignId } from '../src/lib/fish/usdtLiveCampaign.ts';
+import { venueExitSource } from '../src/lib/fish/usdtSellReason.ts';
 import type { UsdtMirrorPosition, UsdtMirrorSide } from '../src/lib/fish/usdtPositionMirror.ts';
 import { createFundingRevisionCheck, decodePositions, positionTradeCaughtUp } from './usdt-position-reader.ts';
 
@@ -88,7 +90,13 @@ export function reconstructUsdtCampaigns(symbol: string, positions: readonly Usd
   return campaigns;
 }
 
-export function createUsdtCampaignReader(read: Read, clock = Date.now) {
+type ArchiveOrder = { symbol: string; orderId: string | number; clientOrderId: string; positionSide: string;
+  side: string; origType?: string; type: string; executedQty: string };
+export type ControlOrderStep = { method: string; state?: string; exchangeRejected?: boolean;
+  params: Record<string, string> };
+
+export function createUsdtCampaignReader(read: Read, clock = Date.now,
+  controlSteps?: (campaignId: string) => ControlOrderStep[]) {
   const fundingRevision = createFundingRevisionCheck(read);
   let running: Promise<UsdtCampaignBatch> | undefined;
   let cached: { key: string; data: UsdtCampaignBatch } | undefined;
@@ -117,10 +125,14 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now) {
       return [...await windows(path, from, middle, params), ...await windows(path, middle + 1, through, params)];
     };
     const orders = target ? [] : await windows('/fapi/v1/allOrders', start, observedAt);
+    const venueOrders = new Map<string, ArchiveOrder>();
     const symbols = new Set([...groups.keys(), ...known.keys()]);
     for (const order of orders) {
       const item = order as { symbol?: string; executedQty?: string };
       if (item.symbol && symbolPattern.test(item.symbol) && item.executedQty && units(item.executedQty) > 0n) symbols.add(item.symbol);
+      const venue = order as ArchiveOrder;
+      if (venue.clientOrderId && idPattern.test(String(venue.orderId)) && item.executedQty && units(item.executedQty) > 0n)
+        venueOrders.set(venue.symbol + ':' + venue.orderId, venue);
     }
     const campaigns: UsdtLiveCampaign[] = [];
     const scanSymbol = async (symbol: string) => {
@@ -146,8 +158,31 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now) {
         if (!fills.length || initial.get(pos.positionSide) !== 0n || !await fundingRevision(pos))
           throw Error('币安最新成交还未返回，正在重新核对');
       }
-      campaigns.push(...reconstructUsdtCampaigns(symbol, current, unique())
-        .filter(row => !row.closedAt || row.closedAt >= start || openingTimes?.has(row.openedAt)));
+      for (const row of reconstructUsdtCampaigns(symbol, current, unique())) {
+        if (row.closedAt && row.closedAt < start && !openingTimes?.has(row.openedAt)) continue;
+        // Only the journal scan has allOrders. Identity checks in the trading path take no extra reads.
+        if (venueOrders.size) {
+          let steps: ControlOrderStep[] | undefined;
+          const checked = new Set<string>();
+          for (const fill of row.fills) {
+            if (fill.action !== 'reduce' || checked.has(fill.orderId)) continue;
+            checked.add(fill.orderId);
+            const order = venueOrders.get(symbol + ':' + fill.orderId);
+            if (!order || order.side !== fill.side || order.positionSide !== row.positionSide) continue;
+            let source = venueExitSource(order.clientOrderId, order.origType ?? order.type);
+            if (!source && order.clientOrderId.startsWith('veil-') && controlSteps) {
+              steps ??= controlSteps(usdtLiveCampaignId(row));
+              const params = steps.find(step => step.method === 'POST' && !step.exchangeRejected &&
+                step.params.symbol === symbol && step.params.side === fill.side && step.params.positionSide === row.positionSide &&
+                (step.params.clientAlgoId === order.clientOrderId || step.params.newClientOrderId === order.clientOrderId))?.params;
+              if (params) source = venueExitSource('', params.type) ??
+                (params.newClientOrderId && ['LIMIT','MARKET'].includes(params.type) ? 'manual' : undefined);
+            }
+            if (source) (row.venueExitByOrder ??= {})[fill.orderId] = source;
+          }
+        }
+        campaigns.push(row);
+      }
     };
     const queue = [...symbols];
     for (let i = 0; i < queue.length; i += 3) await Promise.all(queue.slice(i, i + 3).map(scanSymbol));

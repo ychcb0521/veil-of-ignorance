@@ -8,6 +8,7 @@ import { binanceManualId, type BinanceManualPosition } from './binanceManualMoni
 import type { QualityResult } from './quality';
 import type { UsdtFollowStatus } from './usdtFollow';
 import { isUsdtLiveCampaignId, isUsdtMirrorAction, usdtLiveCampaignId, withUsdtOrderActions, type UsdtLiveCampaign } from './usdtLiveCampaign';
+import { finalUsdtExit, withUsdtExitReceipt, type UsdtExitReceipt } from './usdtSellReason';
 import { binanceReplayEntry, laterInstantReplayEntry, type InstantReplayEntry } from './latestScreenedReplaySymbol';
 
 const CLOUD = 'idb:usdt-live-campaign-v1/';
@@ -72,6 +73,13 @@ async function saveUsdtCampaign(owner: string, incoming: Saved, notify = true) {
       }
       const actionByOrder = existing.actionByOrder || candidate.actionByOrder
         ? { ...existing.actionByOrder, ...candidate.actionByOrder } : undefined;
+      for (const [id, action] of Object.entries(existing.actionByOrder ?? {})) {
+        if (!action.startsWith('binance:') && actionByOrder?.[id]?.startsWith('binance:')) actionByOrder[id] = action;
+      }
+      const venueExitByOrder = existing.venueExitByOrder || candidate.venueExitByOrder
+        ? { ...existing.venueExitByOrder, ...candidate.venueExitByOrder } : undefined;
+      const signalAtByOrder = existing.signalAtByOrder || candidate.signalAtByOrder
+        ? { ...existing.signalAtByOrder, ...candidate.signalAtByOrder } : undefined;
       let management = candidate.management ?? existing.management;
       if (candidate.management && !candidate.management.checkpoint && existing.management?.checkpoint
         && candidate.management.armedAt === existing.management.armedAt
@@ -80,8 +88,8 @@ async function saveUsdtCampaign(owner: string, incoming: Saved, notify = true) {
         management = { ...candidate.management, checkpoint: existing.management.checkpoint };
       }
       const executionLeverage = candidate.executionLeverage ?? existing.executionLeverage;
-      next = { ...incoming, campaign: { ...candidate, ...(executionLeverage ? {executionLeverage} : {}), ...(actionByOrder ? { actionByOrder } : {}), ...(followId ? { followId } : {}), ...(management ? { management } : {}) } };
-      if (incoming.synced && (executionLeverage !== candidate.executionLeverage || followId !== candidate.followId || management !== candidate.management || JSON.stringify(actionByOrder) !== JSON.stringify(candidate.actionByOrder))) next.synced = undefined;
+      next = { ...incoming, campaign: { ...candidate, ...(executionLeverage ? {executionLeverage} : {}), ...(actionByOrder ? { actionByOrder } : {}), ...(venueExitByOrder && {venueExitByOrder}), ...(signalAtByOrder && {signalAtByOrder}), ...(followId ? { followId } : {}), ...(management ? { management } : {}) } };
+      if (incoming.synced && JSON.stringify(next.campaign) !== JSON.stringify(candidate)) next.synced = undefined;
     }
     changed = true;
     return next;
@@ -159,14 +167,32 @@ function readCloud(owner: string, signal?: AbortSignal) {
 }
 
 export async function loadUsdtCampaign(owner: string, id: string, signal?: AbortSignal) {
+  const detail = async (row: UsdtLiveCampaign) => {
+    const campaign = await withManagedReceipt(owner, row);
+    const fill = finalUsdtExit(campaign);
+    if (!fill || campaign.venueExitByOrder?.[fill.orderId] || campaign.signalAtByOrder?.[fill.orderId]) return campaign;
+    const key = 'idb:usdt-live-exit-v1/' + id;
+    const local = key + '/' + encodeURIComponent(owner);
+    const [cached] = await readFishPreferences<UsdtExitReceipt>([local]).catch(() => []);
+    const fromCache = withUsdtExitReceipt(campaign, cached);
+    if (fromCache !== campaign || signal?.aborted) return fromCache;
+    try {
+      const { data } = await readCloud(owner, AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(4000)]))
+        .eq('key', key).maybeSingle();
+      const receipt = (data as {value?: UsdtExitReceipt} | null)?.value;
+      const matched = withUsdtExitReceipt(campaign, receipt);
+      if (matched !== campaign && receipt) await updateFishPreference<UsdtExitReceipt>(local, () => receipt).catch(() => undefined);
+      return matched;
+    } catch { return campaign; }
+  };
   const [local] = await readFishPreferences<Saved>([localKey(owner, id)]).catch(() => [] as Saved[]);
-  if (local) return withManagedReceipt(owner, local.campaign);
+  if (local) return detail(local.campaign);
   const { data, error } = await readCloud(owner, signal).eq('key', CLOUD + id).maybeSingle();
   if (error) throw Error('币安实盘战役暂时无法读取');
   const decoded = decodeSaved((data as { value?: unknown } | undefined)?.value);
   if (!decoded || usdtLiveCampaignId(decoded.campaign) !== id) throw Error('找不到这场币安实盘战役');
   await saveUsdtCampaign(owner, { ...decoded, synced: true }, false).catch(() => undefined);
-  return withManagedReceipt(owner, decoded.campaign);
+  return detail(decoded.campaign);
 }
 
 export async function listCloudUsdtCampaigns(owner: string, signal?: AbortSignal, onPage?: (rows: UsdtLiveCampaign[]) => void) {

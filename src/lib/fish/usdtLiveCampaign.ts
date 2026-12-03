@@ -20,6 +20,8 @@ export interface UsdtLiveCampaign {
   fills: UsdtCampaignFill[];
   followId?: string;
   actionByOrder?: Record<string, string>;
+  signalAtByOrder?: Record<string, number>;
+  venueExitByOrder?: Record<string, import('./usdtSellReason').UsdtVenueExit>;
   management?: Pick<BinanceManualPosition, 'version' | 'monitor' | 'armedAt'> & {
     checkpoint?: import('./quality').QualityResult;
     exitReason?: string;
@@ -62,8 +64,15 @@ export function withUsdtOrderActions(campaign: UsdtLiveCampaign, statuses: reado
   }
   const matched = (status.executions ?? []).filter(order => order.fills.some(fill => orders.get(order.orderId)?.has(fill.id)));
   if (!matched.length) return campaign;
+  const actions = { ...campaign.actionByOrder };
+  const times = { ...campaign.signalAtByOrder };
+  for (const order of matched) {
+    if (order.actionId.startsWith('binance:') && actions[order.orderId] && !actions[order.orderId].startsWith('binance:')) continue;
+    actions[order.orderId] = isUsdtMirrorAction(order.actionId) ? 'mirror' : order.actionId;
+    if (order.actionId === 'close' && Number.isSafeInteger(order.signalAt)) times[order.orderId] = order.signalAt!;
+  }
   return { ...campaign, ...(linked && Number.isInteger(linked.executionLeverage) && linked.executionLeverage! > 0 ? {executionLeverage:linked.executionLeverage} : {}), ...(linked && linked.id !== usdtLiveCampaignId(campaign) ? { followId: linked.id } : {}),
-    actionByOrder: { ...campaign.actionByOrder, ...Object.fromEntries(matched.map(order => [order.orderId, isUsdtMirrorAction(order.actionId) ? 'mirror' : order.actionId])) } };
+    actionByOrder: actions, ...(Object.keys(times).length && {signalAtByOrder:times}) };
 }
 
 export function usdtCampaignAmounts(campaign: UsdtLiveCampaign) {

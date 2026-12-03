@@ -82,7 +82,7 @@ vi.mock('@/lib/journalApi', async () => {
   const openedAt = Date.parse('2026-11-16T13:28:28.324+08:00');
   const real = buildUsdtLiveCampaignData('user-1', {
     symbol: 'BEATUSDT', positionSide: 'LONG', direction: 'long', asset: 'USDT', openedAt,
-    closedAt: openedAt + 75_000, quantity: '0',
+    closedAt: openedAt + 75_000, quantity: '0', venueExitByOrder: {'502':'manual'},
     fills: [
       { id: '101', orderId: '501', at: openedAt, side: 'BUY', price: '0.0796400', quantity: '40', positionQuantity: '40', action: 'open', realized: 0, commission: 0.0015928, commissionAsset: 'USDT' },
       { id: '102', orderId: '501', at: openedAt + 1, side: 'BUY', price: '0.0796400', quantity: '60', positionQuantity: '60', action: 'add', realized: 0, commission: 0.0023892, commissionAsset: 'USDT' },
@@ -105,6 +105,7 @@ vi.mock('@/lib/journalApi', async () => {
     [active.campaign.id]: active,
     winner: { campaign: winner, legs: winnerLegs, tradeRecords: [], pendingOrders: [], reverseHedgeOrders: [] },
   };
+  real.campaign.comparison!.liveMonitorDetail = {campaign:simulated, signal:{at:openedAt+120_000, reason:'晚于平仓的模拟否决'}};
   return {
     readUserLocalSnapshot: () => ({ tradeHistory: [], ordersMap: {}, cancelledOrders: [], filledOrders: [] }),
     // 与真实 API 同形：自愈路径（heal !== false）附带校正；列表 / 样本路径不带。
@@ -223,6 +224,10 @@ describe('即时交易沿用完整战役详情', () => {
     expect(screen.getByRole('button', {name:'快照 TXT'})).toBeEnabled();
     await waitFor(() => expect(screen.getByRole('button', {name:'PNG'})).toBeEnabled());
     const fills = screen.getByRole('region', { name: '币安逐笔成交' });
+    expect(screen.getByText('卖出原因').parentElement).toHaveTextContent('手动卖出');
+    expect(screen.getByText('卖出原因').parentElement).toHaveTextContent('委托号 502');
+    expect(screen.queryByText('晚于平仓的模拟否决')).not.toBeInTheDocument();
+    expect(fills).toHaveTextContent('手动卖出');
     expect(fills).toHaveTextContent('40 BEAT');
     expect(fills).toHaveTextContent('60 BEAT');
     expect(fills).toHaveTextContent('平仓');

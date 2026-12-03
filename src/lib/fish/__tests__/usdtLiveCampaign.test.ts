@@ -3,6 +3,7 @@ import { buildCampaignLegsExportRows } from '@/lib/campaignLegsPngExport';
 import { expect, it, vi } from 'vitest';
 import { createUsdtCampaignReader, reconstructUsdtCampaigns, type UsdtActualTrade } from '../../../../scripts/usdt-campaign-reader';
 import { withUsdtOrderActions, findUsdtCampaignFollow, usdtCampaignAmounts, usdtLiveCampaignId } from '../usdtLiveCampaign';
+import { finalUsdtExit, usdtSellReason, venueExitSource, withUsdtExitReceipt } from '../usdtSellReason';
 import { buildUsdtLiveCampaignData, mergeUsdtLiveCampaignRows } from '../usdtLiveCampaignProjection';
 import { positionHistoryPnlText, usdtLiveRiskMetrics } from '../usdtLiveCampaignMetrics';
 import { paperCampaignPerformance } from '../qualityCampaignPerformance';
@@ -51,6 +52,28 @@ it('keeps fills of the same opening order under open and records a later order a
   expect(campaign.fills.map(fill => [fill.id, fill.action])).toEqual([
     ['11', 'open'], ['12', 'open'], ['13', 'add'], ['14', 'reduce'],
   ]);
+});
+
+it('attributes a historical split manual exit only to the exact final exchange order and trade', () => {
+  const split = { ...sell, quantity: '40' };
+  const last = { ...sell, id: '13', at: sell.at + 1, quantity: '60' };
+  const [live] = reconstructUsdtCampaigns('BEATUSDT', [], [buy, split, last]);
+  const fill = finalUsdtExit(live)!;
+  const later = {at: fill.at + 36 * 60_000, reason:'后续模拟否决'};
+  const receipt = {orderId: fill.orderId, at: fill.at, tradeId: fill.id, source:'manual' as const};
+  expect(withUsdtExitReceipt(live, {...receipt, tradeId: split.id})).toBe(live);
+  expect(withUsdtExitReceipt(live, {...receipt, orderId: buy.orderId})).toBe(live);
+  expect(usdtSellReason(live, fill, later)).toContain('来源待核实');
+  const corrected = withUsdtExitReceipt(live, receipt);
+  expect(corrected.fills.filter(f => f.action === 'reduce').map(f => usdtSellReason(corrected,f,later))).toEqual(['手动卖出','手动卖出']);
+  expect(finalUsdtExit({...live, closedAt:undefined})).toBeUndefined();
+  const linked = withUsdtExitReceipt(live, { ...receipt, source:undefined, action:'close', signalAt:at+100 });
+  expect(usdtSellReason(linked,fill,later)).toBe('策略信号平仓');
+  expect(usdtSellReason(linked,fill,{at:at+100,reason:'策略否决'})).toBe('策略否决');
+  expect(usdtSellReason({...live,actionByOrder:{[fill.orderId]:'exchange-stop-close'}},fill,later)).toContain('保护单');
+  expect(venueExitSource('autoclose-fixture','LIMIT')).toBe('liquidation');
+  expect(venueExitSource('ios_fixture','STOP_MARKET')).toBe('stop');
+  expect(venueExitSource('unknown','MARKET')).toBeUndefined();
 });
 
 it('uses the actual first order, net fills and directed exit price across detail, card and statistics', () => {
@@ -137,7 +160,8 @@ it('links only the original frozen follow risk and never uses a later management
 it('finds a manual round trip even when both fills happen before the next position read', async () => {
   const read = vi.fn(async (_method: string, path: string) => {
     if (path.endsWith('positionRisk')) return [];
-    if (path.endsWith('allOrders')) return [{ symbol: 'BEATUSDT', executedQty: '100' }];
+    if (path.endsWith('allOrders')) return [{ symbol: 'BEATUSDT', orderId:sell.orderId, executedQty:'100',
+      clientOrderId:'ios_venueReceipt', side:'SELL', positionSide:'LONG', origType:'MARKET' }];
     return [buy, sell].map(row => ({ ...row, symbol: 'BEATUSDT', time: row.at, qty: row.quantity, marginAsset: row.asset,
       realizedPnl: String(row.realized), commission: String(row.commission) }));
   });
@@ -145,6 +169,7 @@ it('finds a manual round trip even when both fills happen before the next positi
   const { campaigns } = await scan(at - 1000, []);
   expect(campaigns).toHaveLength(1);
   expect(campaigns[0]).toMatchObject({ openedAt: at, closedAt: sell.at, quantity: '0', direction: 'long' });
+  expect(campaigns[0].venueExitByOrder).toEqual({[sell.orderId]:'manual'});
   expect(usdtCampaignAmounts(campaigns[0]).net).toBeCloseTo(.001667);
   expect(read.mock.calls.every(([method]) => method === 'GET')).toBe(true);
   expect(findUsdtCampaignFollow(campaigns[0], [{state:'tracking',id:'fish-instant-follow',symbol:'BEATUSDT',

@@ -392,7 +392,7 @@ async function main() {
   const clockMidpoint = (clockStart + performance.now()) / 2;
   const managedClock = () => Math.round(serverTime + performance.now() - clockMidpoint);
   const server = serveUsdtFollower({ owner: config.owner, token: config.token, exchange, store, mode: verified.mode, managedClock,
-    startedAt: Date.now(), positionReader: createUsdtPositionReader(request, managedClock), campaignReader: createUsdtCampaignReader(request, managedClock),
+    startedAt: Date.now(), positionReader: createUsdtPositionReader(request, managedClock), campaignReader: createUsdtCampaignReader(request, managedClock, store.campaignControlSteps),
     positionRequest: request, handoff,
     statusFile: join(directory, 'usdt-follow-status.json') });
   server.once('listening', () => console.log('本机接口已就绪；以交接状态及本次账户对账结果决定是否允许执行。'));

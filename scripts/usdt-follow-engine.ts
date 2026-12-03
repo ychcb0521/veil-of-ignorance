@@ -205,6 +205,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       realizedUsdt: current.realized, feeUsdt: current.fee, feesByAsset: current.feesByAsset, limitUsdt: row.campaign.notional,
       executions: Object.entries(row.orders).flatMap(([actionId, order]) => order.exchangeId && order.fills?.length ? [{
         actionId: order.historicalActionId ?? actionId, orderId: order.exchangeId, side: order.side,
+        ...(actionId === 'close' && {signalAt: row.campaign.actions.find(action => action.id === actionId)?.at}),
         fills: order.fills.map(fill => ({ ...fill, quantity: Number(formatQuantity(fill.quantity, market.step)) })),
       }] : []),
     });

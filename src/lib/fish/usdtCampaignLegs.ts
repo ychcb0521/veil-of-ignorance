@@ -1,6 +1,7 @@
 import type { TradeJournal } from '@/types/journal';
 import type { TradeRecord } from '@/types/trading';
 import { isUsdtMirrorAction, type UsdtLiveCampaign } from './usdtLiveCampaign';
+import { usdtSellReason } from './usdtSellReason';
 
 type Fees = Record<string, number>;
 function addFee(fees: Fees, asset: string, amount: number) {
@@ -74,7 +75,7 @@ export function projectUsdtCampaignLegs(owner: string, id: string, live: UsdtLiv
       const positionId = id + '-entry-' + entry.orderId;
       tradeRecords.push({id:positionId + '-close-' + fill.id, positionId, symbol:live.symbol, side,
         action:'CLOSE', type:null, quantity,
-        exit_reason_text:mirror ? '镜像止盈' : undefined, entryPrice:basis, exitPrice:price,
+        exit_reason_text:usdtSellReason(live, fill), entryPrice:basis, exitPrice:price,
         leverage:null, pnl, fee:closeFee, openFeeUsd:openFee, slippage:0, settlementMode:'usdt', settlementAsset:live.asset,
         openTime:entry.at, openedRealAt:entry.at, closeTime:fill.at, closedRealAt:fill.at});
       entry.closed += quantity;
