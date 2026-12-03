@@ -1,4 +1,5 @@
 import './index.css';
+import { recoverFailedDocument, watchPageFailure } from './lib/pageRecovery';
 import { prepareLoginStorage } from './lib/loginStorage';
 import { notifyPersistedStateHydrated } from './lib/persistedStateStorage';
 import { isTradeHistoryKey, prepareTradeHistory } from './lib/tradeHistoryStorage';
@@ -11,6 +12,7 @@ function showRetry(message: string) {
   retry.textContent = '重试';
   retry.onclick = () => location.reload();
   root.append(retry);
+  watchPageFailure(() => { void recoverFailedDocument(() => retry.isConnected); });
 }
 
 void prepareTradeHistory().then(() => {

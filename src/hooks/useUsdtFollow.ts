@@ -13,6 +13,7 @@ import { USDT_FOLLOW_MONITOR_BASIS } from '@/lib/fish/usdtFollowMonitorBasis';
 import type { QualityResult } from '@/lib/fish/quality';
 import type { UsdtPositionControlRequest, UsdtPositionControlResult } from '@/lib/fish/usdtPositionControls';
 import type { UsdtDeskOpenRequest, UsdtDeskQuote } from '@/lib/fish/usdtOrderDesk';
+import { guardPageReload } from '@/lib/pageRecovery';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FishCdaTracking } from './useFishCdaTracking';
 import { readFishPreferences, writeFishPreference } from '@/lib/fish/fishPreferencesDb';
@@ -220,9 +221,10 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       })();
     };
     wake.current = tick;
+    const releaseReloadGuard = guardPageReload(() => running || !!commandPending.current);
     const interval = setInterval(tick, 2000);
     tick();
-    return () => { lifetime.abort(); clearInterval(interval); wake.current = undefined; };
+    return () => { releaseReloadGuard(); lifetime.abort(); clearInterval(interval); wake.current = undefined; };
   }, [owner, token]);
   useEffect(() => { wake.current?.(); }, [campaigns]);
 
@@ -261,14 +263,17 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       throw Error('该模板已启用本金不足时的卖出设置，请先更新本机实盘执行器');
     const auth = ordersOnly ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
       new TextEncoder().encode('veil-open-orders-v1:' + token))), byte => byte.toString(16).padStart(2, '0')).join('') : token;
-    const response = await fetch(ordersOnly ? 'http://127.0.0.1:47322/api/usdt-follow' : safe ? executionEndpoint : endpoint, {
-      method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Bearer '+auth },
-      credentials:'omit', redirect:'error', signal:AbortSignal.any([signal,AbortSignal.timeout(timeout)]),
-      body:JSON.stringify({...content,owner}),
-    });
-    const payload = await response.json();
-    if (!response.ok) throw Error(typeof payload?.error === 'string' ? payload.error : '本机执行端拒绝读取币安仓位');
-    return payload as T;
+    const releaseReloadGuard = guardPageReload(() => true);
+    try {
+      const response = await fetch(ordersOnly ? 'http://127.0.0.1:47322/api/usdt-follow' : safe ? executionEndpoint : endpoint, {
+        method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Bearer '+auth },
+        credentials:'omit', redirect:'error', signal:AbortSignal.any([signal,AbortSignal.timeout(timeout)]),
+        body:JSON.stringify({...content,owner}),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw Error(typeof payload?.error === 'string' ? payload.error : '本机执行端拒绝读取币安仓位');
+      return payload as T;
+    } finally { releaseReloadGuard(); }
   },[owner,token]);
   const nativeOrders = state.owner === owner && state.data.openOrderMirror === 1;
   const readOpenOrders = useCallback(async (signal: AbortSignal) => {

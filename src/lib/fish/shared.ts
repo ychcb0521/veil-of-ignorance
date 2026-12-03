@@ -110,6 +110,7 @@ export class FishRequestPool {
     return () => { this.liveSignals.delete(signal); this.dispatch(); };
   }
 
+  hasLiveWork() { return this.liveSignals.size > 0 || !!this.idleRead; }
   isPrioritized(signal: AbortSignal) { return this.liveSignals.has(signal); }
 
   setPriorityWaiting(signal: AbortSignal, waiting: boolean) {

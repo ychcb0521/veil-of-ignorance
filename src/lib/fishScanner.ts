@@ -224,6 +224,7 @@ export class FishScanner {
   }
   private running = false;
   /** 捕捞、建议、复原、成交额统计都共用这一个取数器；正在跑时自动捕捞要等它结束。 */
+  blocksPageReload() { return this.running || this.pool.hasLiveWork(); }
   isBusy(): boolean { return this.running; }
   /** Paper quality studies share the public-data cache and request pool, without stopping live catches. */
   async quality(options: QualityRunOptions): Promise<void> {

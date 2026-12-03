@@ -66,6 +66,7 @@ function applyCatch(list: TradeSignal[], signal: TradeSignal, writes: RoundWrite
 
 // Shared across TimeControl instances and panel remounts in this browser page.
 let pageScanner: FishScanner | null = null;
+export function pageMarketWorkActive() { return pageScanner?.blocksPageReload() ?? false; }
 /** Survive control remounts; keys include the account, anchor and frozen rules. */
 const pageMiningCheckpoint: { current: { key: string; results: import('@/lib/fishScanner').FishScanCheckpoint } | null } = { current: null };
 /** Independent of TimeControl's lifetime so a quality batch can finish on other routes. */

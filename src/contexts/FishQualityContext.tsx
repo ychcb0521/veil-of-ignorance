@@ -5,7 +5,8 @@ import {qualityTemplateNames} from '@/lib/fish/qualityTemplateNames';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useFishQuality, type FishQualityState, type QualityRunner } from '@/hooks/useFishQuality';
-import { runPageFishQuality } from '@/hooks/useFish';
+import { guardPageReload } from '@/lib/pageRecovery';
+import { pageMarketWorkActive, runPageFishQuality } from '@/hooks/useFish';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { useFishNotify } from '@/hooks/useFishNotify';
 import { useFishCdaTracking } from '@/hooks/useFishCdaTracking';
@@ -106,6 +107,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
     busy:automatic.pending > 0 && !automatic.paused, watchIds:usdtFollow.simulatedExitAudit?.ids,
     native:usdtFollow.simulatedExitAudit ? usdtFollow.syncSimulatedWatch : undefined,
   };
+  useEffect(() => guardPageReload(() => simAudit.current.busy || pageMarketWorkActive()), []);
   const exitAudit = useUsdtExitAudit(usdtFollow, automatic.pending > 0 && !automatic.paused, tradingDevice.enabled);
   const relay = useFishDeviceRelay(owner,automatic.enqueueSaved,!!(usdtFollow.connected && usdtFollow.handoff?.authorized && !usdtFollow.paused && balanceCalibration.ready && preferenceStatus === 'ready' && !automatic.paused && (automaticReady || fastReady)));
   let waitingReason = automatic.waitingReason;
