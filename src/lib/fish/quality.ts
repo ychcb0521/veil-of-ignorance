@@ -734,16 +734,23 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
  if (!sample.binanceEntry && sample.enteredAt && group.firstEntryVetoes?.some(rule=>rule.enabled)) {
   const at=Math.ceil(sample.enteredAt/QUALITY_MINUTE)*QUALITY_MINUTE;
   const base={key:qualityResultKey(sample,group,observeHours),sampleId:sample.id,groupId:group.id,evaluatedAt:now};
-  if(at>now)return {...base,status:'waiting',reason:'等待首仓判断时点'};
-  try {
-   const {createIndicatorEntryVetoReader}=await import('./qualityIndicatorEntryVeto');
-   const read=createIndicatorEntryVetoReader(group.firstEntryVetoes,{row:sample.source,load,signal});
-   const {hit,pending}=await read(at);
-   if(hit)return {...base,status:'waiting',complete:true,entryRejected:true,reason:'拒绝开仓：'+hit.label+'（'+hit.reading+'）'};
-   if(pending)return {...base,status:'waiting',reason:pending};
-  } catch(error){
-   abort(signal);
-   return {...base,status:'error',reason:'首仓否决读数不可用：'+(error instanceof Error?error.message:String(error))};
+  // Exit-only replay resumes a recorded paper fill. Its admission was decided before this checkpoint.
+  const resumePaper = (sample.exitAudit || previous?.simulatedSkippedThrough != null) &&
+    previous?.status === 'open' && previous.key === base.key && previous.sampleId === sample.id &&
+    previous.entryTime === at && Number.isFinite(previous.entryPrice) && previous.entryPrice! > 0 &&
+    previous.endTime! >= at && previous.endTime! <= now;
+  if (!resumePaper) {
+   if(at>now)return {...base,status:'waiting',reason:'等待首仓判断时点'};
+   try {
+    const {createIndicatorEntryVetoReader}=await import('./qualityIndicatorEntryVeto');
+    const read=createIndicatorEntryVetoReader(group.firstEntryVetoes,{row:sample.source,load,signal});
+    const {hit,pending}=await read(at);
+    if(hit)return {...base,status:'waiting',complete:true,entryRejected:true,reason:'拒绝开仓：'+hit.label+'（'+hit.reading+'）'};
+    if(pending)return {...base,status:'waiting',reason:pending};
+   } catch(error){
+    abort(signal);
+    return {...base,status:'error',reason:'首仓否决读数不可用：'+(error instanceof Error?error.message:String(error))};
+   }
   }
  }
  if(group.router){

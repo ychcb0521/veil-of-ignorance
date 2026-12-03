@@ -6,7 +6,7 @@ import { compileFishProgram } from '../algorithm';
 import { INDICATOR_ENTRY_VETO_VERSION } from '../qualityAdditionVeto';
 import {it,expect} from 'vitest';
 import {ADDITION_VETO_DEFAULTS,ADDITION_VETO_KINDS,guardDistanceConfig,type AdditionEntryVetoKind} from '@/lib/fish/qualityAdditionVeto';
-import {evaluateQualitySample,type QualityGroup,type QualitySample} from '@/lib/fish/quality';
+import {evaluateQualitySample,qualityResultKey,type QualityGroup,type QualitySample} from '@/lib/fish/quality';
 import {defaultQualityAddition} from '@/lib/fish/qualityAddition';
 import {definitionKey} from '@/lib/deepDig/features';
 import {sample as dblBars} from '@/lib/__tests__/fixtures/dblBars';
@@ -136,6 +136,12 @@ it('freezes the first-entry gate and rejects a matching closed reading before cr
  expect(rejected.entryPrice).toBeUndefined();
  const baseline=await run(plain);
  expect(baseline.entryPrice).toBe(100);
+ const checkpoint={...baseline,status:'open' as const,key:qualityResultKey(row,copy,0),groupId:copy.id,entryTime:T,endTime:T,entryPrice:100,endPrice:100};
+ const audit=(prior?:typeof checkpoint)=>evaluateQualitySample({...row,exitAudit:true},copy,0,T+4*M,fixture('indicator'),new AbortController().signal,prior);
+ expect((await audit(checkpoint)).status).toBe('open');
+ expect((await audit()).entryRejected).toBe(true);
+ expect((await audit({...checkpoint,key:'other-template'})).entryRejected).toBe(true);
+ expect((await audit({...checkpoint,entryTime:T-M})).entryRejected).toBe(true);
  for(const firstEntryVetoes of [[{...rule,enabled:false}],[{...rule,indicator:{...indicator,threshold:101}}]]){
    expect((await run({...plain,firstEntryVetoes})).entryPrice).toBe(baseline.entryPrice);
  }
