@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { instantCampaignInput, instantPositionInput, type InstantPositionFill, type InstantPositionInput, type InstantCampaignInput } from '@/lib/fish/instantCampaign';
+import { instantCampaignInput, instantPositionInput, type InstantPositionFill, type InstantPositionInput, type InstantCampaignInput, type InstantCampaignSnapshot } from '@/lib/fish/instantCampaign';
 import { readInstantPositionLedger, reconcileOpenInstantPositions, type InstantPositionClose, readPendingInstantCampaignJobs, saveInstantCampaignInput, saveInstantPosition, saveInstantCampaignSnapshot, subscribeInstantCampaigns, syncInstantCampaign } from '@/lib/fish/instantCampaignStore';
 import { buildPageInstantCampaign, openPageInstantPosition } from './useFish';
 import type { FishCdaTracking } from './useFishCdaTracking';
@@ -66,6 +66,36 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
     const seen = new Set<string>();
     const retries = new Map<string, { at: number; issue: string }>();
 
+    let uploading: string | undefined;
+    let backlog = false;
+    const startUpload = (snapshot: InstantCampaignSnapshot) => {
+      if (uploading) {
+        if (uploading !== snapshot.id) backlog = true;
+        return;
+      }
+      uploading = snapshot.id;
+      const upload = () => syncInstantCampaign(owner, snapshot, signal);
+      // Never keep the position-processing lock while waiting for the archive service.
+      const work = navigator.locks
+        ? navigator.locks.request('veil-instant-archive:' + owner, { signal }, upload)
+        : upload();
+      void Promise.resolve(work).then(() => { retries.delete(snapshot.id); }).catch(error => {
+        if (signal.aborted) return;
+        const detail = campaignIssueDetail(error);
+        retries.set(snapshot.id, { at: Date.now() + 30_000,
+          issue: snapshot.source.symbol + ' · 战役待同步' + (detail ? '（' + detail + '）' : '') });
+      }).finally(() => {
+        uploading = undefined;
+        if (signal.aborted) return;
+        setIssue(retries.values().next().value?.issue ?? '');
+        if (backlog) { backlog = false; tick(); }
+        else if (retries.size && !running) {
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(tick, 30_000);
+        }
+      });
+    };
+
     const process = async () => {
       for (const input of latest.current) {
         if (signal.aborted) return;
@@ -99,8 +129,7 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
             if (signal.aborted) return;
             snapshot = await saveInstantCampaignSnapshot(owner, frozen);
           }
-          if (!signal.aborted) await syncInstantCampaign(owner, snapshot, signal);
-          retries.delete(job.input.id);
+          if (!signal.aborted) startUpload(snapshot);
         } catch (error) {
           if (signal.aborted) return;
           const detail = campaignIssueDetail(error);

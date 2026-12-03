@@ -15,6 +15,8 @@ const KEY = 'idb:instant-campaign-v1/';
 const KEY_START = KEY + 'fish-instant-';
 const KEY_END = KEY + 'fish-instanu';
 const CLOUD_READ_MS = 30_000;
+// A successful account request can take over two minutes during a cloud slowdown.
+const ARCHIVE_CONFIRM_MS = 135_000;
 const localPrefix = (owner: string) => KEY + encodeURIComponent(owner) + '/';
 // Earlier tabs can read their own live jobs while the template position uses a separate local queue.
 const templatePrefix = (owner: string) => 'idb:instant-template-jobs-v1/' + encodeURIComponent(owner) + '/';
@@ -154,19 +156,33 @@ export async function saveInstantCampaignSnapshot(owner: string, snapshot: Insta
 export async function syncInstantCampaign(owner: string, snapshot: InstantCampaignSnapshot, signal: AbortSignal) {
   const key = KEY + snapshot.id;
   if (signal.aborted) return;
-  const result = await runAccountSyncRequest(() => table().upsert({
-    user_id: owner, key, value: snapshot, updated_at: new Date(snapshot.recordedAt).toISOString(),
-  } as never, { onConflict: 'user_id,key', ignoreDuplicates: true }).setHeader(INSTANT_CAMPAIGN_HEADER, '1'), { current: () => !signal.aborted });
-  if (!result || signal.aborted) return;
-  if (result.error) throw Error(result.error.message);
-  // Concurrent browsers may have finished the same record. Always adopt the
-  // immutable winner that the unique account/key row actually stored.
-  const { data, error } = await table().select('key,value').eq('user_id', owner).eq('key', key)
-    .setHeader(INSTANT_CAMPAIGN_HEADER, '1').abortSignal(AbortSignal.any([signal, AbortSignal.timeout(CLOUD_READ_MS)])).single();
-  if (error) throw Error(error.message);
-  const saved = decodeSnapshot(data);
-  if (!saved) throw Error('即时交易云端记录无法核验');
-  await cacheRemote(owner, saved);
+  const validateWinner = (row: unknown) => {
+    const saved = decodeSnapshot(row);
+    if (!saved || saved.id !== snapshot.id || saved.recordId !== snapshot.recordId) throw Error('即时交易云端记录无法核验');
+    return saved;
+  };
+  const readWinner = async () => {
+    const { data, error } = await table().select('key,value').eq('user_id', owner).eq('key', key)
+      .setHeader(INSTANT_CAMPAIGN_HEADER, '1')
+      .abortSignal(AbortSignal.any([signal, AbortSignal.timeout(ARCHIVE_CONFIRM_MS)])).maybeSingle();
+    if (error) throw Error(error.message);
+    if (data === null) return undefined;
+    return validateWinner(data);
+  };
+  // An earlier write can commit after the browser stops waiting. Adopt the immutable winner.
+  let saved = await readWinner();
+  if (!saved) {
+    const result = await runAccountSyncRequest(() => table().upsert({
+      user_id: owner, key, value: snapshot, updated_at: new Date(snapshot.recordedAt).toISOString(),
+    } as never, { onConflict: 'user_id,key', ignoreDuplicates: true }).select('key,value')
+      .setHeader(INSTANT_CAMPAIGN_HEADER, '1'), { current: () => !signal.aborted, timeoutMs: ARCHIVE_CONFIRM_MS, signal });
+    if (!result || signal.aborted) return;
+    if (result.error) throw Error(result.error.message);
+    // A concurrent insert wins on the unique account/key constraint and returns no rows.
+    saved = result.data?.length ? validateWinner(result.data[0]) : await readWinner();
+    if (!saved) throw Error('即时交易云端记录无法核验');
+  }
+  if (!signal.aborted) await cacheRemote(owner, saved);
 }
 
 function decodeSnapshot(row: unknown): InstantCampaignSnapshot | undefined {
@@ -183,7 +199,7 @@ function decodeSnapshot(row: unknown): InstantCampaignSnapshot | undefined {
 async function cacheRemote(owner: string, snapshot: InstantCampaignSnapshot, notify = true) {
   let changed = false;
   await updateFishPreference<Saved>(localJobKey(owner, snapshot), previous => {
-    changed = JSON.stringify(previous?.snapshot) !== JSON.stringify(snapshot);
+    changed = !previous?.synced || JSON.stringify(previous.snapshot) !== JSON.stringify(snapshot);
     return previous?.synced && !changed ? previous : { input: snapshot, snapshot, synced: true };
   });
   if (changed && notify) publishInstantCampaigns(owner);

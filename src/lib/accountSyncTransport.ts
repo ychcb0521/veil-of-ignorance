@@ -16,7 +16,7 @@ const now = () => performance.now();
 
 export function runAccountSyncRequest<T extends SyncResponse>(
   request: () => SyncRequest<T>,
-  options: { bytes?: number; preference?: boolean; current?: () => boolean } = {},
+  options: { bytes?: number; preference?: boolean; timeoutMs?: number; signal?: AbortSignal; current?: () => boolean } = {},
 ): Promise<T | undefined> {
   const bulk = (options.bytes ?? 0) > 16 * 1024;
   // An explicit settings save can use the shared lane during archive pacing.
@@ -33,14 +33,16 @@ export function runAccountSyncRequest<T extends SyncResponse>(
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
+        const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+        if (signal.aborted) throw new DOMException('同步已取消', 'AbortError');
         const pending = request();
         const response = await Promise.race([
-          Promise.resolve(pending.abortSignal ? pending.abortSignal(controller.signal) : pending),
+          Promise.resolve(pending.abortSignal ? pending.abortSignal(signal) : pending),
           new Promise<never>((_resolve, reject) => {
             timer = setTimeout(() => {
               controller.abort();
               reject(new Error('账号云端同步超时，本机存档仍保留'));
-            }, REQUEST_TIMEOUT_MS);
+            }, options.timeoutMs ?? REQUEST_TIMEOUT_MS);
           }),
         ]);
         if (response.error) {
