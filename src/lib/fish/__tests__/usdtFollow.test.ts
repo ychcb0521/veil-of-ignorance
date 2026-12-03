@@ -350,6 +350,44 @@ it('网页关闭后由执行器保留到期巡检，断网恢复且交易空闲�
   expect(venue.order).toHaveBeenCalledTimes(1);expect(audit.describe().due).toBe(clock+EXIT_AUDIT_PERIOD);
 });
 
+it('手动多仓解除后保持仅映射，重启及迟到指令不能接管，重新添加从实际余仓起算', async () => {
+  const minute = 60_000, at = Math.floor(Date.now() / minute) * minute;
+  let now = at;
+  const anchor = { symbol, positionSide: 'LONG' as const, openedAt: at - minute, openingOrderId: '200', openingTradeId: '201' };
+  const open: UsdtCampaignFill = { id:'201', orderId:'200', side:'BUY', at:anchor.openedAt, quantity:'10', positionQuantity:'10',
+    price:'4', action:'open', commission:0, commissionAsset:'USDT', realized:0 };
+  const actual: UsdtLiveCampaign = { symbol, positionSide:'LONG', direction:'long', asset:'USDT', openedAt:open.at, quantity:'10', fills:[open] };
+  const monitor = { version:INSTANT_TEMPLATE_MONITOR, templateId:'manual', name:'原模板', plan:freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 5, [])) };
+  const venue = exchange(), name = file(), store = makeStore(name);
+  const create = (s: typeof store) => createUsdtFollower(s, venue, owner, 'hedge', at, async () => structuredClone(actual), () => now);
+  const first = create(store), id = binanceManualId(anchor);
+  const active = (await first.adopt(anchor, monitor, store.controlRevision(), {}))!;
+  store.savePositionControl('tp', {id:'tp', target:{campaignId:id}, steps:[{state:'done'}]}, true);
+  first.setManualMonitoring(id, 0);
+  expect(store.pendingPositionControls()).toEqual([]);
+  expect(store.snapshot().tables.position_controls).toHaveLength(1);
+  const restarted = create(makeStore(name));
+  expect(restarted.mappingOnly()).toEqual([{id,revision:1}]);
+  expect(restarted.managed()).toEqual([]);
+  await expect(restarted.adopt(anchor, monitor, store.controlRevision(), {})).rejects.toThrow();
+  await expect(restarted.adopt(anchor, monitor)).rejects.toThrow();
+  const oldSeed = binanceManualSeed(active, binanceManualSample(active));
+  expect(() => restarted.updateManaged(id, active.revision, oldSeed)).toThrow();
+  actual.fills.push({...open,id:'203',orderId:'202',at:at+minute,action:'add',quantity:'10',positionQuantity:'10',price:'6'},
+    {...open,id:'205',orderId:'204',at:at+2*minute,action:'reduce',side:'SELL',quantity:'5',positionQuantity:'5',price:'7',realized:10});
+  actual.quantity = '15';
+  now = at+4*minute+500;
+  await restarted.tick(now);
+  expect(venue.order).not.toHaveBeenCalled();
+  const fresh = (await restarted.adopt(anchor, monitor, store.controlRevision(), {detachedRevision:1}))!;
+  expect(fresh).toMatchObject({entryPrice:5,entryQuantity:15,realizedBefore:10,selectionRevision:2,monitoringFrom:at+5*minute});
+  expect(binanceManualSeed(fresh,binanceManualSample(fresh))).toMatchObject({remainingCost:75,remainingQuantity:15,entryTime:at+5*minute,realizedPnl:0});
+  expect(() => restarted.setManualMonitoring(id, 0)).toThrow();
+  expect(restarted.updateManaged(id, active.revision, oldSeed)).toBe(fresh);
+  expect(fresh.checkpoint).toBeUndefined();
+  expect(venue.order).not.toHaveBeenCalled();
+});
+
 it('接手币安手动首仓后用冻结卖出条件，按实际部分成交续算，重启后平掉实际余仓', async () => {
   const m = 60_000, at = Math.floor(Date.now() / m) * m;
   const anchor = { symbol, positionSide: 'LONG' as const, openedAt: at - 50_123, openingOrderId: '200', openingTradeId: '201' };
@@ -984,6 +1022,23 @@ it('allows a verified reducing order alongside existing orders and still rejects
   });
   await expect(api.check(market,'hedge',1000,4,false,0,'existing-position',[],undefined,undefined,undefined,true)).resolves.toBeUndefined();
   await expect(api.check(market,'hedge',1000,4,false,5,'existing-position')).rejects.toThrow('外部挂单');
+});
+
+it.each(['hedge', 'one-way'] as const)('手动多仓原有退出委托保留，外部买单阻止接管 %s', async mode => {
+  const positionSide = mode === 'hedge' ? 'LONG' : 'BOTH';
+  let side = 'SELL';
+  const request = vi.fn(async (_method: string, path: string) => {
+    if (path.endsWith('/dual')) return {dualSidePosition:mode === 'hedge'};
+    if (path.endsWith('/positionRisk')) return [{symbol,positionSide,positionAmt:'1',entryPrice:'4'}];
+    if (path.endsWith('/openAlgoOrders')) return [{symbol,side,positionSide,closePosition:true}];
+    if (path.endsWith('/openOrders')) return [{symbol,side:'SELL',positionSide,reduceOnly:mode !== 'hedge'}];
+    return [];
+  });
+  const api = createUsdtExchange(request);
+  await expect(api.check(market,mode,1000,4,false,0,'manual-position')).resolves.toBeUndefined();
+  side = 'BUY';
+  await expect(api.check(market,mode,1000,4,false,0,'manual-position')).rejects.toThrow('外部挂单');
+  expect(request.mock.calls.every(([method]) => method === 'GET')).toBe(true);
 });
 
 function armedSignal(signal: UsdtFollowCampaign, at: number) {

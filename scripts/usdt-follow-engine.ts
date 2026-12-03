@@ -51,7 +51,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   protectionIds?: (symbol: string, campaignId: string) => string[], readPositions?: () => Promise<UsdtMirrorSnapshot>,
   protection?: { cleanup: (symbol: string) => Promise<void>; beforeOpening: (symbol: string) => Promise<void> },
   nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> | null) {
-  const rows = new Map(store.readAll().map(row => [row.campaign.id, row]));
+  const stored = store.readAll();
+  const rows = new Map(stored.filter(row => !row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
+  const mappingOnly = new Map(stored.filter(row => row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
   const markets = new Map<string, { value: UsdtMarket; at: number }>();
   const cooldown = new Map<string, number>();
   const managedChecked = new Map<string, number>();
@@ -201,7 +203,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       quantity: Number(formatQuantity(current.held, market.step)), entryPrice: current.held ? current.entry : undefined,
       realizedUsdt: current.realized, feeUsdt: current.fee, feesByAsset: current.feesByAsset, limitUsdt: row.campaign.notional,
       executions: Object.entries(row.orders).flatMap(([actionId, order]) => order.exchangeId && order.fills?.length ? [{
-        actionId, orderId: order.exchangeId, side: order.side,
+        actionId: order.historicalActionId ?? actionId, orderId: order.exchangeId, side: order.side,
         fills: order.fills.map(fill => ({ ...fill, quantity: Number(formatQuantity(fill.quantity, market.step)) })),
       }] : []),
     });
@@ -227,25 +229,74 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     return value;
   }
 
-  async function adopt(anchor: BinanceManualAnchor, monitor: InstantMonitorSettings, revision = store.controlRevision()) {
+  async function adopt(anchor: BinanceManualAnchor, monitor: InstantMonitorSettings, revision = store.controlRevision(),
+    selection?: { detachedRevision?: number }) {
     if (!readManaged || !accepting) throw Error('请先开启本机实盘跟随');
     if (anchor.positionSide !== (mode === 'hedge' ? 'LONG' : 'BOTH')) throw Error('币安持仓模式与手动仓位不符');
     const id = binanceManualId(anchor);
+    if ([...rows.values()].some(row => row.campaign.id !== id && row.status.market === anchor.symbol &&
+        row.orders.open?.exchangeId === anchor.openingOrderId && row.orders.open.fills?.some(fill => fill.id === anchor.openingTradeId)))
+      throw Error('该笔首仓已由即时交易跟单');
+    const detached = mappingOnly.get(id);
+    if (detached && (!selection || detached.managed!.selectionRevision !== selection.detachedRevision))
+      throw Error('本仓位已解除监测，请使用添加监测重新启用');
+    if (!detached && selection?.detachedRevision !== undefined) throw Error('仓位监测状态已变化，请重新同步');
     if (rows.has(id)) return rows.get(id)!.managed;
     const [actual, market] = await Promise.all([readManaged(anchor), readMarket(anchor.symbol)]);
     if (!market) throw Error('币安 USDT 永续合约无法核对');
-    const row = createManagedUsdtLedger(anchor, monitor, actual, market, managedClock());
+    const row = createManagedUsdtLedger(anchor, monitor, actual, market, managedClock(), !!selection);
+    if (detached) {
+      const recorded = new Set(actual.fills.map(fill => fill.id));
+      for (const [key, order] of Object.entries(detached.orders)) {
+        if (key === 'open') continue;
+        if (order.fills?.some(fill => !recorded.has(fill.id))) throw Error('等待币安同步此前已确认的成交');
+        for (const fill of order.fills ?? []) delete row.orders['binance:' + fill.id];
+        const archiveKey = key.startsWith('binance:') ? key : 'binance:previous:' + key;
+        row.orders[archiveKey] = { ...order, historicalActionId: order.historicalActionId ?? key };
+      }
+    }
     const initial = syncBalance(row, market);
-    await exchange.check(market, mode, initial.held, initial.entry, false, 0, 'existing-position', protectionIds?.(market.symbol, usdtLiveCampaignId(actual)));
+    await exchange.check(market, mode, initial.held, initial.entry, false, 0, selection ? 'manual-position' : 'existing-position', protectionIds?.(market.symbol, usdtLiveCampaignId(actual)));
     if (rows.has(id)) return rows.get(id)!.managed;
     if (!accepting || revision !== store.controlRevision()) throw Error('实盘跟随状态已变化，请重新确认策略托管');
     if ([...rows.values()].some(row => row.campaign.source.symbol === anchor.symbol &&
       (balance(row).held > 0 || Object.values(row.orders).some(order => !order.terminal)))) {
       throw Error('该币安合约已有一笔由本机跟随的交易');
     }
-    row.managed!.armedAt = Math.max(row.managed!.armedAt, managedClock());
+    const managed = row.managed!;
+    managed.armedAt = Math.max(managed.armedAt, managedClock());
+    if (selection) {
+      if (!initial.held || initial.held !== quantityUnits(actual.quantity, market.step)) throw Error('币安实际余仓数量待核实');
+      managed.entryPrice = initial.entry;
+      managed.entryQuantity = Number(formatQuantity(initial.held, market.step));
+      managed.realizedBefore = initial.realized;
+      managed.monitoringFrom = Math.ceil(managed.armedAt / MANAGED_MINUTE) * MANAGED_MINUTE;
+      managed.revision = (detached?.managed?.revision ?? -1) + 1;
+      managed.selectionRevision = (detached?.managed?.selectionRevision ?? -1) + 1;
+      row.campaign.notional = managed.entryQuantity * initial.entry;
+    }
     write(row);
+    mappingOnly.delete(id);
     return row.managed;
+  }
+
+  function setManualMonitoring(id: string, revision: number) {
+    const detached = mappingOnly.get(id);
+    if (detached?.managed?.selectionRevision === revision + 1) return;
+    const current = rows.get(id);
+    if (!current?.managed || current.managed.followBasis || (current.managed.selectionRevision ?? 0) !== revision || current.status.state === 'closed')
+      throw Error('手动仓位监测状态已变化，请重新同步');
+    if (Object.values(current.orders).some(order => !order.terminal)) throw Error('策略委托回报尚未齐全，请在核对后解除监测');
+    const row = structuredClone(current);
+    row.managed!.mappingOnly = true;
+    row.managed!.selectionRevision = revision + 1;
+    row.managed!.revision++;
+    delete row.managed!.pending;
+    row.status.state = 'ignored';
+    store.releaseManualMonitoring(row);
+    mappingOnly.set(id, row);
+    rows.delete(id);
+    cooldown.delete(id);
   }
 
   async function switchManaged(id: string, epoch: number, monitor: InstantMonitorSettings) {
@@ -260,7 +311,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (!market || verifyManagedUsdtFills(row, actual, market)) throw Error('实盘仓位已平仓或等待对账');
     const held = balance(row);
     if (!held.held || quantityUnits(actual.quantity, market.step) !== held.held) throw Error('实盘仓位数量已变化，请等待对账');
-    await exchange.check(market, mode, held.held, held.entry, false, 0, 'existing-position', protectionIds?.(market.symbol, id));
+    await exchange.check(market, mode, held.held, held.entry, false, 0, managed.monitoringFrom ? 'manual-position' : 'existing-position', protectionIds?.(market.symbol, id));
     if (rows.get(id) !== current) throw Error('仓位正在同步，请重新确认切换');
     const checkpoint = initialBinanceManualCheckpoint(managed);
     const initialNotional = managed.entryPrice * managed.entryQuantity;
@@ -338,7 +389,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (current.status.state !== 'tracking' && !(current.status.state === 'blocked' && decision?.kind === 'close')) throw Error('币安实盘仓位等待对账');
     const row = structuredClone(current);
     const managed = row.managed!;
-    const entry = managed.followBasis?.effectiveAt ?? Math.ceil(managed.anchor.openedAt / MANAGED_MINUTE) * MANAGED_MINUTE;
+    const entry = managed.followBasis?.effectiveAt ?? managed.monitoringFrom ?? Math.ceil(managed.anchor.openedAt / MANAGED_MINUTE) * MANAGED_MINUTE;
     const earliest = Math.max(entry, managed.checkpoint?.endTime ?? Math.ceil(managed.armedAt / MANAGED_MINUTE) * MANAGED_MINUTE);
     const now = managedClock();
     if (checkpoint.status !== 'open' || checkpoint.entryPrice !== managed.entryPrice ||
@@ -352,7 +403,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       const actual=balance(row);
       const quantity=row.status.quantity!;
       checkpoint={...checkpoint,preBuyStopSales:managed.checkpoint.preBuyStopSales,remainingQuantity:quantity,
-        remainingCost:quantity*actual.entry,averageEntryPrice:actual.entry,realizedPnl:actual.realized-(managed.followBasis?.realizedBefore??0)};
+        remainingCost:quantity*actual.entry,averageEntryPrice:actual.entry,realizedPnl:actual.realized-(managed.followBasis?.realizedBefore ?? managed.realizedBefore ?? 0)};
     }
     if (JSON.stringify(checkpoint.marginRejectedAdditions ?? []) !== JSON.stringify(managed.checkpoint?.marginRejectedAdditions ?? []))
       throw Error('本金不足的加仓轮次须以执行器记录为准');
@@ -452,10 +503,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         const prior = managed.checkpoint;
         if (prior && !actual.closedAt) {
           managed.checkpoint = { ...prior, remainingQuantity: quantity, remainingCost: held.entry * quantity,
-            averageEntryPrice: held.entry, realizedPnl: held.realized, pendingExit: undefined,
+            averageEntryPrice: held.entry, realizedPnl: held.realized - (managed.realizedBefore ?? managed.followBasis?.realizedBefore ?? 0), pendingExit: undefined,
             endTime: Math.max(prior.endTime ?? 0, Math.ceil(at / MANAGED_MINUTE) * MANAGED_MINUTE) };
         } else if (!prior && !actual.closedAt) {
-          managed.exchangeReduction = { at, quantity, entryPrice: held.entry, realized: held.realized };
+          managed.exchangeReduction = { at, quantity, entryPrice: held.entry, realized: held.realized - (managed.realizedBefore ?? managed.followBasis?.realizedBefore ?? 0) };
         }
       }
     }
@@ -980,6 +1031,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       '', 0, async () => book!)).params.price : undefined;
     const price = Number(limitPrice ?? book);
     const notional = action.action === 'open' ? campaign.notional : action.action === 'add' ? action.notional : 0;
+    const baselineUnits = row.managed?.monitoringFrom ? quantityUnits(String(row.managed.entryQuantity), market.step) : current.initial;
     const checkpoint = row.managed?.checkpoint ?? campaign.frozenMonitor?.checkpoint;
     const decision = row.managed?.pending;
     const addEvidence = action.action === 'add' ? (() => {
@@ -1008,7 +1060,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         if (config.quantityMode === 'fixed') ceiling = Number(config.quantity) * price;
         else if (config.quantityMode === 'entry' && row.orders.mirror?.terminal && row.orders.mirror.fills?.length) {
           const reduced = row.orders.mirror.fills.reduce((sum, fill) => sum + fill.quantity, 0);
-          ceiling = (current.initial - reduced) * Number(market.step) * price;
+          ceiling = (baselineUnits - reduced) * Number(market.step) * price;
         } else if (!config.quantityMode) ceiling = config.amountMode === 'entry' ? campaign.notional : config.amountUsdt;
         else if (config.quantityMode === 'calculator') {
           const mirrorReady = rule.positionVersion === HOLDING_LEDGER_ADDITION_VERSION
@@ -1020,7 +1072,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
               Number.isFinite(support) && support > 0 && Number.isFinite(signalPrice) && signalPrice > support) {
             const step = Number(market.step);
             const heldCoins = current.held * step;
-            const realized = current.realized - (row.managed?.followBasis?.realizedBefore ?? 0);
+            const realized = current.realized - (row.managed?.followBasis?.realizedBefore ?? row.managed?.realizedBefore ?? 0);
             const ledger = { held: heldCoins, cost: heldCoins * current.entry, realized };
             const atExec = calculateHoldingLedgerAddition(ledger, price, support);
             if (!atExec.error && atExec.addCoins > 0) {
@@ -1056,7 +1108,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const stepSize = Number(market.step);
     const desired = action.action === 'close' ? current.held
       : 'fraction' in action ? Math.floor((action.action === 'mirror'
-        ? row.managed?.followBasis ? Math.round(row.managed.followBasis.quantity / stepSize) : current.initial : current.held) * action.fraction + 1e-9)
+        ? row.managed?.followBasis ? Math.round(row.managed.followBasis.quantity / stepSize) : baselineUnits : current.held) * action.fraction + 1e-9)
       : Math.floor(notional / price / stepSize + 1e-9);
     let limit = side === 'BUY' ? market.max : current.held;
     if (calculatorMaxCoins !== undefined) {
@@ -1068,7 +1120,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       else if (decision.evidence.positionVersion === HOLDING_LEDGER_ADDITION_VERSION) {
         const held = current.held * stepSize;
         const budget = calculateHoldingLedgerAddition({ held, cost: held * current.entry,
-          realized: current.realized - (row.managed?.followBasis?.realizedBefore ?? 0) }, price, support);
+          realized: current.realized - (row.managed?.followBasis?.realizedBefore ?? row.managed?.realizedBefore ?? 0) }, price, support);
         limit = budget.error ? 0 : Math.min(limit, Math.floor(budget.addCoins / stepSize + 1e-9));
       } else {
         // The saved legacy formula selected coin quantity at the strategy price.
@@ -1159,7 +1211,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const previousProtection = liveId ? protectionIds?.(market.symbol, row.nativeStop?.venueCampaignId ?? liveId) : undefined;
     const executionLeverage = await exchange.check(market, mode, current.held, current.entry, action.action === 'open',
       side === 'BUY' ? liveLeverage ?? row.status.executionLeverage ?? campaign.leverage : 0,
-      row.managed ? campaign.frozenMonitor?.admission.round.instantPosition && row.managed.followBasis ? 'frozen-leverage' : 'existing-position' : undefined, trackedGuards.length ? [...(previousProtection ?? []), ...trackedGuards] : previousProtection, unsettledBuyId,
+      row.managed ? campaign.frozenMonitor?.admission.round.instantPosition && row.managed.followBasis ? 'frozen-leverage' : row.managed.monitoringFrom ? 'manual-position' : 'existing-position' : undefined, trackedGuards.length ? [...(previousProtection ?? []), ...trackedGuards] : previousProtection, unsettledBuyId,
       ...openingArgs);
     if (action.action === 'open' && executionLeverage) row.status.executionLeverage = executionLeverage;
     if (action.action !== 'open') {
@@ -1305,7 +1357,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     delete row.beforeMirror;
     managed.checkpoint = {...base, endTime:Math.max(base.endTime ?? 0,boundary),
       mirrorFill:fill, remainingQuantity:quantity, remainingCost:quantity*held.entry,
-      averageEntryPrice:held.entry,realizedPnl:held.realized-(managed.followBasis?.realizedBefore ?? 0),pendingExit:undefined};
+      averageEntryPrice:held.entry,realizedPnl:held.realized-(managed.followBasis?.realizedBefore ?? managed.realizedBefore ?? 0),pendingExit:undefined};
     managed.revision++;
   }
 
@@ -1352,7 +1404,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         if (fresh.length) {
           const remaining=Number(formatQuantity(held.held,market.step));
           row.managed.checkpoint={...checkpoint,preBuyStopSales:sales,remainingQuantity:remaining,remainingCost:remaining*held.entry,
-            averageEntryPrice:held.entry,realizedPnl:held.realized-(row.managed.followBasis?.realizedBefore??0),
+            averageEntryPrice:held.entry,realizedPnl:held.realized-(row.managed.followBasis?.realizedBefore ?? row.managed.realizedBefore ?? 0),
             endTime:Math.max(checkpoint.endTime??0,Math.ceil(fresh.at(-1)!.at/MANAGED_MINUTE)*MANAGED_MINUTE)};
           row.managed.revision++;
           if (pendingBuy && !held.held) row.status.state='waiting';
@@ -1421,7 +1473,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         throw Error('实盘状态已变化，等待空闲后重新核验');
       return updateManaged(id, revision, checkpoint, decision, epoch, USDT_FOLLOW_MONITOR_BASIS, false);
     },
-    ingest, adopt, switchManaged, switchFollowMonitor, updateManaged, acceptManagedUpdate,
+    ingest, adopt, setManualMonitoring, mappingOnly: () => [...mappingOnly].map(([id, row]) => ({ id, revision: row.managed!.selectionRevision! })), switchManaged, switchFollowMonitor, updateManaged, acceptManagedUpdate,
     updateRecovered(incoming: UsdtFollowCampaign) {
       const row = rows.get(incoming.id);
       if (!row || row.managed || !store.local('imported-monitor:' + incoming.id) || !incoming.frozenMonitor ||
@@ -1503,7 +1555,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     resumeNewOrders: (now = Date.now()) => { if (frozen) throw Error('交接冻结尚未解除'); store.setPaused(false); entryAfter = now; accepting = true; },
     get entryAfter() { return entryAfter; },
     get paused() { return !accepting; },
-    statuses: () => [...rows.values()].map(row => row.campaign.liveEntry && (!row.managed || row.managed.followBasis)
+    statuses: () => [...rows.values(), ...mappingOnly.values()].map(row => row.campaign.liveEntry && (!row.managed || row.managed.followBasis)
       ? { ...row.status, followMonitorTemplateId: row.managed?.monitor.templateId ?? row.campaign.liveEntry.templateId,
         canSwitchFollowMonitor: !row.managed?.pending && (row.status.state === 'tracking' || row.status.issue === externalReductionIssue) }
       : row.status),

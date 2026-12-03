@@ -17,7 +17,7 @@ import { createUsdtExchange, createUsdtRequest } from './usdt-exchange.ts';
 import { openUsdtFollowStore } from './usdt-follow-store.ts';
 import { createUsdtFollower } from './usdt-follow-engine.ts';
 import type { UsdtFollowCampaign } from '../src/lib/fish/usdtFollow.ts';
-import type { BinanceManualAnchor, BinanceManualDecision } from '../src/lib/fish/binanceManualMonitor.ts';
+import { binanceManualId, type BinanceManualAnchor, type BinanceManualDecision } from '../src/lib/fish/binanceManualMonitor.ts';
 import type { InstantMonitorSettings } from '../src/lib/fish/instantMonitorSettings.ts';
 import { wantsFeeMirror } from '../src/lib/fish/usdtLiveCompatibility.ts';
 import type { QualityResult } from '../src/lib/fish/quality.ts';
@@ -167,6 +167,8 @@ export function serveUsdtFollower({
       throw Error('该合约存在策略跟随的仓位或待核对委托，请先处理原仓位');
     await controls.beforeOpening(symbol);
   }, managedClock);
+  const manualMonitorFrom = store.local<number>('manual-monitor-default-from') ?? startedAt;
+  if (readManaged && !store.local('manual-monitor-default-from')) store.setLocal('manual-monitor-default-from', manualMonitorFrom);
   void handoff?.begin(follower);
   const readOrders = positionRequest && createOpenOrderReader(positionRequest);
   const audit = handoff && readManaged && managedClock && positionReader && createNativeExitAudit(
@@ -177,7 +179,7 @@ export function serveUsdtFollower({
   const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
     ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
-    ...(readManaged ? { manualMonitor: 1, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
+    ...(readManaged ? { manualMonitor: 1, manualMonitorFrom, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),
     ...(desk ? { orderDesk: 1 } : {}), ...(handoff ? { handoff: handoff.describe() } : {}) });
   const server = pairedServer(owner, token, allowedOrigin, async (content, req, res) => {
@@ -232,7 +234,24 @@ export function serveUsdtFollower({
       }
       if (readManaged && managedClock) {
         if (content.command === 'manual-monitor-status') {
-          return json(res, 200, { observedAt: managedClock(), positions: follower.managed(content.followBasisVersion === USDT_FOLLOW_MONITOR_BASIS).filter(({position})=>(!position.monitor.plan.addition?.marginRejectExit || content.marginRejectExit === 1) && (!position.monitor.plan.addition?.atrRejectExit || content.atrRejectExit === 1)) });
+          return json(res, 200, { observedAt: managedClock(), mappingOnly: follower.mappingOnly(), positions: follower.managed(content.followBasisVersion === USDT_FOLLOW_MONITOR_BASIS).filter(({position})=>(!position.monitor.plan.addition?.marginRejectExit || content.marginRejectExit === 1) && (!position.monitor.plan.addition?.atrRejectExit || content.atrRejectExit === 1)) });
+        }
+        if (content.command === 'manual-monitor-selection' && req.url === USDT_EXECUTION_PATH) {
+          if (content.confirmed !== true || typeof content.enabled !== 'boolean') throw Error('仓位监测请求无效');
+          const anchor = manualAnchor(content.anchor, managedClock());
+          const selection = content.selectionRevision;
+          if (selection !== undefined && (!Number.isSafeInteger(selection) || selection < 0)) throw Error('监测版本无效');
+          await follower.runPositionControl(async () => {
+            if (!content.enabled) {
+              if (selection === undefined) throw Error('缺少当前监测版本');
+              follower.setManualMonitoring(binanceManualId(anchor), selection);
+            } else {
+              if (content.controlRevision !== store.controlRevision()) throw Error('实盘跟随开关已变化');
+              if (content.automatic && (anchor.openedAt < manualMonitorFrom || selection !== undefined)) throw Error('该仓位需要手动添加监测');
+              await follower.adopt(anchor, manualMonitor(content.monitor), content.controlRevision, {detachedRevision:selection});
+            }
+          });
+          return json(res, 200, { ok: true });
         }
         if (content.command === 'manual-monitor-adopt') {
           if (content.confirmed !== true || content.controlRevision !== store.controlRevision())

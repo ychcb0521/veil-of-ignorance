@@ -52,6 +52,7 @@ interface FollowState {
   campaignMirror?: 1;
   guardPlusAdditions?: 1;
   manualMonitor?: 1;
+  manualMonitorFrom?: number;
   monitorSwitch?: 1;
   followMonitorSwitch?: typeof USDT_FOLLOW_MONITOR_BASIS;
   positionControls?: 1;
@@ -327,6 +328,10 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     readMirror({command:'simulated-exit-watch',id,watch},signal,6000,true), [readMirror]);
   const readManualMonitor = useCallback((signal: AbortSignal) =>
     readMirror<BinanceManualState>({ command: 'manual-monitor-status', atrRejectExit:1, marginRejectExit:1, followBasisVersion: USDT_FOLLOW_MONITOR_BASIS }, signal, 10_000), [readMirror]);
+  const selectManualMonitor = useCallback((anchor: BinanceManualAnchor, enabled: boolean, selectionRevision: number | undefined,
+    monitor: InstantMonitorSettings | undefined, controlRevision: number | undefined, automatic: boolean, signal: AbortSignal) =>
+    readMirror({ command: 'manual-monitor-selection', confirmed: true, anchor, enabled, selectionRevision, monitor,
+      controlRevision, automatic }, signal, 60_000, true), [readMirror]);
   const adoptManualMonitor = useCallback((anchor: BinanceManualAnchor, monitor: InstantMonitorSettings, controlRevision: number, signal: AbortSignal) =>
     readMirror({ command: 'manual-monitor-adopt', anchor, monitor, confirmed: true,
       controlRevision }, signal, 60_000, true), [readMirror]);
@@ -407,5 +412,5 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
   }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing, data.handoff?.authorized]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
   return { ...data, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
-    readManualMonitor, adoptManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
+    readManualMonitor, adoptManualMonitor, selectManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }

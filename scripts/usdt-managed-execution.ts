@@ -23,27 +23,37 @@ function actualFill(fill: UsdtCampaignFill, market: UsdtMarket): UsdtFill {
 }
 
 export function createManagedUsdtLedger(anchor: BinanceManualAnchor, monitor: InstantMonitorSettings, actual: UsdtLiveCampaign,
-  market: UsdtMarket, now: number): UsdtCampaignLedger {
+  market: UsdtMarket, now: number, fromBalance = false): UsdtCampaignLedger {
   if (!matchesManualAnchor(anchor, actual) || actual.closedAt || market.symbol !== anchor.symbol ||
-    actual.fills.some(fill => fill.action !== 'open' || fill.side !== 'BUY' || fill.orderId !== anchor.openingOrderId)) {
+    (!fromBalance && actual.fills.some(fill => fill.action !== 'open' || fill.side !== 'BUY' || fill.orderId !== anchor.openingOrderId))) {
     throw Error('只能接手首仓逐笔成交已经核实且仍在持有的币安多仓');
   }
-  const fills = actual.fills.map(fill => actualFill(fill, market));
+  const opening = actual.fills.filter(fill => fill.orderId === anchor.openingOrderId && fill.side === 'BUY');
+  const fills = opening.map(fill => actualFill(fill, market));
   const units = fills.reduce((sum, fill) => sum + fill.quantity, 0);
   const entryQuantity = Number(formatQuantity(units, market.step));
   const entryPrice = fills.reduce((sum, fill) => sum + fill.price * fill.quantity, 0) / units;
   const notional = entryQuantity * entryPrice;
-  if (!Number.isSafeInteger(units) || units <= 0 || units !== quantityUnits(actual.quantity, market.step) ||
+  if (!Number.isSafeInteger(units) || units <= 0 || (!fromBalance && units !== quantityUnits(actual.quantity, market.step)) ||
     !Number.isFinite(notional) || notional <= 0) throw Error('币安首仓数量或成交金额无法核对');
   const id = binanceManualId(anchor);
   const managed: BinanceManualPosition = { version: BINANCE_MANUAL_MONITOR_VERSION, anchor, monitor,
     armedAt: Math.max(now, ...fills.map(fill => fill.at)), entryQuantity, entryPrice, revision: 0 };
   const open: UsdtOrder = { id: anchor.openingOrderId, exchangeId: anchor.openingOrderId,
     side: 'BUY', terminal: true, quantity: formatQuantity(units, market.step), fills };
+  const orders: Record<string, UsdtOrder> = { open };
+  if (fromBalance) {
+    if (new Set(actual.fills.map(fill => fill.id)).size !== actual.fills.length) throw Error('币安逐笔成交重复');
+    for (const fill of actual.fills) {
+      if (fill.orderId === anchor.openingOrderId) continue;
+      orders['binance:' + fill.id] = { id: fill.id, exchangeId: fill.orderId, side: fill.side, terminal: true,
+        quantity: fill.positionQuantity, fills: [actualFill(fill, market)] };
+    }
+  }
   return {
     campaign: { id, source: { symbol: anchor.symbol, exchange: 'binance' }, admittedAt: now, notional, leverage: 1,
       actions: [{ id: 'open', action: 'open', at: anchor.openedAt }] },
-    managed, orders: { open }, skipped: [], status: { id, symbol: anchor.symbol, state: 'tracking' },
+    managed, orders, skipped: [], status: { id, symbol: anchor.symbol, state: 'tracking' },
   };
 }
 
@@ -92,7 +102,7 @@ export function settleManagedUsdtDecision(row: UsdtCampaignLedger, key: string, 
   let checkpoint: QualityResult = { ...prior, endTime: through, pendingExit: undefined,
     remainingQuantity: Number(formatQuantity(remaining.held, market.step)), averageEntryPrice: remaining.entry,
     remainingCost: Number(formatQuantity(remaining.held, market.step)) * remaining.entry,
-    realizedPnl: remaining.realized - (managed.followBasis?.realizedBefore ?? 0) };
+    realizedPnl: remaining.realized - (managed.followBasis?.realizedBefore ?? managed.realizedBefore ?? 0) };
   if (!units && insufficientMargin && pending.kind === 'add' && managed.monitor.plan.addition?.marginRejectExit === 'margin-reject-exit-v1') {
     const rejected = [...(prior.marginRejectedAdditions ?? []), pending.evidence];
     const round = (managed.followBasis?.carriedAdditions ?? 0) + (prior.additionFills?.length ?? (prior.additionFill ? 1 : 0)) + rejected.length + (prior.atrRejectedAdditions?.length ?? 0);

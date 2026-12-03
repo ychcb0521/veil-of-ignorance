@@ -23,6 +23,11 @@ export interface BinanceManualPosition {
   anchor: BinanceManualAnchor;
   monitor: InstantMonitorSettings;
   armedAt: number;
+  /** First monitored minute after explicitly starting from the current exchange balance. */
+  monitoringFrom?: number;
+  realizedBefore?: number;
+  mappingOnly?: true;
+  selectionRevision?: number;
   entryPrice: number;
   entryQuantity: number;
   revision: number;
@@ -38,6 +43,7 @@ export interface BinanceManualPosition {
 
 export interface BinanceManualState {
   observedAt: number;
+  mappingOnly?: { id: string; revision: number }[];
   positions: { position: BinanceManualPosition; status: UsdtFollowStatus }[];
 }
 
@@ -60,7 +66,7 @@ export const binanceManualId = (anchor: BinanceManualAnchor) =>
 export function initialBinanceManualCheckpoint(position: BinanceManualPosition, key = ''): QualityResult {
   if (position.checkpoint) return position.checkpoint;
   const { entryPrice, entryQuantity, armedAt, monitor, exchangeReduction } = position;
-  const entryTime = position.followBasis?.effectiveAt ?? Math.ceil(position.anchor.openedAt / MANAGED_MINUTE) * MANAGED_MINUTE;
+  const entryTime = position.followBasis?.effectiveAt ?? position.monitoringFrom ?? Math.ceil(position.anchor.openedAt / MANAGED_MINUTE) * MANAGED_MINUTE;
   const remainingQuantity = exchangeReduction?.quantity ?? entryQuantity;
   const averageEntryPrice = exchangeReduction?.entryPrice ?? entryPrice;
   return {

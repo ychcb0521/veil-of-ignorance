@@ -72,7 +72,7 @@ export async function reconcileUsdtHandoff(store: Store, exchange: UsdtExchange,
     return { positions: stable(positions), regular: stable(regular), algo: stable(algo), config: stable(config) };
   };
   const before = await take();
-  const rows = store.readAll(), active = rows.filter(row => !['closed', 'ignored'].includes(row.status.state));
+  const rows = store.readAll(), active = rows.filter(row => !row.managed?.mappingOnly && !['closed', 'ignored'].includes(row.status.state));
   const known = new Set<string>([...before.positions, ...before.regular, ...before.algo].map(row => row.symbol));
   for (const row of rows) known.add(row.campaign.source.symbol);
   for (const row of [...snapshot.tables.desk_orders, ...snapshot.tables.position_controls]) {

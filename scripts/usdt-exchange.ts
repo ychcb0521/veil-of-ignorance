@@ -183,7 +183,7 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       return price;
     },
     async check(market: UsdtMarket, mode: UsdtPositionMode, held: number, entry: number, opening: boolean, leverage: number,
-      managed?: 'existing-position' | 'frozen-leverage', knownProtection?: readonly string[], unsettledBuyId?: string, confirmOpening?: () => void, openingNotional?: number, reducing = false) {
+      managed?: 'existing-position' | 'manual-position' | 'frozen-leverage', knownProtection?: readonly string[], unsettledBuyId?: string, confirmOpening?: () => void, openingNotional?: number, reducing = false) {
       const { symbol } = market;
       const [positions, regular, algo, settings, modes, tiers] = await Promise.all([
         request('GET', '/fapi/v3/positionRisk', { symbol }),
@@ -197,7 +197,12 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       if (![positions, regular, algo, settings].every(Array.isArray)) throw Error('币安仓位或挂单读数不可用');
       if (unsettledBuyId && regular.some((order: Json) => order.clientOrderId === unsettledBuyId))
         throw Error('币安仍有这笔买入委托在挂单中，等待完成后退出');
-      if (!reducing && (regular.length || algo.some((row: Json) => !knownProtection?.includes(row.clientAlgoId))) && (leverage !== 0 || managed))
+      // An adopted long can coexist with its owner's existing exit orders.
+      const manualExit = (order: Json) => managed === 'manual-position' && order.symbol === symbol &&
+        order.positionSide === positionSide(mode) && order.side === 'SELL' &&
+        (mode === 'hedge' || String(order.reduceOnly) === 'true' || String(order.closePosition) === 'true');
+      if (!reducing && (regular.some((order: Json) => !manualExit(order)) ||
+          algo.some((order: Json) => !manualExit(order) && !knownProtection?.includes(order.clientAlgoId))) && (leverage !== 0 || managed))
         throw Error('该合约有外部挂单，需核对仓位');
       const active = positions.filter((row: Json) => Number(row.positionAmt) !== 0);
       const row = active.find((item: Json) => item.symbol === symbol && item.positionSide === positionSide(mode));
@@ -206,7 +211,7 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
         || (held > 0 && (!Number.isFinite(Number(row.entryPrice)) || Math.abs(Number(row.entryPrice) - entry) > Math.max(1e-8, entry * 1e-5)))) {
         throw Error('币安实际仓位与本机成交记录不一致');
       }
-      if (leverage === 0 || managed === 'existing-position') return; // Keep the existing exchange setup of an adopted position.
+      if (leverage === 0 || managed === 'existing-position' || managed === 'manual-position') return; // Keep the existing exchange setup of an adopted position.
       const config = settings.find((item: Json) => item.symbol === symbol);
       if (!config) throw Error('币安合约配置不可用');
       if (opening) {

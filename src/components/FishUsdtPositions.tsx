@@ -3,7 +3,7 @@ import {useQualityTemplateNames} from '@/contexts/QualityTemplateNamesContext';
 import { ChevronDown, ChevronRight, RefreshCw, Wallet } from 'lucide-react';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import type { useUsdtLiveTrading } from '@/hooks/useUsdtLiveTrading';
-import type { useBinanceManualMonitor } from '@/hooks/useBinanceManualMonitor';
+import { manualPositionAnchor, type useBinanceManualMonitor } from '@/hooks/useBinanceManualMonitor';
 import { formatUTC8 } from '@/lib/timeFormat';
 import { usdtMirrorKey, usdtMirrorRevision, usdtPositionDecimal, usdtPositionQuantityUnit, usdtPositionValue, usdtSettlementAsset, type UsdtMirrorHistory, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
 import { fishSubHeading } from './FishSection';
@@ -26,6 +26,8 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
 }) {
   const { snapshot, issue, histories } = live;
   const names=useQualityTemplateNames();
+  const [selectionBusy, setSelectionBusy] = useState(false);
+  const [selectionIssue, setSelectionIssue] = useState('');
   const [target, setTarget] = useState<InstantMonitorSwitchTarget>();
   return <div className="space-y-2 rounded-md border border-border/60 bg-card/60 px-2.5 pb-2.5 pt-1.5 text-[10px]">
     <div className="flex flex-wrap items-center justify-between gap-1.5 text-muted-foreground">
@@ -33,6 +35,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
       <button type="button" onClick={live.retryPositions}
         className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-muted focus-visible:outline focus-visible:outline-1"><RefreshCw aria-hidden className="h-3 w-3"/>重新同步</button>
     </div>
+    {selectionIssue && <p role="alert" className="text-destructive">{selectionIssue}</p>}
     {issue&&<p role="alert" className="text-destructive">{issue}{snapshot?'。以下为上次成功同步的持仓。':''}</p>}
     {live.management?.issue && <p role="status" className="text-muted-foreground">{live.management.issue}</p>}
     {!snapshot&&!issue&&<p role="status">正在读取币安持仓…</p>}
@@ -58,6 +61,9 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
           submit: monitor => updateFollow(followed.id, { symbol: position.symbol, positionSide: side, openedAt: opening.at,
             openingTradeId: opening.id, openingOrderId: opening.orderId }, managed?.position.planEpoch ?? 0, monitor),
         } : undefined;
+      const anchor = managed?.position.anchor ?? manualPositionAnchor(live, position, followStatuses);
+      const select = live.management?.select;
+      const detached = anchor && live.management?.mappingOnly?.find(row => row.id === binanceManualId(anchor));
       return <PositionDetails key={usdtMirrorKey(position)} evidence={evidence} asset={asset} unit={unit}>
         <summary className="cursor-pointer list-none rounded-md px-2 py-1.5 hover:bg-muted/50 focus-visible:outline focus-visible:outline-1 [&::-webkit-details-marker]:hidden">
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -81,6 +87,18 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
             {!managed && followed?.issue && <span>{followed.issue}</span>}
           </span>
         </summary>
+        {select && !followed && !managed?.position.followBasis && anchor && <div className="px-3 pb-2">
+          <button type="button" disabled={selectionBusy || !!issue || (!managed && !live.management?.template)}
+            className="rounded border px-2 py-1 text-primary hover:bg-muted disabled:opacity-50"
+            title={managed ? '停止算法下单，已挂止盈止损单保留，继续同步币安成交' : '按真实余仓和均价开始监测'}
+            onClick={async () => {
+              setSelectionBusy(true); setSelectionIssue('');
+              try { await select(anchor, !managed, managed ? managed.position.selectionRevision ?? 0 : detached?.revision); }
+              catch (error) { setSelectionIssue(error instanceof Error ? error.message : '更新监测失败'); }
+              finally { setSelectionBusy(false); }
+            }}>{managed ? '解除监测' : '添加监测'}</button>
+          {!managed && <span className="ml-2 text-muted-foreground">仅映射成交</span>}
+        </div>}
         {monitorTemplates && followTarget && <div className="hidden group-open:block px-3 pb-2">
           <button type="button" disabled={!!issue || !followed?.canSwitchFollowMonitor}
             className="rounded border px-2 py-1 text-primary hover:bg-muted disabled:opacity-50"

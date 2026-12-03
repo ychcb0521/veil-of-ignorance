@@ -1,5 +1,9 @@
 import { saveUsdtMonitorReceipt } from '@/lib/fish/usdtLiveCampaignStore';
 import { watchMinuteBoundary } from '@/lib/fish/instantMinuteStream';
+import { deviceRole } from '@/lib/fish/deviceRoles';
+import { findUsdtCampaignFollow } from '@/lib/fish/usdtLiveCampaign';
+import { usdtMirrorRevision, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
+import type { UsdtFollowStatus } from '@/lib/fish/usdtFollow';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MANAGED_CLOSE_GRACE, MANAGED_MINUTE, binanceManualId, type BinanceManualAnchor, type BinanceManualState } from '@/lib/fish/binanceManualMonitor';
 import { binanceManualAdvance, binanceManualSample, binanceManualSeed } from '@/lib/fish/binanceManualStrategy';
@@ -11,21 +15,55 @@ import type { useUsdtLiveTrading } from './useUsdtLiveTrading';
 import { USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
 import { USDT_FOLLOW_MONITOR_BASIS } from '@/lib/fish/usdtFollowMonitorBasis';
 
+export function manualPositionAnchor(live: ReturnType<typeof useUsdtLiveTrading>, position: UsdtMirrorPosition,
+  statuses: readonly UsdtFollowStatus[]): BinanceManualAnchor | undefined {
+  if (live.issue || position.direction !== 'long' || position.positionSide === 'SHORT' || !position.symbol.endsWith('USDT')) return;
+  const history = live.histories.get(usdtMirrorRevision(position));
+  const campaign = live.openCampaigns?.find(row => row.symbol === position.symbol && row.positionSide === position.positionSide &&
+    row.direction === 'long' && Number(row.quantity) === Number(position.quantity) && (!history?.openedAt || row.openedAt === history.openedAt));
+  const opening = history?.fills[0] ?? campaign?.fills[0];
+  const openedAt = history?.openedAt ?? campaign?.openedAt;
+  if (history?.issue || campaign?.followId || !opening || opening.action !== 'open' || opening.side !== 'BUY' || openedAt !== opening.at) return;
+  const anchor = {symbol:position.symbol, positionSide:position.positionSide, openedAt, openingTradeId:opening.id, openingOrderId:opening.orderId};
+  const linked = findUsdtCampaignFollow({symbol:position.symbol,fills:[opening]}, statuses);
+  if (linked && linked.id !== binanceManualId(anchor)) return;
+  return anchor;
+}
+
 export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>, live: ReturnType<typeof useUsdtLiveTrading>, settings?: InstantMonitorSettings) {
   const { owner, connected, manualMonitor, monitorSwitch, followMonitorSwitch, paused, executionSafety,
     readManualMonitor, adoptManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor } = follow;
-  const input = useRef({ live, executionSafety });
-  input.current = { live, executionSafety };
+  const current = { live, executionSafety, settings, paused, authorized:follow.handoff?.authorized, statuses:follow.statuses,
+    since:follow.manualMonitorFrom, revision:follow.controlRevision };
+  const input = useRef(current);
+  input.current = current;
+  const {selectManualMonitor} = follow;
   const wake = useRef<() => void>();
-  const [view, setView] = useState<{ owner: string; positions: BinanceManualState['positions']; issue?: string }>();
+  const [view, setView] = useState<{ owner: string; positions: BinanceManualState['positions']; mappingOnly?: BinanceManualState['mappingOnly']; issue?: string }>();
   const adopt = useCallback(async (anchor: BinanceManualAnchor, monitor: InstantMonitorSettings, revision: number) => {
     if (!connected || paused || executionSafety !== USDT_EXECUTION_SAFETY)
       throw Error('实盘跟随未开启或执行端待更新');
     const issue = instantMonitorTemplateIssue({ id: monitor.templateId, name: monitor.name, plan: monitor.plan });
     if (issue || isLegacyQualityPlan(monitor.plan)) throw Error(issue || '该历史模板暂不支持实盘托管');
-    await adoptManualMonitor(anchor, monitor, revision, AbortSignal.timeout(65_000));
+    if (input.current.since !== undefined) {
+      const detached = view?.owner === owner ? view.mappingOnly?.find(row => row.id === binanceManualId(anchor)) : undefined;
+      await selectManualMonitor(anchor, true, detached?.revision, monitor, revision, false, AbortSignal.timeout(65_000));
+    } else await adoptManualMonitor(anchor, monitor, revision, AbortSignal.timeout(65_000));
     wake.current?.();
-  }, [connected, paused, executionSafety, adoptManualMonitor]);
+  }, [connected, paused, executionSafety, adoptManualMonitor, selectManualMonitor, view, owner]);
+  const select = useCallback(async (anchor: BinanceManualAnchor, enabled: boolean, revision?: number, automatic = false, lifetime?: AbortSignal) => {
+    const {settings, since, authorized, paused, revision: controlRevision} = input.current;
+    if (since === undefined || !authorized) throw Error('请连接支持逐仓监测开关的实盘执行器');
+    if (enabled && (!settings || paused)) throw Error('请先选择持仓监测模板并开启实盘跟随');
+    if (enabled && settings) {
+      const issue = instantMonitorTemplateIssue({id:settings.templateId,name:settings.name,plan:settings.plan});
+      if (issue || isLegacyQualityPlan(settings.plan)) throw Error(issue || '该历史模板暂不支持实盘托管');
+    }
+    const timeout = AbortSignal.timeout(65_000);
+    await selectManualMonitor(anchor, enabled, revision, enabled ? settings : undefined, controlRevision, automatic,
+      lifetime ? AbortSignal.any([lifetime, timeout]) : timeout);
+    if (!automatic) wake.current?.();
+  },[selectManualMonitor]);
   const switchMonitor = useCallback(async (id: string, epoch: number, monitor: InstantMonitorSettings) => {
     if (!connected || monitorSwitch !== 1 || executionSafety !== USDT_EXECUTION_SAFETY) throw Error('请连接支持方案切换的本机执行端');
     await switchManualMonitor(id, epoch, monitor, AbortSignal.timeout(65_000));
@@ -44,12 +82,13 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
     const evaluated = new Map<string, {revision:number; end:number}>();
     let busy = false;
     let hasManaged = false;
+    const retryAt = new Map<string, number>();
     const sync = async () => {
       if (busy || signal.aborted) return;
       if (!hasManaged && !input.current.live.snapshot?.positions.length) return;
       busy = true;
       try {
-        const state = await readManualMonitor(signal);
+        let state = await readManualMonitor(signal);
         if (signal.aborted) return;
         hasManaged = !!state.positions.length;
         const issues: string[] = [];
@@ -81,9 +120,28 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
             issues.push(position.anchor.symbol + ' · ' + (error instanceof Error ? error.message : '持仓策略等待数据'));
           }
         }
-        if (!signal.aborted) setView({ owner, positions: state.positions, issue: issues.join('；') || undefined });
+        const {live, since, paused, authorized, settings, statuses} = input.current;
+        const roleSince = deviceRole(owner,'trade');
+        if (since !== undefined && authorized && !paused && roleSince >= 0 && settings && !live.issue) {
+          const existing = new Set([...state.positions.map(row => binanceManualId(row.position.anchor)), ...(state.mappingOnly ?? []).map(row => row.id)]);
+          let adopted = false;
+          for (const position of live.snapshot?.positions ?? []) {
+            if (signal.aborted) return;
+            const anchor = manualPositionAnchor(live, position, statuses);
+            if (!anchor || anchor.openedAt < Math.max(since,roleSince)) continue;
+            const id = binanceManualId(anchor);
+            if (existing.has(id) || (retryAt.get(id) ?? 0) > Date.now()) continue;
+            try { await select(anchor, true, undefined, true, signal); adopted = true; retryAt.delete(id); }
+            catch (error) {
+              retryAt.set(id, Date.now() + 30_000);
+              issues.push(position.symbol + ' · ' + (error instanceof Error ? error.message : '自动添加监测待重试'));
+            }
+          }
+          if (adopted && !signal.aborted) state = await readManualMonitor(signal);
+        }
+        if (!signal.aborted) setView({ owner, positions: state.positions, mappingOnly:state.mappingOnly, issue: issues.join('；') || undefined });
       } catch (error) {
-        if (!signal.aborted) setView(previous => ({ owner, positions: previous?.owner === owner ? previous.positions : [],
+        if (!signal.aborted) setView(previous => ({ owner, positions: previous?.owner === owner ? previous.positions : [], mappingOnly:previous?.owner === owner ? previous.mappingOnly : undefined,
           issue: error instanceof Error ? error.message : '手动仓位等待同步' }));
       } finally {
         busy = false;
@@ -102,10 +160,12 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
       stopBoundary();
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [owner, connected, manualMonitor, readManualMonitor, advanceManualMonitor]);
+  }, [owner, connected, manualMonitor, readManualMonitor, advanceManualMonitor, select]);
   return connected && manualMonitor === 1 ? {
     positions: view?.owner === owner ? view?.positions ?? [] : [],
     issue: view?.owner === owner ? view?.issue : undefined,
+    mappingOnly: view?.owner === owner ? view.mappingOnly : undefined,
+    select: follow.manualMonitorFrom !== undefined ? select : undefined,
     template: settings, adopt, switchMonitor: monitorSwitch === 1 ? switchMonitor : undefined,
     switchFollow: followMonitorSwitch === USDT_FOLLOW_MONITOR_BASIS ? switchFollow : undefined,
   } : undefined;

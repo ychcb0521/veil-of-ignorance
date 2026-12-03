@@ -13,6 +13,7 @@ export interface UsdtFill {
   realized: number;
 }
 export interface UsdtOrder {
+  historicalActionId?: string;
   id: string;
   side: 'BUY' | 'SELL';
   quantity: string;
@@ -172,6 +173,19 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
         db.exec('ROLLBACK');
         throw error;
       }
+    },
+    releaseManualMonitoring(row: UsdtCampaignLedger) {
+      transaction(() => {
+        // Release local supervision of already accepted position orders. Binance keeps the orders.
+        for (const saved of listControls.all()) {
+          const control = JSON.parse(String(saved.payload));
+          if (control.target?.campaignId !== row.campaign.id) continue;
+          if (control.steps.some((step: { state?: string; retired?: boolean }) => !step.retired && (!step.state || step.state === 'sent')))
+            throw Error('仓位操作回报待核对，请稍后解除监测');
+          saveControl.run(control.id, saved.payload, 0);
+        }
+        saveManaged.run(row.campaign.id, JSON.stringify(row));
+      });
     },
     readAll: () => [...read.all(), ...readManaged.all()].map(row => decodeLedger(row.payload)),
     save(row: UsdtCampaignLedger) {
