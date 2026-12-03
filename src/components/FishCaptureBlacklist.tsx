@@ -8,7 +8,8 @@ type Draft = { text: string; original: string[] };
 
 export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId, locked }: { userId: string | null; locked: boolean }) {
   const prefix = getUserPrefix(userId);
-  const enabled = useSyncExternalStore(subscribeCaptureBlacklistMode, () => captureBlacklistMode(prefix) !== 'off');
+  const mode = useSyncExternalStore(subscribeCaptureBlacklistMode, () => captureBlacklistMode(prefix));
+  const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
   const key = prefix + FISH_CAPTURE_BLACKLIST_KEY;
   const subscribe = useCallback((update: () => void) => {
     const unsubscribe = subscribePersistedStateHydration(key, update);
@@ -76,9 +77,12 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
   return <details className="rounded-md border border-border/60 p-3">
     <summary className="cursor-pointer font-medium">币种黑名单 <span className="text-muted-foreground">（{saved.length}）</span></summary>
     <label className="mt-2 flex w-fit items-center gap-2 text-muted-foreground">
-      <input type="checkbox" checked={enabled} onChange={event => {
-        try { setCaptureBlacklistEnabled(prefix, event.target.checked); setError(''); }
+      <input type="checkbox" checked={pendingEnabled ?? (mode !== 'off')} disabled={pendingEnabled !== null || mode === 'loading'} onChange={async event => {
+        const checked = event.currentTarget.checked;
+        setPendingEnabled(checked);
+        try { await setCaptureBlacklistEnabled(prefix, checked); setError(''); }
         catch { setError('本机未能保存黑名单开关，请重试'); }
+        finally { setPendingEnabled(null); }
       }}/>启用本机黑名单过滤
     </label>
     <fieldset disabled={locked || busy} className="mt-2 space-y-2">

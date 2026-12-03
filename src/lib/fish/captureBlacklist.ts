@@ -1,5 +1,6 @@
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
+import { readFishPreferences, writeFishPreference } from './fishPreferencesDb';
 import { fishBase } from './exchanges';
 
 export const FISH_CAPTURE_BLACKLIST_KEY = 'fish-capture-blacklist.v1';
@@ -9,14 +10,71 @@ const toggleKey = (prefix: string) => 'veil.capture-blacklist.mode.v1:' + prefix
 const modeEvent = 'veil-capture-blacklist-mode';
 const confirmedMode = new Map<string, string>();
 
-export function captureBlacklistMode(prefix: string): string {
+const storedModes = new Map<string, string | undefined>();
+const modeReads = new Map<string, Promise<void>>();
+let modeChannel: BroadcastChannel | undefined;
+const hasModeDb = () => typeof indexedDB !== 'undefined' && typeof indexedDB.open === 'function';
+const notifyMode = () => window.dispatchEvent(new Event(modeEvent));
+
+function legacyMode(prefix: string): string {
   try { return localStorage.getItem(toggleKey(prefix)) ?? 'default'; }
   catch { return 'default'; }
 }
 
-export function setCaptureBlacklistEnabled(prefix: string, enabled: boolean) {
-  localStorage.setItem(toggleKey(prefix), enabled ? crypto.randomUUID() : 'off');
-  window.dispatchEvent(new Event(modeEvent));
+function watchModeChanges() {
+  if (modeChannel || typeof BroadcastChannel === 'undefined') return;
+  modeChannel = new BroadcastChannel(modeEvent);
+  modeChannel.onmessage = ({ data }) => {
+    if (typeof data !== 'string' || !storedModes.has(data) && !modeReads.has(data)) return;
+    storedModes.delete(data);
+    modeReads.delete(data);
+    void loadCaptureBlacklistMode(data);
+    notifyMode();
+  };
+}
+
+export function loadCaptureBlacklistMode(prefix: string): Promise<void> {
+  if (!hasModeDb() || storedModes.has(prefix)) return Promise.resolve();
+  const pending = modeReads.get(prefix);
+  if (pending) return pending;
+  watchModeChanges();
+  const read = readFishPreferences<string>([toggleKey(prefix)])
+    .then(([value]) => value, () => undefined)
+    .then(value => {
+      if (modeReads.get(prefix) !== read) return;
+      modeReads.delete(prefix);
+      storedModes.set(prefix, value);
+      notifyMode();
+    });
+  modeReads.set(prefix, read);
+  return read;
+}
+
+export function captureBlacklistMode(prefix: string): string {
+  if (!hasModeDb()) return legacyMode(prefix);
+  if (storedModes.has(prefix)) return storedModes.get(prefix) ?? legacyMode(prefix);
+  void loadCaptureBlacklistMode(prefix);
+  return 'loading';
+}
+
+export async function setCaptureBlacklistEnabled(prefix: string, enabled: boolean) {
+  const key = toggleKey(prefix);
+  const mode = enabled ? crypto.randomUUID() : 'off';
+  if (hasModeDb()) {
+    watchModeChanges();
+    // IndexedDB commits independently of the much smaller localStorage quota.
+    await writeFishPreference(key, mode);
+    modeReads.delete(prefix);
+    storedModes.set(prefix, mode);
+    try { localStorage.setItem(key, mode); }
+    catch { /* An older tab should fail closed if its outdated opt-out cannot be replaced. */
+      if (enabled) { try { localStorage.removeItem(key); } catch { /* Storage unavailable. */ } }
+    }
+    modeChannel?.postMessage(prefix);
+  } else {
+    localStorage.setItem(key, mode);
+  }
+  notifyMode();
 }
 
 export function subscribeCaptureBlacklistMode(update: () => void) {

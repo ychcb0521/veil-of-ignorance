@@ -1,12 +1,13 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { FishCaptureBlacklist } from '../FishCaptureBlacklist';
 import { FISH_CAPTURE_BLACKLIST_KEY, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
+import * as preferences from '@/lib/fish/fishPreferencesDb';
 import { writePersistedStateRaw } from '@/lib/persistedStateStorage';
 
 beforeEach(() => localStorage.clear());
 
-it('keeps the device switch inside the collapsed editor and preserves the saved list', () => {
+it('keeps the device switch inside the collapsed editor and preserves the saved list', async () => {
   localStorage.setItem('sim_A_' + FISH_CAPTURE_BLACKLIST_KEY, '["ETH"]');
   const view = render(<FishCaptureBlacklist userId="A" locked/>);
   const details = screen.getByLabelText('启用本机黑名单过滤').closest('details');
@@ -16,7 +17,7 @@ it('keeps the device switch inside the collapsed editor and preserves the saved 
   fireEvent.click(screen.getByText('币种黑名单'));
   const toggle = screen.getByRole('checkbox', {name:'启用本机黑名单过滤'});
   expect(toggle).toBeChecked();
-  fireEvent.click(toggle);
+  await act(async () => { fireEvent.click(toggle); });
   expect(toggle).not.toBeChecked();
   expect(readCaptureBlacklist('sim_A_')).toEqual([]);
   expect(screen.getByLabelText('黑名单币种')).toHaveValue('ETH');
@@ -24,8 +25,32 @@ it('keeps the device switch inside the collapsed editor and preserves the saved 
   render(<FishCaptureBlacklist userId="A" locked={false}/>);
   fireEvent.click(screen.getByText('币种黑名单'));
   expect(screen.getByRole('checkbox')).not.toBeChecked();
-  fireEvent.click(screen.getByRole('checkbox'));
+  await act(async () => { fireEvent.click(screen.getByRole('checkbox')); });
   expect(readCaptureBlacklist('sim_A_')).toEqual(['ETH']);
+});
+
+it('can turn filtering off when localStorage is full and leaves the account list intact', async () => {
+  const prefix = 'sim_full_';
+  localStorage.setItem(prefix + FISH_CAPTURE_BLACKLIST_KEY, '["ETH"]');
+  vi.stubGlobal('indexedDB', {open: vi.fn()});
+  vi.stubGlobal('BroadcastChannel', undefined);
+  const write = vi.spyOn(preferences, 'writeFishPreference').mockResolvedValue();
+  vi.spyOn(preferences, 'readFishPreferences').mockResolvedValue([undefined]);
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full','QuotaExceededError'); });
+  try {
+    render(<FishCaptureBlacklist userId="full" locked/>);
+    fireEvent.click(screen.getByText('币种黑名单'));
+    const toggle = screen.getByRole('checkbox', {name:'启用本机黑名单过滤'});
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await act(async () => { fireEvent.click(toggle); });
+    expect(toggle).not.toBeChecked();
+    expect(write).toHaveBeenCalledWith('veil.capture-blacklist.mode.v1:' + prefix, 'off');
+    expect(readCaptureBlacklist(prefix)).toEqual([]);
+    expect(screen.getByLabelText('黑名单币种')).toHaveValue('ETH');
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });
 
 it('imports the symbol column, merges with the draft, saves explicitly and can remove all entries', async () => {

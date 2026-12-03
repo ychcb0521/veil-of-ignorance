@@ -11,7 +11,7 @@ import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, readFishLookbackPreference
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick, saveFishDownwardWick, validateFishDownwardWick, type FishDownwardWick } from '@/lib/fish/downwardWick';
 
 import { withFishRequestDeadline } from '@/lib/fish/shared';
-import { captureBlacklistMode, captureBlacklistNeedsConfirmation, confirmCaptureBlacklistMode, subscribeCaptureBlacklistMode, FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
+import { loadCaptureBlacklistMode, captureBlacklistMode, captureBlacklistNeedsConfirmation, confirmCaptureBlacklistMode, subscribeCaptureBlacklistMode, FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
 import { FISH_CAPTURE_TURNOVER_KEY, readCaptureTurnoverSettings, validateFishTurnoverSettings, type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 
 export async function persistFishAccountPreference(userId: string, key: string, value: unknown) {
@@ -89,6 +89,8 @@ export function captureBlacklistIsCurrent(owner: string): boolean {
 export async function ensureCaptureBlacklistReady(owner: string) {
   if (owner !== getUserId()) throw new Error('捕捞账号尚未就绪或已切换');
   const prefix = getUserPrefix(owner);
+  await loadCaptureBlacklistMode(prefix);
+  if (owner !== getUserId()) throw new Error('捕捞账号已切换');
   if (captureBlacklistMode(prefix) === 'off' || captureBlacklistIsCurrent(owner)) return;
   let unsubscribe = () => {};
   const disabled = new Promise<void>(resolve => {
@@ -106,6 +108,8 @@ export async function readAccountCaptureBlacklist(owner: string) {
   if (owner !== getUserId()) throw new Error('捕捞账号尚未就绪或已切换');
   const key = getUserPrefix(owner) + FISH_CAPTURE_BLACKLIST_KEY;
   const prefix = getUserPrefix(owner);
+  await loadCaptureBlacklistMode(prefix);
+  if (owner !== getUserId()) throw new Error('捕捞账号已切换');
   const mode = captureBlacklistMode(prefix);
   if (mode !== 'off' && captureBlacklistIsCurrent(owner)) return;
   const readKey = JSON.stringify([owner, mode]);
