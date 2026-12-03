@@ -263,6 +263,14 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     // Keep the input before this close only while waiting for its first traded opening price.
     const openingInputs = new Map<string, { through: number; checkpoint?: Checkpoint }>();
     const errors = new Map<string, string>();
+    const failedThrough = new Map<string, number>();
+    const clearRecoveredTimeout = (id: string, saved: Checkpoint) => {
+      const failedAt = failedThrough.get(id);
+      if (failedAt === undefined || !saved.monitorResult ||
+        (saved.monitorResult.status !== 'closed' && !(saved.after >= failedAt))) return;
+      failedThrough.delete(id);
+      if (errors.delete(id)) setError(errors.values().next().value ?? '');
+    };
     const limitMode = () => {
       const raw = readPersistedStateRaw(getUserPrefix(owner) + 'position_limit_mode');
       try { return normalizePositionLimitMode(JSON.parse(raw ?? 'null')); }
@@ -280,6 +288,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         const value = values[i];
         if (value && JSON.stringify(checkpoints.current.get(key)) !== JSON.stringify(value)) {
           checkpoints.current.set(key, value);
+          clearRecoveredTimeout(records[i].id, value);
           changed = true;
         }
       });
@@ -371,7 +380,6 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     };
     const onlineKey=configKey+':simulated-reconnected';
     let reconnectedThrough=readLocal<number>(onlineKey) ?? 0;
-    const failedThrough=new Map<string,number>();
     const missedThrough=(w:SimulatedWatch)=>Math.max(reconnectedThrough,failedThrough.get(w.id) ?? 0);
     const missed = (w:SimulatedWatch, target:number) =>
       target - w.base.endTime! >= 2*60000 || Math.min(target,missedThrough(w)) > w.base.endTime!;
@@ -425,6 +433,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       }
       const alert = instantMonitorExitDue(result) ? { ...instantMonitorSale(result), observedAt: prior?.alert?.observedAt ?? Date.now() } : undefined;
       await save(record, { ...prior, after: through, monitorResult: result, alert });
+      clearRecoveredTimeout(record.id, read(record)!);
       changes.current?.postMessage('alert');
       if (alert) {
         const input = instantCampaignInput(record, round, alert, result);

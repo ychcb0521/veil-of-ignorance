@@ -4,6 +4,47 @@ import { FishRequestPool, FishWeightBudget, FISH_REQUEST_TIMEOUT_MS, FISH_TIMEOU
 /** 超时后自动重试：总共 1 + FISH_TIMEOUT_RETRIES 次，每次之间等 1、2 秒。 */
 const ALL_ATTEMPTS = (FISH_TIMEOUT_RETRIES + 1) * FISH_REQUEST_TIMEOUT_MS + 10_000;
 afterEach(() => vi.useRealTimers());
+
+it('shares identical live Binance reads and retries a stalled one without cancelling the other monitor', async () => {
+  vi.useFakeTimers();
+  const pool = new FishRequestPool(true), a = new AbortController(), b = new AbortController();
+  const releaseA = pool.prioritize(a.signal), releaseB = pool.prioritize(b.signal);
+  const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce(new Response('[[123]]'));
+  const request = fishTransport('binance',fetcher,new FishWeightBudget(),pool);
+  const path = 'klines?symbol=NIGHTUSDT&interval=1m';
+  const first = request(path,1,a.signal).catch(e=>e);
+  const second = request(path,1,b.signal);
+  await vi.advanceTimersByTimeAsync(1);
+  a.abort(); releaseA();
+  expect(await first).toMatchObject({name:'AbortError'});
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(7000);
+  expect(await second).toEqual([[123]]);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[0][1]).toMatchObject({priority:'high'});
+  releaseB();
+  expect(pool.hasLiveWork()).toBe(false);
+});
+
+it('abandons a shared live request on last cancellation and allows the next reader to start immediately', async () => {
+  vi.useFakeTimers();
+  const pool = new FishRequestPool(true), a = new AbortController(), b = new AbortController();
+  const releaseA=pool.prioritize(a.signal), releaseB=pool.prioritize(b.signal);
+  const fetcher=vi.fn<typeof fetch>().mockImplementationOnce(()=>new Promise(()=>{}))
+    .mockResolvedValueOnce(new Response('{"serverTime":123}'));
+  const request=fishTransport('binance',fetcher,new FishWeightBudget(),pool);
+  const abandoned=request('time',1,a.signal).catch(e=>e);
+  await vi.advanceTimersByTimeAsync(1);
+  a.abort();
+  const next=request('time',1,b.signal);
+  expect(await abandoned).toMatchObject({name:'AbortError'});
+  expect(await next).toEqual({serverTime:123});
+  expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  releaseA(); releaseB();
+  expect(pool.hasLiveWork()).toBe(false);
+});
 it('times out hung fetches and releases all network slots, even if fetch ignores cancellation', async () => {
   vi.useFakeTimers();
   const fetcher = vi.fn(() => new Promise<Response>(() => {}));

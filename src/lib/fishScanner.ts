@@ -1,5 +1,5 @@
 import { LiveAdditionVetoCache } from './fish/liveAdditionVeto';
-import { instantMinuteOpening } from './fish/instantMinuteStream';
+import { instantMinuteOpening, instantStreamClock } from './fish/instantMinuteStream';
 import { captureMarketOrder } from '@/lib/fish/captureMarketOrder';
 import { captureExclusionKey, validateCaptureExclusions, type CaptureExclusions } from './fish/captureExclusions';
 import { createCaptureExclusionCheck } from './fish/captureExclusionCheck';
@@ -294,7 +294,9 @@ export class FishScanner {
     target: number, signal: AbortSignal, previous?: QualityResult, exchangeAt?: number, position?: import('./fish/instantPositionSettings').InstantPositionSettings) {
     const read = async (signal: AbortSignal) => {
       const { symbol } = sample.source;
-      const { now, load, marketEnd, marketStart } = await this.qualityMarket([symbol], signal);
+      const streamTime = !sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance'
+        ? instantStreamClock(symbol, target) : undefined;
+      const { now, load, marketEnd, marketStart } = await this.qualityMarket([symbol], signal, undefined, streamTime);
       const end = Math.min(target, await marketEnd?.(symbol) ?? now);
       const start = monitor.plan.initialization ? await marketStart?.(symbol) : undefined;
       const closedMinute = Math.floor(now / 60_000) * 60_000;
@@ -401,13 +403,13 @@ export class FishScanner {
     return { adapters, onlineClock };
   }
 
-  private async qualityMarket(symbols: readonly string[], signal: AbortSignal, onWaiting?: (until?:number)=>void) {
+  private async qualityMarket(symbols: readonly string[], signal: AbortSignal, onWaiting?: (until?:number)=>void, streamTime?: number) {
     const { adapters, onlineClock } = this.marketForTask(signal, until => {
       this.pool.setPriorityWaiting(signal, !!until);
       onWaiting?.(until);
     });
     const hasOffline = symbols.some(isTuringCupSymbol);
-    const now = hasOffline ? Date.now() : await onlineClock();
+    const now = hasOffline ? Date.now() : streamTime ?? await onlineClock();
     const load = createFishReconstructionLoader(adapters, hasOffline ? onlineClock : async () => now);
     if (!hasOffline) return { now, load };
     const ends = new Map<string, Promise<number>>();

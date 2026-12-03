@@ -1,5 +1,13 @@
 const MINUTE = 60_000;
 const openings = new Map<string, { at: number; price: number }>();
+const eventTimes = new Map<string, number>();
+
+/** A recent exchange timestamp at or beyond the requested cutoff proves the minute is closed. */
+export function instantStreamClock(symbol: string, cutoff: number) {
+  const at = eventTimes.get(symbol);
+  if (at === undefined || at < cutoff || Math.abs(Date.now() - at) > 5000) return undefined;
+  return at;
+}
 
 export function instantMinuteOpening(symbol: string, at: number) {
   const opening = openings.get(symbol);
@@ -40,6 +48,9 @@ export function watchInstantMinuteStreams(symbols: string[], wake: () => void) {
       if (!k || data.e !== 'kline' || !watched.has(data.s) || k.s !== data.s || k.i !== '1m'
         || !Number.isSafeInteger(k.t) || k.t % MINUTE !== 0 || k.T !== k.t + MINUTE - 1) return;
       backoff = 1000;
+      if (Number.isSafeInteger(data.E) && data.E >= k.t && data.E <= k.T + 5000 && Math.abs(Date.now() - data.E) <= 5000) {
+        eventTimes.set(data.s, Math.max(eventTimes.get(data.s) ?? 0, data.E));
+      }
       const price = Number(k.o);
       const last = openings.get(data.s);
       if (Number(k.n) > 0 && price > 0 && Number.isFinite(price) && (!last || last.at < k.t)) {
@@ -54,6 +65,6 @@ export function watchInstantMinuteStreams(symbols: string[], wake: () => void) {
     stopped = true;
     clearTimeout(retry);
     if (socket) { socket.onclose = null; socket.close(); }
-    for (const symbol of symbols) openings.delete(symbol);
+    for (const symbol of symbols) { openings.delete(symbol); eventTimes.delete(symbol); }
   };
 }

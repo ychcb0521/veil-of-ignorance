@@ -38,6 +38,39 @@ vi.mock('@/lib/fish/instantCampaignStore', () => ({
 }));
 afterEach(() => { localStorage.clear(); preferences.clear(); vi.useRealTimers(); vi.resetAllMocks(); });
 
+it('keeps the market timeout visible until the idle audit saves the missing minute', async () => {
+  const owner = 'timeout-audit', start = Date.UTC(2026,10,16,10), target = start + 120_000;
+  vi.useFakeTimers({now:target+2000});
+  const monitor = {version:INSTANT_TEMPLATE_MONITOR, templateId:'fixture', name:'fixture',
+    plan:freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]))};
+  const sample = {id:'sample',source:{id:'signal',symbol:'NIGHTUSDT',timeMs:start,timeLabel:'',fallbackZone:''},
+    readings:[],groups:[],basis:'signal' as const,importedAt:start};
+  const record:PreEntryRecord = {id:'position', roundId:'round',status:'matched',matchedAt:start,updatedAt:start,
+    startTime:start,cursor:start,readings:[],sample};
+  const round:PreEntryRound = {id:'round',startedAt:start,updatedAt:start,hours:1,state:'complete',automatic:true,filters:[],instantMonitor:monitor};
+  const library:PreEntryLibrary = {version:1,records:[record],rounds:[round]};
+  const base:QualityResult = {key:'base',sampleId:sample.id,groupId:monitor.plan.id,evaluatedAt:start,status:'open',
+    entryTime:start,endTime:target-60_000,entryPrice:100,endPrice:100};
+  const key=SCREENED_POSITION_KEY+owner+':'+record.id;
+  preferences.set(key,{after:base.endTime,monitorResult:base});
+  const timeout='行情超时，等待自动恢复';
+  vi.mocked(readPageInstantMonitor).mockRejectedValue(Error(timeout));
+  const native=vi.fn(async()=>({result:{...base,endTime:target}}));
+  const audit={current:{enabled:true,busy:true,native}};
+  const notify={config:{enabled:false,emails:[]}} as never;
+  const view=renderHook(()=>useFishCdaTracking(owner,library,true,notify,true,audit));
+  try {
+    await act(async()=>{await vi.advanceTimersByTimeAsync(1000);});
+    expect(view.result.current.error).toContain(timeout);
+    expect(preferences.get(key)).toMatchObject({after:target-60_000});
+    audit.current.busy=false;
+    await act(async()=>{await vi.advanceTimersByTimeAsync(6000);});
+    expect(native).toHaveBeenCalled();
+    expect(preferences.get(key)).toMatchObject({after:target});
+    expect(view.result.current.error).toBe('');
+  } finally {view.unmount();}
+});
+
 it('stores the switch for one screened fish, reads it after reload, and only evaluates the new template from its boundary', async () => {
   const minute = 60_000, start = Date.UTC(2026, 10, 16, 10), owner = 'fixture-switch';
   vi.useFakeTimers({ now: start + 2 * minute + 1000 });

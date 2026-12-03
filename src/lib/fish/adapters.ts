@@ -269,10 +269,12 @@ export function fishTransport(exchange:FishExchange,fetcher:typeof fetch,budget:
   };
   async function read(url:string,path:string,weight:number,signal:AbortSignal,attempt=0):Promise<unknown>{
     let result:{data:unknown}|{wait:number};
+    const live = exchange === 'binance' && pool.isPrioritized(signal);
+    const timeout = live ? [6000, 12000, FISH_REQUEST_TIMEOUT_MS][attempt] : FISH_REQUEST_TIMEOUT_MS;
     try{result=await pool.run(async()=>{
       abort(signal);if(exchange==='binance')assertBinancePublicAllowed();const wait=budget.tryTake(weight,pool.reservedWeight(signal));if(wait)return {wait};
       return withFishRequestDeadline(async requestSignal => {
-      const response=await fetcher.call(globalThis,url,{signal:requestSignal});
+      const response=await fetcher.call(globalThis,url,{signal:requestSignal,...(live && {priority:'high' as const})});
       if(response.status===429||response.status===418){budget.pauseUntil(publicRateLimitDeadline(response));if(exchange==='binance')noteBinanceRateLimit(response); }
       let body:unknown;
       try{body=await response.json();}catch{if(!response.ok)throw context(path,`HTTP ${response.status}：上游请求失败`,response.status);throw context(path,'HTTP 200：响应不是有效 JSON',response.status);}
@@ -281,7 +283,7 @@ export function fishTransport(exchange:FishExchange,fetcher:typeof fetch,budget:
       const j=body as any;
       if((exchange==='okx'&&j?.code!==undefined&&j.code!=='0')||(exchange==='bitget'&&j?.code!==undefined&&j.code!=='00000')||(exchange==='gate'&&j?.label))throw context(path,`HTTP ${response.status}：${explain(j)}`,response.status);
       return {data:body};
-      }, signal);
+      }, signal, timeout);
     },signal);}
     catch(error){
       if(signal.aborted)throw error;
@@ -292,7 +294,10 @@ export function fishTransport(exchange:FishExchange,fetcher:typeof fetch,budget:
         return read(url,path,weight,signal,attempt+1);
       }
       if(!(error instanceof FishTimeoutError))throw error;
-      if(attempt>=FISH_TIMEOUT_RETRIES)throw new FishError(`行情请求连续 ${attempt+1} 次超过 ${FISH_REQUEST_TIMEOUT_MS/1000} 秒未返回（网络不稳），请重试`,'failed',{path});
+      if(attempt>=FISH_TIMEOUT_RETRIES) {
+        if(live) throw context(path,'行情超时，已尝试 3 次，等待自动恢复');
+        throw new FishError(`行情请求连续 ${attempt+1} 次超过 ${FISH_REQUEST_TIMEOUT_MS/1000} 秒未返回（网络不稳），请重试`,'failed',{path});
+      }
       await fishDelay(1000*(attempt+1),signal);return read(url,path,weight,signal,attempt+1);
     }
     if('data' in result)return result.data;
@@ -300,7 +305,7 @@ export function fishTransport(exchange:FishExchange,fetcher:typeof fetch,budget:
   }
   // 只读代理没部署（404）就别一直走代理：后续请求恢复直连，并把原因说清楚
   const proxyMissing=(error:unknown)=>error instanceof FishError&&error.message.includes(PROXY_MISSING);
-  return async(path,weight,signal)=>{
+  const request: FishRequest = async(path,weight,signal)=>{
     const wasProxy=useProxy;
     const url=exchange==='binance'?`https://fapi.binance.com/fapi/v1/${path}`:wasProxy?proxyUrl(path):exchange==='bitget'?`https://api.bitget.com/${path.startsWith('instruments?')?'api/v3/market/':'api/v2/mix/market/'}${path}`:exchange==='gate'?`https://api.gateio.ws/api/v4/futures/usdt/${path}`:`https://www.okx.com/api/v5/${path}`;
     try{return await read(url,path,weight,signal);}
@@ -313,5 +318,38 @@ export function fishTransport(exchange:FishExchange,fetcher:typeof fetch,budget:
       try{return await read(proxyUrl(path),path,weight,signal);}
       catch(proxyError){if(proxyMissing(proxyError)){useProxy=false;throw context(path,`浏览器直连被拦截（网络 / 跨域），${PROXY_MISSING}`,404);}if(signal.aborted||!(proxyError instanceof TypeError))throw proxyError;throw context(path,'浏览器拦截（网络 / 跨域）；只读代理也未能连接，请检查是否已发布');}
     }
+  };
+  // The simulated and real monitors can ask for exactly the same public data at the minute close.
+  // Each caller retains its own cancellation; only the last cancellation stops the exchange request.
+  const inFlight = new Map<string, { task: AbortController; readers: number; result: Promise<unknown> }>();
+  return (path, weight, signal) => {
+    if (exchange !== 'binance' || !pool.isPrioritized(signal)) return request(path, weight, signal);
+    if (signal.aborted) return Promise.reject(new DOMException('已取消', 'AbortError'));
+    const key = weight + ':' + path;
+    let shared = inFlight.get(key);
+    if (!shared) {
+      const task = new AbortController();
+      const release = pool.prioritize(task.signal);
+      const result = request(path, weight, task.signal).finally(() => {
+        if (inFlight.get(key)?.task === task) inFlight.delete(key);
+        release();
+      });
+      shared = { task, readers: 0, result };
+      inFlight.set(key, shared);
+    }
+    const read = shared;
+    read.readers++;
+    return new Promise((resolve, reject) => {
+      const cancel = () => {
+        if (--read.readers === 0 && inFlight.get(key) === read) {
+          inFlight.delete(key);
+          read.task.abort();
+        }
+        reject(new DOMException('已取消', 'AbortError'));
+      };
+      signal.addEventListener('abort', cancel, { once: true });
+      read.result.then(value => { signal.removeEventListener('abort', cancel); resolve(value); },
+        error => { signal.removeEventListener('abort', cancel); reject(error); });
+    });
   };
 }
