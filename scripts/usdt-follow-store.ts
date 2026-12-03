@@ -1,3 +1,4 @@
+import type { FrozenAdditionFloor, calculateAdditionFloor } from './usdt-addition-floor.ts';
 import { DatabaseSync } from 'node:sqlite';
 import type { UsdtFollowCampaign, UsdtFollowStatus } from '../src/lib/fish/usdtFollow.ts';
 import type { BinanceManualPosition } from '../src/lib/fish/binanceManualMonitor.ts';
@@ -20,7 +21,11 @@ export interface UsdtOrder {
   sentAt?: number;
   heldBefore?: string;
   fixedExit?: number;
-  role?: 'add' | 'mirror';
+  preBuyProtection?: {clientAlgoId:string;algoId?:string;quantity:string;price:string;verifiedAt:number};
+  floorInputs?: FrozenAdditionFloor;
+  fillFloor?: ReturnType<typeof calculateAdditionFloor>;
+  floorProtection?: {at:number;algoId:string;clientAlgoId:string;trigger:number;quantity:string};
+  role?: 'add' | 'mirror' | 'pre-buy-stop';
   appliedAdditionUnits?: number;
   terminal: boolean;
   exchangeId?: string;
@@ -32,7 +37,10 @@ export interface UsdtEntryGuard {
   type: 'STOP_MARKET' | 'TAKE_PROFIT_MARKET';
   price: string;
   quantity?: string;
-  workingType?: 'CONTRACT_PRICE';
+  workingType?: 'CONTRACT_PRICE' | 'MARK_PRICE';
+  increase?: true;
+  verifiedAt?: number;
+  child?: {id:string;exchangeId:string;quantity:string};
   state: 'planned' | 'sent' | 'active' | 'retired';
 }
 export interface UsdtCampaignLedger {
@@ -42,10 +50,10 @@ export interface UsdtCampaignLedger {
   /** Most recent confirmed pre-mirror checkpoint, for a late native fill arriving after a page update. */
   beforeMirror?: NonNullable<BinanceManualPosition['checkpoint']>;
   waitingForEntryStop?: true;
-  nativeStop?: { id: string; pct?: number; fixedEntry?: number; price?: number; exitAt?: number;
+  nativeStop?: { id: string; venueCampaignId?:string; pct?: number; fixedEntry?: number; price?: number; exitAt?: number;
     phase?: 'entry' | 'mirror' | 'addition'; workingType?: 'MARK_PRICE' | 'CONTRACT_PRICE';
     confirmed?: {id:string; phase:'entry'|'mirror'|'addition'; price:number; at:number};
-    replacement?: { previous: string[]; bridge: string } };
+    replacement?: { previous: string[]; bridge?: string; closedCampaignIds?:string[] } };
   managed?: BinanceManualPosition;
   orders: Record<string, UsdtOrder>;
   skipped: string[];

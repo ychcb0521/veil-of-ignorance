@@ -114,6 +114,10 @@ export function settleManagedUsdtDecision(row: UsdtCampaignLedger, key: string, 
     checkpoint = { ...checkpoint, endPrice: price };
     if (pending.kind === 'add') {
       const addition = { ...pending.evidence, executedAt:Math.max(...actual.map(fill=>fill.at)), price, quantity, notional: price * quantity };
+      if (order.fillFloor && addition.sizing) {
+        const {support,guardK,positionK,profitFloor,...observed} = addition.sizing;
+        addition.sizing = {...observed,...order.fillFloor.sizing};
+      }
       const recorded = prior.additionFills ?? (prior.additionFill ? [prior.additionFill] : []);
       if (order.appliedAdditionUnits && recorded.at(-1)?.at !== pending.evidence.at) throw Error('部分加仓与当前实盘轮次不一致');
       const additions = [...(order.appliedAdditionUnits ? recorded.slice(0,-1) : recorded), addition];

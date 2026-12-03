@@ -1145,7 +1145,10 @@ it('switches on the first native mirror trade and uses the real remaining positi
   const plan=signal.frozenMonitor!.admission.round.instantMonitor!.plan;
   plan.addition={...fixedBudget,breakevenFloor:{enabled:true,version:'breakeven-floor-v3',atr:0}};
   plan.holdingVetoes!.push({id:'free',label:'自由静态最大回撤',enabled:true,kind:'static-drawdown',direction:'>=',threshold:8});
-  const guard={guardFollowPosition:vi.fn(async ()=>'covered' as const),entryGuard:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['entryGuard']>()};
+  const guard={guardFollowPosition:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['guardFollowPosition']>(async(_id,_actual,_price,_working,_replacement,_exact,confirm)=>{
+    confirm?.({at:Date.now()+10,algoId:'427',clientAlgoId:'confirmed-stop'});
+    return 'covered';
+  }),entryGuard:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['entryGuard']>()};
   const snapshot=vi.fn(async()=>({observedAt:at,positions:[]}));
   let clock=at;
   const wall=vi.spyOn(Date,'now').mockImplementation(()=>clock);
@@ -1166,36 +1169,54 @@ it('switches on the first native mirror trade and uses the real remaining positi
   v.order.mockImplementation(async(m,mode,o,send)=>o.id===sale.id ? {exchangeId:report.exchangeId,terminal:false,fills:[half]} : original(m,mode,o,send));
   guard.entryGuard.mockImplementation(async(_s,_l,g,op)=>g.id===tp.id && op==='inspect'?
     {id:sale.id,exchangeId:report.exchangeId!,quantity:sale.quantity}:undefined);
-  await run.tick(at+2000);
+  clock=at+2000;
+  await run.tick(clock);
   const partial=store.readAll()[0];
   const first=partial.managed!.checkpoint!.mirrorFill!;
   expect(first.executedAt).toBe(half.at);
+  expect(partial.status.mirrorTransitions).toEqual([{filledAt:half.at,firstTradeId:half.id,orderId:report.exchangeId,
+    stageSwitchedAt:clock,protectionConfirmedAt:clock+10,protectionAlgoId:'427',protectionClientId:'confirmed-stop',protectionPrice:partial.nativeStop!.price}]);
   expect(first.fraction).toBeCloseTo(half.quantity/Number(before.status.quantity!)/1000);
   expect(partial.nativeStop).toMatchObject({phase:'mirror',workingType:'CONTRACT_PRICE'});
   expect(partial.nativeStop!.price).toBeLessThan(before.nativeStop!.price!);
-  expect(guard.guardFollowPosition).toHaveBeenCalledWith(expect.any(String),expect.anything(),partial.nativeStop!.price,'CONTRACT_PRICE',expect.objectContaining({previous:[before.nativeStop!.id]}));
+  expect(guard.guardFollowPosition).toHaveBeenCalledWith(expect.any(String),expect.anything(),partial.nativeStop!.price,'CONTRACT_PRICE',expect.objectContaining({previous:[before.nativeStop!.id]}),true,expect.any(Function));
   const runner=start();
   await runner.tick(at+3000);
   expect(store.readAll()[0].managed!.revision).toBe(partial.managed!.revision);
   expect(store.readAll()[0].orders.mirror.fills).toHaveLength(1);
   expect(v.order.mock.calls.filter(([, ,o,send])=>o.id===sale.id && send)).toHaveLength(0);
   let addTerminal=false;
+  const readActual=v.readCampaign.getMockImplementation()!;
+  v.readCampaign.mockImplementation(async anchor=>{
+    const actual=await readActual(anchor);
+    if (!addTerminal) return actual;
+    const last=actual.fills.at(-1)!;
+    return {...actual,quantity:formatQuantity(quantityUnits(actual.quantity,market.step)+250,market.step),
+      fills:[...actual.fills,{...last,id:'982',quantity:'0.250',positionQuantity:'0.250',price:'3.990',at:last.at+1}]};
+  });
   v.order.mockImplementation(async(m,mode,o,send)=>{
     if(o.id===sale.id) return {...report,terminal:true};
     const result=await original(m,mode,o.role==='add'?{...o,quantity:'0.500'}:o,send);
-    return result && o.role==='add'?{...result,terminal:addTerminal}:result;
+    if (!result || o.role!=='add') return result;
+    const fill=result.fills[0];
+    return {...result,terminal:addTerminal,fills:addTerminal?[fill,{...fill,id:'982',quantity:250,price:3.99,at:fill.at+1}]:[fill]};
   });
   await runner.tick(at+4000);
   const ready=store.readAll()[0].managed!;
   clock=ready.checkpoint!.endTime!;
   const decision={kind:'add' as const,through:clock,action:{action:'add' as const,id:'managed-'+ready.revision,at:clock,notional:12},
-    evidence:{at:clock,price:4,quantity:3,notional:12,sizing:{support:3.8,positionK:3.8},structureEvidence:{guardCloses:1}}};
+    evidence:{at:clock,price:4,quantity:3,notional:12,sizing:{support:1.23,positionK:1.23,atr:.16}}};
   runner.ingest([signal],clock);
   await runner.acceptManagedUpdate(signal.id,ready.revision,ready.checkpoint!,decision as Parameters<typeof runner.updateManaged>[3],0,ready.followBasis!.version);
   await runner.tick(clock);
   const added=store.readAll()[0];
   expect(added.orders[decision.action.id]?.fills?.[0]?.quantity,added.status.issue).toBe(500);
-  expect(added.nativeStop).toMatchObject({phase:'addition',price:3.8});
+  const actualPrice=added.orders[decision.action.id].fills![0].price;
+  expect(added.orders[decision.action.id].fillFloor!.f).toBeCloseTo(actualPrice-1.5*.16);
+  const expectedStop=Math.ceil((actualPrice-1.5*.16)*1000-1e-9)/1000;
+  expect(added.nativeStop).toMatchObject({phase:'addition',price:expectedStop});
+  expect(added.managed!.checkpoint!.additionFill!.sizing!.positionK).toBeCloseTo(actualPrice-1.5*.16);
+  expect(added.status.mirrorTransitions).toEqual(partial.status.mirrorTransitions);
   expect(added.managed!.checkpoint!.additionFill?.quantity).toBe(.5);
   expect(added.managed!.checkpoint!.mirrorFill).toEqual(first);
   expect(added.managed!.pending?.kind).toBe('add');
@@ -1204,7 +1225,97 @@ it('switches on the first native mirror trade and uses the real remaining positi
   const final=store.readAll()[0];
   expect(final.managed!.pending).toBeUndefined();
   expect(final.managed!.checkpoint!.additionFills).toHaveLength(1);
-  expect(final.status.quantity).toBe(added.status.quantity);
+  expect(final.status.quantity).toBeCloseTo(added.status.quantity!+.25);
+  const finalPrice=(.5*actualPrice+.25*3.99)/.75;
+  expect(final.orders[decision.action.id].fillFloor!.f).toBeCloseTo(finalPrice-.24);
+  expect(final.orders[decision.action.id].floorProtection!.quantity).toBe(formatQuantity(Math.round(final.status.quantity!*1000),market.step));
+  expect(final.status.mirrorTransitions).toEqual(partial.status.mirrorTransitions);
+});
+
+it('reconciles a pre-buy stop that sells existing longs before an addition and reevaluates the smaller real position',async()=>{
+  const at=Date.now(),v=exchange(),signal=campaign(at),store=makeStore(file());
+  armedSignal(signal,at);
+  const plan=signal.frozenMonitor!.admission.round.instantMonitor!.plan;
+  delete plan.mirrorTakeProfit;
+  plan.addition={...fixedBudget,supportOffsetAtr:1,breakevenFloor:{enabled:true,version:'breakeven-floor-v3',atr:0}};
+  const guard={guardFollowPosition:vi.fn(async()=>'covered' as const),
+    entryGuard:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['entryGuard']>()};
+  const start=()=>createUsdtFollower(store,v,owner,'hedge',at,v.readCampaign,()=>clock,undefined,async()=>({observedAt:clock,positions:[]}),undefined,guard);
+  let clock=at;
+  const wall=vi.spyOn(Date,'now').mockImplementation(()=>clock);
+  onTestFinished(()=>wall.mockRestore());
+  const runner=start();
+  runner.ingest([signal],at);await runner.tick(at);
+  const before=store.readAll()[0],managed=before.managed!;
+  clock=managed.checkpoint!.endTime!;
+  const decision={kind:'add' as const,through:clock,action:{action:'add' as const,id:'managed-'+managed.revision,at:clock,notional:12},
+    evidence:{at:clock,price:4,quantity:3,notional:12,sizing:{support:3.8,atr:.2}}};
+  let child:{id:string;exchangeId:string;quantity:string}|undefined;
+  guard.entryGuard.mockImplementation(async(_s,leg,g,op)=>{
+    if (!g.increase || g.id===before.entryGuards!.open[0].id) return;
+    expect(leg).toBe('LONG');
+    if (op==='verify') {
+      const sale={id:'early-stop-child',side:'SELL' as const,quantity:g.quantity!,terminal:false};
+      const hit=await v.order(market,'hedge',sale,true);
+      child={id:sale.id,exchangeId:hit!.exchangeId!,quantity:sale.quantity};
+      throw Error('已触发');
+    }
+    if (op==='cancel') return child;
+  });
+  runner.ingest([signal],clock);
+  await runner.acceptManagedUpdate(signal.id,managed.revision,managed.checkpoint!,decision as Parameters<typeof runner.updateManaged>[3],0,managed.followBasis!.version);
+  await runner.tick(clock);
+  const after=store.readAll()[0];
+  expect(child,after.status.issue).toBeDefined();
+  expect(after.orders[decision.action.id]).toBeUndefined();
+  expect(after.nativeStop!.id).toBe(before.nativeStop!.id);
+  expect(after.status.quantity).toBeCloseTo(before.status.quantity!-Number(child!.quantity));
+  expect(after.managed!.checkpoint!.preBuyStopSales).toEqual([expect.objectContaining({orderId:child!.exchangeId,quantity:Number(child!.quantity),realizedPnl:.5})]);
+  expect(after.managed!.checkpoint!.remainingQuantity).toBe(after.status.quantity);
+  expect(after.managed!.pending).toBeUndefined();
+  expect(after.skipped).toContain(decision.action.id);
+  await start().tick(clock+5000);
+  expect(store.readAll()[0].status.state).toBe('tracking');
+  expect(v.order.mock.calls.filter(([, ,o,send])=>send && o.role==='add')).toHaveLength(0);
+});
+
+it('protects the verified reopened long if a pre-buy stop flattens the original leg between verification and IOC',async()=>{
+  const at=Date.now(),v=exchange(),signal=campaign(at),store=makeStore(file());
+  armedSignal(signal,at);
+  const plan=signal.frozenMonitor!.admission.round.instantMonitor!.plan;
+  delete plan.mirrorTakeProfit;
+  plan.addition={...fixedBudget,supportOffsetAtr:1,breakevenFloor:{enabled:true,version:'breakeven-floor-v3',atr:0}};
+  const original=v.order.getMockImplementation()!;
+  let child:{id:string;exchangeId:string;quantity:string}|undefined;
+  v.order.mockImplementation(async(m,mode,o,send)=>{
+    if(send && o.role==='add') {
+      const sold={id:'race-stop',side:'SELL' as const,quantity:'1.500',terminal:false};
+      const hit=await original(m,mode,sold,true);
+      child={id:sold.id,quantity:sold.quantity,exchangeId:hit!.exchangeId!};
+    }
+    return original(m,mode,send && o.side==='BUY' && !o.role ? {...o,quantity:'1.500'} : o,send);
+  });
+  const guard={guardFollowPosition:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['guardFollowPosition']>(async()=>'covered'),
+    entryGuard:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['entryGuard']>(async(_s,_leg,g,op)=>
+      g.increase && (op==='inspect'||op==='cancel') ? child:undefined)};
+  const start=()=>createUsdtFollower(store,v,owner,'hedge',at,v.readCampaign,undefined,undefined,undefined,undefined,guard);
+  const runner=start();
+  runner.ingest([signal],at);await runner.tick(at);
+  const before=store.readAll()[0];
+  const addAt=at+1;
+  signal.frozenMonitor!.checkpoint!.additionFills=[{at:addAt,price:4,quantity:3,notional:12,sizing:{atr:.2,support:3.8}} as NonNullable<typeof signal.frozenMonitor.checkpoint.additionFill>];
+  signal.actions.push({id:'add-1',action:'add',at:addAt,notional:12});
+  runner.ingest([signal],addAt);await runner.tick(addAt);
+  const after=store.readAll()[0],buy=after.orders['add-1'];
+  expect(buy?.fills?.length,after.status.issue).toBe(1);
+  expect(after.status.quantity,after.status.issue).toBe(Number(buy.quantity));
+  expect(after.orders['pre-buy-stop:add-1']?.fills?.length).toBe(1);
+  expect(after.nativeStop!.venueCampaignId).not.toBe(before.nativeStop!.venueCampaignId);
+  const handoff=guard.guardFollowPosition.mock.calls.at(-1)!;
+  expect(handoff[1].fills[0].orderId).toBe(buy.exchangeId);
+  expect(handoff[4]).toMatchObject({previous:[before.nativeStop!.id],closedCampaignIds:[before.nativeStop!.venueCampaignId]});
+  await start().tick(addAt+11000);
+  expect(v.order.mock.calls.filter(([, ,o,send])=>o.role==='add' && send)).toHaveLength(1);
 });
 
 it('uses intrabar F when F equals close-confirmed K, only for the matching frozen version',()=>{
@@ -1232,11 +1343,13 @@ it.each(['partial','zero','unknown'] as const)('arms the addition floor only on 
   armedSignal(signal,at);
   const frozen=signal.frozenMonitor!;
   const plan=frozen.admission.round.instantMonitor!.plan;
-  plan.addition=fixedBudget;
+  plan.addition={...fixedBudget,supportOffsetAtr:1,breakevenFloor:{enabled:true,version:'breakeven-floor-v3',atr:0}};
   delete plan.mirrorTakeProfit;
   const checks: {price:number;quantity:number}[]=[];
-  const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async (_id,actual,price)=>{
+  const events:string[]=[];
+  const guard={entryGuard:vi.fn(async(_symbol,_leg,g,op)=>{if(g.increase) events.push(op)}),guardFollowPosition:vi.fn(async (_id,actual,price)=>{
     checks.push({price,quantity:Number(actual.quantity)});
+    if (price===3.98) events.push('full-stop');
     return 'covered' as const;
   })};
   const start=()=>createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
@@ -1245,14 +1358,15 @@ it.each(['partial','zero','unknown'] as const)('arms the addition floor only on 
   await runner.tick(at);
   const initial=Number(store.readAll()[0].status.quantity);
   const addAt=at+1;
-  frozen.checkpoint!.additionFills=[{at:addAt,price:4,quantity:3,notional:12,sizing:{profitFloor:3.98}} as NonNullable<typeof frozen.checkpoint.additionFill>];
+  frozen.checkpoint!.additionFills=[{at:addAt,price:4,quantity:3,notional:12,sizing:{atr:.02,support:1.111,profitFloor:1.111}} as NonNullable<typeof frozen.checkpoint.additionFill>];
   signal.actions.push({id:'add-1',action:'add',at:addAt,notional:12});
   const original=venue.order.getMockImplementation()!;
   let reveal=false;
   venue.order.mockImplementation(async(m,mode,o,send)=>{
-    expect(o.fixedExit).toBe(3.98);
+    expect(o.floorInputs).toMatchObject({atr:.02,supportOffsetAtr:1});
+    if (send) {expect(o.fixedExit).toBeUndefined();expect(events.at(-1)).toBe('verify');events.push('buy');}
     if (outcome==='zero') return {terminal:true,fills:[]};
-    const partial=await original(m,mode,{...o,quantity:'0.500'},send);
+    const partial=await original(m,mode,{...o,quantity:'0.500',limitPrice:'4.000'},send);
     if (outcome==='unknown'&&!reveal) return;
     return {...partial!,terminal:false};
   });
@@ -1260,7 +1374,10 @@ it.each(['partial','zero','unknown'] as const)('arms the addition floor only on 
   await runner.tick(addAt);
   expect(checks.filter(c=>c.price===3.98)).toEqual(outcome==='partial'?[{price:3.98,quantity:initial+0.5}]:[]);
   const order=store.readAll()[0].orders['add-1'];
-  expect(order.fixedExit).toBe(3.98);
+  expect(order.preBuyProtection).toMatchObject({quantity:order.quantity,price:'3.983',verifiedAt:expect.any(Number)});
+  expect(order.sentAt!).toBeGreaterThanOrEqual(order.preBuyProtection!.verifiedAt);
+  expect(events.slice(events.lastIndexOf('buy')+1)).toEqual(outcome==='partial'?['full-stop','cancel']:outcome==='zero'?['cancel']:[]);
+  expect(order.fixedExit).toBe(outcome==='partial'?3.98:undefined);
   if (outcome==='zero') {
     expect(order).toMatchObject({terminal:true,fills:[]});
     expect(store.readAll()[0].nativeStop!.price).toBeLessThan(3.98);

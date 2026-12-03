@@ -38,6 +38,8 @@ export interface UsdtEntryTrace {
 }
 export interface UsdtFollowStatus {
   entryTrace?: UsdtEntryTrace;
+  mirrorTransitions?: {orderId:string; firstTradeId:string; filledAt:number; stageSwitchedAt?:number; protectionConfirmedAt?:number;
+    protectionPrice?:number; protectionAlgoId?:string; protectionClientId?:string}[];
   feeMirror?: { quantity: string; percent: number; openingFeeUsdt: number; takerRate: number; exitPrice: number; projectedNetUsdt?: number };
   feeMirrorIssue?: string;
   executionLeverage?: number;

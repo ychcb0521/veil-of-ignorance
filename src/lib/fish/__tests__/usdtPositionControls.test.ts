@@ -81,45 +81,68 @@ it('exchanges close-all stops with continuous coverage and retains unrelated pro
     const other=v.command({kind:'protect',tp:.095,sl:null,fraction:.5});
     await v.controls.execute(other,true,'CONTRACT_PRICE');
     const before=v.request.mock.calls.length;
-    await expect(v.controls.guardFollowPosition(next,v.actual,.065,'CONTRACT_PRICE',{previous:[first],bridge})).resolves.toBe('covered');
+    const proof=vi.fn(() => expect(v.request.mock.calls.slice(before).some(([m])=>m==='DELETE')).toBe(false));
+    await expect(v.controls.guardFollowPosition(next,v.actual,.065,'CONTRACT_PRICE',{previous:[first],bridge},true,proof)).resolves.toBe('covered');
+    expect(proof).toHaveBeenCalledWith({at:now,algoId:expect.any(String),clientAlgoId:expect.any(String)});
     const writes=v.request.mock.calls.slice(before).filter(([m])=>m!=='GET');
-    expect(writes.map(([m])=>m)).toEqual(['POST','DELETE','POST','DELETE']);
-    expect(writes[0][2]).toMatchObject({quantity:'100',reduceOnly:'true',triggerPrice:'0.065'});
-    expect(writes[2][2]).toMatchObject({closePosition:'true',triggerPrice:'0.065'});
+    expect(writes.map(([m])=>m)).toEqual(['POST','DELETE']);
+    expect(writes[0][2]).toMatchObject({closePosition:'true',triggerPrice:'0.065'});
     expect([...v.conditional.values()].map(o=>o.orderType).sort()).toEqual(['STOP_MARKET','TAKE_PROFIT_MARKET']);
     await expect(v.controls.guardFollowPosition(next,v.actual,.065,'CONTRACT_PRICE',{previous:[first],bridge})).resolves.toBe('covered');
-    expect(v.request.mock.calls.slice(before).filter(([m])=>m!=='GET')).toHaveLength(4);
+    expect(v.request.mock.calls.slice(before).filter(([m])=>m!=='GET')).toHaveLength(2);
   } finally {v.store.close();}
 });
 
-it('keeps the prior stop and resumes the same bridge after an ambiguous exchange response',async()=>{
+it('keeps the prior stop and resumes the same full-position stop after an ambiguous exchange response',async()=>{
   const v=venue();
   try {
     const old=randomUUID(), next=randomUUID(), bridge=randomUUID();
     await v.controls.guardFollowPosition(old,v.actual,.07,'CONTRACT_PRICE');
     const original=v.request.getMockImplementation()!;
     let hidden=true;
-    let bridgeId:string|undefined;
+    let newStopId:string|undefined;
     v.request.mockImplementation(async(m,path,p={})=>{
-      if(m==='POST' && p.quantity && p.type==='STOP_MARKET') {
-        bridgeId=p.clientAlgoId;
+      if(m==='POST' && p.closePosition==='true' && p.type==='STOP_MARKET') {
+        newStopId=p.clientAlgoId;
         await original(m,path,p);
         throw new TypeError('lost acknowledgement');
       }
-      if(hidden && bridgeId && m==='GET') {
-        if(p.clientAlgoId===bridgeId)throw new UsdtApiError(400,-2013);
-        if(path.endsWith('/openAlgoOrders'))return [...v.conditional.values()].filter(o=>o.clientAlgoId!==bridgeId);
+      if(hidden && newStopId && m==='GET') {
+        if(p.clientAlgoId===newStopId)throw new UsdtApiError(400,-2013);
+        if(path.endsWith('/openAlgoOrders'))return [...v.conditional.values()].filter(o=>o.clientAlgoId!==newStopId);
       }
       return original(m,path,p);
     });
     const swap=()=>v.controls.guardFollowPosition(next,v.actual,.075,'CONTRACT_PRICE',{previous:[old],bridge});
-    await expect(swap()).rejects.toThrow();
+    await expect(swap()).resolves.toBe('pending');
     expect(v.request.mock.calls.filter(([m])=>m==='DELETE')).toHaveLength(0);
     hidden=false;
     await expect(swap()).resolves.toBe('covered');
-    expect(v.request.mock.calls.filter(([m,,p])=>m==='POST' && p?.clientAlgoId===bridgeId)).toHaveLength(1);
+    expect(v.request.mock.calls.filter(([m,,p])=>m==='POST' && p?.clientAlgoId===newStopId)).toHaveLength(1);
     expect([...v.conditional.values()]).toEqual([expect.objectContaining({triggerPrice:'0.075',closePosition:true})]);
   } finally {v.store.close();}
+});
+
+it('keeps the original protection on explicit rejection or if the new full stop disappears before cleanup',async()=>{
+  for (const reject of [true,false]) {
+    const v=venue();
+    try {
+      const old=randomUUID(), next=randomUUID();
+      await v.controls.guardFollowPosition(old,v.actual,.07,'CONTRACT_PRICE');
+      const origin=v.request.getMockImplementation()!;
+      v.request.mockImplementation(async(m,path,p={})=>{
+        if(reject && m==='POST' && p.triggerPrice==='0.075') throw new UsdtApiError(400,-4130);
+        return origin(m,path,p);
+      });
+      const swap=v.controls.guardFollowPosition(next,v.actual,.075,'CONTRACT_PRICE',{previous:[old]},true,proof=>{
+        if (!reject) v.conditional.delete(proof.algoId);
+      });
+      if (reject) await expect(swap).resolves.toBe('exit');
+      else await expect(swap).rejects.toThrow('保留原保护');
+      expect(v.request.mock.calls.filter(([m])=>m==='DELETE')).toHaveLength(0);
+      expect([...v.conditional.values()]).toEqual([expect.objectContaining({triggerPrice:'0.07',closePosition:true})]);
+    } finally {v.store.close();}
+  }
 });
 
 it('closes the selected fraction reduce-only and queries the original order after a lost response', async () => {

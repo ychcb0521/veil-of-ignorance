@@ -140,6 +140,10 @@ export function InstantPositionRow({ position, mirror, monitor, manual, live, ma
               {live.quantity!=null&&<p>币安余仓 {live.quantity} {live.asset}</p>}
               {live.orderId&&<p className="font-mono">订单 {live.orderId}</p>}
               <UsdtEntryTimeline trace={live.entryTrace}/>
+              {live.mirrorTransitions?.map(t => <div key={t.orderId} className="space-y-1">
+                {([['镜像首次实际成交',t.filledAt],['实盘阶段切换',t.stageSwitchedAt],['新整仓止损确认',t.protectionConfirmedAt]] as const)
+                  .map(([label,ts]) => <p key={label}>{label} {ts == null ? '—' : formatBeijingTime(ts)+'.'+String(ts%1000).padStart(3,'0')}</p>)}
+              </div>)}
               {live.feeMirror && <p>实盘镜像保本量 {live.feeMirror.quantity} {live.asset}（{live.feeMirror.percent.toFixed(3)}%）· 首仓手续费折合 {live.feeMirror.openingFeeUsdt.toFixed(6)} USDT · taker {(live.feeMirror.takerRate*100).toFixed(4)}%</p>}
               {live.feeMirror?.projectedNetUsdt != null && <p>按实际成交及计划回撤价估算净盈亏 {formatSignedUSDT(live.feeMirror.projectedNetUsdt)} USDT</p>}
               {live.feeMirrorIssue && <p role="status">实盘镜像待核对 · {live.feeMirrorIssue}</p>}

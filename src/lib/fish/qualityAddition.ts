@@ -158,6 +158,7 @@ export function supportDropReduction(p:{held:number;cost:number;realized:number}
 }
 export const defaultSupportReduction = (): QualitySupportReductionRule => ({ enabled: false, minDropAtr: .5, maxPct: 80, version: 2 });
 /** 一次支撑下移减仓：减掉当时持仓的 fraction；costRemoved 为按均价移出的成本，realizedPnl＝quantity×price − costRemoved。 */
+export type PositionSale = Pick<QualityReductionFill,'at'|'price'|'quantity'|'fraction'|'costRemoved'|'realizedPnl'> & {tradeId?:string};
 export interface QualityReductionFill {
   executedAt?:number;
   reductionVersion?:1|2;
@@ -352,7 +353,7 @@ export const additionLabel = (rule?: QualityAdditionRule) => rule?.enabled ? `${
 /** Mirror partial sales retain their original-coin sizing; 100% closes every coin then held. */
 export function qualityAdditionFills(result:{additionFill?:QualityAdditionFill;additionFills?:readonly QualityAdditionFill[]}):readonly QualityAdditionFill[]{return result.additionFills?.length?result.additionFills:result.additionFill?[result.additionFill]:[];}
 export function additionPosition(notional: number, entry: number, mark: number, closed: boolean, addition: QualityAdditionFill|readonly QualityAdditionFill[],
-  mirror?: { at:number;price:number;fraction:number;atOpen?:boolean }, reductions: readonly QualityReductionFill[] = [],entryAt?:number) {
+  mirror?: { at:number;price:number;fraction:number;atOpen?:boolean }, reductions: readonly PositionSale[] = [],entryAt?:number) {
   const fills=Array.isArray(addition)?addition:[addition as QualityAdditionFill];
   if(fills.some(f=>f.positionVersion===HOLDING_LEDGER_ADDITION_VERSION)){
     if(!Number.isFinite(mark)||mark<=0)throw Error('持仓估值价格无效');

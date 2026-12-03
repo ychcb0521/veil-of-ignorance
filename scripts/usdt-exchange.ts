@@ -342,8 +342,8 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       });
       const verified = fills.reduce((units, fill) => units + fill.quantity, 0);
       if (verified !== filled) {
-        if (order.side === 'BUY' && verified > 0 && verified < filled && order.fixedExit)
-          return { exchangeId:String(report.orderId), terminal:false, fills, issue:'已核实部分加仓成交，其余继续按原委托核对' };
+        if (verified > 0 && verified < filled && (order.side === 'BUY' || order.role === 'mirror' || order.role === 'pre-buy-stop'))
+          return { exchangeId:String(report.orderId), terminal:false, fills, issue:'已核实部分成交，其余继续按原委托核对' };
         return;
       }
       return { exchangeId: String(report.orderId), terminal, fills, issue: terminal && !filled ? '币安订单已终止，未成交' : undefined };

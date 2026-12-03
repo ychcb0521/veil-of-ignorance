@@ -144,7 +144,7 @@ export function structureAdditionSignal(rule:StructureAdditionRule,row:Dbl5Row|S
  * 【用户要求】2026-11-03 K 最小距离：K 离加仓价 T 不足 x% 时，改用 T×(1−x%)（按报价步长向下取整）当 K。
  * 回放中失败的加仓 K 多只离现价 1–2%，正常抖动就碰到，平衡公式又把加仓放大 5–9 倍；放宽后加得更少、也不易被扫。
  */
-export function withMinKDistance(e:StructureAdditionEvidence,selected:{k:number;bufferPrice:number},T:number,atr:number,minPct?:number):{k:number;bufferPrice:number;widenedFrom?:number;minDistancePct?:number}{
+export function withMinKDistance(e:Parameters<typeof structureAdditionK>[0],selected:{k:number;bufferPrice:number},T:number,atr:number,minPct?:number):{k:number;bufferPrice:number;widenedFrom?:number;minDistancePct?:number}{
  if(minPct==null||!(minPct>0)||!(T>0)||(T-selected.k)/T*100>=minPct-1e-9)return selected;
  const w=structureAdditionK({...e,basePrice:T*(1-minPct/100),buffer:0},atr);
  return w&&w.k<selected.k?{k:w.k,bufferPrice:e.basePrice-w.k,widenedFrom:selected.k,minDistancePct:minPct}:selected;

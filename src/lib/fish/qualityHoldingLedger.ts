@@ -1,4 +1,4 @@
-import type {QualityAdditionFill,QualityReductionFill} from './qualityAddition';
+import type {QualityAdditionFill,PositionSale} from './qualityAddition';
 import type {QualityMirrorFill} from './qualityMirror';
 
 /** New, opt-in execution basis. Missing version always means the frozen legacy
@@ -11,7 +11,7 @@ export interface HoldingSale {
 export interface HoldingLedgerInput {
   notional:number;entryPrice:number;entryAt:number;
   additions:readonly QualityAdditionFill[];mirror?:Pick<QualityMirrorFill,'at'|'price'|'fraction'>&Partial<QualityMirrorFill>;
-  reductions?:readonly QualityReductionFill[];
+  reductions?:readonly PositionSale[];
   /** Open-time decisions cannot use a later intraminute mirror execution. */
   through?:number;includeIntraminute?:boolean;
   details?:boolean;
@@ -32,7 +32,8 @@ export function replayQualityHoldingLedger(o:HoldingLedgerInput){
   type Event={at:number;priority:number;index:number;kind:'add'|'mirror'|'reduce'};
   const events:Event[]=[];
   const validAt=(at:number)=>{if(!Number.isFinite(at)||at<o.entryAt)throw Error('持仓成交时间无效');};
-  o.additions.forEach((f,index)=>{validAt(f.at);if(f.at<=through)events.push({at:f.at,priority:2,index,kind:'add'});});
+  const withGuardSales=o.reductions?.some(r=>r.tradeId!=null);
+  o.additions.forEach((f,index)=>{const at=withGuardSales ? f.executedAt??f.at : f.at;validAt(at);if(at<=through)events.push({at,priority:2,index,kind:'add'});});
   o.reductions?.forEach((f,index)=>{validAt(f.at);if(f.at<=through)events.push({at:f.at,priority:1,index,kind:'reduce'});});
   const m=o.mirror;
   if(m)validAt(m.at);
@@ -42,7 +43,7 @@ export function replayQualityHoldingLedger(o:HoldingLedgerInput){
     if(!Number.isFinite(event.at)||event.at<o.entryAt)throw Error('持仓成交时间无效');
     if(event.kind==='add'){
       const f=o.additions[event.index];
-      if(!(held>0)||![f.price,f.quantity,f.notional].every(Number.isFinite)||!(f.price>0)||!(f.quantity>0)||!(f.notional>0))throw Error('加仓成交或剩余持仓无效');
+      if((!(held>0) && !(withGuardSales && f.executedAt!=null))||![f.price,f.quantity,f.notional].every(Number.isFinite)||!(f.price>0)||!(f.quantity>0)||!(f.notional>0))throw Error('加仓成交或剩余持仓无效');
       if(Math.abs(f.quantity*f.price-f.notional)>1e-9*Math.max(1,f.notional))throw Error('加仓币数与金额不一致');
       held+=f.quantity;cost+=f.notional;totalInvested+=f.notional;totalQuantity+=f.quantity;
       if(o.details!==false)lots.push({index:event.index+1,at:f.at,price:f.price,quantity:f.quantity,cost:f.notional});continue;
@@ -50,14 +51,15 @@ export function replayQualityHoldingLedger(o:HoldingLedgerInput){
     const cut=event.kind==='reduce'?o.reductions![event.index]:undefined;
     const price=cut?.price??m!.price,fraction=cut?.fraction??m!.fraction;
     if(!Number.isFinite(price)||!(price>0)||!Number.isFinite(fraction)||fraction<0||fraction>1)throw Error('减仓成交无效');
-    const quantity=event.kind==='mirror'?(fraction===1?held:Math.min(held,initialQuantity*fraction)):held*fraction;
+    const quantity=cut?.tradeId ? Math.min(held,cut.quantity) : event.kind==='mirror'?(fraction===1?held:Math.min(held,initialQuantity*fraction)):held*fraction;
     if(!(quantity>0))continue;
     const proportion=quantity/held,sold=lots.filter(l=>l.quantity>0).map(l=>{
       const q=l.quantity*proportion,c=l.cost*proportion,pnl=q*price-c;
       l.quantity*=1-proportion;l.cost*=1-proportion;return {index:l.index,quantity:q,costRemoved:c,realizedPnl:pnl};
     });
-    const costRemoved=cost*proportion,pnl=quantity*price-costRemoved;
-    held*=1-proportion;cost*=1-proportion;realized+=pnl;
+    const costRemoved=cut?.tradeId ? cut.costRemoved : cost*proportion;
+    const pnl=cut?.tradeId ? cut.realizedPnl : quantity*price-costRemoved;
+    held*=1-proportion;cost=cut?.tradeId ? held>0 ? cost-costRemoved : 0 : cost*(1-proportion);realized+=pnl;
     if(event.kind==='mirror'){mirrorQuantity+=quantity;mirrorCost+=costRemoved;mirrorProfit+=pnl;}else reductionProfit+=pnl;
     if(o.details!==false)sales.push({kind:event.kind,at:event.at,price,quantity,costRemoved,realizedPnl:pnl,lots:sold});
   }

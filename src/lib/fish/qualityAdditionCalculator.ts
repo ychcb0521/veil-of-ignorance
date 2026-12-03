@@ -36,6 +36,7 @@ interface Options extends AtrSettings {
  advantage?: import('./qualityAdvantage').QualityAdvantageRule;
  readAdvantage?: (at:number)=>Promise<import('./qualityAdvantage').QualityAdvantageObservation>;
  structure?:StructureAdditionRule;
+ preBuyStopSales?:readonly import('./qualityAddition').PositionSale[];
  supportReduction?:QualitySupportReductionRule;previousReductions?:readonly QualityReductionFill[];
  geometricLock?:import('./qualityAddition').QualityGeometricLockRule;
  breakevenFloor?:import('./qualityAddition').QualityBreakevenFloorRule;
@@ -217,7 +218,7 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   }
   const stop0=locked?lockStop:findStop(support,from),payoffHit=findPayoff(from),stop=payoffHit&&(!stop0||payoffHit.at<stop0.at||payoffHit.at===stop0.at&&payoffHit.atOpen&&!stop0.atOpen)?payoffHit:stop0;
   if(!fills.length||sellK==null||support==null||!profitRules.length)return stop;
-  const initialCoins=o.notional/o.entryPrice,heldCoins=initialCoins*(1-(halfMirror?.fraction??0))+fills.reduce((n,a)=>n+a.quantity,0)-reductions.reduce((n,r)=>n+r.quantity,0),multiple=heldCoins/initialCoins;
+  const initialCoins=o.notional/o.entryPrice,heldCoins=initialCoins*(1-(halfMirror?.fraction??0))+fills.reduce((n,a)=>n+a.quantity,0)-reductions.reduce((n,r)=>n+r.quantity,0)-(o.preBuyStopSales?.reduce((n,r)=>n+r.quantity,0)??0),multiple=heldCoins/initialCoins;
   const first=Math.max(0,Math.ceil((from-(bars[0]?.openTime??from))/MINUTE));
   let profit:SupportStop|undefined;
   for(const v of profitRules){
@@ -251,12 +252,13 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
  };
  /** 某时刻的持仓（含镜像、加仓、此前减仓）：币数、按均价的持仓成本、已实现利润。 */
  const holdings=(at:number,ledgerSizing=independent||!!profitRuleFor(activeExit().breakevenFloor))=>{
-  if(ledgerSizing)return replayQualityHoldingLedger({notional:o.notional,entryPrice:o.entryPrice,entryAt:o.entry,additions:executions(),mirror:o.mirror,reductions,through:at,details:false});
+  const sales=o.preBuyStopSales?.length?[...reductions,...o.preBuyStopSales]:reductions;
+  if(ledgerSizing)return replayQualityHoldingLedger({notional:o.notional,entryPrice:o.entryPrice,entryAt:o.entry,additions:executions(),mirror:o.mirror,reductions:sales,through:at,details:false});
   const coins0=o.notional/o.entryPrice,m=o.mirror&&(o.mirror.at<at||o.mirror.at===at&&o.mirror.atOpen)?o.mirror:undefined;
   let held=coins0,cost=o.notional,mirrorProfit=0,reductionProfit=0;
   if(m){held-=coins0*m.fraction;cost-=o.notional*m.fraction;mirrorProfit=coins0*m.fraction*(m.price-o.entryPrice);}
   for(const f of fills)if(f.at<=at){held+=f.quantity;cost+=f.notional;}
-  for(const r of reductions)if(r.at<=at){held-=r.quantity;cost-=r.costRemoved;reductionProfit+=r.realizedPnl;}
+  for(const r of sales)if(r.at<=at){held-=r.quantity;cost-=r.costRemoved;reductionProfit+=r.realizedPnl;}
   return {held,cost,mirrorProfit,reductionProfit,realized:mirrorProfit+reductionProfit,mirrorQuantity:coins0*(m?.fraction??0)};
  };
  interface SupportDrop {at:number;support:number;atr:number;evidence:import('./qualityAdditionStructure').StructureAdditionEvidence;basis:number}
@@ -616,7 +618,7 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   // 于是 Q×(K−b)＝各仓按开仓价在 K 的浮盈垫 + G，与加仓校验同一笔账（b 高于或低于 K′ 都成立）。
   // 没有减仓时两种算法相等（平衡公式保证成本线＝上一次 K），仍用原式，旧结果逐位不变。
   // 只有 v2（version＝2）这样算；v1 的方案与模板照旧（2026-11-03 用户要求模板必须原样复原）。
-  const reduced=atrRejected.some(f=>f.at<=hit.at)||signals.some(f=>f.at<=hit.at)||reductions.some(r=>r.at<=hit.at&&(r.reductionVersion??activeExit().supportReduction?.version)===2),used=fills.reduce((n,f)=>n+(f.sizing?.mirrorUsed??0),0);
+  const reduced=o.preBuyStopSales?.some(r=>r.at<=hit.at)||atrRejected.some(f=>f.at<=hit.at)||signals.some(f=>f.at<=hit.at)||reductions.some(r=>r.at<=hit.at&&(r.reductionVersion??activeExit().supportReduction?.version)===2),used=fills.reduce((n,f)=>n+(f.sizing?.mirrorUsed??0),0);
   const Sb=ledgerSizing?(cost-held.realized)/Q:reduced?(cost-(held.mirrorProfit+held.reductionProfit))/Q:S;
   const state=reduced?{...initialAddPositionState(Sb,Q,profit,cost/Q),mirrorProfitAllocated:profit,mirrorProfitAvailable:0}:{...initialAddPositionState(S,Q,profit,cost/Q),mirrorProfitAllocated:used,mirrorProfitAvailable:Math.max(0,profit-used)};
   const sized=ledgerSizing?calculateHoldingLedgerAddition(held,hit.price,K):calculateAddPosition({currentPrice:hit.price,support:K,state});after=hit.at;
