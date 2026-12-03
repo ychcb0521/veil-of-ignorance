@@ -8,6 +8,18 @@ vi.mock('../useFish', () => ({
   readPageInstantMonitor:vi.fn(),
   whenPageTradingIdle:(signal:AbortSignal, run:(s:AbortSignal)=>unknown)=>run(signal),
 }));
+it('从新版执行器显示巡检状态，网页不会另起定时检查',async()=>{
+  vi.useFakeTimers();
+  const follow={owner:'native-owner',paired:true,connected:true,handoff:{authorized:true,stage:'active'},
+    executionSafety:USDT_EXECUTION_SAFETY,statuses:[],readAuditPositions:vi.fn(),readManualMonitor:vi.fn(),advanceManualMonitor:vi.fn(),
+    nativeExitAudit:{due:Date.now()+EXIT_AUDIT_PERIOD,last:Date.now(),result:'当前无策略托管仓位',running:false}};
+  const hook=renderHook(()=>useUsdtExitAudit(follow,false,true));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(EXIT_AUDIT_PERIOD*2);});
+  expect(hook.result.current).toContain('执行器巡检');
+  expect(follow.readAuditPositions).not.toHaveBeenCalled();
+  hook.unmount();
+});
+
 afterEach(() => { vi.useRealTimers(); localStorage.clear(); });
 
 it('retains a due check across a disconnect, waits for idle, and schedules one new interval after completion', async () => {

@@ -1,5 +1,7 @@
 // @vitest-environment node
 import {defaultQualityAddition} from '../qualityAddition';
+import { createNativeExitAudit } from '../../../../scripts/usdt-exit-audit';
+import { EXIT_AUDIT_PERIOD } from '../usdtExitAudit';
 import { sizeFeeMirror, readMirrorFees } from '../../../../scripts/usdt-fee-mirror';
 import { LIVE_FEE_MIRROR, mirrorIdentity } from '../qualityMirror';
 import { feeMirrorDrawdown } from '../usdtLiveCompatibility';
@@ -300,6 +302,52 @@ it.each([
   });
   await runner.tick();expect(venue.order).toHaveBeenCalledTimes(1);
   await runner.tick();expect(venue.order).toHaveBeenCalledTimes(1);
+});
+
+it('网页关闭后由执行器保留到期巡检，断网恢复且交易空闲后仅平实际余仓一次', async () => {
+  const m=60000, at=Math.floor(Date.now()/m)*m;
+  let clock=at, authorized=true, urgent=false;
+  const anchor={symbol,positionSide:'LONG' as const,openedAt:at,openingOrderId:'800',openingTradeId:'801'};
+  const open:UsdtCampaignFill={id:'801',orderId:'800',side:'BUY',at,quantity:'7.000',positionQuantity:'7.000',
+    price:'4.000',action:'open',commission:0,commissionAsset:'USDT',realized:0};
+  const actual:UsdtLiveCampaign={symbol,positionSide:'LONG',direction:'long',asset:'USDT',openedAt:at,quantity:'7.000',fills:[open]};
+  const store=makeStore(file()), venue=exchange();
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,async()=>structuredClone(actual),()=>clock);
+  const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',5,[]),rule:undefined,
+    holdingVetoes:[makeQualityHoldingVeto(MIRROR_DEADLINE_KIND,'>=',1)],mirrorTakeProfit:{enabled:true,gainPct:2.5,sellPct:50}});
+  await runner.adopt(anchor,{version:INSTANT_TEMPLATE_MONITOR,templateId:'frozen',name:'原模板',plan});
+  const idle=runner.auditIdle.bind(runner);
+  vi.spyOn(runner,'auditIdle').mockImplementation(()=>!urgent && idle());
+  const positions=vi.fn(async()=>({observedAt:clock,positions:[{symbol,positionSide:anchor.positionSide,direction:'long' as const,
+    quantity:actual.quantity,entryPrice:'4',markPrice:'4',unrealizedPnl:'0',updatedAt:at}]}));
+  const replay=vi.fn<Parameters<typeof createNativeExitAudit>[5]>(async (sample,monitor,_buy,end,signal,base,liveAt)=>{
+    expect(sample.exitAudit).toBe(true);
+    return evaluateInstantMonitor(sample,monitor,end,async(_row,from,to,p)=>Array.from({length:(to-from)/p.step},(_,i)=>({
+      openTime:from+i*p.step,open:4,high:4,low:4,close:4,volume:1,takerBuyVolume:.5})),signal,base,undefined,liveAt);
+  });
+  const start=()=>createNativeExitAudit(store,runner,positions,()=>({authorized,epoch:1}),()=>clock,replay);
+  let audit=start();
+  await audit.poll(); expect(positions).not.toHaveBeenCalled();
+  clock=at+62*m;
+  authorized=false; await audit.poll(); expect(positions).not.toHaveBeenCalled();
+  authorized=true; urgent=true; await audit.poll(); expect(positions).not.toHaveBeenCalled();
+  urgent=false;
+  positions.mockRejectedValueOnce(Error('network timeout'));
+  await audit.poll(); expect(audit.describe().due).toBe(at+EXIT_AUDIT_PERIOD);
+  audit.stop(); audit=start();
+  replay.mockImplementationOnce(async (...args)=>{authorized=false; await audit.poll(); args[4].throwIfAborted(); throw Error('未中止');});
+  await audit.poll(); expect(venue.order).not.toHaveBeenCalled();
+  authorized=true; clock+=m;
+  venue.order.mockImplementationOnce(async (_market,_mode,order,send)=>{
+    expect(send).toBe(true);expect(order).toMatchObject({side:'SELL',quantity:'7.000'});expect(order.limitPrice).toBeUndefined();
+    const fill:UsdtCampaignFill={...open,id:'803',orderId:'802',side:'SELL',at:clock,action:'reduce'};
+    actual.fills.push(fill);actual.quantity='0';actual.closedAt=clock;
+    return {exchangeId:'802',terminal:true,fills:[{...fill,quantity:7000,price:4}]};
+  });
+  await audit.poll();
+  await vi.waitFor(()=>expect(venue.order).toHaveBeenCalledTimes(1));
+  await runner.tick(); await audit.poll();
+  expect(venue.order).toHaveBeenCalledTimes(1);expect(audit.describe().due).toBe(clock+EXIT_AUDIT_PERIOD);
 });
 
 it('接手币安手动首仓后用冻结卖出条件，按实际部分成交续算，重启后平掉实际余仓', async () => {

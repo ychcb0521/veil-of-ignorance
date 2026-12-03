@@ -1,3 +1,5 @@
+import { createNativeExitAudit } from './usdt-exit-audit.ts';
+import { evaluateNativeExit, isAuditWorker, runAuditWorker } from './usdt-exit-audit-worker.ts';
 import { changeOpenOrder, createOpenOrderReader } from './usdt-open-orders.ts';
 import { createUsdtPositionReader } from './usdt-position-reader.ts';
 import { loadUsdtCredentials, readUsdtConfig, usdtRuntime, lockUsdtDirectory } from './usdt-executor-context.ts';
@@ -165,13 +167,18 @@ export function serveUsdtFollower({
   }, managedClock);
   void handoff?.begin(follower);
   const readOrders = positionRequest && createOpenOrderReader(positionRequest);
+  const audit = handoff && readManaged && managedClock && positionReader && createNativeExitAudit(
+    store, follower, positionReader.positions, handoff.describe, managedClock, evaluateNativeExit);
   const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
-    preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
+    ...(audit ? {nativeExitAudit:audit.describe()} : {}), preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),
     ...(desk ? { orderDesk: 1 } : {}), ...(handoff ? { handoff: handoff.describe() } : {}) });
   const server = pairedServer(owner, token, allowedOrigin, async (content, req, res) => {
+      if (content.command?.startsWith('handoff-') && content.command !== 'handoff-monitor-state' ||
+          ['position-control','desk-open','desk-close','manual-monitor-adopt','manual-monitor-switch','follow-monitor-switch','pause'].includes(content.command) ||
+          content.command === 'manual-monitor-update' && content.decision) audit?.interrupt();
       if (content.command === 'open-orders' && readOrders) return json(res, 200, await readOrders());
       if (content.command === 'status') return json(res, 200, snapshot());
       if (handoff && ['handoff-freeze','handoff-export','handoff-resume','handoff-cancellation','handoff-initialize','handoff-request'].includes(content.command))
@@ -283,6 +290,7 @@ export function serveUsdtFollower({
         if (content.command === 'pause') follower.pauseNewOrders();
         else follower.resumeNewOrders();
       } else follower.ingest(campaigns);
+      audit?.yieldToTrading();
       json(res, 200, snapshot());
       void follower.tick();
   });
@@ -292,12 +300,13 @@ export function serveUsdtFollower({
       nextCleanup = Date.now() + 10_000;
       if (controls.hasPending()) void follower.runPositionControl(controls.cleanup).catch(() => undefined);
     }
-    void follower.tick();
+    audit?.yieldToTrading();
+    void follower.tick().then(() => audit?.poll()).catch(() => undefined);
     if (statusFile) {
       try { writeFileSync(statusFile, JSON.stringify(snapshot()), { mode: 0o600 }); } catch { /* API still has authoritative state. */ }
     }
   }, 1000);
-  server.once('close', () => clearInterval(timer));
+  server.once('close', () => { clearInterval(timer); audit?.stop(); });
   server.listen(port, '127.0.0.1');
   return Object.assign(server, { follower });
 }
@@ -366,7 +375,9 @@ async function main() {
   server.once('error', () => { console.error('本机执行端端口不可用'); process.exit(1); });
 }
 
-if (process.argv[1] && /usdt-follow-server\.(?:mjs|ts)$/.test(process.argv[1])) {
+if (isAuditWorker) {
+  void runAuditWorker();
+} else if (process.argv[1] && /usdt-follow-server\.(?:mjs|ts)$/.test(process.argv[1])) {
   void main().catch(error => {
     console.error(error instanceof Error && !error.stack?.includes('readFileSync') ? error.message : '本机执行端无法启动');
     process.exitCode = 1;

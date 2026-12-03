@@ -330,7 +330,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     return managed;
   }
 
-  function updateManaged(id: string, revision: number, checkpoint: QualityResult, decision?: BinanceManualDecision, planEpoch?: number, followBasisVersion?: string) {
+  function updateManaged(id: string, revision: number, checkpoint: QualityResult, decision?: BinanceManualDecision, planEpoch?: number, followBasisVersion?: string, pageContact = true) {
     const current = rows.get(id);
     if (!current?.managed || current.status.state === 'closed') throw Error('找不到仍在持有的手动托管仓位');
     if (current.managed.revision !== revision || current.managed.pending || current.managed.planEpoch !== planEpoch) return current.managed;
@@ -402,7 +402,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       ...checkpoint, instantMonitorSwitches: managed.checkpoint!.instantMonitorSwitches, followBasis: managed.followBasis,
     };
     managed.revision++;
-    lastContactAt = Date.now();
+    if (pageContact) lastContactAt = Date.now();
     write(row);
     return managed;
   }
@@ -1393,6 +1393,28 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   }
 
   return {
+    get processing() { return active || manual; },
+    auditIdle() {
+      if (frozen || manual) return false;
+      const now = Date.now();
+      for (const row of rows.values()) {
+        if (['closed','ignored'].includes(row.status.state)) continue;
+        if (!row.orders.open && row.campaign.liveEntry && now - row.campaign.liveEntry.capturedAt <= entryAgeMs) return false;
+        if ((row.status.quantity ?? 0) > 0 && (row.managed?.pending || row.nativeStop?.exitAt || row.nativeStop?.replacement ||
+            Object.values(row.orders).some(order => !order.terminal && order.role !== 'mirror' && order.role !== 'pre-buy-stop'))) return false;
+      }
+      return true;
+    },
+    queueAuditedClose(id:string, revision:number, checkpoint:QualityResult, decision:BinanceManualDecision, epoch?:number) {
+      const row = rows.get(id);
+      const held = row?.status.quantity ?? 0;
+      if (!(held > 0) || !Number.isFinite(checkpoint.remainingQuantity) ||
+          Math.abs(held - checkpoint.remainingQuantity!) > 8 * Number.EPSILON * held ||
+          decision.kind !== 'close' || active || !this.auditIdle() || !row?.managed ||
+          row.managed.revision !== revision || row.managed.planEpoch !== epoch || row.managed.pending)
+        throw Error('实盘状态已变化，等待空闲后重新核验');
+      return updateManaged(id, revision, checkpoint, decision, epoch, USDT_FOLLOW_MONITOR_BASIS, false);
+    },
     ingest, adopt, switchManaged, switchFollowMonitor, updateManaged, acceptManagedUpdate,
     updateRecovered(incoming: UsdtFollowCampaign) {
       const row = rows.get(incoming.id);

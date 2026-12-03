@@ -55,6 +55,7 @@ interface FollowState {
   orderDesk?: 1;
   feeMirrorSizing?: number;
   executionSafety?: number;
+  nativeExitAudit?: {due:number; last?:number; result?:string; running:boolean; issue?:string};
   controlRevision?: number;
   handoff?: { stage: string; authorized: boolean; issue?: string };
 }

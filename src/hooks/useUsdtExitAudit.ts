@@ -7,7 +7,7 @@ import type { useUsdtFollow } from './useUsdtFollow';
 interface Schedule { due: number; last?: number; result?: string }
 
 type AuditConnection = Pick<ReturnType<typeof useUsdtFollow>, 'owner' | 'paired' | 'connected' | 'handoff' | 'executionSafety' |
-  'statuses' | 'readAuditPositions' | 'readManualMonitor' | 'advanceManualMonitor'>;
+  'nativeExitAudit' | 'statuses' | 'readAuditPositions' | 'readManualMonitor' | 'advanceManualMonitor'>;
 
 export function useUsdtExitAudit(follow: AuditConnection, busy: boolean, enabled: boolean) {
   const { owner, paired } = follow;
@@ -15,11 +15,12 @@ export function useUsdtExitAudit(follow: AuditConnection, busy: boolean, enabled
   current.current = {follow, busy, enabled};
   const controller = useRef<AbortController>();
   const [view, setView] = useState<{owner:string; text:string}>();
-  const available = enabled && !busy && follow.connected && follow.handoff?.authorized === true && follow.executionSafety === USDT_EXECUTION_SAFETY;
+  const native = follow.nativeExitAudit;
+  const available = !native && enabled && !busy && follow.connected && follow.handoff?.authorized === true && follow.executionSafety === USDT_EXECUTION_SAFETY;
   useEffect(() => { if (!available) controller.current?.abort(); }, [available]);
 
   useEffect(() => {
-    if (!owner || !paired) return;
+    if (!owner || !paired || native) return;
     const key = 'veil.usdt.exit-audit.v1:' + owner;
     const life = new AbortController();
     const show = (text:string) => { if (!life.signal.aborted) setView(previous => previous?.owner === owner && previous.text === text ? previous : {owner,text}); };
@@ -35,7 +36,7 @@ export function useUsdtExitAudit(follow: AuditConnection, busy: boolean, enabled
     const summary = () => schedule.last ? stamp(schedule.last) + ' ' + schedule.result : '下次检查 ' + stamp(schedule.due);
     const idle = () => {
       const {follow,busy,enabled} = current.current;
-      return !life.signal.aborted && follow.owner === owner && enabled && !busy && follow.connected && follow.handoff?.authorized === true &&
+      return !follow.nativeExitAudit && !life.signal.aborted && follow.owner === owner && enabled && !busy && follow.connected && follow.handoff?.authorized === true &&
         follow.executionSafety === USDT_EXECUTION_SAFETY &&
         !follow.statuses.some(s => s.state === 'waiting' && s.entryTrace?.capturedAt && Date.now()-s.entryTrace.capturedAt < 120000);
     };
@@ -84,6 +85,12 @@ export function useUsdtExitAudit(follow: AuditConnection, busy: boolean, enabled
     const timer = window.setInterval(() => void poll(), 5000);
     window.addEventListener('online', poll);
     return () => { life.abort(); controller.current?.abort(); window.clearInterval(timer); window.removeEventListener('online', poll); };
-  },[owner, paired]);
+  },[owner, paired, !!native]);
+  if (native) {
+    const time = (ms:number) => new Date(ms).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
+    const detail = !follow.handoff?.authorized ? '执行权已冻结' : native.running ? '正在核对' : native.issue ||
+      (native.last ? time(native.last) + ' ' + native.result : native.due <= Date.now() ? '到期，等待交易空闲' : '下次检查 ' + time(native.due));
+    return '执行器巡检 · ' + detail;
+  }
   return owner && paired && view?.owner === owner ? view.text : undefined;
 }

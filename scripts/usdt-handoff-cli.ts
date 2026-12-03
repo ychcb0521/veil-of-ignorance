@@ -35,10 +35,10 @@ function runTaskScript(script: string, env: NodeJS.ProcessEnv) {
     throw Error(message && !message.includes('CLIXML') ? message.slice(0,1000) : '计划任务操作失败，当前执行权保护保留');
   }
 }
-async function localApi(directory: string, command: string, more: Record<string, unknown> = {}) {
+async function localApi(directory: string, command: string, more: Record<string, unknown> = {}, timeout = 300_000) {
   const config = readUsdtConfig(directory);
   const reply = await fetch('http://127.0.0.1:47321/api/usdt-follow/safe', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(300_000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
     headers: { Origin: 'https://veil-of-ignorance-ten.vercel.app', 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.token },
     body: JSON.stringify({ ...more, owner: config.owner, command }),
   });
@@ -94,28 +94,34 @@ $shortcut.Save()
 
 async function windowsTask(directory: string, start: boolean) {
   if (process.platform !== 'win32') throw Error('此后台任务入口用于 Windows');
-  if (!start) {
-    const status = await localApi(directory,'status');
-    if (status.handoff?.stage === 'active') await localApi(directory,'handoff-freeze');
-  }
   const folder = dirname(fileURLToPath(import.meta.url));
   const script = String.raw`
 $ErrorActionPreference='Stop'
 $name='Veil Binance USDT-M Executor'
 $task=Get-ScheduledTask -TaskName $name -TaskPath '\'
-$entry=Join-Path $env:VEIL_HANDOFF_PACKAGE 'usdt-follow-server.mjs'
-if ($task.Actions.Count -ne 1 -or !$task.Actions[0].Arguments.Contains($entry) -or
-    !$task.Actions[0].Arguments.Contains($env:VEIL_HANDOFF_DATA)) { throw '任务尚未升级或路径不符，请先核对，禁止启动其他执行器。' }
+$entry=Join-Path $task.Actions[0].WorkingDirectory 'usdt-follow-server.mjs'
+if ($task.Actions.Count -ne 1 -or [IO.Path]::GetFileName($task.Actions[0].Execute) -ne 'node.exe' -or
+    !$task.Actions[0].Arguments.Contains('"'+$entry+'"') -or !$task.Actions[0].Arguments.Contains('"'+$env:VEIL_HANDOFF_DATA+'" --live') -or
+    ($env:VEIL_HANDOFF_START -eq '1' -and [IO.Path]::GetFullPath($task.Actions[0].WorkingDirectory) -ne [IO.Path]::GetFullPath($env:VEIL_HANDOFF_PACKAGE))) { throw '任务尚未升级或路径不符，请先核对，禁止启动其他执行器。' }
 if ($env:VEIL_HANDOFF_START -eq '1') {
   Enable-ScheduledTask -TaskName $name -TaskPath '\' | Out-Null
   if ($task.State -ne 'Running') { Start-ScheduledTask -TaskName $name -TaskPath '\' }
 } else {
   Disable-ScheduledTask -TaskName $name -TaskPath '\' | Out-Null
-  if ($task.State -eq 'Running') { Stop-ScheduledTask -TaskName $name -TaskPath '\' }
+  if ($env:VEIL_HANDOFF_START -eq 'stop') { Stop-ScheduledTask -TaskName $name -TaskPath '\' }
 }
 [Console]::WriteLine('本机后台任务开关已更新；是否允许交易仍由交接状态和本次启动对账决定。')
 `;
-  console.log(runTaskScript(script,{VEIL_HANDOFF_PACKAGE:folder,VEIL_HANDOFF_DATA:directory,VEIL_HANDOFF_START:start?'1':'0'}));
+  const run = (operation:string) => runTaskScript(script,{VEIL_HANDOFF_PACKAGE:folder,VEIL_HANDOFF_DATA:directory,VEIL_HANDOFF_START:operation});
+  if (start) { console.log(run('1')); return; }
+  // Persist manual stop in Task Scheduler before any network call. Recovery reads this same switch.
+  run('disable');
+  try {
+    const status = await localApi(directory,'status',{},3000);
+    if (status.handoff?.stage === 'active') await localApi(directory,'handoff-freeze');
+  } catch (error) {
+    if (!(error instanceof TypeError || error instanceof DOMException)) throw error;
+  } finally { console.log(run('stop')); }
 }
 
 async function main() {
@@ -123,7 +129,10 @@ async function main() {
   if (!rawDirectory || !command) throw Error('用法：handoff.mjs 命令 本机账户目录 [输入文件] [输出文件]');
   const directory = resolve(rawDirectory);
   const config = readUsdtConfig(directory);
-  if (command === 'start-windows' || command === 'stop-windows') { await windowsTask(directory,command === 'start-windows'); return; }
+  if (command === 'start-windows' || command === 'stop-windows') {
+    await windowsTask(directory,command === 'start-windows');
+    if (command === 'start-windows') return;
+  }
   if (command === 'status') {
     const value = await localApi(directory, 'status');
     console.log(JSON.stringify({ connected: value.connected, paused: value.paused, handoff: value.handoff },null,2));
@@ -184,6 +193,7 @@ async function main() {
       console.log('已离线重取同一交接包，执行权继续保持已交出。');
       return;
     }
+    if (command === 'stop-windows') { if (machine.state().stage === 'active') machine.freeze(); return; }
     if (command === 'upgrade-windows') { store.setLocal('legacy-windows-stopped',true); return; }
     if (command === 'receive') {
       if (!input) throw Error('接管请求需要输出文件路径');
