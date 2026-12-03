@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { createSimulatedExitAudit } from '../../../../scripts/simulated-exit-audit';
-import { auditSimulatedPosition, type SimulatedWatch } from '../simulatedExitAudit';
+import { auditSimulatedPosition, migrateSimulatedAuditDue, SIMULATED_AUDIT_PERIOD, type SimulatedWatch } from '../simulatedExitAudit';
 import { EXIT_AUDIT_PERIOD } from '../usdtExitAudit';
 import type { QualityResult } from '../quality';
 
@@ -12,6 +12,14 @@ const watch={id:'paper-1',buyAt:start,sample:{id:'sample',source:{symbol:'TESTUS
   monitor:{plan:{id:'plan'}},base} as SimulatedWatch;
 const quote=()=>Promise.resolve({kind:'mark' as const,price:8,at:through});
 const fresh=()=>new AbortController().signal;
+
+it('将模拟巡检从三十分钟缩短至十分钟，同时保留已到期的轮次',()=>{
+  expect(EXIT_AUDIT_PERIOD).toBe(30*minute);
+  expect(SIMULATED_AUDIT_PERIOD).toBe(10*minute);
+  expect(migrateSimulatedAuditDue(start+30*minute,start+minute)).toBe(start+10*minute);
+  expect(migrateSimulatedAuditDue(start+30*minute,start+15*minute)).toBe(start+15*minute);
+  expect(migrateSimulatedAuditDue(start,start+minute)).toBe(start);
+});
 
 it('按发现时价格平掉模拟余仓并保留触发时刻',async()=>{
   const evaluate=vi.fn(async()=>({...base,status:'closed' as const,endTime:start+minute,endPrice:12}));
@@ -42,12 +50,12 @@ it('执行器关页后按到期时间运行，冻结和交易忙时让路，重�
   const run=vi.fn(async()=>result);
   const create=()=>createSimulatedExitAudit(store,()=>authorized,()=>idle,run,()=>now);
   const audit=create();
-  audit.sync(watch.id,watch); now+=EXIT_AUDIT_PERIOD-1; idle=true; await audit.poll();
+  audit.sync(watch.id,watch); now+=SIMULATED_AUDIT_PERIOD-1; idle=true; await audit.poll();
   expect(run).not.toHaveBeenCalled();
   now++; idle=false; await audit.poll(); idle=true; authorized=false; await audit.poll(); expect(run).not.toHaveBeenCalled();
   authorized=true; await audit.poll(); expect(run).toHaveBeenCalledOnce();
   const restored=create(); expect(restored.sync(watch.id,watch)).toEqual({result});
-  now+=EXIT_AUDIT_PERIOD; await restored.poll(); expect(run).toHaveBeenCalledOnce();
+  now+=SIMULATED_AUDIT_PERIOD; await restored.poll(); expect(run).toHaveBeenCalledOnce();
   restored.sync(watch.id,null); expect(restored.sync(watch.id,watch)).toEqual({});
   expect(restored.describe().watching).toBe(0);
 });
@@ -57,7 +65,7 @@ it('巡检期间切换仓位进度会丢弃旧计算',async()=>{
   const disk=new Map<string,unknown>();
   const store={local:<T>(k:string)=>disk.get(k) as T,setLocal:(k:string,v:unknown)=>{disk.set(k,v);}};
   const audit=createSimulatedExitAudit(store,()=>true,()=>true,()=>new Promise(r=>{finish=r}),()=>now);
-  audit.sync(watch.id,watch); now+=EXIT_AUDIT_PERIOD;
+  audit.sync(watch.id,watch); now+=SIMULATED_AUDIT_PERIOD;
   const polling=audit.poll(), updated={...watch,base:{...base,endTime:start+minute}};
   audit.sync(watch.id,updated); finish({...base,status:'closed'}); await polling;
   expect(audit.sync(watch.id,updated)).toEqual({result:undefined});

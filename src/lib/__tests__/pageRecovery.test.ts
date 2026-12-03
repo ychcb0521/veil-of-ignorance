@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { guardPageReload, pageWorkFinished, PAGE_CHECK_MS, recoverFailedDocument, watchPageFailure } from '../pageRecovery';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); sessionStorage.clear(); });
-it('checks a hidden tab after twenty minutes and catches up on network restoration', () => {
+it('checks a hidden tab after five minutes and catches up on network restoration', () => {
+  expect(PAGE_CHECK_MS).toBe(5 * 60_000);
   vi.useFakeTimers(); const repair = vi.fn();
   vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden');
   const online=vi.spyOn(navigator,'onLine','get').mockReturnValue(true);

@@ -1,5 +1,5 @@
 /** Only fault screens subscribe. A background tab may wake late after Chrome or Windows sleeps. */
-export const PAGE_CHECK_MS = 20 * 60_000;
+export const PAGE_CHECK_MS = 5 * 60_000;
 const deferredChecks = new Set<() => void>();
 
 /** A background timer may always coincide with the executor sync. Check after it finishes its pending work. */
@@ -23,7 +23,7 @@ export function watchPageFailure(repair: () => void, now = Date.now) {
     if (offline) due = now();
     offline = false;
     if (now() < due) { schedule(due - now()); return; }
-    // A due check can wait for the current operation without consuming the next twenty-minute slot.
+    // A due check can wait for the current operation without consuming the next scheduled check.
     if (pageBusy()) { deferredChecks.add(check); schedule(5_000); return; }
     deferredChecks.delete(check);
     due = now() + PAGE_CHECK_MS;

@@ -1,26 +1,26 @@
 import { createHash } from 'node:crypto';
-import { auditSimulatedPosition, validSimulatedWatch, type SimulatedWatch } from '../src/lib/fish/simulatedExitAudit';
-import { EXIT_AUDIT_PERIOD } from '../src/lib/fish/usdtExitAudit';
+import { auditSimulatedPosition, migrateSimulatedAuditDue, SIMULATED_AUDIT_PERIOD, validSimulatedWatch, type SimulatedWatch } from '../src/lib/fish/simulatedExitAudit';
 import type { QualityResult } from '../src/lib/fish/quality';
 import type { openUsdtFollowStore } from './usdt-follow-store';
 
 type Row = {watch:SimulatedWatch; fingerprint:string; result?:QualityResult; checked?:number};
-type Schedule = {due:number; keys:string[]; last?:number};
+type Schedule = {due:number; period?:number; keys:string[]; last?:number};
 type Audit = (w:SimulatedWatch, through:number, signal:AbortSignal) => ReturnType<typeof auditSimulatedPosition>;
 const storeKey = 'simulated-exit-audit-v1';
 
 export function createSimulatedExitAudit(store:Pick<ReturnType<typeof openUsdtFollowStore>,'local'|'setLocal'>,
   authorized:()=>boolean, idle:()=>boolean, run:Audit, clock = Date.now) {
   const saved = store.local<Schedule>(storeKey);
-  const state = {due:saved?.due ?? clock()+EXIT_AUDIT_PERIOD, last:saved?.last, rows:{} as Record<string,Row>};
+  const due = saved?.period === SIMULATED_AUDIT_PERIOD ? saved.due : migrateSimulatedAuditDue(saved?.due, clock());
+  const state = {due, last:saved?.last, rows:{} as Record<string,Row>};
   const rowKey=(key:string)=>storeKey+':'+key;
   for (const key of saved?.keys ?? []) {
     const value=store.local<Row|null>(rowKey(key));
     if (value) state.rows[key]=value;
   }
   let controller:AbortController | undefined, retryAt = 0, issue = '';
-  const save = () => store.setLocal(storeKey,{due:state.due,last:state.last,keys:Object.keys(state.rows)});
-  if (!saved) save();
+  const save = () => store.setLocal(storeKey,{due:state.due,period:SIMULATED_AUDIT_PERIOD,last:state.last,keys:Object.keys(state.rows)});
+  if (saved?.period !== SIMULATED_AUDIT_PERIOD) save();
   const interrupt = () => controller?.abort();
   const sync = (id:string, watch:SimulatedWatch|null) => {
     if (!authorized()) throw Error('执行权已冻结');
@@ -67,7 +67,7 @@ export function createSimulatedExitAudit(store:Pick<ReturnType<typeof openUsdtFo
         }
       }
       if (retry) { retryAt=clock()+15000; return; }
-      state.last=clock(); state.due=state.last+EXIT_AUDIT_PERIOD; issue=''; save();
+      state.last=clock(); state.due=state.last+SIMULATED_AUDIT_PERIOD; issue=''; save();
     } finally {controller=undefined;}
   }
   return {sync,poll,interrupt,describe:()=>({due:state.due,last:state.last,running:!!controller,issue,

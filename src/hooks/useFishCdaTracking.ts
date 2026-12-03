@@ -1,5 +1,4 @@
-import { auditSimulatedPosition, validSimulatedWatch, type SimulatedWatch, type SimulatedAuditCommand } from '@/lib/fish/simulatedExitAudit';
-import { EXIT_AUDIT_PERIOD } from '@/lib/fish/usdtExitAudit';
+import { auditSimulatedPosition, migrateSimulatedAuditDue, SIMULATED_AUDIT_PERIOD, validSimulatedWatch, type SimulatedWatch, type SimulatedAuditCommand } from '@/lib/fish/simulatedExitAudit';
 import { whenPageTradingIdle } from './useFish';
 import { timelyCaptureConfirmation } from '@/lib/fish/usdtLiveEntry';
 import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct } from '@/lib/fish/qualityStaticDrawdownSell';
@@ -439,8 +438,9 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     };
     const lastRegistered = new Map<string, QualityResult>();
     const retired = new Set<string>();
-    const auditKey=configKey + ':simulated-exit-audit';
-    let auditDue = readLocal<number>(auditKey) ?? Date.now()+EXIT_AUDIT_PERIOD;
+    const previousAuditKey=configKey + ':simulated-exit-audit';
+    const auditKey=previousAuditKey + ':10m';
+    let auditDue = readLocal<number>(auditKey) ?? migrateSimulatedAuditDue(readLocal<number>(previousAuditKey) ?? undefined, Date.now());
     try { if (auditControl && autoPositions && !localStorage.getItem(auditKey)) localStorage.setItem(auditKey,JSON.stringify(auditDue)); } catch { /* Keep the in-memory deadline. */ }
     let auditing=false;
     const auditTick = async () => {
@@ -501,7 +501,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         }
         if (issue) { setSimulatedAudit(issue+' · 空闲后重试'); return; }
         if (periodic) {
-          auditDue=Date.now()+EXIT_AUDIT_PERIOD;
+          auditDue=Date.now()+SIMULATED_AUDIT_PERIOD;
           try {localStorage.setItem(auditKey,JSON.stringify(auditDue));} catch { /* This tab retains the deadline. */ }
         }
         if (idle()) setSimulatedAudit(previous=>previous.includes('模拟平仓') ? previous :

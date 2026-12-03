@@ -54,7 +54,7 @@ export class ModuleErrorBoundary extends Component<Props, State> {
         <button type="button" className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-foreground hover:bg-accent" onClick={resource && !page ? () => window.location.reload() : () => this.watch?.request()}>
           <RotateCcw aria-hidden className="h-3 w-3"/>{resource ? (page ? '重试页面资源' : '重新加载页面') : page ? '恢复页面显示' : `恢复${label}显示`}
         </button>
-        <p className="text-[11px] text-muted-foreground">每 20 分钟自动检查并重试，重新联网时也会重试。</p>
+        <p className="text-[11px] text-muted-foreground">每 5 分钟自动检查并重试，重新联网时也会重试。</p>
         {resource && backgroundTasks && <p className="text-[11px] text-muted-foreground">重新加载会中断本页当前计算，已保存结果会保留。</p>}
         <details className="text-[11px] text-muted-foreground"><summary className="cursor-pointer hover:text-foreground">查看异常详情</summary><div className="mt-2 space-y-1">
           <p>{BUILD_STAMP}{record ? ` · ${record.id}` : ''}</p>

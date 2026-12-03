@@ -6,6 +6,14 @@ import { instantMonitorExitDue, instantMonitorSale, manualInstantMonitorClose } 
 import { qualityAdditionFills } from './qualityAddition';
 import { readInstantPositionQuote } from './instantPositionQuote';
 
+export const SIMULATED_AUDIT_PERIOD = 10 * 60_000;
+
+/** Convert a deadline saved by the former thirty-minute simulator schedule. Keep overdue rounds intact. */
+export function migrateSimulatedAuditDue(due: number | undefined, now: number) {
+  if (due == null || !Number.isFinite(due)) return now + SIMULATED_AUDIT_PERIOD;
+  return Math.min(due, Math.max(now, due - 20 * 60_000));
+}
+
 export interface SimulatedWatch {
   id: string;
   sample: QualitySample;

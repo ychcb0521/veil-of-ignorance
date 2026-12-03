@@ -17,8 +17,8 @@ if ($probe.ExitCode) { throw '网页只读核验失败' }
 if ([IO.File]::Exists($exe)) { [IO.File]::Replace($build,$exe,(Join-Path $dir 'WindowsPageRecovery.previous.exe')) } else { [IO.File]::Move($build,$exe) }
 $account = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $action = New-ScheduledTaskAction -Execute $exe -WorkingDirectory $dir
-$cycle = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(20) -RepetitionInterval (New-TimeSpan -Minutes 20)
+$cycle = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5)
 $logon = New-ScheduledTaskTrigger -AtLogOn -User $account
 $settings = New-ScheduledTaskSettingsSet -Hidden -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 $principal = New-ScheduledTaskPrincipal -UserId $account -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName $name -Action $action -Trigger @($cycle,$logon) -Settings $settings -Principal $principal -Description '每 20 分钟核对已打开的无知之幕 Chrome 页面，仅在确认故障画面时请求恢复。' -Force | Out-Null
+Register-ScheduledTask -TaskName $name -Action $action -Trigger @($cycle,$logon) -Settings $settings -Principal $principal -Description '每 5 分钟核对已打开的无知之幕 Chrome 页面，仅在确认故障画面时请求恢复。' -Force | Out-Null

@@ -94,7 +94,8 @@ internal static class WindowsPageRecovery {
         if (legacy) {
             // Only the initial-script fallback proves the page has not mounted any trading work.
             // Older route error buttons reload immediately and cannot check their trading provider.
-            var startup = Named(doc, "每 20 分钟自动检查并重试。", ControlType.Text);
+            var startup = Named(doc, "每 5 分钟自动检查并重试。", ControlType.Text) ??
+                Named(doc, "每 20 分钟自动检查并重试。", ControlType.Text);
             if (startup == null || !SameDocument(startup, doc) || !ShellAvailable()) return false;
         }
         bool latestLegacy;

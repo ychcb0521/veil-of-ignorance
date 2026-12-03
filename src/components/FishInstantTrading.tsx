@@ -164,7 +164,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
   </div>}
     summary={<FishQualityInfo label="即时交易说明">
       <p>捕捞信号按买前设置入选，入选后建立模拟持仓，最终平仓后归入交易战役的「即时交易」。</p>
-      <p>模拟单和实盘每 30 分钟在交易空闲时核对退出条件。确认漏退后处理余仓，错过的加仓不补。</p>
+      <p>模拟单每 10 分钟、币安实盘每 30 分钟核对退出条件，到期后等交易空闲再检查。确认漏退后处理余仓，错过的加仓不补。</p>
       {follow?.simulatedExitAudit ? <p>模拟单执行器巡检 · {follow.handoff?.authorized
         ? follow.simulatedExitAudit.issue || (follow.simulatedExitAudit.running ? '检查中' : '托管 '+follow.simulatedExitAudit.watching+' 笔 · 待回写平仓 '+follow.simulatedExitAudit.closed+' 笔')
         : '执行权已冻结'}</p> : live?.simulatedAudit && <p>模拟单巡检 · {live.simulatedAudit}</p>}
