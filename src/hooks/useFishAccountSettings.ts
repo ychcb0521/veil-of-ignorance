@@ -10,7 +10,7 @@ import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountS
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, readFishLookbackPreference, saveFishLookback } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick, saveFishDownwardWick, validateFishDownwardWick, type FishDownwardWick } from '@/lib/fish/downwardWick';
 
-import { FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
+import { captureBlacklistMode, captureBlacklistNeedsConfirmation, confirmCaptureBlacklistMode, subscribeCaptureBlacklistMode, FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
 import { FISH_CAPTURE_TURNOVER_KEY, readCaptureTurnoverSettings, validateFishTurnoverSettings, type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 
 export async function persistFishAccountPreference(userId: string, key: string, value: unknown) {
@@ -65,21 +65,47 @@ export function loadFishAccountPreferences(owner: string) {
 export function captureBlacklistIsCurrent(owner: string): boolean {
   const last = blacklistCheckedAt.get(owner);
   const age = last === undefined ? Infinity : Date.now() - last;
-  return getUserId() === owner && age >= 0 && age < 30_000
+  const prefix = getUserPrefix(owner);
+  if (getUserId() !== owner) return false;
+  if (captureBlacklistMode(prefix) === 'off') return true;
+  return !captureBlacklistNeedsConfirmation(prefix) && age >= 0 && age < 30_000
     && readPersistedStateRaw(getUserPrefix(owner) + FISH_CAPTURE_BLACKLIST_KEY) !== null;
 }
 
 /** A new device may mount the capture panel before account hydration finishes. */
 export async function ensureCaptureBlacklistReady(owner: string) {
   if (owner !== getUserId()) throw new Error('捕捞账号尚未就绪或已切换');
+  const prefix = getUserPrefix(owner);
+  if (captureBlacklistMode(prefix) === 'off' || captureBlacklistIsCurrent(owner)) return;
+  let unsubscribe = () => {};
+  const disabled = new Promise<void>(resolve => {
+    unsubscribe = subscribeCaptureBlacklistMode(() => {
+      if (captureBlacklistMode(prefix) === 'off') resolve();
+    });
+  });
+  try { await Promise.race([readAccountCaptureBlacklist(owner), disabled]); }
+  finally { unsubscribe(); }
+  if (owner !== getUserId()) throw new Error('捕捞账号已切换');
+  if (!captureBlacklistIsCurrent(owner)) throw new Error('黑名单设置已变更，请重试');
+}
+
+export async function readAccountCaptureBlacklist(owner: string) {
+  if (owner !== getUserId()) throw new Error('捕捞账号尚未就绪或已切换');
   const key = getUserPrefix(owner) + FISH_CAPTURE_BLACKLIST_KEY;
-  if (captureBlacklistIsCurrent(owner)) return;
-  const pending = blacklistReads.get(owner);
+  const prefix = getUserPrefix(owner);
+  const mode = captureBlacklistMode(prefix);
+  if (mode !== 'off' && captureBlacklistIsCurrent(owner)) return;
+  const readKey = JSON.stringify([owner, mode]);
+  const pending = blacklistReads.get(readKey);
   if (pending) return pending;
   const read = async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
-    const result = await hydrateSimState(owner, [FISH_CAPTURE_BLACKLIST_KEY], controller.signal).finally(() => clearTimeout(timer));
+    const unsubscribe = subscribeCaptureBlacklistMode(() => {
+      if (captureBlacklistMode(prefix) !== mode) controller.abort();
+    });
+    const result = await hydrateSimState(owner, [FISH_CAPTURE_BLACKLIST_KEY], controller.signal)
+      .finally(() => { clearTimeout(timer); unsubscribe(); });
     if (owner !== getUserId()) throw new Error('捕捞账号已切换');
     if (result.status === 'empty' && readPersistedStateRaw(key) === null) {
       writePersistedStateRaw(key, '[]', {source:'remote', updatedAt:Date.now()});
@@ -88,10 +114,13 @@ export async function ensureCaptureBlacklistReady(owner: string) {
     if ((result.status !== 'hydrated' && result.status !== 'empty') || readPersistedStateRaw(key) === null) {
       throw new Error('尚未读取账号的捕捞黑名单，请联网后重试');
     }
-    blacklistCheckedAt.set(owner, Date.now());
+    if (captureBlacklistMode(prefix) === mode) {
+      confirmCaptureBlacklistMode(prefix, mode);
+      blacklistCheckedAt.set(owner, Date.now());
+    }
   };
-  const task = read().finally(() => blacklistReads.delete(owner));
-  blacklistReads.set(owner, task);
+  const task = read().finally(() => blacklistReads.delete(readKey));
+  blacklistReads.set(readKey, task);
   return task;
 }
 export function useFishAccountSettings(refreshOnFocus = false) {

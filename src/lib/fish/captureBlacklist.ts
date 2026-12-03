@@ -4,6 +4,39 @@ import { fishBase } from './exchanges';
 
 export const FISH_CAPTURE_BLACKLIST_KEY = 'fish-capture-blacklist.v1';
 
+// Device-local so the user can opt out even while account storage is unavailable.
+const toggleKey = (prefix: string) => 'veil.capture-blacklist.mode.v1:' + prefix;
+const modeEvent = 'veil-capture-blacklist-mode';
+const confirmedMode = new Map<string, string>();
+
+export function captureBlacklistMode(prefix: string): string {
+  try { return localStorage.getItem(toggleKey(prefix)) ?? 'default'; }
+  catch { return 'default'; }
+}
+
+export function setCaptureBlacklistEnabled(prefix: string, enabled: boolean) {
+  localStorage.setItem(toggleKey(prefix), enabled ? crypto.randomUUID() : 'off');
+  window.dispatchEvent(new Event(modeEvent));
+}
+
+export function subscribeCaptureBlacklistMode(update: () => void) {
+  window.addEventListener(modeEvent, update);
+  window.addEventListener('storage', update);
+  return () => {
+    window.removeEventListener(modeEvent, update);
+    window.removeEventListener('storage', update);
+  };
+}
+
+export function confirmCaptureBlacklistMode(prefix: string, mode: string) {
+  confirmedMode.set(prefix, mode);
+}
+
+export function captureBlacklistNeedsConfirmation(prefix: string) {
+  const mode = captureBlacklistMode(prefix);
+  return mode !== 'off' && mode !== 'default' && confirmedMode.get(prefix) !== mode;
+}
+
 function blacklistBase(token: string): string {
   const symbol = token.trim().normalize('NFKC').toUpperCase();
   const base = symbol.replace(/(?:[-_/]?USDT(?:-SWAP)?)$/, '');
@@ -65,13 +98,17 @@ export function captureSymbolAllowed(source: CaptureSymbol, blocked: readonly st
 
 /** Only new entries use this guard. An unreadable account list must never authorize an entry. */
 export function accountCaptureAllows(owner: string | undefined, source: CaptureSymbol): boolean {
-  const raw = readPersistedStateRaw(getUserPrefix(owner ?? null) + FISH_CAPTURE_BLACKLIST_KEY);
+  const prefix = getUserPrefix(owner ?? null);
+  if (captureBlacklistMode(prefix) === 'off') return true;
+  if (owner && captureBlacklistNeedsConfirmation(prefix)) return false;
+  const raw = readPersistedStateRaw(prefix + FISH_CAPTURE_BLACKLIST_KEY);
   if (owner && raw === null) return false;
   try { return captureSymbolAllowed(source, decodeCaptureBlacklist(raw)); }
   catch { return false; }
 }
 
 export function readCaptureBlacklist(prefix = getUserPrefix()): string[] {
+  if (captureBlacklistMode(prefix) === 'off') return [];
   const raw = readPersistedStateRaw(prefix + FISH_CAPTURE_BLACKLIST_KEY);
   return decodeCaptureBlacklist(raw);
 }

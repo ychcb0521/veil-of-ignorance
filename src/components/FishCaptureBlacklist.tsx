@@ -1,13 +1,15 @@
 import { memo, useCallback, useState, useSyncExternalStore } from 'react';
-import { ensureCaptureBlacklistReady, persistFishAccountPreference } from '@/hooks/useFishAccountSettings';
-import { decodeCaptureBlacklist, FISH_CAPTURE_BLACKLIST_KEY, importBlacklistFile, parseBlacklistText } from '@/lib/fish/captureBlacklist';
+import { readAccountCaptureBlacklist, persistFishAccountPreference } from '@/hooks/useFishAccountSettings';
+import { captureBlacklistMode, setCaptureBlacklistEnabled, subscribeCaptureBlacklistMode, decodeCaptureBlacklist, FISH_CAPTURE_BLACKLIST_KEY, importBlacklistFile, parseBlacklistText } from '@/lib/fish/captureBlacklist';
 import { notifyPersistedStateHydrated, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 
 type Draft = { text: string; original: string[] };
 
 export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId, locked }: { userId: string | null; locked: boolean }) {
-  const key = getUserPrefix(userId) + FISH_CAPTURE_BLACKLIST_KEY;
+  const prefix = getUserPrefix(userId);
+  const enabled = useSyncExternalStore(subscribeCaptureBlacklistMode, () => captureBlacklistMode(prefix) !== 'off');
+  const key = prefix + FISH_CAPTURE_BLACKLIST_KEY;
   const subscribe = useCallback((update: () => void) => {
     const unsubscribe = subscribePersistedStateHydration(key, update);
     const storage = (event: StorageEvent) => { if (event.key === key || event.key === null) update(); };
@@ -49,7 +51,7 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
     try {
       const edited = new Set(parseBlacklistText(draft.text));
       if (userId) {
-        await ensureCaptureBlacklistReady(userId);
+        await readAccountCaptureBlacklist(userId);
         if (userId !== getUserId()) throw new Error('账号已切换，请重新打开捕捞设置');
       }
       const latestRaw = readPersistedStateRaw(key);
@@ -73,6 +75,12 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
   }
   return <details className="rounded-md border border-border/60 p-3">
     <summary className="cursor-pointer font-medium">币种黑名单 <span className="text-muted-foreground">（{saved.length}）</span></summary>
+    <label className="mt-2 flex w-fit items-center gap-2 text-muted-foreground">
+      <input type="checkbox" checked={enabled} onChange={event => {
+        try { setCaptureBlacklistEnabled(prefix, event.target.checked); setError(''); }
+        catch { setError('本机未能保存黑名单开关，请重试'); }
+      }}/>启用本机黑名单过滤
+    </label>
     <fieldset disabled={locked || busy} className="mt-2 space-y-2">
       <p className="text-muted-foreground">捕捞、持续挖掘和即时交易接收新信号时，按币种跨交易所排除。可粘贴币名或 USDT 交易对，也可导入 TXT、CSV。多列 CSV 需含币种列。</p>
       <label className="block">黑名单币种

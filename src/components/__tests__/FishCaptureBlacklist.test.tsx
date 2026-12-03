@@ -6,6 +6,28 @@ import { writePersistedStateRaw } from '@/lib/persistedStateStorage';
 
 beforeEach(() => localStorage.clear());
 
+it('keeps the device switch inside the collapsed editor and preserves the saved list', () => {
+  localStorage.setItem('sim_A_' + FISH_CAPTURE_BLACKLIST_KEY, '["ETH"]');
+  const view = render(<FishCaptureBlacklist userId="A" locked/>);
+  const details = screen.getByLabelText('启用本机黑名单过滤').closest('details');
+  expect(details).not.toBeNull();
+  expect(details).not.toHaveAttribute('open');
+  expect(details?.querySelector('summary input')).toBeNull();
+  fireEvent.click(screen.getByText('币种黑名单'));
+  const toggle = screen.getByRole('checkbox', {name:'启用本机黑名单过滤'});
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  expect(toggle).not.toBeChecked();
+  expect(readCaptureBlacklist('sim_A_')).toEqual([]);
+  expect(screen.getByLabelText('黑名单币种')).toHaveValue('ETH');
+  view.unmount();
+  render(<FishCaptureBlacklist userId="A" locked={false}/>);
+  fireEvent.click(screen.getByText('币种黑名单'));
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+  fireEvent.click(screen.getByRole('checkbox'));
+  expect(readCaptureBlacklist('sim_A_')).toEqual(['ETH']);
+});
+
 it('imports the symbol column, merges with the draft, saves explicitly and can remove all entries', async () => {
   const view = render(<FishCaptureBlacklist userId={null} locked={false}/>);
   fireEvent.click(screen.getByText('币种黑名单'));

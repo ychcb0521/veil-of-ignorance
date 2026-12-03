@@ -17,7 +17,7 @@ vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
   }})})
 })}}));
 import { ensureCaptureBlacklistReady, loadFishAccountPreferences, onFishAccountPreferencesConfirmed, persistFishAccountPreference, useFishAccountSettings } from '../useFishAccountSettings';
-import { FISH_CAPTURE_BLACKLIST_KEY, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
+import { accountCaptureAllows, setCaptureBlacklistEnabled, FISH_CAPTURE_BLACKLIST_KEY, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
 import { __resetSimStateSyncForTests, hydrateSimState } from '@/lib/simStateSync';
 import { FISH_ACCOUNT_SETTINGS_KEY, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { readFishCards, readFishCombination } from '@/lib/fish/cards';
@@ -49,6 +49,29 @@ it('distinguishes an unavailable account list from a verified empty list and ret
   expect(cloud.writes).toBe(0);
   login('another-owner');
   await expect(ensureCaptureBlacklistReady('offline-owner')).rejects.toThrow('账号');
+});
+
+it('can skip an unavailable blacklist locally and requires a fresh confirmation after re-enabling', async () => {
+  login('switch-user');
+  const prefix = 'sim_switch-user_';
+  const source = {symbol:'BTCUSDT'};
+  const key = FISH_CAPTURE_BLACKLIST_KEY;
+  cloud.rows.set('switch-user' + key, {key,value:['BTC'],updated_at:new Date().toISOString()});
+  await ensureCaptureBlacklistReady('switch-user');
+  expect(accountCaptureAllows('switch-user',source)).toBe(false);
+  setCaptureBlacklistEnabled(prefix,false);
+  cloud.fail=true; cloud.reads.length=0;
+  await ensureCaptureBlacklistReady('switch-user');
+  expect(cloud.reads).toEqual([]);
+  expect(accountCaptureAllows('switch-user',source)).toBe(true);
+  expect(accountCaptureAllows('other-user',source)).toBe(false);
+  setCaptureBlacklistEnabled(prefix,true);
+  await expect(ensureCaptureBlacklistReady('switch-user')).rejects.toThrow();
+  expect(accountCaptureAllows('switch-user',{symbol:'ETHUSDT'})).toBe(false);
+  cloud.fail=false;
+  await ensureCaptureBlacklistReady('switch-user');
+  expect(accountCaptureAllows('switch-user',source)).toBe(false);
+  expect(accountCaptureAllows('switch-user',{symbol:'ETHUSDT'})).toBe(true);
 });
 
 it('restores the separate capture blacklist on a clean device and isolates accounts', async () => {
