@@ -9,10 +9,37 @@ import { emptyPreEntryThreeStage } from '@/lib/fish/preEntryThreeStage';
 import { notifyPersistedStateHydrated, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import type { TradeSignal } from '@/lib/signalLibrary';
 
+vi.mock('@/hooks/useFishAccountSettings', async original => ({
+  ...await original<typeof import('@/hooks/useFishAccountSettings')>(),
+  ensureCaptureBlacklistReady: async (owner: string) => {
+    const key = 'sim_' + owner + '_fish-capture-blacklist.v1';
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, '[]');
+  },
+}));
 vi.mock('@/lib/fish/preEntryPersistence', () => ({ readAutomaticPreEntryCheckpoint: vi.fn() }));
 afterEach(() => { vi.useRealTimers(); localStorage.clear(); vi.clearAllMocks(); });
 const T = Date.UTC(2026, 10, 12);
 const signal = (symbol: string): TradeSignal => ({ id: symbol, symbol, timeMs: T, timeLabel: '', fallbackZone: '' });
+
+it('rejects a relayed blacklist coin and rechecks queued coins before screening', async () => {
+  vi.useFakeTimers({now:T});
+  const owner = 'blocked-relay';
+  const key = 'sim_' + owner + '_fish-capture-blacklist.v1';
+  localStorage.setItem(key, '["PEPE"]');
+  const monitor = {ready:true,running:true,library:{rounds:[],records:[]},startAutomatic:vi.fn()};
+  const view = renderHook(() => useFishScreeningAutomation(owner,true,monitor as never,{config:{enabled:false}} as never));
+  await act(async () => {
+    await view.result.current.enqueueSaved({...signal('1000PEPEUSDT'),instantCapture:{at:T,page:'other',relayed:true}},T);
+  });
+  expect(view.result.current.pending).toBe(0);
+  await act(async () => { await view.result.current.enqueueSaved(signal('NEWUSDT'),T); });
+  expect(view.result.current.pending).toBe(1);
+  localStorage.setItem(key,'["PEPE","NEW"]');
+  monitor.running=false;
+  await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+  expect(view.result.current.pending).toBe(0);
+  expect(monitor.startAutomatic).not.toHaveBeenCalled();
+});
 
 it('queues a capture once, waits for a durable match, and retries only the unsent recipient after reload', async () => {
   vi.useFakeTimers({ now: T });

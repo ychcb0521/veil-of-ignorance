@@ -5,6 +5,13 @@ import {CBI2_DEF} from '@/lib/deepDig/features';
 import {compileFishProgram} from '@/lib/fish/algorithm';
 import {intervalMs} from '@/lib/deepRsa/marketData';
 import type {FishDataAdapter} from '@/lib/fish/adapters';
+vi.mock('@/hooks/useFishAccountSettings', async original => ({
+  ...await original<typeof import('@/hooks/useFishAccountSettings')>(),
+  ensureCaptureBlacklistReady: async (owner: string) => {
+    const key = 'sim_' + owner + '_fish-capture-blacklist.v1';
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, '[]');
+  },
+}));
 vi.mock('@/lib/simStateSync',()=>({queueSimStatePush:vi.fn()}));
 const sessions=vi.hoisted(()=>new Map());
 vi.mock('@/lib/fish/session',()=>({saveFishSession:vi.fn(async(owner,value)=>{if(value)sessions.set(owner,value);else sessions.delete(owner);}),loadFishSession:vi.fn(async(owner)=>sessions.get(owner)??null)}));
@@ -77,6 +84,7 @@ it('交集 / 并集的结果边扫边进「新鱼」，不等全部扫完',async
 });
 
 it('保留未勾选算法的结果；切换组合不取数，评分和删除跨组合保留',async()=>{
+ localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'round-owner'}}));
  const {result}=renderHook(()=>useFish('round-owner'));
  await act(async()=>{await result.current.start({algorithms:[{feature:def,algorithm:a},{feature:def,algorithm:b}],retainMembers:true,displayAlgorithmKeys:[keys[1]],combination:'and',anchorMs:cut,includeDuplicates:true});});
  const fresh=()=>result.current.signals.filter(s=>s.freshCatch);
@@ -92,6 +100,7 @@ it('保留未勾选算法的结果；切换组合不取数，评分和删除跨�
 });
 
 it('刷新恢复完整结果池，账号隔离；下轮开始替换结果池',async()=>{
+ localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'alice'}}));
  const view=renderHook(({owner})=>useFish(owner),{initialProps:{owner:'alice'}});
  await act(async()=>{await view.result.current.start({algorithms:[{feature:def,algorithm:a},{feature:def,algorithm:b}],retainMembers:true,displayAlgorithmKeys:[keys[1]],combination:'and',anchorMs:cut,includeDuplicates:true});});
  const fetched=candleRequests;view.unmount();
@@ -251,6 +260,7 @@ it('启动不等待旧鱼舱恢复；迟到的旧鱼入舱，正在捕捞的新�
  let recover!:(value:import('@/lib/fish/libraryStore').FishLibraryBackup)=>void;
  const load=vi.spyOn(store,'loadFishLibraryBackup').mockImplementationOnce(()=>new Promise(r=>{recover=r;}));
  let release!:()=>void;gate=new Promise<void>(r=>{release=r;});
+ localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'alice'}}));
  const {result}=renderHook(()=>useFish('alice'));let run!:Promise<void>;
  try {
   act(()=>{run=result.current.start({feature:def,algorithm:a,anchorMs:cut,includeDuplicates:true});});
@@ -268,6 +278,7 @@ it('切换账号后忽略上个账号迟到的鱼舱恢复',async()=>{
  const store=await import('@/lib/fish/libraryStore');
  let recover!:(value:import('@/lib/fish/libraryStore').FishLibraryBackup)=>void;
  const load=vi.spyOn(store,'loadFishLibraryBackup').mockImplementationOnce(()=>new Promise(r=>{recover=r;}));
+ localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'alice'}}));
  const view=renderHook(({owner})=>useFish(owner),{initialProps:{owner:'alice'}});
  try {
   view.rerender({owner:'bob'});await act(async()=>{});

@@ -54,16 +54,33 @@ export function importBlacklistFile(text: string, filename: string): string[] {
   return bases;
 }
 
+type CaptureSymbol = { symbol: string; binanceSymbol?: string | null; market?: string };
+
+/** Resolve the exchange symbol and Binance alias using the same rules as imported coins. */
+export function captureSymbolAllowed(source: CaptureSymbol, blocked: readonly string[]): boolean {
+  if (source.market === 'us_stock' || blocked.length === 0) return true;
+  return ![source.symbol, source.binanceSymbol].some(symbol =>
+    symbol && blocked.includes(fishBase(symbol.trim().normalize('NFKC').toUpperCase().replace(/(?:[-_/]?USDT(?:-SWAP)?)$/, ''))));
+}
+
+/** Only new entries use this guard. An unreadable account list must never authorize an entry. */
+export function accountCaptureAllows(owner: string | undefined, source: CaptureSymbol): boolean {
+  const raw = readPersistedStateRaw(getUserPrefix(owner ?? null) + FISH_CAPTURE_BLACKLIST_KEY);
+  if (owner && raw === null) return false;
+  try { return captureSymbolAllowed(source, decodeCaptureBlacklist(raw)); }
+  catch { return false; }
+}
+
 export function readCaptureBlacklist(prefix = getUserPrefix()): string[] {
   const raw = readPersistedStateRaw(prefix + FISH_CAPTURE_BLACKLIST_KEY);
   return decodeCaptureBlacklist(raw);
 }
 
 export function decodeCaptureBlacklist(raw: string | null): string[] {
-  if (!raw) return [];
+  if (raw === null) return [];
   try {
     const value: unknown = JSON.parse(raw);
-    if (Array.isArray(value) && value.every(base => typeof base === 'string')) return value;
+    if (Array.isArray(value) && value.every(base => typeof base === 'string')) return [...new Set(value.map(blacklistBase))];
   } catch { /* Report malformed storage to both the editor and the scanner. */ }
   throw new Error('已保存的捕捞黑名单格式无效，请重新导入');
 }

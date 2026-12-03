@@ -43,7 +43,8 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
     // Library directories and their immutable bodies travel through the same
     // private, no-store site gateway as other authenticated account reads.
     const keys=parsed.searchParams.get('key')??'';
-    const libraryRead=methodName==='GET' && /idb:(?:fish-(?:quality|mining-library|mining-deletions|library-browse)|pre-entry-(?:monitor|table-clears))/.test(keys);
+    const blacklistRead = parsed.searchParams.getAll('key').some(filter => filter === 'in.(fish-capture-blacklist.v1)' || filter === 'in.("fish-capture-blacklist.v1")');
+    const libraryRead=methodName==='GET' && (blacklistRead || /idb:(?:fish-(?:quality|mining-library|mining-deletions|library-browse)|pre-entry-(?:monitor|table-clears))/.test(keys));
     const instantHeaders = parsed.pathname === '/rest/v1/user_sim_state' ? new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)) : undefined;
     if (instantHeaders && (libraryRead || instantHeaders.has(INSTANT_CAMPAIGN_HEADER))) {
       const headers = instantHeaders;

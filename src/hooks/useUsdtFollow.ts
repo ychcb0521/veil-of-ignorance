@@ -1,4 +1,6 @@
 import type { UsdtOpenOrderChange, UsdtOpenOrderSnapshot } from '@/lib/fish/usdtOpenOrders';
+import { captureBlacklistIsCurrent, ensureCaptureBlacklistReady } from './useFishAccountSettings';
+import { accountCaptureAllows } from '@/lib/fish/captureBlacklist';
 import { recentMissedEntries } from '@/lib/fish/usdtMissedEntries';
 import { deviceRole } from '@/lib/fish/deviceRoles';
 import { watchMinuteBoundary } from '@/lib/fish/instantMinuteStream';
@@ -120,6 +122,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     let supportsGuardPlus = false;
     let supportsHandoff = false;
     let known = new Set<string>();
+    let awaitingFirstOrder = new Set<string>();
     let lastResponse = '';
     let connectedOnce = false;
     let legacyPaused = false;
@@ -135,11 +138,19 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       const command = pendingCommand?.kind ?? (connectedOnce ? 'sync' : 'status');
       const now=Date.now();
       const tradeSince = deviceRole(owner,'trade');
+      // A missing account read can postpone new entries without holding up existing stops or exits.
+      let needsBlacklist = false;
+      const allowsNew = (campaign: UsdtFollowCampaign) => {
+        if (captureBlacklistIsCurrent(owner)) return accountCaptureAllows(owner, campaign.frozenMonitor?.admission.record.sample.source ?? campaign.source);
+        needsBlacklist = true;
+        return false;
+      };
       const current = latest.current
-        .filter(row => known.has(row.id) || control.current.executionSafety === USDT_EXECUTION_SAFETY
+        .filter(row => known.has(row.id) ? !awaitingFirstOrder.has(row.id) || allowsNew(row) : control.current.executionSafety === USDT_EXECUTION_SAFETY
           && tradeSince >= 0 && row.liveEntry && row.liveEntry.capturedAt >= tradeSince
           && now - row.liveEntry.capturedAt <= USDT_ENTRY_MAX_AGE_MS
-          && row.admittedAt >= startedAt && now - row.admittedAt <= USDT_ENTRY_MAX_AGE_MS)
+          && row.admittedAt >= startedAt && now - row.admittedAt <= USDT_ENTRY_MAX_AGE_MS
+          && allowsNew(row))
         .flatMap(row => {
           const campaign = currentUsdtFollowCampaign(row, supportsGuardPlus, now);
           if (!campaign || campaign.liveEntry?.version === 2 && !supportsFeeMirror) return [];
@@ -148,6 +159,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           return [control.current.executionSafety === USDT_EXECUTION_SAFETY ? safe
             : { ...safe, actions: safe.actions.filter(action => action.action !== 'add') }];
         });
+      if (needsBlacklist) void ensureCaptureBlacklistReady(owner).catch(() => undefined);
       void (async () => {
         try {
           const target = command === 'sync' || pendingCommand?.revision !== undefined ? executionEndpoint : endpoint;
@@ -201,6 +213,10 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           if (supportsHandoff !== (payload.handoff?.protocol === 1)) pending = true;
           supportsHandoff = payload.handoff?.protocol === 1;
           known = new Set(payload.statuses.filter((row: UsdtFollowStatus) => !['ignored', 'closed'].includes(row.state)).map((row: UsdtFollowStatus) => row.id));
+          awaitingFirstOrder = new Set(payload.statuses.filter((row: UsdtFollowStatus) =>
+            (row.state === 'waiting' || row.state === 'blocked') && !row.orderId && !(row.quantity && row.quantity > 0)
+            && !row.executions?.some(execution => execution.side === 'BUY' && execution.fills.length)
+          ).map((row: UsdtFollowStatus) => row.id));
           if (commandPending.current === pendingCommand) commandPending.current = undefined;
           const wire = JSON.stringify(payload);
           if (wire !== lastResponse) {

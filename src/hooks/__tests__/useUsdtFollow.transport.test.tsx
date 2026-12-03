@@ -11,6 +11,10 @@ import { USDT_ENTRY_MAX_AGE_MS } from '@/lib/fish/usdtLiveEntry';
 import type { PreEntryRecord, PreEntryRound } from '@/lib/fish/preEntryMonitor';
 import type { FishCdaTracking } from '@/hooks/useFishCdaTracking';
 
+vi.mock('../useFishAccountSettings', () => ({
+  captureBlacklistIsCurrent: () => localStorage.getItem('sim_fixture_fish-capture-blacklist.v1') !== null,
+  ensureCaptureBlacklistReady: vi.fn(async () => {}),
+}));
 const pairing = vi.hoisted(() => 'a'.repeat(64));
 vi.mock('@/lib/fish/fishPreferencesDb', async original => ({ ...await original<typeof import('@/lib/fish/fishPreferencesDb')>(),
   readFishPreferences: vi.fn(async () => [pairing]) }));
@@ -34,6 +38,7 @@ function admission(capturedAt:number|undefined=T, admittedAt=T) {
 beforeEach(() => {
   vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(T);
   commands=[];known=[];
+  localStorage.setItem('sim_fixture_fish-capture-blacklist.v1', '[]');
   // jsdom lacks AbortSignal.any; transport is mocked, so the lifetime signal is sufficient here.
   vi.stubGlobal('AbortSignal',{any:(signals:AbortSignal[])=>signals[0],timeout:()=>new AbortController().signal});
   vi.stubGlobal('fetch',vi.fn(async (url:string,init:RequestInit) => {
@@ -77,8 +82,27 @@ it.each([19_000,120_001])('uses the original capture clock for direct admission 
   }
 });
 
+it.each(['["JTO/USDT"]',null])('blocks a fresh live campaign with list %s',async list => {
+  if (list === null) localStorage.removeItem('sim_fixture_fish-capture-blacklist.v1');
+  else localStorage.setItem('sim_fixture_fish-capture-blacklist.v1', list);
+  const {tracking}=admission();
+  renderHook(()=>useUsdtFollow('fixture',tracking));
+  await waitFor(()=>expect(sync().length).toBeGreaterThan(0));
+  expect(sync().every(command=>command.campaigns.length===0)).toBe(true);
+});
+
+it('also blocks a previously received signal still waiting for its first order', async () => {
+  localStorage.setItem('sim_fixture_fish-capture-blacklist.v1', '["JTO"]');
+  const {tracking,id}=admission();
+  known=[{id,symbol:'JTOUSDT',state:'waiting'}];
+  renderHook(()=>useUsdtFollow('fixture',tracking));
+  await waitFor(()=>expect(sync().length).toBeGreaterThan(0));
+  expect(sync().every(command=>command.campaigns.length===0)).toBe(true);
+});
+
 it('keeps synchronizing an executor-confirmed existing position without authorizing a new historical entry',async () => {
   const {tracking,id}=admission(undefined,T-180_000);tracking.admitted[0].round.liveCapturedAt=undefined;
+  localStorage.setItem('sim_fixture_fish-capture-blacklist.v1', '["JTO"]');
   known=[{id,symbol:'JTOUSDT',state:'tracking'}];renderHook(()=>useUsdtFollow('fixture',tracking));
   await waitFor(()=>expect(sync().some(command=>command.campaigns.length===1)).toBe(true));
   expect(sync().at(-1)?.campaigns[0]).toMatchObject({id});

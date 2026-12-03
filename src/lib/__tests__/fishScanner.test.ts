@@ -93,18 +93,18 @@ function market(symbols = ['BTCUSDT','AAAUSDT','BBBUSDT']) {
 const options = (found: TradeSignal[] = [], signal = new AbortController().signal) => ({ signal, onProgress: (_: FishProgress) => {}, onSignal: (s: TradeSignal) => found.push(s) });
 
 it('excludes blacklisted candidates before candle requests, retaining BTC as an algorithm reference', async () => {
-  const venue = market(['BTCUSDT', '1000PEPEUSDT', 'AAAUSDT']);
+  const venue = market(['BTCUSDT', '1000PEPEUSDT', 'GLMUSDT', '龙虾USDT', 'REUSDT', 'RENDERUSDT']);
   const scanner = new FishScanner(venue.fetcher, undefined, values);
   const found: TradeSignal[] = [];
-  const run = { ...options(found), blockedBases: ['BTC', 'PEPE'], threshold: 0.3 };
+  const run = { ...options(found), blockedBases: ['BTC', 'PEPE', 'GLM', '龙虾', 'RE'], threshold: 0.3 };
   expect(await scanner.estimateMarkets(run, run.signal)).toBe(1);
   const result = await scanner.scan(run);
   expect(result.status).toBe('complete');
   expect(result.total).toBe(1);
-  expect(found.map(hit => hit.symbol)).toEqual(['AAAUSDT']);
+  expect(found.map(hit => hit.symbol)).toEqual(['RENDERUSDT']);
   const symbols = venue.calls.map(url => url.searchParams.get('symbol'));
   expect(symbols).toContain('BTCUSDT');
-  expect(symbols).not.toContain('1000PEPEUSDT');
+  for (const blocked of ['1000PEPEUSDT', 'GLMUSDT', '龙虾USDT', 'REUSDT']) expect(symbols).not.toContain(blocked);
 });
 
 it.each(['single','combined','cancel'] as const)('keeps live capture in the same round across a Binance cooldown (%s)', async mode => {

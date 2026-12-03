@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const cloud = vi.hoisted(() => ({ rows: new Map<string, {key:string;value:unknown;updated_at:string}>(), fail: false, writes: 0 }));
+const cloud = vi.hoisted(() => ({ rows: new Map<string, {key:string;value:unknown;updated_at:string}>(), reads: [] as string[][], fail: false, writes: 0 }));
 vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
   upsert:async (row:{user_id:string;key:string;value:unknown;updated_at:string})=>{
     cloud.writes++;
@@ -10,7 +10,8 @@ vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
   select:()=>({not:()=>({eq:(_field:string,uid:string)=>{
     const result={data:[...cloud.rows.entries()].filter(([id])=>id.startsWith(uid)).map(([,row])=>row),error:null};
     return {then:(resolve:(r:unknown)=>void)=>Promise.resolve(result).then(resolve),in:(_key:string,keys:string[])=>{
-      const response=Promise.resolve({...result,data:result.data.filter(row=>keys.includes(row.key))});
+      cloud.reads.push(keys);
+      const response=Promise.resolve({...result,error:cloud.fail ? {message:'offline'} : null,data:result.data.filter(row=>keys.includes(row.key))});
       return Object.assign(response,{abortSignal:(signal:AbortSignal)=>signal.aborted?Promise.reject(signal.reason):response});
     }};
   }})})
@@ -25,16 +26,31 @@ import { resetFishAuto } from '@/lib/fish/autoScan';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick } from '@/lib/fish/downwardWick';
 const login=(id:string)=>localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id}}));
 const value:FishAccountSettings={version:1,cards:[{id:'first',featureId:'cbi2',enabled:true,pref:{statistic:'avg_CBI2_2',direction:'<',threshold:'0.987',constraints:[]}}],combination:'or',lookbackHours:24,downwardWick:{enabled:false,hours:12,atrMultiple:2},selection:{exchanges:['binance'],includeDuplicates:true},auto:{mode:'manual',hours:8}};
-beforeEach(()=>{localStorage.clear();__resetSimStateSyncForTests();cloud.rows.clear();cloud.fail=false;cloud.writes=0;login('A');});
+beforeEach(()=>{localStorage.clear();__resetSimStateSyncForTests();cloud.rows.clear();cloud.reads.length=0;cloud.fail=false;cloud.writes=0;login('A');});
 afterEach(()=>__resetSimStateSyncForTests());
 it('shares the first account read before scanning or merging an import on a new device', async () => {
   login('new-device');
   const key = FISH_CAPTURE_BLACKLIST_KEY;
   cloud.rows.set('new-device' + key, {key, value:['PEPE'], updated_at:new Date().toISOString()});
   await Promise.all([ensureCaptureBlacklistReady('new-device'), ensureCaptureBlacklistReady('new-device')]);
+  expect(cloud.reads).toEqual([[key]]);
   expect(readCaptureBlacklist()).toEqual(['PEPE']);
   expect(cloud.writes).toBe(0);
 });
+it('distinguishes an unavailable account list from a verified empty list and retries', async () => {
+  login('offline-owner');
+  cloud.fail=true;
+  await expect(ensureCaptureBlacklistReady('offline-owner')).rejects.toThrow('尚未读取');
+  const key = 'sim_offline-owner_' + FISH_CAPTURE_BLACKLIST_KEY;
+  expect(localStorage.getItem(key)).toBeNull();
+  cloud.fail=false;
+  await ensureCaptureBlacklistReady('offline-owner');
+  expect(localStorage.getItem(key)).toBe('[]');
+  expect(cloud.writes).toBe(0);
+  login('another-owner');
+  await expect(ensureCaptureBlacklistReady('offline-owner')).rejects.toThrow('账号');
+});
+
 it('restores the separate capture blacklist on a clean device and isolates accounts', async () => {
   await persistFishAccountPreference('A', FISH_CAPTURE_BLACKLIST_KEY, ['龙虾', '1INCH']);
   expect(cloud.rows.get('A' + FISH_CAPTURE_BLACKLIST_KEY)?.value).toEqual(['龙虾', '1INCH']);

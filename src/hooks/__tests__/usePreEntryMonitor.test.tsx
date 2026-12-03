@@ -1,6 +1,7 @@
 import { createInstantBalanceCalibration } from '@/lib/fish/instantBalanceCalibration';
 import * as campaigns from '@/lib/fish/instantCampaignStore';
 import * as checkpoints from '@/lib/fish/preEntryPersistence';
+vi.mock('../useFishAccountSettings', async original => ({...await original<typeof import('../useFishAccountSettings')>(), ensureCaptureBlacklistReady:vi.fn(async () => {})}));
 import * as admissions from '@/lib/fish/instantAdmission';
 import {collectFishQuality,qualityEntryIdentity} from '@/lib/fish/quality';
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -75,6 +76,7 @@ it.each(['recovered', 'failed'] as const)('keeps instant screening independent o
     task = options;
     await new Promise<void>(resolve => { endScan = resolve; });
   });
+  localStorage.setItem('sim_priority_fish-capture-blacklist.v1', '[]');
   const view = renderHook(({browse}) => usePreEntryMonitor('priority', browse, run, true), {initialProps:{browse:false}});
   try {
     await waitFor(() => expect(view.result.current.instantReady).toBe(true));
@@ -406,7 +408,8 @@ it('runs a checked working-table batch in an isolated draft without loading or w
 it.each([true,false])('admits without a screening run while respecting the position reservation (%s)', async available => {
   const reserve = vi.spyOn(admissions,'reserveInstantAdmission').mockResolvedValue(available);
   const run = vi.fn(), match = vi.fn();
-  const h = renderHook(()=>usePreEntryMonitor('direct-owner',true,run));
+  localStorage.setItem('sim_direct-owner_fish-capture-blacklist.v1', '[]');
+ const h = renderHook(()=>usePreEntryMonitor('direct-owner',true,run));
   try {
     await waitFor(()=>expect(h.result.current.ready).toBe(true));
     const captured=Date.now(), input=study();

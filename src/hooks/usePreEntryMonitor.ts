@@ -1,5 +1,7 @@
 import { signalDedupKey } from '@/lib/signalLibrary';
 import {readFishLibrary} from '@/lib/fish/libraryLoadQueue';
+import { ensureCaptureBlacklistReady } from './useFishAccountSettings';
+import { accountCaptureAllows } from '@/lib/fish/captureBlacklist';
 import { reserveInstantAdmission } from '@/lib/fish/instantAdmission';
 import { readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { freezeCalibratedLivePositionBudget } from '@/lib/fish/instantBalanceCalibration';
@@ -170,9 +172,11 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
   }, [owner, enabled, reload, commit, persistence, workspaceMode,isolatedWorkspace]);
 
   const persistAdmission = useCallback(async (record: PreEntryRecord, completed: PreEntryRound, reserve: boolean) => {
-    const occupied = reserve && completed.instantTrading && owner && !await reserveInstantAdmission(owner, record, completed);
-    const result = occupied
-      ? { ...record, status: 'unmatched' as const, matchedAt: undefined, detail: '该标的已有持仓，本次信号跳过开仓' } : record;
+    if (reserve && completed.instantTrading && owner) await ensureCaptureBlacklistReady(owner);
+    const excluded = reserve && completed.instantTrading && owner && !accountCaptureAllows(owner, record.sample.source);
+    const occupied = !excluded && reserve && completed.instantTrading && owner && !await reserveInstantAdmission(owner, record, completed);
+    const result = occupied || excluded
+      ? { ...record, status: 'unmatched' as const, matchedAt: undefined, detail: excluded ? '捕捞黑名单检查未通过，跳过开仓' : '该标的已有持仓，本次信号跳过开仓' } : record;
     await savePreEntryLibrary(owner, { version: 1, rounds: [completed], records: [result] }, true);
     return result;
   }, [owner]);

@@ -27,9 +27,10 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   }
 }
 
-const fishPreferenceKeys = [FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY];
+const fishPreferenceKeys = [FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
 const confirmedReads = new Set<(owner: string) => void>();
-let confirmedPreferenceOwner: string | undefined;
+const blacklistReads = new Map<string, Promise<void>>();
+const blacklistCheckedAt = new Map<string, number>();
 export function onFishAccountPreferencesConfirmed(listener: (owner: string) => void) {
   confirmedReads.add(listener);
   return () => { confirmedReads.delete(listener); };
@@ -39,9 +40,12 @@ async function hydrateFishPreferences(owner: string) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const result = await hydrateSimState(owner, fishPreferenceKeys, controller.signal);
+    // A large template read must not hold up the blacklist used for new signals.
+    const [result] = await Promise.all([
+      hydrateSimState(owner, fishPreferenceKeys, controller.signal),
+      ensureCaptureBlacklistReady(owner).catch(() => undefined),
+    ]);
     if (getUserId() !== owner || (result.status !== 'hydrated' && result.status !== 'empty')) return false;
-    confirmedPreferenceOwner = owner;
     for (const listener of confirmedReads) listener(owner);
     return true;
   }
@@ -58,10 +62,37 @@ export function loadFishAccountPreferences(owner: string) {
   void read.then(release, release);
   return read;
 }
+export function captureBlacklistIsCurrent(owner: string): boolean {
+  const last = blacklistCheckedAt.get(owner);
+  const age = last === undefined ? Infinity : Date.now() - last;
+  return getUserId() === owner && age >= 0 && age < 30_000
+    && readPersistedStateRaw(getUserPrefix(owner) + FISH_CAPTURE_BLACKLIST_KEY) !== null;
+}
+
 /** A new device may mount the capture panel before account hydration finishes. */
 export async function ensureCaptureBlacklistReady(owner: string) {
-  if (confirmedPreferenceOwner === owner || readPersistedStateRaw(getUserPrefix(owner) + FISH_CAPTURE_BLACKLIST_KEY) !== null) return;
-  if (!await loadFishAccountPreferences(owner)) throw new Error('尚未读取账号的捕捞黑名单，请联网后重试');
+  if (owner !== getUserId()) throw new Error('捕捞账号尚未就绪或已切换');
+  const key = getUserPrefix(owner) + FISH_CAPTURE_BLACKLIST_KEY;
+  if (captureBlacklistIsCurrent(owner)) return;
+  const pending = blacklistReads.get(owner);
+  if (pending) return pending;
+  const read = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    const result = await hydrateSimState(owner, [FISH_CAPTURE_BLACKLIST_KEY], controller.signal).finally(() => clearTimeout(timer));
+    if (owner !== getUserId()) throw new Error('捕捞账号已切换');
+    if (result.status === 'empty' && readPersistedStateRaw(key) === null) {
+      writePersistedStateRaw(key, '[]', {source:'remote', updatedAt:Date.now()});
+      notifyPersistedStateHydrated(key);
+    }
+    if ((result.status !== 'hydrated' && result.status !== 'empty') || readPersistedStateRaw(key) === null) {
+      throw new Error('尚未读取账号的捕捞黑名单，请联网后重试');
+    }
+    blacklistCheckedAt.set(owner, Date.now());
+  };
+  const task = read().finally(() => blacklistReads.delete(owner));
+  blacklistReads.set(owner, task);
+  return task;
 }
 export function useFishAccountSettings(refreshOnFocus = false) {
   const userId = getUserId(), prefix = getUserPrefix();

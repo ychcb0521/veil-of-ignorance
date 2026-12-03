@@ -2,6 +2,13 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
+vi.mock('@/hooks/useFishAccountSettings', async original => ({
+  ...await original<typeof import('@/hooks/useFishAccountSettings')>(),
+  ensureCaptureBlacklistReady: async (owner: string) => {
+    const key = 'sim_' + owner + '_fish-capture-blacklist.v1';
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, '[]');
+  },
+}));
 vi.mock('@/lib/simStateSync', () => ({ queueSimStatePush: vi.fn() }));
 vi.mock('@/lib/fish/session', () => ({ saveFishSession: vi.fn(async () => {}), loadFishSession: vi.fn(async () => null) }));
 const runHitRate = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
@@ -49,6 +56,17 @@ it('mines without counting as busy, yields to a capture, and the capture runs on
   expect(calls[0].aborted()).toBe(true);
   expect(result.current.signals.some(s => s.symbol === 'XUSDT' && s.freshCatch)).toBe(true); // 捕捞结果照常进新鱼
 });
+it('excludes a blocked result from new catches and continuous mining even when an adapter emits it', async () => {
+  const onNewFish = vi.fn();
+  localStorage.setItem('sim_anon_' + FISH_CAPTURE_BLACKLIST_KEY, '["X/USDT"]');
+  const {result} = renderHook(() => useFish(undefined, {onNewFish}));
+  await act(() => result.current.start({}, true));
+  await act(async () => { expect(await result.current.mine({})).toEqual([]); });
+  expect(calls.map(call => call.blockedBases)).toEqual([['X'], ['X']]);
+  expect(onNewFish).not.toHaveBeenCalled();
+  expect(result.current.signals).toHaveLength(0);
+});
+
 it('returns the anchor hits without touching the fish list, and refuses to start while a capture is running', async () => {
   const { result } = renderHook(() => useFish(undefined));
   vi.useFakeTimers();
@@ -106,13 +124,16 @@ it('aborts an old mining owner on unmount so a remounted control never waits beh
 
 it('never reuses mining decisions after switching accounts', async () => {
   vi.useFakeTimers();
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'account-a'}}));
   const h = renderHook(({ owner }) => useFish(owner), { initialProps: { owner: 'account-a' } });
   let pending!: Promise<unknown>;
   act(() => { pending = h.result.current.mine({ anchorMs: 123 }).catch(e => e); });
+  await act(async () => { await Promise.resolve(); });
   const previous = calls.at(-1)!.checkpoint;
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'account-b'}}));
   act(() => { h.rerender({ owner: 'account-b' }); });
   expect(await pending).toMatchObject({ name: 'AbortError' });
-  await act(async () => { const next = h.result.current.mine({ anchorMs: 123 }).catch(e => e); h.result.current.stopMining(); await next; });
+  await act(async () => { const next = h.result.current.mine({ anchorMs: 123 }).catch(e => e); await Promise.resolve(); h.result.current.stopMining(); await next; });
   expect(calls.at(-1)!.checkpoint).not.toBe(previous);
   vi.useRealTimers();
 });

@@ -1,4 +1,4 @@
-import { readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
+import { accountCaptureAllows, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { ensureCaptureBlacklistReady } from './useFishAccountSettings';
 import {loadFishSession,saveFishSession} from '@/lib/fish/session';
@@ -182,34 +182,34 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     // 持续挖掘让路：先打断这一档，等取数器空出来（这一档之后原地重扫）
     if (mineController.current) { mineController.current.abort(); await minePromise.current?.catch(() => undefined); if (controller.current || hitRateBusy.current) return; }
     if (deviceRole(ownerRef.current,'capture') < 0) return;
-    // Move the previous round immediately. Background persistence must never gate market scanning.
-    const at = Date.now();
-    recoveryArchiveBefore.current ??= at;
-    const archived = collapseVisibleFish(archiveFishForNextRound(signalsRef.current, at));
-    if (archived !== signalsRef.current) {
-      signalsRef.current = archived; setSignals(archived);
-      saveFishSignals(archived, ownerRef.current ?? null);
-    }
-    ++generation.current;roundRef.current=null;setHasRound(false);setRoundPlans(null);edits.current.clear();void saveFishSession(ownerRef.current,null).catch(()=>{});
-    writesRef.current = emptyWrites(); roundRef.current = null;
-    captureWindow.current={anchorMs:settings.anchorMs,lookbackHours:settings.lookbackHours};
-    const starting={...initialFishProgress(),anchorMs:settings.anchorMs??null,lookbackHours:settings.lookbackHours};progressRef.current=starting;setProgress(starting);
-    scanner.current ??= pageScanner ??= new FishScanner();
-    combinationRef.current = settings.combination ?? 'and'; liveRef.current = null;
     const mine = new AbortController(); controller.current = mine;
     const owner = ownerRef.current;
     const scanStarted = performance.now();
     const knownSignals = new Set(signalsRef.current.map(signalDedupKey));
     const valid = () => controller.current === mine && ownerRef.current === owner;
     try {
-      if (owner && getUserId()) {
-        if (owner !== getUserId()) throw new Error('捕捞账号已切换');
+      if ((owner ?? null) !== getUserId()) throw new Error('捕捞账号已切换');
+      if (owner) {
         await ensureCaptureBlacklistReady(owner);
         if (!valid()) return;
-        mine.signal.throwIfAborted();
+        if (mine.signal.aborted) throw new DOMException('捕捞已中断', 'AbortError');
         if (owner !== getUserId()) throw new Error('捕捞账号已切换');
       }
       const blockedBases = readCaptureBlacklist(getUserPrefix(owner ?? null));
+      // Move the previous round immediately. Background persistence must never gate market scanning.
+      const at = Date.now();
+      recoveryArchiveBefore.current ??= at;
+      const archived = collapseVisibleFish(archiveFishForNextRound(signalsRef.current, at));
+      if (archived !== signalsRef.current) {
+        signalsRef.current = archived; setSignals(archived);
+        saveFishSignals(archived, ownerRef.current ?? null);
+      }
+      ++generation.current;roundRef.current=null;setHasRound(false);setRoundPlans(null);edits.current.clear();void saveFishSession(ownerRef.current,null).catch(()=>{});
+      writesRef.current = emptyWrites(); roundRef.current = null;
+      captureWindow.current={anchorMs:settings.anchorMs,lookbackHours:settings.lookbackHours};
+      const starting={...initialFishProgress(),anchorMs:settings.anchorMs??null,lookbackHours:settings.lookbackHours};progressRef.current=starting;setProgress(starting);
+      scanner.current ??= pageScanner ??= new FishScanner();
+      combinationRef.current = settings.combination ?? 'and'; liveRef.current = null;
       return await scanner.current.scan({ ...settings, blockedBases, signal: mine.signal, resumeOnRateLimit: liveCapture, combinationRef,
         onLiveRound: round => { if (valid()) liveRef.current = { round, keys: settings.displayAlgorithmKeys }; },
         onProgress: progress => {
@@ -223,7 +223,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
           reportProgress?.(value);
         },
         onSignal: signal => {
-          if (valid() && !mine.signal.aborted && fishSignalInRoundWindow(signal, captureWindow.current ?? undefined)) {
+          if (valid() && !mine.signal.aborted && accountCaptureAllows(owner, signal) && fishSignalInRoundWindow(signal, captureWindow.current ?? undefined)) {
             const key = fishDedupKey(signal);
             const detectedAt = liveCapture && settings.anchorMs == null ? Date.now() : undefined;
             const next = applyCatch(signalsRef.current, signal, writesRef.current, detectedAt);
@@ -258,7 +258,11 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   }, [startWithProgress]);
   const estimate=useCallback(async(settings:FishScanSettings,signal:AbortSignal)=>{
     scanner.current??=pageScanner??=new FishScanner();
-    return typeof scanner.current.estimateMarkets==='function'?scanner.current.estimateMarkets(settings,signal):null;
+    const owner = ownerRef.current;
+    if ((owner ?? null) !== getUserId()) return null;
+    if (owner) await ensureCaptureBlacklistReady(owner);
+    if (signal.aborted || owner !== ownerRef.current) return null;
+    return typeof scanner.current.estimateMarkets==='function'?scanner.current.estimateMarkets({...settings, blockedBases:readCaptureBlacklist(getUserPrefix(owner ?? null))},signal):null;
   },[]);
   const suggest=useCallback(async(options:import('@/lib/fish/suggestions').FishSuggestionOptions)=>{
     if (hitRateBusy.current) throw new Error('漏报测试进行中，请在测试结束后再试');
@@ -293,13 +297,33 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const sc = (scanner.current ??= pageScanner ??= new FishScanner());
     if (controller.current || mineController.current || hitRateBusy.current || sc.isBusy()) throw new Error('取数器正忙');
     const mine = new AbortController(); mineController.current = mine;
-    const checkpointKey = JSON.stringify([ownerRef.current, roundId, settings]);
-    if (miningCheckpoint.current?.key !== checkpointKey) miningCheckpoint.current = { key: checkpointKey, results: new Map() };
-    const checkpoint = miningCheckpoint.current;
-    const found: TradeSignal[] = [];
-    const run = sc.scan({ ...settings, saveSummary: false, checkpoint: checkpoint.results, signal: mine.signal, onProgress: p => onProgress?.(p), onSignal: s => { found.push(s); } });
+    const owner = ownerRef.current;
+    const scan = async () => {
+      if ((owner ?? null) !== getUserId()) throw new Error('捕捞账号已切换');
+      if (owner) {
+        await ensureCaptureBlacklistReady(owner);
+        if (mine.signal.aborted) throw new DOMException('捕捞已中断', 'AbortError');
+      }
+      const blockedBases = readCaptureBlacklist(getUserPrefix(owner ?? null));
+      const checkpointKey = JSON.stringify([owner, roundId, settings, blockedBases]);
+      if (miningCheckpoint.current?.key !== checkpointKey) miningCheckpoint.current = { key: checkpointKey, results: new Map() };
+      const checkpoint = miningCheckpoint.current;
+      const found: TradeSignal[] = [];
+      const result = await sc.scan({
+        ...settings, blockedBases, saveSummary: false, checkpoint: checkpoint.results, signal: mine.signal,
+        onProgress: p => onProgress?.(p), onSignal: source => { found.push(source); },
+      });
+      if (mine.signal.aborted) throw new DOMException('已让路给捕捞', 'AbortError');
+      const venues = Object.values(result.venues ?? {});
+      if (result.status === 'aborted' || venues.some(v => v.status === 'aborted')) {
+        throw new Error(result.error || venues.map(v => v.error).filter(Boolean).join('；') || '这一档没扫完');
+      }
+      if (miningCheckpoint.current === checkpoint) miningCheckpoint.current = null;
+      return found.filter(source => owner === ownerRef.current && accountCaptureAllows(owner, source));
+    };
+    const run = scan();
     minePromise.current = run;
-    try { const result = await run; if (mine.signal.aborted) throw new DOMException('已让路给捕捞', 'AbortError'); if (result.status === 'aborted' || Object.values(result.venues??{}).some(v=>v.status==='aborted')) throw new Error(result.error || Object.values(result.venues??{}).map(v=>v.error).filter(Boolean).join('；') || '这一档没扫完'); if (miningCheckpoint.current === checkpoint) miningCheckpoint.current = null; return found; }
+    try { return await run; }
     finally { if (mineController.current === mine) { mineController.current = null; minePromise.current = null; } }
   }, []);
   const stopMining = useCallback(() => mineController.current?.abort(), []);
@@ -345,7 +369,8 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     // 【用户要求】2026-10-21「鱼那里的数据只要没删除，就一直要保存，不能轻易删除」：换口径时这一轮捕到、新口径不要的鱼不再丢掉，
     // 移进「鱼」留着（以前是直接从列表拿掉）；只有用户手动删除才会删
     let list = signalsRef.current.map(s => undoRoundCatch(s, undo));
-    const writes = emptyWrites(), { signals: combined, counts } = combineFishRound(selected, mode);
+    const writes = emptyWrites(), { signals, counts } = combineFishRound(selected, mode);
+    const combined = signals.filter(s => accountCaptureAllows(ownerRef.current, s));
     for (const raw of combined) { const edit=edits.current.get(fishDedupKey(raw));if(edit?.deleted)continue;const signal=edit?.signal?{...raw,quality:edit.signal.quality}:raw; const next = applyCatch(list, signal, writes); if (next) list = next; }
     writesRef.current = writes; roundRef.current = { ...round, mode,keys:[...algorithmKeys] };
     list=collapseVisibleFish(reconcile(list));
@@ -371,7 +396,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const undo = writesRef.current;
     let list = signalsRef.current.map(s => undoRoundCatch(s, undo));
     const writes = emptyWrites();
-    const combined = combineFishRound(picked, mode).signals;
+    const combined = combineFishRound(picked, mode).signals.filter(s => accountCaptureAllows(ownerRef.current, s));
     for (const raw of combined) { if (edits.current.get(fishDedupKey(raw))?.deleted) continue; const next = applyCatch(list, raw, writes); if (next) list = next; }
     writesRef.current = writes;
     list = collapseVisibleFish(reconcile(list));
@@ -387,9 +412,9 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
    */
   const unionFish = useCallback((): TradeSignal[] => {
     const r = roundRef.current;
-    if (!r) return signalsRef.current.filter(s => s.freshCatch);
+    if (!r) return signalsRef.current.filter(s => s.freshCatch && accountCaptureAllows(ownerRef.current, s));
     const picked = (r.keys[0] !== 'pending' && selectFishRound(r.data, r.keys)) || r.data;
-    const list = combineFishRound(picked, 'or').signals.filter(s => !edits.current.get(fishDedupKey(s))?.deleted);
+    const list = combineFishRound(picked, 'or').signals.filter(s => !edits.current.get(fishDedupKey(s))?.deleted && accountCaptureAllows(ownerRef.current, s));
     return collapseVisibleFish(applyFishTombstones(list, loadFishTombstones()));
   }, []);
   /**

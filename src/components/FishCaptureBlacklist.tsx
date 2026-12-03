@@ -67,14 +67,14 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
         if (!written) throw new Error('本机暂未确认保存，请保留页面并重试');
       }
       setDraft(null);
-      setStatus('已保存 ' + next.length + ' 个币种，下轮捕捞生效。');
+      setStatus('已保存 ' + next.length + ' 个币种。');
     } catch (cause) { setError(cause instanceof Error ? cause.message : '保存失败，请重试'); }
     finally { setBusy(false); }
   }
   return <details className="rounded-md border border-border/60 p-3">
     <summary className="cursor-pointer font-medium">币种黑名单 <span className="text-muted-foreground">（{saved.length}）</span></summary>
     <fieldset disabled={locked || busy} className="mt-2 space-y-2">
-      <p className="text-muted-foreground">手动和自动捕捞按币种跨交易所排除。可粘贴币名或 USDT 交易对，也可导入 TXT、CSV。多列 CSV 需含币种列。</p>
+      <p className="text-muted-foreground">捕捞、持续挖掘和即时交易接收新信号时，按币种跨交易所排除。可粘贴币名或 USDT 交易对，也可导入 TXT、CSV。多列 CSV 需含币种列。</p>
       <label className="block">黑名单币种
         <textarea rows={5} value={text} onChange={event => edit(event.target.value)} placeholder={'BTCUSDT\n龙虾USDT'}
           className="mt-1 block w-full rounded-md border border-border bg-background p-2 font-mono" />

@@ -11,7 +11,8 @@ import { isScreeningJob, readLocalScreeningQueue, readLocalScreeningValue, readS
 import type { QualityGroup } from '@/lib/fish/quality';
 import { validatePreEntryThreeStage } from '@/lib/fish/preEntryThreeStage';
 import { freezeSavedPlans, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
-import { persistFishAccountPreference } from './useFishAccountSettings';
+import { accountCaptureAllows } from '@/lib/fish/captureBlacklist';
+import { ensureCaptureBlacklistReady, persistFishAccountPreference } from './useFishAccountSettings';
 import { readAutomaticPreEntryCheckpoint } from '@/lib/fish/preEntryPersistence';
 import type { AutomaticScreeningMatch } from './usePreEntryMonitor';
 import type { FishQualityState } from './useFishQuality';
@@ -139,6 +140,8 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       optionalScreening:true, settings, instantTrading: true,
       ...(liveCapturedAt !== undefined ? { liveCapturedAt } : {}) };
     const add = async () => {
+      await ensureCaptureBlacklistReady(owner);
+      if (currentQueue.current !== queue || !accountCaptureAllows(owner, source)) return true;
       for (const key of [legacyKey,instantKey]) {
         const pending = queue.pendingWrites.get(key);
         if (pending) return queue.tails.get(key) ?? persist(key,pending);
@@ -146,7 +149,9 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       }
       const prior = typeof indexedDB === 'undefined' ? [] : await Promise.all([readScreeningValue(legacyKey), readScreeningValue(instantKey)]);
       if (prior.some(Boolean) || queue.entries.has(instantKey)) return true;
-      return save(job);
+      const durable = await save(job);
+      if (durable) window.dispatchEvent(new CustomEvent(prefix + 'enqueued', {detail:job.key}));
+      return durable;
     };
     const lock = navigator.locks;
     const added = lock ? lock.request(instantKey + ':enqueue', add).catch(add) : add();
@@ -223,6 +228,8 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       if (!event.key) void hydrate();
       else if (screeningQueueJobKey(prefix, event.key)) void refreshKey(event.key);
     };
+    const onEnqueued = (event: Event) => { void refreshKey((event as CustomEvent<string>).detail); };
+    window.addEventListener(prefix + 'enqueued', onEnqueued);
     window.addEventListener('storage', refresh);
     const readJob = async (key: string) => {
       const stored = await readScreeningValue(key);
@@ -335,6 +342,9 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
         const active = current.current.monitor;
         if (!current.current.ready || !job || !canScreen(job) || job.matched || !resumeJobs.has(job.key) && job.nextCheckAt > Date.now() || !active?.startAutomatic
           || (active.automaticRunning ?? active.running) || current.current.paused || lifetime.signal.aborted) return;
+        await ensureCaptureBlacklistReady(owner);
+        if (lifetime.signal.aborted) return;
+        if (!accountCaptureAllows(owner, job.source)) return save(job, true);
         // Persist the next attempt before starting, so a reload can safely resume the same frozen round.
         const settings = jobSettings(job);
         resumeJobs.delete(job.key);
@@ -388,6 +398,7 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       lifetime.abort();
       wake.current = undefined;
       clearTimeout(timer);
+      window.removeEventListener(prefix + 'enqueued', onEnqueued);
       window.removeEventListener('storage', refresh);
       window.removeEventListener('online', refreshAndPoll);
       window.removeEventListener('focus', refreshAndPoll);

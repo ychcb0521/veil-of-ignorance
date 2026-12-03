@@ -19,6 +19,15 @@ it('preserves server rejection responses and does not impose the auth timeout on
  const database=new Response('[]'),dbFetcher=vi.fn<typeof fetch>(async()=>database);
  expect(await createAuthFetch(dbFetcher)('https://example.supabase.co/rest/v1/profiles')).toBe(database);
 });
+it('reads the isolated blacklist through the site gateway and retries a failed gateway on the direct route', async () => {
+ const origin='https://veil-of-ignorance-ten.vercel.app';
+ const url='https://elynuzxnvjzypjgzkemc.supabase.co/rest/v1/user_sim_state?key=not.like.idb%3A*&key=in.(fish-capture-blacklist.v1)';
+ const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null,{status:503})).mockResolvedValueOnce(Response.json([{value:['RE']}]));
+ const reply=await createAuthFetch(fetcher,1000,origin)(url);
+ expect(await reply.json()).toEqual([{value:['RE']}]);
+ expect(fetcher.mock.calls.map(([target])=>String(target))).toEqual([origin+'/instant-campaign-api'+new URL(url).search,url]);
+});
+
 it('ends SDK steps that never settle and clears timers after success',async()=>{
  vi.useFakeTimers();const request=boundedAuthAction(()=>new Promise(()=>{}),100),assertion=expect(request).rejects.toBeInstanceOf(AuthActionTimeout);
  await vi.advanceTimersByTimeAsync(100);await assertion;
