@@ -273,19 +273,23 @@ export class FishScanner {
     });
   }
 
+  whenLiveIdle<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
+    return this.pool.whenLiveIdle(signal, run);
+  }
+
   async trackInstantMonitor(sample: QualitySample, monitor: InstantMonitorSettings, buyAt: number,
     target: number, signal: AbortSignal, previous?: QualityResult, exchangeAt?: number, position?: import('./fish/instantPositionSettings').InstantPositionSettings) {
-    return this.instant(signal, async signal => {
+    const read = async (signal: AbortSignal) => {
       const { symbol } = sample.source;
       const { now, load, marketEnd, marketStart } = await this.qualityMarket([symbol], signal);
       const end = Math.min(target, await marketEnd?.(symbol) ?? now);
       const start = monitor.plan.initialization ? await marketStart?.(symbol) : undefined;
       const closedMinute = Math.floor(now / 60_000) * 60_000;
-      if (end === closedMinute) {
+      if (!sample.exitAudit && end === closedMinute) {
         const positionKey = JSON.stringify([sample.source.exchange ?? 'binance', sample.source.market, symbol, sample.id, buyAt, monitor.plan.initialization, start]);
         load.liveAdditionVeto = this.liveVetoCache.poll(positionKey, closedMinute, signal);
       }
-      if ((sample.source.exchange ?? 'binance') === 'binance' && !isTuringCupSymbol(symbol)
+      if (!sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance' && !isTuringCupSymbol(symbol)
         && (!sample.binanceEntry || previous?.followBasis) && end === closedMinute && end % 300_000 === 0) {
         let opening: Promise<number | undefined> | undefined;
         load.currentMinuteOpen = at => {
@@ -306,7 +310,8 @@ export class FishScanner {
         };
       }
       return evaluateInstantMonitor(instantMonitorSample(sample, buyAt), monitor, end, load, signal, previous, start,exchangeAt??Date.now(),position);
-    }, true);
+    };
+    return sample.exitAudit ? read(signal) : this.instant(signal, read, true);
   }
 
   async openInstantPosition(input: InstantPositionInput, signal: AbortSignal) {

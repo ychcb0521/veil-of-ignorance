@@ -90,9 +90,22 @@ export class FishRequestPool {
   private ordinary: (() => void)[] = [];
   private liveSignals = new Map<AbortSignal, boolean>();
 
+  private idleRead?: AbortController;
   constructor(private reserveForLive = false) {}
 
+  /** A strategy audit never takes a live slot. A new live task cancels its public-data reads. */
+  async whenLiveIdle<T>(signal: AbortSignal, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.liveSignals.size || this.idleRead) throw new DOMException('即时交易优先', 'AbortError');
+    const task = new AbortController();
+    this.idleRead = task;
+    const cancel = () => task.abort();
+    if (signal.aborted) cancel(); else signal.addEventListener('abort', cancel, {once:true});
+    try { check(task.signal); return await read(task.signal); }
+    finally { signal.removeEventListener('abort', cancel); this.idleRead = undefined; }
+  }
+
   prioritize(signal: AbortSignal) {
+    this.idleRead?.abort();
     this.liveSignals.set(signal, true);
     return () => { this.liveSignals.delete(signal); this.dispatch(); };
   }

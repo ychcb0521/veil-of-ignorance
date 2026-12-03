@@ -1,3 +1,4 @@
+import { useUsdtExitAudit } from '@/hooks/useUsdtExitAudit';
 import { registerInstantHoldingCheck } from '@/lib/fish/instantAdmission';
 import {QualityTemplateNamesContext} from './QualityTemplateNamesContext';
 import {qualityTemplateNames} from '@/lib/fish/qualityTemplateNames';
@@ -30,7 +31,7 @@ type InstantPositionsView = Pick<ReturnType<typeof useFishCdaTracking>, 'monitor
   history?: ReturnType<typeof useInstantCampaigns>['history'];
   usdtFollow?: ReturnType<typeof useUsdtFollow>;
   balanceCalibration?: ReturnType<typeof useInstantBalanceCalibration>;
-  usdtLive?: ReturnType<typeof useUsdtLiveTrading> & { management?: ReturnType<typeof useBinanceManualMonitor> };
+  usdtLive?: ReturnType<typeof useUsdtLiveTrading> & { management?: ReturnType<typeof useBinanceManualMonitor>; exitAudit?: string };
   manage?: ReturnType<typeof useFishCdaTracking>['managePosition'];
 };
 export const InstantPositionsContext = createContext<InstantPositionsView | null>(null);
@@ -99,6 +100,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   const tradingDevice = useFishDeviceRole(owner,'trade');
   const automatic = useFishScreeningAutomation(owner, tradingDevice.enabled && (automaticReady || fastReady), executionMonitor, notify,
     preferenceStatus === 'ready' && !!instantPosition.settings && (!usdtFollow.paired || balanceCalibration.ready), preferenceStatus === 'ready');
+  const exitAudit = useUsdtExitAudit(usdtFollow, automatic.pending > 0 && !automatic.paused, tradingDevice.enabled);
   const relay = useFishDeviceRelay(owner,automatic.enqueueSaved,!!(usdtFollow.connected && usdtFollow.handoff?.authorized && !usdtFollow.paused && balanceCalibration.ready && preferenceStatus === 'ready' && !automatic.paused && (automaticReady || fastReady)));
   let waitingReason = automatic.waitingReason;
   if (!automaticReady && automatic.pending && !automatic.paused) {
@@ -134,7 +136,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   const templates=state.study.planTemplates??state.templateCatalog;
   const names=useMemo(()=>({owner,resolver:qualityTemplateNames({planTemplates:templates})}),[owner,templates]);
   return <FishQualityContext.Provider value={{ state: { ...state, requestStudyArchive: () => {activate();state.requestStudyArchive();}, requestScreeningArchive: screeningRequested?undefined:() => setScreeningRequested(true), instantPreferenceStatus:preferenceStatus, retryInstantPreferences:()=>setPreferenceAttempt(n=>n+1), automaticScreening, instantMonitor, instantPosition, cdaTracking: { ...cdaTracking, campaignIssue } }, sources, activate, enqueue: automaticScreening.enqueue, notify:{...notify,tradeMailIssue} }}>
-    <QualityTemplateNamesContext.Provider value={names}><InstantPositionsContext.Provider value={{ positions, history, monitorResults: cdaTracking.monitorResults, mirrorFills: cdaTracking.mirrorFills, manualPositions: cdaTracking.manualPositions, usdtFollow, balanceCalibration, usdtLive: { ...usdtLive, management }, manage: cdaTracking.managePosition }}>{children}</InstantPositionsContext.Provider></QualityTemplateNamesContext.Provider>
+    <QualityTemplateNamesContext.Provider value={names}><InstantPositionsContext.Provider value={{ positions, history, monitorResults: cdaTracking.monitorResults, mirrorFills: cdaTracking.mirrorFills, manualPositions: cdaTracking.manualPositions, usdtFollow, balanceCalibration, usdtLive: { ...usdtLive, management, exitAudit }, manage: cdaTracking.managePosition }}>{children}</InstantPositionsContext.Provider></QualityTemplateNamesContext.Provider>
     {(state.running || state.filterRunning || state.postExit?.running || state.preEntry?.running) && location.pathname !== '/' && <div role="status" className="fixed bottom-4 right-4 z-50 space-y-1 rounded-lg border border-border bg-card px-3 py-2 text-xs shadow-lg">
       {state.preEntry?.running && <div>买前筛选后台运行中 · {state.preEntry.progress?.done ?? 0}/{state.preEntry.progress?.total ?? 0}</div>}
       {state.filterRunning && <div>过滤后台运行中 · {state.filterProgress?.done ?? 0}/{state.filterProgress?.total ?? 0}</div>}

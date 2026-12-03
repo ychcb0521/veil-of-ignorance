@@ -1,4 +1,6 @@
-import {expect,it} from 'vitest';
+import {expect,it,vi} from 'vitest';
+import { auditUsdtExits } from '../usdtExitAudit';
+import type {BinanceManualState} from '../binanceManualMonitor';
 import {evaluateQualitySample,qualityResultKey,type QualityGroup,type QualitySample,type QualityResult} from '../quality';
 import {makeQualityBuyFilter,makeQualityHoldingVeto,holdingVetoDraft,parseHoldingVetoDraft} from '../qualityFilters';
 import {holdingVetoIdentity,validateHoldingVeto} from '../qualityVeto';
@@ -122,4 +124,46 @@ it('real positions count reconciled mirror fills only, never a price touch or an
  expect(immediate.pendingExit?.cause?.kind).toBe(KIND);expect(instantMonitorExitDue(immediate)).toBe(true);
  const proposal={at:T+50*M,price:100,notional:100,quantity:1,scanFrom:T,reading:1,threshold:0,direction:'>' as const,metric:'raw',label:'尚未成交加仓',barOpenTime:T+50*M};
  expect(binanceManualAdvance(positionFixture(),prior,{...r,additionFills:[proposal]})?.decision?.kind).toBe('close');
+});
+
+it('recovers a disconnected exit with the frozen real position, ignoring an unfilled mirror touch', async () => {
+ const position=positionFixture(), now=T+62*M+1000;
+ const status={id:'campaign',symbol:'TESTUSDT',state:'blocked' as const,quantity:1,issue:'fetch failed'};
+ const state:BinanceManualState={observedAt:now,positions:[{position,status}]};
+ const follow={statuses:[status],readManualMonitor:vi.fn().mockResolvedValue(state),advanceManualMonitor:vi.fn().mockResolvedValue({ok:true})};
+ const snapshot={observedAt:now,positions:[{symbol:'TESTUSDT',positionSide:'LONG' as const,direction:'long' as const,
+   quantity:'1',entryPrice:'100',markPrice:'101',unrealizedPnl:'1',updatedAt:T}]};
+ const evaluate:Parameters<typeof auditUsdtExits>[2]=async(s,monitor,_buy,end,sig,base,clock)=>
+   evaluateInstantMonitor(s,monitor,end,loader(t=>t===T+10*M?bar(t,100,104,99,101):bar(t)),sig,base,undefined,clock);
+ const run=()=>auditUsdtExits(follow,snapshot,evaluate,signal,()=>true);
+ expect((await run()).summary).toContain('等待币安成交确认');
+ expect(follow.advanceManualMonitor).toHaveBeenCalledTimes(1);
+ const [,rev,checkpoint,decision]=follow.advanceManualMonitor.mock.calls[0];
+ expect(rev).toBe(position.revision);expect(checkpoint.mirrorFill).toBeUndefined();
+ expect(decision).toMatchObject({kind:'close', action:{id:'managed-1',at:T+60*M}});
+ follow.advanceManualMonitor.mockClear();
+ follow.readManualMonitor.mockResolvedValueOnce(state).mockResolvedValueOnce({...state,positions:[{status,position:{...position,revision:2}}]});
+ expect((await run()).retry).toBe(true);
+ snapshot.positions[0].quantity='2';
+ expect((await run()).summary).toContain('余仓待核对');
+ snapshot.positions[0].quantity='1';position.pending=decision;
+ expect((await run()).summary).toContain('原委托');
+ expect(follow.advanceManualMonitor).not.toHaveBeenCalled();
+});
+
+it('replays past an eligible but unfilled addition without changing the confirmed position or template', async () => {
+ const position=positionFixture();
+ const original=plan();
+ const condition=makeQualityBuyFilter('price:raw','>',1,true,[definition]);
+ position.monitor.plan=freezeQualityPlan({...original,mirrorTakeProfit:undefined,addition:{
+   enabled:true,source:'custom',stricterPct:0,conditions:[condition],amountMode:'fixed',amountUsdt:30}});
+ const frozen=JSON.stringify(position.monitor.plan);
+ const realSample={...sample,enteredAt:T,binanceEntry:{version:BINANCE_MANUAL_MONITOR_VERSION,orderId:'2',price:100,quantity:1}};
+ const read=(audit:boolean)=>evaluateInstantMonitor({...realSample,...(audit?{exitAudit:true as const}:{})},position.monitor,T+62*M,loader(),signal);
+ const normal=await read(false), checked=await read(true);
+ expect(normal.additionFill,normal.reason).toBeDefined();
+ expect(checked.additionFill,checked.reason).toBeUndefined();
+ expect(checked.status,checked.reason).toBe('closed');
+ expect(instantMonitorSale(checked).at).toBe(T+60*M);
+ expect(JSON.stringify(position.monitor.plan)).toBe(frozen);
 });

@@ -252,6 +252,9 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
               {follow.paired || follow.connected ? followStatus : '未配对'}
             </span>
           </div>
+          {live?.exitAudit && <p role="status" className="px-2.5 py-2 text-xs text-muted-foreground">
+            策略执行检查（每 30 分钟） · {live.exitAudit}
+          </p>}
           {follow.connected && (follow.paused || !verifiedExecutor) && <p role="status" className="px-2.5 py-2 leading-5 text-muted-foreground">
             {follow.paused ? '开仓和加仓已暂停，已有仓位继续减仓和平仓。' : '请更新本机执行端。开仓和加仓暂缓，已有仓位可继续减仓和平仓。'}
           </p>}

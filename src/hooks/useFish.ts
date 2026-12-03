@@ -80,6 +80,11 @@ export async function readPageScreenedCda(tasks: readonly ScreenedCdaTask[], sna
   await pageScanner.trackScreenedCda(tasks, snapshot, target, signal, onRead);
 }
 
+export function whenPageTradingIdle<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
+  pageScanner ??= new FishScanner();
+  return pageScanner.whenLiveIdle(signal, run);
+}
+
 export async function readPageInstantMonitor(...args: Parameters<FishScanner['trackInstantMonitor']>) {
   pageScanner ??= new FishScanner();
   return pageScanner.trackInstantMonitor(...args);

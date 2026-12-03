@@ -54,3 +54,19 @@ it('keeps concurrent holdings prioritized independently and relays caller cancel
   parent.abort(); await cancelled;
   expect(pool.isPrioritized(tasks[1].signal)).toBe(false);
 });
+
+it('defers the audit during live work and cancels an idle audit as soon as a live task arrives', async () => {
+  const pool = new FishRequestPool(true), signal = new AbortController().signal;
+  const release = pool.prioritize(signal), work = vi.fn();
+  await expect(pool.whenLiveIdle(signal, work)).rejects.toMatchObject({name:'AbortError'});
+  expect(work).not.toHaveBeenCalled();
+  release();
+  const read = pool.whenLiveIdle(signal, idle => new Promise<void>((_,reject) => {
+    expect(pool.isPrioritized(idle)).toBe(false);
+    idle.addEventListener('abort',()=>reject(new DOMException('取消','AbortError')));
+  }));
+  const done = pool.prioritize(signal);
+  await expect(read).rejects.toMatchObject({name:'AbortError'});
+  done();
+  await expect(pool.whenLiveIdle(signal, async () => 'ok')).resolves.toBe('ok');
+});

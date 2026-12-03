@@ -283,6 +283,11 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     if(!Array.isArray(result.positions)||!Number.isSafeInteger(result.observedAt)) throw Error('币安持仓回报无效');
     return result;
   },[readMirror]);
+  const readAuditPositions = useCallback(async (signal: AbortSignal) => {
+    const result = await readMirror<UsdtMirrorSnapshot>({command:'positions'},signal,15000);
+    if (!Array.isArray(result.positions) || !Number.isSafeInteger(result.observedAt)) throw Error('币安持仓回报无效');
+    return result;
+  },[readMirror]);
   const readPositionHistory=useCallback(async (position:UsdtMirrorPosition,signal:AbortSignal) => {
     const result=await readMirror<UsdtMirrorHistory>({command:'position-history',symbol:position.symbol,positionSide:position.positionSide,
       revision:usdtMirrorRevision(position)},signal,60000);
@@ -375,6 +380,6 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     return rows;
   }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing, data.handoff?.authorized]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
-  return { ...data, entryReports, missedEntries, owner, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readOpenOrders, changeOpenOrder, readPositions, readPositionHistory, readCampaigns,
+  return { ...data, entryReports, missedEntries, owner, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }
