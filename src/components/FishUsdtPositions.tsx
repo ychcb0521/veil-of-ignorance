@@ -5,12 +5,12 @@ import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import type { useUsdtLiveTrading } from '@/hooks/useUsdtLiveTrading';
 import { manualPositionAnchor, type useBinanceManualMonitor } from '@/hooks/useBinanceManualMonitor';
 import { formatUTC8 } from '@/lib/timeFormat';
-import { usdtMirrorKey, usdtMirrorRevision, usdtPositionDecimal, usdtPositionQuantityUnit, usdtPositionValue, usdtSettlementAsset, type UsdtMirrorHistory, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
+import { usdtAmountText, usdtMirrorKey, usdtMirrorRevision, usdtPositionDecimal, usdtPositionQuantityUnit, usdtPositionValue, usdtSettlementAsset, type UsdtMirrorHistory, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
 import { fishSubHeading } from './FishSection';
 import { binanceManualId } from '@/lib/fish/binanceManualMonitor';
 import type { InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
 import { InstantMonitorSwitchDialog, type InstantMonitorSwitchTarget } from './InstantMonitorSwitchDialog';
-import { findUsdtCampaignFollow } from '@/lib/fish/usdtLiveCampaign';
+import { confirmedUsdtPositionMirrorFills, findUsdtCampaignFollow, usdtLiveCampaignId } from '@/lib/fish/usdtLiveCampaign';
 import type { UsdtFollowStatus } from '@/lib/fish/usdtFollow';
 
 const time = (at:number) => formatUTC8(at)+'.'+String(at%1000).padStart(3,'0');
@@ -49,8 +49,11 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
       const pnl = Number(position.unrealizedPnl);
       const update = live.management?.switchMonitor;
       const updateFollow = live.management?.switchFollow;
-      const followed = opening && position.direction === 'long' ? findUsdtCampaignFollow({ symbol: position.symbol, fills: [opening] },
-        followStatuses.filter(status => !!status.followMonitorTemplateId)) : undefined;
+      const linked = opening && position.direction === 'long' ? findUsdtCampaignFollow({ symbol: position.symbol, fills: [opening] }, followStatuses) : undefined;
+      const followed = linked?.followMonitorTemplateId ? linked : undefined;
+      const manualId = opening && usdtLiveCampaignId({ ...position, fills: [opening] });
+      const mirrorFills = confirmedUsdtPositionMirrorFills(evidence, linked ?? managed?.status ?? followStatuses.find(status => status.id === manualId));
+      const mirrorPnl = [...mirrorFills.values()].reduce((sum, realized) => sum + realized, 0);
       const templateId = followed?.followMonitorTemplateId;
       const followTemplate = monitorTemplates?.find(template => template.id === templateId);
       const side = position.positionSide;
@@ -64,7 +67,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
       const anchor = managed?.position.anchor ?? manualPositionAnchor(live, position, followStatuses);
       const select = live.management?.select;
       const detached = anchor && live.management?.mappingOnly?.find(row => row.id === binanceManualId(anchor));
-      return <PositionDetails key={usdtMirrorKey(position)} evidence={evidence} asset={asset} unit={unit}>
+      return <PositionDetails key={usdtMirrorKey(position)} evidence={evidence} mirrorFills={mirrorFills} asset={asset} unit={unit}>
         <summary className="cursor-pointer list-none rounded-md px-2 py-1.5 hover:bg-muted/50 focus-visible:outline focus-visible:outline-1 [&::-webkit-details-marker]:hidden">
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1.5">
@@ -74,7 +77,8 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
             </span>
             <span title="币安持仓数量 × 当前标记价" className="font-mono text-[11px] font-semibold">名义仓位 {usdtPositionValue(position.quantity,position.markPrice)} {asset}</span>
             <span className="font-mono">数量 {usdtPositionDecimal(position.quantity)} {unit}</span>
-            <span className="font-mono text-muted-foreground">未实现 <span className={pnl > 0 ? 'text-[var(--chart-profit)]' : pnl < 0 ? 'text-[var(--chart-loss)]' : ''}>{pnl > 0 ? '+' : ''}{pnl===0?'0':usdtPositionDecimal(position.unrealizedPnl)} {asset}</span></span>
+            <span className="font-mono text-muted-foreground">余仓浮动盈亏 <span className={pnl > 0 ? 'text-[var(--chart-profit)]' : pnl < 0 ? 'text-[var(--chart-loss)]' : ''}>{pnl > 0 ? '+' : ''}{pnl===0?'0':usdtPositionDecimal(position.unrealizedPnl)} {asset}</span></span>
+            {mirrorFills.size > 0 && <span title="按已与执行器账本核对的币安镜像成交汇总" className="font-mono">镜像减仓已实现 {mirrorPnl > 0 ? '+' : ''}{usdtAmountText(mirrorPnl)} {asset}（手续费前）</span>}
             {followed ? <span className="font-medium text-primary">系统跟单</span> : managed && <span className={managed.status.state === 'blocked' ? 'text-destructive' : 'font-medium text-primary'}>
               {managed.status.state === 'blocked' ? '托管待核对' : managed.position.pending ? '等待成交回报' : '策略托管中'}
             </span>}
@@ -116,15 +120,17 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
   </div>;
 }
 
-function PositionDetails({children,evidence,asset,unit}:{children:ReactNode;evidence?:UsdtMirrorHistory;asset:string;unit:string}) {
+type PositionFillProps = { evidence?: UsdtMirrorHistory; mirrorFills: ReadonlyMap<string, number>; asset: string; unit: string };
+
+function PositionDetails({children,...fillProps}:PositionFillProps & {children:ReactNode}) {
   const [open,setOpen]=useState(false);
   return <details className="group rounded-md border border-border/60" onToggle={event=>setOpen(event.currentTarget.open)}>
     {children}
-    {open&&<PositionFills evidence={evidence} asset={asset} unit={unit}/>}
+    {open&&<PositionFills {...fillProps}/>}
   </details>;
 }
 
-function PositionFills({evidence,asset,unit}:{evidence?:UsdtMirrorHistory;asset:string;unit:string}) {
+function PositionFills({evidence,mirrorFills,asset,unit}:PositionFillProps) {
   const [count,setCount]=useState(100);
   if(!evidence||!evidence.fills.length)return <p className="px-3 py-2 text-muted-foreground">{evidence?.issue??'正在核对实际成交…'}</p>;
   const openOrder = evidence.fills[0]?.orderId;
@@ -132,7 +138,7 @@ function PositionFills({evidence,asset,unit}:{evidence?:UsdtMirrorHistory;asset:
     <table className="w-full whitespace-nowrap text-left text-[10px]">
       <thead className="sticky top-0 bg-muted"><tr>{['实际成交时间','动作','方向','成交价','仓位数量（'+unit+'）','成交金额（'+asset+'）'].map(label=><th scope="col" className="px-3 py-1" key={label}>{label}</th>)}</tr></thead>
       <tbody>{evidence.fills.slice(0,count).map(fill=><tr key={fill.id} className="border-t font-mono">
-        <td className="px-3 py-1">{time(fill.at)}</td><td className="px-3 py-1">{actionNames[fill.action==='add'&&fill.orderId===openOrder?'open':fill.action]}</td>
+        <td className="px-3 py-1">{time(fill.at)}</td><td className="px-3 py-1">{mirrorFills.has(fill.id) ? '镜像减仓' : actionNames[fill.action==='add'&&fill.orderId===openOrder?'open':fill.action]}</td>
         <td className="px-3 py-1">{fill.side==='BUY'?'买':'卖'}</td><td className="px-3 py-1">{fill.price}</td>
         <td className="px-3 py-1">{usdtPositionDecimal(fill.positionQuantity)}</td>
         <td className="px-3 py-1">{usdtPositionValue(fill.positionQuantity,fill.price)}</td>

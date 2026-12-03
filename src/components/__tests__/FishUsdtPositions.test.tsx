@@ -5,7 +5,7 @@ import { InstantPositionsContext } from '@/contexts/FishQualityContext';
 import { useUsdtLiveTrading } from '@/hooks/useUsdtLiveTrading';
 import { manualPositionAnchor } from '@/hooks/useBinanceManualMonitor';
 import { usdtMirrorRevision } from '@/lib/fish/usdtPositionMirror';
-import { FishUsdtPositions } from '../FishUsdtPositions';
+import { FishUsdtPositions, UsdtPositionRows } from '../FishUsdtPositions';
 import { PositionPanel } from '../PositionPanel';
 import { TradingDeskActionPanel, type DeskMode } from '../TradingDeskActionPanel';
 import type { PositionChartPreview } from '../PositionMarketPreview';
@@ -18,6 +18,31 @@ vi.mock('@/contexts/TradingContext', () => ({ useTradingContext: () => ({ tradin
 const at=Date.parse('2026-11-15T19:28:42.697+08:00');
 const position:UsdtMirrorPosition={symbol:'BEATUSDT',positionSide:'LONG',direction:'long',
   quantity:'100.000',entryPrice:'0.0822712',markPrice:'0.08236000',unrealizedPnl:'0.00888000',updatedAt:at};
+
+it('shows floating P&L separately and labels only ledger-confirmed Binance mirror fills', async () => {
+  const opening = {id:'10',orderId:'100',side:'BUY',action:'open',price:'1',quantity:'5',positionQuantity:'5',at} as const;
+  const sold = { ...opening,id:'11',orderId:'101',side:'SELL',action:'reduce',at:at+1000 } as const;
+  const history = {openedAt:at,fills:[opening,sold,{...sold,id:'12'},{...sold,id:'13',orderId:'102'}]};
+  const live = {snapshot:{observedAt:at,positions:[position]},histories:new Map([[usdtMirrorRevision(position),history]])};
+  const receipt = {id:'10',at,price:1,quantity:5,realized:0,commission:0,commissionAsset:'USDT'};
+  const entry = {actionId:'open',orderId:'100',side:'BUY',fills:[receipt]} as const;
+  const exit = {actionId:'mirror:2',orderId:'101',side:'SELL',fills:[
+    {...receipt,id:'11',realized:2.5},{...receipt,id:'13',realized:10}
+  ]} as const;
+  const status = {market:position.symbol,executions:[entry,exit]};
+  const rows = (statuses:unknown[]) => <UsdtPositionRows live={live as never} followStatuses={statuses as never}/>;
+  const view = render(rows([status]));
+  expect(screen.getByText('余仓浮动盈亏')).toHaveTextContent('+0.00888 USDT');
+  expect(screen.getByText('镜像减仓已实现 +2.5 USDT（手续费前）')).toBeVisible();
+  fireEvent.click(screen.getByText(position.symbol));
+  expect(await screen.findByRole('cell',{name:'镜像减仓'})).toBeVisible();
+  expect(screen.getAllByRole('cell',{name:'减仓'})).toHaveLength(2);
+  for (const executions of [[entry,{...exit,fills:[]}],[entry,{...exit,actionId:'manual-reduction'}],[{...entry,orderId:'999'},exit]]) {
+    view.rerender(rows([{...status,executions}]));
+    expect(screen.queryByText(/镜像减仓已实现/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('cell',{name:'镜像减仓'})).not.toBeInTheDocument();
+  }
+});
 
 it('shows and clears real exchange positions in both views with one shared read of each opening', async () => {
   let positions: UsdtMirrorPosition[] = [];

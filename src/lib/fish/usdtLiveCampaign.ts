@@ -1,4 +1,4 @@
-import type { UsdtMirrorFill, UsdtMirrorSide } from './usdtPositionMirror';
+import type { UsdtMirrorFill, UsdtMirrorHistory, UsdtMirrorSide } from './usdtPositionMirror';
 import type { UsdtFollowStatus } from './usdtFollow';
 import type { BinanceManualPosition } from './binanceManualMonitor';
 
@@ -50,6 +50,20 @@ export function findUsdtCampaignFollow(campaign: Pick<UsdtLiveCampaign, 'symbol'
 }
 
 export const isUsdtMirrorAction = (action?: string) => /^mirror(?::\d+)?$/.test(action ?? '');
+
+export function confirmedUsdtPositionMirrorFills(history?: UsdtMirrorHistory, status?: UsdtFollowStatus) {
+  const confirmed = new Map<string, number>();
+  if (!history?.openedAt || history.issue || !status?.executions) return confirmed;
+  const reductions = new Map(history.fills.filter(fill => fill.action === 'reduce' && fill.side === 'SELL')
+    .map(fill => [fill.id, fill.orderId]));
+  for (const order of status.executions) {
+    if (order.side !== 'SELL' || !isUsdtMirrorAction(order.actionId)) continue;
+    for (const fill of order.fills) {
+      if (reductions.get(fill.id) === order.orderId) confirmed.set(fill.id, fill.realized);
+    }
+  }
+  return confirmed;
+}
 
 /** A Binance order can have multiple fills. Attribute it only after matching an actual fill ID. */
 export function withUsdtOrderActions(campaign: UsdtLiveCampaign, statuses: readonly UsdtFollowStatus[]): UsdtLiveCampaign {
