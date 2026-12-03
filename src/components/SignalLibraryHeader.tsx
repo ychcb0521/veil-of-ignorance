@@ -52,7 +52,7 @@ export function SignalLibraryHeader({ sortKey, sortDir, onSort, showMatch = fals
       : <span>市场</span>}
     <SortHeader label="评分" active={sortKey === 'quality'} dir={sortDir} onClick={() => onSort('quality')} />
     {showMatch ? <span>匹配</span> : showProcess ? <span>捕捞过程</span> : <span aria-hidden />}<span aria-hidden /><span aria-hidden /><span aria-hidden />
-    {showBtcPhase && <span>场外周期</span>}
+    {showBtcPhase && <span>{showEntryPeriod ? '进场周期' : '场外周期'}</span>}
   </div>;
 }
 

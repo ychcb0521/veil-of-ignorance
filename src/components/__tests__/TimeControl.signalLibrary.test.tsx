@@ -72,6 +72,21 @@ describe('信号库展开面板', () => {
     expect(phase('ACEUSDT')).toBe('进场期');
     expect(phase('AAVEUSDT')).toBe('退场期');
   });
+  it('进场期信号库按每条记录的开始时间显示同期 BTC 进场周期', () => {
+    const signals = SIGNALS.slice(1).map((signal, i) => ({
+      ...signal, symbol: i === 0 ? 'BTC' : signal.symbol,
+      entryPeriod: { market: 'crypto', mark: '进1', ...(i === 0 ? { endTimeMs: SIGNALS[3].timeMs } : {}) },
+    }));
+    localStorage.setItem('sim_anon_entry_period_signals_v1', JSON.stringify(signals));
+    renderControl();
+    openLibrary('进场期信号库');
+    const panel = within(screen.getByTestId('entry-period-signal-library-panel'));
+    expect(panel.getByTestId('signal-library-header').lastElementChild).toHaveTextContent('进场周期');
+    const phases = Object.fromEntries(panel.getAllByTestId('signal-library-row').map(row => [
+      within(row).getByText(/^(BTC|A50USDT|AAVEUSDT)$/).textContent, row.lastElementChild?.textContent,
+    ]));
+    expect(phases).toEqual({ A50USDT: '—', BTC: '进场期', AAVEUSDT: '退场期' });
+  });
   it.each([
     ['进场期信号库', 'entry-period-signal-library-panel'],
     ['潜力区信号库', 'signal-library-panel'],

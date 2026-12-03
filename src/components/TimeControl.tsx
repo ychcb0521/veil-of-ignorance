@@ -177,6 +177,7 @@ export function TimeControl({
   const [library, setLibrary] = useState<SignalLibraryKind>('library');
   const turing = library === 'turing';
   const entryPeriod = library === 'entry-period';
+  const showBtcPhase = library === 'library' || entryPeriod;
   const entryLibraryOpen = signalLibOpen && entryPeriod;
   // 【用户要求】从鱼质量点进交易战役再返回：自动展开「渔」，鱼质量回到原来的位置（见 lib/fish/qualityReturn）
   const [fishOpen, setFishOpen] = useState(() => armQualityReturn(Date.now(),user?.id));
@@ -1063,11 +1064,11 @@ export function TimeControl({
                 </div>}
                 <div className="overflow-x-auto rounded border border-border/60"><div className="min-w-[900px]">
                 {/* 表头：与行共用同一套列宽，四列各有名分，不再靠位置猜 */}
-                <SignalLibraryHeader showBtcPhase={library === 'library'} showMatch={!entryPeriod} showEntryPeriod={entryPeriod} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                <SignalLibraryHeader showBtcPhase={showBtcPhase} showMatch={!entryPeriod} showEntryPeriod={entryPeriod} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
                 {/* 列表整块 memo 化 + 窗口化：它既不该跟着时钟重渲染，
                     也不该为了 791 条信号一次铺出两万多个节点。 */}
                 <SignalLibraryList
-                  showBtcPhase={library === 'library'}
+                  showBtcPhase={showBtcPhase}
                   matches={entryPeriod ? undefined : signalMatches}
                   rows={sortedFiltered}
                   tradedDayIndex={tradedDayIndex}
