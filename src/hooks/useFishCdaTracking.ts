@@ -1,9 +1,12 @@
+import { auditSimulatedPosition, validSimulatedWatch, type SimulatedWatch, type SimulatedAuditCommand } from '@/lib/fish/simulatedExitAudit';
+import { EXIT_AUDIT_PERIOD } from '@/lib/fish/usdtExitAudit';
+import { whenPageTradingIdle } from './useFish';
 import { timelyCaptureConfirmation } from '@/lib/fish/usdtLiveEntry';
 import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct } from '@/lib/fish/qualityStaticDrawdownSell';
 import { watchInstantMinuteStreams } from '@/lib/fish/instantMinuteStream';
 import { toast } from 'sonner';
 import { instantMonitorSale, instantMonitorExitDue } from '@/lib/fish/instantMonitorExecution';
-import type { QualityResult } from '@/lib/fish/quality';
+import { qualityResultKey, type QualityResult } from '@/lib/fish/quality';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FishSnapshot } from '@/lib/fish/algorithm';
 import { fishEmailQuotaRetryAt, fishNotifyMissing } from '@/lib/fish/notify';
@@ -13,13 +16,13 @@ import { freezeScreenedCda, SCREENED_CDA_STEP, SCREENED_CDA_GUARD_RULE, SCREENED
 import { readFishPreferences, readFishPreferenceEntries, updateFishPreference, writeFishPreference, writeFishPreferences } from '@/lib/fish/fishPreferencesDb';
 import { markPageInstantPosition, readPageInstantCampaignCandles, readPageInstantMonitor, readPageScreenedCda } from './useFish';
 import { screenedFishMailLock } from './useFishScreeningAutomation';
-import { instantManualCheckpointKey, instantMonitorCheckpointKey, SCREENED_POSITION_KEY } from '@/lib/fish/instantPositionProgress';
-import { instantCampaignInput, instantPositionDisplay, instantPositionInput, instantPositionValuation, type InstantPositionFill, type InstantPositionInput } from '@/lib/fish/instantCampaign';
+import { simulatedExitCheckpointKey, instantManualCheckpointKey, instantMonitorCheckpointKey, SCREENED_POSITION_KEY } from '@/lib/fish/instantPositionProgress';
+import { instantOpeningNotional, instantCampaignInput, instantPositionDisplay, instantPositionInput, instantPositionValuation, type InstantPositionFill, type InstantPositionInput } from '@/lib/fish/instantCampaign';
 import { instantMonitorSample, instantMonitorSize } from '@/lib/fish/instantMonitorExecution';
 import type { InstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { rebaseInstantMonitor } from '@/lib/fish/instantMonitorSwitch';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
-import { publishInstantCampaigns, saveInstantCampaignInput } from '@/lib/fish/instantCampaignStore';
+import { readOpenInstantPositions, publishInstantCampaigns, saveInstantCampaignInput } from '@/lib/fish/instantCampaignStore';
 import { qualityAdditionFills } from '@/lib/fish/qualityAddition';
 import { INSTANT_MANUAL_EXECUTION, INSTANT_MANUAL_MINUTE, applyInstantManualFill, cancelInstantProtection, instantManualTrigger, validateInstantManualLevels, type InstantManualAction, type InstantManualExecution } from '@/lib/fish/instantManualExecution';
 import { readInstantPositionQuote } from '@/lib/fish/instantPositionQuote';
@@ -53,7 +56,9 @@ function awaitingSimulatedExit(checkpoint?: Checkpoint) {
     && instantMonitorExitDue(result);
 }
 
+export interface SimAuditControl {enabled:boolean; busy:boolean; watchIds?:readonly string[]; native?:SimulatedAuditCommand}
 export interface FishCdaTracking {
+  simulatedAudit?: string;
   enabled: boolean;
   active: number;
   awaitingMail: number;
@@ -84,7 +89,8 @@ function initialCursor(record: PreEntryRecord, enabledAt: number) {
 
 /** Opt-in watches are owned by the authenticated app, regardless of the open panel. */
 export function useFishCdaTracking(owner: string | undefined, library: PreEntryLibrary | undefined, ready: boolean,
-  notify: ReturnType<typeof useFishNotify>, autoPositions = false): FishCdaTracking {
+  notify: ReturnType<typeof useFishNotify>, autoPositions = false, auditControl?: {current:SimAuditControl}): FishCdaTracking {
+  const [simulatedAudit, setSimulatedAudit] = useState('');
   const configKey = owner ? SCREENED_POSITION_KEY + encodeURIComponent(owner) : '';
   const jobPrefix = configKey + ':';
   const [settings, setSettings] = useState<Settings>();
@@ -100,8 +106,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
   const [refreshVersion, refreshCheckpoints] = useState(0);
   const checkpoints = useRef(new Map<string, Checkpoint>());
   const readCheckpoints = useCallback(async (keys: string[]) => {
-    const rows = await readFishPreferences<Checkpoint>([...keys, ...keys.map(instantManualCheckpointKey), ...keys.map(instantMonitorCheckpointKey)]);
-    return keys.map((key, index) => rows[2 * keys.length + index] ?? rows[keys.length + index] ?? rows[index] ?? readLocal<Checkpoint>(key));
+    const rows = await readFishPreferences<Checkpoint>([...keys, ...keys.map(instantManualCheckpointKey), ...keys.map(instantMonitorCheckpointKey), ...keys.map(simulatedExitCheckpointKey)]);
+    return keys.map((key, index) => rows[3 * keys.length + index] ?? rows[2 * keys.length + index] ?? rows[keys.length + index] ?? rows[index] ?? readLocal<Checkpoint>(key));
   }, []);
   const changes = useRef<BroadcastChannel>();
   const setEnabled = useCallback(async (enabled: boolean) => {
@@ -190,13 +196,14 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     if (!owner || typeof indexedDB === 'undefined') return;
     let active = true;
     void (async () => {
-      const [stored, overridden, switched] = await Promise.all([
+      const [stored, overridden, switched, simulated] = await Promise.all([
         readFishPreferenceEntries<Checkpoint>(jobPrefix, saved => !!saved?.alert),
         readFishPreferenceEntries<Checkpoint>(instantManualCheckpointKey(jobPrefix)),
         readFishPreferenceEntries<Checkpoint>(instantMonitorCheckpointKey(jobPrefix)),
+        readFishPreferenceEntries<Checkpoint>(simulatedExitCheckpointKey(jobPrefix)),
       ]);
       const sales = new Map(stored.filter(([, saved]) => validScreenedSale(saved.alert)));
-      const overrides = new Map([...overridden, ...switched]);
+      const overrides = new Map([...overridden, ...switched, ...simulated]);
       for (const [suffix, saved] of overrides) {
         if (validScreenedSale(saved.alert)) sales.set(suffix, saved);
         else sales.delete(suffix);
@@ -282,8 +289,16 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     const save = async (record: PreEntryRecord, value: Checkpoint) => {
       const key = keyOf(record);
       const switched = !!value.monitorResult?.instantMonitorSwitches;
-      const storageKey = switched ? instantMonitorCheckpointKey(key) : value.manual ? instantManualCheckpointKey(key) : key;
-      if (value.alert && value.monitorResult) {
+      const simulated = !!value.monitorResult?.simulatedExitAudit;
+      const storageKey = simulated ? simulatedExitCheckpointKey(key) : switched ? instantMonitorCheckpointKey(key) : value.manual ? instantManualCheckpointKey(key) : key;
+      if (simulated && value.alert && !checkpoints.current.get(key)?.monitorResult?.simulatedExitAudit) {
+        // Older tabs see a stopped watch without a sell instruction or a live campaign.
+        const stopped:Checkpoint = {after:value.after,alert:{at:value.alert.at},delivered:true};
+        await writeFishPreferences([[storageKey,value],[key,stopped],[instantMonitorCheckpointKey(key),stopped],[instantManualCheckpointKey(key),stopped]]);
+        if (readLocal<Checkpoint>(key)) {
+          try {localStorage.setItem(key,JSON.stringify(stopped));} catch { /* IndexedDB remains authoritative. */ }
+        }
+      } else if (value.alert && value.monitorResult) {
         // Mail delivery and simulated settlement use separate locks. Keep both receipts.
         value = await updateFishPreference<Checkpoint>(storageKey, stored => {
           if (!stored?.alert || stored.alert.at !== value.alert!.at) return value;
@@ -296,7 +311,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       }
       checkpoints.current.set(key, value);
       // Keep receipts visible to a concurrently open 630 page using a legacy watch.
-      if (!value.manual && !switched && readLocal<Settings>(configKey)) {
+      if (!simulated && !value.manual && !switched && readLocal<Settings>(configKey)) {
         try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* IndexedDB is the durable source. */ }
       }
       setRevision(revision => revision + 1);
@@ -348,9 +363,24 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     const pendingLiveEntry = ({ record, round }: ScreenedFishAdmission) =>
       autoPositions && !!round.instantTrading && round.liveCapturedAt === record.sample.source.instantCapture?.at &&
       timelyCaptureConfirmation(round.liveCapturedAt ?? 0, Date.now()) && !read(record)?.monitorResult?.entryStopPreparedAt;
+    const watchFor = ({record,round}: ScreenedFishAdmission): SimulatedWatch | undefined => {
+      const saved=read(record), base=saved?.monitorResult;
+      if (!base || saved?.manual || saved?.alert || !round.instantMonitor) return;
+      const watch={id:record.id,sample:record.sample,monitor:base.instantMonitorSwitches?.at(-1)?.to ?? round.instantMonitor,
+        position:round.instantPosition,buyAt:record.matchedAt!,base};
+      return validSimulatedWatch(watch) ? watch : undefined;
+    };
+    const onlineKey=configKey+':simulated-reconnected';
+    let reconnectedThrough=readLocal<number>(onlineKey) ?? 0;
+    const failedThrough=new Map<string,number>();
+    const missedThrough=(w:SimulatedWatch)=>Math.max(reconnectedThrough,failedThrough.get(w.id) ?? 0);
+    const missed = (w:SimulatedWatch, target:number) =>
+      target - w.base.endTime! >= 2*60000 || Math.min(target,missedThrough(w)) > w.base.endTime!;
     const eligible = (entry: ScreenedFishAdmission, target: number) => {
       const checkpoint = read(entry.record);
       if ((checkpoint?.alert && !awaitingSimulatedExit(checkpoint)) || hasManualIntent(entry.record.id) || (retry.get(entry.record.id) ?? 0) > Date.now()) return false;
+      const watch = auditControl && watchFor(entry);
+      if (watch && missed(watch,target)) return false;
       if (checkpoint?.manual) return !!checkpoint.manual.orders && checkpoint.manual.through < target;
       if (entry.round.instantMonitor) {
         const preview = checkpoint?.monitorResult?.openingAdditionPreview;
@@ -365,6 +395,18 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     };
     const checkTemplate = async ({ record, round }: ScreenedFishAdmission, target: number, checkpoint?: Checkpoint) => {
       const monitor = checkpoint?.monitorResult?.instantMonitorSwitches?.at(-1)?.to ?? round.instantMonitor!;
+      const firstMinute = Math.floor(record.matchedAt! / 60000)*60000 + 60000;
+      const recoverEntry = auditControl && !checkpoint?.monitorResult && target-firstMinute >= 60000;
+      if (recoverEntry) {
+        const opened=(await readOpenInstantPositions(owner)).find(row=>row.recordId===record.id && row.buyAt===record.matchedAt);
+        if (!opened) throw Error('等待模拟首仓成交检查点');
+        const entryTime=firstMinute-60000, notional=instantOpeningNotional(opened);
+        const seed:QualityResult={key:qualityResultKey(instantMonitorSample(record.sample,opened.buyAt),monitor.plan,0),
+          sampleId:record.sample.id,groupId:monitor.plan.id,status:'open',evaluatedAt:entryTime,
+          entryTime,endTime:entryTime,entryPrice:opened.entryPrice,endPrice:opened.entryPrice,initialNotional:notional,
+          remainingQuantity:notional/opened.entryPrice,remainingCost:notional};
+        return seed;
+      }
       const result = await readPageInstantMonitor(record.sample, monitor, record.matchedAt!, target, lifetime.signal, checkpoint?.monitorResult, undefined, round.instantPosition);
       if (lifetime.signal.aborted) throw Error('持仓监测已取消');
       if (result.status === 'error') throw Error(result.reason || '持仓监测行情待重试');
@@ -394,6 +436,79 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         || (result.additionReductions?.length ?? 0) !== (previous?.additionReductions?.length ?? 0)) {
         publishInstantCampaigns(owner);
       }
+    };
+    const lastRegistered = new Map<string, QualityResult>();
+    const retired = new Set<string>();
+    const auditKey=configKey + ':simulated-exit-audit';
+    let auditDue = readLocal<number>(auditKey) ?? Date.now()+EXIT_AUDIT_PERIOD;
+    try { if (auditControl && autoPositions && !localStorage.getItem(auditKey)) localStorage.setItem(auditKey,JSON.stringify(auditDue)); } catch { /* Keep the in-memory deadline. */ }
+    let auditing=false;
+    const auditTick = async () => {
+      const control=auditControl?.current;
+      if (!control?.enabled || control.busy || auditing || scanning || lifetime.signal.aborted || !navigator.onLine) return;
+      auditing=true;
+      const idle=()=>!!auditControl?.current.enabled && !auditControl.current.busy && !lifetime.signal.aborted;
+      try {
+        auditDue=Math.max(auditDue,readLocal<number>(auditKey) ?? 0);
+        const periodic=Date.now() >= auditDue;
+        const target=Math.floor((Date.now()-CLOSE_GRACE_MS)/60000)*60000;
+        if (control.native) {
+          const ids=[...new Set([...(control.watchIds ?? []),...lastRegistered.keys()])].filter(id=>!retired.has(id));
+          const savedRows=ids.length ? await readCheckpoints(ids.map(id=>jobPrefix+encodeURIComponent(id))) : [];
+          for (const [index,id] of ids.entries()) {
+            if (!idle()) return;
+            const saved=savedRows[index];
+            if (saved?.alert || saved?.manual) {
+              await control.native(id,null,lifetime.signal);
+              lastRegistered.delete(id); retired.add(id);
+            }
+          }
+        }
+        let issue='';
+        for (const entry of current.current.entries) {
+          try {
+            if (!idle() || scanning) return;
+            const id=entry.record.id, watch=watchFor(entry);
+            if (!watch) continue;
+            const gap=missed(watch,Math.floor(Date.now()/60000)*60000);
+            const native=(watch.sample.source.exchange ?? 'binance') === 'binance' && watch.sample.source.market !== 'us_stock' ? control.native : undefined;
+            let result:QualityResult|undefined;
+            if (native && (lastRegistered.get(id)!==watch.base || periodic || gap)) {
+              result=(await native(id,watch,lifetime.signal)).result;
+              lastRegistered.set(id,watch.base);
+            }
+            if (!gap && !periodic) continue;
+            if (!result || result.status==='open' && result.endTime! <= watch.base.endTime!) {
+              if (!gap || target <= watch.base.endTime!) continue;
+              // Leave the newest closed minute to the ordinary strategy whenever possible.
+              const through=Math.min(target,Math.max(watch.base.endTime!+60000,target-60000,missedThrough(watch)));
+              result=await whenPageTradingIdle(lifetime.signal, signal=>
+                auditSimulatedPosition(watch,through,signal,readPageInstantMonitor));
+            }
+            if (!idle() || !result || result.status==='open' && result.endTime! <= watch.base.endTime!) continue;
+            const checked=result;
+            await lock(configKey+':scan',async()=>{
+              await refresh([entry.record]);
+              const latest=watchFor(entry);
+              if (!idle() || !latest || hasManualIntent(id) || JSON.stringify(latest)!==JSON.stringify(watch)) return;
+              await saveTemplate(entry,checked,checked.endTime!);
+              if (checked.status==='closed') setSimulatedAudit(entry.record.sample.source.symbol+' 已按巡检时行情模拟平仓');
+            });
+          } catch(error) {
+            if (!idle()) return;
+            issue=entry.record.sample.source.symbol+' · '+(error instanceof Error ? error.message : '等待模拟行情');
+          }
+        }
+        if (issue) { setSimulatedAudit(issue+' · 空闲后重试'); return; }
+        if (periodic) {
+          auditDue=Date.now()+EXIT_AUDIT_PERIOD;
+          try {localStorage.setItem(auditKey,JSON.stringify(auditDue));} catch { /* This tab retains the deadline. */ }
+        }
+        if (idle()) setSimulatedAudit(previous=>previous.includes('模拟平仓') ? previous :
+          (control.native?'执行器已连接':'网页巡检')+' · 下次 '+new Date(auditDue).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}));
+      } catch(error) {
+        if (idle()) setSimulatedAudit(error instanceof Error && error.name!=='AbortError' ? error.message+' · 空闲后重试' : '交易优先，空闲后继续');
+      } finally {auditing=false;}
     };
     const saveManual = async (input: InstantPositionInput, saved: Checkpoint | undefined, state: InstantManualExecution) => {
       const key = jobPrefix + encodeURIComponent(input.recordId);
@@ -566,6 +681,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
             } catch (cause) {
               if (lifetime.signal.aborted) return;
               retry.set(record.id, Date.now() + 5000);
+              if (auditControl && cause instanceof Error && /network|fetch|timed? ?out|timeout|socket|econn|网络|断开|超时|HTTP 5\d\d/i.test(cause.message))
+                failedThrough.set(record.id,target);
               errors.set(record.id, record.sample.source.symbol + ' · ' + (cause instanceof Error ? cause.message : '持仓监测行情待重试'));
               setError(errors.values().next().value ?? '');
             }
@@ -742,6 +859,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         wake.current?.();
       }
     };
+    const auditTimer=auditControl && autoPositions ? window.setInterval(()=>void auditTick(),5000) : undefined;
     wake.current = tick;
     let timer: number | undefined;
     let closeTimer: number | undefined;
@@ -764,22 +882,30 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         timer = undefined;
       }
     };
-    window.addEventListener('online', tick);
+    const onOnline=()=>{
+      if (auditControl && autoPositions) {
+        reconnectedThrough=Math.floor(Date.now()/60000)*60000;
+        try {localStorage.setItem(onlineKey,JSON.stringify(reconnectedThrough));} catch { /* Retained for this page. */ }
+      }
+      tick();
+    };
+    window.addEventListener('online', onOnline);
     window.addEventListener('focus', tick);
     document.addEventListener('visibilitychange', tick);
     tick();
     return () => {
       lifetime.abort();
+      window.clearInterval(auditTimer);
       wake.current = undefined;
       manual.current = undefined;
       switchCurrent.current = undefined;
       setPoll.current?.(false);
       setPoll.current = undefined;
-      window.removeEventListener('online', tick);
+      window.removeEventListener('online', onOnline);
       window.removeEventListener('focus', tick);
       document.removeEventListener('visibilitychange', tick);
     };
-  }, [configKey, jobPrefix, owner, activeSettings, autoPositions, readCheckpoints]);
+  }, [configKey, jobPrefix, owner, activeSettings, autoPositions, readCheckpoints, auditControl]);
 
   useEffect(() => { wake.current?.(); }, [entries, notify.config]);
   const counts = useMemo(() => {
@@ -848,5 +974,5 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     }
     return results;
   }, [admitted, jobPrefix, revision]);
-  return { enabled: !!activeSettings, managePosition, switchMonitor, manualPositions, mirrorFills, monitorResults, saving, error: error || mailIssue || '', setEnabled, alerts, admitted, localSales, hasPendingSaleMail: !!owner && savedSales?.owner === owner && savedSales.pendingMail, active: counts.active, awaitingMail: counts.awaitingMail };
+  return { simulatedAudit, enabled: !!activeSettings, managePosition, switchMonitor, manualPositions, mirrorFills, monitorResults, saving, error: error || mailIssue || '', setEnabled, alerts, admitted, localSales, hasPendingSaleMail: !!owner && savedSales?.owner === owner && savedSales.pendingMail, active: counts.active, awaitingMail: counts.awaitingMail };
 }

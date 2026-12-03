@@ -10,7 +10,8 @@ export const instantQuoteKey = (source: Source) =>
 export async function readInstantPositionQuote(source: Source, signal: AbortSignal, request: typeof fetch = fetch): Promise<InstantPositionQuote> {
   const exchange = source.exchange ?? 'binance';
   const symbol = source.symbol.toUpperCase();
-  if (isTuringCupSymbol(symbol) || !/^[A-Z0-9]+USDT$/.test(symbol)) throw Error('此市场暂无实时报价');
+  const contractSymbol = exchange === 'binance' ? /^[\p{L}\d_]+USDT$/u : /^[A-Z0-9]+USDT$/;
+  if (isTuringCupSymbol(symbol) || !contractSymbol.test(symbol)) throw Error('此市场暂无实时报价');
   const base = symbol.slice(0, -4);
   const contract = source.binanceSymbol ?? symbol;
   const routes = {

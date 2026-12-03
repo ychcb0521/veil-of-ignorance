@@ -61,10 +61,11 @@ export function instantMonitorSale(result: QualityResult): ScreenedCdaTrigger {
     evidence: { version: INSTANT_TEMPLATE_MONITOR, reason: 'template', detail: result.reason || '持仓监测模板触发卖出' } };
 }
 
-export function manualInstantMonitorClose(result: QualityResult, monitor: InstantMonitorSettings, at: number, price: number): QualityResult {
+export function manualInstantMonitorClose(result: QualityResult, monitor: InstantMonitorSettings, at: number, price: number,
+  reductions: Parameters<typeof additionPosition>[6] = result.additionReductions ?? []): QualityResult {
   const { marginUsdt, leverage } = instantMonitorSize(monitor);
   const position = additionPosition(result.initialNotional ?? monitor.plan.positionManagement?.notional ?? marginUsdt * leverage, result.entryPrice!, price, true, qualityAdditionFills(result),
-    result.mirrorFill, result.additionReductions ?? [], result.entryTime);
+    result.mirrorFill, reductions, result.entryTime);
   const peakPct = Math.max(result.peakPct ?? 0, (price / result.entryPrice! - 1) * 100);
   return { ...result, status: 'closed', complete: true, evaluatedAt: Date.now(), endTime: at, endPrice: price,
     pnl: position.totalPnl, returnPct: position.returnPct, realizedPnl: position.realizedPnl, remainingFraction: 0,

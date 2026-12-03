@@ -164,6 +164,9 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
   </div>}
     summary={<FishQualityInfo label="即时交易说明"><p>捕捞信号按买前设置入选，入选后建立模拟持仓，最终平仓后归入交易战役的「即时交易」。</p></FishQualityInfo>}
     status={<>
+      {follow?.simulatedExitAudit ? <span role="status">模拟单执行器巡检（每 30 分钟） · {follow.handoff?.authorized
+        ? follow.simulatedExitAudit.issue || (follow.simulatedExitAudit.running ? '检查中' : '托管 '+follow.simulatedExitAudit.watching+' 笔 · 待回写平仓 '+follow.simulatedExitAudit.closed+' 笔')
+        : '执行权已冻结'}</span> : live?.simulatedAudit && <span role="status">模拟单巡检（每 30 分钟） · {live.simulatedAudit}</span>}
       {instant?.positions.map(position => {
         const preview = cda?.monitorResults?.get(position.recordId)?.openingAdditionPreview;
         if (!preview || cda?.manualPositions?.has(position.recordId) || cda?.alerts.has(position.recordId)) return null;

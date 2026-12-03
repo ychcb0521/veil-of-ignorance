@@ -55,6 +55,7 @@ interface FollowState {
   orderDesk?: 1;
   feeMirrorSizing?: number;
   executionSafety?: number;
+  simulatedExitAudit?: {due:number; last?:number; running:boolean; issue?:string; watching:number; closed:number; ids:string[]};
   nativeExitAudit?: {due:number; last?:number; result?:string; running:boolean; issue?:string};
   controlRevision?: number;
   handoff?: { stage: string; authorized: boolean; issue?: string };
@@ -300,6 +301,8 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     if (!Number.isSafeInteger(batch.observedAt) || !Array.isArray(batch.campaigns)) throw Error('币安实盘战役回报无效');
     return batch;
   }, [readMirror]);
+  const syncSimulatedWatch = useCallback<import('@/lib/fish/simulatedExitAudit').SimulatedAuditCommand>((id,watch,signal) =>
+    readMirror({command:'simulated-exit-watch',id,watch},signal,6000,true), [readMirror]);
   const readManualMonitor = useCallback((signal: AbortSignal) =>
     readMirror<BinanceManualState>({ command: 'manual-monitor-status', atrRejectExit:1, marginRejectExit:1, followBasisVersion: USDT_FOLLOW_MONITOR_BASIS }, signal, 10_000), [readMirror]);
   const adoptManualMonitor = useCallback((anchor: BinanceManualAnchor, monitor: InstantMonitorSettings, controlRevision: number, signal: AbortSignal) =>
@@ -381,6 +384,6 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     return rows;
   }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing, data.handoff?.authorized]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
-  return { ...data, entryReports, missedEntries, owner, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
+  return { ...data, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, issue, connect, pause, resume, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }

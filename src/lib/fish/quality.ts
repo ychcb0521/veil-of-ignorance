@@ -127,6 +127,8 @@ export interface QualitySample {
   signalId?: string; detectorId?: string;
 }
 export interface QualityResult {
+  simulatedSkippedThrough?: number;
+  simulatedExitAudit?: { triggerAt:number; observedAt:number; quoteAt:number };
   /** Wall-clock time the live page first calculated an eligible opening stop. */
   entryStopPreparedAt?: number;
   mirrorLossReviews?:MirrorLossReviewStates;
@@ -1013,7 +1015,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
             trigger={at:stop.at,reading:stop.cause?(stop.price/stop.support-1)*100:stop.support,fillPrice:stop.price,fillPeak:exitBar!.open,barOpenTime:stop.at,atOpen:stop.atOpen,cause:stop.cause??(stop.confirmCloses?{id:'addition-guard',kind:'addition-support',label:'防守线 K',direction:'<',threshold:stop.support,confirmCloses:stop.confirmCloses,...(stop.guardTimeframe?{guardTimeframe:stop.guardTimeframe}:{})}:{id:'addition-support',kind:'addition-support',label:'加仓支撑线 K',direction:'<=',threshold:stop.support})};
             if(mirrorFill&&(mirrorFill.at>stop.at||mirrorFill.at===stop.at&&(stop.atOpen||!mirrorFill.atOpen)))mirrorFill=undefined;
           }
-        }else if (!sample.exitAudit){additionFill=await findQualityAddition({entryVetoes:config.entryVetoes,candidates,required,row,entry,end:Math.min(additionEnd,additionsBlockedAt??Infinity),...(config.minGainPct!=null?{priceGate:{referencePrice:entryPrice,thresholdPct:config.minGainPct,basis:'real-average'}}:{}),...(config.quantityMode?{after:mirrorFill!.at,quantity:config.quantityMode==='entry'?initialNotional/entryPrice*(1-mirrorFill!.fraction):config.quantity}:{notional:config.amountMode==='entry'?initialNotional:config.amountUsdt}),load,signal});additionFills=additionFill?[additionFill]:[];}
+        }else if (!sample.exitAudit){additionFill=await findQualityAddition({entryVetoes:config.entryVetoes,candidates,required,row,entry,end:Math.min(additionEnd,additionsBlockedAt??Infinity),...(config.minGainPct!=null?{priceGate:{referencePrice:entryPrice,thresholdPct:config.minGainPct,basis:'real-average'}}:{}),...(prior?.simulatedSkippedThrough ? {after:prior.simulatedSkippedThrough} : {}),...(config.quantityMode?{after:Math.max(mirrorFill!.at,prior?.simulatedSkippedThrough ?? 0),quantity:config.quantityMode==='entry'?initialNotional/entryPrice*(1-mirrorFill!.fraction):config.quantity}:{notional:config.amountMode==='entry'?initialNotional:config.amountUsdt}),load,signal});additionFills=additionFill?[additionFill]:[];}
       }
     }
     let mirrorLossReviews=prior?.mirrorLossReviews;
@@ -1085,7 +1087,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     let vetoPath:import('./qualityVeto').QualityHoldingPath|undefined;
     if(trackVetoPath){vetoPath=prior?.vetoPath??{entry:entryPrice,peak:previousPeak,minimum:entryPrice*(1+(prior?.adversePct??0)/100),dynamic:prior?.drawdownPct??0};for(const b of held)vetoPath=advanceQualityHolding(vetoPath,b);vetoPath=advanceQualityHolding({...vetoPath,peak:Math.max(vetoPath.peak,fillPeak)},{openTime:finalTime,open:finalPrice,high:finalPrice,low:finalPrice,close:finalPrice,volume:0,takerBuyVolume:0});}
     const drawdownBars = prior ? [{ time: since - QUALITY_MINUTE, open: previousPeak, high: previousPeak, low: previousPeak, close: previousPeak, volume: 0 }, ...klines] : klines;
-    return { ...base,...(isSelectedL0(group.payoffRiskVersion)?{selectedL0Pct:initialPayoffRiskPct??null}:{}),...(initialPayoffRiskPct!==undefined && (group.payoffRiskVersion===DBL5_PAYOFF_RISK_VERSION) ? {initialDbl5RiskPct:initialPayoffRiskPct}:{}),...(mirrorLossReviews?{mirrorLossReviews}:{}),...(savedAdditionBlock!=null&&savedAdditionBlock<=finalTime?{additionsBlockedAt:savedAdditionBlock}:{}),...(boxStopStates?{boxStopStates}:{}),...(vetoPath?{vetoPath}:{}),...(additionVetoes?.length?{additionVetoes}:{}),...(additionSkips?.length?{additionSkips}:{}),...(additionSkipsFrom!=null?{additionSkipsFrom}:{}),...(impulseTimingAuditFrom!=null?{impulseTimingAuditFrom}:{}),...(additionReductions?.length&&(additionFills.length||hasRejectedRound)?{additionReductions}:{}),...(sellStageBoundary?{sellStageBoundary:true}:{}), status: closed ? 'closed' : 'open', entryTime: entry, entryPrice, endTime: finalTime, endPrice: finalPrice,
+    return { ...base,...(prior?.simulatedSkippedThrough ? {simulatedSkippedThrough:prior.simulatedSkippedThrough} : {}),...(isSelectedL0(group.payoffRiskVersion)?{selectedL0Pct:initialPayoffRiskPct??null}:{}),...(initialPayoffRiskPct!==undefined && (group.payoffRiskVersion===DBL5_PAYOFF_RISK_VERSION) ? {initialDbl5RiskPct:initialPayoffRiskPct}:{}),...(mirrorLossReviews?{mirrorLossReviews}:{}),...(savedAdditionBlock!=null&&savedAdditionBlock<=finalTime?{additionsBlockedAt:savedAdditionBlock}:{}),...(boxStopStates?{boxStopStates}:{}),...(vetoPath?{vetoPath}:{}),...(additionVetoes?.length?{additionVetoes}:{}),...(additionSkips?.length?{additionSkips}:{}),...(additionSkipsFrom!=null?{additionSkipsFrom}:{}),...(impulseTimingAuditFrom!=null?{impulseTimingAuditFrom}:{}),...(additionReductions?.length&&(additionFills.length||hasRejectedRound)?{additionReductions}:{}),...(sellStageBoundary?{sellStageBoundary:true}:{}), status: closed ? 'closed' : 'open', entryTime: entry, entryPrice, endTime: finalTime, endPrice: finalPrice,
       ...(openingImpulseDecision?{openingImpulseDecision}:{}),
       ...(!closed&&!trigger&&openingAdditionPreview?.at===finalTime?{openingAdditionPreview}:{}),
       ...(additionGuardPlus&&additionGuardPlus.at<=finalTime?{additionGuardPlus}:{}),
@@ -1138,7 +1140,7 @@ export async function evaluateQualitySampleWithMarketRepair(sample: QualitySampl
   const eligible = (r: QualityResult) => r.status === 'error' && (isBoxStopDataError(r.reason) || r.reason === BOX_ADDITION_INVALID_DATA);
   if (!eligible(original)) return original;
   if (repair && !resumeRepair && (isBoxStopDataError(original.reason) || repair.load.boxAdditionMarketLoad)) {
-    const recovered = await evaluate(repair.load, sample.binanceEntry ? previous : undefined);
+    const recovered = await evaluate(repair.load, sample.binanceEntry || sample.exitAudit ? previous : undefined);
     if (recovered.status === 'open' || recovered.status === 'closed') return { ...recovered, boxMarketRepair: repair.version };
     if (!eligible(recovered)) return recovered;
   }

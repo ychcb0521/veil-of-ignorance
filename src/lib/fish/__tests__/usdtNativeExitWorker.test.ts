@@ -44,5 +44,13 @@ it('在独立 Node 执行器线程内仅用公开行情及冻结模板复原漏�
     const [message]=await once(worker,'message');
     expect(message.error).toBeUndefined();
     expect(binanceManualAdvance(position,previous,message.result)?.decision).toMatchObject({kind:'close',action:{at:buyAt+60*minute}});
+    await worker.terminate();
+    const paper={...sample,binanceEntry:undefined};
+    worker=new Worker(entry,{execArgv:['--import',pathToFileURL(preload).href],workerData:{task:'veil-native-exit-audit-v1',
+      input:{sample:paper,monitor:position.monitor,buyAt,end,liveAt:end+500,previous:{...previous,followBasis:undefined}}}});
+    const [simulated]=await once(worker,'message');
+    expect(simulated.error).toBeUndefined();
+    expect(simulated.result.status).toBe('closed');
+    expect(simulated.result.endTime).toBe(buyAt+60*minute);
   } finally { await worker?.terminate(); await rm(dir,{recursive:true,force:true}); }
 },30000);

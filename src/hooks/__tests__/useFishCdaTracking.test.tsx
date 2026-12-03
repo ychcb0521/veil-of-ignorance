@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { usdtFollowCampaigns } from '@/lib/fish/usdtFollow';
 import { useFishCdaTracking } from '../useFishCdaTracking';
 import { readPageScreenedCda, readPageInstantCampaignCandles, markPageInstantPosition, readPageInstantMonitor } from '../useFish';
 import { readAutomaticPreEntryCheckpoint } from '@/lib/fish/preEntryPersistence';
@@ -29,7 +30,7 @@ vi.mock('@/lib/fish/fishPreferencesDb', () => ({
   },
 }));
 vi.mock('@/lib/fish/instantMinuteStream', () => ({ watchInstantMinuteStreams: () => () => undefined }));
-vi.mock('../useFish', () => ({ readPageScreenedCda: vi.fn(), readPageInstantCampaignCandles: vi.fn(), markPageInstantPosition: vi.fn(), readPageInstantMonitor: vi.fn() }));
+vi.mock('../useFish', () => ({ whenPageTradingIdle:(s:AbortSignal,run:(s:AbortSignal)=>unknown)=>run(s), readPageScreenedCda: vi.fn(), readPageInstantCampaignCandles: vi.fn(), markPageInstantPosition: vi.fn(), readPageInstantMonitor: vi.fn() }));
 vi.mock('@/lib/fish/preEntryPersistence', () => ({ readAutomaticPreEntryCheckpoint: vi.fn(), readAutomaticPreEntrySales: async () => [] }));
 vi.mock('@/lib/fish/instantPositionQuote', () => ({ readInstantPositionQuote: vi.fn() }));
 vi.mock('@/lib/fish/instantCampaignStore', () => ({
@@ -117,6 +118,37 @@ it('settles a restored clock exit at the minute opening price and keeps the orig
     await act(() => vi.advanceTimersByTimeAsync(minute));
     expect(readPageInstantMonitor).toHaveBeenCalledTimes(1);
   } finally { view.unmount(); }
+});
+
+it.each([false,true])('simulated overdue close yields to new signals and settles one paper receipt (native=%s)',async(native)=>{
+  const start=Date.UTC(2026,10,27,10), minute=60000, owner='paper-test';
+  vi.useFakeTimers({now:start+10*minute});
+  const monitor={version:INSTANT_TEMPLATE_MONITOR,templateId:'m',name:'m',plan:freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]))};
+  const sample={id:'S',source:{id:'S',symbol:'YBUSDT',timeMs:start,timeLabel:'',fallbackZone:''},basis:'signal' as const,groups:[],enteredAt:start,importedAt:start};
+  const record:PreEntryRecord={id:'paper-1',roundId:'r',matchedAt:start,updatedAt:start,status:'matched',startTime:start,cursor:start,readings:[],sample};
+  const round:PreEntryRound={id:'r',state:'complete',automatic:true,instantMonitor:monitor,startedAt:start,updatedAt:start,hours:1,filters:[]};
+  const base:QualityResult={key:qualityResultKey(sample,monitor.plan,0),sampleId:sample.id,groupId:monitor.plan.id,status:'open',entryTime:start,entryPrice:10,endTime:start+minute,endPrice:10,evaluatedAt:start+minute,initialNotional:100};
+  const storedKey=SCREENED_POSITION_KEY+owner+':'+record.id;
+  preferences.set(storedKey,{after:base.endTime,monitorResult:base});
+  const triggerAt=start+2*minute, nativeAt=start+5*minute;
+  vi.mocked(readPageInstantMonitor).mockResolvedValue({...base,status:'closed',endTime:triggerAt,endPrice:12});
+  vi.mocked(readInstantPositionQuote).mockImplementation(async()=>({at:Date.now(),price:8,kind:'mark'}));
+  const sync=vi.fn(async()=>({result:{...base,status:'closed' as const,endTime:nativeAt,endPrice:8,pnl:-20,remainingQuantity:0,simulatedExitAudit:{triggerAt,observedAt:nativeAt,quoteAt:nativeAt}}}));
+  const control={current:{enabled:true,busy:true,native:native?sync:undefined}};
+  const library:PreEntryLibrary={version:1,rounds:[round],records:[record]};
+  const view=renderHook(()=>useFishCdaTracking(owner,library,true,{config:{enabled:false,emails:[]}} as never,true,control));
+  try {
+    await act(()=>vi.advanceTimersByTimeAsync(6000));
+    expect(saveInstantCampaignInput).not.toHaveBeenCalled();
+    control.current.busy=false;
+    await act(()=>vi.advanceTimersByTimeAsync(15000));
+    expect(saveInstantCampaignInput,view.result.current.simulatedAudit).toHaveBeenCalledTimes(1);
+    expect((preferences.get(storedKey) as {alert:ScreenedCdaTrigger}).alert.evidence).toBeUndefined();
+    expect(preferences.get('instant-simulated-exit-v1:'+storedKey)).toMatchObject({monitorResult:{status:'closed',pnl:-20,endPrice:8,simulatedExitAudit:{triggerAt}}});
+    expect(usdtFollowCampaigns(view.result.current)).toEqual([]);
+    if(native) expect(readPageInstantMonitor).not.toHaveBeenCalled();
+    else expect(vi.mocked(readPageInstantMonitor).mock.calls[0][0].exitAudit).toBe(true);
+  } finally {view.unmount();}
 });
 
 it('starts all due template batches on the minute boundary without waiting for the polling interval', async () => {

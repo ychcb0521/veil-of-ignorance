@@ -1,3 +1,5 @@
+import { createSimulatedExitAudit } from './simulated-exit-audit';
+import { auditSimulatedPosition } from '../src/lib/fish/simulatedExitAudit';
 import { createNativeExitAudit } from './usdt-exit-audit.ts';
 import { evaluateNativeExit, isAuditWorker, runAuditWorker } from './usdt-exit-audit-worker.ts';
 import { changeOpenOrder, createOpenOrderReader } from './usdt-open-orders.ts';
@@ -169,8 +171,11 @@ export function serveUsdtFollower({
   const readOrders = positionRequest && createOpenOrderReader(positionRequest);
   const audit = handoff && readManaged && managedClock && positionReader && createNativeExitAudit(
     store, follower, positionReader.positions, handoff.describe, managedClock, evaluateNativeExit);
+  const simIdle = () => follower.auditIdle() && !audit?.describe().running;
+  const simAudit = handoff && managedClock && createSimulatedExitAudit(store, () => handoff.describe().authorized,
+    simIdle, (watch, through, signal) => auditSimulatedPosition(watch, through, signal, evaluateNativeExit), managedClock);
   const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
-    ...(audit ? {nativeExitAudit:audit.describe()} : {}), preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
+    ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),
@@ -178,7 +183,8 @@ export function serveUsdtFollower({
   const server = pairedServer(owner, token, allowedOrigin, async (content, req, res) => {
       if (content.command?.startsWith('handoff-') && content.command !== 'handoff-monitor-state' ||
           ['position-control','desk-open','desk-close','manual-monitor-adopt','manual-monitor-switch','follow-monitor-switch','pause'].includes(content.command) ||
-          content.command === 'manual-monitor-update' && content.decision) audit?.interrupt();
+          content.command === 'manual-monitor-update' && content.decision) { audit?.interrupt(); simAudit?.interrupt(); }
+      if (content.command === 'simulated-exit-watch' && simAudit) return json(res,200,simAudit.sync(content.id,content.watch));
       if (content.command === 'open-orders' && readOrders) return json(res, 200, await readOrders());
       if (content.command === 'status') return json(res, 200, snapshot());
       if (handoff && ['handoff-freeze','handoff-export','handoff-resume','handoff-cancellation','handoff-initialize','handoff-request'].includes(content.command))
@@ -291,6 +297,7 @@ export function serveUsdtFollower({
         else follower.resumeNewOrders();
       } else follower.ingest(campaigns);
       audit?.yieldToTrading();
+      if (!simIdle()) simAudit?.interrupt();
       json(res, 200, snapshot());
       void follower.tick();
   });
@@ -301,12 +308,13 @@ export function serveUsdtFollower({
       if (controls.hasPending()) void follower.runPositionControl(controls.cleanup).catch(() => undefined);
     }
     audit?.yieldToTrading();
-    void follower.tick().then(() => audit?.poll()).catch(() => undefined);
+    if (!simIdle() || !handoff?.describe().authorized) simAudit?.interrupt();
+    void follower.tick().then(async () => { await audit?.poll(); await simAudit?.poll(); }).catch(() => undefined);
     if (statusFile) {
       try { writeFileSync(statusFile, JSON.stringify(snapshot()), { mode: 0o600 }); } catch { /* API still has authoritative state. */ }
     }
   }, 1000);
-  server.once('close', () => { clearInterval(timer); audit?.stop(); });
+  server.once('close', () => { clearInterval(timer); audit?.stop(); simAudit?.interrupt(); });
   server.listen(port, '127.0.0.1');
   return Object.assign(server, { follower });
 }

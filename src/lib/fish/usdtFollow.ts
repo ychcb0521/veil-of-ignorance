@@ -93,6 +93,8 @@ function followCampaign({ record, round }: ScreenedFishAdmission, tracking: Fish
   const input = instantPositionInput(record, round);
   if (!input) return;
   const monitor = tracking.monitorResults?.get(record.id);
+  // Simulated audit receipts belong exclusively to the paper ledger, including their frozen checkpoint.
+  if (monitor?.simulatedExitAudit || monitor?.simulatedSkippedThrough != null && monitor.simulatedSkippedThrough === monitor.endTime) return;
   const sale = tracking.alerts.get(record.id);
   const manual = sale?.manual ?? tracking.manualPositions?.get(record.id);
   const mirror = monitor?.mirrorFill ?? sale?.mirror ?? tracking.mirrorFills?.get(record.id);
