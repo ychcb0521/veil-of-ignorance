@@ -72,3 +72,27 @@ it('combines records across the former page boundary into one selectable table',
   expect(store.settings).toHaveBeenCalledOnce();
   expect(store.body).not.toHaveBeenCalled();
 });
+
+it('interleaves disk, workspace and cloud rounds before paging and searching, without reading bodies', async () => {
+  const study=newQualityStudy(at);
+  study.monitorLibrary={version:1,importedLegacy:false,records:[],settings:[],rounds:[
+    {id:'workspace',startedAt:at+80,updatedAt:at+90,state:'complete',recordIds:[]},
+  ]};
+  const recent={id,at,bodyId,label:'监测轮次',summary:'已完成',templateDirectory:{id:'A',title:'监测_A'}};
+  const cloud=Array.from({length:14},(_,i)=>({...recent,id:'cloud-'+i,at:at+50-i}));
+  store.directory.mockResolvedValue({version:1,owner:'alice',sourceRevision:'r1',entries:[recent,...cloud],total:15});
+  store.rounds.mockResolvedValue([{...disk,title:'重复轮次'},{...disk,id:'disk-new',at:at+100,title:'亏损406笔'}]);
+  render(<FishMonitorLibrary study={study} ready account="alice"/>);
+  fireEvent.click(screen.getByRole('button',{name:'打开监测库'}));
+  const rows=()=>screen.getAllByRole('button',{name:/^打开监测归档 /}).map(el=>el.getAttribute('aria-label')!.split(' ')[1]);
+  await waitFor(()=>expect(rows()).toEqual(['disk-new','workspace',...cloud.slice(0,10).map(item=>item.id)]));
+  const search=screen.getByRole('searchbox',{name:'搜索监测目录'});
+  fireEvent.change(search,{target:{value:'重复轮次'}});
+  expect(rows()).toEqual([id]);
+  fireEvent.change(search,{target:{value:'亏损406笔'}});
+  expect(rows()).toEqual(['disk-new']);
+  expect(store.page).not.toHaveBeenCalled();expect(store.body).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'打开监测归档 disk-new'}));
+  expect(await screen.findByText('PAGE-0')).toBeVisible();
+  expect(store.body).not.toHaveBeenCalled();
+});

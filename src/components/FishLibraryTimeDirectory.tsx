@@ -31,6 +31,7 @@ export interface FishDirectoryItem {
   templateGroup?:QualityTemplateDirectoryGroup;
   settings?:(signal?:AbortSignal)=>ReactNode|Promise<ReactNode>;
   purgeable?: boolean;
+  catalogOnly?: boolean;
   filterRecords?:readonly import('@/lib/fish/qualityFilterLibrary').QualityFilterRecord[];
   selectedStudy?:(ids:ReadonlySet<string>)=>FishQualityStudy;
   preview?:()=>FishQualityStudy|Promise<FishQualityStudy>;
@@ -180,7 +181,8 @@ export function FishLibraryTimeDirectory({name,prefix,description,info,dataActio
   const canSwitchView=browseRounds&&!!(renderTemplate||hasDirectContent)&&!picker&&!manage&&!purgeMode&&!showDeleted;
   // Named rounds may share a template, or have no corresponding saved template at all.
   const searchAlgorithms=kind==='algorithm'&&selectBeforeLoad;
-  const roundsView=canSwitchView&&(browseByRound??(confirmBodyLoad||browseArchive?.scope==='screen'||trashScope!=='monitor'&&items.some(item=>!edits?.[item.id]?.hidden&&
+  const monitorTimeline=prefix==='monitor'&&!picker;
+  const roundsView=canSwitchView&&(browseByRound??(monitorTimeline||confirmBodyLoad||browseArchive?.scope==='screen'||trashScope!=='monitor'&&items.some(item=>!edits?.[item.id]?.hidden&&
     (!!edits?.[item.id]?.name||!item.templateGroup?.savedTemplate))));
   const templateView=kind==='template'&&!!renderTemplate&&!picker&&!manage&&!purgeMode&&!showDeleted&&!roundsView;
   const selected=items.flatMap(item=>[item,...(item.children??[])]).find(item=>item.id===selectedId&&(showDeleted||!edits?.[item.id]?.hidden)),itemRef=useRef(selected);itemRef.current=selected;
@@ -240,7 +242,7 @@ export function FishLibraryTimeDirectory({name,prefix,description,info,dataActio
   const selectable=visible.filter(item=>purgeMode ? item.purgeable : !edits?.[item.id]?.hidden);
   const checkedSet=new Set(checkedIds),checked=selectable.filter(item=>checkedSet.has(item.id));
   const grouping = useMemo(() => {
-    if (kind !== 'template' || roundsView) return [];
+    if (kind !== 'template' || roundsView || monitorTimeline&&!templateView) return [];
     const groups = new Map<string,{group:QualityTemplateDirectoryGroup;items:FishDirectoryItem[]}>();
     for (const item of visible) {
       const group = item.templateGroup ?? unknownTemplateGroup;
@@ -250,7 +252,7 @@ export function FishLibraryTimeDirectory({name,prefix,description,info,dataActio
       else groups.set(group.id,{group,items:[item]});
     }
     return [...groups.values()];
-  },[kind,visible,templateView,query,roundsView]);
+  },[kind,visible,templateView,query,roundsView,monitorTimeline]);
   const purge = async () => {
     if (!onPurgeDirectory || busy || !checked.length) return;
     setBusy('purge'); setError(''); setPurgeMessage('');
@@ -354,12 +356,13 @@ export function FishLibraryTimeDirectory({name,prefix,description,info,dataActio
   const expandedItem=(item:FishDirectoryItem)=>selectedId===item.id||!!item.children?.some(child=>selectedId===child.id);
   const localPreview=selected&&confirmBodyLoad&&bodyId!==selected.id&&
     !manage&&!purgeMode&&!trashView?roundPreview?.(selected.id,selected.revision,()=>changeOpen(false)):null;
-  const renderItem = (item: FishDirectoryItem,nested=false):ReactNode => <div key={item.id} className={'group/archive rounded-lg border border-border/60 '+(edits?.[item.id]?.hidden?'opacity-60':'')} data-testid={prefix+'-archive-item'}>
-          <div className="flex items-center">{!nested&&(onSelectDirectory||purgeMode)&&<input type="checkbox" className="ml-3 h-3.5 w-3.5 shrink-0 accent-[hsl(var(--primary))]" aria-label={'选择'+name+'目录 '+(edits?.[item.id]?.name||item.label)+' '+item.id} disabled={loading||!!loadError||!!busy||confirmPurge||(purgeMode ? !item.purgeable : !!edits?.[item.id]?.hidden)} checked={checkedSet.has(item.id)} onChange={e=>setCheckedIds(ids=>e.target.checked?[...new Set([...ids,item.id])]:ids.filter(id=>id!==item.id))}/>}<button type="button" className="flex min-w-0 flex-1 flex-wrap items-center gap-3 p-3 text-left text-[11px] hover:bg-muted/40" aria-label={'打开'+noun+' '+item.id} aria-expanded={expandedItem(item)} onClick={()=>{setPicked(undefined);setBodyId('');setSelectedId(expandedItem(item)?'':item.id);}}><ChevronDown className={'h-3 w-3 '+(expandedItem(item)?'rotate-180':'')}/>{kind!=='algorithm'&&(!item.content||item.at>0)&&<span className="font-mono">{formatUTC8(item.at)}</span>}<span className="font-medium">{edits?.[item.id]?.name||item.label}</span>{roundsView&&(browseArchive?.scope==='screen'||hasDirectContent)&&item.templateGroup&&<span>{item.templateGroup.title}</span>}<span className="text-muted-foreground">{item.summary}</span></button>
+  const diskContent=(item:FishDirectoryItem)=>monitorTimeline&&!!item.content&&!item.study;
+  const renderItem = (item: FishDirectoryItem,nested=false):ReactNode => <div key={item.id} className={'directory-round group/archive rounded-lg border border-border/60 '+(edits?.[item.id]?.hidden?'opacity-60':'')} data-expanded={expandedItem(item)} data-testid={prefix+'-archive-item'}>
+          <div className="flex items-center">{!nested&&(onSelectDirectory||purgeMode)&&<input type="checkbox" className="ml-3 h-3.5 w-3.5 shrink-0 accent-[hsl(var(--primary))]" aria-label={'选择'+name+'目录 '+(edits?.[item.id]?.name||item.label)+' '+item.id} disabled={loading||!!loadError||!!busy||confirmPurge||(purgeMode ? !item.purgeable : !!edits?.[item.id]?.hidden)} checked={checkedSet.has(item.id)} onChange={e=>setCheckedIds(ids=>e.target.checked?[...new Set([...ids,item.id])]:ids.filter(id=>id!==item.id))}/>}<button type="button" className="directory-round-toggle flex min-w-0 flex-1 flex-wrap items-center gap-3 p-3 text-left text-[11px] hover:bg-muted/40" aria-label={'打开'+noun+' '+item.id} aria-expanded={expandedItem(item)} onClick={()=>{setPicked(undefined);setBodyId('');setSelectedId(expandedItem(item)?'':item.id);}}><ChevronDown className={'h-3 w-3 '+(expandedItem(item)?'rotate-180':'')}/>{kind!=='algorithm'&&(!item.content||item.at>0)&&<span className="font-mono">{formatUTC8(item.at)}</span>}<span className="font-medium">{edits?.[item.id]?.name||item.label}</span>{roundsView&&(browseArchive?.scope==='screen'||hasDirectContent)&&item.templateGroup&&<span>{item.templateGroup.title}</span>}<span className="text-muted-foreground">{item.summary}</span></button>
             {!trashView&&!purgeMode&&!picker&&<>{roundAction?.(item.id,item.revision)}<LocalResultAction id={item.id}/></>}
             {!nested&&trashOwner&&!picker&&!edits?.[item.id]?.hidden&&<DirectoryDeleteButton item={{id:item.id,at:item.at,title:edits?.[item.id]?.name||item.label}} onChoose={setTrashSelection}/>}
             {item.settings&&<FishDirectorySettingsButton name={settingsEntry(item)[0].name} entries={settingsEntry(item)} disabled={!!busy}/>}
-            {!nested&&(onSetHidden||onRename||onDeleteRecords)&&<DropdownMenu><DropdownMenuTrigger asChild><button type="button" aria-label={'管理'+noun+' '+item.id} disabled={loading||!!loadError||!!busy} className="mr-2 rounded p-1.5 text-muted-foreground opacity-0 transition-opacity hover:bg-muted group-hover/archive:opacity-100 group-focus-within/archive:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"><MoreHorizontal className="h-3.5 w-3.5"/></button></DropdownMenuTrigger><DropdownMenuContent align="end">{onRename&&<DropdownMenuItem onSelect={()=>{setEditingId(item.id);setDraftName(edits?.[item.id]?.name??'');setDeleteId('');setError('');}}><Pencil className="mr-2 h-3 w-3"/>编辑名称</DropdownMenuItem>}{onDeleteRecords&&<DropdownMenuItem className="text-destructive" onSelect={()=>onDeleteRecords(item.id)}><Trash2 className="mr-2 h-3 w-3"/>删除目录记录</DropdownMenuItem>}{onSetHidden&&(!trashOwner||edits?.[item.id]?.hidden)&&(edits?.[item.id]?.hidden?<DropdownMenuItem onSelect={()=>void hide(item.id,false)}><Undo2 className="mr-2 h-3 w-3"/>恢复目录</DropdownMenuItem>:<DropdownMenuItem className="text-destructive" onSelect={()=>setDeleteId(item.id)}><Trash2 className="mr-2 h-3 w-3"/>删除目录</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>}
+            {!nested&&!item.catalogOnly&&!diskContent(item)&&(onSetHidden||onRename||onDeleteRecords)&&<DropdownMenu><DropdownMenuTrigger asChild><button type="button" aria-label={'管理'+noun+' '+item.id} disabled={loading||!!loadError||!!busy} className="mr-2 rounded p-1.5 text-muted-foreground opacity-0 transition-opacity hover:bg-muted group-hover/archive:opacity-100 group-focus-within/archive:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"><MoreHorizontal className="h-3.5 w-3.5"/></button></DropdownMenuTrigger><DropdownMenuContent align="end">{onRename&&<DropdownMenuItem onSelect={()=>{setEditingId(item.id);setDraftName(edits?.[item.id]?.name??'');setDeleteId('');setError('');}}><Pencil className="mr-2 h-3 w-3"/>编辑名称</DropdownMenuItem>}{onDeleteRecords&&<DropdownMenuItem className="text-destructive" onSelect={()=>onDeleteRecords(item.id)}><Trash2 className="mr-2 h-3 w-3"/>删除目录记录</DropdownMenuItem>}{onSetHidden&&(!trashOwner||edits?.[item.id]?.hidden)&&(edits?.[item.id]?.hidden?<DropdownMenuItem onSelect={()=>void hide(item.id,false)}><Undo2 className="mr-2 h-3 w-3"/>恢复目录</DropdownMenuItem>:<DropdownMenuItem className="text-destructive" onSelect={()=>setDeleteId(item.id)}><Trash2 className="mr-2 h-3 w-3"/>删除目录</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>}
           </div>
           {editingId===item.id&&<form className="flex flex-wrap items-center gap-2 border-t px-3 py-3 text-[11px]" onSubmit={e=>{e.preventDefault();void rename();}}>
             <label className="flex min-w-0 flex-1 items-center gap-2">目录名称<input autoFocus aria-label="目录名称" className="h-8 min-w-40 flex-1 rounded-md border bg-background px-2 text-xs" value={draftName} maxLength={DIRECTORY_NAME_MAX_LENGTH} placeholder={item.label} disabled={loading||!!loadError||!!busy} onChange={e=>setDraftName(e.target.value)} onKeyDown={e=>{if(e.key==='Escape'&&!busy){e.stopPropagation();setEditingId('');}}}/></label>
@@ -368,12 +371,12 @@ export function FishLibraryTimeDirectory({name,prefix,description,info,dataActio
           </form>}
           {deleteId===item.id&&<div role="alert" className="flex flex-wrap items-center gap-2 border-t px-3 py-2 text-[11px]"><span>删除这项目录？可在已删除目录中恢复。</span><button type="button" disabled={loading||!!loadError||!!busy} className={action+' text-destructive'} onClick={()=>void hide(item.id,true)}>确认删除目录</button><button type="button" className={action} onClick={()=>setDeleteId('')}>取消</button></div>}
           {item.children&&expandedItem(item)&&<div className="space-y-2 border-t p-2">{item.children.map(child=>renderItem(child,true))}</div>}
-          {selectedId===item.id&&confirmBodyLoad&&bodyId!==item.id&&<div className="border-t px-4 py-2">
+          {selectedId===item.id&&confirmBodyLoad&&bodyId!==item.id&&!diskContent(item)&&<div className="border-t px-4 py-2">
             {localPreview}
             <button type="button" className={action} onClick={()=>setBodyId(item.id)}>{localPreview?'载入完整归档':'载入所选目录'}</button>
           </div>}
           {selectedId===item.id&&(!confirmBodyLoad||bodyId===item.id)&&!item.content&&!snapshot&&<p role={archiveError?'alert':'status'} className={'border-t px-4 py-3 text-[10.5px] '+(archiveError?'text-destructive':'text-muted-foreground')}>{archiveError??'正在读取归档…'}{archiveError&&<button type="button" className="ml-2 underline" onClick={()=>setLoadAttempt(attempt=>attempt+1)}>重试读取归档</button>}</p>}
-          {selectedId===item.id&&(!confirmBodyLoad||bodyId===item.id)&&item.content&&<div className="border-t" data-testid={prefix+'-archive-content'}>{item.content(()=>changeOpen(false),importSelection)}</div>}
+          {selectedId===item.id&&(!confirmBodyLoad||bodyId===item.id||diskContent(item))&&item.content&&<div className="border-t" data-testid={prefix+'-archive-content'}>{item.content(()=>changeOpen(false),importSelection)}</div>}
           {selectedId===item.id&&snapshot&&<div className="border-t" data-testid={prefix+'-archive-content'}>
             <FilterDetectorContext.Provider value={picked?.id===item.id?item.filterRecords?.filter(r=>picked.records.has(r.id)):item.filterRecords}>{picked?.id===item.id&&workspaceImport ? <FishWorkspaceRows key={item.id} snapshot={snapshot} {...workspaceImport} initiallySelected onDone={()=>changeOpen(false)}/> : <>
             {onSelectDirectory&&<div className="px-4 pt-3"><button type="button" className={action+' text-primary'} disabled={loading||!!loadError||!!busy} onClick={async()=>{setBusy(item.id);setError('');try{if(!await onSelectDirectory(item.id,snapshot))throw Error('目录未载入，当前组合表保留，请重试');changeOpen(false);}catch(e){setError(e instanceof Error?e.message:'目录选择失败');}finally{setBusy('');}}}>{busy===item.id?'正在载入…':'选择此目录'}</button></div>}
@@ -401,7 +404,7 @@ export function FishLibraryTimeDirectory({name,prefix,description,info,dataActio
   </Popover>;
   const renderDirectory=(localToolbar?:ReactNode)=><FishLibraryRowExportContext.Provider value={managedExports?registerExport:null}><Dialog open={open} onOpenChange={changeOpen}>
     <DialogTrigger asChild><button type="button" className={action} aria-label={picker?.triggerLabel ?? '打开'+name}><Database aria-hidden className="h-3 w-3"/>{picker?.triggerLabel ?? name}</button></DialogTrigger>
-    <DialogContent className="flex max-h-[85dvh] w-[calc(100vw-1.5rem)] max-w-[96vw] sm:max-w-[96vw] flex-col gap-3 overflow-hidden p-4 sm:p-5">
+    <DialogContent data-monitor-timeline={monitorTimeline&&!templateView||undefined} className="flex max-h-[85dvh] w-[calc(100vw-1.5rem)] max-w-[96vw] sm:max-w-[96vw] flex-col gap-3 overflow-hidden p-4 sm:p-5">
       {trashOwner&&!picker&&!directoryStatus&&<div ref={setTrashToolbar} className="absolute right-10 top-2.5"/>}
       {localToolbar}
       {directoryStatus?<><DialogHeader><DialogTitle className="text-sm">{name}</DialogTitle><DialogDescription className="sr-only">核对目录显示状态</DialogDescription></DialogHeader>{directoryStatus}</>:<>
@@ -437,8 +440,8 @@ export function FishLibraryTimeDirectory({name,prefix,description,info,dataActio
           setSelectedId('');setManagementOwner(undefined);setCatalogOwner(browseArchive?.owner);
         }}>返回归档目录</button>
       </p>}
-      <h3 className={compactDirectory?"sr-only":"shrink-0 rounded-lg bg-muted/50 px-3 py-2 text-[11px] font-medium"}>{kind==='algorithm'?'算法目录':kind==='template'?'模板目录':'时间目录'}</h3>
-      <div className="space-y-3" data-testid={prefix+'-archive-directory'}>
+      <h3 className={compactDirectory||monitorTimeline?"sr-only":"shrink-0 rounded-lg bg-muted/50 px-3 py-2 text-[11px] font-medium"}>{kind==='algorithm'?'算法目录':kind==='template'?'模板目录':'时间目录'}</h3>
+      <div className={monitorTimeline&&!templateView?"directory-rounds":"directory-rounds space-y-3"} data-testid={prefix+'-archive-directory'}>
         {showDeleted&&compactDirectory&&<div className="flex items-center justify-between gap-2 text-xs"><span>已删除目录（{deleted}）</span><button type="button" className={action} disabled={!!busy} onClick={()=>{setShowDeleted(false);setPurgeMode(false);resetDirectorySelection();}}>返回模板汇总</button></div>}
         {onPurgeDirectory&&!picker&&purgeMode&&<div className="flex flex-wrap items-center gap-2 text-xs">
             <label className="inline-flex items-center gap-1.5"><input type="checkbox" aria-label="全选可删除目录"
@@ -469,7 +472,10 @@ export function FishLibraryTimeDirectory({name,prefix,description,info,dataActio
         </p>}
         {!loading&&!loadError&&!visible.length&&!localItems.length&&<p className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">{emptyMessage}</p>}
         {templateView&&visible.length>0&&!grouping.length&&query&&<p role="status" className="py-5 text-center text-xs text-muted-foreground">没有匹配的模板。</p>}
-        {kind==='template'&&!roundsView?grouping.map(({group,items:members},index)=>{
+        {monitorTimeline&&!templateView&&visible.length>0&&<div aria-hidden="true" className="monitor-column-head">
+          <span>轮次时间（北京） ↓</span><span>轮次名称</span><span>记录与状态</span>
+        </div>}
+        {kind==='template'&&!roundsView&&(!monitorTimeline||templateView)?grouping.map(({group,items:members},index)=>{
           const containsSelection=members.some(item=>item.id===selectedId);
           const expanded=templateView?activeTemplate===group.id:containsSelection||(expandedGroups[group.id]??index===0);
           const checkedCount=templateView?0:members.filter(item=>checkedSet.has(item.id)).length;

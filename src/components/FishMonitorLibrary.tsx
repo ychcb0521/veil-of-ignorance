@@ -1,3 +1,5 @@
+import './fishMonitorTimeline.css';
+import {mergeLibraryDirectoryEdits} from '@/lib/fish/libraryDirectoryEdits';
 import {formatUTC8} from '@/lib/timeFormat';
 import type {DirectoryCleanup} from './FishDirectoryTrash';
 import {FishLocalMonitorFiles} from './FishLocalMonitorFiles';
@@ -27,13 +29,13 @@ export function FishMonitorLibrary({study,ready=true,account,requestWorkspace,cl
  const [checkedIndex,setCheckedIndex]=useState('');
  const [preferLocal,setPreferLocal]=useState(false);
  const usingLocalRecent=recentSession&&preferLocal&&ready&&!!library;
- const recent=useRecentMonitorDirectory(account,recentSession&&!usingLocalRecent),directory=recent.directory;
+ const recent=useRecentMonitorDirectory(account,recentSession),directory=recent.directory;
  const usingCloudRecent=recentSession&&!usingLocalRecent&&!!directory,usingRecent=usingLocalRecent||usingCloudRecent;
  const recentPending=recentSession&&!usingLocalRecent&&!!account&&!directory&&recent.loading;
  const changeOpen=useCallback((open:boolean)=>{setLibraryOpen(open);setRecentSession(open);if(open){setPreferLocal(ready&&!!library);setCheckedIndex('');setPageSize(RECENT_MONITOR_PAGE_SIZE);setSearch('');}onOpenChange?.(open);},[onOpenChange,ready,library]);
- const recentItems=useMemo<FishDirectoryItem[]>(()=>!directory?[]:directory.entries.filter(entry=>!directory.edits?.[entry.id]?.hidden).map(entry=>{
+ const recentItems=useMemo<FishDirectoryItem[]>(()=>!directory?[]:directory.entries.map(entry=>{
   const read=(signal?:AbortSignal)=>readRecentMonitorBody(directory,entry,signal);
-  return {id:entry.id,at:entry.at,label:entry.templateDirectory.title+' · '+entry.label,summary:entry.summary,
+  return {catalogOnly:true,id:entry.id,at:entry.at,label:entry.templateDirectory.title+' · '+entry.label,summary:entry.summary,
    sourceRoundId:entry.sourceRoundId,revision:entry.bodyId,templateGroup:entry.templateDirectory,study:read,preview:read,
    settings:async signal=> <ArchiveDirectorySettings study={await read(signal)}/>};
  }),[directory]);
@@ -66,41 +68,47 @@ export function FishMonitorLibrary({study,ready=true,account,requestWorkspace,cl
   ...archives.map(a=>({id:a.id,at:a.createdAt,label:a.reason==='copy'?'载入副本前归档':a.reason==='copy-source'?'监测轮次快照':'重算前完整归档',summary:qualityMonitorArchiveResultCount(a)==null?'完整快照':qualityMonitorArchiveResultCount(a)+' 项运行结果',revision:a.study??a.id,purgeable:true,templateGroup:a.templateDirectory?templates.present(a.templateDirectory,a.sourceRoundId?inheritedGroup(a.sourceRoundId):undefined):(a.study?templates.groupPlans(a.study.sellPlans??[]):(a.reason==='copy-source'&&a.sourceRoundId?inheritedGroup(a.sourceRoundId):undefined)??unknownTemplateGroup),study:()=>readArchive(a),preview:()=>readArchive(a,false),campaignPath,settings:async()=> <ArchiveDirectorySettings study={await readArchive(a,false)}/>})),
   ...rounds.filter(r=>!frozen.has(r.id)).map(r=>{
     const ids=readIds(r), summary=describe(ids);
-    return {id:r.id,at:r.startedAt,label:r.legacy?'历史记录':'监测轮次',summary:ids.length+' 条记录 · '+state[r.state]+(r.timeBasis?' · '+qualityMonitorTimeLabels[r.timeBasis]:''),revision:library?.records,
+    return {id:r.id,at:r.startedAt,label:(summary.group.savedTemplate?summary.group.title+' · ':'')+(r.legacy?'历史记录':'监测轮次'),summary:ids.length+' 条记录 · '+state[r.state]+(r.timeBasis?' · '+qualityMonitorTimeLabels[r.timeBasis]:''),revision:library?.records,
       purgeable:r.state==='complete'||r.state==='failed',templateGroup:summary.group,sourceRoundId:r.id,
       study:()=>monitorRoundStudy(current.current,r,recordsFor(ids)),settings:()=> <MonitorDirectorySettings settings={summary.settings} timeBasis={r.timeBasis}/>,
       note:'早期轮次仅保存记录引用，展示当前仍保存的版本。'};
   })
   ],'monitor');
  },[library,loadArchive,settings,study.planTemplates]);
- // Use the current local library once available, including unsynced new rounds.
- // Its bodies and settings remain lazy; grouping never reads every archive body.
- const localRecentItems=useMemo(()=>usingLocalRecent?getItems().filter(item=>!library?.directoryEdits?.[item.id]?.hidden)
-  .sort((a,b)=>b.at-a.at||b.id.localeCompare(a.id)):EMPTY_MONITOR_DIRECTORY,[usingLocalRecent,getItems,library?.directoryEdits]);
- const matching=useMemo(()=>{
-  const items=usingLocalRecent?localRecentItems:recentItems,query=search.trim().toLowerCase();
-  if(!query)return items;
-  return items.filter(item=>[item.id,item.label,item.templateGroup?.title,item.templateGroup?.originalTitle,
-    (usingLocalRecent?library?.directoryEdits:directory?.edits)?.[item.id]?.name,formatUTC8(item.at)].some(value=>value?.toLowerCase().includes(query)));
- },[usingLocalRecent,localRecentItems,recentItems,search,library?.directoryEdits,directory?.edits]);
- const shownRecent=matching.slice(0,pageSize);
+ const workspaceItems=useMemo(()=>libraryOpen&&library?getItems():EMPTY_MONITOR_DIRECTORY,
+   [libraryOpen,library,getItems]);
+ const edits=useMemo(()=>mergeLibraryDirectoryEdits(directory?.edits,library?.directoryEdits),[directory?.edits,library?.directoryEdits]);
  const records=useMemo(()=>(library?.records??[]).filter(r=>settings.has(r.settingId)),[library?.records,settings]);
  const rounds=library?.rounds??[], archives=library?.archives??[];
- const visibleRecent=matching.length;
- const partialIndex=usingCloudRecent&&directory.entries.length<directory.total
+ const partialIndex=recentSession&&directory&&directory.entries.length<directory.total
    ? JSON.stringify([account,directory.sourceRevision,directory.entries.length]) : '';
  const checkIndex=()=>{setCheckedIndex(partialIndex);recent.retry();};
- return <FishLocalMonitorFiles key={account??''} owner={account} renderTemplate={renderTemplate} active={libraryOpen&&!picker}>{(localToolbar,roundLink,roundPreview)=><FishLibraryTimeDirectory roundPreview={roundPreview} roundAction={roundLink} workingItems={study.workspaceExecution?getItems:undefined} selectBeforeLoad={!!account} trashAccount={{owner:account,scope:'monitor'}} cleanupDirectory={cleanupDirectory} browseRounds={!usingRecent} loading={recentPending||!usingRecent&&!ready&&!loadError} loadError={usingRecent||recentPending?undefined:loadError} onRetry={onRetry}
+ return <FishLocalMonitorFiles key={account??''} owner={account} renderTemplate={renderTemplate} active={libraryOpen&&!picker}>{(localToolbar,diskItems,roundPreview)=>{
+   // An available workspace supplies the live body; a matching disk snapshot supplies offline details.
+   const byId=new Map<string,FishDirectoryItem>();
+   for(const item of [...recentItems,...workspaceItems]) byId.set(item.id,item);
+   for(const disk of diskItems){
+     const item=byId.get(disk.id);
+     if(!item){byId.set(disk.id,disk);continue;}
+     if(typeof item.revision==='string' && item.revision.startsWith('recent-v1-') && item.revision!==disk.revision)continue;
+     byId.set(disk.id,{...item,label:disk.label||item.label,settings:item.catalogOnly?disk.settings:item.settings});
+   }
+   const query=search.trim().toLowerCase();
+   const matching=[...byId.values()].filter(item=>!usingRecent||!edits[item.id]?.hidden&&(!query||
+     [item.id,item.label,item.templateGroup?.title,item.templateGroup?.originalTitle,edits[item.id]?.name,formatUTC8(item.at)]
+       .some(value=>value?.toLowerCase().includes(query)))).sort((a,b)=>b.at-a.at||b.id.localeCompare(a.id));
+   const visibleRecent=matching.length,shownRecent=usingRecent?matching.slice(0,pageSize):matching;
+   return <FishLibraryTimeDirectory roundPreview={roundPreview} selectBeforeLoad={!!account} trashAccount={{owner:account,scope:'monitor'}} cleanupDirectory={cleanupDirectory} browseRounds={!usingRecent} loading={recentPending||!usingRecent&&!ready&&!loadError} loadError={usingRecent||recentPending?undefined:loadError} onRetry={onRetry}
   directorySearch={usingRecent?<FishDirectorySearch label="搜索监测目录" placeholder="搜索轮次、模板或日期…" value={search}
     onChange={value=>{setSearch(value);setPageSize(RECENT_MONITOR_PAGE_SIZE);}}/>:undefined}
-  notice={close=><>{localToolbar(close)}{usingRecent?<p role="status" className="text-xs text-muted-foreground">目录按时间倒序排列，展开时读取该项正文。{!ready?(loadError?<>完整研究尚未恢复。{onRetry&&<button type="button" className="ml-2 underline" onClick={onRetry}>重试完整研究</button>}</>:null):<button type="button" className="ml-2 underline" onClick={()=>setRecentSession(false)}>查看全部轮次</button>}{!ready&&!!directory!.olderMonitorRounds?<>另有 {directory!.olderMonitorRounds} 轮尚无独立目录。{requestWorkspace&&<button type="button" className="underline" onClick={()=>{setPreferLocal(true);requestWorkspace();}}>载入旧版完整研究</button>}</>:''}</p>:recentSession&&recent.error?<p role="alert" className="text-xs text-muted-foreground">{recent.error} <button type="button" className="underline" onClick={recent.retry}>重试近期目录</button>{requestWorkspace&&<button type="button" className="ml-2 underline" onClick={()=>{setPreferLocal(true);requestWorkspace();}}>载入旧版完整研究</button>}</p>:undefined}</>}
+  notice={<div className="monitor-directory-tools">{localToolbar}{usingRecent?<p role="status" className="text-xs text-muted-foreground">北京时间 · 由近到远{!ready?(loadError?<>完整研究尚未恢复。{onRetry&&<button type="button" className="ml-2 underline" onClick={onRetry}>重试完整研究</button>}</>:null):<button type="button" className="ml-2 underline" onClick={()=>setRecentSession(false)}>查看全部轮次</button>}{!ready&&!!directory?.olderMonitorRounds?<>另有 {directory?.olderMonitorRounds} 轮尚无独立目录。{requestWorkspace&&<button type="button" className="underline" onClick={()=>{setPreferLocal(true);requestWorkspace();}}>载入旧版完整研究</button>}</>:''}</p>:recentSession&&recent.error?<p role="alert" className="text-xs text-muted-foreground">{recent.error} <button type="button" className="underline" onClick={recent.retry}>重试近期目录</button>{requestWorkspace&&<button type="button" className="ml-2 underline" onClick={()=>{setPreferLocal(true);requestWorkspace();}}>载入旧版完整研究</button>}</p>:undefined}</div>}
   more={usingRecent && (pageSize<visibleRecent
     ? <FishScrollBoundary key={'rows-'+pageSize} onReach={()=>setPageSize(n=>n+RECENT_MONITOR_PAGE_SIZE)}/>
     : partialIndex && (recent.loading ? <p role="status">正在读取更早目录…</p>
       : checkedIndex!==partialIndex ? <FishScrollBoundary key={partialIndex} onReach={checkIndex}/>
       : <p className="text-xs text-muted-foreground">{recent.error||'更早轮次的目录索引尚未就绪。'} <button type="button" className="underline" onClick={checkIndex}>刷新目录索引</button></p>))}
-  loadingStatus={recentPending?<p role="status" className="text-xs text-muted-foreground">正在读取近期目录…</p>:<FishStudyRecoveryStatus owner={account}/>} renderTemplate={renderTemplate} name="监测库" prefix="monitor" kind={usingRecent?'time':'template'} openRequest={openRequest} picker={picker} onOpenChange={changeOpen} items={usingRecent?shownRecent:recentPending?EMPTY_MONITOR_DIRECTORY:getItems} edits={usingCloudRecent?directory?.edits:library?.directoryEdits} onSetHidden={ready&&!usingRecent?onSetHidden:undefined} onPurgeDirectory={picker||!ready||usingRecent?undefined:onPurgeDirectory} onRename={ready&&!usingRecent?onRename:undefined} onCopyStudy={ready?onCopyStudy:undefined} renderStudy={renderStudy} recordCount={ready?records.length:0} download={()=>downloadMonitorRecords(records,settings)} transferMenu={!picker?(ready?actions=><FishStoredLibraryTransferMenu scope="monitor" actions={actions}/>:()=>null):undefined}
+  loadingStatus={recentPending?<p role="status" className="text-xs text-muted-foreground">正在读取近期目录…</p>:<FishStudyRecoveryStatus owner={account}/>} renderTemplate={renderTemplate} name="监测库" prefix="monitor" kind={usingRecent?'time':'template'} openRequest={openRequest} picker={picker} onOpenChange={changeOpen} items={shownRecent} edits={edits} onSetHidden={ready&&!usingRecent?onSetHidden:undefined} onPurgeDirectory={picker||!ready||usingRecent?undefined:onPurgeDirectory} onRename={ready&&!usingRecent?onRename:undefined} onCopyStudy={ready?onCopyStudy:undefined} renderStudy={renderStudy} recordCount={ready?records.length:0} download={()=>downloadMonitorRecords(records,settings)} transferMenu={!picker?(ready?actions=><FishStoredLibraryTransferMenu scope="monitor" actions={actions}/>:()=>null):undefined}
   description={usingRecent?`${search?'匹配':'共'} ${visibleRecent} 项目录 · 已显示 ${shownRecent.length} 项`:`${library?.records.length??0} 条记录 · ${rounds.filter(r=>!r.legacy).length} 轮监测 · ${archives.length} 份完整归档${rounds.some(r=>r.legacy)?' · 含历史快照':''}`}
-  info={<><p>模板下的监测轮次和归档按时间排列，保留每份运行的条件和结果。目录菜单可编辑名称、删除并恢复目录，保存后保留原时间和全部内容。</p><p>展开目录后可选择记录导入组合表，原归档保留。</p><p>早期轮次只展示仍保存的记录和条件，不补造缺失读数。完整下载、导入及导出保留。</p></>}
-  empty="暂无监测归档。运行完成后可在组合表保存到监测库。"/>}</FishLocalMonitorFiles>;
+  info={<><p>监测轮次和归档按北京时间由近到远排列，保留每份运行的条件和结果。目录菜单可编辑名称、删除并恢复目录，保存后保留原时间和全部内容。</p><p>展开目录后可选择记录导入组合表，原归档保留。</p><p>早期轮次只展示仍保存的记录和条件，不补造缺失读数。完整下载、导入及导出保留。</p></>}
+  empty={query ? '没有匹配的监测轮次。' : '暂无监测归档。运行完成后可在组合表保存到监测库。'}/>;}}</FishLocalMonitorFiles>;
 }

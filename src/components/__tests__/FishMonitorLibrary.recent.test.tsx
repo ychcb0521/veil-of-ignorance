@@ -14,7 +14,7 @@ it('shows the latest 12 entries while the whole study is pending and reads only 
  const view=render(<FishMonitorLibrary {...props}/>);
  fireEvent.click(screen.getByRole('button',{name:'打开监测库'}));
  await waitFor(()=>expect(screen.getAllByTestId('monitor-archive-item')).toHaveLength(12));
- expect(store.body).not.toHaveBeenCalled();expect(screen.getByText(/展开时读取该项正文/)).toBeInTheDocument();
+ expect(store.body).not.toHaveBeenCalled();expect(screen.getByText(/北京时间 · 由近到远/)).toBeInTheDocument();
  expect(screen.getByText('共 14 项目录 · 已显示 12 项')).toBeInTheDocument();expect(screen.queryByRole('button',{name:'导出监测库数据'})).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:'打开监测归档 round-0'}));
  expect(store.body).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'载入所选目录'}));
@@ -53,8 +53,8 @@ it('still opens recent-first after the whole study is ready and keeps full-libra
  render(<FishMonitorLibrary study={newQualityStudy(at)} ready account="alice" onRename={rename}/>);
  fireEvent.click(screen.getByRole('button',{name:'打开监测库'}));await waitFor(()=>expect(screen.getAllByTestId('monitor-archive-item')).toHaveLength(12));
  expect(store.body).not.toHaveBeenCalled();expect(screen.queryByRole('button',{name:'管理监测归档 round-0'})).toBeNull();
- fireEvent.click(screen.getByRole('button',{name:'查看全部轮次'}));expect(screen.queryAllByTestId('monitor-archive-item')).toHaveLength(0);
- expect(screen.getByText(/暂无监测归档/)).toBeInTheDocument();expect(rename).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'查看全部轮次'}));expect(screen.getAllByTestId('monitor-archive-item')).toHaveLength(14);
+ expect(screen.queryByRole('button',{name:'管理监测归档 round-0'})).toBeNull();expect(rename).not.toHaveBeenCalled();
 });
 it('shows a newly completed local round immediately instead of shadowing it with an older cloud catalog',()=>{
  const study=newQualityStudy(at);study.monitorLibrary={version:1,importedLegacy:false,settings:[],records:[],archives:[],rounds:[{id:'local-new',startedAt:at+60000,updatedAt:at+60001,state:'complete',recordIds:[]}]};
@@ -62,7 +62,7 @@ it('shows a newly completed local round immediately instead of shadowing it with
  fireEvent.click(screen.getByRole('button',{name:'打开监测库'}));
  fireEvent.click(screen.getByRole('button',{name:'打开监测归档 local-new'}));
  fireEvent.click(screen.getByRole('button',{name:'载入所选目录'}));
- expect(screen.getByText('最新本机轮次')).toBeInTheDocument();expect(store.directory).not.toHaveBeenCalled();expect(store.body).not.toHaveBeenCalled();
+ expect(screen.getByText('最新本机轮次')).toBeInTheDocument();expect(store.body).not.toHaveBeenCalled();
 });
 it('retains a partial index after the automatic lookup fails and retries without reading bodies',async()=>{
  const partial={...directory(),entries:directory().entries.slice(0,12)};

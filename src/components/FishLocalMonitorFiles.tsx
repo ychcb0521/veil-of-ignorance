@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { newQualityStudy } from '@/lib/fish/quality';
-import type { FishTemplateRenderer } from './FishLibraryTimeDirectory';
+import type { FishDirectoryItem, FishTemplateRenderer } from './FishLibraryTimeDirectory';
 import { createQualityTemplateTable, setTemplateCampaignPath, templateCampaignPath, type QualityTemplateTable } from '@/lib/fish/qualityTemplateTable';
 import { monitorRoundStudy } from '@/lib/fish/qualityMonitorArchive';
 import type { QualityVetoStage } from '@/lib/fish/qualityVetoStages';
@@ -9,7 +9,8 @@ import { formatUTC8 } from '@/lib/timeFormat';
 import { monitorCampaignRecordId } from '@/lib/fish/qualityMonitorCampaign';
 import { stageDiskCampaign, diskRounds, monitorFolder, readDiskPage, readDiskSettings, type DiskRound, type MonitorFolder } from '@/lib/fish/localMonitorFiles';
 import type { QualityMonitorRecord } from '@/lib/fish/qualityMonitorLibrary';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
+import { FolderOpen, RefreshCw } from 'lucide-react';
+import { MonitorDirectorySettings } from './FishLibraryFrozenSettings';
 
 const link = 'text-xs text-primary underline';
 const problem = (e: unknown) => e instanceof Error ? e.message : '本机监测文件未能读取。';
@@ -148,13 +149,12 @@ function InlineRound({folder,round,renderTemplate,close}:{folder:MonitorFolder;r
 }
 
 export function FishLocalMonitorFiles({owner,active,renderTemplate,children}:{owner?:string;active:boolean;renderTemplate?:FishTemplateRenderer;
-  children:(toolbar:(close:()=>void)=>ReactNode,roundLink:(id:string,revision?:unknown)=>ReactNode,roundPreview:(id:string,revision:unknown,close:()=>void)=>ReactNode)=>ReactNode}) {
+  children:(toolbar:ReactNode,diskItems:FishDirectoryItem[],roundPreview:(id:string,revision:unknown,close:()=>void)=>ReactNode)=>ReactNode}) {
   const [folder,setFolder]=useState<MonitorFolder>();
   const [rounds,setRounds]=useState<DiskRound[]>([]);
   const [locked,setLocked]=useState(false);
   const [checking,setChecking]=useState(true);
   const [issue,setIssue]=useState('');
-  const [selected,setSelected]=useState<Selection>();
   const epoch=useRef(0);
   const picker=(window as Window & {showDirectoryPicker?:(options:{mode:'read'})=>Promise<MonitorFolder>}).showDirectoryPicker;
   useEffect(()=>{
@@ -181,7 +181,7 @@ export function FishLocalMonitorFiles({owner,active,renderTemplate,children}:{ow
       const handle=reuse&&folder?folder:await picker.call(window,{mode:'read'});
       if(reuse&&await handle.requestPermission({mode:'read'})!=='granted')throw Error('请允许读取已绑定的监测目录。');
       const entries=await diskRounds(handle,owner);
-      if(!entries.length)throw Error('所选文件夹没有当前账号的本机监测索引。');
+      if(!reuse&&!entries.length)throw Error('所选文件夹没有当前账号的本机监测索引。');
       if(generation!==epoch.current)return;
       await monitorFolder(owner,handle);
       if(generation!==epoch.current)return;
@@ -189,29 +189,24 @@ export function FishLocalMonitorFiles({owner,active,renderTemplate,children}:{ow
     }catch(e){if(generation===epoch.current&&(e as Error)?.name!=='AbortError')setIssue(problem(e));}
     finally{if(generation===epoch.current)setChecking(false);}
   }
-  async function show(round:DiskRound){
-    const generation=++epoch.current;
-    setIssue('');
-    try{
-      if(await folder.requestPermission({mode:'read'})!=='granted')throw Error('请允许读取本机监测目录。');
-      const file=await (await folder.getFileHandle(round.data)).getFile();
-      if(generation===epoch.current)setSelected({round,file});
-    }catch(e){if(generation===epoch.current)setIssue(problem(e));}
-  }
-  const toolbar=(close:()=>void)=>owner&&active&&picker&&<div className="space-y-1 text-xs">
-    <button type="button" className={link} onClick={()=>void bind(!!folder)}>{folder?(locked?'授权本机监测库':'重读本机目录'):'绑定本机监测库'}</button>
-    {folder&&<button type="button" className={link+' ml-3'} onClick={()=>void bind(false)}>更换文件夹</button>}
-    {issue&&<p role="alert">{issue}</p>}
-    {rounds.length>0&&!locked&&<details><summary className="cursor-pointer">本机监测轮次（{rounds.length}）</summary>
-      {rounds.map(r=><button type="button" key={r.id} className={link+' block py-1'} onClick={()=>void show(r)}>{r.title} · {r.count} 条</button>)}</details>}
-    {active&&selected&&<Dialog open onOpenChange={v=>{if(!v)setSelected(undefined);}}><DialogContent className="flex max-h-[85dvh] w-[96vw] max-w-[96vw] flex-col overflow-auto">
-      <DialogHeader><DialogTitle>{selected.round.title}</DialogTitle><DialogDescription>{selected.round.count} 条本机监测记录</DialogDescription></DialogHeader>
-      {renderTemplate ? <ArchiveTable key={selected.round.bodyId} {...selected} renderTemplate={renderTemplate} close={()=>{setSelected(undefined);close();}}/> : <LocalRows key={selected.round.id} {...selected}/>}</DialogContent></Dialog>}
+  const items = useMemo<FishDirectoryItem[]>(() => active && folder && !locked ? rounds.map(round => ({
+    id: round.id, at: round.at, label: round.title, revision: round.bodyId,
+    summary: round.count + ' 条记录',
+    content: close => <InlineRound folder={folder} round={round} renderTemplate={renderTemplate} close={close}/>,
+    settings: async () => {
+      const file = await (await folder.getFileHandle(round.data)).getFile();
+      return <MonitorDirectorySettings settings={await readDiskSettings(file, round)}/>;
+    },
+  })) : [], [active, folder, locked, rounds, renderTemplate]);
+  const toolbar = owner && active && picker && <div className="flex flex-wrap items-center gap-2 text-xs">
+    <button type="button" className="monitor-file-button" onClick={()=>void bind(!!folder)}>
+      {folder && !locked ? <RefreshCw aria-hidden size={14}/> : <FolderOpen aria-hidden size={14}/>}
+      {folder?(locked?'授权本机监测库':'重读本机目录'):'绑定本机监测库'}
+    </button>
+    {folder&&<button type="button" className="monitor-file-button" onClick={()=>void bind(false)}><FolderOpen aria-hidden size={14}/>更换文件夹</button>}
+    {issue&&<p role="alert" className="text-destructive">{issue}</p>}
   </div>;
-  return <>{children(toolbar,(id,revision)=>{
-    const round=active&&!locked&&rounds.find(r=>r.id===id && (typeof revision!=='string'||!revision.startsWith('recent-v1-')||revision===r.bodyId));
-    return round?<button type="button" className={link+' shrink-0 px-2'} onClick={()=>void show(round)}>打开本机明细</button>:null;
-  },(id,revision,close)=>{
+  return <>{children(toolbar,items,(id,revision,close)=>{
     if(!active||!picker)return null;
     const immutable=typeof revision==='string'&&revision.startsWith('recent-v1-');
     if(checking)return immutable?<p role="status">正在检查本机目录…</p>:null;
