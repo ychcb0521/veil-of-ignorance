@@ -1,4 +1,4 @@
-import {FishBoxStopInfo} from './FishBoxStopInfo';
+import {FishSettingsHelp} from './FishSettingsHelp';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { DBL5_PROFILES, DBL5_VARIANT_TIMEFRAMES, dbl5Defaults, DBL5_GUARD_DEFAULTS, DBL5_RETEST_GUARD_VERSION, dbl5GuardVersion, type Dbl5Config, type Dbl5VariantTimeframe } from '@/lib/dbl5m';
 import { SBS5M_DEFAULTS, SBS5M_PARAMETER_SPECS } from '@/lib/sbs5m';
@@ -21,7 +21,7 @@ export function FishQualityBoxStopEditor(props:BoxStopEditorProps) {
     {(['regular','impulse'] as const).map(channel=><fieldset key={channel} className={`min-w-0 rounded-lg border px-3 pb-3 pt-2 ${channels[channel].enabled?'border-border bg-background':'border-border/50'}`} data-testid={channel==='regular'?'quality-box-regular-settings':'quality-box-impulse-settings'}>
       <legend className="px-1 text-xs font-medium"><span className="inline-flex items-center gap-1">
        <label className="inline-flex cursor-pointer items-center gap-2"><input type="checkbox" className="h-3.5 w-3.5 accent-primary" aria-label={prefix+'使用'+BOX_STOP_CHANNEL_LABELS[channel]} checked={channels[channel].enabled} onChange={e=>toggle(channel,e.target.checked)}/>{channel==='regular'?'非急拉线 · 箱体 / 防守线':'急拉线'}</label>
-       <FishBoxStopInfo label={prefix+BOX_STOP_CHANNEL_LABELS[channel]+'设置说明'}><p>急拉线与非急拉线可同时勾选。两路的 ATR 冗余、K 更新及确认方式各自独立；{props.entry?'任一路触发则本分钟不入选':'任一路先触发即退出全部持仓'}。取消一路保留该路参数，保存后只运行仍勾选的路。</p>{afterMirror&&<p>仅在本次镜像平衡减仓实际成交后启动，启动前证据不追补。</p>}</FishBoxStopInfo>
+       <FishSettingsHelp label={prefix+BOX_STOP_CHANNEL_LABELS[channel]+'设置说明'}><p>急拉线与非急拉线可同时勾选。两路的 ATR 冗余、K 更新及确认方式各自独立；{props.entry?'任一路触发则本分钟不入选':'任一路先触发即退出全部持仓'}。取消一路保留该路参数，保存后只运行仍勾选的路。</p>{afterMirror&&<p>仅在本次镜像平衡减仓实际成交后启动，启动前证据不追补。</p>}</FishSettingsHelp>
       </span></legend>
       {channels[channel].enabled?<FishQualityBoxStopSingleEditor {...props} afterMirror={false} rule={channels[channel].rule} onChange={next=>change(channel,next)} channel={channel} prefix={prefix+(rule.channels?BOX_STOP_CHANNEL_LABELS[channel]+' ':'')}/>:<span className="text-[11px] text-muted-foreground">未启用</span>}
     </fieldset>)}
@@ -79,29 +79,29 @@ function FishQualityBoxStopSingleEditor({rule,onChange,disabled,prefix,definitio
     {!admission&&!eventMode&&s.algorithm==='dbl5'&&s.kSource==='guard'&&!rule.reference&&<label className="inline-flex flex-wrap items-center gap-2">线型 <select aria-label={prefix+'防守线类型'} className={field} value={rule.guardRegime??'both'} onChange={e=>onChange(selectBoxStopGuardRegime(rule,e.target.value as keyof typeof BOX_STOP_GUARD_REGIMES))}>{Object.entries(BOX_STOP_GUARD_REGIMES).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
     {s.algorithm==='dbl5'&&s.kSource==='guard'&&!rule.reference&&<Dbl5GuardVersionSelect label={prefix+'防守线版本'} value={guardVersion} onChange={version=>put({structure:selectStructureGuardVersion(s,version)})}/>}
     {(admission||eventMode)&&<span className="text-[11px] text-muted-foreground">{admission?'新线事件准入':vetoOnly?(entry?'首次断裂后本轮不入选':'首次断裂后停止加仓'):exitOnly?'首次观察 · 二次退出':secondBreak?'首次停加仓 · 二次退出':'红叉确认后退出'}</span>}
-    <FishBoxStopInfo label={prefix+'参考线说明'}>
+    <FishSettingsHelp label={prefix+'参考线说明'}>
       {rule.reference?<p>{rule.reference.kind==='impulse0'?'急拉线-0直接取原生起涨低点，无须填写箱体参数。':'1115沿用原生5分钟箱体背景与防守线v1基线；本区参数独立于非急拉线。'}</p>:<p>所选基准用于建立和更新 K。防守线上涨期为实线、震荡期为虚线；线型切换后，已建立的 K 继续有效。</p>}
       <p>{executionDescription}</p>
       <p className="break-all font-mono text-[10px] text-muted-foreground">{rule.version}{rule.reference?` · ${rule.reference.version}`:''} · {structureVersionLabel(s)} · 保存时冻结参数与版本</p>
-    </FishBoxStopInfo>
+    </FishSettingsHelp>
   </div>;
   return <fieldset disabled={disabled} className="m-0 w-full min-w-0 space-y-3 border-0 p-0 [&_select]:h-8 [&_select]:rounded-md [&_select]:border [&_select]:border-input [&_select]:bg-background [&_select]:text-xs" data-testid={channel?"quality-box-stop-single-editor":"quality-box-stop-editor"}>
     {channel!=='impulse'&&<fieldset className="min-w-0 border-0 p-0" data-testid="quality-box-native-background-settings"><legend className="sr-only">箱体 / 防守线参数</legend>{nativeBasics}</fieldset>}
     {!admission&&!eventMode&&channel==='impulse'&&rule.reference&&<div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 text-xs" data-testid="quality-box-impulse-reference">
       <label className="inline-flex min-w-0 flex-wrap items-center gap-2">K 基准 <select aria-label={prefix+'K基准'} className={field} value={rule.reference.kind} onChange={e=>chooseBasis(e.target.value)}>{Object.entries(BOX_STOP_REFERENCE_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
       {rule.reference.kind!=='impulse0'&&<span className="inline-flex min-w-0 flex-wrap items-center gap-2">{number('急拉线向下缓冲（ATR 倍数）',rule.reference.impulseBufferAtr??DBL5_GUARD_PLUS_PARAMS.bufferAtr,putImpulseBuffer,0,20,'any','原生缓冲')}<span className="text-[11px] text-muted-foreground">ATR</span></span>}
-      <FishBoxStopInfo label={prefix+'急拉线缓冲说明'}>
+      <FishSettingsHelp label={prefix+'急拉线缓冲说明'}>
         {rule.reference.kind==='impulse0'?<p>急拉线-0直接使用原生起涨低点，生成参考时不扣 ATR；本路“额外冗余”仍可单独设置。</p>:<><p>先生成急拉线：起涨低点 − 此倍数 × 急拉开始前冻结的5m ATR(14)，按报价步长向下取整。0.5表示半个 ATR，不是百分比；数值越大，急拉线越低。这只影响急拉参考，不修改原防守线。</p><p>例：起涨低点100、冻结ATR为2，缓冲0.5，则急拉线约99。本路额外冗余0.7、更新参考时盘面ATR为2，则止损K约97.6；实际按报价步长取整。</p>{rule.reference.kind==='guard-plus1115'&&<p>组合版按原规则从有效防守线和急拉线中取高，再扣本路额外冗余。因此急拉缓冲变化未必改变组合K。</p>}</>}
-      </FishBoxStopInfo>
+      </FishSettingsHelp>
     </div>}
     {!admission&&!eventMode&&<div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 text-xs" data-testid="quality-box-stop-execution">
       <span className="inline-flex min-w-0 flex-wrap items-center gap-2">{number('额外冗余',s.buffer,n=>putStructure({buffer:n}))}<select aria-label={prefix+'冗余单位'} className={field} value={s.bufferUnit} onChange={e=>putStructure({bufferUnit:e.target.value as typeof s.bufferUnit})}><option value="atr">倍 ATR(14)</option><option value="percent">%</option></select></span>
       <label className="inline-flex min-w-0 flex-wrap items-center gap-2">K 更新 <select aria-label={prefix+'更新方式'} className={field} value={rule.update} onChange={e=>put({update:e.target.value as BoxStopRule['update']})}><option value="fixed">首次固定</option><option value="raise-only">只升不降</option><option value="follow">跟随结构（可下移）</option></select></label>
       <span className="inline-flex min-w-0 flex-wrap items-center gap-1"><label className="inline-flex min-w-0 flex-wrap items-center gap-2">{entry?'排除方式':'卖出方式'} <select aria-label={prefix+'确认方式'} className={field} value={rule.confirmation} onChange={e=>put({confirmation:e.target.value as BoxStopRule['confirmation']})}><option value="touch">{entry?'触价不入选':'触价全仓退出'}</option><option value="close-1m">1分钟收盘</option><option value={`close-${timeframe}`}>{periodLabel}收盘</option></select></label>
-      <FishBoxStopInfo label={prefix+'执行与版本说明'}><p>K＝所选参考线−本路额外冗余。ATR取更新该参考时已收盘的{timeframe} ATR(14)，百分比则按参考线价格计算；与急拉线自身缓冲分两步使用，取值时点可能不同，不能直接相加。</p><p>{executionDescription}</p><p className="break-all font-mono text-[10px] text-muted-foreground">{rule.version}{rule.reference?` · ${rule.reference.version}`:''} · {structureVersionLabel(s)} · 保存时冻结参数与版本</p></FishBoxStopInfo></span>
+      <FishSettingsHelp label={prefix+'执行与版本说明'}><p>K＝所选参考线−本路额外冗余。ATR取更新该参考时已收盘的{timeframe} ATR(14)，百分比则按参考线价格计算；与急拉线自身缓冲分两步使用，取值时点可能不同，不能直接相加。</p><p>{executionDescription}</p><p className="break-all font-mono text-[10px] text-muted-foreground">{rule.version}{rule.reference?` · ${rule.reference.version}`:''} · {structureVersionLabel(s)} · 保存时冻结参数与版本</p></FishSettingsHelp></span>
       {rule.confirmation!=='touch'&&number('连续确认根数',rule.closes,n=>put({closes:n}),1,100,'1','确认根数')}
     </div>}
     {channel==='impulse'?<details className="text-xs"><summary className="cursor-pointer text-muted-foreground">原生参数 · {timeframe}</summary><fieldset className="mt-3 min-w-0 space-y-3 border-0 p-0" data-testid="quality-box-native-background-settings"><legend className="sr-only">急拉线原生背景参数</legend>{nativeBasics}{rule.reference?.kind!=='impulse0'&&nativeDetails}</fieldset></details>:rule.reference?.kind!=='impulse0'&&<details className="text-xs"><summary className="cursor-pointer text-muted-foreground" aria-label="箱体算法细节设置">细节参数</summary>{nativeDetails}</details>}
-    {(admission||eventMode)&&<span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">执行规则<FishBoxStopInfo label={prefix+'执行与版本说明'}><p>{executionDescription}</p>{afterMirror&&<p>启动时点：本次镜像平衡减仓实际成交后，启动前的断裂不追补。</p>}{eventMode&&!admission&&guardVersion===DBL5_RETEST_GUARD_VERSION&&<p>遇到需独立回踩的首根低点，新防守线在回踩确认后才生效。等待期间仍检查已有防守线的断裂。</p>}<p className="break-all font-mono text-[10px] text-muted-foreground">{rule.version} · {structureVersionLabel(s)} · 保存时冻结参数与版本</p></FishBoxStopInfo></span>}
+    {(admission||eventMode)&&<span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">执行规则<FishSettingsHelp label={prefix+'执行与版本说明'}><p>{executionDescription}</p>{afterMirror&&<p>启动时点：本次镜像平衡减仓实际成交后，启动前的断裂不追补。</p>}{eventMode&&!admission&&guardVersion===DBL5_RETEST_GUARD_VERSION&&<p>遇到需独立回踩的首根低点，新防守线在回踩确认后才生效。等待期间仍检查已有防守线的断裂。</p>}<p className="break-all font-mono text-[10px] text-muted-foreground">{rule.version} · {structureVersionLabel(s)} · 保存时冻结参数与版本</p></FishSettingsHelp></span>}
   </fieldset>;
 }

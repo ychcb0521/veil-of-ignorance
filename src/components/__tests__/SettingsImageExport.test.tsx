@@ -3,12 +3,41 @@ import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {SettingsImageScope,SettingsImageButton} from '../SettingsImageExport';
 import {DefinitionPanel} from '../journal/deepDig/DefinitionPanel';
 import {FishQualityAdditionEditor,additionDraft} from '../FishQualityAdditionEditor';
+import {FishQualityMirrorEditor} from '../FishQualityMirrorEditor';
+import {DBL5_MIRROR_MODE, LIVE_FEE_MIRROR} from '@/lib/fish/qualityMirror';
 import {defaultQualityAddition} from '@/lib/fish/qualityAddition';
 import {BUILTIN_FEATURES} from '@/lib/deepDig/features';
 import {downloadSettingsImage} from '@/lib/settingsImageExport';
 vi.mock('@/lib/settingsImageExport',async original=>({...await original<typeof import('@/lib/settingsImageExport')>(),downloadSettingsImage:vi.fn(async()=>1)}));
 afterEach(()=>{cleanup();vi.clearAllMocks();localStorage.clear();});
 const captured=()=>vi.mocked(downloadSettingsImage).mock.calls.at(-1)![1].map(b=>b.text).join('\n');
+it('keeps mirror help accessible in a locked form and exports the applicable rules while closed', async () => {
+  const draft = { enabled:true, gainPct:'2.5', sellPct:'58.3', liveSizing:LIVE_FEE_MIRROR };
+  const change = vi.fn();
+  const editor = (useDbl5:boolean) => <SettingsImageScope title="持仓监测">
+    <fieldset disabled><FishQualityMirrorEditor draft={useDbl5 ? {...draft, mode:DBL5_MIRROR_MODE} : draft}
+      setDraft={change} additionEnabled={useDbl5} holdingLedger={useDbl5}/></fieldset>
+    <SettingsImageButton/>
+  </SettingsImageScope>;
+  const view = render(editor(false));
+  expect(screen.getByLabelText('镜像平衡减仓卖出百分比').closest('label')).toHaveTextContent('模拟卖出初始币数');
+  expect(screen.queryByText(/每笔持仓仅触发一次/)).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'镜像平衡减仓说明'}));
+  const help = await screen.findByRole('dialog',{name:'镜像平衡减仓说明'});
+  expect(help).toHaveTextContent('模拟仍用填写的卖出比例');
+  expect(help).toHaveTextContent('开仓总金额');
+  fireEvent.keyDown(help,{key:'Escape'});
+  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'镜像平衡减仓说明'})).toBeNull());
+  expect(screen.getByLabelText('镜像平衡减仓卖出百分比')).toHaveValue(58.3);
+  view.rerender(editor(true));
+  fireEvent.click(screen.getByRole('button',{name:'生成图片'}));
+  await screen.findByRole('status');
+  expect(captured()).toContain('新线确认后');
+  expect(captured()).toContain('通用持仓账');
+  expect(captured()).toContain('累计投入');
+  expect(captured()).not.toContain('模拟仍用填写的卖出比例');
+  expect(change).not.toHaveBeenCalled();
+});
 it('exports Deep Dig definition/formula/parameters, excludes groups, and never saves',async()=>{
   const def=structuredClone(BUILTIN_FEATURES[0]),before=JSON.stringify(def),save=vi.fn();
   render(<DefinitionPanel def={def} editing={false} onEditingChange={()=>{}} onSave={save} samples={{campaigns:[],signals:[]}}/>);

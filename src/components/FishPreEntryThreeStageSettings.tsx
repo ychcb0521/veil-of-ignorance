@@ -16,7 +16,7 @@ import { vetoDraftOf, parseAdditionVetoDraft, type AdditionVetoDraft } from '@/l
 import { FishQualityEntryVetoEditor } from './FishQualityEntryVetoEditor';
 import { FishFrozenHoldingVetoEditor, FishQualityHoldingVetoEditor } from './FishQualityHoldingVetoEditor';
 import { FishQualityBoxStopEditor } from './FishQualityBoxStopEditor';
-import { FishQualityInfo } from './FishQualityModule';
+import { FishSettingsHelp } from './FishSettingsHelp';
 import { PlanVersionList } from './FishQualityPlanVersions';
 import { planVersionChanges } from '@/lib/fish/qualityPlanVersions';
 import { defaultEntryStallTurn5m } from '@/lib/fish/preEntryStallTurn5m';
@@ -303,7 +303,7 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
         </div><p className="mt-2 text-muted-foreground">仅复制所选轮次的市场条件；原探测算法按每条原信号的冻结公式和门槛判断。实际成本、分段持仓及动态退出确认不能直接转换。来源配置和旧模板保持原样。</p>
       </details>}
       <section className="screening-stage space-y-3" data-testid="three-stage-zero">
-        <div className="flex items-center gap-0.5">{stageTitle('required','必要条件','⓪')}<FishQualityInfo label="必要条件使用说明"><p>所有已启用的必要条件都满足，才具备入选资格。未设置必要条件时，直接检查后两阶段。</p><p>{trackedGate?'静态门槛在原信号时点判断一次。原信号时点全部通过就继续。未通过时，启用动态门槛则在原时限内逐分钟追踪至全部满足。':signalGate?'只在原信号时点判断一次。逐分钟复原使用截至信号时刻已结束的分钟，收盘模式读取当时已收盘的原周期。重筛沿用本次判定。':'此版本逐分钟判断，必要条件须在准入时点同时满足。'}</p><p>原信号探测条件沿用该信号保存的公式和门槛。</p></FishQualityInfo><span className="screening-stage-note">{steps?.required===false?'已跳过':trackedGate&&c.requiredPaths?.tracking?(c.requiredPaths.static?'静态优先':'时限内追踪'):signalGate?'仅信号时点':'全部满足'}</span></div>
+        <div className="flex items-center gap-0.5">{stageTitle('required','必要条件','⓪')}<FishSettingsHelp label="必要条件使用说明"><p>所有已启用的必要条件都满足，才具备入选资格。未设置必要条件时，直接检查后两阶段。</p><p>{trackedGate?'静态门槛在原信号时点判断一次。原信号时点全部通过就继续。未通过时，启用动态门槛则在原时限内逐分钟追踪至全部满足。':signalGate?'只在原信号时点判断一次。逐分钟复原使用截至信号时刻已结束的分钟，收盘模式读取当时已收盘的原周期。重筛沿用本次判定。':'此版本逐分钟判断，必要条件须在准入时点同时满足。'}</p><p>原信号探测条件沿用该信号保存的公式和门槛。</p></FishSettingsHelp><span className="screening-stage-note">{steps?.required===false?'已跳过':trackedGate&&c.requiredPaths?.tracking?(c.requiredPaths.static?'静态优先':'时限内追踪'):signalGate?'仅信号时点':'全部满足'}</span></div>
         {(readOnly||steps?.required!==false) && <>
         {trackedGate && c.requiredPaths ? <fieldset className="flex flex-wrap gap-4 text-[11px]">
           <legend className="mb-1 text-muted-foreground">必要条件路径</legend>
@@ -324,11 +324,11 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
       <section className="screening-stage space-y-3" data-testid="three-stage-first">
         <div className="flex items-center gap-0.5">
           {stageTitle('admission','事件准入','①')}
-          <FishQualityInfo label="事件准入使用说明">
+          <FishSettingsHelp label="事件准入使用说明">
             <p>并集取任一已启用事件的触发时点。交集只取首位已启用事件的新触发时点，并在该分钟按顺序检查其余已启用事件。</p>
             {steps&&<p>首次进入本步时，已经达标的指标也可以触发。{signalAnchored?'跳过本步时，采用原信号或动态门槛首次达标的时点。':'跳过本步时，具备资格的观察时点直接成为候选。'}</p>}
             <p>各指标按自己的确认方式取读数。防守线读取已收盘的 5 分钟结构。</p>
-          </FishQualityInfo>
+          </FishSettingsHelp>
           <span className="screening-stage-note">{steps?.admission===false?'已跳过':join==='all'?'首位触发 · 同刻全满足':'任一满足'}</span>
         </div>
         {signalAnchored && steps?.admission === false && <p className="text-[11px] text-muted-foreground">静态门槛通过或无需必要条件时，按原信号时点检查排除条件。动态门槛通过时，按首次达标时点检查。通过后在该时点入选。</p>}
@@ -352,7 +352,7 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
         {!retry&&<p className="text-[10px] text-muted-foreground">原方案保留。配置事件准入时创建独立副本，新副本默认全选。</p>}
         <div className="space-y-3" data-testid="admission-event-modules">
           <section aria-label="防守线事件准入模块" data-testid="admission-guard-module" className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-3">
-            <div className="flex items-center gap-0.5"><input id={'guard-event-'+active.id} className="mr-1.5 shrink-0" type="checkbox" aria-label="启用原生防守线准入" checked={retry?c.admission!.guardEnabled:true} onChange={e=>retry?patch({admission:{...c.admission!,guardEnabled:e.target.checked}}):createEventAdmissionCopy(e.target.checked)}/><h5 className="text-[11px] font-medium"><label htmlFor={'guard-event-'+active.id} className="cursor-pointer">防守线事件</label></h5><FishQualityInfo label="防守线事件模块使用说明"><p>本模块只负责防守线事件：首次产生、断裂后重建、上移或下移、实虚切换。同价同型延续和仅换箱体编号不产生候选。</p><p>防守线按所选组合方式参与准入；原生结构只读所选周期的已收盘数据。箱体和防守线的全部参数仅在本模块内设置。</p></FishQualityInfo></div>
+            <div className="flex items-center gap-0.5"><input id={'guard-event-'+active.id} className="mr-1.5 shrink-0" type="checkbox" aria-label="启用原生防守线准入" checked={retry?c.admission!.guardEnabled:true} onChange={e=>retry?patch({admission:{...c.admission!,guardEnabled:e.target.checked}}):createEventAdmissionCopy(e.target.checked)}/><h5 className="text-[11px] font-medium"><label htmlFor={'guard-event-'+active.id} className="cursor-pointer">防守线事件</label></h5><FishSettingsHelp label="防守线事件模块使用说明"><p>本模块只负责防守线事件：首次产生、断裂后重建、上移或下移、实虚切换。同价同型延续和仅换箱体编号不产生候选。</p><p>防守线按所选组合方式参与准入；原生结构只读所选周期的已收盘数据。箱体和防守线的全部参数仅在本模块内设置。</p></FishSettingsHelp></div>
             <details className="text-[11px]"><summary className="cursor-pointer text-muted-foreground">参数设置</summary><div className="mt-2"><FishQualityBoxStopEditor entry admission disabled={retry&&!c.admission!.guardEnabled} prefix="三阶准入 " definitions={definitions} rule={c.guard.rule} onChange={rule=>patch({guard:{...c.guard,rule}})}/></div></details>
           </section>
           {retry?c.admission!.algorithms.map((algorithm,i)=>{
@@ -361,10 +361,10 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
               ? setCombination(join,ordered.filter(event=>event?.id!==algorithm.id))
               : patch({admission:{...c.admission!,algorithms:c.admission!.algorithms.filter((_,j)=>j!==i)}});
             return <section key={algorithm.id} aria-label={'事件 '+(i+2)+' '+(eventName(algorithm))+'准入模块'} data-testid="admission-indicator-module" className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-3">
-              <div className="flex items-center gap-0.5"><input id={'indicator-event-'+algorithm.id} className="mr-1.5 shrink-0" type="checkbox" aria-label={'准入算法 '+(i+1)+' 启用'} checked={algorithm.enabled} onChange={e=>put({...algorithm,enabled:e.target.checked})}/><h5 className="min-w-0 text-[11px] font-medium"><label htmlFor={'indicator-event-'+algorithm.id} className="cursor-pointer">{eventName(algorithm)}</label></h5><FishQualityInfo label={'事件 '+(i+2)+' 模块使用说明'}><p>本模块按自己的指标、方向、门槛和确认时点判断。启用后按所选组合方式参与准入，取消勾选会保留参数。</p><p>例如状态 S &gt; 0.8，只有读数严格超过 0.8 才满足；若包含等于，请选择 ≥。逐分钟复原与只读已收盘原周期由本模块单独选择。</p></FishQualityInfo><button type="button" className={button+' ml-auto text-muted-foreground'} aria-label={'准入算法 '+(i+1)+' 删除'} onClick={remove}>删除事件</button></div>
+              <div className="flex items-center gap-0.5"><input id={'indicator-event-'+algorithm.id} className="mr-1.5 shrink-0" type="checkbox" aria-label={'准入算法 '+(i+1)+' 启用'} checked={algorithm.enabled} onChange={e=>put({...algorithm,enabled:e.target.checked})}/><h5 className="min-w-0 text-[11px] font-medium"><label htmlFor={'indicator-event-'+algorithm.id} className="cursor-pointer">{eventName(algorithm)}</label></h5><FishSettingsHelp label={'事件 '+(i+2)+' 模块使用说明'}><p>本模块按自己的指标、方向、门槛和确认时点判断。启用后按所选组合方式参与准入，取消勾选会保留参数。</p><p>例如状态 S &gt; 0.8，只有读数严格超过 0.8 才满足；若包含等于，请选择 ≥。逐分钟复原与只读已收盘原周期由本模块单独选择。</p></FishSettingsHelp><button type="button" className={button+' ml-auto text-muted-foreground'} aria-label={'准入算法 '+(i+1)+' 删除'} onClick={remove}>删除事件</button></div>
               {eventConditionEditor(algorithm,put,'准入算法 '+(i+1)+' ')}
             </section>;
-          }):<section aria-label="状态 S 准入模块" data-testid="admission-indicator-module" className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-3"><div className="flex items-center gap-0.5"><input id={'state-event-'+active.id} className="mr-1.5 shrink-0" type="checkbox" aria-label="启用状态 S 事件准入" checked={false} onChange={()=>createEventAdmissionCopy()}/><h5 className="text-[11px] font-medium"><label htmlFor={'state-event-'+active.id} className="cursor-pointer">状态 S</label></h5><FishQualityInfo label="事件 2 模块使用说明"><p>勾选后创建独立副本，默认条件为状态 S &gt; 0.8。副本中可单独修改指标、方向、门槛和确认时点；与防守线按“或”判断，原方案保留。</p></FishQualityInfo></div><p className="text-[11px] text-muted-foreground">状态 S &gt; 0.8 · 勾选后可配置</p></section>}
+          }):<section aria-label="状态 S 准入模块" data-testid="admission-indicator-module" className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-3"><div className="flex items-center gap-0.5"><input id={'state-event-'+active.id} className="mr-1.5 shrink-0" type="checkbox" aria-label="启用状态 S 事件准入" checked={false} onChange={()=>createEventAdmissionCopy()}/><h5 className="text-[11px] font-medium"><label htmlFor={'state-event-'+active.id} className="cursor-pointer">状态 S</label></h5><FishSettingsHelp label="事件 2 模块使用说明"><p>勾选后创建独立副本，默认条件为状态 S &gt; 0.8。副本中可单独修改指标、方向、门槛和确认时点；与防守线按“或”判断，原方案保留。</p></FishSettingsHelp></div><p className="text-[11px] text-muted-foreground">状态 S &gt; 0.8 · 勾选后可配置</p></section>}
         </div>
         {!readOnly&&!automatic&&c.admission&&!active.initialization&&<button type="button" className={button+' text-primary'}
           disabled={!state?.ready||!monitor?.ready||!savedDraft}
@@ -378,17 +378,17 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
       <section className="screening-stage space-y-3" data-testid="three-stage-second">
         <div className="flex items-center gap-0.5">
           {stageTitle('exclusion','排除检查','②')}
-          <FishQualityInfo label="排除检查使用说明">
+          <FishSettingsHelp label="排除检查使用说明">
             <p>从候选时点向前检查各条已启用的排除条件。硬性终止一旦成立立即排除。</p>
             <p>{retry?'被排除后，从下一分钟继续找候选，原截止时间照旧。':'本版沿用原筛选起点累计观察。'}</p>
+            {retry && <p className="text-muted-foreground">长周期回撤否决默认关闭。检查截至筛选时点的历史窗口，包含本次观察起点之前的行情，不随重筛清空。当前回撤＝（窗口最高价－当前收盘价）÷窗口最高价；最大回撤按窗口内先高后低计算。历史不足时等待，不补造数据。</p>}
             {steps&&<p>跳过本步时，候选直接入选。</p>}
-          </FishQualityInfo>
+          </FishSettingsHelp>
           <span className="screening-stage-note">{steps?.exclusion===false?'已跳过':'任一排除'}</span>
         </div>
         {(readOnly||steps?.exclusion!==false) && <>
         {retry&&<div className="space-y-2 rounded border border-border/60 p-2 text-[11px]"><label className="flex items-center gap-2"><input type="checkbox" aria-label="启用长周期回撤否决" checked={!!c.longDrawdown?.enabled} onChange={e=>patch({longDrawdown:e.target.checked?{enabled:true,hours:24,pct:NaN,mode:'current'}:undefined})}/>可选：长周期回撤否决</label>
           {c.longDrawdown?.enabled&&<div className="flex flex-wrap items-center gap-2"><label>回看时长<input aria-label="长周期回撤回看时长（小时）" className={field+' ml-1 w-20'} type="number" min="0.016666666666666666" max="8784" step="any" value={Number.isFinite(c.longDrawdown.hours)?c.longDrawdown.hours:''} onChange={e=>patch({longDrawdown:{...c.longDrawdown!,hours:e.target.value.trim()?Number(e.target.value):NaN}})}/>小时</label><select aria-label="长周期回撤口径" className={field} value={c.longDrawdown.mode} onChange={e=>patch({longDrawdown:{...c.longDrawdown!,mode:e.target.value as 'current'|'maximum'}})}><option value="current">当前距窗口高点的回撤</option><option value="maximum">窗口内最大回撤</option></select><label>达到<input aria-label="长周期回撤阈值（%）" className={field+' mx-1 w-20'} type="number" min="0" max="100" step="any" placeholder="填写阈值" value={Number.isFinite(c.longDrawdown.pct)?c.longDrawdown.pct:''} onChange={e=>patch({longDrawdown:{...c.longDrawdown!,pct:e.target.value.trim()?Number(e.target.value):NaN}})}/>% 即否决</label></div>}
-          <p className="text-muted-foreground">默认关闭。检查截至筛选时点的历史窗口，包含本次观察起点之前的行情，不随重筛清空。当前回撤＝（窗口最高价－当前收盘价）÷窗口最高价；最大回撤按窗口内先高后低计算。历史不足时等待，不补造数据。</p>
         </div>}
         <p className="screening-subheading">加仓共用一票否决（任一成立即排除）</p>
         {c.stallTurn&&<p className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground" data-testid="legacy-stall-turn-note">

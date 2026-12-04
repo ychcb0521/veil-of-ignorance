@@ -1,3 +1,4 @@
+import { FishSettingsHelp } from './FishSettingsHelp';
 import { FishCheck } from './FishAlgorithmCard';
 import { type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 
@@ -8,9 +9,12 @@ export function FishTurnoverSettingsFields({ value, onChange }: {
   onChange: (next: FishTurnoverSettings) => void;
 }) {
   return <div className="space-y-2">
-    <label className="flex items-center gap-2">
-      <FishCheck checked={value.enabled} onChange={event => onChange({ ...value, enabled: event.target.checked })}/>启用成交额过滤
-    </label>
+    <div className="flex items-center gap-1">
+      <label className="flex items-center gap-2">
+        <FishCheck checked={value.enabled} onChange={event => onChange({ ...value, enabled: event.target.checked })}/>启用成交额过滤
+      </label>
+      <FishSettingsHelp label="成交额门槛说明"><p>扫描截止前和信号起点前各检查一次，每次三项均须达标。</p></FishSettingsHelp>
+    </div>
     <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-2">
       {value.floors.map((floor, index) => <label key={floor.hours} className="grid min-w-0 gap-1">
         <span className="whitespace-nowrap text-muted-foreground">{floor.hours} 小时</span>
@@ -21,6 +25,5 @@ export function FishTurnoverSettingsFields({ value, onChange }: {
           }}/>
       </label>)}
     </div>
-    <p className="leading-relaxed text-muted-foreground">扫描截止前和信号起点前各检查一次，每次三项均须达标。</p>
   </div>;
 }

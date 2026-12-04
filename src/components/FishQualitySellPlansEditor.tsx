@@ -1,3 +1,4 @@
+import { FishSettingsHelp } from './FishSettingsHelp';
 import { FishTemplateImport } from './FishTemplateImport';
 import { deserializeAccountBlob, serializeAccountBlob } from '@/lib/accountBlobCodec';
 import { downloadTextFile, safeExportFileName } from '@/lib/downloadTextFile';
@@ -311,7 +312,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     const featureId = choices.find(c => c.key === value)?.featureId ?? value.split(':')[0];
     const features = [...new Map(choices.map(c => [c.featureId, c.group])).entries()];
     if (purpose === 'sell') features.unshift([STATIC_DRAWDOWN_SELL_VERSION, STATIC_DRAWDOWN_SELL_LABEL], ...Object.entries(DBL5_SELL_LINES));
-    return <div className="grid min-w-0 gap-1.5 sm:grid-cols-2">
+    return <div className="grid min-w-0 flex-1 gap-1.5 sm:grid-cols-2">
       <select aria-label={label + ' 特征值'} className={field + ' w-full'} value={featureId} onChange={e => onChange(e.target.value === STATIC_DRAWDOWN_SELL_VERSION ? STATIC_DRAWDOWN_SELL_CHOICE : isDbl5SellLine(e.target.value) ? dbl5SellChoice(e.target.value) : choices.find(c => c.featureId === e.target.value)!.key)}>
         {!features.some(([id]) => id === featureId) && <option value={featureId}>原指标已变更</option>}
         {features.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
@@ -332,8 +333,15 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     const fieldLabel = (name: string) => heading + (after ? '' : ' ') + name;
     return <>
       <div className={`fish-plan-condition grid gap-1.5 ${priceStop ? 'grid-cols-[minmax(0,1fr)_3rem_minmax(9rem,max-content)]' : 'grid-cols-[minmax(0,1fr)_3rem_5rem]'}`}>
-        {select(choice, fieldLabel('指标'), next => set(next, next === STATIC_DRAWDOWN_SELL_CHOICE ? '>=' : priceStop || boxSell || dbl5SellChoiceLine(next) ? '<' : direction,
-          next === STATIC_DRAWDOWN_SELL_CHOICE && !priceStop ? String(DEFAULT_STATIC_DRAWDOWN_SELL_PCT) : dbl5SellChoiceLine(next) ? boxSell ? threshold : '0' : (priceStop && next !== STATIC_DRAWDOWN_SELL_CHOICE || boxSell) ? '' : threshold))}
+        <div className="flex min-w-0 items-center gap-1">
+          {select(choice, fieldLabel('指标'), next => set(next, next === STATIC_DRAWDOWN_SELL_CHOICE ? '>=' : priceStop || boxSell || dbl5SellChoiceLine(next) ? '<' : direction,
+            next === STATIC_DRAWDOWN_SELL_CHOICE && !priceStop ? String(DEFAULT_STATIC_DRAWDOWN_SELL_PCT) : dbl5SellChoiceLine(next) ? boxSell ? threshold : '0' : (priceStop && next !== STATIC_DRAWDOWN_SELL_CHOICE || boxSell) ? '' : threshold))}
+          {(priceStop || boxSell) && <FishSettingsHelp label={heading+'成交规则说明'}>
+            {priceStop ? <p>1 分钟行情模拟触价成交。止损线以首仓买入价计算，开盘跳空越线时按开盘价成交。</p>
+              : <p>卖出线为已确认价线减去所设 ATR 倍数，保护线只上移。分钟内触线按线价成交，跳空越线按开盘价成交。</p>}
+            {priceStop && bands && <p>从首仓计时，到达分界点立即使用下一段门槛。加仓及卖出算法切换不重置计时。</p>}
+          </FishSettingsHelp>}
+        </div>
         <select aria-label={fieldLabel('方向')} className={field} disabled={priceStop || boxSell} value={direction}
           onChange={event => set(choice, event.target.value as Draft['direction'], threshold, time)}>
           {priceStop ? <option value=">=">≥</option> : boxSell ? <option value="<">≤</option> : <><option value="<">&lt;</option><option value=">">&gt;</option></>}
@@ -354,11 +362,9 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
             <span className="flex items-center gap-1"><input aria-label={fieldLabel(band + ' 分钟回撤门槛')} className={field + ' w-full'}
               type="number" step="any" value={bands[index]} onChange={event => setBands(bands.map((value, i) => i === index ? event.target.value : value))}/> %</span>
           </label>)}
-        </div><p className="text-[10.5px] text-muted-foreground">从首仓计时，到达分界点立即使用下一段门槛。加仓及卖出算法切换不重置计时。</p></>}
+        </div></>}
       </div>}
-      {priceStop ? <p className="text-[10.5px] text-muted-foreground">1 分钟行情模拟触价成交。止损线以首仓买入价计算，开盘跳空越线时按开盘价成交。</p>
-        : boxSell ? <p className="text-[10.5px] text-muted-foreground">卖出线为已确认价线减去所设 ATR 倍数，保护线只上移。分钟内触线按线价成交，跳空越线按开盘价成交。</p>
-        : <FishMetricTimeFields label={heading} metric={choice.slice(choice.indexOf(':')+1)}
+      {!priceStop && !boxSell && <FishMetricTimeFields label={heading} metric={choice.slice(choice.indexOf(':')+1)}
             definition={metricDefinitions.get(choice.split(':')[0])} snapshot={snapshot} time={time}
             onChange={value => set(choice, direction, threshold, value)}/>}
     </>;

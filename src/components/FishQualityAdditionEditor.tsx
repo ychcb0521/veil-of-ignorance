@@ -1,3 +1,4 @@
+import { FishSettingsHelp } from './FishSettingsHelp';
 import {FishClassifiedImpulsePositions,type ClassifiedImpulsePositionDraft} from './FishClassifiedImpulsePositions';
 import {defaultClassifiedImpulsePosition,classifiedImpulsePositionLabel} from '@/lib/fish/qualityClassifiedImpulsePosition';
 import {HOLDING_LEDGER_ADDITION_VERSION} from '@/lib/fish/qualityHoldingLedger';
@@ -256,7 +257,7 @@ function InfoBlock({title,children}:{title:string;children:ReactNode}){
 }
 function Part({title,role,info,children,testId}:{title:string;role:string;info:ReactNode;children:ReactNode;testId:string}){
  return <section className="space-y-2 rounded-md border border-border/60 bg-background/60 p-2.5" data-testid={testId}>
-  <div className="flex items-center gap-1.5"><h5 className="text-[11px] font-medium">{title}</h5><span className="text-[10px] text-muted-foreground">{role}</span><FishQualityInfo label={`${title}说明`}>{info}</FishQualityInfo></div>
+  <div className="flex items-center gap-1.5"><h5 className="text-[11px] font-medium">{title}</h5><span className="text-[10px] text-muted-foreground">{role}</span><FishSettingsHelp label={`${title}说明`}>{info}</FishSettingsHelp></div>
   {children}
  </section>;
 }
@@ -403,8 +404,10 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
   </FishQualityInfo></div><label className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"><input aria-label="启用条件加仓" type="checkbox" checked={d.enabled} onChange={e=>patch({enabled:e.target.checked})} className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"/>启用</label></div>
   <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.atrRejectExit} onChange={e=>setDraft({...all,atrRejectExit:e.target.checked?'atr-price-reject-exit-v1':undefined})}/>真实波动率占现价（%）否决加仓时仍启用本轮卖出设置</label>
   <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.marginRejectExit} onChange={e=>setDraft({...all,marginRejectExit:e.target.checked?'margin-reject-exit-v1':undefined})}/>本金不足时仍启用本次加仓的卖出设置</label>
-  <label className="flex flex-wrap items-center gap-2 text-[11px]">加仓执行口径<select aria-label="加仓执行口径" className={field} value={all.positionVersion??'legacy-mirror'} onChange={e=>setDraft({...all,positionVersion:e.target.value==='legacy-mirror'?undefined:HOLDING_LEDGER_ADDITION_VERSION})}><option value={HOLDING_LEDGER_ADDITION_VERSION}>通用持仓账 · 镜像可选</option><option value="legacy-mirror">历史口径 · 镜像成交后</option></select></label>
-  <p className="text-[10.5px] leading-relaxed text-muted-foreground">{all.positionVersion===HOLDING_LEDGER_ADDITION_VERSION?'镜像不是加仓前提。未发生卖出时，按全部实际持仓、落袋盈亏 0 计算；发生镜像或减仓后，按当时余仓、剩余成本及已实现净盈亏计算。预算不足或已清仓时不加仓。':'此方案保留历史镜像前置规则。需要无镜像加仓时，选择通用持仓账并保存新方案或副本；旧模板和历史轮次不变。'}</p>
+  <div className="flex flex-wrap items-center gap-1">
+    <label className="flex flex-wrap items-center gap-2 text-[11px]">加仓执行口径<select aria-label="加仓执行口径" className={field} value={all.positionVersion??'legacy-mirror'} onChange={e=>setDraft({...all,positionVersion:e.target.value==='legacy-mirror'?undefined:HOLDING_LEDGER_ADDITION_VERSION})}><option value={HOLDING_LEDGER_ADDITION_VERSION}>通用持仓账 · 镜像可选</option><option value="legacy-mirror">历史口径 · 镜像成交后</option></select></label>
+    <FishSettingsHelp label="加仓执行口径说明"><p>{all.positionVersion===HOLDING_LEDGER_ADDITION_VERSION?'镜像不是加仓前提。未发生卖出时，按全部实际持仓、落袋盈亏 0 计算；发生镜像或减仓后，按当时余仓、剩余成本及已实现净盈亏计算。预算不足或已清仓时不加仓。':'此方案保留历史镜像前置规则。需要无镜像加仓时，选择通用持仓账并保存新方案或副本；旧模板和历史轮次不变。'}</p></FishSettingsHelp>
+  </div>
   <div className={`flex flex-wrap items-center gap-2 ${stickyRounds ? 'addition-round-picker' : ''}`}>
    <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
     最多加仓<input aria-label="最多加仓次数" type="number" min="1" max="100" step="1" disabled={!d.enabled} value={all.maxRounds} onChange={e=>setLimit(e.target.value)} className={field+' w-16'}/>次
@@ -471,6 +474,11 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
    <FishQualityEntryVetoEditor definitions={defs} draft={d.entryVetoes??vetoDraftOf()} setDraft={entryVetoes=>patch({entryVetoes})} enabled={d.enabled}/>
   </Part>
   <Part title="位置" role="必要充分 · 达到即加仓" testId="addition-timing" info={<div className="space-y-3">
+   <p className="text-muted-foreground">同一轮只成交一次。{d.classified?.length?'原位置和分类位置可并选，先达标者成交；同分钟原位置优先。':d.impulse
+     ?`同分钟依次评估${[nativeActive?nativePositionName:null,IMPULSE_5M_DISPLAY_NAME,d.impulse1115?IMPULSE_1115_DISPLAY_NAME:null].filter(Boolean).join('、')}。`
+     :nativeActive&&d.impulse1115
+     ?`同分钟先评估「${nativePositionName}」，再评估「${IMPULSE_1115_DISPLAY_NAME}」。`
+     :'左侧两项可切换，独立急拉可单用或并选。'}</p>
    <InfoBlock title="指标 · S / T / K">
     <p>加仓条件（自选指标）在所选周期收盘达标、且加仓价 T 比最新成本线 S 至少高出 n 个 5 分钟 ATR(14) 时加仓（入场距离留空＝不检查）；K＝T − m × ATR，碰到 K 卖出全部持仓。S：首次加仓为首次买入价，之后为上一次实际加仓的定量线。「方向」里的其它指标条件须在同一时刻同时满足。</p>
     <p>这是 10-31 时的加仓方式（11-01 改成箱体位置后一度取消，11-04 应用户要求恢复）；涨幅门槛选「相对持仓均价」即与 10-31 版同一口径。</p>
@@ -602,8 +610,12 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
    </div>
    </div>
    {combined&&<section className="min-w-0 space-y-2 rounded border border-border/60 p-2" data-testid="addition-combined-impulse-settings">
-     <h6 className="font-medium">急拉线</h6>
+     <div className="flex items-center gap-1"><h6 className="font-medium">急拉线</h6>
+       <FishSettingsHelp label="组合版急拉线说明">
      <p className="text-muted-foreground">{DBL5_GUARD_PLUS_PARAMS.pauseBars} 根 K 线紧凑整理后，观察接下来最多 {DBL5_GUARD_PLUS_PARAMS.windowBars} 根内的首次急拉和收盘突破。</p>
+     <p className="text-muted-foreground">急拉参考＝起涨低点 − 所设倍数 × 急拉前的 5 分钟 ATR(14)。</p>
+       </FishSettingsHelp>
+     </div>
      <label className="grid grid-cols-1 gap-1">
        <span className="text-muted-foreground">急拉参考冗余</span>
        <span className="flex flex-wrap items-center gap-1">
@@ -614,7 +626,6 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
          × ATR
        </span>
      </label>
-     <p className="text-muted-foreground">急拉参考＝起涨低点 − 所设倍数 × 急拉前的 5 分钟 ATR(14)。</p>
      <GuardPlusEvidence impulseBufferAtr={d.structure.guardPlusImpulseBufferAtr}/>
    </section>}
    </div>
@@ -627,11 +638,7 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
      disabled={!d.enabled} change={position=>patch(positions(position,d.impulse1115))}/>}
    {!!d.classified?.length&&<FishClassifiedImpulsePositions positions={d.classified} disabled={!d.enabled} change={next=>patch(positions(d.impulse,d.impulse1115,nativeActive,next))}/>}
    {positionExtra&&<details className="text-[11px]"><summary className="cursor-pointer text-muted-foreground">分类结果显示设置（本方案）</summary>{positionExtra}</details>}
-   <p className="text-muted-foreground">同一轮只成交一次。{d.classified?.length?'原位置和分类位置可并选，先达标者成交；同分钟原位置优先。':d.impulse
-     ?`同分钟依次评估${[nativeActive?nativePositionName:null,IMPULSE_5M_DISPLAY_NAME,d.impulse1115?IMPULSE_1115_DISPLAY_NAME:null].filter(Boolean).join('、')}。`
-     :nativeActive&&d.impulse1115
-     ?`同分钟先评估「${nativePositionName}」，再评估「${IMPULSE_1115_DISPLAY_NAME}」。`
-     :'左侧两项可切换，独立急拉可单用或并选。'}</p>
+
    </div>
   </Part>
 

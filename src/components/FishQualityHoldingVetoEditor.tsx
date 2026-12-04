@@ -2,7 +2,7 @@ import { makeDbl5Sell } from '@/lib/fish/qualityDbl5Sell';
 import {MIRROR_LOSS_REVIEW_KIND,MIRROR_PNL_THRESHOLD_VERSION,MIRROR_REVIEW_SCHEDULE_VERSION} from '@/lib/fish/qualityMirrorLossReview';
 import {MIRROR_DEADLINE_KIND,MIRROR_DEADLINE_DEFAULT_HOURS} from '@/lib/fish/qualityMirrorDeadline';
 import {FishMirrorLossReviewFields} from './FishMirrorLossReviewFields';
-import {FishBoxStopInfo} from './FishBoxStopInfo';
+import {FishSettingsHelp} from './FishSettingsHelp';
 import {FishQualityBoxStopEditor} from './FishQualityBoxStopEditor';
 import {POST_MIRROR_PROTECTION_VERSION,isCdaProtection} from '@/lib/fish/qualityPostMirrorProtection';
 import {BOX_STOP_KIND,BOX_BREAK_CHOICE,BOX_SECOND_BREAK_CHOICE,BOX_SECOND_EXIT_CHOICE,defaultBoxSecondExit,defaultBoxSecondBreak,defaultBoxBreak,defaultBoxStop} from '@/lib/fish/qualityBoxStop';
@@ -83,15 +83,15 @@ function HoldingVetoFields({draft,setDraft,compact=false,hardStopPanel=false,rea
       {periodic&&<FishMirrorLossReviewFields draft={d} label={`${labelPrefix}持仓否决 ${i+1} `} onChange={next=>patch(i,next)}/>}
       {deadline&&!periodic&&<><label className="inline-flex items-center gap-1 text-[11px]">持仓<input aria-label={`${labelPrefix}持仓否决 ${i+1} 镜像时限（小时）`} type="number" min={1/60} max={8784} step="any" className={field} style={{width:`calc(${Math.max(4,d.threshold.length)}ch + 3rem)`}} value={d.threshold} onChange={e=>patch(i,{threshold:e.target.value})}/>小时未实现镜像平衡减仓，即清仓</label><p className="w-full pl-4 text-[10px] text-muted-foreground">从首次建仓计时，按分钟检查；到期前已实际成交镜像减仓则继续按原规则持有，否则发出全仓市价卖出。加仓不重置计时，其他止损照常生效。</p></>}
       {d.choice===LIMITED_STATIC_DRAWDOWN_CHOICE&&(hardStopPanel
-        ?<FishBoxStopInfo label={labelPrefix+'限制静态回撤说明'}><p>按首仓买入价计算。盘中触线清仓，开盘越线按开盘价成交。起始阶段的限制阈值可用于计算初始风险。</p></FishBoxStopInfo>
+        ?<FishSettingsHelp label={labelPrefix+'限制静态回撤说明'}><p>按首仓买入价计算。盘中触线清仓，开盘越线按开盘价成交。起始阶段的限制阈值可用于计算初始风险。</p></FishSettingsHelp>
         :<p className="w-full pl-4 text-[10px] text-muted-foreground">限制止损价＝首仓买入价 ×（1−阈值%），盘中触及卖出全部余仓；开盘跳空越线按开盘价。本条按所属阶段生效，起始有效的限制阈值可作为初始风险依据。</p>)}
       {showMirrorGate&&<div className="flex w-full flex-wrap items-center gap-1 pl-4 text-[11px]"><label className="inline-flex cursor-pointer items-center gap-2">
         <input type="checkbox" aria-label={`${labelPrefix}只在镜像平衡减仓策略后启动${postMirrorKind} ${i+1}`} checked={!!d.activation}
           onChange={e=>patch(i,{activation:e.target.checked?POST_MIRROR_PROTECTION_VERSION:undefined})}/>
         {box?'镜像减仓后启用':<>只在镜像平衡减仓策略后启动{postMirrorKind}</>}
-      </label>{box&&<FishBoxStopInfo label={`${labelPrefix}箱体止损 ${i+1} 启动说明`}>{activationInfo}</FishBoxStopInfo>}</div>}
-      {afterMirror&&box&&!showMirrorGate&&<div className="flex w-full items-center gap-1 pl-4"><span className="rounded bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">镜像后生效</span><FishBoxStopInfo label={`${labelPrefix}箱体止损 ${i+1} 启动说明`}>{activationInfo}</FishBoxStopInfo></div>}
-      {afterMirror&&!box&&hardStopPanel&&<FishBoxStopInfo label={labelPrefix+'启动说明'}>{activationInfo}</FishBoxStopInfo>}
+      </label>{box&&<FishSettingsHelp label={`${labelPrefix}箱体止损 ${i+1} 启动说明`}>{activationInfo}</FishSettingsHelp>}</div>}
+      {afterMirror&&box&&!showMirrorGate&&<div className="flex w-full items-center gap-1 pl-4"><span className="rounded bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">镜像后生效</span><FishSettingsHelp label={`${labelPrefix}箱体止损 ${i+1} 启动说明`}>{activationInfo}</FishSettingsHelp></div>}
+      {afterMirror&&!box&&hardStopPanel&&<FishSettingsHelp label={labelPrefix+'启动说明'}>{activationInfo}</FishSettingsHelp>}
       {afterMirror&&!box&&!hardStopPanel&&<p className="w-full pl-4 text-[10px] leading-relaxed text-muted-foreground">以本次持仓的镜像平衡减仓成交记录为准；未启用或未成交时，本条不参与终止。开盘减仓后当分钟可检查；盘中减仓后防守线从下一分钟启动，CDA 从减仓后的首个可确认读数启动。不追补启动前的断裂、收盘计数或指标触发。其他终止与加减仓规则独立生效。</p>}
 
       {(choice || d.saved?.snapshot) && <FishMetricTimeFields label={`${labelPrefix}持仓否决 ${i+1}`} className="basis-full pl-4"

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { qualityFilterMenuChoices, qualityFilterChoiceKey, makeQualityBuyFilter } from '@/lib/fish/qualityFilters';
 import { INDICATOR_ENTRY_VETO_VERSION } from '@/lib/fish/qualityAdditionVeto';
@@ -8,7 +8,8 @@ import { FishMetricTimeFields } from './FishMetricTimeFields';
 
 const field = 'min-w-0 rounded border border-border/60 bg-background p-1.5 text-xs';
 
-export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChange}:{
+export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChange, help}:{
+  help?: ReactNode;
   rows:IndicatorVetoDraft[]; definitions:readonly DeepDigFeatureDef[]; enabled:boolean; onChange:(rows:IndicatorVetoDraft[])=>void;
 }) {
   const choices=useMemo(()=>qualityFilterMenuChoices(definitions),[definitions]);
@@ -20,9 +21,9 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
     return {base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'>=',threshold:0},enabled:true,threshold:''};
   };
   return <div className="space-y-2">
-    <select className={field} aria-label="添加算法否决" disabled={!enabled} value="" onChange={e=>onChange([...rows,newRow(e.target.value)])}>
+    <div className="flex items-center gap-1"><select className={field} aria-label="添加算法否决" disabled={!enabled} value="" onChange={e=>onChange([...rows,newRow(e.target.value)])}>
       <option value="" disabled>＋ 添加算法否决</option>{options}
-    </select>
+    </select>{help}</div>
     {rows.map((row,i)=>{
       const label='算法否决 '+(i+1),key=qualityFilterChoiceKey(row.base),disabled=!enabled||!row.enabled;
       const patch=(change:Partial<IndicatorVetoDraft>)=>onChange(rows.map((v,n)=>n===i?{...v,...change}:v));

@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {FishBoxStopInfo} from './FishBoxStopInfo';
+import {FishSettingsHelp} from './FishSettingsHelp';
 import {FishQualityHoldingVetoEditor} from './FishQualityHoldingVetoEditor';
 import {mirrorHardStopStage} from '@/lib/fish/qualityMirrorHardStopStages';
 import {PAYOFF_STOP_KIND,ADDITION_PROFIT_KIND} from '@/lib/fish/qualityVeto';
@@ -28,10 +28,10 @@ export function FishQualityHardStopStagesEditor({draft,setDraft,readOnly=false}:
  return <fieldset disabled={readOnly} className="space-y-3" data-testid="quality-hard-stop-mirror-stages">
   <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
    以镜像减仓成交为界
-   <FishBoxStopInfo label="阶段生效说明">
+   <FishSettingsHelp label="阶段生效说明">
     <p>减仓成交后，镜像前条件结束，镜像后条件开始观察。全程条件在两个阶段都有效。</p>
     <p>指标预热、买入价和持仓峰值沿用各自的计算规则。镜像后条件只检查启动后的触价和断裂。</p>
-   </FishBoxStopInfo>
+   </FishSettingsHelp>
   </div>
   {(['before','after'] as const).map(scope=>{
    const conditions=rows(scope);

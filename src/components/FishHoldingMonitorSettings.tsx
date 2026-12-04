@@ -1,3 +1,4 @@
+import { FishSettingsHelp } from './FishSettingsHelp';
 import { isSelectedL0, L0_DBL5, L0_DRAWDOWN } from '@/lib/fish/qualityVeto';
 import {FishRunTimeChoices} from './FishRunTimeChoices';
 import {additionExitKeys,additionExitForRound,buildRoundExits} from '@/lib/fish/qualityAddition';
@@ -66,20 +67,22 @@ function HoldingMonitorEditor({ ready, plan, draft, setDraft, save, error, allDi
     <div className="flex items-center gap-1.5"><p className="text-xs font-medium">持仓监测 · {displayName}</p><FishQualityInfo label="持仓监测说明"><p>买入之后依次是：① 组合算法（上方卡片）→ ② 镜像平衡减仓 → ③ 加仓细节 → ④ 硬性终止。各项分别保存在对应方案中；切换方案保留本次填写，保存时一起保存。</p></FishQualityInfo></div>
     <FishQualityMirrorEditor draft={draft.mirror} setDraft={mirror => setDraft({...draft,mirror})} additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/>
     <section className="space-y-2 rounded-lg border border-border/60 p-3">
-      <label className="flex flex-wrap items-center gap-3 text-xs font-medium">
-        L0 选择
-        <select className={field} value={isSelectedL0(draft.payoffRiskVersion) ? draft.payoffRiskVersion : ''}
-          onChange={event => setDraft({...draft, payoffRiskVersion: isSelectedL0(event.target.value) ? event.target.value : isSelectedL0(plan.payoffRiskVersion) ? undefined : plan.payoffRiskVersion})}>
-          <option value="">沿用原方案</option>
-          <option value={L0_DRAWDOWN}>限制静态最大回撤</option>
-          <option value={L0_DBL5}>DBL-5 线</option>
-        </select>
-      </label>
-      <p className="text-[10.5px] text-muted-foreground">{draft.payoffRiskVersion===L0_DRAWDOWN
-        ? 'L0 = 首仓名义金额 × 首仓限制静态最大回撤比例。'
-        : draft.payoffRiskVersion===L0_DBL5
-        ? 'L0 = 首仓数量 ×（买入价 − 首仓 DBL-5 执行线）。多条有效线取买入价下方最近的一条。'
-        : '沿用此方案已有的盈亏比计算规则。'}{isSelectedL0(draft.payoffRiskVersion) && ' 盈亏比和盈亏比止盈共用开仓时确定的 L0。'}</p>
+      <div className="flex flex-wrap items-center gap-1">
+        <label className="flex flex-wrap items-center gap-3 text-xs font-medium">
+          L0 选择
+          <select className={field} value={isSelectedL0(draft.payoffRiskVersion) ? draft.payoffRiskVersion : ''}
+            onChange={event => setDraft({...draft, payoffRiskVersion: isSelectedL0(event.target.value) ? event.target.value : isSelectedL0(plan.payoffRiskVersion) ? undefined : plan.payoffRiskVersion})}>
+            <option value="">沿用原方案</option>
+            <option value={L0_DRAWDOWN}>限制静态最大回撤</option>
+            <option value={L0_DBL5}>DBL-5 线</option>
+          </select>
+        </label>
+        <FishSettingsHelp label="L0 计算说明"><p>{draft.payoffRiskVersion===L0_DRAWDOWN
+          ? 'L0 = 首仓名义金额 × 首仓限制静态最大回撤比例。'
+          : draft.payoffRiskVersion===L0_DBL5
+          ? 'L0 = 首仓数量 ×（买入价 − 首仓 DBL-5 执行线）。多条有效线取买入价下方最近的一条。'
+          : '沿用此方案已有的盈亏比计算规则。'}{isSelectedL0(draft.payoffRiskVersion) && ' 盈亏比和盈亏比止盈共用开仓时确定的 L0。'}</p></FishSettingsHelp>
+      </div>
     </section>
     <FishQualityAdditionEditor positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>
     <section className="space-y-2 rounded-lg border border-destructive/20 bg-destructive/[0.02] p-3" data-testid="quality-hard-stop"><div className="flex items-center gap-1.5"><h4 className="text-xs font-medium">④ 硬性终止</h4><span className="text-[10px] text-muted-foreground">任一条件触发即清仓</span><FishQualityInfo label="硬性终止说明"><p>与「加仓细节 · 卖出」并列：硬性终止的任一启用条件、或某次加仓的卖出条件，任何一个先达标，都立即卖出全部仓位（含各次加仓买入的部分），不等普通卖出算法。某次加仓后另加或收紧的否决条件，在「③ 加仓细节 · 卖出」里按次设置。</p></FishQualityInfo></div>
@@ -312,8 +315,9 @@ export function HoldingMonitorSettings({state,activeId,onSelect,done,selectedCou
   }} extraDirty={extraDirty} prepare={merge} renderPlanEntry={plan=>{
     if(instant||isLegacyQualityPlan(plan))return null;
     return <section aria-label="拒绝开仓" className="mb-3 space-y-2 rounded-md border border-border/60 p-3">
-      <h4 className="text-xs font-medium">拒绝开仓 · 首仓一票否决</h4>
-      <p className="text-[11px] text-muted-foreground">首仓前检查最近已收盘的指标值，任一启用条件命中即跳过该信号。</p>
+      <div className="flex items-center gap-1"><h4 className="text-xs font-medium">拒绝开仓 · 首仓一票否决</h4>
+        <FishSettingsHelp label="首仓一票否决说明"><p>首仓前检查最近已收盘的指标值，任一启用条件命中即跳过该信号。</p></FishSettingsHelp>
+      </div>
       <FishIndicatorEntryVetoFields definitions={definitions} enabled={settingsReady}
         rows={entryDrafts[plan.id]??indicatorVetoDrafts(plan.firstEntryVetoes)??[]}
         onChange={rows=>setEntryDrafts(current=>({...current,[plan.id]:rows}))}/>

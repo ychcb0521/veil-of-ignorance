@@ -1,3 +1,4 @@
+import { FishSettingsHelp } from './FishSettingsHelp';
 import { useState } from 'react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { useInstantPositionSettings } from '@/hooks/useInstantPositionSettings';
@@ -34,14 +35,15 @@ function PositionEditor({ control, onApply }: { control: PositionControl; onAppl
     finally { setSaving(false); }
   };
   return <fieldset disabled={saving} className="mt-3 space-y-3">
-    <p className="text-muted-foreground">首次连接时初始化实盘金额，此后在实盘战役全部平仓后更新。新开仓直接使用已校准金额；模拟资金可单独设定。</p>
     <div className="grid gap-3 sm:grid-cols-3">
       <label>模拟可用资金（USDT）<input className={inputStyle} type="number" min="0" step="any" value={funds} onChange={e => { setFunds(e.target.value); setNotice(''); }}/></label>
       <label>首仓保证金比例（%）<input className={inputStyle} type="number" min="0" max="100" step="any" value={pct} onChange={e => { setPct(e.target.value); setNotice(''); }}/></label>
       <label>持仓杠杆（倍）<input className={inputStyle} type="number" min="1" max="125" step="1" value={leverage} onChange={e => { setLeverage(e.target.value); setNotice(''); }}/></label>
     </div>
     <div className="rounded-md bg-muted/50 p-3 tabular-nums">
-      <p>币安已校准可用资金　{balance != null ? balance + ' USDT' : calibration?.issue || (instant?.usdtFollow?.connected ? '正在校准…' : '未连接')}</p>
+      <div className="flex flex-wrap items-center gap-1"><p>币安已校准可用资金　{balance != null ? balance + ' USDT' : calibration?.issue || (instant?.usdtFollow?.connected ? '正在校准…' : '未连接')}</p>
+        <FishSettingsHelp label="实盘资金校准说明"><p>首次连接时初始化实盘金额，此后在实盘战役全部平仓后更新。新开仓直接使用已校准金额；模拟资金可单独设定。</p></FishSettingsHelp>
+      </div>
       {calibration?.balanceObservedAt && <p className="text-xs text-muted-foreground">校准时间 {formatUTC8(calibration.balanceObservedAt)}（UTC+8）</p>}
       {balance != null && size && <p>预计首仓保证金 {balance * (draft.marginPct / 100)} USDT · 首仓名义仓位 {balance * (draft.marginPct / 100) * draft.leverage} USDT</p>}
       {instant?.usdtFollow?.connected && calibration && <button type="button" className="mt-1 rounded border px-2 py-1 text-xs disabled:opacity-40" disabled={calibration.refreshing}

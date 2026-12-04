@@ -1,6 +1,6 @@
 import type {HoldingVetoDraft} from '@/lib/fish/qualityFilters';
 import {MIRROR_PNL_THRESHOLD_VERSION,signedMirrorPnl,MIRROR_REVIEW_SCHEDULE_VERSION} from '@/lib/fish/qualityMirrorLossReview';
-import {FishBoxStopInfo} from './FishBoxStopInfo';
+import {FishSettingsHelp} from './FishSettingsHelp';
 
 const field='h-8 shrink-0 rounded-md bg-muted/50 px-2 font-mono text-[11px] outline-none focus-visible:ring-1 focus-visible:ring-ring';
 const width=(value:string)=>({width:`calc(${Math.max(5,value.length)}ch + 2.5rem)`});
@@ -21,10 +21,10 @@ export function FishMirrorLossReviewFields({draft,label,onChange}:{draft:Holding
       lossThreshold:draft.lossThreshold??{version:MIRROR_PNL_THRESHOLD_VERSION,unit:'percent',value:'0'},
       reviewSchedule:{version:MIRROR_REVIEW_SCHEDULE_VERSION,intervalHours:e.target.value,endHours:12}})}/><span>小时</span>
    </span></label>
-   <div className="space-y-1 text-[10px] text-muted-foreground"><div className="flex items-center gap-1"><span>盈亏门槛</span><FishBoxStopInfo label={label+(unit==='percent'?'百分比依据':'金额依据')}>
+   <div className="space-y-1 text-[10px] text-muted-foreground"><div className="flex items-center gap-1"><span>盈亏门槛</span><FishSettingsHelp label={label+(unit==='percent'?'百分比依据':'金额依据')}>
     <p>{unit==='percent'?'盈亏百分比按整笔账面盈亏 ÷ 累计投入金额 ×100% 判断，含已成交加仓及已实现盈亏，与监测收益率同口径。':'盈亏金额按整笔账面盈亏判断，单位为 USDT，含已成交加仓及已实现盈亏。'}</p>
     <p>正值表示盈利，负值表示亏损。新条件在检查点低于门槛时退出，达到门槛则继续持有。</p>
-   </FishBoxStopInfo></div><label className="flex items-center gap-1 text-foreground">
+   </FishSettingsHelp></div><label className="flex items-center gap-1 text-foreground">
     <input aria-label={label+'盈亏门槛'} type="text" inputMode="decimal" className={field} style={width(loss)} value={signed && Number(loss)>0 && !loss.startsWith('+') ? '+'+loss : loss} onChange={e=>onChange({saved:undefined,lossThreshold:{version:MIRROR_PNL_THRESHOLD_VERSION,unit,value:e.target.value}})}/><span data-testid="mirror-review-loss-unit">{suffix}</span>
    </label></div>
   </div>
