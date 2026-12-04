@@ -400,7 +400,7 @@ it('即使上次手动模式也恢复自动和现在',()=>{
 });
 
 it.each(['新鱼','鱼舱'])('从 %s 跳转到币种后返回，恢复外层位置、列表滚动与原排序',async(title)=>{
- const rows=Array.from({length:80},(_,i)=>({...SIGNAL,id:`nav-${i}`,symbol:`C${String(i).padStart(3,'0')}USDT`,timeMs:i+1,freshCatch:title==='新鱼'}));
+ const rows=Array.from({length:80},(_,i)=>({...SIGNAL,id:`nav-${i}`,symbol:`C${String(i).padStart(3,'0')}USDT`,timeMs:i+1,caughtAt:Date.now(),freshCatch:title==='新鱼'}));
  localStorage.setItem(FISH_STORAGE_KEY,JSON.stringify(rows));
  const jump=vi.fn(async()=>({ok:true as const}));render(control(jump));
  const toggle=screen.getByRole('button',{name:/^渔/});fireEvent.click(toggle);

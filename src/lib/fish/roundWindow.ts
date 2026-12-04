@@ -1,6 +1,11 @@
 import type {TradeSignal} from '../signalLibrary';
 import {fishDedupKey} from './records';
 
+/** Capture age follows the original catch across restores and account syncs. */
+export function freshFishExpiresAt(signal: TradeSignal): number {
+  return (signal.caughtAt ?? signal.timeMs) + 24 * 60 * 60_000;
+}
+
 export interface FishRoundWindow {anchorMs?:number|null;lookbackHours?:number}
 /** A historical catch remains an asset. Its old fresh flag is not proof that it
  * belongs to the currently displayed capture round. Never alter its snapshot. */

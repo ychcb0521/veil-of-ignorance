@@ -24,6 +24,21 @@ it('expires on both devices at the original deadline, including after a late mou
   } finally { vi.useRealTimers(); }
 });
 
+it('hides historical synced catches on first render and expires a recent manual catch at 24 hours', () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(at + 86_400_000 - 1);
+    const manual = {...caught, fishLiveCaughtAt:undefined};
+    const older = {...manual, id:'older', caughtAt:at-1, fishListUpdatedAt:Date.now()};
+    const legacy = {...older, caughtAt:undefined};
+    const view = renderHook(() => useVisibleFreshFish([older, legacy, manual], new Set()));
+    expect(view.result.current).toEqual([manual]);
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(view.result.current).toHaveLength(0);
+    view.unmount();
+  } finally { vi.useRealTimers(); }
+});
+
 it('converges on a later list removal, admission and cleared rating in either merge order', () => {
   const capture = {...caught, quality:5, fishRatingUpdatedAt:at};
   const receiver = {...caught, freshCatch:undefined, fishListUpdatedAt:at+10, fishAdmitted:true as const,

@@ -17,7 +17,7 @@ import { loadFishLibraryBackup } from '@/lib/fish/libraryStore';
 import { applyFishTombstones } from '@/lib/fish/tombstones';
 import {mergeFishLists} from '@/lib/fish/tombstones';
 import { mergeCabinImport } from '@/lib/fish/cabinTransfer';
-import {fishSignalInRoundWindow,reconcileFreshFish,type FishRoundWindow} from '@/lib/fish/roundWindow';
+import {freshFishExpiresAt,fishSignalInRoundWindow,reconcileFreshFish,type FishRoundWindow} from '@/lib/fish/roundWindow';
 import { signalDedupKey, type TradeSignal } from '@/lib/signalLibrary';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 
@@ -97,17 +97,15 @@ function applyCatch(list: TradeSignal[], signal: TradeSignal, writes: RoundWrite
   return list.map(s => s === previous ? { ...s, ...membership, fish: signal.fish, binanceSymbol: signal.binanceSymbol, freshCatch: true, caughtAt } : s);
 }
 
-const FRESH_FISH_TTL_MS = 24 * 60 * 60_000;
 const FRESH_FISH_SWEEP_MS = 60_000;
 
 export function archiveExpiredFreshFish(list: TradeSignal[], now = Date.now()): TradeSignal[] {
   const expired = list.filter(signal => signal.freshCatch
-    && now - (signal.caughtAt ?? signal.timeMs) >= FRESH_FISH_TTL_MS);
+    && now >= freshFishExpiresAt(signal));
   if (!expired.length) return list;
   const archived = archiveFishForNextRound(expired, now);
-  const replacements = new Map(expired.map((signal, index) => [signal.id, archived[index]]));
-  return list.flatMap(signal => signal.freshCatch && replacements.has(signal.id)
-    ? [replacements.get(signal.id)!] : [signal]);
+  const replacements = new Map(expired.map((signal, index) => [signal, withoutFresh(archived[index])]));
+  return list.map(signal => replacements.get(signal) ?? signal);
 }
 
 // Shared across TimeControl instances and panel remounts in this browser page.
@@ -510,7 +508,6 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   }, [commit]);
   useEffect(() => {
     const sweep = () => {
-      if (controller.current) return;
       const next = archiveExpiredFreshFish(signalsRef.current);
       if (next !== signalsRef.current) commit(next);
     };

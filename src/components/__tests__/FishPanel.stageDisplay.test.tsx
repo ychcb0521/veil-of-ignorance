@@ -12,7 +12,7 @@ afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); });
 
 it('moves an admitted fish out of new fish rows and count without hiding later signals of that symbol', () => {
   sessionStorage.setItem('veil.fish.open', JSON.stringify({ catching: true }));
-  const source: TradeSignal = { id: 'capture', symbol: 'AAAUSDT', timeMs: 60000, timeLabel: '', fallbackZone: '', freshCatch: true };
+  const source: TradeSignal = { id: 'capture', symbol: 'AAAUSDT', timeMs: 60000, caughtAt: Date.now(), timeLabel: '', fallbackZone: '', freshCatch: true };
   const next = { ...source, id: 'later', timeMs: 180000 };
   const record: PreEntryRecord = { id: 'entry', roundId: 'auto', status: 'scanning', startTime: 60000, cursor: 60000, updatedAt: 60000, readings: [],
     sample: { id: 'sample', source, enteredAt: 60000, importedAt: 60000, basis: 'signal', groups: [] } };

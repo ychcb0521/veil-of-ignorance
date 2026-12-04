@@ -69,6 +69,46 @@ it('keeps the same capture pending across a 15-second exclusion read timeout, th
   expect(calls).toHaveLength(1);
 });
 
+it('archives expired catches restored while capture waits for account settings', async () => {
+  vi.useFakeTimers();
+  const now = Date.parse('2026-12-04T11:01:48+08:00');
+  vi.setSystemTime(now);
+  const owner = 'late-fish-restore';
+  localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:owner}}));
+  hydrate.mockImplementationOnce(() => new Promise(() => {}));
+  const {result} = renderHook(() => useFish(owner));
+  let pending!: Promise<unknown>;
+  act(() => { pending = result.current.startWithProgress({}, true); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  const {FISH_STORAGE_KEY, loadFishSignals} = await import('@/lib/fishSignals');
+  const {writePersistedStateRaw} = await import('@/lib/persistedStateStorage');
+  const times = [
+    ['LISTAUSDT', '2026-11-29T01:20:57+08:00'],
+    ['OPGUSDT', '2026-11-25T10:49:34+08:00'],
+    ['NEWUSDT', '2026-12-04T11:01:00+08:00'],
+  ];
+  const rows = times.map(([symbol, time]) => ({
+    id:symbol, symbol, timeMs:Date.parse(time) - 60_000, caughtAt:Date.parse(time), freshCatch:true,
+    fishListUpdatedAt:now, timeLabel:'', fallbackZone:'', quality:4,
+  }));
+  const restore = () => {
+    writePersistedStateRaw(FISH_STORAGE_KEY, JSON.stringify(rows));
+    window.dispatchEvent(new StorageEvent('storage', {key:FISH_STORAGE_KEY}));
+  };
+  try {
+    await act(async () => { restore(); });
+    expect(result.current.progress?.notice).toContain('自动重试');
+    expect(calls).toHaveLength(0);
+    expect(loadFishSignals().filter(s => s.freshCatch).map(s => s.symbol)).toEqual(['NEWUSDT']);
+    await act(async () => { restore(); });
+    const archived = result.current.signals.filter(s => s.fishArchive);
+    expect(archived.map(s => s.symbol).sort()).toEqual(['LISTAUSDT','OPGUSDT']);
+    expect(archived.every(s => !s.freshCatch && s.quality === 4)).toBe(true);
+  } finally {
+    await act(async () => { result.current.cancel(); await pending; });
+  }
+});
+
 it('cancels during the account retry delay without scanning or issuing another read', async () => {
   vi.useFakeTimers();
   const owner = 'cancel-account-read';
