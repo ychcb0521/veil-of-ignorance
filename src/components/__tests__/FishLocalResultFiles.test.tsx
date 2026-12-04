@@ -3,7 +3,7 @@ import {BtcPhaseContext} from '../BtcSignalPhase';
 import {MiningPhaseContext,type MiningPhase} from '../MiningPhaseFilter';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
-import {FishLocalResultFiles,useOpenLocalResult} from '../FishLocalResultFiles';
+import {FishLocalResultFiles,MiningSnapshotDirectory,useOpenLocalResult} from '../FishLocalResultFiles';
 const mock=vi.hoisted(()=>({folder:vi.fn(),index:vi.fn(),page:vi.fn(),cloud:vi.fn()}));
 vi.mock('@/lib/fish/localMonitorFiles',()=>({monitorFolder:mock.folder,readBlock:vi.fn()}));
 vi.mock('@/lib/fish/localResultFiles',()=>({localScopeName:{filter:'过滤库',mining:'捕捞库'},resultIndex:mock.index,resultPage:mock.page}));
@@ -69,4 +69,25 @@ it('restores the shared folder while offline and only substitutes a verified mat
   fireEvent.click(await screen.findByText('TEST'));
   expect(screen.getByText(/signal-one/)).toBeInTheDocument();
   expect(handle.getFileHandle).toHaveBeenCalledOnce();
+});
+
+it('lists the mining index before folder permission and reads the clicked archive only',async()=>{
+  vi.stubGlobal('showDirectoryPicker',vi.fn());
+  const group={id:'custom',title:'ADX-自制',count:1,data:'signed.vlib',pages:[[]]};
+  const index={owner:'one',scope:'mining',savedAt:1,revision:'local-v1',groups:[group]};
+  const handle={queryPermission:async()=>'prompt',requestPermission:vi.fn(async()=>'granted'),
+    getFileHandle:vi.fn(async()=>({getFile:async()=>new File([],'signed.vlib')}))};
+  mock.cloud.mockResolvedValue({data:{value:index}});
+  mock.folder.mockResolvedValue(handle);
+  mock.index.mockResolvedValue(index);
+  mock.page.mockResolvedValue([{time:1,symbol:'SIGNED',summary:'命中',record:{id:'s1'}}]);
+  render(<FishLocalResultFiles owner="one" scope="mining" active>{toolbar=><>{toolbar}
+    <MiningSnapshotDirectory query="ADX"><p>原始库</p></MiningSnapshotDirectory></>}</FishLocalResultFiles>);
+  const row=await screen.findByRole('button',{name:/ADX-自制/});
+  expect(screen.queryByText('原始库')).toBeNull();
+  expect(mock.page).not.toHaveBeenCalled();
+  fireEvent.click(row);
+  await screen.findByText('SIGNED');
+  expect(handle.requestPermission).toHaveBeenCalledOnce();
+  expect(handle.getFileHandle).toHaveBeenCalledWith('signed.vlib');
 });

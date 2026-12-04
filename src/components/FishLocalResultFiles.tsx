@@ -13,6 +13,39 @@ const message=(e:unknown)=>e instanceof Error?e.message:'读取本机归档失�
 type Selection={group:ResultDirectory;file:File};
 type Header=Pick<LocalResultIndex,'owner'|'scope'|'savedAt'|'revision'|'source'> & {groups:Pick<ResultDirectory,'id'|'title'|'count'|'parent'|'data'>[]};
 
+type SnapshotBrowser = {
+  catalog?: Header;
+  pending: boolean;
+  failed: boolean;
+  retry: () => void;
+  hidden?: (id: string) => boolean;
+  openGroup: (group: Header['groups'][number]) => void;
+};
+const SnapshotContext = createContext<SnapshotBrowser | undefined>(undefined);
+
+export function MiningSnapshotDirectory({query,children}:{query:string;children:ReactNode}){
+  const snapshot = useContext(SnapshotContext);
+  const [original,setOriginal] = useState(false);
+  if (!snapshot) return <>{children}</>;
+  const {catalog,pending,failed,retry,hidden,openGroup} = snapshot;
+  if (original) return <><button className={link} onClick={()=>setOriginal(false)}>返回本机明细目录</button>{children}</>;
+  if (!catalog && !pending && !failed) return <>{children}</>;
+  const needle=query.trim().toLowerCase();
+  const groups=catalog?.groups.filter(g=>!hidden?.(g.id)&&(!g.parent||!hidden?.(g.parent))&&g.title.toLowerCase().includes(needle));
+  return <section className="space-y-2">
+    {catalog ? <>
+      <p className="text-xs text-muted-foreground">归档目录 · {formatUTC8(catalog.savedAt)} · {groups?.length} 项</p>
+      {!groups?.length&&<p>没有匹配的归档目录</p>}
+      {groups?.map(g=><button type="button" key={g.id} onClick={()=>openGroup(g)}
+        className="flex w-full justify-between rounded border p-2 text-left text-xs hover:bg-muted">
+        <span>{g.title}</span><span>{g.count} 条</span>
+      </button>)}
+    </> : <p role="status" className="text-xs">{pending?'正在读取账号归档目录…':'账号归档目录暂时无法读取。'} 可授权本机目录直接查看。</p>}
+    {failed&&<button className={link} onClick={retry}>重读账号归档目录</button>}
+    <button className={link+' block'} onClick={()=>setOriginal(true)}>查看原始库目录及导入操作</button>
+  </section>;
+}
+
 function ResultPages({group,file,mining}:Selection & {mining:boolean}){
   const control=useContext(MiningPhaseContext);
   const phase=mining ? control?.phase??'' : '';
@@ -95,6 +128,8 @@ export function FishLocalResultFiles({owner,scope,active,hidden,children}:{owner
   const [folder,setFolder]=useState<MonitorFolder>(),[locked,setLocked]=useState(false);
   const [selected,setSelected]=useState<Selection>(),[issue,setIssue]=useState('');
   const epoch=useRef(0);
+  const [attempt,setAttempt]=useState(0);
+  const [headerState,setHeaderState]=useState<'loading'|'ready'|'failed'>('loading');
   const picker=(window as Window & {showDirectoryPicker?:(o:{mode:'read'})=>Promise<MonitorFolder>}).showDirectoryPicker;
   useEffect(()=>{
     const id=++epoch.current;
@@ -114,16 +149,20 @@ export function FishLocalResultFiles({owner,scope,active,hidden,children}:{owner
   useEffect(()=>{
     if(!active)return;
     const ctrl=new AbortController();
+    setHeaderState('loading');
+    const timer=setTimeout(()=>{ctrl.abort();setHeaderState('failed');},15000);
     void (async()=>{
       const {data,error}=await supabase.from('user_sim_state').select('value').eq('user_id',owner)
         .eq('key','idb:fish-local-result-directory-v1/'+scope).abortSignal(ctrl.signal).maybeSingle();
-      if(ctrl.signal.aborted||error)return;
+      if(ctrl.signal.aborted)return;
+      if(error)throw error;
+      setHeaderState('ready');
       const h=data?.value as unknown as Header;
       if(h?.owner===owner && h.scope===scope && Number.isSafeInteger(h.savedAt) && Array.isArray(h.groups) &&
           h.groups.every(g=>g && typeof g.id==="string" && typeof g.title==="string" && Number.isSafeInteger(g.count) && typeof g.data==="string"))setCloud(h);
-    })().catch(()=>{});
-    return ()=>ctrl.abort();
-  },[owner,scope,picker,active]);
+    })().catch(()=>{if(!ctrl.signal.aborted)setHeaderState('failed');}).finally(()=>clearTimeout(timer));
+    return ()=>{clearTimeout(timer);ctrl.abort();};
+  },[owner,scope,active,attempt]);
   async function bind(reuse:boolean){
     const generation=++epoch.current;
     setIssue('');
@@ -134,7 +173,7 @@ export function FishLocalResultFiles({owner,scope,active,hidden,children}:{owner
       if(!index)throw Error('所选目录没有当前账号的'+localScopeName[scope]+'索引。');
       if(generation!==epoch.current)return;
       await monitorFolder(owner,handle);
-      if(generation===epoch.current){setFolder(handle);setDisk(index);setLocked(false);}
+      if(generation===epoch.current){setFolder(handle);setDisk(index);setLocked(false);return {handle,index};}
     }catch(e){if(generation===epoch.current&&(e as Error).name!=='AbortError')setIssue(message(e));}
   }
   async function show(group:ResultDirectory){
@@ -155,6 +194,23 @@ export function FishLocalResultFiles({owner,scope,active,hidden,children}:{owner
     return group?<button className={link+' shrink-0 px-2'} onClick={()=>void show(group)}>{fromSnapshot?'打开本机明细':'打开本机快照'}</button>:null;
   };
   const catalog=cloud??disk;
+  async function openGroup(entry:Header['groups'][number]){
+    setIssue('');
+    let handle=folder, index=disk;
+    if(!handle||!index||locked){
+      if(!picker){setIssue('请在支持本机文件夹授权的浏览器中打开明细。');return;}
+      const access=await bind(!!folder);
+      if(!access)return;
+      handle=access.handle;index=access.index;
+    }
+    const group=index.groups.find(g=>g.id===entry.id&&g.data===entry.data&&g.count===entry.count);
+    if(!group){setIssue('本机文件夹与所选目录版本不符，请更换文件夹或重读本机目录。');return;}
+    const generation=++epoch.current;
+    try{
+      const file=await (await handle.getFileHandle(group.data)).getFile();
+      if(generation===epoch.current)setSelected({group,file});
+    }catch(e){if(generation===epoch.current)setIssue(message(e));}
+  }
   const toolbar=active&&(picker||catalog)&&<div className="max-h-44 shrink-0 space-y-1 overflow-auto text-xs">{picker&&<button className={link} onClick={()=>void bind(!!folder)}>
       {folder?(locked?'授权本机目录':'重读本机目录'):'绑定本机'+localScopeName[scope]}</button>}
       {folder&&<button className={link+' ml-3'} onClick={()=>void bind(false)}>更换文件夹</button>}
@@ -167,7 +223,9 @@ export function FishLocalResultFiles({owner,scope,active,hidden,children}:{owner
     </div>;
   return <DiskAction.Provider value={{action,open:(id,revisions,count)=>{const group=find(id,false);const archived=group?.revisions??disk?.revisions;if(!group||!archived||!revisions||group.count!==count||
       !Object.keys(revisions).length||!Object.entries(revisions).every(([k,v])=>archived[k]===v))return false;void show(group);return true;}}}>
-    {children(toolbar)}
+    <SnapshotContext.Provider value={scope==='mining'?{catalog,pending:headerState==='loading',failed:headerState==='failed',retry:()=>setAttempt(n=>n+1),hidden,openGroup}:undefined}>
+      {children(toolbar)}
+    </SnapshotContext.Provider>
     {selected&&<Dialog open onOpenChange={open=>{if(!open)setSelected(undefined);}}><DialogContent className="flex max-h-[85dvh] max-w-3xl flex-col">
       <DialogHeader><DialogTitle>{selected.group.title}</DialogTitle><DialogDescription>{selected.group.count} 条本机记录 · {disk&&formatUTC8(disk.savedAt)} 归档</DialogDescription></DialogHeader>
       <ResultPages key={selected.group.data} mining={scope==='mining'} {...selected}/></DialogContent></Dialog>}

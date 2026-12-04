@@ -1,6 +1,6 @@
 import { MiningPhaseContext, useMiningPhaseMatch, type MiningPhase } from './MiningPhaseFilter';
 import { BtcSignalPhase } from './BtcSignalPhase';
-import {LocalResultAction,useOpenLocalResult} from './FishLocalResultFiles';
+import {MiningSnapshotDirectory,LocalResultAction,useOpenLocalResult} from './FishLocalResultFiles';
 import {useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {detectorReadingText,percentilePosition} from '@/lib/fish/filterDetectorReadings';
 import {formatUTC8} from '@/lib/timeFormat';
@@ -165,7 +165,12 @@ function RebuildHistoricalIndex({owner,onReady}:{owner:string;onReady:()=>void})
   return <div className="text-xs"><button type="button" className="underline" disabled={busy} onClick={()=>void rebuild()}>{busy?'正在核验 v5 归档并建立目录…':'从账号 v5 归档重建目录'}</button>{error&&<p role="alert">{error}</p>}</div>;
 }
 
-export function FishArchiveBrowse({owner,scope,query,edits,marks,onDelete,onSelectRecords,onViewDetectors,pickRecords,selectBeforeLoad,legacySelection}:Props){
+export function FishArchiveBrowse(props:Props){
+  const original=<OriginalArchiveBrowse {...props}/>;
+  return props.scope==='mining'?<MiningSnapshotDirectory query={props.query}>{original}</MiningSnapshotDirectory>:original;
+}
+
+function OriginalArchiveBrowse({owner,scope,query,edits,marks,onDelete,onSelectRecords,onViewDetectors,pickRecords,selectBeforeLoad,legacySelection}:Props){
   const phaseControl=useContext(MiningPhaseContext);
   const phase=scope==='mining' ? phaseControl?.phase??'' : '';
   const openLocal=useOpenLocalResult();
