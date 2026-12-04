@@ -4,7 +4,7 @@ import {readFishLibrary} from '@/lib/fish/libraryLoadQueue';
 import { useCallback, useEffect, useState } from 'react';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { notifyPersistedStateHydrated, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
-import { hydrateSimState, pushSimStateImmediately } from '@/lib/simStateSync';
+import { cacheCaptureTemplateCatalog, hydrateSimState, mergeCachedCaptureTemplates, pushSimStateImmediately } from '@/lib/simStateSync';
 import { FISH_INSTANT_POSITION_KEY } from '@/lib/fish/instantPositionSettings';
 import { FISH_INSTANT_MONITOR_KEY } from '@/lib/fish/instantMonitorSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
@@ -19,10 +19,19 @@ import { FISH_CAPTURE_TURNOVER_KEY, readCaptureTurnoverSettings, validateFishTur
 export async function persistFishAccountPreference(userId: string, key: string, value: unknown) {
   if (getUserId() !== userId) throw new Error('设置所属账号已切换，请重新打开设置');
   const storageKey = getUserPrefix(userId) + key;
-  const savedLocally = writePersistedStateRaw(storageKey, JSON.stringify(value));
+  let savedLocally = writePersistedStateRaw(storageKey, JSON.stringify(value));
   notifyPersistedStateHydrated(storageKey);
+  if (key === FISH_CAPTURE_TEMPLATES_KEY) {
+    const cached = await cacheCaptureTemplateCatalog(storageKey, value);
+    if (getUserId() !== userId) throw new Error('设置所属账号已切换，请重新打开设置');
+    if (cached) {
+      savedLocally = true;
+      value = mergeCachedCaptureTemplates(storageKey, cached);
+    }
+  }
   const confirmed = await pushSimStateImmediately(userId, key, value, { preference: true, waitForRetry: true });
   if (!confirmed) {
+    if (key === FISH_CAPTURE_TEMPLATES_KEY && savedLocally) throw new Error('模板已保存在本机，云端尚未确认。联网后会自动同步。');
     throw new Error(savedLocally ? '参数已暂存本机，云端尚未确认；请联网后再次保存，确认后再换设备' : '参数暂存在此页面，本机和云端都未确认保存，请保留页面并重试');
   }
 }

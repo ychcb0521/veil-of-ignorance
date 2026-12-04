@@ -1,12 +1,14 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { refreshMonitorCatalogs } from '@/lib/fish/monitorCatalogSync';
-import { __resetSimStateSyncForTests, pushSimStateImmediately } from '@/lib/simStateSync';
+import { __resetSimStateSyncForTests, hydrateSimState, pushSimStateImmediately } from '@/lib/simStateSync';
+import * as preferences from '@/lib/fish/fishPreferencesDb';
+import { FISH_CAPTURE_TEMPLATES_KEY } from '@/lib/fish/accountSettings';
 import { readPersistedStateRaw, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 
 type Row = { user_id:string; key:string; value:unknown[]; updated_at:string };
 const cloud = vi.hoisted(() => ({
-  rows:new Map<string,Row>(), valuesRead:0, writes:0, onWrite:undefined as (()=>void) | undefined,
+  rows:new Map<string,Row>(), valuesRead:0, writes:0, onWrite:undefined as (()=>void) | undefined, discardCaptureWrite:false,
 }));
 vi.mock('@/integrations/supabase/client', () => ({
   supabase:{from:()=>{
@@ -29,8 +31,10 @@ vi.mock('@/integrations/supabase/client', () => ({
         if (!row) return {error:null,data:null};
         const id = row.user_id+row.key;
         if (insert && cloud.rows.has(id)) return {error:null,data:null};
-        cloud.rows.set(id,{...row,...write});cloud.writes++;
-        return {error:null,data:{updated_at:write.updated_at}};
+        const committed = {...row,...write};
+        if (cloud.discardCaptureWrite) return {error:null,data:{...committed,value:[]}};
+        cloud.rows.set(id,committed);cloud.writes++;
+        return {error:null,data:columns.includes('value') ? committed : {updated_at:write.updated_at}};
       },
       then(resolve:(r:unknown)=>void) {
         if (columns.includes('value')) cloud.valuesRead++;
@@ -45,6 +49,38 @@ const login=(id:string)=>localStorage.setItem('sb-test-auth-token',JSON.stringif
 const plan=(id:string,version:number)=>({id,updatedAt:version,position:0,plan:{id,frozenVersions:{test:'v1'},snapshot:{threshold:version}}});
 const remote=(value:unknown[],revision='2026-11-20T00:00:00.000Z')=>cloud.rows.set(owner+key,{user_id:owner,key,value,updated_at:revision});
 beforeEach(()=>{localStorage.clear();__resetSimStateSyncForTests();login(owner);cloud.rows.clear();cloud.writes=0;cloud.valuesRead=0;cloud.onWrite=undefined;});
+
+it('resumes a capture template from IndexedDB after reload even when the account has no catalog row', async () => {
+  const captureKey = FISH_CAPTURE_TEMPLATES_KEY;
+  const full = getUserPrefix(owner) + captureKey;
+  const entries = [plan('captured', 2), {id:'old', updatedAt:4, deleted:true}];
+  const read = vi.spyOn(preferences, 'readFishPreferences').mockResolvedValue([entries]);
+  vi.useFakeTimers();
+  try {
+    expect(localStorage.getItem(full)).toBeNull();
+    await hydrateSimState(owner, [captureKey]);
+    expect(read).toHaveBeenCalledWith([full]);
+    expect(JSON.parse(readPersistedStateRaw(full)!)).toEqual(entries);
+    // A second device creates the first account row while the restored write is queued.
+    const other = plan('other', 3);
+    cloud.onWrite = () => cloud.rows.set(owner+captureKey, {user_id:owner, key:captureKey, value:[other,plan('old',1)], updated_at:new Date().toISOString()});
+    await vi.advanceTimersByTimeAsync(2000);
+    const saved = cloud.rows.get(owner+captureKey)?.value;
+    expect(saved).toHaveLength(3);
+    expect(saved).toEqual(expect.arrayContaining([...entries, other]));
+  } finally { read.mockRestore(); vi.useRealTimers(); }
+});
+
+it('does not acknowledge a capture save when the returned catalog omits the submitted template', async () => {
+  vi.useFakeTimers();
+  cloud.discardCaptureWrite = true;
+  try {
+    const save = pushSimStateImmediately(owner, FISH_CAPTURE_TEMPLATES_KEY, [plan('lost',2)], {preference:true,waitForRetry:true});
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await save).toBe(false);
+    expect(cloud.writes).toBe(0);
+  } finally { cloud.discardCaptureWrite = false; vi.useRealTimers(); }
+});
 
 it.each([true,false])('preserves concurrent cloud edits and deletion markers on first insert or update (%s)',async(first)=>{
   const local=plan('local',2), other=plan('other',3), removed={...plan('old',4),deleted:true};

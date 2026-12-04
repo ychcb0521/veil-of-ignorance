@@ -1,4 +1,5 @@
 import { readHistoryAwareStorage } from './tradeHistoryStorage';
+import { readFishPreferences, updateFishPreference } from './fish/fishPreferencesDb';
 import {mergeQualityPlanCatalogValues, monitorCatalogKeys} from './qualityPlanCatalogMerge';
 /**
  * 模拟交易引擎状态的云端同步层。
@@ -254,13 +255,46 @@ function validCatalog(value: unknown): value is unknown[] {
   return Array.isArray(value) && value.every(entry => entry && typeof entry.id === 'string' && Number.isFinite(entry.updatedAt));
 }
 
+// Keep complete snapshots and deletion markers in an account-scoped IndexedDB transaction.
+// The Web Storage copy may exist only in memory when the tab is out of quota.
+export async function cacheCaptureTemplateCatalog(fullKey: string, entries: unknown): Promise<unknown[] | undefined> {
+  if (!validCatalog(entries)) return;
+  try {
+    return await updateFishPreference<unknown[]>(fullKey, previous => {
+      const merged = mergeQualityPlanCatalogValues(previous, entries);
+      return previous && sameCatalog(previous, merged) ? previous : merged;
+    });
+  } catch { return undefined; }
+}
+
+export function mergeCachedCaptureTemplates(fullKey: string, cached: unknown[]) {
+  const raw = readPersistedStateRaw(fullKey);
+  let local: unknown;
+  try { local = JSON.parse(raw ?? '[]'); } catch { local = []; }
+  const merged = mergeQualityPlanCatalogValues(cached, local);
+  if (!validCatalog(local) || !sameCatalog(local, merged)) {
+    writePersistedStateRaw(fullKey, JSON.stringify(merged));
+    notifyPersistedStateHydrated(fullKey);
+  }
+  return merged;
+}
+
+async function restoreCaptureTemplateCatalog(fullKey: string) {
+  const [cached] = await readFishPreferences<unknown[]>([fullKey]).catch(() => []);
+  if (validCatalog(cached) && cached.length) mergeCachedCaptureTemplates(fullKey, cached);
+}
+
 // A stale device can add, edit or delete an individual plan without replacing another device's plans.
-async function syncAccountCatalog(owner: string, key: string, submitted: unknown, current: () => boolean) {
+async function syncAccountCatalog(owner: string, key: string, submitted: unknown, current: () => boolean, viaGateway: boolean) {
   if (!validCatalog(submitted)) throw Error('本机方案目录格式异常');
   const table = () => supabase.from('user_sim_state');
   const options = { current, preference:true };
   for (let attempt = 0; attempt < 3; attempt++) {
-    const read = await runAccountSyncRequest(() => table().select('value,updated_at').eq('user_id',owner).eq('key',key).maybeSingle(), options);
+    const read = await runAccountSyncRequest(() => {
+      const query = table().select('value,updated_at').eq('user_id',owner).eq('key',key);
+      if (viaGateway) query.setHeader(INSTANT_CAMPAIGN_HEADER, '1');
+      return query.maybeSingle();
+    }, options);
     if (!read || read.error) return read;
     const row = read.data;
     if (row && !validCatalog(row.value)) throw Error('云端方案目录格式异常');
@@ -271,10 +305,16 @@ async function syncAccountCatalog(owner: string, key: string, submitted: unknown
     const saved = await runAccountSyncRequest(() => {
       const write = row ? table().update(payload).eq('user_id',owner).eq('key',key).eq('updated_at', row.updated_at)
         : table().upsert({user_id:owner,key,...payload},{onConflict:'user_id,key',ignoreDuplicates:true});
-      return write.select('updated_at').maybeSingle();
+      if (viaGateway) write.setHeader(INSTANT_CAMPAIGN_HEADER, '1');
+      return key === FISH_CAPTURE_TEMPLATES_KEY ? write.select('value,updated_at').maybeSingle() : write.select('updated_at').maybeSingle();
     }, {...options,bytes:JSON.stringify(merged).length * 3});
     if (!saved || saved.error) return saved;
-    if (saved.data) return {error:null, data:{value:merged, updated_at:saved.data.updated_at}};
+    if (saved.data) {
+      if (key === FISH_CAPTURE_TEMPLATES_KEY && (!('value' in saved.data) || !validCatalog(saved.data.value) || !sameCatalog(merged, saved.data.value))) {
+        throw Error('云端返回的捕捞模板与提交内容不一致');
+      }
+      return {error:null, data:{value:merged, updated_at:saved.data.updated_at}};
+    }
     // The row changed after the read, including simultaneous first inserts. Merge again.
   }
   throw Error('另一台设备正在更新方案，稍后继续同步');
@@ -314,7 +354,8 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
     let updatedAt = '';
     const current = () => !tableMissing && generation.get(gk) === gen;
     const catalog = accountCatalogKeys.has(key);
-    const result = catalog ? await syncAccountCatalog(userId,key,value,current) : await runAccountSyncRequest<{error:{code?:string; message:string} | null; data?:unknown}>(() => {
+    const result = catalog ? await syncAccountCatalog(userId,key,value,current,
+      key === FISH_CAPTURE_TEMPLATES_KEY && !retry && !!productionAuthOrigin()) : await runAccountSyncRequest<{error:{code?:string; message:string} | null; data?:unknown}>(() => {
       updatedAt = new Date().toISOString();
       const write = supabase
       .from('user_sim_state' as never)
@@ -342,6 +383,7 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
       const synced = result.data as {value:unknown[]; updated_at:string};
       updatedAt = synced.updated_at;
       const fullKey = storageKeyFor(key,userId);
+      if (key === FISH_CAPTURE_TEMPLATES_KEY) void cacheCaptureTemplateCatalog(fullKey, synced.value);
       const local = readPersistedStateRaw(fullKey);
       if (local && sameJsonContent(local,valueJson) && !sameCatalog(value as unknown[],synced.value)) {
         valueJson = JSON.stringify(synced.value);
@@ -484,6 +526,10 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
     }),
   );
   try {
+    const includesTemplates = !keys || keys.includes(FISH_CAPTURE_TEMPLATES_KEY);
+    const templateKey = storageKeyFor(FISH_CAPTURE_TEMPLATES_KEY, userId);
+    // Restore during fishing settings/library reads, independently of the login-wide trade restore.
+    const restoredTemplates = keys?.includes(FISH_CAPTURE_TEMPLATES_KEY) ? restoreCaptureTemplateCatalog(templateKey) : undefined;
     const query = supabase
       .from('user_sim_state' as never)
       .select('key, value, updated_at')
@@ -491,7 +537,7 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
       .not('key', 'like', `${ACCOUNT_BLOB_PREFIX}%`)
       .eq('user_id', userId);
     const scoped = keys ? query.in('key', [...keys]) : query;
-    const { data, error } = await (signal ? scoped.abortSignal(signal) : scoped);
+    const [{ data, error }] = await Promise.all([signal ? scoped.abortSignal(signal) : scoped, restoredTemplates]);
     if (activeUserId !== userId || signal?.aborted) return { status: 'error', applied: 0 };
     if (error) {
       if (isMissingSimStateTableError(error)) {
@@ -506,6 +552,7 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
     for (const row of rows) {
       if (EXCLUDED_KEYS.has(row.key) || row.key.startsWith(ACCOUNT_BLOB_PREFIX)) continue;
       const fullKey = storageKeyFor(row.key, userId);
+      if (row.key === FISH_CAPTURE_TEMPLATES_KEY && validCatalog(row.value)) void cacheCaptureTemplateCatalog(fullKey, row.value);
       const remoteTs = new Date(row.updated_at).getTime();
       const memoryMetadata = getUnpersistedStateMetadata(fullKey);
       // 远端值因 quota 只能暂存在内存时，也要保留它的时间戳参与下次新旧判断。
@@ -556,8 +603,13 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
           }
           // 合并结果里有远端没有的东西 → 推回去。
           // 即使合并后恰好等于远端，也要替换尚未完成的旧本地推送，避免它稍后丢掉新节点。
-          if (needsPush) queueSimStatePush(userId, row.key, merged);
-          else writePersistedValueShadowTs(fullKey, mergedJson, remoteTs);
+          if (needsPush) {
+            // Catalog writes already merge concurrent server changes. A refresh must not
+            // invalidate the explicit save that is still waiting for its acknowledgement.
+            if (row.key !== FISH_CAPTURE_TEMPLATES_KEY || !captureTemplatePushInProgress(userId)) {
+              queueSimStatePush(userId, row.key, merged);
+            }
+          } else writePersistedValueShadowTs(fullKey, mergedJson, remoteTs);
           if (mergedJson !== localRaw) notifyPersistedStateHydrated(fullKey);
         } catch (e) {
           console.warn(`[simStateSync] 合并 ${row.key} 失败：`, e);
@@ -589,7 +641,17 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
     // 存量回填：推送只在「写入时」触发，老浏览器里早已存在、此后不再变动的
     // 数据（历史成交、旧持仓……）永远等不到一次 setState。这里把「本地有、
     // 云端没有」的键补推一次，让迁移方案上线前的数据也上云。
-    if (!keys) backfillLocalOnlyKeys(userId, new Set(rows.map(row => row.key)));
+    if (includesTemplates && !rows.some(row => row.key === FISH_CAPTURE_TEMPLATES_KEY) && !captureTemplatePushInProgress(userId)) {
+      const raw = readPersistedStateRaw(templateKey);
+      if (raw) {
+        try {
+          const entries: unknown = JSON.parse(raw);
+          if (validCatalog(entries) && entries.length) queueSimStatePush(userId, FISH_CAPTURE_TEMPLATES_KEY, entries);
+        } catch { /* An unreadable local catalog must not block the other account keys. */ }
+      }
+    }
+    // The catalog above can exist solely in IndexedDB, outside localStorage enumeration.
+    if (!keys) backfillLocalOnlyKeys(userId, new Set([...rows.map(row => row.key), FISH_CAPTURE_TEMPLATES_KEY]));
     else for (const key of keys) {
       if ((key !== 'fish_signals_v1' && key !== 'fish_deleted_v1') || rows.some(row => row.key === key)
         || !unsyncedGeneration.has(genKey(userId,key)) || pending.has(key)) continue;
@@ -604,6 +666,11 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
 }
 
 type ImmediatePushOptions = { waitForRetry?: boolean; preference?: boolean };
+
+function captureTemplatePushInProgress(owner: string) {
+  const id = genKey(owner, FISH_CAPTURE_TEMPLATES_KEY);
+  return unsyncedGeneration.has(id) && !failedWrites.has(id);
+}
 
 /** Explicit Save waits for the server acknowledgement; failed values remain queued for retry. */
 export async function pushSimStateImmediately(userId: string, key: string, value: unknown, options: ImmediatePushOptions = {}): Promise<boolean> {

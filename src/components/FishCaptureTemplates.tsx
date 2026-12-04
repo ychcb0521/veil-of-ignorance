@@ -4,6 +4,7 @@ import { Bookmark, BookmarkPlus, Download, Trash2 } from 'lucide-react';
 import { downloadTextFile, safeExportFileName } from '@/lib/downloadTextFile';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { persistFishAccountPreference } from '@/hooks/useFishAccountSettings';
+import { hydrateSimState } from '@/lib/simStateSync';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { FISH_CAPTURE_TEMPLATES_KEY } from '@/lib/fish/accountSettings';
@@ -26,6 +27,7 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
   const [catalog, setCatalog] = useState(() => readFishCaptureTemplates(owner));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const key = getUserPrefix(owner) + FISH_CAPTURE_TEMPLATES_KEY;
   useEffect(() => {
     const refresh = () => setCatalog(readFishCaptureTemplates(owner));
@@ -36,9 +38,18 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
     return () => { unsubscribe(); window.removeEventListener('storage', onStorage); };
   }, [key, owner]);
 
+  useEffect(() => {
+    if (!open || getUserId() !== owner) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15_000);
+    void hydrateSimState(owner, [FISH_CAPTURE_TEMPLATES_KEY], controller.signal).finally(() => clearTimeout(timeout));
+    return () => { clearTimeout(timeout); controller.abort(); };
+  }, [open, owner]);
+
   async function perform(task: () => Promise<void>) {
     if (busy) return;
     setError('');
+    setNotice('');
     setBusy(true);
     try {
       if (getUserId() !== owner) throw Error('登录账号已切换，请重新打开捕捞设置');
@@ -52,6 +63,7 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
 
   const reset = (next: boolean) => {
     dialogSession.current++;
+    setNotice('');
     setOpen(next);
     if (!next && !busy) {
       setDraft(undefined);
@@ -98,6 +110,7 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
             ]);
             setDraft(undefined);
             setName('');
+            setNotice('模板已同步到账号');
           });
         }}>
           <label className="min-w-0 flex-1 space-y-1">
@@ -108,10 +121,12 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
           <button type="submit" className={action + ' text-primary'} disabled={busy || !name.trim()}>保存模板</button>
         </form> : <button type="button" className={action + ' justify-self-start'} disabled={busy} onClick={() => {
           setError('');
+          setNotice('');
           try { setDraft({ id: crypto.randomUUID(), settings: snapshot() }); }
           catch (cause) { setError(cause instanceof Error ? cause.message : '无法保存当前设置'); }
         }}><BookmarkPlus aria-hidden className="h-3.5 w-3.5"/>保存当前设置为模板</button>}
         {busy && <p role="status" className="text-muted-foreground">正在等待账号同步，可关闭窗口或导出模板。</p>}
+        {notice && !busy && !error && <p role="status" className="text-muted-foreground">{notice}</p>}
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {locked && <p className="text-muted-foreground">当前任务结束后可载入模板。</p>}
         {entries.length ? <ul className="divide-y rounded-md border">
