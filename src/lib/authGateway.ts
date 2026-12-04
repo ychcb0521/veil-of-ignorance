@@ -1,6 +1,7 @@
 /** Keep the SDK's backend URL/storage key intact; route only auth HTTP traffic. */
 export const AUTH_BACKEND_ORIGIN='https://elynuzxnvjzypjgzkemc.supabase.co';
 export const INSTANT_CAMPAIGN_HEADER = 'x-veil-instant-campaign';
+export const INSTANT_SNAPSHOT_SYNC = 'snapshot-sync';
 export function instantCampaignGatewayUrl(url: string, siteOrigin?: string): string | null {
   if (!siteOrigin) return null;
   const target = new URL(url), site = new URL(siteOrigin);

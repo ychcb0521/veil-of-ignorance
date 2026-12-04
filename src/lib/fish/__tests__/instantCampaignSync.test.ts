@@ -3,12 +3,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { InstantCampaignSnapshot } from '../instantCampaign';
 import { syncInstantCampaign } from '../instantCampaignStore';
 import { __resetAccountSyncTransportForTests } from '../../accountSyncTransport';
+import { AUTH_BACKEND_ORIGIN } from '../../authGateway';
+import { createAuthFetch } from '../../authTransport';
 
 const { http, save } = vi.hoisted(() => ({ http: vi.fn<typeof fetch>(), save: vi.fn() }));
 vi.mock('@/integrations/supabase/client', async () => {
   const { createClient } = await import('@supabase/supabase-js');
-  return {supabase: createClient('https://example.test', 'fixture', {
-    global: { fetch: http }, auth: {persistSession:false, autoRefreshToken:false, detectSessionInUrl:false},
+  return {supabase: createClient('https://elynuzxnvjzypjgzkemc.supabase.co', 'fixture', {
+    global: { fetch: (...args: Parameters<typeof fetch>) => transport(...args) }, auth: {persistSession:false, autoRefreshToken:false, detectSessionInUrl:false},
   })};
 });
 vi.mock('../fishPreferencesDb', () => ({updateFishPreference: save}));
@@ -19,9 +21,37 @@ const snapshot = { id:'fish-instant-btw', recordId:'record-btw', version:1, sour
 const row = {key:'idb:instant-campaign-v1/' + snapshot.id, value:snapshot};
 const sync = () => syncInstantCampaign('account-1',snapshot,new AbortController().signal);
 const methods = () => http.mock.calls.map(([,init]) => init?.method);
+const site = 'https://veil-of-ignorance-ten.vercel.app';
+let transport: typeof fetch;
 beforeEach(() => { vi.stubGlobal('window', new EventTarget()); http.mockReset(); save.mockReset(); __resetAccountSyncTransportForTests();
+  transport = createAuthFetch(http, 30_000, site);
   save.mockImplementation(async (_key, update) => update({input:snapshot,snapshot})); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it('recovers a gateway fetch failure, checks the original archive key and confirms one direct insert', async () => {
+  http.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json([row], {status:201}));
+  await sync();
+  expect(methods()).toEqual(['GET','GET','POST']);
+  const urls = http.mock.calls.map(([url]) => new URL(String(url)));
+  expect(urls.map(url => url.origin)).toEqual([site, AUTH_BACKEND_ORIGIN, AUTH_BACKEND_ORIGIN]);
+  expect(urls[1].search).toBe(urls[0].search);
+  expect(http.mock.calls[1][1]?.credentials).toBe('omit');
+  expect(new Headers(http.mock.calls[1][1]?.headers).has('x-veil-instant-campaign')).toBe(false);
+  expect(await save.mock.results[0].value).toMatchObject({synced:true});
+});
+
+it('leaves an uncertain POST pending, then confirms the committed winner without another insert', async () => {
+  http.mockResolvedValueOnce(Response.json([])).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  await expect(sync()).rejects.toThrow('Failed to fetch');
+  expect(methods()).toEqual(['GET','POST']);
+  expect(save).not.toHaveBeenCalled();
+  http.mockResolvedValueOnce(Response.json([row]));
+  await sync();
+  expect(methods()).toEqual(['GET','POST','GET']);
+  expect(new URL(String(http.mock.calls[2][0])).origin).toBe(AUTH_BACKEND_ORIGIN);
+  expect(await save.mock.results[0].value).toMatchObject({synced:true});
+});
 
 it('acknowledges the exact account and archive after a lost response without writing again', async () => {
   http.mockResolvedValueOnce(Response.json([row]));

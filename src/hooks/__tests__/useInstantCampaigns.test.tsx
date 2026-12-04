@@ -78,6 +78,30 @@ it('keeps the frozen sale for retry and clears a stale warning after another tab
   }
 });
 
+it('keeps the saved archive warning on reconnect until its retry confirms the snapshot', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('indexedDB', {});
+  const snapshot = {id:'fish-instant-bulla',source:{symbol:'BULLAUSDT'},sell:{at:2000}};
+  vi.mocked(readPendingInstantCampaignJobs).mockResolvedValue([{input:snapshot,snapshot}] as Awaited<ReturnType<typeof readPendingInstantCampaignJobs>>);
+  let confirm!: () => void;
+  const sync = vi.mocked(syncInstantCampaign).mockReset().mockRejectedValueOnce(new Error('TypeError: Failed to fetch'))
+    .mockImplementationOnce(() => new Promise<void>(resolve => { confirm = resolve; }));
+  const view = renderHook(() => useInstantCampaigns('owner', {
+    enabled:true, active:0, awaitingMail:0, alerts:new Map(), error:'', saving:false, setEnabled:vi.fn(),
+  }, true));
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const pending = view.result.current.issue;
+    expect(pending).toContain('BULLAUSDT · 战役待同步');
+    expect(pending).toContain('本机已保存');
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(view.result.current.issue).toBe(pending);
+    await act(async () => { confirm(); });
+    expect(view.result.current.issue).toBe('');
+  } finally { view.unmount(); vi.unstubAllGlobals(); vi.useRealTimers(); }
+});
+
 it('processes a new local position while a previous archive is still waiting for the cloud', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('indexedDB', {});

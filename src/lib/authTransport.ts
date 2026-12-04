@@ -1,5 +1,5 @@
 /** Bound auth connection + body reads. Other database/storage requests retain their existing behavior. */
-import {authGatewayUrl,instantCampaignGatewayUrl,INSTANT_CAMPAIGN_HEADER,productionAuthOrigin} from './authGateway';
+import {authGatewayUrl,instantCampaignGatewayUrl,INSTANT_CAMPAIGN_HEADER,INSTANT_SNAPSHOT_SYNC,productionAuthOrigin} from './authGateway';
 import {authServiceFailure} from './authErrorText';
 import {fetchLibraryRead} from './libraryReadTransport';
 /** The installed SDK serializes a 5xx Response itself instead of reading its
@@ -33,6 +33,7 @@ export async function boundedAuthAction<T>(action:()=>Promise<T>, timeoutMs=AUTH
 }
 export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,init),timeoutMs=AUTH_REQUEST_TIMEOUT_MS,siteOrigin=productionAuthOrigin()):typeof fetch {
   let campaignRetryAt = 0;
+  let snapshotDirectUntil = 0;
   let probeRefreshRouteUntil = 0;
   const challengeResponse = () => Response.json({
     code: 'SITE_VERIFICATION_REQUIRED',
@@ -50,6 +51,7 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
     const instantHeaders = parsed.pathname === '/rest/v1/user_sim_state' ? new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)) : undefined;
     if (instantHeaders && (libraryRead || instantHeaders.has(INSTANT_CAMPAIGN_HEADER))) {
       const headers = instantHeaders;
+      const snapshot = headers.get(INSTANT_CAMPAIGN_HEADER) === INSTANT_SNAPSHOT_SYNC;
       headers.delete(INSTANT_CAMPAIGN_HEADER);
       const gateway = instantCampaignGatewayUrl(url, siteOrigin);
       if (gateway) {
@@ -58,10 +60,40 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
           (init?.signal ?? (input instanceof Request ? input.signal : undefined))?.throwIfAborted();
           return challengeResponse();
         }
+        const external = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        const direct = async () => {
+          try {
+            return await fetcher(input, { ...init, headers, cache:'no-store', credentials:'omit' });
+          } catch (error) {
+            if (!external?.aborted) snapshotDirectUntil = 0;
+            throw error;
+          }
+        };
+        if (snapshot && Date.now() < snapshotDirectUntil) return direct();
         const request = input instanceof Request ? new Request(gateway, input) : gateway;
         // Let the browser include its existing same-site verification cookie.
-        const response = await fetcher(request, { ...init, headers, cache: 'no-store', credentials: 'same-origin' });
+        const readSnapshot = snapshot && methodName === 'GET';
+        const timeout = readSnapshot ? AbortSignal.timeout(15_000) : undefined;
+        const signal = timeout && external ? AbortSignal.any([timeout,external]) : timeout ?? external;
+        let response: Response;
+        try {
+          response = await fetcher(request, { ...init, headers, signal, cache: 'no-store', credentials: 'same-origin' });
+          if (snapshot && response.ok) {
+            const body = await response.arrayBuffer();
+            response = new Response(body.byteLength ? body : null, {status:response.status, statusText:response.statusText, headers:response.headers});
+          }
+        } catch (error) {
+          if (!snapshot || external?.aborted || (!(error instanceof TypeError) && !timeout?.aborted)) throw error;
+          snapshotDirectUntil = Date.now() + 120_000;
+          if (readSnapshot) return direct();
+          // The write may already have committed. The queue checks the exact account/key before its next insert.
+          throw error;
+        }
         const challenged = response.headers.get('x-vercel-mitigated') === 'challenge';
+        if (snapshot && !challenged && !external?.aborted && [502,503,504].includes(response.status)) {
+          snapshotDirectUntil = Date.now() + 120_000;
+          if (readSnapshot) { void response.body?.cancel().catch(() => undefined); return direct(); }
+        }
         if (challenged || /\btext\/html\b/i.test(response.headers.get('content-type') ?? '')) {
           void response.body?.cancel().catch(() => undefined);
           if (challenged) {

@@ -82,8 +82,10 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
       void Promise.resolve(work).then(() => { retries.delete(snapshot.id); }).catch(error => {
         if (signal.aborted) return;
         const detail = campaignIssueDetail(error);
+        const reason = /failed to fetch|networkerror|load failed|router_external_target_error|timeout|超时/i.test(detail)
+          ? '云端归档暂未确认，本机已保存，将自动核对重试' : detail;
         retries.set(snapshot.id, { at: Date.now() + 30_000,
-          issue: snapshot.source.symbol + ' · 战役待同步' + (detail ? '（' + detail + '）' : '') });
+          issue: snapshot.source.symbol + ' · 战役待同步' + (reason ? '（' + reason + '）' : '') });
       }).finally(() => {
         uploading = undefined;
         if (signal.aborted) return;
@@ -165,7 +167,7 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
         }
       });
     };
-    const online = () => { retries.clear(); tick(); };
+    const online = () => { for (const retry of retries.values()) retry.at = 0; tick(); };
     wake.current = tick;
     window.addEventListener('online', online);
     window.addEventListener('focus', tick);

@@ -1,6 +1,6 @@
 import { instantCampaignPages } from './instantCampaignPages';
 import { supabase } from '@/integrations/supabase/client';
-import { INSTANT_CAMPAIGN_HEADER } from '@/lib/authGateway';
+import { INSTANT_CAMPAIGN_HEADER, INSTANT_SNAPSHOT_SYNC } from '@/lib/authGateway';
 import { runAccountSyncRequest } from '@/lib/accountSyncTransport';
 import { isInstantCampaignId } from '@/lib/campaignSections';
 import { INSTANT_TEMPLATE_MONITOR } from './instantMonitorSettings';
@@ -163,7 +163,7 @@ export async function syncInstantCampaign(owner: string, snapshot: InstantCampai
   };
   const readWinner = async () => {
     const { data, error } = await table().select('key,value').eq('user_id', owner).eq('key', key)
-      .setHeader(INSTANT_CAMPAIGN_HEADER, '1')
+      .setHeader(INSTANT_CAMPAIGN_HEADER, INSTANT_SNAPSHOT_SYNC)
       .abortSignal(AbortSignal.any([signal, AbortSignal.timeout(ARCHIVE_CONFIRM_MS)])).maybeSingle();
     if (error) throw Error(error.message);
     if (data === null) return undefined;
@@ -175,7 +175,7 @@ export async function syncInstantCampaign(owner: string, snapshot: InstantCampai
     const result = await runAccountSyncRequest(() => table().upsert({
       user_id: owner, key, value: snapshot, updated_at: new Date(snapshot.recordedAt).toISOString(),
     } as never, { onConflict: 'user_id,key', ignoreDuplicates: true }).select('key,value')
-      .setHeader(INSTANT_CAMPAIGN_HEADER, '1'), { current: () => !signal.aborted, timeoutMs: ARCHIVE_CONFIRM_MS, signal });
+      .setHeader(INSTANT_CAMPAIGN_HEADER, INSTANT_SNAPSHOT_SYNC), { current: () => !signal.aborted, timeoutMs: ARCHIVE_CONFIRM_MS, signal });
     if (!result || signal.aborted) return;
     if (result.error) throw Error(result.error.message);
     // A concurrent insert wins on the unique account/key constraint and returns no rows.
