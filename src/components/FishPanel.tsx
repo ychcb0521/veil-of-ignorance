@@ -45,7 +45,7 @@ import { FishTurnoverSettingsFields } from './FishTurnoverSettings';
 import { FishWickSettings, wickDraftFrom, parseWickDraft, type WickDraft } from '@/components/FishWickSettings';
 import { FishCaptureOpenSettings } from '@/components/FishCaptureSettings';
 import { FishCaptureBlacklist, type BlacklistEditor } from './FishCaptureBlacklist';
-import { FishCaptureExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
+import { FishCaptureExclusions, readSubmittedExclusions, rememberSubmittedExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
 import { readCaptureExclusions, validateCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
 import { FishCaptureTemplates } from './FishCaptureTemplates';
 import { captureCardDefinition, type FishCaptureDefinition } from '@/lib/fish/captureDefinition';
@@ -228,10 +228,11 @@ export function FishPanel(p: FishPanelProps) {
   const [captureCopyRevision, setCaptureCopyRevision] = useState(0);
   const draftScope = owner + ':' + captureCopyRevision;
   type CaptureDraft = {wick?: WickDraft; turnover?: FishTurnoverSettings; exclusions?: IndicatorVetoDraft[]};
+  const restored = useMemo<CaptureDraft>(() => ({exclusions:readSubmittedExclusions(owner)}), [owner, captureCopyRevision]);
   const [edited, setEdited] = useState<{scope:string; fields:CaptureDraft}>();
-  const fields = edited?.scope === draftScope ? edited.fields : {};
+  const fields = edited?.scope === draftScope ? edited.fields : restored;
   const editFields = (patch: CaptureDraft) => setEdited(current => ({
-    scope:draftScope, fields:{...(current?.scope === draftScope ? current.fields : {}), ...patch},
+    scope:draftScope, fields:{...(current?.scope === draftScope ? current.fields : restored), ...patch},
   }));
   const blacklistEditor = useRef<BlacklistEditor>(null);
   const [opening, setOpening] = useState<{owner:string; value:boolean}>();
@@ -247,6 +248,7 @@ export function FishPanel(p: FishPanelProps) {
       const wick = fields.wick && parseWickDraft(fields.wick);
       const nextTurnover = fields.turnover && validateFishTurnoverSettings(fields.turnover);
       const exclusions = fields.exclusions && validateCaptureExclusions(parseIndicatorVetoRows(fields.exclusions));
+      if (exclusions) rememberSubmittedExclusions(owner, exclusions);
       const saveBlacklist = blacklistEditor.current?.prepareSave();
       if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
       // A blacklist edit merges against the latest account list before we write the other preferences.
@@ -270,7 +272,8 @@ export function FishPanel(p: FishPanelProps) {
         localStorage.setItem(catchingDefaultKey(), String(opening.value));
         setOpening(undefined);
       }
-      setEdited(current => current === edited ? undefined : current);
+      if (exclusions) rememberSubmittedExclusions(owner);
+      setEdited(current => current === edited ? {scope:draftScope, fields:{}} : current);
       toast.success(userId ? '捕捞设置已保存' : '捕捞设置已保存到本机');
     } catch (cause) { setSaveError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setSavingParameters(false); }
@@ -389,12 +392,13 @@ export function FishPanel(p: FishPanelProps) {
       setIntervalDraft(null);
       setPreferredUnits(undefined);
       p.onSelectionChange(profile.selection);
-      setCaptureCopyRevision(value => value + 1);
       const results = await Promise.allSettled(writes);
       if (getUserPrefix() !== owner) return;
       const failed = results.find(result => result.status === 'rejected');
       if (failed) throw failed.reason;
       if (!scheduleSaved) throw Error('本机未保存捕捞频率，请重试');
+      rememberSubmittedExclusions(owner);
+      setCaptureCopyRevision(value => value + 1);
     } finally {
       setSavingParameters(false);
     }
@@ -597,7 +601,7 @@ export function FishPanel(p: FishPanelProps) {
           <FishTurnoverSettingsFields value={fields.turnover ?? turnover} onChange={turnover => editFields({turnover})}/>
         </fieldset>
       </details>
-      <FishCaptureExclusions key={draftScope} draft={fields.exclusions} onDraft={exclusions => editFields({exclusions})} owner={userId} locked={savingParameters}/>
+      <FishCaptureExclusions key={draftScope} visible={open.settings} draft={fields.exclusions} onDraft={exclusions => editFields({exclusions})} owner={userId} locked={savingParameters}/>
       <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
       <details className="rounded-md border border-border/60 p-3">
         <summary className="cursor-pointer font-medium">默认展开</summary>

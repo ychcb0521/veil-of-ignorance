@@ -19,9 +19,9 @@ it('preserves server rejection responses and does not impose the auth timeout on
  const database=new Response('[]'),dbFetcher=vi.fn<typeof fetch>(async()=>database);
  expect(await createAuthFetch(dbFetcher)('https://example.supabase.co/rest/v1/profiles')).toBe(database);
 });
-it('reads the isolated blacklist through the site gateway and retries a failed gateway on the direct route', async () => {
+it.each(['fish-capture-blacklist.v1','fish-capture-exclusions.v1'])('reads %s through the site gateway and retries a failed gateway on the direct route', async key => {
  const origin='https://veil-of-ignorance-ten.vercel.app';
- const url='https://elynuzxnvjzypjgzkemc.supabase.co/rest/v1/user_sim_state?key=not.like.idb%3A*&key=in.(fish-capture-blacklist.v1)';
+ const url=`https://elynuzxnvjzypjgzkemc.supabase.co/rest/v1/user_sim_state?key=not.like.idb%3A*&key=in.(${key})`;
  const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null,{status:503})).mockResolvedValueOnce(Response.json([{value:['RE']}]));
  const reply=await createAuthFetch(fetcher,1000,origin)(url);
  expect(await reply.json()).toEqual([{value:['RE']}]);

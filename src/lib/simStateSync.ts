@@ -264,7 +264,8 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
     // 「本地更新的操作不会被回滚」那道护栏就从来不会生效。
     const gk = genKey(userId, key);
     const previous = acknowledged.get(gk);
-    if (previous && previous.raw === valueJson) {
+    const confirmExclusions = options.preference && key === FISH_CAPTURE_EXCLUSIONS_KEY;
+    if (!confirmExclusions && previous && previous.raw === valueJson) {
       if (unsyncedGeneration.get(gk) === gen) {
         markPersistedStateSynced(storageKeyFor(key, userId), valueJson, previous.at);
         unsyncedGeneration.delete(gk);
@@ -272,9 +273,9 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
       return;
     }
     let updatedAt = '';
-    const result = await runAccountSyncRequest(() => {
+    const result = await runAccountSyncRequest<{error:{code?:string; message:string} | null; data?:unknown}>(() => {
       updatedAt = new Date().toISOString();
-      return supabase
+      const write = supabase
       .from('user_sim_state' as never)
       .upsert(
         {
@@ -285,13 +286,18 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
         } as never,
         { onConflict: 'user_id,key' },
       );
+      if (!confirmExclusions) return write;
+      // PostgREST returns the committed row with the upsert, without a second request.
+      return write.select('key,value').single();
     }, {
       bytes: approxBytes * 3,
       preference: options.preference,
       current: () => !tableMissing && generation.get(gk) === gen,
     });
     if (!result) return;
-    const { error } = result;
+    const row = result.data as {key?: string; value?: unknown} | null;
+    const error = result.error ?? (confirmExclusions && (row?.key !== key || !sameJsonContent(valueJson, JSON.stringify(row.value) ?? ''))
+      ? {message:'云端返回的捕捞排除条件与提交内容不一致'} : null);
     if (!error) {
       // 云端成功不等于本地落盘成功（例如大数据写入遭遇 quota，而小影子戳仍能写）。
       // 也不能用旧推送的回调给期间出现的另一份本地内容盖章。

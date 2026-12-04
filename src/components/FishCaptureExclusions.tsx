@@ -1,12 +1,29 @@
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
 import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
 import { validateCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
 import { indicatorVetoDrafts, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { notifyPersistedStateHydrated, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
-import { persistFishAccountPreference } from '@/hooks/useFishAccountSettings';
+import { ensureCaptureExclusionsReady, persistFishAccountPreference } from '@/hooks/useFishAccountSettings';
 import { FishIndicatorEntryVetoFields } from './FishIndicatorEntryVetoFields';
+
+// A submission awaiting acknowledgement belongs to this account and browser tab.
+// Keep it separate from active rules so reopening the page never submits a draft.
+export function readSubmittedExclusions(prefix: string): IndicatorVetoDraft[] | undefined {
+  try {
+    const raw = sessionStorage.getItem(prefix + FISH_CAPTURE_EXCLUSIONS_KEY);
+    return raw === null ? undefined : indicatorVetoDrafts(validateCaptureExclusions(JSON.parse(raw))) ?? [];
+  } catch { return undefined; }
+}
+
+export function rememberSubmittedExclusions(prefix: string, rules?: CaptureExclusions) {
+  try {
+    const key = prefix + FISH_CAPTURE_EXCLUSIONS_KEY;
+    if (rules === undefined) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, JSON.stringify(rules));
+  } catch { /* The editor still retains the draft when tab storage is unavailable. */ }
+}
 
 export async function saveCaptureExclusions(owner: string | null, rules: CaptureExclusions) {
   if (owner !== getUserId()) throw Error('捕捞账号已切换');
@@ -22,8 +39,8 @@ export function CaptureExclusionFields(props: Omit<Parameters<typeof FishIndicat
   return <FishIndicatorEntryVetoFields {...props} definitions={definitions}/>;
 }
 
-export function FishCaptureExclusions({ owner, locked, draft, onDraft }: {
-  owner: string | null; locked: boolean; draft?: IndicatorVetoDraft[]; onDraft: (rows?: IndicatorVetoDraft[]) => void;
+export function FishCaptureExclusions({ owner, visible, locked, draft, onDraft }: {
+  owner: string | null; visible: boolean; locked: boolean; draft?: IndicatorVetoDraft[]; onDraft: (rows?: IndicatorVetoDraft[]) => void;
 }) {
   const key = getUserPrefix(owner) + FISH_CAPTURE_EXCLUSIONS_KEY;
   const subscribe = useCallback((refresh: () => void) => {
@@ -34,12 +51,28 @@ export function FishCaptureExclusions({ owner, locked, draft, onDraft }: {
   }, [key]);
   const raw = useSyncExternalStore(subscribe, () => readPersistedStateRaw(key));
   const [open, setOpen] = useState(false);
+  const [confirmedEmpty, setConfirmedEmpty] = useState<string>();
+  useEffect(() => {
+    if (!visible || !owner || raw !== null || confirmedEmpty === key) return;
+    const controller = new AbortController();
+    let retry: ReturnType<typeof setTimeout>;
+    const check = () => {
+      void ensureCaptureExclusionsReady(owner, controller.signal).then(() => {
+        if (!controller.signal.aborted && readPersistedStateRaw(key) === null) setConfirmedEmpty(key);
+      }, () => { if (!controller.signal.aborted) retry = setTimeout(check, 30_000); });
+    };
+    check();
+    return () => { controller.abort(); clearTimeout(retry); };
+  }, [owner, key, raw, visible, confirmedEmpty]);
   let saved: CaptureExclusions = [];
   let error = '';
   try { saved = validateCaptureExclusions(JSON.parse(raw ?? '[]')); }
   catch { error = '已保存的排除条件无法读取，捕捞须等待配置修复。'; }
   return <details className="min-w-0 rounded-md border border-border/60 p-3" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-medium">排除模块 · 已启用 {saved.filter(rule => rule.enabled).length} 项{draft && ' · 有未保存的修改'}</summary>
+    <summary className="cursor-pointer font-medium">排除模块 · {draft
+      ? `待保存 ${draft.filter(rule => rule.enabled).length} 项 · 有未保存的修改`
+      : error ? '已保存的设置读取失败' : owner && raw === null && confirmedEmpty !== key
+        ? '等待读取账号设置' : `已启用 ${saved.filter(rule => rule.enabled).length} 项`}</summary>
     {open && <div className="mt-2 space-y-2">
       <p className="text-muted-foreground">捕捞达标且所有启用的排除条件均未命中，才入选新鱼。指标取本轮捕捞时刻已收盘的 K 线，读数缺失时跳过该标的。</p>
       {error && <p role="alert" className="text-destructive">{error}</p>}

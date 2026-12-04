@@ -18,11 +18,7 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   const storageKey = getUserPrefix(userId) + key;
   const savedLocally = writePersistedStateRaw(storageKey, JSON.stringify(value));
   notifyPersistedStateHydrated(storageKey);
-  let timer: ReturnType<typeof setTimeout>;
-  const confirmed = await Promise.race([
-    pushSimStateImmediately(userId, key, value),
-    new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 15_000); }),
-  ]).finally(() => clearTimeout(timer));
+  const confirmed = await pushSimStateImmediately(userId, key, value, { preference: true, waitForRetry: true });
   if (!confirmed) {
     throw new Error(savedLocally ? '参数已暂存本机，云端尚未确认；请联网后再次保存，确认后再换设备' : '参数暂存在此页面，本机和云端都未确认保存，请保留页面并重试');
   }
