@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { guardPageReload, pageWorkFinished, PAGE_CHECK_MS, recoverFailedDocument, watchPageFailure } from '../pageRecovery';
+import { guardPageReload, needsSiteVerification, pageWorkFinished, PAGE_CHECK_MS, recoverFailedDocument, watchPageFailure } from '../pageRecovery';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); sessionStorage.clear(); });
 it('checks a hidden tab after five minutes and catches up on network restoration', () => {
@@ -82,4 +82,14 @@ it('reloads only a still-failed document with working HTML and JS and an idle tr
   await recoverFailedDocument(()=>true,reload,request);
   expect(reload).toHaveBeenCalledTimes(1);
   expect(request.mock.calls.at(-1)).toMatchObject(['/assets/index-abcdef12.js',{method:'HEAD',cache:'no-store'}]);
+});
+
+it('recognizes an edge challenge on the failing asset while preserving the same-origin verification session', async () => {
+  const request = vi.fn().mockResolvedValue(new Response(null, {status:403,headers:{'x-vercel-mitigated':'challenge'}}));
+  const url = location.origin + '/assets/JournalCampaignsPage-BcfD3S4V.js?routeRetry=1';
+  expect(await needsSiteVerification('Failed to fetch dynamically imported module: ' + url,request)).toBe(true);
+  expect(request).toHaveBeenCalledWith('/assets/JournalCampaignsPage-BcfD3S4V.js',expect.objectContaining({method:'HEAD',credentials:'same-origin'}));
+  request.mockResolvedValue(new Response(null, {status:403}));
+  expect(await needsSiteVerification('Failed to fetch dynamically imported module: https://example.com/private',request)).toBe(false);
+  expect(request.mock.calls.at(-1)?.[0]).toBe('/version.json');
 });

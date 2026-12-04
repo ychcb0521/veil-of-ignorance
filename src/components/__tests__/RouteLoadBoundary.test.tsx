@@ -33,6 +33,27 @@ describe('route chunk loading boundary', () => {
       await act(()=>vi.advanceTimersByTimeAsync(PAGE_CHECK_MS)); expect(load).toHaveBeenCalledTimes(2);
     } finally { vi.useRealTimers(); }
   });
+  it('waits for browser verification, then recovers the route without unmounting the trading provider', async () => {
+    vi.spyOn(console,'error').mockImplementation(()=>{});
+    let blocked = true;
+    vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response(null, blocked
+      ? {status:403,headers:{'x-vercel-mitigated':'challenge'}} : {status:200}));
+    const load = vi.fn(async()=>{
+      if (blocked) throw Error('Failed to fetch dynamically imported module: ' + location.origin + '/assets/detail-abcdefgh.js');
+      return {default:()=><p>战役内容已恢复</p>};
+    });
+    const unmount = vi.fn(), Page = retryableRoute(load);
+    function Owner() { useEffect(()=>unmount,[]); return <RouteLoadBoundary><Page/></RouteLoadBoundary>; }
+    render(<Owner/>);
+    expect(await screen.findByRole('link',{name:'打开站点验证'})).toHaveAttribute('target','_blank');
+    expect(screen.getByRole('alert')).toHaveTextContent('本站需要浏览器验证');
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'重试页面资源'}));});
+    expect(load).toHaveBeenCalledTimes(1);
+    blocked=false;
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'重试页面资源'}));});
+    expect(await screen.findByText('战役内容已恢复')).toBeVisible();
+    expect(unmount).not.toHaveBeenCalled();
+  });
   it('offers an explicit retry rather than a blank screen when a route chunk fails', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {

@@ -1,4 +1,5 @@
 import './index.css';
+import { describeRenderFailure } from './lib/renderFailure';
 import { recoverFailedDocument, watchPageFailure } from './lib/pageRecovery';
 import { prepareLoginStorage } from './lib/loginStorage';
 import { notifyPersistedStateHydrated } from './lib/persistedStateStorage';
@@ -20,5 +21,11 @@ void prepareTradeHistory().then(() => {
     if (event.storageArea === localStorage && isTradeHistoryKey(event.key)) notifyPersistedStateHydrated(event.key);
   });
   prepareLoginStorage();
-  void import('./main').catch(() => showRetry('应用加载失败，请重试。'));
+  void import('./main').catch(error => {
+    const failure = describeRenderFailure(error);
+    if (failure.kind === 'resource') {
+      const url = failure.message.match(/https?:\/\/[^\s)]+/)?.[0];
+      window.dispatchEvent(new CustomEvent('veil:entry-resource-error', {detail:url}));
+    } else showRetry('应用加载失败，请重试。');
+  });
 }, () => showRetry('本机交易历史暂时无法读取。请保留本站数据并重试。'));

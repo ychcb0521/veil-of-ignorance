@@ -78,7 +78,7 @@ export async function recoverFailedDocument(stillFailed: () => boolean, reload =
     }
     if (!relevant() || pageBusy()) return;
     timeout = window.setTimeout(() => abort.abort(), 10_000);
-    const options: RequestInit = { cache:'no-store', redirect:'error', credentials:'omit', signal:abort.signal };
+    const options: RequestInit = { cache:'no-store', redirect:'error', credentials:'same-origin', signal:abort.signal };
     const html = await request(location.pathname, options);
     if (!html.ok || !html.headers.get('content-type')?.includes('text/html')) return;
     // Read the hashed entry without mounting the fetched document or loading its subresources.
@@ -92,4 +92,25 @@ export async function recoverFailedDocument(stillFailed: () => boolean, reload =
     reload();
   } catch { /* Keep the fault screen and retry at the next check. */ }
   finally { clearTimeout(timeout); checking = false; }
+}
+
+/** Module imports hide the HTTP response. Probe only a same-origin build asset to distinguish a checkpoint from a missing chunk. */
+export async function needsSiteVerification(message: string, request = fetch): Promise<boolean> {
+  const match = message.match(/https?:\/\/[^\s)]+/);
+  let path = '/version.json';
+  if (match) {
+    try {
+      const url = new URL(match[0]);
+      if (url.origin === location.origin && /^\/assets\/[\w.-]+\.(?:m?js|css)$/.test(url.pathname)) path = url.pathname;
+    } catch { /* Use the public version file. */ }
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5_000);
+  try {
+    const response = await request(path, {
+      method:'HEAD', credentials:'same-origin', cache:'no-store', redirect:'error', signal:controller.signal,
+    });
+    return response.headers.get('x-vercel-mitigated') === 'challenge';
+  } catch { return false; }
+  finally { clearTimeout(timeout); }
 }

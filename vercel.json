@@ -10,7 +10,7 @@
       "destination": "https://elynuzxnvjzypjgzkemc.supabase.co/auth/v1/:path*"
     },
     {
-      "source": "/((?!history-windows[.]js$|assets/|auth-api/|instant-campaign-api$).*)",
+      "source": "/((?!history-windows[.]js$|site-access[.]html$|assets/|auth-api/|instant-campaign-api$).*)",
       "destination": "/index.html"
     },
     {
@@ -34,6 +34,10 @@
         {"key": "CDN-Cache-Control", "value": "no-store"},
         {"key": "Vercel-CDN-Cache-Control", "value": "no-store"}
       ]
+    },
+    {
+      "source": "/site-access.html",
+      "headers": [{"key": "Cache-Control", "value": "no-store"}]
     },
     {
       "source": "/assets/(.*)",

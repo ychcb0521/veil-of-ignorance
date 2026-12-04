@@ -22,7 +22,8 @@ const JournalPlaybackPage = retryableRoute(() => import('./pages/JournalPlayback
 const JournalInsightsPage = retryableRoute(() => import('./pages/JournalInsightsPage.tsx'));
 const JournalRulesPage = retryableRoute(() => import('./pages/JournalRulesPage.tsx'));
 const JournalDeepDigPage = retryableRoute(() => import('./pages/JournalDeepDigPage.tsx'));
-const JournalCampaignsPage = retryableRoute(() => loadRouteModule(() => import('./pages/JournalCampaignsPage.tsx'), 'JournalCampaignsPage'));
+// Keep the campaign list available once the workspace has loaded, even if the edge challenges later requests.
+import JournalCampaignsPage from './pages/JournalCampaignsPage';
 const JournalCampaignDetailPage = retryableRoute(() => loadRouteModule(() => import('./pages/JournalCampaignDetailPage.tsx'), 'JournalCampaignDetailPage'));
 const ArchivedCampaignPage = retryableRoute(() => import('./pages/JournalCampaignDetailPage').then(module => ({default: module.ArchivedCampaignDetailPage})));
 const JournalCampaignClassifyPage = retryableRoute(() => import('./pages/JournalCampaignClassifyPage.tsx'));
