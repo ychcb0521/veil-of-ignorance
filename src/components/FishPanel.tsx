@@ -585,14 +585,18 @@ export function FishPanel(p: FishPanelProps) {
       {staleRound&&!running&&<p className="text-[10.5px] text-muted-foreground" data-testid="fish-stale-round">{staleText}</p>}
       </div>
       </section>
-      <fieldset className="min-w-0 rounded-md border border-border/60 px-3 pb-3">
-        <legend className="px-1 font-medium">插针与成交额</legend>
-        <FishWickSettings draft={fields.wick ?? wickDraftFrom(downwardWick)} locked={running} onChange={wick => editFields({wick})}/>
-        <fieldset disabled={running} className="mt-3 space-y-2 border-t border-border/60 pt-2">
-          <legend className="font-medium">成交额门槛（USDT）</legend>
+      <details className="min-w-0 rounded-md border border-border/60 p-3">
+        <summary className="cursor-pointer font-medium">插针过滤</summary>
+        <div className="mt-2">
+          <FishWickSettings draft={fields.wick ?? wickDraftFrom(downwardWick)} locked={running} onChange={wick => editFields({wick})}/>
+        </div>
+      </details>
+      <details className="min-w-0 rounded-md border border-border/60 p-3">
+        <summary className="cursor-pointer font-medium">成交额门槛（USDT）</summary>
+        <fieldset disabled={running} aria-label="成交额门槛（USDT）" className="mt-2 min-w-0">
           <FishTurnoverSettingsFields value={fields.turnover ?? turnover} onChange={turnover => editFields({turnover})}/>
         </fieldset>
-      </fieldset>
+      </details>
       <FishCaptureExclusions key={draftScope} draft={fields.exclusions} onDraft={exclusions => editFields({exclusions})} owner={userId} locked={savingParameters}/>
       <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
       <details className="rounded-md border border-border/60 p-3">
