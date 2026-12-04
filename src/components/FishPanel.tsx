@@ -1,7 +1,8 @@
 import { parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
 import { useFishAccountSettings } from '@/hooks/useFishAccountSettings';
-import { FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettings, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { stableEntryJson } from '@/lib/fish/preEntryThreeStage';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
 import { FISH_DEFAULT_LOOKBACK_HOURS, resolveFishCaptureLookback, validateFishLookback, fishProgramForLookback } from '@/lib/fish/lookback';
@@ -155,11 +156,13 @@ export function FishPanel(p: FishPanelProps) {
     try { void updateLookback(draftHours()); }
     catch (e) { setError(e instanceof Error ? e.message : '覆盖时间无效'); }
   };
+  const [initialSubmission] = useState(()=>readSubmittedFishAlgorithms(owner));
+  const [pendingAlgorithmOwner, setPendingAlgorithmOwner] = useState<string>(()=>initialSubmission ? owner : undefined);
   const loadCards=()=>{const cards=p.defaultAlgorithms?defaultCards(p.defaultAlgorithms,defs.map(d=>d.id)):[];return cards.length?cards:readCards();};
-  const [initialCards]=useState(loadCards);
+  const [initialCards]=useState(()=>initialSubmission?.cards ?? loadCards());
   const [extraCards,setExtraCards]=useState<FishCard[]>(()=>initialCards.slice(1));
   // 【用户要求】2026-10-19「多重选择除了交集，再增加一种并集（只要符合其中一个算法的，都留下）」：合并方式跟账号记在本机
-  const [combination,setCombinationState]=useState<'and'|'or'>(readCombination);
+  const [combination,setCombinationState]=useState<'and'|'or'>(()=>initialSubmission?.combination ?? readCombination());
   const setCombination=(v:'and'|'or')=>{setCombinationState(v);try{writePersistedStateRaw(combinationKey(),v);}catch{/* 记不住只是下次要再选 */}};
   const [firstEnabled,setFirstEnabled]=useState(()=>initialCards[0]?.enabled??true);
   const [selected,setSelected]=useState(()=>initialCards[0]?.featureId??'cbi2'),[pref,setPref]=useState<FishPreference>(()=>initialCards[0]?.pref??cleanPreference(readFishPreference('cbi2')));
@@ -184,14 +187,22 @@ export function FishPanel(p: FishPanelProps) {
   const suggestionRun=useRef<{mode:'auto'|'manual';key:string;done:Promise<void>;target?:string}|null>(null);
   const autoTried=useRef(new Set<string>());
   // Saving the coverage alone must preserve edits in the algorithm cards and other controls.
-  const accountAlgorithmKey=JSON.stringify([savedAccountSettings?.cards,savedAccountSettings?.combination]);
+  const accountAlgorithmKey=useMemo(()=>stableEntryJson([savedAccountSettings?.cards,savedAccountSettings?.combination]),[savedAccountSettings]);
   const accountSelectionKey=JSON.stringify(savedAccountSettings?.selection);
   useEffect(()=>()=>{suggestionController.current?.abort();suggestionController.current=null;},[owner]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(()=>{cardsOwner.current=owner;setCombinationState(readCombination());replaceCards(loadCards());setSuggestion(latestFishSuggestion(selected));setSuggestionProgress(null);},[owner,accountAlgorithmKey]);
+  useEffect(()=>{
+    cardsOwner.current=owner;
+    const pending = readSubmittedFishAlgorithms(owner);
+    setPendingAlgorithmOwner(pending ? owner : undefined);
+    setCombinationState(pending?.combination ?? readCombination());
+    replaceCards(pending?.cards ?? loadCards());
+    setSuggestion(latestFishSuggestion(selected));setSuggestionProgress(null);
+  },[owner,accountAlgorithmKey]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(()=>{if(savedAccountSettings)p.onSelectionChange(savedAccountSettings.selection);},[owner,accountSelectionKey]);
-  const listedDef=defs.find(d=>d.id===selected)??defs.find(d=>d.id==='cbi2')??defs[0];
+  const listedDef=defs.find(d=>d.id===selected) ?? (!firstFrozen && !savedAccountSettings && !readSubmittedFishAlgorithms(owner)
+    ? defs.find(d=>d.id==='cbi2') ?? defs[0] : undefined);
   // 【用户要求】2026-10-19「保证内在统一」：渔与 K 线图、Deep dig 读同一份定义，没有「内置 / Deep dig」之分
   const def=firstFrozen?.definition??listedDef;
   useEffect(()=>{if(!firstFrozen&&def&&selected!==def.id){setSelected(def.id);setPref(cleanPreference(readFishPreference(def.id)));}},[def?.id,selected,firstFrozen]);
@@ -237,6 +248,15 @@ export function FishPanel(p: FishPanelProps) {
   const blacklistEditor = useRef<BlacklistEditor>(null);
   const [opening, setOpening] = useState<{owner:string; value:boolean}>();
   const [saveError, setSaveError] = useState('');
+  const prepareAccountSave = (profile: FishAccountSettings) => {
+    const acknowledge = rememberFishAlgorithmSubmission(owner, profile);
+    setPendingAlgorithmOwner(owner);
+    return async () => {
+      await saveAccountSettings(profile);
+      acknowledge();
+      if (getUserPrefix() === owner && !readSubmittedFishAlgorithms(owner)) setPendingAlgorithmOwner(undefined);
+    };
+  };
   const parameterDraft=():FishAccountSettings=>({version:1,cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),combination,lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
   const saveParameters = async () => {
     setSavingParameters(true);
@@ -251,6 +271,7 @@ export function FishPanel(p: FishPanelProps) {
       if (exclusions) rememberSubmittedExclusions(owner, exclusions);
       const saveBlacklist = blacklistEditor.current?.prepareSave();
       if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
+      const saveProfile = userId && prepareAccountSave(profile);
       // A blacklist edit merges against the latest account list before we write the other preferences.
       if (saveBlacklist) await saveBlacklist();
       if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
@@ -258,7 +279,7 @@ export function FishPanel(p: FishPanelProps) {
       if (wick) writes.push(saveDownwardWick(wick));
       if (nextTurnover) writes.push(saveTurnover(nextTurnover));
       if (exclusions) writes.push(saveCaptureExclusions(userId, exclusions));
-      if (userId) writes.push(saveAccountSettings(profile));
+      if (saveProfile) writes.push(saveProfile());
       const results = await Promise.allSettled(writes);
       const failure = results.find(result => result.status === 'rejected');
       if (failure?.status === 'rejected') throw failure.reason;
@@ -384,7 +405,8 @@ export function FishPanel(p: FishPanelProps) {
       const pending = suggestionRun.current;
       if (pending) { suggestionController.current?.abort(); await pending.done; }
       if (getUserPrefix() !== owner) throw Error('登录账号已切换');
-      const writes = [saveCaptureExclusions(userId, exclusions), saveDownwardWick(wick), saveTurnover(turnover), saveAccountSettings(profile)];
+      const saveProfile = prepareAccountSave(profile);
+      const writes = [saveCaptureExclusions(userId, exclusions), saveDownwardWick(wick), saveTurnover(turnover), saveProfile()];
       const scheduleSaved = !schedule || !auto || auto.setSchedule(schedule);
       replaceCards(profile.cards);
       setCombinationState(profile.combination);
@@ -513,6 +535,7 @@ export function FishPanel(p: FishPanelProps) {
           {savingParameters ? '保存中…' : '保存捕捞设置'}
         </button>
         {saveError && <p role="alert" className="text-destructive">{saveError}</p>}
+        {!savingParameters && pendingAlgorithmOwner === owner && <p role="status">上次提交的算法尚未确认，可再次保存当前卡片。</p>}
         {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
           snapshot={captureTemplate} apply={applyCaptureTemplate}/>}
       </div>

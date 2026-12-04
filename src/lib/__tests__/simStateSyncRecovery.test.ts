@@ -51,6 +51,27 @@ function deferredPush() {
   return { promise, resolve };
 }
 
+it('keeps saved capture cards when an account read started during the write returns the old cards after acknowledgement', async () => {
+  const key = 'fish-account-settings.v1';
+  const fullKey = `sim_${UID}_${key}`;
+  const saved = {cards:[{featureId:'bss',pref:{threshold:'[0.75,]'}}]};
+  const previous = {cards:[{featureId:'bss',pref:{threshold:'[0.70,]'}}]};
+  const write = deferredPush();
+  mocks.upsert.mockReturnValueOnce(write.promise);
+  writePersistedStateRaw(fullKey,JSON.stringify(saved));
+  queueSimStatePush(UID,key,saved);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(mocks.upsert).toHaveBeenCalledTimes(1);
+  let respond!: (result: {data:RemoteRow[];error:null}) => void;
+  mocks.eq.mockReturnValueOnce(new Promise(resolve => { respond = resolve; }));
+  const read = hydrateSimState(UID);
+  write.resolve({error:null});
+  await vi.advanceTimersByTimeAsync(0);
+  respond({data:[{key,value:previous,updated_at:new Date(NOW).toISOString()}],error:null});
+  await read;
+  expect(JSON.parse(readPersistedStateRaw(fullKey)!)).toEqual(saved);
+});
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);

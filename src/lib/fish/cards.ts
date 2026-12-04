@@ -27,7 +27,6 @@ export const readFishCombination = (): 'and' | 'or' => readFishAccountSettings()
 
 /** Initialize a new account only; never replace saved algorithms with a newer preset. */
 function initializeFishDefaults(available: readonly string[]): void {
-  if (readFishAccountSettings()) return;
   try {
     if (Array.isArray(JSON.parse(readPersistedStateRaw(fishCardsKey()) ?? 'null'))) return;
   } catch { /* Malformed storage can fall back to the initial preset. */ }
@@ -43,6 +42,8 @@ function initializeFishDefaults(available: readonly string[]): void {
 
 export function fishDefaultCards(ids:readonly string[],available:readonly string[]):FishCard[]{
   if (ids.length === FISH_DEFAULT_ALGORITHMS.length && ids.every((id,i)=>id===FISH_DEFAULT_ALGORITHMS[i])) {
+    const account = readFishAccountSettings();
+    if (account) return account.cards;
     initializeFishDefaults(available);
     return readFishCards().filter(card=>card.frozen||available.includes(card.featureId));
   }
@@ -65,6 +66,8 @@ export function readFishCards(): FishCard[] {
 }
 /** 定时自动捕捞沿用编辑后的卡片；首次升级与打开面板使用相同默认值。 */
 export function loadFishCardsForScan(available: readonly string[]): FishCard[] {
+  const account = readFishAccountSettings();
+  if (account) return account.cards;
   // 先判断已退役的显式配置；不要因默认迁移而意外启动别的算法。
   const raw = readPersistedStateRaw(fishCardsKey());
   try {

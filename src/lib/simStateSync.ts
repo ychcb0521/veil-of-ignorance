@@ -18,6 +18,7 @@ import {mergeQualityPlanCatalogValues} from './qualityPlanCatalogMerge';
  * 网络错误只记日志不打扰交易。同步永远不能成为下单路径上的故障点。
  */
 import { supabase } from '@/integrations/supabase/client';
+import { INSTANT_CAMPAIGN_HEADER, productionAuthOrigin } from './authGateway';
 import { runAccountSyncRequest, __resetAccountSyncTransportForTests } from './accountSyncTransport';
 import { mergeReplayTimelineRegistries, pruneReplayTimelineRegistry, REPLAY_TIMELINES_STORAGE_KEY } from '@/lib/replayTimeline';
 import { mergeFishLists, mergeFishTombstones, normalizeFishTombstones } from '@/lib/fish/tombstones';
@@ -264,8 +265,8 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
     // 「本地更新的操作不会被回滚」那道护栏就从来不会生效。
     const gk = genKey(userId, key);
     const previous = acknowledged.get(gk);
-    const confirmExclusions = options.preference && key === FISH_CAPTURE_EXCLUSIONS_KEY;
-    if (!confirmExclusions && previous && previous.raw === valueJson) {
+    const confirmCaptureSettings = options.preference && (key === FISH_CAPTURE_EXCLUSIONS_KEY || key === FISH_ACCOUNT_SETTINGS_KEY);
+    if (!confirmCaptureSettings && previous && previous.raw === valueJson) {
       if (unsyncedGeneration.get(gk) === gen) {
         markPersistedStateSynced(storageKeyFor(key, userId), valueJson, previous.at);
         unsyncedGeneration.delete(gk);
@@ -286,7 +287,9 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
         } as never,
         { onConflict: 'user_id,key' },
       );
-      if (!confirmExclusions) return write;
+      if (!confirmCaptureSettings) return write;
+      // The existing retry can reach the same authenticated row via the production site's gateway.
+      if (!retry && productionAuthOrigin()) write.setHeader(INSTANT_CAMPAIGN_HEADER, '1');
       // PostgREST returns the committed row with the upsert, without a second request.
       return write.select('key,value').single();
     }, {
@@ -296,8 +299,8 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
     });
     if (!result) return;
     const row = result.data as {key?: string; value?: unknown} | null;
-    const error = result.error ?? (confirmExclusions && (row?.key !== key || !sameJsonContent(valueJson, JSON.stringify(row.value) ?? ''))
-      ? {message:'云端返回的捕捞排除条件与提交内容不一致'} : null);
+    const error = result.error ?? (confirmCaptureSettings && (row?.key !== key || !sameJsonContent(valueJson, JSON.stringify(row.value) ?? ''))
+      ? {message:'云端返回的捕捞设置与提交内容不一致'} : null);
     if (!error) {
       // 云端成功不等于本地落盘成功（例如大数据写入遭遇 quota，而小影子戳仍能写）。
       // 也不能用旧推送的回调给期间出现的另一份本地内容盖章。
@@ -421,7 +424,10 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
   for (const key of acknowledged.keys()) if (key.startsWith(`${userId}\u0000`) && (!keys || keys.includes(key.slice(userId.length + 1)))) acknowledged.delete(key);
   // Saved account preferences use the server row as authority, independent of device clock skew.
   const preferenceGenerations = new Map(
-    [FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_EXCLUSIONS_KEY].map(key => [key, generation.get(genKey(userId, key)) ?? 0]),
+    [FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_EXCLUSIONS_KEY].map(key => {
+      const id = genKey(userId, key);
+      return [key, { generation:generation.get(id) ?? 0, pending:unsyncedGeneration.has(id) }] as const;
+    }),
   );
   try {
     const query = supabase
@@ -508,8 +514,8 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
       const remoteRaw = JSON.stringify(row.value);
       const preferenceGeneration = preferenceGenerations.get(row.key);
       if (preferenceGeneration !== undefined) {
-        // A response started before a local Save cannot undo that Save after its acknowledgement.
-        if ((generation.get(genKey(userId, row.key)) ?? 0) !== preferenceGeneration) continue;
+        // Reads started before or during a write may still return the pre-save row after acknowledgement.
+        if (preferenceGeneration.pending || (generation.get(genKey(userId, row.key)) ?? 0) !== preferenceGeneration.generation) continue;
         if (hasLocal && sameJsonContent(localRaw, remoteRaw)) continue;
       }
       // 修复旧版本留下的「影子戳已追平云端，数据写入却失败」：等戳还须内容一致。

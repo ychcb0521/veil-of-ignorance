@@ -22,8 +22,12 @@ export interface FishAccountSettings {
   captureScheduleRevision?: string;
 }
 export function readFishAccountSettings(fullKey = getUserPrefix() + FISH_ACCOUNT_SETTINGS_KEY): FishAccountSettings | null {
+  return parseFishAccountSettings(readPersistedStateRaw(fullKey));
+}
+
+function parseFishAccountSettings(raw: string | null): FishAccountSettings | null {
   try {
-    const value = JSON.parse(readPersistedStateRaw(fullKey) ?? 'null');
+    const value = JSON.parse(raw ?? 'null');
     if (value?.version !== 1 || !Array.isArray(value.cards) || !value.cards.length
       || !value.cards.every((card: FishCard) => typeof card?.id === 'string' && typeof card.featureId === 'string'
         && typeof card.enabled === 'boolean' && typeof card.pref?.threshold === 'string'
@@ -36,4 +40,19 @@ export function readFishAccountSettings(fullKey = getUserPrefix() + FISH_ACCOUNT
       || (value.auto && (!['manual','auto'].includes(value.auto.mode) || ![0.5,1,2,4,8,16,32,64].includes(value.auto.hours)))) return null;
     return value;
   } catch { return null; }
+}
+
+// Only a submitted form is kept in the tab. Automatic scans still read the account configuration.
+export function readSubmittedFishAlgorithms(prefix: string): Pick<FishAccountSettings,'cards'|'combination'> | null {
+  try { return parseFishAccountSettings(sessionStorage.getItem(prefix + FISH_ACCOUNT_SETTINGS_KEY)); }
+  catch { return null; }
+}
+
+export function rememberFishAlgorithmSubmission(prefix: string, settings: FishAccountSettings) {
+  const key = prefix + FISH_ACCOUNT_SETTINGS_KEY;
+  const raw = JSON.stringify(settings);
+  try { sessionStorage.setItem(key, raw); } catch { /* The account write still proceeds. */ }
+  return () => {
+    try { if (sessionStorage.getItem(key) === raw) sessionStorage.removeItem(key); } catch { /* Tab storage unavailable. */ }
+  };
 }

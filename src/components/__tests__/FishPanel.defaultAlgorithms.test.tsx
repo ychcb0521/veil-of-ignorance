@@ -7,6 +7,7 @@ import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { useState } from 'react';
 import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings } from '@/lib/fish/accountSettings';
 import { buildFishScanSettings } from '@/lib/fish/scanPlan';
+import { freezeCaptureDefinition } from '@/lib/fish/captureDefinition';
 import {beforeEach,it,expect,vi} from 'vitest';
 import {fireEvent,render,screen,cleanup,waitFor,within} from '@testing-library/react';
 import {FishPanel,FISH_DEFAULT_ALGORITHMS} from '@/components/FishPanel';
@@ -26,6 +27,56 @@ async function editCaptureExclusion() {
   fireEvent.change(screen.getByLabelText('算法否决 1 阈值'), {target:{value:'30'}});
 }
 const expectedExclusion = {enabled:true, indicator:{threshold:30,snapshot:{featureId:'adx-v1'}}};
+
+it('keeps a saved main algorithm selected while its definition is loading and uses its saved bounds when it arrives', async () => {
+  const available = defs.list;
+  const profile = {version:1,cards:[
+    {id:'first',featureId:'bss',enabled:true,pref:{statistic:'BSS',direction:'>',threshold:'[0.712428,]',constraints:[]}},
+    {id:'extra',featureId:'cbi2',enabled:false,pref:{statistic:'结果',direction:'>',threshold:'4',constraints:[]}}],
+    combination:'or',lookbackHours:1,downwardWick:{enabled:true,hours:48,atrMultiple:3},selection:{exchanges:['binance'],includeDuplicates:false}};
+  localStorage.setItem(getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY, JSON.stringify(profile));
+  defs.list=available.filter(d=>d.id!=='bss');
+  const view=render(panel());
+  expect(features()).toEqual(['bss','cbi2']);
+  expect(screen.getByRole('button',{name:'开始捕捞'})).toBeDisabled();
+  defs.list=available;
+  view.rerender(panel());
+  expect(features()).toEqual(['bss','cbi2']);
+  expect(screen.getByLabelText('捕捞下限')).toHaveValue(0.712428);
+  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  await waitFor(()=>expect(start.mock.calls.at(-1)?.[0]?.feature.id).toBe('bss'));
+});
+
+it('restores submitted main-card bounds on reload after a failed save, then clears the pending edit after confirmation', async () => {
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'capture-card-retry'}}));
+  const accountKey = getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY;
+  const frozen = freezeCaptureDefinition(defs.list.find(def => def.id === 'bss')!);
+  const profile = {version:1,cards:[{id:'first',featureId:'bss',enabled:true,frozen,pref:{statistic:'BSS',direction:'>',threshold:'[0.712428,]',constraints:[]}}],
+    combination:'or',lookbackHours:2/60,downwardWick:{enabled:true,hours:48,atrMultiple:3},selection:{exchanges:['binance'],includeDuplicates:false},
+    auto:{mode:'auto',hours:1,intervalMinutes:2}};
+  localStorage.setItem(accountKey,JSON.stringify(profile));
+  const push = vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(false);
+  try {
+    const first = render(panel());
+    fireEvent.change(screen.getByLabelText('捕捞下限'),{target:{value:'0.765432'}});
+    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('云端尚未确认');
+    first.unmount();
+    // Simulate the account read on a freshly loaded page.
+    localStorage.setItem(accountKey,JSON.stringify(profile));
+    const retry = render(panel());
+    expect(screen.getByLabelText('捕捞下限')).toHaveValue(0.765432);
+    expect(screen.getByText(/上次提交的算法尚未确认/)).toBeVisible();
+    push.mockResolvedValue(true);
+    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+    retry.unmount();
+    render(panel());
+    expect(screen.getByLabelText('捕捞下限')).toHaveValue(0.765432);
+    expect(readFishAccountSettings()?.cards[0].frozen).toEqual(frozen);
+    expect(screen.queryByText(/上次提交的算法尚未确认/)).toBeNull();
+  } finally {push.mockRestore();}
+});
 
 it('saves and reloads capture templates and runs the original formula after the catalog changes', async () => {
   const push = vi.spyOn(sync, 'pushSimStateImmediately').mockResolvedValue(true);

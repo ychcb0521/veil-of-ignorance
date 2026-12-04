@@ -1,12 +1,13 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const cloud = vi.hoisted(() => ({ rows: new Map<string, {key:string;value:unknown;updated_at:string}>(), reads: [] as string[][], fail: false, mismatch:false, writes: 0 }));
+import * as gateway from '@/lib/authGateway';
+const cloud = vi.hoisted(() => ({ rows: new Map<string, {key:string;value:unknown;updated_at:string}>(), reads: [] as string[][], fail: false, mismatch:false, writes: 0, setHeader:vi.fn() }));
 vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
   upsert:(row:{user_id:string;key:string;value:unknown;updated_at:string})=>{
     cloud.writes++;
     const error = cloud.fail ? {code:'500',message:'offline'} : null;
     if (!error) cloud.rows.set(row.user_id+row.key,row);
-    return Object.assign(Promise.resolve({error}), {select:() => ({single:() => Promise.resolve({error,data:error ? null : cloud.mismatch ? {...row,value:[]} : row})})});
+    return Object.assign(Promise.resolve({error}), {setHeader:cloud.setHeader,select:() => ({single:() => Promise.resolve({error,data:error ? null : cloud.mismatch ? {...row,value:[]} : row})})});
   },
   select:()=>({not:()=>({eq:(_field:string,uid:string)=>{
     const result={data:[...cloud.rows.entries()].filter(([id])=>id.startsWith(uid)).map(([,row])=>row),error:null};
@@ -38,25 +39,33 @@ const login=(id:string)=>localStorage.setItem('sb-test-auth-token',JSON.stringif
 const value:FishAccountSettings={version:1,cards:[{id:'first',featureId:'cbi2',enabled:true,pref:{statistic:'avg_CBI2_2',direction:'<',threshold:'0.987',constraints:[]}}],combination:'or',lookbackHours:24,downwardWick:{enabled:false,hours:12,atrMultiple:2},selection:{exchanges:['binance'],includeDuplicates:true},auto:{mode:'manual',hours:8}};
 beforeEach(()=>{localStorage.clear();__resetSimStateSyncForTests();cloud.rows.clear();cloud.reads.length=0;cloud.fail=false;cloud.writes=0;login('A');});
 afterEach(()=>__resetSimStateSyncForTests());
-it('confirms the submitted exclusion values in the write response and retries an unconfirmed save', async () => {
-  const key = FISH_CAPTURE_EXCLUSIONS_KEY;
+it.each([FISH_CAPTURE_EXCLUSIONS_KEY,FISH_ACCOUNT_SETTINGS_KEY])('confirms %s in the write response and retries an unconfirmed save', async key => {
   const {label,metric,snapshot} = makeQualityBuyFilter('adx-v1:ADX','<',25,true,[ADX_DEF]);
   const rules = [{kind:'indicator',enabled:true,indicator:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'<=',threshold:25}}];
+  const submitted = key === FISH_ACCOUNT_SETTINGS_KEY ? value : rules;
+  const origin = vi.spyOn(gateway,'productionAuthOrigin').mockReturnValue('https://veil-of-ignorance-ten.vercel.app');
+  cloud.setHeader.mockClear();
   vi.useFakeTimers();
   try {
     cloud.mismatch=true;
-    const rejected = expect(persistFishAccountPreference('A',key,rules)).rejects.toThrow('云端尚未确认');
+    const rejected = expect(persistFishAccountPreference('A',key,submitted)).rejects.toThrow('云端尚未确认');
     await vi.advanceTimersByTimeAsync(4000);
     await rejected;
     expect(cloud.writes).toBe(2);
+    expect(cloud.setHeader.mock.calls).toEqual([[gateway.INSTANT_CAMPAIGN_HEADER,'1']]);
     cloud.mismatch=false;
-    await persistFishAccountPreference('A',key,rules);
+    await persistFishAccountPreference('A',key,submitted);
     localStorage.clear();
     __resetSimStateSyncForTests();
     login('A');
-    await ensureCaptureExclusionsReady('A',new AbortController().signal);
-    expect(readCaptureExclusions()).toEqual(rules);
-  } finally { cloud.mismatch=false; vi.useRealTimers(); }
+    if (key === FISH_ACCOUNT_SETTINGS_KEY) {
+      await hydrateSimState('A',[key]);
+      expect(readFishCards()).toEqual(value.cards);
+    } else {
+      await ensureCaptureExclusionsReady('A',new AbortController().signal);
+      expect(readCaptureExclusions()).toEqual(rules);
+    }
+  } finally { origin.mockRestore(); cloud.mismatch=false; vi.useRealTimers(); }
 });
 it('confirms the independent exclusion preference before first capture and preserves the frozen template on an account change',async()=>{
   login('capture-veto-device');
