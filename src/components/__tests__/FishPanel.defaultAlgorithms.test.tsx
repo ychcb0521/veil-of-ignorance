@@ -20,7 +20,7 @@ const panel=(extra:object={})=><FishPanel defaultAlgorithms={FISH_DEFAULT_ALGORI
 const features=()=>[1,2,3,4,5,6].flatMap(i=>{const el=screen.queryByLabelText(i===1?'捕捞算法':`算法 ${i} 特征值`,{selector:'select'});return el?[(el as HTMLSelectElement).selectedOptions[0]?.dataset.featureId]:[];});
 beforeEach(()=>{localStorage.clear();sessionStorage.setItem('veil.fish.open', JSON.stringify({ settings: true }));start.mockClear();defs.list=fishFeatureDefinitions([CBI2_DEF,CBI_DEF,CBA_DEF,DRIFT_SPEED_Z_DEF,CDA_DEF,BSS_DEF,STATE_DEF]);});
 async function editCaptureExclusion() {
-  fireEvent.click(screen.getByText(/^排除模块 ·/));
+  fireEvent.click(screen.getByText('指标排除', {selector:'summary'}));
   const add = await screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   const adx = Array.from(add.options).find(option => option.value.startsWith('adx-v1:'))!;
   fireEvent.change(add, {target:{value:adx.value}});
@@ -252,7 +252,7 @@ it('keeps edited exclusion values available to retry when the account has not ac
   const push = vi.spyOn(sync,'pushSimStateImmediately').mockImplementation(async (_owner,key) => online || key !== 'fish-capture-exclusions.v1');
   try {
     const first = render(panel());
-    fireEvent.click(screen.getByText(/^排除模块 ·/));
+    fireEvent.click(screen.getByText('指标排除', {selector:'summary'}));
     const add = await screen.findByLabelText('添加算法否决');
     for (const [i, [choice, direction, threshold]] of [
       ['atr-price-pct-v1:ATRP','>=','4'], ['adx-v1:ADX','<=','25'], ['bss:avg_BSS_2','<=','-0.3'],
@@ -266,21 +266,23 @@ it('keeps edited exclusion values available to retry when the account has not ac
     fireEvent.change(screen.getByLabelText('算法否决 3 均值窗口（小时）'),{target:{value:'6'}});
     fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
     expect(await screen.findByRole('alert')).toHaveTextContent('云端尚未确认');
-    expect(screen.getByText(/排除模块 · 待保存 3 项/)).toBeVisible();
+    expect(screen.getByText('指标排除', {selector:'summary'})).toHaveTextContent('已选 3 项 · 未保存');
     first.unmount();
     // A reload can hydrate the previous cloud settings before the retry.
     localStorage.setItem(getUserPrefix()+'fish-capture-exclusions.v1','[]');
     render(panel());
-    fireEvent.click(screen.getByText(/排除模块 · 待保存 3 项/));
+    const exclusions = screen.getByText('指标排除', {selector:'summary'});
+    expect(exclusions).toHaveTextContent('已选 3 项 · 未保存');
+    fireEvent.click(exclusions);
     expect(await screen.findByLabelText('算法否决 2 阈值')).toHaveValue(25);
     expect(screen.getByLabelText('算法否决 2 ADX 周期（根）')).toHaveValue(12);
     expect(screen.getByLabelText('算法否决 3 均值窗口（小时）')).toHaveValue(6);
     online = true;
     fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
     await waitFor(() => expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
-    expect(screen.queryByText(/有未保存的修改/)).toBeNull();
+    expect(exclusions).not.toHaveTextContent('未保存');
     expect(push.mock.calls.filter(call => call[1] === 'fish-capture-exclusions.v1')).toHaveLength(2);
-    expect(screen.getByText('排除模块 · 已启用 3 项')).toBeVisible();
+    expect(exclusions).toHaveTextContent('已启用 3 项');
     expect(sessionStorage.getItem(getUserPrefix()+'fish-capture-exclusions.v1')).toBeNull();
   } finally { push.mockRestore(); }
 });

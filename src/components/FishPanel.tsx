@@ -46,6 +46,7 @@ import { FishTurnoverSettingsFields } from './FishTurnoverSettings';
 import { FishWickSettings, wickDraftFrom, parseWickDraft, type WickDraft } from '@/components/FishWickSettings';
 import { FishCaptureOpenSettings } from '@/components/FishCaptureSettings';
 import { FishCaptureBlacklist, type BlacklistEditor } from './FishCaptureBlacklist';
+import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
 import { FishCaptureExclusions, readSubmittedExclusions, rememberSubmittedExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
 import { readCaptureExclusions, validateCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
 import { FishCaptureTemplates } from './FishCaptureTemplates';
@@ -612,28 +613,24 @@ export function FishPanel(p: FishPanelProps) {
       {staleRound&&!running&&<p className="text-[10.5px] text-muted-foreground" data-testid="fish-stale-round">{staleText}</p>}
       </div>
       </section>
-      <details className="min-w-0 rounded-md border border-border/60 p-3">
-        <summary className="cursor-pointer font-medium">插针过滤</summary>
+      <FishCaptureSettingsSection title="插针过滤">
         <div className="mt-2">
           <FishWickSettings draft={fields.wick ?? wickDraftFrom(downwardWick)} locked={running} onChange={wick => editFields({wick})}/>
         </div>
-      </details>
-      <details className="min-w-0 rounded-md border border-border/60 p-3">
-        <summary className="cursor-pointer font-medium">成交额门槛（USDT）</summary>
+      </FishCaptureSettingsSection>
+      <FishCaptureSettingsSection title="成交额门槛" hint="USDT">
         <fieldset disabled={running} aria-label="成交额门槛（USDT）" className="mt-2 min-w-0">
           <FishTurnoverSettingsFields value={fields.turnover ?? turnover} onChange={turnover => editFields({turnover})}/>
         </fieldset>
-      </details>
+      </FishCaptureSettingsSection>
       <FishCaptureExclusions key={draftScope} visible={open.settings} draft={fields.exclusions} onDraft={exclusions => editFields({exclusions})} owner={userId} locked={savingParameters}/>
       <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
-      <details className="rounded-md border border-border/60 p-3">
-        <summary className="cursor-pointer font-medium">默认展开</summary>
+      <FishCaptureSettingsSection title="默认展开">
         <div className="pt-2"><FishCaptureOpenSettings value={opening?.owner === owner ? opening.value : readCatchingDefault()} onChange={value => setOpening({owner,value})}/></div>
-      </details>
-      {p.notify && <details className="rounded-md border border-border/60 p-3">
-        <summary className="cursor-pointer font-medium">邮件提醒</summary>
+      </FishCaptureSettingsSection>
+      {p.notify && <FishCaptureSettingsSection title="邮件提醒">
         <div className="pt-2"><FishNotifySettings notify={p.notify}/></div>
-      </details>}
+      </FishCaptureSettingsSection>}
       </fieldset>
     </section>
     {!!x?.exclusionDetails?.length && <details className="px-3 text-[11px]">

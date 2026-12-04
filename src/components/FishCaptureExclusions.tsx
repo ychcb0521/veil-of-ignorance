@@ -7,6 +7,7 @@ import { notifyPersistedStateHydrated, readPersistedStateRaw, subscribePersisted
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { ensureCaptureExclusionsReady, persistFishAccountPreference } from '@/hooks/useFishAccountSettings';
 import { FishIndicatorEntryVetoFields } from './FishIndicatorEntryVetoFields';
+import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
 
 // A submission awaiting acknowledgement belongs to this account and browser tab.
 // Keep it separate from active rules so reopening the page never submits a draft.
@@ -68,16 +69,15 @@ export function FishCaptureExclusions({ owner, visible, locked, draft, onDraft }
   let error = '';
   try { saved = validateCaptureExclusions(JSON.parse(raw ?? '[]')); }
   catch { error = '已保存的排除条件无法读取，捕捞须等待配置修复。'; }
-  return <details className="min-w-0 rounded-md border border-border/60 p-3" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-medium">排除模块 · {draft
-      ? `待保存 ${draft.filter(rule => rule.enabled).length} 项 · 有未保存的修改`
-      : error ? '已保存的设置读取失败' : owner && raw === null && confirmedEmpty !== key
-        ? '等待读取账号设置' : `已启用 ${saved.filter(rule => rule.enabled).length} 项`}</summary>
+  const hint = draft ? `已选 ${draft.filter(rule => rule.enabled).length} 项 · 未保存`
+    : error ? '读取失败' : owner && raw === null && confirmedEmpty !== key
+      ? '待读取' : `已启用 ${saved.filter(rule => rule.enabled).length} 项`;
+  return <FishCaptureSettingsSection title="指标排除" hint={hint} onToggle={event => setOpen(event.currentTarget.open)}>
     {open && <div className="mt-2 space-y-2">
       <p className="text-muted-foreground">捕捞达标且所有启用的排除条件均未命中，才入选新鱼。指标取本轮捕捞时刻已收盘的 K 线，读数缺失时跳过该标的。</p>
       {error && <p role="alert" className="text-destructive">{error}</p>}
       <CaptureExclusionFields rows={draft ?? indicatorVetoDrafts(saved) ?? []}
         enabled={!locked} onChange={onDraft}/>
     </div>}
-  </details>;
+  </FishCaptureSettingsSection>;
 }

@@ -3,6 +3,7 @@ import { readAccountCaptureBlacklist, persistFishAccountPreference } from '@/hoo
 import { captureBlacklistMode, setCaptureBlacklistEnabled, subscribeCaptureBlacklistMode, decodeCaptureBlacklist, FISH_CAPTURE_BLACKLIST_KEY, importBlacklistFile, parseBlacklistText } from '@/lib/fish/captureBlacklist';
 import { notifyPersistedStateHydrated, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
+import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
 
 type Draft = { text: string; original: string[] };
 
@@ -75,8 +76,7 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
       setStatus('已保存 ' + next.length + ' 个币种。');
     };
   }}));
-  return <details className="rounded-md border border-border/60 p-3">
-    <summary className="cursor-pointer font-medium">币种黑名单 <span className="text-muted-foreground">（{saved.length}）</span></summary>
+  return <FishCaptureSettingsSection title="币种黑名单" hint={invalid ? '读取失败' : `${saved.length} 个`}>
     <label className="mt-2 flex w-fit items-center gap-2 text-muted-foreground">
       <input type="checkbox" checked={pendingEnabled ?? (mode !== 'off')} disabled={pendingEnabled !== null || mode === 'loading'} onChange={async event => {
         const checked = event.currentTarget.checked;
@@ -105,5 +105,5 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
     </fieldset>
     {(error || invalid) && <p role="alert" className="mt-1 text-destructive">{error || '已保存的名单无法读取，请重新导入。'}</p>}
     {status && <p role="status" className="mt-1 text-muted-foreground">{status}</p>}
-  </details>;
+  </FishCaptureSettingsSection>;
 });

@@ -14,7 +14,8 @@ it('persists only submitted capture exclusions and restores the frozen threshold
   const view = render(<FishPanel {...props}/>);
   const openExclusions = async () => {
     const settings = await openSettings();
-    const summary = settings.getByText(/^排除模块 · 已启用/);
+    const summary = settings.getByText('指标排除', {selector:'summary'});
+    expect(summary).toHaveTextContent('已启用');
     fireEvent.click(summary);
     return settings.findByLabelText('添加算法否决');
   };
@@ -105,7 +106,8 @@ it('has one settings save and validates all edited sections before applying any 
   const expanded = !opening.checked;
   fireEvent.click(opening);
   const wick = settings.getByText('插针过滤', {selector:'summary'});
-  const turnover = settings.getByText('成交额门槛（USDT）', {selector:'summary'});
+  const turnover = settings.getByText('成交额门槛', {selector:'summary'});
+  expect(within(turnover).getByText('USDT')).toBeVisible();
   expect(wick.closest('details')).not.toHaveAttribute('open');
   expect(turnover.closest('details')).not.toHaveAttribute('open');
   fireEvent.click(wick);
