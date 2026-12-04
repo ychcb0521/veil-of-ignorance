@@ -77,3 +77,16 @@ it('rejects a newer view attached to an older result pool without relabeling or 
  const original=structuredClone([...rows]);
  const loaded=await loadFishSession('mixed');expect(loaded!.needsRescan).toContain('时间范围不一致');expect(loaded!.data.anchorMs).toBe(saved.data.anchorMs);expect(loaded!.progress).toEqual(saved.progress);expect([...rows]).toEqual(original);
 });
+
+it('keeps unchecked candidates out of older clients and restores the raw members for on-demand admission', async()=>{
+  const saved=session('结果'), market='binance|crypto|AAAUSDT';
+  const signal={id:'new',symbol:'AAAUSDT',timeMs:1,timeLabel:'',fallbackZone:''};
+  saved.data.admissions={};
+  saved.data.results.set(market,new Map([[0,{outcome:'hit',signal}]]));
+  await saveFishSession('pending-admission',saved);
+  const stored=rows.get(key('pending-admission')) as {data:{results:unknown}};
+  expect(stored.data.results).toEqual([[market,[[0,{outcome:'readings'}]]]]);
+  const restored=await loadFishSession('pending-admission');
+  expect(restored?.data.admissions).toEqual({});
+  expect(restored?.data.results.get(market)?.get(0)?.signal).toEqual(signal);
+});

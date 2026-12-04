@@ -25,6 +25,7 @@ interface StoredSession extends Omit<FishSession, 'data'> {
   data: Omit<FishCombinationRound, 'plans' | 'results'> & {
     plans: {def: DeepDigFeatureDef; settings: FishAlgorithmSettings; algorithmKey?: string}[];
     results: [string, [number, FishMemberResult][]][];
+    uncheckedMembers?: [string, [number, FishMemberResult][]][];
   };
 }
 const db = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
@@ -47,9 +48,20 @@ export function saveFishSession(owner: string | undefined, session: FishSession 
         const tx = database.transaction('rounds', 'readwrite'), store = tx.objectStore('rounds');
         if(session){
           if(savedRounds.get(key)!==session.data){
+            // Older clients may recombine stored members without consulting admission evidence.
+            const uncheckedMembers: StoredSession['data']['results'] = [];
+            const results: StoredSession['data']['results'] = [];
+            for (const [id,members] of session.data.results) {
+              const rows: [number,FishMemberResult][] = [...members];
+              if (session.data.admissions && session.data.admissions[id] !== true &&
+                  rows.some(([,r]) => r.signal || r.tail)) {
+                uncheckedMembers.push([id,rows]);
+                results.push([id,rows.map(([i]) => [i,{outcome:'readings'}])]);
+              } else results.push([id,rows]);
+            }
             const payload:StoredSession={...session,version:1,data:{...session.data,
               plans:session.data.plans.map(p=>({def:p.def,settings:p.settings,algorithmKey:p.algorithmKey})),
-              results:[...session.data.results].map(([id,members])=>[id,[...members]]),
+              results,...(uncheckedMembers.length ? {uncheckedMembers} : {}),
             }};
             store.put(payload,key);
           }
@@ -76,9 +88,10 @@ export async function loadFishSession(owner: string | undefined): Promise<FishSe
     const value=raw as StoredSession|undefined;
     if(!value||value.version!==1)return null;
     const span=value.data.lookbackHours,invalidSpan=span!==undefined&&(!Number.isFinite(span)||span<=0||span>8784);
-    const data:FishCombinationRound={...value.data,
+    const {uncheckedMembers, ...storedData} = value.data;
+    const data:FishCombinationRound={...storedData,
       plans:value.data.plans.map(p=>fishProgramForLookback(compileFishProgram(p.def,p.settings),invalidSpan?undefined:span)),
-      results:new Map(value.data.results.map(([id,members])=>[id,new Map(members)])),
+      results:new Map([...value.data.results,...(uncheckedMembers ?? [])].map(([id,members])=>[id,new Map(members)])),
     };
     const changed=data.plans.some((plan,i)=>{
       const previous=value.data.plans[i].algorithmKey;

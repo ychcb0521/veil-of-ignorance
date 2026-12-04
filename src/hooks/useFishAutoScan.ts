@@ -74,7 +74,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     }
     const cards = loadFishCardsForScan(defsRef.current.map(d => d.id));
     const turnover = readCaptureTurnoverSettings();
-    const built = buildFishScanSettings({ useAccountExclusions:true, cards, defs: defsRef.current, combination: readFishCombination(), selection: latest.current.selection, time: '', lookbackHours: resolveFishCaptureLookback(readFishLookbackPreference(), fresh), turnoverFloors: turnover.enabled ? turnover.floors : [] });
+    const built = buildFishScanSettings({ cards, defs: defsRef.current, combination: readFishCombination(), selection: latest.current.selection, time: '', lookbackHours: resolveFishCaptureLookback(readFishLookbackPreference(), fresh), turnoverFloors: turnover.enabled ? turnover.floors : [] });
     if (built.error !== undefined) { setError(`自动捕捞没开始：${built.error}`); retryAt.current = now + RETRY_MS; releaseFishAutoLease(owner.current); return; }
     setError(''); setWaiting(false); runningRef.current = true;
     const account = latest.current.account, epoch = generation.current;

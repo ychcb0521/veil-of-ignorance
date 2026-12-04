@@ -23,7 +23,7 @@ const market=(s:string)=>({symbol:s,instrument:s,base:s.replace('USDT',''),multi
 let gate:Promise<void>|null=null;
 const level:Record<string,number>={AAAUSDT:101,EEEUSDT:100.4,ZZZUSDT:99};
 function adapter():FishDataAdapter{return {exchange:'binance',list:vi.fn(async()=>Object.keys(level).map(market)),btc:()=>market('BTCUSDT'),taker:vi.fn(async(_m,x)=>x),candles:vi.fn(async(m,c,_s,q)=>{candleRequests++;if(m.symbol==='ZZZUSDT'&&gate)await gate;return Array.from({length:q.count},(_,i)=>{const t=c-(q.count-i)*intervalMs(q.interval),close=t<cut-5*300000?99:level[m.symbol];return {openTime:t,open:close,close,high:close+1,low:close-1,volume:10,quoteVolume:1000,takerBuyQuoteVolume:600,takerBuyVolume:null};});})};}
-vi.mock('@/lib/fishScanner',async original=>{const real=await original<typeof import('@/lib/fishScanner')>();return {...real,FishScanner:class{scan(o:any){return new real.FishScanner(async()=>new Response(JSON.stringify({serverTime:cut+600000})),undefined,undefined,{binance:adapter()}).scan(o);}}};});
+vi.mock('@/lib/fishScanner',async original=>{const real=await original<typeof import('@/lib/fishScanner')>();return {...real,FishScanner:class extends real.FishScanner {constructor(){super(async()=>new Response(JSON.stringify({serverTime:cut+600000})),undefined,undefined,{binance:adapter()});}}};});
 const {useFish}=await import('@/hooks/useFish');
 const {FISH_STORAGE_KEY}=await import('@/lib/fishSignals');
 const def={...CBI2_DEF,id:'price',short:'P',formula:'P = C\nM = avg(C,0.25)\nC',scale:1,unit:''};
@@ -90,7 +90,7 @@ it('保留未勾选算法的结果；切换组合不取数，评分和删除跨�
  await act(async()=>{await result.current.start({algorithms:[{feature:def,algorithm:a},{feature:def,algorithm:b}],retainMembers:true,displayAlgorithmKeys:[keys[1]],combination:'and',anchorMs:cut,includeDuplicates:true});});
  const fresh=()=>result.current.signals.filter(s=>s.freshCatch);
  expect(fresh().map(s=>s.symbol)).toEqual(['AAAUSDT']);
- act(()=>{result.current.recombine('and',[keys[0]]);});expect(fresh().map(s=>s.symbol).sort()).toEqual(['AAAUSDT','EEEUSDT']);
+ await act(async()=>{result.current.recombine('and',[keys[0]]);});expect(fresh().map(s=>s.symbol).sort()).toEqual(['AAAUSDT','EEEUSDT']);
  const fetched=candleRequests;
  const aaa=fresh().find(s=>s.symbol==='AAAUSDT')!;
  act(()=>{result.current.commit(result.current.signals.map(s=>s.id===aaa.id?{...s,quality:5}:s));});
@@ -107,13 +107,13 @@ it('刷新恢复完整结果池，账号隔离；下轮开始替换结果池',as
  const fetched=candleRequests;view.unmount();
  const restored=renderHook(({owner})=>useFish(owner),{initialProps:{owner:'alice'}});
  await waitFor(()=>expect(restored.result.current.hasRound).toBe(true));
- act(()=>{expect(restored.result.current.recombine('or',keys)).toBe(true);});
+ await act(async()=>{expect(restored.result.current.recombine('or',keys)).toBe(true);});
  expect(restored.result.current.signals.filter(s=>s.freshCatch).map(s=>s.symbol).sort()).toEqual(['AAAUSDT','EEEUSDT']);expect(candleRequests).toBe(fetched);
  restored.rerender({owner:'bob'});await act(async()=>{});expect(restored.result.current.hasRound).toBe(false);expect(restored.result.current.recombine('and',keys)).toBe(false);
  restored.rerender({owner:'alice'});await waitFor(()=>expect(restored.result.current.hasRound).toBe(true));
  await act(async()=>{await restored.result.current.start({algorithms:[{feature:def,algorithm:b}],retainMembers:true,displayAlgorithmKeys:[],anchorMs:cut,includeDuplicates:true});});
  expect(restored.result.current.progress?.counts.hit).toBe(0);expect(restored.result.current.recombine('and',[keys[0]])).toBe(false);
- act(()=>{expect(restored.result.current.recombine('and',[keys[1]])).toBe(true);});expect(restored.result.current.progress?.counts.hit).toBe(1);
+ await act(async()=>{expect(restored.result.current.recombine('and',[keys[1]])).toBe(true);});expect(restored.result.current.progress?.counts.hit).toBe(1);
 });
 
 // 【用户要求】2026-10-20「捕捉运行完成之后，将区间值调大之后能更细致过滤，而不用再重新运行」
@@ -171,7 +171,7 @@ it('交集捕捞只提交当前实际入舱的新鱼',async()=>{
  const onNewFish=vi.fn();const {result}=renderHook(()=>useFish(undefined,{onNewFish}));
  await act(async()=>{await result.current.start({algorithms:[{feature:def,algorithm:a},{feature:def,algorithm:b}],combination:'and',anchorMs:cut,includeDuplicates:true});});
  expect(onNewFish.mock.calls.map(([s])=>s.symbol)).toEqual(['AAAUSDT']);
- expect(result.current.unionFish().map(s=>s.symbol).sort()).toEqual(['AAAUSDT','EEEUSDT']);
+ expect((await result.current.unionFish()).map(s=>s.symbol).sort()).toEqual(['AAAUSDT','EEEUSDT']);
 });
 // 【用户要求】2026-10-21「我希望捕捞运行的过程中，我也可以灵活切换到并集」
 it('捕捞中切换交集 / 并集：已判完的当场重排，之后的按新组合出，扫完以最后选的为准；切下来的鱼留在「鱼」里',async()=>{
@@ -181,7 +181,7 @@ it('捕捞中切换交集 / 并集：已判完的当场重排，之后的按新�
  act(()=>{run=result.current.start({algorithms:[{feature:def,algorithm:a},{feature:def,algorithm:b}],combination:'and',anchorMs:cut,includeDuplicates:true,retainMembers:true,displayAlgorithmKeys:keysNow});});
  const fresh=()=>result.current.signals.filter(s=>s.freshCatch).map(s=>s.symbol).sort();
  await waitFor(()=>expect(fresh()).toEqual(['AAAUSDT']));expect(result.current.progress?.status).toBe('running');
- let ok=false;act(()=>{ok=result.current.switchLive('or');});expect(ok).toBe(true);
+ let ok=false;await act(async()=>{ok=result.current.switchLive('or');});expect(ok).toBe(true);
  expect(fresh()).toEqual(['AAAUSDT','EEEUSDT']);expect(result.current.progress?.rule).toContain(' 或 ');expect(result.current.progress?.counts.hit).toBe(2);
  act(()=>{result.current.switchLive('and');});expect(fresh()).toEqual(['AAAUSDT']);
  expect(result.current.signals.some(s=>s.symbol==='EEEUSDT'&&!s.freshCatch)).toBe(true);

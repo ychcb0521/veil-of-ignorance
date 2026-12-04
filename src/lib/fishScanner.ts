@@ -1,7 +1,8 @@
 import { LiveAdditionVetoCache } from './fish/liveAdditionVeto';
 import { instantMinuteOpening, instantStreamClock } from './fish/instantMinuteStream';
 import { captureMarketOrder } from '@/lib/fish/captureMarketOrder';
-import { captureExclusionKey, validateCaptureExclusions, type CaptureExclusions } from './fish/captureExclusions';
+import { validateCaptureExclusions, type CaptureExclusions } from './fish/captureExclusions';
+import { captureAdmission, candidateKey, type CaptureAdmissionOptions, type CandidateAdmissions, type Candidate } from './fish/captureAdmission';
 import { createCaptureExclusionCheck } from './fish/captureExclusionCheck';
 import { CaptureBarCache } from '@/lib/fish/captureBarCache';
 import { fishProgramForLookback, limitFishLookback } from '@/lib/fish/lookback';
@@ -121,7 +122,7 @@ async function sampleMarket(row:FishSampleRow,exchange:FishExchange,adapter:Fish
   if(!market)throw new FishError(`${EXCHANGE_NAMES[exchange]}现在没有 ${row.symbol} 这个合约`,'skipped');
   return market;
 }
-export interface FishCombinationRound { exclusionKey?: string; lookbackHours?:number; plans: FishProgram[]; results: Map<string, Map<number, FishMemberResult>>; anchorMs: number; complete: boolean; memberHits: number[] }
+export interface FishCombinationRound { admissions?: CandidateAdmissions; exclusionKey?: string; lookbackHours?:number; plans: FishProgram[]; results: Map<string, Map<number, FishMemberResult>>; anchorMs: number; complete: boolean; memberHits: number[] }
 /** Definition changes must not reuse readings from an older formula. */
 export const fishSelectionKey = (p: FishProgram): string => JSON.stringify([p.algorithmKey,definitionKey(p.def),p.scale,p.unit]);
 export function selectFishRound(round: FishCombinationRound, keys: readonly string[]): FishCombinationRound | null {
@@ -182,20 +183,35 @@ export function saveFishMemberRound(round: FishCombinationRound, j: number): voi
   saveFishRound(summarizeFishRound(rows, { algorithmKey: plan.algorithmKey, cutoffMs, anchorMs: round.anchorMs, direction: plan.settings.direction, threshold: plan.settings.threshold, range:plan.settings.range, scale: plan.scale, unit: plan.unit, partial: !round.complete }));
 }
 /** 按某种合并方式，把一轮的逐币结论合成鱼。并集里有算法没结论的币只在这一轮完整扫完时才合并。 */
-export function combineFishRound(round: FishCombinationRound, mode: FishCombination): { signals: TradeSignal[]; counts: Record<string, number> } {
-  const signals: TradeSignal[] = [], counts: Record<string, number> = {};
-  if (!round.plans.length) return {signals,counts};
-  for (const members of round.results.values()) {
+export function combineFishRound(round: FishCombinationRound, mode: FishCombination) {
+  const signals: TradeSignal[] = [], pending: TradeSignal[] = [], counts: Record<string, number> = {};
+  const exclusions: NonNullable<FishProgress["exclusionDetails"]> = [];
+  if (!round.plans.length) return {signals,counts,pending,exclusions};
+  for (const [key,members] of round.results) {
     if (mode === 'and' && members.size !== round.plans.length) continue;
     if (mode === 'or' && members.size !== round.plans.length && !round.complete) continue;
     // Persisted pools, live combinations and threshold refinement must obey
     // the same frozen window as a fresh scan, independently for every member.
     const bounded=round.plans.map((plan,i)=>{const value=members.get(i);return value&&limitFishLookback(value,round.anchorMs,round.lookbackHours,Math.floor(round.anchorMs/plan.step)*plan.step);});
     const r = limitFishLookback(combineFishResults(bounded,round.plans,mode),round.anchorMs,round.lookbackHours);
+    const decision = round.admissions?.[key];
+    const reason = r.exclusion ?? (r.signal && typeof decision === 'string' ? decision : undefined);
+    if (reason) {
+      const [exchange, , symbol] = key.split('|');
+      exclusions.push({exchange:exchange as FishExchange,symbol,reason});
+    }
+    if (r.signal && round.admissions && decision !== true) {
+      if (decision === undefined) pending.push(r.signal);
+      else {
+        const outcome = typeof decision === 'string' ? 'blocked' : 'readings';
+        counts[outcome] = (counts[outcome] ?? 0) + 1;
+      }
+      continue;
+    }
     counts[r.outcome] = (counts[r.outcome] ?? 0) + 1;
     if (r.outcome==='hit'&&r.signal) signals.push(r.signal);
   }
-  return { signals, counts };
+  return { signals, counts, pending, exclusions };
 }
 /** 「捕捞过程」的组合摘要（多重算法）：参与判定的币数、组合命中数、各算法单独命中数。 */
 export function saveFishCombinationRound(round: FishCombinationRound, mode: FishCombination): void {
@@ -204,6 +220,7 @@ export function saveFishCombinationRound(round: FishCombinationRound, mode: Fish
   const rows: FishRoundRow[] = [...results].map(([key, members]) => {
     const [exchange, market, symbol] = key.split('|');
     const r = combineFishResults(plans.map((_, i) => members.get(i)), plans, mode);
+    if (r.signal && round.admissions && round.admissions[key] !== true) return {symbol, exchange, market, reading:NaN, outcome:typeof round.admissions[key] === 'string' ? 'blocked' : 'readings'};
     return { symbol, exchange, market: market === 'crypto' ? undefined : market, reading: NaN, outcome: mode === 'and' && members.size !== plans.length ? 'readings' : r.outcome };
   });
   const summary = summarizeFishRound(rows, { algorithmKey: fishCombinationKey(plans, mode), cutoffMs: Math.floor(anchorMs / plans[0].step) * plans[0].step, anchorMs, direction: '>', threshold: NaN, scale: 1, unit: '', partial: !round.complete });
@@ -211,10 +228,10 @@ export function saveFishCombinationRound(round: FishCombinationRound, mode: Fish
 }
 /** Completed per-market decisions for one background mining attempt; transient failures are retried. */
 export type FishScanCheckpoint = Map<string, Map<string, FishMemberResult>>;
+const checkpointAdmissions = new WeakMap<FishScanCheckpoint,Map<string,true | string>>();
 type ScanMarket = { adapters: Map<FishExchange, FishDataAdapter>; onlineClock: () => Promise<number> };
-type ScanOptions = FishScanSettings & {
-  allowHit?: (source: FishPlace & {base:string}, signal: AbortSignal) => Promise<boolean>;
-  checkExclusion?: ReturnType<typeof createCaptureExclusionCheck>;
+type ScanOptions = FishScanSettings & CaptureAdmissionOptions & {
+  admission?: ReturnType<typeof captureAdmission>;
   resumeOnRateLimit?: boolean;
   checkpoint?: FishScanCheckpoint;
   targetMarkets?: ReadonlySet<string>;
@@ -223,10 +240,34 @@ type ScanOptions = FishScanSettings & {
   /** 捕捞中可改的交集 / 并集（2026-10-21「捕捞运行的过程中，我也可以灵活切换到并集」）：每判完一个币读一次当前值。 */
   combinationRef?: { current: FishCombination };
   /** 多重算法开扫时交出本轮逐币结论（Map 随扫描逐步填满），捕捞中切换组合时据此当场重排。 */
-  onLiveRound?: (round: FishCombinationRound) => void;
+  onRecombinedSignal?: (signal:TradeSignal) => void;
+  onLiveRound?: (round: FishCombinationRound, refreshMode?: () => void) => void;
   onRound?: (round: FishCombinationRound) => void; onResult?: (key:string,result:FishMemberResult)=>void; skipReasons?: Partial<Record<FishExchange,string>>; signal: AbortSignal; onProgress: (progress: FishProgress) => void; onSignal: (signal: TradeSignal) => void };
 /** One frozen cutoff, a separate adapter/cache/rate budget for each venue, one shared classifier. */
+function exclusionPeriods(rules: CaptureExclusions) {
+  return [...new Set(rules.filter(rule => rule.enabled).map(rule => intervalMs(rule.indicator!.snapshot.interval as ResearchInterval)))];
+}
+
+function candidateFromSignal(source: TradeSignal): Candidate {
+  return {symbol:source.symbol, base:source.symbol.replace(/[-_/]?USDT(?:-SWAP)?$/i,''),
+    exchange:source.exchange ?? 'binance', market:source.market, underlying:source.underlying, binanceSymbol:source.binanceSymbol};
+}
+
 export class FishScanner {
+  async confirmRoundCandidates(round: FishCombinationRound, candidates: TradeSignal[], options: CaptureAdmissionOptions, signal: AbortSignal) {
+    const market = this.marketForTask(signal);
+    const admission = captureAdmission(options,createFishReconstructionLoader(market.adapters,market.onlineClock),signal);
+    for (const source of candidates) {
+      if (signal.aborted || !round.admissions) return;
+      const key = candidateKey(source);
+      if (round.admissions[key] !== undefined) continue;
+      const reason = await admission.check(candidateFromSignal(source),round.anchorMs,signal);
+      if (signal.aborted) return;
+      round.admissions[key] = reason ?? true;
+      if (reason !== '币种黑名单') round.exclusionKey = admission.key;
+    }
+  }
+
   private readonly liveVetoCache = new LiveAdditionVetoCache();
   async repairQuality(options: Parameters<typeof collectQualityRepair>[0]): Promise<void> {
     const { now, load, marketEnd } = await this.qualityMarket(options.tasks.map(task => task.sample.source.symbol), options.signal);
@@ -536,8 +577,7 @@ export class FishScanner {
     const needed=AUDITED_EXCHANGES.filter(e=>selected.includes(e)||(!settings.includeDuplicates&&EXCHANGE_PRIORITY.indexOf(e)<highest));
     const universes:Partial<Record<FishExchange,FishMarket[]>>={};
     await Promise.all(needed.map(async e=>{universes[e]=await this.adapters.get(e)!.list(signal);}));
-    const blocked = new Set(settings.blockedBases);
-    return selected.reduce((n,e)=>n+selectFishMarkets(e,universes,!!settings.includeDuplicates,blocked).filter(m=>settings.includeUsStocks===true||m.market!=='us_stock').length,0);
+    return selected.reduce((n,e)=>n+selectFishMarkets(e,universes,!!settings.includeDuplicates).filter(m=>settings.includeUsStocks===true||m.market!=='us_stock').length,0);
   }
   /**
    * 查单个币：用与捕捞完全相同的取数与判定，说清楚它在当前设置下为什么命中 / 没命中。
@@ -551,6 +591,8 @@ export class FishScanner {
       const { adapters, onlineClock } = this.marketForTask(options.signal);
       const now = await onlineClock(), at = options.anchorMs ?? now;
       if (!Number.isFinite(at) || at <= 0 || at > now) return {outcome:'failed', lines:['捕捞时间不在可用范围内']};
+      const candidate = await this.diagnose({...options, anchorMs:at, exclusions:undefined});
+      if (candidate.outcome !== 'hit') return candidate;
       const exchange = options.exchange ?? 'binance';
       const wanted = options.symbol.trim().toUpperCase().replace(/[\s/_-]+/g, '');
       const markets = await adapters.get(exchange)!.list(options.signal);
@@ -565,7 +607,7 @@ export class FishScanner {
         if (options.signal.aborted) throw cause;
         return {outcome:'readings', lines:[cause instanceof Error ? cause.message : String(cause)]};
       }
-      return this.diagnose({...options, anchorMs:at, exclusions:undefined});
+      return candidate;
     }
     if(options.algorithms?.length){
       if(options.algorithms.length===1)return this.diagnose({...options,...options.algorithms[0],algorithms:undefined});
@@ -680,7 +722,11 @@ export class FishScanner {
       const anchorMs=options.anchorMs??clock.serverTime;
       const startMode:FishCombination=options.combination??'and',currentMode=()=>options.combinationRef?.current??startMode;
       let mode:FishCombination=currentMode();
-      const exclusionKey = captureExclusionKey(options.exclusions);
+      const admission = options.admission;
+      const admissions: CandidateAdmissions | undefined = admission ? {} : undefined;
+      const checking = new Map<string, Promise<void>>();
+      const failedChecks = new Map<string,string>();
+      let admissionError: string | undefined;
       const exclusions = new Map<string, NonNullable<FishProgress['exclusionDetails']>[number]>();
       const selected=options.retainMembers?selectFishRound({plans,results,anchorMs,complete:false,memberHits:[],lookbackHours:options.lookbackHours},options.displayAlgorithmKeys??plans.map(fishSelectionKey))!:null;
       const displayPlans=selected?.plans??plans;
@@ -707,7 +753,8 @@ export class FishScanner {
         progress.notice=[...new Set(states.flatMap(p=>p?.notice?p.notice.split('；'):[]))].join('；')||undefined;
         progress.total=total;
         progress.thin = turnoverRejections.count;
-        if (exclusionKey) progress.exclusionDetails = previousExclusions?.length === exclusions.size ? previousExclusions : [...exclusions.values()];
+        if (admission?.rules && !progress.exclusionPeriods) progress.exclusionPeriods = exclusionPeriods(admission.rules);
+        if (admission) progress.exclusionDetails = previousExclusions?.length === exclusions.size ? previousExclusions : [...exclusions.values()];
         progress.turnoverDetails = turnoverRejections.details;
         progress.wickSkipped=[...results.values()].filter(m=>[...m.values()].some(r=>r.outcome==='wick')).length;
         progress.wickDetails=[...results.values()].flatMap(m=>{
@@ -719,25 +766,58 @@ export class FishScanner {
       // 【用户要求】2026-10-20「交集这里还是有问题…合并到一起却捕捉不到」：一个币的各算法结论到齐就当场合并、当场出信号，
       // 不再等全部扫完——中途取消或某个算法扫失败，已经到齐的币照样保留（与单算法边扫边出一致）
       const decided=new Set<string>();
+      const reselected=new Set<string>();
       // 捕捞中改了交集 / 并集：已判完的币按新组合重算「已出信号」的集合（命中数随之更新），之后的币直接按新组合出
-      const syncMode=()=>{const m=currentMode();if(m===mode)return;mode=m;emitted.clear();for(const key of decided){const r=combineFishResults(displayIndices.map(i=>results.get(key)?.get(i)),displayPlans,mode);if(r.signal)emitted.add(key);}};
-      options.onLiveRound?.({plans,results,anchorMs,complete:false,memberHits:[],lookbackHours:options.lookbackHours});
-      const settle=(key:string,members:Map<number,FishMemberResult>)=>{
-        syncMode();
-        decided.add(key);
-        const result=combineFishResults(displayIndices.map(i=>members.get(i)),displayPlans,mode);
-        if(displayPlans.length&&result.signal&&!emitted.has(key)){emitted.add(key);options.onSignal(result.signal);}
-        return result;
+      const combined = (members:Map<number,FishMemberResult>) =>
+        limitFishLookback(combineFishResults(displayIndices.map(i=>members.get(i)),displayPlans,mode),anchorMs,options.lookbackHours);
+      const emit = (key:string, members:Map<number,FishMemberResult>) => {
+        const signal = combined(members).signal;
+        if (!signal || emitted.has(key) || options.signal.aborted) return;
+        emitted.add(key);
+        if (reselected.has(key)) options.onRecombinedSignal?.(signal);
+        else options.onSignal(signal);
       };
+      const settle = (key:string, members:Map<number,FishMemberResult>) => {
+        decided.add(key);
+        const signal = combined(members).signal;
+        if (!signal || options.signal.aborted) return;
+        if (!admission || !admissions || admissions[key] === true) { emit(key,members); return; }
+        const reason = admissions[key];
+        if (typeof reason === 'string') {
+          exclusions.set(key,{symbol:signal.symbol,exchange:signal.exchange ?? 'binance',reason});
+          return;
+        }
+        if (reason || checking.has(key)) return;
+        const source = candidateFromSignal(signal);
+        const task = admission.check(source,anchorMs,options.signal).then(reason => {
+          if (options.signal.aborted) return;
+          admissions[key] = reason ?? true;
+          if (reason && combined(members).signal) exclusions.set(key,{symbol:source.symbol,exchange:source.exchange as FishExchange,reason});
+          else if (currentMode() === mode) emit(key,members);
+        }).catch(error => {
+          if (options.signal.aborted) return;
+          const reason = error instanceof Error ? error.message : String(error);
+          failedChecks.set(key,reason);
+          admissions[key] = {error:reason};
+          if (error instanceof FishError && (error.kind === 'banned' || error.detail?.status === 429)) admissionError = reason;
+        }).finally(() => { checking.delete(key); publish(); });
+        checking.set(key,task);
+      };
+      const syncMode = () => {
+        const next = currentMode();
+        if (next === mode) return;
+        mode = next;
+        emitted.clear();
+        exclusions.clear();
+        progress.exclusionDetails = undefined;
+        for (const key of decided) { reselected.add(key); settle(key,results.get(key)!); }
+      };
+      options.onLiveRound?.({plans,results,admissions,anchorMs,complete:false,memberHits:[],lookbackHours:options.lookbackHours},publish);
       await Promise.all(plans.map(async(plan,i)=>{
         const a={feature:plan.def,algorithm:plan.settings};
         const scanner=new FishScanner(this.request, undefined, this.calculate, adapters);
-        states[i]=await scanner.scanSingle({...options,...a,algorithms:undefined,anchorMs,skipReasons:options.retainMembers||mode==='or'?undefined:skips,onRound:undefined,onSignal:()=>{},onProgress:p=>{states[i]=p;publish();},onResult:(key,r)=>{
+        states[i]=await scanner.scanSingle({...options,...a,admission:undefined,algorithms:undefined,anchorMs,skipReasons:options.retainMembers||mode==='or'?undefined:skips,onRound:undefined,onSignal:()=>{},onProgress:p=>{states[i]=p;publish();},onResult:(key,r)=>{
           const members=results.get(key)??new Map<number,FishMemberResult>();members.set(i,r);results.set(key,members);
-          if (r.exclusion && !exclusions.has(key)) {
-            const [exchange, , symbol] = key.split('|');
-            exclusions.set(key, { exchange: exchange as FishExchange, symbol, reason: r.exclusion });
-          }
           if (r.outcome === 'thin') turnoverRejections.record(key, r.turnover, algorithmRules[i]);
           if(members.size===plans.length&&!decided.has(key)&&!options.signal.aborted){settle(key,members);publish();}
         }}, { adapters: scanner.adapters, onlineClock: async () => clock.serverTime });
@@ -755,14 +835,17 @@ export class FishScanner {
         const result=combineFishResults(displayIndices.map(i=>members.get(i)),displayPlans,mode);
         if(result.outcome in intersectionCounts)intersectionCounts[result.outcome as FishOutcome]++;
       }
+      while (checking.size) await Promise.all(checking.values());
       publish();
-      progress.counts={...progress.counts,hit:emitted.size,unknown:intersectionCounts.unknown,outside:intersectionCounts.outside};
+      progress.blocked = (progress.blocked ?? 0) + exclusions.size;
+      progress.counts={...progress.counts,hit:emitted.size,readings:progress.counts.readings+failedChecks.size,unknown:intersectionCounts.unknown,outside:intersectionCounts.outside};
+      if (failedChecks.size) progress.notice = [...failedChecks.values()][0];
       // 捕捞过程（多重算法）：组合摘要；逐币结论交给页面，切换交集 / 并集时直接重算
-      const round:FishCombinationRound={plans,results,anchorMs,complete:!options.signal.aborted&&!states.some(p=>p.status!=='complete'),exclusionKey,memberHits:plans.map((_,i)=>states[i]?.counts.hit??0),lookbackHours:options.lookbackHours};
+      const round:FishCombinationRound={plans,results,anchorMs,complete:!options.signal.aborted&&!admissionError&&!states.some(p=>p.status!=='complete'),admissions,exclusionKey:admission?.key,memberHits:plans.map((_,i)=>states[i]?.counts.hit??0),lookbackHours:options.lookbackHours};
       if(!options.signal.aborted&&options.saveSummary!==false)saveFishCombinationRound(options.retainMembers?selectFishRound(round,options.displayAlgorithmKeys??plans.map(fishSelectionKey))!:round,mode);
       options.onRound?.(round);
-      progress.status=options.signal.aborted?'cancelled':states.some(p=>p.status==='aborted')?'aborted':'complete';
-      progress.error=states.map(p=>p.error).filter(Boolean).join('；')||undefined;
+      progress.status=options.signal.aborted?'cancelled':admissionError||states.some(p=>p.status==='aborted')?'aborted':'complete';
+      progress.error=admissionError||states.map(p=>p.error).filter(Boolean).join('；')||undefined;
     }catch(error){progress.status=options.signal.aborted?'cancelled':'aborted';progress.error=error instanceof Error?error.message:String(error);}
     finally{this.running=false;options.onProgress({...progress,counts:{...progress.counts}});}
     return progress;
@@ -800,13 +883,16 @@ export class FishScanner {
       cached.list = async s => captureMarketOrder(await binance.list(s),this.filteredBinanceMarkets);
       market.adapters.set('binance',cached);
     }
-    if (run.exclusions !== undefined) validateCaptureExclusions(run.exclusions);
-    if (run.exclusions?.some(rule => rule.enabled)) {
-      run.checkExclusion = createCaptureExclusionCheck(run.exclusions,
-        createFishReconstructionLoader(market.adapters, market.onlineClock), run.signal);
+    if (run.exclusions?.length || run.loadExclusions || run.allowHit || run.blockedBases?.length) {
+      let checks: Map<string,true | string> | undefined;
+      if (run.checkpoint && !run.loadExclusions) {
+        checks = checkpointAdmissions.get(run.checkpoint) ?? new Map();
+        checkpointAdmissions.set(run.checkpoint,checks);
+      }
+      run.admission = captureAdmission(run, createFishReconstructionLoader(market.adapters, market.onlineClock), run.signal,checks);
     }
     const algorithm = run.algorithms?.[0];
-    const result = run.algorithms && run.algorithms.length > 1 ? await this.scanIntersection(run,market) : await this.scanSingle(algorithm ? {
+    const result = run.algorithms && (run.algorithms.length > 1 || (run.retainMembers && run.displayAlgorithmKeys?.length === 0 && run.algorithms.length > 0)) ? await this.scanIntersection(run,market) : await this.scanSingle(algorithm ? {
       ...run, ...algorithm, algorithms: undefined,
       onSignal: run.retainMembers && run.displayAlgorithmKeys?.length === 0 ? () => {} : run.onSignal,
     } : run, market);
@@ -820,7 +906,8 @@ export class FishScanner {
     try {plan=fishProgramForLookback(compileFishProgram(options.feature??CBI2_DEF,options.algorithm??{direction:'>',threshold:options.threshold??FISH_THRESHOLD,constraints:[]}),options.lookbackHours,options.turnoverFloors);if(plan.unavailable)throw new Error(plan.unavailable);}
     catch(error){const p={...initialFishProgress(),status:'aborted' as const,error:error instanceof Error?error.message:String(error)};options.onProgress(p);return p;}
     const threshold=plan.settings.threshold, query={interval: intervalOf(plan.def),count:plan.N,...((plan.compiled.usesPrs6h||plan.compiled.usesAti6h)?{marketEvidence:true}:{})};
-    const exclusionKey = captureExclusionKey(options.exclusions);
+    const admission = options.admission;
+    const admissions: CandidateAdmissions | undefined = admission ? {} : undefined;
     const exclusionDetails: NonNullable<FishProgress['exclusionDetails']> = [];
     const turnoverRejections = new FishTurnoverRejections();
     const rule = fishRuleText(plan.def, plan.settings.direction, threshold, plan.texts.length, plan.settings.statistic,plan.settings.range);
@@ -842,8 +929,6 @@ export class FishScanner {
     const memberResults=new Map<string,Map<number,FishMemberResult>>();
     const roundRows:FishRoundRow[]=[];let roundCut:number|undefined,roundAnchor=0;
     const progress = initialFishProgress(); progress.turnoverFloors = options.turnoverFloors; progress.threshold = threshold; progress.direction=plan.settings.direction; progress.range=plan.settings.range; progress.bars=plan.N;progress.constraintTexts=plan.texts; progress.rule=rule;
-    if (exclusionKey) progress.exclusionPeriods = [...new Set(options.exclusions!.filter(rule => rule.enabled)
-      .map(rule => intervalMs(rule.indicator!.snapshot.interval as ResearchInterval)))];
     const venues: Partial<Record<FishExchange,FishProgress>> = {};
     const publish = () => {
       for(const venue of Object.values(venues)) {
@@ -856,7 +941,8 @@ export class FishScanner {
         }
       }
       const all = Object.values(venues);
-      if (exclusionKey && progress.exclusionDetails?.length !== exclusionDetails.length) progress.exclusionDetails = exclusionDetails.slice();
+      if (exclusionDetails.length && progress.exclusionDetails?.length !== exclusionDetails.length) progress.exclusionDetails = exclusionDetails.slice();
+      if (admission?.rules && !progress.exclusionPeriods) progress.exclusionPeriods = exclusionPeriods(admission.rules);
       progress.turnoverDetails = turnoverRejections.details;
       progress.wickDetails=[...memberResults.values()].flatMap(m=>m.get(0)?.wick?[m.get(0)!.wick!]:[]);
       if(all.length) {
@@ -885,7 +971,7 @@ export class FishScanner {
       const node=anchorMs??clock.serverTime!,cut=Math.floor(node/plan.step)*plan.step;
       // A blank time means this run's sampled server time, not an undefined key
       // that could reuse an earlier run's conclusions with a new timestamp.
-      const cacheKey=JSON.stringify([node,definitionKey(plan.def),plan.algorithmKey,options.exchanges,options.includeDuplicates,options.includeUsStocks,options.downwardWick,options.turnoverFloors,options.lookbackHours,options.blockedBases,exclusionKey]);
+      const cacheKey=JSON.stringify([node,definitionKey(plan.def),plan.algorithmKey,options.exchanges,options.includeDuplicates,options.includeUsStocks,options.downwardWick,options.turnoverFloors,options.lookbackHours,options.blockedBases,admission?.key]);
       completed=options.checkpoint?.get(cacheKey)??new Map<string,FishMemberResult>();
       options.checkpoint?.set(cacheKey,completed);
       progress.lookbackHours=options.lookbackHours;progress.anchorMs=node;progress.cutoffMs=cut;roundCut=cut;roundAnchor=node;
@@ -919,7 +1005,6 @@ export class FishScanner {
         publish();
         if(selected.every(e=>venues[e]!.status==='skipped'))throw new Error(selected.map(e=>`${EXCHANGE_NAMES[e]}：${venues[e]!.skippedReason}`).join('；'));
       }
-      const blocked = new Set(options.blockedBases);
       const runVenue=async(exchange:FishExchange)=>{
         const p=venues[exchange]!,adapter=market.adapters.get(exchange)!;
         if(p.status==='skipped'){publish();return;}
@@ -927,7 +1012,7 @@ export class FishScanner {
         try {
           const missing=needed.find(e=>errors[e]&&(e===exchange||(!includeDuplicates&&EXCHANGE_PRIORITY.indexOf(e)<EXCHANGE_PRIORITY.indexOf(exchange))));
           if(missing) throw new Error(`${EXCHANGE_NAMES[missing]}标的表获取失败，无法确定优先级：${errors[missing]}`);
-          const markets=selectFishMarkets(exchange,universes,includeDuplicates,blocked).filter(m=>
+          const markets=selectFishMarkets(exchange,universes,includeDuplicates).filter(m=>
             (includeUsStocks||m.market!=='us_stock')&&(!options.targetMarkets||options.targetMarkets.has(`${exchange}|${m.market??'crypto'}|${m.symbol}`)));for(const [kind,part] of Object.entries(p.markets!))part.total=markets.filter(m=>(m.market??'crypto')===kind).length;publish();
           const btc=references.get(exchange);
           const btcClose=new Map((btc??[]).map(b=>[b.openTime,b.close]));
@@ -941,20 +1026,23 @@ export class FishScanner {
                 if(rawCached&&!cached)completed.delete(cachedKey);
                 const place: FishPlace = {symbol:market.symbol, exchange, ...(market.market==='us_stock' ? {market:'us_stock', underlying:market.underlying??market.base} : {}),
                   ...(exchange!=='binance' && market.market!=='us_stock' ? {binanceSymbol:binanceByBase.get(fishBase(market.base))??null} : {})};
-                const blockedHit = async () => {
-                  if (await options.allowHit!({...place, base:market.base}, local.signal)) return false;
-                  if (!local.signal.aborted) {
-                    const member: FishMemberResult = {outcome:'blocked'};
-                    p.blocked = (p.blocked ?? 0) + 1;
-                    roundRows.push({symbol:market.symbol, exchange, market:market.market, reading:NaN, outcome:'blocked'});
-                    memberResults.set(cachedKey, new Map([[0,member]]));
-                    reportResult(cachedKey, member, false);
-                    p.done++; publish();
-                  }
+                const rejectCandidate = async (bars?: ResearchBar[]) => {
+                  if (!admission || !admissions) return false;
+                  const reason = await admission.check({...place, base:market.base}, node, local.signal,
+                    bars ? {bars, step:plan.step, cut, count:plan.N} : undefined);
+                  if (local.signal.aborted) return true;
+                  admissions[cachedKey] = reason ?? true;
+                  if (!reason) return false;
+                  const member: FishMemberResult = {outcome:'blocked', exclusion:reason};
+                  p.blocked = (p.blocked ?? 0) + 1;
+                  roundRows.push({symbol:market.symbol, exchange, market:market.market, reading:NaN, outcome:'blocked'});
+                  memberResults.set(cachedKey, new Map([[0,member]]));
+                  reportResult(cachedKey, member, reason !== '币种黑名单' && !options.loadExclusions);
+                  p.done++; publish();
                   return true;
                 };
                 if (cached) {
-                  if (options.allowHit && cached.outcome === 'hit' && await blockedHit()) continue;
+                  if (admission && cached.outcome === 'hit' && await rejectCandidate()) continue;
                   if (cached.outcome === 'history') p.history = (p.history ?? 0) + 1;
                   else if (cached.outcome === 'wick') p.wickSkipped = (p.wickSkipped ?? 0) + 1;
                   else if (cached.outcome === 'thin') p.thin = (p.thin ?? 0) + 1;
@@ -966,16 +1054,8 @@ export class FishScanner {
                   p.done++; publish(); await fishDelay(0, local.signal); continue;
                 }
                 const candles = btc && market.instrument === adapter.btc().instrument ? btc : adapter.candles(market,cut,local.signal,query);
-                const [raw, exclusion] = await Promise.all([candles, options.checkExclusion?.(exchange, market, node, {bars:candles, step:plan.step, cut, count:plan.N})]);
+                const raw = await candles;
                 if (local.signal.aborted) return;
-                if (exclusion) {
-                  const member: FishMemberResult = { outcome: 'blocked', exclusion };
-                  p.blocked = (p.blocked ?? 0) + 1;
-                  roundRows.push({ symbol:market.symbol, exchange, market:market.market, reading:NaN, outcome:'blocked' });
-                  memberResults.set(cachedKey, new Map([[0, member]]));
-                  reportResult(cachedKey, member);
-                  p.done++; publish(); await fishDelay(0,local.signal); continue;
-                }
                 validateFishBars(raw,cut,plan.N,plan.step);
                 stage='向下大插针检查';
                 const wick=await checkFishDownwardWick(adapter,market,node,options.downwardWick,local.signal,{bars:raw,step:plan.step});
@@ -1027,7 +1107,7 @@ export class FishScanner {
                     p.done++;publish();await fishDelay(0,local.signal);continue;
                   }
                 }
-                if (options.allowHit && result.outcome === 'hit' && await blockedHit()) continue;
+                if (admission && result.outcome === 'hit' && await rejectCandidate(raw)) continue;
                 roundRows.push({symbol:market.symbol,exchange,market:market.market,reading:readings.average[bars.length-1],outcome:result.outcome});
                 if(result.outcome==='blocked'){p.blocked=(p.blocked??0)+1;result.blockedBy?.forEach((v,i)=>p.constraintBlocked![i]+=v);}else p.counts[result.outcome]++;
                 if(result.outcome==='readings'&&p.failures!.readings.length<10)p.failures!.readings.push({symbol:market.symbol,reason:`${plan.def.short}计算：截止处结果、均值或约束不是有限数`});
@@ -1084,7 +1164,7 @@ export class FishScanner {
     finally{
       options.signal.removeEventListener('abort',cancel);this.running=false;progress.current='';
       for(const p of Object.values(venues))if(p.status==='running'){p.status=progress.status==='cancelled'?'cancelled':'aborted';p.error??=progress.error;}
-      if(roundCut!==undefined)options.onRound?.({plans:[plan],results:memberResults,anchorMs:roundAnchor,complete:progress.status==='complete',exclusionKey,memberHits:[progress.counts.hit],lookbackHours:options.lookbackHours});
+      if(roundCut!==undefined)options.onRound?.({plans:[plan],results:memberResults,anchorMs:roundAnchor,complete:progress.status==='complete',exclusionKey:admission?.key,admissions,memberHits:[progress.counts.hit],lookbackHours:options.lookbackHours});
       if(options.saveSummary!==false&&roundCut!==undefined&&roundRows.length&&progress.status!=='aborted')saveFishRound(summarizeFishRound(roundRows,{algorithmKey:plan.algorithmKey,cutoffMs:roundCut,anchorMs:roundAnchor,direction:plan.settings.direction,threshold:plan.settings.threshold,range:plan.settings.range,scale:plan.scale,unit:plan.unit,partial:progress.status!=='complete'}));
       publish();
     }

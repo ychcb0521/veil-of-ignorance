@@ -373,8 +373,7 @@ export function FishPanel(p: FishPanelProps) {
     const currentTurnover = readCaptureTurnoverSettings(owner);
     const turnoverFloors = currentTurnover.enabled ? currentTurnover.floors : [];
     for(const plan of plans){const checked=fishProgramForLookback(plan,hours,turnoverFloors);if(checked.unavailable)throw new Error(checked.unavailable);}
-    const exclusions = readCaptureExclusions(owner);
-    p.onStart({...settings,...(exclusions.length ? {exclusions} : {}),lookbackHours:hours,downwardWick:readFishDownwardWick(owner),feature:plans[0].def,algorithm:plans[0].settings,algorithms:plans.map(p=>({feature:p.def,algorithm:p.settings})),retainMembers:!!p.onRecombine,displayAlgorithmKeys:p.onRecombine?selectionKeys:undefined,combination,exchanges:[...exchanges],includeDuplicates,includeUsStocks,turnoverFloors});}catch(e){setError(e instanceof Error?e.message:String(e));}};
+    p.onStart({...settings,lookbackHours:hours,downwardWick:readFishDownwardWick(owner),feature:plans[0].def,algorithm:plans[0].settings,algorithms:plans.map(p=>({feature:p.def,algorithm:p.settings})),retainMembers:!!p.onRecombine,displayAlgorithmKeys:p.onRecombine?selectionKeys:undefined,combination,exchanges:[...exchanges],includeDuplicates,includeUsStocks,turnoverFloors});}catch(e){setError(e instanceof Error?e.message:String(e));}};
   const windowAnchor=p.progress?.anchorMs,windowHours=p.progress?.lookbackHours;
   const scanWindow = windowAnchor != null && Number.isFinite(windowAnchor) && windowHours !== undefined
     ? { start: formatUTC8(windowAnchor - windowHours * 3_600_000), end: formatUTC8(windowAnchor) }
@@ -634,7 +633,7 @@ export function FishPanel(p: FishPanelProps) {
       </fieldset>
     </section>
     {!!x?.exclusionDetails?.length && <details className="px-3 text-[11px]">
-      <summary className="cursor-pointer">本轮排除 {x.exclusionDetails.length} 个标的</summary>
+      <summary className="cursor-pointer">命中后排除 {x.exclusionDetails.length} 个标的</summary>
       <ul className="max-h-48 overflow-auto">{x.exclusionDetails.map(row =>
         <li key={row.exchange + row.symbol + row.reason}>{EXCHANGE_NAMES[row.exchange]} · {row.symbol} · {row.reason}</li>)}</ul>
     </details>}

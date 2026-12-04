@@ -43,9 +43,8 @@ async function waitForCapturePreference(owner: string, signal: AbortSignal, read
   }
 }
 
-async function allowCaptureHit(owner: string | undefined, source: CaptureSymbol, signal: AbortSignal, onWaiting?: (notice: string) => void, onMissing?: () => void) {
+async function allowCaptureHit(owner: string | undefined, source: CaptureSymbol, signal: AbortSignal, onWaiting?: (notice: string) => void) {
   if (owner && source.market !== 'us_stock' && !captureBlacklistAvailable(owner)) {
-    onMissing?.();
     await loadCaptureBlacklistMode(getUserPrefix(owner));
     if (!captureBlacklistAvailable(owner)) {
       await waitForCapturePreference(owner, signal, () => ensureCaptureBlacklistReady(owner), onWaiting);
@@ -176,7 +175,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const edits=useRef(new Map<string,{signal?:TradeSignal;deleted?:boolean}>());
   // 捕捞中可改的交集 / 并集，以及本轮逐币结论（扫描时逐步填满）
   const combinationRef=useRef<FishCombination>('and');
-  const liveRef=useRef<{round:FishCombinationRound;keys?:readonly string[]}|null>(null);
+  const liveRef=useRef<{round:FishCombinationRound;keys?:readonly string[]; refreshMode?:()=>void}|null>(null);
   const progressRef=useRef(progress);progressRef.current=progress;
   const captureWindow=useRef<FishRoundWindow|null>(null);
   const reconcile=useCallback((list:TradeSignal[])=>reconcileFreshFish(list,captureWindow.current?new Set([...writesRef.current.added,...writesRef.current.refreshed.keys()]):null,captureWindow.current??undefined),[]);
@@ -227,6 +226,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     // 持续挖掘让路：先打断这一档，等取数器空出来（这一档之后原地重扫）
     if (mineController.current) { mineController.current.abort(); await minePromise.current?.catch(() => undefined); if (controller.current || hitRateBusy.current) return; }
     if (deviceRole(ownerRef.current,'capture') < 0) return;
+    selectionCheck.current?.abort();
     const mine = new AbortController(); controller.current = mine;
     const owner = ownerRef.current;
     const scanStarted = performance.now();
@@ -235,21 +235,12 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     let scanStartedThisRound = false;
     try {
       if ((owner ?? null) !== getUserId()) throw new Error('捕捞账号已切换');
-      if (owner) {
-        const showWaiting = (notice: string) => {
-          const value = { ...initialFishProgress(), notice };
-          progressRef.current = value;
-          setProgress(value);
-          reportProgress?.(value);
-        };
-        showWaiting('正在确认账号的捕捞条件');
-        await waitForCapturePreference(owner, mine.signal, signal => ensureCaptureExclusionsReady(owner, signal), showWaiting);
-        if (!valid()) return;
-        if (mine.signal.aborted) throw new DOMException('捕捞已中断', 'AbortError');
-        if (owner !== getUserId()) throw new Error('捕捞账号已切换');
-      }
       const delayedHitTimes = new Map<string, number>();
-      const exclusions = readCaptureExclusions(getUserPrefix(owner ?? null));
+      const showWaiting = (notice: string) => {
+        if (!valid() || mine.signal.aborted) return;
+        const value = {...(progressRef.current ?? initialFishProgress()), notice};
+        progressRef.current = value; setProgress(value); reportProgress?.(value);
+      };
       scanStartedThisRound = true;
       // Move the previous round immediately. Background persistence must never gate market scanning.
       const at = Date.now();
@@ -265,20 +256,18 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       const starting={...initialFishProgress(),anchorMs:settings.anchorMs??null,lookbackHours:settings.lookbackHours};progressRef.current=starting;setProgress(starting);
       scanner.current ??= pageScanner ??= new FishScanner();
       combinationRef.current = settings.combination ?? 'and'; liveRef.current = null;
-      return await scanner.current.scan({ ...settings, exclusions,
-        allowHit: (source, signal) => allowCaptureHit(owner, source, signal, notice => {
-          if (!valid() || signal.aborted) return;
-          const value = {...(progressRef.current ?? initialFishProgress()), notice};
-          progressRef.current = value;
-          setProgress(value);
-          reportProgress?.(value);
-        }, () => {
-          if (!liveCapture || settings.anchorMs != null) return;
+      return await scanner.current.scan({ ...settings,
+        loadExclusions: async () => {
+          if (owner) await waitForCapturePreference(owner,mine.signal,signal => ensureCaptureExclusionsReady(owner,signal),showWaiting);
+          return readCaptureExclusions(getUserPrefix(owner ?? null));
+        },
+        allowHit: (source, signal) => {
           const key = source.exchange + ':' + source.symbol;
-          if (!delayedHitTimes.has(key)) delayedHitTimes.set(key, Date.now());
-        }),
+          if (liveCapture && settings.anchorMs == null && !delayedHitTimes.has(key)) delayedHitTimes.set(key,Date.now());
+          return allowCaptureHit(owner,source,signal,showWaiting);
+        },
         signal: mine.signal, resumeOnRateLimit: liveCapture, combinationRef,
-        onLiveRound: round => { if (valid()) liveRef.current = { round, keys: settings.displayAlgorithmKeys }; },
+        onLiveRound: (round, refreshMode) => { if (valid()) liveRef.current = { round, keys: settings.displayAlgorithmKeys, refreshMode }; },
         onProgress: progress => {
           if (!valid()) return;
           const value = progress.status === 'running'
@@ -288,6 +277,13 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
           progressRef.current = value;
           setProgress(value);
           reportProgress?.(value);
+        },
+        onRecombinedSignal: signal => {
+          if (!valid() || mine.signal.aborted || !accountCaptureAllows(owner,signal)) return;
+          const edit = edits.current.get(fishDedupKey(signal));
+          if (edit?.deleted) return;
+          const next = applyCatch(signalsRef.current,edit?.signal ? {...signal,quality:edit.signal.quality} : signal,writesRef.current);
+          if (next) commit(next);
         },
         onSignal: signal => {
           if (valid() && !mine.signal.aborted && accountCaptureAllows(owner, signal) && fishSignalInRoundWindow(signal, captureWindow.current ?? undefined)) {
@@ -428,20 +424,52 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
    * 传了 plans（当前卡片编译好的算法）时，阈值只往严里调了的卡用本轮留下的读数当场重判（deriveFishRound）；其余设置变了就不切换。
    * 【用户要求】2026-10-20「并集这里捕捉完之后，我希望当我点击交集的时候，可以灵活切换到交集的结果」。
    */
+  const confirmCandidates = useCallback(async (round:FishCombinationRound, pending:TradeSignal[], signal:AbortSignal) => {
+    const owner = ownerRef.current;
+    scanner.current ??= pageScanner ??= new FishScanner();
+    await scanner.current.confirmRoundCandidates(round,pending,{
+      allowHit:(source,cancel)=>allowCaptureHit(owner,source,cancel),
+      loadExclusions:async()=>{
+        if (owner) await waitForCapturePreference(owner,signal,cancel=>ensureCaptureExclusionsReady(owner,cancel));
+        const rules = readCaptureExclusions(getUserPrefix(owner ?? null));
+        if ((round.exclusionKey || Object.values(round.admissions ?? {}).includes(true)) && captureExclusionKey(rules) !== round.exclusionKey)
+          throw Error('捕捞排除条件已变更，请按当前设置重新捕捞');
+        return rules;
+      },
+    },signal);
+  },[]);
+  const selectionCheck = useRef<AbortController | null>(null);
+  useEffect(() => () => selectionCheck.current?.abort(),[userId]);
   const recombine = useCallback((mode: FishCombination, algorithmKeys: readonly string[], plans?: readonly FishProgram[]): boolean => {
     const round = roundRef.current;
+    selectionCheck.current?.abort();
     if (!round || controller.current) return false;
     try {
-      if (round.data.exclusionKey !== captureExclusionKey(readCaptureExclusions(getUserPrefix(ownerRef.current ?? null)))) return false;
+      if ((!round.data.admissions || round.data.exclusionKey || Object.values(round.data.admissions).includes(true)) && round.data.exclusionKey !== captureExclusionKey(readCaptureExclusions(getUserPrefix(ownerRef.current ?? null)))) return false;
     } catch { return false; }
     const selected=selectFishRound(round.data,algorithmKeys)??(plans?deriveFishRound(round.data,plans):null);if(!selected)return false;
     const same=(a:readonly string[],b:readonly string[])=>JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
     if(round.mode===mode&&same(round.keys,algorithmKeys))return true;
+    const {signals, counts, pending, exclusions} = combineFishRound(selected, mode);
+    if (pending.length) {
+      const owner = ownerRef.current, check = new AbortController();
+      selectionCheck.current = check;
+      const current = () => !check.signal.aborted && roundRef.current === round && ownerRef.current === owner && !controller.current;
+      const checkedRound = {...round.data, admissions:{...round.data.admissions}};
+      void confirmCandidates(checkedRound,pending,check.signal).then(()=>{
+        if (!current()) return;
+        roundRef.current = {...round,data:checkedRound};
+        recombineRef.current?.(mode,algorithmKeys,plans);
+      }).catch(error=>{
+        if (current()) setProgress(value => value && {...value, notice:error instanceof Error ? error.message : String(error)});
+      });
+      return true;
+    }
     const undo = writesRef.current;
     // 【用户要求】2026-10-21「鱼那里的数据只要没删除，就一直要保存，不能轻易删除」：换口径时这一轮捕到、新口径不要的鱼不再丢掉，
     // 移进「鱼」留着（以前是直接从列表拿掉）；只有用户手动删除才会删
     let list = signalsRef.current.map(s => undoRoundCatch(s, undo));
-    const writes = emptyWrites(), { signals, counts } = combineFishRound(selected, mode);
+    const writes = emptyWrites();
     const combined = signals.filter(s => accountCaptureAllows(ownerRef.current, s));
     for (const raw of combined) { const edit=edits.current.get(fishDedupKey(raw));if(edit?.deleted)continue;const signal=edit?.signal?{...raw,quality:edit.signal.quality}:raw; const next = applyCatch(list, signal, writes); if (next) list = next; }
     writesRef.current = writes; roundRef.current = { ...round, mode,keys:[...algorithmKeys] };
@@ -451,9 +479,9 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     selected.plans.forEach((p,j)=>{if(!round.data.plans.includes(p))saveFishMemberRound(selected,j);});
     const rule = selected.plans.map(p => fishRuleText(p.def, p.settings.direction, p.settings.threshold, p.texts.length, p.settings.statistic,p.settings.range)).join(mode === 'or' ? ' 或 ' : ' 且 ');
     const previous=progressRef.current;
-    if(previous){const next={...previous,anchorMs:selected.anchorMs,lookbackHours:selected.lookbackHours,rule,algorithmHits:selected.memberHits,cutoffMs:selected.plans[0]?Math.floor(selected.anchorMs/selected.plans[0].step)*selected.plans[0].step:previous.cutoffMs,counts:{...previous.counts,hit:combined.length,unknown:counts.unknown??0,outside:counts.outside??0}};progressRef.current=next;setProgress(next);}
+    if(previous){const next={...previous,...(selected.admissions ? {exclusionDetails:exclusions} : {}),anchorMs:selected.anchorMs,lookbackHours:selected.lookbackHours,rule,algorithmHits:selected.memberHits,cutoffMs:selected.plans[0]?Math.floor(selected.anchorMs/selected.plans[0].step)*selected.plans[0].step:previous.cutoffMs,counts:{...previous.counts,hit:combined.length,unknown:counts.unknown??0,outside:counts.outside??0}};progressRef.current=next;setProgress(next);}
     persist();return true;
-  }, [persist,reconcile]);
+  }, [persist,reconcile,confirmCandidates]);
   recombineRef.current=recombine;
   /**
    * 捕捞中切换交集 / 并集：之后判完的币按新组合出；已判完的当场按新组合重排「新鱼」（本轮刚进来、新组合不要的移进「鱼」，不丢）。
@@ -476,19 +504,28 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     // 规则文字与命中数当场换过来（扫描下一次报进度时也会按新组合算）
     const prev = progressRef.current;
     if (prev) { const next = { ...prev, rule: prev.rule?.split(mode === 'or' ? ' 且 ' : ' 或 ').join(mode === 'or' ? ' 或 ' : ' 且 '), counts: { ...prev.counts, hit: combined.length } }; progressRef.current = next; setProgress(next); }
+    live.refreshMode?.();
     return true;
   }, [reconcile]);
   /**
    * 邮件用的鱼：本轮所选算法的并集（任一算法命中就算），不管面板上选的是交集还是并集；没有本轮结果时用「新鱼」列表。
    * 【用户要求】2026-10-21「我希望发邮件时，默认为并集里的鱼」。用户删过的不发；整行显示相同的只留一条。
    */
-  const unionFish = useCallback((): TradeSignal[] => {
+  const unionFish = useCallback(async (): Promise<TradeSignal[]> => {
     const r = roundRef.current;
     if (!r) return signalsRef.current.filter(s => s.freshCatch && accountCaptureAllows(ownerRef.current, s));
-    const picked = (r.keys[0] !== 'pending' && selectFishRound(r.data, r.keys)) || r.data;
+    const pool = (r.keys[0] !== 'pending' && selectFishRound(r.data, r.keys)) || r.data;
+    const picked = pool.admissions ? {...pool,admissions:{...pool.admissions}} : pool;
+    const {pending} = combineFishRound(picked,'or');
+    if (pending.length) {
+      const owner = ownerRef.current, check = new AbortController();
+      const generationAtStart = generation.current;
+      await confirmCandidates(picked,pending,check.signal);
+      if (ownerRef.current !== owner || generation.current !== generationAtStart || roundRef.current !== r) return [];
+    }
     const list = combineFishRound(picked, 'or').signals.filter(s => !edits.current.get(fishDedupKey(s))?.deleted && accountCaptureAllows(ownerRef.current, s));
     return collapseVisibleFish(applyFishTombstones(list, loadFishTombstones()));
-  }, []);
+  }, [confirmCandidates]);
   /**
    * 用户手动删除一条鱼：记删除记号（跨设备同步，别处的旧副本带不回来），再从列表里去掉。
    * 【用户要求】2026-10-20「渔部分的鱼只要没删除，就一直保留」——只有这里算删除。

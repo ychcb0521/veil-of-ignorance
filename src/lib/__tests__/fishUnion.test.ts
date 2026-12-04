@@ -42,6 +42,78 @@ it('checks the coin blacklist only for hits and rechecks checkpoint hits before 
   expect(onSignal).toHaveBeenCalledTimes(2);
 });
 
+it('does no account or indicator checks for misses, out-of-window signals, or a hit on an unselected card',async()=>{
+  const {scanner,candles}=setup();
+  const loadExclusions=vi.fn(async()=>[]);
+  const allowHit=vi.fn(async()=>true);
+  const onSignal=vi.fn();
+  const run={anchorMs:cut,signal,onProgress:()=>{},onSignal,allowHit,loadExclusions};
+  await scanner.scan({...run,feature:def,algorithm:never});
+  await scanner.scan({...run,feature:def,algorithm:a,lookbackHours:1/60});
+  const algorithms=[{feature:def,algorithm:never},{feature:def,algorithm:a}];
+  await scanner.scan({...run,algorithms,combination:'and'});
+  await scanner.scan({...run,algorithms,combination:'or',retainMembers:true,displayAlgorithmKeys:[compileFishProgram(def,never).algorithmKey]});
+  await scanner.scan({...run,algorithms:[algorithms[1]],retainMembers:true,displayAlgorithmKeys:[]});
+  expect(allowHit).not.toHaveBeenCalled();
+  expect(loadExclusions).not.toHaveBeenCalled();
+  expect(candles.mock.calls.some(call=>call[3].beforeCutoff)).toBe(false);
+  expect(onSignal).not.toHaveBeenCalled();
+});
+
+it('only checks the matching symbol when a scan includes both hits and misses',async()=>{
+  const {candles}=setup();
+  const makeBars=candles.getMockImplementation()!;
+  const miss={...market,symbol:'OTHERUSDT',instrument:'OTHERUSDT',base:'OTHER'};
+  const venue:FishDataAdapter={exchange:'binance',list:async()=>[miss,market],btc:()=>market,
+    taker:async(_market,bars)=>bars,candles:async(m,cutoff,cancel,query)=>{
+      const bars=await makeBars(m,cutoff,cancel,query);
+      return m.symbol===miss.symbol ? bars.map(bar=>({...bar,close:90})) : bars;
+    }};
+  const mixed=new FishScanner(async()=>new Response(JSON.stringify({serverTime:cut})),undefined,undefined,{binance:venue});
+  const allowHit=vi.fn(async(source:{symbol:string})=>source.symbol!==market.symbol);
+  const loadExclusions=vi.fn(async()=>[]);
+  const progress=await mixed.scan({feature:def,algorithm:a,anchorMs:cut,signal,allowHit,loadExclusions,onSignal:vi.fn(),onProgress:()=>{}});
+  expect(progress.done).toBe(2);
+  expect(progress.counts.below).toBe(1);
+  expect(allowHit.mock.calls.map(([row])=>row.symbol)).toEqual(['AAAUSDT']);
+  expect(loadExclusions).not.toHaveBeenCalled();
+  expect(progress.exclusionDetails?.map(row=>row.symbol)).toEqual(['AAAUSDT']);
+});
+
+it('checks one combined candidate once and stops at its blacklist match before loading indicator rules',async()=>{
+  const {scanner}=setup();
+  const loadExclusions=vi.fn(async()=>[]);
+  const allowHit=vi.fn(async()=>false);
+  const onSignal=vi.fn();
+  const algorithms=[{feature:def,algorithm:a},{feature:def,algorithm:b}];
+  const run={anchorMs:cut,signal,onProgress:()=>{},onSignal,allowHit,loadExclusions,algorithms,combination:'or' as const};
+  const rejected=await scanner.scan(run);
+  expect(allowHit).toHaveBeenCalledTimes(1);
+  expect(allowHit.mock.calls[0]).toEqual([expect.objectContaining({symbol:'AAAUSDT',base:'AAA'}),signal]);
+  expect(loadExclusions).not.toHaveBeenCalled();
+  expect(rejected.exclusionDetails).toEqual([{exchange:'binance',symbol:'AAAUSDT',reason:'币种黑名单'}]);
+  expect(onSignal).not.toHaveBeenCalled();
+  allowHit.mockResolvedValue(true);
+  await scanner.scan(run);
+  expect(loadExclusions).toHaveBeenCalledOnce();
+  expect(onSignal).toHaveBeenCalledOnce();
+});
+
+it('checks a newly qualifying combination at the original anchor before releasing its stored hit',async()=>{
+  const {scanner}=setup();
+  const allowHit=vi.fn(async()=>true);
+  let round!:FishCombinationRound;
+  await scanner.scan({algorithms:[{feature:def,algorithm:never},{feature:def,algorithm:a}],combination:'and',
+    anchorMs:cut,signal,onProgress:()=>{},onSignal:()=>{},allowHit,onRound:data=>{round=data;}});
+  expect(allowHit).not.toHaveBeenCalled();
+  const selected=combineFishRound(round,'or');
+  expect(selected.signals).toEqual([]);
+  expect(selected.pending).toHaveLength(1);
+  await scanner.confirmRoundCandidates(round,selected.pending,{allowHit},signal);
+  expect(allowHit).toHaveBeenCalledOnce();
+  expect(combineFishRound(round,'or').signals).toHaveLength(1);
+});
+
 it('freezes the last closed veto reading for both cards; equality blocks every emission and checkpoint replay', async () => {
   const {scanner,candles}=setup();
   const {snapshot,label,metric}=withMetricSnapshotTime(makeQualityBuyFilter('price:P','>',101,true,[def]), {interval:'1m'});

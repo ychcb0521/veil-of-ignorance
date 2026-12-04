@@ -32,12 +32,14 @@ it('persists only submitted capture exclusions and restores the frozen threshold
   await waitFor(() => expect(readCaptureExclusions()[0]?.indicator?.direction).toBe('<='));
   const saved = readCaptureExclusions();
   expect(saved[0]?.indicator?.snapshot.featureId).toBe('adx-v1');
-  const automatic=buildFishScanSettings({useAccountExclusions:true,cards:readFishCards(),defs:[CBI2_DEF],
+  const automatic=buildFishScanSettings({cards:readFishCards(),defs:[CBI2_DEF],
     combination:'and',selection:props.selection,time:''});
-  expect(automatic.settings?.exclusions).toEqual(saved);
+  expect(automatic.settings).toBeDefined();
+  expect(automatic.settings?.exclusions).toBeUndefined();
   view.rerender(<FishPanel {...props}/>);
   fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
-  await waitFor(() => expect(start.mock.calls.at(-1)?.[0]?.exclusions).toEqual(saved));
+  await waitFor(() => expect(start).toHaveBeenCalled());
+  expect(start.mock.calls.at(-1)?.[0]?.exclusions).toBeUndefined();
   view.unmount();
   render(<FishPanel {...props}/>);
   await openExclusions();

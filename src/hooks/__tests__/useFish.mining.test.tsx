@@ -27,7 +27,10 @@ vi.mock('@/lib/fishScanner', async original => {
       this.running = true; calls.push({ anchorMs: o.anchorMs, aborted: () => o.signal.aborted, checkpoint: o.checkpoint, blockedBases: o.blockedBases });
       try {
         await new Promise<void>(resolve => { const t = setTimeout(resolve, o.anchorMs ? 10_000 : 10); o.signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }); });
-        if (!o.signal.aborted && (!o.allowHit || await o.allowHit({symbol:'XUSDT', exchange:'binance', base:'X'}, o.signal))) o.onSignal({ id: 'x', symbol: 'XUSDT', timeMs: 1, timeLabel: '', fallbackZone: '', fish: { cutoffMs: 2, threshold: 1, average: 1, cbi2: 1, startAverage: 1, previousAverage: 0 } });
+        if (!o.signal.aborted && (!o.allowHit || await o.allowHit({symbol:'XUSDT', exchange:'binance', base:'X'}, o.signal))) {
+          await o.loadExclusions?.();
+          if (!o.signal.aborted) o.onSignal({ id: 'x', symbol: 'XUSDT', timeMs: 1, timeLabel: '', fallbackZone: '', fish: { cutoffMs: 2, threshold: 1, average: 1, cbi2: 1, startAverage: 1, previousAverage: 0 } });
+        }
         return { ...real.initialFishProgress(), status: o.signal.aborted ? 'aborted' : 'complete' };
       } finally { this.running = false; }
     }
@@ -51,7 +54,7 @@ it('moves only expired fresh signals into the cabin on a timed sweep', () => {
   expect(result.find(row => row.symbol === 'ARCHUSDT')).toBe(archived);
 });
 
-it('keeps the same capture pending across a 15-second exclusion read timeout, then scans exactly once', async () => {
+it('keeps the same capture pending across a 15-second exclusion read timeout, without restarting the scan', async () => {
   vi.useFakeTimers();
   const owner = 'capture-timeout';
   localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:owner}}));
@@ -59,9 +62,9 @@ it('keeps the same capture pending across a 15-second exclusion read timeout, th
   const {result} = renderHook(() => useFish(owner));
   let pending!: Promise<unknown>;
   act(() => { pending = result.current.startWithProgress({}, true); });
-  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_020); });
   expect(result.current.progress).toMatchObject({status:'running', notice:expect.stringContaining('账号捕捞排除条件读取超时')});
-  expect(calls).toHaveLength(0);
+  expect(calls).toHaveLength(1);
   await act(async () => { await result.current.startWithProgress({}, true); });
   await act(async () => { await vi.advanceTimersByTimeAsync(2010); });
   expect(await pending).toMatchObject({status:'complete'});
@@ -79,7 +82,7 @@ it('archives expired catches restored while capture waits for account settings',
   const {result} = renderHook(() => useFish(owner));
   let pending!: Promise<unknown>;
   act(() => { pending = result.current.startWithProgress({}, true); });
-  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_020); });
   const {FISH_STORAGE_KEY, loadFishSignals} = await import('@/lib/fishSignals');
   const {writePersistedStateRaw} = await import('@/lib/persistedStateStorage');
   const times = [
@@ -98,7 +101,7 @@ it('archives expired catches restored while capture waits for account settings',
   try {
     await act(async () => { restore(); });
     expect(result.current.progress?.notice).toContain('自动重试');
-    expect(calls).toHaveLength(0);
+    expect(calls).toHaveLength(1);
     expect(loadFishSignals().filter(s => s.freshCatch).map(s => s.symbol)).toEqual(['NEWUSDT']);
     await act(async () => { restore(); });
     const archived = result.current.signals.filter(s => s.fishArchive);
@@ -109,7 +112,7 @@ it('archives expired catches restored while capture waits for account settings',
   }
 });
 
-it('cancels during the account retry delay without scanning or issuing another read', async () => {
+it('cancels during the account retry delay without issuing another read or admitting the candidate', async () => {
   vi.useFakeTimers();
   const owner = 'cancel-account-read';
   localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:owner}}));
@@ -117,11 +120,11 @@ it('cancels during the account retry delay without scanning or issuing another r
   const {result} = renderHook(() => useFish(owner));
   let pending!: Promise<unknown>;
   act(() => { pending = result.current.startWithProgress({}); });
-  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(10); });
   expect(result.current.progress?.notice).toContain('自动重试');
   await act(async () => { result.current.cancel(); await pending; await vi.advanceTimersByTimeAsync(60_000); });
   expect(result.current.progress?.status).toBe('cancelled');
-  expect(calls).toHaveLength(0);
+  expect(calls).toHaveLength(1);
   expect(hydrate).toHaveBeenCalledTimes(1);
 });
 

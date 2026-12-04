@@ -5,13 +5,13 @@ import type { CaptureExclusions } from './captureExclusions';
 import type { ResearchBar } from '../deepRsa/window';
 import { FishError, validateFishBars } from './shared';
 
-type CaptureWindow = { bars: ResearchBar[] | Promise<ResearchBar[]>; step: number; cut: number; count: number };
+export type CaptureWindow = { bars: ResearchBar[] | Promise<ResearchBar[]>; step: number; cut: number; count: number };
 
 /** One decision per market and frozen capture time, shared by all positive algorithms in this scan. */
 export function createCaptureExclusionCheck(rules: CaptureExclusions, load: FishReconstructionLoader, signal: AbortSignal) {
   const decisions = new Map<string, Promise<string | undefined>>();
-  return (exchange: FishExchange, market: FishMarket, at: number, capture?: CaptureWindow) => {
-    const key = JSON.stringify([exchange, market.market, market.instrument, at]);
+  return (exchange: FishExchange, market: Pick<FishMarket, 'market' | 'symbol' | 'underlying'>, at: number, capture?: CaptureWindow) => {
+    const key = JSON.stringify([exchange, market.market, market.symbol, at]);
     const existing = decisions.get(key);
     if (existing) return existing;
     const row = { id: key, symbol: market.symbol, market: market.market, underlying: market.underlying,

@@ -69,14 +69,14 @@ export function FishCaptureExclusions({ owner, visible, locked, draft, onDraft }
   let saved: CaptureExclusions = [];
   let error = '';
   try { saved = validateCaptureExclusions(JSON.parse(raw ?? '[]')); }
-  catch { error = '已保存的排除条件无法读取，捕捞须等待配置修复。'; }
+  catch { error = '已保存的排除条件无法读取，命中后需核验才能入选。'; }
   const hint = draft ? `已选 ${draft.filter(rule => rule.enabled).length} 项 · 未保存`
     : error ? '读取失败' : owner && raw === null && confirmedEmpty !== key
       ? '待读取' : `已启用 ${saved.filter(rule => rule.enabled).length} 项`;
   return <FishCaptureSettingsSection title="指标排除" hint={hint} onToggle={event => setOpen(event.currentTarget.open)}>
     {open && <div className="mt-2 space-y-2">
       {error && <p role="alert" className="text-destructive">{error}</p>}
-      <CaptureExclusionFields help={<FishSettingsHelp label="指标排除说明"><p>捕捞达标且所有启用的排除条件均未命中，才入选新鱼。指标取本轮捕捞时刻已收盘的 K 线，读数缺失时跳过该标的。</p></FishSettingsHelp>} rows={draft ?? indicatorVetoDrafts(saved) ?? []}
+      <CaptureExclusionFields help={<FishSettingsHelp label="指标排除说明"><p>捕捞命中后只核对该标的。先查币种黑名单，再查已启用的指标排除条件。指标取本轮捕捞时刻已收盘的 K 线，读数缺失时跳过该标的。</p></FishSettingsHelp>} rows={draft ?? indicatorVetoDrafts(saved) ?? []}
         enabled={!locked} onChange={onDraft}/>
     </div>}
   </FishCaptureSettingsSection>;
