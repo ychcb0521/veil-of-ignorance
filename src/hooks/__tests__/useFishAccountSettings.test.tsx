@@ -29,6 +29,7 @@ import { resetFishAuto } from '@/lib/fish/autoScan';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick } from '@/lib/fish/downwardWick';
 import { ensureCaptureExclusionsReady } from '../useFishAccountSettings';
 import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
+import { FISH_INSTANT_MONITOR_KEY, readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { captureExclusionKey, readCaptureExclusions } from '@/lib/fish/captureExclusions';
 import { captureTemplateVersion, freezeFishCaptureTemplate, validateFishCaptureTemplate } from '@/lib/fish/captureTemplates';
 import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
@@ -40,6 +41,15 @@ const login=(id:string)=>localStorage.setItem('sb-test-auth-token',JSON.stringif
 const value:FishAccountSettings={version:1,cards:[{id:'first',featureId:'cbi2',enabled:true,pref:{statistic:'avg_CBI2_2',direction:'<',threshold:'0.987',constraints:[]}}],combination:'or',lookbackHours:24,downwardWick:{enabled:false,hours:12,atrMultiple:2},selection:{exchanges:['binance'],includeDuplicates:true},auto:{mode:'manual',hours:8}};
 beforeEach(()=>{localStorage.clear();__resetSimStateSyncForTests();cloud.rows.clear();cloud.reads.length=0;cloud.fail=false;cloud.writes=0;login('A');});
 afterEach(()=>__resetSimStateSyncForTests());
+it('confirms the default buy-after selection through the non-null account column and restores it on another device', async () => {
+  const key = FISH_INSTANT_MONITOR_KEY;
+  await persistFishAccountPreference('A', key, null);
+  expect(cloud.rows.get('A'+key)?.value).toEqual({version:'instant-default-monitor-v1'});
+  localStorage.clear(); __resetSimStateSyncForTests(); login('A');
+  await hydrateSimState('A',[key]);
+  expect(localStorage.getItem(getUserPrefix('A')+key)).toBe('null');
+  expect(readInstantMonitorSettings('A')).toBeUndefined();
+});
 it.each([FISH_CAPTURE_EXCLUSIONS_KEY,FISH_ACCOUNT_SETTINGS_KEY])('confirms %s in the write response and retries an unconfirmed save', async key => {
   const {label,metric,snapshot} = makeQualityBuyFilter('adx-v1:ADX','<',25,true,[ADX_DEF]);
   const rules = [{kind:'indicator',enabled:true,indicator:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'<=',threshold:25}}];

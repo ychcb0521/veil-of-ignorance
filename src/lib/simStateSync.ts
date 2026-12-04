@@ -163,7 +163,7 @@ function writePersistedValueShadowTs(fullKey: string, raw: string | undefined, t
 const byFishId = (a: {id?: string} | null, b: {id?: string} | null) => String(a?.id).localeCompare(String(b?.id));
 
 /** JSONB 可能重排对象属性；数组顺序与实际字段内容仍须完全相同。 */
-function sameJsonContent(localRaw: string, remoteRaw: string): boolean {
+export function sameJsonContent(localRaw: string, remoteRaw: string): boolean {
   if (localRaw === remoteRaw) return true;
   const sortedObject = (_key: string, value: unknown): unknown => {
     if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -244,6 +244,9 @@ export function logicalKeyOf(fullKey: string, userId: string): string | null {
 
 /** 单键负载超过这个大小就告警：成交历史累积到一定量后可能触到请求体上限。 */
 const LARGE_PAYLOAD_WARN_BYTES = 4 * 1024 * 1024;
+// PostgREST turns a bare null into SQL NULL, which user_sim_state.value rejects.
+// Older clients already interpret a snapshot without a selected template as default rules.
+const defaultMonitorSnapshot = { version: 'instant-default-monitor-v1' };
 
 const accountCatalogKeys = new Set<string>([...monitorCatalogKeys, FISH_CAPTURE_TEMPLATES_KEY]);
 const catalogById = (a: {id: string}, b: {id: string}) => a.id.localeCompare(b.id);
@@ -321,10 +324,12 @@ async function syncAccountCatalog(owner: string, key: string, submitted: unknown
 }
 
 async function pushNow(userId: string, key: string, value: unknown, gen: number, retry = true, options: ImmediatePushOptions = {}): Promise<void> {
+  const monitor = key === FISH_INSTANT_MONITOR_KEY;
+  const retryDelay = monitor ? 1_000 : 3_000;
   const retryOnce = () => new Promise<void>(resolve => {
     setTimeout(() => {
       void pushNow(userId, key, value, gen, false, options).then(resolve);
-    }, 3_000);
+    }, retryDelay);
   });
   if (tableMissing) return;
   // 已经被更新的版本取代 → 这一笔（含它的重试）整个作废，绝不把旧值写上云。
@@ -343,7 +348,8 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
     // 「本地更新的操作不会被回滚」那道护栏就从来不会生效。
     const gk = genKey(userId, key);
     const previous = acknowledged.get(gk);
-    const confirmCaptureSettings = options.preference && [FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, FISH_CAPTURE_OPEN_KEY, FISH_INSTANT_MONITOR_KEY].includes(key);
+    const confirmCaptureSettings = monitor || options.preference && [FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, FISH_CAPTURE_OPEN_KEY].includes(key);
+    const wireValue = monitor && value === null ? defaultMonitorSnapshot : value;
     if (!confirmCaptureSettings && !accountCatalogKeys.has(key) && previous && previous.raw === valueJson) {
       if (unsyncedGeneration.get(gk) === gen) {
         markPersistedStateSynced(storageKeyFor(key, userId), valueJson, previous.at);
@@ -352,7 +358,19 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
       return;
     }
     let updatedAt = '';
-    const current = () => !tableMissing && generation.get(gk) === gen;
+    const current = () => {
+      if (tableMissing || generation.get(gk) !== gen) return false;
+      if (monitor) {
+        const local = readPersistedStateRaw(storageKeyFor(key, userId));
+        if (activeUserId !== userId || local !== null && !sameJsonContent(local, valueJson)) {
+          // An intervening edit in this tab or another tab superseded this queued retry.
+          generation.set(gk, gen + 1);
+          unsyncedGeneration.delete(gk);
+          return false;
+        }
+      }
+      return true;
+    };
     const catalog = accountCatalogKeys.has(key);
     const result = catalog ? await syncAccountCatalog(userId,key,value,current,
       key === FISH_CAPTURE_TEMPLATES_KEY && !retry && !!productionAuthOrigin()) : await runAccountSyncRequest<{error:{code?:string; message:string} | null; data?:unknown}>(() => {
@@ -363,7 +381,7 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
         {
           user_id: userId,
           key,
-          value: value as never,
+          value: wireValue as never,
           updated_at: updatedAt,
         } as never,
         { onConflict: 'user_id,key' },
@@ -375,8 +393,10 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
       return write.select('key,value').single();
     }, {
       bytes: approxBytes * 3,
-      preference: options.preference,
-      current: () => !tableMissing && generation.get(gk) === gen,
+      preference: monitor || options.preference,
+      instantMonitor: monitor,
+      timeoutMs: monitor ? (retry ? 6_000 : 12_000) : undefined,
+      current,
     });
     if (!result) return;
     if (catalog && !result.error && result.data && current()) {
@@ -392,7 +412,7 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
       }
     }
     const row = result.data as {key?: string; value?: unknown} | null;
-    const error = result.error ?? (confirmCaptureSettings && (row?.key !== key || !sameJsonContent(valueJson, JSON.stringify(row.value) ?? ''))
+    const error = result.error ?? (confirmCaptureSettings && (row?.key !== key || !sameJsonContent(JSON.stringify(wireValue), JSON.stringify(row.value) ?? ''))
       ? {message:'云端返回的捕捞设置与提交内容不一致'} : null);
     if (!error) {
       // 云端成功不等于本地落盘成功（例如大数据写入遭遇 quota，而小影子戳仍能写）。
@@ -411,7 +431,7 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
         console.warn('[simStateSync] user_sim_state 表不存在，云端同步停用（退回纯本地存储）');
       } else if (retry) {
         // 瞬时网络抖动不该让这一笔永远上不了云：隔 3 秒重试一次
-        console.warn('[simStateSync] 推送失败，3 秒后重试：', error.message);
+        console.warn(`[simStateSync] 推送失败，${retryDelay / 1000} 秒后重试：`, error.message);
         if (options.waitForRetry) await retryOnce(); else void retryOnce();
       } else {
         console.warn('[simStateSync] 推送重试仍失败：', error.message);
@@ -549,8 +569,10 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
     }
     const rows = (data ?? []) as unknown as Array<{ key: string; value: unknown; updated_at: string }>;
     let applied = 0;
-    for (const row of rows) {
-      if (EXCLUDED_KEYS.has(row.key) || row.key.startsWith(ACCOUNT_BLOB_PREFIX)) continue;
+    for (const stored of rows) {
+      if (EXCLUDED_KEYS.has(stored.key) || stored.key.startsWith(ACCOUNT_BLOB_PREFIX)) continue;
+      const row = stored.key === FISH_INSTANT_MONITOR_KEY && (stored.value as {version?: unknown} | null)?.version === defaultMonitorSnapshot.version
+        ? { ...stored, value: null } : stored;
       const fullKey = storageKeyFor(row.key, userId);
       if (row.key === FISH_CAPTURE_TEMPLATES_KEY && validCatalog(row.value)) void cacheCaptureTemplateCatalog(fullKey, row.value);
       const remoteTs = new Date(row.updated_at).getTime();

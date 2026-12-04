@@ -27,6 +27,26 @@ it('paces archive bytes so sequential chunks cannot immediately saturate disk IO
   await vi.advanceTimersByTimeAsync(1); await second; expect(send).toHaveBeenCalledTimes(2);
 });
 
+it('sends a live monitor save immediately during a stuck archive and its outage cooldown, serializing consecutive edits', async () => {
+  let failArchive!: () => void;
+  const archive = runAccountSyncRequest(() => new Promise<{error:{message:string}}>(resolve => {
+    failArchive = () => resolve({error:{message:'archive unavailable'}});
+  }));
+  let confirm!: () => void;
+  const save = vi.fn(() => new Promise<{error:null}>(resolve => { confirm = () => resolve({error:null}); }));
+  const first = runAccountSyncRequest(save, {instantMonitor:true, preference:true});
+  const next = runAccountSyncRequest(save, {instantMonitor:true, preference:true});
+  await vi.advanceTimersByTimeAsync(0);
+  expect(save).toHaveBeenCalledTimes(1);
+  failArchive();
+  await archive;
+  confirm();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(save).toHaveBeenCalledTimes(2);
+  confirm();
+  await Promise.all([first,next]);
+});
+
 it('all callers share exponential outage backoff instead of independent retry storms', async () => {
   const times: number[] = [], start = Date.now();
   const writes = Array.from({length: 4}, () => runAccountSyncRequest(async () => {

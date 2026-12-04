@@ -3,12 +3,12 @@ import { getUnpersistedStateMetadata, readPersistedStateRaw, subscribePersistedS
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { FISH_INSTANT_MONITOR_KEY, INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue, readInstantMonitorSettings, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
 import { readFishPreferences, updateFishPreference } from '@/lib/fish/fishPreferencesDb';
-import { pushSimStateImmediately } from '@/lib/simStateSync';
+import { pushSimStateImmediately, sameJsonContent } from '@/lib/simStateSync';
 
 type Backup = { raw: string; savedAt: number; synced?: true };
 const backupKey = (owner: string) => 'instant-monitor-settings.v1/' + encodeURIComponent(owner);
 const syncOptions = { preference: true, waitForRetry: true };
-type Pending = { owner: string; backup: Backup };
+type Pending = { owner: string; backup: Backup; localBackup?: Promise<boolean> };
 
 async function markBackupSynced(owner: string, backup: Backup) {
   try {
@@ -22,8 +22,39 @@ export function useInstantMonitorSettings(owner: string | undefined) {
   const [saved, setSaved] = useState(() => ({ owner, settings: owner ? readInstantMonitorSettings(owner) : undefined }));
   const [pendingOwner, setPendingOwner] = useState<string>();
   const [restore, setRestore] = useState<{ owner: string; ok: boolean }>();
-  const inFlight = useRef<Pending>();
+  const inFlight = useRef<{ item: Pending; result: Promise<boolean> }>();
   const pending = useRef<Pending>();
+  const retryTimer = useRef<ReturnType<typeof setTimeout>>();
+  const retryDelay = useRef(1_000);
+  const syncPending = useCallback(function sync(): Promise<boolean> {
+    const item = pending.current;
+    if (!item || item.owner !== owner) return Promise.resolve(false);
+    if (inFlight.current?.item === item) return inFlight.current.result;
+    clearTimeout(retryTimer.current);
+    const raw = readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_MONITOR_KEY);
+    if (raw === null || !sameJsonContent(raw, item.backup.raw)) {
+      // Another tab replaced the local selection. Do not send the superseded copy.
+      pending.current = undefined;
+      setPendingOwner(undefined);
+      return Promise.resolve(false);
+    }
+    const result = pushSimStateImmediately(item.owner, FISH_INSTANT_MONITOR_KEY, JSON.parse(item.backup.raw), syncOptions)
+      .catch(() => false).then(confirmed => {
+        if (inFlight.current?.item === item) inFlight.current = undefined;
+        if (confirmed) void Promise.resolve(item.localBackup).then(() => markBackupSynced(item.owner, item.backup));
+        if (pending.current !== item) return confirmed;
+        if (confirmed) {
+          pending.current = undefined;
+          setPendingOwner(undefined);
+        } else if (navigator.onLine !== false) {
+          retryTimer.current = setTimeout(sync, retryDelay.current);
+          retryDelay.current = Math.min(30_000, retryDelay.current * 2);
+        }
+        return confirmed;
+      });
+    inFlight.current = { item, result };
+    return result;
+  }, [owner]);
   useEffect(() => {
     if (!owner) return;
     const key = getUserPrefix(owner) + FISH_INSTANT_MONITOR_KEY;
@@ -34,41 +65,22 @@ export function useInstantMonitorSettings(owner: string | undefined) {
     refresh();
 
     let active = true;
-    const syncPending = async () => {
-      const item = pending.current;
-      if (!active || inFlight.current || item?.owner !== owner || readPersistedStateRaw(key) !== item.backup.raw) return;
-      inFlight.current = item;
-      try {
-        if (await pushSimStateImmediately(owner, FISH_INSTANT_MONITOR_KEY, JSON.parse(item.backup.raw), syncOptions)) {
-          if (active && pending.current === item) {
-            pending.current = undefined;
-            setPendingOwner(undefined);
-          }
-          await markBackupSynced(owner, item.backup);
-          if (active) refresh();
-        }
-      } finally {
-        if (inFlight.current === item) inFlight.current = undefined;
-      }
-    };
-    const onOnline = () => { void syncPending().catch(() => undefined); };
-    const cloudRetry = setInterval(() => {
-      if (navigator.onLine !== false) onOnline();
-    }, 30_000);
+    const onOnline = () => { retryDelay.current = 1_000; void syncPending(); };
     window.addEventListener('online', onOnline);
 
     const startingRaw = readPersistedStateRaw(key);
     const restoreBackup = async () => {
       const [backup] = typeof indexedDB === 'undefined' ? [] : await readFishPreferences<Backup | null>([backupKey(owner)]);
-      if (!active || !backup || inFlight.current || readPersistedStateRaw(key) !== startingRaw) return;
+      if (!active || !backup || pending.current || inFlight.current || readPersistedStateRaw(key) !== startingRaw) return;
       const metadata = getUnpersistedStateMetadata(key);
       let shadow = 0;
       try { shadow = Number(localStorage.getItem(key + '__syncts')) || 0; } catch { /* Storage unavailable. */ }
       const existingAt = Math.max(shadow, metadata?.updatedAt ?? 0);
-      if (startingRaw === backup.raw && backup.synced) return;
-      if (startingRaw !== null && startingRaw !== backup.raw && existingAt >= backup.savedAt) return;
+      const matchesBackup = startingRaw !== null && sameJsonContent(startingRaw, backup.raw);
+      if (matchesBackup && backup.synced) return;
+      if (startingRaw !== null && !matchesBackup && existingAt >= backup.savedAt) return;
 
-      if (startingRaw !== backup.raw) {
+      if (!matchesBackup) {
         writePersistedStateRaw(key, backup.raw, backup.synced ? { source: 'remote', updatedAt: backup.savedAt } : undefined);
       }
       if (!backup.synced) {
@@ -85,15 +97,15 @@ export function useInstantMonitorSettings(owner: string | undefined) {
     });
     read();
     return () => {
-      active = false; clearTimeout(retry); clearInterval(cloudRetry);
+      active = false; clearTimeout(retry); clearTimeout(retryTimer.current);
       unsubscribe();
       window.removeEventListener('online', onOnline);
       window.removeEventListener('storage', onStorage);
       if (pending.current?.owner === owner) pending.current = undefined;
       setPendingOwner(current => current === owner ? undefined : current);
-      if (inFlight.current?.owner === owner) inFlight.current = undefined;
+      if (inFlight.current?.item.owner === owner) inFlight.current = undefined;
     };
-  }, [owner]);
+  }, [owner, syncPending]);
   const save = useCallback(async (template?: InstantMonitorPlanChoice) => {
     if (!owner) throw new Error('请先登录后保存持仓监测设置');
     const issue = template && instantMonitorTemplateIssue(template);
@@ -115,22 +127,10 @@ export function useInstantMonitorSettings(owner: string | undefined) {
         return stored?.raw === backup.raw && stored.savedAt === backup.savedAt;
       } catch { return false; }
     })();
-    const item = { owner, backup };
-    pending.current = item;
+    pending.current = { owner, backup, localBackup };
+    retryDelay.current = 1_000;
     setPendingOwner(owner);
-    inFlight.current = item;
-    const cloudSave = pushSimStateImmediately(owner, FISH_INSTANT_MONITOR_KEY, settings, syncOptions).then(confirmed => {
-      if (confirmed) {
-        if (pending.current === item) {
-          pending.current = undefined;
-          setPendingOwner(undefined);
-        }
-        void localBackup.then(() => markBackupSynced(owner, backup));
-      }
-      return confirmed;
-    }, () => false).finally(() => {
-      if (inFlight.current === item) inFlight.current = undefined;
-    });
+    const cloudSave = syncPending();
 
     // Either durable destination can acknowledge the save while the other is stalled.
     const localSave = savedLocally ? Promise.resolve(true) : localBackup;
@@ -146,6 +146,6 @@ export function useInstantMonitorSettings(owner: string | undefined) {
     } finally {
       clearTimeout(timeout);
     }
-  }, [owner]);
+  }, [owner, syncPending]);
   return { restoreStatus: restore?.owner !== owner || !restore ? 'loading' as const : restore.ok ? 'ready' as const : 'error' as const, settings: saved.owner === owner ? saved.settings : undefined, save, pendingCloud: !!owner && pendingOwner === owner };
 }

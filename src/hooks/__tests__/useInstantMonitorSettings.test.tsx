@@ -5,7 +5,9 @@ import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { pushSimStateImmediately } from '@/lib/simStateSync';
 import { useInstantMonitorSettings } from '../useInstantMonitorSettings';
 
-vi.mock('@/lib/simStateSync', () => ({ pushSimStateImmediately: vi.fn() }));
+vi.mock('@/lib/simStateSync', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/simStateSync')>(), pushSimStateImmediately: vi.fn(),
+}));
 
 const owner = 'monitor-settings-fixture';
 const key = getUserPrefix(owner) + FISH_INSTANT_MONITOR_KEY;
@@ -37,7 +39,23 @@ it('automatically retries a failed cloud acknowledgment without reopening settin
   await act(() => vi.advanceTimersByTimeAsync(0));
   await act(async () => { await result.current.save(); });
   expect(result.current.pendingCloud).toBe(true);
-  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
   expect(push).toHaveBeenCalledTimes(2);
   expect(result.current.pendingCloud).toBe(false);
+});
+
+it('keeps the latest edit pending when an older reply arrives, and retries immediately on reconnect', async () => {
+  vi.useFakeTimers();
+  let first!: (ok: boolean) => void;
+  const push = vi.mocked(pushSimStateImmediately);
+  push.mockClear().mockReturnValueOnce(new Promise(resolve => { first = resolve; }))
+    .mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const { result } = renderHook(() => useInstantMonitorSettings(owner));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(async () => { await result.current.save(); await result.current.save(); first(true); });
+  expect(result.current.pendingCloud).toBe(true);
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(result.current.pendingCloud).toBe(false);
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(push).toHaveBeenCalledTimes(3);
 });
