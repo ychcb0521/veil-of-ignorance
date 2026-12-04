@@ -1,3 +1,4 @@
+import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as gateway from '@/lib/authGateway';
@@ -19,9 +20,9 @@ vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
   }})})
 })}}));
 import { ensureCaptureBlacklistReady, loadFishAccountPreferences, onFishAccountPreferencesConfirmed, persistFishAccountPreference, useFishAccountSettings } from '../useFishAccountSettings';
-import { accountCaptureAllows, setCaptureBlacklistEnabled, FISH_CAPTURE_BLACKLIST_KEY, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
+import { accountCaptureAllows, captureBlacklistMode, FISH_CAPTURE_BLACKLIST_MODE_KEY, setCaptureBlacklistEnabled, FISH_CAPTURE_BLACKLIST_KEY, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
 import { __resetSimStateSyncForTests, hydrateSimState } from '@/lib/simStateSync';
-import { FISH_ACCOUNT_SETTINGS_KEY, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_SETTINGS_KEY, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { readFishCards, readFishCombination } from '@/lib/fish/cards';
 import { readFishLookback, resolveFishCaptureLookback } from '@/lib/fish/lookback';
 import { resetFishAuto } from '@/lib/fish/autoScan';
@@ -271,4 +272,24 @@ it('restores an explicit one-hour override without a fixed snapshot and can resu
   expect(resolveFishCaptureLookback(second.result.current.lookback, schedule)).toBe(1);
   await act(() => second.result.current.saveLookback(1, true));
   expect(resolveFishCaptureLookback(second.result.current.lookback, schedule)).toBe(5/60);
+});
+
+it('restores the saved blacklist switch, default expansion and schedule over a previous device schedule',async()=>{
+  login('capture-settings-A');
+  const owner = 'capture-settings-A';
+  const device = renderHook(()=>useFishAccountSettings());
+  await act(async()=>device.result.current.save({...value,captureScheduleRevision:'new-choice',auto:{mode:'auto',hours:1,intervalMinutes:2}}));
+  await persistFishAccountPreference(owner,FISH_CAPTURE_OPEN_KEY,false);
+  await persistFishAccountPreference(owner,FISH_CAPTURE_BLACKLIST_MODE_KEY,'off');
+  device.unmount();
+  localStorage.clear(); __resetSimStateSyncForTests(); login(owner);
+  localStorage.setItem(getUserPrefix()+'fish-auto-schedule.v1',JSON.stringify({mode:'manual',hours:8,revision:'old-choice'}));
+  expect(await loadFishAccountPreferences(owner)).toBe(true);
+  expect(resetFishAuto()).toMatchObject({mode:'auto',hours:2/60});
+  expect(captureBlacklistMode(getUserPrefix())).toBe('off');
+  expect(localStorage.getItem(getUserPrefix()+FISH_CAPTURE_OPEN_KEY)).toBe('false');
+  login('capture-settings-B');
+  expect(captureBlacklistMode(getUserPrefix())).toBe('default');
+  expect(localStorage.getItem(getUserPrefix()+FISH_CAPTURE_OPEN_KEY)).toBeNull();
+  await expect(persistFishAccountPreference(owner,FISH_CAPTURE_OPEN_KEY,true)).rejects.toThrow('账号已切换');
 });

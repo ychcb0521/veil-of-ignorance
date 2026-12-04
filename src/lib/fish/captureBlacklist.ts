@@ -1,11 +1,13 @@
-import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
+import { readPersistedStateRaw, subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { readFishPreferences, writeFishPreference } from './fishPreferencesDb';
 import { fishBase } from './exchanges';
 
 export const FISH_CAPTURE_BLACKLIST_KEY = 'fish-capture-blacklist.v1';
 
-// Device-local so the user can opt out even while account storage is unavailable.
+export const FISH_CAPTURE_BLACKLIST_MODE_KEY = 'fish-capture-blacklist-mode.v1';
+
+// This device's pre-cloud switch is the fallback until the account has a saved choice.
 const toggleKey = (prefix: string) => 'veil.capture-blacklist.mode.v1:' + prefix;
 const modeEvent = 'veil-capture-blacklist-mode';
 const confirmedMode = new Map<string, string>();
@@ -51,15 +53,18 @@ export function loadCaptureBlacklistMode(prefix: string): Promise<void> {
 }
 
 export function captureBlacklistMode(prefix: string): string {
+  const raw = readPersistedStateRaw(prefix + FISH_CAPTURE_BLACKLIST_MODE_KEY);
+  if (raw !== null) {
+    try { const saved: unknown = JSON.parse(raw); if (typeof saved === 'string' && saved) return saved; } catch { /* Use the last local choice. */ }
+  }
   if (!hasModeDb()) return legacyMode(prefix);
   if (storedModes.has(prefix)) return storedModes.get(prefix) ?? legacyMode(prefix);
   void loadCaptureBlacklistMode(prefix);
   return 'loading';
 }
 
-export async function setCaptureBlacklistEnabled(prefix: string, enabled: boolean) {
+export async function setCaptureBlacklistEnabled(prefix: string, enabled: boolean, mode = enabled ? crypto.randomUUID() : 'off') {
   const key = toggleKey(prefix);
-  const mode = enabled ? crypto.randomUUID() : 'off';
   if (hasModeDb()) {
     watchModeChanges();
     // IndexedDB commits independently of the much smaller localStorage quota.
@@ -75,12 +80,15 @@ export async function setCaptureBlacklistEnabled(prefix: string, enabled: boolea
     localStorage.setItem(key, mode);
   }
   notifyMode();
+  return mode;
 }
 
-export function subscribeCaptureBlacklistMode(update: () => void) {
+export function subscribeCaptureBlacklistMode(update: () => void, prefix = getUserPrefix()) {
+  const unsubscribe = subscribePersistedStateHydration(prefix + FISH_CAPTURE_BLACKLIST_MODE_KEY, update);
   window.addEventListener(modeEvent, update);
   window.addEventListener('storage', update);
   return () => {
+    unsubscribe();
     window.removeEventListener(modeEvent, update);
     window.removeEventListener('storage', update);
   };

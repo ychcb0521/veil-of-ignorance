@@ -1,3 +1,4 @@
+import { readCaptureExclusions } from '@/lib/fish/captureExclusions';
 import * as downloads from '@/lib/downloadTextFile';
 import * as sync from '@/lib/simStateSync';
 import { FISH_HIT_RATE_SETTINGS_KEY, type FishHitRateSettings } from '@/lib/fish/hitRateSettings';
@@ -115,7 +116,8 @@ it('saves and reloads capture templates and runs the original formula after the 
   fireEvent.click(screen.getByRole('button', {name:'开始捕捞'}));
   await waitFor(() => expect(start).toHaveBeenCalled());
   expect(start.mock.calls[0][0].algorithms[0].feature.formula).toBe(formula);
-  expect(start.mock.calls[0][0].exclusions).toMatchObject([expectedExclusion]);
+  expect(start.mock.calls[0][0].exclusions).toBeUndefined();
+  expect(readCaptureExclusions()).toMatchObject([expectedExclusion]);
   const profile = readFishAccountSettings()!;
   const automatic = buildFishScanSettings({cards:profile.cards, defs:defs.list, combination:profile.combination,
     selection:profile.selection,time:'',lookbackHours:profile.lookbackHours});
@@ -239,7 +241,8 @@ it('保存参数提交整套账号配置，重开时忽略本机旧卡片和未�
  expect(screen.getByLabelText('捕捞统计量')).toHaveValue('avg_CBI2');
  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
  await waitFor(()=>expect(start).toHaveBeenCalledWith(expect.objectContaining({algorithm:expect.objectContaining({statistic:'avg_CBI2',threshold:.765})})));
- expect(start.mock.calls[0][0].exclusions).toMatchObject([expectedExclusion]);
+ expect(start.mock.calls[0][0].exclusions).toBeUndefined();
+  expect(readCaptureExclusions()).toMatchObject([expectedExclusion]);
  expect(screen.getByLabelText('算法 2 阈值')).toHaveValue(23);
  expect(screen.getByRole('radio',{name:'并集'})).toHaveAttribute('aria-checked','true');
  push.mockRestore();

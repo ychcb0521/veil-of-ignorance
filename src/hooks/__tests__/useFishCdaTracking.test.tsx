@@ -44,7 +44,7 @@ it('keeps the market timeout visible until the idle audit saves the missing minu
   const monitor = {version:INSTANT_TEMPLATE_MONITOR, templateId:'fixture', name:'fixture',
     plan:freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]))};
   const sample = {id:'sample',source:{id:'signal',symbol:'NIGHTUSDT',timeMs:start,timeLabel:'',fallbackZone:''},
-    readings:[],groups:[],basis:'signal' as const,importedAt:start};
+    readings:{},groups:[],basis:'signal' as const,importedAt:start,enteredAt:start};
   const record:PreEntryRecord = {id:'position', roundId:'round',status:'matched',matchedAt:start,updatedAt:start,
     startTime:start,cursor:start,readings:[],sample};
   const round:PreEntryRound = {id:'round',startedAt:start,updatedAt:start,hours:1,state:'complete',automatic:true,filters:[],instantMonitor:monitor};

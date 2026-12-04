@@ -1,3 +1,4 @@
+import { watchMonitorCatalogs } from '@/lib/fish/monitorCatalogSync';
 import { useUsdtExitAudit } from '@/hooks/useUsdtExitAudit';
 import { registerInstantHoldingCheck } from '@/lib/fish/instantAdmission';
 import {QualityTemplateNamesContext} from './QualityTemplateNamesContext';
@@ -46,6 +47,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   const [screeningRequested, setScreeningRequested] = useState(false);
   // The mining directory owns its archive and reads it on open.
   const state = useFishQuality(owner, input.fish, run, input.library, EMPTY, requested, input.turing, true, screeningRequested);
+  useEffect(() => owner ? watchMonitorCatalogs(owner) : undefined, [owner]);
   const [preferenceAttempt, setPreferenceAttempt] = useState(0);
   const [preferences, setPreferences] = useState<{owner: string; ready: boolean}>();
   useEffect(() => {

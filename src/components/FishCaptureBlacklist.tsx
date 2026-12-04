@@ -1,7 +1,7 @@
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { memo, useImperativeHandle, type Ref, useCallback, useState, useSyncExternalStore } from 'react';
 import { readAccountCaptureBlacklist, persistFishAccountPreference } from '@/hooks/useFishAccountSettings';
-import { captureBlacklistMode, setCaptureBlacklistEnabled, subscribeCaptureBlacklistMode, decodeCaptureBlacklist, FISH_CAPTURE_BLACKLIST_KEY, importBlacklistFile, parseBlacklistText } from '@/lib/fish/captureBlacklist';
+import { captureBlacklistMode, setCaptureBlacklistEnabled, subscribeCaptureBlacklistMode, FISH_CAPTURE_BLACKLIST_MODE_KEY, decodeCaptureBlacklist, FISH_CAPTURE_BLACKLIST_KEY, importBlacklistFile, parseBlacklistText } from '@/lib/fish/captureBlacklist';
 import { notifyPersistedStateHydrated, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
@@ -14,7 +14,8 @@ export interface BlacklistEditor {
 
 export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId, locked, editorRef }: { userId: string | null; locked: boolean; editorRef?: Ref<BlacklistEditor> }) {
   const prefix = getUserPrefix(userId);
-  const mode = useSyncExternalStore(subscribeCaptureBlacklistMode, () => captureBlacklistMode(prefix));
+  const subscribeMode = useCallback((update: () => void) => subscribeCaptureBlacklistMode(update, prefix), [prefix]);
+  const mode = useSyncExternalStore(subscribeMode, () => captureBlacklistMode(prefix));
   const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
   const key = prefix + FISH_CAPTURE_BLACKLIST_KEY;
   const subscribe = useCallback((update: () => void) => {
@@ -83,10 +84,18 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
         <input type="checkbox" checked={pendingEnabled ?? (mode !== 'off')} disabled={pendingEnabled !== null || mode === 'loading'} onChange={async event => {
           const checked = event.currentTarget.checked;
           setPendingEnabled(checked);
-          try { await setCaptureBlacklistEnabled(prefix, checked); setError(''); }
-          catch { setError('本机未能保存黑名单开关，请重试'); }
+          try {
+            if (userId) {
+              const mode = checked ? crypto.randomUUID() : 'off';
+              if (getUserId() !== userId) throw Error('账号已切换，请重新打开设置');
+              const backup = setCaptureBlacklistEnabled(prefix, checked, mode).catch(() => undefined);
+              await persistFishAccountPreference(userId, FISH_CAPTURE_BLACKLIST_MODE_KEY, mode);
+              await backup;
+            } else await setCaptureBlacklistEnabled(prefix, checked);
+            setError('');
+          } catch (cause) { setError(cause instanceof Error ? cause.message : '黑名单开关保存失败，请重试'); }
           finally { setPendingEnabled(null); }
-        }}/>启用本机黑名单过滤
+        }}/>启用黑名单过滤
       </label>
       <FishSettingsHelp label="币种黑名单说明"><p>捕捞、持续挖掘和即时交易接收新信号时，按币种跨交易所排除。可粘贴币名或 USDT 交易对，也可导入 TXT、CSV。多列 CSV 需含币种列。</p></FishSettingsHelp>
     </div>

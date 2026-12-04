@@ -7,3 +7,5 @@ export function mergeQualityPlanCatalogValues(local:unknown,remote:unknown):unkn
  }
  return [...map.values()];
 }
+
+export const monitorCatalogKeys = ['quality_sell_plans_v1', 'quality_plan_templates_v1'] as const;

@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import * as sync from '@/lib/simStateSync';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { FishCaptureBlacklist, type BlacklistEditor } from '../FishCaptureBlacklist';
 import { FISH_CAPTURE_BLACKLIST_KEY, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
 import * as preferences from '@/lib/fish/fishPreferencesDb';
@@ -12,20 +13,23 @@ function Settings({userId, locked}: {userId:string|null; locked:boolean}) {
     <button onClick={() => void ref.current?.prepareSave()?.()}>保存捕捞设置</button></>;
 }
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {localStorage.clear();vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);});
+afterEach(()=>vi.restoreAllMocks());
 
 it('keeps the device switch inside the collapsed editor and preserves the saved list', async () => {
+  localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:'A'}}));
   localStorage.setItem('sim_A_' + FISH_CAPTURE_BLACKLIST_KEY, '["ETH"]');
   const view = render(<Settings userId="A" locked/>);
-  const details = screen.getByLabelText('启用本机黑名单过滤').closest('details');
+  const details = screen.getByLabelText('启用黑名单过滤').closest('details');
   expect(details).not.toBeNull();
   expect(details).not.toHaveAttribute('open');
   expect(details?.querySelector('summary input')).toBeNull();
   fireEvent.click(screen.getByText('币种黑名单'));
-  const toggle = screen.getByRole('checkbox', {name:'启用本机黑名单过滤'});
+  const toggle = screen.getByRole('checkbox', {name:'启用黑名单过滤'});
   expect(toggle).toBeChecked();
   await act(async () => { fireEvent.click(toggle); });
   expect(toggle).not.toBeChecked();
+  expect(sync.pushSimStateImmediately).toHaveBeenCalledWith('A','fish-capture-blacklist-mode.v1','off',expect.anything());
   expect(readCaptureBlacklist('sim_A_')).toEqual([]);
   expect(screen.getByLabelText('黑名单币种')).toHaveValue('ETH');
   view.unmount();
@@ -38,6 +42,7 @@ it('keeps the device switch inside the collapsed editor and preserves the saved 
 
 it('can turn filtering off when localStorage is full and leaves the account list intact', async () => {
   const prefix = 'sim_full_';
+  localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:'full'}}));
   localStorage.setItem(prefix + FISH_CAPTURE_BLACKLIST_KEY, '["ETH"]');
   vi.stubGlobal('indexedDB', {open: vi.fn()});
   vi.stubGlobal('BroadcastChannel', undefined);
@@ -47,7 +52,7 @@ it('can turn filtering off when localStorage is full and leaves the account list
   try {
     render(<Settings userId="full" locked/>);
     fireEvent.click(screen.getByText('币种黑名单'));
-    const toggle = screen.getByRole('checkbox', {name:'启用本机黑名单过滤'});
+    const toggle = screen.getByRole('checkbox', {name:'启用黑名单过滤'});
     await waitFor(() => expect(toggle).toBeEnabled());
     await act(async () => { fireEvent.click(toggle); });
     expect(toggle).not.toBeChecked();

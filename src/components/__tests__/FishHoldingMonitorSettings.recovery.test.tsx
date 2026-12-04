@@ -1,4 +1,4 @@
-import {cleanup,fireEvent,render,screen} from '@testing-library/react';
+import {act,cleanup,fireEvent,render,screen} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {HoldingMonitorSettings} from '../FishHoldingMonitorSettings';
 import {enableQualityComparison} from '@/lib/fish/qualityComparison';
@@ -28,4 +28,20 @@ it('does not rescan historical recovery records for every form keystroke',()=>{
  const reads=records.mock.calls.length;
  for(const value of ['1','1.2','1.25'])fireEvent.change(screen.getByLabelText('卖出算法 1 门槛'),{target:{value}});
  expect(records).toHaveBeenCalledTimes(reads);
+});
+
+it('keeps an explicit account save retryable until the cloud confirms it',async()=>{
+ const settings=enableQualityComparison(newQualityStudy());
+ const state={study:settings,ready:true,setSellPlans:vi.fn(),selectSell:vi.fn(),start:vi.fn()} as unknown as FishQualityState;
+ let reject!: (e:Error)=>void;
+ const confirm=vi.fn().mockImplementationOnce(()=>new Promise((_resolve,r)=>{reject=r;})).mockResolvedValue(undefined);
+ render(<HoldingMonitorSettings state={state} activeId={null} onSelect={()=>{}} done={()=>{}} selectedCount={0} confirmSaved={confirm}/>);
+ fireEvent.change(screen.getByLabelText('卖出算法 1 门槛'),{target:{value:'3.25'}});
+ fireEvent.click(screen.getByRole('button',{name:'保存全部方案'}));
+ expect(screen.getByRole('status')).toHaveTextContent('正在同步');
+ await act(async()=>reject(new Error('云端尚未确认')));
+ await act(async()=>fireEvent.click(screen.getByRole('button',{name:'重试同步'})));
+ expect(confirm).toHaveBeenCalledTimes(2);
+ expect(screen.queryByRole('alert')).toBeNull();
+ expect(state.setSellPlans).toHaveBeenCalledOnce();
 });

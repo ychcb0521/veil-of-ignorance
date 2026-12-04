@@ -279,7 +279,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
         for(const plan of saved){
           const draft=drafts.find(d=>d.id===plan.id);
           const base=draft&&baseOf(draft);
-          if(!base)continue;
+          if(!draft || !base || (draft.label.trim() && draft.label !== draft.original?.label))continue;
           const source=resolver.forPlan(base);
           if(!draft?.fromMonitorTemplate && !(source&&(base.label===source.originalName||base.label===source.name)))continue;
           if(exactTemplateValue(base)===exactTemplateValue(plan))continue;

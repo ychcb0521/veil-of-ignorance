@@ -5,6 +5,7 @@ import type { FishAccountAutoSchedule } from './autoScan';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 
+export const FISH_CAPTURE_OPEN_KEY = 'fish-catching-default.v1';
 export const FISH_CAPTURE_TEMPLATES_KEY = 'fish-capture-templates.v1';
 export const FISH_CAPTURE_EXCLUSIONS_KEY = 'fish-capture-exclusions.v1';
 // One atomic account value: an old page writing legacy local keys cannot erase it.

@@ -1,3 +1,5 @@
+import { supabase } from '@/integrations/supabase/client';
+import { runAccountSyncRequest } from '@/lib/accountSyncTransport';
 import {readFishLibrary} from '@/lib/fish/libraryLoadQueue';
 import { useCallback, useEffect, useState } from 'react';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
@@ -6,15 +8,16 @@ import { hydrateSimState, pushSimStateImmediately } from '@/lib/simStateSync';
 import { FISH_INSTANT_POSITION_KEY } from '@/lib/fish/instantPositionSettings';
 import { FISH_INSTANT_MONITOR_KEY } from '@/lib/fish/instantMonitorSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
-import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, readFishLookbackPreference, saveFishLookback } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick, saveFishDownwardWick, validateFishDownwardWick, type FishDownwardWick } from '@/lib/fish/downwardWick';
 
 import { FishTimeoutError, withFishRequestDeadline } from '@/lib/fish/shared';
-import { loadCaptureBlacklistMode, captureBlacklistMode, captureBlacklistNeedsConfirmation, confirmCaptureBlacklistMode, subscribeCaptureBlacklistMode, FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
+import { loadCaptureBlacklistMode, captureBlacklistMode, captureBlacklistNeedsConfirmation, confirmCaptureBlacklistMode, subscribeCaptureBlacklistMode, FISH_CAPTURE_BLACKLIST_MODE_KEY, FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
 import { FISH_CAPTURE_TURNOVER_KEY, readCaptureTurnoverSettings, validateFishTurnoverSettings, type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 
 export async function persistFishAccountPreference(userId: string, key: string, value: unknown) {
+  if (getUserId() !== userId) throw new Error('设置所属账号已切换，请重新打开设置');
   const storageKey = getUserPrefix(userId) + key;
   const savedLocally = writePersistedStateRaw(storageKey, JSON.stringify(value));
   notifyPersistedStateHydrated(storageKey);
@@ -24,7 +27,7 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   }
 }
 
-const fishPreferenceKeys = [FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
+const fishPreferenceKeys = [FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
 const exclusionsCheckedAt = new Map<string, number>();
 export class CapturePreferenceUnavailable extends Error {}
 export async function ensureCaptureExclusionsReady(owner: string, signal: AbortSignal) {
@@ -49,6 +52,25 @@ export function onFishAccountPreferencesConfirmed(listener: (owner: string) => v
   confirmedReads.add(listener);
   return () => { confirmedReads.delete(listener); };
 }
+// Adopt an explicit switch from a pre-sync device only if this account has no cloud row.
+const seedingModes = new Set<string>();
+async function seedLegacyBlacklistMode(owner: string) {
+  if (seedingModes.has(owner)) return;
+  seedingModes.add(owner);
+  try {
+    const prefix = getUserPrefix(owner);
+    await loadCaptureBlacklistMode(prefix);
+    const current = () => getUserId() === owner && readPersistedStateRaw(prefix + FISH_CAPTURE_BLACKLIST_MODE_KEY) === null;
+    if (!current()) return;
+    const mode = captureBlacklistMode(prefix);
+    if (mode === 'loading' || mode === 'default') return;
+    const response = await runAccountSyncRequest(() => supabase.from('user_sim_state')
+      .upsert({user_id:owner,key:FISH_CAPTURE_BLACKLIST_MODE_KEY,value:mode},
+        {onConflict:'user_id,key',ignoreDuplicates:true}), {current,preference:true});
+    if (response && !response.error && current()) await hydrateSimState(owner,[FISH_CAPTURE_BLACKLIST_MODE_KEY],AbortSignal.timeout(15_000));
+  } finally { seedingModes.delete(owner); }
+}
+
 async function hydrateFishPreferences(owner: string) {
   if (getUserId() !== owner) return false;
   const controller = new AbortController();
@@ -61,6 +83,7 @@ async function hydrateFishPreferences(owner: string) {
     ]);
     if (getUserId() !== owner || (result.status !== 'hydrated' && result.status !== 'empty')) return false;
     exclusionsCheckedAt.set(owner, Date.now());
+    void seedLegacyBlacklistMode(owner).catch(() => undefined);
     for (const listener of confirmedReads) listener(owner);
     return true;
   }

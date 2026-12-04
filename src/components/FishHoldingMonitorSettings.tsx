@@ -242,8 +242,33 @@ export function MonitorTimePicker({ trigger, onChoose, restart = false, running 
   </Popover>;
 }
 
-export function HoldingMonitorSettings({state,activeId,onSelect,done,selectedCount,outsideHint,instant,templateName,templateSource}:{state:FishQualityState;activeId:string|null;onSelect:(id:string)=>void;done:()=>void;selectedCount:number;outsideHint?:ReactNode;instant?:boolean;templateName?:QualityTemplateName;templateSource?:FishQualityStudy}) {
+export function HoldingMonitorSettings({state,activeId,onSelect,done,selectedCount,outsideHint,instant,templateName,templateSource,confirmSaved}:{state:FishQualityState;activeId:string|null;onSelect:(id:string)=>void;done:()=>void;selectedCount:number;outsideHint?:ReactNode;instant?:boolean;templateName?:QualityTemplateName;templateSource?:FishQualityStudy;confirmSaved?:()=>Promise<void>}) {
   const imageCapture=useSettingsImageCapture();
+  const [confirming,setConfirming] = useState(false);
+  const [syncError,setSyncError] = useState('');
+  const account = useRef(state.account);
+  account.current = state.account;
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current=true; return () => { mounted.current=false; }; }, []);
+  const confirmation = useRef<Promise<boolean>>();
+  const syncSaved = async () => {
+    if (!confirmSaved) return true;
+    const owner = state.account;
+    setConfirming(true);
+    setSyncError('');
+    try {
+      await confirmSaved();
+      return mounted.current && account.current === owner;
+    } catch (error) {
+      if (mounted.current && account.current === owner) setSyncError(error instanceof Error ? error.message : '方案已暂存，云端同步待重试');
+      return false;
+    } finally {
+      if (mounted.current) setConfirming(false);
+    }
+  };
+  const finishSave = async (save:()=>boolean, complete=done) => {
+    if (!confirming && save() && (!confirmSaved || await confirmation.current)) complete();
+  };
   const settingsStudy=!instant&&state.monitorSettings?state.monitorSettings.study:state.study;
   const settingsReady=!instant&&state.monitorSettings?state.monitorSettings.ready:state.ready;
   const definitions=useFeatureDefinitions(),plans=settingsStudy.sellPlans??EMPTY_PLANS;
@@ -304,9 +329,11 @@ export function HoldingMonitorSettings({state,activeId,onSelect,done,selectedCou
     <p className="text-muted-foreground">已保存的方案读取完成后即可编辑，历史记录继续后台恢复。{recoverablePlans?.length? `已找到 ${recoverablePlans.length} 套保存记录。`:''}</p>
     {state.error&&state.retryStudyLoad&&<button type="button" className={button} onClick={state.retryStudyLoad}>重试加载</button>}
   </div>;
-  return <>
+  return <fieldset disabled={confirming} className="min-w-0">
+  {confirming && <p role="status" className="text-xs text-muted-foreground">正在同步持仓监测方案…</p>}
+  {syncError && <p role="alert" className="text-xs text-destructive">{syncError} <button type="button" className="underline" onClick={()=>void syncSaved()}>重试同步</button></p>}
   {!instant&&!state.ready&&<p role="status" className="mb-2 text-[10.5px] text-muted-foreground">已保存方案可先编辑；历史记录仍在恢复，完成后可开始监测。</p>}
-  <FishQualitySellPlansEditor plans={plans} ready={settingsReady} singlePlan={instant} templateName={templateName} onSave={next => { state.setSellPlans(next); setEntryDrafts({}); if (!instant) setPositions({}); }} onSelectPlan={choosePlan} recoverablePlans={recoverablePlans} templates={templates} onCopyPlan={(source,copy)=>{
+  <FishQualitySellPlansEditor plans={plans} ready={settingsReady} singlePlan={instant} templateName={templateName} onSave={next => { state.setSellPlans(next); if (confirmSaved) confirmation.current = syncSaved(); setEntryDrafts({}); if (!instant) setPositions({}); }} onSelectPlan={choosePlan} recoverablePlans={recoverablePlans} templates={templates} onCopyPlan={(source,copy)=>{
     if(entryDrafts[source.id])setEntryDrafts(current=>({...current,[copy.id]:structuredClone(entryDrafts[source.id])}));
     const position = positions[source.id];
     if (position) setPositions(current => ({ ...current, [copy.id]: { ...position } }));
@@ -352,20 +379,20 @@ export function HoldingMonitorSettings({state,activeId,onSelect,done,selectedCou
       {active&&isLegacyQualityPlan(active)?<div className="space-y-3" data-testid="quality-monitor-legacy" data-plan-id={active.id}>
         <p className="text-xs font-medium">持仓监测 · {planName(active)}</p>
         <FishQualityMonitorSettingsView plan={active} holdingOnly/>
-        <div className="sticky bottom-0 -mx-4 flex flex-wrap justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5"><SettingsImageButton/><button type="button" disabled={!settingsReady} onClick={()=>{if(view.save())done();}} className="h-7 rounded-md bg-primary px-2.5 text-[11px] text-primary-foreground disabled:opacity-40">{`保存全部 ${view.plans.length} 套方案`}</button></div>
+        <div className="sticky bottom-0 -mx-4 flex flex-wrap justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5"><SettingsImageButton/><button type="button" disabled={!settingsReady} onClick={()=>void finishSave(view.save)} className="h-7 rounded-md bg-primary px-2.5 text-[11px] text-primary-foreground disabled:opacity-40">{`保存全部 ${view.plans.length} 套方案`}</button></div>
         {view.error&&<p role="alert" className="text-[11px] text-destructive">{view.error}</p>}
       </div>:active?.router?<div className="contents" data-testid="quality-monitor-router-settings">
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5">
           {view.error&&<p role="alert" className="w-full text-[11px] text-destructive">{view.error}</p>}
           <span className="mr-auto text-[10.5px] text-muted-foreground">{view.dirty?'方案尚未保存':'当前方案已保存'} · 本轮已勾选 {selectedCount} 条{outsideHint&&<> · {outsideHint}</>}</span>
           <SettingsImageButton/>
-          <button type="button" disabled={!settingsReady} onClick={()=>{if(view.save())done();}} className="h-7 rounded-md border border-primary/30 px-2.5 text-[11px] text-primary disabled:opacity-40">保存方案</button>
-          {!instant && <MonitorTimePicker onChoose={basis => { if (view.save()) { done(); void state.start(false, undefined, false, basis); } }}
+          <button type="button" disabled={!settingsReady} onClick={()=>void finishSave(view.save)} className="h-7 rounded-md border border-primary/30 px-2.5 text-[11px] text-primary disabled:opacity-40">保存方案</button>
+          {!instant && <MonitorTimePicker onChoose={basis => void finishSave(view.save, () => { done(); void state.start(false, undefined, false, basis); })}
             trigger={<button type="button" disabled={!state.ready || !selectedCount} title={selectedCount ? '选择起点后保存方案并开始监测' : '请先在组合表中勾选本轮要监测的信号'} className="h-7 rounded-md bg-primary px-2.5 text-[11px] text-primary-foreground disabled:opacity-40">保存并开始监测</button>}/> }
         </div>
       </div>:active?<HoldingMonitorEditor key={active.id} ready={settingsReady} plan={active} displayName={planName(active)} draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}
-        allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))} count={view.plans.length} error={view.error} save={()=>{if(view.save())done();}}/>:<p className="pb-3 text-[11px] text-muted-foreground">暂无监测方案；新增上方算法后即可设置加仓条件。<SettingsImageButton className="ml-2"/></p>}
+        allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))} count={view.plans.length} error={view.error} save={()=>void finishSave(view.save)}/>:<p className="pb-3 text-[11px] text-muted-foreground">暂无监测方案；新增上方算法后即可设置加仓条件。<SettingsImageButton className="ml-2"/></p>}
       {imageCapture&&<div hidden data-settings-image-include="">{view.plans.filter(p=>p.id!==active?.id&&!p.router).map(p=><div key={p.id}><h3>持仓监测 · {planName(p)}</h3>{isLegacyQualityPlan(p)?<FishQualityMonitorSettingsView plan={p} holdingOnly/>:<HoldingMonitorEditor ready={false} plan={p} displayName={planName(p)} draft={forPlan(p)} setDraft={()=>{}} save={()=>{}} error="" allDirty={false} count={view.plans.length} hideSave/>}</div>)}</div>}
     </>;
-  }}/></>;
+  }}/></fieldset>;
 }

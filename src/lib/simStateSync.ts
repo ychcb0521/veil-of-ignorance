@@ -1,5 +1,5 @@
 import { readHistoryAwareStorage } from './tradeHistoryStorage';
-import {mergeQualityPlanCatalogValues} from './qualityPlanCatalogMerge';
+import {mergeQualityPlanCatalogValues, monitorCatalogKeys} from './qualityPlanCatalogMerge';
 /**
  * 模拟交易引擎状态的云端同步层。
  *
@@ -24,14 +24,14 @@ import { mergeReplayTimelineRegistries, pruneReplayTimelineRegistry, REPLAY_TIME
 import { mergeFishLists, mergeFishTombstones, normalizeFishTombstones } from '@/lib/fish/tombstones';
 import { mergeMiningStates, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY } from '@/lib/fish/miningState';
 import { ACCOUNT_BLOB_PREFIX } from '@/lib/accountBlobSync';
-import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY } from '@/lib/fish/accountSettings';
+import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_TEMPLATES_KEY } from '@/lib/fish/accountSettings';
 import { FISH_INSTANT_POSITION_KEY } from '@/lib/fish/instantPositionSettings';
 import { FISH_INSTANT_MONITOR_KEY } from '@/lib/fish/instantMonitorSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY } from '@/lib/fish/downwardWick';
 import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
-import { FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
+import { FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY } from '@/lib/fish/captureBlacklist';
 import { FISH_CAPTURE_TURNOVER_KEY } from '@/lib/fish/turnoverSettings';
 import {
   clearPersistedStateMemoryForTests,
@@ -49,7 +49,7 @@ import {
  *                            旧版本落过盘的本地 / 云端条目一律不推、不水化、不回填。
  *   fish-*-lease.v1          渔的自动捕捞 / 持续挖掘只在本机多个标签页之间抢的租约，同步到别的设备只会误挡几分钟。
  */
-const EXCLUDED_KEYS = new Set(['price_map', 'symbol_settlement_mode', 'fish-mining-lease.v1', 'fish-auto-lease.v1']);
+const EXCLUDED_KEYS = new Set(['price_map', 'symbol_settlement_mode', 'fish-mining-lease.v1', 'fish-auto-lease.v1', 'fish-auto.v1', 'fish-auto-schedule.v1']);
 
 /**
  * 水化时**按内容合并**、不按「谁更新谁覆盖」的键。
@@ -202,6 +202,8 @@ const generation = new Map<string, number>();
  * 包括防抖、进行中与失败重试窗口；按账号隔离，成功也只解除同一代的保护。
  */
 const unsyncedGeneration = new Map<string, number>();
+const failedWrites = new Set<string>();
+export const simStateWriteFailed = (owner: string,key: string) => failedWrites.has(genKey(owner,key));
 const acknowledged = new Map<string, { raw: string; at: number }>();
 /**
  * 版本号必须按 **(用户, 键)** 记，不能只按键。
@@ -242,6 +244,42 @@ export function logicalKeyOf(fullKey: string, userId: string): string | null {
 /** 单键负载超过这个大小就告警：成交历史累积到一定量后可能触到请求体上限。 */
 const LARGE_PAYLOAD_WARN_BYTES = 4 * 1024 * 1024;
 
+const accountCatalogKeys = new Set<string>([...monitorCatalogKeys, FISH_CAPTURE_TEMPLATES_KEY]);
+const catalogById = (a: {id: string}, b: {id: string}) => a.id.localeCompare(b.id);
+function sameCatalog(left: unknown[], right: unknown[]) {
+  return sameJsonContent(JSON.stringify([...left].sort(catalogById)), JSON.stringify([...right].sort(catalogById)));
+}
+
+function validCatalog(value: unknown): value is unknown[] {
+  return Array.isArray(value) && value.every(entry => entry && typeof entry.id === 'string' && Number.isFinite(entry.updatedAt));
+}
+
+// A stale device can add, edit or delete an individual plan without replacing another device's plans.
+async function syncAccountCatalog(owner: string, key: string, submitted: unknown, current: () => boolean) {
+  if (!validCatalog(submitted)) throw Error('本机方案目录格式异常');
+  const table = () => supabase.from('user_sim_state');
+  const options = { current, preference:true };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const read = await runAccountSyncRequest(() => table().select('value,updated_at').eq('user_id',owner).eq('key',key).maybeSingle(), options);
+    if (!read || read.error) return read;
+    const row = read.data;
+    if (row && !validCatalog(row.value)) throw Error('云端方案目录格式异常');
+    const merged = mergeQualityPlanCatalogValues(submitted, row?.value);
+    if (row && sameCatalog(merged, row.value as unknown[])) return {error:null, data:row};
+    const stamp = new Date(Math.max(Date.now(), row ? Date.parse(row.updated_at) + 1 : 0)).toISOString();
+    const payload = { value:merged as import('@/integrations/supabase/types').Json, updated_at:stamp };
+    const saved = await runAccountSyncRequest(() => {
+      const write = row ? table().update(payload).eq('user_id',owner).eq('key',key).eq('updated_at', row.updated_at)
+        : table().upsert({user_id:owner,key,...payload},{onConflict:'user_id,key',ignoreDuplicates:true});
+      return write.select('updated_at').maybeSingle();
+    }, {...options,bytes:JSON.stringify(merged).length * 3});
+    if (!saved || saved.error) return saved;
+    if (saved.data) return {error:null, data:{value:merged, updated_at:saved.data.updated_at}};
+    // The row changed after the read, including simultaneous first inserts. Merge again.
+  }
+  throw Error('另一台设备正在更新方案，稍后继续同步');
+}
+
 async function pushNow(userId: string, key: string, value: unknown, gen: number, retry = true, options: ImmediatePushOptions = {}): Promise<void> {
   const retryOnce = () => new Promise<void>(resolve => {
     setTimeout(() => {
@@ -252,7 +290,7 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
   // 已经被更新的版本取代 → 这一笔（含它的重试）整个作废，绝不把旧值写上云。
   if ((generation.get(genKey(userId, key)) ?? 0) !== gen) return;
   try {
-    const valueJson = JSON.stringify(value);
+    let valueJson = JSON.stringify(value);
     const approxBytes = valueJson?.length ?? 0;
     if (approxBytes > LARGE_PAYLOAD_WARN_BYTES) {
       console.warn(
@@ -265,8 +303,8 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
     // 「本地更新的操作不会被回滚」那道护栏就从来不会生效。
     const gk = genKey(userId, key);
     const previous = acknowledged.get(gk);
-    const confirmCaptureSettings = options.preference && (key === FISH_CAPTURE_EXCLUSIONS_KEY || key === FISH_ACCOUNT_SETTINGS_KEY);
-    if (!confirmCaptureSettings && previous && previous.raw === valueJson) {
+    const confirmCaptureSettings = options.preference && [FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, FISH_CAPTURE_OPEN_KEY, FISH_INSTANT_MONITOR_KEY].includes(key);
+    if (!confirmCaptureSettings && !accountCatalogKeys.has(key) && previous && previous.raw === valueJson) {
       if (unsyncedGeneration.get(gk) === gen) {
         markPersistedStateSynced(storageKeyFor(key, userId), valueJson, previous.at);
         unsyncedGeneration.delete(gk);
@@ -274,7 +312,9 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
       return;
     }
     let updatedAt = '';
-    const result = await runAccountSyncRequest<{error:{code?:string; message:string} | null; data?:unknown}>(() => {
+    const current = () => !tableMissing && generation.get(gk) === gen;
+    const catalog = accountCatalogKeys.has(key);
+    const result = catalog ? await syncAccountCatalog(userId,key,value,current) : await runAccountSyncRequest<{error:{code?:string; message:string} | null; data?:unknown}>(() => {
       updatedAt = new Date().toISOString();
       const write = supabase
       .from('user_sim_state' as never)
@@ -298,6 +338,17 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
       current: () => !tableMissing && generation.get(gk) === gen,
     });
     if (!result) return;
+    if (catalog && !result.error && result.data && current()) {
+      const synced = result.data as {value:unknown[]; updated_at:string};
+      updatedAt = synced.updated_at;
+      const fullKey = storageKeyFor(key,userId);
+      const local = readPersistedStateRaw(fullKey);
+      if (local && sameJsonContent(local,valueJson) && !sameCatalog(value as unknown[],synced.value)) {
+        valueJson = JSON.stringify(synced.value);
+        writePersistedStateRaw(fullKey,valueJson,{source:'remote',updatedAt:Date.parse(updatedAt)});
+        notifyPersistedStateHydrated(fullKey);
+      }
+    }
     const row = result.data as {key?: string; value?: unknown} | null;
     const error = result.error ?? (confirmCaptureSettings && (row?.key !== key || !sameJsonContent(valueJson, JSON.stringify(row.value) ?? ''))
       ? {message:'云端返回的捕捞设置与提交内容不一致'} : null);
@@ -330,6 +381,8 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
     } else {
       console.warn('[simStateSync] 推送异常：', e);
     }
+  } finally {
+    if (!retry && unsyncedGeneration.get(genKey(userId,key)) === gen) failedWrites.add(genKey(userId,key));
   }
 }
 
@@ -379,6 +432,7 @@ export function queueSimStatePush(userId: string, key: string, value: unknown, s
   const gen = (generation.get(gk) ?? 0) + 1;
   generation.set(gk, gen);
   unsyncedGeneration.set(gk, gen);
+  failedWrites.delete(gk);
   // 先按入队时刻记一次，保证「写了但还没推上去」的本地值也受护栏保护；
   // 推送成功后会再对齐到那一行真正的 updated_at（writeShadowTs 只进不退）。
   try {
@@ -424,7 +478,7 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
   for (const key of acknowledged.keys()) if (key.startsWith(`${userId}\u0000`) && (!keys || keys.includes(key.slice(userId.length + 1)))) acknowledged.delete(key);
   // Saved account preferences use the server row as authority, independent of device clock skew.
   const preferenceGenerations = new Map(
-    [FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_EXCLUSIONS_KEY].map(key => {
+    [FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_EXCLUSIONS_KEY].map(key => {
       const id = genKey(userId, key);
       return [key, { generation:generation.get(id) ?? 0, pending:unsyncedGeneration.has(id) }] as const;
     }),
@@ -486,12 +540,14 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
           let localValue: unknown = null;
           try { localValue = JSON.parse(localRaw); } catch { /* 坏的本地值按空登记表处理 */ }
           const merged = sharedFish ? merge(localValue, row.value, !unsyncedGeneration.has(genKey(userId,row.key))) : merge(localValue, row.value);
-          const mergedJson = JSON.stringify(merged);
+          const mergedJson = accountCatalogKeys.has(row.key) && localRaw && Array.isArray(localValue) && Array.isArray(merged) && sameCatalog(localValue,merged)
+            ? localRaw : JSON.stringify(merged);
           // Fish table order and JSONB object property order carry no edits.
           // Ignore these differences so two open devices cannot echo the same library forever.
           const sameRemote = row.key === 'fish_signals_v1' && Array.isArray(merged) && Array.isArray(row.value)
             ? sameJsonContent(JSON.stringify([...merged].sort(byFishId)), JSON.stringify([...row.value].sort(byFishId)))
-            : row.key === 'fish_deleted_v1' ? sameJsonContent(mergedJson, JSON.stringify(row.value)) : mergedJson === JSON.stringify(row.value);
+            : row.key === 'fish_deleted_v1' ? sameJsonContent(mergedJson, JSON.stringify(row.value)) : accountCatalogKeys.has(row.key) && Array.isArray(merged) && Array.isArray(row.value)
+            ? sameCatalog(merged,row.value) : mergedJson === JSON.stringify(row.value);
           const needsPush = !sameRemote
             || (mergedJson !== localRaw && unsyncedGeneration.has(genKey(userId, row.key)));
           if (mergedJson !== localRaw) {
@@ -596,6 +652,7 @@ export function __resetSimStateSyncForTests(): void {
   pending.clear();
   generation.clear();
   unsyncedGeneration.clear();
+  failedWrites.clear();
   acknowledged.clear();
   __resetAccountSyncTransportForTests();
   clearPersistedStateMemoryForTests();

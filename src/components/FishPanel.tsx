@@ -1,7 +1,7 @@
 import { parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
-import { useFishAccountSettings } from '@/hooks/useFishAccountSettings';
-import { FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettings, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { persistFishAccountPreference, useFishAccountSettings } from '@/hooks/useFishAccountSettings';
+import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettings, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { stableEntryJson } from '@/lib/fish/preEntryThreeStage';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
@@ -12,7 +12,7 @@ import { downloadFishCabin } from '@/lib/fish/export';
 import { groupFishCabin } from '@/lib/fish/cabinRows';
 import { toast } from 'sonner';
 import { fishWickDuration, readFishDownwardWick, readLegacyFishDownwardWick } from '@/lib/fish/downwardWick';
-import {notifyPersistedStateHydrated,readPersistedStateRaw,writePersistedStateRaw} from '@/lib/persistedStateStorage';
+import {subscribePersistedStateHydration,notifyPersistedStateHydrated,readPersistedStateRaw,writePersistedStateRaw} from '@/lib/persistedStateStorage';
 import {FishAlgorithmCard,FishCheck,RECORDED_RANGES,type FishCard} from './FishAlgorithmCard';
 import {getUserId,getUserPrefix} from '@/lib/userStoragePrefix';
 import {useFishDeviceRole} from '@/lib/fish/deviceRoles';
@@ -24,6 +24,7 @@ import { FISH_MAX_ALGORITHMS, formatTurnoverWan } from '@/lib/fish/shared';
 import { readCaptureTurnoverSettings, validateFishTurnoverSettings, type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 import { fishAutoAccountSchedule, fishIntervalMinutes, parseFishIntervalMinutes } from '@/lib/fish/autoScan';
 import type {FishAutoScan} from '@/hooks/useFishAutoScan';
+import { fishEmailAlgorithm } from '@/lib/fish/notify';
 import type {FishNotify} from '@/hooks/useFishNotify';
 import {FishNotifySettings} from './FishNotifySettings';
 import {readFishPreference,saveFishPreference,withFishDefaultThreshold,type FishPreference} from '@/lib/fish/preferences';
@@ -104,11 +105,11 @@ export interface FishPanelProps {
 export {FISH_DEFAULT_ALGORITHMS};
 const cleanPreference=(p:FishPreference):FishPreference=>({...p,constraints:[]});
 const OPEN_KEY = 'veil.fish.open';
-const catchingDefaultKey = () => `${getUserPrefix()}fish-catching-default.v1`;
+const catchingDefaultKey = () => getUserPrefix() + FISH_CAPTURE_OPEN_KEY;
 type FishOpen = { settings: boolean; catching: boolean; cabin: boolean; algorithms: boolean };
 function readCatchingDefault() {
   try {
-    const saved = localStorage.getItem(catchingDefaultKey());
+    const saved = readPersistedStateRaw(catchingDefaultKey());
     return saved === null ? FISH_PANEL_DEFAULTS.catching : saved === 'true';
   } catch { return FISH_PANEL_DEFAULTS.catching; }
 }
@@ -133,6 +134,15 @@ export function FishPanel(p: FishPanelProps) {
   });
 
   const userId = getUserId(), owner = getUserPrefix();
+  const openDefaultKey = owner + FISH_CAPTURE_OPEN_KEY;
+  useEffect(() => {
+    const refresh = () => setOpenState(readOpen());
+    const onStorage = (event: StorageEvent) => { if (event.key === openDefaultKey) refresh(); };
+    const unsubscribe = subscribePersistedStateHydration(openDefaultKey, refresh);
+    window.addEventListener('storage', onStorage);
+    refresh();
+    return () => { unsubscribe(); window.removeEventListener('storage', onStorage); };
+  }, [openDefaultKey]);
   const captureDevice = useFishDeviceRole(userId,'capture');
   const jumpQuality = (source: TradeSignal) => p.onJumpQuality ? p.onJumpQuality(source) : p.onJump(source.id);
   const canJumpQuality = (source: TradeSignal) => (!p.jumpingSignalId || p.qualityJumpPending && p.jumpingSignalId !== source.id) && !!signalChartSymbol(source)
@@ -217,6 +227,9 @@ export function FishPanel(p: FishPanelProps) {
     return {plans,error:error||(!plans.length?'请启用至少一个算法':'')};
   },[currentCards,defs,compiled]);
   const pool=useMemo(()=>currentCards.flatMap(c=>{try{const d=captureCardDefinition(c,defs.find(d=>d.id===c.featureId));if(!d)return [];const plan=compileFishPreference(d,c.pref);return plan.unavailable?[]:[plan];}catch{return [];}}),[currentCards,defs]);
+  const emailAlgorithms = useMemo(() => pool.flatMap(plan => fishEmailAlgorithm({
+    featureId:plan.def.id, featureShort:plan.def.short, statistic:plan.statisticName,
+  }) ?? []), [pool]);
   const selectionKeys=multiple.plans.map(fishSelectionKey),selectionSignature=JSON.stringify(selectionKeys);
   const [staleRound,setStaleRound]=useState(false);
   // 只有用户自己改了勾选 / 合并方式 / 阈值才重新合并本轮结果；刚出现一轮（扫完或刷新后恢复）时不动它——
@@ -266,6 +279,9 @@ export function FishPanel(p: FishPanelProps) {
       if (multiple.error) throw new Error(multiple.error);
       if (!p.selection.exchanges.length) throw new Error('请至少选择一家交易所');
       const profile = parameterDraft();
+      if (profile.auto) {
+        profile.captureScheduleRevision = crypto.randomUUID();
+      }
       const wick = fields.wick && parseWickDraft(fields.wick);
       const nextTurnover = fields.turnover && validateFishTurnoverSettings(fields.turnover);
       const exclusions = fields.exclusions && validateCaptureExclusions(parseIndicatorVetoRows(fields.exclusions));
@@ -280,6 +296,7 @@ export function FishPanel(p: FishPanelProps) {
       if (wick) writes.push(saveDownwardWick(wick));
       if (nextTurnover) writes.push(saveTurnover(nextTurnover));
       if (exclusions) writes.push(saveCaptureExclusions(userId, exclusions));
+      if (opening?.owner === owner && userId) writes.push(persistFishAccountPreference(userId, FISH_CAPTURE_OPEN_KEY, opening.value));
       if (saveProfile) writes.push(saveProfile());
       const results = await Promise.allSettled(writes);
       const failure = results.find(result => result.status === 'rejected');
@@ -291,12 +308,12 @@ export function FishPanel(p: FishPanelProps) {
         notifyPersistedStateHydrated(key);
       }
       if (opening?.owner === owner) {
-        localStorage.setItem(catchingDefaultKey(), String(opening.value));
+        if (!userId && !writePersistedStateRaw(openDefaultKey, String(opening.value))) throw Error('本机未能保存默认展开设置');
         setOpening(undefined);
       }
       if (exclusions) rememberSubmittedExclusions(owner);
       setEdited(current => current === edited ? {scope:draftScope, fields:{}} : current);
-      toast.success(userId ? '捕捞设置已保存' : '捕捞设置已保存到本机');
+      toast.success(userId ? '捕捞设置已同步到账号' : '捕捞设置已保存到本机');
     } catch (cause) { setSaveError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setSavingParameters(false); }
   };
@@ -628,7 +645,7 @@ export function FishPanel(p: FishPanelProps) {
         <div className="pt-2"><FishCaptureOpenSettings value={opening?.owner === owner ? opening.value : readCatchingDefault()} onChange={value => setOpening({owner,value})}/></div>
       </FishCaptureSettingsSection>
       {p.notify && <FishCaptureSettingsSection title="邮件提醒">
-        <div className="pt-2"><FishNotifySettings notify={p.notify}/></div>
+        <div className="pt-2"><FishNotifySettings notify={p.notify} algorithms={emailAlgorithms}/></div>
       </FishCaptureSettingsSection>}
       </fieldset>
     </section>

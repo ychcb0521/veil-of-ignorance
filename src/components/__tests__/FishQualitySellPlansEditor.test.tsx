@@ -11,7 +11,7 @@ import { freezeQualityPlan } from '@/lib/fish/qualityPlanVersions';
 import { QualityTemplateNamesContext } from '@/contexts/QualityTemplateNamesContext';
 import { qualityTemplateNames } from '@/lib/fish/qualityTemplateNames';
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
-it('creates independently named template combinations, edits and saves them, and retains names after reopening',()=>{
+it('keeps the source name on new template combinations and persists independent names after edits',()=>{
  const now=Date.parse('2026-11-19T09:00:00+08:00');vi.spyOn(Date,'now').mockReturnValue(now);
  const plan=freezeQualityPlan({...initial()[0],label:'原始模板'}),before=structuredClone(plan);
  const template={id:'source-template',name:plan.label,plan,savedAt:now,updatedAt:now};
@@ -26,36 +26,38 @@ it('creates independently named template combinations, edits and saves them, and
    fireEvent.click(screen.getByRole('button',{name:/从模板新建/}));
    fireEvent.click(screen.getByRole('button',{name:'用模板 监测_20261119_A 新建方案'}));
  }
- expect(screen.getByLabelText('卖出算法 2 名称')).toHaveValue('监测_20261119_B');
- expect(screen.getByLabelText('卖出算法 3 名称')).toHaveValue('监测_20261119_C');
- expect(screen.getByTestId('draft-names')).toHaveTextContent('监测_20261119_A|监测_20261119_B|监测_20261119_C');
+ expect(screen.getByLabelText('卖出算法 2 名称')).toHaveValue('监测_20261119_A');
+ expect(screen.getByLabelText('卖出算法 3 名称')).toHaveValue('监测_20261119_A');
+ expect(screen.getByTestId('draft-names')).toHaveTextContent('监测_20261119_A|监测_20261119_A|监测_20261119_A');
  fireEvent.change(screen.getByLabelText('卖出算法 2 名称'),{target:{value:'我的独立组合'}});
  fireEvent.change(screen.getByLabelText('卖出算法 3 门槛'),{target:{value:'.37'}});
  fireEvent.click(screen.getByRole('button',{name:'保存全部方案'}));
  const saved:QualityGroup[]=save.mock.calls.at(-1)![0];
  expect(saved).toHaveLength(3);expect(new Set(saved.map(p=>p.id)).size).toBe(3);
- expect(saved[0]).toEqual(before);expect(saved[1].label).toBe('我的独立组合');expect(saved[2].label).toBe('监测_20261119_C');
+ expect(saved[0]).toEqual(before);expect(saved[1].label).toBe('我的独立组合');expect(saved[2].label).toBe('监测_20261119_B');
  expect(saved[2].rule!.threshold).toBe(.37);expect(plan).toEqual(before);
  expect(actions.save).not.toHaveBeenCalled();expect(actions.remove).not.toHaveBeenCalled();
  view.unmount();render(draw(saved));
  expect(screen.getByLabelText('卖出算法 2 名称')).toHaveValue('我的独立组合');
- expect(screen.getByLabelText('卖出算法 3 名称')).toHaveValue('监测_20261119_C');
+ expect(screen.getByLabelText('卖出算法 3 名称')).toHaveValue('监测_20261119_B');
  expect(select).toHaveBeenCalledWith(saved[2].id);
 });
-it('shows the same template name in the editor and monitor detail without saving the alias to the plan',()=>{
+it('displays the template alias until settings change and names only the edited plan',()=>{
  const plan={...initial()[0],label:'20261114-3A'},savedAt=Date.parse('2026-11-14T08:00:00+08:00'),save=vi.fn();
  const resolver=qualityTemplateNames({planTemplates:[{id:'t',name:plan.label,plan,savedAt,updatedAt:savedAt}]});
  render(<QualityTemplateNamesContext.Provider value={{resolver}}>
    <FishQualitySellPlansEditor plans={[plan]} ready onSave={save}
      renderHolding={view=><span data-testid="fixture-monitor-name">{view.displayName(view.plans[0])}</span>}/>
  </QualityTemplateNamesContext.Provider>);
+ vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-11-19T09:00:00+08:00'));
  const name=screen.getByLabelText('卖出算法 1 名称');
  expect(name).toHaveValue('监测_20261114_A');
  expect(screen.getByTestId('fixture-monitor-name')).toHaveTextContent('监测_20261114_A');
  expect(screen.getByText('原名：20261114-3A')).toBeVisible();
  fireEvent.change(screen.getByLabelText('卖出算法 1 门槛'),{target:{value:'0.31'}});
  fireEvent.click(screen.getByRole('button',{name:'保存全部方案'}));
- expect(save.mock.calls[0][0][0].label).toBe('20261114-3A');
+ expect(save.mock.calls[0][0][0]).toMatchObject({ label:'监测_20261119_A', rule:{threshold:.31} });
+ expect(plan.label).toBe('20261114-3A');
  fireEvent.change(name,{target:{value:'我修改的方案名'}});
  expect(screen.getByTestId('fixture-monitor-name')).toHaveTextContent('我修改的方案名');
 });
