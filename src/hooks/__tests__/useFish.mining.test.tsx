@@ -2,9 +2,11 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { FISH_CAPTURE_BLACKLIST_KEY } from '@/lib/fish/captureBlacklist';
+const blacklistRead = vi.hoisted(() => vi.fn(async (_owner: string) => {}));
 vi.mock('@/hooks/useFishAccountSettings', async original => ({
   ...await original<typeof import('@/hooks/useFishAccountSettings')>(),
   ensureCaptureBlacklistReady: async (owner: string) => {
+    await blacklistRead(owner);
     const key = 'sim_' + owner + '_fish-capture-blacklist.v1';
     if (localStorage.getItem(key) === null) localStorage.setItem(key, '[]');
   },
@@ -25,7 +27,7 @@ vi.mock('@/lib/fishScanner', async original => {
       this.running = true; calls.push({ anchorMs: o.anchorMs, aborted: () => o.signal.aborted, checkpoint: o.checkpoint, blockedBases: o.blockedBases });
       try {
         await new Promise<void>(resolve => { const t = setTimeout(resolve, o.anchorMs ? 10_000 : 10); o.signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }); });
-        if (!o.signal.aborted) o.onSignal({ id: 'x', symbol: 'XUSDT', timeMs: 1, timeLabel: '', fallbackZone: '', fish: { cutoffMs: 2, threshold: 1, average: 1, cbi2: 1, startAverage: 1, previousAverage: 0 } });
+        if (!o.signal.aborted && (!o.allowHit || await o.allowHit({symbol:'XUSDT', exchange:'binance', base:'X'}, o.signal))) o.onSignal({ id: 'x', symbol: 'XUSDT', timeMs: 1, timeLabel: '', fallbackZone: '', fish: { cutoffMs: 2, threshold: 1, average: 1, cbi2: 1, startAverage: 1, previousAverage: 0 } });
         return { ...real.initialFishProgress(), status: o.signal.aborted ? 'aborted' : 'complete' };
       } finally { this.running = false; }
     }
@@ -34,7 +36,7 @@ vi.mock('@/lib/fishScanner', async original => {
 });
 const { useFish } = await import('@/hooks/useFish');
 const { archiveExpiredFreshFish } = await import('@/hooks/useFish');
-beforeEach(() => { localStorage.clear(); calls.length = 0; hydrate.mockClear(); vi.useRealTimers(); });
+beforeEach(() => { localStorage.clear(); calls.length = 0; blacklistRead.mockReset(); hydrate.mockClear(); vi.useRealTimers(); });
 
 it('moves only expired fresh signals into the cabin on a timed sweep', () => {
   const now = Date.UTC(2026, 11, 4);
@@ -83,14 +85,58 @@ it('cancels during the account retry delay without scanning or issuing another r
   expect(hydrate).toHaveBeenCalledTimes(1);
 });
 
-it('manual and scheduled capture read the current account blacklist for each round', async () => {
-  const { result } = renderHook(() => useFish(undefined));
-  const key = 'sim_anon_' + FISH_CAPTURE_BLACKLIST_KEY;
-  localStorage.setItem(key, '["AAA"]');
+it('uses the saved account list locally at each hit even when the account service is slow', async () => {
+  const owner = 'local-capture-list';
+  localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:owner}}));
+  const key = 'sim_' + owner + '_' + FISH_CAPTURE_BLACKLIST_KEY;
+  localStorage.setItem(key, '["X"]');
+  const {result} = renderHook(() => useFish(owner));
   await act(() => result.current.start({}, true));
-  localStorage.setItem(key, '["BBB"]');
+  expect(result.current.signals).toHaveLength(0);
+  localStorage.setItem(key, '[]');
   await act(async () => { await result.current.startWithProgress({}, true); });
-  expect(calls.map(call => call.blockedBases)).toEqual([['AAA'], ['BBB']]);
+  expect(result.current.signals.some(s => s.symbol === 'XUSDT')).toBe(true);
+  expect(blacklistRead).not.toHaveBeenCalled();
+});
+
+it('starts scanning with a missing list, then holds the first hit until the account confirms it', async () => {
+  const owner = 'first-hit-read';
+  localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:owner}}));
+  let release!: () => void;
+  blacklistRead.mockImplementationOnce(() => new Promise<void>(resolve => {release=resolve;}));
+  vi.useFakeTimers();
+  const {result} = renderHook(() => useFish(owner));
+  let pending!:Promise<void>;
+  act(() => {pending=result.current.start({},true);});
+  await act(async () => {await vi.advanceTimersByTimeAsync(0);});
+  expect(calls).toHaveLength(1);
+  expect(blacklistRead).not.toHaveBeenCalled();
+  await act(async () => {await vi.advanceTimersByTimeAsync(10);});
+  expect(blacklistRead).toHaveBeenCalledTimes(1);
+  expect(result.current.signals).toHaveLength(0);
+  localStorage.setItem('sim_' + owner + '_' + FISH_CAPTURE_BLACKLIST_KEY, '["X"]');
+  await act(async () => {release(); await pending;});
+  expect(result.current.signals).toHaveLength(0);
+});
+
+it('keeps the original capture time while retrying a genuinely unknown list', async () => {
+  vi.useFakeTimers();
+  const owner = 'blacklist-retry';
+  localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:owner}}));
+  const {CapturePreferenceUnavailable} = await import('../useFishAccountSettings');
+  blacklistRead.mockRejectedValueOnce(new CapturePreferenceUnavailable('账号捕捞黑名单读取超时'));
+  const onNewFish = vi.fn();
+  const {result} = renderHook(() => useFish(owner,{onNewFish}));
+  let pending!: Promise<void>;
+  act(() => {pending = result.current.start({}, true);});
+  await act(async () => {await vi.advanceTimersByTimeAsync(10);});
+  const detectedAt = Date.now();
+  expect(result.current.progress?.notice).toContain('2 秒后自动重试');
+  expect(onNewFish).not.toHaveBeenCalled();
+  await act(async () => {await vi.advanceTimersByTimeAsync(2000); await pending;});
+  expect(calls).toHaveLength(1);
+  expect(blacklistRead).toHaveBeenCalledTimes(2);
+  expect(onNewFish).toHaveBeenCalledWith(expect.objectContaining({symbol:'XUSDT'}), detectedAt);
 });
 
 it('mines without counting as busy, yields to a capture, and the capture runs once the fetcher is free', async () => {
@@ -111,7 +157,7 @@ it('excludes a blocked result from new catches and continuous mining even when a
   const {result} = renderHook(() => useFish(undefined, {onNewFish}));
   await act(() => result.current.start({}, true));
   await act(async () => { expect(await result.current.mine({})).toEqual([]); });
-  expect(calls.map(call => call.blockedBases)).toEqual([['X'], ['X']]);
+  expect(calls.map(call => call.blockedBases)).toEqual([undefined, undefined]);
   expect(onNewFish).not.toHaveBeenCalled();
   expect(result.current.signals).toHaveLength(0);
 });

@@ -213,6 +213,7 @@ export function saveFishCombinationRound(round: FishCombinationRound, mode: Fish
 export type FishScanCheckpoint = Map<string, Map<string, FishMemberResult>>;
 type ScanMarket = { adapters: Map<FishExchange, FishDataAdapter>; onlineClock: () => Promise<number> };
 type ScanOptions = FishScanSettings & {
+  allowHit?: (source: FishPlace & {base:string}, signal: AbortSignal) => Promise<boolean>;
   checkExclusion?: ReturnType<typeof createCaptureExclusionCheck>;
   resumeOnRateLimit?: boolean;
   checkpoint?: FishScanCheckpoint;
@@ -824,8 +825,8 @@ export class FishScanner {
     const turnoverRejections = new FishTurnoverRejections();
     const rule = fishRuleText(plan.def, plan.settings.direction, threshold, plan.texts.length, plan.settings.statistic,plan.settings.range);
     let completed = new Map<string, FishMemberResult>();
-    const reportResult = (key: string, member: FishMemberResult) => {
-      if (options.checkpoint && ['hit', 'below', 'unknown', 'blocked', 'wick', 'thin', 'history', 'outside'].includes(member.outcome)) completed.set(key, member);
+    const reportResult = (key: string, member: FishMemberResult, cache = true) => {
+      if (cache && options.checkpoint && ['hit', 'below', 'unknown', 'blocked', 'wick', 'thin', 'history', 'outside'].includes(member.outcome)) completed.set(key, member);
       if (member.exclusion) {
         const [exchange, , symbol] = key.split('|');
         exclusionDetails.push({ symbol, exchange: exchange as FishExchange, reason: member.exclusion });
@@ -938,7 +939,22 @@ export class FishScanner {
                 const cachedKey = `${exchange}|${market.market??'crypto'}|${market.symbol}`,rawCached=completed.get(cachedKey);
                 const boundedCached=rawCached&&limitFishLookback(rawCached,node,options.lookbackHours,cut),cached=boundedCached?.outcome==='readings'?undefined:boundedCached;
                 if(rawCached&&!cached)completed.delete(cachedKey);
+                const place: FishPlace = {symbol:market.symbol, exchange, ...(market.market==='us_stock' ? {market:'us_stock', underlying:market.underlying??market.base} : {}),
+                  ...(exchange!=='binance' && market.market!=='us_stock' ? {binanceSymbol:binanceByBase.get(fishBase(market.base))??null} : {})};
+                const blockedHit = async () => {
+                  if (await options.allowHit!({...place, base:market.base}, local.signal)) return false;
+                  if (!local.signal.aborted) {
+                    const member: FishMemberResult = {outcome:'blocked'};
+                    p.blocked = (p.blocked ?? 0) + 1;
+                    roundRows.push({symbol:market.symbol, exchange, market:market.market, reading:NaN, outcome:'blocked'});
+                    memberResults.set(cachedKey, new Map([[0,member]]));
+                    reportResult(cachedKey, member, false);
+                    p.done++; publish();
+                  }
+                  return true;
+                };
                 if (cached) {
+                  if (options.allowHit && cached.outcome === 'hit' && await blockedHit()) continue;
                   if (cached.outcome === 'history') p.history = (p.history ?? 0) + 1;
                   else if (cached.outcome === 'wick') p.wickSkipped = (p.wickSkipped ?? 0) + 1;
                   else if (cached.outcome === 'thin') p.thin = (p.thin ?? 0) + 1;
@@ -946,7 +962,7 @@ export class FishScanner {
                   else p.counts[cached.outcome]++;
                   roundRows.push({ symbol: market.symbol, exchange, market: market.market, reading: cached.reading ?? NaN, outcome: cached.outcome });
                   memberResults.set(cachedKey, new Map([[0, cached]])); reportResult(cachedKey, cached);
-                  if (cached.outcome==='hit'&&cached.signal) options.onSignal(placeFishSignal(cached.signal, { symbol: market.symbol, exchange, ...(market.market === 'us_stock' ? { market: 'us_stock', underlying: market.underlying ?? market.base } : {}), ...(exchange !== 'binance' && market.market !== 'us_stock' ? { binanceSymbol: binanceByBase.get(fishBase(market.base)) ?? null } : {}) }, plan.algorithmKey));
+                  if (cached.outcome==='hit'&&cached.signal) options.onSignal(placeFishSignal(cached.signal, place, plan.algorithmKey));
                   p.done++; publish(); await fishDelay(0, local.signal); continue;
                 }
                 const candles = btc && market.instrument === adapter.btc().instrument ? btc : adapter.candles(market,cut,local.signal,query);
@@ -1011,11 +1027,11 @@ export class FishScanner {
                     p.done++;publish();await fishDelay(0,local.signal);continue;
                   }
                 }
+                if (options.allowHit && result.outcome === 'hit' && await blockedHit()) continue;
                 roundRows.push({symbol:market.symbol,exchange,market:market.market,reading:readings.average[bars.length-1],outcome:result.outcome});
                 if(result.outcome==='blocked'){p.blocked=(p.blocked??0)+1;result.blockedBy?.forEach((v,i)=>p.constraintBlocked![i]+=v);}else p.counts[result.outcome]++;
                 if(result.outcome==='readings'&&p.failures!.readings.length<10)p.failures!.readings.push({symbol:market.symbol,reason:`${plan.def.short}计算：截止处结果、均值或约束不是有限数`});
 
-                const place:FishPlace={symbol:market.symbol,exchange,...(market.market==='us_stock'?{market:'us_stock',underlying:market.underlying??market.base}:{}),...(exchange!=='binance'&&market.market!=='us_stock'?{binanceSymbol:binanceByBase.get(fishBase(market.base))??null}:{})};
                 if(result.outcome==='hit'&&result.signal)options.onSignal(placeFishSignal(result.signal,place,plan.algorithmKey));
                 // 留下截止读数；命中 / 起点不明的币再留可用区间的读数，扫完把阈值往严里调时当场重判（refilter.ts）
                 const member:FishMemberResult={...result,reading:readings.average[bars.length-1]};

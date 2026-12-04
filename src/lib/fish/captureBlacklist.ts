@@ -95,6 +95,12 @@ export function captureBlacklistNeedsConfirmation(prefix: string) {
   return mode !== 'off' && mode !== 'default' && confirmedMode.get(prefix) !== mode;
 }
 
+export function captureBlacklistAvailable(owner: string) {
+  const prefix = getUserPrefix(owner);
+  return captureBlacklistMode(prefix) === 'off' ||
+    (!captureBlacklistNeedsConfirmation(prefix) && readPersistedStateRaw(prefix + FISH_CAPTURE_BLACKLIST_KEY) !== null);
+}
+
 function blacklistBase(token: string): string {
   const symbol = token.trim().normalize('NFKC').toUpperCase();
   const base = symbol.replace(/(?:[-_/]?USDT(?:-SWAP)?)$/, '');
@@ -145,19 +151,19 @@ export function importBlacklistFile(text: string, filename: string): string[] {
   return bases;
 }
 
-type CaptureSymbol = { symbol: string; binanceSymbol?: string | null; market?: string };
+export type CaptureSymbol = { base?: string; symbol: string; binanceSymbol?: string | null; market?: string };
 
 /** Resolve the exchange symbol and Binance alias using the same rules as imported coins. */
 export function captureSymbolAllowed(source: CaptureSymbol, blocked: readonly string[]): boolean {
   if (source.market === 'us_stock' || blocked.length === 0) return true;
-  return ![source.symbol, source.binanceSymbol].some(symbol =>
+  return ![source.base, source.symbol, source.binanceSymbol].some(symbol =>
     symbol && blocked.includes(fishBase(symbol.trim().normalize('NFKC').toUpperCase().replace(/(?:[-_/]?USDT(?:-SWAP)?)$/, ''))));
 }
 
 /** Only new entries use this guard. An unreadable account list must never authorize an entry. */
 export function accountCaptureAllows(owner: string | undefined, source: CaptureSymbol): boolean {
   const prefix = getUserPrefix(owner ?? null);
-  if (captureBlacklistMode(prefix) === 'off') return true;
+  if (source.market === 'us_stock' || captureBlacklistMode(prefix) === 'off') return true;
   if (owner && captureBlacklistNeedsConfirmation(prefix)) return false;
   const raw = readPersistedStateRaw(prefix + FISH_CAPTURE_BLACKLIST_KEY);
   if (owner && raw === null) return false;

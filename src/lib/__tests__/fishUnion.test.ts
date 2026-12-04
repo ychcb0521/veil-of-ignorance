@@ -23,6 +23,25 @@ function setup(){const candles=vi.fn(async(_m:any,c:number,_s:AbortSignal,q:any)
 async function scan(algorithms:any[],combination?:'and'|'or',f=setup()){const hits:any[]=[];const progress=await f.scanner.scan({algorithms,combination,anchorMs:cut+123456,signal,onProgress:()=>{},onSignal:s=>hits.push(s)});return {hits,progress,f};}
 const single=async(algorithm:any)=>(await scan([{feature:def,algorithm}])).hits;
 
+it('checks the coin blacklist only for hits and rechecks checkpoint hits before admission', async () => {
+  const {scanner} = setup();
+  const allowHit = vi.fn(async () => true);
+  const onSignal = vi.fn();
+  const checkpoint:FishScanCheckpoint = new Map();
+  const options = {feature:def,anchorMs:cut,signal,onProgress:()=>{},onSignal,allowHit,checkpoint};
+  await scanner.scan({...options,algorithm:never});
+  expect(allowHit).not.toHaveBeenCalled();
+  await scanner.scan({...options,algorithm:a});
+  expect(onSignal).toHaveBeenCalledTimes(1);
+  allowHit.mockResolvedValue(false);
+  const rejected = await scanner.scan({...options,algorithm:a});
+  expect(rejected.counts.hit).toBe(0);
+  expect(onSignal).toHaveBeenCalledTimes(1);
+  allowHit.mockResolvedValue(true);
+  await scanner.scan({...options,algorithm:a});
+  expect(onSignal).toHaveBeenCalledTimes(2);
+});
+
 it('freezes the last closed veto reading for both cards; equality blocks every emission and checkpoint replay', async () => {
   const {scanner,candles}=setup();
   const {snapshot,label,metric}=withMetricSnapshotTime(makeQualityBuyFilter('price:P','>',101,true,[def]), {interval:'1m'});

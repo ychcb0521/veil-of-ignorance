@@ -1,4 +1,4 @@
-import { accountCaptureAllows, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
+import { accountCaptureAllows, captureBlacklistAvailable, loadCaptureBlacklistMode, type CaptureSymbol } from '@/lib/fish/captureBlacklist';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { captureExclusionKey, readCaptureExclusions } from '@/lib/fish/captureExclusions';
 import { CapturePreferenceUnavailable, ensureCaptureBlacklistReady, ensureCaptureExclusionsReady } from './useFishAccountSettings';
@@ -25,25 +25,33 @@ import { watchAccountFish } from '@/lib/fish/accountFishSync';
 import { instantCapturePage } from '@/lib/fish/usdtLiveEntry';
 import { deviceRole, useFishDeviceRole } from '@/lib/fish/deviceRoles';
 
-async function waitForCapturePreferences(owner: string, signal: AbortSignal, onWaiting: (notice: string) => void) {
+async function waitForCapturePreference(owner: string, signal: AbortSignal, read: (signal: AbortSignal) => Promise<void>, onWaiting?: (notice: string) => void) {
   for (let retryMs = 2000; ; retryMs = Math.min(retryMs * 2, 30_000)) {
     if (signal.aborted) throw new DOMException('捕捞已取消', 'AbortError');
     if (owner !== getUserId()) throw Error('捕捞账号已切换');
     try {
-      await withFishRequestDeadline(async signal => {
-        const checks = await Promise.allSettled([ensureCaptureBlacklistReady(owner), ensureCaptureExclusionsReady(owner, signal)]);
-        for (const check of checks) if (check.status === 'rejected') throw check.reason;
-      }, signal, 20_000);
+      await withFishRequestDeadline(read, signal, 20_000);
       return;
     } catch (error) {
       if (signal.aborted) throw new DOMException('捕捞已取消', 'AbortError');
       if (owner !== getUserId()) throw Error('捕捞账号已切换');
       if (!(error instanceof CapturePreferenceUnavailable || error instanceof FishTimeoutError)) throw error;
       const reason = error instanceof CapturePreferenceUnavailable ? error.message : '账号捕捞条件读取超时';
-      onWaiting(`${reason}，${retryMs / 1000} 秒后自动重试`);
+      onWaiting?.(`${reason}，${retryMs / 1000} 秒后自动重试`);
       await fishDelay(retryMs, signal);
     }
   }
+}
+
+async function allowCaptureHit(owner: string | undefined, source: CaptureSymbol, signal: AbortSignal, onWaiting?: (notice: string) => void, onMissing?: () => void) {
+  if (owner && source.market !== 'us_stock' && !captureBlacklistAvailable(owner)) {
+    onMissing?.();
+    await loadCaptureBlacklistMode(getUserPrefix(owner));
+    if (!captureBlacklistAvailable(owner)) {
+      await waitForCapturePreference(owner, signal, () => ensureCaptureBlacklistReady(owner), onWaiting);
+    }
+  }
+  return !signal.aborted && (owner ?? null) === getUserId() && accountCaptureAllows(owner, source);
 }
 
 /** 去掉「新鱼」标记（归入「鱼舱」）。 */
@@ -237,12 +245,12 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
           reportProgress?.(value);
         };
         showWaiting('正在确认账号的捕捞条件');
-        await waitForCapturePreferences(owner, mine.signal, showWaiting);
+        await waitForCapturePreference(owner, mine.signal, signal => ensureCaptureExclusionsReady(owner, signal), showWaiting);
         if (!valid()) return;
         if (mine.signal.aborted) throw new DOMException('捕捞已中断', 'AbortError');
         if (owner !== getUserId()) throw new Error('捕捞账号已切换');
       }
-      const blockedBases = readCaptureBlacklist(getUserPrefix(owner ?? null));
+      const delayedHitTimes = new Map<string, number>();
       const exclusions = readCaptureExclusions(getUserPrefix(owner ?? null));
       scanStartedThisRound = true;
       // Move the previous round immediately. Background persistence must never gate market scanning.
@@ -259,7 +267,19 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       const starting={...initialFishProgress(),anchorMs:settings.anchorMs??null,lookbackHours:settings.lookbackHours};progressRef.current=starting;setProgress(starting);
       scanner.current ??= pageScanner ??= new FishScanner();
       combinationRef.current = settings.combination ?? 'and'; liveRef.current = null;
-      return await scanner.current.scan({ ...settings, exclusions, blockedBases, signal: mine.signal, resumeOnRateLimit: liveCapture, combinationRef,
+      return await scanner.current.scan({ ...settings, exclusions,
+        allowHit: (source, signal) => allowCaptureHit(owner, source, signal, notice => {
+          if (!valid() || signal.aborted) return;
+          const value = {...(progressRef.current ?? initialFishProgress()), notice};
+          progressRef.current = value;
+          setProgress(value);
+          reportProgress?.(value);
+        }, () => {
+          if (!liveCapture || settings.anchorMs != null) return;
+          const key = source.exchange + ':' + source.symbol;
+          if (!delayedHitTimes.has(key)) delayedHitTimes.set(key, Date.now());
+        }),
+        signal: mine.signal, resumeOnRateLimit: liveCapture, combinationRef,
         onLiveRound: round => { if (valid()) liveRef.current = { round, keys: settings.displayAlgorithmKeys }; },
         onProgress: progress => {
           if (!valid()) return;
@@ -274,7 +294,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         onSignal: signal => {
           if (valid() && !mine.signal.aborted && accountCaptureAllows(owner, signal) && fishSignalInRoundWindow(signal, captureWindow.current ?? undefined)) {
             const key = fishDedupKey(signal);
-            const detectedAt = liveCapture && settings.anchorMs == null ? Date.now() : undefined;
+            const detectedAt = liveCapture && settings.anchorMs == null ? delayedHitTimes.get((signal.exchange ?? 'binance') + ':' + signal.symbol) ?? Date.now() : undefined;
             const next = applyCatch(signalsRef.current, signal, writesRef.current, detectedAt);
             if (!next) return;
             const identity = signalDedupKey(signal);
@@ -317,10 +337,8 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const estimate=useCallback(async(settings:FishScanSettings,signal:AbortSignal)=>{
     scanner.current??=pageScanner??=new FishScanner();
     const owner = ownerRef.current;
-    if ((owner ?? null) !== getUserId()) return null;
-    if (owner) await ensureCaptureBlacklistReady(owner);
-    if (signal.aborted || owner !== ownerRef.current) return null;
-    return typeof scanner.current.estimateMarkets==='function'?scanner.current.estimateMarkets({...settings, blockedBases:readCaptureBlacklist(getUserPrefix(owner ?? null))},signal):null;
+    if (signal.aborted || (owner ?? null) !== getUserId()) return null;
+    return typeof scanner.current.estimateMarkets==='function'?scanner.current.estimateMarkets(settings,signal):null;
   },[]);
   const suggest=useCallback(async(options:import('@/lib/fish/suggestions').FishSuggestionOptions)=>{
     if (hitRateBusy.current) throw new Error('漏报测试进行中，请在测试结束后再试');
@@ -358,17 +376,12 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const owner = ownerRef.current;
     const scan = async () => {
       if ((owner ?? null) !== getUserId()) throw new Error('捕捞账号已切换');
-      if (owner) {
-        await ensureCaptureBlacklistReady(owner);
-        if (mine.signal.aborted) throw new DOMException('捕捞已中断', 'AbortError');
-      }
-      const blockedBases = readCaptureBlacklist(getUserPrefix(owner ?? null));
-      const checkpointKey = JSON.stringify([owner, roundId, settings, blockedBases]);
+      const checkpointKey = JSON.stringify([owner, roundId, settings]);
       if (miningCheckpoint.current?.key !== checkpointKey) miningCheckpoint.current = { key: checkpointKey, results: new Map() };
       const checkpoint = miningCheckpoint.current;
       const found: TradeSignal[] = [];
       const result = await sc.scan({
-        ...settings, blockedBases, saveSummary: false, checkpoint: checkpoint.results, signal: mine.signal,
+        ...settings, allowHit: (source, signal) => allowCaptureHit(owner, source, signal), saveSummary: false, checkpoint: checkpoint.results, signal: mine.signal,
         onProgress: p => onProgress?.(p), onSignal: source => { found.push(source); },
       });
       if (mine.signal.aborted) throw new DOMException('已让路给捕捞', 'AbortError');
