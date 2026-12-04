@@ -1,5 +1,5 @@
 import { FishTemplateImport } from './FishTemplateImport';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bookmark, BookmarkPlus, Download, Trash2 } from 'lucide-react';
 import { downloadTextFile, safeExportFileName } from '@/lib/downloadTextFile';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -20,6 +20,7 @@ interface Props {
 
 export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) {
   const [open, setOpen] = useState(false);
+  const dialogSession = useRef(0);
   const [draft, setDraft] = useState<{ id: string; settings: FishCaptureTemplateSettings }>();
   const [name, setName] = useState('');
   const [catalog, setCatalog] = useState(() => readFishCaptureTemplates(owner));
@@ -50,17 +51,26 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
   }
 
   const reset = (next: boolean) => {
-    if (busy) return;
+    dialogSession.current++;
     setOpen(next);
-    setDraft(undefined);
-    setName('');
-    setError('');
+    if (!next && !busy) {
+      setDraft(undefined);
+      setName('');
+      setError('');
+    }
   };
   const entries = catalog.flatMap(row => 'settings' in row && !row.deleted ? [row] : []).sort((a, b) => b.updatedAt - a.updatedAt);
   return <>
     <button type="button" className={action} onClick={() => reset(true)}><Bookmark aria-hidden className="h-3 w-3"/>捕捞模板</button>
+    {!open && error && <span role="alert" className="text-destructive">{error}</span>}
     <Dialog open={open} onOpenChange={reset}>
-      <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto p-4 text-xs sm:p-5">
+      <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto p-4 text-xs sm:p-5"
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            event.preventDefault();
+            reset(false);
+          }
+        }}>
         <DialogHeader className="pr-7 text-left">
           <DialogTitle>捕捞模板</DialogTitle>
           <DialogDescription>保存当前捕捞条件，载入后用于下一轮。</DialogDescription>
@@ -101,18 +111,29 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
           try { setDraft({ id: crypto.randomUUID(), settings: snapshot() }); }
           catch (cause) { setError(cause instanceof Error ? cause.message : '无法保存当前设置'); }
         }}><BookmarkPlus aria-hidden className="h-3.5 w-3.5"/>保存当前设置为模板</button>}
+        {busy && <p role="status" className="text-muted-foreground">正在等待账号同步，可关闭窗口或导出模板。</p>}
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {locked && <p className="text-muted-foreground">当前任务结束后可载入模板。</p>}
         {entries.length ? <ul className="divide-y rounded-md border">
           {entries.map(row => <li key={row.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5">
             <span className="min-w-0 flex-1 break-all">{row.name}</span>
             <button type="button" className={action} aria-label={`载入模板 ${row.name}`} disabled={locked || busy || !!draft}
-              onClick={() => void perform(async () => { if (row.version !== captureTemplateVersion(row.settings)) throw Error('当前版本无法核验此模板'); await apply(row.settings); setOpen(false); setDraft(undefined); setName(''); })}>载入</button>
-            <button type="button" className={action} aria-label={`导出模板 ${row.name}`} title="下载完整捕捞模板 JSON"
               onClick={() => void perform(async () => {
-                const filename = safeExportFileName(row.name) || '捕捞模板';
-                downloadTextFile(filename + '.json', JSON.stringify(row, null, 2), 'application/json', false);
-              })}><Download aria-hidden className="h-3 w-3"/>导出</button>
+                if (row.version !== captureTemplateVersion(row.settings)) throw Error('当前版本无法核验此模板');
+                const session = dialogSession.current;
+                await apply(row.settings);
+                if (session === dialogSession.current) setOpen(false);
+              })}>载入</button>
+            <button type="button" className={action} aria-label={`导出模板 ${row.name}`} title="下载完整捕捞模板 JSON"
+              onClick={() => {
+                try {
+                  if (getUserId() !== owner) throw Error('登录账号已切换，请重新打开捕捞设置');
+                  const filename = safeExportFileName(row.name) || '捕捞模板';
+                  downloadTextFile(filename + '.json', JSON.stringify(row, null, 2), 'application/json', false);
+                } catch (cause) {
+                  setError(cause instanceof Error ? cause.message : '模板导出失败，请重试');
+                }
+              }}><Download aria-hidden className="h-3 w-3"/>导出</button>
             <button type="button" className={action + ' text-muted-foreground hover:text-destructive'} disabled={busy || !!draft} aria-label={`删除模板 ${row.name}`}
               onClick={() => {
                 if (!window.confirm(`删除捕捞模板「${row.name}」？`)) return;

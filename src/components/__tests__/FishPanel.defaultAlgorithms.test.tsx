@@ -79,6 +79,45 @@ it('restores submitted main-card bounds on reload after a failed save, then clea
   } finally {push.mockRestore();}
 });
 
+it('exports the local template and dismisses the dialog while cloud confirmation is pending', async () => {
+  localStorage.setItem('sb-fixture-auth-token', JSON.stringify({user:{id:'capture-pending-template'}}));
+  let confirm!: (ok: boolean) => void;
+  const pending = new Promise<boolean>(resolve => { confirm = resolve; });
+  const push = vi.spyOn(sync, 'pushSimStateImmediately').mockReturnValue(pending);
+  const download = vi.spyOn(downloads, 'downloadTextFile').mockReturnValue('待确认.json');
+  try {
+    render(panel());
+    const open = () => fireEvent.click(screen.getByRole('button', {name:'捕捞模板'}));
+    open();
+    fireEvent.click(screen.getByRole('button', {name:'保存当前设置为模板'}));
+    fireEvent.change(screen.getByRole('textbox', {name:'模板名称'}), {target:{value:'待确认'}});
+    fireEvent.click(screen.getByRole('button', {name:'保存模板'}));
+    const row = JSON.parse(localStorage.getItem(getUserPrefix() + FISH_CAPTURE_TEMPLATES_KEY)!)[0];
+    fireEvent.click(await screen.findByRole('button', {name:'导出模板 待确认'}));
+    expect(download).toHaveBeenCalledWith('待确认.json', JSON.stringify(row, null, 2), 'application/json', false);
+    fireEvent.click(screen.getByRole('button', {name:'关闭'}));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    open();
+    expect(screen.getByRole('button', {name:'保存模板'})).toBeDisabled();
+    fireEvent.keyDown(document, {key:'Escape'});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    confirm(false);
+    expect(await screen.findByRole('alert')).toHaveTextContent('云端尚未确认');
+    open();
+    expect(screen.getByRole('textbox', {name:'模板名称'})).toHaveValue('待确认');
+    push.mockResolvedValue(true);
+    fireEvent.click(screen.getByRole('button', {name:'保存模板'}));
+    await waitFor(() => expect(screen.queryByRole('textbox', {name:'模板名称'})).toBeNull());
+    const saved = JSON.parse(localStorage.getItem(getUserPrefix() + FISH_CAPTURE_TEMPLATES_KEY)!);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].id).toBe(row.id);
+  } finally {
+    confirm(true);
+    download.mockRestore();
+    push.mockRestore();
+  }
+});
+
 it('saves and reloads capture templates and runs the original formula after the catalog changes', async () => {
   const push = vi.spyOn(sync, 'pushSimStateImmediately').mockResolvedValue(true);
   try {
