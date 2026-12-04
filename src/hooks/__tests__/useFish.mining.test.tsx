@@ -33,7 +33,21 @@ vi.mock('@/lib/fishScanner', async original => {
   return { ...real, FishScanner: FakeScanner };
 });
 const { useFish } = await import('@/hooks/useFish');
+const { archiveExpiredFreshFish } = await import('@/hooks/useFish');
 beforeEach(() => { localStorage.clear(); calls.length = 0; hydrate.mockClear(); vi.useRealTimers(); });
+
+it('moves only expired fresh signals into the cabin on a timed sweep', () => {
+  const now = Date.UTC(2026, 11, 4);
+  const old = {id:'old-signal',symbol:'OLDUSDT',timeMs:now-3*86_400_000,caughtAt:now-2*86_400_000,freshCatch:true};
+  const recent = {id:'recent-signal',symbol:'NEWUSDT',timeMs:now-600_000,caughtAt:now-600_000,freshCatch:true};
+  const archived = {id:'already-archived',symbol:'ARCHUSDT',timeMs:now-4*86_400_000,caughtAt:now-4*86_400_000};
+  const result = archiveExpiredFreshFish([old,recent,archived] as any, now);
+  expect(result).toHaveLength(3);
+  expect(result.find(row => row.symbol === 'OLDUSDT')).toMatchObject({fishArchive:{at:now}});
+  expect(result.find(row => row.symbol === 'OLDUSDT')?.freshCatch).toBeUndefined();
+  expect(result.find(row => row.symbol === 'NEWUSDT')).toMatchObject({freshCatch:true});
+  expect(result.find(row => row.symbol === 'ARCHUSDT')).toBe(archived);
+});
 
 it('keeps the same capture pending across a 15-second exclusion read timeout, then scans exactly once', async () => {
   vi.useFakeTimers();

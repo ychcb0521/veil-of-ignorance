@@ -89,6 +89,19 @@ function applyCatch(list: TradeSignal[], signal: TradeSignal, writes: RoundWrite
   return list.map(s => s === previous ? { ...s, ...membership, fish: signal.fish, binanceSymbol: signal.binanceSymbol, freshCatch: true, caughtAt } : s);
 }
 
+const FRESH_FISH_TTL_MS = 24 * 60 * 60_000;
+const FRESH_FISH_SWEEP_MS = 60_000;
+
+export function archiveExpiredFreshFish(list: TradeSignal[], now = Date.now()): TradeSignal[] {
+  const expired = list.filter(signal => signal.freshCatch
+    && now - (signal.caughtAt ?? signal.timeMs) >= FRESH_FISH_TTL_MS);
+  if (!expired.length) return list;
+  const archived = archiveFishForNextRound(expired, now);
+  const replacements = new Map(expired.map((signal, index) => [signal.id, archived[index]]));
+  return list.flatMap(signal => signal.freshCatch && replacements.has(signal.id)
+    ? [replacements.get(signal.id)!] : [signal]);
+}
+
 // Shared across TimeControl instances and panel remounts in this browser page.
 let pageScanner: FishScanner | null = null;
 export function pageMarketWorkActive() { return pageScanner?.blocksPageReload() ?? false; }
@@ -482,5 +495,21 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const saved = !result.added || commit(result.signals, value => { backup = value; });
     return { added: result.added, skipped: result.skipped, durable: saved || !!(await backup) };
   }, [commit]);
+  useEffect(() => {
+    const sweep = () => {
+      if (controller.current) return;
+      const next = archiveExpiredFreshFish(signalsRef.current);
+      if (next !== signalsRef.current) commit(next);
+    };
+    sweep();
+    const timer = window.setInterval(sweep, FRESH_FISH_SWEEP_MS);
+    window.addEventListener('focus', sweep);
+    window.addEventListener('online', sweep);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', sweep);
+      window.removeEventListener('online', sweep);
+    };
+  }, [commit, signals]);
   return { switchLive, unionFish, signals, signalsRef, commit, importCabin, progress, start, startWithProgress, cancel, mine, stopMining, testHitRate, estimate, suggest, reconstruct, quality, recombine, hasRound, roundPlans, turnover, remove, removeMany, busy };
 }
