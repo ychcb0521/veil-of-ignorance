@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const auth = vi.hoisted(() => ({
   getSession: vi.fn(),
+  refreshSession: vi.fn(),
   onAuthStateChange: vi.fn((_callback: (event: string, session: unknown) => void) => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
   signInWithPassword: vi.fn(),
   signUp: vi.fn(),
@@ -50,6 +51,64 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); localStorage.clear(); sessionStorage.clear(); });
 
 describe('登录态恢复不再无限转圈', () => {
+  describe('提前续期', () => {
+    const hourSession = () => ({
+      ...session, expires_at: Math.floor(Date.now() / 1000) + 3600, expires_in: 3600,
+    });
+    const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+    beforeEach(() => {
+      vi.setSystemTime(new Date('2026-12-04T06:00:00Z'));
+      let held = false;
+      Object.defineProperty(navigator, 'locks', {configurable:true, value:{
+        request: async (_name: string, _options: unknown, run: (lock: object | null) => Promise<void>) => {
+          if (held) return run(null);
+          held = true;
+          try { await run({}); } finally { held = false; }
+        },
+      }});
+    });
+    afterEach(() => {
+      if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
+      else Reflect.deleteProperty(navigator, 'locks');
+    });
+    it('keeps the open page through database timeouts and renews before expiry', async () => {
+      const current = hourSession();
+      auth.getSession.mockResolvedValue({data:{session:current},error:null});
+      auth.refreshSession.mockResolvedValueOnce({error:new AuthRetryableFetchError('HTTP 504', 504)})
+        .mockResolvedValueOnce({error:null});
+      const view = mount();
+      await flush();
+      await flush(45 * 60_000 - 1);
+      expect(auth.refreshSession).not.toHaveBeenCalled();
+      await flush(1);
+      expect(auth.refreshSession).toHaveBeenCalledTimes(1);
+      expect(view.getByTestId('state')).toHaveTextContent('signed-in');
+      await flush(60_000);
+      expect(auth.refreshSession).toHaveBeenCalledTimes(2);
+      expect(reloadPage).not.toHaveBeenCalled();
+    });
+    it('shares one early renewal across tabs, including a tab waking after token rotation', async () => {
+      let stored = hourSession();
+      auth.getSession.mockImplementation(async () => ({data:{session:stored},error:null}));
+      let finish!: () => void;
+      auth.refreshSession.mockImplementation(() => new Promise(resolve => {
+        finish = () => { stored = hourSession(); resolve({error:null}); };
+      }));
+      mount(); mount(); await flush();
+      await flush(45 * 60_000);
+      expect(auth.refreshSession).toHaveBeenCalledTimes(1);
+      finish();
+      await flush(60_000);
+      expect(auth.refreshSession).toHaveBeenCalledTimes(1);
+    });
+    it('abandons a scheduled renewal on sign-out', async () => {
+      auth.getSession.mockResolvedValue({data:{session:hourSession()},error:null});
+      mount(); await flush();
+      act(() => auth.onAuthStateChange.mock.calls[0][0]('SIGNED_OUT', null));
+      await flush(60 * 60_000);
+      expect(auth.refreshSession).not.toHaveBeenCalled();
+    });
+  });
   it('keeps the existing session during a 522 and enters the app after token refresh', async () => {
     const tokenKey = 'sb-test-auth-token';
     const storedSession = JSON.stringify(session);

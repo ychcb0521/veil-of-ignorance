@@ -55,6 +55,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const retryBootRef = useRef<(() => void) | null>(null);
   const retryBoot = useCallback(() => retryBootRef.current?.(), []);
   const currentUser=useRef<string|null>(null);
+  const owner = session?.user.id;
+  const expiresAt = session?.expires_at;
+  const lifetime = session?.expires_in;
+
+  useEffect(() => {
+    if (!owner || !expiresAt || !lifetime || !navigator.locks) return;
+    // Leave the final two minutes to the SDK's normal refresh and recovery.
+    const sdkWindow = 120_000;
+    const lead = Math.min(15 * 60_000, lifetime * 1000 / 4);
+    if (lead <= sdkWindow) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const remaining = () => expiresAt * 1000 - Date.now();
+    const renew = async () => {
+      if (disposed || remaining() <= sdkWindow) return;
+      let retry = false;
+      try {
+        await navigator.locks.request('veil-auth-renew:' + owner, { ifAvailable: true }, async lock => {
+          if (!lock) { retry = true; return; }
+          // Another tab may have renewed or signed out while this tab was asleep.
+          const { data, error } = await supabase.auth.getSession();
+          if (disposed || remaining() <= sdkWindow) return;
+          if (error) { retry = isAuthRetryableFetchError(error); return; }
+          if (data.session?.user.id !== owner || data.session.expires_at !== expiresAt) return;
+          const result = await supabase.auth.refreshSession();
+          retry = isAuthRetryableFetchError(result.error);
+        });
+      } catch (error) {
+        retry = isAuthRetryableFetchError(error);
+      }
+      if (retry && !disposed && remaining() > sdkWindow) timer = setTimeout(renew, 60_000);
+    };
+    timer = setTimeout(renew, Math.max(0, remaining() - lead));
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [owner, expiresAt, lifetime]);
 
   const fetchProfile = useCallback(async (userId: string) => {
     const { data, error } = await supabase
