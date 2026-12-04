@@ -228,7 +228,8 @@ export function useFishAccountSettings(refreshOnFocus = false) {
     const refresh = async () => {
       if (pending || document.hidden) return;
       pending = true;
-      try { await hydrateFishPreferences(userId); }
+      try { await loadFishAccountPreferences(userId); }
+      catch { /* The next refresh retries the account read. */ }
       finally { pending = false; }
     };
     pending = true;

@@ -25,7 +25,7 @@ vi.mock('@/lib/authBootRecovery', async (original) => ({
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { AuthRetryableFetchError } from '@supabase/supabase-js';
 import { AUTH_BOOT_TIMEOUT_MS } from '@/lib/authBootRecovery';
-import { AUTH_ACTION_TIMEOUT_MS } from '@/lib/authTransport';
+import { PASSWORD_SIGN_IN_TIMEOUT_MS } from '@/lib/authTransport';
 import { AuthBootRecoveryScreen } from '@/components/AuthBootRecoveryScreen';
 
 type AuthValue = ReturnType<typeof useAuth>;
@@ -161,7 +161,7 @@ describe('登录态恢复不再无限转圈', () => {
     auth.getSession.mockResolvedValue({data:{session:null},error:null});mount();await flush();
     localStorage.setItem('sim_user-1_trade_history','[1]');
     auth.signInWithPassword.mockReturnValue(new Promise(()=>{}));
-    const request=latest.signIn('a@b.c','pw');await flush(AUTH_ACTION_TIMEOUT_MS);
+    const request=latest.signIn('a@b.c','pw');await flush(PASSWORD_SIGN_IN_TIMEOUT_MS);
     expect(await request).toEqual({error:expect.stringContaining('登录步骤未能结束'),requiresReload:true});
     expect(localStorage.getItem('sim_user-1_trade_history')).toBe('[1]');
     expect(reloadPage).not.toHaveBeenCalled();

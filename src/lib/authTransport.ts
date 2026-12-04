@@ -12,16 +12,17 @@ class DescribedAuthResponse extends Response {
     super(body.byteLength?body:null,{status:source.status,statusText:source.statusText,headers:source.headers});
     let data:{code?:unknown;error_code?:unknown;message?:unknown;msg?:unknown}|undefined;
     try{data=JSON.parse(new TextDecoder().decode(body));}catch{/* Non-JSON upstream failures still have an HTTP status. */}
-    const code = data?.error_code ?? data?.code;
+    const code = data?.error_code ?? data?.code ?? source.headers.get('x-sb-error-code');
     this.authCode = typeof code === 'string' ? code : undefined;
     this.message=authServiceFailure(source.status,this.authCode,data?.message??data?.msg);
   }
 }
-// A measured slow connection returned a normal credential response after 17s.
-// Keep a finite deadline, with time left for SDK/session persistence afterwards.
 class SiteVerificationRequired extends Error {}
 export const AUTH_REQUEST_TIMEOUT_MS = 30_000;
 export const AUTH_ACTION_TIMEOUT_MS = 45_000;
+// The production gateway can take 35–40s to return a token response during database contention.
+export const AUTH_TOKEN_TIMEOUT_MS = 45_000;
+export const PASSWORD_SIGN_IN_TIMEOUT_MS = AUTH_TOKEN_TIMEOUT_MS + 15_000;
 export class AuthActionTimeout extends Error {
   constructor() { super('登录步骤未能结束。请重新加载登录页后再试；账户和交易数据会保留。'); this.name='AuthActionTimeout'; }
 }
@@ -31,10 +32,10 @@ export async function boundedAuthAction<T>(action:()=>Promise<T>, timeoutMs=AUTH
   try { return await Promise.race([Promise.resolve().then(action),timeout]); }
   finally { clearTimeout(timer!); }
 }
-export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,init),timeoutMs=AUTH_REQUEST_TIMEOUT_MS,siteOrigin=productionAuthOrigin()):typeof fetch {
+export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,init),requestTimeoutMs?:number,siteOrigin=productionAuthOrigin()):typeof fetch {
   let campaignRetryAt = 0;
   let snapshotDirectUntil = 0;
-  let probeRefreshRouteUntil = 0;
+  const probeRouteUntil = new Map<string, number>();
   const challengeResponse = () => Response.json({
     code: 'SITE_VERIFICATION_REQUIRED',
     message: '站点安全验证待完成。可在新标签页打开本站完成验证，随后会自动重试。',
@@ -110,11 +111,12 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
       return fetcher(input, { ...init, headers });
     }
     if(!parsed.pathname.startsWith('/auth/v1/'))return fetcher(input,init);
-    const gateway=authGatewayUrl(url,siteOrigin),method=(init?.method??(input instanceof Request?input.method:'GET')).toUpperCase();
-    // Refresh rotation, signup and OTP requests must never be duplicated by this transport.
-    const repeatable=method==='GET'||method==='HEAD'||method==='POST'&&new URL(url).pathname==='/auth/v1/token'&&new URL(url).searchParams.get('grant_type')==='password';
-    const refresh = !!gateway && method === 'POST' && parsed.pathname === '/auth/v1/token' && parsed.searchParams.get('grant_type') === 'refresh_token';
-    let sentRefreshToGateway = false;
+    const gateway = authGatewayUrl(url, siteOrigin);
+    const repeatable = methodName === 'GET' || methodName === 'HEAD';
+    const grant = methodName === 'POST' && parsed.pathname === '/auth/v1/token' ? parsed.searchParams.get('grant_type') : null;
+    const tokenGrant = grant === 'password' || grant === 'refresh_token' ? grant : null;
+    const timeoutMs = requestTimeoutMs ?? (tokenGrant ? AUTH_TOKEN_TIMEOUT_MS : AUTH_REQUEST_TIMEOUT_MS);
+    let sentToGateway = false;
     const controller=new AbortController(),external=init?.signal??(input instanceof Request?input.signal:undefined);
     let expired=false,timer:ReturnType<typeof setTimeout>;
     const abort=()=>controller.abort(external?.reason);
@@ -128,25 +130,35 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
       return await Promise.race([(async()=>{
         const read=async(target:string|URL|Request,routed:boolean)=>{
           const request=input instanceof Request?new Request(typeof target==='string'?target:url,input.clone()):target;
-          const response=await fetcher(request,{...init,cache:'no-store',...(routed?{credentials:'same-origin' as const}:{}),...(refresh?{redirect:'error' as const}:{}),signal:controller.signal});
+          const response=await fetcher(request,{...init,cache:'no-store',...(routed?{credentials:'same-origin' as const}:{}),...(tokenGrant?{redirect:'error' as const}:{}),signal:controller.signal});
           if (response.headers.get('x-vercel-mitigated') === 'challenge') {
-            probeRefreshRouteUntil = 0;
-            sentRefreshToGateway = false;
+            probeRouteUntil.clear();
             void response.body?.cancel().catch(() => undefined);
             throw new SiteVerificationRequired('本站安全验证尚未完成。请在新标签页打开本站完成验证，当前页面会自动恢复。');
           }
-          if (!routed && refresh && /text\/html/i.test(response.headers.get('content-type') ?? '')) {
+          if (!routed && tokenGrant && /text\/html/i.test(response.headers.get('content-type') ?? '')) {
             void response.body?.cancel().catch(() => undefined);
             throw Error('登录通道暂不可用，请稍后重试。');
           }
           const body=await response.arrayBuffer();
+          // The SDK removes an expired session on a non-retryable 409. Only a
+          // concurrent refresh is transient; revoked and invalid tokens must still fail.
+          if (grant === 'refresh_token' && response.status === 409) {
+            let conflict: { code?: string; error_code?: string; msg?: string; message?: string } | null = null;
+            try { conflict = JSON.parse(new TextDecoder().decode(body)); } catch { /* Keep the original rejection. */ }
+            const code = conflict?.error_code ?? conflict?.code ?? response.headers.get('x-sb-error-code');
+            if (code === 'conflict' && /concurrent token refresh/i.test(conflict?.msg ?? conflict?.message ?? '')) {
+              throw new Error('登录会话正在续期，请稍候。');
+            }
+          }
           if(response.status>=500)return new DescribedAuthResponse(body,response);
           return new Response(body.byteLength?body:null,{status:response.status,statusText:response.statusText,headers:response.headers});
         };
         if(!gateway)return read(input,false);
-        // Only choose a different route for a subsequent SDK refresh. Never race or replay a token POST.
-        if (refresh && Date.now() < probeRefreshRouteUntil) {
-          probeRefreshRouteUntil = 0;
+        // Choose an alternate only before the next token request. The previous
+        // POST may have created a session even when its response never arrived.
+        if (tokenGrant && Date.now() < (probeRouteUntil.get(tokenGrant) ?? 0)) {
+          probeRouteUntil.delete(tokenGrant);
           const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
           const apiKey = headers.get('apikey');
           if (apiKey) {
@@ -167,7 +179,7 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
           }
         }
         let response:Response;
-        sentRefreshToGateway = refresh;
+        sentToGateway = true;
         try{response=await read(gateway,true);}
         catch(error){if(error instanceof SiteVerificationRequired||!repeatable||controller.signal.aborted)throw error;return read(input,false);}
         // An Auth error from Supabase already reached the same backend used by
@@ -175,12 +187,16 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
         if (response instanceof DescribedAuthResponse && response.authCode) return response;
         // A broken gateway gets one alternate route within the same deadline.
         const broken=[404,405,502,503,504].includes(response.status)||response.headers.get('Content-Type')?.includes('text/html');
+        if (broken && tokenGrant) probeRouteUntil.set(tokenGrant, Date.now() + 120_000);
         if(broken&&repeatable&&!controller.signal.aborted)return read(input,false);
+        if (response instanceof DescribedAuthResponse) return response;
         if(response.headers.get('Content-Type')?.includes('text/html'))throw Error('登录通道暂不可用，请稍后重试。');
         return response;
       })(),stopped]);
     } catch (error) {
-      if (sentRefreshToGateway && expired && !external?.aborted) probeRefreshRouteUntil = Date.now() + 120_000;
+      if (sentToGateway && tokenGrant && (expired || error instanceof TypeError) && !external?.aborted) {
+        probeRouteUntil.set(tokenGrant, Date.now() + 120_000);
+      }
       throw error;
     } finally { clearTimeout(timer!);external?.removeEventListener('abort',abort); }
   };

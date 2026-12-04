@@ -59,21 +59,34 @@ it('reports the Supabase database timeout without submitting the same password a
  expect(fetcher).toHaveBeenCalledOnce();
 });
 
-it('falls back from an infrastructure 504 that carries no Auth error code', async () => {
- const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply(504)).mockResolvedValueOnce(reply(400));
- const result = await createAuthFetch(fetcher, 30000, site)(token, { method: 'POST' });
- expect(result.status).toBe(400);
- expect(fetcher).toHaveBeenCalledTimes(2);
- expect(fetcher.mock.calls[1][0]).toBe(token);
+it('accepts a gateway response after 35s and sends a password once per sign-in', async () => {
+ vi.useFakeTimers();
+ const fetcher = vi.fn<typeof fetch>()
+   .mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(reply(504)), 35_200)))
+   .mockResolvedValueOnce(Response.json({name:'GoTrue'}))
+   .mockResolvedValueOnce(reply(200));
+ const transport = createAuthFetch(fetcher, undefined, site);
+ const init = {method:'POST', headers:{apikey:'public-fixture'}, body:'test-only'};
+ const pending = transport(token, init);
+ await vi.advanceTimersByTimeAsync(35_200);
+ const result = await pending;
+ expect(result.status).toBe(504);
+ expect((result as Response & {message:string}).message).toContain('HTTP 504');
+ expect(fetcher).toHaveBeenCalledOnce();
+ expect((await transport(token, init)).status).toBe(200);
+ expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+   site+'/auth-api/token?grant_type=password', AUTH_BACKEND_ORIGIN+'/auth/v1/health', token,
+ ]);
+ expect(fetcher.mock.calls[1][1]).toMatchObject({method:'GET', headers:{apikey:'public-fixture'}});
+ expect(fetcher.mock.calls[1][1]?.body).toBeUndefined();
 });
 
-it('falls back once for a broken gateway and can resend a Request body without consuming the original',async()=>{
- const bodies:string[]=[],fetcher=vi.fn<typeof fetch>(async input=>{bodies.push(await (input as Request).text());if(bodies.length===1)throw new TypeError('network');return reply(400,'{"msg":"Invalid login credentials"}');});
+it('does not resend a password when the connection drops after the gateway received its body',async()=>{
+ const bodies:string[]=[],fetcher=vi.fn<typeof fetch>(async input=>{bodies.push(await (input as Request).text());throw new TypeError('network');});
  const request=new Request(token,{method:'POST',headers:{apikey:'fixture'},body:'{"email":"fixture@example.invalid","password":"test-only"}'});
- const result=await createAuthFetch(fetcher,30000,site)(request);
- expect(result.status).toBe(400);expect(bodies).toEqual([await request.clone().text(),await request.clone().text()]);
+ await expect(createAuthFetch(fetcher,30000,site)(request)).rejects.toThrow('network');
+ expect(bodies).toEqual([await request.clone().text()]);
  expect((fetcher.mock.calls[0][0] as Request).url).toContain('/auth-api/token');
- expect((fetcher.mock.calls[1][0] as Request).url).toBe(token);
 });
 
 it.each(['token?grant_type=refresh_token','signup','verify','resend','logout'])('does not duplicate non-repeatable %s after a network failure',async path=>{
@@ -114,6 +127,27 @@ it('retains the gateway and forwards no token to a failed health probe',async()=
  await vi.advanceTimersByTimeAsync(30000);await first;await transport(refresh,init);
  expect(fetcher.mock.calls.map(([url])=>url)).toEqual([site+'/auth-api/token?grant_type=refresh_token',AUTH_BACKEND_ORIGIN+'/auth/v1/health',site+'/auth-api/token?grant_type=refresh_token']);
 });
+it.each([
+  [409, 'conflict', 'Too many concurrent token refresh requests on the same session or refresh token', true],
+  [400, 'refresh_token_not_found', 'Invalid Refresh Token', false],
+] as const)('handles refresh rejection %s/%s with an expired session in the installed SDK', async (status, code, msg, preserved) => {
+  vi.useFakeTimers();
+  const key = 'fixture-auth-token';
+  const stored = new Map([[key, JSON.stringify({expires_at:1,access_token:'fixture-access',refresh_token:'fixture-refresh',user:{id:'example'}})]]);
+  const storage = {getItem:(k:string) => stored.get(k) ?? null, setItem:(k:string,v:string) => {stored.set(k,v);}, removeItem:(k:string) => {stored.delete(k);}};
+  const fetcher = vi.fn<typeof fetch>(() => new Promise<Response>(resolve => setTimeout(() => resolve(reply(status,JSON.stringify({error_code:code,msg}))),32_000)));
+  const client = createClient(AUTH_BACKEND_ORIGIN,'fixture-anon',{
+    global:{fetch:createAuthFetch(fetcher,undefined,site)},
+    auth:{storageKey:key,storage,autoRefreshToken:false,detectSessionInUrl:false},
+  });
+  const request = client.auth.getSession();
+  await vi.advanceTimersByTimeAsync(32_000);
+  const {data,error} = await request;
+  expect(data.session).toBeNull();
+  expect(error?.name).toBe(preserved ? 'AuthRetryableFetchError' : 'AuthApiError');
+  expect(stored.has(key)).toBe(preserved);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
 it('keeps explicit verification on the gateway even for repeatable sign-in requests',async()=>{
  const fetcher=vi.fn<typeof fetch>(()=>Promise.resolve(new Response(null,{status:403,headers:{'x-vercel-mitigated':'challenge'}})));
  const transport=createAuthFetch(fetcher,30000,site);
@@ -123,7 +157,7 @@ it('keeps explicit verification on the gateway even for repeatable sign-in reque
 it('shares one total deadline across routes and never starts another attempt after cancellation',async()=>{
  vi.useFakeTimers();
  const fetcher=vi.fn<typeof fetch>().mockImplementationOnce(()=>new Promise<Response>((_r,reject)=>setTimeout(()=>reject(new TypeError('network')),20000))).mockImplementationOnce(()=>new Promise<Response>(()=>{}));
- const result=createAuthFetch(fetcher,30000,site)(token,{method:'POST',body:'{}'}),assertion=expect(result).rejects.toThrow('30 秒');
+ const result=createAuthFetch(fetcher,30000,site)(AUTH_BACKEND_ORIGIN+'/auth/v1/health'),assertion=expect(result).rejects.toThrow('30 秒');
  await vi.advanceTimersByTimeAsync(AUTH_REQUEST_TIMEOUT_MS);await assertion;expect(fetcher).toHaveBeenCalledTimes(2);
  expect(fetcher.mock.calls.every(c=>c[1]?.signal?.aborted)).toBe(true);expect(vi.getTimerCount()).toBe(0);
  const controller=new AbortController(),blocked=vi.fn<typeof fetch>(()=>new Promise<Response>(()=>{}));
@@ -133,18 +167,23 @@ it('shares one total deadline across routes and never starts another attempt aft
 
 it('never mistakes an SPA HTML fallback for successful login and leaves database traffic unchanged',async()=>{
  const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('<html>app</html>',{headers:{'Content-Type':'text/html'}})).mockResolvedValueOnce(reply(400));
- expect((await createAuthFetch(fetcher,30000,site)(token,{method:'POST'})).status).toBe(400);expect(fetcher).toHaveBeenCalledTimes(2);
+ await expect(createAuthFetch(fetcher,30000,site)(token,{method:'POST'})).rejects.toThrow('通道暂不可用');
+ expect(fetcher).toHaveBeenCalledOnce();
  const database=reply(),db=vi.fn<typeof fetch>(async()=>database),url=AUTH_BACKEND_ORIGIN+'/rest/v1/profiles',init={headers:{apikey:'fixture'}};
  expect(await createAuthFetch(db,30000,site)(url,init)).toBe(database);expect(db).toHaveBeenCalledWith(url,init);
 });
 
 it('preserves the existing SDK storage namespace and restores a session produced through the gateway',async()=>{
+ vi.useFakeTimers();
  const storage=new Map<string,string>(),adapter={getItem:(key:string)=>storage.get(key)??null,setItem:(key:string,value:string)=>{storage.set(key,value);},removeItem:(key:string)=>{storage.delete(key);}};
  const user={id:'00000000-0000-4000-8000-000000000001',aud:'authenticated',role:'authenticated',email:'fixture@example.invalid',app_metadata:{provider:'email',providers:['email']},user_metadata:{},created_at:'2026-01-01T00:00:00Z'};
  const payload=Buffer.from(JSON.stringify({sub:user.id,exp:Math.floor(Date.now()/1000)+3600})).toString('base64url'),access='eyJhbGciOiJIUzI1NiJ9.'+payload+'.test-only';
- const fetcher=vi.fn<typeof fetch>(async()=>reply(200,JSON.stringify({access_token:access,refresh_token:'test-only-refresh',expires_in:3600,token_type:'bearer',user})));
- const client=createClient(AUTH_BACKEND_ORIGIN,'fixture-anon',{global:{fetch:createAuthFetch(fetcher,30000,site)},auth:{storage:adapter,autoRefreshToken:false,detectSessionInUrl:false}});
- const result=await client.auth.signInWithPassword({email:user.email,password:'test-only'});expect(result.error).toBeNull();expect(result.data.user?.id).toBe(user.id);
+ const success = {access_token:access,refresh_token:'test-only-refresh',expires_in:3600,token_type:'bearer',user};
+ const fetcher=vi.fn<typeof fetch>(()=>new Promise<Response>(resolve=>setTimeout(()=>resolve(reply(200,JSON.stringify(success))),35_200)));
+ const client=createClient(AUTH_BACKEND_ORIGIN,'fixture-anon',{global:{fetch:createAuthFetch(fetcher,undefined,site)},auth:{storage:adapter,autoRefreshToken:false,detectSessionInUrl:false}});
+ const login=client.auth.signInWithPassword({email:user.email,password:'test-only'});
+ await vi.advanceTimersByTimeAsync(35_200);
+ const result=await login;expect(result.error).toBeNull();expect(result.data.user?.id).toBe(user.id);
  expect([...storage.keys()]).toContain('sb-elynuzxnvjzypjgzkemc-auth-token');
  expect((await client.auth.getSession()).data.session?.user.id).toBe(user.id);
  expect(fetcher).toHaveBeenCalledOnce();expect(fetcher.mock.calls[0][0]).toContain('/auth-api/token?grant_type=password');

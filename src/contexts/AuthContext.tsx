@@ -7,7 +7,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { supabase } from '@/integrations/supabase/client';
 import { isAuthRetryableFetchError, type User, type Session } from '@supabase/supabase-js';
 import { setActiveSyncUser } from '@/lib/simStateSync';
-import { boundedAuthAction, AuthActionTimeout } from '@/lib/authTransport';
+import { boundedAuthAction, AuthActionTimeout, PASSWORD_SIGN_IN_TIMEOUT_MS } from '@/lib/authTransport';
 import { authErrorText } from '@/lib/authErrorText';
 import { ensureCriticalStorageHeadroom, restoreAuthStorageReserve, type StorageHeadroom } from '@/lib/persistedStateStorage';
 import {
@@ -225,7 +225,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = useCallback(async (email: string, password: string) => {
     const attempt = async () => {
-      const {error}=await boundedAuthAction(()=>supabase.auth.signInWithPassword({ email:email.trim(), password }));
+      const {error}=await boundedAuthAction(()=>supabase.auth.signInWithPassword({ email:email.trim(), password }), PASSWORD_SIGN_IN_TIMEOUT_MS);
       const failure = error ? authErrorText(error) : null;
       // 登录成功、令牌已落盘：把给令牌留的位置占回去
       if (failure === null) restoreAuthStorageReserve();
