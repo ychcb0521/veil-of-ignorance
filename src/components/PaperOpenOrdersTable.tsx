@@ -107,10 +107,10 @@ export function PaperOpenOrdersTable({ tickets, conditions, onSelectSymbol }: {
           <td><OrderContract symbol={symbol} onSelect={onSelectSymbol}/></td>
           <td>{o ? orderType(o) : condition?.kind === 'stop' ? '模拟止损' : '模拟镜像止盈'}{ticket?.badges}</td>
           <td className={buy ? 'text-trading-green' : 'text-trading-red'}>{reduce ? buy ? '平空' : '平多' : buy ? '开多' : '开空'}</td>
-          <td className="text-right font-mono">{typeof limitPrice === 'number' && limitPrice > 0 ? formatPrice(limitPrice,symbol) : '市价'}{ticket && basic(ticket.order) && editButton(ticket,'修改价格')}</td>
-          <td className="text-right font-mono">{o?.reducePercentage === 100 ? '全部平仓' : quantityText}
+          <td className="text-right">{typeof limitPrice === 'number' && limitPrice > 0 ? formatPrice(limitPrice,symbol) : '市价'}{ticket && basic(ticket.order) && editButton(ticket,'修改价格')}</td>
+          <td className="text-right">{o?.reducePercentage === 100 ? '全部平仓' : quantityText}
             {ticket && basic(ticket.order) && editButton(ticket,'修改数量')}{ticket?.quantityDetail}</td>
-          <td className="text-right font-mono">{o && basic(o) ? '0' : o?.twapFilledQty ?? '--'}</td><td>{reduce ? '是' : '否'}</td><td>{o?.type === 'POST_ONLY' ? '是' : '否'}</td>
+          <td className="text-right">{o && basic(o) ? '0' : o?.twapFilledQty ?? '--'}</td><td>{reduce ? '是' : '否'}</td><td>{o?.type === 'POST_ONLY' ? '是' : '否'}</td>
           <td><span className="inline-block max-w-72 truncate align-middle" title={condition?.label}>{o ? triggerText(o,symbol) : conditionText}</span>
             {ticket && !basic(ticket.order) && editButton(ticket,'修改触发价')}</td>
           <td>{o?.attachedTpPrice || o?.attachedSlPrice ? (o.attachedTpPrice || '--') + ' / ' + (o.attachedSlPrice || '--') : '--'}</td>

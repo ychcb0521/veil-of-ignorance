@@ -1151,7 +1151,7 @@ export function PositionPanel({
                     <span
                       data-testid="order-trigger-limit-risk"
                       title={`${triggerCheckLead(triggerDoom)}：${triggerDoom.message ?? ''}`}
-                      className="text-[9px] px-1 py-0 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40 whitespace-nowrap"
+                      className="px-1 py-0 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40 whitespace-nowrap"
                     >
                       {triggerDoom.kind === 'limit' ? '成交时将超限' : '触发时将超限'}
                     </span>
@@ -1163,7 +1163,7 @@ export function PositionPanel({
                         ? `${lotRisk.title}（${lotRisk.source}）。到时这张单会被撤销，仓位就没有它的保护：`
                           + '改成 100%（平掉整个仓位的止盈止损不受此限），或把成数调小。'
                         : `${lotRisk.title}。${lotRisk.detail}`}
-                      className="text-[9px] px-1 py-0 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40 whitespace-nowrap"
+                      className="px-1 py-0 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40 whitespace-nowrap"
                     >
                       {pendingLotSizeBadge(order)}
                     </span>
@@ -1174,12 +1174,12 @@ export function PositionPanel({
                   {order.reduceOnly && order.reducePercentage != null && (
                     <span
                       data-testid="order-reduce-percentage"
-                      className="text-[9px] px-1 py-0 rounded bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-[#848e9c] border border-gray-200 dark:border-[#2b3139] whitespace-nowrap"
+                      className="px-1 py-0 rounded bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-[#848e9c] border border-gray-200 dark:border-[#2b3139] whitespace-nowrap"
                     >
                       {order.reducePercentage}% 仓位
                     </span>
                   )}
-                </div>, quantityDetail: <div className="text-[10px] text-muted-foreground">
+                </div>, quantityDetail: <div className="text-muted-foreground">
                   {orderNotionalCoin != null ? (
                     <>
                       <div data-testid="order-qty-coin">
@@ -1187,7 +1187,7 @@ export function PositionPanel({
                       </div>
                       {/* 张数写出来：币本位的量只能是整数张，而折成币是随价浮动的小数。
                           不写张，用户就无从理解为什么自己填的数和这里的数对不上。 */}
-                      <div className="text-[10px] text-gray-500 dark:text-[#848e9c]">
+                      <div className="text-gray-500 dark:text-[#848e9c]">
                         {getCoinContracts(remainingOrder)} 张 · ≈ {formatUSDT(orderNotional)} USD
                         {' · 按'}{orderPriceKindLabel(orderRef.kind)}{'折算'}
                       </div>
@@ -1198,7 +1198,7 @@ export function PositionPanel({
                       {/* U 本位的名义 = 数量 × 折算价,基准同样跟着这次改动移动了
                           （条件单从现价挪到触发价，60000 → 50000 差 17%）。
                           只给币本位挂标签，等于对另一半用户重犯「不说按哪个价算」。 */}
-                      <div className="text-[10px] text-gray-500 dark:text-[#848e9c]">
+                      <div className="text-gray-500 dark:text-[#848e9c]">
                         {'按'}{orderPriceKindLabel(orderRef.kind)}{'折算'}
                       </div>
                     </>
@@ -1206,7 +1206,7 @@ export function PositionPanel({
                   {orderSize.partial && (
                     <div
                       data-testid="order-remaining-units"
-                      className="text-[10px] text-amber-500 dark:text-amber-400"
+                      className="text-amber-500 dark:text-amber-400"
                     >
                       剩余 {formatAmount(orderSize.units)} / 总 {formatAmount(orderSize.totalUnits)} {unitWord}
                     </div>

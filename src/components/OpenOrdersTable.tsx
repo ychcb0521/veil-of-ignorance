@@ -15,17 +15,17 @@ interface Props<T> {
 
 export function OrderTime({ at }: { at?: number }) {
   const [date, time] = formatBeijingTime(at).split(' ');
-  return <div className="space-y-0.5 font-mono tabular-nums">
-    <div className="text-[10px] leading-[14px] text-muted-foreground">{date}</div>
+  return <div className="space-y-0.5">
+    <div className="text-muted-foreground">{date}</div>
     <div>{time}</div>
   </div>;
 }
 
 export function OrderContract({ symbol, onSelect }: { symbol: string; onSelect?: (value: string) => void }) {
   return <div className="space-y-0.5">
-    {onSelect ? <button type="button" className="font-semibold hover:text-primary hover:underline"
-      onClick={() => onSelect(symbol)}>{symbol}</button> : <span className="font-semibold">{symbol}</span>}
-    <div><span className="rounded bg-muted px-1 py-px text-[10px] text-muted-foreground">{symbol.includes('_') ? '交割' : '永续'}</span></div>
+    {onSelect ? <button type="button" className="font-medium hover:text-primary hover:underline"
+      onClick={() => onSelect(symbol)}>{symbol}</button> : <span className="font-medium">{symbol}</span>}
+    <div><span className="rounded bg-muted px-1 py-px text-muted-foreground">{symbol.includes('_') ? '交割' : '永续'}</span></div>
   </div>;
 }
 
@@ -41,7 +41,7 @@ export function OpenOrdersTable<T>({ rows, category, renderRow, cancelAll, statu
         return <button type="button" key={key} aria-label={`${label}(${count})`} aria-pressed={tab === key}
           onClick={() => setTab(key as keyof typeof tabs)} className={'inline-flex items-baseline gap-1 rounded-md px-2 py-1 text-xs font-medium ' +
             (tab === key ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground')}>
-          {label}<span className="text-[10px] tabular-nums text-muted-foreground">{count}</span>
+          {label}<span className="tabular-nums text-muted-foreground">{count}</span>
         </button>;
       })}
       <span title="条件委托达到触发条件后才执行。" aria-label="条件委托说明"><Info size={13} className="text-muted-foreground"/></span>
@@ -49,7 +49,7 @@ export function OpenOrdersTable<T>({ rows, category, renderRow, cancelAll, statu
     {message && <p role="status" className="shrink-0 px-3 py-1 text-xs text-muted-foreground">{message}</p>}
     <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-pro" tabIndex={0} role="region" aria-label="当前委托表格">
       <table aria-label="当前委托" className="w-full min-w-max border-separate border-spacing-0 whitespace-nowrap text-left text-xs leading-4 tabular-nums">
-        <thead className="sticky top-0 z-10 bg-background text-[11px] font-medium text-muted-foreground [&_th]:border-b [&_th]:border-border/60 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:font-medium">
+        <thead className="sticky top-0 z-10 bg-background font-medium text-muted-foreground [&_th]:border-b [&_th]:border-border/60 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:font-medium">
           <tr>{columns.map(label => <th key={label} scope="col" className={['价格', '数量', '成交数量'].includes(label) ? 'text-right' : undefined}>{label}</th>)}
             <th scope="col" className="text-center">{cancelAll(visible)}</th></tr>
         </thead>

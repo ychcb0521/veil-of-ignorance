@@ -111,9 +111,9 @@ export function LiveOpenOrdersTable({ orders, status, stale, follow, targetFor, 
           <td><OrderTime at={o.createdAt ?? o.updatedAt}/></td>
           <td><OrderContract symbol={o.symbol} onSelect={onSelectSymbol}/></td>
           <td>{types[o.type] ?? o.type}</td><td className={o.side === 'BUY' ? 'text-trading-green' : 'text-trading-red'}>{direction(o)}</td>
-          <td className="text-right font-mono">{market ? '市价' : o.price || '--'}{editType(o) === 'limit' && edit(o)}</td>
-          <td className="text-right font-mono">{o.closePosition ? '全部平仓' : o.quantity ? usdtPositionDecimal(o.quantity) : '--'}{editType(o) === 'limit' && edit(o, '修改数量')}</td>
-          <td className="text-right font-mono">{o.executed == null ? '--' : usdtPositionDecimal(o.executed)}</td>
+          <td className="text-right">{market ? '市价' : o.price || '--'}{editType(o) === 'limit' && edit(o)}</td>
+          <td className="text-right">{o.closePosition ? '全部平仓' : o.quantity ? usdtPositionDecimal(o.quantity) : '--'}{editType(o) === 'limit' && edit(o, '修改数量')}</td>
+          <td className="text-right">{o.executed == null ? '--' : usdtPositionDecimal(o.executed)}</td>
           <td>{o.reduceOnly || o.closePosition ? '是' : '否'}</td><td>{market ? '否' : o.timeInForce ? (['GTX','RPI'].includes(o.timeInForce) ? '是' : '否') : '--'}</td>
           <td>{triggerCondition(o)}{o.source === 'algo' && edit(o)}</td><td>{o.takeProfit || o.stopLoss ? (o.takeProfit || '--') + ' / ' + (o.stopLoss || '--') : '--'}</td><td>{tif}</td>
           <td>{canCancel(o) ? <button type="button" disabled={disabled} title="撤销挂单" aria-label={'撤销挂单 ' + o.symbol}
