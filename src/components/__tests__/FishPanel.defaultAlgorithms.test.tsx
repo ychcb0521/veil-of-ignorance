@@ -18,12 +18,22 @@ const start=vi.fn();
 const panel=(extra:object={})=><FishPanel defaultAlgorithms={FISH_DEFAULT_ALGORITHMS} signals={[]} progress={null} inputs={{time:'',threshold:''}} onInputsChange={()=>{}} selection={{exchanges:['binance'],includeDuplicates:false}} onSelectionChange={()=>{}} onStart={start} onCancel={()=>{}} onJump={()=>{}} onDelete={()=>{}} onRate={()=>{}} jumpingSignalId={null} tradedDayIndex={new Set()} campaignDayIndex={new Set()} {...extra}/>;
 const features=()=>[1,2,3,4,5,6].flatMap(i=>{const el=screen.queryByLabelText(i===1?'捕捞算法':`算法 ${i} 特征值`,{selector:'select'});return el?[(el as HTMLSelectElement).selectedOptions[0]?.dataset.featureId]:[];});
 beforeEach(()=>{localStorage.clear();sessionStorage.setItem('veil.fish.open', JSON.stringify({ settings: true }));start.mockClear();defs.list=fishFeatureDefinitions([CBI2_DEF,CBI_DEF,CBA_DEF,DRIFT_SPEED_Z_DEF,CDA_DEF,BSS_DEF,STATE_DEF]);});
+async function editCaptureExclusion() {
+  fireEvent.click(screen.getByText(/^排除模块 · 已启用/));
+  const add = await screen.findByLabelText<HTMLSelectElement>('添加算法否决');
+  const adx = Array.from(add.options).find(option => option.value.startsWith('adx-v1:'))!;
+  fireEvent.change(add, {target:{value:adx.value}});
+  fireEvent.change(screen.getByLabelText('算法否决 1 阈值'), {target:{value:'30'}});
+}
+const expectedExclusion = {enabled:true, indicator:{threshold:30,snapshot:{featureId:'adx-v1'}}};
+
 it('saves and reloads capture templates and runs the original formula after the catalog changes', async () => {
   const push = vi.spyOn(sync, 'pushSimStateImmediately').mockResolvedValue(true);
   try {
   localStorage.setItem('sb-fixture-auth-token', JSON.stringify({user:{id:'capture-template-test'}}));
   const formula = defs.list.find(def => def.id === 'cbi2')!.formula;
   const view = render(panel());
+  await editCaptureExclusion();
   fireEvent.change(screen.getByLabelText('捕捞阈值'), {target:{value:'0.12345678'}});
   fireEvent.click(screen.getByRole('radio', {name:'并集'}));
   fireEvent.click(screen.getByRole('button', {name:'捕捞模板'}));
@@ -33,6 +43,7 @@ it('saves and reloads capture templates and runs the original formula after the 
   const storageKey = getUserPrefix() + FISH_CAPTURE_TEMPLATES_KEY;
   await waitFor(() => expect(screen.getByRole('button', {name:'载入模板 原公式'})).toBeEnabled());
   const serialized = localStorage.getItem(storageKey)!;
+  expect(JSON.parse(serialized)[0].settings.exclusions).toMatchObject([expectedExclusion]);
   const download = vi.spyOn(downloads, 'downloadTextFile').mockReturnValue('原公式.json');
   fireEvent.click(screen.getByRole('button', {name:'导出模板 原公式'}));
   const [filename, json] = download.mock.calls[0];
@@ -53,6 +64,7 @@ it('saves and reloads capture templates and runs the original formula after the 
   fireEvent.click(screen.getByRole('button', {name:'开始捕捞'}));
   await waitFor(() => expect(start).toHaveBeenCalled());
   expect(start.mock.calls[0][0].algorithms[0].feature.formula).toBe(formula);
+  expect(start.mock.calls[0][0].exclusions).toMatchObject([expectedExclusion]);
   const profile = readFishAccountSettings()!;
   const automatic = buildFishScanSettings({cards:profile.cards, defs:defs.list, combination:profile.combination,
     selection:profile.selection,time:'',lookbackHours:profile.lookbackHours});
@@ -157,6 +169,7 @@ it('保存参数提交整套账号配置，重开时忽略本机旧卡片和未�
  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'saved-user'}}));
  const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
  const view=render(panel());
+ await editCaptureExclusion();
  const algorithm=screen.getByLabelText('捕捞算法');
  const avg=within(algorithm).getByRole('option',{name:/^CBI-2·avg · /}) as HTMLOptionElement;
  fireEvent.change(algorithm,{target:{value:avg.value}});
@@ -165,7 +178,8 @@ it('保存参数提交整套账号配置，重开时忽略本机旧卡片和未�
  fireEvent.change(screen.getByLabelText('算法 2 阈值'),{target:{value:'23'}});
  fireEvent.click(screen.getByRole('radio',{name:'并集'}));
  fireEvent.click(screen.getByRole('button',{name:'保存参数'}));
- await waitFor(()=>expect(push).toHaveBeenCalled());
+ await waitFor(()=>expect(screen.getByRole('button',{name:'保存参数'})).toBeEnabled());
+ expect(push.mock.calls.find(call => call[1] === 'fish-capture-exclusions.v1')?.[2]).toMatchObject([expectedExclusion]);
  expect(readFishAccountSettings()).toMatchObject({combination:'or',cards:[{pref:{threshold:'0.765',statistic:'avg_CBI2'}},{pref:{threshold:'23'}},{pref:{threshold:'0.04'}},{pref:{threshold:'8'}}]});
  await waitFor(()=>expect(screen.getByRole('button',{name:'保存参数'})).toBeEnabled());
  fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'99'}});
@@ -173,7 +187,8 @@ it('保存参数提交整套账号配置，重开时忽略本机旧卡片和未�
  expect(screen.getByLabelText('捕捞阈值')).toHaveValue(0.765);
  expect(screen.getByLabelText('捕捞统计量')).toHaveValue('avg_CBI2');
  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
- expect(start).toHaveBeenCalledWith(expect.objectContaining({algorithm:expect.objectContaining({statistic:'avg_CBI2',threshold:.765})}));
+ await waitFor(()=>expect(start).toHaveBeenCalledWith(expect.objectContaining({algorithm:expect.objectContaining({statistic:'avg_CBI2',threshold:.765})})));
+ expect(start.mock.calls[0][0].exclusions).toMatchObject([expectedExclusion]);
  expect(screen.getByLabelText('算法 2 阈值')).toHaveValue(23);
  expect(screen.getByRole('radio',{name:'并集'})).toHaveAttribute('aria-checked','true');
  push.mockRestore();

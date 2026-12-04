@@ -22,8 +22,8 @@ export function CaptureExclusionFields(props: Omit<Parameters<typeof FishIndicat
   return <FishIndicatorEntryVetoFields {...props} definitions={definitions}/>;
 }
 
-export function FishCaptureExclusions({ owner, locked }: {
-  owner: string | null; locked: boolean;
+export function FishCaptureExclusions({ owner, locked, draft, onDraft }: {
+  owner: string | null; locked: boolean; draft?: IndicatorVetoDraft[]; onDraft: (rows?: IndicatorVetoDraft[]) => void;
 }) {
   const key = getUserPrefix(owner) + FISH_CAPTURE_EXCLUSIONS_KEY;
   const subscribe = useCallback((refresh: () => void) => {
@@ -34,7 +34,6 @@ export function FishCaptureExclusions({ owner, locked }: {
   }, [key]);
   const raw = useSyncExternalStore(subscribe, () => readPersistedStateRaw(key));
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<IndicatorVetoDraft[]>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   let saved: CaptureExclusions = [];
@@ -46,18 +45,18 @@ export function FishCaptureExclusions({ owner, locked }: {
     setBusy(true);
     try {
       await saveCaptureExclusions(owner, parseIndicatorVetoRows(draft));
-      setDraft(undefined);
+      onDraft(undefined);
       setMessage('已保存，下次捕捞生效');
     } catch (cause) { setMessage(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   };
   return <details className="min-w-0 rounded-md border border-border/60 p-3" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-medium">排除模块 · 已启用 {saved.filter(rule => rule.enabled).length} 项</summary>
+    <summary className="cursor-pointer font-medium">排除模块 · 已启用 {saved.filter(rule => rule.enabled).length} 项{draft && ' · 有未保存的修改'}</summary>
     {open && <div className="mt-2 space-y-2">
       <p className="text-muted-foreground">捕捞达标且所有启用的排除条件均未命中，才入选新鱼。指标取本轮捕捞时刻已收盘的 K 线，读数缺失时跳过该标的。</p>
       {error && <p role="alert" className="text-destructive">{error}</p>}
       <CaptureExclusionFields rows={draft ?? indicatorVetoDrafts(saved) ?? []}
-        enabled={!locked && !busy} onChange={rows => { setDraft(rows); setMessage(''); }}/>
+        enabled={!locked && !busy} onChange={rows => { onDraft(rows); setMessage(''); }}/>
       <button type="button" className="rounded-md border border-border/60 px-2 py-1 disabled:opacity-40"
         disabled={locked || busy || !draft} onClick={() => void save()}>保存排除条件</button>
       {message && <p role="status">{message}</p>}

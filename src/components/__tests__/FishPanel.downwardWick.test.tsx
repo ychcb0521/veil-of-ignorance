@@ -18,7 +18,9 @@ it('persists only submitted capture exclusions and restores the frozen threshold
     fireEvent.click(summary);
     return settings.findByLabelText('添加算法否决');
   };
+  view.rerender(<FishPanel {...props} progress={initialFishProgress()}/>);
   const add = await openExclusions();
+  expect(add).toBeEnabled();
   const option = Array.from((add as HTMLSelectElement).options).find(o => o.value.startsWith('adx-v1:'));
   expect(option).toBeDefined();
   fireEvent.change(add, {target:{value:option!.value}});
@@ -32,6 +34,7 @@ it('persists only submitted capture exclusions and restores the frozen threshold
   const automatic=buildFishScanSettings({useAccountExclusions:true,cards:readFishCards(),defs:[CBI2_DEF],
     combination:'and',selection:props.selection,time:''});
   expect(automatic.settings?.exclusions).toEqual(saved);
+  view.rerender(<FishPanel {...props}/>);
   fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
   await waitFor(() => expect(start.mock.calls.at(-1)?.[0]?.exclusions).toEqual(saved));
   view.unmount();

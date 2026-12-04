@@ -1,3 +1,4 @@
+import { parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
 import { useFishAccountSettings } from '@/hooks/useFishAccountSettings';
 import { readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
@@ -223,8 +224,33 @@ export function FishPanel(p: FishPanelProps) {
     return '刚改的设置上一轮没算过，下面仍是上一轮的结果；点「开始捕捞」按新设置重算。';
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[selectionSignature,p.roundPlans]);
+  const [captureCopyRevision, setCaptureCopyRevision] = useState(0);
+  const exclusionScope = owner + ':' + captureCopyRevision;
+  const [editedExclusions, setEditedExclusions] = useState<{scope: string; rows: IndicatorVetoDraft[]}>();
+  const exclusionDraft = editedExclusions?.scope === exclusionScope ? editedExclusions.rows : undefined;
+  const changeExclusions = (rows?: IndicatorVetoDraft[]) => {
+    if (rows) setEditedExclusions({scope: exclusionScope, rows});
+    else setEditedExclusions(current => current === editedExclusions ? undefined : current);
+  };
   const parameterDraft=():FishAccountSettings=>({version:1,cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),combination,lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
-  const saveParameters=async()=>{setSavingParameters(true);setError('');try{if(multiple.error)throw new Error(multiple.error);if(!p.selection.exchanges.length)throw new Error('请至少选择一家交易所');await saveAccountSettings(parameterDraft());toast.success('捕捞参数已保存到账号');}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setSavingParameters(false);}};
+  const saveParameters = async () => {
+    setSavingParameters(true);
+    setError('');
+    try {
+      if (multiple.error) throw new Error(multiple.error);
+      if (!p.selection.exchanges.length) throw new Error('请至少选择一家交易所');
+      if (!userId) throw new Error('请先登录后保存账号参数');
+      const profile = parameterDraft();
+      if (exclusionDraft) {
+        await saveCaptureExclusions(userId, parseIndicatorVetoRows(exclusionDraft));
+        changeExclusions();
+      }
+      if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
+      await saveAccountSettings(profile);
+      toast.success('捕捞参数已保存到账号');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setSavingParameters(false); }
+  };
 
   const suggestionCompiled=useMemo(()=>{try{const definition=captureCardDefinition(firstCard,listedDef);if(!definition)return null;return compileFishPreference(definition,pref,pref.threshold.trim()?Number(pref.threshold):0);}catch{return null;}},[firstCard,listedDef,pref]);
   const library=p.librarySignals??[],suggestionKey=suggestionCompiled?fishSuggestionKey(suggestionCompiled,library):'';
@@ -312,14 +338,13 @@ export function FishPanel(p: FishPanelProps) {
     setError(auto?.setSchedule({ mode, hours }) ? '' : '捕捞频率未写入浏览器，请保留页面并重试');
   };
   const ruleText = (scanning||staleRound)&&x?.rule?x.rule:extraCards.length===0?(firstEnabled?fishRuleText(def,pref.direction,pref.threshold,0,pref.statistic):''):multiple.plans.map(p=>fishRuleText(p.def,p.settings.direction,p.settings.threshold,p.texts.length,p.settings.statistic,p.settings.range)).join(combination==='or'?' 或 ':' 且 ');
-  const [captureCopyRevision, setCaptureCopyRevision] = useState(0);
   const captureTemplate = () => {
     const draft = parameterDraft();
     return freezeFishCaptureTemplate({
       cards: draft.cards, combination, selection: p.selection,
       lookback: { hours: draft.lookbackHours, followsInterval: draft.lookbackFollowsInterval },
       ...(auto && { schedule: { mode: auto.mode, hours: auto.hours } }),
-      exclusions: readCaptureExclusions(owner),
+      exclusions: exclusionDraft ? parseIndicatorVetoRows(exclusionDraft) : readCaptureExclusions(owner),
       wick: readFishDownwardWick(owner), turnover: readCaptureTurnoverSettings(owner),
     }, defs);
   };
@@ -542,7 +567,7 @@ export function FishPanel(p: FishPanelProps) {
           onSaveTurnover={async value => { await saveTurnover(value); toast.success('成交额设置已保存'); }}
           onSave={async value => { await saveDownwardWick(value); toast.success('插针回看设置已保存'); }}/>
       </fieldset>
-      <FishCaptureExclusions key={owner + captureCopyRevision} owner={userId} locked={running || savingParameters}/>
+      <FishCaptureExclusions key={exclusionScope} draft={exclusionDraft} onDraft={changeExclusions} owner={userId} locked={savingParameters}/>
       <FishCaptureBlacklist key={owner} userId={userId} locked={running}/>
       <details className="rounded-md border border-border/60 p-3">
         <summary className="cursor-pointer font-medium">默认展开</summary>
