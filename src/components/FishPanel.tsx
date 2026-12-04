@@ -497,7 +497,7 @@ export function FishPanel(p: FishPanelProps) {
       <div className="relative h-px bg-border/60">{scanning && x && x.total > 0 && <span role="progressbar" aria-label="捕捞进度" aria-valuemin={0} aria-valuemax={x.total} aria-valuenow={Math.min(x.done, x.total)} className="absolute bottom-0 left-0 h-[2px] rounded-r-full bg-primary transition-[width] duration-300" style={{ width: `${Math.min(100, (x.done / x.total) * 100)}%` }} />}</div>
       </header>
     <section id="fish-capture-settings" aria-label="捕捞设置" hidden={!open.settings}
-      className="min-w-0 max-w-3xl space-y-3 rounded-lg border border-border/60 bg-background p-3 text-[11px] sm:p-4">
+      className="w-full min-w-0 max-w-6xl space-y-3 rounded-lg border border-border/60 bg-background p-3 text-[11px] sm:p-4">
       <fieldset disabled={savingParameters} className="min-w-0 space-y-3">
       {userId && <label className="flex items-center gap-2 font-medium">
         <input type="checkbox" checked={captureDevice.enabled} onChange={e=>captureDevice.setEnabled(e.target.checked)}/>

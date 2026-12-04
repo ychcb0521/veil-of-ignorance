@@ -11,8 +11,8 @@ export function FishTurnoverSettingsFields({ value, onChange }: {
     <label className="flex items-center gap-2">
       <FishCheck checked={value.enabled} onChange={event => onChange({ ...value, enabled: event.target.checked })}/>启用成交额过滤
     </label>
-    <div className="grid gap-2 min-[450px]:grid-cols-3">
-      {value.floors.map((floor, index) => <label key={floor.hours} className="grid min-w-0 grid-cols-[4rem_minmax(0,1fr)] items-center gap-2 min-[450px]:grid-cols-1 min-[450px]:gap-1">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-2">
+      {value.floors.map((floor, index) => <label key={floor.hours} className="grid min-w-0 gap-1">
         <span className="whitespace-nowrap text-muted-foreground">{floor.hours} 小时</span>
         <input aria-label={`${floor.hours} 小时成交额（USDT）`} type="number" inputMode="decimal" step="any" disabled={!value.enabled} value={Number.isFinite(floor.min) ? floor.min : ''}
           className={inputClass} onChange={event => {

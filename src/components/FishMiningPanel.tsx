@@ -153,7 +153,7 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
   return <div className="flex min-h-0 flex-1 flex-col text-[11px]" data-testid="mining-rule-editor"><div className="shrink-0 space-y-3 px-4 pb-3 pt-4"><div className="flex items-center justify-between gap-2"><p className="font-medium">目标与时间</p><FishQualityInfo label="批量捕捞条件说明"><p>交集须所有启用的算法达标，并集满足任一算法即可。</p><p>新选指标只列出算法已有的原值、avg、avg_2。旧规则保存的其他指标继续保留，切换指标时请核对门槛。</p></FishQualityInfo></div>{restart && <label className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
       扫描起点（北京时间）
       <input type="datetime-local" value={startTime} max={short(Date.now()).replace(' ', 'T')} onChange={e=>setStartTime(e.target.value)} className="h-7 max-w-full rounded-md border border-border/60 bg-muted/50 px-2 font-mono"/>
-    </label>}{restart&&<label className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">扫描结束（北京时间）<input type="datetime-local" aria-label="扫描结束（北京时间）" value={endTime} min={startTime} max={short(Date.now()).replace(' ','T')} onChange={e=>setEndTime(e.target.value)} className="h-7 max-w-full rounded-md border border-border/60 bg-muted/50 px-2 font-mono"/></label>}<label className="flex items-center justify-between gap-3 text-muted-foreground">目标条数<span className="inline-flex items-center gap-2"><input aria-label="批量捕捞目标条数" type="number" min="1" step="100" value={target} onChange={e=>setTarget(e.target.value)} className="h-7 w-24 rounded-md border border-border/60 bg-muted/50 px-2 font-mono tabular-nums outline-none focus-visible:border-ring"/>条</span></label></div>
+    </label>}{restart&&<label className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">扫描结束（北京时间）<input type="datetime-local" aria-label="扫描结束（北京时间）" value={endTime} min={startTime} max={short(Date.now()).replace(' ','T')} onChange={e=>setEndTime(e.target.value)} className="h-7 max-w-full rounded-md border border-border/60 bg-muted/50 px-2 font-mono"/></label>}<label className="flex items-center justify-between gap-3 text-muted-foreground">目标条数<span className="inline-flex items-center gap-2"><input aria-label="批量捕捞目标条数" type="number" min="1" step="100" value={target} onChange={e=>setTarget(e.target.value)} style={{width:`calc(${Math.max(8, String(target).length)}ch + 2.5rem)`}} className="h-7 max-w-full rounded-md border border-border/60 bg-muted/50 px-2 font-mono tabular-nums outline-none focus-visible:border-ring"/>条</span></label></div>
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pb-3" data-testid="mining-rule-scroll">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="flex items-center gap-2 font-medium">算法组合
@@ -177,7 +177,7 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
       <select aria-label={`批量捕捞算法 ${i+1} 特征值`} className="h-7 w-28 min-w-0 rounded bg-muted px-2" value={rule.featureId} onChange={e=>{setError('');setDraft(draft.map((r,j)=>i===j?{...r,featureId:e.target.value,time:undefined,statistic:choices.find(c=>c.featureId===e.target.value)?.menuStatistics?.[0]?.name??'结果',threshold:''}:r));}}>
         {!choices.some(c=>c.featureId===rule.featureId)&&<option value={rule.featureId}>{rule.featureId}（已失效）</option>}{choices.map(c=><option key={c.featureId} value={c.featureId}>{c.label}</option>)}
       </select>
-      <select aria-label={`批量捕捞算法 ${i+1} 统计量`} className="h-7 min-w-0 flex-1 rounded bg-muted px-2" value={rule.statistic} onChange={e=>setDraft(draft.map((r,j)=>i===j?{...r,statistic:e.target.value,time:undefined}:r))}>{!menu.some(s=>s.name===rule.statistic)&&<option hidden disabled value={rule.statistic}>{rule.statistic}（{valid?'已保存指标':'已失效'}）</option>}{menu.map(s=><option key={s.name} value={s.name}>{s.label}</option>)}</select><FishThresholdFields label={field=>`批量捕捞算法 ${i+1} ${field}`} scalarLabel="门槛" direction={rule.direction??'>'} value={rule.threshold}
+      <select aria-label={`批量捕捞算法 ${i+1} 统计量`} className="h-7 min-w-32 flex-1 rounded bg-muted px-2" value={rule.statistic} onChange={e=>setDraft(draft.map((r,j)=>i===j?{...r,statistic:e.target.value,time:undefined}:r))}>{!menu.some(s=>s.name===rule.statistic)&&<option hidden disabled value={rule.statistic}>{rule.statistic}（{valid?'已保存指标':'已失效'}）</option>}{menu.map(s=><option key={s.name} value={s.name}>{s.label}</option>)}</select><FishThresholdFields label={field=>`批量捕捞算法 ${i+1} ${field}`} scalarLabel="门槛" direction={rule.direction??'>'} value={rule.threshold}
         onChange={(direction,threshold)=>{setError('');setDraft(draft.map((r,j)=>i===j?{...r,...(direction!==(r.direction??'>')?{direction}:{}),threshold}:r));}}/>
       <button type="button" aria-label={`移除批量捕捞算法 ${i+1}`} disabled={draft.length<=1} onClick={()=>setDraft(draft.filter((_,j)=>j!==i))} className="rounded p-1 text-muted-foreground/60 hover:bg-muted hover:text-foreground disabled:opacity-30"><X aria-hidden className="h-3 w-3"/></button>
       <FishMetricTimeFields label={'批量捕捞算法 '+(i+1)} metric={rule.statistic}
@@ -278,7 +278,7 @@ export function FishMiningPanel({ mining, sellFixed, campaignHref, onJump, canJu
         </div>
         <Dialog open={profileOpen} onOpenChange={setProfileOpen}>
           <DialogTrigger asChild><button type="button" aria-label="批量捕捞设置" className={qualitySettingsAction}><Settings2 className="h-3 w-3"/>捕捞设置</button></DialogTrigger>
-          <DialogContent className="flex max-h-[85dvh] w-[calc(100%-2rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0">
+          <DialogContent className="flex max-h-[85dvh] w-[calc(100%-2rem)] max-w-6xl flex-col gap-0 overflow-hidden p-0">
             <DialogHeader className="shrink-0 border-b border-border/50 px-4 pb-3 pt-4 pr-10 text-left">
               <DialogTitle className="text-sm">批量捕捞设置</DialogTitle>
               <DialogDescription className="text-xs">保存后用于开始新一轮。继续捕捞会从上次进度接着扫描。</DialogDescription>
@@ -312,7 +312,7 @@ export function FishMiningPanel({ mining, sellFixed, campaignHref, onJump, canJu
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="flex items-center gap-2">本轮新目标<input type="number" min={s.mined+1} step={1}
                     value={continuationTarget} onChange={event=>setContinuationTarget(event.target.value)}
-                    className="h-7 w-24 rounded-md border border-border/60 bg-background px-2 font-mono"/></label>
+                    style={{width:`calc(${Math.max(8, continuationTarget.length)}ch + 2.5rem)`}} className="h-7 max-w-full rounded-md border border-border/60 bg-background px-2 font-mono"/></label>
                   <button type="submit" disabled={!validContinuationTarget} className={qualityPrimaryAction}>提高目标并继续</button>
                 </div>
               </form>}
@@ -322,7 +322,7 @@ export function FishMiningPanel({ mining, sellFixed, campaignHref, onJump, canJu
           </DialogContent>
         </Dialog>
         <Dialog open={restartOpen} onOpenChange={setRestartOpen}>
-          <DialogContent className="flex max-h-[80dvh] w-[calc(100%-2rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0">
+          <DialogContent className="flex max-h-[80dvh] w-[calc(100%-2rem)] max-w-6xl flex-col gap-0 overflow-hidden p-0">
             <DialogHeader className="shrink-0 border-b border-border/50 px-4 pb-3 pt-4 pr-10 text-left">
               <DialogTitle className="text-sm">重新开始批量捕捞</DialogTitle>
               <DialogDescription className="text-xs">开始后会结束当前轮次，新一轮计数从 0 开始。到达结束时间或目标条数后停止，历史结果保留在捕捞库。</DialogDescription>
