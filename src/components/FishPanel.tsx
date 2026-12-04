@@ -1,7 +1,7 @@
 import { parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
 import { useFishAccountSettings } from '@/hooks/useFishAccountSettings';
-import { readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
 import { FISH_DEFAULT_LOOKBACK_HOURS, resolveFishCaptureLookback, validateFishLookback, fishProgramForLookback } from '@/lib/fish/lookback';
@@ -11,7 +11,7 @@ import { downloadFishCabin } from '@/lib/fish/export';
 import { groupFishCabin } from '@/lib/fish/cabinRows';
 import { toast } from 'sonner';
 import { fishWickDuration, readFishDownwardWick, readLegacyFishDownwardWick } from '@/lib/fish/downwardWick';
-import {readPersistedStateRaw,writePersistedStateRaw} from '@/lib/persistedStateStorage';
+import {notifyPersistedStateHydrated,readPersistedStateRaw,writePersistedStateRaw} from '@/lib/persistedStateStorage';
 import {FishAlgorithmCard,FishCheck,RECORDED_RANGES,type FishCard} from './FishAlgorithmCard';
 import {getUserId,getUserPrefix} from '@/lib/userStoragePrefix';
 import {useFishDeviceRole} from '@/lib/fish/deviceRoles';
@@ -20,7 +20,7 @@ import {type FishProgram} from '@/lib/fish/algorithm';
 import {fishTightenable,sameFamily} from '@/lib/fish/refilter';
 import {FISH_DEFAULT_ALGORITHMS,fishCardsKey as cardsKey,readFishCards as readCards,fishDefaultCards as defaultCards,fishCombinationKey as combinationKey,readFishCombination as readCombination} from '@/lib/fish/cards';
 import { FISH_MAX_ALGORITHMS, formatTurnoverWan } from '@/lib/fish/shared';
-import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
+import { readCaptureTurnoverSettings, validateFishTurnoverSettings, type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 import { fishAutoAccountSchedule, fishIntervalMinutes, parseFishIntervalMinutes } from '@/lib/fish/autoScan';
 import type {FishAutoScan} from '@/hooks/useFishAutoScan';
 import type {FishNotify} from '@/hooks/useFishNotify';
@@ -41,11 +41,12 @@ import { FishLibrary } from '@/components/FishLibrary';
 import { FishCabinTransfer } from './FishCabinTransfer';
 import { buildFishScanSettings, compileFishPreference } from '@/lib/fish/scanPlan';
 import { FishWickDetails } from '@/components/FishWickDetails';
-import { FishWickSettings } from '@/components/FishWickSettings';
+import { FishTurnoverSettingsFields } from './FishTurnoverSettings';
+import { FishWickSettings, wickDraftFrom, parseWickDraft, type WickDraft } from '@/components/FishWickSettings';
 import { FishCaptureOpenSettings } from '@/components/FishCaptureSettings';
-import { FishCaptureBlacklist } from './FishCaptureBlacklist';
+import { FishCaptureBlacklist, type BlacklistEditor } from './FishCaptureBlacklist';
 import { FishCaptureExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
-import { readCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
+import { readCaptureExclusions, validateCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
 import { FishCaptureTemplates } from './FishCaptureTemplates';
 import { captureCardDefinition, type FishCaptureDefinition } from '@/lib/fish/captureDefinition';
 import { freezeFishCaptureTemplate, validateFishCaptureTemplate, type FishCaptureTemplateSettings } from '@/lib/fish/captureTemplates';
@@ -225,30 +226,53 @@ export function FishPanel(p: FishPanelProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[selectionSignature,p.roundPlans]);
   const [captureCopyRevision, setCaptureCopyRevision] = useState(0);
-  const exclusionScope = owner + ':' + captureCopyRevision;
-  const [editedExclusions, setEditedExclusions] = useState<{scope: string; rows: IndicatorVetoDraft[]}>();
-  const exclusionDraft = editedExclusions?.scope === exclusionScope ? editedExclusions.rows : undefined;
-  const changeExclusions = (rows?: IndicatorVetoDraft[]) => {
-    if (rows) setEditedExclusions({scope: exclusionScope, rows});
-    else setEditedExclusions(current => current === editedExclusions ? undefined : current);
-  };
+  const draftScope = owner + ':' + captureCopyRevision;
+  type CaptureDraft = {wick?: WickDraft; turnover?: FishTurnoverSettings; exclusions?: IndicatorVetoDraft[]};
+  const [edited, setEdited] = useState<{scope:string; fields:CaptureDraft}>();
+  const fields = edited?.scope === draftScope ? edited.fields : {};
+  const editFields = (patch: CaptureDraft) => setEdited(current => ({
+    scope:draftScope, fields:{...(current?.scope === draftScope ? current.fields : {}), ...patch},
+  }));
+  const blacklistEditor = useRef<BlacklistEditor>(null);
+  const [opening, setOpening] = useState<{owner:string; value:boolean}>();
+  const [saveError, setSaveError] = useState('');
   const parameterDraft=():FishAccountSettings=>({version:1,cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),combination,lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
   const saveParameters = async () => {
     setSavingParameters(true);
-    setError('');
+    setSaveError('');
     try {
       if (multiple.error) throw new Error(multiple.error);
       if (!p.selection.exchanges.length) throw new Error('请至少选择一家交易所');
-      if (!userId) throw new Error('请先登录后保存账号参数');
       const profile = parameterDraft();
-      if (exclusionDraft) {
-        await saveCaptureExclusions(userId, parseIndicatorVetoRows(exclusionDraft));
-        changeExclusions();
-      }
+      const wick = fields.wick && parseWickDraft(fields.wick);
+      const nextTurnover = fields.turnover && validateFishTurnoverSettings(fields.turnover);
+      const exclusions = fields.exclusions && validateCaptureExclusions(parseIndicatorVetoRows(fields.exclusions));
+      const saveBlacklist = blacklistEditor.current?.prepareSave();
       if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
-      await saveAccountSettings(profile);
-      toast.success('捕捞参数已保存到账号');
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+      // A blacklist edit merges against the latest account list before we write the other preferences.
+      if (saveBlacklist) await saveBlacklist();
+      if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
+      const writes: Promise<void>[] = [];
+      if (wick) writes.push(saveDownwardWick(wick));
+      if (nextTurnover) writes.push(saveTurnover(nextTurnover));
+      if (exclusions) writes.push(saveCaptureExclusions(userId, exclusions));
+      if (userId) writes.push(saveAccountSettings(profile));
+      const results = await Promise.allSettled(writes);
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure?.status === 'rejected') throw failure.reason;
+      if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
+      if (!userId) {
+        const key = owner + FISH_ACCOUNT_SETTINGS_KEY;
+        if (!writePersistedStateRaw(key, JSON.stringify(profile))) throw new Error('本机未能保存捕捞参数');
+        notifyPersistedStateHydrated(key);
+      }
+      if (opening?.owner === owner) {
+        localStorage.setItem(catchingDefaultKey(), String(opening.value));
+        setOpening(undefined);
+      }
+      setEdited(current => current === edited ? undefined : current);
+      toast.success(userId ? '捕捞设置已保存' : '捕捞设置已保存到本机');
+    } catch (cause) { setSaveError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setSavingParameters(false); }
   };
 
@@ -344,8 +368,9 @@ export function FishPanel(p: FishPanelProps) {
       cards: draft.cards, combination, selection: p.selection,
       lookback: { hours: draft.lookbackHours, followsInterval: draft.lookbackFollowsInterval },
       ...(auto && { schedule: { mode: auto.mode, hours: auto.hours } }),
-      exclusions: exclusionDraft ? parseIndicatorVetoRows(exclusionDraft) : readCaptureExclusions(owner),
-      wick: readFishDownwardWick(owner), turnover: readCaptureTurnoverSettings(owner),
+      exclusions: fields.exclusions ? parseIndicatorVetoRows(fields.exclusions) : readCaptureExclusions(owner),
+      wick: fields.wick ? parseWickDraft(fields.wick) : readFishDownwardWick(owner),
+      turnover: fields.turnover ? validateFishTurnoverSettings(fields.turnover) : readCaptureTurnoverSettings(owner),
     }, defs);
   };
   const applyCaptureSettings = async (profile: FishAccountSettings, wick: FishCaptureTemplateSettings['wick'],
@@ -386,10 +411,6 @@ export function FishPanel(p: FishPanelProps) {
     };
     await applyCaptureSettings(profile, wick, turnover, settings.exclusions ?? [], schedule);
     if (getUserPrefix() === owner) toast.success('捕捞模板已载入');
-  };
-  const saveCaptureOpening = (expanded: boolean) => {
-    localStorage.setItem(catchingDefaultKey(), String(expanded));
-    setOpen({ catching: expanded, settings: false });
   };
 
   // 【用户要求】2026-10-19「渔界面内的内容可以上下滑动，要切换自如」：面板自己限高、内部滚动；顶栏（时间 / 捕捞 / 状态）滚动时贴顶。
@@ -477,12 +498,17 @@ export function FishPanel(p: FishPanelProps) {
       </header>
     <section id="fish-capture-settings" aria-label="捕捞设置" hidden={!open.settings}
       className="min-w-0 max-w-3xl space-y-3 rounded-lg border border-border/60 bg-background p-3 text-[11px] sm:p-4">
+      <fieldset disabled={savingParameters} className="min-w-0 space-y-3">
       {userId && <label className="flex items-center gap-2 font-medium">
         <input type="checkbox" checked={captureDevice.enabled} onChange={e=>captureDevice.setEnabled(e.target.checked)}/>
         开启本机捕捞
       </label>}
       {p.quality?.automaticScreening?.deviceStatus && <p role="status">{p.quality.automaticScreening.deviceStatus}</p>}
       <div className="flex flex-wrap items-center gap-2">
+        <button type="button" disabled={savingParameters} onClick={() => void saveParameters()} className="h-7 rounded-md bg-primary px-3 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+          {savingParameters ? '保存中…' : '保存捕捞设置'}
+        </button>
+        {saveError && <p role="alert" className="text-destructive">{saveError}</p>}
         {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
           snapshot={captureTemplate} apply={applyCaptureTemplate}/>}
       </div>
@@ -549,8 +575,6 @@ export function FishPanel(p: FishPanelProps) {
       {extraCards.map((card,i)=><FishAlgorithmCard key={card.id} card={card} defs={defs} index={i+2} locked={running} onRecalculate={()=>{const target=extraSuggest[i];if(target)void calculateSuggestion('manual',{id:target.id,plan:target.plan});}} recalculateDisabled={running||!p.onSuggest||!extraSuggest[i]} recalculating={suggestionProgress?.status==='running'&&suggestionRun.current?.target===card.id} suggestion={extraSuggest[i]?.cached??null} queued={!!extraSuggest[i]?.queued} librarySize={library.length} computing={suggestionProgress?.status==='running'&&suggestionRun.current?.target===card.id&&suggestionProgress?`${suggestionProgress.done} / ${suggestionProgress.total||library.length}`:''} onChange={next=>setExtraCards(cs=>cs.map(c=>c.id===next.id?next:c))} onDelete={()=>setExtraCards(cs=>cs.filter(c=>c.id!==card.id))}/>)}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 bg-muted/20 px-2 py-1.5">
-      <button type="button" disabled={running||savingParameters} onClick={()=>void saveParameters()} className="inline-flex h-6 items-center rounded border border-primary/40 px-2 text-[11px] text-primary disabled:opacity-40">{savingParameters?'保存中…':'保存参数'}</button>
-      <span className="text-[10px] text-muted-foreground">保存后跟随账号，直到下次手动修改并保存</span>
       <button type="button" aria-label="+ 算法" title={`添加一个算法（最多 ${FISH_MAX_ALGORITHMS} 个）`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={running||extraCards.length>=FISH_MAX_ALGORITHMS-1} onClick={()=>setExtraCards(cs=>cs.length>=FISH_MAX_ALGORITHMS-1?cs:[...cs,{...structuredClone(firstCard),id:crypto.randomUUID(),enabled:true}])}><Plus aria-hidden className="h-3 w-3"/>算法</button>
       {extraCards.length>0&&<div role="radiogroup" aria-label="多重算法合并方式" className="inline-flex h-6 shrink-0 items-center rounded-md bg-muted/70 p-0.5 text-[10.5px]">
       {([['and','交集','每个算法都命中才留下'],['or','并集','任一算法命中即留下']] as const).map(([value,text,hint])=><button key={value} type="button" role="radio" aria-checked={combination===value} title={hint} disabled={running&&!(scanning&&p.onLiveCombination)} onClick={()=>{if(value===combination)return;setCombination(value);if(scanning)p.onLiveCombination?.(value);}} className={`h-5 rounded px-2 transition-colors disabled:opacity-50 ${combination===value?'bg-background font-medium text-foreground shadow-sm':'text-muted-foreground hover:text-foreground'}`}>{text}</button>)}
@@ -563,20 +587,23 @@ export function FishPanel(p: FishPanelProps) {
       </section>
       <fieldset className="min-w-0 rounded-md border border-border/60 px-3 pb-3">
         <legend className="px-1 font-medium">插针与成交额</legend>
-        <FishWickSettings key={`${owner}:${captureCopyRevision}`} value={downwardWick} locked={running} turnover={turnover}
-          onSaveTurnover={async value => { await saveTurnover(value); toast.success('成交额设置已保存'); }}
-          onSave={async value => { await saveDownwardWick(value); toast.success('插针回看设置已保存'); }}/>
+        <FishWickSettings draft={fields.wick ?? wickDraftFrom(downwardWick)} locked={running} onChange={wick => editFields({wick})}/>
+        <fieldset disabled={running} className="mt-3 space-y-2 border-t border-border/60 pt-2">
+          <legend className="font-medium">成交额门槛（USDT）</legend>
+          <FishTurnoverSettingsFields value={fields.turnover ?? turnover} onChange={turnover => editFields({turnover})}/>
+        </fieldset>
       </fieldset>
-      <FishCaptureExclusions key={exclusionScope} draft={exclusionDraft} onDraft={changeExclusions} owner={userId} locked={savingParameters}/>
-      <FishCaptureBlacklist key={owner} userId={userId} locked={running}/>
+      <FishCaptureExclusions key={draftScope} draft={fields.exclusions} onDraft={exclusions => editFields({exclusions})} owner={userId} locked={savingParameters}/>
+      <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
       <details className="rounded-md border border-border/60 p-3">
         <summary className="cursor-pointer font-medium">默认展开</summary>
-        <div className="pt-2"><FishCaptureOpenSettings value={readCatchingDefault()} onSave={saveCaptureOpening}/></div>
+        <div className="pt-2"><FishCaptureOpenSettings value={opening?.owner === owner ? opening.value : readCatchingDefault()} onChange={value => setOpening({owner,value})}/></div>
       </details>
       {p.notify && <details className="rounded-md border border-border/60 p-3">
         <summary className="cursor-pointer font-medium">邮件提醒</summary>
         <div className="pt-2"><FishNotifySettings notify={p.notify}/></div>
       </details>}
+      </fieldset>
     </section>
     {!!x?.exclusionDetails?.length && <details className="px-3 text-[11px]">
       <summary className="cursor-pointer">本轮排除 {x.exclusionDetails.length} 个标的</summary>

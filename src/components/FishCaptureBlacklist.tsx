@@ -1,4 +1,4 @@
-import { memo, useCallback, useState, useSyncExternalStore } from 'react';
+import { memo, useImperativeHandle, type Ref, useCallback, useState, useSyncExternalStore } from 'react';
 import { readAccountCaptureBlacklist, persistFishAccountPreference } from '@/hooks/useFishAccountSettings';
 import { captureBlacklistMode, setCaptureBlacklistEnabled, subscribeCaptureBlacklistMode, decodeCaptureBlacklist, FISH_CAPTURE_BLACKLIST_KEY, importBlacklistFile, parseBlacklistText } from '@/lib/fish/captureBlacklist';
 import { notifyPersistedStateHydrated, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
@@ -6,7 +6,11 @@ import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 
 type Draft = { text: string; original: string[] };
 
-export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId, locked }: { userId: string | null; locked: boolean }) {
+export interface BlacklistEditor {
+  prepareSave(): (() => Promise<void>) | undefined;
+}
+
+export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId, locked, editorRef }: { userId: string | null; locked: boolean; editorRef?: Ref<BlacklistEditor> }) {
   const prefix = getUserPrefix(userId);
   const mode = useSyncExternalStore(subscribeCaptureBlacklistMode, () => captureBlacklistMode(prefix));
   const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
@@ -44,13 +48,11 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
     } catch (cause) { setError(cause instanceof Error ? cause.message : '读取文件失败'); }
     finally { setBusy(false); }
   }
-  async function save() {
+  useImperativeHandle(editorRef, () => ({prepareSave() {
+    if (busy) throw new Error('正在导入黑名单，请稍后保存');
     if (!draft) return;
-    setBusy(true);
-    setStatus('');
-    setError('');
-    try {
-      const edited = new Set(parseBlacklistText(draft.text));
+    const edited = new Set(parseBlacklistText(draft.text));
+    return async () => {
       if (userId) {
         await readAccountCaptureBlacklist(userId);
         if (userId !== getUserId()) throw new Error('账号已切换，请重新打开捕捞设置');
@@ -69,11 +71,10 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
         notifyPersistedStateHydrated(key);
         if (!written) throw new Error('本机暂未确认保存，请保留页面并重试');
       }
-      setDraft(null);
+      setDraft(current => current === draft ? null : current);
       setStatus('已保存 ' + next.length + ' 个币种。');
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '保存失败，请重试'); }
-    finally { setBusy(false); }
-  }
+    };
+  }}));
   return <details className="rounded-md border border-border/60 p-3">
     <summary className="cursor-pointer font-medium">币种黑名单 <span className="text-muted-foreground">（{saved.length}）</span></summary>
     <label className="mt-2 flex w-fit items-center gap-2 text-muted-foreground">
@@ -99,8 +100,7 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
             if (file) void importFile(file);
           }}/>
         </label>
-        <button type="button" disabled={!draft} onClick={() => void save()}
-          className="rounded-md bg-primary px-2.5 py-1.5 font-medium text-primary-foreground disabled:opacity-50">保存黑名单</button>
+
       </div>
     </fieldset>
     {(error || invalid) && <p role="alert" className="mt-1 text-destructive">{error || '已保存的名单无法读取，请重新导入。'}</p>}

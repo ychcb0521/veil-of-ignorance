@@ -237,7 +237,10 @@ export function useFishAccountSettings(refreshOnFocus = false) {
   }, [userId, fullKey, policyKey, persist, save]);
   const saveDownwardWick = useCallback(async (value: FishDownwardWick) => {
     if (userId) await persist(FISH_WICK_SETTINGS_KEY, validateFishDownwardWick(value));
-    else if (!saveFishDownwardWick(value, prefix)) throw new Error('浏览器暂时无法保存插针设置，请重试');
+    else {
+      if (!saveFishDownwardWick(value, prefix)) throw new Error('浏览器暂时无法保存插针设置，请重试');
+      notifyPersistedStateHydrated(prefix + FISH_WICK_SETTINGS_KEY);
+    }
   }, [userId, prefix, persist]);
   const saveTurnover = useCallback(async (value: FishTurnoverSettings) => {
     const next = validateFishTurnoverSettings(value);

@@ -52,15 +52,11 @@ export function FishCaptureTimeSettings({ value, duration, locked, onSave }: {
   </SettingsForm>;
 }
 
-export function FishCaptureOpenSettings({ value, onSave }: { value: boolean; onSave: (expanded: boolean) => void }) {
-  const [expanded, setExpanded] = useState(value);
-  return <SettingsForm label="保存打开设置" onSave={() => onSave(expanded)}>
-    <label className="flex items-center gap-2">
-      <FishCheck checked={expanded} onChange={event => setExpanded(event.target.checked)} />
-      进入「渔」时默认展开捕捞
-    </label>
-    <p className="text-muted-foreground">保存在此浏览器，可随时点「捕捞」标题展开或折叠。</p>
-  </SettingsForm>;
+export function FishCaptureOpenSettings({ value, onChange }: { value: boolean; onChange: (expanded: boolean) => void }) {
+  return <label className="flex items-center gap-2">
+    <FishCheck checked={value} onChange={event => onChange(event.target.checked)} />
+    进入「渔」时默认展开捕捞
+  </label>;
 }
 
 export function FishCaptureFrequencySettings({ value, onSave }: {

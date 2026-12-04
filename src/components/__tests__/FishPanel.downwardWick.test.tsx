@@ -27,7 +27,7 @@ it('persists only submitted capture exclusions and restores the frozen threshold
   fireEvent.change(screen.getByLabelText('算法否决 1 阈值'), {target:{value:'30'}});
   fireEvent.change(screen.getByLabelText('算法否决 1 比较方式'), {target:{value:'<='}});
   expect(readCaptureExclusions()).toEqual([]);
-  fireEvent.click(screen.getByRole('button',{name:'保存排除条件'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
   await waitFor(() => expect(readCaptureExclusions()[0]?.indicator?.direction).toBe('<='));
   const saved = readCaptureExclusions();
   expect(saved[0]?.indicator?.snapshot.featureId).toBe('adx-v1');
@@ -75,8 +75,8 @@ it('saves only submitted settings and gives manual and automatic scans the same 
   fireEvent.change(settings.getByLabelText('回看时长'), { target: { value: '1' } });
   fireEvent.change(settings.getByLabelText('插针幅度（ATR 倍数）'), { target: { value: '4.2' } });
   expect(readFishDownwardWick()).toEqual({ enabled:true, hours:48, atrMultiple:3 });
-  fireEvent.click(settings.getByRole('button', { name: '保存插针设置' }));
-  await waitFor(() => expect(settings.getByRole('button', { name: '保存插针设置' })).toBeEnabled());
+  fireEvent.click(settings.getByRole('button', { name: '保存捕捞设置' }));
+  await waitFor(() => expect(settings.getByRole('button', { name: '保存捕捞设置' })).toBeEnabled());
   const expected = { enabled:true, hours:1, atrMultiple:4.2 };
   expect(readFishDownwardWick()).toEqual(expected);
 
@@ -92,8 +92,41 @@ it('saves only submitted settings and gives manual and automatic scans the same 
   expect(settings.getByLabelText('回看时长')).toHaveValue(1);
   expect(settings.getByLabelText('插针幅度（ATR 倍数）')).toHaveValue(4.2);
   fireEvent.click(settings.getByLabelText('过滤向下大插针'));
-  fireEvent.click(settings.getByRole('button', { name:'保存插针设置' }));
+  fireEvent.click(settings.getByRole('button', { name:'保存捕捞设置' }));
   await waitFor(() => expect(readFishDownwardWick()).toEqual({ ...expected, enabled:false }));
+});
+
+it('has one settings save and validates all edited sections before applying any of them', async () => {
+  const view = render(<FishPanel {...props}/>);
+  const settings = await openSettings();
+  fireEvent.click(settings.getByText('币种黑名单'));
+  fireEvent.click(settings.getByText('默认展开'));
+  const opening = settings.getByLabelText('进入「渔」时默认展开捕捞') as HTMLInputElement;
+  const expanded = !opening.checked;
+  fireEvent.click(opening);
+  const number = settings.getByLabelText('1 小时成交额（USDT）');
+  fireEvent.change(number, {target:{value:'2400000'}});
+  fireEvent.change(settings.getByLabelText('插针幅度（ATR 倍数）'), {target:{value:'4.5'}});
+  fireEvent.change(settings.getByLabelText('黑名单币种'), {target:{value:'bad?'}});
+  const save = settings.getByRole('button',{name:'保存捕捞设置'});
+  expect(settings.getAllByRole('button',{name:/保存/})).toEqual([save]);
+  fireEvent.click(save);
+  expect(await settings.findByRole('alert')).toHaveTextContent('无效币种');
+  expect(readCaptureTurnoverSettings().floors[0].min).toBe(1_000_000);
+  expect(readFishDownwardWick().atrMultiple).toBe(3);
+  fireEvent.change(settings.getByLabelText('黑名单币种'), {target:{value:'ETH'}});
+  fireEvent.click(save);
+  await waitFor(() => expect(readFishDownwardWick().atrMultiple).toBe(4.5));
+  await waitFor(() => expect(save).toBeEnabled());
+  view.unmount();
+  render(<FishPanel {...props}/>);
+  const restored = await openSettings();
+  fireEvent.click(restored.getByText('币种黑名单'));
+  fireEvent.click(restored.getByText('默认展开'));
+  expect((restored.getByLabelText('进入「渔」时默认展开捕捞') as HTMLInputElement).checked).toBe(expanded);
+  expect(restored.getByLabelText('黑名单币种')).toHaveValue('ETH');
+  expect(restored.getByLabelText('1 小时成交额（USDT）')).toHaveValue(2400000);
+  expect(restored.getByLabelText('插针幅度（ATR 倍数）')).toHaveValue(4.5);
 });
 
 it('passes the submitted turnover settings to manual capture', async () => {
@@ -102,9 +135,9 @@ it('passes the submitted turnover settings to manual capture', async () => {
   const first = settings.getByLabelText('1 小时成交额（USDT）');
   fireEvent.change(first, { target: { value: '2000000' } });
   expect(readCaptureTurnoverSettings().floors[0].min).toBe(1_000_000);
-  fireEvent.click(settings.getByRole('button', { name: '保存成交额设置' }));
+  fireEvent.click(settings.getByRole('button', { name: '保存捕捞设置' }));
   await waitFor(() => expect(readCaptureTurnoverSettings().floors[0].min).toBe(2_000_000));
-  await waitFor(() => expect(settings.getByRole('button', { name: '保存成交额设置' })).toBeEnabled());
+  await waitFor(() => expect(settings.getByRole('button', { name: '保存捕捞设置' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: '开始捕捞' }));
   await waitFor(() => expect(start).toHaveBeenCalled());
   expect(start.mock.calls[0][0].turnoverFloors).toEqual(readCaptureTurnoverSettings().floors);
@@ -114,7 +147,7 @@ it('shows validation errors and preserves the previously saved rule', async () =
   render(<FishPanel {...props}/>);
   const settings = await openSettings();
   fireEvent.change(settings.getByLabelText('插针幅度（ATR 倍数）'), { target: { value:'0' } });
-  fireEvent.click(settings.getByRole('button', { name:'保存插针设置' }));
+  fireEvent.click(settings.getByRole('button', { name:'保存捕捞设置' }));
   expect(await settings.findByRole('alert')).toHaveTextContent('须为大于 0 的 ATR 倍数');
   expect(readFishDownwardWick().atrMultiple).toBe(3);
 });

@@ -177,11 +177,11 @@ it('保存参数提交整套账号配置，重开时忽略本机旧卡片和未�
  fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'0.765'}});
  fireEvent.change(screen.getByLabelText('算法 2 阈值'),{target:{value:'23'}});
  fireEvent.click(screen.getByRole('radio',{name:'并集'}));
- fireEvent.click(screen.getByRole('button',{name:'保存参数'}));
- await waitFor(()=>expect(screen.getByRole('button',{name:'保存参数'})).toBeEnabled());
+ fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
  expect(push.mock.calls.find(call => call[1] === 'fish-capture-exclusions.v1')?.[2]).toMatchObject([expectedExclusion]);
  expect(readFishAccountSettings()).toMatchObject({combination:'or',cards:[{pref:{threshold:'0.765',statistic:'avg_CBI2'}},{pref:{threshold:'23'}},{pref:{threshold:'0.04'}},{pref:{threshold:'8'}}]});
- await waitFor(()=>expect(screen.getByRole('button',{name:'保存参数'})).toBeEnabled());
+ await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
  fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'99'}});
  view.unmount();render(panel());
  expect(screen.getByLabelText('捕捞阈值')).toHaveValue(0.765);
@@ -192,4 +192,23 @@ it('保存参数提交整套账号配置，重开时忽略本机旧卡片和未�
  expect(screen.getByLabelText('算法 2 阈值')).toHaveValue(23);
  expect(screen.getByRole('radio',{name:'并集'})).toHaveAttribute('aria-checked','true');
  push.mockRestore();
+});
+
+
+it('keeps edited exclusion values available to retry when the account has not acknowledged the save', async () => {
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'save-retry'}}));
+  let online = false;
+  const push = vi.spyOn(sync,'pushSimStateImmediately').mockImplementation(async (_owner,key) => online || key !== 'fish-capture-exclusions.v1');
+  try {
+    render(panel());
+    await editCaptureExclusion();
+    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('云端尚未确认');
+    expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(30);
+    online = true;
+    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    await waitFor(() => expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+    expect(screen.queryByText(/有未保存的修改/)).toBeNull();
+    expect(push.mock.calls.filter(call => call[1] === 'fish-capture-exclusions.v1')).toHaveLength(2);
+  } finally { push.mockRestore(); }
 });
