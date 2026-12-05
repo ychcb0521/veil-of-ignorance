@@ -51,7 +51,7 @@ import { useTradingContext } from '@/contexts/TradingContext';
 import { useCampaignList } from '@/hooks/useCampaignList';
 import { useQualityCampaignList } from '@/hooks/useQualityCampaignList';
 import { DetectCategoryStats } from '@/components/DetectCategoryStats';
-import { campaignSection, campaignSectionLabel } from '@/lib/campaignSections';
+import { campaignSection, campaignSectionLabel, type InstantCampaignMode } from '@/lib/campaignSections';
 import { useCampaignPricePaths } from '@/hooks/useCampaignPricePaths';
 import { useUnrealizedChartSnapshot } from '@/hooks/useUnrealizedChartSnapshot';
 import { chartBoxHeightToFitViewport } from '@/lib/chartViewportFit';
@@ -2380,6 +2380,8 @@ export default function JournalCampaignsPage() {
   const initialSortChain = useMemo(() => parseCampaignSortChain(location.search), [location.search]);
   /** 回收站视图（?bin=1）：同一个页面、同一套一切，只是列表缓存换成回收站那一份（见 useCampaignList 的作用域）。 */
   const section = campaignSection(location.search), comparing = section !== 'personal';
+  const comparisonParams = new URLSearchParams(location.search);
+  const instantMode = section === 'instant' && comparisonParams.get('instantMode') === 'sim' ? 'sim' : 'live';
   const [comparisonStatsOpen, setComparisonStatsOpen] = useState(false);
   useEffect(() => setComparisonStatsOpen(false), [section]);
   const binView = parseCampaignBinParam(location.search);
@@ -2402,12 +2404,12 @@ export default function JournalCampaignsPage() {
     [balance, positionsMap, priceMap],
   );
   const personalList = useCampaignList(comparing ? undefined : userId, { tradeHistory, ordersMap, filledOrders, positionsMap }, binView ? 'deleted' : 'active');
-  const comparisonList = useQualityCampaignList(userId, section, binView);
+  const comparisonList = useQualityCampaignList(userId, section, binView, instantMode);
   const {
     rows: sourceRows, setRows, complete: campaignRowsComplete, refreshing, loaded, total, cached: campaignRowsCached,
     error: campaignLoadError, failedCount, retry: retryCampaignLoad, beginMutation,
   } = comparing ? comparisonList : personalList;
-  const comparisonParams = new URLSearchParams(location.search), sellFilter = comparisonParams.get('sell') ?? '', detectorFilter = comparisonParams.get('detector') ?? '', categoryFilter = comparing ? comparisonParams.get('category') ?? '' : '';
+  const sellFilter = comparisonParams.get('sell') ?? '', detectorFilter = comparisonParams.get('detector') ?? '', categoryFilter = comparing ? comparisonParams.get('category') ?? '' : '';
   const baseRows = useMemo(() => !comparing ? sourceRows : sourceRows.filter(row => (!sellFilter || row.campaign.comparison?.sellKey === sellFilter) && (!detectorFilter || row.campaign.comparison?.detectors.some(d => d.id === detectorFilter))), [sourceRows, comparing, sellFilter, detectorFilter]);
   // 探测信号类别：统计表看全部类别，卡片列表按选中的类别再筛
   const rows = useMemo(() => !categoryFilter ? baseRows : baseRows.filter(row => (row.campaign.comparison?.category ?? '未分类') === categoryFilter), [baseRows, categoryFilter]);
@@ -2415,6 +2417,12 @@ export default function JournalCampaignsPage() {
   const comparisonPlans = useMemo(() => [...new Map(sourceRows.filter(row => row.campaign.comparison).map(row => [row.campaign.comparison!.sellKey, row.campaign.comparison!.sellLabel])).entries()], [sourceRows]);
   const comparisonDetectors = useMemo(() => [...new Map(sourceRows.flatMap(row => row.campaign.comparison?.detectors.map(d => [d.id, d.label] as const) ?? [])).entries()], [sourceRows]);
   const changeComparisonFilter = (key: string, value: string) => { const params = new URLSearchParams(location.search); params.set(key, value); nav({ pathname: location.pathname, search: params.toString() }); };
+  const changeInstantMode = (mode: InstantCampaignMode) => {
+    const params = new URLSearchParams(location.search);
+    params.set('instantMode', mode);
+    for (const key of ['sell', 'detector', 'category']) params.delete(key);
+    nav({ pathname: location.pathname, search: params.toString() });
+  };
 
   const loading = !campaignRowsComplete && !campaignLoadError && rows.length === 0;
   const accountRecoveryPending=comparing&&sourceRows.length===0&&(!campaignRowsComplete||!!campaignLoadError);
@@ -2471,7 +2479,7 @@ export default function JournalCampaignsPage() {
   const [expandedCampaignIds, setExpandedCampaignIds] = useState<Set<string>>(() => new Set());
   const [selectionMode, setSelectionMode] = useState(false);
   // 每个账号、板块和回收站独立选择。未手动选择时始终全选，异步加载的新行也自动纳入。
-  const selectionScope = JSON.stringify([userId, section, binView]);
+  const selectionScope = JSON.stringify([userId, section, binView, instantMode]);
   const [campaignSelections, setCampaignSelections] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
   const selectedCampaignIds = useMemo<ReadonlySet<string>>(() => campaignSelections.get(selectionScope)
     ?? new Set(sourceRows.map(row => row.campaign.id)), [campaignSelections, selectionScope, sourceRows]);
@@ -2491,7 +2499,7 @@ export default function JournalCampaignsPage() {
   const toggleExportSelection = useCallback((id: string) => setSelectedCampaignIds(current => toggleCampaignSelection(current, id)), []);
   useEffect(() => {
     setSelectionMode(false); setExportTargets(null); setActionsOpen(false); setSummaryExportPending(false);
-  }, [userId, section, binView]);
+  }, [userId, section, binView, instantMode]);
   const batchToggleRef = useRef<HTMLButtonElement | null>(null);
   const selectionBarRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
@@ -3020,7 +3028,7 @@ export default function JournalCampaignsPage() {
     });
   }, [sortGroupStats, sortedRows]);
   const cardListRef = useRef<HTMLDivElement>(null);
-  const listScope = JSON.stringify([section, binView, operationRange, sortChainKeyForSections, sellFilter, detectorFilter, categoryFilter]);
+  const listScope = JSON.stringify([section, instantMode, binView, operationRange, sortChainKeyForSections, sellFilter, detectorFilter, categoryFilter]);
   const previousListScope = useRef(listScope);
   useLayoutEffect(() => {
     if (previousListScope.current === listScope) return;
@@ -4525,7 +4533,7 @@ export default function JournalCampaignsPage() {
                 </span>
               )}
             </h1>
-            <p className="text-[11px] text-muted-foreground">{binView ? '可恢复或彻底移除' : comparing ? sectionLabel + '结果' : '复盘的高层单位'}</p>
+            <p className="text-[11px] text-muted-foreground">{section === 'instant' ? sectionLabel + ' · ' + (instantMode === 'live' ? '实盘' : '模拟') : binView ? '可恢复或彻底移除' : comparing ? sectionLabel + '结果' : '复盘的高层单位'}</p>
           </div>
           <div className="flex-1" />
           {/* 回收站视图下没有「归类历史交易」（新战役不会归类进回收站），换成「返回战役」 */}
@@ -4574,8 +4582,12 @@ export default function JournalCampaignsPage() {
       <main className={`mx-auto max-w-[1600px] px-4 py-5 sm:px-6${selectionMode ? ' pb-20' : ''}`}>
         <CampaignSectionControls
           section={section}
+          instantMode={instantMode}
+          onInstantModeChange={changeInstantMode}
           onSectionChange={next => {
+            if (next === section) return;
             const params = new URLSearchParams(location.search);
+            params.delete('instantMode');
             params.delete('sell'); params.delete('detector'); params.delete('category');
             params.set('section', next);
             nav({ pathname: '/journal/campaigns', search: params.toString() });
@@ -6083,7 +6095,7 @@ export default function JournalCampaignsPage() {
             ) : (
               <>
                 <div className="text-[13px] font-medium">尚无战役</div>
-                <div className="text-[12px] text-muted-foreground">{section === 'instant' ? '筛选鱼完全卖出后，战役会自动出现在这里' : comparing ? '在鱼质量中勾选信号并运行，交易会出现在这里' : '你下次开主力单时会自动创建第一个战役'}</div>
+                <div className="text-[12px] text-muted-foreground">{section === 'instant' ? (instantMode === 'live' ? '这里显示按币安实际成交生成的战役' : '这里显示即时交易的模拟战役') : comparing ? '在鱼质量中勾选信号并运行，交易会出现在这里' : '你下次开主力单时会自动创建第一个战役'}</div>
               </>
             )}
           </div>

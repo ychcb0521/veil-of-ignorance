@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { buildCampaignCardData, type CampaignCardData } from '@/lib/campaignListCache';
 import { listLocalInstantCampaignData, listQualityCampaignData } from '@/lib/fish/qualityCampaigns';
-import { qualityCampaignTrashKey, type CampaignSection } from '@/lib/campaignSections';
+import { instantCampaignMode, qualityCampaignTrashKey, type CampaignSection, type InstantCampaignMode } from '@/lib/campaignSections';
 import { loadQualityCampaignTrash, readQualityCampaignTrash, subscribeQualityCampaignTrash, type QualityCampaignTrash } from '@/lib/fish/qualityCampaignTrash';
 
 import { buildUsdtLiveCampaignData } from '@/lib/fish/usdtLiveCampaignProjection';
@@ -26,11 +26,10 @@ function mergeInstantCampaignCards(current: CampaignCardData[], incoming: Campai
       byId.set(row.campaign.id, row);
     }
   }
-  const linked = new Set([...byId.values()].flatMap(row => row.campaign.comparison?.liveUsdt?.followId ?? []));
-  return [...byId.values()].filter(row => !linked.has(row.campaign.id));
+  return [...byId.values()];
 }
 
-export function useQualityCampaignList(owner: string | undefined, section: CampaignSection, binView = false) {
+export function useQualityCampaignList(owner: string | undefined, section: CampaignSection, binView = false, mode: InstantCampaignMode = 'live') {
   const [snapshot, setSnapshot] = useState({ owner, section, rows: [] as CampaignCardData[], complete: false, error: null as string | null, selectedSellKey: undefined as string | undefined, buyFilterLabel: '' });
   const [trash, setTrash] = useState<{ owner?: string; section?: CampaignSection; marks?: QualityCampaignTrash; error?: string }>({});
   const [revision, setRevision] = useState(0);
@@ -179,6 +178,7 @@ export function useQualityCampaignList(owner: string | undefined, section: Campa
   const partition = useMemo(() => {
     const active: CampaignCardData[] = [], deleted: CampaignCardData[] = [];
     if (visible && marks) for (const row of snapshot.rows) {
+      if (section === 'instant' && instantCampaignMode(row.campaign) !== mode) continue;
       const mark = marks[qualityCampaignTrashKey(row.campaign.id)];
       if (mark?.state === 'purged') continue;
       if (mark?.state === 'deleted') {
@@ -187,7 +187,7 @@ export function useQualityCampaignList(owner: string | undefined, section: Campa
     }
     deleted.sort((a, b) => b.campaign.deleted_at!.localeCompare(a.campaign.deleted_at!));
     return { active, deleted, deletedCampaigns: deleted.map(row => row.campaign) };
-  }, [visible, snapshot.rows, marks]);
+  }, [visible, snapshot.rows, marks, section, mode]);
   const rows = binView ? partition.deleted : partition.active;
   const setRows = useCallback((next: CampaignCardData[] | ((prev: CampaignCardData[]) => CampaignCardData[])) => setSnapshot(s => ({ ...s, rows: typeof next === 'function' ? next(s.rows) : next })), []);
   return { rows, setRows, deletedCampaigns: partition.deletedCampaigns, complete: visible && snapshot.complete && !!marks, refreshing: false, loaded: rows.length, total: rows.length,

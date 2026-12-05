@@ -400,16 +400,19 @@ describe('JournalCampaignsPage · 自评（五点评分）', () => {
 });
 
 
-it('shows the settled Binance fill-to-risk multiple on its instant campaign card', async () => {
+it('defaults to real fills and switches to the linked simulation with separate plans and statistics', async () => {
   const { buildUsdtLiveCampaignData } = await import('@/lib/fish/usdtLiveCampaignProjection');
   const at = Date.parse('2026-11-21T15:55:00Z');
   const fill = { id: '101', orderId: '501', at, price: '100', quantity: '1', positionQuantity: '1',
     realized: 0, commission: 1, commissionAsset: 'USDT', side: 'BUY' as const, action: 'open' as const };
   const data = buildUsdtLiveCampaignData('user-1', { symbol: 'XMRUSDT', asset: 'USDT', direction: 'long',
-    positionSide: 'LONG', openedAt: at, closedAt: at + 10000, quantity: '0',
+    positionSide: 'LONG', openedAt: at, closedAt: at + 10000, quantity: '0', followId: 'fish-instant-xmr-paper',
     fills: [fill, { ...fill, id: '102', orderId: '502', at: at + 10000, action: 'reduce', side: 'SELL', price: '108', realized: 8 }] });
+  const paper = { ...data, campaign: { ...data.campaign, id: 'fish-instant-xmr-paper', title: 'XMR 模拟方案', comparison: {
+    ...data.campaign.comparison!, sellKey: 'paper-plan', sellLabel: '模拟方案', liveUsdt: undefined,
+  } } };
   const load = vi.spyOn(qualityCampaignApi, 'listQualityCampaignData').mockResolvedValue({
-    rows: [data], warning: undefined, selectedSellKey: undefined, buyFilterLabel: '', repair: undefined,
+    rows: [data, paper], warning: undefined, selectedSellKey: undefined, buyFilterLabel: '', repair: undefined,
   });
   const local = vi.spyOn(qualityCampaignApi, 'listLocalInstantCampaignData').mockResolvedValue([]);
   try {
@@ -418,6 +421,22 @@ it('shows the settled Binance fill-to-risk multiple on its instant campaign card
     expect(within(card).getByText('币安实盘', { exact: true })).toBeVisible();
     expect(within(card).getByTestId('campaign-capture-rate-value')).toHaveTextContent('2.00');
     expect(within(card).getByTestId('campaign-add-count-value')).toHaveTextContent('0');
+    const settings = screen.getByRole('button', { name: '即时交易筛选与说明' });
+    fireEvent.click(settings);
+    expect(screen.getByRole('radio', { name: '实盘' })).toBeChecked();
+    expect(screen.queryByRole('option', { name: '模拟方案' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('战役卖出方案'), { target: { value: 'binance-live' } });
+    fireEvent.click(screen.getByRole('radio', { name: '模拟' }));
+    expect(screen.getByLabelText('战役卖出方案')).toHaveValue('');
+    expect(screen.getByRole('option', { name: '模拟方案' })).toBeVisible();
+    expect(screen.queryByRole('option', { name: '币安实盘' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '展开即时交易统计' }));
+    expect(screen.getByTestId('comparison-campaign-results')).toHaveTextContent('已卖出 1 / 1');
+    expect(within(screen.getByTestId('campaign-card')).getByText('模拟', { exact: true })).toBeVisible();
+    fireEvent.click(settings);
+    fireEvent.click(screen.getByRole('radio', { name: '实盘' }));
+    expect(screen.getByTestId('campaign-card')).toHaveTextContent('币安实盘');
+    expect(load).toHaveBeenCalledTimes(1);
   } finally { load.mockRestore(); local.mockRestore(); }
 });
 

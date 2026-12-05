@@ -157,7 +157,7 @@ it('keeps the first ten instant campaigns visible while the remaining archive lo
     publish?.({...example, rows: rows.slice(10)});
     return {...example, rows, warning: undefined};
   });
-  const hook = renderHook(() => useQualityCampaignList('paged', 'instant'));
+  const hook = renderHook(() => useQualityCampaignList('paged', 'instant', false, 'sim'));
   await waitFor(() => expect(hook.result.current.rows).toHaveLength(10));
   expect(hook.result.current.complete).toBe(false);
   await act(async () => finish());

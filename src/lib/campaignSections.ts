@@ -4,6 +4,10 @@
  */
 export const CAMPAIGN_SECTIONS = [{ id: 'personal', label: '亲自交易' }, { id: 'quality', label: '持仓监测' }, { id: 'instant', label: '即时交易' }] as const;
 export type CampaignSection = typeof CAMPAIGN_SECTIONS[number]['id'];
+export type InstantCampaignMode = 'live' | 'sim';
+export function instantCampaignMode(campaign: Pick<import('@/types/journal').TradeCampaign, 'comparison'>): InstantCampaignMode {
+  return campaign.comparison?.liveUsdt ? 'live' : 'sim';
+}
 export function campaignSection(search: string): CampaignSection {
   const value = new URLSearchParams(search).get('section');
   if (value === 'personal') return 'personal';

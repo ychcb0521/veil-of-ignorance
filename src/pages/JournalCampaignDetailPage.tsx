@@ -16,7 +16,8 @@ import { campaignHalfMirror, type HalfMirrorSummary } from '@/lib/fish/qualityPr
 import { instantManualReason } from '@/lib/fish/instantManualExecution';
 import { qualityMirrorChartArtifacts, qualityFinalSale } from '@/lib/fish/qualityMirrorBoard';
 import { QualityCampaignChartFrame } from '@/components/journal/QualityCampaignChartFrame';
-import { isInstantCampaignId, isPaperCampaignId } from '@/lib/campaignSections';
+import { instantCampaignMode, isInstantCampaignId, isPaperCampaignId, type InstantCampaignMode } from '@/lib/campaignSections';
+import { isUsdtLiveCampaignId } from '@/lib/fish/usdtLiveCampaign';
 import { resolveMirrorTpChartFill } from '@/lib/campaignMirrorTpOrderTiming';
 import { campaignFrozenPricePath } from '@/lib/fish/qualityCampaignRisk';
 import { loadQualityCampaignPerformance } from '@/lib/fish/qualityCampaigns';
@@ -813,10 +814,10 @@ async function loadAccountCampaignPerformance(
   ownerUserId: string,
   viewerUserId: string,
   snapshot?: CampaignBatchExportSnapshot,
-  comparison?: Pick<NonNullable<TradeCampaign['comparison']>, 'section' | 'sellKey'>,
+  comparison?: Pick<NonNullable<TradeCampaign['comparison']>, 'section' | 'sellKey'> & { instantMode?: InstantCampaignMode },
   signal?: AbortSignal,
 ): Promise<AccountCampaignMetrics> {
-  if (comparison) return loadQualityCampaignPerformance(ownerUserId, comparison.section, comparison.sellKey, signal);
+  if (comparison) return loadQualityCampaignPerformance(ownerUserId, comparison.section, comparison.sellKey, signal, comparison.instantMode);
   const campaigns = ownerUserId === viewerUserId
     ? await listAllCampaigns(ownerUserId)
     : (await listVisibleCampaigns(viewerUserId)).filter(item => item.user_id === ownerUserId);
@@ -988,6 +989,7 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
   const location = useLocation();
   const detailParams = new URLSearchParams(location.search);
   if (!detailParams.has('section')) detailParams.set('section', isInstantCampaignId(id) ? 'instant' : paperCampaign ? 'quality' : 'personal');
+  if (isInstantCampaignId(id) && !isUsdtLiveCampaignId(id) && !detailParams.has('instantMode')) detailParams.set('instantMode', 'sim');
   const monitorRecord = id && monitorCampaignRecordId(id);
   const archiveBodyId = monitorRecord ? detailParams.get('archive') ?? undefined : undefined;
   detailParams.delete('archive');
@@ -1359,6 +1361,7 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
 
   const performanceSection = campaign?.comparison?.section;
   const performanceSellKey = campaign?.comparison?.sellKey;
+  const performanceMode = campaign && performanceSection === 'instant' ? instantCampaignMode(campaign) : undefined;
   const [statsForCampaign, setStatsForCampaign] = useState<string>();
   const deferStats = !batchExport && (performanceSection === 'sell' || performanceSection === 'detect') && statsForCampaign !== id;
   const performanceClosedAt = campaign?.closed_at;
@@ -1382,8 +1385,8 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
     setCampaignAsymmetricRisk(null);
     setCampaignPerformanceError(null);
     setCampaignPerformanceLoading(true);
-    const comparison = performanceSection && performanceSellKey != null ? { section: performanceSection, sellKey: performanceSellKey } : undefined;
-    const cacheKey = `${viewerUserId}:${campaignOwnerId}:${performanceSection ?? 'personal'}:${performanceSellKey ?? ''}`;
+    const comparison = performanceSection && performanceSellKey != null ? { section: performanceSection, sellKey: performanceSellKey, instantMode: performanceMode } : undefined;
+    const cacheKey = `${viewerUserId}:${campaignOwnerId}:${performanceSection ?? 'personal'}:${performanceSellKey ?? ''}:${performanceMode ?? ''}`;
     let shared = batchExport?.snapshot.accountMetrics.get(cacheKey);
     if (!shared) {
       shared = loadAccountCampaignPerformance(campaignOwnerId, viewerUserId, batchExport?.snapshot, comparison, batchExport ? undefined : controller.signal);
@@ -1422,7 +1425,7 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
       cancelled = true;
       controller.abort();
     };
-  }, [campaignOwnerId, viewerUserId, batchExport, reportBatchError, localRecoveryRevision, performanceSection, performanceSellKey, performanceClosedAt, deferStats]);
+  }, [campaignOwnerId, viewerUserId, batchExport, reportBatchError, localRecoveryRevision, performanceSection, performanceSellKey, performanceMode, performanceClosedAt, deferStats]);
 
   const effectiveClosedAt = useMemo(() => {
     if (!campaign) return null;

@@ -38,7 +38,6 @@ export function buildUsdtLiveCampaignData(owner: string, position: UsdtLiveCampa
 }
 
 export function mergeUsdtLiveCampaignRows(rows: QualityCampaignData[]) {
-  const linked = new Set(rows.flatMap(row => row.campaign.comparison?.liveUsdt?.followId ?? []));
   const byId = new Map<string, QualityCampaignData>();
   for (const row of rows) {
     const previous = byId.get(row.campaign.id);
@@ -46,7 +45,7 @@ export function mergeUsdtLiveCampaignRows(rows: QualityCampaignData[]) {
     if (current && prior && (prior.closedAt && !current.closedAt || prior.fills.length > current.fills.length)) continue;
     byId.set(row.campaign.id, row);
   }
-  return [...byId.values()].filter(row => !linked.has(row.campaign.id)).map(row => {
+  return [...byId.values()].map(row => {
     const comparison = row.campaign.comparison;
     const live = comparison?.liveUsdt;
     if (!live?.followId) return row;

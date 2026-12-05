@@ -9,7 +9,7 @@ import { mergeQualityWorkspaceExecution } from './qualityWorkspaceExecutionMerge
 import { paperCampaignPerformance, qualityCampaignPerformanceFromStudy } from './qualityCampaignPerformance';
 import { serializeArchiveWork } from '../serializeArchiveWork';
 import {QualityCampaignPacketDecoder,type QualityCampaignReply} from './qualityCampaignTransfer';
-import { campaignSectionLabel, isInstantCampaignId, qualityCampaignTrashKey } from '@/lib/campaignSections';
+import { campaignSectionLabel, instantCampaignMode, isInstantCampaignId, qualityCampaignTrashKey, type InstantCampaignMode } from '@/lib/campaignSections';
 import { loadQualityCampaignTrash, readQualityCampaignTrash } from './qualityCampaignTrash';
 import { instantCampaignMetadata } from './instantCampaignMetadata';
 import { readAutomaticPreEntrySales } from './preEntryPersistence';
@@ -293,7 +293,7 @@ export async function loadQualityCampaignData(owner: string, id: string, signal?
   throwIfReadAborted(signal);
   return applyTrash(qualityCampaignDetailFromStudy(owner, study, id));
 }
-export async function loadQualityCampaignPerformance(owner: string, section: 'sell' | 'detect' | 'quality' | 'instant', sellKey: string, signal?: AbortSignal) {
+export async function loadQualityCampaignPerformance(owner: string, section: 'sell' | 'detect' | 'quality' | 'instant', sellKey: string, signal?: AbortSignal, mode: InstantCampaignMode = 'live') {
   throwIfReadAborted(signal);
   const trash = await loadQualityCampaignTrash(owner, section === 'instant' ? 'instant' : 'quality');
   throwIfReadAborted(signal);
@@ -301,8 +301,9 @@ export async function loadQualityCampaignPerformance(owner: string, section: 'se
   if (section === 'instant') {
     const { rows, warning } = await listQualityCampaignData(owner, 'instant', signal);
     throwIfReadAborted(signal);
-    if (warning && !rows.length) throw Error(warning);
-    return paperCampaignPerformance(rows, excluded);
+    const samples = rows.filter(row => instantCampaignMode(row.campaign) === mode);
+    if (warning && !samples.length) throw Error(warning);
+    return paperCampaignPerformance(samples, excluded);
   }
   if (typeof Worker === 'function') {
     const prepared = await prepareQualityCampaignRead(owner);

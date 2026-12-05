@@ -142,7 +142,10 @@ it('links only the original frozen follow risk and never uses a later management
       switches: [{ at: at + 1000, effectiveAt: at + 1000, from, to }],
     },
   } } };
-  const [linked] = mergeUsdtLiveCampaignRows([data, paper]);
+  const merged = mergeUsdtLiveCampaignRows([data, paper, data]);
+  expect(merged).toHaveLength(2);
+  const [linked, simulated] = merged;
+  expect(simulated).toBe(paper);
   const facts = usdtLiveRiskMetrics(linked.campaign)!;
   expect(facts).toMatchObject({ percent: 5, frozen: true });
   expect(facts.loss).toBeCloseTo(100 * Number(buy.price) * 0.05);
