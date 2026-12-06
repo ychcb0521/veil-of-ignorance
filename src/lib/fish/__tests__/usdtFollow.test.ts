@@ -29,6 +29,7 @@ import { instantCapturePage } from '../usdtLiveEntry';
 import { QUALITY_POSITION_MANAGEMENT_VERSION } from '../qualityPositionManagement';
 import type { PreEntryRecord, PreEntryRound } from '../preEntryMonitor';
 import { USDT_FOLLOW_MONITOR_BASIS } from '../usdtFollowMonitorBasis';
+import { NATIVE_STOP_TIGHTEST_VERSION } from '../usdtNativeStop';
 import {makeQualityHoldingVeto} from '../qualityFilters';
 import {MIRROR_DEADLINE_KIND} from '../qualityMirrorDeadline';
 import {MIRROR_LOSS_REVIEW_KIND,MIRROR_LOSS_THRESHOLD_VERSION,MIRROR_REVIEW_SCHEDULE_VERSION} from '../qualityMirrorLossReview';
@@ -1574,4 +1575,75 @@ it('verifies router and calculator additions against the live holding ledger, en
   await runner.tick(add3At);
   expect(store.readAll()[0].orders['add-3']).toBeUndefined();
   expect(runner.statuses()[0].issue).toContain('超过本轮冻结加仓额度');
+});
+
+function armedTightSignal(signal: UsdtFollowCampaign, at: number) {
+  const plan = makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]);
+  plan.holdingVetoes = [{id:'floor', label:'独立触价止损',kind:'box-stop',direction:'<=',threshold:0,enabled:true,boxStop:defaultBoxStop([])}];
+  plan.mirrorTakeProfit = {enabled:true,gainPct:5,sellPct:50};
+  plan.nativeStopVersion = NATIVE_STOP_TIGHTEST_VERSION;
+  signal.frozenMonitor!.admission.round.instantMonitor!.plan = freezeQualityPlan(plan);
+  signal.frozenMonitor!.admission.record = {sample:{id:'signal',source:{symbol}}} as typeof signal.frozenMonitor.admission.record;
+  signal.frozenMonitor!.checkpoint = {key:'fixture',sampleId:'signal',groupId:plan.id,evaluatedAt:at,status:'open',endTime:at,boxStopStates:{floor:{count:0,line:3.8,confirmedAt:at}}};
+}
+
+it('native-stop-tightest-v2 follows the newest confirmed box line upward and never lowers the exchange stop', async () => {
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedTightSignal(signal,at);
+  const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>'covered' as const)};
+  const make=()=>createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  const runner=make();
+  runner.ingest([signal],at); await runner.tick(at);
+  // Opening: the 3% static floor (3.921) beats the 3.8 line, exactly like v1.
+  expect(store.readAll()[0].nativeStop).toMatchObject({price:3.921,tightest:NATIVE_STOP_TIGHTEST_VERSION,source:'entry-static'});
+  const moveLine=async(line:number)=>{
+    const row=store.readAll()[0];
+    const checkpoint=row.managed?.checkpoint ?? row.campaign.frozenMonitor!.checkpoint!;
+    checkpoint.boxStopStates={floor:{count:0,line,confirmedAt:checkpoint.endTime!}};
+    store.save(row);
+    await make().tick(Date.now());
+    return store.readAll()[0].nativeStop!;
+  };
+  const raised=await moveLine(3.95);
+  expect(raised).toMatchObject({price:3.95,source:'box-line',workingType:'CONTRACT_PRICE'});
+  expect(guard.guardFollowPosition).toHaveBeenLastCalledWith(expect.any(String),expect.anything(),3.95,'CONTRACT_PRICE',expect.objectContaining({previous:expect.any(Array)}),true,expect.any(Function));
+  // The line falling back does not loosen the stop.
+  expect(await moveLine(3.85)).toMatchObject({price:3.95,id:raised.id});
+  // A line at or above the bid (4.003) cannot rest on Binance; the web monitor owns that exit.
+  expect(await moveLine(4.01)).toMatchObject({price:3.95,id:raised.id});
+});
+
+it('native-stop-tightest-v2 keeps the tighter entry stop after the mirror instead of dropping to the free drawdown line', async () => {
+  const at=Date.now(), v=exchange(), signal=campaign(at), store=makeStore(file());
+  armedTightSignal(signal,at);
+  const plan=signal.frozenMonitor!.admission.round.instantMonitor!.plan;
+  plan.holdingVetoes!.push({id:'free',label:'自由静态最大回撤',enabled:true,kind:'static-drawdown',direction:'>=',threshold:8});
+  const guard={guardFollowPosition:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['guardFollowPosition']>(async(_id,_actual,_price,_working,_replacement,_exact,confirm)=>{
+    confirm?.({at:Date.now()+10,algoId:'427',clientAlgoId:'confirmed-stop'});
+    return 'covered';
+  }),entryGuard:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['entryGuard']>()};
+  const snapshot=vi.fn(async()=>({observedAt:at,positions:[]}));
+  let clock=at;
+  const wall=vi.spyOn(Date,'now').mockImplementation(()=>clock);
+  onTestFinished(()=>wall.mockRestore());
+  const run=createUsdtFollower(store,v,owner,'hedge',at,v.readCampaign,()=>clock,undefined,snapshot,undefined,guard);
+  run.ingest([signal],at);
+  await run.tick(at);
+  const before=store.readAll()[0];
+  const tp=before.entryGuards!.open.find(g=>g.type==='TAKE_PROFIT_MARKET')!;
+  const original=v.order.getMockImplementation()!;
+  const sale={id:'actual-mirror',quantity:tp.quantity!,side:'SELL' as const,terminal:false};
+  const partialQuantity=formatQuantity(Math.floor(quantityUnits(sale.quantity,market.step)/2),market.step);
+  const report=(await original(market,'hedge',{...sale,quantity:partialQuantity},true))!;
+  v.order.mockImplementation(async(m,mode,o,send)=>o.id===sale.id ? {exchangeId:report.exchangeId,terminal:false,fills:[report.fills[0]]} : original(m,mode,o,send));
+  guard.entryGuard.mockImplementation(async(_s,_l,g,op)=>g.id===tp.id && op==='inspect'?
+    {id:sale.id,exchangeId:report.exchangeId!,quantity:sale.quantity}:undefined);
+  clock=at+2000;
+  await run.tick(clock);
+  const after=store.readAll()[0];
+  expect(after.nativeStop).toMatchObject({phase:'mirror',source:'entry-static'});
+  // v1 drops to the 8% free line here; v2 keeps the 3% floor (rounded up once no entry line governs).
+  expect(after.nativeStop!.price).toBeGreaterThanOrEqual(before.nativeStop!.price!);
+  expect(after.nativeStop!.price).toBeLessThan(before.nativeStop!.price!+0.002);
+  expect(after.status.mirrorTransitions?.at(-1)?.protectionPrice).toBe(after.nativeStop!.price);
 });

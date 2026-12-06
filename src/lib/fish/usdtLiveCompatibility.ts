@@ -8,6 +8,7 @@ import { hasIndependentEntryStopRule, persistentStaticStopPct } from './qualityS
 import { stagedHoldingVetoes } from './qualityVetoStages';
 import { isLimitedStaticDrawdownVeto } from './qualityVeto';
 import { LIVE_FEE_MIRROR } from './qualityMirror';
+import { wantsTightestNativeStop } from './usdtNativeStop';
 
 export function wantsFeeMirror(plan?: QualityGroup): boolean {
   if (!plan) return false;
@@ -221,6 +222,9 @@ export function assessUsdtLiveCompatibility(plan: QualityGroup): UsdtLiveCompati
       warnings.push('该镜像止盈配置不支持交易所预挂单，将由网页端在线实时触发。');
     }
   }
+
+  if (wantsTightestNativeStop(plan))
+    warnings.push('交易所止损取最小损失参照（native-stop-tightest-v2）须本机执行端更新到支持此项的版本并重启后才生效；旧执行端仍按原口径挂止损。');
 
   return { canAutoOpen, entryStopKind, additionSupported, additionNote, mirrorMode, liveOpenBlockReason, warnings };
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct } from '../src/lib/fish/qualityStaticDrawdownSell.ts';
+import { NATIVE_STOP_TIGHTEST_VERSION, tightestNativeStop, wantsTightestNativeStop, type NativeStopCandidate } from '../src/lib/fish/usdtNativeStop.ts';
 import { calculateAdditionFloor, freezeAdditionFloor } from './usdt-addition-floor.ts';
 import { sizeFeeMirror } from './usdt-fee-mirror.ts';
 import { wantsFeeMirror, feeMirrorDrawdown, liveFreeStaticDrawdown, nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
@@ -597,14 +598,42 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const mirrored = Object.entries(row.orders).some(([k,o]) => (k === 'mirror' || o.role === 'mirror') && o.side === 'SELL' && o.fills?.length);
     const free = mirrored && liveFreeStaticDrawdown(plan,additions.length,checkpoint?.routeDecision);
     const phase = floor ? 'addition' : free ? 'mirror' : 'entry';
-    const base = floor ?? (free ? entry * (1 - free / 100) : Math.max(stop.fixedEntry ?? 0, stop.pct ? entry * (1 - stop.pct / 100) : 0));
-    if (!(base > 0)) throw Error('交易所保护价待核验');
-    const workingType = phase !== 'entry' || stop.fixedEntry ? 'CONTRACT_PRICE' : 'MARK_PRICE';
-    const ticks = base / Number(tick);
-    const trigger = Number(formatQuantity(phase === 'entry' && stop.fixedEntry ? Math.floor(ticks + 1e-9) : Math.ceil(ticks - 1e-9), tick));
     const venue=actual.activeSegment ?? actual;
     const venueCampaignId=usdtLiveCampaignId(venue);
     const crossed=!!actual.activeSegment && stop.venueCampaignId!==venueCampaignId;
+    let trigger: number;
+    let workingType: 'MARK_PRICE' | 'CONTRACT_PRICE';
+    if (wantsTightestNativeStop(plan)) {
+      // native-stop-tightest-v2: every in-force exit reference competes; the highest (least loss) wins and never moves down.
+      const candidates: NativeStopCandidate[] = [
+        {source:'entry-line', price:phase === 'entry' ? stop.fixedEntry : undefined, round:'down'},
+        // Same rounding as v1 at entry, so v2 opens with the identical stop.
+        {source:'entry-static', price:stop.pct ? entry * (1 - stop.pct / 100) : undefined, round:phase === 'entry' && stop.fixedEntry ? 'down' : 'up'},
+        {source:'box-line', price:plan && checkpoint ? independentEntryStop(plan, checkpoint) : undefined, round:'down'},
+        {source:'free-static', price:free ? entry * (1 - free / 100) : undefined, round:'up'},
+        {source:'addition-floor', price:floor, round:'up'},
+      ];
+      const held = !crossed && stop.tightest === NATIVE_STOP_TIGHTEST_VERSION && stop.price && stop.price > 0 ? stop.price : undefined;
+      let best = tightestNativeStop(candidates, Number(tick));
+      // A stop at or above the bid would fire at once and Binance rejects it; the web monitor owns that exit.
+      if (best && !(held && best.trigger <= held)) best = tightestNativeStop(candidates, Number(tick), Number(await exchange.book(market.symbol, 'SELL')));
+      if (held && (!best || best.trigger <= held)) {
+        trigger = held;
+        workingType = stop.workingType ?? 'CONTRACT_PRICE';
+      } else {
+        if (!best) throw Error('交易所保护价待核验');
+        trigger = best.trigger;
+        workingType = best.source === 'entry-static' && phase === 'entry' && !stop.fixedEntry ? 'MARK_PRICE' : 'CONTRACT_PRICE';
+        if (stop.source !== best.source) stop.source = best.source;
+      }
+      if (stop.tightest !== NATIVE_STOP_TIGHTEST_VERSION) stop.tightest = NATIVE_STOP_TIGHTEST_VERSION;
+    } else {
+      const base = floor ?? (free ? entry * (1 - free / 100) : Math.max(stop.fixedEntry ?? 0, stop.pct ? entry * (1 - stop.pct / 100) : 0));
+      if (!(base > 0)) throw Error('交易所保护价待核验');
+      workingType = phase !== 'entry' || stop.fixedEntry ? 'CONTRACT_PRICE' : 'MARK_PRICE';
+      const ticks = base / Number(tick);
+      trigger = Number(formatQuantity(phase === 'entry' && stop.fixedEntry ? Math.floor(ticks + 1e-9) : Math.ceil(ticks - 1e-9), tick));
+    }
     const rotate = () => {
       stop.replacement = {previous:[...new Set([...(stop.replacement?.previous ?? []),
         ...(stop.replacement?.bridge ? [stop.replacement.bridge] : []),stop.id])],closedCampaignIds:actual.closedCampaignIds ?? stop.replacement?.closedCampaignIds};
