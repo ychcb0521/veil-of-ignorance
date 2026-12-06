@@ -174,7 +174,7 @@ var whoami_default = defineTool5({
 });
 
 // src/lib/mcp/index.ts
-var projectRef = "elynuzxnvjzypjgzkemc";
+var projectRef = "pyvndfzpbsgzinqxairn";
 var mcp_default = defineMcp({
   // Standalone hosting: keep all MCP tools, without Lovable usage telemetry.
   metrics: false,

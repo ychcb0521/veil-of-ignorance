@@ -35,14 +35,7 @@ export async function deskOrderParameters(order: UsdtDeskOrderSpec, market: Usdt
     return { path: conditionalOrderPath, params: { algoType:'CONDITIONAL', type:stop ? 'STOP_MARKET' : 'TAKE_PROFIT_MARKET',
       workingType:'MARK_PRICE', triggerPrice, clientAlgoId:clientId } };
   }
-  if (order.slippage !== undefined) {
-    if (!tick) throw Error('无法核对币安最小价格单位');
-    const multiplier = 1 + (side === 'BUY' ? 1 : -1) * order.slippage / 100;
-    const boundary = Number(await book()) * multiplier / Number(tick);
-    const ticks = side === 'BUY' ? Math.floor(boundary) : Math.ceil(boundary);
-    return { path: regularOrderPath, params: { ...regular, type:'LIMIT',
-      price:checkedPrice(formatQuantity(ticks, tick)), timeInForce:'IOC' } };
-  }
+  // desk-market-v1: market orders are always sent as MARKET; a slippage value from older pages is accepted and ignored.
   return { path: regularOrderPath, params: { ...regular, type:'MARKET' } };
 }
 

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createUsdtFollower, fixedAdditionExit } from '../../../../scripts/usdt-follow-engine';
-import { createUsdtExchange, UsdtApiError, formatQuantity, quantityUnits, usdtOrderId, type UsdtExchange } from '../../../../scripts/usdt-exchange';
+import { createUsdtExchange, UsdtApiError, UnresolvedFlatOpening, USDT_UNFILLED_OPENING_RETIRE_MS, formatQuantity, quantityUnits, usdtOrderId, type UsdtExchange } from '../../../../scripts/usdt-exchange';
 import { openUsdtFollowStore, type UsdtOrder } from '../../../../scripts/usdt-follow-store';
 import { serveUsdtFollower, USDT_FOLLOW_ORIGINS } from '../../../../scripts/usdt-follow-server';
 import { usdtFollowCampaigns, type UsdtFollowCampaign } from '../usdtFollow';
@@ -211,7 +211,7 @@ it.each([
   expect(sent).toHaveLength(expected);
   if (expected) {
     expect(sent[0][2].side).toBe('BUY');
-    expect(Number(sent[0][2].limitPrice)).toBeLessThanOrEqual(4.003*1.01);
+    expect(sent[0][2].limitPrice).toBeUndefined();
   }
 });
 
@@ -271,7 +271,7 @@ function exchange() {
       const units = quantityUnits(quantity, market.step);
       held += side === 'BUY' ? units : -units;
       fills.push({ id: row.id, orderId: row.id, at: row.at, side, quantity, positionQuantity: quantity,
-        price: row.order.limitPrice ?? '4.003', action: row === opening ? 'open' : side === 'BUY' ? 'add' : 'reduce',
+        price: row.order.limitPrice ?? (side === 'BUY' ? '4.043' : '4.003'), action: row === opening ? 'open' : side === 'BUY' ? 'add' : 'reduce',
         commission: .02, commissionAsset: 'USDT', realized: side === 'SELL' ? .5 : 0 });
       if (!held) { closedAt = row.at; break; }
     }
@@ -290,7 +290,7 @@ function exchange() {
       const saved = orders.get(order.id);
       if (!saved) return;
       return { exchangeId: saved.id, terminal: true, fills: [{
-        id: saved.id, quantity: quantityUnits(order.quantity, market.step), price: Number(order.limitPrice ?? 4.003),
+        id: saved.id, quantity: quantityUnits(order.quantity, market.step), price: Number(order.limitPrice ?? (order.side === 'BUY' ? 4.043 : 4.003)),
         at: saved.at, commission: .02, commissionAsset: 'USDT', realized: order.side === 'SELL' ? .5 : 0,
       }] };
     }),
@@ -772,13 +772,15 @@ it('排除历史开仓、非币安来源和重复输入，暂停后仍处理已�
   expect(venue.order.mock.calls.map(([, , order]) => order.side)).toEqual(['BUY', 'SELL']);
 });
 
-it('即时买入按已冻结的 IOC 价格下单', async () => {
-  const request = vi.fn(async () => ({ orderId: '42', executedQty: '0', origQty: '3.010', symbol,
+it('即时买入以市价单下单，旧账本残留的限价字段不再作为价格发送', async () => {
+  const request = vi.fn(async (..._: unknown[]) => ({ orderId: '42', executedQty: '0', origQty: '3.010', symbol,
     clientOrderId: 'fixture', side: 'BUY', positionSide: 'LONG', status: 'NEW' }));
-  await createUsdtExchange(request).order(market, 'hedge', { id: 'fixture', side: 'BUY', limitPrice:'4.043', quantity: '3.010', terminal: false }, true);
-  expect(request).toHaveBeenCalledWith('POST', '/fapi/v1/order', {
-    symbol, side: 'BUY', positionSide: 'LONG', type: 'LIMIT', timeInForce:'IOC',price:'4.043', quantity: '3.010', newClientOrderId: 'fixture', newOrderRespType: 'RESULT',
-  });
+  const exchange = createUsdtExchange(request);
+  await exchange.order(market, 'hedge', { id: 'fixture', side: 'BUY', limitPrice:'4.043', quantity: '3.010', terminal: false }, true);
+  await exchange.order(market, 'hedge', { id: 'fixture', side: 'BUY', quantity: '3.010', terminal: false }, true);
+  for (const call of request.mock.calls.filter(call => call[0] === 'POST')) expect(call).toEqual(['POST', '/fapi/v1/order', {
+    symbol, side: 'BUY', positionSide: 'LONG', type: 'MARKET', quantity: '3.010', newClientOrderId: 'fixture', newOrderRespType: 'RESULT',
+  }]);
 });
 
 it.each([-2027, -4131])('币安明确拒单（代码 %i）时立即结束该委托，不再无限按原编号查询', async code => {
@@ -809,6 +811,61 @@ it('60 秒后反复核对原编号、持仓和成交，只接受有订单身份�
   visible = true;
   expect(await venue.order(market, 'hedge', order, false)).toMatchObject({ terminal:true, exchangeId:'42', fills:[{id:'123'}] });
   expect(request.mock.calls.every(([method]) => method === 'GET')).toBe(true);
+});
+
+it.each([
+  ['19 分钟', USDT_UNFILLED_OPENING_RETIRE_MS - 60_000, false],
+  ['20 分钟', USDT_UNFILLED_OPENING_RETIRE_MS, true],
+] as const)('查不到的首仓买单：发单后 %s、空仓且零成交时，是否可按未成交结束', async (_, age, retirable) => {
+  const order: UsdtOrder = { id:'veil-x', side:'BUY', quantity:'3.010', terminal:false, sentAt:Date.now() - age };
+  const request = vi.fn(async (method: string, path: string) => {
+    if (path.endsWith('/order')) throw new UsdtApiError(400, -2013);
+    if (path.endsWith('/positionRisk')) return [{symbol, positionSide:'LONG', positionAmt:'0'}];
+    if (path.endsWith('/userTrades') || path.endsWith('/allOrders')) return [];
+    throw Error(method + path);
+  });
+  const error = await createUsdtExchange(request).order(market, 'hedge', order, false).catch(e => e);
+  expect(error).toBeInstanceOf(UnresolvedFlatOpening);
+  expect(error.retirable).toBe(retirable);
+  expect(request.mock.calls.every(([method]) => method === 'GET')).toBe(true);
+});
+
+it.each(['trade', 'position', 'exchangeId'] as const)('查不到的首仓买单：同期有%s时不得按未成交结束', async kind => {
+  const order: UsdtOrder = { id:'veil-x', side:'BUY', quantity:'3.010', terminal:false, sentAt:Date.now() - 2 * USDT_UNFILLED_OPENING_RETIRE_MS,
+    ...(kind === 'exchangeId' ? { exchangeId:'42' } : {}) };
+  const request = vi.fn(async (method: string, path: string) => {
+    if (path.endsWith('/order')) throw new UsdtApiError(400, -2013);
+    if (path.endsWith('/positionRisk')) return [{symbol, positionSide:'LONG', positionAmt: kind === 'position' ? '3.010' : '0'}];
+    if (path.endsWith('/userTrades')) return kind === 'trade' ? [{ symbol, orderId:'77', id:'9', price:'4', time:Date.now(), qty:'1.000',
+      side:'SELL', positionSide:'LONG', commission:'0', commissionAsset:'USDT', realizedPnl:'0' }] : [];
+    if (path.endsWith('/allOrders')) return [];
+    throw Error(method + path);
+  });
+  const error = await createUsdtExchange(request).order(market, 'hedge', order, false).catch(e => e);
+  expect(error).toBeInstanceOf(Error);
+  expect(error).not.toBeInstanceOf(UnresolvedFlatOpening);
+});
+
+it.each([true, false])('阻塞的首仓买单仅在可结束时记为未成交忽略，不补单（retirable=%s）', async retirable => {
+  const at = Date.now(), store = makeStore(file()), venue = exchange(), open = campaign(at - 2 * USDT_UNFILLED_OPENING_RETIRE_MS);
+  const id = usdtOrderId(owner, open.id, 'open');
+  store.save({ campaign: open, orders: { open: { id, side:'BUY', quantity:'24.734', terminal:false, sentAt: open.actions[0].at } },
+    skipped: [], status: { id: open.id, symbol, state: 'blocked', issue: '原委托仍待核对' } });
+  venue.order.mockRejectedValue(new UnresolvedFlatOpening('原委托仍待核对，币安仓位 0，同期逐笔成交 0 笔，尚无法归属原订单', retirable));
+  const runner = createUsdtFollower(store, venue, owner, 'hedge', at, venue.readCampaign);
+  runner.ingest([open], at);
+  await runner.tick(at);
+  const saved = store.readAll()[0];
+  expect(venue.order.mock.calls.some(call => call[3])).toBe(false);
+  if (retirable) {
+    expect(saved.status).toMatchObject({ state: 'ignored', issue: expect.stringContaining('不补单') });
+    expect(saved.orders.open).toMatchObject({ id, terminal: true, fills: [] });
+    await runner.tick(at + 120_000);
+    expect(venue.order.mock.calls).toHaveLength(1);
+  } else {
+    expect(saved.status.state).toBe('blocked');
+    expect(saved.orders.open.terminal).toBe(false);
+  }
 });
 
 it('旧账本中查不到的未决委托，多次回查期间不重复平仓', async () => {

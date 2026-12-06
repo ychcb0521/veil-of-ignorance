@@ -17,12 +17,11 @@ it.each(['BUY','SELL'] as const)('sends the shared %s exit order as MARKET witho
   expect(book).not.toHaveBeenCalled();
 });
 
-it('uses IOC to cap slippage on both sides and chooses the matching conditional direction',async()=>{
+it('sends market orders as plain MARKET even with an old slippage value, and chooses the matching conditional direction',async()=>{
   const book=async()=> '0.08123';
   const buy=await deskOrderParameters({type:'market',slippage:.5},market,'BUY','fake',.08123,book);
   const sell=await deskOrderParameters({type:'market',slippage:.5},market,'SELL','fake',.08123,book);
-  expect(buy.params).toMatchObject({type:'LIMIT',timeInForce:'IOC',price:'0.08163'});
-  expect(sell.params).toMatchObject({type:'LIMIT',timeInForce:'IOC',price:'0.08083'});
+  for (const wire of [buy,sell]) expect(wire.params).toEqual({newClientOrderId:'fake',newOrderRespType:'RESULT',type:'MARKET'});
   expect((await deskOrderParameters({type:'conditional',triggerPrice:'0.082'},market,'BUY','fake',.08123,book)).params)
     .toMatchObject({type:'STOP_MARKET',workingType:'MARK_PRICE',clientAlgoId:'fake'});
   expect((await deskOrderParameters({type:'conditional',triggerPrice:'0.082'},market,'SELL','fake',.08123,book)).params)

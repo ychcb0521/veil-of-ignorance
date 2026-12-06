@@ -6,7 +6,6 @@ import { calculateAdditionFloor, freezeAdditionFloor } from './usdt-addition-flo
 import { sizeFeeMirror } from './usdt-fee-mirror.ts';
 import { wantsFeeMirror, feeMirrorDrawdown, liveFreeStaticDrawdown, nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
 import type { createUsdtPositionControls } from './usdt-position-controls.ts';
-import { deskOrderParameters } from './usdt-order-desk.ts';
 import { openingLookup, pendingOpening, UnresolvedFlatOpening, usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
 import { openUsdtFollowStore, type UsdtCampaignLedger, type UsdtEntryGuard, type UsdtOrder } from './usdt-follow-store.ts';
 import type { UsdtFollowAction, UsdtFollowCampaign } from '../src/lib/fish/usdtFollow.ts';
@@ -29,6 +28,7 @@ const positionTimeout = 45_000;
 const maxFailedCloses = 3;
 const closeRetryMs = 5000;
 const unsettledBuyIssue = '买单回报尚未核实，继续按原订单编号对账';
+const unfilledOpeningIssue = '币安无此首仓订单，发单后 20 分钟内无持仓、无逐笔成交，按未成交结束，不补单';
 const externalReductionIssue = '币安出现策略外减仓，请按实际余仓重新确认切换';
 const freshIncrease = (action:UsdtFollowAction, at:number, lateAddition = false) =>
   lateAddition&&action.action==='add'
@@ -957,6 +957,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       const original=verifiedBase!=null && verifiedBase>=0 ? {...lookup,heldBefore:formatQuantity(verifiedBase,market.step)} : lookup;
       const report = await exchange.order(market, mode, original, false).catch(async error => {
         if (order.side==='BUY') await inspectPendingBuyGuard(row,key,market);
+        // unfilled-opening-retire-v1: 20 minutes on, Binance has no such order, no position and no trade in the window.
+        if (error instanceof UnresolvedFlatOpening && error.retirable && key === 'open' && pendingOpening(row, owner))
+          return { terminal: true, fills: [], issue: unfilledOpeningIssue };
         if (!canCheckExit) {
           if ((order.fixedExit || key === 'mirror' || order.role === 'mirror') && order.fills?.length) await checkStop(row, market);
           throw error;
@@ -1063,9 +1066,12 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       && (balance(other).held > 0 || Object.keys(other.entryGuards ?? {}).length > 0 || Object.values(other.orders).some(order => !order.terminal)));
     if (pendingOther) throw Error('同一合约已有另一笔实盘战役');
     const book = action.action === 'close' ? undefined : await exchange.book(market.symbol, side);
-    const limitPrice = side === 'BUY' ? (await deskOrderParameters({ type:'market', slippage:1 }, market, side,
-      '', 0, async () => book!)).params.price : undefined;
-    const price = Number(limitPrice ?? book);
+    // Buys go out as MARKET orders (entry-order-market-v1). Quantity keeps the same tick-floored ask+1% bound the IOC price used.
+    if (side === 'BUY' && !market.priceTick) throw Error('无法核对币安最小价格单位');
+    const sizingPrice = side === 'BUY'
+      ? Number(formatQuantity(Math.floor(Number(book) * 1.01 / Number(market.priceTick)), market.priceTick!)) : undefined;
+    if (side === 'BUY' && !(sizingPrice! > 0)) throw Error('币安卖一价暂不可用，未提交买单');
+    const price = Number(sizingPrice ?? book);
     if (action.action === 'open' && !row.managed && campaign.liveEntry?.entryVersion === LIVE_ENTRY_V2
       && now - campaign.liveEntry.capturedAt > entryAgeMs && !lateEntryPriceValid(Number(book), campaign.frozenMonitor?.checkpoint?.entryPrice)) {
       // live-entry-v2: past the original capture window the simulated entry price must still hold; keep waiting inside the window.
@@ -1294,7 +1300,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
     const priorCloses = attempts.length;
     const key = action.action === 'close' && priorCloses ? action.id + ':' + priorCloses : action.id;
-    const order: UsdtOrder = { id: usdtOrderId(owner, campaign.id, key), side, quantity, heldBefore: formatQuantity(current.held, market.step), terminal: false, sentAt: Date.now(), ...(limitPrice ? { limitPrice } : {}) };
+    const order: UsdtOrder = { id: usdtOrderId(owner, campaign.id, key), side, quantity, heldBefore: formatQuantity(current.held, market.step), terminal: false, sentAt: Date.now() };
     if (action.action === 'add' || action.action === 'mirror' || key === 'mirror') order.role = action.action === 'add' ? 'add' : 'mirror';
     if (side === 'BUY' && nativeProtection !== undefined) {
       const plan = row.managed?.monitor.plan ?? campaign.frozenMonitor?.admission.round.instantMonitor?.plan;
@@ -1339,8 +1345,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
             throw Error('加仓前实际余仓变化，重新评估');
         }
         const freshAsk=Number(await exchange.book(market.symbol,'BUY'));
-        if (!(freshAsk>0 && Number(limitPrice)<=freshAsk*1.01+Number.EPSILON*freshAsk*4))
-          throw Error('预保护核验期间卖一价变化，本次 IOC 已超过下单时限价');
+        if (!(freshAsk>0 && freshAsk<=Number(book)*1.01+Number.EPSILON*freshAsk*4))
+          throw Error('预保护核验期间卖一价上涨超过 1%，未提交市价买单');
         for (const guard of guards) {
           await nativeProtection.entryGuard(market.symbol,leg,guard,'verify');
           guard.verifiedAt=Date.now();

@@ -42,8 +42,13 @@ export const USDT_MISSING_ORDER_MS = 60_000;
 export const usdtOrderId = (owner: string, campaign: string, action: string) =>
   'veil-' + createHash('sha256').update(JSON.stringify([owner, campaign, action])).digest('hex').slice(0, 30);
 
-/** The original ID remains unresolved after a successful read-only check of position and trade history. */
-export class UnresolvedFlatOpening extends Error {}
+/** Binance accepts or rejects a market order at once; 20 minutes of silence plus a flat, trade-free window proves no fill. */
+export const USDT_UNFILLED_OPENING_RETIRE_MS = 20 * 60_000;
+/** The original ID remains unresolved after a successful read-only check of position and trade history.
+ * `retirable`: the read-only window already covers 20 minutes after submission with no order, no fill and no position. */
+export class UnresolvedFlatOpening extends Error {
+  constructor(message: string, readonly retirable = false) { super(message); }
+}
 
 export function pendingOpening(row: UsdtCampaignLedger, owner: string) {
   const open = row.orders.open;
@@ -252,12 +257,10 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       const position = positionSide(mode);
       let report: Json;
       let checkedPosition = false;
-      if (send && order.side === 'BUY' && (!market.priceTick || !order.limitPrice || quantityUnits(order.limitPrice, market.priceTick) <= 0))
-        throw Error('买单缺少有效滑点限价');
       if (send) {
         try {
           report = await request('POST', '/fapi/v1/order', { symbol, side: order.side, positionSide: position,
-            ...(order.side === 'BUY' ? { type: 'LIMIT', price: order.limitPrice!, timeInForce: 'IOC' } : { type: 'MARKET' }),
+            type: 'MARKET',
             quantity: order.quantity, newClientOrderId: order.id, newOrderRespType: 'RESULT',
             ...(mode === 'one-way' && order.side === 'SELL' ? { reduceOnly: 'true' } : {}) });
         } catch (error) {
@@ -302,7 +305,8 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
             }
             if (!report && order.side === 'BUY' && !Number(actual?.positionAmt ?? 0) &&
               !executions.length && history.length < 1000 && !order.exchangeId && !order.fills?.length)
-              throw new UnresolvedFlatOpening('原委托仍待核对，币安仓位 0，同期逐笔成交 0 笔，尚无法归属原订单');
+              throw new UnresolvedFlatOpening('原委托仍待核对，币安仓位 0，同期逐笔成交 0 笔，尚无法归属原订单',
+                Date.now() - order.sentAt >= USDT_UNFILLED_OPENING_RETIRE_MS);
             if (!report) throw Error('原委托仍待核对，币安仓位 ' + (actual?.positionAmt ?? '0') +
               '，同期逐笔成交 ' + executions.length + ' 笔，尚无法归属原订单');
             if (Number(report.executedQty) === 0 && (order.heldBefore === undefined ||
