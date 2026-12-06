@@ -98,3 +98,15 @@ it('lets an explicit template upload use the shared lane while an archive is pac
   await second;
   expect(archive).toHaveBeenCalledTimes(2);
 });
+
+it('a failing large background upload delays later large uploads but not a small settings save', async () => {
+  const times: Record<string, number[]> = {archive: [], setting: []}, start = Date.now();
+  const archive = runAccountSyncRequest(async () => { times.archive.push(Date.now() - start); return {error: {message: 'upload timed out'}}; }, {bytes: 4 * 1024 * 1024});
+  await vi.advanceTimersByTimeAsync(0); await archive;
+  const nextArchive = runAccountSyncRequest(async () => { times.archive.push(Date.now() - start); return {error: null}; }, {bytes: 4 * 1024 * 1024});
+  const setting = runAccountSyncRequest(async () => { times.setting.push(Date.now() - start); return {error: null}; }, {preference: true});
+  await vi.advanceTimersByTimeAsync(0); await setting;
+  expect(times.setting).toEqual([0]);
+  await vi.runAllTimersAsync(); await nextArchive;
+  expect(times.archive[1]).toBeGreaterThanOrEqual(3_000);
+});

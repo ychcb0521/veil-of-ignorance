@@ -1,6 +1,7 @@
 import { readHistoryAwareStorage } from './tradeHistoryStorage';
 import { readFishPreferences, updateFishPreference } from './fish/fishPreferencesDb';
 import {mergeQualityPlanCatalogValues, monitorCatalogKeys} from './qualityPlanCatalogMerge';
+import { DELTA_THRESHOLD_CHARS, deltaCatalogKeys, syncPlanCatalogDelta } from './planCatalogDeltaSync';
 /**
  * 模拟交易引擎状态的云端同步层。
  *
@@ -297,6 +298,11 @@ async function restoreCaptureTemplateCatalog(fullKey: string) {
 // A stale device can add, edit or delete an individual plan without replacing another device's plans.
 async function syncAccountCatalog(owner: string, key: string, submitted: unknown, current: () => boolean, viaGateway: boolean) {
   if (!validCatalog(submitted)) throw Error('本机方案目录格式异常');
+  // 目录过大时整份上传必然超时（见 planCatalogDeltaSync），改为只传较新的条目；数据库还没有增量函数时退回整份同步。
+  if (deltaCatalogKeys.has(key) && JSON.stringify(submitted).length > DELTA_THRESHOLD_CHARS) {
+    const delta = await syncPlanCatalogDelta(key, submitted, current);
+    if (delta !== 'unavailable') return delta;
+  }
   const table = () => supabase.from('user_sim_state');
   const options = { current, preference:true };
   for (let attempt = 0; attempt < 3; attempt++) {

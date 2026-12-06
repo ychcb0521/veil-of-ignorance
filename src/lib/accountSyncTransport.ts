@@ -4,7 +4,7 @@
  */
 interface SyncResponse { error: { message: string } | null }
 type SyncRequest<T> = PromiseLike<T> & { abortSignal?(signal: AbortSignal): PromiseLike<T> };
-const newLane = () => ({ tail: Promise.resolve<unknown>(undefined), nextStart: 0, nextBulkStart: 0, failures: 0 });
+const newLane = () => ({ tail: Promise.resolve<unknown>(undefined), nextStart: 0, nextBulkStart: 0, failures: 0, bulkFailures: 0 });
 let background = newLane();
 let instantMonitor = newLane();
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -17,15 +17,22 @@ export function runAccountSyncRequest<T extends SyncResponse>(
   options: { bytes?: number; preference?: boolean; instantMonitor?: boolean; timeoutMs?: number; signal?: AbortSignal; current?: () => boolean } = {},
 ): Promise<T | undefined> {
   const lane = options.instantMonitor ? instantMonitor : background;
-  const backoff = () => {
-    const base = options.instantMonitor ? 1000 : 3000;
-    const limit = options.instantMonitor ? 15_000 : 120_000;
-    lane.nextStart = now() + Math.min(limit, base * 2 ** Math.min(lane.failures++, 6));
-  };
   const bulk = (options.bytes ?? 0) > 16 * 1024;
   // An explicit settings save can use the shared lane during archive pacing.
   // It still advances the bulk budget and honors the shared outage cooldown.
   const waitsForBulkBudget = bulk && !options.preference;
+  // 2026-12-06：一份 10 MB 以上的模板目录反复上传超时，退避把整条通道锁住，
+  // 捕捞设置这样的小保存跟着等了十分钟。大体积后台上传失败只推迟后面的大体积上传；
+  // 小请求和用户明确保存的设置失败时，仍按整条通道的停机冷却处理。
+  const backoff = () => {
+    const base = options.instantMonitor ? 1000 : 3000;
+    const limit = options.instantMonitor ? 15_000 : 120_000;
+    if (waitsForBulkBudget) {
+      lane.nextBulkStart = Math.max(lane.nextBulkStart, now() + Math.min(limit, base * 2 ** Math.min(lane.bulkFailures++, 6)));
+      return;
+    }
+    lane.nextStart = now() + Math.min(limit, base * 2 ** Math.min(lane.failures++, 6));
+  };
   const attempt = (): Promise<T | undefined> => {
     const task = lane.tail.then(async (): Promise<{wait: number} | {response: T | undefined}> => {
       if (options.current && !options.current()) return {response: undefined};
@@ -51,7 +58,7 @@ export function runAccountSyncRequest<T extends SyncResponse>(
         if (response.error) {
           backoff();
         } else {
-          lane.failures = 0;
+          if (waitsForBulkBudget) lane.bulkFailures = 0; else lane.failures = 0;
           // Pace large JSONB payloads as well as limiting connection concurrency.
           // Small preferences/trades do not pay the cost of a large archive upload.
           const pause = Math.ceil((options.bytes ?? 0) / BYTES_PER_SECOND * 1_000);
