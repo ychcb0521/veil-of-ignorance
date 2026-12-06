@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createUsdtFollower, fixedAdditionExit } from '../../../../scripts/usdt-follow-engine';
 import { createUsdtExchange, UsdtApiError, formatQuantity, quantityUnits, usdtOrderId, type UsdtExchange } from '../../../../scripts/usdt-exchange';
 import { openUsdtFollowStore, type UsdtOrder } from '../../../../scripts/usdt-follow-store';
-import { serveUsdtFollower } from '../../../../scripts/usdt-follow-server';
+import { serveUsdtFollower, USDT_FOLLOW_ORIGINS } from '../../../../scripts/usdt-follow-server';
 import { usdtFollowCampaigns, type UsdtFollowCampaign } from '../usdtFollow';
 import { binanceManualId } from '../binanceManualMonitor';
 import { binanceManualSeed, binanceManualSample, binanceManualAdvance } from '../binanceManualStrategy';
@@ -83,6 +83,30 @@ it('rejects an old resume after a newer pause and validates the body before resu
     expect(await stale.json()).toMatchObject({ paused: true, staleControl: true, controlRevision: paused.controlRevision });
     expect(store.paused()).toBe(true);
     expect(store.controlRevision()).toBe(paused.controlRevision);
+    expect(venue.order).not.toHaveBeenCalled();
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+it('accepts exactly the production site and its custom domain, and still requires the pairing code', async () => {
+  expect(USDT_FOLLOW_ORIGINS).toEqual(['https://veil-of-ignorance-ten.vercel.app', 'https://www.veilofignorance.tech']);
+  const store = makeStore(file()), venue = exchange(), token = 'c'.repeat(64);
+  const server = serveUsdtFollower({ owner, token, exchange: venue, store, mode: 'hedge', startedAt: Date.now(), port: 0 });
+  await once(server, 'listening');
+  const send = (origin: string, bearer = token) => fetch('http://127.0.0.1:' + (server.address() as { port: number }).port + '/api/usdt-follow/safe', {
+    method: 'POST', headers: { Origin: origin, Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ owner, campaigns: [], command: 'status' }),
+  });
+  try {
+    for (const origin of USDT_FOLLOW_ORIGINS) {
+      const response = await send(origin);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+    }
+    for (const origin of ['https://veilofignorance.tech', 'https://www.veilofignorance.tech.evil.example', 'http://www.veilofignorance.tech', 'https://evil.example'])
+      expect((await send(origin)).status).toBe(403);
+    expect((await send('https://www.veilofignorance.tech', 'd'.repeat(64))).status).toBe(401);
     expect(venue.order).not.toHaveBeenCalled();
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
