@@ -27,8 +27,25 @@
    `node scripts/package-usdt-handoff.mjs D:\VeilArchive\executors\<新目录>`
    记下输出的运行代码指纹。原 989 目录和当前补丁版目录都不动，便于回退。
 2. 核对新包：`usdt-follow-server.mjs` 内含 `native-stop-tightest-v2`、`live-addition-v2`（见 `docs/live-addition-v2.md`）与 `veilofignorance.tech`。
-3. 挑没有待处理开仓／加仓／平仓的空档，停止当前执行端进程。
-4. 用原启动方式和原账户目录启动新包：
-   `node.exe --import file:///D:/VeilArchive/executors/<新目录>/windows-preload.mjs D:\VeilArchive\executors\<新目录>\usdt-follow-server.mjs <原账户目录> --live`
+3. 挑没有待处理开仓／加仓／平仓的空档，停止当前执行端进程。当前正在运行的执行端窗口（黑色 node.exe 窗口）平时只能最小化，不要点 × 或按 Ctrl+C，那样会停止实盘；只在这一步有意停止。
+4. 用原账户目录在后台启动新包（默认，无窗口），在 PowerShell 里执行：
+
+   ```powershell
+   New-Item -ItemType Directory -Force D:\VeilArchive\executor-logs | Out-Null
+   Start-Process conhost.exe -ArgumentList '--headless cmd.exe /c ""C:\Program Files\nodejs\node.exe" --import file:///D:/VeilArchive/executors/<新目录>/windows-preload.mjs D:\VeilArchive\executors\<新目录>\usdt-follow-server.mjs "<原账户目录>" --live >> D:\VeilArchive\executor-logs\usdt-follow.log 2>&1"'
+   ```
+
+   - 后台运行无窗口；输出写入 `D:\VeilArchive\executor-logs\usdt-follow.log`。
+   - 参数整体写成一个字符串，外层多一对引号供 `cmd /c` 剥掉，Windows PowerShell 5.1 和 PowerShell 7 都按原样传递。
+   - 停止：`Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -like '*usdt-follow-server.mjs*' | Select-Object ProcessId, CommandLine` 找到进程号，再 `Stop-Process -Id <进程号>`。停止前确认没有待处理开仓／加仓／平仓。
+   - 不要改成计划任务的「不管用户是否登录都运行」（S4U）：那样可能读不到 DPAPI 加密的币安凭证。
+   - 这种启动方式尚未在用户的 Windows 上实测；启动后必须在 www.veilofignorance.tech 确认已配对、已连接，并查看日志无报错。
+   - 排查用（会出现窗口）：`node.exe --import file:///D:/VeilArchive/executors/<新目录>/windows-preload.mjs D:\VeilArchive\executors\<新目录>\usdt-follow-server.mjs <原账户目录> --live`
 5. 打开 www.veilofignorance.tech 重新配对，确认已连接、持仓与挂单对账通过。
-6. 回退：停止新进程，按原命令启动原补丁版目录即可。账本里新增的 `tightest`／`source` 两个字段旧版会忽略，不影响读写。
+6. 回退：按第 4 步的方法停止新进程，再用同样的后台方式启动原补丁版：
+
+   ```powershell
+   Start-Process conhost.exe -ArgumentList '--headless cmd.exe /c ""C:\Program Files\nodejs\node.exe" --import file:///D:/VeilArchive/executors/989-tech/windows-preload.mjs D:\VeilArchive\executors\989-tech\usdt-follow-server.mjs "<原账户目录>" --live >> D:\VeilArchive\executor-logs\usdt-follow.log 2>&1"'
+   ```
+
+   账本里新增的 `tightest`／`source` 两个字段旧版会忽略，不影响读写。
