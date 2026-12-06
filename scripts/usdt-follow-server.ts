@@ -28,6 +28,11 @@ import type { UsdtRequest } from './usdt-exchange.ts';
 import { USDT_EXECUTION_PATH, USDT_EXECUTION_SAFETY, validUsdtLiveEntry } from '../src/lib/fish/usdtLiveEntry.ts';
 
 const origin = 'https://veil-of-ignorance-ten.vercel.app';
+/**
+ * 正式站的全部入口。2026-12-06 起正式站多了自定义域名 www.veilofignorance.tech
+ * （apex 会 308 跳到 www，不会自己发请求）。只放行这几个精确来源，仍须配对码。
+ */
+export const USDT_FOLLOW_ORIGINS: readonly string[] = [origin, 'https://www.veilofignorance.tech'];
 const dashPort = 47321;
 const bodyLimit = 8_000_000;
 
@@ -104,12 +109,14 @@ function manualMonitor(value: InstantMonitorSettings) {
   return value;
 }
 
-function pairedServer(owner: string, token: string, allowedOrigin: string,
+function pairedServer(owner: string, token: string, allowedOrigins: string | readonly string[],
   handle: (content: Awaited<ReturnType<typeof jsonBody>>, req: IncomingMessage, res: ServerResponse) => Promise<void>) {
   const tokenDigest = digest(token);
+  const allowed = typeof allowedOrigins === 'string' ? [allowedOrigins] : allowedOrigins;
   const server = createServer({ maxHeaderSize: 4000, requestTimeout: 10_000, headersTimeout: 6000 }, (req, res) => {
     const work = async () => {
-      if (req.headers.origin !== allowedOrigin ||
+      const allowedOrigin = allowed.find(candidate => candidate === req.headers.origin);
+      if (!allowedOrigin ||
           req.headers.host !== '127.0.0.1:' + (server.address() as { port: number }).port ||
           (req.url !== '/api/usdt-follow' && req.url !== USDT_EXECUTION_PATH)) {
         json(res, 403, { error: '本机执行端只接受配对页面' });
@@ -140,7 +147,7 @@ function pairedServer(owner: string, token: string, allowedOrigin: string,
 
 export function serveUsdtFollower({
   owner, token, exchange, store, mode, startedAt, positionReader, campaignReader, managedClock, positionRequest,
-  allowedOrigin = origin, port = dashPort, statusFile, handoff,
+  allowedOrigin = USDT_FOLLOW_ORIGINS, port = dashPort, statusFile, handoff,
 }: {
   owner: string; token: string; exchange: ReturnType<typeof createUsdtExchange>;
   store: ReturnType<typeof openUsdtFollowStore>; mode: 'hedge' | 'one-way'; startedAt: number;
@@ -148,7 +155,7 @@ export function serveUsdtFollower({
   campaignReader?: ReturnType<typeof createUsdtCampaignReader>;
   managedClock?: () => number;
   positionRequest?: UsdtRequest;
-  allowedOrigin?: string; port?: number; statusFile?: string;
+  allowedOrigin?: string | readonly string[]; port?: number; statusFile?: string;
   handoff?: ReturnType<typeof createUsdtHandoffService>;
 }) {
   const readManaged = campaignReader && managedClock ? async (anchor: BinanceManualAnchor) => {
@@ -365,7 +372,7 @@ async function main() {
     if (config.account !== createHash('sha256').update(verified.id).digest('hex')) throw Error('只读委托账户与配对账户不符');
     const readOrders = createOpenOrderReader(request);
     const readToken = digest('veil-open-orders-v1:' + config.token).toString('hex');
-    const mirror = pairedServer(config.owner, readToken, origin, async (content, _, res) => {
+    const mirror = pairedServer(config.owner, readToken, USDT_FOLLOW_ORIGINS, async (content, _, res) => {
       if (content.command !== 'open-orders') return json(res, 400, { error: '此接口仅支持查询当前委托' });
       json(res, 200, await readOrders());
     });
