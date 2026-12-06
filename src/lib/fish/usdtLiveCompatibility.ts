@@ -10,6 +10,7 @@ import { isLimitedStaticDrawdownVeto } from './qualityVeto';
 import { LIVE_FEE_MIRROR } from './qualityMirror';
 import { wantsTightestNativeStop } from './usdtNativeStop';
 import { wantsLiveAdditionV2 } from './usdtLiveAddition';
+import { wantsLiveEntryV2 } from './usdtLiveEntryV2';
 
 export function wantsFeeMirror(plan?: QualityGroup): boolean {
   if (!plan) return false;
@@ -224,6 +225,8 @@ export function assessUsdtLiveCompatibility(plan: QualityGroup): UsdtLiveCompati
     }
   }
 
+  if (wantsLiveEntryV2(plan))
+    warnings.push('实盘首仓从入选确认起算（live-entry-v2）须本机执行端更新到支持此项的版本并重启后才生效；旧执行端仍只接首次捕到 120 秒内确认的信号。');
   if (wantsLiveAdditionV2(plan))
     warnings.push('实盘加仓完整执行（live-addition-v2）须本机执行端更新到支持此项的版本并重启后才生效；旧执行端仍按原口径加仓。');
   if (wantsTightestNativeStop(plan))

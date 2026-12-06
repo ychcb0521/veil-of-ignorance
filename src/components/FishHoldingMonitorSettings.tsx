@@ -2,6 +2,7 @@ import { FishSettingsHelp } from './FishSettingsHelp';
 import { isSelectedL0, L0_DBL5, L0_DRAWDOWN } from '@/lib/fish/qualityVeto';
 import { NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
 import { LIVE_ADDITION_V2 } from '@/lib/fish/usdtLiveAddition';
+import { LIVE_ENTRY_V2 } from '@/lib/fish/usdtLiveEntryV2';
 import {FishRunTimeChoices} from './FishRunTimeChoices';
 import {additionExitKeys,additionExitForRound,buildRoundExits} from '@/lib/fish/qualityAddition';
 import {FishQualityHardStopStagesEditor} from './FishQualityHardStopStagesEditor';
@@ -50,16 +51,16 @@ const button = 'inline-flex h-7 items-center gap-1 rounded-md px-2 text-[10.5px]
  * 【用户要求】2026-10-27「持仓监测中也需要一个条件设置」「持仓一票否决卖出其实隶属于持仓监测」：
  * 这套卖出方案的持仓一票否决在这里设（观察时长已于 0d3dc61c 从界面移除，不放回来）。
  */
-type MonitorDraft = { payoffRiskVersion?:QualityGroup['payoffRiskVersion']; nativeStopVersion?:QualityGroup['nativeStopVersion']; liveAdditionVersion?:QualityGroup['liveAdditionVersion']; impulse1115Classification?:HoldingImpulse1115Rule; addition: ReturnType<typeof additionDraft>; mirror: ReturnType<typeof mirrorDraft>; vetoes: ReturnType<typeof holdingVetoDraft>;vetoStages:VetoStagesDraft };
-const monitorDraftOf = (plan: QualityGroup): MonitorDraft => ({ payoffRiskVersion:plan.payoffRiskVersion, ...(plan.nativeStopVersion?{nativeStopVersion:plan.nativeStopVersion}:{}), ...(plan.liveAdditionVersion?{liveAdditionVersion:plan.liveAdditionVersion}:{}), ...(plan.impulse1115Classification?{impulse1115Classification:structuredClone(plan.impulse1115Classification)}:{}), addition: additionDraft(plan.addition, plan.sellStages), mirror: mirrorDraft(plan.mirrorTakeProfit ?? { ...defaultQualityMirror(), enabled: false }), vetoes: planHoldingVetoDraft(plan.holdingVetoes),vetoStages:{enabled:!!plan.vetoStages?.length,mode:plan.vetoStageMode??'overlay',peakBasis:plan.vetoPeakBasis??'stage',stages:(plan.vetoStages??[]).map(s=>({afterAdditions:String(s.afterAdditions),conditions:holdingVetoDraft(s.conditions)}))} });
-const monitorBaseKey = (plan: QualityGroup) => JSON.stringify([plan.payoffRiskVersion,plan.nativeStopVersion??null,plan.liveAdditionVersion??null,plan.holdingVetoes,plan.mirrorTakeProfit,plan.addition,plan.sellStages,plan.vetoStages,plan.vetoStageMode,plan.vetoPeakBasis,...(plan.impulse1115Classification?[plan.impulse1115Classification]:[])]);
+type MonitorDraft = { payoffRiskVersion?:QualityGroup['payoffRiskVersion']; nativeStopVersion?:QualityGroup['nativeStopVersion']; liveAdditionVersion?:QualityGroup['liveAdditionVersion']; liveEntryVersion?:QualityGroup['liveEntryVersion']; impulse1115Classification?:HoldingImpulse1115Rule; addition: ReturnType<typeof additionDraft>; mirror: ReturnType<typeof mirrorDraft>; vetoes: ReturnType<typeof holdingVetoDraft>;vetoStages:VetoStagesDraft };
+const monitorDraftOf = (plan: QualityGroup): MonitorDraft => ({ payoffRiskVersion:plan.payoffRiskVersion, ...(plan.nativeStopVersion?{nativeStopVersion:plan.nativeStopVersion}:{}), ...(plan.liveAdditionVersion?{liveAdditionVersion:plan.liveAdditionVersion}:{}), ...(plan.liveEntryVersion?{liveEntryVersion:plan.liveEntryVersion}:{}), ...(plan.impulse1115Classification?{impulse1115Classification:structuredClone(plan.impulse1115Classification)}:{}), addition: additionDraft(plan.addition, plan.sellStages), mirror: mirrorDraft(plan.mirrorTakeProfit ?? { ...defaultQualityMirror(), enabled: false }), vetoes: planHoldingVetoDraft(plan.holdingVetoes),vetoStages:{enabled:!!plan.vetoStages?.length,mode:plan.vetoStageMode??'overlay',peakBasis:plan.vetoPeakBasis??'stage',stages:(plan.vetoStages??[]).map(s=>({afterAdditions:String(s.afterAdditions),conditions:holdingVetoDraft(s.conditions)}))} });
+const monitorBaseKey = (plan: QualityGroup) => JSON.stringify([plan.payoffRiskVersion,plan.nativeStopVersion??null,plan.liveAdditionVersion??null,plan.liveEntryVersion??null,plan.holdingVetoes,plan.mirrorTakeProfit,plan.addition,plan.sellStages,plan.vetoStages,plan.vetoStageMode,plan.vetoPeakBasis,...(plan.impulse1115Classification?[plan.impulse1115Classification]:[])]);
 function parseMonitorDraft(draft: MonitorDraft, definitions: Parameters<typeof parseAdditionDraft>[1]) {
   if(draft.impulse1115Classification)validateHoldingImpulse1115Rule(draft.impulse1115Classification);
   const holdingVetoes = parseHoldingVetoDraft(draft.vetoes,definitions), mirrorTakeProfit = parseMirrorDraft(draft.mirror), addition = parseAdditionDraft(draft.addition,definitions), sellStages = parseAdditionSellStages(draft.addition,definitions);
   const vetoStages=draft.vetoStages.enabled?draft.vetoStages.stages.map(s=>({afterAdditions:s.afterAdditions.trim()?Number(s.afterAdditions):NaN,conditions:parseHoldingVetoDraft(s.conditions,definitions)})).sort((a,b)=>a.afterAdditions-b.afterAdditions):undefined;
   if(draft.vetoStages.enabled&&!vetoStages?.length)throw Error('请添加至少一个一票条件切换阶段');
   const staged={vetoStages,vetoStageMode:draft.vetoStages.mode,vetoPeakBasis:draft.vetoStages.peakBasis};validateQualityVetoStages({...staged,addition});
-  validateQualitySellStages({sellStages,addition});validateQualityMirror(mirrorTakeProfit); return { payoffRiskVersion:draft.payoffRiskVersion, nativeStopVersion:draft.nativeStopVersion, liveAdditionVersion:draft.liveAdditionVersion, holdingVetoes, mirrorTakeProfit, addition, sellStages,...staged,impulse1115Classification:draft.impulse1115Classification };
+  validateQualitySellStages({sellStages,addition});validateQualityMirror(mirrorTakeProfit); return { payoffRiskVersion:draft.payoffRiskVersion, nativeStopVersion:draft.nativeStopVersion, liveAdditionVersion:draft.liveAdditionVersion, liveEntryVersion:draft.liveEntryVersion, holdingVetoes, mirrorTakeProfit, addition, sellStages,...staged,impulse1115Classification:draft.impulse1115Classification };
 }
 function HoldingMonitorEditor({ ready, plan, draft, setDraft, save, error, allDirty, count, displayName=plan.label, hideSave = false }: {
   ready: boolean; plan: QualityGroup; draft: MonitorDraft; setDraft: (draft: MonitorDraft) => void;
@@ -106,6 +107,16 @@ function HoldingMonitorEditor({ ready, plan, draft, setDraft, save, error, allDi
         <FishSettingsHelp label="实盘加仓说明"><p>{draft.liveAdditionVersion===LIVE_ADDITION_V2
           ? '加仓补单有效期延长到信号后 5 分钟：超过 120 秒后，卖一价须不高于信号价 1% 且高于本轮支撑线，否则继续等待；执行端未见镜像实际成交时等待镜像成交；实盘风险预算小于方案金额时按缩小后的额度加仓。等待期间网页端的后续监测会暂停到加仓完成或作废，交易所止损照常保护。需要本机执行端更新到支持此项的版本。'
           : '沿用原口径：信号后 120 秒内未送达、执行端未见镜像实际成交、或实盘风险预算小于方案金额，本轮加仓跳过。'}</p></FishSettingsHelp>
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <label className="flex items-center gap-2 text-xs font-medium">
+          <input type="checkbox" checked={draft.liveEntryVersion===LIVE_ENTRY_V2}
+            onChange={event => setDraft({...draft, liveEntryVersion: event.target.checked ? LIVE_ENTRY_V2 : undefined})}/>
+          币安实盘首仓：从入选确认起算
+        </label>
+        <FishSettingsHelp label="实盘首仓说明"><p>{draft.liveEntryVersion===LIVE_ENTRY_V2
+          ? '首仓有效期从入选确认起算 120 秒：捕捞整轮扫描、逐条直接入选或筛选排队造成的延迟不再让实盘错过。首次捕到后超过 120 秒才下单时，卖一价须不高于模拟盘入场价 1%，否则在有效期内继续等待；首次捕到至入选确认超过 30 分钟的信号仍只进模拟盘。需要本机执行端更新到支持此项的版本。'
+          : '沿用原口径：首次捕到至入选确认须在 120 秒内，否则只进模拟盘，实盘不开首仓。'}</p></FishSettingsHelp>
       </div>
     </section>
     <FishQualityAdditionEditor positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>

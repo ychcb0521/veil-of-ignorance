@@ -74,6 +74,8 @@ export interface QualityGroup {
   nativeStopVersion?: typeof import('./usdtNativeStop').NATIVE_STOP_TIGHTEST_VERSION;
   /** 币安实盘加仓执行口径；缺省 = v1（120 秒时效、看不到镜像或预算不足即跳过，原样保留）。 */
   liveAdditionVersion?: typeof import('./usdtLiveAddition').LIVE_ADDITION_V2;
+  /** 币安实盘首仓有效期口径；缺省 = v1（首次捕到至入选确认须 120 秒内，原样保留）。 */
+  liveEntryVersion?: typeof import('./usdtLiveEntry').LIVE_ENTRY_V2;
   mirrorTakeProfit?: QualityMirrorTakeProfit;
   addition?: QualityAdditionRule;
   /** 回撤否决的成交方式版本：'stop' = 盘中触及止损价即按止损价成交（2026-10-26 起）；缺省 = 旧版（下一分钟开盘价）。 */

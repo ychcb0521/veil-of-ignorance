@@ -1,0 +1,58 @@
+// 【用户要求】2026-12-06 live-entry-v2：首仓有效期从入选确认起算，旧方案不变。
+import { describe, expect, it } from 'vitest';
+import { lateEntryPriceValid, liveEntryConfirmationValid, liveEntryWindowStart, LIVE_ENTRY_V2, validUsdtLiveEntry } from '../usdtLiveEntry';
+import { wantsLiveEntryV2 } from '../usdtLiveEntryV2';
+import type { QualityGroup } from '../quality';
+import { freezeQualityPlan, qualityPlanVersions } from '../qualityPlanVersions';
+import { makeQualitySellPlan } from '../qualitySellPlans';
+import { STATIC_DRAWDOWN_SELL_CHOICE } from '../qualityStaticDrawdownSell';
+
+describe('live-entry-v2 rules', () => {
+  it('v1 keeps the 120-second capture window; v2 allows up to 30 minutes until confirmation', () => {
+    expect(liveEntryConfirmationValid(1000, 121_000, false)).toBe(true);
+    expect(liveEntryConfirmationValid(1000, 121_001, false)).toBe(false);
+    expect(liveEntryConfirmationValid(1000, 121_001, true)).toBe(true);
+    expect(liveEntryConfirmationValid(1000, 1000 + 30 * 60_000, true)).toBe(true);
+    expect(liveEntryConfirmationValid(1000, 1001 + 30 * 60_000, true)).toBe(false);
+    expect(liveEntryConfirmationValid(2000, 1000, true)).toBe(false);
+  });
+
+  it('the opening window starts at confirmation only for v2 entries', () => {
+    expect(liveEntryWindowStart({ capturedAt: 10, confirmedAt: 500 })).toBe(10);
+    expect(liveEntryWindowStart({ capturedAt: 10, confirmedAt: 500, entryVersion: LIVE_ENTRY_V2 })).toBe(500);
+  });
+
+  it('late price check: at most 1% above the simulated entry', () => {
+    expect(lateEntryPriceValid(4.04, 4)).toBe(true);
+    expect(lateEntryPriceValid(4.0401, 4)).toBe(false);
+    expect(lateEntryPriceValid(4, undefined)).toBe(false);
+    expect(lateEntryPriceValid(NaN, 4)).toBe(false);
+  });
+
+  it('a v2 entry must carry its confirmation; a v1 entry over 120 s stays invalid', () => {
+    const base = { admittedAt: 400_000, notional: 100, leverage: 5 };
+    const entry = { version: 1 as const, capturedAt: 100_000, confirmedAt: 400_000, templateId: 't', notional: 100, leverage: 5 };
+    expect(validUsdtLiveEntry({ ...base, liveEntry: entry })).toBe(false);
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, entryVersion: LIVE_ENTRY_V2 } })).toBe(true);
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, confirmedAt: undefined, entryVersion: LIVE_ENTRY_V2 } })).toBe(false);
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, entryVersion: 'other' as typeof LIVE_ENTRY_V2 } })).toBe(false);
+  });
+
+  it('router plans opt in only when both branches do', () => {
+    const on = { liveEntryVersion: LIVE_ENTRY_V2 } as QualityGroup, off = {} as QualityGroup;
+    expect(wantsLiveEntryV2(on)).toBe(true);
+    expect(wantsLiveEntryV2(off)).toBe(false);
+    expect(wantsLiveEntryV2({ router: { structure: on, attack: off } } as QualityGroup)).toBe(false);
+    expect(wantsLiveEntryV2({ router: { structure: on, attack: on } } as QualityGroup)).toBe(true);
+  });
+
+  it('freezes as its own version entry without touching plans that do not opt in', () => {
+    const base = makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 3, []);
+    const before = qualityPlanVersions(base);
+    expect(before.some(entry => entry.key === 'live-entry')).toBe(false);
+    const after = qualityPlanVersions({ ...base, liveEntryVersion: LIVE_ENTRY_V2 });
+    expect(after.find(entry => entry.key === 'live-entry')).toMatchObject({ version: LIVE_ENTRY_V2, part: '币安实盘' });
+    expect(after.filter(entry => entry.key !== 'live-entry')).toEqual(before);
+    expect(freezeQualityPlan({ ...base, liveEntryVersion: LIVE_ENTRY_V2 }).frozenVersions?.some(entry => entry.key === 'live-entry')).toBe(true);
+  });
+});

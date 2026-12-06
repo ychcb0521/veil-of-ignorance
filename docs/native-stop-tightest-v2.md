@@ -26,7 +26,7 @@
 1. 在仓库最新代码（含本改动和新域名白名单）下打包：
    `node scripts/package-usdt-handoff.mjs D:\VeilArchive\executors\<新目录>`
    记下输出的运行代码指纹。原 989 目录和当前补丁版目录都不动，便于回退。
-2. 核对新包：`usdt-follow-server.mjs` 内含 `native-stop-tightest-v2`、`live-addition-v2`（见 `docs/live-addition-v2.md`）与 `veilofignorance.tech`。
+2. 核对新包：`usdt-follow-server.mjs` 内含 `native-stop-tightest-v2`、`live-addition-v2`（见 `docs/live-addition-v2.md`）、`live-entry-v2`（见 `docs/live-entry-v2.md`）与 `veilofignorance.tech`。
 3. 挑没有待处理开仓／加仓／平仓的空档，停止当前执行端进程。当前正在运行的执行端窗口（黑色 node.exe 窗口）平时只能最小化，不要点 × 或按 Ctrl+C，那样会停止实盘；只在这一步有意停止。
 4. 用原账户目录在后台启动新包（默认，无窗口），在 PowerShell 里执行：
 

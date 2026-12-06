@@ -7,7 +7,8 @@ import type { FishCdaTracking, ScreenedFishAdmission } from '@/hooks/useFishCdaT
 import type { QualityGroup, QualityResult } from './quality';
 import { INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue } from './instantMonitorSettings';
 import { isLegacyQualityPlan } from './qualityLegacyEngine';
-import { timelyCaptureConfirmation, validUsdtLiveEntry, type UsdtLiveEntry } from './usdtLiveEntry';
+import { liveEntryConfirmationValid, LIVE_ENTRY_V2, validUsdtLiveEntry, type UsdtLiveEntry } from './usdtLiveEntry';
+import { wantsLiveEntryV2 } from './usdtLiveEntryV2';
 import type { UsdtFrozenMonitor } from './usdtFrozenMonitor';
 
 export type UsdtFollowAction =
@@ -105,14 +106,16 @@ function followCampaign({ record, round }: ScreenedFishAdmission, tracking: Fish
   const confirmedAt = capture && round.liveConfirmedAt;
   const openAt = confirmedAt ?? input.buyAt;
   const admittedAt = confirmedAt ?? record.updatedAt;
+  const entryV2 = wantsLiveEntryV2(frozen?.plan);
   const mayOpen = !capture || capture.at === round.liveCapturedAt && typeof capture.page === 'string' && capture.page.length > 0
-    && confirmedAt !== undefined && input.buyAt <= confirmedAt && timelyCaptureConfirmation(capture.at, confirmedAt);
+    && confirmedAt !== undefined && input.buyAt <= confirmedAt && liveEntryConfirmationValid(capture.at, confirmedAt, entryV2);
   let liveEntry: UsdtLiveEntry | undefined;
   if (mayOpen && (!input.instantPosition || input.instantPosition.balanceObservedAt) && round.instantTrading && round.liveCapturedAt !== undefined && frozen?.version === INSTANT_TEMPLATE_MONITOR &&
     sizing && !isLegacyQualityPlan(frozen.plan)) {
     try {
       if (!instantMonitorTemplateIssue({ id: frozen.templateId, name: frozen.name, plan: frozen.plan })) {
-        liveEntry = { version: wantsFeeMirror(frozen.plan) ? 2 : 1, capturedAt: round.liveCapturedAt, ...(confirmedAt !== undefined ? {confirmedAt} : {}), templateId: frozen.templateId,
+        liveEntry = { version: wantsFeeMirror(frozen.plan) ? 2 : 1, capturedAt: round.liveCapturedAt, ...(confirmedAt !== undefined ? {confirmedAt} : {}),
+          ...(entryV2 && confirmedAt !== undefined ? {entryVersion: LIVE_ENTRY_V2} : {}), templateId: frozen.templateId,
           notional: sizing.notional, leverage: sizing.leverage };
       }
     } catch { /* Invalid historical template data cannot authorize a live entry. */ }

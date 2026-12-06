@@ -19,7 +19,7 @@ import { usdtLiveCampaignId, type UsdtLiveCampaign } from '../src/lib/fish/usdtL
 import { createManagedUsdtLedger, matchesManualAnchor, mergeUsdtExitFills, settleManagedUsdtDecision, verifyManagedUsdtFills } from './usdt-managed-execution.ts';
 import { calculateHoldingLedgerAddition, HOLDING_LEDGER_ADDITION_VERSION, replayQualityHoldingLedger } from '../src/lib/fish/qualityHoldingLedger.ts';
 import type { UsdtMirrorSnapshot } from '../src/lib/fish/usdtPositionMirror.ts';
-import { validUsdtLiveEntry, USDT_ENTRY_MAX_AGE_MS as entryAgeMs } from '../src/lib/fish/usdtLiveEntry.ts';
+import { lateEntryPriceValid, liveEntryWindowStart, LIVE_ENTRY_V2, validUsdtLiveEntry, USDT_ENTRY_MAX_AGE_MS as entryAgeMs } from '../src/lib/fish/usdtLiveEntry.ts';
 import { rebaseInstantMonitorCheckpoint } from '../src/lib/fish/instantMonitorSwitchCheckpoint.ts';
 import { USDT_FOLLOW_MONITOR_BASIS } from '../src/lib/fish/usdtFollowMonitorBasis.ts';
 
@@ -176,7 +176,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   const mayIncrease = (row: UsdtCampaignLedger, action: UsdtFollowAction, at: number, signalTime: number) =>
     accepting && at - lastContactAt <= positionTimeout && action.at >= entryAfter
     && (row.managed || validUsdtLiveEntry(row.campaign) && (action.action !== 'open' ||
-      row.campaign.liveEntry.capturedAt >= entryAfter && at - row.campaign.liveEntry.capturedAt <= entryAgeMs &&
+      row.campaign.liveEntry.capturedAt >= entryAfter && at - liveEntryWindowStart(row.campaign.liveEntry) <= entryAgeMs &&
       at - (openingSync.get(row.campaign.id) ?? 0) <= positionTimeout))
     && freshIncrease(action, signalTime, wantsLiveAdditionV2(livePlan(row)));
   const livePlan = (row: UsdtCampaignLedger) =>
@@ -890,7 +890,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (closing) return '策略已要求平仓';
     if (!accepting) return '执行器已暂停新增仓位';
     if (!validUsdtLiveEntry(campaign) || campaign.liveEntry.capturedAt < entryAfter) return '首仓授权不适用于本次执行';
-    if (trace?.stopReceivedAt && trace.stopReceivedAt > campaign.liveEntry.capturedAt + entryAgeMs) return '可用止损价送达时首仓窗口已过';
+    if (trace?.stopReceivedAt && trace.stopReceivedAt > liveEntryWindowStart(campaign.liveEntry) + entryAgeMs) return '可用止损价送达时首仓窗口已过';
     if (now - (openingSync.get(campaign.id) ?? 0) > positionTimeout || trace?.waitingFor === 'connection')
       return '连接中断，有效期内未恢复本信号同步';
     if (!trace?.checkpointReceivedAt && trace) return '有效期内未收到持仓监测检查点';
@@ -913,7 +913,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         .sort((a, b) => Number(a.id === 'mirror') - Number(b.id === 'mirror'))[0];
     if (!opened && !existing && (closing || !accepting || campaign.actions[0].at < entryAfter
       || !validUsdtLiveEntry(campaign) || campaign.liveEntry.capturedAt < entryAfter ||
-      now - campaign.liveEntry.capturedAt > entryAgeMs || now > campaign.actions[0].at + entryAgeMs)) {
+      now - liveEntryWindowStart(campaign.liveEntry) > entryAgeMs || now > campaign.actions[0].at + entryAgeMs)) {
       const reason = missedOpeningReason(row, now, !!closing);
       row.status.state = 'ignored';
       row.status.issue = reason + '，未提交买单';
@@ -1066,6 +1066,15 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const limitPrice = side === 'BUY' ? (await deskOrderParameters({ type:'market', slippage:1 }, market, side,
       '', 0, async () => book!)).params.price : undefined;
     const price = Number(limitPrice ?? book);
+    if (action.action === 'open' && !row.managed && campaign.liveEntry?.entryVersion === LIVE_ENTRY_V2
+      && now - campaign.liveEntry.capturedAt > entryAgeMs && !lateEntryPriceValid(Number(book), campaign.frozenMonitor?.checkpoint?.entryPrice)) {
+      // live-entry-v2: past the original capture window the simulated entry price must still hold; keep waiting inside the window.
+      if (row.status.issue !== '首仓等待卖一价回到模拟盘入场价 1% 以内') {
+        row.status.issue = '首仓等待卖一价回到模拟盘入场价 1% 以内';
+        write(row);
+      }
+      return;
+    }
     let notional = action.action === 'open' ? campaign.notional : action.action === 'add' ? action.notional : 0;
     const baselineUnits = row.managed?.monitoringFrom ? quantityUnits(String(row.managed.entryQuantity), market.step) : current.initial;
     const checkpoint = row.managed?.checkpoint ?? campaign.frozenMonitor?.checkpoint;
@@ -1512,7 +1521,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       const now = Date.now();
       for (const row of rows.values()) {
         if (['closed','ignored'].includes(row.status.state)) continue;
-        if (!row.orders.open && row.campaign.liveEntry && now - row.campaign.liveEntry.capturedAt <= entryAgeMs) return false;
+        if (!row.orders.open && row.campaign.liveEntry && now - liveEntryWindowStart(row.campaign.liveEntry) <= entryAgeMs) return false;
         if ((row.status.quantity ?? 0) > 0 && (row.managed?.pending || row.nativeStop?.exitAt || row.nativeStop?.replacement ||
             Object.values(row.orders).some(order => !order.terminal && order.role !== 'mirror' && order.role !== 'pre-buy-stop'))) return false;
       }
@@ -1623,7 +1632,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
               row.campaign.actions.some(event => event.action === 'close')) return 0;
           if (row.orders.open && (row.status.quantity ?? 0) > 0 && (row.nativeStop?.replacement || !row.nativeStop?.confirmed ||
             Object.values(row.orders).some(o=>!o.terminal))) return 0;
-          if (!row.orders.open && row.campaign.liveEntry && now - row.campaign.liveEntry.capturedAt <= entryAgeMs) return 1;
+          if (!row.orders.open && row.campaign.liveEntry && now - liveEntryWindowStart(row.campaign.liveEntry) <= entryAgeMs) return 1;
           if ((row.status.quantity ?? 0) > 0) return 2;
           return 3;
         };

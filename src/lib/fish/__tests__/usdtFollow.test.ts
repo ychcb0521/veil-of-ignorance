@@ -31,6 +31,7 @@ import type { PreEntryRecord, PreEntryRound } from '../preEntryMonitor';
 import { USDT_FOLLOW_MONITOR_BASIS } from '../usdtFollowMonitorBasis';
 import { NATIVE_STOP_TIGHTEST_VERSION } from '../usdtNativeStop';
 import { LIVE_ADDITION_V2 } from '../usdtLiveAddition';
+import { LIVE_ENTRY_V2 } from '../usdtLiveEntryV2';
 import {makeQualityHoldingVeto} from '../qualityFilters';
 import {MIRROR_DEADLINE_KIND} from '../qualityMirrorDeadline';
 import {MIRROR_LOSS_REVIEW_KIND,MIRROR_LOSS_THRESHOLD_VERSION,MIRROR_REVIEW_SCHEDULE_VERSION} from '../qualityMirrorLossReview';
@@ -1733,5 +1734,69 @@ describe('live-addition-v2', () => {
     // fixedBudget freezes 20 coins per round.
     expect(quantity).toBeGreaterThan(19.9);
     expect(quantity).toBeLessThanOrEqual(20);
+  });
+});
+
+// 【用户要求】2026-12-06「筛选鱼很宝贵，机会不能浪费」：live-entry-v2 首仓有效期从入选确认起算，迟到时卖一价须在模拟盘入场价 1% 以内。
+describe('live-entry-v2', () => {
+  const build = (v2: boolean, captureDelay: number, entryPrice: number | undefined, confirmAge = 0) => {
+    const now = Date.now(), confirmedAt = now - confirmAge, detected = confirmedAt - captureDelay, signalTime = detected - 60_000;
+    const source = { id:'hit', symbol, exchange:'binance' as const, timeMs:signalTime, timeLabel:'', fallbackZone:'',
+      instantCapture:{ at:detected, page:instantCapturePage() } };
+    const record: PreEntryRecord = { id:'hit-row', roundId:'round', status:'matched', matchedAt:confirmedAt, updatedAt:confirmedAt,
+      startTime:signalTime, cursor:signalTime, readings:[], sample:{ id:'sample', source, basis:'signal', groups:[], importedAt:detected, enteredAt:signalTime } };
+    const plan = freezeQualityPlan({ ...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]), addition:fixedBudget,
+      positionManagement:{ version:QUALITY_POSITION_MANAGEMENT_VERSION, leverage:5, notional:100 }, ...(v2 ? { liveEntryVersion:LIVE_ENTRY_V2 } : {}) });
+    const round: PreEntryRound = { id:'round', state:'complete', instantTrading:true, directAdmission:true, startedAt:detected, updatedAt:confirmedAt,
+      liveCapturedAt:detected, liveConfirmedAt:confirmedAt, hours:0, filters:[], instantMonitor:{ version:INSTANT_TEMPLATE_MONITOR, templateId:'plan', name:'plan', plan } };
+    const monitorResults = new Map(entryPrice === undefined ? [] : [[record.id, { status:'open', entryTime:Math.floor(confirmedAt/60_000)*60_000, entryPrice }]]);
+    const tracking = { admitted:[{ round, record }], alerts:new Map(), monitorResults, enabled:false, active:0, awaitingMail:0, error:'', saving:false, setEnabled:async()=>{} } as unknown as Parameters<typeof usdtFollowCampaigns>[0];
+    return { now, row: usdtFollowCampaigns(tracking)[0], detected };
+  };
+  const send = async (row: UsdtFollowCampaign, now: number, from: number) => {
+    const venue = exchange(), store = makeStore(file()), runner = createUsdtFollower(store, venue, owner, 'hedge', from);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      runner.ingest([row], now); await runner.tick(now);
+      clock.mockReturnValue(now + 1);
+      runner.ingest([row], now + 1); await runner.tick(now + 1);
+    } finally { clock.mockRestore(); }
+    return { sent: venue.order.mock.calls.filter(call => call[3]), status: runner.statuses()[0] };
+  };
+
+  it('v1 (unchanged) still leaves a direct admission confirmed 5 minutes after capture to the simulation only', async () => {
+    const { now, row, detected } = build(false, 300_000, 4);
+    expect(row.liveEntry).toBeUndefined();
+    expect((await send(row, now, detected - 1)).sent).toHaveLength(0);
+  });
+
+  it('v2 opens the late confirmation right away while the ask is within 1% of the simulated entry', async () => {
+    const { now, row, detected } = build(true, 300_000, 4);
+    expect(row.liveEntry).toMatchObject({ entryVersion: LIVE_ENTRY_V2, capturedAt: detected, confirmedAt: now });
+    const { sent } = await send(row, now, detected - 1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0][2].side).toBe('BUY');
+  });
+
+  it('v2 waits while the ask is more than 1% above the simulated entry, and does not open without a price', async () => {
+    const above = build(true, 300_000, 3.9);
+    const waiting = await send(above.row, above.now, above.detected - 1);
+    expect(waiting.sent).toHaveLength(0);
+    expect(waiting.status.issue).toBe('首仓等待卖一价回到模拟盘入场价 1% 以内');
+    const unpriced = build(true, 300_000, undefined);
+    expect((await send(unpriced.row, unpriced.now, unpriced.detected - 1)).sent).toHaveLength(0);
+  });
+
+  it('v2 keeps a timely confirmation on the original path without the price check', async () => {
+    const { now, row, detected } = build(true, 30_000, 3.9);
+    expect((await send(row, now, detected - 1)).sent).toHaveLength(1);
+  });
+
+  it('v2 still expires 120 seconds after confirmation and refuses confirmations over 30 minutes after capture', async () => {
+    const stale = build(true, 300_000, 4, 121_000);
+    expect(stale.row.liveEntry?.entryVersion).toBe(LIVE_ENTRY_V2);
+    expect((await send(stale.row, stale.now, stale.detected - 1)).sent).toHaveLength(0);
+    const tooLate = build(true, 30 * 60_000 + 1, 4);
+    expect(tooLate.row.liveEntry).toBeUndefined();
   });
 });

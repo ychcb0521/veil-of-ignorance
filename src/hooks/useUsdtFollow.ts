@@ -21,7 +21,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FishCdaTracking } from './useFishCdaTracking';
 import { readFishPreferences, writeFishPreference } from '@/lib/fish/fishPreferencesDb';
 import { currentUsdtFollowCampaign, usdtFollowCampaigns, type UsdtFollowStatus } from '@/lib/fish/usdtFollow';
-import { USDT_ENTRY_MAX_AGE_MS, USDT_EXECUTION_PATH, USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
+import { wantsLiveEntryV2 } from '@/lib/fish/usdtLiveEntryV2';
+import { liveEntryWindowStart, LIVE_ENTRY_V2_MAX_CONFIRM_MS, USDT_ENTRY_MAX_AGE_MS, USDT_EXECUTION_PATH, USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
 import { advanceFrozenUsdtFollow } from '@/lib/fish/usdtFrozenContinuation';
 import type { UsdtFollowCampaign } from '@/lib/fish/usdtFollow';
 import { usdtFollowBatches } from '@/lib/fish/usdtFollowBatches';
@@ -148,7 +149,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       const current = latest.current
         .filter(row => known.has(row.id) ? !awaitingFirstOrder.has(row.id) || allowsNew(row) : control.current.executionSafety === USDT_EXECUTION_SAFETY
           && tradeSince >= 0 && row.liveEntry && row.liveEntry.capturedAt >= tradeSince
-          && now - row.liveEntry.capturedAt <= USDT_ENTRY_MAX_AGE_MS
+          && now - liveEntryWindowStart(row.liveEntry) <= USDT_ENTRY_MAX_AGE_MS
           && row.admittedAt >= startedAt && now - row.admittedAt <= USDT_ENTRY_MAX_AGE_MS
           && allowsNew(row))
         .flatMap(row => {
@@ -184,7 +185,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         try {
           const current = command === 'sync' ? syncCampaigns(now) : [];
           const priority = (campaign: UsdtFollowCampaign) => campaign.actions.some(a => a.action === 'close') ? 0
-            : campaign.liveEntry && now - campaign.liveEntry.capturedAt <= USDT_ENTRY_MAX_AGE_MS ? 1 : 2;
+            : campaign.liveEntry && now - liveEntryWindowStart(campaign.liveEntry) <= USDT_ENTRY_MAX_AGE_MS ? 1 : 2;
           const batches = command === 'sync' && supportsHandoff ? usdtFollowBatches(current.sort((a,b) => priority(a) - priority(b)))
             : [command === 'sync' ? current.slice(-250) : []];
           response = await request(command, batches[0], pendingCommand?.revision);
@@ -433,12 +434,13 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       const capture = admission?.record.sample.source.instantCapture;
       if (!reported.has(campaign.id) && campaign.liveEntry?.version === 2 && data.connected && data.feeMirrorSizing !== 1) {
         rows.push({id:campaign.id,symbol:campaign.source.symbol,issue:'本机执行器尚不支持手续费保本镜像，未提交首仓',orderId:undefined});
-      } else if (!reported.has(campaign.id) && capture && admission.round.liveConfirmedAt !== undefined &&
-          admission.round.liveConfirmedAt - capture.at > USDT_ENTRY_MAX_AGE_MS) {
+      } else if (!reported.has(campaign.id) && capture && admission.round.liveConfirmedAt !== undefined && !campaign.liveEntry &&
+          admission.round.liveConfirmedAt - capture.at > (wantsLiveEntryV2(admission.round.instantMonitor?.plan) ? LIVE_ENTRY_V2_MAX_CONFIRM_MS : USDT_ENTRY_MAX_AGE_MS)) {
         const admissionType = admission.round.directAdmission ? '直接入选' : '筛选确认';
-        rows.push({ id: campaign.id, symbol: campaign.source.symbol, issue: `首次捕到至${admissionType}超过 2 分钟，未提交首仓`, orderId: undefined });
+        const limit = wantsLiveEntryV2(admission.round.instantMonitor?.plan) ? '30' : '2';
+        rows.push({ id: campaign.id, symbol: campaign.source.symbol, issue: `首次捕到至${admissionType}超过 ${limit} 分钟，未提交首仓`, orderId: undefined });
       } else if (!reported.has(campaign.id) && data.connected && data.handoff?.authorized && campaign.liveEntry &&
-          admission?.round.liveClaimedAt && Date.now() > campaign.liveEntry.capturedAt + USDT_ENTRY_MAX_AGE_MS) {
+          admission?.round.liveClaimedAt && Date.now() > liveEntryWindowStart(campaign.liveEntry) + USDT_ENTRY_MAX_AGE_MS) {
         rows.push({id:campaign.id, symbol:campaign.source.symbol, issue:'首仓窗口已过，本机账本未见该信号接收回执，交接状态待核对', orderId:undefined});
       } else if (!reported.has(campaign.id) && campaign.liveEntry && open?.action === 'open' && campaign.admittedAt - open.at > USDT_ENTRY_MAX_AGE_MS) {
         rows.push({ id: campaign.id, symbol: campaign.source.symbol, issue: '筛选确认时已超过 2 分钟开仓时限', orderId: undefined });
