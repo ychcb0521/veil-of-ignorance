@@ -22,6 +22,7 @@ import { compatibleHoldingParameterOrder, compatibleAdditionParameterOrder } fro
 import { freezePreEntryThreeStage, threeStageFingerprint, stableEntryJson, PRE_ENTRY_OPTIONAL_STAGES_VERSION, PRE_ENTRY_SIGNAL_ANCHOR_VERSION } from './preEntryThreeStage';
 import { ENTRY_STALL_TURN_5M_VERSION, PULLBACK_NEW_HIGH_5M_VERSION } from './preEntryStallTurn5m';
 import { STATIC_FILTER_VERSION } from './qualityStaticFilterPlan';
+import { LIVE_ADDITION_V2, LIVE_ADDITION_V2_LABEL, LIVE_ADDITION_V2_SUMMARY } from './usdtLiveAddition';
 import { NATIVE_STOP_TIGHTEST_LABEL, NATIVE_STOP_TIGHTEST_SUMMARY, NATIVE_STOP_TIGHTEST_VERSION } from './usdtNativeStop';
 /**
  * 【用户要求】2026-11-02 「持仓监测」模板里涉及的所有算法都要版本保护：保存模板时冻结一份版本清单，
@@ -102,6 +103,10 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   if (plan.nativeStopVersion) {
     if (plan.nativeStopVersion !== NATIVE_STOP_TIGHTEST_VERSION) throw Error('交易所止损口径版本无法识别');
     out.push({key:'native-stop',part:'币安实盘',name:NATIVE_STOP_TIGHTEST_LABEL,version:plan.nativeStopVersion,summary:NATIVE_STOP_TIGHTEST_SUMMARY});
+  }
+  if (plan.liveAdditionVersion) {
+    if (plan.liveAdditionVersion !== LIVE_ADDITION_V2) throw Error('实盘加仓执行口径版本无法识别');
+    out.push({key:'live-addition',part:'币安实盘',name:LIVE_ADDITION_V2_LABEL,version:plan.liveAdditionVersion,summary:LIVE_ADDITION_V2_SUMMARY});
   }
   const stallTurn=plan.preEntryThreeStage?.stallTurn;
   if(stallTurn?.enabled)out.push({key:'entry-stall-turn',part:'动态筛选·一票否决',name:'上涨后滞涨转弱／猛烈回调未创新高',version:stallTurn.version+' · 参数 #'+shortFishHash(stableEntryJson(stallTurn)),summary:stallTurn.version===ENTRY_STALL_TURN_5M_VERSION?'仅用已收盘5分钟K线；三段时间为5分钟整数倍，涨不动且转弱时锁定；连续5分钟收盘递升并收复局部高点才解除。猛烈回调锁定须5分钟收盘严格突破冻结前高。盘中不更新触发或解除，独立历史重建；原1分钟模板继续按原版本执行。':'上涨、滞涨、转弱依次成立时锁定，连续收盘递升且收复局部收盘高点才解除；可同时启用猛烈回调锁定，须分钟收盘严格突破冻结前高才解除。两者任一成立即否决，仅用已收盘分钟，独立历史重建。研究初值，不改变旧模板。'});

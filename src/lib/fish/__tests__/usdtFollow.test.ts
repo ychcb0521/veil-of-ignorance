@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createUsdtFollower, fixedAdditionExit } from '../../../../scripts/usdt-follow-engine';
 import { createUsdtExchange, UsdtApiError, formatQuantity, quantityUnits, usdtOrderId, type UsdtExchange } from '../../../../scripts/usdt-exchange';
 import { openUsdtFollowStore, type UsdtOrder } from '../../../../scripts/usdt-follow-store';
@@ -30,6 +30,7 @@ import { QUALITY_POSITION_MANAGEMENT_VERSION } from '../qualityPositionManagemen
 import type { PreEntryRecord, PreEntryRound } from '../preEntryMonitor';
 import { USDT_FOLLOW_MONITOR_BASIS } from '../usdtFollowMonitorBasis';
 import { NATIVE_STOP_TIGHTEST_VERSION } from '../usdtNativeStop';
+import { LIVE_ADDITION_V2 } from '../usdtLiveAddition';
 import {makeQualityHoldingVeto} from '../qualityFilters';
 import {MIRROR_DEADLINE_KIND} from '../qualityMirrorDeadline';
 import {MIRROR_LOSS_REVIEW_KIND,MIRROR_LOSS_THRESHOLD_VERSION,MIRROR_REVIEW_SCHEDULE_VERSION} from '../qualityMirrorLossReview';
@@ -1646,4 +1647,67 @@ it('native-stop-tightest-v2 keeps the tighter entry stop after the mirror instea
   expect(after.nativeStop!.price).toBeGreaterThanOrEqual(before.nativeStop!.price!);
   expect(after.nativeStop!.price).toBeLessThan(before.nativeStop!.price!+0.002);
   expect(after.status.mirrorTransitions?.at(-1)?.protectionPrice).toBe(after.nativeStop!.price);
+});
+
+describe('live-addition-v2', () => {
+  const addAt = (at: number) => at + 1000;
+  const setup = (v2: boolean, signalPrice = 4, notional = 40) => {
+    const at = Date.now(), store = makeStore(file()), venue = exchange(), signal = campaign(at);
+    const plan = signal.frozenMonitor!.admission.round.instantMonitor!.plan = { ...signal.frozenMonitor!.admission.round.instantMonitor!.plan };
+    if (v2) plan.liveAdditionVersion = LIVE_ADDITION_V2;
+    signal.frozenMonitor!.checkpoint = { additionFills: [{ at: addAt(at), price: signalPrice }] } as unknown as typeof signal.frozenMonitor.checkpoint;
+    const runner = createUsdtFollower(store, venue, owner, 'hedge', at, venue.readCampaign);
+    runner.ingest([signal], at);
+    const addAtClock = async (clock: number) => {
+      runner.ingest([{ ...structuredClone(signal), actions: [...signal.actions, { id: 'add-1', action: 'add', at: addAt(at), notional }] }], clock);
+      await runner.tick(clock);
+    };
+    const buys = () => venue.order.mock.calls.filter(([, , o, send]) => send && o.side === 'BUY').map(([, , o]) => o);
+    return { at, runner, venue, signal, addAtClock, buys, status: () => runner.statuses()[0] };
+  };
+
+  it('v1 still voids an addition that reaches the executor after 120 seconds', async () => {
+    const t = setup(false);
+    await t.runner.tick(t.at);
+    await t.addAtClock(addAt(t.at) + 121_000);
+    expect(t.buys()).toHaveLength(1);
+    expect(t.status().issue).toBe('该笔买入已过时，未追单');
+  });
+
+  it('v2 still sends it at 3 minutes while the ask stays within 1% of the signal price', async () => {
+    const t = setup(true);
+    await t.runner.tick(t.at);
+    await t.addAtClock(addAt(t.at) + 180_000);
+    expect(t.buys()).toHaveLength(2);
+    expect(t.buys()[1].id).toBe(usdtOrderId(owner, t.signal.id, 'add-1'));
+  });
+
+  it('v2 waits while the ask is more than 1% above the signal price and voids it after 5 minutes', async () => {
+    const t = setup(true, 3.9);
+    await t.runner.tick(t.at);
+    await t.addAtClock(addAt(t.at) + 180_000);
+    expect(t.buys()).toHaveLength(1);
+    expect(t.status().issue).toBe('加仓补单等待卖一价回到信号价 1% 以内');
+    await t.addAtClock(addAt(t.at) + 240_000);
+    expect(t.buys()).toHaveLength(1);
+    await t.addAtClock(addAt(t.at) + 301_000);
+    expect(t.buys()).toHaveLength(1);
+    expect(t.status().issue).toBe('该笔买入已过时，未追单');
+  });
+
+  it('v1 skips a round larger than the live budget; v2 buys the reduced budget instead', async () => {
+    const v1 = setup(false, 4, 200);
+    await v1.runner.tick(v1.at);
+    await v1.addAtClock(addAt(v1.at) + 1000);
+    expect(v1.buys()).toHaveLength(1);
+    expect(v1.status().issue).toBe('请求超过本轮冻结加仓额度，已跳过加仓');
+    const v2 = setup(true, 4, 200);
+    await v2.runner.tick(v2.at);
+    await v2.addAtClock(addAt(v2.at) + 1000);
+    expect(v2.buys()).toHaveLength(2);
+    const quantity = Number(v2.buys()[1].quantity);
+    // fixedBudget freezes 20 coins per round.
+    expect(quantity).toBeGreaterThan(19.9);
+    expect(quantity).toBeLessThanOrEqual(20);
+  });
 });

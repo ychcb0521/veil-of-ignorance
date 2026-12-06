@@ -9,6 +9,7 @@ import { stagedHoldingVetoes } from './qualityVetoStages';
 import { isLimitedStaticDrawdownVeto } from './qualityVeto';
 import { LIVE_FEE_MIRROR } from './qualityMirror';
 import { wantsTightestNativeStop } from './usdtNativeStop';
+import { wantsLiveAdditionV2 } from './usdtLiveAddition';
 
 export function wantsFeeMirror(plan?: QualityGroup): boolean {
   if (!plan) return false;
@@ -223,6 +224,8 @@ export function assessUsdtLiveCompatibility(plan: QualityGroup): UsdtLiveCompati
     }
   }
 
+  if (wantsLiveAdditionV2(plan))
+    warnings.push('实盘加仓完整执行（live-addition-v2）须本机执行端更新到支持此项的版本并重启后才生效；旧执行端仍按原口径加仓。');
   if (wantsTightestNativeStop(plan))
     warnings.push('交易所止损取最小损失参照（native-stop-tightest-v2）须本机执行端更新到支持此项的版本并重启后才生效；旧执行端仍按原口径挂止损。');
 

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct } from '../src/lib/fish/qualityStaticDrawdownSell.ts';
+import { LIVE_ADDITION_V1_WINDOW_MS, LIVE_ADDITION_V2_WINDOW_MS, lateAdditionPriceValid, wantsLiveAdditionV2 } from '../src/lib/fish/usdtLiveAddition.ts';
 import { NATIVE_STOP_TIGHTEST_VERSION, tightestNativeStop, wantsTightestNativeStop, type NativeStopCandidate } from '../src/lib/fish/usdtNativeStop.ts';
 import { calculateAdditionFloor, freezeAdditionFloor } from './usdt-addition-floor.ts';
 import { sizeFeeMirror } from './usdt-fee-mirror.ts';
@@ -29,8 +30,10 @@ const maxFailedCloses = 3;
 const closeRetryMs = 5000;
 const unsettledBuyIssue = '买单回报尚未核实，继续按原订单编号对账';
 const externalReductionIssue = '币安出现策略外减仓，请按实际余仓重新确认切换';
-const freshIncrease = (action:UsdtFollowAction, at:number) =>
-  action.action==='add'&&action.impulseFreshUntil!==undefined
+const freshIncrease = (action:UsdtFollowAction, at:number, lateAddition = false) =>
+  lateAddition&&action.action==='add'
+    ? action.at<=at&&at<Math.max(action.impulseFreshUntil ?? 0, action.at+LIVE_ADDITION_V2_WINDOW_MS)
+    : action.action==='add'&&action.impulseFreshUntil!==undefined
     ? action.at<=at&&at<action.impulseFreshUntil
     : action.at<=at&&at-action.at<=increaseAgeMs;
 type Store = ReturnType<typeof openUsdtFollowStore>;
@@ -175,7 +178,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     && (row.managed || validUsdtLiveEntry(row.campaign) && (action.action !== 'open' ||
       row.campaign.liveEntry.capturedAt >= entryAfter && at - row.campaign.liveEntry.capturedAt <= entryAgeMs &&
       at - (openingSync.get(row.campaign.id) ?? 0) <= positionTimeout))
-    && freshIncrease(action, signalTime);
+    && freshIncrease(action, signalTime, wantsLiveAdditionV2(livePlan(row)));
+  const livePlan = (row: UsdtCampaignLedger) =>
+    row.managed?.monitor.plan ?? (row.missingOpeningPlan ? undefined : row.campaign.frozenMonitor?.admission.round.instantMonitor?.plan);
 
   function balance(row: UsdtCampaignLedger) {
     let held = 0, entry = 0, initial = 0, realized = 0, fee = 0;
@@ -1061,7 +1066,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const limitPrice = side === 'BUY' ? (await deskOrderParameters({ type:'market', slippage:1 }, market, side,
       '', 0, async () => book!)).params.price : undefined;
     const price = Number(limitPrice ?? book);
-    const notional = action.action === 'open' ? campaign.notional : action.action === 'add' ? action.notional : 0;
+    let notional = action.action === 'open' ? campaign.notional : action.action === 'add' ? action.notional : 0;
     const baselineUnits = row.managed?.monitoringFrom ? quantityUnits(String(row.managed.entryQuantity), market.step) : current.initial;
     const checkpoint = row.managed?.checkpoint ?? campaign.frozenMonitor?.checkpoint;
     const decision = row.managed?.pending;
@@ -1075,6 +1080,13 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     let additionExit: QualityAdditionExitRule | undefined;
     let floorInputs:UsdtOrder['floorInputs'];
     let calculatorMaxCoins: number | undefined;
+    const lateAddition = action.action === 'add' && wantsLiveAdditionV2(livePlan(row));
+    if (lateAddition && signalNow - action.at > LIVE_ADDITION_V1_WINDOW_MS && !lateAdditionPriceValid(Number(book), addEvidence?.price)) {
+      // live-addition-v2: past the original window the frozen signal price must still hold; keep waiting, do not void.
+      row.status.issue = '加仓补单等待卖一价回到信号价 1% 以内';
+      write(row);
+      return;
+    }
     if (action.action === 'add') {
       const basePlan = row.managed?.monitor.plan ?? (row.missingOpeningPlan ? undefined : campaign.frozenMonitor?.admission.round.instantMonitor?.plan);
       const completedRounds = Object.entries(row.orders).filter(([id, order]) => id !== 'open' && order.side === 'BUY' && order.fills?.length && !id.startsWith('binance:')).length;
@@ -1092,6 +1104,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         else if (config.quantityMode === 'entry' && row.orders.mirror?.terminal && row.orders.mirror.fills?.length) {
           const reduced = row.orders.mirror.fills.reduce((sum, fill) => sum + fill.quantity, 0);
           ceiling = (baselineUnits - reduced) * Number(market.step) * price;
+        } else if (config.quantityMode === 'entry' && lateAddition) {
+          row.status.issue = '等待镜像实际成交后补加仓';
+          write(row);
+          return;
         } else if (!config.quantityMode) ceiling = config.amountMode === 'entry' ? campaign.notional : config.amountUsdt;
         else if (config.quantityMode === 'calculator') {
           const mirrorReady = rule.positionVersion === HOLDING_LEDGER_ADDITION_VERSION
@@ -1124,8 +1140,16 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
             } else {
               ceiling = 0;
             }
+          } else if (lateAddition && !mirrorReady) {
+            row.status.issue = '等待镜像实际成交后补加仓';
+            write(row);
+            return;
           }
         }
+      }
+      if (lateAddition && ceiling !== undefined && Number.isFinite(ceiling) && ceiling > 0 && notional > ceiling) {
+        // live-addition-v2: a smaller live risk budget shrinks this round instead of skipping it.
+        notional = ceiling / (1 + 1e-6);
       }
       if (!(ceiling !== undefined && Number.isFinite(ceiling) && ceiling > 0 && notional <= ceiling)) {
         row.skipped.push(action.id);
