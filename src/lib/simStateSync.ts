@@ -547,7 +547,7 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
   for (const key of acknowledged.keys()) if (key.startsWith(`${userId}\u0000`) && (!keys || keys.includes(key.slice(userId.length + 1)))) acknowledged.delete(key);
   // Saved account preferences use the server row as authority, independent of device clock skew.
   const preferenceGenerations = new Map(
-    [FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_EXCLUSIONS_KEY].map(key => {
+    [FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_EXCLUSIONS_KEY].map(key => {
       const id = genKey(userId, key);
       return [key, { generation:generation.get(id) ?? 0, pending:unsyncedGeneration.has(id) }] as const;
     }),

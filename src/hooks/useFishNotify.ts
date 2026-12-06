@@ -7,7 +7,7 @@ import type { TradeSignal } from '@/lib/signalLibrary';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { fishVisibleCatchKey } from '@/lib/fish/records';
-import { composeFishEmail, composeScreenedFishEmail, FishEmailQuotaError, fishEmailMatches, fishEmailSourceLabel, fishEmailQuotaRetryAt, fishTableChange, readFishNotify, saveFishNotify, saveLastFishTable, sendFishEmail, type FishNotifyConfig } from '@/lib/fish/notify';
+import { composeFishEmail, composeScreenedFishEmail, FishEmailQuotaError, fishEmailMatches, fishEmailSourceLabel, fishEmailQuotaRetryAt, fishTableChange, fishMailTransportStorageKey, readFishNotify, saveFishNotify, saveLastFishTable, sendFishEmail, type FishNotifyConfig } from '@/lib/fish/notify';
 import type { PreEntryRecord, PreEntryRound } from '@/lib/fish/preEntryMonitor';
 import { validScreenedSale, type ScreenedCdaTrigger } from '@/lib/fish/screenedCda';
 
@@ -32,7 +32,9 @@ export function useFishNotify(account: string | undefined, request?: typeof fetc
     refresh();
     const retryAt = fishEmailQuotaRetryAt(configRef.current);
     setStatus(retryAt ? { at: Date.now(), ok: false, count: 0, quotaRetryAt: retryAt } : null);
-    return subscribePersistedStateHydration(`${getUserPrefix()}fish_notify_v1`, refresh);
+    const stopConfig = subscribePersistedStateHydration(`${getUserPrefix()}fish_notify_v1`, refresh);
+    const stopTransport = subscribePersistedStateHydration(fishMailTransportStorageKey(), refresh);
+    return () => { stopConfig(); stopTransport(); };
   }, [account]);
   const update = useCallback((next: FishNotifyConfig) => { saveFishNotify(next); const saved = readFishNotify(); configRef.current = saved; setConfig(saved); }, []);
   const deliverContent = useCallback(async (content: ReturnType<typeof composeFishEmail>, c: FishNotifyConfig, test: boolean,
