@@ -65,17 +65,19 @@ export async function auditUsdtExits(follow: Follow, snapshot: UsdtMirrorSnapsho
         notes.push(symbol + ' 成交检查点与实盘仓位待核对'); continue;
       }
       if (through <= base.endTime!) { completed.set(key,''); checked++; continue; }
-      const result = await evaluate({...sample, exitAudit:true}, position.monitor, sample.enteredAt!, through, signal, base, state.observedAt);
+      const result = await evaluate({...sample, exitAudit:true, mirrorLiveAt:state.observedAt}, position.monitor, sample.enteredAt!, through, signal, base, state.observedAt);
       assertIdle();
       if (result.status === 'error' || result.status === 'waiting') throw Error(result.reason || '等待行情');
+      // mirror-catchup-v1：错过的镜像止盈在巡检里按现价补卖（只在方案勾选后出现）。
+      const catchUp = !base.mirrorFill && !!result.mirrorFill?.catchUp && result.status === 'open';
       // A hypothetical reduction or addition cannot authorize exiting a different live stage.
       if (JSON.stringify(qualityAdditionFills(result)) !== JSON.stringify(qualityAdditionFills(base)) ||
-        JSON.stringify(result.mirrorFill) !== JSON.stringify(base.mirrorFill) && (result.mirrorFill?.fraction !== 1 || result.exitSnapshot?.cause?.kind !== 'mirror-take-profit') ||
+        JSON.stringify(result.mirrorFill) !== JSON.stringify(base.mirrorFill) && (result.mirrorFill?.fraction !== 1 || result.exitSnapshot?.cause?.kind !== 'mirror-take-profit') && !catchUp ||
         JSON.stringify((result.additionReductions ?? []).filter(f => f.fraction > 0)) !== JSON.stringify((base.additionReductions ?? []).filter(f => f.fraction > 0))) {
         notes.push(symbol + ' 待实际成交确认'); continue;
       }
       const next = binanceManualAdvance(position, base, result);
-      if (next?.decision?.kind === 'close') {
+      if (next?.decision?.kind === 'close' || catchUp && next?.decision?.kind === 'mirror') {
         const id = position.followBasis ? status.id : binanceManualId(position.anchor);
         const latest = (await follow.readManualMonitor(signal)).positions.find(r => r.status.id === status.id);
         if (!latest || latest.position.revision !== position.revision || latest.position.planEpoch !== position.planEpoch ||
@@ -86,7 +88,7 @@ export async function auditUsdtExits(follow: Follow, snapshot: UsdtMirrorSnapsho
         assertIdle();
         await follow.advanceManualMonitor(id, position.revision, base, next.decision, signal, position.planEpoch);
         const triggered = new Date(next.decision.action.at).toLocaleString('zh-CN', {hour12:false});
-        const note = symbol + ' ' + triggered + ' 触发退出，已请求退出，等待币安成交确认';
+        const note = symbol + ' ' + triggered + (next.decision.kind === 'mirror' ? ' 错过镜像止盈，按现价补卖 ' + +(('fraction' in next.decision.action ? next.decision.action.fraction : 0) * 100).toFixed(2) + '%' : ' 触发退出') + '，已请求' + (next.decision.kind === 'mirror' ? '补卖' : '退出') + '，等待币安成交确认';
         completed.set(key, note); notes.push(note);
       } else if ((result.endTime ?? 0) < through || next?.decision) {
         notes.push(symbol + ' 策略进度待核对');

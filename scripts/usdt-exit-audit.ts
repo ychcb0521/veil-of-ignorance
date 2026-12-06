@@ -30,7 +30,9 @@ export function createNativeExitAudit(store: Pick<ReturnType<typeof openUsdtFoll
         statuses:follower.statuses(),
         readManualMonitor:async () => ({observedAt:clock(),positions:structuredClone(follower.managed(true))}),
         advanceManualMonitor: async (id, revision, checkpoint, decision, _, planEpoch) => {
-          if (decision?.kind !== 'close') throw Error('巡检仅可申请退出');
+          // mirror-catchup-v1：巡检还可以为错过的镜像止盈申请按现价补卖。
+          if (decision?.kind !== 'close' && !(decision?.kind === 'mirror' && decision.evidence?.catchUp))
+            throw Error('巡检仅可申请退出或错过镜像后的补卖');
           const expected = structuredClone(follower.statuses().find(row => row.id === id));
           while (stillIdle() && follower.processing) await delay(25,undefined,{signal});
           if (!stillIdle()) throw new DOMException('即时交易优先','AbortError');

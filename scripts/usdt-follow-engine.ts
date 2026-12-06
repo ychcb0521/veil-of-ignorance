@@ -1538,7 +1538,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       const held = row?.status.quantity ?? 0;
       if (!(held > 0) || !Number.isFinite(checkpoint.remainingQuantity) ||
           Math.abs(held - checkpoint.remainingQuantity!) > 8 * Number.EPSILON * held ||
-          decision.kind !== 'close' || active || !this.auditIdle() || !row?.managed ||
+          (decision.kind !== 'close' && !(decision.kind === 'mirror' && decision.evidence?.catchUp)) || active || !this.auditIdle() || !row?.managed ||
           row.managed.revision !== revision || row.managed.planEpoch !== epoch || row.managed.pending)
         throw Error('实盘状态已变化，等待空闲后重新核验');
       return updateManaged(id, revision, checkpoint, decision, epoch, USDT_FOLLOW_MONITOR_BASIS, false);

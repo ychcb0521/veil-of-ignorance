@@ -423,7 +423,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
           remainingQuantity:notional/opened.entryPrice,remainingCost:notional};
         return seed;
       }
-      const result = await readPageInstantMonitor(record.sample, monitor, record.matchedAt!, target, lifetime.signal, checkpoint?.monitorResult, undefined, round.instantPosition);
+      const result = await readPageInstantMonitor({...record.sample, mirrorLiveAt: Date.now()}, monitor, record.matchedAt!, target, lifetime.signal, checkpoint?.monitorResult, undefined, round.instantPosition);
       if (lifetime.signal.aborted) throw Error('持仓监测已取消');
       if (result.status === 'error') throw Error(result.reason || '持仓监测行情待重试');
       return result;

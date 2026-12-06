@@ -103,7 +103,7 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
           const cached = evaluated.get(evaluationKey);
           if (end <= base.endTime! || cached?.revision === position.revision && cached.end >= end) continue;
           try {
-            const result = await readPageInstantMonitor(sample, position.monitor, sample.enteredAt!, end, signal, base, state.observedAt);
+            const result = await readPageInstantMonitor({...sample, mirrorLiveAt: state.observedAt}, position.monitor, sample.enteredAt!, end, signal, base, state.observedAt);
             if (signal.aborted) return;
             const next = binanceManualAdvance(position, base, result);
             if (next?.decision?.kind === 'add' && input.current.executionSafety !== USDT_EXECUTION_SAFETY) continue;

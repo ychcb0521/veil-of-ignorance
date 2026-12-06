@@ -1,11 +1,11 @@
 import { FishSettingsHelp } from './FishSettingsHelp';
-import { DBL5_MIRROR_MODE, LIVE_FEE_MIRROR } from '@/lib/fish/qualityMirror';
+import { DBL5_MIRROR_MODE, LIVE_FEE_MIRROR, MIRROR_CATCHUP_LABEL, MIRROR_CATCHUP_V1 } from '@/lib/fish/qualityMirror';
 import type { QualityMirrorTakeProfit } from '@/lib/fish/qualityMirror';
-export interface MirrorDraft { enabled: boolean; gainPct: string; sellPct: string; liveSizing?: QualityMirrorTakeProfit['liveSizing']; mode?: QualityMirrorTakeProfit['mode'] }
-export const mirrorDraft = (rule: QualityMirrorTakeProfit): MirrorDraft => ({enabled:rule.enabled,gainPct:String(rule.gainPct),sellPct:String(rule.sellPct),...(rule.liveSizing ? {liveSizing:rule.liveSizing} : {}),...(rule.mode?{mode:rule.mode}:{})});
+export interface MirrorDraft { enabled: boolean; gainPct: string; sellPct: string; liveSizing?: QualityMirrorTakeProfit['liveSizing']; mode?: QualityMirrorTakeProfit['mode']; catchUp?: QualityMirrorTakeProfit['catchUp'] }
+export const mirrorDraft = (rule: QualityMirrorTakeProfit): MirrorDraft => ({enabled:rule.enabled,gainPct:String(rule.gainPct),sellPct:String(rule.sellPct),...(rule.liveSizing ? {liveSizing:rule.liveSizing} : {}),...(rule.mode?{mode:rule.mode}:{}),...(rule.catchUp?{catchUp:rule.catchUp}:{})});
 export function parseMirrorDraft(draft: MirrorDraft): QualityMirrorTakeProfit {
   const gain=draft.gainPct.trim()?Number(draft.gainPct):NaN,sell=draft.sellPct.trim()?Number(draft.sellPct):NaN;
-  return {enabled:draft.enabled,...(draft.enabled && !draft.mode && draft.liveSizing ? {liveSizing:draft.liveSizing} : {}),...(draft.mode?{mode:draft.mode}:{}),gainPct:draft.mode?5:!draft.enabled && !(gain>0 && Number.isFinite(gain))?5:gain,sellPct:!draft.enabled && !(sell>0 && sell<=100)?50:sell};
+  return {enabled:draft.enabled,...(draft.enabled && !draft.mode && draft.liveSizing ? {liveSizing:draft.liveSizing} : {}),...(draft.mode?{mode:draft.mode}:{}),...(draft.enabled && draft.catchUp ? {catchUp:draft.catchUp} : {}),gainPct:draft.mode?5:!draft.enabled && !(gain>0 && Number.isFinite(gain))?5:gain,sellPct:!draft.enabled && !(sell>0 && sell<=100)?50:sell};
 }
 const field='h-8 w-20 rounded-md border border-border/60 bg-background px-2 text-right font-mono text-xs tabular-nums outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-40';
 export function FishQualityMirrorEditor({draft,setDraft,additionEnabled=false,holdingLedger=false}:{draft:MirrorDraft;setDraft:(draft:MirrorDraft)=>void;additionEnabled?:boolean;holdingLedger?:boolean}) {
@@ -43,6 +43,18 @@ export function FishQualityMirrorEditor({draft,setDraft,additionEnabled=false,ho
     {draft.enabled && !draft.mode && <label className="flex items-center gap-2 text-[11px]">
       <input type="checkbox" checked={feeSizing} onChange={e=>setDraft({...draft,liveSizing:e.target.checked ? LIVE_FEE_MIRROR : undefined})}/>
       币安实盘按手续费保本量减仓
+    </label>}
+    {draft.enabled && <label className="flex items-center gap-2 text-[11px]">
+      <input type="checkbox" aria-label={MIRROR_CATCHUP_LABEL} checked={draft.catchUp === MIRROR_CATCHUP_V1} disabled={feeSizing || draft.sellPct.trim() === '100'}
+        onChange={e=>setDraft({...draft,catchUp:e.target.checked ? MIRROR_CATCHUP_V1 : undefined})}/>
+      {MIRROR_CATCHUP_LABEL}（模拟盘与实盘）
+      <FishSettingsHelp label="错过镜像止盈后补卖说明">
+        <p>网络中断、页面或执行端离线时，镜像止盈价被触及却没能成交。读到这次触价时已超过 2 分钟，就视为错过。</p>
+        <p>回放到实时的那一分钟，若开盘价仍高于镜像止盈价，立即按现价卖出。卖出比例 =（成本线 − 止损线）÷（现价 − 止损线），不超过上面填写的卖出比例。卖出后余仓即使跌到止损线，亏损也由这笔止盈抵掉。</p>
+        <p>止损线：DBL-5 反推取当时的防守线；固定涨幅取当时生效的静态／动态回撤止损中最高的一条，没有时按原比例。</p>
+        <p>现价已回落到镜像价或以下时不补卖，之后再次触价按原规则成交。只补一次。</p>
+        <p>不适用于 100% 卖出和「手续费保本量减仓」。交易所预挂的镜像止盈单由币安执行，不受此项影响。</p>
+      </FishSettingsHelp>
     </label>}
   </section>;
 }

@@ -38,14 +38,16 @@ export async function auditSimulatedPosition(w: SimulatedWatch, through: number,
   evaluate: typeof readPageInstantMonitor, quote = readInstantPositionQuote, clock = Date.now) {
   if (!validSimulatedWatch(w)) throw Error('模拟持仓检查点待核对');
   if (through <= w.base.endTime!) return w.base;
-  const result = await evaluate({ ...w.sample, exitAudit: true }, w.monitor, w.buyAt, through, signal, w.base, clock(), w.position);
+  const now = clock();
+  const result = await evaluate({ ...w.sample, exitAudit: true, mirrorLiveAt: now }, w.monitor, w.buyAt, through, signal, w.base, now, w.position);
   if (signal.aborted) throw new DOMException('交易优先', 'AbortError');
   if (result.status !== 'closed' && result.status !== 'open') throw Error(result.reason || '模拟巡检等待行情');
   if (result.sampleId !== w.base.sampleId || result.groupId !== w.base.groupId || result.entryTime !== w.base.entryTime ||
       result.entryPrice !== w.base.entryPrice || JSON.stringify(qualityAdditionFills(result)) !== JSON.stringify(qualityAdditionFills(w.base)) ||
       JSON.stringify(result.additionReductions ?? []) !== JSON.stringify(w.base.additionReductions ?? []) ||
       JSON.stringify(result.mirrorFill) !== JSON.stringify(w.base.mirrorFill) &&
-        !(result.mirrorFill?.fraction === 1 && result.exitSnapshot?.cause?.kind === 'mirror-take-profit'))
+        !(result.mirrorFill?.fraction === 1 && result.exitSnapshot?.cause?.kind === 'mirror-take-profit') &&
+        !(!w.base.mirrorFill && result.mirrorFill?.catchUp))
     throw Error('模拟仓位成交记录待核对');
   if (!instantMonitorExitDue(result)) {
     if (result.endTime !== through) throw Error('模拟巡检等待完整行情');
@@ -66,7 +68,9 @@ export async function auditSimulatedPosition(w: SimulatedWatch, through: number,
   if (!(mark.price > 0 && Number.isFinite(mark.price)) || !Number.isSafeInteger(mark.at) ||
       Math.abs(observedAt - mark.at) > 20000 || mark.at < triggerAt || observedAt < triggerAt) throw Error('等待新的模拟平仓报价');
   const reductions = [...(w.base.additionReductions ?? []), ...(w.base.preBuyStopSales ?? [])];
-  const closed = manualInstantMonitorClose(w.base, w.monitor, observedAt, mark.price, reductions);
+  // mirror-catchup-v1：同一次巡检里先补卖的镜像计入平仓账。
+  const ledger = !w.base.mirrorFill && result.mirrorFill?.catchUp && result.mirrorFill.fraction < 1 ? { ...w.base, mirrorFill: result.mirrorFill } : w.base;
+  const closed = manualInstantMonitorClose(ledger, w.monitor, observedAt, mark.price, reductions);
   return { ...closed, additionReductions:w.base.additionReductions, reason: '巡检确认漏退 · '+(result.exitSnapshot?.cause?.label || '持仓策略触发退出'), exitSnapshot: result.exitSnapshot,
     exitReading: result.exitReading, evaluatedAt: observedAt, simulatedExitAudit: {triggerAt, observedAt, quoteAt: mark.at} };
 }

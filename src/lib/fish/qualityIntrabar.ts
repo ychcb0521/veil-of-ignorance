@@ -1,4 +1,4 @@
-import { DBL5_MIRROR_MODE } from './qualityMirror';
+import { DBL5_MIRROR_MODE, MIRROR_CATCHUP_LATE_MS, MIRROR_CATCHUP_V1, mirrorCatchUpFraction, type QualityMirrorMissed } from './qualityMirror';
 import { dbl5SellAsBox, makeDbl5Sell } from './qualityDbl5Sell';
 import {boxAdditionBlockedAt,createBoxStopReader,type BoxStopState} from './qualityBoxStop';
 import {MIRROR_DEADLINE_KIND,mirrorDeadlineAt,mirrorCompletedBy} from './qualityMirrorDeadline';
@@ -82,6 +82,8 @@ export async function findQualityIntrabarExit(o: {
   actualMirrorFillOnly?:boolean;
   continueAfterMirrorMarker?: boolean;
   mirror?: QualityMirrorTakeProfit; mirrorFill?: QualityMirrorFill;
+  /** mirror-catchup-v1：回放时刻（实时时钟）与上次回放记下的错过触价。 */
+  mirrorLiveAt?: number; mirrorMissed?: QualityMirrorMissed;
   boxStopStates?:Record<string,BoxStopState>;
   conditions?: QualityIntrabarCondition[]; vetoes?: readonly QualityHoldingVeto[]; holding?:QualityHoldingPath;
   /** 组合卖出：主规则属于哪一段；switchPct = 分水岭（最高价比买入价高出的百分比）。 */
@@ -94,7 +96,7 @@ export async function findQualityIntrabarExit(o: {
   sellerPeak?:number;
   /** Ordinary sellers only: hard vetoes never wait for this overlay. */
   confirmOrdinary?: (at:number, seller:string, met:boolean) => Promise<{ confirmed:boolean; evidence:import('./qualityAdvantage').QualityAdvantageState }>;
-}): Promise<{ openingBlock?: (price:number)=>Promise<string|undefined>; trigger?: QualityTrigger; prices: ResearchBar[]; mirrorFill?: QualityMirrorFill;boxStopStates?:Record<string,BoxStopState>;boxStopStateAt?:(at:number)=>Record<string,BoxStopState> }> {
+}): Promise<{ openingBlock?: (price:number)=>Promise<string|undefined>; trigger?: QualityTrigger; prices: ResearchBar[]; mirrorFill?: QualityMirrorFill; mirrorMissed?: QualityMirrorMissed;boxStopStates?:Record<string,BoxStopState>;boxStopStateAt?:(at:number)=>Record<string,BoxStopState> }> {
   const {signal}=o;
   if (o.entryGate && o.matchMode !== 'all') throw Error('买前否决只用于全部条件同时满足的动态筛选');
   const waitForTrade = o.zeroTradePolicy === 'wait' && o.matchMode === 'all' && isTuringCupSymbol(o.row.symbol);
@@ -119,6 +121,7 @@ export async function findQualityIntrabarExit(o: {
     if(!deferred(c)&&from<start)validateFishBars(history,start,(start-from)/c.plan.step,c.plan.step);
     streams.push({...c,start,history,initialized:!deferred(c),cache:createFormulaEvaluationCache(),partial:undefined as ResearchBar|undefined,previous:undefined as QualityTrigger['previous']});
   }
+  let mirrorMissed=o.mirrorMissed;
   let holding=o.holding, mirrorFill=o.mirrorFill,sellerPeak=o.sellerPeak??holding?.peak??0;
   if(o.switchPct!=null&&!holding) throw new Error('组合卖出缺少买入价和持仓路径');
   /**
@@ -270,7 +273,7 @@ export async function findQualityIntrabarExit(o: {
   // Re-read at most five past minutes on resume, solely to restore the rolling window and previous reading.
   const start=maxDropWindow?Math.min(replayStart,Math.max(o.entry,o.since-maxDropWindow*MINUTE)):replayStart,prices:ResearchBar[]=[];
   if(start===(o.resumed?o.since:o.entry)) {
-    const trigger=await check(start);if(trigger)return {trigger,prices,mirrorFill,...boxState()};
+    const trigger=await check(start);if(trigger)return {trigger,prices,mirrorFill,mirrorMissed,...boxState()};
   }
   const mirrorReference = o.mirror?.mode === DBL5_MIRROR_MODE && o.mirror.enabled
     ? createBoxStopReader({vetoes: (['sell-dbl5-guard','sell-dbl5-impulse'] as const).map(id =>
@@ -278,6 +281,16 @@ export async function findQualityIntrabarExit(o: {
     : undefined;
   const lastLine = new Map<string, number>();
   let mirrorK: number | undefined;
+  /** 固定涨幅镜像补卖时的止损线：当时生效的静态/动态回撤止损中最高的一条；没有则按原比例。 */
+  const catchUpStopLine = (at: number): number | undefined => {
+    let line: number | undefined;
+    for (const v of activeRisk(at)) {
+      const anchor = v.kind === 'static-drawdown' ? holding!.entry : v.kind === 'dynamic-drawdown' ? holding!.peak : NaN;
+      const level = anchor * (1 - v.threshold / 100);
+      if (Number.isFinite(level) && level > 0 && (line == null || level > line)) line = level;
+    }
+    return line;
+  };
   const refreshMirrorReference = async (minute: ResearchBar) => {
     if (!mirrorReference || mirrorFill || !holding) return;
     const updates: {line:number; at:number}[] = [];
@@ -297,9 +310,28 @@ export async function findQualityIntrabarExit(o: {
     const gainPct=dynamic ? (target/holding.entry-1)*100 : o.mirror.gainPct;
     const observed=openingOnly?minute.open:minute.high;
     if (!Number.isFinite(target)) throw new Error('镜像止盈价格超出可计算范围，请降低涨幅阈值');
+    if (o.mirror.catchUp===MIRROR_CATCHUP_V1 && o.mirrorLiveAt!=null && o.mirror.sellPct<100) {
+      // 触价分钟收盘后过久才读到：当时没有成交，只记下错过；回放到实时分钟再按现价补卖。
+      if (minute.openTime+MINUTE+MIRROR_CATCHUP_LATE_MS<=o.mirrorLiveAt) {
+        if(!mirrorMissed&&(observed>=target||Math.abs(observed-target)<=target*1e-12))mirrorMissed={at:minute.openTime,target};
+        return;
+      }
+      if (mirrorMissed) {
+        if (!openingOnly) return;
+        if (!(minute.open>target)) { mirrorMissed=undefined; return; }
+        const stopLine=dynamic?mirrorK:catchUpStopLine(minute.openTime);
+        const fraction=mirrorCatchUpFraction(holding.entry,stopLine,minute.open,o.mirror.sellPct);
+        mirrorFill={at:minute.openTime,price:minute.open,fraction,gainPct:(minute.open/holding.entry-1)*100,atOpen:true,
+          catchUp:{version:MIRROR_CATCHUP_V1,missedAt:mirrorMissed.at,target:mirrorMissed.target,...(stopLine!=null&&fraction!==o.mirror.sellPct/100?{stopLine}:{})}};
+        mirrorMissed=undefined;
+        if(enabled.some(v=>v.mirrorStage?.stage==='before'))boxReader.deactivateBefore(postMirrorProtectionAt(mirrorFill)!);
+        return;
+      }
+    }
     if(observed<target && Math.abs(observed-target)>target*1e-12)return;
     const atOpen=minute.open>=target,price=atOpen?minute.open:target;
     mirrorFill={at:minute.openTime,price,fraction:o.mirror.sellPct/100,gainPct,atOpen};
+    mirrorMissed=undefined;
     if(enabled.some(v=>v.mirrorStage?.stage==='before'))boxReader.deactivateBefore(postMirrorProtectionAt(mirrorFill)!);
     if(mirrorFill.fraction===1)return {at:minute.openTime,reading:(price/holding.entry-1)*100,barOpenTime:minute.openTime,fillPrice:price,fillPeak:price,atOpen,
       cause:{id:'mirror-take-profit',label:'镜像止盈',kind:'mirror-take-profit',direction:'>=',threshold:gainPct}};
@@ -314,7 +346,7 @@ export async function findQualityIntrabarExit(o: {
       if(signal.aborted)throw new DOMException('已暂停','AbortError');
       const minute=minutes[i];
       if(minute.openTime>=o.since) await refreshMirrorReference(minute);
-      if(minute.openTime>=o.since){const deadline=checkDeadline(minute.openTime);if(deadline){prices.push(minute);return {trigger:deadline,prices,mirrorFill,...boxState()};}}
+      if(minute.openTime>=o.since){const deadline=checkDeadline(minute.openTime);if(deadline){prices.push(minute);return {trigger:deadline,prices,mirrorFill,mirrorMissed,...boxState()};}}
       let boxTrigger=minute.openTime>=o.since?await boxReader.read(minute):undefined;
       const seller = boxTrigger?.cause && ordinaryBoxSellers.find(v => v.id === boxTrigger?.cause?.id);
       if (boxTrigger && seller) {
@@ -327,22 +359,22 @@ export async function findQualityIntrabarExit(o: {
         // wait another minute, and none of this candle's future H/L/C is read.
         const opening=advanceQualityHolding(holding,{...minute,high:minute.open,low:minute.open,close:minute.open});
         const trigger=checkRisk(minute.openTime,opening);
-        if(trigger) {prices.push(minute);return {trigger:{...trigger,barOpenTime:minute.openTime,atOpen:true},prices,mirrorFill};}
+        if(trigger) {prices.push(minute);return {trigger:{...trigger,barOpenTime:minute.openTime,atOpen:true},prices,mirrorFill,mirrorMissed};}
         const openPhaseStop=qualityIntrabarStop(holding,{...minute,high:minute.open,low:minute.open,close:minute.open},activeRisk(minute.openTime).filter(v=>v.mirrorStage));
-        if(openPhaseStop){prices.push(minute);return {trigger:{at:minute.openTime,barOpenTime:minute.openTime,reading:openPhaseStop.reading,fillPrice:minute.open,fillPeak:openPhaseStop.peak,atOpen:true,cause:phaseCause(openPhaseStop.veto)},prices,mirrorFill,...boxState()};}
-        if(boxTrigger?.atOpen){prices.push(minute);return {trigger:boxTrigger,prices,mirrorFill,...boxState()};}
+        if(openPhaseStop){prices.push(minute);return {trigger:{at:minute.openTime,barOpenTime:minute.openTime,reading:openPhaseStop.reading,fillPrice:minute.open,fillPeak:openPhaseStop.peak,atOpen:true,cause:phaseCause(openPhaseStop.veto)},prices,mirrorFill,mirrorMissed,...boxState()};}
+        if(boxTrigger?.atOpen){prices.push(minute);return {trigger:boxTrigger,prices,mirrorFill,mirrorMissed,...boxState()};}
         const openSeller = staticSellAt(minute, true);
-        if (openSeller) { prices.push(minute); return { trigger: openSeller, prices, mirrorFill, ...boxState() }; }
+        if (openSeller) { prices.push(minute); return { trigger: openSeller, prices, mirrorFill,mirrorMissed, ...boxState() }; }
         const hadMirror=!!mirrorFill,openProfit=mirrorAt(minute,true);
-        if(openProfit) {prices.push(minute);return {trigger:openProfit,prices,mirrorFill};}
+        if(openProfit) {prices.push(minute);return {trigger:openProfit,prices,mirrorFill,mirrorMissed};}
         if(!hadMirror&&mirrorFill&&enabled.some(v=>v.mirrorStage)){
           if(boxTrigger?.cause?.mirrorStage?.stage==='before')boxTrigger=undefined;
           const openAfterStop=qualityIntrabarStop(holding,{...minute,high:minute.open,low:minute.open,close:minute.open},activeRisk(minute.openTime).filter(v=>v.mirrorStage?.stage==='after'));
-          if(openAfterStop){prices.push(minute);return {trigger:{at:minute.openTime,barOpenTime:minute.openTime,reading:openAfterStop.reading,fillPrice:minute.open,fillPeak:openAfterStop.peak,atOpen:true,cause:phaseCause(openAfterStop.veto)},prices,mirrorFill,...boxState()};}
+          if(openAfterStop){prices.push(minute);return {trigger:{at:minute.openTime,barOpenTime:minute.openTime,reading:openAfterStop.reading,fillPrice:minute.open,fillPeak:openAfterStop.peak,atOpen:true,cause:phaseCause(openAfterStop.veto)},prices,mirrorFill,mirrorMissed,...boxState()};}
         }
         if(!hadMirror&&mirrorFill&&enabled.some(v=>(v.activation||v.mirrorStage?.stage==='after')&&v.kind==='box-stop')){
           const armed=await boxReader.read(minute,{onlyActivated:true});
-          if(armed?.atOpen){prices.push(minute);return {trigger:armed,prices,mirrorFill,...boxState()};}
+          if(armed?.atOpen){prices.push(minute);return {trigger:armed,prices,mirrorFill,mirrorMissed,...boxState()};}
           if(armed&&(!boxTrigger||armed.at<boxTrigger.at||armed.at===boxTrigger.at&&(armed.fillPrice??0)>(boxTrigger.fillPrice??0)))boxTrigger=armed;
         }
         // 开盘没越线：盘中碰到回撤止损价就按止损价卖出，不等这一分钟收完
@@ -350,7 +382,7 @@ export async function findQualityIntrabarExit(o: {
         const priceSeller = staticSellAt(minute, false);
         if (priceSeller && priceSeller.fillPrice! > Math.max(stop?.price ?? 0, boxTrigger?.fillPrice ?? 0)) {
           prices.push(minute);
-          return { trigger: priceSeller, prices, mirrorFill, ...boxState() };
+          return { trigger: priceSeller, prices, mirrorFill,mirrorMissed, ...boxState() };
         }
         if(stop && !(boxTrigger?.fillPrice!=null && boxTrigger.fillPrice>stop.price)) {
           prices.push(minute);
@@ -360,9 +392,9 @@ export async function findQualityIntrabarExit(o: {
         }
       }
       // A stop wins when high/low ordering is unknown; an observable opening fill is already settled.
-      if(boxTrigger?.fillPrice!=null){prices.push(minute);return {trigger:boxTrigger,prices,mirrorFill,...boxState()};}
+      if(boxTrigger?.fillPrice!=null){prices.push(minute);return {trigger:boxTrigger,prices,mirrorFill,mirrorMissed,...boxState()};}
       const mirrorTrigger=mirrorAt(minute,false);
-      if(mirrorTrigger) {prices.push(minute);return {trigger:mirrorTrigger,prices,mirrorFill};}
+      if(mirrorTrigger) {prices.push(minute);return {trigger:mirrorTrigger,prices,mirrorFill,mirrorMissed};}
       if(boxTrigger?.cause?.mirrorStage?.stage==='before'&&!mirrorHardStopActive(boxTrigger.cause,mirrorFill,boxTrigger.at))boxTrigger=undefined;
       for(const s of streams){
         if(deferred(s)){if(!mirrorHardStopActive(s,mirrorFill,minute.openTime+MINUTE))continue;if(!s.initialized)await initializeStream(s,minute.openTime);}
@@ -375,7 +407,7 @@ export async function findQualityIntrabarExit(o: {
         staticPrevious = { at, reading: holdingVetoReading(holding, 'static-drawdown') };
       }
       const trigger=boxTrigger??await check(at,minute);
-      if(trigger) {if(minutes[i+1])prices.push(minutes[i+1]);return {trigger,prices,mirrorFill,...boxState()};}
+      if(trigger) {if(minutes[i+1])prices.push(minutes[i+1]);return {trigger,prices,mirrorFill,mirrorMissed,...boxState()};}
       for(const s of streams)if(s.partial&&at%s.plan.step===0) {s.history.push(s.partial);s.partial=undefined;}
       if(i%20===19)await fishDelay(0,signal);
     }
@@ -397,5 +429,5 @@ export async function findQualityIntrabarExit(o: {
     mirrorAt(tick,true);
     if(previousMirror!==mirrorFill)return '开盘镜像减仓优先';
   };
-  return {prices,mirrorFill,...boxState(),openingBlock};
+  return {prices,mirrorFill,mirrorMissed,...boxState(),openingBlock};
 }

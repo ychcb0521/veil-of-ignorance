@@ -24,7 +24,7 @@ it('将模拟巡检从三十分钟缩短至十分钟，同时保留已到期的�
 it('按发现时价格平掉模拟余仓并保留触发时刻',async()=>{
   const evaluate=vi.fn(async()=>({...base,status:'closed' as const,endTime:start+minute,endPrice:12}));
   const result=await auditSimulatedPosition(watch,through,fresh(),evaluate,quote,()=>through);
-  expect(evaluate).toHaveBeenCalledWith({...watch.sample,exitAudit:true},watch.monitor,start,through,expect.anything(),base,through,undefined);
+  expect(evaluate).toHaveBeenCalledWith({...watch.sample,exitAudit:true,mirrorLiveAt:through},watch.monitor,start,through,expect.anything(),base,through,undefined);
   expect(result).toMatchObject({status:'closed',endTime:through,endPrice:8,pnl:-20,remainingQuantity:0,simulatedExitAudit:{triggerAt:start+minute}});
   const mirror={fraction:.5,at:start,price:12,gainPct:20,atOpen:false};
   const partial={...base,mirrorFill:mirror,remainingQuantity:5,remainingCost:50};

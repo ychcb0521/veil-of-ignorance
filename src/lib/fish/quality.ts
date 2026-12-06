@@ -118,6 +118,8 @@ export interface QualitySample {
   /** Verified first exchange order for a position adopted by the live monitor. */
   /** Transient read-only replay from an exchange-confirmed checkpoint. */
   exitAudit?: true;
+  /** mirror-catchup-v1：本次回放的实时时钟，用于判断镜像触价是否已错过。不参与结果身份。 */
+  mirrorLiveAt?: number;
   binanceEntry?: { version: 'binance-manual-monitor-v1'; exchangeMirror?: 'exchange-mirror-fill-v1'; orderId: string; price: number; quantity: number };
   /** First-match admission for holding only; never changes the original scan/capture input. */
   monitorEntry?: QualityMonitorEntry;
@@ -157,6 +159,8 @@ export interface QualityResult {
   drawdownPct?: number; uncapturedPct?: number; heldHours?: number; complete?: boolean;
   /** First and only mirror sale, as a fraction of original coin quantity. */
   mirrorFill?: QualityMirrorFill; remainingFraction?: number; realizedPnl?: number;
+  /** mirror-catchup-v1：已错过、尚未补卖的镜像触价。 */
+  mirrorMissed?: import('./qualityMirror').QualityMirrorMissed;
   mirrorRealizedPnl?: number; remainingPnl?: number; initialNotional?: number;
   atrRejectedAdditions?: QualityAdditionFill[]; // Qualified ATRP-vetoed rounds with zero acquired inventory.
   marginRejectedAdditions?: QualityAdditionFill[]; // Qualified signals with an explicit exchange margin rejection, never acquisitions.
@@ -907,6 +911,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     let openingBlock: ((price:number)=>Promise<string|undefined>)|undefined;
     let replayedPrices: ResearchBar[] | undefined;
     let mirrorFill = prior?.mirrorFill;
+    let mirrorMissed = prior?.mirrorMissed;
     let boxStopStates=prior?.boxStopStates;
     let boxStopStateAt:((at:number)=>Record<string,import('./qualityBoxStop').BoxStopState>)|undefined;
     if (!trigger) {
@@ -935,10 +940,10 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         }
         const conditions:QualityIntrabarCondition[]=vetoes.filter(v=>v.kind==='indicator').map(v=>({...qualityMetricPlan(v.snapshot!,v.metric),...(v.activation?{activation:v.activation}:{}),...(v.mirrorStage?{mirrorStage:v.mirrorStage}:{}),rule:{direction:v.direction,threshold:v.threshold},cause:{id:v.id,label:holdingVetoName(v),kind:v.kind,direction:v.direction,threshold:v.threshold}}));
         if (combo && !afterStaticSell && !afterBoxSell) conditions.push({ ...qualityMetricPlan(combo.after.snapshot, combo.after.rule.metric), rule: { direction: combo.after.rule.direction, threshold: combo.after.rule.threshold }, stage: 'after' as const });
-        const replay = await findQualityIntrabarExit({ row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && group.mirrorTakeProfit?.sellPct < 100 ? undefined : group.mirrorTakeProfit,mirrorFill,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
+        const replay = await findQualityIntrabarExit({ row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
         openingBlock = replay.openingBlock;
-        trigger = replay.trigger; boxStopStates = replay.boxStopStates; boxStopStateAt = replay.boxStopStateAt; replayedPrices = replay.prices; mirrorFill = replay.mirrorFill;
+        trigger = replay.trigger; boxStopStates = replay.boxStopStates; boxStopStateAt = replay.boxStopStateAt; replayedPrices = replay.prices; mirrorFill = replay.mirrorFill; mirrorMissed = replay.mirrorMissed;
       } else if (indicatorRule) {
         let cursor = Math.floor(since / plan.step) * plan.step;
         const stop = Math.floor(end / plan.step) * plan.step;
@@ -1104,6 +1109,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       ...(openingImpulseDecision?{openingImpulseDecision}:{}),
       ...(!closed&&!trigger&&openingAdditionPreview?.at===finalTime?{openingAdditionPreview}:{}),
       ...(additionGuardPlus&&additionGuardPlus.at<=finalTime?{additionGuardPlus}:{}),
+      ...(mirrorMissed && !mirrorFill && !closed ? {mirrorMissed} : {}),
       ...(mirrorFill ? {mirrorFill,remainingFraction:closed?0:1-mirrorFill.fraction,mirrorRealizedPnl:breakdown.mirrorPnl,remainingPnl:breakdown.remainingPnl,initialNotional,realizedPnl:breakdown.mirrorPnl+(closed?breakdown.remainingPnl:0)} : {}),
       ...(position&&(additionFill||trackLedger||hasRejectedRound||guardSales?.length) ? {additionFill,...(group.addition?.quantityMode==='calculator'||prior?.instantMonitorSwitches?{additionFills}:{}),totalInvested:position.totalInvested,averageEntryPrice:position.averageEntryPrice,remainingQuantity:position.remainingQuantity,remainingCost:position.remainingCost,
         initialNotional,mirrorRealizedPnl:position.mirrorPnl,remainingPnl:group.addition?.positionVersion===HOLDING_LEDGER_ADDITION_VERSION?position.remainingPnl+position.reductionPnl:position.remainingPnl,realizedPnl:position.realizedPnl,
