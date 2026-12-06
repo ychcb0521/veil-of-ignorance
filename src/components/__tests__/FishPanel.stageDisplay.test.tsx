@@ -23,7 +23,7 @@ it('moves an admitted fish out of new fish rows and count without hiding later s
   const quality = (lib: PreEntryLibrary) => ({ study: newQualityStudy(), ready: true, preEntry: { library: lib } } as FishQualityState);
   const view = render(<FishPanel {...props} quality={quality(library)} />);
   expect(screen.getByRole('region', { name: '即时交易区域' }).parentElement).toBe(screen.getByRole('region', { name: '捕捞进程' }).parentElement);
-  expect(within(screen.getByTestId('fish-screened')).getByRole('button', { name: /^筛选鱼\s*0$/ })).toHaveAttribute('aria-expanded', 'true');
+  expect(within(screen.getByTestId('fish-screened')).getByRole('button', { name: /^筛选鱼\s*0$/ })).toHaveAttribute('aria-expanded', 'false'); // 2026-12-07 用户要求筛选鱼默认折叠
   expect(within(screen.getByTestId('fish-new')).getByRole('button', { name: /^新鱼\s*2$/ })).toBeInTheDocument();
   view.rerender(<FishPanel {...props} quality={quality({ ...library, records: [{ ...record, status: 'matched', matchedAt: 120000 }] })} />);
   expect(within(screen.getByTestId('fish-new')).getByRole('button', { name: /^新鱼\s*1$/ })).toBeInTheDocument();

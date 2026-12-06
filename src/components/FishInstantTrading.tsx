@@ -24,6 +24,7 @@ import { Popover, PopoverTrigger } from './ui/popover';
 import { Dialog } from './ui/dialog';
 import { Switch } from './ui/switch';
 import { USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
+import { usdtHandoffBlockedText } from '@/lib/fish/usdtHandoffNotice';
 
 function InstantHoldingPlanEditor({ state, plan, save, templateName }: { state: FishQualityState; plan: QualityGroup; save: (plan: QualityGroup) => Promise<void>;templateName?:QualityTemplateName }) {
   const study = useMemo(() => ({ version: 1 as const, startedAt: 0, entryMode: 'signal' as const, observeHours: 0, tracking: false,
@@ -155,7 +156,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
     : automatic?.paused && pending > 0 ? { label: directProcessing ? '信号处理已暂停' : '筛选已暂停', icon: Pause }
     : capturing ? { label: '捕捞中', icon: Pickaxe } : { label: '等待中', icon: Clock3 };
   const followStatus = follow?.connected
-    ? follow.paused ? '开仓已暂停' : verifiedExecutor ? '已连接' : '待更新'
+    ? follow.handoff && !follow.handoff.authorized ? '未取得交易许可' : follow.paused ? '开仓已暂停' : verifiedExecutor ? '已连接' : '待更新'
     : follow?.manuallyDisconnected ? '已手动断开' : follow?.issue ? '后台重连中' : '连接中';
   const screeningIssue = state.preEntry?.automaticError || automatic?.attemptIssue;
   return <FishQualityModule title="即时交易" icon={Zap} testId="quality-instant-controls" defaultOpen subsection={<div className={fishRail + ' mt-2 space-y-1'}>
@@ -255,12 +256,15 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
           <div className="mb-1 flex flex-wrap items-center justify-between gap-2 border-b px-2.5 pb-3 pt-2">
             <h3 className="text-sm font-semibold">币安 U 本位实盘</h3>
             <span role="status" className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span aria-hidden className={`size-1.5 rounded-full ${follow.connected && verifiedExecutor && !follow.paused ? 'bg-emerald-500' : 'bg-amber-500'}`}/>
+              <span aria-hidden className={`size-1.5 rounded-full ${follow.connected && verifiedExecutor && !follow.paused && follow.handoff?.authorized !== false ? 'bg-emerald-500' : 'bg-amber-500'}`}/>
               {follow.paired || follow.connected || follow.manuallyDisconnected ? followStatus : '未配对'}
             </span>
           </div>
           {follow.connected && (follow.paused || !verifiedExecutor) && <p role="status" className="px-2.5 py-2 leading-5 text-muted-foreground">
             {follow.paused ? '开仓和加仓已暂停，已有仓位继续减仓和平仓。' : '请更新本机执行端。开仓和加仓暂缓，已有仓位可继续减仓和平仓。'}
+          </p>}
+          {follow.connected && follow.handoff && !follow.handoff.authorized && <p role="status" data-testid="usdt-handoff-blocked" className="break-words px-2.5 py-2 leading-5 text-destructive">
+            {usdtHandoffBlockedText(follow.handoff)}
           </p>}
           {follow.paired && follow.issue && <p role="status" className="break-words px-2.5 py-2 leading-5 text-destructive">{follow.issue}</p>}
           <button type="button" onClick={() => setSettingsView('missed')} className={settingsItem}>

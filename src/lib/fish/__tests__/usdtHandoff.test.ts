@@ -195,6 +195,27 @@ it('账户对账失败的进程启动仍只读，网页恢复不能绕过启动�
   const runner=createUsdtFollower(s,v.exchange,owner,'hedge',now);await handoff.begin(runner);
   expect(handoff.describe().authorized).toBe(false);expect(()=>handoff.assertWritable()).toThrow();
   expect(()=>runner.resumeNewOrders()).toThrow(/冻结/);await runner.tick();expect(v.exchange.order).not.toHaveBeenCalled();
+  await handoff.stop(runner);
+});
+it('启动对账遇到币安限流会自动重试，成功前一直禁止交易；退出后不再重试',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+  try {
+    const s=makeStore();s.save(row());const v=venue(),handoff=createUsdtHandoffService(s,account,owner,runtime,v.exchange,v.read);
+    handoff.machine.initializeSource();v.exchange.account.mockRejectedValueOnce(Error('币安 U 本位请求失败（HTTP 429，代码 -1003）'));
+    const runner=createUsdtFollower(s,v.exchange,owner,'hedge',now);await handoff.begin(runner);
+    expect(handoff.describe()).toMatchObject({stage:'active',authorized:false});
+    expect(handoff.describe().issue).toMatch(/429.*自动重试/);expect(()=>handoff.assertWritable()).toThrow();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(handoff.describe()).toMatchObject({stage:'active',authorized:true});expect(handoff.describe().issue).toBeUndefined();
+    expect(()=>handoff.assertWritable()).not.toThrow();
+
+    const s2=makeStore();s2.save(row());const v2=venue(),other=createUsdtHandoffService(s2,account,owner,runtime,v2.exchange,v2.read);
+    other.machine.initializeSource();v2.exchange.account.mockRejectedValue(Error('429'));
+    const runner2=createUsdtFollower(s2,v2.exchange,owner,'hedge',now);await other.begin(runner2);
+    const calls=v2.exchange.account.mock.calls.length;
+    await other.stop(runner2);await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(v2.exchange.account.mock.calls.length).toBe(calls);expect(other.describe()).toMatchObject({stage:'frozen',authorized:false});
+  } finally { vi.useRealTimers(); }
 });
 it('真实 HTTP 交出后只有接收端能通过对账获得执行权，返回时使用最新账本',async()=>{
   const source=makeStore(),target=makeStore();source.save(row());const v=venue();

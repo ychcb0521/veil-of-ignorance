@@ -16,21 +16,37 @@ export function createUsdtHandoffService(store: ReturnType<typeof openUsdtFollow
   };
   const describe = () => ({ protocol: 1, device: machine.device, stage: machine.state().stage, epoch: machine.state().epoch,
     authorized, ...(issue ? { issue } : {}) });
-  const begin = async (follower: ReturnType<typeof createUsdtFollower>) => {
-    await follower.quiesce();
-    if (machine.state().stage !== 'active') return;
+  // 【用户要求】2026-12-07 启动对账遇到币安限流（429）后只跑一次，执行端一直拒绝交易、页面恢复无反应。
+  // 失败后自动重试（30 秒起逐步拉长到 10 分钟），直到成功、被冻结/交出或进程退出；重试期间照旧禁止交易。
+  let stopped = false, retry: ReturnType<typeof setTimeout> | undefined;
+  const retryDelays = [30_000, 60_000, 120_000, 300_000, 600_000];
+  const begin = async (follower: ReturnType<typeof createUsdtFollower>, attempt = 0): Promise<void> => {
+    retry = undefined;
+    if (stopped) return;
+    if (attempt === 0) await follower.quiesce();
+    if (machine.state().stage !== 'active' || authorized) return;
+    if (busy) { retry = setTimeout(() => void begin(follower, attempt), 5_000); retry.unref?.(); return; }
     busy = true;
+    let failed = false;
     try {
       await follower.reconcileForHandoff();
       await reconcileUsdtHandoff(store, exchange, read, owner);
-      if (machine.state().stage === 'active') { authorized = true; issue = ''; follower.thaw(); }
-    } catch (error) { issue = error instanceof Error ? error.message : '启动对账失败'; }
-    finally { busy = false; }
+      if (!stopped && machine.state().stage === 'active') { authorized = true; issue = ''; follower.thaw(); }
+    } catch (error) {
+      failed = true;
+      issue = (error instanceof Error ? error.message : '启动对账失败') + '；执行端会自动重试';
+    } finally { busy = false; }
+    if (failed && !stopped) {
+      retry = setTimeout(() => void begin(follower, attempt + 1), retryDelays[Math.min(attempt, retryDelays.length - 1)]);
+      retry.unref?.();
+    }
   };
   return {
     machine, assertWritable, describe, begin,
     capturable: () => !busy && ['empty','frozen'].includes(machine.state().stage),
     async stop(follower: ReturnType<typeof createUsdtFollower>) {
+      stopped = true;
+      if (retry) clearTimeout(retry);
       if (machine.state().stage === 'active') machine.freeze();
       authorized = false;
       await follower.quiesce();
