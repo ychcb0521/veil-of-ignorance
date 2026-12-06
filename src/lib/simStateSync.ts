@@ -118,6 +118,13 @@ function storageKeyFor(logicalKey: string, userId: string): string {
 const SLOW_SYNC_KEYS = new Set(['synced_origin_time', 'coin_timelines_v2', 'reverse_cap_time_v1', REPLAY_TIMELINES_STORAGE_KEY]);
 const FAST_DEBOUNCE_MS = 1_500;
 const SLOW_DEBOUNCE_MS = 20_000;
+/**
+ * 渔的捕捞结果整份 4MB+ 一次 upsert。持续捕捞时内容每秒都在变，按 1.5 秒推送会
+ * 每秒写几 MB，把 Nano/Micro 的磁盘 IO 配额耗尽、拖垮登录（2026-12-05 线上事故）。
+ * 改为最多 15 秒推一次；第一笔变化起算、后续变化不顺延，页面隐藏/关闭时仍立即冲刷。
+ * 云端格式不变，旧版页面照常读写。
+ */
+export const FISH_SIGNALS_SYNC_MS = 15_000;
 
 /** 影子时间戳键：记录该键最后一次本地写入的毫秒时刻，用于水化时比较新旧。 */
 function shadowKey(fullKey: string): string {
@@ -505,7 +512,7 @@ export function queueSimStatePush(userId: string, key: string, value: unknown, s
 
   const existing = pending.get(key);
   if (existing) clearTimeout(existing.timer);
-  const delay = SLOW_SYNC_KEYS.has(key) ? SLOW_DEBOUNCE_MS : FAST_DEBOUNCE_MS;
+  const delay = key === 'fish_signals_v1' ? FISH_SIGNALS_SYNC_MS : SLOW_SYNC_KEYS.has(key) ? SLOW_DEBOUNCE_MS : FAST_DEBOUNCE_MS;
   // Continuous catches must still publish while the scanner is running.
   const dueAt = key === 'fish_signals_v1' && existing ? existing.dueAt : Date.now() + delay;
   pending.set(key, {

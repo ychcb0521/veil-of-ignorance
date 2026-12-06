@@ -45,7 +45,8 @@ it('云端水化：另一个浏览器推上来的 30 条不再整份盖掉本地
  const after=loadFishSignals();
  expect(after).toHaveLength(162+2-1);expect(after.some(s=>s.symbol==='C7USDT')).toBe(false);expect(after.some(s=>s.symbol==='C500USDT')).toBe(true);
  expect(localStorage.getItem(FISH_DELETED_KEY)).toContain(fishDedupKey(fish(7)));
- await vi.advanceTimersByTimeAsync(5000);
+ // 捕捞结果整份较大，推送节流为最多 15 秒一次（FISH_SIGNALS_SYNC_MS）。
+ await vi.advanceTimersByTimeAsync(16_000);
  const pushed=(mocks.upsert.mock.calls as any[]).map(c=>c[0]).filter(p=>p.key==='fish_signals_v1');
  expect(pushed.length).toBeGreaterThan(0);expect(pushed.at(-1).value.length).toBe(163);
 });

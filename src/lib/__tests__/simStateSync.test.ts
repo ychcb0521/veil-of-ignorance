@@ -98,6 +98,25 @@ describe('queueSimStatePush', () => {
     expect(payload.value).toBe(300);
   });
 
+  it('渔的捕捞结果持续变化时最多 15 秒整份推送一次，页面隐藏时立即冲刷', async () => {
+    for (let i = 0; i < 10; i++) {
+      queueSimStatePush(UID, 'fish_signals_v1', [{ id: `fish-${i}` }]);
+      await vi.advanceTimersByTimeAsync(1_400);
+    }
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(mocks.upsert).toHaveBeenCalledTimes(1);
+    expect((mocks.upsert.mock.calls[0][0] as { value: unknown }).value).toEqual([{ id: 'fish-9' }]);
+    queueSimStatePush(UID, 'fish_signals_v1', [{ id: 'fish-10' }]);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(10);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    expect(mocks.upsert).toHaveBeenCalledTimes(2);
+    expect((mocks.upsert.mock.calls[1][0] as { value: unknown }).value).toEqual([{ id: 'fish-10' }]);
+  });
+
   it('时间线心跳类键用长节流窗口，不会每秒打一次库', async () => {
     queueSimStatePush(UID, 'coin_timelines_v2', { a: 1 });
     await vi.advanceTimersByTimeAsync(5_000);
