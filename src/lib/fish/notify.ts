@@ -33,7 +33,14 @@ export function fishEmailResonates(s: TradeSignal): boolean {
 }
 
 export interface FishEmailAlgorithm { key: string; label: string }
-export interface FishNotifyConfig { enabled: boolean; emails: string[]; serviceId: string; templateId: string; publicKey: string;
+/**
+ * 【用户要求】2026-12-06 EmailJS 免费额度用完后改由本站服务器（Resend，用自己的域名）发信。
+ * server-v1 = 经 /api/send-mail 发出；缺省 = 原 EmailJS 方式（原样保留）。
+ * 发信方式单独存在 fish_mail_transport_v1，旧版页面重存邮件设置时不会把它抹掉。
+ */
+export const FISH_MAIL_SERVER = 'server-v1' as const;
+export const FISH_MAIL_SERVER_ENDPOINT = '/api/send-mail';
+export interface FishNotifyConfig { transport?: typeof FISH_MAIL_SERVER; enabled: boolean; emails: string[]; serviceId: string; templateId: string; publicKey: string;
   /** undefined 保留旧账号的两项共振规则；显式 [] 表示用户清空，绝不回退到默认。 */
   sourceAlgorithms?: FishEmailAlgorithm[]; sourceCombination?: 'and' | 'or';
 }
@@ -77,18 +84,33 @@ export function normalizeFishNotify(raw: unknown): FishNotifyConfig {
   const sourceAlgorithms = Array.isArray(x.sourceAlgorithms) ? [...new Map(x.sourceAlgorithms
     .filter(a => a && typeof a.key === 'string' && a.key.length > 0 && a.key.length <= 2048 && typeof a.label === 'string' && a.label.trim())
     .map(a => [a.key, { key: a.key, label: a.label.trim().slice(0, 160) }])).values()].slice(0, 100) : undefined;
-  return { enabled: x.enabled === true, emails, serviceId: text(x.serviceId), templateId: text(x.templateId), publicKey: text(x.publicKey),
+  return { ...(x.transport === FISH_MAIL_SERVER ? { transport: FISH_MAIL_SERVER } : {}), enabled: x.enabled === true, emails, serviceId: text(x.serviceId), templateId: text(x.templateId), publicKey: text(x.publicKey),
     ...(sourceAlgorithms !== undefined ? { sourceAlgorithms, sourceCombination: x.sourceCombination === 'or' ? 'or' as const : 'and' as const } : {}) };
 
 }
-export function readFishNotify(): FishNotifyConfig {
-  try { return normalizeFishNotify(JSON.parse(readPersistedStateRaw(storageKey()) ?? 'null')); } catch { return DEFAULT_FISH_NOTIFY; }
+const TRANSPORT_KEY = 'fish_mail_transport_v1';
+export const fishMailTransportStorageKey = () => `${getUserPrefix()}${TRANSPORT_KEY}`;
+export function readFishMailTransport(): typeof FISH_MAIL_SERVER | undefined {
+  try { return JSON.parse(readPersistedStateRaw(fishMailTransportStorageKey()) ?? 'null') === FISH_MAIL_SERVER ? FISH_MAIL_SERVER : undefined; } catch { return undefined; }
 }
+export function readFishNotify(): FishNotifyConfig {
+  let config: FishNotifyConfig;
+  try { config = normalizeFishNotify(JSON.parse(readPersistedStateRaw(storageKey()) ?? 'null')); } catch { config = DEFAULT_FISH_NOTIFY; }
+  const { transport: _ignored, ...rest } = config;
+  const transport = readFishMailTransport();
+  return transport ? { transport, ...rest } : rest;
+}
+/** Saving with an own `transport` property also records the mail transport; without it the transport is left alone. */
 export function saveFishNotify(config: FishNotifyConfig): void {
-  const value = normalizeFishNotify(config);
+  const { transport, ...value } = normalizeFishNotify(config);
   writePersistedStateRaw(storageKey(), JSON.stringify(value));
   const uid = getUserId();
   if (uid) queueSimStatePush(uid, LOGICAL_KEY, value);
+  if (Object.prototype.hasOwnProperty.call(config, 'transport')) {
+    const next = transport ?? null;
+    writePersistedStateRaw(fishMailTransportStorageKey(), JSON.stringify(next));
+    if (uid) queueSimStatePush(uid, TRANSPORT_KEY, next);
+  }
 }
 /**
  * 三个编号填错位置的常见情况（2026-10-21 用户截图：Service ID 填了邮箱、Template ID 填了 {{to_email}}）：直接指出该填什么。
@@ -102,6 +124,7 @@ export function fishNotifyFieldProblem(c: Pick<FishNotifyConfig, 'serviceId' | '
 /** 还缺什么才能发（空 = 可以发）。 */
 export function fishNotifyMissing(c: FishNotifyConfig): string {
   if (!c.emails.length) return '先添加至少一个收件邮箱';
+  if (c.transport === FISH_MAIL_SERVER) return '';
   // 填错位置的先指出来（哪怕另外几个还空着），再提示没填的
   return fishNotifyFieldProblem(c) || (!c.serviceId || !c.templateId || !c.publicKey ? '先填好 EmailJS 的 Service ID、Template ID 和 Public Key' : '');
 }
@@ -196,12 +219,12 @@ const contactUsParams = (recipient: string, subject: string, name = '信号通�
 export const FISH_EMAIL_SEND_INTERVAL_MS = 1100;
 const QUOTA_RECHECK_MS = 60 * 60_000;
 export class FishEmailQuotaError extends Error {
-  constructor(readonly retryAt: number) {
-    super('EmailJS 月度发送额度已用完');
+  constructor(readonly retryAt: number, server = false) {
+    super(server ? '本站发信额度暂时用完（Resend 限额）' : 'EmailJS 月度发送额度已用完');
   }
 }
 const quotaKey = (config: FishNotifyConfig, prefix: string) =>
-  'veil:fish-email-quota.v1:' + prefix + shortFishHash(config.publicKey.trim());
+  'veil:fish-email-quota.v1:' + prefix + (config.transport === FISH_MAIL_SERVER ? 'server' : shortFishHash(config.publicKey.trim()));
 export function fishEmailQuotaRetryAt(config: FishNotifyConfig, prefix = getUserPrefix()) {
   const until = Number(readPersistedStateRaw(quotaKey(config, prefix)));
   return Number.isFinite(until) && until > Date.now() ? until : 0;
@@ -217,6 +240,16 @@ async function privateDelivery(task: () => Promise<void>): Promise<void> {
   deliveryQueue = run.catch(() => {});
   return run;
 }
+async function fishMailAccessToken(): Promise<string> {
+  const { supabase } = await import('@/integrations/supabase/client');
+  const token = (await supabase.auth.getSession()).data.session?.access_token;
+  if (!token) throw new Error('登录已失效，请重新登录后再发信');
+  return token;
+}
+function serverMailDetail(detail: string): string {
+  try { const message = JSON.parse(detail)?.error; if (typeof message === 'string' && message) return '：' + message; } catch { /* plain text */ }
+  return detail ? '：' + detail : '';
+}
 /** Each request contains one recipient; the private template parameter also blocks legacy group-send pages. */
 export async function sendFishEmail(config: FishNotifyConfig, content: { subject: string; message: string; message_html: string; count: number; name?: string }, request: typeof fetch = fetch,
   delivery?: { onRecipient: (recipient: string) => void | Promise<void>; signal: AbortSignal }, retryQuota = false): Promise<void> {
@@ -230,9 +263,17 @@ export async function sendFishEmail(config: FishNotifyConfig, content: { subject
       await privateDelivery(async () => {
         if (delivery?.signal.aborted) throw new DOMException('已取消', 'AbortError');
         const quota = fishEmailQuotaRetryAt(normalized, prefix);
-        if (quota && !retryQuota) throw new FishEmailQuotaError(quota);
+        if (quota && !retryQuota) throw new FishEmailQuotaError(quota, normalized.transport === FISH_MAIL_SERVER);
         nextDeliveryAt = Date.now() + FISH_EMAIL_SEND_INTERVAL_MS;
         const { ok, status, detail } = await withFishRequestDeadline(async signal => {
+          if (normalized.transport === FISH_MAIL_SERVER) {
+            const response = await request(FISH_MAIL_SERVER_ENDPOINT, {
+              method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await fishMailAccessToken() },
+              signal,
+              body: JSON.stringify({ to: recipient, subject: content.subject, text: content.message, html: content.message_html }),
+            });
+            return { ok: response.ok, status: response.status, detail: response.ok ? '' : (await response.text().catch(() => '')).slice(0, 300) };
+          }
           const response = await request(EMAILJS_ENDPOINT, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             signal,
@@ -242,11 +283,12 @@ export async function sendFishEmail(config: FishNotifyConfig, content: { subject
           return { ok: response.ok, status: response.status, detail: response.ok ? '' : (await response.text().catch(() => '')).slice(0, 200) };
         }, delivery?.signal ?? new AbortController().signal, 20_000);
         if (!ok) {
-          if (status === 426 && /monthly\s+(?:request\s+)?quota/i.test(detail)) {
+          if (normalized.transport === FISH_MAIL_SERVER ? status === 429 : status === 426 && /monthly\s+(?:request\s+)?quota/i.test(detail)) {
             const retryAt = Date.now() + QUOTA_RECHECK_MS;
             writePersistedStateRaw(key, String(retryAt));
-            throw new FishEmailQuotaError(retryAt);
+            throw new FishEmailQuotaError(retryAt, normalized.transport === FISH_MAIL_SERVER);
           }
+          if (normalized.transport === FISH_MAIL_SERVER) throw new Error(`本站发信失败（${status}）${serverMailDetail(detail)}`);
           throw new Error(`EmailJS 拒绝发送（${status}）${detail ? `：${detail}` : ''}`);
         }
         if (readPersistedStateRaw(key) !== null) removePersistedStateRaw(key);

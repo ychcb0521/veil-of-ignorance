@@ -6,7 +6,7 @@ import {FishTradeMailSettings} from './FishTradeMailSettings';
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import type { FishNotify } from '@/hooks/useFishNotify';
-import { FISH_NOTIFY_MAX_EMAILS, DEFAULT_FISH_EMAIL_ALGORITHMS, fishEmailSources, fishEmailSourceLabel, type FishEmailAlgorithm, fishNotifyFieldProblem, fishNotifyMissing, isEmail } from '@/lib/fish/notify';
+import { FISH_MAIL_SERVER, FISH_NOTIFY_MAX_EMAILS, DEFAULT_FISH_EMAIL_ALGORITHMS, fishEmailSources, fishEmailSourceLabel, type FishEmailAlgorithm, fishNotifyFieldProblem, fishNotifyMissing, isEmail } from '@/lib/fish/notify';
 import { FishCheck } from './FishAlgorithmCard';
 
 const field = 'h-7 min-w-0 rounded-md border border-transparent bg-background px-2 text-[11px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/50 focus-visible:border-ring/60';
@@ -14,6 +14,7 @@ export function FishNotifySettings({ notify, algorithms = [] }: { notify: FishNo
   const { config, status, sending } = notify;
   const [draft, setDraft] = useState(''), [hint, setHint] = useState('');
   const missing = fishNotifyMissing(config);
+  const server = config.transport === FISH_MAIL_SERVER;
   const sources = fishEmailSources(config), sourceKeys = new Set(sources.map(a => a.key));
   const options = [...new Map([...DEFAULT_FISH_EMAIL_ALGORITHMS, ...algorithms, ...sources].map(a => [a.key, a])).values()];
   const setSources = (sourceAlgorithms: FishEmailAlgorithm[], sourceCombination = config.sourceCombination ?? 'and') => notify.update({ ...config, sourceAlgorithms, sourceCombination });
@@ -51,7 +52,12 @@ export function FishNotifySettings({ notify, algorithms = [] }: { notify: FishNo
       <button type="button" onClick={add} disabled={!draft.trim()} className="h-7 rounded-md border border-border/70 bg-background px-2.5 hover:bg-muted disabled:opacity-40">添加</button>
       {hint && <span className="text-destructive/80" role="alert">{hint}</span>}
     </div>
-    <details className="group" open={!config.serviceId || !config.templateId || !config.publicKey}>
+    <label className="flex items-center gap-1.5 text-[10.5px]">
+      <FishCheck aria-label="用本站服务器发信" checked={server} onChange={e => notify.update({ ...config, transport: e.target.checked ? FISH_MAIL_SERVER : undefined })}/>
+      用本站服务器发信（Resend）
+      <span className="text-muted-foreground">{server ? '· 不占 EmailJS 额度；EmailJS 设置保留，取消勾选即恢复' : '· 未勾选时用下方 EmailJS 发信'}</span>
+    </label>
+    {!server && <details className="group" open={!config.serviceId || !config.templateId || !config.publicKey}>
       <summary className="w-fit cursor-pointer text-[10.5px] text-muted-foreground hover:text-foreground">发信设置（EmailJS）{!missing && ' · 已填好'}</summary>
       <div className="mt-2 space-y-2">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -65,13 +71,14 @@ export function FishNotifySettings({ notify, algorithms = [] }: { notify: FishNo
           <li>「Account」页复制 <b>Public Key</b>。三个都填好后点「发测试邮件」，收到就成了。</li>
         </ol>
       </div>
-    </details>
+    </details>}
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" onClick={() => void notify.test()} disabled={!!missing || sending} className="h-7 rounded-md border border-border/70 bg-background px-2.5 hover:bg-muted disabled:opacity-40">{sending ? '发送中…' : status?.quotaRetryAt ? '验证额度是否恢复' : '发测试邮件'}</button>
       {missing ? <span className={`text-[10.5px] ${fishNotifyFieldProblem(config) ? 'text-destructive/80' : 'text-muted-foreground'}`} data-testid="fish-notify-missing">{missing}</span>
         : status?.quotaRetryAt ? <p role="status" className="text-[10.5px] text-muted-foreground" data-testid="fish-notify-status">
-          EmailJS 月度额度已用完。{notify.screening ? '待发通知已保留。' : ''}自动发送暂停，1 小时后可自动重试。额度恢复后也可先手动验证。
-          {' '}<a className="text-primary underline underline-offset-2" href="https://dashboard.emailjs.com/" target="_blank" rel="noreferrer">查看 EmailJS 额度</a>
+          {server ? '本站发信额度暂时用完（Resend 限额）。' : 'EmailJS 月度额度已用完。'}{notify.screening ? '待发通知已保留。' : ''}自动发送暂停，1 小时后可自动重试。额度恢复后也可先手动验证。
+          {' '}{server ? <a className="text-primary underline underline-offset-2" href="https://resend.com/emails" target="_blank" rel="noreferrer">查看 Resend 用量</a>
+            : <a className="text-primary underline underline-offset-2" href="https://dashboard.emailjs.com/" target="_blank" rel="noreferrer">查看 EmailJS 额度</a>}
         </p>
         : status ? <span className={`text-[10.5px] ${status.ok ? 'text-muted-foreground' : 'text-destructive/80'}`} data-testid="fish-notify-status">{new Date(status.at).toLocaleTimeString('zh-CN', { hour12: false })} {status.skipped ? `本轮新鱼 ${status.count} 条，没有命中所选来源的，未发` : status.unchanged ? `本轮来源信号 ${status.count} 条，和上一封一样，未重复发` : <>{status.test ? '测试邮件' : `${notify.screening ? '已入选' : '新鱼'} ${status.count} 条`}{status.ok ? ` 已发到 ${status.recipientCount ?? config.emails.length} 个邮箱` : ` 发送失败：${status.error}`}</>}</span>
         : !config.enabled && <span className="text-[10.5px] text-muted-foreground">勾选「{notify.screening ? '已入选发到邮箱' : '新鱼发到邮箱'}」后开始提醒</span>}
