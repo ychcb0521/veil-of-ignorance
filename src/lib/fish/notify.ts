@@ -216,6 +216,14 @@ export function composeScreenedFishEmail(record: Pick<PreEntryRecord, 'sample' |
  */
 const contactUsParams = (recipient: string, subject: string, name = '信号通知') => ({ name, title: subject, time: formatUTC8(Date.now()).slice(0, 16), email: recipient });
 /** EmailJS permits one request per second. Serialize sends, including manual tests and automatic sends. */
+/**
+ * 【用户要求】2026-12-07：邮件只发「刚发生的事」。发信中断（如未配置、额度用完、网络断开）期间积压的
+ * 入选、CDA、即时交易提醒，恢复后不补发：事件发生超过 30 分钟仍未发出的，标记为已处理并丢弃。
+ */
+export const FISH_MAIL_FRESH_MS = 30 * 60_000;
+export function fishMailStale(eventAt: number | undefined, now = Date.now()): boolean {
+  return typeof eventAt === 'number' && Number.isFinite(eventAt) && eventAt > 0 && now - eventAt > FISH_MAIL_FRESH_MS;
+}
 export const FISH_EMAIL_SEND_INTERVAL_MS = 1100;
 const QUOTA_RECHECK_MS = 60 * 60_000;
 export class FishEmailQuotaError extends Error {

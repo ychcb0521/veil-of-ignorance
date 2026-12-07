@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { signalDedupKey, type TradeSignal } from '@/lib/signalLibrary';
-import { fishEmailQuotaRetryAt, fishNotifyMissing } from '@/lib/fish/notify';
+import { fishEmailQuotaRetryAt, fishMailStale, fishNotifyMissing } from '@/lib/fish/notify';
 import { readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { DEFAULT_PRE_ENTRY_HOURS, FISH_AUTOMATIC_SCREENING_KEY, newInstantScreeningSettings, readAutomaticScreeningSettings, selectedPreEntryPlan } from '@/lib/fish/preEntryActivePlan';
@@ -266,6 +266,8 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
         const round = match?.round ?? saved?.rounds[0], record = match?.record ?? saved?.records[0];
         if (!round || round.id !== job.id || round.state !== 'complete' || !isAutomaticPreEntryRound(round) || record?.roundId !== job.id || record.status !== 'matched'
           || !Number.isFinite(record.matchedAt) || record.matchedAt! <= 0 || lifetime.signal.aborted) return;
+        // Admissions that waited out a mail outage are dropped instead of sent late.
+        if (fishMailStale(record.matchedAt)) { await save(job, true); return true; }
         const live = current.current.notify;
         if (!live.config.enabled) { await save(job, true); setAttemptIssues(issues => issues.mail ? { ...issues, mail: '' } : issues); return true; }
         if (fishNotifyMissing(live.config) || fishEmailQuotaRetryAt(live.config, getUserPrefix(owner))) return;

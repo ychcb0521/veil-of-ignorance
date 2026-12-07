@@ -1,5 +1,5 @@
 import {readFishPreferenceEntries,updateFishPreference} from './fishPreferencesDb';
-import {fishEmailQuotaRetryAt,fishNotifyMissing,readFishNotify,sendFishEmail} from './notify';
+import {fishEmailQuotaRetryAt,fishMailStale,fishNotifyMissing,readFishNotify,sendFishEmail} from './notify';
 import {getUserId,getUserPrefix} from '@/lib/userStoragePrefix';
 import {tradeMailContent,type TradeNotice} from './tradeMailEvents';
 import {readTradeRoutes,type TradeRoutes} from './tradeMailRoutes';
@@ -21,6 +21,8 @@ export async function deliverTradeNotices(owner:string,notices:TradeNotice[],sig
   for(const notice of notices){
     if(!active())return;
     if(recorded.has(notice.id))continue;
+    // Notices older than the mail freshness window are never queued (no catch-up after an outage).
+    if(fishMailStale(notice.at)){recorded.add(notice.id);continue;}
     const pending=tradeRecipients(notice,routes);
     if(!pending.length)continue;
     await updateFishPreference<Delivery>(prefix+notice.id,old=>old??{queuedAt:Date.now(),notice,pending,sent:[],retryAt:0});
@@ -41,6 +43,7 @@ export async function deliverTradeNotices(owner:string,notices:TradeNotice[],sig
     let retryDelay = 60_000;
     try{
       const current = latest.get(job.notice.id) ?? job.notice;
+      if (fishMailStale(current.at)) { await mutate(stale=>({...stale,pending:[]})); continue; }
       const notice = current.route === 'liveSell' || current.route === 'paperSell'
         ? await import('./tradeMailSettlement').then(({settledTradeNotice}) => settledTradeNotice(owner,current)).catch(() => current)
         : current;

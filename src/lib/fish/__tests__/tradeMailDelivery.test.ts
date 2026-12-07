@@ -7,7 +7,7 @@ vi.mock('../fishPreferencesDb',()=>({
 }));
 vi.mock('@/lib/userStoragePrefix',()=>({getUserId:()=>state.owner,getUserPrefix:(id:string)=>id}));
 vi.mock('../tradeMailRoutes',()=>({tradeMailLabels:{paperBuy:'模拟买入',liveSell:'实盘卖出'},readTradeRoutes:()=>({liveSell:{enabledAt:1,recipients:[{email:'sell@site.com',since:1}]},paperBuy:{enabledAt:1,recipients:['a@site.com','b@site.com'].map(email=>({email,since:1}))}})}));
-vi.mock('../notify',()=>({fishEmailQuotaRetryAt:()=>0,fishNotifyMissing:()=>'',readFishNotify:()=>({}),sendFishEmail:state.send}));
+vi.mock('../notify',()=>({fishEmailQuotaRetryAt:()=>0,fishMailStale:()=>false,fishNotifyMissing:()=>'',readFishNotify:()=>({}),sendFishEmail:state.send}));
 it('retries only the failed address, deduplicates repeats, and never delivers another account’s job',async()=>{
   let fail=true;
   state.send.mockImplementation(async({emails},_content,_request,delivery)=>{

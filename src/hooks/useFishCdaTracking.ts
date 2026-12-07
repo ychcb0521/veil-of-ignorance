@@ -9,7 +9,7 @@ import { instantMonitorSale, instantMonitorExitDue } from '@/lib/fish/instantMon
 import { qualityResultKey, type QualityResult } from '@/lib/fish/quality';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FishSnapshot } from '@/lib/fish/algorithm';
-import { fishEmailQuotaRetryAt, fishNotifyMissing } from '@/lib/fish/notify';
+import { fishEmailQuotaRetryAt, fishMailStale, fishNotifyMissing } from '@/lib/fish/notify';
 import { isAutomaticPreEntryRound, type PreEntryLibrary, type PreEntryRecord, type PreEntryRound } from '@/lib/fish/preEntryMonitor';
 import { readAutomaticPreEntryCheckpoint, readAutomaticPreEntrySales } from '@/lib/fish/preEntryPersistence';
 import { freezeScreenedCda, SCREENED_CDA_STEP, SCREENED_CDA_GUARD_RULE, SCREENED_PRICE_EXIT_RULE, validScreenedSale, type ScreenedPriceProgress, type ScreenedCdaGuardProgress, type ScreenedCdaTrigger } from '@/lib/fish/screenedCda';
@@ -344,6 +344,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         await refresh([record]);
         const checkpoint = read(record);
         if (lifetime.signal.aborted || !checkpoint?.alert || checkpoint.delivered || (checkpoint.nextMailAt ?? 0) > Date.now()) return;
+        // CDA alerts that waited out a mail outage are closed without a late email.
+        if (fishMailStale(checkpoint.alert.at)) { await save(record, { ...checkpoint, delivered: true }); return; }
         const live = current.current.notify;
         if (!live.config.enabled || fishNotifyMissing(live.config) || fishEmailQuotaRetryAt(live.config, getUserPrefix(owner))) return;
         const sent = new Set(checkpoint.sent);
