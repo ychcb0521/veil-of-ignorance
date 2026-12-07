@@ -1,7 +1,7 @@
 import { Link, useInRouterContext } from 'react-router-dom';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { UsdtAdoptionDialog, useUsdtAdoptionRequest } from './UsdtAdoptionDialog';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import { formatAmount, formatPrice, formatUSDT } from '@/lib/formatters';
 import { formatUTC8 } from '@/lib/timeFormat';
@@ -77,7 +77,11 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
       symbol: position.symbol, positionSide: position.positionSide, openedAt: campaign.openedAt,
       openingOrderId: opening.orderId, openingTradeId: opening.id,
     } } : undefined;
+  const requestAdoption = useUsdtAdoptionRequest();
   const askToAdopt = () => {
+    if (!offer) return;
+    // 顶层确认框不随仓位行重建而消失；没有顶层时（如单独渲染）用本行的确认框。
+    if (requestAdoption) { requestAdoption(offer); return; }
     setAdoptIssue('');
     setConsent(offer);
   };
@@ -181,19 +185,8 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
         {render}
       </UsdtLivePositionActions>
     : render()}
-    <Dialog open={!!consent} onOpenChange={open => { if (!open && !adopting) setConsent(undefined); }}>
-      {consent && <DialogContent>
-        <DialogHeader>
-          <DialogTitle>启用 {consent.anchor.symbol} 实盘策略托管</DialogTitle>
-          <DialogDescription>此笔仓位将冻结使用「{consent.template.name}」。策略可对这笔币安实盘仓位自动加仓、减仓或平仓。</DialogDescription>
-        </DialogHeader>
-        {(adoptIssue || !consentCurrent) && <p role="alert" className="text-sm text-destructive">{adoptIssue || '当前仓位或实盘跟随状态已变化，请关闭后重新核对。'}</p>}
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={adopting} onClick={() => setConsent(undefined)}>取消</Button>
-          <Button type="button" disabled={!consentCurrent || adopting} onClick={() => void confirmAdoption()}>{adopting ? '核对中…' : '确认托管这笔仓位'}</Button>
-        </DialogFooter>
-      </DialogContent>}
-    </Dialog></>;
+    <UsdtAdoptionDialog consent={consent} issue={adoptIssue} current={!!consentCurrent} busy={adopting}
+      onCancel={() => setConsent(undefined)} onConfirm={() => void confirmAdoption()}/></>;
 }
 
 export function UsdtLivePositionSidebar({ positionKey, onOpenChart }: { positionKey: string; onOpenChart?: () => void }) {
