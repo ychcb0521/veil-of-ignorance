@@ -299,9 +299,10 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
             </div>
           </details>
           {follow.connected && <div className="mt-1 border-t pt-1">
-            <button type="button" className={settingsItem} disabled={follow.paused && !verifiedExecutor} onClick={follow.paused ? follow.resume : follow.pause}>
+            <button type="button" className={settingsItem} disabled={follow.paused && (!verifiedExecutor || !!follow.accountBreaker?.tripped)}
+              title={follow.paused && follow.accountBreaker?.tripped ? '账户熔断中，请在「币安实盘持仓」的熔断栏解除' : undefined} onClick={follow.paused ? follow.resume : follow.pause}>
               {follow.paused ? <Play aria-hidden className="size-3.5 text-muted-foreground"/> : <Pause aria-hidden className="size-3.5 text-muted-foreground"/>}
-              {follow.paused ? '恢复开仓和加仓' : '暂停开仓和加仓'}
+              {follow.paused ? (follow.accountBreaker?.tripped ? '账户熔断中（已暂停开仓和加仓）' : '恢复开仓和加仓') : '暂停开仓和加仓'}
             </button>
           </div>}
         </div>}

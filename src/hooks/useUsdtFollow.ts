@@ -71,6 +71,8 @@ interface FollowState {
   /** executor-watchdog-v1 */
   watchdog?: import('@/lib/fish/executorWatchdog').ExecutorWatchdogLocal;
   exitTakeover?: import('@/lib/fish/executorTakeover').ExecutorTakeoverState;
+  /** account-circuit-breaker-v1 */
+  accountBreaker?: import('@/lib/fish/executorBreaker').AccountBreakerStatus;
 }
 const disconnected: FollowState = { connected: false, paused: false, startedAt: 0, statuses: [] };
 
@@ -393,6 +395,8 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     readMirror<{watchdog: import('@/lib/fish/executorWatchdog').ExecutorWatchdogLocal}>({ command: 'watchdog-config', config }, signal, 20_000, true), [readMirror]);
   const configureTakeover = useCallback((enabled: boolean, signal: AbortSignal) =>
     readMirror<{exitTakeover: import('@/lib/fish/executorTakeover').ExecutorTakeoverState}>({ command: 'exit-takeover-config', enabled }, signal, 20_000, true), [readMirror]);
+  const configureBreaker = useCallback((request: { config: import('@/lib/fish/executorBreaker').AccountBreakerSettings } | { reset: true }, signal: AbortSignal) =>
+    readMirror<{accountBreaker: import('@/lib/fish/executorBreaker').AccountBreakerStatus}>({ command: 'account-breaker-config', ...request }, signal, 30_000, true), [readMirror]);
   const controlPosition = useCallback((request: UsdtPositionControlRequest, signal: AbortSignal) =>
     readMirror<UsdtPositionControlResult>({ command: 'position-control', request }, signal, 70_000), [readMirror]);
   const readDeskQuote = useCallback((symbol: string, signal: AbortSignal) =>
@@ -460,6 +464,6 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     return rows;
   }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing, data.handoff?.authorized]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
-  return { ...data, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, configureWatchdog, configureTakeover, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
+  return { ...data, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, configureWatchdog, configureTakeover, configureBreaker, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, selectManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }

@@ -8,6 +8,7 @@
  * - 网页超过 3 分钟没有联系，而手上有持仓（收盘确认类退出、加仓暂停）；
  * - 币安拒绝签名请求（API Key 失效、IP 白名单不符、权限不足）；
  * - 执行端接管退出判定（executor-exit-takeover-v1）后，某笔持仓超过 5 分钟算不出结果。
+ * - 账户熔断（account-circuit-breaker-v1）已触发，或超过 5 分钟读不到账户。
  *
  * 只上报，不下单、不撤单、不改任何交易状态。令牌只存在执行端本机库，云端只存它的 SHA-256。
  */
@@ -20,10 +21,12 @@ const authGraceMs = 5 * 60_000;
 
 export interface WatchdogConfig { url: string; key: string; owner: string; token: string }
 export interface WatchdogRow { id: string; symbol: string; held: boolean; blocked: boolean; issue?: string; stopUnconfirmed: boolean }
-export interface WatchdogIncident { kind: 'stop' | 'blocked' | 'page' | 'auth' | 'takeover'; text: string; since: number }
+export interface WatchdogIncident { kind: 'stop' | 'blocked' | 'page' | 'auth' | 'takeover' | 'breaker'; text: string; since: number }
 export interface WatchdogInput { now: number; rows: WatchdogRow[]; lastPageAt: number; startedAt: number; authFailure?: { at: number; text: string };
   /** executor-exit-takeover-v1: whether the executor has taken over exits, and positions it could not evaluate. */
-  takeover?: { active: boolean; failures: { id: string; symbol: string; text: string; since: number }[] } }
+  takeover?: { active: boolean; failures: { id: string; symbol: string; text: string; since: number }[] };
+  /** account-circuit-breaker-v1: a trip is reported at once, a failing account read after 5 minutes. */
+  breaker?: { text: string; since: number; failed: boolean } }
 
 export function validWatchdogConfig(value: unknown, owner: string): WatchdogConfig {
   const v = value as Partial<WatchdogConfig> | null;
@@ -59,6 +62,8 @@ export function watchdogIncidents(input: WatchdogInput, since: Map<string, numbe
       : `网页超过 3 分钟没有联系执行端，${held} 笔持仓只剩交易所止损保护（收盘确认类退出和加仓暂停）`, since: pageSince });
   for (const failure of input.takeover?.active ? input.takeover.failures : [])
     track('takeover:' + failure.id, blockedGraceMs, 'takeover', failure.symbol + ' 执行端接管判定失败：' + failure.text.replace(/\d{2}:\d{2}:\d{2}/g, '').slice(0, 120), failure.since);
+  if (input.breaker?.failed) track('breaker', blockedGraceMs, 'breaker', input.breaker.text, input.breaker.since);
+  else if (input.breaker) incidents.push({ kind: 'breaker', text: input.breaker.text, since: input.breaker.since });
   if (input.authFailure && now - input.authFailure.at <= authGraceMs) {
     seen.add('auth');
     incidents.push({ kind: 'auth', text: '币安拒绝签名请求：' + input.authFailure.text, since: input.authFailure.at });

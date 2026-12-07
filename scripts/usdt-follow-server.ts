@@ -18,6 +18,7 @@ import { openUsdtFollowStore } from './usdt-follow-store.ts';
 import { createUsdtFollower } from './usdt-follow-engine.ts';
 import { createExecutorWatchdog, validWatchdogConfig, WATCHDOG_BEAT_MS, type WatchdogConfig } from './usdt-watchdog.ts';
 import { createExitTakeover } from './usdt-exit-takeover.ts';
+import { createAccountBreaker, type AccountBreakerConfig, type AccountBreakerState } from './usdt-account-breaker.ts';
 import { BUILD_STAMP } from '../src/lib/buildStamp.ts';
 import type { UsdtFollowCampaign } from '../src/lib/fish/usdtFollow.ts';
 import { binanceManualId, type BinanceManualAnchor, type BinanceManualDecision } from '../src/lib/fish/binanceManualMonitor.ts';
@@ -184,11 +185,19 @@ export function serveUsdtFollower({
   // executor-exit-takeover-v1 (default on): a silent page hands exit decisions to the executor after 2 minutes.
   const takeover = createExitTakeover({ follower, enabled: () => store.local<{ enabled: boolean }>('exit-takeover')?.enabled !== false,
     pageAt: () => Math.max(lastPageAt, serverStart), authorized: () => !handoff || handoff.describe().authorized, evaluate: evaluateNativeExit });
+  // account-circuit-breaker-v1 (off until the page sets a threshold): today's account loss over the line pauses new openings and additions.
+  const breaker = positionRequest && createAccountBreaker({
+    read: (method, path, params) => positionRequest(method, path, params),
+    load: () => ({ config: store.local<AccountBreakerConfig>('account-breaker'), state: store.local<AccountBreakerState>('account-breaker-state') }),
+    saveConfig: config => store.setLocal('account-breaker', config),
+    saveState: state => store.setLocal('account-breaker-state', state),
+    follower,
+  });
   const watchdog = createExecutorWatchdog({
     read: () => store.local<WatchdogConfig>('executor-watchdog') ?? undefined,
     write: config => store.setLocal('executor-watchdog', config ?? null),
     input: () => ({ rows: follower.watchdogRows(), lastPageAt, startedAt, authFailure: follower.authFailure,
-      takeover: { active: takeover.active, failures: takeover.failures() } }),
+      takeover: { active: takeover.active, failures: takeover.failures() }, breaker: breaker?.incident() }),
     build: BUILD_STAMP,
   });
   const manualMonitorFrom = store.local<number>('manual-monitor-default-from') ?? startedAt;
@@ -201,7 +210,7 @@ export function serveUsdtFollower({
   const simAudit = handoff && managedClock && createSimulatedExitAudit(store, () => handoff.describe().authorized,
     simIdle, (watch, through, signal) => auditSimulatedPosition(watch, through, signal, evaluateNativeExit), managedClock);
   const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
-    ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', entryStopFallback: ENTRY_PCT_FALLBACK, watchdog: watchdog.describe(), exitTakeover: takeover.describe(), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
+    ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', entryStopFallback: ENTRY_PCT_FALLBACK, watchdog: watchdog.describe(), exitTakeover: takeover.describe(), ...(breaker ? { accountBreaker: breaker.describe() } : {}), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, manualMonitorFrom, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),
@@ -213,6 +222,12 @@ export function serveUsdtFollower({
         if (typeof content.enabled !== 'boolean') return json(res, 400, { error: '接管开关无效' });
         store.setLocal('exit-takeover', { enabled: content.enabled });
         return json(res, 200, { exitTakeover: takeover.describe() });
+      }
+      if (content.command === 'account-breaker-config' && req.url === USDT_EXECUTION_PATH) {
+        if (!breaker) throw Error('本机执行端未开放账户读取');
+        if (content.reset === true) await breaker.reset();
+        else breaker.configure(content.config);
+        return json(res, 200, { ...snapshot(), accountBreaker: breaker.describe() });
       }
       if (content.command === 'watchdog-config' && req.url === USDT_EXECUTION_PATH) {
         watchdog.configure(content.config === null ? undefined : validWatchdogConfig(content.config, owner));
@@ -347,6 +362,8 @@ export function serveUsdtFollower({
           (content.command === 'resume' && content.controlRevision !== store.controlRevision())) {
           return json(res, 409, { ...snapshot(), staleControl: true, error: '实盘跟随状态已变化，请核对后重新操作' });
         }
+        if (content.command === 'resume' && breaker?.tripped)
+          return json(res, 409, { ...snapshot(), staleControl: true, error: '账户熔断中，请在熔断栏点「解除熔断」' });
         if (content.command === 'pause') follower.pauseNewOrders();
         else follower.resumeNewOrders();
       } else follower.ingest(campaigns);
@@ -366,6 +383,7 @@ export function serveUsdtFollower({
     if (!simIdle() || !handoff?.describe().authorized) simAudit?.interrupt();
     void follower.tick().then(async () => { await audit?.poll(); await simAudit?.poll(); }).catch(() => undefined);
     void takeover.poll().catch(() => undefined);
+    void breaker?.poll()?.catch(() => undefined);
     if (statusFile) {
       try { writeFileSync(statusFile, JSON.stringify(snapshot()), { mode: 0o600 }); } catch { /* API still has authoritative state. */ }
     }
