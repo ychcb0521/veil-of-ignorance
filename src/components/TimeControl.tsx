@@ -79,6 +79,11 @@ interface Props {
   onJumpToSignal?: (symbol: string, timeMs: number, options?: SignalJumpOptions) => Promise<SignalJumpResult>;
   signalJumpInterval?: string;
   signalJumpIntervalMs?: number;
+  /**
+   * 【用户要求】2026-12-07 点开持仓标的时，图表与行情改看该持仓的市场；右上角时间随之改显示这份行情的时间
+   * （实盘/即时持仓为当前实时时间），关掉行情预览后回到时光机时间。时光机本身照常走，不受影响。
+   */
+  previewClock?: { live: boolean; at: number } | null;
 }
 
 const FISH_TIME_KEY = 'veil.fish.time';
@@ -127,11 +132,27 @@ function ReplayStartControls({ dateInput, onChange, onStart }: {
   </div>;
 }
 
+function PositionPreviewClock({ live, at, replayLabel }: { live: boolean; at: number; replayLabel: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [live]);
+  return (
+    <span className="flex items-center gap-1.5 font-mono text-sm font-medium text-primary" data-testid="position-preview-clock"
+      title={`持仓行情预览时间；时光机 ${replayLabel}，关闭行情预览后恢复显示`}>
+      <span className="text-[9px] px-1.5 py-0.5 rounded bg-muted font-medium tracking-wide text-muted-foreground">{live ? '实时' : '预览'}</span>
+      {formatUTC8(live ? now : at)}
+    </span>
+  );
+}
+
 export function TimeControl({
   status, currentSimulatedTime, speed,
   onStart, onPause, onResume, onStop, onSetSpeed, clockRef,
   originTime, onSymbolChange, onSelectDefaultReplaySymbol, activeSymbol, onJumpToSignal,
-  signalJumpInterval = '1m', signalJumpIntervalMs = 60_000,
+  signalJumpInterval = '1m', signalJumpIntervalMs = 60_000, previewClock,
 }: Props) {
   const ctx = useTradingContext();
   const { user } = useAuth();
@@ -781,7 +802,8 @@ export function TimeControl({
   const paused = status === 'paused';
   const timeDisplay = (
     <div className="ml-auto flex items-center gap-3 whitespace-nowrap">
-      {originTime != null && (
+      {previewClock && <PositionPreviewClock {...previewClock} replayLabel={formatUTC8(currentSimulatedTime)} />}
+      {originTime != null && !previewClock && (
         // 【用户要求】2026-10-19 这一行要放得下：启始只写「月-日 时:分」，悬停看完整时间
         // 窄屏（< 1280px）不显示，悬停当前时间可以看到
         <span className="hidden xl:flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground" title={`启始 ${formatUTC8(originTime)}`}>
@@ -789,7 +811,8 @@ export function TimeControl({
           {formatUTC8(originTime).slice(5, 16)}
         </span>
       )}
-      <span className={`font-mono text-sm font-medium ${paused ? 'text-yellow-400 animate-pulse' : 'text-primary'}`} title={originTime != null ? `启始 ${formatUTC8(originTime)}` : undefined}>
+      {/* 预览期间只隐藏不卸载：回放循环仍通过 clockRef 写入时光机时间，关掉预览立即是最新值 */}
+      <span hidden={!!previewClock} className={`font-mono text-sm font-medium ${paused ? 'text-yellow-400 animate-pulse' : 'text-primary'}`} title={originTime != null ? `启始 ${formatUTC8(originTime)}` : undefined}>
         {paused && '⏸ '}
         <span ref={clockRef}>{formatUTC8(currentSimulatedTime)}</span>
       </span>

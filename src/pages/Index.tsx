@@ -2436,6 +2436,7 @@ const Index = () => {
           signalJumpIntervalMs={iMs}
           originTime={activeCoinState.originTime}
           activeSymbol={activeSymbol}
+          previewClock={positionPreview ? { live: positionPreview.live, at: positionPreview.at } : null}
         />
       </div>
 
