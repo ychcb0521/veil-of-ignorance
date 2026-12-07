@@ -1,7 +1,7 @@
 import { auditSimulatedPosition, migrateSimulatedAuditDue, SIMULATED_AUDIT_PERIOD, validSimulatedWatch, type SimulatedWatch, type SimulatedAuditCommand } from '@/lib/fish/simulatedExitAudit';
 import { whenPageTradingIdle } from './useFish';
-import { liveEntryConfirmationValid, USDT_ENTRY_MAX_AGE_MS } from '@/lib/fish/usdtLiveEntry';
-import { wantsLiveEntryV2 } from '@/lib/fish/usdtLiveEntryV2';
+import { liveEntryConfirmationValidFor, liveEntryRule } from '@/lib/fish/usdtLiveEntry';
+import { liveEntryVersionOf } from '@/lib/fish/usdtLiveEntryV2';
 import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct } from '@/lib/fish/qualityStaticDrawdownSell';
 import { watchInstantMinuteStreams } from '@/lib/fish/instantMinuteStream';
 import { toast } from 'sonner';
@@ -371,13 +371,16 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     const start = (record: PreEntryRecord) => initialCursor(record, autoPositions ? 0 : settings?.enabledAt ?? Infinity);
     const cursor = (record: PreEntryRecord, checkpoint?: Checkpoint) => !autoPositions || checkpoint?.progress?.version === SCREENED_CDA_GUARD_RULE
       ? checkpoint?.after ?? start(record) : start(record);
-    // live-entry-v2 plans keep preparing the entry stop for 120 s after confirmation, not after capture.
+    // live-entry-v2/v4 plans keep preparing the entry stop for their window after confirmation, not after capture;
+    // v1/v3 count from capture (120 s / 300 s).
     const liveEntryOpen = (round: ScreenedFishAdmission['round']) => {
       const captured = round.liveCapturedAt ?? 0, now = Date.now();
-      if (!wantsLiveEntryV2(round.instantMonitor?.plan) || round.liveConfirmedAt === undefined)
-        return liveEntryConfirmationValid(captured, now, false);
-      return liveEntryConfirmationValid(captured, round.liveConfirmedAt, true) && now >= round.liveConfirmedAt
-        && now - round.liveConfirmedAt <= USDT_ENTRY_MAX_AGE_MS;
+      const version = liveEntryVersionOf(round.instantMonitor?.plan), rule = liveEntryRule(version);
+      if (!rule.fromConfirm || round.liveConfirmedAt === undefined)
+        return liveEntryConfirmationValidFor(captured, now, rule.fromConfirm ? undefined : version);
+      return liveEntryConfirmationValidFor(captured, round.liveConfirmedAt, version) && now >= round.liveConfirmedAt
+        && now - round.liveConfirmedAt <= rule.windowMs
+        && (rule.maxFromCaptureMs === undefined || now - captured <= rule.maxFromCaptureMs);
     };
     const pendingLiveEntry = ({ record, round }: ScreenedFishAdmission) =>
       autoPositions && !!round.instantTrading && round.liveCapturedAt === record.sample.source.instantCapture?.at &&

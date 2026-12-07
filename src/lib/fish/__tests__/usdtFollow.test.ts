@@ -31,7 +31,8 @@ import type { PreEntryRecord, PreEntryRound } from '../preEntryMonitor';
 import { USDT_FOLLOW_MONITOR_BASIS } from '../usdtFollowMonitorBasis';
 import { NATIVE_STOP_TIGHTEST_VERSION } from '../usdtNativeStop';
 import { LIVE_ADDITION_V2 } from '../usdtLiveAddition';
-import { LIVE_ENTRY_V2 } from '../usdtLiveEntryV2';
+import { LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4 } from '../usdtLiveEntryV2';
+import type { LiveEntryVersion } from '../usdtLiveEntry';
 import {makeQualityHoldingVeto} from '../qualityFilters';
 import {MIRROR_DEADLINE_KIND} from '../qualityMirrorDeadline';
 import {MIRROR_LOSS_REVIEW_KIND,MIRROR_LOSS_THRESHOLD_VERSION,MIRROR_REVIEW_SCHEDULE_VERSION} from '../qualityMirrorLossReview';
@@ -2057,6 +2058,86 @@ describe('live-entry-v2', () => {
     expect((await send(stale.row, stale.now, stale.detected - 1)).sent).toHaveLength(0);
     const tooLate = build(true, 30 * 60_000 + 1, 4);
     expect(tooLate.row.liveEntry).toBeUndefined();
+  });
+});
+
+// 【用户要求】2026-12-07「目前的有效期太苛刻了，可以放宽」：live-entry-v3 捕到起 300 秒；live-entry-v4 入选起 300 秒，
+// 捕到满 300 秒后卖一价不高于模拟盘入场价 3%，从捕到起最多 30 分钟。v1、v2 原样保留（上面的测试不改）。
+describe('live-entry-v3 / live-entry-v4', () => {
+  const build = (version: LiveEntryVersion | undefined, captureDelay: number, entryPrice: number | undefined, confirmAge = 0) => {
+    const now = Date.now(), confirmedAt = now - confirmAge, detected = confirmedAt - captureDelay, signalTime = detected - 60_000;
+    const source = { id:'hit', symbol, exchange:'binance' as const, timeMs:signalTime, timeLabel:'', fallbackZone:'',
+      instantCapture:{ at:detected, page:instantCapturePage() } };
+    const record: PreEntryRecord = { id:'hit-row', roundId:'round', status:'matched', matchedAt:confirmedAt, updatedAt:confirmedAt,
+      startTime:signalTime, cursor:signalTime, readings:[], sample:{ id:'sample', source, basis:'signal', groups:[], importedAt:detected, enteredAt:signalTime } };
+    const plan = freezeQualityPlan({ ...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]), addition:fixedBudget,
+      positionManagement:{ version:QUALITY_POSITION_MANAGEMENT_VERSION, leverage:5, notional:100 }, ...(version ? { liveEntryVersion:version } : {}) });
+    const round: PreEntryRound = { id:'round', state:'complete', instantTrading:true, directAdmission:true, startedAt:detected, updatedAt:confirmedAt,
+      liveCapturedAt:detected, liveConfirmedAt:confirmedAt, hours:0, filters:[], instantMonitor:{ version:INSTANT_TEMPLATE_MONITOR, templateId:'plan', name:'plan', plan } };
+    const monitorResults = new Map(entryPrice === undefined ? [] : [[record.id, { status:'open', entryTime:Math.floor(confirmedAt/60_000)*60_000, entryPrice }]]);
+    const tracking = { admitted:[{ round, record }], alerts:new Map(), monitorResults, enabled:false, active:0, awaitingMail:0, error:'', saving:false, setEnabled:async()=>{} } as unknown as Parameters<typeof usdtFollowCampaigns>[0];
+    return { now, row: usdtFollowCampaigns(tracking)[0], detected };
+  };
+  const send = async (row: UsdtFollowCampaign, now: number, from: number) => {
+    const venue = exchange(), store = makeStore(file()), runner = createUsdtFollower(store, venue, owner, 'hedge', from);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      runner.ingest([row], now); await runner.tick(now);
+      clock.mockReturnValue(now + 1);
+      runner.ingest([row], now + 1); await runner.tick(now + 1);
+    } finally { clock.mockRestore(); }
+    return { sent: venue.order.mock.calls.filter(call => call[3]), status: runner.statuses()[0] };
+  };
+  const legacy = (row: UsdtFollowCampaign): UsdtFollowCampaign => {
+    const { entryWindow: _window, ...liveEntry } = row.liveEntry!;
+    return { ...row, liveEntry };
+  };
+
+  it('v3 opens a confirmation 250 s after capture without a price check; old executors see v1 and refuse it', async () => {
+    const { now, row, detected } = build(LIVE_ENTRY_V3, 250_000, 3.5);
+    expect(row.liveEntry).toMatchObject({ entryWindow: LIVE_ENTRY_V3, capturedAt: detected, confirmedAt: now });
+    expect(row.liveEntry?.entryVersion).toBeUndefined();
+    expect((await send(row, now, detected - 1)).sent).toHaveLength(1);
+    expect((await send(legacy(row), now, detected - 1)).sent).toHaveLength(0);
+  });
+
+  it('v3 refuses confirmations over 300 s after capture and expires 300 s after capture', async () => {
+    expect(build(LIVE_ENTRY_V3, 300_001, 4).row.liveEntry).toBeUndefined();
+    const expired = build(LIVE_ENTRY_V3, 200_000, 4, 101_000);
+    expect(expired.row.liveEntry?.entryWindow).toBe(LIVE_ENTRY_V3);
+    expect((await send(expired.row, expired.now, expired.detected - 1)).sent).toHaveLength(0);
+  });
+
+  it('v4 skips the price check until 300 s after capture', async () => {
+    const { now, row, detected } = build(LIVE_ENTRY_V4, 200_000, 3.5);
+    expect(row.liveEntry).toMatchObject({ entryVersion: LIVE_ENTRY_V2, entryWindow: LIVE_ENTRY_V4 });
+    expect((await send(row, now, detected - 1)).sent).toHaveLength(1);
+  });
+
+  it('v4 opens a late confirmation within 3% of the simulated entry; old executors apply v2 (1%) and wait', async () => {
+    const { now, row, detected } = build(LIVE_ENTRY_V4, 600_000, 3.9);
+    expect((await send(row, now, detected - 1)).sent).toHaveLength(1);
+    const old = await send(legacy(row), now, detected - 1);
+    expect(old.sent).toHaveLength(0);
+    expect(old.status.issue).toBe('首仓等待卖一价回到模拟盘入场价 1% 以内');
+  });
+
+  it('v4 waits while the ask is over 3% above the simulated entry (cheaper always passes)', async () => {
+    const above = build(LIVE_ENTRY_V4, 600_000, 3.85);
+    const waiting = await send(above.row, above.now, above.detected - 1);
+    expect(waiting.sent).toHaveLength(0);
+    expect(waiting.status.issue).toBe('首仓等待卖一价回到模拟盘入场价 3% 以内');
+    const cheaper = build(LIVE_ENTRY_V4, 600_000, 5);
+    expect((await send(cheaper.row, cheaper.now, cheaper.detected - 1)).sent).toHaveLength(1);
+  });
+
+  it('v4 expires 300 s after confirmation and 30 minutes after capture', async () => {
+    const stale = build(LIVE_ENTRY_V4, 600_000, 4, 301_000);
+    expect((await send(stale.row, stale.now, stale.detected - 1)).sent).toHaveLength(0);
+    const capped = build(LIVE_ENTRY_V4, 29 * 60_000, 4, 61_000);
+    expect(capped.row.liveEntry?.entryWindow).toBe(LIVE_ENTRY_V4);
+    expect((await send(capped.row, capped.now, capped.detected - 1)).sent).toHaveLength(0);
+    expect(build(LIVE_ENTRY_V4, 30 * 60_000 + 1, 4).row.liveEntry).toBeUndefined();
   });
 });
 

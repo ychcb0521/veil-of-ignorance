@@ -7,7 +7,7 @@ function solution(issue: string) {
   if (issue.includes('接收回执')) return '核对交易机接手和入选时间、页面连接及同账号执行器记录。';
   if (issue.includes('未收到持仓监测检查点')) return '核对入选后的持仓监测计算和检查点送达时间。';
   if (issue.includes('匹配本信号')) return '核对检查点的标的、样本、冻结方案、行情时刻和退出状态。';
-  if (issue.includes('连接中断')) return '核对该信号最后一次同步及连接恢复时间，超过首次捕到后 120 秒即结束。';
+  if (issue.includes('连接中断')) return '核对该信号最后一次同步及连接恢复时间，超过首仓有效期即结束。';
   if (issue.includes('检查点已收到')) return '查看当时已收盘行情是否形成模板认可的止损线。';
   if (issue.includes('-4509')) return '核对首仓前的止损回报。空仓时使用按首仓数量预挂的平多止损，待币安确认后再提交首仓。';
   if (/止损|保护单|交易所保护/.test(issue)) return '核对买后模板的独立止损价、监测检查点和币安保护单回报，确认保护可用后等待下次信号。';
@@ -17,8 +17,8 @@ function solution(issue: string) {
   if (/-2018|-2019|保证金不足|余额不足/.test(issue)) return '核对 U 本位可用保证金和方案冻结的首仓额度。';
   if (/永续合约/.test(issue)) return '核对标的代码以及币安是否有对应的 U 本位永续合约。';
   if (/未成交/.test(issue)) return '查看币安原订单的终态和成交明细；若为 IOC，核对当时卖盘是否在允许价差内。';
-  if (issue.includes('直接入选超过 2 分钟')) return '核对首次捕到、开始处理和直接入选的时间，以及即时交易页面的仓位设置和执行器连接。';
-  if (/超过 2 分钟|过时|时限|已失效/.test(issue)) return '对照捕捞、筛选确认及平仓时间，检查页面与执行器连接，等待新的有效信号。';
+  if (/直接入选超过 \d+ 分钟/.test(issue)) return '核对首次捕到、开始处理和直接入选的时间，以及即时交易页面的仓位设置和执行器连接。';
+  if (/超过 \d+ 分钟|过时|时限|已失效/.test(issue)) return '对照捕捞、筛选确认及平仓时间，检查页面与执行器连接，等待新的有效信号。';
   if (/超时|timeout|网络/i.test(issue)) return '检查本机执行器到币安的网络连接，按原记录核对回报。';
   return '按原订单号或信号时间，核对本机执行器账本和币安订单记录。';
 }
@@ -53,7 +53,7 @@ export function recentMissedEntries(reports: Report[], statuses: UsdtFollowStatu
     const trace = byId.get(report.id)?.entryTrace ?? (admission?.record.sample.source.instantCapture ? {
       capturedAt: admission.record.sample.source.instantCapture.at,
       claimedAt: admission.round.liveClaimedAt, admittedAt: admission.round.liveConfirmedAt,
-      ...(!byId.has(report.id) && report.issue.includes('超过 2 分钟') ? {decidedAt:admission.round.liveConfirmedAt} : {}),
+      ...(!byId.has(report.id) && /超过 \d+ 分钟/.test(report.issue) ? {decidedAt:admission.round.liveConfirmedAt} : {}),
     } : undefined);
     rows.push({ ...report, at: times.get(report.id) ?? trace?.admittedAt, solution: solution(report.issue), trace });
     if (rows.length === 10) break;

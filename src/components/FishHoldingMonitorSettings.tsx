@@ -2,7 +2,7 @@ import { FishSettingsHelp } from './FishSettingsHelp';
 import { isSelectedL0, L0_DBL5, L0_DRAWDOWN } from '@/lib/fish/qualityVeto';
 import { NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
 import { LIVE_ADDITION_V2 } from '@/lib/fish/usdtLiveAddition';
-import { LIVE_ENTRY_V2 } from '@/lib/fish/usdtLiveEntryV2';
+import { isLiveEntryVersion, LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4 } from '@/lib/fish/usdtLiveEntryV2';
 import {FishRunTimeChoices} from './FishRunTimeChoices';
 import {additionExitKeys,additionExitForRound,buildRoundExits} from '@/lib/fish/qualityAddition';
 import {FishQualityHardStopStagesEditor} from './FishQualityHardStopStagesEditor';
@@ -110,12 +110,21 @@ function HoldingMonitorEditor({ ready, plan, draft, setDraft, save, error, allDi
       </div>
       <div className="flex flex-wrap items-center gap-1">
         <label className="flex items-center gap-2 text-xs font-medium">
-          <input type="checkbox" checked={draft.liveEntryVersion===LIVE_ENTRY_V2}
-            onChange={event => setDraft({...draft, liveEntryVersion: event.target.checked ? LIVE_ENTRY_V2 : undefined})}/>
-          币安实盘首仓：从入选确认起算
+          币安实盘首仓有效期
+          <select className="h-7 rounded border bg-background px-1.5 text-xs" aria-label="币安实盘首仓有效期" value={draft.liveEntryVersion ?? ''}
+            onChange={event => setDraft({...draft, liveEntryVersion: isLiveEntryVersion(event.target.value) ? event.target.value : undefined})}>
+            <option value="">捕到起 120 秒（原口径）</option>
+            <option value={LIVE_ENTRY_V2}>入选起 120 秒（v2）</option>
+            <option value={LIVE_ENTRY_V3}>捕到起 300 秒（v3）</option>
+            <option value={LIVE_ENTRY_V4}>入选起 300 秒（v4）</option>
+          </select>
         </label>
         <FishSettingsHelp label="实盘首仓说明"><p>{draft.liveEntryVersion===LIVE_ENTRY_V2
           ? '首仓有效期从入选确认起算 120 秒：捕捞整轮扫描、逐条直接入选或筛选排队造成的延迟不再让实盘错过。首次捕到后超过 120 秒才下单时，卖一价须不高于模拟盘入场价 1%，否则在有效期内继续等待；首次捕到至入选确认超过 30 分钟的信号仍只进模拟盘。需要本机执行端更新到支持此项的版本。'
+          : draft.liveEntryVersion===LIVE_ENTRY_V3
+          ? '首仓有效期从首次捕到起算 300 秒；首次捕到至入选确认超过 300 秒的信号只进模拟盘。需要本机执行端 1049 及以后；旧执行端仍按 120 秒处理。'
+          : draft.liveEntryVersion===LIVE_ENTRY_V4
+          ? '首仓有效期从入选确认起算 300 秒。首次捕到满 300 秒后，卖一价须不高于模拟盘入场价 3%（更便宜照买），否则在有效期内继续等待；从首次捕到起最多等 30 分钟，首次捕到至入选确认超过 30 分钟的信号只进模拟盘。需要本机执行端 1049 及以后；旧执行端仍按 v2 的 120 秒、1% 处理。'
           : '沿用原口径：首次捕到至入选确认须在 120 秒内，否则只进模拟盘，实盘不开首仓。'}</p></FishSettingsHelp>
       </div>
     </section>

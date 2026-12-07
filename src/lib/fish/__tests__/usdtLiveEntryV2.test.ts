@@ -56,3 +56,49 @@ describe('live-entry-v2 rules', () => {
     expect(freezeQualityPlan({ ...base, liveEntryVersion: LIVE_ENTRY_V2 }).frozenVersions?.some(entry => entry.key === 'live-entry')).toBe(true);
   });
 });
+
+// 【用户要求】2026-12-07 放宽首仓有效期：v3/v4 新增，v1/v2 原样。
+describe('live-entry-v3 / v4 rules', () => {
+  it('validates the window field only together with its legacy fallback', async () => {
+    const { LIVE_ENTRY_V3, LIVE_ENTRY_V4 } = await import('../usdtLiveEntry');
+    const base = { admittedAt: 400_000, notional: 100, leverage: 5 };
+    const entry = { version: 1 as const, capturedAt: 150_000, confirmedAt: 400_000, templateId: 't', notional: 100, leverage: 5 };
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, entryWindow: LIVE_ENTRY_V3 } })).toBe(true);
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, capturedAt: 99_999, entryWindow: LIVE_ENTRY_V3 } })).toBe(false);
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, entryWindow: LIVE_ENTRY_V3, entryVersion: LIVE_ENTRY_V2 } })).toBe(false);
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, entryWindow: LIVE_ENTRY_V4 } })).toBe(false);
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, entryWindow: LIVE_ENTRY_V4, entryVersion: LIVE_ENTRY_V2 } })).toBe(true);
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, entryWindow: 'live-entry-v9' as typeof LIVE_ENTRY_V3 } })).toBe(false);
+  });
+
+  it('deadlines and late price limits per version', async () => {
+    const { liveEntryDeadline, liveEntryPriceAllows, LIVE_ENTRY_V3, LIVE_ENTRY_V4 } = await import('../usdtLiveEntry');
+    expect(liveEntryDeadline({ capturedAt: 0, confirmedAt: 50_000 })).toBe(120_000);
+    expect(liveEntryDeadline({ capturedAt: 0, confirmedAt: 50_000, entryVersion: LIVE_ENTRY_V2 })).toBe(170_000);
+    expect(liveEntryDeadline({ capturedAt: 0, confirmedAt: 50_000, entryWindow: LIVE_ENTRY_V3 })).toBe(300_000);
+    expect(liveEntryDeadline({ capturedAt: 0, confirmedAt: 50_000, entryVersion: LIVE_ENTRY_V2, entryWindow: LIVE_ENTRY_V4 })).toBe(350_000);
+    expect(liveEntryDeadline({ capturedAt: 0, confirmedAt: 29 * 60_000, entryVersion: LIVE_ENTRY_V2, entryWindow: LIVE_ENTRY_V4 })).toBe(30 * 60_000);
+    const v4 = { capturedAt: 0, entryVersion: LIVE_ENTRY_V2, entryWindow: LIVE_ENTRY_V4 };
+    expect(liveEntryPriceAllows(v4, 300_000, 9, 4)).toBe(true);
+    expect(liveEntryPriceAllows(v4, 300_001, 4.12, 4)).toBe(true);
+    expect(liveEntryPriceAllows(v4, 300_001, 4.1201, 4)).toBe(false);
+    expect(liveEntryPriceAllows(v4, 300_001, 1, 4)).toBe(true);
+    expect(liveEntryPriceAllows({ capturedAt: 0, entryVersion: LIVE_ENTRY_V2 }, 120_001, 4.1, 4)).toBe(false);
+    expect(liveEntryPriceAllows({ capturedAt: 0, entryWindow: LIVE_ENTRY_V3 }, 999_999, 9, 4)).toBe(true);
+  });
+
+  it('freezes v3/v4 as their own version entries and routers need matching branches', async () => {
+    const { LIVE_ENTRY_V3, LIVE_ENTRY_V4, liveEntryVersionOf } = await import('../usdtLiveEntryV2');
+    const base = makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 3, []);
+    const before = qualityPlanVersions(base);
+    for (const version of [LIVE_ENTRY_V3, LIVE_ENTRY_V4]) {
+      const after = qualityPlanVersions({ ...base, liveEntryVersion: version });
+      expect(after.find(entry => entry.key === 'live-entry')).toMatchObject({ version, part: '币安实盘' });
+      expect(after.filter(entry => entry.key !== 'live-entry')).toEqual(before);
+    }
+    expect(() => qualityPlanVersions({ ...base, liveEntryVersion: 'live-entry-v9' as typeof LIVE_ENTRY_V3 })).toThrow('无法识别');
+    const v3 = { liveEntryVersion: LIVE_ENTRY_V3 } as QualityGroup, v4 = { liveEntryVersion: LIVE_ENTRY_V4 } as QualityGroup;
+    expect(liveEntryVersionOf({ router: { structure: v3, attack: v3 } } as QualityGroup)).toBe(LIVE_ENTRY_V3);
+    expect(liveEntryVersionOf({ router: { structure: v3, attack: v4 } } as QualityGroup)).toBeUndefined();
+  });
+});
