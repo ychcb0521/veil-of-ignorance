@@ -1,4 +1,5 @@
 import type { UsdtEntryTrace, UsdtFollowCampaign, UsdtFollowStatus } from './usdtFollow';
+import { readLiveEntryWebTrace } from './liveEntryWebTrace';
 
 type Report = { id: string; symbol: string; issue: string };
 type MissedEntry = Report & { at?: number; solution: string; trace?: UsdtEntryTrace };
@@ -55,7 +56,10 @@ export function recentMissedEntries(reports: Report[], statuses: UsdtFollowStatu
       claimedAt: admission.round.liveClaimedAt, admittedAt: admission.round.liveConfirmedAt,
       ...(!byId.has(report.id) && /超过 \d+ 分钟/.test(report.issue) ? {decidedAt:admission.round.liveConfirmedAt} : {}),
     } : undefined);
-    rows.push({ ...report, at: times.get(report.id) ?? trace?.admittedAt, solution: solution(report.issue), trace });
+    const web = readLiveEntryWebTrace(admission?.record.id);
+    const merged = web ? { ...trace, webFirstTryAt: web.firstTryAt, webComputedAt: web.computedAt, webTries: web.tries,
+      ...(web.lastReason ? { webReason: web.lastReason } : {}) } : trace;
+    rows.push({ ...report, at: times.get(report.id) ?? trace?.admittedAt, solution: solution(report.issue), trace: merged });
     if (rows.length === 10) break;
   }
   return rows;

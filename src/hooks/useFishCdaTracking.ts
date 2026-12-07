@@ -23,6 +23,7 @@ import type { InstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { rebaseInstantMonitor } from '@/lib/fish/instantMonitorSwitch';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
 import { readOpenInstantPositions, publishInstantCampaigns, saveInstantCampaignInput } from '@/lib/fish/instantCampaignStore';
+import { noteLiveEntryWebTry } from '@/lib/fish/liveEntryWebTrace';
 import { qualityAdditionFills } from '@/lib/fish/qualityAddition';
 import { INSTANT_MANUAL_EXECUTION, INSTANT_MANUAL_MINUTE, applyInstantManualFill, cancelInstantProtection, instantManualTrigger, validateInstantManualLevels, type InstantManualAction, type InstantManualExecution } from '@/lib/fish/instantManualExecution';
 import { readInstantPositionQuote } from '@/lib/fish/instantPositionQuote';
@@ -421,6 +422,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       if (recoverEntry) {
         const opened=(await readOpenInstantPositions(owner)).find(row=>row.recordId===record.id && row.buyAt===record.matchedAt);
         if (!opened) throw Error('等待模拟首仓成交检查点');
+        if (pendingLiveEntry({ record, round })) noteLiveEntryWebTry(record.id, { reason: '首分钟内未算出，改用模拟首仓成交补出检查点（不含箱体止损线）' });
         const entryTime=firstMinute-60000, notional=instantOpeningNotional(opened);
         const seed:QualityResult={key:qualityResultKey(instantMonitorSample(record.sample,opened.buyAt),monitor.plan,0),
           sampleId:record.sample.id,groupId:monitor.plan.id,status:'open',evaluatedAt:entryTime,
@@ -676,6 +678,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
           ...templates.map(async entry => {
             const { record } = entry;
             const target = targetFor(entry);
+            // Diagnostics only: why the first live-entry checkpoint is late (shown in 首仓时间记录).
+            const firstLive = !read(record)?.monitorResult && pendingLiveEntry(entry);
             try {
               const stored = read(record);
               const pending = openingInputs.get(record.id);
@@ -700,9 +704,12 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
                 retry.set(record.id, Date.now() + 5000);
               } else retry.delete(record.id);
               if (result.status === 'open' || result.status === 'closed') await saveTemplate(entry, result, result.endTime!);
+              if (firstLive) noteLiveEntryWebTry(record.id, read(record)?.monitorResult ? { computed: true }
+                : { reason: result.reason || (result.status === 'waiting' ? '持仓监测等待中' : '持仓监测未给出结果（' + result.status + '）') });
               if (errors.delete(record.id)) setError(errors.values().next().value ?? '');
             } catch (cause) {
               if (lifetime.signal.aborted) return;
+              if (firstLive) noteLiveEntryWebTry(record.id, { reason: cause instanceof Error ? cause.message : '持仓监测行情待重试' });
               retry.set(record.id, Date.now() + 5000);
               if (auditControl && cause instanceof Error && /network|fetch|timed? ?out|timeout|socket|econn|网络|断开|超时|HTTP 5\d\d/i.test(cause.message))
                 failedThrough.set(record.id,target);

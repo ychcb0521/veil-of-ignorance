@@ -38,6 +38,11 @@ export interface UsdtEntryTrace {
   stopReceivedAt?: number;
   decidedAt?: number;
   waitingFor?: 'checkpoint' | 'invalid-checkpoint' | 'line' | 'connection';
+  /** 网页侧本机记录（liveEntryWebTrace），执行器不读写。 */
+  webFirstTryAt?: number;
+  webComputedAt?: number;
+  webTries?: number;
+  webReason?: string;
 }
 export interface UsdtFollowStatus {
   entryTrace?: UsdtEntryTrace;
