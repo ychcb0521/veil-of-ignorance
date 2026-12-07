@@ -24,6 +24,8 @@ import type { QualityMirrorFill } from './qualityMirror';
 import { hasQualityCampaign } from './qualityCampaignArchive';
 import { INSTANT_MANUAL_EXECUTION, type InstantManualExecution } from './instantManualExecution';
 import { projectInstantManualFills, valueInstantManualFills } from './instantManualCampaign';
+import { applyInstantCosts, instantCostFills, instantCosts, validInstantCostModel, validInstantFundingRecord, type InstantCostModel, type InstantFundingRecord } from './instantCosts';
+import { cachedInstantFunding } from './instantFunding';
 
 export { INSTANT_POSITION };
 const LEGACY_POSITION = { marginUsdt: 100, leverage: 5 } as const;
@@ -46,7 +48,8 @@ export interface InstantPositionInput {
 }
 
 export type InstantCampaignInput = InstantPositionInput & { sell: ScreenedCdaTrigger; opened?: InstantPositionFill; monitorResult?: QualityResult };
-export type InstantPositionFill = InstantPositionInput & { entryPrice: number; marginUsdt: number; leverage: number };
+/** costs：开仓时冻结的手续费口径（instant-cost-v1 起）；没有它的旧仓位按毛盈亏口径。 */
+export type InstantPositionFill = InstantPositionInput & { entryPrice: number; marginUsdt: number; leverage: number; costs?: InstantCostModel };
 
 interface InstantCampaignExecution extends InstantCampaignInput {
   entryPrice: number;
@@ -55,6 +58,8 @@ interface InstantCampaignExecution extends InstantCampaignInput {
   drawdown: number | null;
   staticDrawdown: number | null;
   recordedAt: number;
+  /** 平仓时冻结的资金费结算记录（仅 instant-cost-v1 仓位）。 */
+  funding?: InstantFundingRecord;
 }
 
 type SizedInstantCampaignSnapshot = InstantCampaignExecution & { version: 2; marginUsdt: number; leverage: number };
@@ -251,24 +256,45 @@ function withInstantCampaignTiming(data: QualityCampaignData, sale: InstantCampa
 export function buildSettlingInstantCampaignData(owner: string, position: InstantPositionFill, sale: InstantCampaignInput): QualityCampaignData | undefined {
   const { sell, monitorResult } = sale;
   let data: QualityCampaignData;
+  let exitPrice: number | undefined;
   if (sell.manual && validScreenedSale(sell)) {
-    data = buildOpenInstantCampaignData(owner, position, monitorResult, sell.mirror, sell.at, sell.manual);
+    data = buildGrossOpenInstantCampaignData(owner, position, monitorResult, sell.mirror, sell.at, sell.manual);
     data.campaign.comparison!.instant!.sellEvidence = sell.evidence;
   } else if (position.monitor && monitorResult && validInstantMonitorClose(sale)) {
+    exitPrice = monitorResult.endPrice;
     data = buildTemplateInstantCampaignData(owner, position, monitorResult, { sell, recordedAt: monitorResult.evaluatedAt,
       drawdown: qualityDrawdownPct(monitorResult, 'dynamic'), staticDrawdown: qualityDrawdownPct(monitorResult, 'static') });
   } else if (!position.monitor && validScreenedSale(sell) && sell.closePrice != null && sell.at > position.buyAt) {
+    exitPrice = sell.closePrice;
     data = buildDefaultInstantCampaignData(owner, position, { sell, exitPrice: sell.closePrice, mirror: sell.mirror,
       recordedAt: sell.at, valuedAt: sell.at, peakPct: null, drawdown: null, staticDrawdown: null });
   } else return;
   data.campaign.comparison!.instant!.settlementPending = true;
+  const model = instantCostModelOf(position);
+  if (model) data = withInstantCosts(data, position, model, { monitor: monitorResult, mirror: sell.mirror, manual: sell.manual,
+    exit: !sell.manual && exitPrice ? { at: sell.at, price: exitPrice } : undefined,
+    funding: cachedInstantFunding(position.source, position.buyAt, sell.at), through: sell.at });
   return withInstantCampaignTiming(data, sale);
 }
 
+/** 未平仓战役（含手续费与资金费估算）。资金费取本机缓存的币安结算记录，没有缓存时标为待读取。 */
 export function buildOpenInstantCampaignData(owner: string, position: InstantPositionFill, monitor?: QualityResult, mirror?: QualityMirrorFill, through?: number, manual?: InstantManualExecution): QualityCampaignData {
+  const data = buildGrossOpenInstantCampaignData(owner, position, monitor, mirror, through, manual);
+  const model = instantCostModelOf(position);
+  if (!model) return data;
+  const valuation = instantPositionValuation(position, monitor, mirror);
+  const valuedAt = openValuedAt(position, monitor, valuation.mirror, through, manual);
+  return withInstantCosts(data, position, model, { monitor, mirror: valuation.mirror, manual,
+    funding: cachedInstantFunding(position.source, position.buyAt, valuedAt), through: valuedAt });
+}
+
+const openValuedAt = (position: InstantPositionFill, monitor?: QualityResult, mirror?: QualityMirrorFill, through?: number, manual?: InstantManualExecution) =>
+  Math.max(position.buyAt, monitor?.endTime ?? 0, through ?? 0, mirror?.at ?? 0, manual?.fills.at(-1)?.at ?? 0);
+
+function buildGrossOpenInstantCampaignData(owner: string, position: InstantPositionFill, monitor?: QualityResult, mirror?: QualityMirrorFill, through?: number, manual?: InstantManualExecution): QualityCampaignData {
   const { recordId, buyAt } = position;
   const valuation = instantPositionValuation(position, monitor, mirror);
-  const valuedAt = Math.max(buyAt, monitor?.endTime ?? 0, through ?? 0, valuation.mirror?.at ?? 0, manual?.fills.at(-1)?.at ?? 0);
+  const valuedAt = openValuedAt(position, monitor, valuation.mirror, through, manual);
   const result: QualityResult = {
     key: recordId, sampleId: recordId, groupId: position.monitor?.plan.id ?? PRICE_VERSION, evaluatedAt: valuedAt,
     ...monitor,
@@ -293,10 +319,40 @@ export function sizedInstantPosition(position: InstantPositionFill | InstantCamp
   return 'marginUsdt' in position ? position : { ...position, ...LEGACY_POSITION };
 }
 
+/** 开仓冻结的成本口径：新仓位写在 opened 上，结算快照也可能带在顶层。 */
+export function instantCostModelOf(position: { costs?: unknown; opened?: { costs?: unknown } }): InstantCostModel | undefined {
+  const model = position.costs ?? position.opened?.costs;
+  return validInstantCostModel(model) ? model : undefined;
+}
+
+/** 按 instant-cost-v1 扣除手续费与资金费；没有冻结口径的旧仓位原样返回。 */
+function withInstantCosts(data: QualityCampaignData, position: InstantPositionFill, model: InstantCostModel | undefined, args: {
+  monitor?: QualityResult; mirror?: QualityMirrorFill; manual?: InstantManualExecution; exit?: { at: number; price: number };
+  funding?: InstantFundingRecord; through: number;
+}): QualityCampaignData {
+  if (!model) return data;
+  const entryPrice = args.monitor?.entryPrice ?? position.entryPrice;
+  const entryAt = args.monitor?.entryTime ?? position.buyAt;
+  const notional = data.campaign.initial_main_size_usdt ?? instantOpeningNotional(position);
+  const fills = instantCostFills({ notional, entryPrice, entryAt, monitor: args.monitor, mirror: args.mirror, manual: args.manual, exit: args.exit });
+  const costs = instantCosts(model, fills, args.funding, args.through);
+  return applyInstantCosts(data, costs, (total, closedAt) => campaignStatusFromRealizedPnl({ settled: true, total }, closedAt));
+}
+
 export function buildInstantCampaignData(owner: string, frozen: InstantCampaignSnapshot): QualityCampaignData {
+  const model = instantCostModelOf(frozen);
+  const gross = buildGrossInstantCampaignData(owner, frozen);
+  if (!model) return gross;
+  const position = sizedInstantPosition(frozen);
+  return withInstantCosts(gross, position, model, { monitor: frozen.monitorResult, mirror: frozen.sell.mirror, manual: frozen.sell.manual,
+    exit: frozen.sell.manual ? undefined : { at: frozen.sell.at, price: frozen.exitPrice },
+    funding: validInstantFundingRecord(frozen.funding) ? frozen.funding : undefined, through: frozen.sell.at });
+}
+
+function buildGrossInstantCampaignData(owner: string, frozen: InstantCampaignSnapshot): QualityCampaignData {
   const position = sizedInstantPosition(frozen);
   if (frozen.sell.manual) {
-    const data = buildOpenInstantCampaignData(owner, position, frozen.monitorResult, frozen.sell.mirror, frozen.sell.at, frozen.sell.manual);
+    const data = buildGrossOpenInstantCampaignData(owner, position, frozen.monitorResult, frozen.sell.mirror, frozen.sell.at, frozen.sell.manual);
     const comparison = data.campaign.comparison!;
     Object.assign(comparison.instant!, { sellEvidence: frozen.sell.evidence, drawdown: frozen.drawdown, staticDrawdown: frozen.staticDrawdown });
     comparison.holdingMetrics!.peakPct = frozen.peakPct;

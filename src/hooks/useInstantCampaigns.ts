@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { instantCampaignInput, instantPositionInput, type InstantPositionFill, type InstantPositionInput, type InstantCampaignInput, type InstantCampaignSnapshot } from '@/lib/fish/instantCampaign';
+import { instantCampaignInput, instantCostModelOf, instantPositionInput, type InstantPositionFill, type InstantPositionInput, type InstantCampaignInput, type InstantCampaignSnapshot } from '@/lib/fish/instantCampaign';
 import { readInstantPositionLedger, reconcileOpenInstantPositions, type InstantPositionClose, readPendingInstantCampaignJobs, saveInstantCampaignInput, saveInstantPosition, saveInstantCampaignSnapshot, subscribeInstantCampaigns, syncInstantCampaign } from '@/lib/fish/instantCampaignStore';
 import { buildPageInstantCampaign, openPageInstantPosition } from './useFish';
 import type { FishCdaTracking } from './useFishCdaTracking';
+import { instantCostModel, readInstantFeeRates } from '@/lib/fish/instantCosts';
+import { loadInstantFunding, refreshInstantFunding } from '@/lib/fish/instantFunding';
 
 function campaignIssueDetail(error: unknown): string {
   if (!(error instanceof Error)) return '';
@@ -43,6 +45,16 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
       finally { reconciling = false; }
     };
     void reconcile();
+    // 未平仓计费模拟仓：每 10 分钟补读资金费结算（缓存足够新时不请求币安）。
+    const fund = () => {
+      if (!navigator.onLine) return;
+      void readInstantPositionLedger(owner).then(({ positions }) => {
+        const costed = positions.filter(position => instantCostModelOf(position));
+        if (costed.length) return refreshInstantFunding(costed, lifetime.signal);
+      }).then(() => { if (alive) refresh(); }).catch(() => undefined);
+    };
+    fund();
+    const fundingTimer = window.setInterval(fund, 10 * 60_000);
     const timer = window.setInterval(reconcile, 60_000);
     window.addEventListener('online', reconcile);
     window.addEventListener('focus', reconcile);
@@ -50,6 +62,7 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
       alive = false;
       lifetime.abort();
       window.clearInterval(timer);
+      window.clearInterval(fundingTimer);
       window.removeEventListener('online', reconcile);
       window.removeEventListener('focus', reconcile);
       unsubscribe();
@@ -121,13 +134,18 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
         try {
           if (!('sell' in job.input)) {
             if (!autoPositions || job.opened) continue;
-            const opened = await openPageInstantPosition(job.input, signal);
+            // instant-cost-v1：开仓那一刻冻结费率，之后改费率只影响新开的仓。
+            const opened = { ...await openPageInstantPosition(job.input, signal), costs: instantCostModel(readInstantFeeRates()) };
             if (!signal.aborted) await saveInstantPosition(owner, job.input, opened);
             retries.delete(job.input.id);
             continue;
           }
           if (!snapshot) {
             const frozen = await buildPageInstantCampaign({ ...job.input, opened: job.opened }, signal);
+            if (signal.aborted) return;
+            // 计费仓位平仓时冻结币安资金费结算记录；读取失败按原有节奏 30 秒后重试，不生成缺资金费的快照。
+            if (instantCostModelOf(frozen) && !frozen.funding)
+              frozen.funding = await loadInstantFunding(frozen.source, frozen.buyAt, frozen.sell.at, signal);
             if (signal.aborted) return;
             snapshot = await saveInstantCampaignSnapshot(owner, frozen);
           }

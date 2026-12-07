@@ -419,6 +419,8 @@ export interface TradeCampaign {
       marginUsdt: number;
       initialStaticStopPct?: number;
       openPosition?: { buyAt: number; quantity: number; cost: number; realizedPnl: number };
+      /** 即时模拟仓的手续费与资金费（instant-cost-v1 起）；旧仓位没有此字段，按毛盈亏口径。 */
+      costs?: import('@/lib/fish/instantCosts').InstantCosts;
       settlementPending?: true;
       timing?: { observedAt?: number; marketThrough?: number; archivedAt?: number };
       drawdown: number | null;
