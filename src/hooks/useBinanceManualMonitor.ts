@@ -1,4 +1,5 @@
 import { saveUsdtMonitorReceipt } from '@/lib/fish/usdtLiveCampaignStore';
+import { groupSymbolIssues } from '@/lib/fish/groupSymbolIssues';
 import { watchMinuteBoundary } from '@/lib/fish/instantMinuteStream';
 import { deviceRole } from '@/lib/fish/deviceRoles';
 import { findUsdtCampaignFollow } from '@/lib/fish/usdtLiveCampaign';
@@ -91,7 +92,7 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
         let state = await readManualMonitor(signal);
         if (signal.aborted) return;
         hasManaged = !!state.positions.length;
-        const issues: string[] = [];
+        const issues: { symbol: string; text: string }[] = [];
         for (const { position, status } of state.positions) {
           if (signal.aborted) return;
           if (position.pending || status.state !== 'tracking') continue;
@@ -117,7 +118,7 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
             }
             if (result.status !== 'waiting' && (result.endTime ?? 0) >= end - MANAGED_MINUTE) evaluated.set(evaluationKey, {revision:position.revision,end});
           } catch (error) {
-            issues.push(position.anchor.symbol + ' · ' + (error instanceof Error ? error.message : '持仓策略等待数据'));
+            issues.push({ symbol: position.anchor.symbol, text: error instanceof Error ? error.message : '持仓策略等待数据' });
           }
         }
         const {live, since, paused, authorized, settings, statuses} = input.current;
@@ -134,12 +135,12 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
             try { await select(anchor, true, undefined, true, signal); adopted = true; retryAt.delete(id); }
             catch (error) {
               retryAt.set(id, Date.now() + 30_000);
-              issues.push(position.symbol + ' · ' + (error instanceof Error ? error.message : '自动添加监测待重试'));
+              issues.push({ symbol: position.symbol, text: error instanceof Error ? error.message : '自动添加监测待重试' });
             }
           }
           if (adopted && !signal.aborted) state = await readManualMonitor(signal);
         }
-        if (!signal.aborted) setView({ owner, positions: state.positions, mappingOnly:state.mappingOnly, issue: issues.join('；') || undefined });
+        if (!signal.aborted) setView({ owner, positions: state.positions, mappingOnly:state.mappingOnly, issue: groupSymbolIssues(issues) });
       } catch (error) {
         if (!signal.aborted) setView(previous => ({ owner, positions: previous?.owner === owner ? previous.positions : [], mappingOnly:previous?.owner === owner ? previous.mappingOnly : undefined,
           issue: error instanceof Error ? error.message : '手动仓位等待同步' }));
