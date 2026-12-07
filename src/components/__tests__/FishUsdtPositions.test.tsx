@@ -32,7 +32,7 @@ it('shows floating P&L separately and labels only ledger-confirmed Binance mirro
   const status = {market:position.symbol,executions:[entry,exit]};
   const rows = (statuses:unknown[]) => <UsdtPositionRows live={live as never} followStatuses={statuses as never}/>;
   const view = render(rows([status]));
-  expect(screen.getByText(/^余仓浮动盈亏/)).toHaveTextContent('+0.00888 USDT');
+  expect(screen.getByText(/^余仓浮动盈亏/)).toHaveTextContent('+0.01 USDT');
   expect(screen.getByText('镜像减仓已实现 +2.5 USDT（手续费前）')).toBeInTheDocument();
   expect(screen.getByTitle('镜像减仓已成交')).toHaveTextContent('已镜像');
   fireEvent.click(screen.getByText(position.symbol));
@@ -165,4 +165,33 @@ it('switches the position list and its controls together with the trading desk',
   expect(screen.queryByTestId('instant-position')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '查看盘面' }));
   expect(open).toHaveBeenCalledWith('BEATUSDT', 'BEATUSDT:LONG');
+});
+
+// 【用户要求】2026-12-07 持仓列表表头在上、各列对齐、表头可排序；名义仓位与浮动盈亏两位小数。
+it('lists live positions under one sortable header with two-decimal notional and P&L', () => {
+  const rows = [
+    { ...position, symbol: 'MMTUSDT', quantity: '5752', markPrice: '0.10464600', unrealizedPnl: '12.38837' },
+    { ...position, symbol: 'MORPHOUSDT', quantity: '300', markPrice: '1.81618260', unrealizedPnl: '3.9977146' },
+    { ...position, symbol: 'PONSUSDT', quantity: '1000', markPrice: '0.536978', unrealizedPnl: '-4.348' },
+  ];
+  render(<UsdtPositionRows live={{ snapshot: { observedAt: at, positions: rows }, histories: new Map() } as never}/>);
+  const order = () => screen.getAllByText(/^(MMT|MORPHO|PONS)USDT$/).map(node => node.textContent);
+  expect(screen.getAllByRole('columnheader').map(cell => cell.textContent))
+    .toEqual(['合约', '名义仓位', '浮动盈亏', '镜像', '加仓', '几何仓位 M', '盈亏比 b', '开仓', '状态']);
+  expect(screen.getByText('+12.39')).toBeVisible();
+  expect(screen.getByText('-4.35')).toBeVisible();
+  expect(screen.getByTitle('名义仓位 601.92 USDT')).toHaveTextContent('601.92');
+  expect(order()).toEqual(['MMTUSDT', 'MORPHOUSDT', 'PONSUSDT']);
+  const header = (name: string) => screen.getByRole('button', { name });
+  fireEvent.click(header('浮动盈亏'));
+  expect(screen.getByRole('columnheader', { name: '浮动盈亏' })).toHaveAttribute('aria-sort', 'descending');
+  expect(order()).toEqual(['MMTUSDT', 'MORPHOUSDT', 'PONSUSDT']);
+  fireEvent.click(header('浮动盈亏'));
+  expect(order()).toEqual(['PONSUSDT', 'MORPHOUSDT', 'MMTUSDT']);
+  fireEvent.click(header('名义仓位'));
+  expect(order()).toEqual(['MMTUSDT', 'MORPHOUSDT', 'PONSUSDT']);
+  fireEvent.click(header('合约'));
+  expect(screen.getByRole('columnheader', { name: '合约' })).toHaveAttribute('aria-sort', 'ascending');
+  fireEvent.click(header('合约'));
+  expect(order()).toEqual(['PONSUSDT', 'MORPHOUSDT', 'MMTUSDT']);
 });
