@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import { type InstantMonitorPlanChoice, INSTANT_TEMPLATE_MONITOR, type InstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { instantMonitorSwitchIssue } from '@/lib/fish/instantMonitorSwitch';
-import { assessUsdtLiveCompatibility } from '@/lib/fish/usdtLiveCompatibility';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { toast } from 'sonner';
 
@@ -26,7 +25,6 @@ export function InstantMonitorSwitchDialog({ target, templates, close }: {
   const [error, setError] = useState('');
   const choices = templates.filter(template => (target.allowCurrent || template.id !== target.current.templateId) && !instantMonitorSwitchIssue(template));
   const selected = choices.find(template => template.id === id);
-  const liveCompat = (target.live || target.followed) && selected ? assessUsdtLiveCompatibility(selected.plan) : undefined;
   const { current } = target;
   const currentName = (current.plan && names?.forMonitor(current.plan, current.templateId)?.name) ?? current.name;
   const submit = async () => {
@@ -59,11 +57,6 @@ export function InstantMonitorSwitchDialog({ target, templates, close }: {
         <p className="text-xs text-muted-foreground">{target.followed
           ? '新方案从下一根完整的 1 分钟 K 线开始，以币安实际余仓数量和成本均价作为首仓，接续原加仓次数。'
           : '新方案从下一根完整的 1 分钟 K 线开始判断，并接续这笔持仓的已成交数量与加仓次数。'}</p>
-        {liveCompat && liveCompat.warnings.length > 0 && (
-          <div role="status" className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-xs text-amber-200">
-            {liveCompat.warnings.map((warning, index) => <p key={index}>币安实盘提示：{warning}</p>)}
-          </div>
-        )}
         {error && <p role="alert" className="text-destructive">{error}</p>}
       </div>
       <DialogFooter>

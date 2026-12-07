@@ -7,6 +7,9 @@ import {emptyPreEntryLibrary} from '@/lib/fish/preEntryMonitor';
 import {TooltipProvider} from '../ui/tooltip';
 import {InstantPositionsContext} from '@/contexts/FishQualityContext';
 import type {ComponentProps} from 'react';
+import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
+import {freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
+import {STATIC_DRAWDOWN_SELL_CHOICE} from '@/lib/fish/qualityStaticDrawdownSell';
 
 afterEach(cleanup);
 const setup = (overrides: Partial<FishQualityState>) => ({
@@ -144,3 +147,13 @@ it('从实盘面板右上角打开未触发表，面板打开时也更新', () =
   fireEvent.click(screen.getByRole('button',{name:'返回币安实盘设置'}));
   expect(screen.getByRole('button',{name:'最近未触发实盘'})).toBeVisible();
 });
+
+it('研究区未载完时，即时交易的持仓监测条件仍可编辑保存，且不显示执行端版本黄色提示', () => {
+  const plan = freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'saved-plan'));
+  const instantMonitor = {restoreStatus:'ready', settings:{templateId:'t1', name:'监测', plan}, save:vi.fn(), pendingCloud:false} as never;
+  render(view(setup({ready:false, instantPreferenceStatus:'ready', instantMonitor})));
+  openAfter();
+  expect(screen.queryByText(/须本机执行端更新/)).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'编辑持仓监测条件'}));
+  expect(screen.getByRole('button',{name:/保存到「/})).toBeEnabled();
+}, 30000);
