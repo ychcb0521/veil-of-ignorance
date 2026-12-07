@@ -42,6 +42,7 @@ import type { TradeRecord } from "@/types/trading";
 import { registerCustomIndicators, CUSTOM_INDICATOR_MAP, INDICATOR_COMPANIONS, visibleIndicatorCompanions, customIndicatorPane, indicatorCalcParams } from "@/lib/customIndicators";
 import { researchIndicatorForKc, migrateResearchIndicators, invalidateResearchChartData, inheritForwardResearchChartData } from "@/lib/researchIndicators";
 import { configureResearchPaneAxis } from "@/lib/researchIndicatorAxes";
+import { fitCandleAxisToPrice } from "@/lib/candleAxisFit";
 import { subscribeResearchHistory } from "@/lib/researchChartHistory";
 import { subscribeBtcReference } from "@/lib/btcReference";
 import { cacheChartDateFormatter } from "@/lib/chartDateCache";
@@ -1005,6 +1006,8 @@ function CandlestickChartComponent({
     }
 
     chartRef.current = chart;
+    // 主图价格轴只按 K 线自适应：远离价格的指标线（防守线、固定上轨等）不再把 K 线压扁。
+    fitCandleAxisToPrice(chart);
 
     // KlineCharts v9 attaches pointer listeners lazily. Synchronize its pane
     // bounds before the first real hit and repair the stationary-pointer case.
