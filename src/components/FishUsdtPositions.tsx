@@ -9,6 +9,7 @@ import { manualPositionAnchor, type useBinanceManualMonitor } from '@/hooks/useB
 import { formatUTC8 } from '@/lib/timeFormat';
 import { usdtAmountText, usdtMirrorKey, usdtMirrorRevision, usdtPositionDecimal, usdtPositionQuantityUnit, usdtPositionValue, usdtSettlementAsset, type UsdtMirrorHistory, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
 import { fishSubHeading } from './FishSection';
+import { ExecutorWatchdogPanel } from './ExecutorWatchdogPanel';
 import { binanceManualId } from '@/lib/fish/binanceManualMonitor';
 import type { InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
 import { InstantMonitorSwitchDialog, type InstantMonitorSwitchTarget } from './InstantMonitorSwitchDialog';
@@ -244,6 +245,7 @@ export function FishUsdtPositions({follow,live,monitorTemplates}:{follow:Follow;
         <>
           <UsdtPositionRows live={live} monitorTemplates={monitorTemplates} followStatuses={follow.statuses}/>
           {!follow.campaignMirror && <p className="px-2 pb-1 text-[10px] text-muted-foreground">更新本机执行端后可同步实盘战役。</p>}
+          <ExecutorWatchdogPanel follow={follow}/>
         </> :
         <p role="status" className="px-2 pb-2 text-[10px] text-muted-foreground">{follow.connected?'请更新 Windows 本机执行端，再同步持仓。':follow.issue||'请先连接本机 U 本位执行端。'}</p>)}
     </div>

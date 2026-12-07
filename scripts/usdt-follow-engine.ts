@@ -101,6 +101,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   let frozen = false;
   let finishTick: (() => void) | undefined;
   let rerun = false;
+  // executor-watchdog-v1: the last time Binance refused a signed request (bad key, IP whitelist, permissions).
+  let authFailure: { at: number; text: string } | undefined;
   let lastContactAt = 0;
   let accepting = !store.paused();
   let entryAfter = startedAt;
@@ -1723,6 +1725,12 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     pauseNewOrders: () => { store.setPaused(true); accepting = false; },
     resumeNewOrders: (now = Date.now()) => { if (frozen) throw Error('交接冻结尚未解除'); store.setPaused(false); entryAfter = now; accepting = true; },
     get entryAfter() { return entryAfter; },
+    /** executor-watchdog-v1: what the watchdog checks, without touching any ledger. */
+    watchdogRows: () => [...rows.values()].filter(row => row.status.state !== 'closed' && row.status.state !== 'ignored').map(row => ({
+      id: row.campaign.id, symbol: row.status.market ?? row.campaign.source.symbol, held: (row.status.quantity ?? 0) > 0,
+      blocked: row.status.state === 'blocked', issue: row.status.issue,
+      stopUnconfirmed: !!row.nativeStop && !row.nativeStop.exitAt && !row.nativeStop.confirmed })),
+    get authFailure() { return authFailure; },
     get paused() { return !accepting; },
     statuses: () => [...rows.values(), ...mappingOnly.values()].map(row => row.campaign.liveEntry && (!row.managed || row.managed.followBasis)
       ? { ...row.status, followMonitorTemplateId: row.managed?.monitor.templateId ?? row.campaign.liveEntry.templateId,
@@ -1761,6 +1769,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
           lastStepAt.set(row.campaign.id,Date.now());
           try { await retireGuards(row); await step(row, now); stepFailures.delete(row.campaign.id); }
           catch (error) {
+            if (error instanceof UsdtApiError && (error.status === 401 || [-2014, -2015, -1022].includes(error.code ?? 0)))
+              authFailure = { at: Date.now(), text: error.code === -2015 ? 'API Key、IP 白名单或权限不符（-2015）'
+                : error.code === -2014 ? 'API Key 格式无效（-2014）' : error.code === -1022 ? '签名无效（-1022）' : 'HTTP 401' };
             if (row !== rows.get(row.campaign.id)) continue;
             if (row.status.state !== 'closed' && row.status.state !== 'ignored') row.status.state = 'blocked';
             row.status.issue = error instanceof Error ? error.message : '币安同步暂不可用';

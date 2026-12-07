@@ -16,6 +16,8 @@ import { mkdirSync, openSync, closeSync, unlinkSync, writeFileSync, readFileSync
 import { createUsdtExchange, createUsdtRequest } from './usdt-exchange.ts';
 import { openUsdtFollowStore } from './usdt-follow-store.ts';
 import { createUsdtFollower } from './usdt-follow-engine.ts';
+import { createExecutorWatchdog, validWatchdogConfig, WATCHDOG_BEAT_MS, type WatchdogConfig } from './usdt-watchdog.ts';
+import { BUILD_STAMP } from '../src/lib/buildStamp.ts';
 import type { UsdtFollowCampaign } from '../src/lib/fish/usdtFollow.ts';
 import { binanceManualId, type BinanceManualAnchor, type BinanceManualDecision } from '../src/lib/fish/binanceManualMonitor.ts';
 import type { InstantMonitorSettings } from '../src/lib/fish/instantMonitorSettings.ts';
@@ -174,6 +176,14 @@ export function serveUsdtFollower({
       throw Error('该合约存在策略跟随的仓位或待核对委托，请先处理原仓位');
     await controls.beforeOpening(symbol);
   }, managedClock);
+  // executor-watchdog-v1: every paired page request counts as page contact; the watchdog reports a silent page with open positions.
+  let lastPageAt = 0;
+  const watchdog = createExecutorWatchdog({
+    read: () => store.local<WatchdogConfig>('executor-watchdog') ?? undefined,
+    write: config => store.setLocal('executor-watchdog', config ?? null),
+    input: () => ({ rows: follower.watchdogRows(), lastPageAt, startedAt, authFailure: follower.authFailure }),
+    build: BUILD_STAMP,
+  });
   const manualMonitorFrom = store.local<number>('manual-monitor-default-from') ?? startedAt;
   if (readManaged && !store.local('manual-monitor-default-from')) store.setLocal('manual-monitor-default-from', manualMonitorFrom);
   void handoff?.begin(follower);
@@ -184,12 +194,17 @@ export function serveUsdtFollower({
   const simAudit = handoff && managedClock && createSimulatedExitAudit(store, () => handoff.describe().authorized,
     simIdle, (watch, through, signal) => auditSimulatedPosition(watch, through, signal, evaluateNativeExit), managedClock);
   const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
-    ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
+    ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', watchdog: watchdog.describe(), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, manualMonitorFrom, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),
     ...(desk ? { orderDesk: 1 } : {}), ...(handoff ? { handoff: handoff.describe() } : {}) });
   const server = pairedServer(owner, token, allowedOrigin, async (content, req, res) => {
+      lastPageAt = Date.now();
+      if (content.command === 'watchdog-config' && req.url === USDT_EXECUTION_PATH) {
+        watchdog.configure(content.config === null ? undefined : validWatchdogConfig(content.config, owner));
+        return json(res, 200, { watchdog: watchdog.describe() });
+      }
       if (content.command?.startsWith('handoff-') && content.command !== 'handoff-monitor-state' ||
           ['position-control','desk-open','desk-close','manual-monitor-adopt','manual-monitor-switch','follow-monitor-switch','pause'].includes(content.command) ||
           content.command === 'manual-monitor-update' && content.decision) { audit?.interrupt(); simAudit?.interrupt(); }
@@ -328,6 +343,7 @@ export function serveUsdtFollower({
       void follower.tick();
   });
   let nextCleanup = 0;
+  const beats = setInterval(() => void watchdog.beat(), WATCHDOG_BEAT_MS);
   const timer = setInterval(() => {
     if (controls && Date.now() >= nextCleanup) {
       nextCleanup = Date.now() + 10_000;
@@ -340,7 +356,7 @@ export function serveUsdtFollower({
       try { writeFileSync(statusFile, JSON.stringify(snapshot()), { mode: 0o600 }); } catch { /* API still has authoritative state. */ }
     }
   }, 1000);
-  server.once('close', () => { clearInterval(timer); audit?.stop(); simAudit?.interrupt(); });
+  server.once('close', () => { clearInterval(timer); clearInterval(beats); audit?.stop(); simAudit?.interrupt(); });
   server.listen(port, '127.0.0.1');
   return Object.assign(server, { follower });
 }

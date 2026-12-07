@@ -1,0 +1,98 @@
+/**
+ * executor-watchdog-v1（2026-12-07 用户选择方案 B）：本机执行端每分钟自查，并把结果作为心跳写进自家 Supabase。
+ * 云端（pg_cron）超过 3 分钟收不到心跳、或心跳里有异常，就经 Resend 直接发邮件，不依赖网页或这台电脑。
+ *
+ * 自查项（文字保持稳定、不含时长，云端据此判断异常是否变化，避免每分钟重发）：
+ * - 持仓的交易所止损超过 2 分钟未确认；
+ * - 持仓处于「等人工」（blocked）超过 5 分钟；
+ * - 网页超过 3 分钟没有联系，而手上有持仓（收盘确认类退出、加仓暂停）；
+ * - 币安拒绝签名请求（API Key 失效、IP 白名单不符、权限不足）。
+ *
+ * 只上报，不下单、不撤单、不改任何交易状态。令牌只存在执行端本机库，云端只存它的 SHA-256。
+ */
+export const EXECUTOR_WATCHDOG_VERSION = 'executor-watchdog-v1';
+export const WATCHDOG_BEAT_MS = 60_000;
+const stopGraceMs = 2 * 60_000;
+const blockedGraceMs = 5 * 60_000;
+const pageGraceMs = 3 * 60_000;
+const authGraceMs = 5 * 60_000;
+
+export interface WatchdogConfig { url: string; key: string; owner: string; token: string }
+export interface WatchdogRow { id: string; symbol: string; held: boolean; blocked: boolean; issue?: string; stopUnconfirmed: boolean }
+export interface WatchdogIncident { kind: 'stop' | 'blocked' | 'page' | 'auth'; text: string; since: number }
+export interface WatchdogInput { now: number; rows: WatchdogRow[]; lastPageAt: number; startedAt: number; authFailure?: { at: number; text: string } }
+
+export function validWatchdogConfig(value: unknown, owner: string): WatchdogConfig {
+  const v = value as Partial<WatchdogConfig> | null;
+  if (!v || typeof v !== 'object') throw Error('看门狗配置无效');
+  if (typeof v.url !== 'string' || !/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(v.url)) throw Error('看门狗云端地址无效');
+  if (typeof v.key !== 'string' || !/^[A-Za-z0-9._-]{20,1000}$/.test(v.key)) throw Error('看门狗公开密钥无效');
+  if (v.owner !== owner) throw Error('看门狗账号与执行端不一致');
+  if (typeof v.token !== 'string' || !/^[0-9a-f]{64}$/.test(v.token)) throw Error('看门狗令牌无效');
+  return { url: v.url, key: v.key, owner: v.owner, token: v.token };
+}
+
+/** Incidents for one beat. `since` remembers when each condition was first seen, so short blips are not reported. */
+export function watchdogIncidents(input: WatchdogInput, since: Map<string, number>): WatchdogIncident[] {
+  const { now } = input;
+  const seen = new Set<string>();
+  const incidents: WatchdogIncident[] = [];
+  const track = (key: string, grace: number, kind: WatchdogIncident['kind'], text: string, from = now) => {
+    seen.add(key);
+    const first = since.get(key) ?? from;
+    since.set(key, first);
+    if (now - first >= grace) incidents.push({ kind, text, since: first });
+  };
+  for (const row of input.rows) {
+    if (row.held && row.stopUnconfirmed) track('stop:' + row.id, stopGraceMs, 'stop', row.symbol + ' 持仓的交易所止损未确认');
+    if (row.blocked) track('blocked:' + row.id, blockedGraceMs, 'blocked', row.symbol + ' 等待人工处理'
+      + (row.issue ? '：' + row.issue.replace(/\d{2}:\d{2}:\d{2}/g, '').replace(/第 \d+ 次/g, '').slice(0, 120) : ''));
+  }
+  const held = input.rows.filter(row => row.held).length;
+  const pageSince = Math.max(input.lastPageAt, input.startedAt);
+  if (held && now - pageSince >= pageGraceMs)
+    incidents.push({ kind: 'page', text: `网页超过 3 分钟没有联系执行端，${held} 笔持仓只剩交易所止损保护（收盘确认类退出和加仓暂停）`, since: pageSince });
+  if (input.authFailure && now - input.authFailure.at <= authGraceMs) {
+    seen.add('auth');
+    incidents.push({ kind: 'auth', text: '币安拒绝签名请求：' + input.authFailure.text, since: input.authFailure.at });
+  }
+  for (const key of [...since.keys()]) if (!seen.has(key)) since.delete(key);
+  return incidents;
+}
+
+export function createExecutorWatchdog(options: {
+  read: () => WatchdogConfig | undefined; write: (config: WatchdogConfig | undefined) => void;
+  input: () => Omit<WatchdogInput, 'now'>; build: string; clock?: () => number; fetcher?: typeof fetch;
+}) {
+  const clock = options.clock ?? Date.now, fetcher = options.fetcher ?? fetch;
+  const since = new Map<string, number>();
+  let lastBeatAt: number | undefined, lastError: string | undefined, sending = false;
+  async function beat() {
+    const config = options.read();
+    if (!config || sending) return;
+    sending = true;
+    try {
+      const now = clock();
+      const incidents = watchdogIncidents({ ...options.input(), now }, since);
+      const held = options.input().rows.filter(row => row.held).length;
+      const response = await fetcher(config.url + '/rest/v1/rpc/executor_watchdog_beat', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+        headers: { apikey: config.key, Authorization: 'Bearer ' + config.key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_owner: config.owner, p_token: config.token,
+          p_beat: { version: EXECUTOR_WATCHDOG_VERSION, build: options.build, at: now, held, incidents } }),
+      });
+      const accepted = response.ok ? await response.json().catch(() => false) : false;
+      if (accepted === true) { lastBeatAt = now; lastError = undefined; }
+      else lastError = response.ok ? '云端未接受心跳（令牌已更换或看门狗已关闭）' : '云端心跳请求失败（HTTP ' + response.status + '）';
+    } catch (error) {
+      lastError = '云端心跳发送失败：' + (error instanceof Error ? error.message : '网络错误');
+    } finally {
+      sending = false;
+    }
+  }
+  return {
+    beat,
+    configure(config: WatchdogConfig | undefined) { options.write(config); lastError = undefined; if (config) void beat(); },
+    describe: () => ({ version: EXECUTOR_WATCHDOG_VERSION, configured: !!options.read(), lastBeatAt, lastError }),
+  };
+}
