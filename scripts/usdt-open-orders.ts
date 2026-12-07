@@ -1,10 +1,12 @@
 import type { UsdtRequest } from './usdt-exchange.ts';
 import type { UsdtOpenOrder, UsdtOpenOrderChange, UsdtOpenOrderSnapshot } from '../src/lib/fish/usdtOpenOrders.ts';
+import { plainDecimal } from '../src/lib/fish/plainDecimal.ts';
 
 function decode(rows: unknown, source: UsdtOpenOrder['source']): UsdtOpenOrder[] {
   if (!Array.isArray(rows)) throw Error('币安当前委托回报不完整');
   const algo = source === 'algo';
-  const decimal = (value: unknown) => typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value) ? value : undefined;
+  // 低价合约的条件委托价格可能是科学计数法（如 4.87E-4），统一转成普通小数。
+  const decimal = (value: unknown) => typeof value === 'string' ? plainDecimal(value) : undefined;
   return rows.map(row => {
     const id = row && (algo ? row.algoId : row.orderId);
     const type = row && (algo ? row.orderType : row.type);

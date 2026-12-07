@@ -4,6 +4,7 @@ import { instantPositionInput } from '../src/lib/fish/instantCampaign.ts';
 import { openingLookup, pendingOpening, UnresolvedFlatOpening, formatQuantity, quantityUnits, type UsdtExchange, type UsdtRequest, type UsdtPositionMode } from './usdt-exchange.ts';
 import type { openUsdtFollowStore } from './usdt-follow-store.ts';
 import { handoffHash } from './usdt-handoff.ts';
+import { plainDecimal } from '../src/lib/fish/plainDecimal.ts';
 
 type Store = ReturnType<typeof openUsdtFollowStore>;
 type Row = Record<string, any>;
@@ -62,7 +63,7 @@ export async function reconcileUsdtHandoff(store: Store, exchange: UsdtExchange,
         !['BUY', 'SELL'].includes(row.side) || !['LONG', 'SHORT', 'BOTH'].includes(row.positionSide)) fail('条件挂单身份无效');
       return { symbol: row.symbol, algoId: String(row.algoId), clientAlgoId: row.clientAlgoId,
         side: row.side, positionSide: row.positionSide, algoStatus: row.algoStatus, orderType: row.orderType,
-        quantity: decimal(row.quantity ?? '0'), triggerPrice: decimal(row.triggerPrice), price: row.price,
+        quantity: decimal(plainDecimal(row.quantity ?? '0') ?? row.quantity), triggerPrice: decimal(plainDecimal(row.triggerPrice) ?? row.triggerPrice), price: row.price,
         reduceOnly: row.reduceOnly, closePosition: row.closePosition, workingType: row.workingType };
     });
     const activeSymbols = new Set([...positions, ...regular, ...algo].map(row => row.symbol));

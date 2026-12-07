@@ -25,6 +25,14 @@ it('reads all symbols in both books, preserves IDs, shares concurrent reads and 
   expect((await read()).orders).toEqual([]);
 });
 
+it('keeps low-price trigger prices that Binance returns in scientific notation (AKEUSDT 2026-12-07)', async () => {
+  const order = { symbol:'AKEUSDT', side:'SELL', positionSide:'LONG', updateTime:2, algoStatus:'NEW', orderType:'STOP_MARKET' };
+  const request = vi.fn().mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{...order,algoId:'1',triggerPrice:'4.87E-4',quantity:'564533'},{...order,algoId:'2',triggerPrice:'5.293e-4',closePosition:true}]);
+  const { orders } = await createOpenOrderReader(request, () => 1)();
+  expect(orders.map(order => order.trigger)).toEqual(['0.000487', '0.0005293']);
+});
+
 it('projects the active simulated mirror and stop, then switches to the after-mirror condition', () => {
   const veto = { enabled:true,kind:'static-drawdown',direction:'>=',label:'回撤' };
   const position = { id:'paper',source:{symbol:'ADAUSDT'},buyAt:100,marginUsdt:10,leverage:10,entryPrice:2,

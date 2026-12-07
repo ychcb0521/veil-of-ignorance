@@ -5,6 +5,7 @@ import type { createUsdtCampaignReader } from './usdt-campaign-reader.ts';
 import { deskOrderParameters, validDeskOrder } from './usdt-order-desk.ts';
 import { isUsdtLiveCampaignId, usdtLiveCampaignId, type UsdtLiveCampaign } from '../src/lib/fish/usdtLiveCampaign.ts';
 import { usdtMirrorRevision, usdtPositionDecimal, type UsdtMirrorPosition, type UsdtMirrorSnapshot } from '../src/lib/fish/usdtPositionMirror.ts';
+import { plainDecimal } from '../src/lib/fish/plainDecimal.ts';
 import type {
   UsdtPositionControlRequest, UsdtPositionControlResult, UsdtPositionTarget, UsdtProtectionOrder,
 } from '../src/lib/fish/usdtPositionControls.ts';
@@ -77,10 +78,10 @@ function protectionRows(raw: unknown, position: UsdtMirrorPosition): Algo[] {
     const sl = row.orderType === 'STOP_MARKET' || row.orderType === 'STOP';
     if ((!tp && !sl) || row.symbol !== position.symbol || row.side !== closingSide(position) || row.positionSide !== position.positionSide ||
       !(row.closePosition === true || row.reduceOnly === true || row.positionSide !== 'BOTH') ||
-      !numberId.test(String(row.algoId)) || !positiveDecimal.test(String(row.triggerPrice)) || Number(row.triggerPrice) <= 0) return [];
+      !numberId.test(String(row.algoId)) || !(Number(plainDecimal(row.triggerPrice)) > 0)) return [];
     return [{
       id: String(row.algoId), clientId: typeof row.clientAlgoId === 'string' ? row.clientAlgoId : undefined,
-      kind: tp ? 'tp' : 'sl', triggerPrice: String(row.triggerPrice),
+      kind: tp ? 'tp' : 'sl', triggerPrice: plainDecimal(row.triggerPrice)!,
       quantity: row.closePosition === true ? undefined : String(row.quantity),
       workingType: row.workingType === 'MARK_PRICE' ? 'MARK_PRICE' : 'CONTRACT_PRICE',
     }];
