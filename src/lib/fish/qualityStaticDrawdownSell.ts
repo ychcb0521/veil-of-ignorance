@@ -150,6 +150,40 @@ export function independentEntryStop(plan: QualityGroup, checkpoint: QualityResu
   return prices.length ? Math.max(...prices) : undefined;
 }
 
+/**
+ * 【用户要求】2026-12-07 native-stop-template-lines-v3：交易所止损只取模板卖出线。
+ * 「保本线不作为止损依据，保本线＋冗余才组成了止损线」——这里读的是模板里各条触碰型、只升不降箱体卖出线
+ * 当下已确认的执行线（已扣各自设定的冗余），按阶段筛选：未标阶段的全程有效；标「镜像前」的只在镜像成交前、
+ * 标「镜像后」或镜像后保护的只在镜像成交后参与。加仓后跟随当前一票条件阶段（vetoStages），不读加仓保本底线。
+ */
+export function templatePhaseStopLine(plan: QualityGroup, checkpoint: QualityResult, mirrored: boolean): number | undefined {
+  const {boxStopStates: states, endTime: asOf} = checkpoint;
+  if (!states || !Number.isFinite(asOf)) return;
+  if (plan.router) {
+    const structure = templatePhaseStopLine(plan.router.structure, checkpoint, mirrored);
+    const attack = templatePhaseStopLine(plan.router.attack, checkpoint, mirrored);
+    return structure !== undefined && attack !== undefined ? Math.min(structure, attack) : undefined;
+  }
+  const count = (checkpoint.followBasis?.carriedAdditions ?? 0) + qualityAdditionFills(checkpoint).length
+    + (checkpoint.marginRejectedAdditions?.length ?? 0) + (checkpoint.atrRejectedAdditions?.length ?? 0);
+  const active = stagedHoldingVetoes(plan, Math.max(count, checkpoint.activeVetoStage?.afterAdditions ?? 0)) ?? [];
+  const rules = active.filter(v => v.enabled && v.kind === 'box-stop' &&
+    (v.mirrorStage ? (v.mirrorStage.stage === 'after') === mirrored : v.activation ? mirrored : true));
+  if (!plan.combo && !checkpoint.activeSellStage && !plan.sellStages?.some(s => s.afterAdditions <= count) && isDbl5Sell(plan.rule))
+    rules.push(dbl5SellAsBox(plan.rule, 'ordinary-box-sell-before'));
+  const prices: number[] = [];
+  for (const veto of rules) {
+    if (!veto.boxStop) continue;
+    for (const {channel, enabled, rule} of boxStopRuleEntries(veto.boxStop)) {
+      if (!enabled || rule.confirmation !== 'touch' || (rule.update !== 'raise-only' && rule.update !== 'fixed') || isBoxBreak(rule)) continue;
+      const state = states[channel ? veto.id + ':' + channel : veto.id];
+      if (state?.confirmedAt && state.confirmedAt <= asOf && Number.isFinite(state.line) && state.line! > 0)
+        prices.push(state.line!);
+    }
+  }
+  return prices.length ? Math.max(...prices) : undefined;
+}
+
 function staticDrawdownRuleMaxPct(rule?: QualityExitRule): number | undefined {
   if (!isStaticDrawdownSell(rule) || rule.mirrorScopeVersion) return;
   if (rule.bandThresholds?.length) {

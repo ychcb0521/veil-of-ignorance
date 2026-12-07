@@ -71,7 +71,7 @@ export interface QualityGroup {
   payoffRiskVersion?: typeof L0_DBL5 | typeof L0_DRAWDOWN | typeof LIMITED_PAYOFF_RISK_VERSION | typeof DBL5_PAYOFF_RISK_VERSION;
   positionManagement?: QualityPositionManagement;
   /** 币安实盘交易所止损口径；缺省 = v1 按阶段单一参照（原样保留）。 */
-  nativeStopVersion?: typeof import('./usdtNativeStop').NATIVE_STOP_TIGHTEST_VERSION;
+  nativeStopVersion?: import('./usdtNativeStop').NativeStopVersion;
   /** 币安实盘加仓执行口径；缺省 = v1（120 秒时效、看不到镜像或预算不足即跳过，原样保留）。 */
   liveAdditionVersion?: typeof import('./usdtLiveAddition').LIVE_ADDITION_V2;
   /** 币安实盘首仓有效期口径；缺省 = v1（首次捕到至入选确认须 120 秒内，原样保留）。 */

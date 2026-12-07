@@ -8,7 +8,7 @@ import { hasIndependentEntryStopRule, persistentStaticStopPct } from './qualityS
 import { stagedHoldingVetoes } from './qualityVetoStages';
 import { isLimitedStaticDrawdownVeto } from './qualityVeto';
 import { LIVE_FEE_MIRROR } from './qualityMirror';
-import { wantsTightestNativeStop } from './usdtNativeStop';
+import { wantsTemplateLineNativeStop, wantsTightestNativeStop } from './usdtNativeStop';
 import { wantsLiveAdditionV2 } from './usdtLiveAddition';
 import { LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, liveEntryVersionOf } from './usdtLiveEntryV2';
 
@@ -234,6 +234,8 @@ export function assessUsdtLiveCompatibility(plan: QualityGroup): UsdtLiveCompati
     warnings.push('实盘首仓入选起 300 秒（live-entry-v4）须本机执行端 1049 及以后才生效；旧执行端仍按入选起 120 秒、卖一价 1% 处理。');
   if (wantsLiveAdditionV2(plan))
     warnings.push('实盘加仓完整执行（live-addition-v2）须本机执行端更新到支持此项的版本并重启后才生效；旧执行端仍按原口径加仓。');
+  if (wantsTemplateLineNativeStop(plan))
+    warnings.push('交易所止损取模板卖出线（native-stop-template-lines-v3）须本机执行端更新到支持此项的版本并重启后才生效；旧执行端会按原口径挂止损。');
   if (wantsTightestNativeStop(plan))
     warnings.push('交易所止损取最小损失参照（native-stop-tightest-v2）须本机执行端更新到支持此项的版本并重启后才生效；旧执行端仍按原口径挂止损。');
 

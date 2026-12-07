@@ -1,6 +1,6 @@
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { isSelectedL0, L0_DBL5, L0_DRAWDOWN } from '@/lib/fish/qualityVeto';
-import { NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
+import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
 import { LIVE_ADDITION_V2 } from '@/lib/fish/usdtLiveAddition';
 import { isLiveEntryVersion, LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4 } from '@/lib/fish/usdtLiveEntryV2';
 import {FishRunTimeChoices} from './FishRunTimeChoices';
@@ -90,11 +90,18 @@ function HoldingMonitorEditor({ ready, plan, draft, setDraft, save, error, allDi
     <section className="space-y-2 rounded-lg border border-border/60 p-3" data-testid="quality-native-stop">
       <div className="flex flex-wrap items-center gap-1">
         <label className="flex items-center gap-2 text-xs font-medium">
-          <input type="checkbox" checked={draft.nativeStopVersion===NATIVE_STOP_TIGHTEST_VERSION}
-            onChange={event => setDraft({...draft, nativeStopVersion: event.target.checked ? NATIVE_STOP_TIGHTEST_VERSION : undefined})}/>
-          币安实盘止损：取最小损失参照
+          币安实盘止损
+          <select aria-label="币安实盘止损口径" className="h-7 rounded border border-border bg-background px-1 text-xs"
+            value={draft.nativeStopVersion ?? ''}
+            onChange={event => setDraft({...draft, nativeStopVersion: (event.target.value || undefined) as MonitorDraft['nativeStopVersion']})}>
+            <option value="">原口径（按阶段单一参照）</option>
+            <option value={NATIVE_STOP_TIGHTEST_VERSION}>取最小损失参照（v2，含加仓保本底线）</option>
+            <option value={NATIVE_STOP_TEMPLATE_LINES_VERSION}>取模板卖出线（v3，保本线不作止损）</option>
+          </select>
         </label>
-        <FishSettingsHelp label="交易所止损说明"><p>{draft.nativeStopVersion===NATIVE_STOP_TIGHTEST_VERSION
+        <FishSettingsHelp label="交易所止损说明"><p>{draft.nativeStopVersion===NATIVE_STOP_TEMPLATE_LINES_VERSION
+          ? '保本线只用于加仓定量，不作为止损依据；保本线＋冗余才组成止损线。交易所止损单每次核对时，只在模板卖出线里取最高一条：当下阶段生效的触碰型箱体卖出线（含 DBL-5，已扣各自设定的冗余；标「镜像前」的只在镜像前、「镜像后」与镜像后保护只在镜像后）、静态回撤线、镜像后自由静态最大回撤线。加仓保本底线不挂交易所。同一阶段内只上移；镜像成交或加仓换阶段时按新阶段的模板线重新取。需要收盘确认的线不挂交易所，仍由网页端收盘后触发。需要本机执行端更新到支持此项的版本。'
+          : draft.nativeStopVersion===NATIVE_STOP_TIGHTEST_VERSION
           ? '交易所止损单每次核对时，在最新已确认的触碰型箱体线（含 DBL-5）、静态回撤线、镜像后自由静态最大回撤线、加仓保底价中取最高一条，只上移、不下调。需要收盘确认的线不挂交易所，仍由网页端收盘后触发。需要本机执行端更新到支持此项的版本。'
           : '沿用原口径：首仓按开仓时冻结的止损线，镜像成交后改用自由静态最大回撤线，加仓后改用加仓保底价。'}</p></FishSettingsHelp>
       </div>

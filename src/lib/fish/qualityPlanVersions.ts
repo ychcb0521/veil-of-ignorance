@@ -24,7 +24,7 @@ import { ENTRY_STALL_TURN_5M_VERSION, PULLBACK_NEW_HIGH_5M_VERSION } from './pre
 import { STATIC_FILTER_VERSION } from './qualityStaticFilterPlan';
 import { LIVE_ADDITION_V2, LIVE_ADDITION_V2_LABEL, LIVE_ADDITION_V2_SUMMARY } from './usdtLiveAddition';
 import { isLiveEntryVersion, LIVE_ENTRY_LABELS } from './usdtLiveEntryV2';
-import { NATIVE_STOP_TIGHTEST_LABEL, NATIVE_STOP_TIGHTEST_SUMMARY, NATIVE_STOP_TIGHTEST_VERSION } from './usdtNativeStop';
+import { NATIVE_STOP_VERSIONS, nativeStopVersionLabel, nativeStopVersionSummary } from './usdtNativeStop';
 /**
  * 【用户要求】2026-11-02 「持仓监测」模板里涉及的所有算法都要版本保护：保存模板时冻结一份版本清单，
  * 之后代码里任何一项的逻辑变了（版本号变了），模板不会悄悄按新逻辑运行，而是明确指出哪一项变了、拒绝运行。
@@ -102,8 +102,8 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   if (isLegacyQualityPlan(plan)) return legacyPlanVersions(plan);
   const out: PlanVersionEntry[] = [...initialization];
   if (plan.nativeStopVersion) {
-    if (plan.nativeStopVersion !== NATIVE_STOP_TIGHTEST_VERSION) throw Error('交易所止损口径版本无法识别');
-    out.push({key:'native-stop',part:'币安实盘',name:NATIVE_STOP_TIGHTEST_LABEL,version:plan.nativeStopVersion,summary:NATIVE_STOP_TIGHTEST_SUMMARY});
+    if (!NATIVE_STOP_VERSIONS.includes(plan.nativeStopVersion)) throw Error('交易所止损口径版本无法识别');
+    out.push({key:'native-stop',part:'币安实盘',name:nativeStopVersionLabel(plan.nativeStopVersion),version:plan.nativeStopVersion,summary:nativeStopVersionSummary(plan.nativeStopVersion)});
   }
   if (plan.liveAdditionVersion) {
     if (plan.liveAdditionVersion !== LIVE_ADDITION_V2) throw Error('实盘加仓执行口径版本无法识别');

@@ -54,7 +54,9 @@ export interface UsdtCampaignLedger {
   nativeStop?: { id: string; venueCampaignId?:string; pct?: number; fixedEntry?: number; price?: number; exitAt?: number;
     phase?: 'entry' | 'mirror' | 'addition'; workingType?: 'MARK_PRICE' | 'CONTRACT_PRICE';
     /** native-stop-tightest-v2: the stop only ratchets up; source names the winning reference. */
-    tightest?: typeof import('../src/lib/fish/usdtNativeStop.ts').NATIVE_STOP_TIGHTEST_VERSION; source?: import('../src/lib/fish/usdtNativeStop.ts').NativeStopSource;
+    tightest?: import('../src/lib/fish/usdtNativeStop.ts').NativeStopVersion; source?: import('../src/lib/fish/usdtNativeStop.ts').NativeStopSource;
+    /** native-stop-template-lines-v3: raise-only holds only within this stage (mirror state × addition count). */
+    stage?: string;
     confirmed?: {id:string; phase:'entry'|'mirror'|'addition'; price:number; at:number};
     replacement?: { previous: string[]; bridge?: string; closedCampaignIds?:string[] } };
   managed?: BinanceManualPosition;

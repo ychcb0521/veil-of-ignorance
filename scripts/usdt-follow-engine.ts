@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct } from '../src/lib/fish/qualityStaticDrawdownSell.ts';
+import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct, templatePhaseStopLine } from '../src/lib/fish/qualityStaticDrawdownSell.ts';
 import { LIVE_ADDITION_V1_WINDOW_MS, LIVE_ADDITION_V2_WINDOW_MS, lateAdditionPriceValid, wantsLiveAdditionV2 } from '../src/lib/fish/usdtLiveAddition.ts';
-import { NATIVE_STOP_TIGHTEST_VERSION, tightestNativeStop, wantsTightestNativeStop, type NativeStopCandidate } from '../src/lib/fish/usdtNativeStop.ts';
+import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION, tightestNativeStop, wantsTemplateLineNativeStop, wantsTightestNativeStop, type NativeStopCandidate } from '../src/lib/fish/usdtNativeStop.ts';
 import { calculateAdditionFloor, freezeAdditionFloor } from './usdt-addition-floor.ts';
 import { sizeFeeMirror } from './usdt-fee-mirror.ts';
 import { wantsFeeMirror, feeMirrorDrawdown, liveFreeStaticDrawdown, nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
@@ -647,7 +647,31 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const crossed=!!actual.activeSegment && stop.venueCampaignId!==venueCampaignId;
     let trigger: number;
     let workingType: 'MARK_PRICE' | 'CONTRACT_PRICE';
-    if (wantsTightestNativeStop(plan)) {
+    if (wantsTemplateLineNativeStop(plan)) {
+      // native-stop-template-lines-v3: only the template's sell lines (each already minus its own redundancy) compete;
+      // the addition breakeven floor F sizes the addition and is never a stop by itself. Raise-only holds within one stage.
+      const stage = (mirrored ? 'mirrored' : 'pre-mirror') + ':' + additions.length;
+      const candidates: NativeStopCandidate[] = [
+        {source:'entry-line', price:phase === 'entry' ? stop.fixedEntry : undefined, round:'down'},
+        {source:'entry-static', price:stop.pct ? entry * (1 - stop.pct / 100) : undefined, round:phase === 'entry' && stop.fixedEntry ? 'down' : 'up'},
+        {source:'template-line', price:plan && checkpoint ? templatePhaseStopLine(plan, checkpoint, mirrored) : undefined, round:'down'},
+        {source:'free-static', price:free ? entry * (1 - free / 100) : undefined, round:'up'},
+      ];
+      const held = !crossed && stop.tightest === NATIVE_STOP_TEMPLATE_LINES_VERSION && stop.stage === stage && stop.price && stop.price > 0 ? stop.price : undefined;
+      let best = tightestNativeStop(candidates, Number(tick));
+      if (best && !(held && best.trigger <= held)) best = tightestNativeStop(candidates, Number(tick), Number(await exchange.book(market.symbol, 'SELL')));
+      if (held && (!best || best.trigger <= held)) {
+        trigger = held;
+        workingType = stop.workingType ?? 'CONTRACT_PRICE';
+      } else {
+        if (!best) throw Error('交易所保护价待核验');
+        trigger = best.trigger;
+        workingType = best.source === 'entry-static' && phase === 'entry' && !stop.fixedEntry ? 'MARK_PRICE' : 'CONTRACT_PRICE';
+        if (stop.source !== best.source) stop.source = best.source;
+      }
+      if (stop.tightest !== NATIVE_STOP_TEMPLATE_LINES_VERSION) stop.tightest = NATIVE_STOP_TEMPLATE_LINES_VERSION;
+      if (stop.stage !== stage) stop.stage = stage;
+    } else if (wantsTightestNativeStop(plan)) {
       // native-stop-tightest-v2: every in-force exit reference competes; the highest (least loss) wins and never moves down.
       const candidates: NativeStopCandidate[] = [
         {source:'entry-line', price:phase === 'entry' ? stop.fixedEntry : undefined, round:'down'},

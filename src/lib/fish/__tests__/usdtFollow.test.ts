@@ -29,7 +29,7 @@ import { instantCapturePage } from '../usdtLiveEntry';
 import { QUALITY_POSITION_MANAGEMENT_VERSION } from '../qualityPositionManagement';
 import type { PreEntryRecord, PreEntryRound } from '../preEntryMonitor';
 import { USDT_FOLLOW_MONITOR_BASIS } from '../usdtFollowMonitorBasis';
-import { NATIVE_STOP_TIGHTEST_VERSION } from '../usdtNativeStop';
+import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from '../usdtNativeStop';
 import { LIVE_ADDITION_V2 } from '../usdtLiveAddition';
 import { LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4 } from '../usdtLiveEntryV2';
 import type { LiveEntryVersion } from '../usdtLiveEntry';
@@ -1932,6 +1932,30 @@ it('native-stop-tightest-v2 keeps the tighter entry stop after the mirror instea
   expect(after.nativeStop!.price).toBeGreaterThanOrEqual(before.nativeStop!.price!);
   expect(after.nativeStop!.price).toBeLessThan(before.nativeStop!.price!+0.002);
   expect(after.status.mirrorTransitions?.at(-1)?.protectionPrice).toBe(after.nativeStop!.price);
+});
+
+it('native-stop-template-lines-v3 never hangs the addition breakeven floor on Binance; v2 still does', async () => {
+  const run = async (version: typeof NATIVE_STOP_TIGHTEST_VERSION | typeof NATIVE_STOP_TEMPLATE_LINES_VERSION) => {
+    const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+    armedTightSignal(signal,at);
+    signal.frozenMonitor!.admission.round.instantMonitor!.plan.nativeStopVersion = version;
+    const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>'covered' as const)};
+    const make=()=>createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+    make().ingest([signal],at); const runner=make(); runner.ingest([signal],at); await runner.tick(at);
+    const row=store.readAll()[0];
+    const open=row.orders.open!;
+    // An addition already filled whose frozen breakeven floor F (3.99) sits above every template sell line.
+    row.orders['add-1']={...structuredClone(open),side:'BUY',fixedExit:3.99,fills:open.fills!.map(f=>({...f,at:f.at+1}))} as typeof open;
+    store.save(row);
+    await make().tick(Date.now());
+    return store.readAll()[0].nativeStop!;
+  };
+  const v2=await run(NATIVE_STOP_TIGHTEST_VERSION);
+  expect(v2).toMatchObject({source:'addition-floor',price:3.99});
+  const v3=await run(NATIVE_STOP_TEMPLATE_LINES_VERSION);
+  expect(v3.source).not.toBe('addition-floor');
+  expect(v3.price).toBeLessThan(3.99);
+  expect(v3).toMatchObject({tightest:NATIVE_STOP_TEMPLATE_LINES_VERSION,stage:'pre-mirror:1'});
 });
 
 describe('live-addition-v2', () => {
