@@ -37,6 +37,7 @@ import { armQualityReturn } from '@/lib/fish/qualityReturn';
 import type { FishExchange } from '@/lib/fish/exchanges';
 import { FishPanel, FISH_DEFAULT_ALGORITHMS } from '@/components/FishPanel';
 import { ModuleErrorBoundary } from '@/components/ModuleErrorBoundary';
+import { PositionChartOpenerContext, type OpenPositionChart } from '@/contexts/PositionChartOpenerContext';
 import { SpeedSelector } from '@/components/SpeedSelector';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { SignalLibraryHeader } from '@/components/SignalLibraryHeader';
@@ -84,6 +85,8 @@ interface Props {
    * （实盘/即时持仓为当前实时时间），关掉行情预览后回到时光机时间。时光机本身照常走，不受影响。
    */
   previewClock?: { live: boolean; at: number } | null;
+  /** 打开持仓盘面（渔面板里的实盘持仓用）；打开时收起渔，点「渔」可回到原位置。 */
+  onOpenPositionChart?: OpenPositionChart;
 }
 
 const FISH_TIME_KEY = 'veil.fish.time';
@@ -152,7 +155,7 @@ export function TimeControl({
   status, currentSimulatedTime, speed,
   onStart, onPause, onResume, onStop, onSetSpeed, clockRef,
   originTime, onSymbolChange, onSelectDefaultReplaySymbol, activeSymbol, onJumpToSignal,
-  signalJumpInterval = '1m', signalJumpIntervalMs = 60_000, previewClock,
+  signalJumpInterval = '1m', signalJumpIntervalMs = 60_000, previewClock, onOpenPositionChart,
 }: Props) {
   const ctx = useTradingContext();
   const { user } = useAuth();
@@ -799,6 +802,8 @@ export function TimeControl({
   // 元素而不是内部组件：TimeControl 每跳一格时钟就重渲染，内部组件会被卸载重建、下拉面板随之关掉
   const speedButtons = <SpeedSelector speed={visualSpeed} onSelect={s => { setVisualSpeed(s); onSetSpeed(s); }} />;
 
+  const openPositionChart = useMemo<OpenPositionChart | null>(() => onOpenPositionChart
+    ? (...args) => { setFishOpen(false); onOpenPositionChart(...args); } : null, [onOpenPositionChart]);
   const paused = status === 'paused';
   const timeDisplay = (
     <div className="ml-auto flex items-center gap-3 whitespace-nowrap">
@@ -908,8 +913,8 @@ export function TimeControl({
         )}
       </div>
 
-      <div ref={fishHostRef} data-testid="fish-viewport" className={fishOpen?'relative z-30 flex min-h-0 flex-col bg-card':undefined} style={{height:fishHeight}}>{fishOpen && <ModuleErrorBoundary label="渔" backgroundTasks><FishBulkDeletionProvider state={fishQuality} removeFish={fish.removeMany}><FishPanel fillHeight quality={panelQuality} mining={fishMining} defaultAlgorithms={FISH_DEFAULT_ALGORITHMS} hasRound={fish.hasRound} roundPlans={fish.roundPlans} onRecombine={fish.recombine} onLiveCombination={fish.switchLive} onCardsChange={onlineReconstruction.onCardsChange} reconstructionRunning={onlineReconstruction.running} librarySignals={onlineSignals} onSuggest={fish.suggest} signals={fish.signals} progress={fish.progress} inputs={fishInputs} onInputsChange={setFishInputs} selection={fishSelection} onSelectionChange={setFishSelection} onStart={settings => { fishAuto.noteManualRun(); void fish.start(settings, true); }} auto={fishAuto} notify={fishNotify} onCancel={fish.cancel}
-        onJump={handleJumpFish} onJumpQuality={source => void handleJumpFish(source.id, source)} onRateQuality={handleRateQualitySource} onImportCabin={fish.importCabin} onDelete={handleDeleteFish} onRate={handleRateFish} jumpingSignalId={jumpingSignalId} qualityJumpPending={pendingJump?.fromQuality} tradedDayIndex={tradedDayIndex} campaignDayIndex={campaignDayIndex} /></FishBulkDeletionProvider></ModuleErrorBoundary>}</div>
+      <div ref={fishHostRef} data-testid="fish-viewport" className={fishOpen?'relative z-30 flex min-h-0 flex-col bg-card':undefined} style={{height:fishHeight}}>{fishOpen && <PositionChartOpenerContext.Provider value={openPositionChart}><ModuleErrorBoundary label="渔" backgroundTasks><FishBulkDeletionProvider state={fishQuality} removeFish={fish.removeMany}><FishPanel fillHeight quality={panelQuality} mining={fishMining} defaultAlgorithms={FISH_DEFAULT_ALGORITHMS} hasRound={fish.hasRound} roundPlans={fish.roundPlans} onRecombine={fish.recombine} onLiveCombination={fish.switchLive} onCardsChange={onlineReconstruction.onCardsChange} reconstructionRunning={onlineReconstruction.running} librarySignals={onlineSignals} onSuggest={fish.suggest} signals={fish.signals} progress={fish.progress} inputs={fishInputs} onInputsChange={setFishInputs} selection={fishSelection} onSelectionChange={setFishSelection} onStart={settings => { fishAuto.noteManualRun(); void fish.start(settings, true); }} auto={fishAuto} notify={fishNotify} onCancel={fish.cancel}
+        onJump={handleJumpFish} onJumpQuality={source => void handleJumpFish(source.id, source)} onRateQuality={handleRateQualitySource} onImportCabin={fish.importCabin} onDelete={handleDeleteFish} onRate={handleRateFish} jumpingSignalId={jumpingSignalId} qualityJumpPending={pendingJump?.fromQuality} tradedDayIndex={tradedDayIndex} campaignDayIndex={campaignDayIndex} /></FishBulkDeletionProvider></ModuleErrorBoundary></PositionChartOpenerContext.Provider>}</div>
 
       {/* 信号库折叠面板 */}
       {signalLibOpen && (

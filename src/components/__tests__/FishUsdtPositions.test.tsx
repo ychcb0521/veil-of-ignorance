@@ -4,7 +4,8 @@ import { expect, it, vi } from 'vitest';
 import { InstantPositionsContext } from '@/contexts/FishQualityContext';
 import { useUsdtLiveTrading } from '@/hooks/useUsdtLiveTrading';
 import { manualPositionAnchor } from '@/hooks/useBinanceManualMonitor';
-import { usdtMirrorRevision } from '@/lib/fish/usdtPositionMirror';
+import { usdtMirrorKey, usdtMirrorRevision } from '@/lib/fish/usdtPositionMirror';
+import { PositionChartOpenerContext } from '@/contexts/PositionChartOpenerContext';
 import { FishUsdtPositions, UsdtPositionRows } from '../FishUsdtPositions';
 import { PositionPanel } from '../PositionPanel';
 import { TradingDeskActionPanel, type DeskMode } from '../TradingDeskActionPanel';
@@ -174,13 +175,19 @@ it('lists live positions under one sortable header with two-decimal notional and
     { ...position, symbol: 'MORPHOUSDT', quantity: '300', markPrice: '1.81618260', unrealizedPnl: '3.9977146' },
     { ...position, symbol: 'PONSUSDT', quantity: '1000', markPrice: '0.536978', unrealizedPnl: '-4.348' },
   ];
-  render(<UsdtPositionRows live={{ snapshot: { observedAt: at, positions: rows }, histories: new Map() } as never}/>);
+  // 默认按开仓时间新→旧：PONS 最晚、MMT 最早。
+  const opened = (symbol: string, openedAt: number) => [usdtMirrorRevision(rows.find(row => row.symbol === symbol)!), { openedAt, fills: [] }] as const;
+  const histories = new Map([opened('MMTUSDT', at), opened('MORPHOUSDT', at + 60_000), opened('PONSUSDT', at + 120_000)]);
+  render(<UsdtPositionRows live={{ snapshot: { observedAt: at, positions: rows }, histories } as never}/>);
+  expect(screen.getAllByText(/^(MMT|MORPHO|PONS)USDT$/).map(node => node.textContent)).toEqual(['PONSUSDT', 'MORPHOUSDT', 'MMTUSDT']);
+  fireEvent.click(screen.getByRole('button', { name: '开仓' }));
   const order = () => screen.getAllByText(/^(MMT|MORPHO|PONS)USDT$/).map(node => node.textContent);
   expect(screen.getAllByRole('columnheader').map(cell => cell.textContent))
-    .toEqual(['合约', '名义仓位', '浮动盈亏', '镜像', '加仓', '几何仓位 M', '盈亏比 b', '开仓', '状态']);
+    .toEqual(['合约', '名义仓位', '浮动盈亏', '镜像', '加仓', '几何仓位 M', '盈亏比 b', '开仓', '状态', '操作']);
   expect(screen.getByText('+12.39')).toBeVisible();
   expect(screen.getByText('-4.35')).toBeVisible();
   expect(screen.getByTitle('名义仓位 601.92 USDT')).toHaveTextContent('601.92');
+  expect(screen.getByRole('columnheader', { name: '开仓' })).toHaveAttribute('aria-sort', 'ascending');
   expect(order()).toEqual(['MMTUSDT', 'MORPHOUSDT', 'PONSUSDT']);
   const header = (name: string) => screen.getByRole('button', { name });
   fireEvent.click(header('浮动盈亏'));
@@ -194,4 +201,17 @@ it('lists live positions under one sortable header with two-decimal notional and
   expect(screen.getByRole('columnheader', { name: '合约' })).toHaveAttribute('aria-sort', 'ascending');
   fireEvent.click(header('合约'));
   expect(order()).toEqual(['PONSUSDT', 'MORPHOUSDT', 'MMTUSDT']);
+});
+
+it('opens the holding chart in place and its campaign in a new tab from each live row', () => {
+  const opening = {id:'10',orderId:'100',side:'BUY',action:'open',price:'1',quantity:'5',positionQuantity:'5',at} as const;
+  const live = {snapshot:{observedAt:at,positions:[position]},histories:new Map([[usdtMirrorRevision(position),{openedAt:at,fills:[opening]}]])};
+  const open = vi.fn();
+  render(<PositionChartOpenerContext.Provider value={open}><UsdtPositionRows live={live as never}/></PositionChartOpenerContext.Provider>);
+  fireEvent.click(screen.getByRole('button', { name: '打开 BEATUSDT 盘面' }));
+  expect(open).toHaveBeenCalledWith('BEATUSDT', undefined, usdtMirrorKey(position));
+  expect(screen.getByText('数量 100 BEAT').closest('details')).not.toHaveAttribute('open');
+  const campaign = screen.getByRole('link', { name: '打开 BEATUSDT 交易战役' });
+  expect(campaign).toHaveAttribute('href', '/journal/campaigns/fish-instant-live-BEATUSDT-LONG-long-10-100');
+  expect(campaign).toHaveAttribute('target', '_blank');
 });

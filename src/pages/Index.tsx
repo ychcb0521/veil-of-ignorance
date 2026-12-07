@@ -2437,6 +2437,7 @@ const Index = () => {
           originTime={activeCoinState.originTime}
           activeSymbol={activeSymbol}
           previewClock={positionPreview ? { live: positionPreview.live, at: positionPreview.at } : null}
+          onOpenPositionChart={handleOpenPositionChart}
         />
       </div>
 
