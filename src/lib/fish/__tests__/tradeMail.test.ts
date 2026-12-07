@@ -78,6 +78,23 @@ describe('trade email routes',()=>{
     expect(tradeRecipients(notice,{liveSell:{enabledAt:10,recipients:[{email:'sell@example.com',since:10}]}})).toEqual([]);
     expect(tradeRecipients(notice,{unexpected:{enabledAt:10,recipients:[{email:'alert@example.com',since:10}]}})).toEqual(['alert@example.com']);
   });
+  it('times a followed live exit from the Binance entry instead of the paper entry (MORPHOUSDT 2026-12-07)',()=>{
+    const min=60_000, buyAt=100*min, exitAt=buyAt+60*min;
+    const paper={input:{...input,buyAt},opened:{...input,buyAt,entryPrice:3,marginUsdt:10,leverage:5}};
+    const tracking={alerts:new Map([['admission',{at:exitAt}]])} as never;
+    const opened={...receipt,followMonitorTemplateId:'t',quantity:0.7,executions:[{...receipt.executions[0],
+      fills:[{...receipt.executions[0].fills[0],at:buyAt+2*min+44_000}]}]} satisfies UsdtFollowStatus;
+    const view=(observedAt:number)=>({observedAt,positions:[{symbol:'AAAUSDT',direction:'long' as const,positionSide:'LONG' as const,
+      quantity:'0.7',entryPrice:'3',markPrice:'4',unrealizedPnl:'0',updatedAt:30}]});
+    const alarms=(s:UsdtFollowStatus,observedAt:number)=>tradeMailEvents([paper],tracking,[s],view(observedAt),undefined,observedAt).filter(n=>n.route==='unexpected');
+    // Live monitor starts at the next minute after the 2m44s entry delay, so its timed exit lands ~3 minutes later.
+    expect(alarms(opened,exitAt+3*min)).toEqual([]);
+    const executor={...opened,unexpectedExit:{exitAt,observedAt:exitAt+min,quantity:'0.7'}};
+    expect(alarms(executor,exitAt+3*min)).toEqual([]);
+    expect(alarms({...executor,state:'closed',quantity:0},exitAt+10*min)).toEqual([]);
+    expect(alarms(opened,exitAt+5*min)).toMatchObject([{at:exitAt+5*min}]);
+    expect(alarms(executor,exitAt+5*min)).toMatchObject([{at:exitAt+5*min,unexpectedExit:{exitAt}}]);
+  });
   it('isolates recipient lists and excludes events predating enablement or subscription',()=>{
     const routes=parseTradeRoutes(JSON.stringify({paperBuy:{enabledAt:18,recipients:[{email:'A@site.com',since:15},{email:'late@site.com',since:21}]},
       liveBuy:{enabledAt:21,recipients:[{email:'private@site.com',since:21}]},paperSell:{enabledAt:0,recipients:[{email:'other@site.com',since:10}]}}));

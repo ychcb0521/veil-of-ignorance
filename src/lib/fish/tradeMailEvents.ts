@@ -18,9 +18,18 @@ export interface TradeFill {at:number;price:number;quantity?:number;amount?:numb
 export interface TradeNotice {id:string;route:MailRoute;symbol:string;at:number;paper?:TradeFill;exchange?:TradeFill;orderId?:string;campaignId?:string;market?:string;fillId?:string;sellReason?:string;mirrorReduction?:true;fullExit?:boolean;payoffPercent?:number|null;unexpectedExit?:UsdtFollowStatus['unexpectedExit']}
 const positive=(v:number)=>Number.isFinite(v)&&v>0;
 function confirmed(fill:TradeFill){return positive(fill.price)&&Number.isSafeInteger(fill.at)&&fill.at>0;}
+/** 跟随实盘监测的退出最迟应在：模拟退出 + 实盘建仓延迟（取整到分钟）+ 两分钟（一分钟判定、一分钟成交与核对）。 */
+export const LIVE_EXIT_ALARM_VERSION='live-exit-alarm-v2';
+const MINUTE=60_000;
+export function liveExitAlarmAt(exitAt:number,buyAt:number|undefined,opening?:{fills:readonly {at:number}[]}){
+  const first=opening?.fills.reduce((min,fill)=>Math.min(min,fill.at),Infinity);
+  const lag=buyAt!==undefined && first!==undefined && Number.isFinite(first) ? Math.max(0,Math.ceil(first/MINUTE)*MINUTE-buyAt) : 0;
+  return exitAt+lag+2*MINUTE;
+}
 export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:readonly UsdtFollowStatus[],
-  snapshot?:UsdtMirrorSnapshot,histories?:ReadonlyMap<string,UsdtMirrorHistory>){
+  snapshot?:UsdtMirrorSnapshot,histories?:ReadonlyMap<string,UsdtMirrorHistory>,now=Date.now()){
   const result=new Map<string,TradeNotice>();
+  const buyTimes=new Map<string,number>();
   const paper=new Map<string,TradeNotice>();
   const exits=new Map<string,number>();
   for(const job of jobs){
@@ -44,6 +53,7 @@ export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:r
     const mirror=monitor?.mirrorFill??sell?.mirror??tracking.mirrorFills?.get(recordId);
     const exitAt=sell?.at??tracking.alerts?.get(recordId)?.at??manual?.fills.find(fill=>fill.fraction===1)?.at??(mirror?.fraction===1?mirror.at:undefined);
     if(exitAt && exitAt>=input.buyAt)exits.set(id,exitAt);
+    buyTimes.set(id,input.buyAt);
     // Old or incomplete simulation records can still produce a notice without a valuation.
     let valuation:ReturnType<typeof instantPositionValuation>|undefined;
     if(mirror || manual?.fills.length || snapshot){
@@ -69,10 +79,16 @@ export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:r
   }
   for(const status of statuses){
     const symbol=status.market??status.symbol;
-    let issue=status.unexpectedExit;
     const exitAt=exits.get(status.id);
     const opening=status.executions?.find(order=>order.actionId==='open'&&order.side==='BUY'&&order.fills.some(fill=>confirmed(fill)&&positive(fill.quantity)));
-    if(!issue && exitAt && status.withheldExitAt!==exitAt && opening && snapshot && snapshot.observedAt>=exitAt+60_000
+    const followed=!!status.followMonitorTemplateId;
+    // live-exit-alarm-v2：跟随实盘监测按币安实际首仓时间计时，退出天然晚于模拟盘一个建仓延迟；超过该延迟再加宽限仍有余仓才报警。
+    const sourceExit=status.unexpectedExit?.exitAt ?? exitAt;
+    const due=sourceExit===undefined ? undefined : followed ? liveExitAlarmAt(sourceExit,buyTimes.get(status.id) ?? status.entryTrace?.capturedAt,opening) : sourceExit+60_000;
+    let issue=status.unexpectedExit;
+    if(issue && followed && (status.state==='closed' || status.state==='ignored' || !((status.quantity ?? 1)>0)
+        || due===undefined || now<due))issue=undefined;
+    if(!issue && exitAt && due!==undefined && status.withheldExitAt!==exitAt && opening && snapshot && snapshot.observedAt>=due
         && status.state!=='closed' && status.state!=='ignored'){
       const position=snapshot.positions.find(row=>row.symbol===symbol&&row.direction==='long'&&positive(Number(row.quantity)));
       const first=position && histories?.get(usdtMirrorRevision(position))?.fills[0];
@@ -82,7 +98,7 @@ export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:r
     }
     if(issue){
       const id=JSON.stringify([status.id,'unexpected-exit']);
-      result.set(id,{id,route:'unexpected',symbol,at:issue.exitAt+60_000,unexpectedExit:issue});
+      result.set(id,{id,route:'unexpected',symbol,at:followed && due!==undefined ? due : issue.exitAt+60_000,unexpectedExit:issue});
     }
     for(const execution of status.executions??[]){
       if(!execution.orderId||!['BUY','SELL'].includes(execution.side))continue;

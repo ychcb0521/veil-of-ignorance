@@ -6,7 +6,7 @@ import { calculateAdditionFloor, freezeAdditionFloor } from './usdt-addition-flo
 import { sizeFeeMirror } from './usdt-fee-mirror.ts';
 import { wantsFeeMirror, feeMirrorDrawdown, liveFreeStaticDrawdown, nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
 import type { createUsdtPositionControls } from './usdt-position-controls.ts';
-import { openingLookup, pendingOpening, UnresolvedFlatOpening, usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
+import { openingLookup, pendingOpening, UnresolvedFlatOpening, UsdtApiError, usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
 import { openUsdtFollowStore, type UsdtCampaignLedger, type UsdtEntryGuard, type UsdtOrder } from './usdt-follow-store.ts';
 import type { UsdtFollowAction, UsdtFollowCampaign } from '../src/lib/fish/usdtFollow.ts';
 import { BINANCE_MANUAL_MONITOR_VERSION, MANAGED_MINUTE, binanceManualId, initialBinanceManualCheckpoint, type BinanceManualAnchor, type BinanceManualDecision, type BinanceManualPosition } from '../src/lib/fish/binanceManualMonitor.ts';
@@ -26,6 +26,26 @@ const increaseAgeMs = 120_000;
 const positionTimeout = 45_000;
 // Strategy and adopted positions both get up to three unfilled market closes before waiting for a manual check.
 const maxFailedCloses = 3;
+/**
+ * live-close-retry-v2（2026-12-07）：平仓前三次未成交照旧快速重试；之后不再立即停下等人工，
+ * 而是每次先按币安实际余仓重新对账、重算数量，再按退避间隔（10 秒起翻倍，最长 5 分钟）自动重试，
+ * 共 10 次（约 15 分钟）仍未成交才停下并由网页发邮件。订单编号仍按 close、close:1… 递增，写盘后才提交，不会重复平仓。
+ */
+export const LIVE_CLOSE_RETRY_VERSION = 'live-close-retry-v2';
+export const maxCloseAttempts = 10;
+export const closeRetryDelay = (failed: number) => failed < maxFailedCloses ? 0 : Math.min(300_000, 10_000 * 2 ** (failed - maxFailedCloses));
+/** 同一笔战役连续出错时的等待：限频（429/418/-1003）至少 30 秒，其余从 3 秒起翻倍，最长 30 秒。 */
+export function stepRetryDelay(error: unknown, failures: number) {
+  const limited = error instanceof UsdtApiError && ([429, 418].includes(error.status) || error.code === -1003)
+    || error instanceof Error && /HTTP 4(?:29|18)|-1003\b/.test(error.message);
+  const base = Math.min(30_000, 3000 * 2 ** Math.max(0, failures - 1));
+  return limited ? Math.max(30_000, Math.min(120_000, 30_000 * 2 ** Math.max(0, failures - 1))) : base;
+}
+/** live-exit-alarm-v2：跟随实盘监测按币安实际首仓时间计时；延迟退出的报警时点顺延同一建仓延迟，并多给一分钟成交与核对。 */
+export function delayedExitDueAt(closeAt: number, paperOpenAt?: number, liveEffectiveAt?: number) {
+  const lag = paperOpenAt !== undefined && liveEffectiveAt !== undefined ? Math.max(0, liveEffectiveAt - paperOpenAt) : 0;
+  return closeAt + (liveEffectiveAt !== undefined ? lag + 120_000 : 60_000);
+}
 const closeRetryMs = 5000;
 const unsettledBuyIssue = '买单回报尚未核实，继续按原订单编号对账';
 const unfilledOpeningIssue = '币安无此首仓订单，发单后 20 分钟内无持仓、无逐笔成交，按未成交结束，不补单';
@@ -60,6 +80,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   const mappingOnly = new Map(stored.filter(row => row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
   const markets = new Map<string, { value: UsdtMarket; at: number }>();
   const cooldown = new Map<string, number>();
+  const stepFailures = new Map<string, number>();
   const managedChecked = new Map<string, number>();
   let active = false;
   let manual = false;
@@ -874,13 +895,16 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (!readPositions || row.status.unexpectedExit || row.status.state === 'closed' || row.status.state === 'ignored'
       || !row.orders.open?.fills?.length || row.managed && !row.managed.followBasis) return;
     const close = row.campaign.actions.find(action => action.action === 'close' && action.at !== row.status.withheldExitAt);
-    if (!close || close.at + 60_000 > now || (anomalyChecked.get(row.campaign.id) ?? 0) + 15_000 > now) return;
+    if (!close) return;
+    const follow = row.managed?.followBasis;
+    const due = delayedExitDueAt(close.at, row.campaign.actions[0]?.at, follow?.effectiveAt);
+    if (!close || due > now || (anomalyChecked.get(row.campaign.id) ?? 0) + 15_000 > now) return;
     anomalyChecked.set(row.campaign.id, now);
     const snapshot = await readPositions();
     const symbol = row.status.market ?? row.campaign.source.symbol;
     const position = snapshot.positions.find(p => p.symbol === symbol && p.direction === 'long'
       && p.positionSide === (mode === 'hedge' ? 'LONG' : 'BOTH'));
-    if (!position || snapshot.observedAt < close.at + 60_000 || rows.get(row.campaign.id) !== row) return;
+    if (!position || snapshot.observedAt < due || rows.get(row.campaign.id) !== row) return;
     row.status.unexpectedExit = { exitAt: close.at, observedAt: snapshot.observedAt, quantity: position.quantity, issue: row.status.issue };
     write(row);
   }
@@ -1296,10 +1320,28 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const attempts = Object.entries(row.orders).filter(([key]) => key === closing?.id || key.startsWith(closing?.id + ':'));
     const failedCloses = attempts.filter(([, order]) => !order.fills?.length).length;
     if (action.action === 'close' && failedCloses >= maxFailedCloses) {
-      row.skipped.push(action.id);
-      row.status.state = 'blocked';
-      row.status.issue = '平仓未成交，币安仍有余仓，等待人工核对';
-      return write(row);
+      const reason = row.status.issue && !/^平仓第 \d+ 次未成交|^平仓已自动重试/.test(row.status.issue) ? row.status.issue : row.status.lastCloseIssue;
+      if (reason) row.status.lastCloseIssue = reason;
+      if (failedCloses >= maxCloseAttempts) {
+        row.skipped.push(action.id);
+        row.status.state = 'blocked';
+        row.status.issue = '平仓已自动重试 ' + failedCloses + ' 次仍未成交，币安仍有余仓，等待人工核对' + (reason ? '。最后一次币安回报：' + reason : '');
+        return write(row);
+      }
+      // live-close-retry-v2: the position was re-read and reconciled above; wait out the back-off, then resend at the actual balance.
+      const lastSent = Math.max(0, ...attempts.map(([, order]) => order.sentAt ?? 0));
+      const retryAt = lastSent + closeRetryDelay(failedCloses);
+      if (Date.now() < retryAt) {
+        const issue = '平仓第 ' + failedCloses + ' 次未成交' + (reason ? '（' + reason + '）' : '') + '，已按币安实际余仓重算，'
+          + new Date(retryAt + 8 * 3600_000).toISOString().slice(11, 19) + ' 自动重试';
+        if (row.status.state !== 'waiting' || row.status.issue !== issue) {
+          row.status.state = 'waiting';
+          row.status.issue = issue;
+          write(row);
+        }
+        cooldown.set(campaign.id, Math.min(retryAt, Date.now() + 15_000));
+        return;
+      }
     }
     const priorCloses = attempts.length;
     const key = action.action === 'close' && priorCloses ? action.id + ':' + priorCloses : action.id;
@@ -1659,13 +1701,15 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
           if (historical && checkedHistorical) continue;
           if (historical) checkedHistorical = true;
           lastStepAt.set(row.campaign.id,Date.now());
-          try { await retireGuards(row); await step(row, now); }
+          try { await retireGuards(row); await step(row, now); stepFailures.delete(row.campaign.id); }
           catch (error) {
             if (row !== rows.get(row.campaign.id)) continue;
             if (row.status.state !== 'closed' && row.status.state !== 'ignored') row.status.state = 'blocked';
             row.status.issue = error instanceof Error ? error.message : '币安同步暂不可用';
             write(row);
-            cooldown.set(row.campaign.id, Date.now() + (error instanceof UnresolvedFlatOpening ? 60_000 : 3000));
+            const failures = (stepFailures.get(row.campaign.id) ?? 0) + 1;
+            stepFailures.set(row.campaign.id, failures);
+            cooldown.set(row.campaign.id, Date.now() + (error instanceof UnresolvedFlatOpening ? 60_000 : stepRetryDelay(error, failures)));
           }
           const updated = rows.get(row.campaign.id);
           if (updated) await recordDelayedExit(updated, now).catch(() => undefined);

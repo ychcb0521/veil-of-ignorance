@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { createUsdtFollower, fixedAdditionExit } from '../../../../scripts/usdt-follow-engine';
+import { closeRetryDelay, createUsdtFollower, delayedExitDueAt, fixedAdditionExit, stepRetryDelay } from '../../../../scripts/usdt-follow-engine';
 import { createUsdtExchange, UsdtApiError, UnresolvedFlatOpening, USDT_UNFILLED_OPENING_RETIRE_MS, formatQuantity, quantityUnits, usdtOrderId, type UsdtExchange } from '../../../../scripts/usdt-exchange';
 import { openUsdtFollowStore, type UsdtOrder } from '../../../../scripts/usdt-follow-store';
 import { serveUsdtFollower, USDT_FOLLOW_ORIGINS } from '../../../../scripts/usdt-follow-server';
@@ -898,7 +898,7 @@ it('旧账本中查不到的未决委托，多次回查期间不重复平仓', a
   expect(store.readAll()[0].orders.close.terminal).toBe(false);
 });
 
-it('跟单平仓未成交时稍后重试，三次都未成交才停下等人工核对', async () => {
+it('跟单平仓未成交时自动重试：前三次快速，之后按币安余仓重算并退避，共 10 次未成交才停下等人工核对（live-close-retry-v2）', async () => {
   const at = Date.now(), venue = exchange();
   const runner = createUsdtFollower(makeStore(file()), venue, owner, 'hedge', at, venue.readCampaign);
   const open = campaign(at);
@@ -929,14 +929,29 @@ it('跟单平仓未成交时稍后重试，三次都未成交才停下等人工�
   stuck.order.mockImplementation(async (m, mode, order, send) => order.side === 'SELL' ? { terminal: true, fills: [] } : fill(m, mode, order, send));
   blocked.ingest([{ ...reopened, actions: [...reopened.actions, { id: 'close', at: at + 1000, action: 'close' }] }], at + 1000);
   const later = vi.spyOn(Date, 'now');
+  const sent = () => stuck.order.mock.calls.filter(([, , order, send]) => order.side === 'SELL' && send).length;
   try {
-    for (const step of [1, 2, 3, 4, 5]) {
-      later.mockReturnValue(at + step * 10_000);
-      await blocked.tick(at + step * 10_000);
+    let clock = at;
+    for (const step of [10_000, 20_000, 30_000, 35_000]) {
+      clock = at + step;
+      later.mockReturnValue(clock);
+      await blocked.tick(clock);
     }
+    expect(sent()).toBe(3);
+    expect(blocked.statuses()[0]).toMatchObject({ state: 'waiting', issue: expect.stringContaining('平仓第 3 次未成交') });
+    expect(blocked.statuses()[0].issue).toContain('已按币安实际余仓重算');
+    // Back-off doubles from 10 s up to 5 min; each retry uses the next order ID, so nothing is sent twice.
+    for (let guard = 0; guard < 200 && blocked.statuses()[0].state !== 'blocked'; guard++) {
+      clock += 15_000;
+      later.mockReturnValue(clock);
+      await blocked.tick(clock);
+    }
+    expect(clock - at).toBeGreaterThan(10 * 60_000);
   } finally { later.mockRestore(); }
-  expect(stuck.order.mock.calls.filter(([, , order, send]) => order.side === 'SELL' && send)).toHaveLength(3);
-  expect(blocked.statuses()[0]).toMatchObject({ state: 'blocked', issue: expect.stringContaining('等待人工核对') });
+  const ids = stuck.order.mock.calls.filter(([, , order, send]) => order.side === 'SELL' && send).map(([, , order]) => order.id);
+  expect(ids).toHaveLength(10);
+  expect(new Set(ids).size).toBe(10);
+  expect(blocked.statuses()[0]).toMatchObject({ state: 'blocked', issue: expect.stringContaining('自动重试 10 次仍未成交') });
 });
 
 it('用实际成交回报校验数量和方向，单向卖出发 reduceOnly', async () => {
@@ -1855,5 +1870,23 @@ describe('live-entry-v2', () => {
     expect((await send(stale.row, stale.now, stale.detected - 1)).sent).toHaveLength(0);
     const tooLate = build(true, 30 * 60_000 + 1, 4);
     expect(tooLate.row.liveEntry).toBeUndefined();
+  });
+});
+
+describe('live-exit-alarm-v2 / live-close-retry-v2 timing', () => {
+  it('shifts the delayed-exit alarm by the live entry delay (MORPHOUSDT 2026-12-07)', () => {
+    const paperOpen = Date.UTC(2026, 11, 7, 5, 10), close = Date.UTC(2026, 11, 7, 6, 10);
+    const liveEffective = Date.UTC(2026, 11, 7, 5, 13); // Binance fill 13:12:44 Beijing → monitor from 13:13
+    const liveSell = Date.UTC(2026, 11, 7, 6, 13, 7);
+    expect(delayedExitDueAt(close)).toBe(close + 60_000);
+    expect(delayedExitDueAt(close, paperOpen, liveEffective)).toBe(close + 5 * 60_000);
+    expect(delayedExitDueAt(close, paperOpen, liveEffective)).toBeGreaterThan(liveSell);
+  });
+  it('backs off close retries and rate-limited steps', () => {
+    expect([0, 1, 2, 3, 4, 5, 8, 9].map(closeRetryDelay)).toEqual([0, 0, 0, 10_000, 20_000, 40_000, 300_000, 300_000]);
+    expect(stepRetryDelay(Error('boom'), 1)).toBe(3000);
+    expect(stepRetryDelay(Error('boom'), 9)).toBe(30_000);
+    expect(stepRetryDelay(Error('币安 U 本位请求失败（HTTP 429，代码 -1003）'), 1)).toBe(30_000);
+    expect(stepRetryDelay(Error('币安 U 本位请求失败（HTTP 429，代码 -1003）'), 4)).toBe(120_000);
   });
 });

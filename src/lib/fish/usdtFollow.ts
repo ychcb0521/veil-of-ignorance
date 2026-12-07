@@ -59,6 +59,8 @@ export interface UsdtFollowStatus {
   limitUsdt?: number;
   orderId?: string;
   issue?: string;
+  /** live-close-retry-v2：最近一次平仓未成交时币安的回报，用于重试与最终人工核对提示。 */
+  lastCloseIssue?: string;
   withheldExitAt?: number;
   unexpectedExit?: { exitAt: number; observedAt: number; quantity: string; issue?: string };
   executions?: { actionId: string; orderId: string; side: 'BUY' | 'SELL'; signalAt?: number;
