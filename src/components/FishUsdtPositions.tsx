@@ -12,6 +12,7 @@ import type { InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings
 import { InstantMonitorSwitchDialog, type InstantMonitorSwitchTarget } from './InstantMonitorSwitchDialog';
 import { confirmedUsdtPositionMirrorFills, findUsdtCampaignFollow, usdtLiveCampaignId } from '@/lib/fish/usdtLiveCampaign';
 import type { UsdtFollowStatus } from '@/lib/fish/usdtFollow';
+import { usdtPositionRiskPct, usdtPositionSummary } from '@/lib/fish/usdtPositionSummary';
 
 const time = (at:number) => formatUTC8(at)+'.'+String(at%1000).padStart(3,'0');
 const actionNames = {open:'开仓',add:'加仓',reduce:'减仓'} as const;
@@ -64,33 +65,48 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
           submit: monitor => updateFollow(followed.id, { symbol: position.symbol, positionSide: side, openedAt: opening.at,
             openingTradeId: opening.id, openingOrderId: opening.orderId }, managed?.position.planEpoch ?? 0, monitor),
         } : undefined;
+      const riskPlan = managed?.position.monitor.plan ?? followTemplate?.plan;
+      const summary = evidence?.fills.length ? usdtPositionSummary(evidence.fills, position.direction, pnl, usdtPositionRiskPct(riskPlan)) : undefined;
       const anchor = managed?.position.anchor ?? manualPositionAnchor(live, position, followStatuses);
       const select = live.management?.select;
       const detached = anchor && live.management?.mappingOnly?.find(row => row.id === binanceManualId(anchor));
       return <PositionDetails key={usdtMirrorKey(position)} evidence={evidence} mirrorFills={mirrorFills} asset={asset} unit={unit}>
         <summary className="cursor-pointer list-none rounded-md px-2 py-1.5 hover:bg-muted/50 focus-visible:outline focus-visible:outline-1 [&::-webkit-details-marker]:hidden">
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {/* 【用户要求】2026-12-07 一行只放关键读数，其余细节展开后查看。 */}
+          <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span className="inline-flex items-center gap-1.5">
               <ChevronRight aria-hidden className="h-3 w-3 text-muted-foreground group-open:rotate-90"/>
               <span className="font-mono text-[11px] font-semibold">{position.symbol}</span>
               <span className={position.direction==='long'?'text-[var(--chart-profit)]':'text-[var(--chart-loss)]'}>{position.direction==='long'?'多':'空'}</span>
             </span>
-            <span title="币安持仓数量 × 当前标记价" className="font-mono text-[11px] font-semibold">名义仓位 {usdtPositionValue(position.quantity,position.markPrice)} {asset}</span>
-            <span className="font-mono">数量 {usdtPositionDecimal(position.quantity)} {unit}</span>
-            <span className="font-mono text-muted-foreground">余仓浮动盈亏 <span className={pnl > 0 ? 'text-[var(--chart-profit)]' : pnl < 0 ? 'text-[var(--chart-loss)]' : ''}>{pnl > 0 ? '+' : ''}{pnl===0?'0':usdtPositionDecimal(position.unrealizedPnl)} {asset}</span></span>
-            {mirrorFills.size > 0 && <span title="按已与执行器账本核对的币安镜像成交汇总" className="font-mono">镜像减仓已实现 {mirrorPnl > 0 ? '+' : ''}{usdtAmountText(mirrorPnl)} {asset}（手续费前）</span>}
-            {followed ? <span className="font-medium text-primary">系统跟单</span> : managed && <span className={managed.status.state === 'blocked' ? 'text-destructive' : 'font-medium text-primary'}>
-              {managed.status.state === 'blocked' ? '托管待核对' : managed.position.pending ? '等待成交回报' : '策略托管中'}
+            <Reading label="名义仓位" title="币安持仓数量 × 当前标记价">{usdtAmountText(Number(position.quantity)*Number(position.markPrice))}</Reading>
+            <Reading label="浮动盈亏" title="余仓浮动盈亏（币安标记价，手续费前）">
+              <span className={pnl > 0 ? 'text-[var(--chart-profit)]' : pnl < 0 ? 'text-[var(--chart-loss)]' : ''}>{pnl > 0 ? '+' : ''}{usdtAmountText(pnl)}</span>
+            </Reading>
+            <Reading label="镜像" title={mirrorFills.size ? '镜像减仓已成交' : '尚未镜像减仓'}>{mirrorFills.size ? '已镜像' : '未镜像'}</Reading>
+            <Reading label="加仓" title="实际加仓次数（按委托计）">{summary ? summary.addCount + ' 次' : '—'}</Reading>
+            <Reading label="几何仓位 M" title="（1 − αf）× ∏（1 + αₖ），与交易战役同口径">{summary?.geometric != null ? summary.geometric.toFixed(2) + '×' : '—'}</Reading>
+            <Reading label="盈亏比 b" title="（已实现 + 余仓浮动盈亏）÷ 初始最大预期亏损 L₀，手续费前">
+              <span className={summary?.payoffRatio != null ? summary.payoffRatio > 0 ? 'text-[var(--chart-profit)]' : summary.payoffRatio < 0 ? 'text-[var(--chart-loss)]' : '' : ''}>{summary?.payoffRatio != null ? (summary.payoffRatio > 0 ? '+' : '') + summary.payoffRatio.toFixed(2) : '—'}</span>
+            </Reading>
+            <Reading label="开仓" title={evidence?.issue}>{evidence?.openedAt ? formatUTC8(evidence.openedAt).slice(5, 16) : evidence ? '未核验' : '核对中…'}</Reading>
+            {followed ? <span className="text-primary">系统跟单</span> : managed && <span className={managed.status.state === 'blocked' ? 'text-destructive' : 'text-primary'}>
+              {managed.status.state === 'blocked' ? '托管待核对' : managed.position.pending ? '等待成交回报' : '策略托管'}
             </span>}
           </span>
-          <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 pl-[18px] font-mono text-muted-foreground">
-            <span>均价 {position.entryPrice}</span><span>标记价 {position.markPrice}</span>
-            <span>剩余成本 {usdtPositionValue(position.quantity,position.entryPrice)} {asset}</span>
-            <span title={evidence?.issue}>开仓 {evidence?.openedAt?time(evidence.openedAt):evidence?'未核验':'核对中…'}</span>
-            {managed && <span>持仓模板 {names?.forMonitor(managed.position.monitor.plan,managed.position.monitor.templateId)?.name??managed.position.monitor.name}{managed.status.issue ? ' · ' + managed.status.issue : ''}</span>}
-            {!managed && followed?.issue && <span>{followed.issue}</span>}
-          </span>
         </summary>
+        <div className="hidden flex-wrap gap-x-4 gap-y-0.5 border-t border-border/40 px-3 py-1.5 font-mono text-muted-foreground group-open:flex">
+          <span>数量 {usdtPositionDecimal(position.quantity)} {unit}</span>
+          <span>均价 {position.entryPrice}</span><span>标记价 {position.markPrice}</span>
+          <span>名义仓位 {usdtPositionValue(position.quantity,position.markPrice)} {asset}</span>
+          <span>剩余成本 {usdtPositionValue(position.quantity,position.entryPrice)} {asset}</span>
+          <span>余仓浮动盈亏 {pnl > 0 ? '+' : ''}{pnl===0?'0':usdtPositionDecimal(position.unrealizedPnl)} {asset}</span>
+          {mirrorFills.size > 0 && <span>镜像减仓已实现 {mirrorPnl > 0 ? '+' : ''}{usdtAmountText(mirrorPnl)} {asset}（手续费前）</span>}
+          <span title={evidence?.issue}>开仓 {evidence?.openedAt?time(evidence.openedAt):evidence?'未核验':'核对中…'}</span>
+          {managed && <span>持仓模板 {names?.forMonitor(managed.position.monitor.plan,managed.position.monitor.templateId)?.name??managed.position.monitor.name}</span>}
+          {managed?.status.issue && <span className="text-destructive">{managed.status.issue}</span>}
+          {!managed && followed?.issue && <span>{followed.issue}</span>}
+        </div>
         {select && !followed && !managed?.position.followBasis && anchor && <div className="px-3 pb-2">
           <button type="button" disabled={selectionBusy || !!issue || (!managed && !live.management?.template)}
             className="rounded border px-2 py-1 text-primary hover:bg-muted disabled:opacity-50"
@@ -118,6 +134,10 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
     })}
     {target && monitorTemplates && <InstantMonitorSwitchDialog target={target} templates={monitorTemplates} close={() => setTarget(undefined)}/>}
   </div>;
+}
+
+function Reading({label,title,children}:{label:string;title?:string;children:ReactNode}) {
+  return <span title={title} className="inline-flex items-baseline gap-1"><span className="text-muted-foreground">{label}</span><span className="font-mono text-[11px] font-semibold tabular-nums">{children}</span></span>;
 }
 
 type PositionFillProps = { evidence?: UsdtMirrorHistory; mirrorFills: ReadonlyMap<string, number>; asset: string; unit: string };
