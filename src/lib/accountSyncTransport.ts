@@ -7,6 +7,10 @@ type SyncRequest<T> = PromiseLike<T> & { abortSignal?(signal: AbortSignal): Prom
 const newLane = () => ({ tail: Promise.resolve<unknown>(undefined), nextStart: 0, nextBulkStart: 0, failures: 0 });
 let background = newLane();
 let instantMonitor = newLane();
+// 【用户要求】2026-12-07 保存捕捞设置一直「保存中」：小的设置写入排在恢复账号研究的数百个分片读取后面。
+// 用户主动保存的小设置走自己的串行连接，不再等后台归档队列。
+let settings = newLane();
+const SETTINGS_LANE_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 20_000;
 const BYTES_PER_SECOND = 128 * 1024;
 // Wall-clock corrections must not indefinitely extend a throttle/cooldown.
@@ -16,7 +20,8 @@ export function runAccountSyncRequest<T extends SyncResponse>(
   request: () => SyncRequest<T>,
   options: { bytes?: number; preference?: boolean; instantMonitor?: boolean; timeoutMs?: number; signal?: AbortSignal; current?: () => boolean } = {},
 ): Promise<T | undefined> {
-  const lane = options.instantMonitor ? instantMonitor : background;
+  const lane = options.instantMonitor ? instantMonitor
+    : options.preference && (options.bytes ?? 0) <= SETTINGS_LANE_BYTES ? settings : background;
   const backoff = () => {
     const base = options.instantMonitor ? 1000 : 3000;
     const limit = options.instantMonitor ? 15_000 : 120_000;
@@ -79,4 +84,5 @@ export function runAccountSyncRequest<T extends SyncResponse>(
 export function __resetAccountSyncTransportForTests(): void {
   background = newLane();
   instantMonitor = newLane();
+  settings = newLane();
 }

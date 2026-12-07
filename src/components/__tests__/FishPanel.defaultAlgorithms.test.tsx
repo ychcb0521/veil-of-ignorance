@@ -328,3 +328,27 @@ it('keeps edited exclusion values available to retry when the account has not ac
     expect(sessionStorage.getItem(getUserPrefix()+'fish-capture-exclusions.v1')).toBeNull();
   } finally { push.mockRestore(); }
 });
+
+// 【用户要求】2026-12-07 改了阈值保存未确认时，后台自动重存当时提交的设置，自动捕捞随即读到新阈值。
+it('retries an unconfirmed capture save in the background until the account confirms it', async () => {
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'capture-auto-retry'}}));
+  const accountKey = getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY;
+  const frozen = freezeCaptureDefinition(defs.list.find(def => def.id === 'bss')!);
+  const profile = {version:1,cards:[{id:'first',featureId:'bss',enabled:true,frozen,pref:{statistic:'BSS',direction:'>',threshold:'[0.712428,]',constraints:[]}}],
+    combination:'or',lookbackHours:2/60,downwardWick:{enabled:true,hours:48,atrMultiple:3},selection:{exchanges:['binance'],includeDuplicates:false},
+    auto:{mode:'auto',hours:1,intervalMinutes:2}};
+  localStorage.setItem(accountKey,JSON.stringify(profile));
+  const push = vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(false);
+  vi.useFakeTimers({shouldAdvanceTime:true});
+  try {
+    render(panel());
+    fireEvent.change(screen.getByLabelText('捕捞下限'),{target:{value:'0.707196'}});
+    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('云端尚未确认');
+    expect(screen.getByText(/正在后台自动重试保存/)).toBeVisible();
+    push.mockResolvedValue(true);
+    await vi.advanceTimersByTimeAsync(31_000);
+    await waitFor(()=>expect(screen.queryByText(/上次提交的算法尚未确认/)).toBeNull());
+    expect(readFishAccountSettings()?.cards[0].pref.threshold).toContain('0.707196');
+  } finally {push.mockRestore();vi.useRealTimers();}
+}, 60000);

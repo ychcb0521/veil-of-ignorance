@@ -98,3 +98,12 @@ it('lets an explicit template upload use the shared lane while an archive is pac
   await second;
   expect(archive).toHaveBeenCalledTimes(2);
 });
+
+// 【用户要求】2026-12-07 恢复账号研究读取几百个分片时，「保存捕捞设置」一直显示保存中。
+it('an explicit small settings save does not wait behind a stuck archive queue', async () => {
+  const stuck = Array.from({length: 5}, () => runAccountSyncRequest(() => new Promise<{error:null}>(() => {})));
+  stuck.forEach(p => p.catch(() => {}));
+  const save = runAccountSyncRequest(async () => ({error: null}), {preference: true, bytes: 3_000});
+  await vi.advanceTimersByTimeAsync(0);
+  await expect(save).resolves.toEqual({error: null});
+});

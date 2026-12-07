@@ -49,6 +49,12 @@ export function readSubmittedFishAlgorithms(prefix: string): Pick<FishAccountSet
   catch { return null; }
 }
 
+/** 本标签页里尚未得到账号确认的完整捕捞设置（用于后台自动重试保存）。 */
+export function readSubmittedFishAccountProfile(prefix: string): FishAccountSettings | null {
+  try { return parseFishAccountSettings(sessionStorage.getItem(prefix + FISH_ACCOUNT_SETTINGS_KEY)); }
+  catch { return null; }
+}
+
 export function rememberFishAlgorithmSubmission(prefix: string, settings: FishAccountSettings) {
   const key = prefix + FISH_ACCOUNT_SETTINGS_KEY;
   const raw = JSON.stringify(settings);

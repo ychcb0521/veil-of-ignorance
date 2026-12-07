@@ -1,7 +1,7 @@
 import { parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
 import { persistFishAccountPreference, useFishAccountSettings } from '@/hooks/useFishAccountSettings';
-import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettings, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettings, readSubmittedFishAccountProfile, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { stableEntryJson } from '@/lib/fish/preEntryThreeStage';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
@@ -271,6 +271,20 @@ export function FishPanel(p: FishPanelProps) {
       if (getUserPrefix() === owner && !readSubmittedFishAlgorithms(owner)) setPendingAlgorithmOwner(undefined);
     };
   };
+  // 【用户要求】2026-12-07 改了阈值却按上一轮阈值捕捞：账号写入没确认时，自动捕捞仍读账号里的旧设置。
+  // 未确认的那份提交在后台按 30 秒、1、2、5 分钟自动重存，直到账号确认；只重存当时提交的内容，不带上之后的新编辑。
+  const [autoRetry,setAutoRetry]=useState(0);
+  useEffect(()=>{
+    if(!userId||pendingAlgorithmOwner!==owner||savingParameters)return;
+    const timer=setTimeout(()=>{
+      const submitted=readSubmittedFishAccountProfile(owner);
+      if(!submitted||getUserPrefix()!==owner)return;
+      setAutoRetry(round=>round+1);
+      void prepareAccountSave(submitted)().then(()=>setSaveError('')).catch(()=>{/* 下一轮继续重试，按钮仍可手动保存。 */});
+    },[30,60,120,300][Math.min(autoRetry,3)]*1000);
+    return()=>clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[userId,pendingAlgorithmOwner,owner,savingParameters,autoRetry]);
   const parameterDraft=():FishAccountSettings=>({version:1,cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),combination,lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
   const saveParameters = async () => {
     setSavingParameters(true);
@@ -552,7 +566,7 @@ export function FishPanel(p: FishPanelProps) {
           {savingParameters ? '保存中…' : '保存捕捞设置'}
         </button>
         {saveError && <p role="alert" className="text-destructive">{saveError}</p>}
-        {!savingParameters && pendingAlgorithmOwner === owner && <p role="status">上次提交的算法尚未确认，可再次保存当前卡片。</p>}
+        {!savingParameters && pendingAlgorithmOwner === owner && <p role="status">上次提交的算法尚未确认，可再次保存当前卡片。{userId&&'确认前自动捕捞仍按账号里上次保存的设置运行；正在后台自动重试保存。'}</p>}
         {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
           snapshot={captureTemplate} apply={applyCaptureTemplate}/>}
       </div>
