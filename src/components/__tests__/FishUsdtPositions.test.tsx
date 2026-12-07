@@ -183,7 +183,7 @@ it('lists live positions under one sortable header with two-decimal notional and
   fireEvent.click(screen.getByRole('button', { name: '开仓' }));
   const order = () => screen.getAllByText(/^(MMT|MORPHO|PONS)USDT$/).map(node => node.textContent);
   expect(screen.getAllByRole('columnheader').map(cell => cell.textContent))
-    .toEqual(['合约', '名义仓位', '浮动盈亏', '镜像', '加仓', '几何仓位 M', '盈亏比 b', '开仓', '盘面', '战役']);
+    .toEqual(['合约', '名义仓位', '杠杆', '浮动盈亏', '镜像', '加仓', '几何仓位 M', '盈亏比 b', '开仓', '盘面', '战役']);
   expect(screen.getByText('+12.39')).toBeVisible();
   expect(screen.getByText('-4.35')).toBeVisible();
   expect(screen.getByTitle('名义仓位 601.92 USDT')).toHaveTextContent('601.92');
@@ -214,4 +214,11 @@ it('opens the holding chart in place and its campaign in a new tab from each liv
   const campaign = screen.getByRole('link', { name: '打开 BEATUSDT 交易战役' });
   expect(campaign).toHaveAttribute('href', '/journal/campaigns/fish-instant-live-BEATUSDT-LONG-long-10-100');
   expect(campaign).toHaveAttribute('target', '_blank');
+});
+
+it('shows the Binance leverage column derived from initial margin', () => {
+  const live = {snapshot:{observedAt:at,positions:[{...position, positionInitialMargin:'1.6472'}]},histories:new Map()};
+  render(<UsdtPositionRows live={live as never}/>);
+  expect(screen.getByRole('columnheader',{name:/杠杆/})).toBeInTheDocument();
+  expect(screen.getByTitle('杠杆 5 倍')).toHaveTextContent('5x');
 });

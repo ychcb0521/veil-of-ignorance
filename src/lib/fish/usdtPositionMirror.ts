@@ -53,6 +53,20 @@ export const usdtSettlementAsset = (symbol: string) => symbol.split('_')[0].ends
 const amountFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 });
 export const usdtAmountText = (amount: number) => Number.isFinite(amount) ? amountFormat.format(amount) : '—';
 
+/**
+ * 实盘杠杆倍数。币安 /fapi/v3/positionRisk 不再返回 leverage，
+ * 用「名义价值 ÷ 起始保证金」（两者同按标记价）换算；执行端带了 leverage 时直接用它。
+ * 换算结果不接近 1–125 的整数时视为无法确定，返回 undefined。
+ */
+export function usdtPositionLeverage(position: Pick<UsdtMirrorPosition, 'leverage' | 'notional' | 'positionInitialMargin' | 'quantity' | 'markPrice'>): number | undefined {
+  if (Number.isSafeInteger(position.leverage) && position.leverage! >= 1 && position.leverage! <= 125) return position.leverage;
+  const margin = Number(position.positionInitialMargin);
+  const notional = Math.abs(Number(position.notional ?? Number(position.quantity) * Number(position.markPrice)));
+  if (!(margin > 0) || !(notional > 0)) return;
+  const ratio = notional / margin, rounded = Math.round(ratio);
+  return rounded >= 1 && rounded <= 125 && Math.abs(ratio - rounded) <= 0.02 * rounded ? rounded : undefined;
+}
+
 /** Keep the decimal precision returned by the exchange when displaying quantities and profits. */
 export function usdtPositionDecimal(text: string): string {
   return text.includes('.') ? text.replace(/0+$/, '').replace(/\.$/, '') : text;

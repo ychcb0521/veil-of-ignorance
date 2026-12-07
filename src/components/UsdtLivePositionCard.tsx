@@ -5,7 +5,7 @@ import { UsdtAdoptionDialog, useUsdtAdoptionRequest } from './UsdtAdoptionDialog
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import { formatAmount, formatPrice, formatUSDT } from '@/lib/formatters';
 import { formatUTC8 } from '@/lib/timeFormat';
-import {
+import { usdtPositionLeverage,
   usdtMirrorKey, usdtMirrorRevision, usdtPositionDecimal, usdtPositionQuantityUnit, usdtPositionValue, usdtSettlementAsset,
   type UsdtMirrorPosition,
 } from '@/lib/fish/usdtPositionMirror';
@@ -99,6 +99,7 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
     } finally { setAdopting(false); }
   };
   const pnl = Number(position.unrealizedPnl);
+  const leverage = usdtPositionLeverage(position);
   const initialMargin = Number(position.positionInitialMargin);
   const isolatedBalance = Number(position.isolatedWallet) + pnl;
   const ratio = position.marginMode === 'isolated' && isolatedBalance > 0 && position.maintMargin != null
@@ -114,7 +115,7 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
   const protection=(kind:'tp'|'sl')=>[...new Set(position.protectionOrders?.filter(order=>order.kind===kind)
     .map(order=>formatPrice(order.triggerPrice, position.symbol))??[])].join(' / ')||undefined;
   const renderRow=(actions?:LivePositionControls)=><PositionTableRow pnl={pnl} ratio={ratio} long={long} testId="usdt-live-position" label={position.symbol+' 实盘持仓'} cells={{
-    symbol:<PositionContract symbol={position.symbol} leverage={position.leverage} long={long} onOpen={onOpenChart}
+    symbol:<PositionContract symbol={position.symbol} leverage={leverage} long={long} onOpen={onOpenChart}
       onLeverage={actions?.onLeverage} badge={<span className="text-primary">币安实盘</span>}/>,
     quantity:<PositionNumber value={quantity+' '+unit} tone={long?'text-trading-green':'text-trading-red'}/>,
     entry:<PositionNumber value={entryPrice}/>,
@@ -151,7 +152,7 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
       <div>
         <div className="text-xs font-medium text-primary">币安实盘仓位管理</div>
         <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
-          <h2 className="text-base font-semibold">{position.symbol} <span className="text-xs font-normal text-muted-foreground">{long ? '多仓' : '空仓'} · {mode ?? '—'}{position.leverage ? ' · ' + position.leverage + 'x' : ''}</span></h2>
+          <h2 className="text-base font-semibold">{position.symbol} <span className="text-xs font-normal text-muted-foreground">{long ? '多仓' : '空仓'} · {mode ?? '—'}{leverage ? ' · ' + leverage + 'x' : ''}</span></h2>
           {onOpenChart && <button type="button" className="text-xs text-primary hover:underline" onClick={onOpenChart}>查看盘面</button>}
         </div>
       </div>

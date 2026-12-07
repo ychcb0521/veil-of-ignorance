@@ -7,7 +7,7 @@ import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import type { useUsdtLiveTrading } from '@/hooks/useUsdtLiveTrading';
 import { manualPositionAnchor, type useBinanceManualMonitor } from '@/hooks/useBinanceManualMonitor';
 import { formatUTC8 } from '@/lib/timeFormat';
-import { usdtAmountText, usdtMirrorKey, usdtMirrorRevision, usdtPositionDecimal, usdtPositionQuantityUnit, usdtPositionValue, usdtSettlementAsset, type UsdtMirrorHistory, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
+import { usdtAmountText, usdtMirrorKey, usdtMirrorRevision, usdtPositionDecimal, usdtPositionLeverage, usdtPositionQuantityUnit, usdtPositionValue, usdtSettlementAsset, type UsdtMirrorHistory, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
 import { fishSubHeading } from './FishSection';
 import { ExecutorWatchdogPanel } from './ExecutorWatchdogPanel';
 import { binanceManualId } from '@/lib/fish/binanceManualMonitor';
@@ -25,6 +25,8 @@ const signedMoney2 = (amount: number) => (Number.isFinite(amount) && amount >= 0
 // 【用户要求】2026-12-07 持仓列表改成表头在上、各列竖向对齐，表头可点击排序。
 const POSITION_COLUMNS = [
   { key: 'symbol', label: '合约' }, { key: 'notional', label: '名义仓位', title: '币安持仓数量 × 当前标记价' },
+  // 【用户要求】2026-12-07 币安实盘持仓还要显示杠杆倍数。
+  { key: 'leverage', label: '杠杆', title: '币安实盘杠杆倍数（名义仓位 ÷ 起始保证金）' },
   { key: 'pnl', label: '浮动盈亏', title: '余仓浮动盈亏（币安标记价，手续费前）' }, { key: 'mirror', label: '镜像' },
   { key: 'adds', label: '加仓', title: '实际加仓次数（按委托计）' }, { key: 'geometric', label: '几何仓位 M', title: '（1 − αf）× ∏（1 + αₖ），与交易战役同口径' },
   { key: 'payoff', label: '盈亏比 b', title: '（已实现 + 余仓浮动盈亏）÷ 初始最大预期亏损 L₀，手续费前' },
@@ -33,7 +35,7 @@ const POSITION_COLUMNS = [
 type PositionSortKey = typeof POSITION_COLUMNS[number]['key'];
 type PositionSort = { key: PositionSortKey; dir: 'asc' | 'desc' };
 // 【用户要求】2026-12-07 表格左对齐、紧凑：列宽按内容定，不拉满整行。
-const POSITION_GRID = 'grid w-max grid-cols-[9.5rem_4.5rem_4.5rem_3.5rem_3rem_5rem_4rem_6rem_2.5rem_2.5rem] items-center gap-x-4';
+const POSITION_GRID = 'grid w-max grid-cols-[9.5rem_4.5rem_3rem_4.5rem_3.5rem_3rem_5rem_4rem_6rem_2.5rem_2.5rem] items-center gap-x-4';
 function comparePositionValues(a: string | number | undefined, b: string | number | undefined, dir: PositionSort['dir']) {
   // 空值（核对中、未核验）不论升降序都排在最后。
   if (a === undefined || b === undefined) return a === b ? 0 : a === undefined ? 1 : -1;
@@ -116,8 +118,9 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
       const select = live.management?.select;
       const detached = anchor && live.management?.mappingOnly?.find(row => row.id === binanceManualId(anchor));
       const notional = Number(position.quantity)*Number(position.markPrice);
+      const leverage = usdtPositionLeverage(position);
       const values: Record<PositionSortKey, string | number | undefined> = {
-        symbol: position.symbol, notional: Number.isFinite(notional) ? notional : undefined, pnl: Number.isFinite(pnl) ? pnl : undefined,
+        symbol: position.symbol, notional: Number.isFinite(notional) ? notional : undefined, leverage, pnl: Number.isFinite(pnl) ? pnl : undefined,
         mirror: mirrorFills.size ? 1 : 0, adds: summary?.addCount, geometric: summary?.geometric ?? undefined, payoff: summary?.payoffRatio ?? undefined,
         openedAt: evidence?.openedAt,
       };
@@ -132,6 +135,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
               {managed?.status.state === 'blocked' && !followed && <span className="text-destructive/80" title="托管待核对">待核对</span>}
             </span>
             <Cell title={'名义仓位 ' + money2(notional) + ' ' + asset}>{money2(notional)}</Cell>
+            <Cell title={leverage ? '杠杆 ' + leverage + ' 倍' : '币安未返回保证金，暂无法确定杠杆'}>{leverage ? leverage + 'x' : '—'}</Cell>
             <Cell title="余仓浮动盈亏（币安标记价，手续费前）">
               <span className={pnl >= 0.005 ? 'text-[var(--chart-profit)] opacity-80' : pnl <= -0.005 ? 'text-[var(--chart-loss)] opacity-80' : ''}>{signedMoney2(pnl)}</span>
             </Cell>
@@ -161,6 +165,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
           {(followed || managed) && <span>来源 {followed ? '系统跟单' : managed!.status.state === 'blocked' ? '托管待核对' : managed!.position.pending ? '等待成交回报' : '策略托管'}</span>}
           <span>均价 {position.entryPrice}</span><span>标记价 {position.markPrice}</span>
           <span>名义仓位 {money2(notional)} {asset}</span>
+          {leverage && <span>杠杆 {leverage}x{position.marginMode === 'isolated' ? ' 逐仓' : position.marginMode === 'cross' ? ' 全仓' : ''}</span>}
           <span>剩余成本 {usdtPositionValue(position.quantity,position.entryPrice)} {asset}</span>
           <span>余仓浮动盈亏 {signedMoney2(pnl)} {asset}</span>
           {mirrorFills.size > 0 && <span>镜像减仓已实现 {mirrorPnl > 0 ? '+' : ''}{usdtAmountText(mirrorPnl)} {asset}（手续费前）</span>}
