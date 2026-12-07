@@ -28,6 +28,7 @@ import { createUsdtPositionControls } from './usdt-position-controls.ts';
 import { createUsdtOrderDesk } from './usdt-order-desk.ts';
 import type { UsdtRequest } from './usdt-exchange.ts';
 import { USDT_EXECUTION_PATH, USDT_EXECUTION_SAFETY, validUsdtLiveEntry } from '../src/lib/fish/usdtLiveEntry.ts';
+import { ENTRY_PCT_FALLBACK } from '../src/lib/fish/usdtEntryStopFallback.ts';
 
 const origin = 'https://veil-of-ignorance-ten.vercel.app';
 /**
@@ -194,7 +195,7 @@ export function serveUsdtFollower({
   const simAudit = handoff && managedClock && createSimulatedExitAudit(store, () => handoff.describe().authorized,
     simIdle, (watch, through, signal) => auditSimulatedPosition(watch, through, signal, evaluateNativeExit), managedClock);
   const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
-    ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', watchdog: watchdog.describe(), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
+    ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', entryStopFallback: ENTRY_PCT_FALLBACK, watchdog: watchdog.describe(), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, manualMonitorFrom, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),

@@ -192,6 +192,9 @@ export function assessUsdtLiveCompatibility(plan: QualityGroup): UsdtLiveCompati
     liveOpenBlockReason = '该模板未配置全程有效的触价箱体止损或静态最大回撤，币安实盘将跳过自动开仓（模拟持仓仍可运行）。';
   } else if (entryStopKind === 'box') {
     warnings.push('首仓实盘止损依赖当时已确认的箱体/防守线；若信号时刻尚未形成有效线，实盘将跳过该笔开仓。');
+  } else if (entryStopKind === 'both') {
+    // entry-pct-fallback-v1（2026-12-07 用户决定「用百分比止损先开」）。
+    warnings.push('箱体/防守线尚未确认时，本机执行端（entry-pct-fallback-v1 起）先按静态最大回撤百分比止损开仓，线确认后止损上移；旧版执行端仍会等线确认。');
   }
 
   let additionSupported = true;

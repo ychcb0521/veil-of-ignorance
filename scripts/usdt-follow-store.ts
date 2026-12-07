@@ -51,7 +51,9 @@ export interface UsdtCampaignLedger {
   /** Most recent confirmed pre-mirror checkpoint, for a late native fill arriving after a page update. */
   beforeMirror?: NonNullable<BinanceManualPosition['checkpoint']>;
   waitingForEntryStop?: true;
-  nativeStop?: { id: string; venueCampaignId?:string; pct?: number; fixedEntry?: number; price?: number; exitAt?: number;
+  nativeStop?: { id: string; venueCampaignId?:string; pct?: number; fixedEntry?: number;
+    /** entry-pct-fallback-v1：开仓时箱体线未确认，先按百分比止损开出。 */
+    entryFallback?: typeof import('../src/lib/fish/usdtEntryStopFallback.ts').ENTRY_PCT_FALLBACK; price?: number; exitAt?: number;
     phase?: 'entry' | 'mirror' | 'addition'; workingType?: 'MARK_PRICE' | 'CONTRACT_PRICE';
     /** native-stop-tightest-v2: the stop only ratchets up; source names the winning reference. */
     tightest?: import('../src/lib/fish/usdtNativeStop.ts').NativeStopVersion; source?: import('../src/lib/fish/usdtNativeStop.ts').NativeStopSource;

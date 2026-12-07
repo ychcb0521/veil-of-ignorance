@@ -1146,8 +1146,9 @@ it.each(['hedge', 'one-way'] as const)('手动多仓原有退出委托保留，�
   expect(request.mock.calls.every(([method]) => method === 'GET')).toBe(true);
 });
 
-function armedSignal(signal: UsdtFollowCampaign, at: number) {
-  const plan = makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]);
+function armedSignal(signal: UsdtFollowCampaign, at: number, boxOnly = false) {
+  // boxOnly: the box line is the only first-entry stop (no static percentage to fall back on).
+  const plan = boxOnly ? makeQualitySellPlan('state:state','<',.5,BUILTIN_FEATURES) : makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]);
   plan.holdingVetoes = [{id:'floor', label:'独立触价止损',kind:'box-stop',direction:'<=',threshold:0,enabled:true,boxStop:defaultBoxStop([])}];
   plan.mirrorTakeProfit = {enabled:true,gainPct:5,sellPct:50};
   signal.frozenMonitor!.admission.round.instantMonitor!.plan = freezeQualityPlan(plan);
@@ -1207,7 +1208,7 @@ it.each(['rejected','unknown','expired'] as const)('keeps only the necessary pre
 
 it.each([false,true])('rechecks the same frozen signal for a confirmed stop within its original deadline (expired=%s)', async expired => {
   const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
-  armedSignal(signal,at);
+  armedSignal(signal,at,true);
   const next=structuredClone(signal);
   signal.frozenMonitor!.checkpoint!.boxStopStates={};
   const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>'covered' as const)};
@@ -1220,9 +1221,35 @@ it.each([false,true])('rechecks the same frozen signal for a confirmed stop with
   expect(venue.order.mock.calls.filter(call=>call[3])).toHaveLength(expired?0:1);
 });
 
-it('prewarms margin, leverage and stale protection once while the first stop is pending (entry-prewarm-v1)', async () => {
+it('opens on the static percentage stop while the box line is still unconfirmed (entry-pct-fallback-v1)', async () => {
   const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
   armedSignal(signal,at);
+  signal.frozenMonitor!.checkpoint!.boxStopStates={};
+  const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>'covered' as const)};
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  runner.ingest([signal],at); await runner.tick(at);
+  expect(venue.order.mock.calls.filter(call=>call[3])).toHaveLength(1);
+  const [, , stopTrigger, workingType] = guard.guardFollowPosition.mock.calls[0] as unknown as [string, unknown, number, string];
+  const pct = persistentStaticStopPct(signal.frozenMonitor!.admission.round.instantMonitor!.plan)!;
+  expect(stopTrigger).toBeLessThan(4);
+  expect(stopTrigger).toBeGreaterThan(4 * (1 - pct / 100) - 0.01);
+  expect(workingType).toBe('MARK_PRICE');
+});
+
+it('still waits when the box line is the only first-entry stop (entry-pct-fallback-v1)', async () => {
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedSignal(signal,at,true);
+  signal.frozenMonitor!.checkpoint!.boxStopStates={};
+  const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>'covered' as const)};
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  runner.ingest([signal],at); await runner.tick(at);
+  expect(venue.order).not.toHaveBeenCalled();
+  expect(runner.statuses()[0].issue).toContain('等候');
+});
+
+it('prewarms margin, leverage and stale protection once while the first stop is pending (entry-prewarm-v1)', async () => {
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedSignal(signal,at,true);
   const next=structuredClone(signal);
   signal.frozenMonitor!.checkpoint!.boxStopStates={};
   const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>'covered' as const)};
@@ -1238,7 +1265,7 @@ it('prewarms margin, leverage and stale protection once while the first stop is 
   expect(leverage).toBe(signal.leverage);
   expect(notional).toBeGreaterThan(0);
   expect(notional).toBeLessThanOrEqual(signal.notional);
-  expect(distance).toBe(persistentStaticStopPct(signal.frozenMonitor!.admission.round.instantMonitor!.plan)! / 100);
+  expect(distance).toBeUndefined(); // box-only plan: no percentage until the line is confirmed
   expect(runner.statuses()[0].entryTrace?.prewarmedAt).toBeGreaterThanOrEqual(at);
   await runner.tick(at+40_000);
   expect(venue.prepareOpening).toHaveBeenCalledTimes(1);
@@ -1250,7 +1277,7 @@ it('prewarms margin, leverage and stale protection once while the first stop is 
 
 it('keeps the opening when prewarming fails (entry-prewarm-v1)', async () => {
   const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
-  armedSignal(signal,at);
+  armedSignal(signal,at,true);
   const next=structuredClone(signal);
   signal.frozenMonitor!.checkpoint!.boxStopStates={};
   venue.prepareOpening.mockRejectedValue(Error('HTTP 429'));

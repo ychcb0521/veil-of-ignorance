@@ -21,6 +21,7 @@ import type { UsdtMirrorSnapshot } from '../src/lib/fish/usdtPositionMirror.ts';
 import { liveEntryDeadline, liveEntryOpen, liveEntryPriceAllows, liveEntryRuleOf, validUsdtLiveEntry } from '../src/lib/fish/usdtLiveEntry.ts';
 import { rebaseInstantMonitorCheckpoint } from '../src/lib/fish/instantMonitorSwitchCheckpoint.ts';
 import { USDT_FOLLOW_MONITOR_BASIS } from '../src/lib/fish/usdtFollowMonitorBasis.ts';
+import { ENTRY_PCT_FALLBACK, validEntryStopPct } from '../src/lib/fish/usdtEntryStopFallback.ts';
 
 const increaseAgeMs = 120_000;
 const positionTimeout = 45_000;
@@ -135,7 +136,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (!trace.stopReceivedAt) {
       const plan = incoming.frozenMonitor!.admission.round.instantMonitor?.plan;
       const {valid, fixed} = checkOpeningCheckpoint(incoming, row.campaign.source.symbol, now);
-      if (valid && plan && (fixed || !hasIndependentEntryStopRule(plan) && persistentStaticStopPct(plan))) {
+      // entry-pct-fallback-v1: a valid static percentage is enough to open, with or without a confirmed box line.
+      if (valid && plan && (fixed || validEntryStopPct(persistentStaticStopPct(plan)))) {
         trace.stopReceivedAt = now;
         cooldown.delete(row.campaign.id);
       }
@@ -1317,7 +1319,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         const plan = campaign.frozenMonitor?.admission.round.instantMonitor?.plan;
         if (!plan || latest?.status !== 'open' || latest.pendingExit || latest.sampleId !== checkedCheckpoint.sampleId ||
             latest.groupId !== plan.id || !latest.endTime || latest.endTime > checkedAt ||
-            independentEntryStop(plan, latest) !== row.nativeStop?.fixedEntry) return false;
+            independentEntryStop(plan, latest) !== row.nativeStop?.fixedEntry && !(row.nativeStop?.entryFallback && row.nativeStop.fixedEntry === undefined)) return false;
       }
       return mayIncrease(row, action, checkedAt, row.managed ? managedClock() : checkedAt) &&
         !(row.managed ? row.managed.pending?.action.action === 'close' : row.campaign.actions.some(event => event.action === 'close'));
@@ -1340,8 +1342,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       const pct = persistentStaticStopPct(frozen.plan);
       const validPct = pct !== undefined && pct > 0 && pct < 100;
       if (!fixed) {
-        if (!hasBoxRule && validPct && validCheckpoint) {
-          row.nativeStop ??= { id: randomUUID(), pct };
+        if (validPct && validCheckpoint) {
+          // entry-pct-fallback-v1: the box line is not confirmed yet; open on the template's static percentage stop.
+          row.nativeStop ??= { id: randomUUID(), pct, ...(hasBoxRule ? { entryFallback: ENTRY_PCT_FALLBACK } : {}) };
         } else {
           if (!hasBoxRule && !validPct && validCheckpoint) {
             row.status.state = 'ignored';
@@ -1359,6 +1362,11 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
           row.status.state = 'ignored';
           row.status.issue = '独立止损价已达到或高于卖一价，已跳过首仓';
           return write(row);
+        }
+        // A line confirmed before the buy is sent replaces the percentage fallback, exactly as before this version.
+        if (row.nativeStop?.entryFallback && row.nativeStop.fixedEntry === undefined && !row.orders.open && row.nativeStop.price === undefined) {
+          row.nativeStop.fixedEntry = fixed;
+          delete row.nativeStop.entryFallback;
         }
         row.nativeStop ??= { id: randomUUID(), fixedEntry: fixed, ...(validPct ? { pct } : {}) };
       }
