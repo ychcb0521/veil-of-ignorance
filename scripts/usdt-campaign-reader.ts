@@ -186,6 +186,24 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
     };
     const queue = [...symbols];
     for (let i = 0; i < queue.length; i += 3) await Promise.all(queue.slice(i, i + 3).map(scanSymbol));
+    // 资金费与强平清算费只在资金流水里，不在成交里。只读，不影响交易；只在账户战役同步里读取。
+    if (!target && campaigns.length) {
+      const opened = Math.min(...campaigns.map(row => row.openedAt));
+      for (const type of ['FUNDING_FEE', 'INSURANCE_CLEAR'] as const) {
+        const rows = await windows('/fapi/v1/income', Math.max(earliest, opened), observedAt, { incomeType: type });
+        for (const raw of rows) {
+          const row = raw as { symbol?: unknown; incomeType?: unknown; income?: unknown; asset?: unknown; time?: unknown };
+          if (row.incomeType !== type || typeof row.symbol !== 'string' || typeof row.income !== 'string' || !decimal.test(row.income) ||
+              !Number.isSafeInteger(row.time)) continue;
+          const at = row.time as number;
+          const owners = campaigns.filter(c => c.symbol === row.symbol && c.asset === row.asset && c.openedAt <= at && at <= (c.closedAt ?? observedAt));
+          // 双向持仓同时有多空两笔战役时，流水无法分到某一笔：不猜。
+          if (owners.length !== 1) continue;
+          const income = owners[0].venueIncome ??= { funding: 0, liquidationFee: 0 };
+          if (type === 'FUNDING_FEE') income.funding += Number(row.income); else income.liquidationFee += Number(row.income);
+        }
+      }
+    }
     const current = decodePositions(await read('GET', '/fapi/v3/positionRisk', params));
     const anchor = (rows: UsdtMirrorPosition[]) => JSON.stringify(rows.map(p => [p.symbol, p.positionSide, p.direction, p.quantity, p.entryPrice, p.updatedAt]));
     if (anchor(positions) !== anchor(current)) throw Error('币安仓位刚发生变化，正在重新核对成交');

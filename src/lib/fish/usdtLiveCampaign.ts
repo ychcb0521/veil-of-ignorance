@@ -22,6 +22,9 @@ export interface UsdtLiveCampaign {
   actionByOrder?: Record<string, string>;
   signalAtByOrder?: Record<string, number>;
   venueExitByOrder?: Record<string, import('./usdtSellReason').UsdtVenueExit>;
+  /** 币安资金流水里不属于成交的收支（结算资产计）：资金费、强平清算费（负数为支出）。
+   *  【用户要求】2026-12-07 FIGHT 战役 +2.30 与币安 −2.48 不一致：币安已实现盈亏另扣了强平清算费和资金费。旧执行端不带此项。 */
+  venueIncome?: { funding: number; liquidationFee: number };
   management?: Pick<BinanceManualPosition, 'version' | 'monitor' | 'armedAt'> & {
     checkpoint?: import('./quality').QualityResult;
     exitReason?: string;
@@ -96,6 +99,7 @@ export function usdtCampaignAmounts(campaign: UsdtLiveCampaign) {
     realized += fill.realized;
     fees.set(fill.commissionAsset, (fees.get(fill.commissionAsset) ?? 0) + fill.commission);
   }
-  return { realized, fees, net: [...fees].every(([asset, amount]) => asset === campaign.asset || amount === 0)
-    ? realized - (fees.get(campaign.asset) ?? 0) : null };
+  const funding = campaign.venueIncome?.funding ?? 0, liquidationFee = campaign.venueIncome?.liquidationFee ?? 0;
+  return { realized, fees, funding, liquidationFee, net: [...fees].every(([asset, amount]) => asset === campaign.asset || amount === 0)
+    ? realized - (fees.get(campaign.asset) ?? 0) + funding + liquidationFee : null };
 }

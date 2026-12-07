@@ -1,3 +1,4 @@
+import { liquidationSafeLeverage } from '../src/lib/fish/usdtLiquidationGuard.ts';
 import { createHash, createHmac } from 'node:crypto';
 import type { UsdtCampaignLedger, UsdtFill, UsdtOrder } from './usdt-follow-store.ts';
 
@@ -188,7 +189,8 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       return price;
     },
     async check(market: UsdtMarket, mode: UsdtPositionMode, held: number, entry: number, opening: boolean, leverage: number,
-      managed?: 'existing-position' | 'manual-position' | 'frozen-leverage', knownProtection?: readonly string[], unsettledBuyId?: string, confirmOpening?: () => void, openingNotional?: number, reducing = false) {
+      managed?: 'existing-position' | 'manual-position' | 'frozen-leverage', knownProtection?: readonly string[], unsettledBuyId?: string, confirmOpening?: () => void, openingNotional?: number, reducing = false,
+      /** liquidation-guard-v1：首仓止损距离（比例，如 0.03）。 */ stopDistance?: number) {
       const { symbol } = market;
       const [positions, regular, algo, settings, modes, tiers] = await Promise.all([
         request('GET', '/fapi/v3/positionRisk', { symbol }),
@@ -228,6 +230,10 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
           const maximum = Number(tier?.initialLeverage);
           if (!Number.isSafeInteger(maximum) || maximum < 1) throw Error('币安未确认计划名义仓位适用的杠杆档位，未提交买单');
           target = Math.min(leverage, maximum);
+          // liquidation-guard-v1：强平线须落在止损线外侧（多 0.5%），否则自动降杠杆；名义仓位不变。
+          const safe = liquidationSafeLeverage(target, Number(tier?.maintMarginRatio), stopDistance);
+          if (safe < 1) throw Error(`${symbol} 维持保证金率 ${(Number(tier?.maintMarginRatio) * 100).toFixed(2)}%，1 倍杠杆的强平距离也不超过止损 ${(stopDistance! * 100).toFixed(2)}% 加 0.5%，未提交买单`);
+          target = safe;
         }
         if (config.marginType !== 'ISOLATED') {
           confirmOpening?.();

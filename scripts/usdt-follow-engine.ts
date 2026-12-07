@@ -1276,7 +1276,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if (row.nativeStop.exitAt || rows.get(campaign.id) !== row) return;
     }
     if (action.action === 'open') await protection?.beforeOpening(market.symbol);
-    const openingArgs: [confirm?: () => void, notional?: number, reducing?: boolean] = action.action === 'open' ? [confirmOpening, Number(quantity) * price] : side === 'SELL' ? [undefined, undefined, true] : [];
+    // liquidation-guard-v1：首仓止损距离取固定止损价与百分比止损中离开仓价更远的一条（偏保守）。
+    const stopDistance = action.action === 'open' && row.nativeStop ? Math.max(row.nativeStop.pct ? row.nativeStop.pct / 100 : 0,
+      row.nativeStop.fixedEntry && price > 0 ? (price - row.nativeStop.fixedEntry) / price : 0) || undefined : undefined;
+    const openingArgs: [confirm?: () => void, notional?: number, reducing?: boolean, stopDistance?: number] = action.action === 'open' ? [confirmOpening, Number(quantity) * price, false, stopDistance] : side === 'SELL' ? [undefined, undefined, true] : [];
     const trackedGuards = Object.values(row.entryGuards ?? {}).flat().filter(g => g.state === 'active').map(g => g.id);
     const previousProtection = liveId ? protectionIds?.(market.symbol, row.nativeStop?.venueCampaignId ?? liveId) : undefined;
     const executionLeverage = await exchange.check(market, mode, current.held, current.entry, action.action === 'open',
