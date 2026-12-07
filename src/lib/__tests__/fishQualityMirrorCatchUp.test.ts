@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { definitionKey } from '@/lib/deepDig/features';
 import { evaluateQualitySample, qualityResultKey, type QualityGroup, type QualitySample } from '@/lib/fish/quality';
-import { MIRROR_CATCHUP_V1, mirrorCatchUpFraction, mirrorIdentity, validateQualityMirror } from '@/lib/fish/qualityMirror';
+import { LIVE_FEE_MIRROR, MIRROR_CATCHUP_V1, mirrorCatchUpFraction, mirrorIdentity, validateQualityMirror } from '@/lib/fish/qualityMirror';
 import { freezeQualityPlan, planVersionChanges, qualityPlanVersions } from '@/lib/fish/qualityPlanVersions';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { FishReconstructionLoader } from '@/lib/fish/reconstruction';
@@ -32,6 +32,8 @@ describe('mirror-catchup-v1',()=>{
   expect(mirrorCatchUpFraction(100,undefined,110,50)).toBe(.5);
   expect(()=>validateQualityMirror({enabled:true,gainPct:5,sellPct:100,catchUp:MIRROR_CATCHUP_V1})).toThrow();
   expect(()=>validateQualityMirror({enabled:true,gainPct:5,sellPct:50,catchUp:MIRROR_CATCHUP_V1})).not.toThrow();
+  // 【用户要求】2026-12-07 补卖可与「币安实盘按手续费保本量减仓」同时勾选。
+  expect(()=>validateQualityMirror({enabled:true,gainPct:2.5,sellPct:58.3,liveSizing:LIVE_FEE_MIRROR,catchUp:MIRROR_CATCHUP_V1})).not.toThrow();
  });
  it('未勾选的方案身份、结果键与版本清单完全不变',()=>{
   const old=group(false);

@@ -45,12 +45,13 @@ export function FishQualityMirrorEditor({draft,setDraft,additionEnabled=false,ho
       币安实盘按手续费保本量减仓
     </label>}
     {draft.enabled && <label className="flex items-center gap-2 text-[11px]">
-      <input type="checkbox" aria-label={MIRROR_CATCHUP_LABEL} checked={draft.catchUp === MIRROR_CATCHUP_V1} disabled={feeSizing || draft.sellPct.trim() === '100'}
+      <input type="checkbox" aria-label={MIRROR_CATCHUP_LABEL} checked={draft.catchUp === MIRROR_CATCHUP_V1} disabled={draft.sellPct.trim() === '100'}
         onChange={e=>setDraft({...draft,catchUp:e.target.checked ? MIRROR_CATCHUP_V1 : undefined})}/>
       {MIRROR_CATCHUP_LABEL}（模拟盘与实盘）
       <FishSettingsHelp label="错过镜像止盈后补卖说明">
         <p>网络中断、页面或执行端离线时，镜像止盈价被触及却没能成交。读到这次触价时已超过 2 分钟，就视为错过。</p>
         <p>回放到实时的那一分钟，若开盘价仍高于镜像止盈价，立即按现价卖出。卖出比例 =（成本线 − 止损线）÷（现价 − 止损线），不超过上面填写的卖出比例。卖出后余仓即使跌到止损线，亏损也由这笔止盈抵掉。</p>
+        {feeSizing&&<p>同时勾选「币安实盘按手续费保本量减仓」时：币安上挂的镜像止盈单照常按手续费保本量成交；只有这张单没能成交、执行端核查发现已错过时，才按上式补卖，上限仍是上面填写的比例。</p>}
         <p>止损线：DBL-5 反推取当时的防守线；固定涨幅取当时生效的静态／动态回撤止损中最高的一条，没有时按原比例。</p>
         <p>现价已回落到镜像价或以下时不补卖，之后再次触价按原规则成交。只补一次。</p>
         <p>不适用于 100% 卖出和「手续费保本量减仓」。交易所预挂的镜像止盈单由币安执行，不受此项影响。</p>

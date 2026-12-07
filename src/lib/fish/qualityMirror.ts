@@ -34,8 +34,8 @@ export function validateQualityMirror(rule?: QualityMirrorTakeProfit): void {
     throw Error('实盘手续费保本适用于固定涨幅的部分镜像减仓');
   if (rule.mode !== DBL5_MIRROR_MODE && (!Number.isFinite(rule.gainPct) || rule.gainPct <= 0)) throw new Error('镜像平衡减仓的涨幅须为大于 0 的有限数字');
   if (!Number.isFinite(rule.sellPct) || rule.sellPct <= 0 || rule.sellPct > 100) throw new Error('镜像平衡减仓的卖出比例须大于 0 且不超过 100%');
-  if (rule.catchUp !== undefined && (rule.catchUp !== MIRROR_CATCHUP_V1 || rule.sellPct === 100 || rule.liveSizing))
-    throw new Error('错过镜像后按现价补卖只适用于部分卖出、且未使用实盘手续费保本的镜像');
+  if (rule.catchUp !== undefined && (rule.catchUp !== MIRROR_CATCHUP_V1 || rule.sellPct === 100))
+    throw new Error('错过镜像后按现价补卖只适用于部分卖出的镜像');
 }
 export const mirrorLabel = (rule?: QualityMirrorTakeProfit) => rule?.enabled ? (rule.mode === DBL5_MIRROR_MODE ? `镜像平衡减仓：DBL-5 反推触发价，卖出初始币数 ${rule.sellPct}%` : `镜像平衡减仓：涨幅 ≥ ${rule.gainPct}% 卖出初始币数 ${rule.sellPct}%`) + (rule.catchUp ? '；' + MIRROR_CATCHUP_LABEL : '') : '';
 /** Actual price gain at the saved execution, independent of allocation and final ROI. */
