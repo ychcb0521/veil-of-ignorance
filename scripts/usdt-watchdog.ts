@@ -6,7 +6,8 @@
  * - 持仓的交易所止损超过 2 分钟未确认；
  * - 持仓处于「等人工」（blocked）超过 5 分钟；
  * - 网页超过 3 分钟没有联系，而手上有持仓（收盘确认类退出、加仓暂停）；
- * - 币安拒绝签名请求（API Key 失效、IP 白名单不符、权限不足）。
+ * - 币安拒绝签名请求（API Key 失效、IP 白名单不符、权限不足）；
+ * - 执行端接管退出判定（executor-exit-takeover-v1）后，某笔持仓超过 5 分钟算不出结果。
  *
  * 只上报，不下单、不撤单、不改任何交易状态。令牌只存在执行端本机库，云端只存它的 SHA-256。
  */
@@ -19,8 +20,10 @@ const authGraceMs = 5 * 60_000;
 
 export interface WatchdogConfig { url: string; key: string; owner: string; token: string }
 export interface WatchdogRow { id: string; symbol: string; held: boolean; blocked: boolean; issue?: string; stopUnconfirmed: boolean }
-export interface WatchdogIncident { kind: 'stop' | 'blocked' | 'page' | 'auth'; text: string; since: number }
-export interface WatchdogInput { now: number; rows: WatchdogRow[]; lastPageAt: number; startedAt: number; authFailure?: { at: number; text: string } }
+export interface WatchdogIncident { kind: 'stop' | 'blocked' | 'page' | 'auth' | 'takeover'; text: string; since: number }
+export interface WatchdogInput { now: number; rows: WatchdogRow[]; lastPageAt: number; startedAt: number; authFailure?: { at: number; text: string };
+  /** executor-exit-takeover-v1: whether the executor has taken over exits, and positions it could not evaluate. */
+  takeover?: { active: boolean; failures: { id: string; symbol: string; text: string; since: number }[] } }
 
 export function validWatchdogConfig(value: unknown, owner: string): WatchdogConfig {
   const v = value as Partial<WatchdogConfig> | null;
@@ -51,7 +54,11 @@ export function watchdogIncidents(input: WatchdogInput, since: Map<string, numbe
   const held = input.rows.filter(row => row.held).length;
   const pageSince = Math.max(input.lastPageAt, input.startedAt);
   if (held && now - pageSince >= pageGraceMs)
-    incidents.push({ kind: 'page', text: `网页超过 3 分钟没有联系执行端，${held} 笔持仓只剩交易所止损保护（收盘确认类退出和加仓暂停）`, since: pageSince });
+    incidents.push({ kind: 'page', text: input.takeover?.active
+      ? `网页超过 3 分钟没有联系执行端，执行端已接管 ${held} 笔持仓的退出判定（币安已挂好止盈止损的交给交易所；加仓和新开仓暂停）`
+      : `网页超过 3 分钟没有联系执行端，${held} 笔持仓只剩交易所止损保护（收盘确认类退出和加仓暂停）`, since: pageSince });
+  for (const failure of input.takeover?.active ? input.takeover.failures : [])
+    track('takeover:' + failure.id, blockedGraceMs, 'takeover', failure.symbol + ' 执行端接管判定失败：' + failure.text.replace(/\d{2}:\d{2}:\d{2}/g, '').slice(0, 120), failure.since);
   if (input.authFailure && now - input.authFailure.at <= authGraceMs) {
     seen.add('auth');
     incidents.push({ kind: 'auth', text: '币安拒绝签名请求：' + input.authFailure.text, since: input.authFailure.at });

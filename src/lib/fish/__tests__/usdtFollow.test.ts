@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { closeRetryDelay, createUsdtFollower, delayedExitDueAt, fixedAdditionExit, stepRetryDelay } from '../../../../scripts/usdt-follow-engine';
+import { closeRetryDelay, createUsdtFollower, delayedExitDueAt, fixedAdditionExit, stepRetryDelay, takeoverExchangeProtected } from '../../../../scripts/usdt-follow-engine';
 import { createUsdtExchange, UsdtApiError, UnresolvedFlatOpening, USDT_UNFILLED_OPENING_RETIRE_MS, formatQuantity, quantityUnits, usdtOrderId, type UsdtExchange } from '../../../../scripts/usdt-exchange';
 import { openUsdtFollowStore, type UsdtOrder } from '../../../../scripts/usdt-follow-store';
 import { serveUsdtFollower, USDT_FOLLOW_ORIGINS } from '../../../../scripts/usdt-follow-server';
@@ -2207,5 +2207,54 @@ describe('live-exit-alarm-v2 / live-close-retry-v2 timing', () => {
     expect(stepRetryDelay(Error('boom'), 9)).toBe(30_000);
     expect(stepRetryDelay(Error('币安 U 本位请求失败（HTTP 429，代码 -1003）'), 1)).toBe(30_000);
     expect(stepRetryDelay(Error('币安 U 本位请求失败（HTTP 429，代码 -1003）'), 4)).toBe(120_000);
+  });
+});
+
+// 【用户要求】2026-12-07 executor-exit-takeover-v1：网页断开 2 分钟后执行端接管退出判定（默认开启）。
+describe('executor-exit-takeover-v1 engine', () => {
+  const followed = (at: number) => {
+    const open = campaign(at);
+    open.frozenMonitor!.admission.record = { matchedAt: at, sample: { id: 'signal', source: { symbol } } } as typeof open.frozenMonitor.admission.record;
+    open.frozenMonitor!.checkpoint = { key: 'fixture', sampleId: 'signal', groupId: 'plan', evaluatedAt: at, status: 'open',
+      endTime: Math.floor(at / 60_000) * 60_000, entryTime: Math.floor(at / 60_000) * 60_000, entryPrice: 4 };
+    return open;
+  };
+  const opened = async (at: number) => {
+    const venue = exchange(), store = makeStore(file()), open = followed(at);
+    const runner = createUsdtFollower(store, venue, owner, 'hedge', at, venue.readCampaign);
+    runner.ingest([open], at); await runner.tick(at);
+    runner.ingest([open], at); await runner.tick(at);
+    return { venue, runner, open };
+  };
+
+  it('lists a held, settled follow position and queues a full close only against an unchanged ledger', async () => {
+    const at = Date.now(), { venue, runner, open } = await opened(at);
+    const [candidate] = runner.takeoverCandidates();
+    expect(candidate).toMatchObject({ id: open.id, symbol, exchangeProtected: false, unsettled: false, actionIds: ['open'] });
+    expect(candidate.watch).toMatchObject({ buyAt: at, base: { status: 'open' } });
+    expect(runner.queueTakeover(open.id, 'stale', { id: 'close', at, action: 'close' }, 'x')).toBe(false);
+    expect(runner.queueTakeover(open.id, candidate.key, { id: 'close', at: at + 60_000, action: 'close' }, '执行端接管：策略触发退出，全仓平', at + 61_000)).toBe(true);
+    expect(runner.statuses()[0].takeover).toEqual([{ at: at + 61_000, actionId: 'close', signalAt: at + 60_000, note: '执行端接管：策略触发退出，全仓平' }]);
+    // The page comes back with its own close at another minute: no sync failure, and only one sell.
+    expect(() => runner.ingest([{ ...open, actions: [...open.actions, { id: 'close', at: at + 120_000, action: 'close' }] }], at + 2)).not.toThrow();
+    await runner.tick(at + 2);
+    expect(venue.order.mock.calls.filter(call => call[3]).map(call => call[2].side)).toEqual(['BUY', 'SELL']);
+  });
+
+  it('a conflicting page action the executor never took over still stops the sync', async () => {
+    const at = Date.now(), { runner, open } = await opened(at);
+    runner.ingest([{ ...open, actions: [...open.actions, { id: 'mirror', at: at + 1, action: 'mirror', fraction: 0.5 }] }], at + 1);
+    expect(() => runner.ingest([{ ...open, actions: [...open.actions, { id: 'mirror', at: at + 1, action: 'mirror', fraction: 0.4 }] }], at + 2)).toThrow('已记载条件不一致');
+  });
+
+  it('treats only a confirmed stop plus a live take-profit on Binance as exchange-protected', () => {
+    const stop = { id: 's', confirmed: { id: 's', phase: 'entry' as const, price: 3.9, at: 1 } };
+    const tp = (state: 'active' | 'sent' | 'retired') => ({ open: [{ id: 'tp', type: 'TAKE_PROFIT_MARKET' as const, price: '4.2', state }] });
+    expect(takeoverExchangeProtected({ nativeStop: stop, entryGuards: tp('active') })).toBe(true);
+    expect(takeoverExchangeProtected({ nativeStop: stop })).toBe(false);
+    expect(takeoverExchangeProtected({ nativeStop: stop, entryGuards: tp('retired') })).toBe(false);
+    expect(takeoverExchangeProtected({ nativeStop: stop, entryGuards: tp('sent') })).toBe(false);
+    expect(takeoverExchangeProtected({ nativeStop: { id: 's' }, entryGuards: tp('active') })).toBe(false);
+    expect(takeoverExchangeProtected({ nativeStop: { ...stop, exitAt: 2 }, entryGuards: tp('active') })).toBe(false);
   });
 });

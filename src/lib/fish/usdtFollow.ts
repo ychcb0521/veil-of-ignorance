@@ -65,6 +65,8 @@ export interface UsdtFollowStatus {
   lastCloseIssue?: string;
   withheldExitAt?: number;
   unexpectedExit?: { exitAt: number; observedAt: number; quantity: string; issue?: string };
+  /** executor-exit-takeover-v1：网页断开期间由执行端判定并排入的全平。 */
+  takeover?: { at: number; actionId: string; signalAt: number; note: string }[];
   executions?: { actionId: string; orderId: string; side: 'BUY' | 'SELL'; signalAt?: number;
     fills: { id: string; at: number; price: number; quantity: number; realized: number; commission: number; commissionAsset: string }[] }[];
 }

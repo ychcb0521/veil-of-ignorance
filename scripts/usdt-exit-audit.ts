@@ -9,7 +9,8 @@ const key = 'native-usdt-exit-audit-v1';
 
 export function createNativeExitAudit(store: Pick<ReturnType<typeof openUsdtFollowStore>,'local'|'setLocal'>,
   follower: ReturnType<typeof createUsdtFollower>, positions: () => Promise<UsdtMirrorSnapshot>,
-  authority: () => {authorized:boolean;epoch?:unknown}, clock: () => number, evaluate: typeof readPageInstantMonitor) {
+  authority: () => {authorized:boolean;epoch?:unknown}, clock: () => number, evaluate: typeof readPageInstantMonitor,
+  urgent: () => boolean = () => false) {
   const saved = store.local<ExitAuditSchedule>(key);
   let schedule = restoreExitAuditSchedule(saved, clock());
   if (schedule !== saved) store.setLocal(key, schedule);
@@ -18,7 +19,9 @@ export function createNativeExitAudit(store: Pick<ReturnType<typeof openUsdtFoll
   const describe = () => ({...schedule, running:!!running, issue});
   const interrupt = () => running?.abort();
   async function poll() {
-    if (stopped || clock() < Math.max(schedule.due,retryAt)) return;
+    // executor-exit-takeover-v1：网页断开、执行端接管期间，托管仓位每分钟巡检一次（平时 10 分钟）。
+    const due = urgent() ? Math.min(schedule.due, (schedule.last ?? 0) + 60_000) : schedule.due;
+    if (stopped || clock() < Math.max(due,retryAt)) return;
     if (!idle()) { interrupt(); return; }
     if (running || follower.processing) return;
     const task = new AbortController(), {signal} = task, epoch = authority().epoch;

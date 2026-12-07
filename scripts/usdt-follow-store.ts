@@ -65,6 +65,8 @@ export interface UsdtCampaignLedger {
   orders: Record<string, UsdtOrder>;
   skipped: string[];
   status: UsdtFollowStatus;
+  /** executor-exit-takeover-v1: actions the executor queued itself while the page was away. */
+  takeover?: { ids: string[] };
 }
 
 type SwitchedFollowLedger = Omit<UsdtCampaignLedger, 'managed'> & {

@@ -85,6 +85,11 @@ export function fixedAdditionExit(fill?: QualityAdditionFill, exit?: QualityAddi
   if (sizing.guardK != null || sizing.positionK != null && sizing.positionK !== sizing.support) return sizing.support;
 }
 
+/** executor-exit-takeover-v1: Binance already holds both a confirmed stop and a live take-profit for this position. */
+export const takeoverExchangeProtected = (row: Pick<UsdtCampaignLedger, 'nativeStop' | 'entryGuards'>) =>
+  !!row.nativeStop?.confirmed && !row.nativeStop.exitAt &&
+  !!row.entryGuards?.open?.some(guard => guard.type === 'TAKE_PROFIT_MARKET' && guard.state === 'active');
+
 export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: string, mode: UsdtPositionMode, startedAt: number,
   readManaged?: (anchor: BinanceManualAnchor) => Promise<UsdtLiveCampaign>, managedClock = Date.now,
   protectionIds?: (symbol: string, campaignId: string) => string[], readPositions?: () => Promise<UsdtMirrorSnapshot>,
@@ -147,6 +152,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       trace.stopPreparedAt ??= prepared;
   };
 
+  const takeoverKey = (row: UsdtCampaignLedger) => JSON.stringify([row.campaign.actions.map(action => action.id), row.skipped,
+    Object.keys(row.orders), row.status.quantity, row.status.state, row.campaign.frozenMonitor?.checkpoint?.endTime ?? null]);
   const ingest = (campaigns: UsdtFollowCampaign[], now = Date.now(), recovering = false) => {
     for (const incoming of campaigns) {
       if (mappingOnly.has(incoming.id)) continue;
@@ -191,14 +198,20 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         if (now - last <= positionTimeout || currentEnough) openingSync.set(incoming.id, now);
       }
       const prior = new Map(row.campaign.actions.map(action => [action.id, action]));
+      const takenOver = new Set(row.takeover?.ids ?? []);
       let changed = false;
       for (const action of incoming.actions) {
         const saved = prior.get(action.id);
-        if (saved && JSON.stringify(saved) !== JSON.stringify(action)) throw Error('同一即时交易动作的已记载条件不一致');
+        if (saved && JSON.stringify(saved) !== JSON.stringify(action)) {
+          // executor-exit-takeover-v1: the executor already acted on this id while the page was away; keep its record.
+          if (!takenOver.has(action.id)) throw Error('同一即时交易动作的已记载条件不一致');
+          continue;
+        }
         if (!saved) { prior.set(action.id, action); changed = true; }
       }
       if (changed) {
-        row.campaign.actions = [...incoming.actions, ...[...prior.values()].filter(old => !incoming.actions.some(action => action.id === old.id))];
+        const merged = incoming.actions.map(action => takenOver.has(action.id) ? prior.get(action.id)! : action);
+        row.campaign.actions = [...merged, ...[...prior.values()].filter(old => !incoming.actions.some(action => action.id === old.id))];
         write(row);
       }
       if (incoming.frozenMonitor && !store.local('imported-monitor:' + row.campaign.id)) {
@@ -1763,6 +1776,32 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       id: row.campaign.id, symbol: row.status.market ?? row.campaign.source.symbol, held: (row.status.quantity ?? 0) > 0,
       blocked: row.status.state === 'blocked', issue: row.status.issue,
       stopUnconfirmed: !!row.nativeStop && !row.nativeStop.exitAt && !row.nativeStop.confirmed })),
+    /**
+     * executor-exit-takeover-v1：网页断开时可由执行端接管退出判定的普通跟单仓位。
+     * 币安上已同时挂好止盈和止损的仓位交给交易所，不在此列（用户 2026-12-07 要求）。
+     */
+    takeoverCandidates: () => [...rows.values()].flatMap(row => {
+      const checkpoint = row.campaign.frozenMonitor?.checkpoint, admission = row.campaign.frozenMonitor?.admission;
+      if (row.managed || row.status.state !== 'tracking' || !((row.status.quantity ?? 0) > 0) || !row.orders.open?.fills?.length ||
+        !row.campaign.liveEntry || !admission?.round.instantMonitor || !admission.record.matchedAt || checkpoint?.status !== 'open' ||
+        !Number.isSafeInteger(checkpoint.endTime) || row.nativeStop?.exitAt || row.status.withheldExitAt) return [];
+      const unsettled = row.campaign.actions.some(action => !row.orders[action.id] && !row.skipped.includes(action.id)) ||
+        Object.values(row.orders).some(order => !order.terminal && order.role !== 'mirror' && order.role !== 'pre-buy-stop');
+      return [{ id: row.campaign.id, symbol: row.status.market ?? row.campaign.source.symbol, key: takeoverKey(row), unsettled,
+        exchangeProtected: takeoverExchangeProtected(row), actionIds: row.campaign.actions.map(action => action.id),
+        watch: { sample: admission.record.sample, buyAt: admission.record.matchedAt, base: checkpoint, position: admission.round.instantPosition,
+          monitor: checkpoint.instantMonitorSwitches?.at(-1)?.to ?? admission.round.instantMonitor } }];
+    }),
+    /** Queue a full close decided by the executor. Refuses if the ledger moved since the candidate was read. */
+    queueTakeover(id: string, key: string, action: UsdtFollowAction, note: string, at = Date.now()) {
+      const row = rows.get(id);
+      if (!row || active || manual || frozen || takeoverKey(row) !== key || row.campaign.actions.some(saved => saved.id === action.id)) return false;
+      row.campaign.actions = [...row.campaign.actions, action];
+      row.takeover = { ids: [...(row.takeover?.ids ?? []), action.id] };
+      row.status.takeover = [...(row.status.takeover ?? []), { at, actionId: action.id, signalAt: action.at, note }].slice(-20);
+      write(row);
+      return true;
+    },
     get authFailure() { return authFailure; },
     get paused() { return !accepting; },
     statuses: () => [...rows.values(), ...mappingOnly.values()].map(row => row.campaign.liveEntry && (!row.managed || row.managed.followBasis)
