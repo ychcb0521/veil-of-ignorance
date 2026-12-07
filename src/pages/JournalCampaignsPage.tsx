@@ -1,4 +1,5 @@
 import { CampaignCardWindow } from '@/components/journal/CampaignCardWindow';
+import { isMirrorStaticBreakevenCampaign } from '@/lib/campaignBreakeven';
 import { CampaignSectionControls } from '@/components/journal/CampaignSectionControls';
 import {QualityCampaignCardTitle} from '@/components/journal/QualityCampaignCardTitle';
 import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from 'react';
@@ -2735,7 +2736,7 @@ export default function JournalCampaignsPage() {
         ? campaign.comparison.holdingMetrics?.returnPct : campaign.final_realized_pnl;
       return pct != null && Number.isFinite(pct) ? [pct] : [];
     });
-    const pnls = closed.flatMap(({ campaign }) => campaign.final_realized_pnl == null ? [] : [campaign.final_realized_pnl]);
+    const pnls = closed.flatMap(({ campaign }) => campaign.final_realized_pnl == null || isMirrorStaticBreakevenCampaign(campaign) ? [] : [campaign.final_realized_pnl]);
     return { closed: closed.length, total: statisticsRows.length, rateSamples: values.length,
       wins: pnls.filter(v => v > 0).length, losses: pnls.filter(v => v < 0).length,
       mean: values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : null, worst: values.length ? Math.min(...values) : null };
@@ -4062,10 +4063,11 @@ export default function JournalCampaignsPage() {
       (sum, group) => ({
         count: sum.count + group.count,
         payoffCount: sum.payoffCount + group.payoffCount,
+        outcomeCount: sum.outcomeCount + group.outcomeCount,
         wins: sum.wins + group.wins,
         payoffSum: sum.payoffSum + (group.meanPayoff ?? 0) * group.payoffCount,
       }),
-      { count: 0, payoffCount: 0, wins: 0, payoffSum: 0 },
+      { count: 0, payoffCount: 0, outcomeCount: 0, wins: 0, payoffSum: 0 },
     );
     const winRate = (wins: number, count: number) => (count > 0 ? `${Math.round((wins / count) * 100)}%` : '—');
     const cell = 'px-1.5 py-1 text-right font-mono tabular-nums whitespace-nowrap';
@@ -4098,7 +4100,7 @@ export default function JournalCampaignsPage() {
                     {formatSortGroupKey(firstMode, group.key, sortBinning?.thresholds ?? null)}
                   </td>
                   <td className={cell}>{group.count}</td>
-                  <td className={cell}>{winRate(group.wins, group.payoffCount)}</td>
+                  <td className={cell}>{winRate(group.wins, group.outcomeCount)}</td>
                   <td className={cell}>{formatMeanPayoff(group.meanPayoff)}</td>
                   {levelColumns.map(({ level, index }) => (
                     <td key={level.mode} className={cell}>{formatSortGroupLevelStat(level.mode, group.levels[index])}</td>
@@ -4109,7 +4111,7 @@ export default function JournalCampaignsPage() {
                 <tr data-testid="sort-chain-stats-total" className="text-foreground/80">
                   <td className="px-1.5 py-1 text-left font-medium">合计</td>
                   <td className={cell}>{total.count}</td>
-                  <td className={cell}>{winRate(total.wins, total.payoffCount)}</td>
+                  <td className={cell}>{winRate(total.wins, total.outcomeCount)}</td>
                   <td className={cell}>{formatMeanPayoff(total.payoffCount ? total.payoffSum / total.payoffCount : null)}</td>
                   {levelColumns.map(({ level }) => <td key={level.mode} className={cell} />)}
                 </tr>
@@ -4118,7 +4120,7 @@ export default function JournalCampaignsPage() {
           </table>
         </div>
         <div className="mt-1 text-[10px] text-muted-foreground/70">
-          组的先后与列表相同。胜率 = b &gt; 0 的场数 ÷ 算得出 b 的场数；平均值只数本组算得出这一项的战役。
+          组的先后与列表相同。胜率 = b &gt; 0 的场数 ÷（b &gt; 0 与 b &lt; 0 的场数），持平单（镜像后自由静态最大回撤退出）不计；平均值只数本组算得出这一项的战役。
         </div>
         {sortCrossTabs.map((crossTab, offset) => crossTab && renderSortCrossTab(crossTab, offset + 1))}
         {/* 区间怎么读（含不含端点、档界从哪来）：一行很小的脚注 */}
@@ -5433,7 +5435,7 @@ export default function JournalCampaignsPage() {
                 <button
                   type="button"
                   data-testid="campaign-valid-count"
-                  aria-label={accountRecoveryPending?'账号持仓监测记录尚在恢复，统计暂不可用':`有效战役 ${validCampaignCount} 场，其中盈利 ${performance.winCount} 场，亏损 ${performance.lossCount} 场${breakevenCampaignCount > 0 ? `，盈亏平衡 ${breakevenCampaignCount} 场` : ''}，点击查看最大预期亏损计算说明`}
+                  aria-label={accountRecoveryPending?'账号持仓监测记录尚在恢复，统计暂不可用':`有效战役 ${validCampaignCount} 场，其中盈利 ${performance.winCount} 场，亏损 ${performance.lossCount} 场${breakevenCampaignCount > 0 ? `，持平 ${breakevenCampaignCount} 场` : ''}，点击查看最大预期亏损计算说明`}
                   title="点击查看有效战役与最大预期亏损说明"
                   onClick={event => toggleFormulaPopover(event, 'validCampaigns')}
                   className={`${STAT_TRIGGER} border-transparent`}
@@ -5457,7 +5459,7 @@ export default function JournalCampaignsPage() {
                 <div className="mt-2 grid grid-cols-3 gap-1 border-t border-border/60 pt-2 text-center">
                   <div><span className="text-muted-foreground">盈利</span><strong className={`ml-1 ${TONE_UP}`}>{performance.winCount}</strong></div>
                   <div><span className="text-muted-foreground">亏损</span><strong className={`ml-1 ${TONE_DOWN}`}>{performance.lossCount}</strong></div>
-                  <div><span className="text-muted-foreground">盈亏平衡</span><strong className="ml-1 text-foreground">{breakevenCampaignCount}</strong></div>
+                  <div><span className="text-muted-foreground">持平</span><strong className="ml-1 text-foreground">{breakevenCampaignCount}</strong></div>
                 </div>
               </PopoverContent>
             </Popover>
@@ -5535,6 +5537,7 @@ export default function JournalCampaignsPage() {
                     <div className="font-mono text-foreground">= {winRateLabel}</div>
                     <div>统计所有具备有效盈亏比的已结束战役；是否加仓不影响纳入。</div>
                     <div>进行中、盈亏平衡、已删除及分母无效的战役不计入胜负。</div>
+                    <div>持平单不计入胜负：已完成镜像、之后回撤触发自由静态最大回撤而退出的战役。</div>
                   </div>
                 ) : (
                   <div className="mt-2 text-muted-foreground">当前已选样本没有可计算胜率的已结束战役。</div>
@@ -6104,7 +6107,7 @@ export default function JournalCampaignsPage() {
           <div ref={cardListRef} data-testid="campaign-card-list" style={cardMetricGridStyle}>
             {cardSections ? cardSections.map(({ id, index: sectionIndex, group, rows: sectionRows }) => {
               const collapsed = collapsedSections.has(id);
-              const winRate = group.payoffCount > 0 ? `${Math.round((group.wins / group.payoffCount) * 100)}%` : '—';
+              const winRate = group.outcomeCount > 0 ? `${Math.round((group.wins / group.outcomeCount) * 100)}%` : '—';
               return (
                 <section
                   key={id}

@@ -11,6 +11,7 @@
  * 而不是滑块原值，否则会把已知的偏高再喂回 Kelly，放大下注。
  */
 import type { TradeCampaign, TradeJournal } from '@/types/journal';
+import { isMirrorStaticBreakevenCampaign } from './campaignBreakeven';
 import { estimateBankruptcy } from './bankruptcyEstimator';
 
 /** 目标：按当前下注规模连打 100 笔，破产概率不超过这个上限。 */
@@ -238,13 +239,15 @@ export function selectValidCampaignPerformanceSamples(
  * 课本式只是「亏损恰好 −1R、没有持平场」时的特例。
  *
  * 所有指标先使用同一个有效战役集合：已结束，并且存在由初始最大预期
- * 亏损计算出的有限盈亏比。胜率再从其中排除盈亏平衡战役；平均盈亏比
+ * 亏损计算出的有限盈亏比。胜率再从其中排除盈亏平衡战役与持平单（镜像后自由静态最大回撤退出）；平均盈亏比
  * 对有效集合做算术平均，亏损战役的负值原样参与。这样没有风险分母的
  * 历史战役不会进入胜率、平均盈亏比或期望值。
  */
 export function summarizeCampaignPerformance(samples: CampaignPerformanceSample[]): CampaignPerformanceSummary {
   const payoffSamples = selectValidCampaignPerformanceSamples(samples);
-  const outcomeSamples = payoffSamples.filter(sample => (sample.campaign.final_realized_pnl ?? 0) !== 0);
+  // 【用户要求】2026-12-07 持平单（已镜像后由自由静态最大回撤退出）与盈亏为 0 的战役都不计胜负，见 campaignBreakeven。
+  const outcomeSamples = payoffSamples.filter(sample => (sample.campaign.final_realized_pnl ?? 0) !== 0
+    && !isMirrorStaticBreakevenCampaign(sample.campaign));
   const wins = outcomeSamples.filter(sample => (sample.campaign.final_realized_pnl ?? 0) > 0);
   const losses = outcomeSamples.filter(sample => (sample.campaign.final_realized_pnl ?? 0) < 0);
   const winRate = outcomeSamples.length > 0 ? wins.length / outcomeSamples.length : null;

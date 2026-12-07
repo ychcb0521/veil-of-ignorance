@@ -1,4 +1,5 @@
 import { computeEntryEffectiveRisePct, computeGeometricGrowth, geometricGrowthBinValue, unitRiseBinValue, unitUsdBinValue } from '@/lib/campaignUnitProfit';
+import { isMirrorStaticBreakevenCampaign } from './campaignBreakeven';
 import { compactExecutionWearR } from '@/lib/campaignExecutionWear';
 import type { CampaignCardData } from '@/lib/campaignListCache';
 import { campaignMainAddCount, computeAddEfficiency, computeMainPriceEfficiency } from '@/lib/campaignMainPriceChange';
@@ -1060,8 +1061,10 @@ export type SortGroupLevelStat =
 export type SortGroupSummary = {
   key: SortGroupKey;
   count: number;
-  /** 算得出 b 的场数（胜率的分母）。 */
+  /** 算得出 b 的场数（平均 b 的分母）。 */
   payoffCount: number;
+  /** 胜率的分母：算得出 b、且不是持平（b = 0 或镜像后自由静态最大回撤退出）的场数。 */
+  outcomeCount: number;
   wins: number;
   meanPayoff: number | null;
   /** 与排序链逐级对应；第一级也给（分档时是本档读数的平均值）。 */
@@ -1164,11 +1167,13 @@ export function summarizeSortGroups<T extends CampaignSortRow>(
   const keys = buildCampaignSortKeys<T>();
   return groupSortedRows(sortedRows, levels, keys).map(({ key, rows }) => {
     const payoffs = rows.map(rowPayoffRatio).filter(finite);
+    const outcomes = rows.filter(row => !isMirrorStaticBreakevenCampaign(row.campaign)).map(rowPayoffRatio).filter(finite).filter(value => value !== 0);
     return {
       key,
       count: rows.length,
       payoffCount: payoffs.length,
-      wins: payoffs.filter(value => value > 0).length,
+      outcomeCount: outcomes.length,
+      wins: outcomes.filter(value => value > 0).length,
       meanPayoff: payoffs.length ? payoffs.reduce((sum, value) => sum + value, 0) / payoffs.length : null,
       levels: levels.map(level => levelStat(level.mode, keys[level.mode], rows)),
     };
