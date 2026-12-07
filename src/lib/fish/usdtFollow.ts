@@ -32,6 +32,8 @@ export interface UsdtEntryTrace {
   admittedAt?: number;
   stopPreparedAt?: number;
   receivedAt?: number;
+  /** entry-prewarm-v1：执行端在等止损价时已切好逐仓和杠杆的时刻。 */
+  prewarmedAt?: number;
   checkpointReceivedAt?: number;
   stopReceivedAt?: number;
   decidedAt?: number;

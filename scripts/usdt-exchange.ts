@@ -163,6 +163,38 @@ export async function readUsdtMark(symbol: string, fetcher: typeof fetch = fetch
 
 export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch = fetch) {
   const positionSide = (mode: UsdtPositionMode) => mode === 'hedge' ? 'LONG' : 'BOTH';
+  /** 计划名义仓位适用的杠杆档位上限，再按 liquidation-guard-v1 让强平线落在止损线外侧（多 0.5%）；名义仓位不变。 */
+  const openingLeverage = (tiers: Json, symbol: string, leverage: number, openingNotional: number, stopDistance?: number) => {
+    const brackets = Array.isArray(tiers) && tiers.find(item => item.symbol === symbol)?.brackets;
+    const tier = Array.isArray(brackets) && brackets.find(item =>
+      openingNotional >= Number(item.notionalFloor) && openingNotional < Number(item.notionalCap));
+    const maximum = Number(tier?.initialLeverage);
+    if (!Number.isSafeInteger(maximum) || maximum < 1) throw Error('币安未确认计划名义仓位适用的杠杆档位，未提交买单');
+    const safe = liquidationSafeLeverage(Math.min(leverage, maximum), Number(tier?.maintMarginRatio), stopDistance);
+    if (safe < 1) throw Error(`${symbol} 维持保证金率 ${(Number(tier?.maintMarginRatio) * 100).toFixed(2)}%，1 倍杠杆的强平距离也不超过止损 ${(stopDistance! * 100).toFixed(2)}% 加 0.5%，未提交买单`);
+    return safe;
+  };
+  /** 把该合约切到逐仓并设好杠杆；已经一致的项不发写请求。 */
+  const applyOpeningSettings = async (symbol: string, config: Json, leverage: number, target: number, confirmOpening?: () => void) => {
+    if (config.marginType !== 'ISOLATED') {
+      confirmOpening?.();
+      try { await request('POST', '/fapi/v1/marginType', { symbol, marginType: 'ISOLATED' }); }
+      catch (error) { if (!(error instanceof UsdtApiError) || error.code !== -4046) throw error; }
+    }
+    if (Number(config.leverage) !== target) {
+      confirmOpening?.();
+      try {
+        const result = await request('POST', '/fapi/v1/leverage', { symbol, leverage: String(target) });
+        if (result.symbol !== symbol || Number(result.leverage) !== target) throw Error('币安未确认实盘杠杆');
+      } catch (error) {
+        if (!(error instanceof UsdtApiError) || error.code !== -4028) throw error;
+        const settings = await request('GET', '/fapi/v1/symbolConfig', { symbol });
+        const actual = Array.isArray(settings) && settings.find(item => item.symbol === symbol);
+        if (actual?.marginType !== 'ISOLATED' || Number(actual.leverage) !== target)
+          throw Error(`${symbol} 方案杠杆 ${leverage} 倍，币安未确认实盘杠杆 ${target} 倍（-4028），未提交买单`);
+      }
+    }
+  };
   return {
     mirrorFees(symbol: string, fills: UsdtFill[]) { return readMirrorFees(request, fetcher, symbol, fills); },
     async account() {
@@ -222,41 +254,34 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       const config = settings.find((item: Json) => item.symbol === symbol);
       if (!config) throw Error('币安合约配置不可用');
       if (opening) {
-        let target = leverage;
-        if (openingNotional !== undefined) {
-          const brackets = Array.isArray(tiers) && tiers.find(item => item.symbol === symbol)?.brackets;
-          const tier = Array.isArray(brackets) && brackets.find(item =>
-            openingNotional >= Number(item.notionalFloor) && openingNotional < Number(item.notionalCap));
-          const maximum = Number(tier?.initialLeverage);
-          if (!Number.isSafeInteger(maximum) || maximum < 1) throw Error('币安未确认计划名义仓位适用的杠杆档位，未提交买单');
-          target = Math.min(leverage, maximum);
-          // liquidation-guard-v1：强平线须落在止损线外侧（多 0.5%），否则自动降杠杆；名义仓位不变。
-          const safe = liquidationSafeLeverage(target, Number(tier?.maintMarginRatio), stopDistance);
-          if (safe < 1) throw Error(`${symbol} 维持保证金率 ${(Number(tier?.maintMarginRatio) * 100).toFixed(2)}%，1 倍杠杆的强平距离也不超过止损 ${(stopDistance! * 100).toFixed(2)}% 加 0.5%，未提交买单`);
-          target = safe;
-        }
-        if (config.marginType !== 'ISOLATED') {
-          confirmOpening?.();
-          try { await request('POST', '/fapi/v1/marginType', { symbol, marginType: 'ISOLATED' }); }
-          catch (error) { if (!(error instanceof UsdtApiError) || error.code !== -4046) throw error; }
-        }
-        if (Number(config.leverage) !== target) {
-          confirmOpening?.();
-          try {
-            const result = await request('POST', '/fapi/v1/leverage', { symbol, leverage: String(target) });
-            if (result.symbol !== symbol || Number(result.leverage) !== target) throw Error('币安未确认实盘杠杆');
-          } catch (error) {
-            if (!(error instanceof UsdtApiError) || error.code !== -4028) throw error;
-            const settings = await request('GET', '/fapi/v1/symbolConfig', { symbol });
-            const actual = Array.isArray(settings) && settings.find(item => item.symbol === symbol);
-            if (actual?.marginType !== 'ISOLATED' || Number(actual.leverage) !== target)
-              throw Error(`${symbol} 方案杠杆 ${leverage} 倍，币安未确认实盘杠杆 ${target} 倍（-4028），未提交买单`);
-          }
-        }
+        const target = openingNotional !== undefined ? openingLeverage(tiers, symbol, leverage, openingNotional, stopDistance) : leverage;
+        await applyOpeningSettings(symbol, config, leverage, target, confirmOpening);
         return target;
       } else if (config.marginType !== 'ISOLATED' || Number(config.leverage) !== leverage) {
         throw Error('币安逐仓或杠杆设置与冻结方案不一致');
       }
+    },
+    /**
+     * entry-prewarm-v1：首仓还在等止损价时，先把该合约切到逐仓、设好杠杆（方案杠杆与档位上限取小，
+     * 有百分比止损时按它先做强平保护）。该合约在币安上有任何持仓或挂单时不动，返回 undefined。
+     * 真正开仓前 check() 仍完整核对一遍；止损价到达后若要求更低杠杆，届时再降。
+     */
+    async prepareOpening(market: UsdtMarket, leverage: number, openingNotional: number, stopDistance?: number) {
+      const { symbol } = market;
+      const [positions, regular, algo, settings, tiers] = await Promise.all([
+        request('GET', '/fapi/v3/positionRisk', { symbol }),
+        request('GET', '/fapi/v1/openOrders', { symbol }),
+        request('GET', '/fapi/v1/openAlgoOrders', { symbol }),
+        request('GET', '/fapi/v1/symbolConfig', { symbol }),
+        request('GET', '/fapi/v1/leverageBracket', { symbol }),
+      ]);
+      if (![positions, regular, algo, settings].every(Array.isArray)) throw Error('币安仓位或挂单读数不可用');
+      if (positions.some((row: Json) => row.symbol === symbol && Number(row.positionAmt) !== 0) || regular.length || algo.length) return;
+      const config = settings.find((item: Json) => item.symbol === symbol);
+      if (!config) throw Error('币安合约配置不可用');
+      const target = openingLeverage(tiers, symbol, leverage, openingNotional, stopDistance);
+      await applyOpeningSettings(symbol, config, leverage, target);
+      return target;
     },
     async order(market: UsdtMarket, mode: UsdtPositionMode, order: UsdtOrder, send: boolean): Promise<UsdtOrderReport | undefined> {
       const { symbol } = market;

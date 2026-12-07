@@ -284,6 +284,7 @@ function exchange() {
     market: vi.fn(async () => market),
     book: vi.fn(async () => '4.003'),
     check: vi.fn(async () => undefined),
+    prepareOpening: vi.fn<UsdtExchange['prepareOpening']>(async () => 10),
     mirrorFees: vi.fn<UsdtExchange['mirrorFees']>(async () => ({openingFeeUsdt:0.02,takerRate:0.0005})),
     order: vi.fn<UsdtExchange['order']>(async (_market, _mode, order, send) => {
       if (send) orders.set(order.id, { id: String(++id), order, at: Date.now() });
@@ -677,7 +678,8 @@ it('按方案的 U 本位名义额下首仓，使用逐笔成交跟随镜像、�
   ]);
   expect(runner.statuses()[0]).toMatchObject({ state: 'closed', quantity: 0, realizedUsdt: 2 });
   expect(runner.statuses()[0].executions).toHaveLength(6);
-  expect(venue.readCampaign).toHaveBeenCalledTimes(6);
+  // live-close-fastlane-v1: the close reconciles its fills once (before: once more after check()).
+  expect(venue.readCampaign).toHaveBeenCalledTimes(5);
 });
 
 it('确认超时只按原订单号对账，重启后也只发一次', async () => {
@@ -1214,6 +1216,75 @@ it.each([false,true])('rechecks the same frozen signal for a confirmed stop with
   expect(venue.order.mock.calls.filter(call=>call[3])).toHaveLength(expired?0:1);
 });
 
+it('prewarms margin, leverage and stale protection once while the first stop is pending (entry-prewarm-v1)', async () => {
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedSignal(signal,at);
+  const next=structuredClone(signal);
+  signal.frozenMonitor!.checkpoint!.boxStopStates={};
+  const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>'covered' as const)};
+  const protection={cleanup:vi.fn(async()=>{}),beforeOpening:vi.fn(async()=>{})};
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,protection,guard);
+  runner.ingest([signal],at); await runner.tick(at);
+  expect(venue.order).not.toHaveBeenCalled();
+  expect(venue.check).not.toHaveBeenCalled();
+  expect(protection.beforeOpening).toHaveBeenCalledTimes(1);
+  expect(venue.prepareOpening).toHaveBeenCalledTimes(1);
+  const [prepared, leverage, notional, distance] = venue.prepareOpening.mock.calls[0];
+  expect(prepared.symbol).toBe(symbol);
+  expect(leverage).toBe(signal.leverage);
+  expect(notional).toBeGreaterThan(0);
+  expect(notional).toBeLessThanOrEqual(signal.notional);
+  expect(distance).toBe(persistentStaticStopPct(signal.frozenMonitor!.admission.round.instantMonitor!.plan)! / 100);
+  expect(runner.statuses()[0].entryTrace?.prewarmedAt).toBeGreaterThanOrEqual(at);
+  await runner.tick(at+40_000);
+  expect(venue.prepareOpening).toHaveBeenCalledTimes(1);
+  runner.ingest([next],at+41_000); await runner.tick(at+41_000);
+  expect(venue.prepareOpening).toHaveBeenCalledTimes(1);
+  expect(venue.check).toHaveBeenCalledTimes(1);
+  expect(venue.order.mock.calls.filter(call=>call[3])).toHaveLength(1);
+});
+
+it('keeps the opening when prewarming fails (entry-prewarm-v1)', async () => {
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedSignal(signal,at);
+  const next=structuredClone(signal);
+  signal.frozenMonitor!.checkpoint!.boxStopStates={};
+  venue.prepareOpening.mockRejectedValue(Error('HTTP 429'));
+  const guard={entryGuard:vi.fn(async()=>{}),guardFollowPosition:vi.fn(async()=>'covered' as const)};
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,guard);
+  runner.ingest([signal],at); await runner.tick(at);
+  expect(runner.statuses()[0].issue).toContain('等候');
+  expect(runner.statuses()[0].entryTrace?.prewarmedAt).toBeUndefined();
+  runner.ingest([next],at+5000); await runner.tick(at+5000);
+  expect(venue.order.mock.calls.filter(call=>call[3])).toHaveLength(1);
+});
+
+it('prewarm switches an idle contract to isolated at the planned leverage and leaves busy contracts alone', async () => {
+  const market = { symbol: 'BULLAUSDT', priceTick:'0.000001', step: '1', min: 1, max: 100000, minNotional: 5 };
+  for (const busy of ['', 'position', 'order', 'algo'] as const) {
+    const writes: string[] = [];
+    const exchange = createUsdtExchange(async (method, path, params) => {
+      if (path.endsWith('/positionRisk')) return [{ symbol: market.symbol, positionSide: 'LONG', positionAmt: busy === 'position' ? '3' : '0' }];
+      if (path.endsWith('/openOrders')) return busy === 'order' ? [{ symbol: market.symbol }] : [];
+      if (path.endsWith('/openAlgoOrders')) return busy === 'algo' ? [{ symbol: market.symbol }] : [];
+      if (path.endsWith('/symbolConfig')) return [{ symbol: market.symbol, marginType: 'CROSSED', leverage: 20 }];
+      if (path.endsWith('/leverageBracket')) return [{ symbol: market.symbol, brackets: [{ initialLeverage: 10, notionalFloor: 0, notionalCap: 5000, maintMarginRatio: 0.01 }] }];
+      if (method === 'POST' && path.endsWith('/marginType')) { writes.push('ISOLATED'); return { code: 200 }; }
+      if (method === 'POST' && path.endsWith('/leverage')) { writes.push('x' + params!.leverage); return { symbol: market.symbol, leverage: Number(params!.leverage) }; }
+      throw Error('意外请求 ' + method + ' ' + path);
+    });
+    const result = await exchange.prepareOpening(market, 15, 500, 0.08);
+    if (busy) {
+      expect(result).toBeUndefined();
+      expect(writes).toEqual([]);
+    } else {
+      // 档位上限 10 倍；8% 止损 + 0.5% 余量要求 1/杠杆 − 1% > 8.5%，即最多 10 倍。
+      expect(result).toBe(10);
+      expect(writes).toEqual(['ISOLATED', 'x10']);
+    }
+  }
+});
+
 it.each(['fresh', 'expired'] as const)('holds a disconnected opening for the same signal only (%s)', async recovery => {
   const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
   armedSignal(signal,at);
@@ -1432,6 +1503,57 @@ it('switches on the first native mirror trade and uses the real remaining positi
   expect(final.orders[decision.action.id].fillFloor!.f).toBeCloseTo(finalPrice-.24);
   expect(final.orders[decision.action.id].floorProtection!.quantity).toBe(formatQuantity(Math.round(final.status.quantity!*1000),market.step));
   expect(final.status.mirrorTransitions).toEqual(partial.status.mirrorTransitions);
+});
+
+it('closes a followed position after one fill reconciliation and ahead of fresh openings (live-close-fastlane-v1)',async()=>{
+  const at=Date.now(),v=exchange(),signal=campaign(at),store=makeStore(file());
+  armedSignal(signal,at);
+  const guard={guardFollowPosition:vi.fn(async()=>'covered' as const),
+    entryGuard:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['entryGuard']>(async()=>{})};
+  let clock=at;
+  const wall=vi.spyOn(Date,'now').mockImplementation(()=>clock);
+  onTestFinished(()=>wall.mockRestore());
+  const runner=createUsdtFollower(store,v,owner,'hedge',at,v.readCampaign,()=>clock,undefined,async()=>({observedAt:clock,positions:[]}),undefined,guard);
+  runner.ingest([signal],at);await runner.tick(at);
+  const before=store.readAll()[0],managed=before.managed!;
+  expect(before.status.quantity).toBeGreaterThan(0);
+  clock=managed.checkpoint!.endTime!+60_000;
+  // A fresh signal on another contract would otherwise be stepped first.
+  const other=campaign(clock,{symbol:'OTHERUSDT',exchange:'binance'});
+  other.id='other-signal';
+  armedSignal(other,clock);
+  other.frozenMonitor!.checkpoint!.boxStopStates={};
+  runner.ingest([signal,other],clock);
+  const decision={kind:'close' as const,through:clock,reason:'定时检查',action:{action:'close' as const,id:'managed-'+managed.revision,at:clock}};
+  await runner.acceptManagedUpdate(signal.id,managed.revision,managed.checkpoint!,decision as Parameters<typeof runner.updateManaged>[3],0,managed.followBasis!.version);
+  const steps:string[]=[];
+  v.readCampaign.mockClear();
+  v.check.mockImplementation(async(...args:unknown[])=>{steps.push('check '+(args[0] as {symbol:string}).symbol);return undefined;});
+  v.market.mockImplementation(async(...args:unknown[])=>({...market,symbol:args[0] as string}));
+  await runner.tick(clock);
+  const sells=v.order.mock.calls.filter(([, ,o,send])=>send && o.side==='SELL');
+  expect(sells).toHaveLength(1);
+  expect(v.readCampaign).toHaveBeenCalledTimes(1);
+  expect(steps[0]).toBe('check '+symbol);
+  expect(store.readAll().find(row=>row.campaign.id===signal.id)!.status.state).toBe('closed');
+});
+
+it('a tick requested while the executor is busy runs right after it finishes (live-close-fastlane-v1)',async()=>{
+  const at=Date.now(),v=exchange(),signal=campaign(at),store=makeStore(file());
+  const other=campaign(at,{symbol:'OTHERUSDT',exchange:'binance'});
+  other.id='other-signal';
+  let release!:()=>void;
+  v.market.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(market);}));
+  v.market.mockImplementation(async(...args:unknown[])=>({...market,symbol:args[0] as string}));
+  const runner=createUsdtFollower(store,v,owner,'hedge',at);
+  runner.ingest([signal],at);
+  const first=runner.tick(at);
+  runner.ingest([signal,other],at);
+  await runner.tick(at);
+  expect(v.market).not.toHaveBeenCalledWith('OTHERUSDT');
+  release();
+  await first;
+  await vi.waitFor(()=>expect(v.market).toHaveBeenCalledWith('OTHERUSDT'));
 });
 
 it('reconciles a pre-buy stop that sells existing longs before an addition and reevaluates the smaller real position',async()=>{
