@@ -15,6 +15,8 @@ for(const [file,entry] of Object.entries(entries))
 await writeFile(join(out,'启动Mac交接执行器.command'),'#!/bin/bash\nset -eu\ncd -- "$(dirname -- "$0")"\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\nnode -e \'if(Number(process.versions.node.split(".")[0])!==24)throw Error("请安装 Node.js 24.22.2")\'\nnode ./handoff-menu.mjs\n');
 await writeFile(join(out,'Windows执行器开关.cmd'),'@echo off\r\nsetlocal\r\nchcp 65001 >nul\r\ncd /d "%~dp0"\r\nnode.exe handoff-menu.mjs %*\r\npause\r\n');
 await copyFile('docs/usdt-executor-handoff.md',join(out,'交接与恢复说明.md'));
+// Windows PowerShell 5 需要 BOM 才能正确读中文。
+await writeFile(join(out,'换新执行端并重启.ps1'),'\uFEFF'+(await readFile('scripts/windows-switch-executor.ps1','utf8')).replace(/\r?\n/g,'\r\n'));
 const stampSource = await readFile('src/lib/buildStamp.ts','utf8');
 const source = stampSource.match(/veil-build:\d{4}-\d{2}-\d{2}-\d+/)?.[0];
 if (!source) throw Error('缺少执行器构建版本');

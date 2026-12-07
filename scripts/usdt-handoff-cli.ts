@@ -46,6 +46,21 @@ async function localApi(directory: string, command: string, more: Record<string,
   if (!reply.ok) throw Error(body.error || '本机交接操作失败');
   return body;
 }
+/** 【用户要求】2026-12-07 计划任务改成 conhost --headless 后台运行，不再弹黑框；交接脚本须认得并保留这种写法。 */
+const TASK_ACTION_PS = String.raw`
+$action=$task.Actions[0]
+$nodeExe=$action.Execute; $nodeArgs=$action.Arguments; $headless=$false
+if ([IO.Path]::GetFileName($nodeExe) -ieq 'conhost.exe') {
+  $wrapped=[regex]::Match([string]$nodeArgs,'^--headless\s+"([^"]*node\.exe)"\s+(.*)$','IgnoreCase')
+  if (!$wrapped.Success) { throw '计划任务的后台启动写法无法识别，已拒绝修改。' }
+  $nodeExe=$wrapped.Groups[1].Value; $nodeArgs=$wrapped.Groups[2].Value; $headless=$true
+}
+function New-ExecutorAction([string]$arguments,[string]$directory) {
+  if ($headless) { return New-ScheduledTaskAction -Execute $action.Execute -Argument ('--headless "'+$nodeExe+'" '+$arguments) -WorkingDirectory $directory }
+  return New-ScheduledTaskAction -Execute $nodeExe -Argument $arguments -WorkingDirectory $directory
+}
+`;
+
 function upgradeWindows(directory: string) {
   if (process.platform !== 'win32') throw Error('首次升级必须在当前 Windows 原端执行');
   const packageDirectory = dirname(fileURLToPath(import.meta.url));
@@ -53,10 +68,10 @@ function upgradeWindows(directory: string) {
 $ErrorActionPreference='Stop'
 $name='Veil Binance USDT-M Executor'
 $task=Get-ScheduledTask -TaskName $name -TaskPath '\'
-$action=$task.Actions[0]
-if ($task.Actions.Count -ne 1 -or $action.Execute -notmatch '(?i)node\.exe$' -or
-    $action.Arguments -notmatch 'usdt-follow-server\.mjs' -or
-    !$action.Arguments.Contains($env:VEIL_HANDOFF_DATA)) { throw '同名任务不属于当前账户目录，已拒绝修改。' }
+${TASK_ACTION_PS}
+if ($task.Actions.Count -ne 1 -or $nodeExe -notmatch '(?i)node\.exe$' -or
+    $nodeArgs -notmatch 'usdt-follow-server\.mjs' -or
+    !$nodeArgs.Contains($env:VEIL_HANDOFF_DATA)) { throw '同名任务不属于当前账户目录，已拒绝修改。' }
 $backup=Join-Path $env:VEIL_HANDOFF_DATA 'handoff-task-before.xml'
 if (!(Test-Path -LiteralPath $backup)) { Export-ScheduledTask -TaskName $name -TaskPath '\' | Set-Content -LiteralPath $backup -Encoding utf8 }
 Disable-ScheduledTask -TaskName $name -TaskPath '\' | Out-Null
@@ -72,7 +87,7 @@ if (Get-NetTCPConnection -LocalPort 47321 -State Listen -ErrorAction SilentlyCon
 $entry=Join-Path $env:VEIL_HANDOFF_PACKAGE 'usdt-follow-server.mjs'
 $preload=([uri](Join-Path $env:VEIL_HANDOFF_PACKAGE 'windows-preload.mjs')).AbsoluteUri
 $arguments='--import "'+$preload+'" "'+$entry+'" "'+$env:VEIL_HANDOFF_DATA+'" --live'
-$newAction=New-ScheduledTaskAction -Execute $action.Execute -Argument $arguments -WorkingDirectory $env:VEIL_HANDOFF_PACKAGE
+$newAction=New-ExecutorAction $arguments $env:VEIL_HANDOFF_PACKAGE
 Set-ScheduledTask -TaskName $name -TaskPath '\' -Action $newAction | Out-Null
 Disable-ScheduledTask -TaskName $name -TaskPath '\' | Out-Null
 $desktop=[Environment]::GetFolderPath('Desktop')
@@ -99,9 +114,10 @@ async function windowsTask(directory: string, start: boolean) {
 $ErrorActionPreference='Stop'
 $name='Veil Binance USDT-M Executor'
 $task=Get-ScheduledTask -TaskName $name -TaskPath '\'
+${TASK_ACTION_PS}
 $entry=Join-Path $task.Actions[0].WorkingDirectory 'usdt-follow-server.mjs'
-if ($task.Actions.Count -ne 1 -or [IO.Path]::GetFileName($task.Actions[0].Execute) -ne 'node.exe' -or
-    !$task.Actions[0].Arguments.Contains('"'+$entry+'"') -or !$task.Actions[0].Arguments.Contains('"'+$env:VEIL_HANDOFF_DATA+'" --live') -or
+if ($task.Actions.Count -ne 1 -or [IO.Path]::GetFileName($nodeExe) -ne 'node.exe' -or
+    !$nodeArgs.Contains('"'+$entry+'"') -or !$nodeArgs.Contains('"'+$env:VEIL_HANDOFF_DATA+'" --live') -or
     ($env:VEIL_HANDOFF_START -eq '1' -and [IO.Path]::GetFullPath($task.Actions[0].WorkingDirectory) -ne [IO.Path]::GetFullPath($env:VEIL_HANDOFF_PACKAGE))) { throw '任务尚未升级或路径不符，请先核对，禁止启动其他执行器。' }
 if ($env:VEIL_HANDOFF_START -eq '1') {
   Enable-ScheduledTask -TaskName $name -TaskPath '\' | Out-Null
