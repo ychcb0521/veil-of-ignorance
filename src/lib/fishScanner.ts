@@ -374,7 +374,9 @@ export class FishScanner {
   async openInstantPosition(input: InstantPositionInput, signal: AbortSignal) {
     return this.instant(signal, async signal => {
       const { load } = await this.qualityMarket([input.source.symbol], signal);
-      return freezeInstantPosition(input, load, signal);
+      const { readCurrentMinuteOpen } = await import('./fish/instantPositionQuote');
+      const binance = (input.source.exchange ?? 'binance') === 'binance' && input.source.market !== 'us_stock';
+      return freezeInstantPosition(input, load, signal, binance ? readCurrentMinuteOpen : undefined);
     });
   }
 

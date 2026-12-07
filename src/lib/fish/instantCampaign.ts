@@ -107,12 +107,18 @@ export const instantPricePlan = (interval: ResearchInterval) => compileFishProgr
   id: 'instant-campaign-price', short: '价格', name: '价格', definition: '', formula: 'C', scale: 1, unit: '', positive: '1', control: '0', interval,
 }, { statistic: '结果', direction: '>', threshold: 0, constraints: [] });
 
-export async function freezeInstantPosition(input: InstantPositionInput, load: FishReconstructionLoader, signal: AbortSignal): Promise<InstantPositionFill> {
+export async function freezeInstantPosition(input: InstantPositionInput, load: FishReconstructionLoader, signal: AbortSignal,
+  readOpen?: (source: InstantPositionInput['source'], minute: number, signal: AbortSignal) => Promise<number>, now = Date.now()): Promise<InstantPositionFill> {
   const from = Math.floor(input.buyAt / MINUTE) * MINUTE, end = from + MINUTE;
-  const source: TradeSignal = { ...input.source, timeMs: end, timeLabel: '', fallbackZone: '' };
-  const bars = await load(source, from, end, instantPricePlan('1m'), signal);
-  validateFishBars(bars, end, 1, MINUTE);
-  const entryPrice = bars[0].open;
+  let entryPrice: number;
+  // 这一分钟还没收盘：直接读它的开盘价开仓（价格口径不变，只是不再等收盘）。
+  if (readOpen && now < end) entryPrice = await readOpen(input.source, from, signal);
+  else {
+    const source: TradeSignal = { ...input.source, timeMs: end, timeLabel: '', fallbackZone: '' };
+    const bars = await load(source, from, end, instantPricePlan('1m'), signal);
+    validateFishBars(bars, end, 1, MINUTE);
+    entryPrice = bars[0].open;
+  }
   if (!(entryPrice > 0 && Number.isFinite(entryPrice))) throw Error('即时交易缺少有效买入价');
   return { ...input, ...instantMonitorSize(input.monitor, input.instantPosition), entryPrice };
 }

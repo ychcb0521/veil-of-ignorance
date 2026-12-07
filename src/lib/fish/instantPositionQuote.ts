@@ -59,3 +59,25 @@ export async function readInstantPositionQuote(source: Source, signal: AbortSign
   if (!(price > 0 && Number.isFinite(price) && Number.isSafeInteger(at) && at > 0 && at <= receivedAt + 15_000)) throw Error('标记价格暂不可用');
   return { at, price, kind: 'mark' };
 }
+
+/**
+ * 当前（尚未收盘）1 分钟 K 线的开盘价。
+ * 【用户要求】2026-12-07「不用等收盘，直接市价开」：即时交易模拟盘开仓价仍是这一分钟的开盘价（与原口径相同），
+ * 但开盘后就能读到，不再等这一分钟收盘。只用于币安合约；其他市场照旧等收盘。
+ */
+export async function readCurrentMinuteOpen(source: Source, minute: number, signal: AbortSignal, request: typeof fetch = fetch): Promise<number> {
+  if ((source.exchange ?? 'binance') !== 'binance' || source.market === 'us_stock' || isTuringCupSymbol(source.symbol)) throw Error('此市场需等这一分钟收盘');
+  if (!Number.isSafeInteger(minute) || minute % 60_000 !== 0) throw Error('开仓分钟无效');
+  assertBinancePublicAllowed();
+  const contract = source.binanceSymbol ?? source.symbol.toUpperCase();
+  const response = await request('https://fapi.binance.com/fapi/v1/klines?' + new URLSearchParams({ symbol: contract, interval: '1m', startTime: String(minute), limit: '1' }), { signal, cache: 'no-store' });
+  if (!response.ok) {
+    if (response.status === 418 || response.status === 429) noteBinanceRateLimit(response);
+    throw Error('开仓价暂不可用');
+  }
+  const rows = await response.json();
+  const row = Array.isArray(rows) ? rows[0] : undefined;
+  const open = Number(Array.isArray(row) ? row[1] : NaN);
+  if (!Array.isArray(row) || Number(row[0]) !== minute || !(open > 0 && Number.isFinite(open))) throw Error('开仓价暂不可用');
+  return open;
+}
