@@ -258,7 +258,7 @@ it('submits the first verified impulse open once, before the minute closes', asy
 
 function exchange() {
   let id = 0;
-  const orders = new Map<string, { id: string; order: UsdtOrder; at: number }>();
+  const orders = new Map<string, { id: string; order: UsdtOrder; at: number; symbol?: string }>();
   const readCampaign = vi.fn(async (anchor: { openingOrderId: string; positionSide: 'LONG' | 'BOTH' }): Promise<UsdtLiveCampaign> => {
     const ordersForCampaign = [...orders.values()].filter(row => Number(row.id) >= Number(anchor.openingOrderId));
     const opening = ordersForCampaign[0];
@@ -286,8 +286,11 @@ function exchange() {
     check: vi.fn(async () => undefined),
     prepareOpening: vi.fn<UsdtExchange['prepareOpening']>(async () => 10),
     mirrorFees: vi.fn<UsdtExchange['mirrorFees']>(async () => ({openingFeeUsdt:0.02,takerRate:0.0005})),
+    heldUnits: vi.fn<UsdtExchange['heldUnits']>(async (target) => [...orders.values()]
+      .filter(row => (row.symbol ?? symbol) === target.symbol)
+      .reduce((held, row) => held + quantityUnits(row.order.quantity, market.step) * (row.order.side === 'BUY' ? 1 : -1), 0)),
     order: vi.fn<UsdtExchange['order']>(async (_market, _mode, order, send) => {
-      if (send) orders.set(order.id, { id: String(++id), order, at: Date.now() });
+      if (send) orders.set(order.id, { id: String(++id), order, at: Date.now(), symbol: _market.symbol });
       const saved = orders.get(order.id);
       if (!saved) return;
       return { exchangeId: saved.id, terminal: true, fills: [{
@@ -1554,6 +1557,68 @@ it('a tick requested while the executor is busy runs right after it finishes (li
   release();
   await first;
   await vi.waitFor(()=>expect(v.market).toHaveBeenCalledWith('OTHERUSDT'));
+});
+
+async function followedAddition(changedBeforeBuy = false) {
+  const at=Date.now(),v=exchange(),signal=campaign(at),store=makeStore(file());
+  armedSignal(signal,at);
+  const plan=signal.frozenMonitor!.admission.round.instantMonitor!.plan;
+  delete plan.mirrorTakeProfit;
+  plan.addition={...fixedBudget,supportOffsetAtr:1,breakevenFloor:{enabled:true,version:'breakeven-floor-v3',atr:0}};
+  const guard={guardFollowPosition:vi.fn(async()=>'covered' as const),
+    entryGuard:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['entryGuard']>(async()=>{})};
+  let clock=at;
+  const wall=vi.spyOn(Date,'now').mockImplementation(()=>clock);
+  onTestFinished(()=>wall.mockRestore());
+  const runner=createUsdtFollower(store,v,owner,'hedge',at,v.readCampaign,()=>clock,undefined,async()=>({observedAt:clock,positions:[]}),undefined,guard);
+  runner.ingest([signal],at);await runner.tick(at);
+  const before=store.readAll()[0],managed=before.managed!;
+  clock=managed.checkpoint!.endTime!;
+  const other=campaign(clock,{symbol:'OTHERUSDT',exchange:'binance'});
+  other.id='other-signal';
+  armedSignal(other,clock);
+  other.frozenMonitor!.checkpoint!.boxStopStates={};
+  runner.ingest([signal,other],clock);
+  const decision={kind:'add' as const,through:clock,action:{action:'add' as const,id:'managed-'+managed.revision,at:clock,notional:12},
+    evidence:{at:clock,price:4,quantity:3,notional:12,sizing:{support:3.8,atr:.2}}};
+  await runner.acceptManagedUpdate(signal.id,managed.revision,managed.checkpoint!,decision as Parameters<typeof runner.updateManaged>[3],0,managed.followBasis!.version);
+  const steps:string[]=[];
+  v.readCampaign.mockClear();
+  v.check.mockImplementation(async(...args:unknown[])=>{steps.push('check '+(args[0] as {symbol:string}).symbol);return undefined;});
+  v.market.mockImplementation(async(...args:unknown[])=>({...market,symbol:args[0] as string}));
+  if (changedBeforeBuy) v.heldUnits.mockResolvedValueOnce(0);
+  await runner.tick(clock);
+  return {v,steps,row:store.readAll().find(row=>row.campaign.id===signal.id)!,decision};
+}
+
+it('adds to a followed position after one fill reconciliation, ahead of fresh openings (live-addition-fastlane-v1)',async()=>{
+  const {v,steps,row,decision}=await followedAddition();
+  const buys=v.order.mock.calls.filter(([, ,o,send])=>send && o.role==='add');
+  expect(buys,row.status.issue).toHaveLength(1);
+  // One full fill read before the buy; the read after it belongs to the post-fill stop update.
+  const submitted=v.order.mock.invocationCallOrder[v.order.mock.calls.findIndex(([, ,o,send])=>send && o.role==='add')];
+  expect(v.readCampaign.mock.invocationCallOrder.filter(order=>order<submitted)).toHaveLength(1);
+  expect(v.heldUnits).toHaveBeenCalledTimes(1);
+  expect(steps[0]).toBe('check '+symbol);
+  expect(row.orders[decision.action.id].preBuyProtection).toBeDefined();
+});
+
+it('stops an addition when the held long changed after the pre-buy stop (live-addition-fastlane-v1)',async()=>{
+  const {v,row,decision}=await followedAddition(true);
+  expect(v.order.mock.calls.filter(([, ,o,send])=>send && o.role==='add')).toHaveLength(0);
+  expect(row.orders[decision.action.id]).toBeUndefined();
+  expect(row.status.issue).toContain('加仓前实际余仓变化');
+});
+
+it('reads only the long side quantity for the pre-buy recheck (live-addition-fastlane-v1)',async()=>{
+  const reads:string[]=[];
+  const venue=createUsdtExchange(async(method,path)=>{
+    reads.push(method+' '+path);
+    return [{symbol,positionSide:'SHORT',positionAmt:'-5'},{symbol,positionSide:'LONG',positionAmt:'2.500'}];
+  });
+  expect(await venue.heldUnits(market,'hedge')).toBe(2500);
+  expect(await venue.heldUnits(market,'one-way')).toBe(0);
+  expect(reads).toEqual(['GET /fapi/v3/positionRisk','GET /fapi/v3/positionRisk']);
 });
 
 it('reconciles a pre-buy stop that sells existing longs before an addition and reevaluates the smaller real position',async()=>{

@@ -54,6 +54,13 @@ const closeRetryMs = 5000;
  */
 export const LIVE_CLOSE_FASTLANE_VERSION = 'live-close-fastlane-v1';
 const closeReuseMs = 3000;
+/**
+ * live-addition-fastlane-v1（2026-12-07 用户同意）：加仓同一步只完整读一遍币安成交历史——核对原止损和 check() 之后复用这一遍
+ * （check() 回读实际持仓数量与均价把关）；预挂保护止损后只读一次实际持仓数量，变了就停下、下一步完整对账；
+ * 最新卖一价和保护止损核验并行读取；待加仓在执行端排在待平仓之后、新开仓之前。加仓数量、额度、预挂保护和 1% 价格上限不变。
+ */
+export const LIVE_ADDITION_FASTLANE_VERSION = 'live-addition-fastlane-v1';
+const stepReuseMs = 5_000;
 const unsettledBuyIssue = '买单回报尚未核实，继续按原订单编号对账';
 const unfilledOpeningIssue = '币安无此首仓订单，发单后 20 分钟内无持仓、无逐笔成交，按未成交结束，不补单';
 const externalReductionIssue = '币安出现策略外减仓，请按实际余仓重新确认切换';
@@ -604,12 +611,12 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   const lastMirrorCheck = new Map<string, number>();
   const lastGuardCheck = new Map<string, number>();
   const lastStepAt = new Map<string, number>();
-  async function checkStop(row: UsdtCampaignLedger, market: UsdtMarket) {
+  async function checkStop(row: UsdtCampaignLedger, market: UsdtMarket, read = () => readOriginalPosition(row, market)) {
     const stop = row.nativeStop;
     const fills = row.orders.open?.fills;
     if (!stop || stop.exitAt || !fills?.length || balance(row).held <= 0) return;
     if (!nativeProtection) throw Error('交易所止损执行接口不可用，暂停加仓');
-    const actual = await readOriginalPosition(row, market);
+    const actual = await read();
     if (actual.closedAt) { reconcileExit(row, actual, market); return; }
     const total = fills.reduce((sum, fill) => sum + fill.quantity, 0);
     const entry = fills.reduce((sum, fill) => sum + fill.quantity * fill.price, 0) / total;
@@ -984,8 +991,17 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       row.status.issue = '当前标的缺少同一币安 USDT 永续合约';
       return write(row);
     }
+    // live-close-fastlane-v1 / live-addition-fastlane-v1: the fill reconciliation this step already did, reused by a close or an
+    // addition instead of reading the whole fill history again (check() still rereads the live position quantity and entry).
+    let stepRead: { at: number; actual: Awaited<ReturnType<typeof readOriginalPosition>> } | undefined;
+    const readStep = async () => {
+      const actual = await readOriginalPosition(row, market);
+      stepRead = { at: Date.now(), actual };
+      return actual;
+    };
+    const reuseStep = (within: number) => stepRead && Date.now() - stepRead.at <= within ? stepRead.actual : undefined;
     if (!existing && !closing && row.nativeStop && balance(row).held > 0 && (row.nativeStop.replacement || !row.nativeStop.confirmed || (lastGuardCheck.get(campaign.id) ?? 0) + 10000 < Date.now())) {
-      await checkStop(row, market);
+      await checkStop(row, market, readStep);
       if (row.nativeStop.exitAt || rows.get(campaign.id) !== row) return;
     }
     if (!existing && !row.nativeStop?.exitAt && !row.orders.mirror &&
@@ -996,8 +1012,6 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
     let current = syncBalance(row, market);
     let unsettledBuyId: string | undefined;
-    // live-close-fastlane-v1: when this step already reconciled the Binance fills, a close only needs check()'s fresh position read.
-    let stepRead: number | undefined;
     if (existing) {
       const [key, order] = existing;
       const canCheckExit = closing && order.side === 'BUY' && current.held > 0;
@@ -1048,9 +1062,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if (!readManaged) throw Error('当前执行器无法核对手动托管仓位');
       const pending = row.managed.pending;
       if (!pending && (managedChecked.get(campaign.id) ?? 0) + 12_000 > now) return;
-      const actual = await readOriginalPosition(row,market);
+      // live-addition-fastlane-v1: a decision step reuses the guard check's read from a moment ago.
+      const actual = (pending ? reuseStep(stepReuseMs) : undefined) ?? await readStep();
       if (row !== rows.get(campaign.id)) return;
-      stepRead = Date.now();
       managedChecked.set(campaign.id, now);
       if ((readPositions || closing) && reconcileExit(row, actual, market)) return;
       if (verifyManagedUsdtFills(row, actual, market)) {
@@ -1072,9 +1086,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       }
     }
     if (!row.managed && closing && !readPositions && readManaged && current.held) {
-      const actual = await readOriginalPosition(row, market);
+      const actual = await readStep();
       if (reconcileExit(row, actual, market)) return;
-      stepRead = Date.now();
     }
     if (!row.managed && readPositions && readManaged && opened?.exchangeId && opened.fills?.length && current.held) {
       const positionSide = mode === 'hedge' ? 'LONG' : 'BOTH';
@@ -1082,9 +1095,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       const position = snapshot.positions.find(item => item.symbol === market.symbol && item.positionSide === positionSide && item.direction === 'long');
       if (!position || quantityUnits(position.quantity, market.step) !== current.held ||
         Math.abs(Number(position.entryPrice) - current.entry) > Math.max(1e-8, current.entry * 1e-5)) {
-        const actual = await readOriginalPosition(row, market);
+        const actual = await readStep();
         if (reconcileExit(row, actual, market)) return;
-        stepRead = Date.now();
       }
     }
     if (opened && !current.held) {
@@ -1326,7 +1338,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
     if (action.action === 'add' && nativeProtection !== undefined) {
       if (!row.nativeStop) throw Error('原仓位缺少已冻结交易所止损，暂停加仓');
-      await checkStop(row, market);
+      await checkStop(row, market, async () => reuseStep(stepReuseMs) ?? readStep());
       if (row.nativeStop.exitAt || rows.get(campaign.id) !== row) return;
     }
     if (action.action === 'open') await protection?.beforeOpening(market.symbol);
@@ -1342,13 +1354,15 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       ...openingArgs);
     const fastClose = action.action === 'close';
     // live-close-fastlane-v1: a close reuses this step's reconciled fills (check() rereads the live position quantity and entry);
-    // without one, the fill history is read alongside check() instead of after it. Other actions keep the sequential reread.
-    const reread = action.action === 'open' || fastClose && stepRead !== undefined && Date.now() - stepRead <= closeReuseMs
-      ? undefined : fastClose ? readOriginalPosition(row, market) : undefined;
+    // without one, the fill history is read alongside check() instead of after it.
+    // live-addition-fastlane-v1: an addition does the same; mirrors and other actions keep the sequential reread.
+    const fastAdd = action.action === 'add';
+    const reread = action.action === 'open' || fastClose && reuseStep(closeReuseMs) || fastAdd && reuseStep(stepReuseMs)
+      ? undefined : fastClose || fastAdd ? readOriginalPosition(row, market) : undefined;
     reread?.catch(() => undefined);
     const executionLeverage = await checking;
     if (action.action === 'open' && executionLeverage) row.status.executionLeverage = executionLeverage;
-    if (action.action !== 'open' && (!fastClose || reread)) {
+    if (action.action !== 'open' && (!fastClose && !fastAdd || reread)) {
       const actual = await (reread ?? readOriginalPosition(row, market));
       if (row !== rows.get(campaign.id) || reconcileExit(row, actual, market)) return;
       if (quantityUnits(actual.quantity, market.step) !== current.held) throw Error('币安首仓已核实，实际余仓仍待对账');
@@ -1421,19 +1435,22 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
           guard.state = 'active';
           write(row);
         }
-        if (action.action === 'add') {
-          const actual=await readOriginalPosition(row,market);
-          if (actual.closedAt || quantityUnits(actual.quantity,market.step)!==current.held)
-            throw Error('加仓前实际余仓变化，重新评估');
-        }
-        const freshAsk=Number(await exchange.book(market.symbol,'BUY'));
+        // live-addition-fastlane-v1: one position read shows whether the pre-buy stop already sold the held long (the next step
+        // reconciles the full fills); the fresh ask and the stop verification are read together.
+        const [held, freshAsk] = await Promise.all([
+          action.action === 'add' ? exchange.heldUnits(market, mode) : undefined,
+          exchange.book(market.symbol,'BUY').then(Number),
+          (async () => {
+            for (const guard of guards) {
+              await nativeProtection.entryGuard(market.symbol,leg,guard,'verify');
+              guard.verifiedAt=Date.now();
+              order.preBuyProtection={clientAlgoId:guard.id,algoId:guard.exchangeId,quantity:guard.quantity!,price:guard.price,verifiedAt:guard.verifiedAt};
+            }
+          })(),
+        ]);
+        if (action.action === 'add' && held !== current.held) throw Error('加仓前实际余仓变化，重新评估');
         if (!(freshAsk>0 && freshAsk<=Number(book)*1.01+Number.EPSILON*freshAsk*4))
           throw Error('预保护核验期间卖一价上涨超过 1%，未提交市价买单');
-        for (const guard of guards) {
-          await nativeProtection.entryGuard(market.symbol,leg,guard,'verify');
-          guard.verifiedAt=Date.now();
-          order.preBuyProtection={clientAlgoId:guard.id,algoId:guard.exchangeId,quantity:guard.quantity!,price:guard.price,verifiedAt:guard.verifiedAt};
-        }
         confirmOpening();
       } catch (error) {
         const rejected = guards.some(guard => guard.state === 'retired');
@@ -1720,6 +1737,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
           if (row.nativeStop?.exitAt || row.orders.open && (row.status.quantity ?? 0) > 0 &&
               row.campaign.actions.some(event => event.action === 'close')) return 0;
           if (row.managed?.pending?.action.action === 'close' && (row.status.quantity ?? 0) > 0) return 0;
+          if ((row.status.quantity ?? 0) > 0 && (row.managed ? row.managed.pending?.action.action === 'add'
+            : row.campaign.actions.some(a => a.action === 'add' && !row.orders[a.id] && !row.skipped.includes(a.id)))) return 0.5;
           if (row.orders.open && (row.status.quantity ?? 0) > 0 && (row.nativeStop?.replacement || !row.nativeStop?.confirmed ||
             Object.values(row.orders).some(o=>!o.terminal))) return 0;
           if (!row.orders.open && row.campaign.liveEntry && now - liveEntryWindowStart(row.campaign.liveEntry) <= entryAgeMs) return 1;

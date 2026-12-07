@@ -261,6 +261,14 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
         throw Error('币安逐仓或杠杆设置与冻结方案不一致');
       }
     },
+    /** live-addition-fastlane-v1：只读该合约多头一侧的实际持仓数量（按合约数量单位）。 */
+    async heldUnits(market: UsdtMarket, mode: UsdtPositionMode) {
+      const positions = await request('GET', '/fapi/v3/positionRisk', { symbol: market.symbol });
+      if (!Array.isArray(positions)) throw Error('币安仓位读数不可用');
+      const row = positions.find((item: Json) => item.symbol === market.symbol && item.positionSide === positionSide(mode));
+      const amount = row ? String(row.positionAmt) : '0';
+      return Number(amount) > 0 ? quantityUnits(amount, market.step) : Number(amount) < 0 ? -1 : 0;
+    },
     /**
      * entry-prewarm-v1：首仓还在等止损价时，先把该合约切到逐仓、设好杠杆（方案杠杆与档位上限取小，
      * 有百分比止损时按它先做强平保护）。该合约在币安上有任何持仓或挂单时不动，返回 undefined。
