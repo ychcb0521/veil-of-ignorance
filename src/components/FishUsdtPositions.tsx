@@ -27,12 +27,12 @@ const POSITION_COLUMNS = [
   { key: 'pnl', label: '浮动盈亏', title: '余仓浮动盈亏（币安标记价，手续费前）' }, { key: 'mirror', label: '镜像' },
   { key: 'adds', label: '加仓', title: '实际加仓次数（按委托计）' }, { key: 'geometric', label: '几何仓位 M', title: '（1 − αf）× ∏（1 + αₖ），与交易战役同口径' },
   { key: 'payoff', label: '盈亏比 b', title: '（已实现 + 余仓浮动盈亏）÷ 初始最大预期亏损 L₀，手续费前' },
-  { key: 'openedAt', label: '开仓' }, { key: 'status', label: '状态' },
+  { key: 'openedAt', label: '开仓' },
 ] as const;
 type PositionSortKey = typeof POSITION_COLUMNS[number]['key'];
 type PositionSort = { key: PositionSortKey; dir: 'asc' | 'desc' };
 // 【用户要求】2026-12-07 表格左对齐、紧凑：列宽按内容定，不拉满整行。
-const POSITION_GRID = 'grid w-max grid-cols-[9.5rem_4.5rem_4.5rem_3.5rem_3rem_5rem_4rem_6rem_4.5rem_5rem] items-center gap-x-4';
+const POSITION_GRID = 'grid w-max grid-cols-[9.5rem_4.5rem_4.5rem_3.5rem_3rem_5rem_4rem_6rem_2.5rem_2.5rem] items-center gap-x-4';
 function comparePositionValues(a: string | number | undefined, b: string | number | undefined, dir: PositionSort['dir']) {
   // 空值（核对中、未核验）不论升降序都排在最后。
   if (a === undefined || b === undefined) return a === b ? 0 : a === undefined ? 1 : -1;
@@ -76,13 +76,14 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
         return <span key={column.key} role="columnheader" className={column.key === 'symbol' ? 'pl-[18px]' : undefined} aria-sort={active ? sort.dir === 'asc' ? 'ascending' : 'descending' : 'none'}>
           <button type="button" title={'title' in column ? column.title : undefined}
             className={'inline-flex items-center gap-0.5 rounded px-0.5 hover:text-foreground focus-visible:outline focus-visible:outline-1 ' + (active ? 'text-foreground' : '')}
-            onClick={() => setSort(current => current.key === column.key ? { key: column.key, dir: current.dir === 'desc' ? 'asc' : 'desc' } : { key: column.key, dir: column.key === 'symbol' || column.key === 'status' ? 'asc' : 'desc' })}>
+            onClick={() => setSort(current => current.key === column.key ? { key: column.key, dir: current.dir === 'desc' ? 'asc' : 'desc' } : { key: column.key, dir: column.key === 'symbol' ? 'asc' : 'desc' })}>
             {column.label}
             {active ? sort.dir === 'asc' ? <ArrowUp aria-hidden className="h-3 w-3"/> : <ArrowDown aria-hidden className="h-3 w-3"/> : <ArrowUpDown aria-hidden className="h-3 w-3 opacity-40"/>}
           </button>
         </span>;
       })}
-      <span role="columnheader">操作</span>
+      <span role="columnheader">盘面</span>
+      <span role="columnheader">战役</span>
     </div>
     {positions.map((position, index)=>{
       const evidence=histories.get(usdtMirrorRevision(position));
@@ -114,11 +115,10 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
       const select = live.management?.select;
       const detached = anchor && live.management?.mappingOnly?.find(row => row.id === binanceManualId(anchor));
       const notional = Number(position.quantity)*Number(position.markPrice);
-      const statusLabel = followed ? '系统跟单' : managed ? managed.status.state === 'blocked' ? '托管待核对' : managed.position.pending ? '等待成交回报' : '策略托管' : undefined;
       const values: Record<PositionSortKey, string | number | undefined> = {
         symbol: position.symbol, notional: Number.isFinite(notional) ? notional : undefined, pnl: Number.isFinite(pnl) ? pnl : undefined,
         mirror: mirrorFills.size ? 1 : 0, adds: summary?.addCount, geometric: summary?.geometric ?? undefined, payoff: summary?.payoffRatio ?? undefined,
-        openedAt: evidence?.openedAt, status: statusLabel,
+        openedAt: evidence?.openedAt,
       };
       return { index, values, node: <PositionDetails key={usdtMirrorKey(position)} evidence={evidence} mirrorFills={mirrorFills} asset={asset} unit={unit}>
         <summary className="cursor-pointer list-none rounded-md px-2 py-1.5 hover:bg-muted/50 focus-visible:outline focus-visible:outline-1 [&::-webkit-details-marker]:hidden">
@@ -128,6 +128,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
               <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground group-open:rotate-90"/>
               <span className="truncate font-mono text-[11px] font-medium text-foreground/85">{position.symbol}</span>
               <span className={position.direction==='long'?'text-[var(--chart-profit)] opacity-80':'text-[var(--chart-loss)] opacity-80'}>{position.direction==='long'?'多':'空'}</span>
+              {managed?.status.state === 'blocked' && !followed && <span className="text-destructive/80" title="托管待核对">待核对</span>}
             </span>
             <Cell title={'名义仓位 ' + money2(notional) + ' ' + asset}>{money2(notional)}</Cell>
             <Cell title="余仓浮动盈亏（币安标记价，手续费前）">
@@ -140,21 +141,23 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
               <span className={summary?.payoffRatio != null ? summary.payoffRatio > 0 ? 'text-[var(--chart-profit)] opacity-80' : summary.payoffRatio < 0 ? 'text-[var(--chart-loss)] opacity-80' : '' : ''}>{summary?.payoffRatio != null ? (summary.payoffRatio > 0 ? '+' : '') + summary.payoffRatio.toFixed(2) : '—'}</span>
             </Cell>
             <Cell title={evidence?.issue}>{evidence?.openedAt ? formatUTC8(evidence.openedAt).slice(5, 16) : evidence ? '未核验' : '核对中…'}</Cell>
-            <span className={'truncate ' + (managed?.status.state === 'blocked' && !followed ? 'text-destructive/80' : 'text-primary/75')}>{statusLabel ?? ''}</span>
             {/* 【用户要求】2026-12-07 每行可进入盘面、打开交易战役（新标签页，不打断本页监测）。 */}
-            <span className="inline-flex items-center gap-2" onClick={event => event.stopPropagation()}>
-              {openChart && <button type="button" className="rounded text-[#5BA3FF] hover:underline focus-visible:outline focus-visible:outline-1"
+            <span onClick={event => event.stopPropagation()}>
+              {openChart && <button type="button" className="rounded text-foreground/60 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline focus-visible:outline-1"
                 aria-label={'打开 ' + position.symbol + ' 盘面'}
                 onClick={event => { event.preventDefault(); openChart(position.symbol, undefined, usdtMirrorKey(position)); }}>盘面</button>}
+            </span>
+            <span onClick={event => event.stopPropagation()}>
               {manualId ? <a href={'/journal/campaigns/' + encodeURIComponent(manualId)} target="_blank" rel="noopener"
-                className="rounded text-[#5BA3FF] hover:underline focus-visible:outline focus-visible:outline-1" aria-label={'打开 ' + position.symbol + ' 交易战役'}
+                className="rounded text-foreground/60 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline focus-visible:outline-1" aria-label={'打开 ' + position.symbol + ' 交易战役'}
                 onClick={event => event.stopPropagation()}>战役</a>
-                : <span className="text-muted-foreground/60" title="开仓成交核对后可打开交易战役">战役</span>}
+                : <span className="text-muted-foreground/40" title="开仓成交核对后可打开交易战役">战役</span>}
             </span>
           </span>
         </summary>
         <div className="hidden flex-wrap gap-x-4 gap-y-0.5 border-t border-border/40 px-3 py-1.5 font-mono text-muted-foreground group-open:flex">
           <span>数量 {usdtPositionDecimal(position.quantity)} {unit}</span>
+          {(followed || managed) && <span>来源 {followed ? '系统跟单' : managed!.status.state === 'blocked' ? '托管待核对' : managed!.position.pending ? '等待成交回报' : '策略托管'}</span>}
           <span>均价 {position.entryPrice}</span><span>标记价 {position.markPrice}</span>
           <span>名义仓位 {money2(notional)} {asset}</span>
           <span>剩余成本 {usdtPositionValue(position.quantity,position.entryPrice)} {asset}</span>

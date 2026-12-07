@@ -183,7 +183,7 @@ it('lists live positions under one sortable header with two-decimal notional and
   fireEvent.click(screen.getByRole('button', { name: '开仓' }));
   const order = () => screen.getAllByText(/^(MMT|MORPHO|PONS)USDT$/).map(node => node.textContent);
   expect(screen.getAllByRole('columnheader').map(cell => cell.textContent))
-    .toEqual(['合约', '名义仓位', '浮动盈亏', '镜像', '加仓', '几何仓位 M', '盈亏比 b', '开仓', '状态', '操作']);
+    .toEqual(['合约', '名义仓位', '浮动盈亏', '镜像', '加仓', '几何仓位 M', '盈亏比 b', '开仓', '盘面', '战役']);
   expect(screen.getByText('+12.39')).toBeVisible();
   expect(screen.getByText('-4.35')).toBeVisible();
   expect(screen.getByTitle('名义仓位 601.92 USDT')).toHaveTextContent('601.92');
