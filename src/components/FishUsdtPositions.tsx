@@ -1,3 +1,4 @@
+import { usdtIssueText } from '@/lib/fish/usdtIssueText';
 import { useId, useState, type ReactNode } from 'react';
 import {useQualityTemplateNames} from '@/contexts/QualityTemplateNamesContext';
 import { ChevronDown, ChevronRight, RefreshCw, Wallet } from 'lucide-react';
@@ -104,8 +105,8 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
           {mirrorFills.size > 0 && <span>镜像减仓已实现 {mirrorPnl > 0 ? '+' : ''}{usdtAmountText(mirrorPnl)} {asset}（手续费前）</span>}
           <span title={evidence?.issue}>开仓 {evidence?.openedAt?time(evidence.openedAt):evidence?'未核验':'核对中…'}</span>
           {managed && <span>持仓模板 {names?.forMonitor(managed.position.monitor.plan,managed.position.monitor.templateId)?.name??managed.position.monitor.name}</span>}
-          {managed?.status.issue && <span className="text-destructive">{managed.status.issue}</span>}
-          {!managed && followed?.issue && <span>{followed.issue}</span>}
+          {managed?.status.issue && <span className="text-destructive">{usdtIssueText(managed.status.issue)}</span>}
+          {!managed && followed?.issue && <span>{usdtIssueText(followed.issue)}</span>}
         </div>
         {select && !followed && !managed?.position.followBasis && anchor && <div className="px-3 pb-2">
           <button type="button" disabled={selectionBusy || !!issue || (!managed && !live.management?.template)}

@@ -1,3 +1,4 @@
+import { usdtIssueText } from '@/lib/fish/usdtIssueText';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { useUsdtFollow } from './useUsdtFollow';
 import { usdtMirrorRevision, type UsdtMirrorHistory, type UsdtMirrorSnapshot } from '@/lib/fish/usdtPositionMirror';
@@ -177,7 +178,7 @@ export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follo
     if (campaignRevision !== undefined) wakeCampaigns.current?.();
   }, [campaignRevision]);
   const histories = usePositionHistories(current?.snapshot, readPositionHistory, historyAttempt);
-  return { snapshot: current?.snapshot, issue: current?.issue, retryPositions, histories,
+  return { snapshot: current?.snapshot, issue: usdtIssueText(current?.issue), retryPositions, histories,
     openCampaigns: connected && openCampaigns?.owner === owner ? openCampaigns?.rows : undefined,
-    archiveIssue: archiveView?.owner === owner ? archiveView?.issue : undefined };
+    archiveIssue: archiveView?.owner === owner ? usdtIssueText(archiveView?.issue) : undefined };
 }
