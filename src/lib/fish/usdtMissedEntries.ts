@@ -5,6 +5,7 @@ type Report = { id: string; symbol: string; issue: string };
 type MissedEntry = Report & { at?: number; solution: string; trace?: UsdtEntryTrace };
 
 function solution(issue: string) {
+  if (issue.includes('执行端未接收')) return '查看当时执行端是否连接、启动对账是否完成，以及币安限频提示；执行端恢复交易后才会跟随新信号。';
   if (issue.includes('接收回执')) return '核对交易机接手和入选时间、页面连接及同账号执行器记录。';
   if (issue.includes('未收到持仓监测检查点')) return '核对入选后的持仓监测计算和检查点送达时间。';
   if (issue.includes('匹配本信号')) return '核对检查点的标的、样本、冻结方案、行情时刻和退出状态。';

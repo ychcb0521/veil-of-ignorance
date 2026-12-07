@@ -446,9 +446,13 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         const admissionType = admission.round.directAdmission ? '直接入选' : '筛选确认';
         const limit = String(liveEntryRule(liveEntryVersionOf(admission.round.instantMonitor?.plan)).maxConfirmMs / 60_000);
         rows.push({ id: campaign.id, symbol: campaign.source.symbol, issue: `首次捕到至${admissionType}超过 ${limit} 分钟，未提交首仓`, orderId: undefined });
-      } else if (!reported.has(campaign.id) && data.connected && data.handoff?.authorized && campaign.liveEntry &&
+      } else if (!reported.has(campaign.id) && campaign.liveEntry &&
           admission?.round.liveClaimedAt && Date.now() > liveEntryDeadline(campaign.liveEntry)) {
-        rows.push({id:campaign.id, symbol:campaign.source.symbol, issue:'首仓窗口已过，本机账本未见该信号接收回执，交接状态待核对', orderId:undefined});
+        // 【用户要求】2026-12-07 未触发记录要全：执行端断开、启动对账未完成（禁止交易）或同步失败时，
+        // 执行端账本里根本没有这笔信号，以前这类不进列表。
+        rows.push({id:campaign.id, symbol:campaign.source.symbol, orderId:undefined,
+          issue: data.connected && data.handoff?.authorized ? '首仓窗口已过，本机账本未见该信号接收回执，交接状态待核对'
+            : '首仓窗口已过，执行端未接收该信号（执行端未连接、启动对账未完成禁止交易，或同步失败），未提交买单'});
       } else if (!reported.has(campaign.id) && campaign.liveEntry && open?.action === 'open' && campaign.admittedAt - open.at > liveEntryRuleOf(campaign.liveEntry).windowMs) {
         rows.push({ id: campaign.id, symbol: campaign.source.symbol, issue: `筛选确认时已超过 ${liveEntryRuleOf(campaign.liveEntry).windowMs / 60_000} 分钟开仓时限`, orderId: undefined });
       }
