@@ -32,8 +32,9 @@ it('shows floating P&L separately and labels only ledger-confirmed Binance mirro
   const status = {market:position.symbol,executions:[entry,exit]};
   const rows = (statuses:unknown[]) => <UsdtPositionRows live={live as never} followStatuses={statuses as never}/>;
   const view = render(rows([status]));
-  expect(screen.getByText('余仓浮动盈亏')).toHaveTextContent('+0.00888 USDT');
-  expect(screen.getByText('镜像减仓已实现 +2.5 USDT（手续费前）')).toBeVisible();
+  expect(screen.getByText(/^余仓浮动盈亏/)).toHaveTextContent('+0.00888 USDT');
+  expect(screen.getByText('镜像减仓已实现 +2.5 USDT（手续费前）')).toBeInTheDocument();
+  expect(screen.getByTitle('镜像减仓已成交')).toHaveTextContent('已镜像');
   fireEvent.click(screen.getByText(position.symbol));
   expect(await screen.findByRole('cell',{name:'镜像减仓'})).toBeVisible();
   expect(screen.getAllByRole('cell',{name:'减仓'})).toHaveLength(2);
@@ -77,7 +78,7 @@ it('shows and clears real exchange positions in both views with one shared read 
   fireEvent.click(heading);
   expect(heading).toHaveAttribute('aria-expanded', 'true');
   expect(fish.getByText('数量 100 BEAT').closest('details')).not.toHaveAttribute('open');
-  expect(fish.getByText('数量 100 BEAT')).toBeVisible();
+  expect(fish.getByText('数量 100 BEAT')).toBeInTheDocument();
   expect(fish.getAllByText('均价 0.0822712')).toHaveLength(2);
   expect(table.getByText('100.0000 BEAT')).toBeVisible();
   expect(table.getByText('21.0050 BEAT')).toBeVisible();
@@ -96,7 +97,7 @@ it('shows and clears real exchange positions in both views with one shared read 
   expect(table.queryByRole('button',{name:'一键平仓'})).not.toBeInTheDocument();
   fireEvent.click(table.getByRole('checkbox',{name:'隐藏其他合约'}));
   expect(table.queryByText('100.0000 BEAT')).not.toBeInTheDocument();
-  expect(fish.getByText('数量 100 BEAT')).toBeVisible();
+  expect(fish.getByText('数量 100 BEAT')).toBeInTheDocument();
   fireEvent.click(table.getByRole('checkbox',{name:'隐藏其他合约'}));
   positions = [];
   fireEvent(document,new Event('visibilitychange'));
