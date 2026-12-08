@@ -909,6 +909,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     }
     let trigger: QualityTrigger | undefined = prior?.pendingExit;
     let openingBlock: ((price:number)=>Promise<string|undefined>)|undefined;
+    let openingBoxBreak: ((price:number)=>Promise<QualityTrigger|undefined>)|undefined;
     let replayedPrices: ResearchBar[] | undefined;
     let mirrorFill = prior?.mirrorFill;
     let mirrorMissed = prior?.mirrorMissed;
@@ -942,7 +943,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         if (combo && !afterStaticSell && !afterBoxSell) conditions.push({ ...qualityMetricPlan(combo.after.snapshot, combo.after.rule.metric), rule: { direction: combo.after.rule.direction, threshold: combo.after.rule.threshold }, stage: 'after' as const });
         const replay = await findQualityIntrabarExit({ row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
-        openingBlock = replay.openingBlock;
+        openingBlock = replay.openingBlock; openingBoxBreak = replay.openingBoxBreak;
         trigger = replay.trigger; boxStopStates = replay.boxStopStates; boxStopStateAt = replay.boxStopStateAt; replayedPrices = replay.prices; mirrorFill = replay.mirrorFill; mirrorMissed = replay.mirrorMissed;
       } else if (indicatorRule) {
         let cursor = Math.floor(since / plan.step) * plan.step;
@@ -972,6 +973,14 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     if (!prices || prices.length !== (priceEnd - since) / QUALITY_MINUTE) prices = await load(row, since, priceEnd, pp, signal);
     validateFishBars(prices, priceEnd, (priceEnd - since) / QUALITY_MINUTE, QUALITY_MINUTE);
     const entryPrice = prior?.entryPrice ?? actualPrice ?? prices[0].open;
+    // 【用户要求】2026-12-08 防守线断裂立马执行：实盘逐分钟监测到 5 分钟边界时，红叉一确认就挂起市价退出（pendingExit），
+    // 不等下一根 1 分钟收盘。成交价取该分钟开盘（与原回放同价）；读不到开盘价时留到该分钟收盘后按开盘价结算。历史回测不走此路径。
+    if(!trigger&&openingBoxBreak&&liveAt!=null&&!sample.exitAudit&&end%300_000===0&&prices.at(-1)?.openTime===end-QUALITY_MINUTE){
+      const opening=await load.currentMinuteOpen?.(end);
+      const open=opening!=null&&Number.isFinite(opening)&&opening>0?opening:undefined;
+      const hit=await openingBoxBreak(open??prices.at(-1)!.close);
+      if(hit){const {fillPrice:_fill,fillPeak:_peak,...rest}=hit;trigger={...rest,atOpen:true,...(open!=null?{fillPrice:open,fillPeak:open}:{})};}
+    }
     let exitBar = trigger ? prices.find(b => b.openTime === trigger.at) : undefined;
     let closed = !!exitBar, finalTime = closed ? exitBar!.openTime : end;
     // 回撤止损盘中触及：按止损价成交；其余按卖出分钟的开盘价

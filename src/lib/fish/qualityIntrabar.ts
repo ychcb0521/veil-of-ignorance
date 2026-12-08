@@ -96,7 +96,7 @@ export async function findQualityIntrabarExit(o: {
   sellerPeak?:number;
   /** Ordinary sellers only: hard vetoes never wait for this overlay. */
   confirmOrdinary?: (at:number, seller:string, met:boolean) => Promise<{ confirmed:boolean; evidence:import('./qualityAdvantage').QualityAdvantageState }>;
-}): Promise<{ openingBlock?: (price:number)=>Promise<string|undefined>; trigger?: QualityTrigger; prices: ResearchBar[]; mirrorFill?: QualityMirrorFill; mirrorMissed?: QualityMirrorMissed;boxStopStates?:Record<string,BoxStopState>;boxStopStateAt?:(at:number)=>Record<string,BoxStopState> }> {
+}): Promise<{ openingBlock?: (price:number)=>Promise<string|undefined>; openingBoxBreak?: (price:number)=>Promise<QualityTrigger|undefined>; trigger?: QualityTrigger; prices: ResearchBar[]; mirrorFill?: QualityMirrorFill; mirrorMissed?: QualityMirrorMissed;boxStopStates?:Record<string,BoxStopState>;boxStopStateAt?:(at:number)=>Record<string,BoxStopState> }> {
   const {signal}=o;
   if (o.entryGate && o.matchMode !== 'all') throw Error('买前否决只用于全部条件同时满足的动态筛选');
   const waitForTrade = o.zeroTradePolicy === 'wait' && o.matchMode === 'all' && isTuringCupSymbol(o.row.symbol);
@@ -429,5 +429,12 @@ export async function findQualityIntrabarExit(o: {
     mirrorAt(tick,true);
     if(previousMirror!==mirrorFill)return '开盘镜像减仓优先';
   };
-  return {prices,mirrorFill,mirrorMissed,...boxState(),openingBlock};
+  // 【用户要求】2026-12-08 DBL-5 防守线断裂立马执行：红叉在 5 分钟收盘即已确认，实盘不再等下一根 1 分钟收完才发出卖出。
+  // 只返回原生红叉事件（单次断裂，或二次断裂的第二次）；成交时刻与价格仍是该分钟开盘，与原逐分钟回放一致。
+  const openingBoxBreak = async (price:number):Promise<QualityTrigger|undefined> => {
+    const tick={openTime:o.end,open:price,high:price,low:price,close:price,volume:0,takerBuyVolume:null};
+    const box=await boxReader.read(tick,{openingOnly:true});
+    return box?.cause?.boxBreakEvidence && box.at===o.end ? box : undefined;
+  };
+  return {prices,mirrorFill,mirrorMissed,...boxState(),openingBlock,openingBoxBreak};
 }

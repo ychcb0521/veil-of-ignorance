@@ -30,9 +30,9 @@ export function binanceManualAdvance(position: BinanceManualPosition, prior: Qua
   // A due clock stop must not be delayed by replayed, still-unexecuted additions
   // or mirror proposals. The unchanged prior checkpoint contains actual fills.
   const deadlineCause=observed.pendingExit?.cause??observed.exitSnapshot?.cause;
-  if(isMirrorClockExit(deadlineCause)&&instantMonitorExitDue(observed)){
+  if((isMirrorClockExit(deadlineCause)||!!observed.pendingExit?.cause?.boxBreakEvidence)&&instantMonitorExitDue(observed)){
     const at=instantMonitorSale(observed).at;
-    return {checkpoint:prior,decision:{kind:'close' as const,reason:observed.reason||'镜像限时终止',through:through(at),action:{id,action:'close' as const,at}}};
+    return {checkpoint:prior,decision:{kind:'close' as const,reason:observed.reason||(observed.pendingExit?.cause?.boxBreakEvidence?'防守线断裂':'镜像限时终止'),through:through(at),action:{id,action:'close' as const,at}}};
   }
 
   const additions=qualityAdditionFills(observed).slice(qualityAdditionFills(prior).length);

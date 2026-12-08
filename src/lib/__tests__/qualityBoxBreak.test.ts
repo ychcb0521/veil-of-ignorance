@@ -5,6 +5,7 @@ import {evaluateQualitySample,type QualityGroup,type QualitySample} from '@/lib/
 import {holdingVetoDraft,parseHoldingVetoDraft} from '@/lib/fish/qualityFilters';
 import {freezeQualityPlan,planVersionChanges} from '@/lib/fish/qualityPlanVersions';
 import {stagedHoldingVetoes} from '@/lib/fish/qualityVetoStages';
+import {instantMonitorExitDue,instantMonitorSale} from '@/lib/fish/instantMonitorExecution';
 import type {QualityHoldingVeto} from '@/lib/fish/qualityVeto';
 import type {FishReconstructionLoader} from '@/lib/fish/reconstruction';
 import type {ResearchBar} from '@/lib/deepRsa/window';
@@ -56,6 +57,19 @@ it('never fills at an invented guard price when only the execution open is avail
  const g=plan(),l=load(t=>t===T+5*M?bar(t,70,1,120):bar(t));
  expect((await evaluateQualitySample(sample,g,0,T+5*M,l,signal)).status).toBe('open');
  expect(await evaluateQualitySample(sample,g,0,T+6*M,l,signal)).toMatchObject({endTime:T+5*M,endPrice:70});
+});
+it('live monitoring sells at the red-cross close itself instead of waiting for the next minute to close',async()=>{
+ broken=at=>at===T+5*M;
+ const g=plan(),l=load(t=>t===T+5*M?bar(t,82,1,120):bar(t));l.currentMinuteOpen=async at=>at===T+5*M?81:undefined;
+ const live=await evaluateQualitySample(sample,g,0,T+5*M,l,signal,undefined,undefined,T);
+ expect(live.status).toBe('open');
+ expect(live.pendingExit).toMatchObject({at:T+5*M,fillPrice:81,atOpen:true,cause:{boxBreakEvidence:{confirmedAt:T+5*M}}});
+ expect(instantMonitorExitDue(live)).toBe(true);
+ expect(instantMonitorSale(live)).toMatchObject({at:T+5*M,closePrice:81});
+ // 下一分钟收盘后按挂起的成交价收尾；不带实盘时钟的回放输出不变。
+ expect(await evaluateQualitySample(sample,g,0,T+6*M,l,signal,live,undefined,T)).toMatchObject({status:'closed',endTime:T+5*M,endPrice:81});
+ expect(await evaluateQualitySample(sample,g,0,T+5*M,l,signal)).toMatchObject({status:'open'});
+ expect(await evaluateQualitySample(sample,g,0,T+6*M,l,signal)).toMatchObject({status:'closed',endTime:T+5*M,endPrice:82});
 });
 it('keeps red-cross and price-stop rules independent through saved drafts and stage overlays',()=>{
  const touch=veto(defaultBoxStop()),event=veto();touch.id='touch';
