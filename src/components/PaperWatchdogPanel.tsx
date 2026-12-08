@@ -1,0 +1,76 @@
+import { useEffect, useState } from 'react';
+import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
+import { formatUTC8 } from '@/lib/timeFormat';
+import { FishSettingsHelp } from './FishSettingsHelp';
+
+const stateText = { ok: '正常', down: '已报失联', fault: '已报异常' } as const;
+
+/**
+ * paper-watchdog-v1：在「云端看门狗」下方提供模拟盘看门狗开启/关闭与心跳状态展示。
+ */
+export function PaperWatchdogPanel({ defaultRecipient = '' }: { defaultRecipient?: string }) {
+  const ctx = useScreenedInstantPositions();
+  const dog = ctx?.paperWatchdog;
+  const [recipient, setRecipient] = useState('');
+  useEffect(() => {
+    const fallback = dog?.cloud?.recipient || defaultRecipient;
+    if (fallback) setRecipient(previous => previous || fallback);
+  }, [dog?.cloud?.recipient, defaultRecipient]);
+  if (!dog) return null;
+  const on = !!dog.cloud?.enabled;
+  const time = (at?: number | string | null) =>
+    at ? formatUTC8(typeof at === 'string' ? Date.parse(at) : at).slice(5, 19) : '无';
+  return (
+    <div className="space-y-1 pt-1 text-[11px]" aria-label="模拟盘看门狗">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">模拟盘看门狗</span>
+        <FishSettingsHelp label="模拟盘看门狗说明">
+          <p>
+            开着的网页每分钟上报一次模拟盘心跳。手上有模拟持仓时，超过 5 分钟收不到心跳（若执行端已报失联则合并，不再重复发）、
+            判定落后最新收盘超过 3 分钟，或退出/卖出邮件到点超过 2 分钟未落账或未发出时，云端发邮件提醒；恢复后再发一封。
+          </p>
+        </FishSettingsHelp>
+        <span className={on ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}>
+          {on ? '已开启' : '未开启'}
+        </span>
+        {on && (
+          <span className="text-muted-foreground">
+            网页上报 {time(dog.lastBeatAt)} · 云端收到 {time(dog.cloud?.last_beat_at)} · {stateText[dog.cloud!.notified_state]}
+          </span>
+        )}
+        <input
+          type="email"
+          value={recipient}
+          onChange={event => setRecipient(event.target.value)}
+          placeholder="报警收件邮箱"
+          aria-label="模拟盘看门狗收件邮箱"
+          className="h-6 w-56 rounded border bg-background px-1.5"
+          disabled={dog.busy}
+        />
+        <button
+          type="button"
+          className="rounded border px-2 py-0.5 disabled:opacity-50"
+          disabled={dog.busy}
+          onClick={() => void dog.toggle(true, recipient)}
+        >
+          {on ? '更新' : '开启'}
+        </button>
+        {on && (
+          <button
+            type="button"
+            className="rounded border px-2 py-0.5 disabled:opacity-50"
+            disabled={dog.busy}
+            onClick={() => void dog.toggle(false, recipient)}
+          >
+            关闭
+          </button>
+        )}
+      </div>
+      {dog.lastError && <p role="status" className="text-amber-600 dark:text-amber-400">{dog.lastError}</p>}
+      {dog.cloud?.last_mail_error && (
+        <p role="status" className="text-amber-600 dark:text-amber-400">上次报警邮件未发出：{dog.cloud.last_mail_error}</p>
+      )}
+      {dog.issue && <p role="alert" className="text-destructive">{dog.issue}</p>}
+    </div>
+  );
+}

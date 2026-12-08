@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import { formatUTC8 } from '@/lib/timeFormat';
 import { FishSettingsHelp } from './FishSettingsHelp';
+import { PaperWatchdogPanel } from './PaperWatchdogPanel';
 import { newWatchdogToken, readWatchdogCloud, registerWatchdog, watchdogEmail, watchdogExecutorConfig, type ExecutorWatchdogCloud } from '@/lib/fish/executorWatchdog';
 
 type Follow = ReturnType<typeof useUsdtFollow>;
@@ -69,5 +70,6 @@ export function ExecutorWatchdogPanel({ follow }: { follow: Follow }) {
     {local.lastError && <p role="status" className="text-amber-600 dark:text-amber-400">{local.lastError}</p>}
     {cloud?.last_mail_error && <p role="status" className="text-amber-600 dark:text-amber-400">上次报警邮件未发出：{cloud.last_mail_error}</p>}
     {issue && <p role="alert" className="text-destructive">{issue}</p>}
+    <PaperWatchdogPanel defaultRecipient={cloud?.recipient || recipient}/>
   </div>;
 }
