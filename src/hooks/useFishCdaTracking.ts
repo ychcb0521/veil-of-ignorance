@@ -33,6 +33,7 @@ import { cardCloseLotSize } from '@/lib/marketLotSize';
 import { normalizePositionLimitMode } from '@/lib/positionLimitMode';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
+import type { PaperWatchdogRow } from '@/lib/fish/paperWatchdog';
 import type { useFishNotify } from './useFishNotify';
 
 const POLL_MS = 2000;
@@ -76,6 +77,7 @@ export interface FishCdaTracking {
   error: string;
   saving: boolean;
   setEnabled: (enabled: boolean) => Promise<void>;
+  watchdogRows?: readonly PaperWatchdogRow[];
 }
 
 function readLocal<T>(key: string): T | undefined {
@@ -1004,5 +1006,26 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     }
     return results;
   }, [admitted, jobPrefix, revision]);
-  return { simulatedAudit, enabled: !!activeSettings, managePosition, switchMonitor, manualPositions, mirrorFills, monitorResults, saving, error: error || mailIssue || '', setEnabled, alerts, admitted, localSales, hasPendingSaleMail: !!owner && savedSales?.owner === owner && savedSales.pendingMail, active: counts.active, awaitingMail: counts.awaitingMail };
+  const watchdogRows = useMemo<PaperWatchdogRow[]>(() => {
+    const byId = new Map<string, PaperWatchdogRow>();
+    for (const { record } of [...(localSales ?? []), ...entries]) {
+      const key = jobPrefix + encodeURIComponent(record.id);
+      const saved = checkpoints.current.get(key) ?? readLocal<Checkpoint>(key);
+      const result = saved?.monitorResult;
+      const pendingExit = awaitingSimulatedExit(saved);
+      const open = result ? result.status === 'open' : (!saved?.alert && (!saved?.manual || !!saved.manual.orders) && !!record.matchedAt);
+      const evaluatedAt = saved?.manual ? saved.manual.through : (saved?.after ?? result?.evaluatedAt ?? record.matchedAt);
+      byId.set(record.id, {
+        id: record.id,
+        symbol: record.sample.source.symbol,
+        open,
+        evaluatedAt,
+        pendingExitAt: pendingExit ? (saved?.alert?.observedAt ?? result?.pendingExit?.at) : undefined,
+        alertAt: saved?.alert ? (saved.alert.observedAt ?? saved.alert.at) : undefined,
+        mailPending: !!saved?.alert && !saved.delivered,
+      });
+    }
+    return [...byId.values()];
+  }, [entries, localSales, jobPrefix, revision]);
+  return { simulatedAudit, enabled: !!activeSettings, managePosition, switchMonitor, manualPositions, mirrorFills, monitorResults, saving, error: error || mailIssue || '', setEnabled, alerts, admitted, localSales, hasPendingSaleMail: !!owner && savedSales?.owner === owner && savedSales.pendingMail, active: counts.active, awaitingMail: counts.awaitingMail, watchdogRows };
 }
