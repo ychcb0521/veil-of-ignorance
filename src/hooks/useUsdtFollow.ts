@@ -66,6 +66,8 @@ interface FollowState {
   executionSafety?: number;
   simulatedExitAudit?: {due:number; last?:number; running:boolean; issue?:string; watching:number; closed:number; ids:string[]};
   nativeExitAudit?: {due:number; last?:number; result?:string; running:boolean; issue?:string};
+  paperExitFollow?: string;
+  paperLiveConsistency?: string;
   controlRevision?: number;
   handoff?: { stage: string; authorized: boolean; issue?: string };
   /** executor-watchdog-v1 */

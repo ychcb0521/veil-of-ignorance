@@ -53,6 +53,8 @@ export interface UsdtFollowStatus {
   executionLeverage?: number;
   id: string;
   followMonitorTemplateId?: string;
+  /** paper-live-consistency-v1：与模拟盘逐项核对（开仓、加仓、镜像、退出；不比仓位大小）。旧执行端没有此字段。 */
+  paperCheck?: import('./paperLiveConsistency').PaperLiveCheck;
   canSwitchFollowMonitor?: boolean;
   symbol: string;
   state: 'ignored' | 'waiting' | 'blocked' | 'tracking' | 'closed';

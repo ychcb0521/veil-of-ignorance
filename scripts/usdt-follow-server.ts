@@ -1,3 +1,4 @@
+import { PAPER_EXIT_FOLLOW, PAPER_LIVE_CONSISTENCY, paperFollowId } from '../src/lib/fish/paperLiveConsistency.ts';
 import { createSimulatedExitAudit } from './simulated-exit-audit';
 import { auditSimulatedPosition } from '../src/lib/fish/simulatedExitAudit';
 import { createNativeExitAudit } from './usdt-exit-audit.ts';
@@ -208,9 +209,10 @@ export function serveUsdtFollower({
     store, follower, positionReader.positions, handoff.describe, managedClock, evaluateNativeExit, () => takeover.active);
   const simIdle = () => follower.auditIdle() && !audit?.describe().running;
   const simAudit = handoff && managedClock && createSimulatedExitAudit(store, () => handoff.describe().authorized,
-    simIdle, (watch, through, signal) => auditSimulatedPosition(watch, through, signal, evaluateNativeExit), managedClock);
+    simIdle, (watch, through, signal) => auditSimulatedPosition(watch, through, signal, evaluateNativeExit), managedClock,
+    (watchId, at, reason) => follower.notePaperExit(paperFollowId(watchId), at, reason));
   const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
-    ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', entryStopFallback: ENTRY_PCT_FALLBACK, watchdog: watchdog.describe(), exitTakeover: takeover.describe(), ...(breaker ? { accountBreaker: breaker.describe() } : {}), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
+    ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), paperExitFollow: PAPER_EXIT_FOLLOW, paperLiveConsistency: PAPER_LIVE_CONSISTENCY, preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', entryStopFallback: ENTRY_PCT_FALLBACK, watchdog: watchdog.describe(), exitTakeover: takeover.describe(), ...(breaker ? { accountBreaker: breaker.describe() } : {}), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, manualMonitorFrom, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),

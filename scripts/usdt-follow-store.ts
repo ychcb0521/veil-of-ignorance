@@ -62,6 +62,10 @@ export interface UsdtCampaignLedger {
     confirmed?: {id:string; phase:'entry'|'mirror'|'addition'; price:number; at:number};
     replacement?: { previous: string[]; bridge?: string; closedCampaignIds?:string[] } };
   managed?: BinanceManualPosition;
+  /** paper-live-consistency-v1：网页最近一次送来的模拟盘动作摘要（托管跟单仓位也记录）。 */
+  paperFollow?: import('../src/lib/fish/paperLiveConsistency.ts').PaperFollowSnapshot;
+  /** paper-exit-follow-v1：模拟盘已退出时，实盘立即平仓的记录。 */
+  paperExitRemedy?: { at: number; paperExitAt: number; reason: string; actionId: string };
   orders: Record<string, UsdtOrder>;
   skipped: string[];
   status: UsdtFollowStatus;

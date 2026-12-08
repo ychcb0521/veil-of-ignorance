@@ -22,6 +22,7 @@ import { liveEntryDeadline, liveEntryOpen, liveEntryPriceAllows, liveEntryRuleOf
 import { rebaseInstantMonitorCheckpoint } from '../src/lib/fish/instantMonitorSwitchCheckpoint.ts';
 import { USDT_FOLLOW_MONITOR_BASIS } from '../src/lib/fish/usdtFollowMonitorBasis.ts';
 import { ENTRY_PCT_FALLBACK, validEntryStopPct } from '../src/lib/fish/usdtEntryStopFallback.ts';
+import { comparePaperLive, paperExit, paperFollowSnapshot, samePaperActions, PAPER_LIVE_CONSISTENCY, type PaperFollowSnapshot } from '../src/lib/fish/paperLiveConsistency.ts';
 
 const increaseAgeMs = 120_000;
 const positionTimeout = 45_000;
@@ -154,12 +155,43 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
 
   const takeoverKey = (row: UsdtCampaignLedger) => JSON.stringify([row.campaign.actions.map(action => action.id), row.skipped,
     Object.keys(row.orders), row.status.quantity, row.status.state, row.campaign.frozenMonitor?.checkpoint?.endTime ?? null]);
+  /** 实盘已被手动切换到另一套持仓方案：和模拟盘不再是同一方案，不跟随模拟盘退出。 */
+  const switchedFromPaper = (row: UsdtCampaignLedger) => !!row.managed && (!!row.managed.planEpoch || !!row.managed.checkpoint?.instantMonitorSwitches?.length);
+  /** paper-exit-follow-v1：跟单实盘仍持有而模拟盘已经退出时，立即排一笔全部平仓。返回是否新排了平仓。 */
+  const remedyPaperExit = (row: UsdtCampaignLedger, now: number): boolean => {
+    const managed = row.managed, exit = paperExit(row.paperFollow);
+    if (!managed?.followBasis || !exit || rows.get(row.campaign.id) !== row || frozen) return false;
+    if (switchedFromPaper(row)) return false; // The user moved this live position to another plan on purpose.
+    if (!((row.status.quantity ?? 0) > 0) || !['tracking', 'blocked'].includes(row.status.state)) return false;
+    if (managed.pending || row.nativeStop?.exitAt) return false; // A close already runs, or another decision settles first.
+    const action: UsdtFollowAction = { id: 'managed-' + managed.revision, action: 'close', at: now };
+    const reason = '模拟盘已退出 · ' + exit.reason;
+    managed.pending = { kind: 'close', reason, through: Math.ceil(now / MANAGED_MINUTE) * MANAGED_MINUTE, action };
+    row.campaign.actions.push(action);
+    managed.revision++;
+    row.paperExitRemedy = { at: now, paperExitAt: exit.at, reason, actionId: action.id };
+    write(row);
+    return true;
+  };
+  const notePaper = (row: UsdtCampaignLedger, snapshot: PaperFollowSnapshot, now: number) => {
+    if (!samePaperActions(row.paperFollow, snapshot)) {
+      // A snapshot never forgets an exit already seen (an older tab may still sync the open position).
+      const priorExit = row.paperFollow && paperExit(row.paperFollow) && !paperExit(snapshot);
+      if (!priorExit) { row.paperFollow = snapshot; write(row); }
+    }
+    // The close itself is queued at the start of the next tick, never in the middle of another row's step.
+  };
+
   const ingest = (campaigns: UsdtFollowCampaign[], now = Date.now(), recovering = false) => {
     for (const incoming of campaigns) {
       if (mappingOnly.has(incoming.id)) continue;
       const row = rows.get(incoming.id);
       if (row && store.local('imported-monitor:' + incoming.id) && !recovering) continue;
-      if (row?.managed) continue; // Only the managed-position protocol may advance this ledger.
+      if (row?.managed) {
+        // Only the managed-position protocol may advance this ledger. paper-exit-follow-v1: but a paper exit closes it at once.
+        if (!recovering && row.managed.followBasis && incoming.source.symbol === row.campaign.source.symbol) notePaper(row, paperFollowSnapshot(incoming, now), now);
+        continue;
+      }
       if (!row) {
         const open = incoming.actions[0];
         if (!validUsdtLiveEntry(incoming) || incoming.liveEntry.capturedAt < entryAfter || !accepting || incoming.admittedAt < entryAfter || open.at < entryAfter || now - incoming.admittedAt > liveEntryRuleOf(incoming.liveEntry).windowMs ||
@@ -1667,6 +1699,21 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
   }
 
+  const paperCheck = (row: UsdtCampaignLedger) => {
+    const managed = row.managed, checkpoint = managed?.checkpoint, now = Date.now();
+    const additions = managed ? (managed.followBasis?.carriedAdditions ?? 0) + (checkpoint?.additionFills?.length ?? (checkpoint?.additionFill ? 1 : 0))
+      : row.campaign.actions.filter(a => a.action === 'add' && row.orders[a.id]?.fills?.length).length;
+    const held = row.status.quantity ?? 0;
+    const opened = !!managed || !!row.orders.open?.fills?.length;
+    const items = comparePaperLive(row.paperFollow!, { opened, ignored: row.status.state === 'ignored' && !opened,
+      waiting: row.status.state === 'waiting', additions, held,
+      mirrored: !!checkpoint?.mirrorFill || !!row.orders.mirror?.fills?.length,
+      closed: row.status.state === 'closed' || opened && !(held > 0),
+      closing: managed?.pending?.kind === 'close' || !!row.nativeStop?.exitAt, issue: row.status.issue, ownPlan: switchedFromPaper(row) }, now);
+    return { version: PAPER_LIVE_CONSISTENCY, checkedAt: now, paperAt: row.paperFollow!.receivedAt, items,
+      ...(row.paperExitRemedy ? { remedy: { at: row.paperExitRemedy.at, paperExitAt: row.paperExitRemedy.paperExitAt, reason: row.paperExitRemedy.reason } } : {}) };
+  };
+
   return {
     get processing() { return active || manual; },
     auditIdle() {
@@ -1806,13 +1853,25 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     get paused() { return !accepting; },
     statuses: () => [...rows.values(), ...mappingOnly.values()].map(row => row.campaign.liveEntry && (!row.managed || row.managed.followBasis)
       ? { ...row.status, followMonitorTemplateId: row.managed?.monitor.templateId ?? row.campaign.liveEntry.templateId,
-        canSwitchFollowMonitor: !row.managed?.pending && (row.status.state === 'tracking' || row.status.issue === externalReductionIssue) }
+        canSwitchFollowMonitor: !row.managed?.pending && (row.status.state === 'tracking' || row.status.issue === externalReductionIssue),
+        ...(row.paperFollow ? { paperCheck: paperCheck(row) } : {}) }
       : row.status),
+    /** paper-exit-follow-v1：执行端巡检确认模拟盘已退出（网页不再同步这笔）时调用。 */
+    notePaperExit(followId: string, at: number, reason: string, now = Date.now()) {
+      const row = rows.get(followId);
+      if (!row?.managed?.followBasis || paperExit(row.paperFollow)) return false;
+      const actions = [...(row.paperFollow?.actions ?? row.campaign.actions.filter(a => a.action === 'open').map(a => ({ id: a.id, action: a.action, at: a.at }))),
+        { id: 'close', action: 'close' as const, at }];
+      notePaper(row, { version: PAPER_LIVE_CONSISTENCY, receivedAt: now, actions, exitReason: reason }, now);
+      void this.tick();
+      return true;
+    },
     async tick(now = Date.now()) {
       if (active || manual || frozen) { if (active) rerun = true; return; }
       active = true;
       rerun = false;
       try {
+        for (const row of [...rows.values()]) if (row.paperFollow) remedyPaperExit(row, now);
         const priority = (row: UsdtCampaignLedger) => {
           if (row.nativeStop?.exitAt || row.orders.open && (row.status.quantity ?? 0) > 0 &&
               row.campaign.actions.some(event => event.action === 'close')) return 0;

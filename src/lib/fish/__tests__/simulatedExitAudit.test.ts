@@ -70,3 +70,14 @@ it('巡检期间切换仓位进度会丢弃旧计算',async()=>{
   audit.sync(watch.id,updated); finish({...base,status:'closed'}); await polling;
   expect(audit.sync(watch.id,updated)).toEqual({result:undefined});
 });
+
+it('巡检确认模拟仓平仓后通知执行端让跟单实盘退出（paper-exit-follow-v1）',async()=>{
+  let now=through;
+  const disk=new Map<string,unknown>();
+  const store={local:<T>(k:string)=>disk.get(k) as T,setLocal:(k:string,v:unknown)=>{disk.set(k,v);}};
+  const exits:[string,number,string][]=[];
+  const audit=createSimulatedExitAudit(store,()=>true,()=>true,async()=>({...base,status:'closed' as const,endTime:through,reason:'巡检确认漏退 · 1分钟内跌幅'}),()=>now,
+    (id,at,reason)=>{exits.push([id,at,reason]);});
+  audit.sync(watch.id,watch); now+=SIMULATED_AUDIT_PERIOD; await audit.poll();
+  expect(exits).toEqual([[watch.id,through,'巡检确认漏退 · 1分钟内跌幅']]);
+});

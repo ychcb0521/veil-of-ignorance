@@ -1,4 +1,5 @@
 import { isUsdtTransientIssue, usdtIssueText } from '@/lib/fish/usdtIssueText';
+import { paperLiveDiverged, paperLiveSummary } from '@/lib/fish/paperLiveConsistency';
 import { useContext, useId, useState, type ReactNode } from 'react';
 import { PositionChartOpenerContext } from '@/contexts/PositionChartOpenerContext';
 import {useQualityTemplateNames} from '@/contexts/QualityTemplateNamesContext';
@@ -175,6 +176,8 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
           {managed && <span>持仓模板 {names?.forMonitor(managed.position.monitor.plan,managed.position.monitor.templateId)?.name??managed.position.monitor.name}</span>}
           {managed?.status.issue && <span className="text-destructive">{usdtIssueText(managed.status.issue)}</span>}
           {!managed && followed?.issue && <span>{usdtIssueText(followed.issue)}</span>}
+          {/* paper-live-consistency-v1：与模拟盘逐项核对；模拟盘已退出时实盘立即平仓。 */}
+          {followed?.paperCheck && <span className={paperLiveDiverged(followed.paperCheck) ? 'text-destructive' : ''}>模拟盘核对 {paperLiveSummary(followed.paperCheck)}</span>}
         </div>
         {select && !followed && !managed?.position.followBasis && anchor && <div className="px-3 pb-2">
           <button type="button" disabled={selectionBusy || !!issue || (!managed && !live.management?.template)}

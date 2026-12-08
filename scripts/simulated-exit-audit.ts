@@ -9,7 +9,9 @@ type Audit = (w:SimulatedWatch, through:number, signal:AbortSignal) => ReturnTyp
 const storeKey = 'simulated-exit-audit-v1';
 
 export function createSimulatedExitAudit(store:Pick<ReturnType<typeof openUsdtFollowStore>,'local'|'setLocal'>,
-  authorized:()=>boolean, idle:()=>boolean, run:Audit, clock = Date.now) {
+  authorized:()=>boolean, idle:()=>boolean, run:Audit, clock = Date.now,
+  /** paper-exit-follow-v1：巡检确认模拟仓已平仓时通知执行端，跟单实盘随之退出。 */
+  onPaperExit?:(watchId:string, at:number, reason:string)=>void) {
   const saved = store.local<Schedule>(storeKey);
   const due = saved?.period === SIMULATED_AUDIT_PERIOD ? saved.due : migrateSimulatedAuditDue(saved?.due, clock());
   const state = {due, last:saved?.last, rows:{} as Record<string,Row>};
@@ -58,6 +60,7 @@ export function createSimulatedExitAudit(store:Pick<ReturnType<typeof openUsdtFo
           if (task.signal.aborted || !authorized() || !idle()) return;
           if (state.rows[key] !== row) { retry=true; continue; }
           const next={...row,result,checked:state.due};
+          if (result.status==='closed') try { onPaperExit?.(row.watch.id, result.endTime ?? clock(), result.reason || '模拟单巡检平仓'); } catch { /* The paper receipt still saves. */ }
           store.setLocal(rowKey(key),next);
           state.rows[key]=next;
         } catch(error) {

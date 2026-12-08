@@ -588,6 +588,7 @@ it('takes over a followed trade in place using its Binance remainder, counts ord
   refreshed.ingest([{ ...followed, actions: [...followed.actions, { id: 'close', action: 'close', at: now }] }]);
   await refreshed.tick();
   expect(venue.order).not.toHaveBeenCalled();
+  expect(refreshed.statuses().find(row => row.id === id)?.paperCheck?.items.find(item => item.kind === 'exit')?.detail).toContain('已切换持仓方案');
   expect(refreshed.managedArchive(id)).toMatchObject({ monitor: target, switches: [{ from: original, to: target }] });
   const raw = new DatabaseSync(storeFile, {readOnly:true});
   try {
@@ -1567,6 +1568,59 @@ it('closes a followed position after one fill reconciliation and ahead of fresh 
   expect(v.readCampaign).toHaveBeenCalledTimes(1);
   expect(steps[0]).toBe('check '+symbol);
   expect(store.readAll().find(row=>row.campaign.id===signal.id)!.status.state).toBe('closed');
+});
+
+it('a paper exit closes the followed live position at once and is never forgotten (paper-exit-follow-v1)',async()=>{
+  const at=Date.now(),v=exchange(),signal=campaign(at),store=makeStore(file());
+  armedSignal(signal,at);
+  const guard={guardFollowPosition:vi.fn(async()=>'covered' as const),
+    entryGuard:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['entryGuard']>(async()=>{})};
+  let clock=at;
+  const wall=vi.spyOn(Date,'now').mockImplementation(()=>clock);
+  onTestFinished(()=>wall.mockRestore());
+  const runner=createUsdtFollower(store,v,owner,'hedge',at,v.readCampaign,()=>clock,undefined,async()=>({observedAt:clock,positions:[]}),undefined,guard);
+  runner.ingest([signal],at);await runner.tick(at);
+  const before=store.readAll()[0];
+  expect(before.managed!.followBasis).toBeTruthy();
+  clock=before.managed!.checkpoint!.endTime!+60_000;
+  // Paper still open: recorded, nothing sold, every item consistent.
+  runner.ingest([signal],clock);await runner.tick(clock);
+  expect(v.order.mock.calls.filter(([, ,o,send])=>send && o.side==='SELL')).toHaveLength(0);
+  const open=runner.statuses().find(row=>row.id===signal.id)!.paperCheck!;
+  expect(open.items.find(item=>item.kind==='exit')).toMatchObject({state:'ok'});
+  // The paper template sells; the live position's own monitor has not.
+  const sold={...signal,actions:[...signal.actions,{id:'close',at:clock-30_000,action:'close' as const}],
+    frozenMonitor:{...signal.frozenMonitor!,sale:{at:clock-30_000,evidence:{reason:'template',detail:'一票否决：1分钟内跌幅 >= 5%'}}} as typeof signal.frozenMonitor};
+  runner.ingest([sold],clock);
+  expect(runner.statuses().find(row=>row.id===signal.id)!.paperCheck!.items.find(item=>item.kind==='exit')!.state).toBe('diverged');
+  // An older tab still syncing the open paper position cannot cancel the exit.
+  runner.ingest([signal],clock);
+  await runner.tick(clock);
+  const sells=v.order.mock.calls.filter(([, ,o,send])=>send && o.side==='SELL');
+  expect(sells).toHaveLength(1);
+  const after=store.readAll().find(row=>row.campaign.id===signal.id)!;
+  expect(after.paperExitRemedy).toMatchObject({paperExitAt:clock-30_000,reason:'模拟盘已退出 · 一票否决：1分钟内跌幅 >= 5%'});
+  expect(after.status.state).toBe('closed');
+  expect(runner.statuses().find(row=>row.id===signal.id)!.paperCheck).toMatchObject({remedy:{paperExitAt:clock-30_000}});
+  await runner.tick(clock+1000);
+  expect(v.order.mock.calls.filter(([, ,o,send])=>send && o.side==='SELL')).toHaveLength(1);
+});
+
+it('an executor-audited paper exit closes the followed live position (paper-exit-follow-v1)',async()=>{
+  const at=Date.now(),v=exchange(),signal=campaign(at),store=makeStore(file());
+  armedSignal(signal,at);
+  const guard={guardFollowPosition:vi.fn(async()=>'covered' as const),
+    entryGuard:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['entryGuard']>(async()=>{})};
+  let clock=at;
+  const wall=vi.spyOn(Date,'now').mockImplementation(()=>clock);
+  onTestFinished(()=>wall.mockRestore());
+  const runner=createUsdtFollower(store,v,owner,'hedge',at,v.readCampaign,()=>clock,undefined,async()=>({observedAt:clock,positions:[]}),undefined,guard);
+  runner.ingest([signal],at);await runner.tick(at);
+  clock=store.readAll()[0].managed!.checkpoint!.endTime!+60_000;
+  expect(runner.notePaperExit('not-followed',clock,'x')).toBe(false);
+  expect(runner.notePaperExit(signal.id,clock-1000,'巡检确认漏退')).toBe(true);
+  await vi.waitFor(()=>expect(store.readAll().find(row=>row.campaign.id===signal.id)!.status.state).toBe('closed'));
+  expect(v.order.mock.calls.filter(([, ,o,send])=>send && o.side==='SELL')).toHaveLength(1);
 });
 
 it('a tick requested while the executor is busy runs right after it finishes (live-close-fastlane-v1)',async()=>{

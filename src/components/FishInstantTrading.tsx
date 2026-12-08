@@ -1,4 +1,5 @@
 import { useFishDeviceRole } from '@/lib/fish/deviceRoles';
+import { paperLiveDiverged } from '@/lib/fish/paperLiveConsistency';
 import { FishUsdtPositions } from './FishUsdtPositions';
 import { UsdtEntryTimeline } from './UsdtEntryTimeline';
 import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
@@ -170,6 +171,12 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         ? follow.simulatedExitAudit.issue || (follow.simulatedExitAudit.running ? '检查中' : '托管 '+follow.simulatedExitAudit.watching+' 笔 · 待回写平仓 '+follow.simulatedExitAudit.closed+' 笔')
         : '执行权已冻结'}</p> : live?.simulatedAudit && <p>模拟单巡检 · {live.simulatedAudit}</p>}
       {live?.exitAudit && <p>实盘巡检 · {live.exitAudit}</p>}
+      {follow?.paperExitFollow ? <p>模拟盘与实盘一致性 · {(() => {
+        const checks = follow.statuses.flatMap(row => row.paperCheck && row.state !== 'closed' ? [row.paperCheck] : []);
+        const bad = checks.filter(paperLiveDiverged).length;
+        return checks.length ? (bad ? bad + ' 笔有差异（展开持仓查看）' : checks.length + ' 笔持仓全部一致') : '暂无跟单持仓';
+      })()} · 模拟盘退出时实盘立即平仓；加仓、镜像差异只提示不补单</p>
+        : follow?.connected && <p>模拟盘与实盘一致性 · 执行端未更新，模拟盘退出后实盘仍按自己的监测退出</p>}
     </FishQualityInfo>}
     status={<>
       {instant?.positions.map(position => {
