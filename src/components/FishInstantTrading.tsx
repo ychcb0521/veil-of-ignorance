@@ -1,10 +1,7 @@
 import { useFishDeviceRole } from '@/lib/fish/deviceRoles';
 import { paperLiveDiverged } from '@/lib/fish/paperLiveConsistency';
 import { FishUsdtPositions } from './FishUsdtPositions';
-import { ExecutorWatchdogPanel } from './ExecutorWatchdogPanel';
-import { PaperWatchdogPanel } from './PaperWatchdogPanel';
-import { ExecutorTakeoverPanel } from './ExecutorTakeoverPanel';
-import { AccountBreakerPanel } from './AccountBreakerPanel';
+import { LiveExtrasSettings } from './LiveExtrasSettings';
 import { UsdtEntryTimeline } from './UsdtEntryTimeline';
 import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import type {QualityTemplateName} from '@/lib/fish/qualityTemplateNames';
@@ -123,7 +120,7 @@ const detailArrow = 'ml-auto size-3.5 shrink-0 text-muted-foreground group-open:
 const focusSettings = (panel: HTMLDivElement | null) => panel?.focus({ preventScroll: true });
 
 export function FishInstantTrading({ state, capturing, children }: { state: FishQualityState; capturing?: boolean; children: ReactNode }) {
-  const [settingsView, setSettingsView] = useState<'menu' | 'before' | 'after' | 'live' | 'missed' | 'guard' | null>(null);
+  const [settingsView, setSettingsView] = useState<'menu' | 'before' | 'after' | 'extras' | 'live' | 'missed' | null>(null);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   const instant = useScreenedInstantPositions();
   const follow = instant?.usdtFollow;
@@ -139,7 +136,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
   const settingsIssue = !instantReady && state.instantPreferenceStatus === 'error'
     ? '即时交易设置读取失败' : instantReady && settingsView === 'before' ? state.preEntry?.error : undefined;
   const retrySettings = !instantReady ? state.retryInstantPreferences : state.preEntry?.retry;
-  const settingsDialog = settingsView === 'before' || settingsView === 'after';
+  const settingsDialog = settingsView === 'before' || settingsView === 'after' || settingsView === 'extras';
   const closeSettings = () => setSettingsView(null);
   const pending = automatic?.pending ?? 0;
   const screeningPending = automatic?.screeningPending ?? (pending > 0 && !!(automatic?.settings ?? state.preEntry?.library.settings)?.plans.length);
@@ -208,15 +205,15 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       onClick={() => automatic?.setAutoPaused(!automatic.paused)}>
       {automatic?.paused ? <><Play className="h-3 w-3"/>{direct ? '继续处理' : '继续筛选'}</> : <><Pause className="h-3 w-3"/>{direct ? '暂停处理' : '暂停筛选'}</>}
     </button>
-    <Popover open={settingsView === 'menu' || settingsView === 'live' || settingsView === 'missed' || settingsView === 'guard'} onOpenChange={open => open ? setSettingsView('menu') : closeSettings()}>
+    <Popover open={settingsView === 'menu' || settingsView === 'live' || settingsView === 'missed'} onOpenChange={open => open ? setSettingsView('menu') : closeSettings()}>
       <PopoverTrigger asChild>
         <button ref={settingsTrigger} type="button" aria-label="即时交易条件设置" className={qualitySettingsAction}>
           <Settings2 aria-hidden className="h-3 w-3"/>条件设置
         </button>
       </PopoverTrigger>
       <FishPopoverContent align="start" collisionPadding={12}
-        aria-label={settingsView === 'missed' ? '最近未触发实盘' : settingsView === 'live' ? '币安 U 本位实盘' : settingsView === 'guard' ? '风控与看门狗' : '即时交易条件设置'}
-        className={settingsView === 'missed' ? 'w-[36rem] max-w-[calc(100vw-24px)] p-3' : settingsView === 'guard' ? 'w-[28rem] max-w-[calc(100vw-24px)] p-3' : settingsView === 'live' ? 'w-80 rounded-xl p-1.5' : 'w-56 rounded-xl p-1.5'}
+        aria-label={settingsView === 'missed' ? '最近未触发实盘' : settingsView === 'live' ? '币安 U 本位实盘' : '即时交易条件设置'}
+        className={settingsView === 'missed' ? 'w-[36rem] max-w-[calc(100vw-24px)] p-3' : settingsView === 'live' ? 'w-80 rounded-xl p-1.5' : 'w-56 rounded-xl p-1.5'}
         onCloseAutoFocus={event => { if (settingsDialog) event.preventDefault(); }}>
         {settingsView === 'menu' && <>
           {follow?.owner && <div className="mb-1 border-b px-2.5 pb-2.5 pt-2">
@@ -239,32 +236,19 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
             <SlidersHorizontal aria-hidden className="size-3.5 text-muted-foreground"/>买后设置
             <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
           </button>
+          <button type="button" className={settingsItem} onClick={() => setSettingsView('extras')}>
+            <Shield aria-hidden className="size-3.5 shrink-0 text-muted-foreground"/>实盘附加
+            {follow?.accountBreaker?.tripped && <span className="ml-auto text-[11px] text-destructive">已熔断</span>}
+            <ChevronRight aria-hidden className={`size-3.5 text-muted-foreground ${follow?.accountBreaker?.tripped ? '' : 'ml-auto'}`}/>
+          </button>
           {follow && <div className="mt-1 border-t pt-1">
             <button type="button" className={settingsItem} onClick={() => { setPairCode(''); setPairIssue(''); setSettingsView('live'); }}>
               <Zap aria-hidden className="size-3.5 shrink-0 text-muted-foreground"/>币安 U 本位
               {(follow.paired || follow.manuallyDisconnected) && <span className="ml-auto text-[11px] text-muted-foreground">{followStatus}</span>}
               <ChevronRight aria-hidden className={`size-3.5 text-muted-foreground ${follow.paired ? '' : 'ml-auto'}`}/>
             </button>
-            <button type="button" className={settingsItem} onClick={() => setSettingsView('guard')}>
-              <Shield aria-hidden className="size-3.5 shrink-0 text-muted-foreground"/>风控与看门狗
-              {follow.accountBreaker?.tripped && <span className="ml-auto text-[11px] text-destructive">已熔断</span>}
-              <ChevronRight aria-hidden className={`size-3.5 text-muted-foreground ${follow.accountBreaker?.tripped ? '' : 'ml-auto'}`}/>
-            </button>
           </div>}
         </>}
-        {settingsView === 'guard' && follow && <div ref={focusSettings} tabIndex={-1} className="space-y-2.5 text-xs outline-none">
-          <div className="flex items-center gap-2 border-b pb-2">
-            <button autoFocus type="button" aria-label="返回即时交易设置" onClick={() => setSettingsView('menu')} className="rounded p-1 hover:bg-muted"><ArrowLeft aria-hidden className="size-4"/></button>
-            <h3 className="text-sm font-semibold">风控与看门狗</h3>
-          </div>
-          {!follow.connected && <p role="status" className="rounded-md bg-muted/40 px-2.5 py-2 text-[11px] text-muted-foreground">本机执行端未连接，实盘看门狗、接管与熔断需连接后设置；模拟盘看门狗可独立使用。</p>}
-          <div className="max-h-[70vh] space-y-2.5 overflow-y-auto pr-0.5">
-            <ExecutorWatchdogPanel follow={follow}/>
-            <PaperWatchdogPanel/>
-            <ExecutorTakeoverPanel follow={follow}/>
-            <AccountBreakerPanel follow={follow}/>
-          </div>
-        </div>}
         {settingsView === 'missed' && follow && <div className="space-y-2 text-xs">
           <div className="flex items-center gap-2">
             <button autoFocus type="button" aria-label="返回币安实盘设置" onClick={() => setSettingsView('live')} className="rounded p-1 hover:bg-muted"><ArrowLeft aria-hidden className="size-4"/></button>
@@ -342,13 +326,14 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         event.preventDefault();
         settingsTrigger.current?.focus({ preventScroll: true });
       }}>
-        {!settingsReady && <FishConditionSettings dialog description="核对账号保存的设置" title={settingsView === 'before' ? '即时交易 · 买前设置' : '即时交易 · 买后设置'}>
+        {settingsView !== 'extras' && !settingsReady && <FishConditionSettings dialog description="核对账号保存的设置" title={settingsView === 'before' ? '即时交易 · 买前设置' : '即时交易 · 买后设置'}>
           <p role={settingsIssue ? 'alert' : 'status'}>{settingsIssue || (instantReady ? '正在读取原买前方案…' : '正在读取即时交易设置…')}</p>
           {settingsIssue && retrySettings && <button type="button" onClick={retrySettings}>重试读取</button>}
         </FishConditionSettings>}
         {settingsReady && settingsView === 'before' && automatic?.saveSettings && <FishPreEntrySettings dialog state={state} selectedCount={0}
           done={closeSettings} automatic={{ settings: automatic.settings, save: automatic.saveSettings }}/>}
         {settingsReady && settingsView === 'after' && <HoldingTemplateSettings state={state} done={closeSettings}/>}
+        {settingsView === 'extras' && <LiveExtrasSettings state={state} follow={follow} done={closeSettings}/>}
       </FishConditionDialogContent>}
     </Dialog>
     {(automatic || liveHolding) && (liveHolding
