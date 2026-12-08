@@ -1011,18 +1011,19 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     for (const { record } of [...(localSales ?? []), ...entries]) {
       const key = jobPrefix + encodeURIComponent(record.id);
       const saved = checkpoints.current.get(key) ?? readLocal<Checkpoint>(key);
-      const result = saved?.monitorResult;
+      if (!saved) continue;
+      const result = saved.monitorResult;
       const pendingExit = awaitingSimulatedExit(saved);
-      const open = result ? result.status === 'open' : (!saved?.alert && (!saved?.manual || !!saved.manual.orders) && !!record.matchedAt);
-      const evaluatedAt = saved?.manual ? saved.manual.through : (saved?.after ?? result?.evaluatedAt ?? record.matchedAt);
+      const open = result ? result.status === 'open' : (!saved.alert && (!saved.manual || !!saved.manual.orders) && !!record.matchedAt);
+      const evaluatedAt = saved.manual ? saved.manual.through : (saved.after ?? result?.evaluatedAt ?? record.matchedAt);
       byId.set(record.id, {
         id: record.id,
         symbol: record.sample.source.symbol,
         open,
         evaluatedAt,
-        pendingExitAt: pendingExit ? (saved?.alert?.observedAt ?? result?.pendingExit?.at) : undefined,
-        alertAt: saved?.alert ? (saved.alert.observedAt ?? saved.alert.at) : undefined,
-        mailPending: !!saved?.alert && !saved.delivered,
+        pendingExitAt: pendingExit ? (saved.alert?.observedAt ?? result?.pendingExit?.at) : undefined,
+        alertAt: saved.alert ? (saved.alert.observedAt ?? saved.alert.at) : undefined,
+        mailPending: !!saved.alert && !saved.delivered,
       });
     }
     return [...byId.values()];

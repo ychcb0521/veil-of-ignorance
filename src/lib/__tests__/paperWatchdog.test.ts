@@ -37,6 +37,14 @@ describe('paper-watchdog-v1 incidents', () => {
     expect(paperWatchdogIncidents([base], 721_000, false).map(i => i.kind)).toEqual(['exit']);
     // 121_000ms (> 2m) with mailEnabled=true -> both exit and mail incidents
     expect(paperWatchdogIncidents([base], 721_000, true).map(i => i.kind)).toEqual(['exit', 'mail']);
+    // > 30m stale mail is dropped -> only exit incident
+    const staleNow = 600_000 + 31 * 60_000;
+    expect(paperWatchdogIncidents([{ ...base, evaluatedAt: staleNow }], staleNow, true).map(i => i.kind)).toEqual(['exit']);
+  });
+
+  it('caps incidents to 20 items so beat payload stays well under 16KB', () => {
+    const rows = Array.from({ length: 30 }, (_, idx) => row({ id: `r-${idx}`, symbol: `SYM${idx}USDT`, evaluatedAt: 0 }));
+    expect(paperWatchdogIncidents(rows, 900_000, true)).toHaveLength(20);
   });
 
   it('builds heartbeat payload with openCount and version stamp', () => {

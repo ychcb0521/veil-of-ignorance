@@ -12,6 +12,8 @@ export const PAPER_WATCHDOG_VERSION = 'paper-watchdog-v1';
 export const PAPER_HEARTBEAT_MS = 60_000;
 export const PAPER_LAG_LIMIT_MS = 3 * 60_000;
 export const PAPER_EXIT_LIMIT_MS = 2 * 60_000;
+export const PAPER_MAIL_STALE_MS = 30 * 60_000;
+const PAPER_MAX_INCIDENTS = 20;
 
 export interface PaperWatchdogCloud {
   enabled: boolean;
@@ -71,7 +73,13 @@ export function paperWatchdogIncidents(
         text: `${row.symbol} 模拟盘退出到点超过 2 分钟未落账`,
       });
     }
-    if (mailEnabled && row.mailPending && row.alertAt !== undefined && now - row.alertAt > PAPER_EXIT_LIMIT_MS) {
+    if (
+      mailEnabled
+      && row.mailPending
+      && row.alertAt !== undefined
+      && now - row.alertAt > PAPER_EXIT_LIMIT_MS
+      && now - row.alertAt <= PAPER_MAIL_STALE_MS
+    ) {
       incidents.push({
         kind: 'mail',
         id: row.id,
@@ -79,7 +87,7 @@ export function paperWatchdogIncidents(
       });
     }
   }
-  return incidents;
+  return incidents.slice(0, PAPER_MAX_INCIDENTS);
 }
 
 export function buildPaperWatchdogBeat(

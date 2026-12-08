@@ -10,9 +10,6 @@ import { manualPositionAnchor, type useBinanceManualMonitor } from '@/hooks/useB
 import { formatUTC8 } from '@/lib/timeFormat';
 import { usdtAmountText, usdtMirrorKey, usdtMirrorRevision, usdtPositionDecimal, usdtPositionLeverage, usdtPositionQuantityUnit, usdtPositionValue, usdtSettlementAsset, type UsdtMirrorHistory, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
 import { fishSubHeading } from './FishSection';
-import { ExecutorWatchdogPanel } from './ExecutorWatchdogPanel';
-import { ExecutorTakeoverPanel } from './ExecutorTakeoverPanel';
-import { AccountBreakerPanel } from './AccountBreakerPanel';
 import { binanceManualId } from '@/lib/fish/binanceManualMonitor';
 import type { InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
 import { InstantMonitorSwitchDialog, type InstantMonitorSwitchTarget } from './InstantMonitorSwitchDialog';
@@ -255,9 +252,8 @@ export function FishUsdtPositions({follow,live,monitorTemplates}:{follow:Follow;
         <>
           <UsdtPositionRows live={live} monitorTemplates={monitorTemplates} followStatuses={follow.statuses}/>
           {!follow.campaignMirror && <p className="px-2 pb-1 text-[10px] text-muted-foreground">更新本机执行端后可同步实盘战役。</p>}
-          <ExecutorWatchdogPanel follow={follow}/>
-          <ExecutorTakeoverPanel follow={follow}/>
-          <AccountBreakerPanel follow={follow}/>
+          {follow.accountBreaker?.tripped && <p role="status" className="px-2 pb-1 text-[11px] text-destructive">账户已熔断（{follow.accountBreaker.tripped.reason}），请在「条件设置 → 风控与看门狗」解除。</p>}
+          {follow.exitTakeover?.active && <p role="status" className="px-2 pb-1 text-[11px] text-amber-600 dark:text-amber-400">执行端正在接管退出判定，可在「条件设置 → 风控与看门狗」查看详情。</p>}
         </> :
         <p role="status" className="px-2 pb-2 text-[10px] text-muted-foreground">{follow.connected?'请更新 Windows 本机执行端，再同步持仓。':follow.issue||'请先连接本机 U 本位执行端。'}</p>)}
     </div>
