@@ -35,6 +35,7 @@ import { CAMPAIGN_METRIC_LETTERS, campaignLetterValues, letterRanges } from '@/l
 import { XmgReference } from '@/components/journal/XmgReference';
 import { toast } from '@/lib/notificationCenter';
 import { buildXlsx } from '@/lib/xlsxWorkbook';
+import { classifyInstantCampaignExit } from '@/lib/fish/instantCampaignClassification';
 import { buildCampaignSummarySheets } from '@/lib/campaignSummaryExport';
 import { BackButton } from '@/components/journal/BackButton';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -2720,16 +2721,24 @@ export default function JournalCampaignsPage() {
   const staticDrawdownByCampaign = pricePaths.staticDrawdowns;
   const unrealizedMetricLoading = pricePaths.loading;
   const unrealizedMetricProgress = pricePaths;
+  const [excludeOfflineOrManual, setExcludeOfflineOrManual] = useState(false);
   // 统计与导出取当前板块 × 筛选 × 时间段 × 已选样本。卡片和散点保留全范围，取消勾选后仍可重新选择。
   const statisticsRows = useMemo(() => {
     const selected = scopedRows.filter(row => selectedCampaignIds.has(row.campaign.id));
     return selected.length === scopedRows.length ? scopedRows : selected;
   }, [scopedRows, selectedCampaignIds]);
+  const cleanStatisticsRows = useMemo(() => (
+    excludeOfflineOrManual
+      ? statisticsRows.filter(row => !classifyInstantCampaignExit(row.campaign, row.tradeRecords).isOfflineLateOrManual)
+      : statisticsRows
+  ), [statisticsRows, excludeOfflineOrManual]);
+  const excludedOfflineOrManualCount = statisticsRows.length - cleanStatisticsRows.length;
   const monitoringCategoryRows = useMemo(() => baseRows.filter(row => selectedCampaignIds.has(row.campaign.id)
-    && (isAllRange(operationRange) || isWithinOperationRange(rowOperationTime(row), operationRange))),
-  [baseRows, selectedCampaignIds, operationRange]);
+    && (isAllRange(operationRange) || isWithinOperationRange(rowOperationTime(row), operationRange))
+    && (!excludeOfflineOrManual || !classifyInstantCampaignExit(row.campaign, row.tradeRecords).isOfflineLateOrManual)),
+  [baseRows, selectedCampaignIds, operationRange, excludeOfflineOrManual]);
   const comparisonReturns = useMemo(() => {
-    const closed = statisticsRows.filter(row => isResolvedCampaign(row.campaign));
+    const closed = cleanStatisticsRows.filter(row => isResolvedCampaign(row.campaign));
     const values = closed.flatMap(({ campaign }) => {
       // Instant return % uses opening margin. A live net amount in USDT cannot be pooled into this average.
       const pct = campaign.comparison?.section === 'instant'
@@ -2737,10 +2746,10 @@ export default function JournalCampaignsPage() {
       return pct != null && Number.isFinite(pct) ? [pct] : [];
     });
     const pnls = closed.flatMap(({ campaign }) => campaign.final_realized_pnl == null || isMirrorStaticBreakevenCampaign(campaign) ? [] : [campaign.final_realized_pnl]);
-    return { closed: closed.length, total: statisticsRows.length, rateSamples: values.length,
+    return { closed: closed.length, total: cleanStatisticsRows.length, rateSamples: values.length,
       wins: pnls.filter(v => v > 0).length, losses: pnls.filter(v => v < 0).length,
       mean: values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : null, worst: values.length ? Math.min(...values) : null };
-  }, [statisticsRows]);
+  }, [cleanStatisticsRows]);
   /** 因为没有客观操作时间而被时间段挡在外面的场数——不声不响地少几场是不能接受的。 */
   const undatedExcludedCount = useMemo(() => {
     if (isAllRange(operationRange)) return 0;
@@ -4598,7 +4607,7 @@ export default function JournalCampaignsPage() {
             categories: comparisonCategories, buyFilterLabel: comparisonList.buyFilterLabel, statsOpen: comparisonStatsOpen,
             onFilterChange: changeComparisonFilter, onStatsToggle: () => setComparisonStatsOpen(value => !value) }}
         />
-        {comparing && comparisonStatsOpen && <section id="comparison-campaign-overview" aria-label="比较统计"><div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded border border-border/60 bg-card px-3 py-2 font-mono text-[11px]" data-testid="comparison-campaign-results"><span>已卖出 {comparisonReturns.closed} / {comparisonReturns.total}</span><span>盈利 {comparisonReturns.wins} · 亏损 {comparisonReturns.losses}</span>{comparisonReturns.rateSamples < comparisonReturns.closed && <span>收益率样本 {comparisonReturns.rateSamples} 场</span>}<span>平均收益 {comparisonReturns.mean == null ? '—' : `${comparisonReturns.mean > 0 ? '+' : ''}${comparisonReturns.mean.toFixed(2)}%`}</span><span>最差收益 {comparisonReturns.worst == null ? '—' : `${comparisonReturns.worst > 0 ? '+' : ''}${comparisonReturns.worst.toFixed(2)}%`}</span></div><DetectCategoryStats rows={monitoringCategoryRows} active={categoryFilter} onSelect={c => changeComparisonFilter('category', c)}/></section>}
+        {comparing && comparisonStatsOpen && <section id="comparison-campaign-overview" aria-label="比较统计"><div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded border border-border/60 bg-card px-3 py-2 font-mono text-[11px]" data-testid="comparison-campaign-results"><span>已卖出 {comparisonReturns.closed} / {comparisonReturns.total}</span><span>盈利 {comparisonReturns.wins} · 亏损 {comparisonReturns.losses}</span>{comparisonReturns.rateSamples < comparisonReturns.closed && <span>收益率样本 {comparisonReturns.rateSamples} 场</span>}<span>平均收益 {comparisonReturns.mean == null ? '—' : `${comparisonReturns.mean > 0 ? '+' : ''}${comparisonReturns.mean.toFixed(2)}%`}</span><span>最差收益 {comparisonReturns.worst == null ? '—' : `${comparisonReturns.worst > 0 ? '+' : ''}${comparisonReturns.worst.toFixed(2)}%`}</span><label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 font-sans text-[11px] text-foreground"><input type="checkbox" checked={excludeOfflineOrManual} onChange={e => setExcludeOfflineOrManual(e.target.checked)} data-testid="toggle-exclude-offline-manual"/><span>剔除离线迟退 / 手动接管单</span>{excludeOfflineOrManual && excludedOfflineOrManualCount > 0 && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-300">已剔除 {excludedOfflineOrManualCount} 场</span>}</label></div><DetectCategoryStats rows={monitoringCategoryRows} active={categoryFilter} onSelect={c => changeComparisonFilter('category', c)}/></section>}
         {!comparing && activeCount > 0 && (
           <button
             type="button"

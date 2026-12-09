@@ -416,6 +416,7 @@ export interface TradeCampaign {
       manual?: import('@/lib/fish/instantManualExecution').InstantManualExecution;
       mirrorTakeProfit?: import('@/lib/fish/qualityMirror').QualityMirrorTakeProfit;
       mirrorFill?: import('@/lib/fish/qualityMirror').QualityMirrorFill;
+      offlineReplay?: import('@/lib/fish/paperOfflineReplay').PaperOfflineReplayMeta;
       marginUsdt: number;
       initialStaticStopPct?: number;
       openPosition?: { buyAt: number; quantity: number; cost: number; realizedPnl: number };

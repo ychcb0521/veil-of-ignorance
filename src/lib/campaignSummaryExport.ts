@@ -39,6 +39,7 @@ import { formatBeijingTime } from '@/lib/timeFormat';
 import type { XlsxCell, XlsxSheet } from '@/lib/xlsxWorkbook';
 import { EFFECTIVE_PRICE_CHANGE_FORMULA, EFFECTIVE_PRICE_CHANGE_RULE, MAGIC_B_METHODS_DESCRIPTION, MAGIC_B_RULE, POSITION_GEOMETRIC_ALPHA_RULE } from '@/lib/campaignGeometricMetrics';
 import { computeCampaignExpectanciesFromMagicB } from '@/lib/campaignMetrics';
+import { classifyInstantCampaignExit } from '@/lib/fish/instantCampaignClassification';
 
 type AsymmetricSummary = Parameters<typeof computeAsymmetricRiskContributionRates>[1];
 
@@ -134,6 +135,11 @@ export function campaignSummaryColumns(options: CampaignSummaryExportOptions): C
     { header: '仓位利润 W（理论，USDT）', width: 16, note: 'W（理论）= U × 几何仓位（理论）。单位 USDT。', value: row => finite(rowPositionProfitTheoretical(row)) },
     { header: 'DSI 贡献（%）', width: 10, note: '这场亏损战役 b² 占全表亏损组平方和的比例（百分数）；盈利战役为空。', value: row => finite(contribution(row).dsiContributionPct) },
     { header: 'USI 贡献（%）', width: 10, note: '这场盈利战役 b² 占全表盈利组平方和的比例（百分数）；亏损战役为空。', value: row => finite(contribution(row).usiContributionPct) },
+    // 【用户要求】2026-12-09 增量补齐 4 列（追加在原 47 列之后，不破坏既有列顺序与字段语义）
+    { header: '选鱼源', width: 20, note: '触发开仓的选鱼算法来源（如 BSS 原值、ADX-自制 原值或组合）。', value: row => classifyInstantCampaignExit(row.campaign, row.tradeRecords).detectorSource || null },
+    { header: '手续费与毛净盈亏拆分', width: 38, note: '毛盈亏、手续费/资金费与净盈亏拆分（USDT）。', value: row => classifyInstantCampaignExit(row.campaign, row.tradeRecords).feePnlSplitText || null },
+    { header: '退出原因与退出分类', width: 34, note: '区分「正常退出」「巡检确认漏退（离线迟退）」「手动卖出/接管」，并给出具体触发规则名。', value: row => classifyInstantCampaignExit(row.campaign, row.tradeRecords).exitSummaryText || null },
+    { header: '理论触发时间与价格', width: 44, note: '离线迟退单同时记录历史理论触发点与实际补平点，便于量化离线滑点损耗。', value: row => classifyInstantCampaignExit(row.campaign, row.tradeRecords).theoreticalTriggerText || null },
   ];
 }
 

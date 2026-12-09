@@ -2,7 +2,16 @@ import { supabase } from '@/integrations/supabase/client';
 import { INSTANT_CAMPAIGN_HEADER } from '@/lib/authGateway';
 
 export const RECENT_CAMPAIGNS = 10;
-export const CAMPAIGN_BATCH = 40;
+export const CAMPAIGN_BATCH = 20;
+const PAGE_MAX_ATTEMPTS = 3;
+const PAGE_RETRY_DELAYS_MS = [600, 1500];
+
+const waitMs = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+  if (signal?.aborted) { reject(signal.reason ?? new DOMException('已取消', 'AbortError')); return; }
+  const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+  const onAbort = () => { clearTimeout(timer); reject(signal?.reason ?? new DOMException('已取消', 'AbortError')); };
+  signal?.addEventListener('abort', onAbort, { once: true });
+});
 
 type ArchiveRow = { key: string; value: unknown; operationAt: number | null };
 type ArchiveTime = 'value->sell->at' | 'value->campaign->openedAt';
@@ -13,22 +22,44 @@ export async function* instantCampaignPages(owner: string, start: string, end: s
   for (;;) {
     signal?.throwIfAborted();
     const limit = cursor ? CAMPAIGN_BATCH : RECENT_CAMPAIGNS;
-    const query = supabase.from('user_sim_state' as never).select('key,value,operationAt:' + time)
-      .eq('user_id', owner).gte('key', start).lt('key', end)
-      .order(time, {ascending: false, nullsFirst: false}).order('key').limit(limit)
-      .setHeader(INSTANT_CAMPAIGN_HEADER, '1');
-    if (cursor) {
-      if (cursor.operationAt == null) query.is(time, null).gt('key', cursor.key);
-      else {
-        // JSON quoting also escapes delimiters in legacy archive keys.
-        const at = JSON.stringify(cursor.operationAt), key = JSON.stringify(cursor.key);
-        query.or(`${time}.lt.${at},and(${time}.eq.${at},key.gt.${key}),${time}.is.null`);
+    let rows: ArchiveRow[] | undefined;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < PAGE_MAX_ATTEMPTS; attempt++) {
+      signal?.throwIfAborted();
+      const query = supabase.from('user_sim_state' as never).select('key,value,operationAt:' + time)
+        .eq('user_id', owner).gte('key', start).lt('key', end)
+        .order(time, {ascending: false, nullsFirst: false}).order('key').limit(limit)
+        .setHeader(INSTANT_CAMPAIGN_HEADER, '1');
+      if (cursor) {
+        if (cursor.operationAt == null) query.is(time, null).gt('key', cursor.key);
+        else {
+          // JSON quoting also escapes delimiters in legacy archive keys.
+          const at = JSON.stringify(cursor.operationAt), key = JSON.stringify(cursor.key);
+          query.or(`${time}.lt.${at},and(${time}.eq.${at},key.gt.${key}),${time}.is.null`);
+        }
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      const onParentAbort = () => controller.abort();
+      signal?.addEventListener('abort', onParentAbort, { once: true });
+      try {
+        const { data, error } = await query.abortSignal(controller.signal);
+        if (error) throw Error(error.message);
+        rows = (data ?? []) as unknown as ArchiveRow[];
+        lastError = undefined;
+        break;
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        lastError = error;
+        if (attempt < PAGE_MAX_ATTEMPTS - 1) {
+          await waitMs(PAGE_RETRY_DELAYS_MS[attempt] ?? 1500, signal);
+        }
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onParentAbort);
       }
     }
-    const deadline = AbortSignal.timeout(30_000);
-    const { data, error } = await query.abortSignal(signal ? AbortSignal.any([signal, deadline]) : deadline);
-    if (error) throw Error(error.message);
-    const rows = (data ?? []) as unknown as ArchiveRow[];
+    if (lastError !== undefined || !rows) throw (lastError instanceof Error ? lastError : Error('即时交易分页读取失败'));
     if (!rows.length) return;
     const last = rows[rows.length - 1];
     if (!last.key || last.key === cursor?.key) throw Error('即时交易战役分页游标无效');

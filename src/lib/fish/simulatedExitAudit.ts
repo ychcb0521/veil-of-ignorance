@@ -2,7 +2,8 @@ import type { readPageInstantMonitor } from '@/hooks/useFish';
 import type { QualityResult, QualitySample } from './quality';
 import type { InstantMonitorSettings } from './instantMonitorSettings';
 import type { InstantPositionSettings } from './instantPositionSettings';
-import { instantMonitorExitDue, instantMonitorSale, manualInstantMonitorClose } from './instantMonitorExecution';
+import { instantMonitorExitDue, instantMonitorSale, instantMonitorSize, manualInstantMonitorClose } from './instantMonitorExecution';
+import { applyPaperLiquidationCap, classifyOfflineExitCause, PAPER_OFFLINE_REPLAY_VERSION } from './paperOfflineReplay';
 import { qualityAdditionFills } from './qualityAddition';
 import { readInstantPositionQuote } from './instantPositionQuote';
 
@@ -47,7 +48,7 @@ export async function auditSimulatedPosition(w: SimulatedWatch, through: number,
       JSON.stringify(result.additionReductions ?? []) !== JSON.stringify(w.base.additionReductions ?? []) ||
       JSON.stringify(result.mirrorFill) !== JSON.stringify(w.base.mirrorFill) &&
         !(result.mirrorFill?.fraction === 1 && result.exitSnapshot?.cause?.kind === 'mirror-take-profit') &&
-        !(!w.base.mirrorFill && result.mirrorFill?.catchUp))
+        !(!w.base.mirrorFill && !!result.mirrorFill))
     throw Error('模拟仓位成交记录待核对');
   if (!instantMonitorExitDue(result)) {
     if (result.endTime !== through) throw Error('模拟巡检等待完整行情');
@@ -56,6 +57,28 @@ export async function auditSimulatedPosition(w: SimulatedWatch, through: number,
   const triggerAt = result.exitSnapshot?.observedAt ?? instantMonitorSale(result).at;
   if (!Number.isSafeInteger(triggerAt) || triggerAt < w.base.entryTime! || triggerAt > clock())
     throw Error('模拟退出触发时刻待核对');
+  const sizing = instantMonitorSize(w.monitor, w.position);
+  const exitClass = classifyOfflineExitCause(result.exitSnapshot?.cause);
+  // paper-offline-replay-v2 (2A): A 类（交易所原生条件单）按历史 K 线真实触价时点与价格回填，并施加高杠杆强平封顶。
+  if (exitClass === 'A' && result.status === 'closed' && result.endTime != null && result.endPrice != null && result.endPrice > 0) {
+    const { result: capped, liquidationCapped } = applyPaperLiquidationCap(result, sizing);
+    return {
+      ...capped,
+      additionReductions: w.base.additionReductions,
+      evaluatedAt: clock(),
+      simulatedExitAudit: { triggerAt, observedAt: clock(), quoteAt: result.endTime },
+      offlineReplay: {
+        version: PAPER_OFFLINE_REPLAY_VERSION,
+        exitClass: 'A',
+        lateExit: false,
+        theoreticalTriggerAt: triggerAt,
+        theoreticalTriggerPrice: result.endPrice,
+        actualFillAt: result.endTime,
+        actualFillPrice: result.endPrice,
+        liquidationCapped,
+      },
+    };
+  }
   const request = new AbortController();
   const cancel = () => request.abort();
   signal.addEventListener('abort',cancel,{once:true});
@@ -68,9 +91,27 @@ export async function auditSimulatedPosition(w: SimulatedWatch, through: number,
   if (!(mark.price > 0 && Number.isFinite(mark.price)) || !Number.isSafeInteger(mark.at) ||
       Math.abs(observedAt - mark.at) > 20000 || mark.at < triggerAt || observedAt < triggerAt) throw Error('等待新的模拟平仓报价');
   const reductions = [...(w.base.additionReductions ?? []), ...(w.base.preBuyStopSales ?? [])];
-  // mirror-catchup-v1：同一次巡检里先补卖的镜像计入平仓账。
-  const ledger = !w.base.mirrorFill && result.mirrorFill?.catchUp && result.mirrorFill.fraction < 1 ? { ...w.base, mirrorFill: result.mirrorFill } : w.base;
-  const closed = manualInstantMonitorClose(ledger, w.monitor, observedAt, mark.price, reductions);
-  return { ...closed, additionReductions:w.base.additionReductions, reason: '巡检确认漏退 · '+(result.exitSnapshot?.cause?.label || '持仓策略触发退出'), exitSnapshot: result.exitSnapshot,
-    exitReading: result.exitReading, evaluatedAt: observedAt, simulatedExitAudit: {triggerAt, observedAt, quoteAt: mark.at} };
+  // mirror-catchup-v1 / paper-offline-replay-v2：离线窗口内已触发的 A 类镜像计入平仓账。
+  const ledger = !w.base.mirrorFill && result.mirrorFill && result.mirrorFill.fraction < 1 ? { ...w.base, mirrorFill: result.mirrorFill } : w.base;
+  const rawClosed = manualInstantMonitorClose(ledger, w.monitor, observedAt, mark.price, reductions);
+  const { result: closed, liquidationCapped } = applyPaperLiquidationCap(rawClosed, sizing);
+  return {
+    ...closed,
+    additionReductions: w.base.additionReductions,
+    reason: '巡检确认漏退（离线迟退） · ' + (result.exitSnapshot?.cause?.label || '持仓策略触发退出'),
+    exitSnapshot: result.exitSnapshot,
+    exitReading: result.exitReading,
+    evaluatedAt: observedAt,
+    simulatedExitAudit: { triggerAt, observedAt, quoteAt: mark.at },
+    offlineReplay: {
+      version: PAPER_OFFLINE_REPLAY_VERSION,
+      exitClass: 'B',
+      lateExit: true,
+      theoreticalTriggerAt: triggerAt,
+      theoreticalTriggerPrice: result.endPrice,
+      actualFillAt: observedAt,
+      actualFillPrice: mark.price,
+      liquidationCapped,
+    },
+  };
 }

@@ -118,6 +118,7 @@ export interface QualitySample {
   /** Verified first exchange order for a position adopted by the live monitor. */
   /** Transient read-only replay from an exchange-confirmed checkpoint. */
   exitAudit?: true;
+  offlineReplayVersion?: 'paper-offline-replay-v2';
   /** mirror-catchup-v1：本次回放的实时时钟，用于判断镜像触价是否已错过。不参与结果身份。 */
   mirrorLiveAt?: number;
   binanceEntry?: { version: 'binance-manual-monitor-v1'; exchangeMirror?: 'exchange-mirror-fill-v1'; orderId: string; price: number; quantity: number };
@@ -137,6 +138,7 @@ export interface QualitySample {
 export interface QualityResult {
   simulatedSkippedThrough?: number;
   simulatedExitAudit?: { triggerAt:number; observedAt:number; quoteAt:number };
+  offlineReplay?: import('./paperOfflineReplay').PaperOfflineReplayMeta;
   /** Wall-clock time the live page first calculated an eligible opening stop. */
   entryStopPreparedAt?: number;
   mirrorLossReviews?:MirrorLossReviewStates;
@@ -941,7 +943,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         }
         const conditions:QualityIntrabarCondition[]=vetoes.filter(v=>v.kind==='indicator').map(v=>({...qualityMetricPlan(v.snapshot!,v.metric),...(v.activation?{activation:v.activation}:{}),...(v.mirrorStage?{mirrorStage:v.mirrorStage}:{}),rule:{direction:v.direction,threshold:v.threshold},cause:{id:v.id,label:holdingVetoName(v),kind:v.kind,direction:v.direction,threshold:v.threshold}}));
         if (combo && !afterStaticSell && !afterBoxSell) conditions.push({ ...qualityMetricPlan(combo.after.snapshot, combo.after.rule.metric), rule: { direction: combo.after.rule.direction, threshold: combo.after.rule.threshold }, stage: 'after' as const });
-        const replay = await findQualityIntrabarExit({ row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
+        const replay = await findQualityIntrabarExit({ row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
         openingBlock = replay.openingBlock; openingBoxBreak = replay.openingBoxBreak;
         trigger = replay.trigger; boxStopStates = replay.boxStopStates; boxStopStateAt = replay.boxStopStateAt; replayedPrices = replay.prices; mirrorFill = replay.mirrorFill; mirrorMissed = replay.mirrorMissed;

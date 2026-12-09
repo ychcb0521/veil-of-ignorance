@@ -393,6 +393,7 @@ function buildTemplateInstantCampaignData(owner: string, position: InstantPositi
     comparison: { ...comparison, section: 'instant', planLabel: monitor!.name, monitorTemplateId:monitor!.templateId,
       ...(comparison.holdingMetrics ? { holdingMetrics: { ...comparison.holdingMetrics, returnPct: result.status === 'closed' ? (result.pnl ?? 0) / marginUsdt * 100 : null } } : {}),
       instant: { source, marginUsdt, metadata, sellEvidence: evidence.sell?.evidence, mirrorTakeProfit: monitor!.plan.mirrorTakeProfit, mirrorFill: result.mirrorFill, switches,
+        ...(result.offlineReplay ? { offlineReplay: result.offlineReplay } : {}),
         drawdown: evidence.drawdown, staticDrawdown: evidence.staticDrawdown },
     } } };
 }
