@@ -3,6 +3,7 @@ export interface UsdtOpenOrder {
   source: 'regular' | 'algo';
   symbol: string;
   id: string;
+  clientOrderId?: string;
   type: string;
   side: 'BUY' | 'SELL';
   positionSide: string;

@@ -13,7 +13,8 @@ function decode(rows: unknown, source: UsdtOpenOrder['source']): UsdtOpenOrder[]
     const status = row && (algo ? row.algoStatus : row.status);
     if (!row?.symbol || !/^\d+$/.test(String(id)) || !type || !status || !['BUY','SELL'].includes(row.side))
       throw Error('币安当前委托缺少订单身份或状态');
-    return { source, id: String(id), symbol: row.symbol, type, status, side: row.side, positionSide: row.positionSide,
+    const clientOrderId = algo ? row.clientAlgoId : row.clientOrderId;
+    return { source, id: String(id), ...(typeof clientOrderId === 'string' && clientOrderId ? { clientOrderId } : {}), symbol: row.symbol, type, status, side: row.side, positionSide: row.positionSide,
       price: decimal(row.price), trigger: type === 'TRAILING_STOP_MARKET' ? decimal(row.activatePrice ?? row.activationPrice)
         : decimal(algo ? row.triggerPrice : row.stopPrice), workingType: row.workingType,
       callbackRate: decimal(row.callbackRate ?? row.priceRate), quantity: decimal(algo ? row.quantity : row.origQty),

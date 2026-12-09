@@ -16,6 +16,7 @@ import { InstantMonitorSwitchDialog, type InstantMonitorSwitchTarget } from './I
 import { confirmedUsdtPositionMirrorFills, findUsdtCampaignFollow, usdtLiveCampaignId } from '@/lib/fish/usdtLiveCampaign';
 import type { UsdtFollowStatus } from '@/lib/fish/usdtFollow';
 import { usdtPositionRiskPct, usdtPositionSummary } from '@/lib/fish/usdtPositionSummary';
+import { evaluateTightestStopWithManual, isSystemUsdtOrder } from '@/lib/fish/usdtManualExchangeOrders';
 
 const time = (at:number) => formatUTC8(at)+'.'+String(at%1000).padStart(3,'0');
 const actionNames = {open:'开仓',add:'加仓',reduce:'减仓'} as const;
@@ -119,6 +120,31 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
       const detached = anchor && live.management?.mappingOnly?.find(row => row.id === binanceManualId(anchor));
       const notional = Number(position.quantity)*Number(position.markPrice);
       const leverage = usdtPositionLeverage(position);
+      const entryNum = Number(position.entryPrice);
+      const posQtyNum = Number(position.quantity);
+      const protectionList = position.protectionOrders ?? [];
+      const manualProtections = protectionList.filter(o => o.origin === 'manual' || (o.origin == null && o.clientOrderId !== undefined && !isSystemUsdtOrder(o.clientOrderId)));
+      const systemStops = protectionList.filter(o => o.kind === 'sl' && (o.origin === 'system' || isSystemUsdtOrder(o.clientOrderId)));
+      const systemStopPrice = systemStops.length
+        ? (position.direction === 'long' ? Math.max(...systemStops.map(s => Number(s.triggerPrice))) : Math.min(...systemStops.map(s => Number(s.triggerPrice))))
+        : undefined;
+      const stopPriority = manualProtections.length > 0 ? evaluateTightestStopWithManual({
+        systemPrice: systemStopPrice,
+        direction: position.direction,
+        entryPrice: entryNum,
+        manualStops: manualProtections.filter(o => o.kind === 'sl').map(o => ({
+          id: o.id, symbol: position.symbol, origin: 'manual' as const,
+          kind: o.orderType === 'TRAILING_STOP_MARKET' ? 'trailing-stop' as const : 'stop' as const,
+          label: o.orderType === 'TRAILING_STOP_MARKET' ? '币安手动跟踪止损' : '币安手动止损',
+          type: o.orderType ?? 'STOP_MARKET', side: position.direction === 'long' ? 'SELL' as const : 'BUY' as const,
+          positionSide: position.positionSide, triggerPrice: Number(o.triggerPrice),
+          quantity: o.quantity != null ? Number(o.quantity) : undefined, closePosition: !!o.closePosition,
+          reduceOnly: true, workingType: o.workingType, clientOrderId: o.clientOrderId,
+          coversFullPosition: !!o.closePosition || (posQtyNum > 0 && o.quantity != null && Number(o.quantity) >= posQtyNum * (1 - 1e-9)),
+          distanceFromEntryPct: entryNum > 0 ? ((Number(o.triggerPrice) - entryNum) / entryNum) * 100 : undefined,
+        })),
+      }) : undefined;
+      const manualTps = manualProtections.filter(o => o.kind === 'tp');
       const values: Record<PositionSortKey, string | number | undefined> = {
         symbol: position.symbol, notional: Number.isFinite(notional) ? notional : undefined, leverage, pnl: Number.isFinite(pnl) ? pnl : undefined,
         mirror: mirrorFills.size ? 1 : 0, adds: summary?.addCount, geometric: summary?.geometric ?? undefined, payoff: summary?.payoffRatio ?? undefined,
@@ -132,6 +158,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
               <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground group-open:rotate-90"/>
               <span className="truncate font-mono text-[11px] font-medium text-foreground/85">{position.symbol}</span>
               <span className={position.direction==='long'?'text-[var(--chart-profit)] opacity-80':'text-[var(--chart-loss)] opacity-80'}>{position.direction==='long'?'多':'空'}</span>
+              {stopPriority?.winner === 'manual' && <span className="rounded bg-amber-500/15 px-1 text-[9px] font-medium text-amber-700 dark:text-amber-300" title="币安手动止损紧于系统模板止损，手动优先生效">手动优先</span>}
               {managed?.status.state === 'blocked' && !followed && <span className="text-destructive/80" title="托管待核对">待核对</span>}
             </span>
             <Cell title={'名义仓位 ' + money2(notional) + ' ' + asset}>{money2(notional)}</Cell>
@@ -175,6 +202,12 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
           {!managed && followed?.issue && <span>{usdtIssueText(followed.issue)}</span>}
           {/* paper-live-consistency-v1：与模拟盘逐项核对；模拟盘已退出时实盘立即平仓。 */}
           {followed?.paperCheck && <span className={paperLiveDiverged(followed.paperCheck) ? 'text-destructive' : ''}>模拟盘核对 {paperLiveSummary(followed.paperCheck)}</span>}
+          {stopPriority && stopPriority.rankedStops.length > 0 && <span className="w-full text-foreground/85" data-testid="live-manual-stop-summary">
+            就近止损（手动优先）：{stopPriority.rankedStops.map((s, i) => `${i === 0 ? (s.origin === 'manual' ? '★手动优先·当前生效 ' : '★当前生效 ') : ''}${s.label} ${s.price}${s.distanceFromEntryPct != null ? `(${s.distanceFromEntryPct >= 0 ? '+' : ''}${s.distanceFromEntryPct.toFixed(2)}%)` : ''}`).join(' ｜ ')}
+          </span>}
+          {manualTps.length > 0 && <span className="w-full text-sky-700 dark:text-sky-300" data-testid="live-manual-tp-summary">
+            币安手动止盈：{manualTps.map(tp => `${tp.triggerPrice}${entryNum > 0 ? `(${(((Number(tp.triggerPrice) - entryNum) / entryNum) * 100) >= 0 ? '+' : ''}${(((Number(tp.triggerPrice) - entryNum) / entryNum) * 100).toFixed(2)}%)` : ''} ${tp.closePosition ? '全仓' : tp.quantity ?? ''}`).join(' · ')}
+          </span>}
         </div>
         {select && !followed && !managed?.position.followBasis && anchor && <div className="px-3 pb-2">
           <button type="button" disabled={selectionBusy || !!issue || (!managed && !live.management?.template)}

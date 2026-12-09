@@ -236,10 +236,11 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       if (![positions, regular, algo, settings].every(Array.isArray)) throw Error('币安仓位或挂单读数不可用');
       if (unsettledBuyId && regular.some((order: Json) => order.clientOrderId === unsettledBuyId))
         throw Error('币安仍有这笔买入委托在挂单中，等待完成后退出');
-      // An adopted long can coexist with its owner's existing exit orders.
-      const manualExit = (order: Json) => managed === 'manual-position' && order.symbol === symbol &&
+      // manual-exchange-stop-priority-v1: allow the user's Binance manual exit orders (stop/TP/reduceOnly) to coexist on any held position.
+      const manualExit = (order: Json) => (managed === 'manual-position' || held > 0) && order.symbol === symbol &&
         order.positionSide === positionSide(mode) && order.side === 'SELL' &&
-        (mode === 'hedge' || String(order.reduceOnly) === 'true' || String(order.closePosition) === 'true');
+        (mode === 'hedge' || String(order.reduceOnly) === 'true' || String(order.closePosition) === 'true'
+          || ['STOP_MARKET', 'STOP', 'TAKE_PROFIT_MARKET', 'TAKE_PROFIT', 'TRAILING_STOP_MARKET'].includes(String(order.orderType ?? order.type ?? '')));
       if (!reducing && (regular.some((order: Json) => !manualExit(order)) ||
           algo.some((order: Json) => !manualExit(order) && !knownProtection?.includes(order.clientAlgoId))) && (leverage !== 0 || managed))
         throw Error('该合约有外部挂单，需核对仓位');

@@ -16,6 +16,10 @@ export interface UsdtProtectionOrder {
   triggerPrice: string;
   quantity?: string;
   workingType: 'MARK_PRICE' | 'CONTRACT_PRICE';
+  clientOrderId?: string;
+  origin?: 'manual' | 'system';
+  orderType?: string;
+  closePosition?: boolean;
 }
 
 export type UsdtPositionAction =

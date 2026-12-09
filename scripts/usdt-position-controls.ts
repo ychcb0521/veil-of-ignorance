@@ -6,6 +6,7 @@ import { deskOrderParameters, validDeskOrder } from './usdt-order-desk.ts';
 import { isUsdtLiveCampaignId, usdtLiveCampaignId, type UsdtLiveCampaign } from '../src/lib/fish/usdtLiveCampaign.ts';
 import { usdtMirrorRevision, usdtPositionDecimal, type UsdtMirrorPosition, type UsdtMirrorSnapshot } from '../src/lib/fish/usdtPositionMirror.ts';
 import { plainDecimal } from '../src/lib/fish/plainDecimal.ts';
+import { assertSystemOrderMutable, isSystemUsdtOrder } from '../src/lib/fish/usdtManualExchangeOrders.ts';
 import type {
   UsdtPositionControlRequest, UsdtPositionControlResult, UsdtPositionTarget, UsdtProtectionOrder,
 } from '../src/lib/fish/usdtPositionControls.ts';
@@ -75,13 +76,19 @@ function protectionRows(raw: unknown, position: UsdtMirrorPosition): Algo[] {
   if (!Array.isArray(raw)) throw Error('币安止盈止损委托暂不可读');
   return raw.flatMap(row => {
     const tp = row.orderType === 'TAKE_PROFIT_MARKET' || row.orderType === 'TAKE_PROFIT';
-    const sl = row.orderType === 'STOP_MARKET' || row.orderType === 'STOP';
+    const sl = row.orderType === 'STOP_MARKET' || row.orderType === 'STOP' || row.orderType === 'TRAILING_STOP_MARKET';
+    const triggerRaw = row.orderType === 'TRAILING_STOP_MARKET' ? (row.activatePrice ?? row.activationPrice ?? row.triggerPrice) : row.triggerPrice;
     if ((!tp && !sl) || row.symbol !== position.symbol || row.side !== closingSide(position) || row.positionSide !== position.positionSide ||
       !(row.closePosition === true || row.reduceOnly === true || row.positionSide !== 'BOTH') ||
-      !numberId.test(String(row.algoId)) || !(Number(plainDecimal(row.triggerPrice)) > 0)) return [];
+      !numberId.test(String(row.algoId)) || !(Number(plainDecimal(triggerRaw)) > 0)) return [];
+    const clientId = typeof row.clientAlgoId === 'string' && row.clientAlgoId ? row.clientAlgoId : undefined;
     return [{
-      id: String(row.algoId), clientId: typeof row.clientAlgoId === 'string' ? row.clientAlgoId : undefined,
-      kind: tp ? 'tp' : 'sl', triggerPrice: plainDecimal(row.triggerPrice)!,
+      id: String(row.algoId), clientId,
+      ...(clientId ? { clientOrderId: clientId } : {}),
+      origin: isSystemUsdtOrder(clientId) ? 'system' as const : 'manual' as const,
+      orderType: String(row.orderType),
+      closePosition: row.closePosition === true,
+      kind: tp ? 'tp' : 'sl', triggerPrice: plainDecimal(triggerRaw)!,
       quantity: row.closePosition === true ? undefined : String(row.quantity),
       workingType: row.workingType === 'MARK_PRICE' ? 'MARK_PRICE' : 'CONTRACT_PRICE',
     }];
@@ -449,7 +456,24 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       throw Error('币安余仓等待核对，暂不能确认交易所止损');
     const target = {symbol:actual.symbol, direction:actual.direction, positionSide:actual.positionSide,
       openedAt:actual.openedAt, campaignId:targetId, revision:usdtMirrorRevision(position)};
+    const manualCovered = async () => {
+      const rows = await rawOrders(actual.symbol);
+      if (!Array.isArray(rows)) throw Error('币安保护单状态暂不可读');
+      const posQty = Number(actual.quantity);
+      return rows.some(order => {
+        if (order.symbol !== actual.symbol || order.positionSide !== actual.positionSide || order.side !== closingSide(target)) return false;
+        if (order.algoStatus !== 'NEW' || !numberId.test(String(order.algoId))) return false;
+        if (isSystemUsdtOrder(order.clientAlgoId)) return false;
+        if (!['STOP_MARKET', 'STOP', 'TRAILING_STOP_MARKET'].includes(String(order.orderType))) return false;
+        const full = order.closePosition === true || (posQty > 0 && Number.isFinite(Number(order.quantity)) && Number(order.quantity) >= posQty * (1 - 1e-9));
+        if (!full) return false;
+        const price = Number(order.orderType === 'TRAILING_STOP_MARKET' ? (order.activatePrice ?? order.activationPrice ?? order.triggerPrice) : order.triggerPrice);
+        if (!Number.isFinite(price) || !(price > 0)) return false;
+        return target.direction === 'long' ? price >= triggerPrice - 1e-12 : price <= triggerPrice + 1e-12;
+      });
+    };
     const covered = async () => {
+      if (await manualCovered()) return true;
       const rows = await rawOrders(actual.symbol);
       if (!Array.isArray(rows)) throw Error('币安保护单状态暂不可读');
       return rows.some(order => order.symbol === actual.symbol && order.positionSide === actual.positionSide &&
@@ -457,6 +481,39 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         order.closePosition === true && order.workingType === workingType && numberId.test(String(order.algoId)) &&
         Number.isFinite(Number(order.triggerPrice)) && Number(order.triggerPrice) >= triggerPrice);
     };
+    // manual-exchange-stop-priority-v1: P_manual >= P_sys 且手动止损覆盖全仓时，手动优先且不挂更宽的冗余系统单。
+    if (await manualCovered()) return 'covered' as const;
+    const hasManualClosePositionStop = async () => {
+      const rows = await rawOrders(actual.symbol);
+      if (!Array.isArray(rows)) return false;
+      return rows.some(order => order.symbol === actual.symbol && order.positionSide === actual.positionSide &&
+        order.side === closingSide(target) && order.algoStatus === 'NEW' && !isSystemUsdtOrder(order.clientAlgoId) &&
+        order.closePosition === true && ['STOP_MARKET', 'STOP'].includes(String(order.orderType)));
+    };
+    // 当 P_sys > P_manual 且用户手动单占用了 closePosition=true 槽位时，系统改挂等量 reduceOnly 止损单以抬升保护，不触发币安 -4130 且不撤手动单。
+    if (await hasManualClosePositionStop()) {
+      await execute({ id, target, action: { kind: 'protect', fraction: 1, tp: null, sl: triggerPrice } }, true, workingType, true);
+      const qtyStep = store.getPositionControl<Stored>(id)?.steps.find(s => s.method === 'POST' && s.path === algoPath && s.params.type === 'STOP_MARKET');
+      if (qtyStep && !qtyStep.exchangeRejected && qtyStep.state === 'done') {
+        if (replacement) {
+          for (const key of new Set([...replacement.previous, ...(replacement.bridge ? [replacement.bridge] : [])])) {
+            if (key !== id) {
+              const prev = store.getPositionControl<Stored>(key)?.steps.find(s => s.method === 'POST' && s.path === algoPath && s.params.type === 'STOP_MARKET');
+              if (prev && !prev.retired && prev.params.clientAlgoId && isSystemUsdtOrder(prev.params.clientAlgoId)) {
+                try {
+                  assertSystemOrderMutable(prev.params.clientAlgoId, '托管止损轮换');
+                  await request('DELETE', algoPath, { clientAlgoId: prev.params.clientAlgoId });
+                  prev.retired = true;
+                } catch { /* 保留旧单待下一轮核对 */ }
+              }
+            }
+          }
+        }
+        return 'covered' as const;
+      }
+      if (qtyStep?.exchangeRejected) return 'exit' as const;
+      return 'pending' as const;
+    }
     if (replacement && workingType === 'MARK_PRICE' && Number(position.markPrice) > 0 && Number(position.markPrice) <= triggerPrice)
       return 'exit' as const;
     if (replacement) {
@@ -485,6 +542,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         const report = await request('GET',algoPath,{clientAlgoId:step.params.clientAlgoId});
         if (!protectionMatches(report,step)) throw Error('原止损身份待核实');
         if (report.algoStatus === 'NEW') {
+          assertSystemOrderMutable(step.params.clientAlgoId, '托管止损轮换');
           await freshTarget(target);
           if (!await activeProof(proofId, true))
             throw Error('币安尚未确认新整仓止损，保留原保护');

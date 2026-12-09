@@ -1111,7 +1111,7 @@ export function PositionPanel({
             {liveDesk && <>
               {orderMirror.issue && <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{orderMirror.issue}
                 {orderMirror.snapshot && ' · 上次同步 ' + formatBeijingTime(orderMirror.snapshot.observedAt)}</p>}
-              <LiveOpenOrdersTable orders={visibleLiveOrders} stale={!!orderMirror.issue} follow={instant?.usdtFollow}
+              <LiveOpenOrdersTable orders={visibleLiveOrders} positions={live?.snapshot?.positions} stale={!!orderMirror.issue} follow={instant?.usdtFollow}
                 status={!orderReader ? '等待连接本机实盘执行器' : !orderMirror.snapshot ?
                   (orderMirror.issue ? '当前委托待核实' : '正在同步币安当前委托') : ''}
                 onSelectSymbol={onSelectOrderSymbol} refresh={() => { orderMirror.retry(); live?.retryPositions(); }}

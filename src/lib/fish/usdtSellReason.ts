@@ -1,8 +1,8 @@
 import type { UsdtCampaignFill, UsdtLiveCampaign } from './usdtLiveCampaign';
 
 const venueLabels = {
-  manual: '手动卖出', stop: '币安止损单触发', takeProfit: '币安止盈单触发',
-  trailing: '币安追踪止损触发', liquidation: '币安强制平仓', adl: '币安自动减仓', settlement: '币安交割结算',
+  manual: '手动卖出', stop: '币安手动止损成交', takeProfit: '币安手动止盈成交',
+  trailing: '币安手动跟踪止损成交', liquidation: '币安强制平仓', adl: '币安自动减仓', settlement: '币安交割结算',
 } as const;
 
 export type UsdtVenueExit = keyof typeof venueLabels;
