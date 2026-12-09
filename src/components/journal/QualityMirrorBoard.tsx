@@ -47,7 +47,7 @@ export function QualityMirrorBoard({campaign,onHeightChange,onCompactHeightChang
         <span className="ml-auto shrink-0 text-[10px]">成交明细 ▾</span>
       </summary>
       <div className="space-y-1 border-t border-amber-500/15 px-3 py-2 text-[10px] text-muted-foreground">
-        <p className="font-mono">成交分钟 {formatUTC8(fill.at)} · {fill.atOpen?'开盘成交':'分钟内触及止盈价'} · 开仓价 {price(board.entryPrice)} → 成交价 {price(fill.price)} · {board.quantity!=null?`${+board.quantity.toPrecision(8)} 币`:''}</p><p>{board.remainingText}</p><p>减仓已实现 {money(board.mirrorPnl)} ＋ 余仓{board.closed?'已实现':'估值'} {money(board.remainingPnl)} ＝ 合计 {money(board.totalPnl)} · 回报率分母：{board.marginBased?'初始保证金':board.addition?'累计投入':'开仓总金额'} {board.totalInvested?.toFixed(2)??'—'} USDT</p>
+        <p className="font-mono">成交分钟 {formatUTC8(fill.at)} · {fill.atOpen?'开盘成交':'分钟内触及止盈价'} · 开仓价 {price(board.entryPrice)} → 成交价 {price(fill.price)} · {board.quantity!=null?`${+board.quantity.toPrecision(8)} 币`:''}</p><p>{board.remainingText}</p><p>减仓已实现 {money(board.mirrorPnl)} ＋ 余仓{board.closed?'已实现':'估值'} {money(board.remainingPnl)} ＝ 合计 {money(board.totalPnl)} · 回报率分母：{board.marginBased?'初始保证金':board.addition?'累计投入':'开仓总金额'} {board.totalInvested?.toFixed(2)??'—'} USDT{board.marginBased && board.initialNotional != null ? `（名义仓位 ${board.initialNotional.toFixed(2)} USDT）` : ''}</p>
       </div>
     </details>}
     <QualityPriceExitAudit campaign={campaign} klines={klines} intervalMs={intervalMs}/>

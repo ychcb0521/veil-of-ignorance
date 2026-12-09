@@ -12,6 +12,7 @@ import { doubleDropState } from './qualityDoubleDrop';
 import type { FishReconstructionLoader } from './reconstruction';
 import { validateFishBars } from './shared';
 import { screeningTimeSlice } from './screeningYield';
+import { formatUTC8 } from '@/lib/timeFormat';
 
 const M=60000,FIVE=5*M,WARM=87;
 const plan=(interval:'1m'|'5m')=>compileFishProgram({id:'veto-history-'+interval,name:'否决历史扫描',short:'历史',definition:'',formula:'C',scale:1,unit:'',positive:'1',control:'0',interval},{statistic:'结果',direction:'>',threshold:0,constraints:[]});
@@ -127,7 +128,7 @@ function createLegacyVetoHistoryReader(o:VetoHistoryOptions){
    }else if(!(atr.at(-1)!>0)){pending??='历史否决等待已收盘 ATR';continue;}
    else if(rule.kind==='volatility')hit=volatilityHits.get(rule)?.filter(x=>x.at>from).at(-1)?.hit;
    else hit=evaluate(rule,bars.length);
-   if(hit){const {lockPeak:_,...text}=hit;return {hit:{...text,label:`历史回看 ${rule.historyHours} 小时 · ${text.label.replace(/持仓/g,'历史窗口')}`,reading:`${text.reading.replace(/持仓/g,'历史窗口')}；窗口 ${new Date(from).toISOString()} 至 ${new Date(rule.kind==='fast-drop'?at:cut).toISOString()}`}};}
+   if(hit){const {lockPeak:_,...text}=hit;return {hit:{...text,label:`历史回看 ${rule.historyHours} 小时 · ${text.label.replace(/持仓/g,'历史窗口')}`,reading:`${text.reading.replace(/持仓/g,'历史窗口')}；窗口 ${formatUTC8(from)} 至 ${formatUTC8(rule.kind==='fast-drop'?at:cut)} (UTC+8)`}};}
   }
   return {pending};
  };

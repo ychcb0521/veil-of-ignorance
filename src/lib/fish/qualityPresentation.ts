@@ -85,7 +85,7 @@ export function halfMirrorSummary(rule:QualityMirrorTakeProfit|undefined,result?
  const strategyReturn=result && ['open','closed'].includes(result.status) && Number.isFinite(result.returnPct)?result.returnPct!:null;
  if(result?.status==='error')return {state:'error',label:'缺数据',value:null,text:'缺数据',detail:`${config}；本次评估缺数据，不能确认镜像平衡减仓结果。`};
  if(!result || !['open','closed'].includes(result.status))return {state:'pending',label:'待评估',value:null,text:'待评估',detail:`${config}；尚无有效持仓评估结果。`};
- if(!filled)return {state:'untriggered',label:'未触发',value:null,text:'未触发',detail:`${config}；截至本次卖出 / 估值尚未触发。未触发不等于零收益。`};
+ if(!filled)return {state:'untriggered',label:result.status==='open'?'待触发 / 未镜像':'未触发',value:null,text:result.status==='open'?'待触发 / 未镜像':'未触发',detail:`${config}；截至本次卖出 / 估值尚未触发。未触发不等于零收益。`};
  const label=`已卖 ${(filled.fraction*100).toFixed(2).replace(/\.?0+$/,'')}%`;
  const value=mirrorFillGainPct(result.entryPrice,filled);
  const notional=result.initialNotional??100;
@@ -115,8 +115,12 @@ export function qualityMirrorTimeText(hours: number | null | undefined): string 
 }
 
 export function campaignHalfMirror(campaign:Pick<TradeCampaign,'comparison'>):HalfMirrorSummary|undefined {
- const evidence=campaign.comparison?.instant ?? campaign.comparison?.sellEvidence,metrics=campaign.comparison?.holdingMetrics;
- return evidence?halfMirrorSummary(evidence.mirrorTakeProfit,metrics?{status:metrics.status,returnPct:metrics.returnPct??undefined,entryPrice:metrics.entryPrice,initialNotional:metrics.initialNotional,mirrorRealizedPnl:metrics.mirrorRealizedPnl,remainingPnl:metrics.remainingPnl,mirrorFill:evidence.mirrorFill,marginUsdt:campaign.comparison?.instant?.marginUsdt}:undefined):undefined;
+ const instant = campaign.comparison?.instant, sellEvidence = campaign.comparison?.sellEvidence;
+ const evidence = instant ?? sellEvidence, metrics = campaign.comparison?.holdingMetrics;
+ if (!evidence) return undefined;
+ const mirrorTakeProfit = instant?.mirrorTakeProfit ?? sellEvidence?.mirrorTakeProfit;
+ const mirrorFill = instant?.mirrorFill ?? sellEvidence?.mirrorFill;
+ return halfMirrorSummary(mirrorTakeProfit, metrics ? {status:metrics.status,returnPct:metrics.returnPct??undefined,entryPrice:metrics.entryPrice,initialNotional:metrics.initialNotional,mirrorRealizedPnl:metrics.mirrorRealizedPnl,remainingPnl:metrics.remainingPnl,mirrorFill,marginUsdt:instant?.marginUsdt} : undefined);
 }
 
 /** Count only saved executions; absent/error evaluations never become measured zero. */

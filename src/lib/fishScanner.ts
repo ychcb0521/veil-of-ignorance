@@ -36,7 +36,7 @@ import { CBI2_FORMULA, compileFeatureFormula, evaluateOnBars } from '@/lib/deepD
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { formatUTC8 } from '@/lib/timeFormat';
-import { FISH_STEP, FISH_FIRST_USABLE, FISH_THRESHOLD, FishWeightBudget, FishError, FishRequestPool, fishDelay } from '@/lib/fish/shared';
+import { FISH_STEP, FISH_FIRST_USABLE, FISH_THRESHOLD, FISH_SCAN_SYMBOL_TIMEOUT_MS, FishWeightBudget, FishError, FishRequestPool, fishDelay, withFishRequestDeadline } from '@/lib/fish/shared';
 export { FISH_STEP, FISH_BARS, FISH_FIRST_USABLE, FISH_THRESHOLD, FishWeightBudget, FishError, fishDelay, validateFishBars } from '@/lib/fish/shared';
 export interface FishScanSettings {
   exclusions?: CaptureExclusions;
@@ -237,6 +237,8 @@ type ScanOptions = FishScanSettings & CaptureAdmissionOptions & {
   targetMarkets?: ReadonlySet<string>;
   windowPeakMarkets?: ReadonlySet<string>;
   saveSummary?: boolean;
+  /** 单币网络拉取超时上限（毫秒），默认 FISH_SCAN_SYMBOL_TIMEOUT_MS。 */
+  symbolTimeoutMs?: number;
   /** 捕捞中可改的交集 / 并集（2026-10-21「捕捞运行的过程中，我也可以灵活切换到并集」）：每判完一个币读一次当前值。 */
   combinationRef?: { current: FishCombination };
   /** 多重算法开扫时交出本轮逐币结论（Map 随扫描逐步填满），捕捞中切换组合时据此当场重排。 */
@@ -1055,14 +1057,21 @@ export class FishScanner {
                   if (cached.outcome==='hit'&&cached.signal) options.onSignal(placeFishSignal(cached.signal, place, plan.algorithmKey));
                   p.done++; publish(); await fishDelay(0, local.signal); continue;
                 }
-                const candles = btc && market.instrument === adapter.btc().instrument ? btc : adapter.candles(market,cut,local.signal,query);
-                const raw = await candles;
+                const symbolTimeoutMs = options.symbolTimeoutMs ?? FISH_SCAN_SYMBOL_TIMEOUT_MS;
+                const { raw, wick, source } = await withFishRequestDeadline(async symbolSignal => {
+                  const candles = btc && market.instrument === adapter.btc().instrument ? btc : adapter.candles(market,cut,symbolSignal,query);
+                  const fetchedRaw = await candles;
+                  if (symbolSignal.aborted) throw new DOMException('已取消', 'AbortError');
+                  validateFishBars(fetchedRaw,cut,plan.N,plan.step);
+                  stage='向下大插针检查';
+                  const fetchedWick=await checkFishDownwardWick(adapter,market,node,options.downwardWick,symbolSignal,{bars:fetchedRaw,step:plan.step});
+                  if (fetchedWick) return { raw: fetchedRaw, wick: fetchedWick, source: fetchedRaw };
+                  stage='主动成交（trades / history-trades / fills-history）';
+                  const fetchedSource=plan.usesTaker?await adapter.taker(market,fetchedRaw,symbolSignal,query):fetchedRaw;
+                  return { raw: fetchedRaw, wick: null, source: fetchedSource };
+                }, local.signal, symbolTimeoutMs);
                 if (local.signal.aborted) return;
-                validateFishBars(raw,cut,plan.N,plan.step);
-                stage='向下大插针检查';
-                const wick=await checkFishDownwardWick(adapter,market,node,options.downwardWick,local.signal,{bars:raw,step:plan.step});
                 if(wick){
-                  if(local.signal.aborted)return;
                   p.wickSkipped=(p.wickSkipped??0)+1;
                   roundRows.push({symbol:market.symbol,exchange,market:market.market,reading:NaN,outcome:'wick'});
                   const evidence:FishWickRejection={...wick,symbol:market.symbol,exchange,market:market.market,underlying:market.underlying,
@@ -1072,8 +1081,6 @@ export class FishScanner {
                   memberResults.set(memberKey,new Map([[0,member]]));reportResult(memberKey,member);
                   p.done++;publish();await fishDelay(0,local.signal);continue;
                 }
-                stage='主动成交（trades / history-trades / fills-history）';
-                const source=plan.usesTaker?await adapter.taker(market,raw,local.signal,query):raw;
                 const bars=source.map(b=>plan.compiled.usesBtc?({...b,refClose:btcClose.get(b.openTime)!}):b);
                 if(bars.length!==plan.N||bars.some(b=>(plan.compiled.usesAmounts&&(b.quoteVolume==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null)))||(plan.compiled.usesBtc&&!(b.refClose!>0))))throw new FishError('成交额或BTC读数不全','readings');
                 // 成交额门槛：截止前 1h / 12h / 24h USDT 成交额任一条不够的币跳过、不判定（成不了鱼）
@@ -1153,7 +1160,7 @@ export class FishScanner {
               if(local.signal.aborted)return;p.done++;publish();await fishDelay(0,local.signal);
             }
           };
-          await Promise.allSettled(Array.from({length:Math.min(3,markets.length)},worker));
+          await Promise.allSettled(Array.from({length:Math.min(6,markets.length)},worker));
           p.status=fatal?'aborted':local.signal.aborted?'cancelled':'complete';if(fatal)p.error=fatal;
         }catch(error){p.status=controller.signal.aborted?'cancelled':'aborted';if(!controller.signal.aborted)p.error=error instanceof Error?error.message:String(error);}
         finally{controller.signal.removeEventListener('abort',stop);p.current='';publish();}

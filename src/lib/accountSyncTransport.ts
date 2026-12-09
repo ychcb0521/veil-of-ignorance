@@ -23,8 +23,8 @@ export function runAccountSyncRequest<T extends SyncResponse>(
   const lane = options.instantMonitor ? instantMonitor
     : options.preference && (options.bytes ?? 0) <= SETTINGS_LANE_BYTES ? settings : background;
   const backoff = () => {
-    const base = options.instantMonitor ? 1000 : 3000;
-    const limit = options.instantMonitor ? 15_000 : 120_000;
+    const base = options.instantMonitor ? 1000 : options.preference ? 1500 : 3000;
+    const limit = options.instantMonitor ? 15_000 : options.preference ? 5_000 : 120_000;
     lane.nextStart = now() + Math.min(limit, base * 2 ** Math.min(lane.failures++, 6));
   };
   const bulk = (options.bytes ?? 0) > 16 * 1024;

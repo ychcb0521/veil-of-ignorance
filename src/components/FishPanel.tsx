@@ -149,6 +149,7 @@ export function FishPanel(p: FishPanelProps) {
     && (!!p.onJumpQuality || p.signals.some(signal => signal.id === source.id));
   const {settings: savedAccountSettings, save: saveAccountSettings, lookback, saveLookback, downwardWick, saveDownwardWick, turnover, saveTurnover}=useFishAccountSettings();
   const [savingParameters,setSavingParameters]=useState(false);
+  const [savedNotice,setSavedNotice]=useState<{owner:string;text:string}|null>(null);
   const [lookbackDraft, setLookbackDraft] = useState<{ value: string; units: number } | null>(null);
   const [intervalDraft, setIntervalDraft] = useState<string | null>(null);
   const [preferredUnits, setPreferredUnits] = useState<number>();
@@ -289,6 +290,8 @@ export function FishPanel(p: FishPanelProps) {
   const saveParameters = async () => {
     setSavingParameters(true);
     setSaveError('');
+    setSavedNotice(null);
+    let saveTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (multiple.error) throw new Error(multiple.error);
       if (!p.selection.exchanges.length) throw new Error('请至少选择一家交易所');
@@ -303,18 +306,26 @@ export function FishPanel(p: FishPanelProps) {
       const saveBlacklist = blacklistEditor.current?.prepareSave();
       if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
       const saveProfile = userId && prepareAccountSave(profile);
-      // A blacklist edit merges against the latest account list before we write the other preferences.
-      if (saveBlacklist) await saveBlacklist();
-      if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
-      const writes: Promise<void>[] = [];
-      if (wick) writes.push(saveDownwardWick(wick));
-      if (nextTurnover) writes.push(saveTurnover(nextTurnover));
-      if (exclusions) writes.push(saveCaptureExclusions(userId, exclusions));
-      if (opening?.owner === owner && userId) writes.push(persistFishAccountPreference(userId, FISH_CAPTURE_OPEN_KEY, opening.value));
-      if (saveProfile) writes.push(saveProfile());
-      const results = await Promise.allSettled(writes);
-      const failure = results.find(result => result.status === 'rejected');
-      if (failure?.status === 'rejected') throw failure.reason;
+      const runSave = async () => {
+        // A blacklist edit merges against the latest account list before we write the other preferences.
+        if (saveBlacklist) await saveBlacklist();
+        if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
+        const writes: Promise<void>[] = [];
+        if (wick) writes.push(saveDownwardWick(wick));
+        if (nextTurnover) writes.push(saveTurnover(nextTurnover));
+        if (exclusions) writes.push(saveCaptureExclusions(userId, exclusions));
+        if (opening?.owner === owner && userId) writes.push(persistFishAccountPreference(userId, FISH_CAPTURE_OPEN_KEY, opening.value));
+        if (saveProfile) writes.push(saveProfile());
+        const results = await Promise.allSettled(writes);
+        const failure = results.find(result => result.status === 'rejected');
+        if (failure?.status === 'rejected') throw failure.reason;
+      };
+      await Promise.race([
+        runSave(),
+        new Promise<never>((_resolve, reject) => {
+          saveTimer = setTimeout(() => reject(new Error('保存超时（超过 25 秒未收到云端确认），请检查网络后重试')), 25_000);
+        }),
+      ]);
       if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
       if (!userId) {
         const key = owner + FISH_ACCOUNT_SETTINGS_KEY;
@@ -327,9 +338,11 @@ export function FishPanel(p: FishPanelProps) {
       }
       if (exclusions) rememberSubmittedExclusions(owner);
       setEdited(current => current === edited ? {scope:draftScope, fields:{}} : current);
+      const stamp = formatUTC8(Date.now()).slice(11, 19);
+      setSavedNotice({ owner, text: userId ? `已保存并同步 · ${stamp}` : `已保存到本机 · ${stamp}` });
       toast.success(userId ? '捕捞设置已同步到账号' : '捕捞设置已保存到本机');
     } catch (cause) { setSaveError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setSavingParameters(false); }
+    finally { clearTimeout(saveTimer); setSavingParameters(false); }
   };
 
   const suggestionCompiled=useMemo(()=>{try{const definition=captureCardDefinition(firstCard,listedDef);if(!definition)return null;return compileFishPreference(definition,pref,pref.threshold.trim()?Number(pref.threshold):0);}catch{return null;}},[firstCard,listedDef,pref]);
@@ -566,6 +579,7 @@ export function FishPanel(p: FishPanelProps) {
           {savingParameters ? '保存中…' : '保存捕捞设置'}
         </button>
         {saveError && <p role="alert" className="text-destructive">{saveError}</p>}
+        {!savingParameters && !saveError && savedNotice?.owner === owner && <p role="status" className="font-medium text-emerald-600 dark:text-emerald-400" data-testid="fish-save-success">{savedNotice.text}</p>}
         {!savingParameters && pendingAlgorithmOwner === owner && <p role="status">上次提交的算法尚未确认，可再次保存当前卡片。{userId&&'确认前自动捕捞仍按账号里上次保存的设置运行；正在后台自动重试保存。'}</p>}
         {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
           snapshot={captureTemplate} apply={applyCaptureTemplate}/>}

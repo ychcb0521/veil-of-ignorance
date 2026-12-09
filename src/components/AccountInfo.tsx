@@ -2,6 +2,7 @@ import { Wallet, TrendingUp, AlertTriangle } from 'lucide-react';
 import { calcUnrealizedPnl } from '@/types/trading';
 import type { PositionsMap, PriceMap, TimeMode } from '@/contexts/TradingContext';
 import { useAuth } from '@/contexts/AuthContext';
+import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import { positionMaintenanceMarginUsd } from '@/lib/positionRiskModel';
 import { calcAvailableBalance } from '@/lib/availableBalance';
 
@@ -15,6 +16,9 @@ interface Props {
 
 export function AccountInfo({ balance, positionsMap, priceMap, timeMode = 'synced', activeSymbol }: Props) {
   const { profile } = useAuth();
+  const instant = useScreenedInstantPositions();
+  const instantPositions = instant?.positions ?? [];
+  const instantMargin = instantPositions.reduce((sum, p) => sum + (Number.isFinite(p.marginUsdt) ? p.marginUsdt : 0), 0);
   const initialCapital = profile?.initial_capital ?? 1_000_000;
 
   let totalPnl = 0;
@@ -51,9 +55,9 @@ export function AccountInfo({ balance, positionsMap, priceMap, timeMode = 'synce
 
   return (
     <div className="flex items-center gap-4 px-4 py-1.5 text-[11px] font-mono tabular-nums border-b border-border bg-card flex-wrap min-h-[28px]">
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0" title="时间机器回放模拟账户资产（与下方即时交易模拟仓位独立核算）">
         <Wallet className="w-3 h-3 text-primary shrink-0" />
-        <span className="text-muted-foreground whitespace-nowrap">总权益</span>
+        <span className="text-muted-foreground whitespace-nowrap">回放总权益</span>
         <span className="font-semibold text-foreground whitespace-nowrap">{equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
       </div>
       <div className="shrink-0 whitespace-nowrap">
@@ -97,6 +101,11 @@ export function AccountInfo({ balance, positionsMap, priceMap, timeMode = 'synce
           {totalReturn >= 0 ? '+' : ''}{totalReturnPct.toFixed(2)}%
         </span>
       </div>
+      {instantPositions.length > 0 && (
+        <div className="shrink-0 whitespace-nowrap rounded bg-primary/10 px-2 py-0.5 text-[10.5px] text-primary" data-testid="instant-paper-margin-summary" title="即时交易自动模拟持仓的独立保证金合计（不计入时间机器回放余额）">
+          即时模拟 {instantPositions.length} 仓 · 保证金 {instantMargin.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT
+        </div>
+      )}
       {symbolCount > 1 && (
         <div>
           <span className="text-muted-foreground">活跃合约 </span>

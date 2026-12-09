@@ -67,6 +67,7 @@ export function resolveLegExecutionMethods(
     || (record.action == null && Number.isFinite(record.closeTime) && record.closeTime > 0));
   return {
     open: leg.leg_role === 'mirror_tp' ? mirrorOpeningExecutionMethod()
+      : record?.entry_method === 'order' ? evidence.open
       : mainOpeningExecutionMethod(leg.leg_role) ?? manualExecutionFallback(evidence.open, hasOpening),
     // 镜像腿被强平（主力 + 镜像并成一个仓位后一起爆掉）：那不是镜像止盈的减仓，
     // 不套「60% = 自动 / 否则手动」的显示规则，直接用证据里的「强制平仓」——否则同一行角色标签是红色「爆仓」、

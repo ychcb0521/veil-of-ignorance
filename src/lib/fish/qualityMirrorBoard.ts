@@ -23,7 +23,9 @@ export function qualityMirrorBoard(campaign: TradeCampaign) {
   const entryPrice = finite(metrics?.entryPrice) ?? finite(opening?.entry_price) ?? finite(opening?.price);
   const initialNotional = finite(metrics?.initialNotional) ?? finite(campaign.initial_main_size_usdt);
   const additions=qualityAdditionFills(holding ?? {}),addition = additions[0];
-  const totalInvested = finite(metrics?.totalInvested) ?? initialNotional;
+  const marginBased = !!campaign.comparison?.instant;
+  const marginUsdt = marginBased ? finite(campaign.comparison?.instant?.marginUsdt) : null;
+  const totalInvested = marginBased && marginUsdt != null ? marginUsdt : finite(metrics?.totalInvested) ?? initialNotional;
   const returnPct = finite(metrics?.returnPct) ?? (campaign.closed_at && totalInvested && campaign.final_realized_pnl != null ? campaign.final_realized_pnl / totalInvested * 100 : null);
   const totalPnl = manual && campaign.closed_at ? campaign.final_realized_pnl
     : totalInvested != null && returnPct != null ? totalInvested * returnPct / 100 : null;
@@ -39,7 +41,7 @@ export function qualityMirrorBoard(campaign: TradeCampaign) {
   const remainingFraction = campaign.closed_at ? 0 : manual && held && totalQuantity ? held.quantity / totalQuantity : ledger&&totalQuantity?ledger.held/totalQuantity:addition && totalQuantity ? (totalQuantity - (quantity ?? 0)) / totalQuantity : 1 - soldFraction;
   const title = '镜像平衡减仓';
   const status = fill ? '已成交' : campaignHalfMirror(campaign)?.label ?? '待评估';
-  return { title, status, fill, marginBased: !!campaign.comparison?.instant, rule, entryPrice, initialNotional, totalInvested, addition, additions, gainPct, mirrorPnl, remainingPnl, totalPnl, returnPct, quantity,
+  return { title, status, fill, marginBased: marginBased && marginUsdt != null, marginUsdt, rule, entryPrice, initialNotional, totalInvested, addition, additions, gainPct, mirrorPnl, remainingPnl, totalPnl, returnPct, quantity,
     soldFraction, remainingFraction, closed: !!campaign.closed_at, valuedAt: campaign.comparison?.valuedAt,
     remainingText: manual ? fill ? campaign.closed_at ? '镜像成交后的余仓已按手动成交记录结算' : `余仓 ${mirrorPercentText(remainingFraction)}% · 手动接管` : '手动接管 · 无镜像成交' : fill ? campaign.closed_at ? soldFraction === 1 ? '全部币数已止盈' : addition?`原始余仓＋全部加仓共 ${+(ledger?.held??(totalQuantity??0)-(quantity??0)).toPrecision(8)} 币已全部卖出`:`余仓 ${mirrorPercentText(1-soldFraction)}% 已按原卖出条件卖出` : `余仓 ${mirrorPercentText(remainingFraction)}% 继续按原卖出条件运行` : campaign.closed_at ? '未触发镜像平衡减仓，按原卖出条件结束' : '尚未触发，原仓位继续运行' };
 }

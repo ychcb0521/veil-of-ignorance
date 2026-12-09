@@ -9,6 +9,8 @@ export const FISH_THRESHOLD = 0.3;
 export class FishError extends Error { constructor(message: string, readonly kind: 'gap' | 'readings' | 'failed' | 'banned' | 'history' | 'skipped', readonly detail?: { path?: string; status?: number }) { super(message); } }
 const check = (signal: AbortSignal) => { if (signal.aborted) throw new DOMException('已取消', 'AbortError'); };
 export const FISH_REQUEST_TIMEOUT_MS = 30_000;
+/** 批量捕捞单币总超时上限：避免偶发单币网络挂起拖垮整轮 500+ 币种扫描。 */
+export const FISH_SCAN_SYMBOL_TIMEOUT_MS = 12_000;
 /** 单次行情请求超时（与其它失败区分开：只有超时才自动重试）。 */
 export class FishTimeoutError extends FishError {}
 /**

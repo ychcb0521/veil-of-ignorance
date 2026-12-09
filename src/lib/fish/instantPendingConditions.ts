@@ -1,15 +1,20 @@
 import { instantOpeningNotional, instantPositionValuation, type InstantPositionFill } from './instantCampaign';
 import type { QualityGroup, QualityResult } from './quality';
 import { DBL5_MIRROR_MODE, type QualityMirrorFill } from './qualityMirror';
-import { boxStopLabel, boxStopRuleEntries, isBoxBreak, type BoxStopRule } from './qualityBoxStop';
+import { BOX_STOP_CHANNEL_LABELS, boxStopLabel, boxStopRuleEntries, isBoxBreak, type BoxStopRule } from './qualityBoxStop';
 import { isDbl5Sell } from './qualityDbl5Sell';
-import { mirrorHardStopActive } from './qualityMirrorHardStopStages';
-import { postMirrorProtectionAt } from './qualityPostMirrorProtection';
+import { mirrorHardStopActive, mirrorHardStopStageLabel, type MirrorHardStopStage } from './qualityMirrorHardStopStages';
+import { POST_MIRROR_PROTECTION_LABEL, POST_MIRROR_PROTECTION_VERSION, postMirrorProtectionAt } from './qualityPostMirrorProtection';
 import { routedQualityPlan } from './qualityPlanRouter';
 import { effectiveQualitySellPlan } from './qualitySellStages';
 import { activeHoldingVetoes, holdingVetoLabel } from './qualityVeto';
 import { isStaticDrawdownSell, staticDrawdownThresholdAt } from './qualityStaticDrawdownSell';
 import { SCREENED_MIRROR, SCREENED_STOP_PCT } from './screenedCda';
+
+export interface PaperStopCandidate {
+  label: string;
+  price: number;
+}
 
 export interface PaperCondition {
   key: string;
@@ -19,6 +24,8 @@ export interface PaperCondition {
   label: string;
   price: number;
   quantity: number;
+  /** All currently active stop candidates sorted from highest (tightest) to lowest, for transparent inspection. */
+  candidates?: PaperStopCandidate[];
 }
 
 const positive = (value: number) => Number.isFinite(value) && value > 0;
@@ -29,16 +36,20 @@ function currentStop(plan: QualityGroup | undefined, entry: number, buyAt: numbe
   const basis = result?.vetoPath?.entry ?? entry;
   const holdingPeak = entry * (1 + (result?.peakPct ?? 0) / 100);
   const peak = result?.vetoPath?.peak ?? holdingPeak;
+  const candidates: PaperStopCandidate[] = [];
   let best: { price: number; label: string } | undefined;
   function consider(price: number, label: string) {
-    if (positive(price) && (!best || price > best.price)) best = { price, label };
+    if (!positive(price)) return;
+    candidates.push({ price, label });
+    if (!best || price > best.price) best = { price, label };
   }
-  function considerBox(id: string, box: BoxStopRule) {
+  function considerBox(id: string, box: BoxStopRule, prefix: string, stageSuffix = '') {
     for (const { channel, enabled, rule } of boxStopRuleEntries(box)) {
       if (!enabled || rule.confirmation !== 'touch' || isBoxBreak(rule)) continue;
       const state = result?.boxStopStates?.[channel ? id + ':' + channel : id];
       if (state?.line != null && state.confirmedAt != null && state.confirmedAt <= at) {
-        consider(state.line, boxStopLabel(rule));
+        const channelPrefix = channel ? `${BOX_STOP_CHANNEL_LABELS[channel]}：` : '';
+        consider(state.line, `${prefix}${channelPrefix}${boxStopLabel(rule)}${stageSuffix}`);
       }
     }
   }
@@ -52,17 +63,25 @@ function currentStop(plan: QualityGroup | undefined, entry: number, buyAt: numbe
       consider(basis * (1 - pct / 100), `限制静态最大回撤 ≥ ${pct}%`);
     }
   } else if (isDbl5Sell(rule)) {
-    considerBox(after ? 'ordinary-box-sell-after' : 'ordinary-box-sell-before', rule.boxSell);
+    considerBox(after ? 'ordinary-box-sell-after' : 'ordinary-box-sell-before', rule.boxSell, '主卖出线 · ');
   }
+  const postMirrorAt = postMirrorProtectionAt(mirror);
   for (const veto of activeHoldingVetoes(plan.holdingVetoes)) {
     if (!mirrorHardStopActive(veto, mirror, at)) continue;
-    if (veto.kind === 'box-stop' && veto.boxStop) considerBox(veto.id, veto.boxStop);
+    if (veto.activation === POST_MIRROR_PROTECTION_VERSION && (postMirrorAt == null || at < postMirrorAt)) continue;
+    if (veto.kind === 'box-stop' && veto.boxStop) {
+      const stageSuffix = (veto.activation ? `（${POST_MIRROR_PROTECTION_LABEL}）` : '')
+        + (veto.mirrorStage ? `（${mirrorHardStopStageLabel(veto.mirrorStage as MirrorHardStopStage)}）` : '');
+      considerBox(veto.id, veto.boxStop, '硬性终止 · ', stageSuffix);
+    }
     if (veto.kind === 'static-drawdown' || veto.kind === 'dynamic-drawdown') {
       const anchor = veto.kind === 'static-drawdown' ? basis : peak;
       consider(anchor * (1 - veto.threshold / 100), holdingVetoLabel(veto));
     }
   }
-  return best;
+  if (!best) return undefined;
+  candidates.sort((a, b) => b.price - a.price);
+  return { ...best, candidates };
 }
 
 /** Display only. The holding monitor independently evaluates every enabled exit rule. */

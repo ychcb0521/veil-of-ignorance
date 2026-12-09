@@ -82,7 +82,7 @@ function SellEvidenceBody({ evidence, repair }: { evidence: NonNullable<TradeCam
         {evidence.mirrorFill ? '镜像已成交 · 首仓限制回撤已结束' : '仅在镜像平衡减仓成交前生效'}
       </span>}
       <span className="font-mono">{priceSeller ? STATIC_DRAWDOWN_SELL_LABEL : evidence.metric} {priceSeller ? '≥' : evidence.direction} {evidence.threshold}{priceSeller ? '%' : ''}</span>
-      {evidence.triggerCause && <b className="font-medium text-destructive">实际触发：{['mirror-take-profit','addition-support','sell-static-drawdown'].includes(evidence.triggerCause.kind)?'':'一票否决 · '}{evidence.triggerCause.kind === 'sell-static-drawdown' ? STATIC_DRAWDOWN_SELL_LABEL : holdingVetoName(evidence.triggerCause)} {evidence.triggerCause.direction} {evidence.triggerCause.threshold}{['indicator','addition-support'].includes(evidence.triggerCause.kind)?'':'%'}</b>}
+      {evidence.triggerCause && <b className="font-medium text-destructive">实际触发：{['mirror-take-profit','addition-support','sell-static-drawdown'].includes(evidence.triggerCause.kind)?'':'一票否决 · '}{evidence.triggerCause.kind === 'sell-static-drawdown' ? STATIC_DRAWDOWN_SELL_LABEL : holdingVetoName(evidence.triggerCause)} {evidence.triggerCause.direction} {evidence.triggerCause.threshold}{['static-drawdown','dynamic-drawdown','drop-1m','drop-5m','sell-static-drawdown'].includes(evidence.triggerCause.kind)?'%':''}</b>}
       {evidence.reading != null && <span className="font-mono">触发读数 {evidence.reading.toPrecision(9)}</span>}
       {evidence.confirmedAt != null && <span>达标确认时刻 {formatUTC8(evidence.confirmedAt)}</span>}
       {evidence.executedAt != null && <span>成交时刻 {formatUTC8(evidence.executedAt)}</span>}
@@ -116,9 +116,10 @@ export function AdditionSkipEvidence({ evidence: e, children }: { evidence: NonN
   }
   if(Number.isFinite(limit)&&fills.length>=limit)notes.push(`已加满 ${limit} 次（最多加仓次数），${formatUTC8(fills.at(-1)!.at)} 之后支撑线再上移也不加。`);
   if(end!=null)notes.push(`${formatUTC8(end)} 卖出全部持仓之后不再加仓。`);
+  const waitingForMirror = a.positionVersion !== HOLDING_LEDGER_ADDITION_VERSION && !!a.quantityMode && !e.mirrorFill;
   const from=e.additionSkipsFrom,start=e.mirrorFill?.at??e.confirmedAt;
-  if(from==null)notes.push('这笔结果是旧版本算出来的，当时没有逐次记录「支撑上移却没加仓」的原因（下面只有被否决的几次）；在持仓监测里从头重算即可补全。');
-  else if(start!=null&&from>start)notes.push(`${formatUTC8(from)} 之前的理由没有记录（旧结果续算）；从头重算可补全。`);
+  if(from==null && !waitingForMirror)notes.push('这笔结果是旧版本算出来的，当时没有逐次记录「支撑上移却没加仓」的原因（下面只有被否决的几次）；在持仓监测里从头重算即可补全。');
+  else if(from!=null&&start!=null&&from>start)notes.push(`${formatUTC8(from)} 之前的理由没有记录（旧结果续算）；从头重算可补全。`);
   return <aside className="mx-2 mb-2 space-y-1 rounded border border-border/70 bg-muted/20 px-2 py-2 text-[11px]" data-testid="quality-addition-skips">
     <b className="font-medium">未加仓理由 · {rows.length?`${rows.length} 次`:'没有逐次记录'}</b>
     {counts.size>0&&<p className="text-muted-foreground" data-testid="quality-addition-skip-counts">{[...counts].map(([k,n])=>`${k} ${n} 次`).join(' · ')}</p>}

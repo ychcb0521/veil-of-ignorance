@@ -404,7 +404,7 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
       bytes: approxBytes * 3,
       preference: monitor || options.preference,
       instantMonitor: monitor,
-      timeoutMs: monitor ? (retry ? 6_000 : 12_000) : undefined,
+      timeoutMs: monitor ? (retry ? 6_000 : 12_000) : options.preference ? (retry ? 8_000 : 12_000) : undefined,
       current,
     });
     if (!result) return;

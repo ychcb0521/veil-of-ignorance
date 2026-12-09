@@ -1,4 +1,5 @@
 import { campaignStatusFromRealizedPnl } from '@/lib/campaignRealizedPnl';
+import { formatUTC8 } from '@/lib/timeFormat';
 import type { TradeCampaign, TradeJournal, CampaignEvent } from '@/types/journal';
 import type { Position, TradeRecord } from '@/types/trading';
 import type { TradeSignal } from '@/lib/signalLibrary';
@@ -391,7 +392,7 @@ function buildTemplateInstantCampaignData(owner: string, position: InstantPositi
     title: source.symbol + ' · ' + monitor!.name,
     comparison: { ...comparison, section: 'instant', planLabel: monitor!.name, monitorTemplateId:monitor!.templateId,
       ...(comparison.holdingMetrics ? { holdingMetrics: { ...comparison.holdingMetrics, returnPct: result.status === 'closed' ? (result.pnl ?? 0) / marginUsdt * 100 : null } } : {}),
-      instant: { source, marginUsdt, metadata, sellEvidence: evidence.sell?.evidence, mirrorFill: result.mirrorFill, switches,
+      instant: { source, marginUsdt, metadata, sellEvidence: evidence.sell?.evidence, mirrorTakeProfit: monitor!.plan.mirrorTakeProfit, mirrorFill: result.mirrorFill, switches,
         drawdown: evidence.drawdown, staticDrawdown: evidence.staticDrawdown },
     } } };
 }
@@ -415,7 +416,7 @@ function buildDefaultInstantCampaignData(owner: string, position: InstantPositio
   const sellRule = withPriceRules ? FIRST_SELL_RULE + '，静态最大回撤 5% 止损，涨 2% 镜像平衡减仓 71.5%' : sell?.evidence ? FIRST_SELL_RULE : SELL_RULE;
   const reason = !sell ? null : sell.evidence ? screenedSellReason(sell) : `CDA 原始值 ${sell.value} < -10，5 分钟收盘确认`;
   const notes = [
-    `筛选鱼 · 信号 ${new Date(source.timeMs).toISOString()}`,
+    `筛选鱼 · 信号 ${formatUTC8(source.timeMs)} (UTC+8)`,
     ...(planLabel ? [`筛选方案 ${planLabel}`] : []),
     `模拟多单 · 保证金 ${marginUsdt} USDT · ${leverage} 倍杠杆 · 名义仓位 ${notional} USDT`,
     withPriceRules || sell?.evidence ? '买入取首次满足时点所在分钟开盘，CDA 与防守线按 5 分钟收盘价卖出，静态回撤按止损价或跳空开盘价卖出，手动卖出取最近已收盘的 1 分钟价格。盈亏沿用持仓监测模拟成交口径，费用、滑点和强平未纳入。'
@@ -476,12 +477,14 @@ function buildDefaultInstantCampaignData(owner: string, position: InstantPositio
     quantity: quantity * remaining, ...(mirror ? { positionId: positionRef } : {}), leverage, settlementMode: 'usdt', settlementAsset: 'USDT',
     pnl: mirror ? breakdown.remainingPnl : pnl, fee: 0, openFeeUsd: 0, openFeeRate: 0, closeFeeRate: 0, slippage: 0,
     openTime: buyAt, closeTime: sell.at, openedRealAt: buyAt, closedRealAt: sell.at, operationAt: recordedAt, exit_reason_text: reason ?? undefined,
+    entry_method: 'order', exit_method: sell.manual ? 'manual' : 'sl',
   } : undefined;
   const mirrorRecord: TradeRecord | undefined = mirror ? {
     id: mirrorId, symbol, side: 'LONG', type: 'LIMIT', action: 'CLOSE', entryPrice, positionId: positionRef ?? undefined,
     leverage, settlementMode: 'usdt', settlementAsset: 'USDT', fee: 0, openFeeUsd: 0, openFeeRate: 0, closeFeeRate: 0, slippage: 0,
     openTime: buyAt, openedRealAt: buyAt, operationAt: recordedAt, quantity: quantity * fraction, exitPrice: mirror.price,
     closeTime: mirror.at, closedRealAt: mirror.at, pnl: breakdown.mirrorPnl, exit_reason_text: '镜像止盈',
+    entry_method: 'order', exit_method: 'tp1',
   } : undefined;
   return withQualityMirrorLegs({
     campaign, legs: [leg], tradeRecords: [...(mirrorRecord ? [mirrorRecord] : []), ...(trade ? [trade] : [])], pendingOrders: [], reverseHedgeOrders: [], foreignLiveOrders: [], unfilledOrderIds: [],

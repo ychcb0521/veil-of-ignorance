@@ -1168,6 +1168,11 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
     setCounterfactualsRetrying(false);
   }, [id]);
 
+  const detailSearchRef = useRef(detailSearch);
+  detailSearchRef.current = detailSearch;
+  const navRef = useRef(nav);
+  navRef.current = nav;
+
   useEffect(() => {
     if (!id || !viewerUserId) {
       if (batchExport) reportBatchError(new Error('请先登录后再导出战役'));
@@ -1213,7 +1218,7 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
         const mutual = ownCampaign ? true : await hasMutualFollow(viewerUserId, full.campaign.user_id);
         if (!mutual) {
           if (batchExport) throw new Error('你已无权查看这场战役，无法导出');
-          nav(`/journal/campaigns${detailSearch}`);
+          navRef.current(`/journal/campaigns${detailSearchRef.current}`);
           return;
         }
         // 只读导出不走自愈读取：在把数据交给页面之前，先显式等到本场平仓价校正拉完（见 loadBatchExitCorrections）。
@@ -1266,7 +1271,7 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
       }
     })();
     return () => { cancelled = true; clearTimeout(timeout); controller.abort(); };
-  }, [monitorRecord, archiveBodyId, id, viewerUserId, nav, detailSearch, adoptUnfilledOrderIds, batchExport, reportBatchError, paperCampaign, loadAttempt]);
+  }, [monitorRecord, archiveBodyId, id, viewerUserId, adoptUnfilledOrderIds, batchExport, reportBatchError, paperCampaign, loadAttempt]);
 
   const campaignOwnerId = campaign?.user_id ?? null;
   const instantSummary = campaign?.comparison?.instant;
@@ -3041,14 +3046,14 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
                     <InstantOpenCampaignQuote key={campaign.id} source={instantSummary.source} position={instantOpen}/>
                   ) : (
                     <div className="space-y-1 font-mono">
-                      <p>模拟成交 {formatBeijingTime(campaign.closed_at)}</p>
+                      <p>信号/模拟成交时间 {formatBeijingTime(campaign.closed_at)} (UTC+8)</p>
                       {instantSummary.timing?.observedAt != null
-                        ? <p>操作时间 {formatBeijingTime(instantSummary.timing.observedAt)} · {formatInstantCampaignDelay(campaign.closed_at, instantSummary.timing.observedAt, '成交后')}</p>
+                        ? <p>程序确认时间 {formatBeijingTime(instantSummary.timing.observedAt)} · {formatInstantCampaignDelay(campaign.closed_at, instantSummary.timing.observedAt, '成交后')}</p>
                         : <p>这笔旧战役未记录程序确认平仓的实际时刻。</p>}
                       {instantSummary.timing?.marketThrough != null &&
                         <p>监测行情截止 {formatBeijingTime(instantSummary.timing.marketThrough)}（K 线时刻）</p>}
                       {instantSummary.timing?.archivedAt != null &&
-                        <p>本机归档 {formatBeijingTime(instantSummary.timing.archivedAt)} · {formatInstantCampaignDelay(campaign.closed_at, instantSummary.timing.archivedAt, '成交后')}</p>}
+                        <p>归档记录时间 {formatBeijingTime(instantSummary.timing.archivedAt)} · {formatInstantCampaignDelay(campaign.closed_at, instantSummary.timing.archivedAt, '成交后')}</p>}
                     </div>
                   )}
                 </div>}

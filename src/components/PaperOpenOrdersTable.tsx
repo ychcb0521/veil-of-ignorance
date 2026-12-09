@@ -32,7 +32,8 @@ function sameOrder(a: PendingOrder, b: PendingOrder) {
 export function PaperOpenOrdersTable({ tickets, conditions, onSelectSymbol }: {
   tickets: PaperOrder[]; conditions: PaperCondition[]; onSelectSymbol?: (symbol: string) => void;
 }) {
-  const [details,setDetails] = useState<PaperCondition>();
+  const [detailsKey,setDetailsKey] = useState<string>();
+  const details = detailsKey ? conditions.find(c => c.key === detailsKey) : undefined;
   const [selection,setSelection] = useState<{items: PaperOrder[]; edit: boolean}>();
   const [price,setPrice] = useState('');
   const [quantity,setQuantity] = useState('');
@@ -116,13 +117,23 @@ export function PaperOpenOrdersTable({ tickets, conditions, onSelectSymbol }: {
           <td>{o?.attachedTpPrice || o?.attachedSlPrice ? (o.attachedTpPrice || '--') + ' / ' + (o.attachedSlPrice || '--') : '--'}</td>
           <td>{o?.type === 'POST_ONLY' ? 'GTX' : limitPrice ? 'GTC' : '--'}</td>
           <td>{ticket ? <button disabled={busy} aria-label={'撤销挂单 '+symbol} title="撤销挂单" className="text-muted-foreground hover:text-foreground" onClick={()=>select([ticket])}><X size={15}/></button> :
-            <button onClick={()=>setDetails(condition)} className="text-muted-foreground hover:text-foreground">查看保护</button>}</td>
+            <button onClick={()=>setDetailsKey(condition?.key)} className="text-muted-foreground hover:text-foreground">查看保护</button>}</td>
         </tr>;
       }}/>
-    {details && <Dialog open onOpenChange={v=>{if (!v) setDetails(undefined);}}><DialogContent>
+    {details && <Dialog open onOpenChange={v=>{if (!v) setDetailsKey(undefined);}}><DialogContent>
       <DialogHeader><DialogTitle>{details.symbol} · {details.kind === 'stop' ? '模拟止损' : '模拟镜像止盈'}</DialogTitle><DialogDescription>{details.label}</DialogDescription></DialogHeader>
-      <div className="grid gap-2 text-sm"><p>触发价　{formatPrice(details.price,details.symbol)}</p>
-      <p>方向　平多</p><p>数量　{details.quantity.toLocaleString('en-US',{maximumFractionDigits:12})}</p></div>
+      <div className="grid gap-2 text-sm"><p>当前生效触发价　<span className="font-mono">{formatPrice(details.price,details.symbol)}</span></p>
+      <p>方向　平多</p><p>数量　{details.quantity.toLocaleString('en-US',{maximumFractionDigits:12})}</p>
+      {details.kind === 'stop' && details.candidates && details.candidates.length > 1 && <div className="mt-1 space-y-1 border-t border-border/60 pt-2 text-xs text-muted-foreground">
+        <p className="font-medium text-foreground">在效触价止损线（取最高价先触发）</p>
+        <ul className="space-y-1">
+          {details.candidates.map((item, idx) => <li key={`${idx}-${item.label}`} className="flex items-start justify-between gap-2">
+            <span className={idx === 0 ? 'font-medium text-foreground' : ''}>{idx === 0 ? '★ ' : ''}{item.label}</span>
+            <span className="shrink-0 font-mono">{formatPrice(item.price, details.symbol)}</span>
+          </li>)}
+        </ul>
+      </div>}
+      </div>
     </DialogContent></Dialog>}
     {selection && <Dialog open onOpenChange={v=>{if (!v && !locked.current) setSelection(undefined);}}><DialogContent>
       <DialogHeader><DialogTitle>{selection.edit ? '修改模拟委托' : '撤销模拟委托'}</DialogTitle>
