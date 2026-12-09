@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { subscribePersistedStateHydration, readPersistedStateRaw } from '@/lib/persistedStateStorage';
+import { hydrateSimState } from '@/lib/simStateSync';
 import { DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_KEY, sizeInstantEntry, type InstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { persistFishAccountPreference } from './useFishAccountSettings';
 
@@ -26,5 +27,12 @@ export function useInstantPositionSettings(owner?: string) {
     if (settings) sizeInstantEntry(settings);
     await persistFishAccountPreference(owner, FISH_INSTANT_POSITION_KEY, settings);
   };
-  return { ...parsed, save };
+  const refresh = useCallback(async () => {
+    if (!owner) return;
+    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(10_000)
+      : undefined;
+    await hydrateSimState(owner, [FISH_INSTANT_POSITION_KEY], signal).catch(() => undefined);
+  }, [owner]);
+  return { ...parsed, save, refresh };
 }

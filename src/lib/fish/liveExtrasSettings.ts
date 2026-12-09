@@ -1,9 +1,13 @@
+import { readPersistedStateRaw, writePersistedStateRaw } from '@/lib/persistedStateStorage';
+import { hydrateSimState, pushSimStateImmediately } from '@/lib/simStateSync';
+import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { readFishPreferences, writeFishPreference } from './fishPreferencesDb';
 import type { LiveAdditionVersion } from './usdtLiveAddition';
 import type { LiveEntryVersion } from './usdtLiveEntryV2';
 import type { NativeStopVersion } from './usdtNativeStop';
 
 export const LIVE_EXTRAS_VERSION = 'live-extras-v1' as const;
+export const FISH_LIVE_EXTRAS_KEY = 'fish-live-extras-templates.v1';
 const STORAGE_KEY_PREFIX = 'veil:live-extras-templates:v1:';
 
 export interface LiveExtrasConfig {
@@ -36,7 +40,10 @@ export interface LiveExtrasTemplate {
 
 export interface LiveExtrasStore {
   version: 1;
+  updatedAt?: number;
   activeTemplateId?: string;
+  /** 多端合并用删除墓碑（id -> deletedAt），向后兼容旧版页面对 templates 数组的读取。 */
+  deletedIds?: Record<string, number>;
   templates: LiveExtrasTemplate[];
 }
 
@@ -61,39 +68,105 @@ function keyFor(owner: string) {
 function normalizeStore(raw: unknown): LiveExtrasStore {
   if (!raw || typeof raw !== 'object') return emptyLiveExtrasStore();
   const obj = raw as Partial<LiveExtrasStore>;
+  const deletedIds: Record<string, number> = {};
+  if (obj.deletedIds && typeof obj.deletedIds === 'object') {
+    for (const [id, at] of Object.entries(obj.deletedIds)) {
+      if (typeof at === 'number' && Number.isFinite(at)) deletedIds[id] = at;
+    }
+  }
   const templates = Array.isArray(obj.templates)
     ? obj.templates.filter(
         (t): t is LiveExtrasTemplate =>
-          !!t && typeof t.id === 'string' && typeof t.name === 'string' && !!t.config && typeof t.config === 'object',
+          !!t && typeof t.id === 'string' && typeof t.name === 'string' && !!t.config && typeof t.config === 'object'
+          && !(deletedIds[t.id] != null && deletedIds[t.id] >= (t.savedAt ?? 0)),
       )
     : [];
   const activeTemplateId =
     typeof obj.activeTemplateId === 'string' && templates.some(t => t.id === obj.activeTemplateId)
       ? obj.activeTemplateId
       : undefined;
-  return { version: 1, activeTemplateId, templates };
+  const updatedAt = typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) ? obj.updatedAt : undefined;
+  return {
+    version: 1,
+    ...(updatedAt != null ? { updatedAt } : {}),
+    ...(Object.keys(deletedIds).length ? { deletedIds } : {}),
+    activeTemplateId,
+    templates,
+  };
+}
+
+/** 多端云端合并：按模板 id 取 savedAt 较新的一份，并尊重较新的删除墓碑。 */
+export function mergeLiveExtrasStores(localRaw: unknown, remoteRaw: unknown): LiveExtrasStore {
+  const local = normalizeStore(localRaw);
+  const remote = normalizeStore(remoteRaw);
+  const deletedIds: Record<string, number> = { ...(local.deletedIds ?? {}) };
+  for (const [id, at] of Object.entries(remote.deletedIds ?? {})) {
+    if (deletedIds[id] == null || at > deletedIds[id]) deletedIds[id] = at;
+  }
+  const byId = new Map<string, LiveExtrasTemplate>();
+  for (const tpl of [...local.templates, ...remote.templates]) {
+    if (deletedIds[tpl.id] != null && deletedIds[tpl.id] >= (tpl.savedAt ?? 0)) continue;
+    const prev = byId.get(tpl.id);
+    if (!prev || (tpl.savedAt ?? 0) >= (prev.savedAt ?? 0)) byId.set(tpl.id, tpl);
+  }
+  const templates = [...byId.values()].sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+  const localAt = local.updatedAt ?? Math.max(0, ...local.templates.map(t => t.savedAt ?? 0));
+  const remoteAt = remote.updatedAt ?? Math.max(0, ...remote.templates.map(t => t.savedAt ?? 0));
+  const preferredActive = remoteAt >= localAt ? remote.activeTemplateId ?? local.activeTemplateId : local.activeTemplateId ?? remote.activeTemplateId;
+  const activeTemplateId = preferredActive && templates.some(t => t.id === preferredActive) ? preferredActive : undefined;
+  return {
+    version: 1,
+    updatedAt: Math.max(localAt, remoteAt),
+    ...(Object.keys(deletedIds).length ? { deletedIds } : {}),
+    activeTemplateId,
+    templates,
+  };
+}
+
+export const activeLiveExtrasTemplates = (store: LiveExtrasStore): LiveExtrasTemplate[] => store.templates;
+
+function readPersistedStore(owner: string): LiveExtrasStore | undefined {
+  try {
+    const raw = readPersistedStateRaw(getUserPrefix(owner) + FISH_LIVE_EXTRAS_KEY);
+    if (raw) return normalizeStore(JSON.parse(raw));
+  } catch {
+    /* Ignore unreadable persisted copy. */
+  }
+  return undefined;
 }
 
 export async function readLiveExtrasStore(owner: string): Promise<LiveExtrasStore> {
+  // 主动拉一次云端最新模板，保证同账号多浏览器刷新或重新打开弹窗即时同步
+  try {
+    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(10_000)
+      : undefined;
+    await hydrateSimState(owner, [FISH_LIVE_EXTRAS_KEY], signal);
+  } catch {
+    /* Cloud sync is best-effort on read; fall back to local copies below. */
+  }
   const key = keyFor(owner);
+  let merged = readPersistedStore(owner) ?? emptyLiveExtrasStore();
   try {
     const [saved] = await readFishPreferences<LiveExtrasStore>([key]);
-    if (saved) return normalizeStore(saved);
+    if (saved) merged = mergeLiveExtrasStores(saved, merged);
   } catch {
     /* Fall back to localStorage below. */
   }
   try {
     const raw = localStorage.getItem(key);
-    if (raw) return normalizeStore(JSON.parse(raw));
+    if (raw) merged = mergeLiveExtrasStores(JSON.parse(raw), merged);
   } catch {
     /* Ignore unreadable local cache. */
   }
-  return emptyLiveExtrasStore();
+  return merged;
 }
 
-export async function saveLiveExtrasStore(owner: string, store: LiveExtrasStore): Promise<void> {
+export async function saveLiveExtrasStore(owner: string, store: LiveExtrasStore): Promise<{ synced: boolean }> {
   const key = keyFor(owner);
-  const normalized = normalizeStore(store);
+  const normalized = normalizeStore({ ...store, updatedAt: Date.now() });
+  const storageKey = getUserPrefix(owner) + FISH_LIVE_EXTRAS_KEY;
+  writePersistedStateRaw(storageKey, JSON.stringify(normalized));
   try {
     await writeFishPreference(key, normalized);
   } catch {
@@ -104,6 +177,11 @@ export async function saveLiveExtrasStore(owner: string, store: LiveExtrasStore)
   } catch {
     /* Ignore quota errors when IndexedDB already persisted it. */
   }
+  const synced = await pushSimStateImmediately(owner, FISH_LIVE_EXTRAS_KEY, normalized, {
+    preference: true,
+    waitForRetry: true,
+  }).catch(() => false);
+  return { synced };
 }
 
 export function upsertLiveExtrasTemplate(
@@ -125,16 +203,28 @@ export function upsertLiveExtrasTemplate(
   const templates = existing
     ? store.templates.map(t => (t.id === existing.id ? template : t))
     : [template, ...store.templates];
+  const deletedIds = store.deletedIds ? { ...store.deletedIds } : undefined;
+  if (deletedIds) delete deletedIds[template.id];
   return {
-    store: { version: 1, activeTemplateId: template.id, templates },
+    store: {
+      version: 1,
+      updatedAt: now,
+      ...(deletedIds && Object.keys(deletedIds).length ? { deletedIds } : {}),
+      activeTemplateId: template.id,
+      templates,
+    },
     template,
   };
 }
 
-export function deleteLiveExtrasTemplate(store: LiveExtrasStore, id: string): LiveExtrasStore {
+export function deleteLiveExtrasTemplate(store: LiveExtrasStore, id: string, now = Date.now()): LiveExtrasStore {
+  const removed = store.templates.find(t => t.id === id);
   const templates = store.templates.filter(t => t.id !== id);
+  const deletedAt = Math.max(now, (removed?.savedAt ?? 0) + 1);
   return {
     version: 1,
+    updatedAt: now,
+    deletedIds: { ...(store.deletedIds ?? {}), [id]: deletedAt },
     activeTemplateId: store.activeTemplateId === id ? undefined : store.activeTemplateId,
     templates,
   };

@@ -1,4 +1,5 @@
-import {FishQualityHardStopStagesEditor} from './FishQualityHardStopStagesEditor';
+import { FishQualityHardStopStagesEditor } from './FishQualityHardStopStagesEditor';
+import { FishQualityStopOverview } from './FishQualityStopOverview';
 import {FishHoldingImpulse1115Settings} from './FishHoldingImpulse1115Settings';
 import { useCampaignTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import type {QualityTemplateName} from '@/lib/fish/qualityTemplateNames';
@@ -53,7 +54,7 @@ export function FishQualityMonitorSettingsView({ plan, holdingOnly = false, show
     {/* 旧引擎方案的加仓按 10-31 原始参数显示：新版编辑器会把它换算成箱体，显示的就不是当时的规则了 */}
     {isSelectedL0(plan.payoffRiskVersion) && <p className="rounded border border-border/60 p-3">L0 选择 · {plan.payoffRiskVersion===L0_DBL5 ? 'DBL-5 线' : '限制静态最大回撤'}</p>}
     {savedOnly&&!plan.addition ? <p className="text-muted-foreground">原设置未记录加仓。</p> :
-      legacy ? <LegacyAdditionView plan={plan}/> : <FishQualityAdditionEditor positionExtra={plan.impulse1115Classification?<FishHoldingImpulse1115Settings compact value={plan.impulse1115Classification} readOnly/>:undefined} draft={addition} setDraft={ignore} vetoStages={vetoStages} setVetoStages={ignore}/>}
+      legacy ? <LegacyAdditionView plan={plan}/> : <FishQualityAdditionEditor positionExtra={plan.impulse1115Classification?<FishHoldingImpulse1115Settings compact value={plan.impulse1115Classification} readOnly/>:undefined} draft={addition} setDraft={ignore} vetoStages={vetoStages} setVetoStages={ignore} initialVetoes={planHoldingVetoDraft(plan.holdingVetoes)}/>}
     {plan.impulse1115Classification&&(legacy||savedOnly&&!plan.addition)&&<section className="rounded border border-border/60 p-3" data-testid="addition-timing">
       <h5 className="mb-2 font-medium">位置 · 已保存的分类显示设置</h5>
       <details><summary className="cursor-pointer text-muted-foreground">分类结果显示设置（本方案）</summary><FishHoldingImpulse1115Settings compact value={plan.impulse1115Classification} readOnly/></details>
@@ -62,6 +63,7 @@ export function FishQualityMonitorSettingsView({ plan, holdingOnly = false, show
       {savedOnly&&!plan.holdingVetoes?.length ? <p className="text-muted-foreground">无已保存的硬性终止条件。</p> :
         <FishQualityHardStopStagesEditor readOnly draft={planHoldingVetoDraft(plan.holdingVetoes)} setDraft={ignore}/>}
     </section>
+    <FishQualityStopOverview plan={plan}/>
     <section className="space-y-2 rounded-lg border border-border/60 p-3" data-testid="quality-plan-versions"><h4 className="text-xs font-medium">算法版本</h4>{savedOnly ? <SavedMonitorVersions plan={plan}/> : <PlanVersionList plan={plan}/>}</section>
   </div>;
 }

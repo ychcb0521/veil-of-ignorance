@@ -2,6 +2,7 @@ import { watchMonitorCatalogs } from '@/lib/fish/monitorCatalogSync';
 import { useUsdtExitAudit } from '@/hooks/useUsdtExitAudit';
 import { registerInstantHoldingCheck } from '@/lib/fish/instantAdmission';
 import {QualityTemplateNamesContext} from './QualityTemplateNamesContext';
+import {mergeQualityPlanTemplates} from '@/lib/fish/qualityPlanTemplates';
 import {qualityTemplateNames} from '@/lib/fish/qualityTemplateNames';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -148,7 +149,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   }, []);
   const activate = useCallback(() => setRequested(true), []);
   const location = useLocation();
-  const templates=state.study.planTemplates??state.templateCatalog;
+  const templates=useMemo(()=>mergeQualityPlanTemplates(state.study.planTemplates,state.templateCatalog),[state.study.planTemplates,state.templateCatalog]);
   const names=useMemo(()=>({owner,resolver:qualityTemplateNames({planTemplates:templates})}),[owner,templates]);
   return <FishQualityContext.Provider value={{ state: { ...state, requestStudyArchive: () => {activate();state.requestStudyArchive();}, requestScreeningArchive: screeningRequested?undefined:() => setScreeningRequested(true), instantPreferenceStatus:preferenceStatus, retryInstantPreferences:()=>setPreferenceAttempt(n=>n+1), automaticScreening, instantMonitor, instantPosition, cdaTracking: { ...cdaTracking, campaignIssue } }, sources, activate, enqueue: automaticScreening.enqueue, notify:{...notify,tradeMailIssue} }}>
     <QualityTemplateNamesContext.Provider value={names}><InstantPositionsContext.Provider value={{ positions, history, monitorResults: cdaTracking.monitorResults, mirrorFills: cdaTracking.mirrorFills, manualPositions: cdaTracking.manualPositions, usdtFollow, balanceCalibration, usdtLive: { ...usdtLive, management, exitAudit, simulatedAudit:cdaTracking.simulatedAudit }, manage: cdaTracking.managePosition, paperWatchdog }}><UsdtAdoptionHost follow={usdtFollow} management={management}>{children}</UsdtAdoptionHost></InstantPositionsContext.Provider></QualityTemplateNamesContext.Provider>

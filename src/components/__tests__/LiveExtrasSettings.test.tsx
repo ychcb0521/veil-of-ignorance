@@ -1,0 +1,227 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { LiveExtrasSettings } from '@/components/LiveExtrasSettings';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { instantMonitorTemplateIssue } from '@/lib/fish/instantMonitorSettings';
+import { makeDbl5Sell } from '@/lib/fish/qualityDbl5Sell';
+import { freezeQualityPlan, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
+import { LIVE_ADDITION_V2 } from '@/lib/fish/usdtLiveAddition';
+import { LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, LIVE_ENTRY_V5 } from '@/lib/fish/usdtLiveEntryV2';
+import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
+import { ACCOUNT_BREAKER_VERSION, isAccountBreakerTriggered } from '@/lib/fish/executorBreaker';
+import { activeLiveExtrasTemplates, defaultLiveExtrasConfig, deleteLiveExtrasTemplate, mergeLiveExtrasStores, upsertLiveExtrasTemplate } from '@/lib/fish/liveExtrasSettings';
+import { newQualityStudy } from '@/lib/fish/quality';
+import type { FishQualityState } from '@/hooks/useFishQuality';
+
+vi.mock('@/lib/fish/executorWatchdog', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/fish/executorWatchdog')>('@/lib/fish/executorWatchdog');
+  return { ...actual, readWatchdogCloud: vi.fn().mockResolvedValue(null) };
+});
+
+vi.mock('@/lib/simStateSync', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/simStateSync')>('@/lib/simStateSync');
+  return {
+    ...actual,
+    hydrateSimState: vi.fn().mockResolvedValue({ status: 'empty' }),
+    pushSimStateImmediately: vi.fn().mockResolvedValue(true),
+  };
+});
+
+function makeFrozenMonitorPlan(overrides?: {
+  liveEntryVersion?: typeof LIVE_ENTRY_V2 | typeof LIVE_ENTRY_V3 | typeof LIVE_ENTRY_V4 | typeof LIVE_ENTRY_V5;
+  nativeStopVersion?: typeof NATIVE_STOP_TIGHTEST_VERSION | typeof NATIVE_STOP_TEMPLATE_LINES_VERSION;
+  liveAdditionVersion?: typeof LIVE_ADDITION_V2;
+}) {
+  const sell = makeDbl5Sell('sell-dbl5-guard', 0.7, []);
+  return freezeQualityPlan({
+    id: 'plan-monitor-1',
+    label: '监测_20261208_B',
+    metric: sell.rule.metric,
+    snapshot: sell.snapshot,
+    rule: sell.rule,
+    ...overrides,
+  });
+}
+
+describe('LiveExtrasSettings 5 fixes', () => {
+  it('P0 #1: re-freezes working copy when applying liveEntryVersion/nativeStopVersion/liveAdditionVersion without version mismatch or mutating original plan', async () => {
+    const originalPlan = makeFrozenMonitorPlan({
+      liveEntryVersion: LIVE_ENTRY_V2,
+      nativeStopVersion: NATIVE_STOP_TEMPLATE_LINES_VERSION,
+    });
+    const beforeOriginal = JSON.stringify(originalPlan);
+    const savedChoices: unknown[] = [];
+
+    const saveMonitor = vi.fn(async choice => {
+      const issue = instantMonitorTemplateIssue(choice);
+      if (issue) throw new Error(issue);
+      savedChoices.push(choice);
+    });
+
+    const state = {
+      account: 'user-a',
+      study: newQualityStudy(),
+      ready: true,
+      running: false,
+      filterRunning: false,
+      instantMonitor: {
+        settings: {
+          version: 'instant-template-monitor-v1',
+          templateId: 'tpl-b',
+          name: '监测_20261208_B',
+          plan: originalPlan,
+        },
+        save: saveMonitor,
+      },
+    } as unknown as FishQualityState;
+
+    render(
+      <Dialog open>
+        <DialogContent>
+          <LiveExtrasSettings state={state} done={() => {}} />
+        </DialogContent>
+      </Dialog>,
+    );
+
+    // 切换首仓有效期 v2 -> v5，并勾选实盘加仓 v2
+    fireEvent.change(screen.getByLabelText('币安实盘首仓有效期'), { target: { value: LIVE_ENTRY_V5 } });
+    fireEvent.click(screen.getByLabelText('币安实盘加仓：完整执行（v2）'));
+    fireEvent.click(screen.getByRole('button', { name: '应用到当前实盘' }));
+
+    await waitFor(() => expect(saveMonitor).toHaveBeenCalledTimes(1));
+    const saved = savedChoices[0] as { plan: ReturnType<typeof makeFrozenMonitorPlan> };
+    expect(saved.plan.liveEntryVersion).toBe(LIVE_ENTRY_V5);
+    expect(saved.plan.liveAdditionVersion).toBe(LIVE_ADDITION_V2);
+    expect(planVersionChanges(saved.plan)).toEqual([]);
+    expect(instantMonitorTemplateIssue(saved as never)).toBeUndefined();
+    // 原模板对象 100% 未修改
+    expect(JSON.stringify(originalPlan)).toBe(beforeOriginal);
+  });
+
+  it('P0 #2: mergeLiveExtrasStores merges multi-browser templates and honors newer tombstones', () => {
+    const base = { version: 1 as const, templates: [] };
+    const { store: browserA, template: tplA } = upsertLiveExtrasTemplate(base, '实盘附加_20261209_A', defaultLiveExtrasConfig(), undefined, 1000);
+    const { store: browserB } = upsertLiveExtrasTemplate(base, '实盘附加_20261209_B', defaultLiveExtrasConfig(), undefined, 2000);
+
+    const merged = mergeLiveExtrasStores(browserA, browserB);
+    expect(activeLiveExtrasTemplates(merged).map(t => t.name)).toEqual(['实盘附加_20261209_B', '实盘附加_20261209_A']);
+
+    const deletedA = deleteLiveExtrasTemplate(merged, tplA.id, 3000);
+    const mergedAfterDelete = mergeLiveExtrasStores(browserA, deletedA);
+    expect(activeLiveExtrasTemplates(mergedAfterDelete).map(t => t.name)).toEqual(['实盘附加_20261209_B']);
+  });
+
+  it('P1 #3 & #4: limits selectable options to v2/v3 for liveEntryVersion and v3 for nativeStopVersion while keeping legacy saved values readable', () => {
+    const legacyPlan = makeFrozenMonitorPlan({
+      liveEntryVersion: LIVE_ENTRY_V4,
+      nativeStopVersion: NATIVE_STOP_TIGHTEST_VERSION,
+    });
+    const state = {
+      account: 'user-a',
+      study: newQualityStudy(),
+      ready: true,
+      running: false,
+      filterRunning: false,
+      instantMonitor: {
+        settings: {
+          version: 'instant-template-monitor-v1',
+          templateId: 'tpl-legacy',
+          name: '旧配置模板',
+          plan: legacyPlan,
+        },
+        save: vi.fn(),
+      },
+    } as unknown as FishQualityState;
+
+    render(
+      <Dialog open>
+        <DialogContent>
+          <LiveExtrasSettings state={state} done={() => {}} />
+        </DialogContent>
+      </Dialog>,
+    );
+
+    const entrySelect = screen.getByLabelText('币安实盘首仓有效期') as HTMLSelectElement;
+    expect(entrySelect.value).toBe(LIVE_ENTRY_V4);
+    const enabledEntryOptions = Array.from(entrySelect.options).filter(o => !o.disabled).map(o => o.value);
+    expect(enabledEntryOptions).toEqual([LIVE_ENTRY_V2, LIVE_ENTRY_V5]);
+
+    const stopSelect = screen.getByLabelText('币安实盘止损口径') as HTMLSelectElement;
+    expect(stopSelect.value).toBe(NATIVE_STOP_TIGHTEST_VERSION);
+    const enabledStopOptions = Array.from(stopSelect.options).filter(o => !o.disabled).map(o => o.value);
+    expect(enabledStopOptions).toEqual([NATIVE_STOP_TEMPLATE_LINES_VERSION]);
+  });
+
+  it('P2 #5: shows red triggered badge when drawdown reaches/exceeds threshold and green monitoring badge when healthy', () => {
+    expect(
+      isAccountBreakerTriggered({
+        version: ACCOUNT_BREAKER_VERSION,
+        enabled: true,
+        maxDrawdownPct: 10,
+        drawdownPct: -10.52,
+      }),
+    ).toBe(true);
+    expect(
+      isAccountBreakerTriggered({
+        version: ACCOUNT_BREAKER_VERSION,
+        enabled: true,
+        maxDrawdownPct: 10,
+        drawdownPct: -3.2,
+      }),
+    ).toBe(false);
+
+    const baseState = {
+      account: 'user-a',
+      study: newQualityStudy(),
+      ready: true,
+      running: false,
+      filterRunning: false,
+    } as unknown as FishQualityState;
+
+    const { rerender } = render(
+      <Dialog open>
+        <DialogContent>
+          <LiveExtrasSettings
+            state={baseState}
+            follow={{
+              connected: true,
+              owner: 'user-a',
+              accountBreaker: {
+                version: ACCOUNT_BREAKER_VERSION,
+                enabled: true,
+                maxDrawdownPct: 10,
+                drawdownPct: -2.1,
+              },
+            } as never}
+            done={() => {}}
+          />
+        </DialogContent>
+      </Dialog>,
+    );
+    expect(screen.getByTestId('live-extras-breaker-badge').textContent).toBe('熔断监控中');
+
+    rerender(
+      <Dialog open>
+        <DialogContent>
+          <LiveExtrasSettings
+            state={baseState}
+            follow={{
+              connected: true,
+              owner: 'user-a',
+              accountBreaker: {
+                version: ACCOUNT_BREAKER_VERSION,
+                enabled: true,
+                maxDrawdownPct: 10,
+                drawdownPct: -10.52,
+              },
+            } as never}
+            done={() => {}}
+          />
+        </DialogContent>
+      </Dialog>,
+    );
+    const badge = screen.getByTestId('live-extras-breaker-badge');
+    expect(badge.textContent).toBe('已触发熔断 · 暂停开仓');
+    expect(badge.className).toContain('bg-destructive');
+  });
+});

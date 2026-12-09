@@ -11,7 +11,7 @@ import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
 import { instantMonitorTemplateIssue, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
 import { assessUsdtLiveCompatibility } from '@/lib/fish/usdtLiveCompatibility';
-import { activeQualityPlanTemplates } from '@/lib/fish/qualityPlanTemplates';
+import { activeQualityPlanTemplates, mergeQualityPlanTemplates } from '@/lib/fish/qualityPlanTemplates';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
 import { FishPopoverContent } from './FishPopoverContent';
 import type { QualityGroup } from '@/lib/fish/quality';
@@ -50,7 +50,7 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const templates = activeQualityPlanTemplates({planTemplates:state.study.planTemplates ?? state.templateCatalog})
+  const templates = activeQualityPlanTemplates({planTemplates:mergeQualityPlanTemplates(state.study.planTemplates, state.templateCatalog)})
     .filter(template => template.entryHours == null && !template.plan.preEntryThreeStage && !template.plan.preEntryConditions);
   const template = templates.find(value => value.id === id);
   const choice = useMemo<InstantMonitorPlanChoice | undefined>(() => id === selected?.templateId && selected
@@ -162,7 +162,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
   const screeningIssue = state.preEntry?.automaticError || automatic?.attemptIssue;
   return <FishQualityModule title="即时交易" icon={Zap} testId="quality-instant-controls" defaultOpen subsection={<div className={fishRail + ' mt-2 space-y-1'}>
     {children}{follow && <FishUsdtPositions key={follow.owner} follow={follow} live={live}
-      monitorTemplates={activeQualityPlanTemplates({ planTemplates: state.study.planTemplates ?? state.templateCatalog })}/>}
+      monitorTemplates={activeQualityPlanTemplates({ planTemplates: mergeQualityPlanTemplates(state.study.planTemplates, state.templateCatalog) })}/>}
   </div>}
     summary={<FishQualityInfo label="即时交易说明">
       <p>捕捞信号按买前设置入选，入选后建立模拟持仓，最终平仓后归入交易战役的「即时交易」。</p>

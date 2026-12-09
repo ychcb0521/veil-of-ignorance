@@ -6,7 +6,7 @@ import { qualitySignalTime } from '@/lib/fish/qualityAdmissionTime';
 import type { QualitySourceRatings } from '@/lib/fish/qualitySourceRatings';
 import { signalDedupKey, type TradeSignal } from '@/lib/signalLibrary';
 import { formatUTC8 } from '@/lib/timeFormat';
-import { activeQualityPlanTemplates } from '@/lib/fish/qualityPlanTemplates';
+import { activeQualityPlanTemplates, mergeQualityPlanTemplates } from '@/lib/fish/qualityPlanTemplates';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
 import { InstantMonitorSwitchDialog, type InstantMonitorSwitchTarget } from './InstantMonitorSwitchDialog';
 
@@ -72,6 +72,6 @@ export function FishScreened({ state, library, ratings, onJump, canJump, onRate,
         if (row) onRate?.(row, value);
       }}/>
       {target && state && <InstantMonitorSwitchDialog target={target} close={() => setTarget(undefined)}
-        templates={activeQualityPlanTemplates({ planTemplates: state.study.planTemplates ?? state.templateCatalog })}/>}
+        templates={activeQualityPlanTemplates({ planTemplates: mergeQualityPlanTemplates(state.study.planTemplates, state.templateCatalog) })}/>}
     </>;
 }

@@ -1,5 +1,5 @@
 import { FishSettingsHelp } from './FishSettingsHelp';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { useInstantPositionSettings } from '@/hooks/useInstantPositionSettings';
 import { DEFAULT_INSTANT_POSITION, sizeInstantEntry, type InstantPositionSettings } from '@/lib/fish/instantPositionSettings';
@@ -16,6 +16,14 @@ function PositionEditor({ control, onApply }: { control: PositionControl; onAppl
   const [funds, setFunds] = useState(String(initial.availableUsdt));
   const [pct, setPct] = useState(String(initial.marginPct));
   const [leverage, setLeverage] = useState(String(initial.leverage));
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    if (dirtyRef.current) return;
+    const next = control.settings ?? DEFAULT_INSTANT_POSITION;
+    setFunds(String(next.availableUsdt));
+    setPct(String(next.marginPct));
+    setLeverage(String(next.leverage));
+  }, [control.settings]);
   const [saving, setSaving] = useState(false);
   const [applyToSimulation, setApplyToSimulation] = useState(false);
   const [notice, setNotice] = useState('');
@@ -29,6 +37,7 @@ function PositionEditor({ control, onApply }: { control: PositionControl; onAppl
       sizeInstantEntry(draft);
       setSaving(true);
       await control.save(draft);
+      dirtyRef.current = false;
       if (applyToSimulation && onApply) onApply(draft);
       setNotice(applyToSimulation && onApply ? '仓位设置已保存。当前模拟方案已填入，保存方案后生效。' : '仓位设置已保存，下次入选时生效。');
     } catch (cause) { setError(cause instanceof Error ? cause.message : '保存失败'); }
@@ -36,9 +45,9 @@ function PositionEditor({ control, onApply }: { control: PositionControl; onAppl
   };
   return <fieldset disabled={saving} className="mt-3 space-y-3">
     <div className="grid gap-3 sm:grid-cols-3">
-      <label>模拟可用资金（USDT）<input className={inputStyle} type="number" min="0" step="any" value={funds} onChange={e => { setFunds(e.target.value); setNotice(''); }}/></label>
-      <label>首仓保证金比例（%）<input className={inputStyle} type="number" min="0" max="100" step="any" value={pct} onChange={e => { setPct(e.target.value); setNotice(''); }}/></label>
-      <label>持仓杠杆（倍）<input className={inputStyle} type="number" min="1" max="125" step="1" value={leverage} onChange={e => { setLeverage(e.target.value); setNotice(''); }}/></label>
+      <label>模拟可用资金（USDT）<input className={inputStyle} type="number" min="0" step="any" value={funds} onChange={e => { dirtyRef.current = true; setFunds(e.target.value); setNotice(''); }}/></label>
+      <label>首仓保证金比例（%）<input className={inputStyle} type="number" min="0" max="100" step="any" value={pct} onChange={e => { dirtyRef.current = true; setPct(e.target.value); setNotice(''); }}/></label>
+      <label>持仓杠杆（倍）<input className={inputStyle} type="number" min="1" max="125" step="1" value={leverage} onChange={e => { dirtyRef.current = true; setLeverage(e.target.value); setNotice(''); }}/></label>
     </div>
     <div className="rounded-md bg-muted/50 p-3 tabular-nums">
       <div className="flex flex-wrap items-center gap-1"><p>币安已校准可用资金　{balance != null ? balance + ' USDT' : calibration?.issue || (instant?.usdtFollow?.connected ? '正在校准…' : '未连接')}</p>
@@ -62,6 +71,9 @@ function PositionEditor({ control, onApply }: { control: PositionControl; onAppl
 
 export function FishInstantPositionSettings({ control, onApply }: { control?: PositionControl; onApply?: (position: InstantPositionSettings) => void }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    void control?.refresh?.();
+  }, [control?.refresh]);
   if (!control) return null;
   return <section className="rounded-lg border p-3 text-sm">
     <label className="inline-flex items-center gap-2 font-medium"><input type="checkbox" checked={open} onChange={event => setOpen(event.target.checked)}/>仓位设置</label>

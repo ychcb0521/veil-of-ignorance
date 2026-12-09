@@ -22,6 +22,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { qualityPlanFromTemplate, qualityPlanTemplateSummary, type QualityPlanTemplate } from '@/lib/fish/qualityPlanTemplates';
 import { freezeSavedPlans,planVersionChanges } from '@/lib/fish/qualityPlanVersions';
 import { PlanVersionList } from '@/components/FishQualityPlanVersions';
+import { FishQualityStopOverview } from '@/components/FishQualityStopOverview';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
 import { makeQualitySellPlan, newQualitySellPlanId } from '@/lib/fish/qualitySellPlans';
 import {DBL5_SELL_LINES, isParallelDbl5Sell, dbl5SellChoice, dbl5SellChoiceLine, isDbl5SellLine} from '@/lib/fish/qualityDbl5Sell';
@@ -116,7 +117,7 @@ export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allow
         const { summary, versionChanged } = getTemplateDetails(t.plan);
         return <li key={t.id} className="group flex items-start gap-2 rounded px-2 py-1.5 hover:bg-muted/60" data-testid="plan-template-item">
         <div className="min-w-0 flex-1"><p className="truncate font-medium">{displayName(t)}</p><p className="truncate text-[10px] text-muted-foreground" title={summary}>{summary}</p><p className="text-[9.5px] text-muted-foreground/70 tabular-nums">保存于 {date(t.savedAt)} · <button type="button" className={`underline-offset-2 hover:underline ${versionChanged ? 'text-destructive' : 'text-primary/80'}`} aria-expanded={versionsOf === t.id} aria-label={`模板 ${displayName(t)} 的算法版本`} onClick={() => setVersionsOf(versionsOf === t.id ? '' : t.id)}>{versionChanged ? '版本已变' : '版本'} {versionsOf === t.id ? '▴' : '▾'}</button></p>
-          {versionsOf === t.id && <div className="mt-1.5 rounded border border-border/60 bg-background p-1.5">{displayName(t)!==t.name&&<p className="mb-1 text-muted-foreground">原名：{t.name}</p>}<PlanVersionList plan={t.plan}/></div>}</div>
+          {versionsOf === t.id && <div className="mt-1.5 space-y-2 rounded border border-border/60 bg-background p-1.5">{displayName(t)!==t.name&&<p className="mb-1 text-muted-foreground">原名：{t.name}</p>}<PlanVersionList plan={t.plan}/><FishQualityStopOverview plan={t.plan} compact/></div>}</div>
         <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={`导出模板 ${displayName(t)}`} title="下载完整模板 JSON（含冻结版本）" onClick={() => {
           const filename = safeExportFileName(displayName(t)) || '持仓监测模板';
           downloadTextFile(filename + '.json', serializeAccountBlob(t), 'application/json', false);
@@ -332,7 +333,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     const heading = label + (after ? ' 后段' : '');
     const fieldLabel = (name: string) => heading + (after ? '' : ' ') + name;
     return <>
-      <div className={`fish-plan-condition grid gap-1.5 ${priceStop ? 'grid-cols-[minmax(0,1fr)_3rem_minmax(9rem,max-content)]' : 'grid-cols-[minmax(0,1fr)_3rem_5rem]'}`}>
+      <div className={`fish-plan-condition grid gap-1.5 ${priceStop ? 'grid-cols-[minmax(0,1fr)_3rem_minmax(9rem,max-content)]' : boxSell ? 'grid-cols-[minmax(0,1fr)_3rem_minmax(10rem,max-content)]' : 'grid-cols-[minmax(0,1fr)_3rem_minmax(6rem,max-content)]'}`}>
         <div className="flex min-w-0 items-center gap-1">
           {select(choice, fieldLabel('指标'), next => set(next, next === STATIC_DRAWDOWN_SELL_CHOICE ? '>=' : priceStop || boxSell || dbl5SellChoiceLine(next) ? '<' : direction,
             next === STATIC_DRAWDOWN_SELL_CHOICE && !priceStop ? String(DEFAULT_STATIC_DRAWDOWN_SELL_PCT) : dbl5SellChoiceLine(next) ? boxSell ? threshold : '0' : (priceStop && next !== STATIC_DRAWDOWN_SELL_CHOICE || boxSell) ? '' : threshold))}
@@ -347,7 +348,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
           {priceStop ? <option value=">=">≥</option> : boxSell ? <option value="<">≤</option> : <><option value="<">&lt;</option><option value=">">&gt;</option></>}
         </select>
         <div className="flex min-w-0 items-center gap-1">
-          {(!bands || !priceStop) && <><input aria-label={fieldLabel(boxSell ? '冗余 ATR' : '门槛')} className={field + ' w-full'} type="number" step="any" min={priceStop || boxSell ? 0 : undefined}
+          {(!bands || !priceStop) && <><input aria-label={fieldLabel(boxSell ? '冗余 ATR' : '门槛')} className={field + ' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,threshold.length)}ch + 3.5rem)`,minWidth:'5.5rem'}} type="number" step="any" min={priceStop || boxSell ? 0 : undefined}
             max={priceStop ? 100 : undefined} placeholder={priceStop ? '填百分比' : '未设置'} value={threshold}
             onChange={event => set(choice, direction, event.target.value, time)}/>
           {priceStop && <span className="text-[10px]">%</span>}{boxSell && <span className="text-[10px] whitespace-nowrap">{isParallelDbl5Sell(dbl5SellChoiceLine(choice)) ? '防守线冗余 ATR' : '冗余 ATR'}</span>}</>}
@@ -370,9 +371,9 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     </>;
   };
   const parallelAtrField = (choice:string, value:string|undefined, update:(value:string)=>void) =>
-    isParallelDbl5Sell(dbl5SellChoiceLine(choice)) && <label className="flex items-center gap-2 text-[11px]">
+    isParallelDbl5Sell(dbl5SellChoiceLine(choice)) && <label className="flex flex-wrap items-center gap-2 text-[11px]">
       急拉线冗余 ATR
-      <input type="number" min={0} step="any" className={field+' w-24'} value={value ?? '0'} onChange={event=>update(event.target.value)}/>
+      <input type="number" min={0} step="any" className={field+' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,(value ?? '0').length)}ch + 3.5rem)`,minWidth:'6rem'}} value={value ?? '0'} onChange={event=>update(event.target.value)}/>
     </label>;
   return <><fieldset disabled={readOnly} className="contents"><section className="mb-3 space-y-2 border-b border-border/60 pb-3" data-testid={embedded ? "quality-branch-sell-plans-editor" : "quality-sell-plans-editor"}>
     <div className="flex items-center justify-between gap-2"><h4 className="text-xs font-medium">{renderHolding ? (purpose === 'entry' ? '① 筛选算法' : '① 组合算法') : `${action}算法`} <span className="text-muted-foreground" data-testid={embedded ? "branch-sell-plan-draft-count" : "sell-plan-draft-count"}>{drafts.length} 套</span></h4>
@@ -403,7 +404,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
       {sellerFields(`${action}算法 ${i+1}`, d.choice, d.direction, d.threshold, d.time, mainSnapshot,
         (choice, direction, threshold, time) => patch(d.id, { choice, direction, threshold, time, bands: choice === d.choice ? d.bands : undefined }), false, d.bands, bands => patch(d.id, {bands}))}
       {parallelAtrField(d.choice,d.impulseAtr,impulseAtr=>patch(d.id,{impulseAtr}))}
-      {d.combo && <div className="space-y-1.5 border-t border-border/40 pt-1.5"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">相对买入价上涨<input aria-label={`${action}算法 ` + (i + 1) + ' 切换涨幅'} type="number" step="any" className={field + ' w-20'} value={d.switchPct} onChange={e => patch(d.id, { switchPct: e.target.value })} />% 后切换为</label>
+      {d.combo && <div className="space-y-1.5 border-t border-border/40 pt-1.5"><label className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">相对买入价上涨<input aria-label={`${action}算法 ` + (i + 1) + ' 切换涨幅'} type="number" step="any" className={field + ' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,d.switchPct.length)}ch + 3.5rem)`,minWidth:'5.5rem'}} value={d.switchPct} onChange={e => patch(d.id, { switchPct: e.target.value })} />% 后切换为</label>
         {sellerFields(`${action}算法 ${i+1}`, d.afterChoice, d.afterDirection, d.afterThreshold, d.afterTime, afterSnapshot,
           (afterChoice, afterDirection, afterThreshold, afterTime) => patch(d.id, { afterChoice, afterDirection, afterThreshold, afterTime, afterBands: afterChoice === d.afterChoice ? d.afterBands : undefined }), true, d.afterBands, afterBands => patch(d.id, {afterBands}))}
         {parallelAtrField(d.afterChoice,d.afterImpulseAtr,afterImpulseAtr=>patch(d.id,{afterImpulseAtr}))}

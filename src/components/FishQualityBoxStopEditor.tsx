@@ -1,3 +1,4 @@
+import {useEffect,useState} from 'react';
 import {FishSettingsHelp} from './FishSettingsHelp';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { DBL5_PROFILES, DBL5_VARIANT_TIMEFRAMES, dbl5Defaults, DBL5_GUARD_DEFAULTS, DBL5_RETEST_GUARD_VERSION, dbl5GuardVersion, type Dbl5Config, type Dbl5VariantTimeframe } from '@/lib/dbl5m';
@@ -9,6 +10,30 @@ import {BOX_STOP_REFERENCE_LABELS,type BoxStopReferenceKind} from '@/lib/fish/qu
 import {DBL5_GUARD_PLUS_CONFIGURABLE_K_VERSION,DBL5_GUARD_PLUS_PARAMS} from '@/lib/dbl5GuardPlus';
 import { BOX_STOP_GUARD_REGIMES, boxStopChannelSettings, selectBoxStopChannels, BOX_STOP_CHANNEL_LABELS, type BoxStopChannel, boxStopAlgorithmLabel, isBoxBreak, isBoxSecondBreak, isBoxSecondBreakExitOnly, selectBoxStopGuardRegime, selectBoxStopTimeframe, selectBoxStopReference, clearBoxStopReference, type BoxStopRule } from '@/lib/fish/qualityBoxStop';
 const field='h-8 min-w-0 max-w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
+function BoxNumberInput({label,value,onValue,min=0,max,step='any',caption=label,disabled,prefix}:{
+  label:string;value:number;onValue:(n:number)=>void;min?:number;max?:number;step?:string;caption?:string;disabled:boolean;prefix:string;
+}){
+  const format=(n:number)=>Number.isFinite(n)?String(n):'';
+  const [text,setText]=useState(()=>format(value));
+  useEffect(()=>{
+    setText(prev=>{
+      const trimmed=prev.trim();
+      if(!Number.isFinite(value))return trimmed===''?prev:'';
+      if(trimmed!==''&&Number(trimmed)===value)return prev;
+      return String(value);
+    });
+  },[value]);
+  return <label className="inline-flex min-w-0 flex-wrap items-center gap-2 text-xs">{caption}<input
+    disabled={disabled} aria-label={prefix+label}
+    className={field+' shrink-0 font-mono text-[13px] tabular-nums'}
+    style={{width:`calc(${Math.max(4,text.length)}ch + 4.5rem)`,minWidth:'7rem',flexShrink:0}}
+    type="number" min={min} max={max} step={step} value={text}
+    onChange={e=>{
+      const next=e.target.value;
+      setText(next);
+      onValue(next.trim()?Number(next):NaN);
+    }}/></label>;
+}
 type BoxStopEditorProps={rule:BoxStopRule;onChange:(rule:BoxStopRule)=>void;disabled:boolean;prefix:string;definitions:readonly DeepDigFeatureDef[];entry?:boolean;admission?:boolean;vetoOnly?:boolean;afterMirror?:boolean};
 export function FishQualityBoxStopEditor(props:BoxStopEditorProps) {
   const {rule,onChange,disabled,prefix,definitions,admission,afterMirror}=props;
@@ -63,7 +88,7 @@ function FishQualityBoxStopSingleEditor({rule,onChange,disabled,prefix,definitio
   };
   const onAlgorithmChange=(e:React.ChangeEvent<HTMLSelectElement>)=>selectAlgorithm(e.target.value as Parameters<typeof selectAlgorithm>[0]);
   const dbl=(key:keyof Dbl5Config,value:number)=>putStructure({definition:{...def,DBL5_config:{...def.DBL5_config,[key]:value}}});
-  const number=(label:string,value:number,onValue:(n:number)=>void,min=0,max?:number,step='any',caption=label)=><label className="inline-flex min-w-0 flex-wrap items-center gap-2 text-xs">{caption}<input disabled={disabled} aria-label={prefix+label} className={field+' shrink-0 font-mono text-[13px] tabular-nums'} style={{width:`calc(${Math.max(4,String(Number.isFinite(value)?value:'').length)}ch + 4.5rem)`,minWidth:'7rem',flexShrink:0}} type="number" min={min} max={max} step={step} value={Number.isFinite(value)?value:''} onChange={e=>onValue(e.target.value.trim()?Number(e.target.value):NaN)}/></label>;
+  const number=(label:string,value:number,onValue:(n:number)=>void,min=0,max?:number,step='any',caption=label)=><BoxNumberInput label={label} value={value} onValue={onValue} min={min} max={max} step={step} caption={caption} disabled={disabled} prefix={prefix}/>;
   const executionDescription=rule.reference?`只使用原生已收盘5分钟参考，K＝所选参考线－此处额外冗余，按报价步长向下取整。急拉线-0取原生起涨低点线；急拉线-1115取含原生ATR冗余的急拉参考；组合版沿用原生有效参考的取高规则。1115使用防守线v1基线。尚无有效参考时等待；已建立的K在线断开或到期后继续保护，新线按所选K更新方式处理。加仓位置和此处硬性终止各自设置、分别保存。`:vetoOnly?`从本次${entry?'筛选起点':'持仓开始'}累计已收盘 ${periodLabel}结构的原生防守线红叉。首次断裂后，${entry?'本轮持续不入选':'启用本条件的加仓轮次／分支持续否决'}；防守线重建、暂停恢复${entry?'及重筛':''}均不解除。起点之前的预热事件不计入，影线触碰与缺失线不当作断裂。此条件本身不触发平仓。`:exitOnly?`从${afterMirror?'本次镜像平衡减仓成交后':'本次持仓开始'}，只累计已收盘 ${periodLabel}结构的独立防守线红叉。第一次确认后只保留计数，本条件不停加仓；加仓仍须满足原有条件与各项否决。第二次独立红叉确认后，按下一分钟开盘价全仓卖出。${afterMirror?'启动前事件':'买入前预热事件'}不计数；持续跌在线下不重复计数。防守线重建不清零，暂停续算保留计数；其他止损、减仓和普通卖出继续生效。`:secondBreak?`从${afterMirror?'本次镜像平衡减仓成交后':'本次持仓开始'}，只累计已收盘 ${periodLabel}结构的独立防守线红叉。第一次确认后，本笔持仓的主分支、备选分支及后续各轮均停止加仓，防守线重建也不解锁。第二次独立红叉确认后，按下一分钟开盘价全仓卖出。${afterMirror?'启动前事件':'买入前预热事件'}不计数；持续跌在线下不重复计数。暂停续算保留计数；其他止损、减仓和普通卖出继续生效。`:admission?`使用已收盘的 ${periodLabel}箱体和防守线，只记录新线事件；断裂本身不构成准入。`:entry?(eventMode?`筛选起点后的已收盘 ${periodLabel}结构确认原生红叉时，该分钟不入选。`:`使用已收盘的 ${periodLabel}结构计算 K。触及 K 或达到所选收盘确认条件时，该分钟不入选。`):alternate?(eventMode?`使用已收盘的 ${periodLabel} K 线，按原防守线规则确认红叉。确认后按下一分钟开盘价模拟卖出。`:`使用已收盘的 ${periodLabel} K 线建立止损线，额外冗余使用 ${periodLabel} ATR(14)。选择触价时按分钟行情执行，选择收盘确认时按下一分钟开盘价执行。`):eventMode?'只认持仓后已收盘 5 分钟结构的原生防守线断裂事件。上涨期 1 根收盘严格低于防守线确认；震荡期按细节设置的连续根数确认。影线触碰、尚无支撑或数据缺失不当作红叉。与图表使用相同参数和历史时才能逐点对齐。与其他一票否决、加仓 K 各自独立，任一条件先触发都会先卖出；不改变加仓定量。':'只读已收盘 5 分钟结构，K＝所选基准−冗余；额外 ATR 沿用盘面 ATR(14)。尚无有效线时等待；已有 K 在结构失效后继续保护。K 改变后重新累计收盘确认根数。触价模式开盘越线按开盘价，否则按 K 模拟卖出全部持仓；收盘确认按下一分钟开盘价。独立于加仓 K，不改变加仓定量。';
   const nativeDetails=<div className="mt-3 flex min-w-0 flex-wrap gap-x-4 gap-y-3">
       {s.algorithm==='dbl5'?<>
@@ -76,7 +101,7 @@ function FishQualityBoxStopSingleEditor({rule,onChange,disabled,prefix,definitio
     <label className="inline-flex min-w-0 flex-wrap items-center gap-2">算法 <select aria-label={prefix+'算法'} className={field} disabled={!!rule.reference} title={rule.reference?'急拉线固定使用原生5分钟':undefined} value={algorithmValue} onChange={onAlgorithmChange}>{algorithmOptions}{!admission&&!eventMode&&<option value="sbs5m">SBS-5M 台阶箱体</option>}</select></label>
     <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">{timeframe}</span>
     {!admission&&!eventMode&&!rule.reference&&<label className="inline-flex min-w-0 flex-wrap items-center gap-2">K 基准 <select aria-label={prefix+'K基准'} className={field} value={s.kSource==='guard'?'guard':s.kBasis} onChange={e=>chooseBasis(e.target.value)}><option value="support">当前已确认箱底</option>{s.algorithm==='dbl5'?<option value="guard">{algorithmLabel} 防守线</option>:<option value="invalidation">SBS 算法失效线</option>}</select></label>}
-    {!admission&&!eventMode&&s.algorithm==='dbl5'&&s.kSource==='guard'&&!rule.reference&&<label className="inline-flex flex-wrap items-center gap-2">线型 <select aria-label={prefix+'防守线类型'} className={field} value={rule.guardRegime??'both'} onChange={e=>onChange(selectBoxStopGuardRegime(rule,e.target.value as keyof typeof BOX_STOP_GUARD_REGIMES))}>{Object.entries(BOX_STOP_GUARD_REGIMES).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
+    {!admission&&!eventMode&&s.algorithm==='dbl5'&&s.kSource==='guard'&&!rule.reference&&<label className="inline-flex flex-wrap items-center gap-2">线型 <select aria-label={prefix+'防守线类型'} className={field} value={rule.guardRegime??'both'} onChange={e=>onChange(selectBoxStopGuardRegime(rule,e.target.value as keyof typeof BOX_STOP_GUARD_REGIMES))}>{Object.entries(BOX_STOP_GUARD_REGIMES).map(([value,label])=><option key={value} value={value}>{value==='trend'?`${label}（仅上涨态）`:label}</option>)}</select></label>}
     {s.algorithm==='dbl5'&&s.kSource==='guard'&&!rule.reference&&<Dbl5GuardVersionSelect label={prefix+'防守线版本'} value={guardVersion} onChange={version=>put({structure:selectStructureGuardVersion(s,version)})}/>}
     {(admission||eventMode)&&<span className="text-[11px] text-muted-foreground">{admission?'新线事件准入':vetoOnly?(entry?'首次断裂后本轮不入选':'首次断裂后停止加仓'):exitOnly?'首次观察 · 二次退出':secondBreak?'首次停加仓 · 二次退出':'红叉确认后退出'}</span>}
     <FishSettingsHelp label={prefix+'参考线说明'}>

@@ -101,4 +101,30 @@ describe('live-entry-v3 / v4 rules', () => {
     expect(liveEntryVersionOf({ router: { structure: v3, attack: v3 } } as QualityGroup)).toBe(LIVE_ENTRY_V3);
     expect(liveEntryVersionOf({ router: { structure: v3, attack: v4 } } as QualityGroup)).toBeUndefined();
   });
+
+  it('supports live-entry-v5 (300s from capture with +2.5% price cap) without changing v1/v2/v3/v4', async () => {
+    const { liveEntryDeadline, liveEntryPriceAllows, LIVE_ENTRY_V5 } = await import('../usdtLiveEntry');
+    const { liveEntryVersionOf } = await import('../usdtLiveEntryV2');
+    const base = { admittedAt: 400_000, notional: 100, leverage: 5 };
+    const entry = { version: 2 as const, capturedAt: 100_000, confirmedAt: 400_000, templateId: 't', notional: 100, leverage: 5 };
+
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, entryWindow: LIVE_ENTRY_V5 } })).toBe(true);
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, capturedAt: 99_999, entryWindow: LIVE_ENTRY_V5 } })).toBe(false);
+    expect(validUsdtLiveEntry({ ...base, liveEntry: { ...entry, entryWindow: LIVE_ENTRY_V5, entryVersion: LIVE_ENTRY_V2 } })).toBe(false);
+
+    expect(liveEntryDeadline({ capturedAt: 0, confirmedAt: 50_000, entryWindow: LIVE_ENTRY_V5 })).toBe(300_000);
+    const v5 = { capturedAt: 0, entryWindow: LIVE_ENTRY_V5 };
+    // 全程（含第 0ms、60s、300s）均检查卖一价 <= 模拟盘入场价 * 1.025
+    expect(liveEntryPriceAllows(v5, 0, 4.10, 4)).toBe(true);
+    expect(liveEntryPriceAllows(v5, 0, 4.1001, 4)).toBe(false);
+    expect(liveEntryPriceAllows(v5, 60_000, 4.10, 4)).toBe(true);
+    expect(liveEntryPriceAllows(v5, 60_000, 4.11, 4)).toBe(false);
+    expect(liveEntryPriceAllows(v5, 300_000, 3.8, 4)).toBe(true);
+
+    const planBase = makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE, '>=', 3, []);
+    const after = qualityPlanVersions({ ...planBase, liveEntryVersion: LIVE_ENTRY_V5 });
+    expect(after.find(e => e.key === 'live-entry')).toMatchObject({ version: LIVE_ENTRY_V5, part: '币安实盘' });
+    expect(freezeQualityPlan({ ...planBase, liveEntryVersion: LIVE_ENTRY_V5 }).frozenVersions?.some(e => e.key === 'live-entry' && e.version === LIVE_ENTRY_V5)).toBe(true);
+    expect(liveEntryVersionOf({ liveEntryVersion: LIVE_ENTRY_V5 } as QualityGroup)).toBe(LIVE_ENTRY_V5);
+  });
 });

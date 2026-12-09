@@ -7,7 +7,7 @@ import type { FishCdaTracking, ScreenedFishAdmission } from '@/hooks/useFishCdaT
 import type { QualityGroup, QualityResult } from './quality';
 import { INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue } from './instantMonitorSettings';
 import { isLegacyQualityPlan } from './qualityLegacyEngine';
-import { legacyLiveEntryVersion, liveEntryConfirmationValidFor, LIVE_ENTRY_V3, LIVE_ENTRY_V4, validUsdtLiveEntry, type UsdtLiveEntry } from './usdtLiveEntry';
+import { legacyLiveEntryVersion, liveEntryConfirmationValidFor, LIVE_ENTRY_V3, LIVE_ENTRY_V4, LIVE_ENTRY_V5, validUsdtLiveEntry, type UsdtLiveEntry } from './usdtLiveEntry';
 import { liveEntryVersionOf } from './usdtLiveEntryV2';
 import type { UsdtFrozenMonitor } from './usdtFrozenMonitor';
 
@@ -121,7 +121,7 @@ function followCampaign({ record, round }: ScreenedFishAdmission, tracking: Fish
   const admittedAt = confirmedAt ?? record.updatedAt;
   const entryVersion = liveEntryVersionOf(frozen?.plan);
   const legacyEntry = legacyLiveEntryVersion(entryVersion);
-  const entryWindow = entryVersion === LIVE_ENTRY_V3 || entryVersion === LIVE_ENTRY_V4 ? entryVersion : undefined;
+  const entryWindow = entryVersion === LIVE_ENTRY_V3 || entryVersion === LIVE_ENTRY_V4 || entryVersion === LIVE_ENTRY_V5 ? entryVersion : undefined;
   const mayOpen = !capture || capture.at === round.liveCapturedAt && typeof capture.page === 'string' && capture.page.length > 0
     && confirmedAt !== undefined && input.buyAt <= confirmedAt && liveEntryConfirmationValidFor(capture.at, confirmedAt, entryVersion);
   let liveEntry: UsdtLiveEntry | undefined;

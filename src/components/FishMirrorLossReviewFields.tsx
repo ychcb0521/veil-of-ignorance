@@ -9,8 +9,10 @@ export function FishMirrorLossReviewFields({draft,label,onChange}:{draft:Holding
  const signed=draft.lossThreshold?.version===MIRROR_PNL_THRESHOLD_VERSION;
  const loss=signed?raw:signedMirrorPnl(-Number(raw));
  const unit=draft.lossThreshold?.unit??'percent',suffix=unit==='percent'?'%':'USDT';
- const lossText=loss.trim()&&Number.isFinite(Number(loss))
-  ? `整笔盈亏 ${!signed&&Number(loss)<0?'≤':'<'} ${signedMirrorPnl(Number(loss))}${suffix}` : '盈亏门槛待填写';
+ const numericLoss=loss.trim()&&Number.isFinite(Number(loss))?Number(loss):NaN;
+ const positiveProgressCheck=signed&&Number.isFinite(numericLoss)&&numericLoss>0;
+ const lossText=Number.isFinite(numericLoss)
+  ? `整笔盈亏 ${!signed&&numericLoss<0?'≤':'<'} ${signedMirrorPnl(numericLoss)}${suffix}` : '盈亏门槛待填写';
  return <div className="w-full space-y-2 pt-1" data-testid="mirror-review-simple-settings">
   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
    <label className="space-y-1 text-[10px] text-muted-foreground"><span className="block">开始检查</span><span className="flex items-center gap-1 text-foreground">
@@ -28,6 +30,7 @@ export function FishMirrorLossReviewFields({draft,label,onChange}:{draft:Holding
     <input aria-label={label+'盈亏门槛'} type="text" inputMode="decimal" className={field} style={width(loss)} value={signed && Number(loss)>0 && !loss.startsWith('+') ? '+'+loss : loss} onChange={e=>onChange({saved:undefined,lossThreshold:{version:MIRROR_PNL_THRESHOLD_VERSION,unit,value:e.target.value}})}/><span data-testid="mirror-review-loss-unit">{suffix}</span>
    </label></div>
   </div>
+  {positiveProgressCheck&&<p className="rounded border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-[10.5px] font-medium text-amber-800 dark:text-amber-200" data-testid="mirror-review-positive-progress-note">正收益进度考核：未镜像且浮盈低于 +{numericLoss}{suffix} 即市价清仓（并非亏损到 {numericLoss}{suffix} 才平）</p>}
   <p className="text-[10px] leading-relaxed text-foreground" data-testid="mirror-review-rule-summary">未完成镜像止盈时，{interval.trim()?`从持仓 ${start||'…'} 小时开始，每 ${interval} 小时判断`:`持仓 ${start||'…'} 小时后只检查一次`}；{lossText}时，全余仓市价平仓。</p>
   <p className="text-[10px] text-muted-foreground">{interval.trim()&&"检查至持仓 12 小时；"}已镜像后结束本项，未触发则继续按原规则持有。</p>
  </div>;

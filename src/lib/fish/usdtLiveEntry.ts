@@ -38,9 +38,16 @@ export function liveEntryConfirmationValid(capturedAt: number, confirmedAt: numb
  */
 export const LIVE_ENTRY_V3 = 'live-entry-v3' as const;
 export const LIVE_ENTRY_V4 = 'live-entry-v4' as const;
-export type LiveEntryVersion = typeof LIVE_ENTRY_V2 | typeof LIVE_ENTRY_V3 | typeof LIVE_ENTRY_V4;
-export type LiveEntryWindow = typeof LIVE_ENTRY_V3 | typeof LIVE_ENTRY_V4;
-export const LIVE_ENTRY_VERSIONS: readonly LiveEntryVersion[] = [LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4];
+/**
+ * 【用户要求】2026-12-09 新增 live-entry-v5（捕到起 300 秒 · 限价上限 +2.5%），v1/v2/v3/v4 原样保留。
+ * 首次捕到至入选确认须在 300 秒内，首仓有效期从首次捕到起算 300 秒；全程卖一价须不高于模拟盘入场价 +2.5%
+ * （更便宜照买），超过 +2.5% 不追高，在有效期内继续等待。旧执行端不认 entryWindow 时按更严的 v1（120 秒）处理。
+ */
+export const LIVE_ENTRY_V5 = 'live-entry-v5' as const;
+export const LIVE_ENTRY_V5_PRICE_PCT = 2.5;
+export type LiveEntryVersion = typeof LIVE_ENTRY_V2 | typeof LIVE_ENTRY_V3 | typeof LIVE_ENTRY_V4 | typeof LIVE_ENTRY_V5;
+export type LiveEntryWindow = typeof LIVE_ENTRY_V3 | typeof LIVE_ENTRY_V4 | typeof LIVE_ENTRY_V5;
+export const LIVE_ENTRY_VERSIONS: readonly LiveEntryVersion[] = [LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, LIVE_ENTRY_V5];
 
 export interface LiveEntryRule {
   /** Window starts at confirmation instead of capture. */
@@ -60,6 +67,7 @@ const LIVE_ENTRY_RULES: Record<'v1' | LiveEntryVersion, LiveEntryRule> = {
   [LIVE_ENTRY_V3]: { fromConfirm: false, windowMs: 300_000, maxConfirmMs: 300_000 },
   [LIVE_ENTRY_V4]: { fromConfirm: true, windowMs: 300_000, maxConfirmMs: 30 * 60_000, lateAfterMs: 300_000, latePct: 3,
     maxFromCaptureMs: 30 * 60_000 },
+  [LIVE_ENTRY_V5]: { fromConfirm: false, windowMs: 300_000, maxConfirmMs: 300_000, lateAfterMs: 0, latePct: LIVE_ENTRY_V5_PRICE_PCT },
 };
 /** Rule for a plan-level version (undefined = v1). */
 export const liveEntryRule = (version?: LiveEntryVersion): LiveEntryRule => LIVE_ENTRY_RULES[version ?? 'v1'];
@@ -87,7 +95,7 @@ export const liveEntryOpen = (entry: Parameters<typeof liveEntryDeadline>[0], no
 /** Whether the ask still allows a late first entry; true when the entry is not late under its rule. */
 export function liveEntryPriceAllows(entry: Pick<UsdtLiveEntry, 'capturedAt' | 'entryVersion' | 'entryWindow'>, now: number, ask: number, entryPrice: number | undefined) {
   const rule = liveEntryRuleOf(entry);
-  if (rule.lateAfterMs === undefined || now - entry.capturedAt <= rule.lateAfterMs) return true;
+  if (rule.lateAfterMs === undefined || (rule.lateAfterMs > 0 && now - entry.capturedAt <= rule.lateAfterMs)) return true;
   return lateEntryPriceValid(ask, entryPrice, rule.latePct);
 }
 
@@ -124,7 +132,8 @@ export function validUsdtLiveEntry(campaign: LiveEntryCandidate): campaign is Li
   const entry = campaign.liveEntry;
   return !!entry && (entry.version === 1 || entry.version === 2) && Number.isSafeInteger(entry.capturedAt) && entry.capturedAt > 0
     && (entry.entryVersion === undefined || entry.entryVersion === LIVE_ENTRY_V2 && entry.confirmedAt !== undefined)
-    && (entry.entryWindow === undefined || entry.entryWindow === LIVE_ENTRY_V3 && entry.entryVersion === undefined
+    && (entry.entryWindow === undefined
+      || (entry.entryWindow === LIVE_ENTRY_V3 || entry.entryWindow === LIVE_ENTRY_V5) && entry.entryVersion === undefined
       || entry.entryWindow === LIVE_ENTRY_V4 && entry.entryVersion === LIVE_ENTRY_V2)
     && (entry.confirmedAt === undefined || entry.confirmedAt === campaign.admittedAt
       && liveEntryConfirmationValidFor(entry.capturedAt, entry.confirmedAt, effectiveLiveEntryVersion(entry)))

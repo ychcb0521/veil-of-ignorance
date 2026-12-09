@@ -11,6 +11,20 @@ export interface AccountBreakerStatus extends AccountBreakerSettings {
   error?: string;
 }
 
+export function isAccountBreakerTriggered(status?: AccountBreakerStatus): boolean {
+  if (!status) return false;
+  if (status.tripped) return true;
+  if (!status.enabled) return false;
+  if (status.maxLossUsdt != null && status.lossUsdt != null && Number.isFinite(status.lossUsdt) && status.lossUsdt >= status.maxLossUsdt) {
+    return true;
+  }
+  if (status.maxDrawdownPct != null && status.drawdownPct != null && Number.isFinite(status.drawdownPct)) {
+    // 兼容正数回撤（如 10.52 >= 10）或负数回撤（如 -10.52 绝对值 >= 10）
+    if (Math.abs(status.drawdownPct) >= status.maxDrawdownPct && status.drawdownPct !== 0) return true;
+  }
+  return false;
+}
+
 /** Parse the page's threshold inputs. Blank means "not used"; at least one is needed to switch on. */
 export function accountBreakerSettings(enabled: boolean, loss: string, drawdown: string): AccountBreakerSettings {
   const read = (text: string, max: number, label: string) => {

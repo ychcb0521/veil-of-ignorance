@@ -28,6 +28,7 @@ import { ACCOUNT_BLOB_PREFIX } from '@/lib/accountBlobSync';
 import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_TEMPLATES_KEY } from '@/lib/fish/accountSettings';
 import { FISH_INSTANT_POSITION_KEY } from '@/lib/fish/instantPositionSettings';
 import { FISH_INSTANT_MONITOR_KEY } from '@/lib/fish/instantMonitorSettings';
+import { FISH_LIVE_EXTRAS_KEY, mergeLiveExtrasStores } from '@/lib/fish/liveExtrasSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY } from '@/lib/fish/downwardWick';
@@ -66,6 +67,7 @@ const UNION_MERGE_KEYS: Record<string, (local: unknown, remote: unknown, adoptLe
   quality_plan_templates_v1: mergeQualityPlanCatalogValues,
   quality_sell_plans_v1: mergeQualityPlanCatalogValues,
   [FISH_CAPTURE_TEMPLATES_KEY]: mergeQualityPlanCatalogValues,
+  [FISH_LIVE_EXTRAS_KEY]: mergeLiveExtrasStores,
   // 并集之后再修剪：本机修掉的老节点不能借远端的副本一次次长回来。
   [REPLAY_TIMELINES_STORAGE_KEY]: (local, remote) =>
     pruneReplayTimelineRegistry(mergeReplayTimelineRegistries(local, remote), { now: Date.now() }),

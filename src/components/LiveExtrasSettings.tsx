@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
-import { accountBreakerSettings } from '@/lib/fish/executorBreaker';
+import { accountBreakerSettings, isAccountBreakerTriggered } from '@/lib/fish/executorBreaker';
 import {
   newWatchdogToken,
   readWatchdogCloud,
@@ -12,6 +12,7 @@ import {
   type ExecutorWatchdogCloud,
 } from '@/lib/fish/executorWatchdog';
 import {
+  activeLiveExtrasTemplates,
   defaultLiveExtrasConfig,
   deleteLiveExtrasTemplate,
   emptyLiveExtrasStore,
@@ -22,8 +23,9 @@ import {
   type LiveExtrasStore,
 } from '@/lib/fish/liveExtrasSettings';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
+import { freezeQualityPlan, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
 import { LIVE_ADDITION_V2 } from '@/lib/fish/usdtLiveAddition';
-import { isLiveEntryVersion, LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4 } from '@/lib/fish/usdtLiveEntryV2';
+import { isLiveEntryVersion, LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, LIVE_ENTRY_V5 } from '@/lib/fish/usdtLiveEntryV2';
 import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
 import { formatUTC8 } from '@/lib/timeFormat';
 import { FishConditionSettings } from './FishConditionSettings';
@@ -36,6 +38,11 @@ const sectionClass = 'space-y-2.5 rounded-lg border border-border/60 p-3 text-xs
 const fieldClass = 'h-7 min-w-0 rounded-md border border-border bg-background px-2 text-xs outline-none focus-visible:border-ring';
 const rulePillClass = 'inline-flex items-center gap-1 rounded-md bg-muted/60 px-2 py-0.5 text-[10.5px] text-muted-foreground';
 const stateText = { ok: '正常', down: '已报失联', fault: '已报异常' } as const;
+
+const timeoutSignal = (ms: number) =>
+  typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(ms)
+    : new AbortController().signal;
 
 const fmtTime = (at?: number | string | null) =>
   at ? formatUTC8(typeof at === 'string' ? Date.parse(at) : at).slice(5, 19) : '无';
@@ -127,7 +134,7 @@ export function LiveExtrasSettings({
       if (!alive) return;
       setStore(loaded);
       if (loaded.activeTemplateId) {
-        const active = loaded.templates.find(t => t.id === loaded.activeTemplateId);
+        const active = activeLiveExtrasTemplates(loaded).find(t => t.id === loaded.activeTemplateId);
         if (active) {
           setSelectedId(active.id);
           setTemplateName(active.name);
@@ -139,11 +146,13 @@ export function LiveExtrasSettings({
     };
   }, [owner]);
 
+  const visibleTemplates = activeLiveExtrasTemplates(store);
+
   const chooseTemplate = (id: string) => {
     setSelectedId(id);
     setError('');
     setNotice('');
-    const tpl = store.templates.find(t => t.id === id);
+    const tpl = visibleTemplates.find(t => t.id === id);
     if (!tpl) {
       setTemplateName('');
       return;
@@ -163,15 +172,16 @@ export function LiveExtrasSettings({
     try {
       const { store: next, template } = upsertLiveExtrasTemplate(
         store,
-        templateName || (overwrite ? store.templates.find(t => t.id === selectedId)?.name ?? '' : ''),
+        templateName || (overwrite ? visibleTemplates.find(t => t.id === selectedId)?.name ?? '' : ''),
         draft,
         overwrite ? selectedId : undefined,
       );
-      await saveLiveExtrasStore(owner, next);
+      const { synced } = await saveLiveExtrasStore(owner, next);
       setStore(next);
       setSelectedId(template.id);
       setTemplateName(template.name);
-      setNotice(overwrite ? `已更新模板「${template.name}」。` : `已保存为新模板「${template.name}」。`);
+      const syncHint = synced ? '（已同步云端）' : '（已存本机，联网后自动同步云端）';
+      setNotice((overwrite ? `已更新模板「${template.name}」` : `已保存为新模板「${template.name}」`) + syncHint);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '模板保存失败');
     }
@@ -179,13 +189,13 @@ export function LiveExtrasSettings({
 
   const removeTemplate = async () => {
     if (!owner || !selectedId) return;
-    const removed = store.templates.find(t => t.id === selectedId);
+    const removed = visibleTemplates.find(t => t.id === selectedId);
     const next = deleteLiveExtrasTemplate(store, selectedId);
-    await saveLiveExtrasStore(owner, next);
+    const { synced } = await saveLiveExtrasStore(owner, next);
     setStore(next);
     setSelectedId('');
     setTemplateName('');
-    setNotice(removed ? `已删除模板「${removed.name}」。` : '已删除模板。');
+    setNotice((removed ? `已删除模板「${removed.name}」` : '已删除模板') + (synced ? '（已同步云端）。' : '。'));
   };
 
   const resetBreaker = async () => {
@@ -194,7 +204,7 @@ export function LiveExtrasSettings({
     setError('');
     setNotice('');
     try {
-      await follow.configureBreaker({ reset: true }, AbortSignal.timeout(30_000));
+      await follow.configureBreaker({ reset: true }, timeoutSignal(30_000));
       setNotice('已解除账户熔断。');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '解除熔断失败');
@@ -208,7 +218,7 @@ export function LiveExtrasSettings({
     setBusy(true);
     setError('');
     setNotice('');
-    const signal = AbortSignal.timeout(30_000);
+    const signal = timeoutSignal(30_000);
     const applied: string[] = [];
     try {
       // 1. 账户熔断
@@ -237,12 +247,22 @@ export function LiveExtrasSettings({
           || draft.nativeStopVersion !== currentPlan.nativeStopVersion
           || draft.liveAdditionVersion !== currentPlan.liveAdditionVersion;
         if (planChanged) {
-          const nextPlan = {
-            ...currentPlan,
-            liveEntryVersion: draft.liveEntryVersion,
-            nativeStopVersion: draft.nativeStopVersion,
-            liveAdditionVersion: draft.liveAdditionVersion,
-          };
+          if (currentPlan.frozenVersions?.length && planVersionChanges(currentPlan).length) {
+            throw Error('当前持仓监测工作副本的算法版本已与代码不一致，请先在「买后设置」重新选择模板');
+          }
+          const {
+            frozenVersions: _previousVersions,
+            liveEntryVersion: _prevEntry,
+            nativeStopVersion: _prevStop,
+            liveAdditionVersion: _prevAdd,
+            ...planBase
+          } = structuredClone(currentPlan);
+          const nextPlan = freezeQualityPlan({
+            ...planBase,
+            ...(draft.liveEntryVersion ? { liveEntryVersion: draft.liveEntryVersion } : {}),
+            ...(draft.nativeStopVersion ? { nativeStopVersion: draft.nativeStopVersion } : {}),
+            ...(draft.liveAdditionVersion ? { liveAdditionVersion: draft.liveAdditionVersion } : {}),
+          });
           await monitor.save({
             id: monitor.settings.templateId,
             name: monitor.settings.name,
@@ -325,7 +345,7 @@ export function LiveExtrasSettings({
                 disabled={busy}
               >
                 <option value="">当前实盘配置（未套用模板）</option>
-                {store.templates.map(tpl => (
+                {visibleTemplates.map(tpl => (
                   <option key={tpl.id} value={tpl.id}>
                     {tpl.name}
                   </option>
@@ -384,19 +404,23 @@ export function LiveExtrasSettings({
               <h4 className="font-medium">① 账户与全局风控</h4>
               <span className="text-[10px] text-muted-foreground">开仓前 / 全天候</span>
             </div>
-            {breaker && (
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                  breaker.tripped
-                    ? 'bg-destructive/15 text-destructive'
-                    : breaker.enabled
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-muted text-muted-foreground'
-                }`}
-              >
-                {breaker.tripped ? '已熔断' : breaker.enabled ? '熔断已开启' : '熔断未开启'}
-              </span>
-            )}
+            {breaker && (() => {
+              const triggered = isAccountBreakerTriggered(breaker);
+              return (
+                <span
+                  data-testid="live-extras-breaker-badge"
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                    triggered
+                      ? 'bg-destructive text-destructive-foreground'
+                      : breaker.enabled
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-muted text-muted-foreground'
+                  }`}
+                >
+                  {triggered ? '已触发熔断 · 暂停开仓' : breaker.enabled ? '熔断监控中' : '熔断未开启'}
+                </span>
+              );
+            })()}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -514,10 +538,17 @@ export function LiveExtrasSettings({
                 }
                 disabled={busy}
               >
-                <option value="">捕到起 120 秒（原口径）</option>
+                {!draft.liveEntryVersion && (
+                  <option value="" disabled>捕到起 120 秒（原口径 · 已保存旧配置）</option>
+                )}
                 <option value={LIVE_ENTRY_V2}>入选起 120 秒（v2，超时限价 +1%）</option>
-                <option value={LIVE_ENTRY_V3}>捕到起 300 秒（v3）</option>
-                <option value={LIVE_ENTRY_V4}>入选起 300 秒（v4，满 300s 限价 +3%）</option>
+                {draft.liveEntryVersion === LIVE_ENTRY_V3 && (
+                  <option value={LIVE_ENTRY_V3} disabled>捕到起 300 秒（v3 · 已保存旧配置）</option>
+                )}
+                {draft.liveEntryVersion === LIVE_ENTRY_V4 && (
+                  <option value={LIVE_ENTRY_V4} disabled>入选起 300 秒（v4，满 300s 限价 +3% · 已保存旧配置）</option>
+                )}
+                <option value={LIVE_ENTRY_V5}>捕到起 300 秒（v5，限价上限 +2.5%）</option>
               </select>
             </label>
             <FishSettingsHelp label="实盘首仓说明">
@@ -569,8 +600,12 @@ export function LiveExtrasSettings({
                 }
                 disabled={busy}
               >
-                <option value="">原口径（按阶段单一参照）</option>
-                <option value={NATIVE_STOP_TIGHTEST_VERSION}>取最小损失参照（v2，含加仓保本底线）</option>
+                {!draft.nativeStopVersion && (
+                  <option value="" disabled>原口径（按阶段单一参照 · 已保存旧配置）</option>
+                )}
+                {draft.nativeStopVersion === NATIVE_STOP_TIGHTEST_VERSION && (
+                  <option value={NATIVE_STOP_TIGHTEST_VERSION} disabled>取最小损失参照（v2，含加仓保本底线 · 已保存旧配置）</option>
+                )}
                 <option value={NATIVE_STOP_TEMPLATE_LINES_VERSION}>取模板卖出线（v3，保本线不作止损）</option>
               </select>
             </label>
