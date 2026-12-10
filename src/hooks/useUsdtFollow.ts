@@ -49,6 +49,7 @@ async function readPairing(owner: string) {
   } catch { return { token: undefined, verified: false }; }
 }
 interface FollowState {
+  pooledLiveEntry?:1;
   connected: boolean;
   paused: boolean;
   startedAt: number;
@@ -249,6 +250,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           if(row.liveOnly && ['ignored','closed'].includes(row.state) && !forgotten.has(row.id)){
             forgotten.add(row.id);void forgetLiveOnly(owner,row.id).catch(()=>forgotten.delete(row.id));
           }
+          if(row.seatExpiredSource)window.dispatchEvent(new CustomEvent('veil-live-seat-expired',{detail:{owner,source:row.seatExpiredSource}}));
           const source=row.seatFullSource;
           if(!source) savedFull.delete(row.id);
           if(!source || savedFull.has(row.id) || writingFull.has(row.id)) continue;

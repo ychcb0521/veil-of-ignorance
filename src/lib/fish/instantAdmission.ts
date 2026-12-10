@@ -5,12 +5,13 @@ import type { PreEntryRecord, PreEntryRound } from './preEntryMonitor';
 import { seatSymbol } from './instantSeat';
 import { notifyFull,seatRequest } from './instantSeatCloud';
 
+const executorChecks=new Set<string>();
 const liveChecks = new Map<string, (symbol: string) => boolean>();
-export function registerInstantHoldingCheck(owner: string, check: (symbol: string) => boolean) {
-  liveChecks.set(owner, check);
-  return () => { if (liveChecks.get(owner) === check) liveChecks.delete(owner); };
+export function registerInstantHoldingCheck(owner: string, check: (symbol: string) => boolean, executorVerifies=false) {
+  liveChecks.set(owner, check);if(executorVerifies)executorChecks.add(owner);else executorChecks.delete(owner);
+  return () => { if (liveChecks.get(owner) === check){liveChecks.delete(owner);executorChecks.delete(owner);} };
 }
-export const liveSymbolOccupied=(owner:string,symbol:string)=>!!liveChecks.get(owner)?.(symbol);
+export const liveSymbolOccupied=(owner:string,symbol:string)=>!executorChecks.has(owner) && !!liveChecks.get(owner)?.(symbol);
 export async function paperSeatSeed(owner:string) {
   const [open,pending]=await Promise.all([readOpenInstantPositions(owner),readPendingInstantCampaignJobs(owner,true)]);
   const inputs=[...open,...pending.filter(row=>!('sell' in row.input)).map(row=>row.input)];
@@ -22,16 +23,18 @@ export async function reserveInstantAdmission(owner: string, record: PreEntryRec
   if (!input) throw Error('即时交易入场记录无法核验');
   const reserve = async ():Promise<boolean|'paper-full'|'live-only'> => {
     const source=record.sample.source, symbol=input.source.binanceSymbol || input.source.symbol;
-    const liveHeld=liveChecks.get(owner)?.(input.source.symbol);
+    const held=()=>liveChecks.get(owner)?.(input.source.symbol);
+    const liveHeld=!executorChecks.has(owner) && held();
     if (source.seatBooks && !source.seatBooks.includes('paper')) return liveHeld ? false : 'live-only';
+    const paperBlockedByHolding=executorChecks.has(owner)?held():liveHeld;
     const seed=await paperSeatSeed(owner);
     const decision=await seatRequest(owner,input.id,symbol,source.instantCapture?.at ?? source.caughtAt ?? Date.now(),'reserve',seed,source);
     if(decision==='full') { notifyFull(owner,source,'paper');return liveHeld ? false : 'paper-full'; }
     if(decision==='occupied' || decision==='other-device') return !liveHeld && source.instantCapture && round.instantPosition?.balanceObservedAt ? 'live-only' : false;
     if(decision==='released') return false;
     if(decision!=='held') throw Error('未收到模拟盘占位确认');
-    if(liveHeld && !source.seatBooks?.includes('paper') && !seed.some(r=>r.id===input.id)) {
-      await seatRequest(owner,input.id,symbol,input.buyAt,'release');return false;
+    if(paperBlockedByHolding && !source.seatBooks?.includes('paper') && !seed.some(r=>r.id===input.id)) {
+      await seatRequest(owner,input.id,symbol,input.buyAt,'release');return executorChecks.has(owner) && source.instantCapture && round.instantPosition?.balanceObservedAt ? 'live-only' : false;
     }
     // Local storage timeouts are ambiguous. Keep the cloud claim so the same device can resume.
     try { instantMonitorSize(input.monitor,input.instantPosition); }

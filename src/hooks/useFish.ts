@@ -1,3 +1,4 @@
+import {markSeatExpired} from '@/lib/fish/instantSeat';
 import { nextSeatCapture, markSeatFull, pendingSeatCatches } from '@/lib/fish/instantSeat';
 import { readFullReceipts, SEAT_EVENT, type SeatNotice } from '@/lib/fish/instantSeatCloud';
 import { accountCaptureAllows, captureBlacklistAvailable, loadCaptureBlacklistMode, type CaptureSymbol } from '@/lib/fish/captureBlacklist';
@@ -377,6 +378,13 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       onNewFish.current?.(hit,hit.instantCapture.at);
     };
     const onFull = (e:Event) => {try {apply((e as CustomEvent<SeatNotice>).detail);} catch { /* poll retries the durable receipt */ }};
+    const expired=(e:Event)=>{
+      const data=(e as CustomEvent<{owner:string;source:TradeSignal}>).detail;
+      if(!data?.source || data.owner!==userId || ownerRef.current!==userId)return;
+      const list=markSeatExpired(signalsRef.current,data.source);
+      if(list!==signalsRef.current)commit(list);
+    };
+    window.addEventListener('veil-live-seat-expired',expired);
     window.addEventListener(SEAT_EVENT,onFull);
     let channel:BroadcastChannel|undefined;
     try{channel=new BroadcastChannel(SEAT_EVENT);channel.onmessage=e=>onFull(new CustomEvent(SEAT_EVENT,{detail:e.data}));}catch{/* cloud polling remains available */}
@@ -400,7 +408,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       finally { busy=false; }
     };
     refreshSeatReceipts.current=poll;void poll();const timer=setInterval(poll,10000);
-    return ()=>{refreshSeatReceipts.current=undefined;controller.abort();channel?.close();clearInterval(timer);window.removeEventListener(SEAT_EVENT,onFull);};
+    return ()=>{refreshSeatReceipts.current=undefined;controller.abort();channel?.close();clearInterval(timer);window.removeEventListener('veil-live-seat-expired',expired);window.removeEventListener(SEAT_EVENT,onFull);};
   },[userId,commit,pendingHits]);
   const start = useCallback(async (settings?: FishScanSettings, liveCapture?: boolean) => {
     await startWithProgress(settings, liveCapture);
