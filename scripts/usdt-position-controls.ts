@@ -491,6 +491,42 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         order.closePosition === true && ['STOP_MARKET', 'STOP'].includes(String(order.orderType)));
     };
     // 当 P_sys > P_manual 且用户手动单占用了 closePosition=true 槽位时，系统改挂等量 reduceOnly 止损单以抬升保护，不触发币安 -4130 且不撤手动单。
+    const owned = (controlId: string) => {
+      const saved = store.getPositionControl<Stored>(controlId);
+      if (!saved) return;
+      if ((saved.target.campaignId !== targetId && (controlId === id || !replacement?.closedCampaignIds?.includes(saved.target.campaignId))) || saved.target.symbol !== target.symbol ||
+        saved.target.positionSide !== target.positionSide) throw Error('待交接的止损不属于本次首仓');
+      const step = saved.steps.find(s => s.method === 'POST' && s.path === algoPath && s.params.type === 'STOP_MARKET' &&
+        s.params.clientAlgoId === usdtOrderId(owner,saved.target.campaignId,controlId + 'sl'));
+      return step && {saved, step};
+    };
+    const activeProof = async (controlId: string, exactPrice: boolean) => {
+      const item = owned(controlId);
+      if (!item || item.step.retired) return false;
+      const orders = await rawOrders(target.symbol);
+      if (!Array.isArray(orders)) throw Error('币安保护单状态暂不可读');
+      return orders.some(o => o.algoStatus === 'NEW' && numberId.test(String(o.algoId)) &&
+        protectionMatches(o,item.step) && (o.closePosition === true || usdtPositionDecimal(String(o.quantity)) === usdtPositionDecimal(actual.quantity)) &&
+        (!exactPrice || o.workingType === workingType && Number(o.triggerPrice) === triggerPrice));
+    };
+    const retire = async (controlId: string, proofId: string) => {
+      const item = owned(controlId);
+      if (!item || item.step.retired || item.step.exchangeRejected || item.step.state === 'failed' && !item.step.sentAt) return;
+      const {saved,step} = item;
+      const report = await request('GET',algoPath,{clientAlgoId:step.params.clientAlgoId});
+      if (!protectionMatches(report,step)) throw Error('原止损身份待核实');
+      if (report.algoStatus === 'NEW') {
+        assertSystemOrderMutable(step.params.clientAlgoId, '托管止损轮换');
+        await freshTarget(target);
+        if (!await activeProof(proofId, true))
+          throw Error('币安尚未确认新整仓止损，保留原保护');
+        const ack = await request('DELETE',algoPath,{clientAlgoId:step.params.clientAlgoId});
+        if (ack?.clientAlgoId !== step.params.clientAlgoId || String(ack.code) !== '200') throw Error('原止损撤销回报待确认');
+      } else if (!['CANCELED','EXPIRED','REJECTED','FINISHED'].includes(report.algoStatus)) throw Error('原止损正在触发，等待成交核对');
+      step.retired = true;
+      save(saved);
+      invalidate();
+    };
     if (sizedOnly || await hasManualClosePositionStop()) {
       await execute({ id, target, action: { kind: 'protect', fraction: 1, tp: null, sl: triggerPrice } }, true, workingType, true);
       const qtyStep = store.getPositionControl<Stored>(id)?.steps.find(s => s.method === 'POST' && s.path === algoPath && s.params.type === 'STOP_MARKET');
@@ -506,6 +542,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         if (replacement) {
           for (const key of new Set([...replacement.previous, ...(replacement.bridge ? [replacement.bridge] : [])])) {
             if (key !== id) {
+              if(sizedOnly){await retire(key,id);continue;}
               const prev = store.getPositionControl<Stored>(key)?.steps.find(s => s.method === 'POST' && s.path === algoPath && s.params.type === 'STOP_MARKET');
               if (prev && !prev.retired && prev.params.clientAlgoId && isSystemUsdtOrder(prev.params.clientAlgoId)) {
                 try {
@@ -525,42 +562,6 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     if (replacement && workingType === 'MARK_PRICE' && Number(position.markPrice) > 0 && Number(position.markPrice) <= triggerPrice)
       return 'exit' as const;
     if (replacement) {
-      const owned = (controlId: string) => {
-        const saved = store.getPositionControl<Stored>(controlId);
-        if (!saved) return;
-        if ((saved.target.campaignId !== targetId && (controlId === id || !replacement.closedCampaignIds?.includes(saved.target.campaignId))) || saved.target.symbol !== target.symbol ||
-          saved.target.positionSide !== target.positionSide) throw Error('待交接的止损不属于本次首仓');
-        const step = saved.steps.find(s => s.method === 'POST' && s.path === algoPath && s.params.type === 'STOP_MARKET' &&
-          s.params.clientAlgoId === usdtOrderId(owner,saved.target.campaignId,controlId + 'sl'));
-        return step && {saved, step};
-      };
-      const activeProof = async (controlId: string, exactPrice: boolean) => {
-        const item = owned(controlId);
-        if (!item || item.step.retired) return false;
-        const orders = await rawOrders(target.symbol);
-        if (!Array.isArray(orders)) throw Error('币安保护单状态暂不可读');
-        return orders.some(o => o.algoStatus === 'NEW' && numberId.test(String(o.algoId)) &&
-          protectionMatches(o,item.step) && (o.closePosition === true || usdtPositionDecimal(String(o.quantity)) === usdtPositionDecimal(actual.quantity)) &&
-          (!exactPrice || o.workingType === workingType && Number(o.triggerPrice) === triggerPrice));
-      };
-      const retire = async (controlId: string, proofId: string) => {
-        const item = owned(controlId);
-        if (!item || item.step.retired || item.step.exchangeRejected || item.step.state === 'failed' && !item.step.sentAt) return;
-        const {saved,step} = item;
-        const report = await request('GET',algoPath,{clientAlgoId:step.params.clientAlgoId});
-        if (!protectionMatches(report,step)) throw Error('原止损身份待核实');
-        if (report.algoStatus === 'NEW') {
-          assertSystemOrderMutable(step.params.clientAlgoId, '托管止损轮换');
-          await freshTarget(target);
-          if (!await activeProof(proofId, true))
-            throw Error('币安尚未确认新整仓止损，保留原保护');
-          const ack = await request('DELETE',algoPath,{clientAlgoId:step.params.clientAlgoId});
-          if (ack?.clientAlgoId !== step.params.clientAlgoId || String(ack.code) !== '200') throw Error('原止损撤销回报待确认');
-        } else if (!['CANCELED','EXPIRED','REJECTED','FINISHED'].includes(report.algoStatus)) throw Error('原止损正在触发，等待成交核对');
-        step.retired = true;
-        save(saved);
-        invalidate();
-      };
       const newStop = owned(id);
       const bridgeId = replacement.bridge;
       const previousIds = [...new Set(replacement.previous)].filter(key => key !== id && key !== bridgeId);

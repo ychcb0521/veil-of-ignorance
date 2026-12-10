@@ -514,5 +514,9 @@ it('verifies the actual sized stop by venue identity and quantity before reporti
   const stop=[...v.conditional.values()].find(o=>o.orderType==='STOP_MARKET')!;
   expect(Number(stop.quantity)).toBe(100);expect(stop.closePosition).not.toBe(true);
   stop.quantity='50';expect(await check()).toBe('pending');expect(confirm).toHaveBeenCalledTimes(1);
+  stop.quantity='100';const next=randomUUID();
+  expect(await v.controls.guardFollowPosition(next,v.actual,.071,'CONTRACT_PRICE',{previous:[id]},true,confirm,true)).toBe('covered');
+  expect([...v.conditional.values()].some(o=>o.clientAlgoId===stop.clientAlgoId)).toBe(false);
+  expect([...v.conditional.values()].some(o=>Number(o.triggerPrice)===.071 && Number(o.quantity)===100)).toBe(true);
  }finally{v.store.close();}
 });
