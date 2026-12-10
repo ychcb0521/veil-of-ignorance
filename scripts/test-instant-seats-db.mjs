@@ -44,6 +44,10 @@ try {
   await call(p2,...winner,'release');assert.equal(await call(p1,...loser),'full');assert.equal(await count(p1),5);
   assert.equal(await call(p2,'A-0907','A'),'held');assert.equal(await count(p1),6);
   assert.equal(await call(p3,'same','A'),'occupied');assert.equal(await count(p3),1);
+  await admin.query('insert into public.user_sim_state values($1,$2,$3)',[other,'idb:instant-campaign-v1/A-0900','{}']);
+  assert.equal(await call(p3,'after-cloud-close','B'),'held');
+  assert.equal(await count(p3),1); // cloud archive can release the original even when its seat RPC was lost
+
   await assert.rejects(p3.query("select public.instant_paper_seat($1,'id','A',1,'reserve','[]','{}')",[owner]));
   assert.equal((await p3.query('select count(*) as n from public.instant_auto_seats where owner=$1',[owner])).rows[0].n,'0');
   console.log('PASS postgres: grandfathering, B/C/D, delayed capture, replay, concurrent sessions, release, independent books/accounts and RLS');

@@ -160,7 +160,7 @@ export async function saveInstantCampaignSnapshot(owner: string, snapshot: Insta
 }
 
 export async function syncInstantCampaign(owner: string, snapshot: InstantCampaignSnapshot, signal: AbortSignal) {
-  await seatRequest(owner,snapshot.id,snapshot.source.symbol,snapshot.buyAt,'release');
+  // The next allocator reconciles a confirmed archive if the earlier release request was lost.
   const key = KEY + snapshot.id;
   if (signal.aborted) return;
   const validateWinner = (row: unknown) => {
