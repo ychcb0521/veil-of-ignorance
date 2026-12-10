@@ -177,6 +177,30 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
     return () => { active = false; };
   }, [owner, enabled, reload, commit, persistence, workspaceMode,isolatedWorkspace]);
 
+  // A tab can close after writing an opening job but before saving the parent receipt.
+  // Restore only a durable job. A missing job never replays the old capture.
+  useEffect(()=>{
+    if(!owner || owner!==libraryOwner || !readyRef.current)return;
+    let active=true;
+    const recover=async()=>{
+      for(const record of library.records.filter(r=>r.paperAdmission?.state==='unverified')){
+        const round=library.rounds.find(r=>r.id===record.roundId);if(!round)continue;
+        const input=instantPositionInput(paperRecord(record,record.paperAdmission!),round);
+        if(!input)continue;
+        const job=await readInstantCampaignJob(owner,input.id);
+        const evidence=job?.input.paperAdmission;
+        if(!active || evidence?.state!=='eligible' || job?.input.recordId!==input.recordId)continue;
+        const latest=current.current.records.find(r=>r.id===record.id);
+        if(latest?.paperAdmission?.state!=='unverified')continue;
+        const restored={...latest,paperAdmission:evidence,updatedAt:Math.max(Date.now(),latest.updatedAt+1),detail:'已从模拟首仓回执恢复'};
+        await savePreEntryLibrary(owner,{version:1,rounds:[round],records:[restored]},true);
+        if(active)commit(mergePreEntryLibraries(current.current,{version:1,rounds:[],records:[restored]}));
+      }
+    };
+    void recover().catch(()=>{ /* Local storage remains the owner of the saved opening. */ });
+    return ()=>{active=false;};
+  },[owner,libraryOwner,library,commit]);
+
   const persistAdmission = useCallback(async (record: PreEntryRecord, completed: PreEntryRound, reserve: boolean) => {
     if (reserve && completed.instantTrading && owner) await ensureCaptureBlacklistReady(owner);
     const excluded = reserve && completed.instantTrading && owner && !accountCaptureAllows(owner, record.sample.source);
@@ -201,7 +225,8 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
       const replace=(r:PreEntryRecord)=>commit({...current.current,rounds:current.current.rounds.map(x=>x.id===completed.id?completed:x),
         records:current.current.records.map(x=>x.id===r.id?r:x)});
       const generation=epoch.current; replace({...parent});
-      const signal=AbortSignal.timeout(30000);
+      const timeout=new AbortController(), signal=timeout.signal;
+      const timer=setTimeout(()=>timeout.abort(),30000);
       try {
         const evidence=prior ?? await assessPaperAdmission(record,completed,(through,prior)=>readPageInstantMonitor({...record.sample,paperAdmissionCheckAt:times.confirmedAt},
           monitor,record.matchedAt!,through,signal,prior,times.confirmedAt,completed.instantPosition),
@@ -213,7 +238,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
           const result=await reserveInstantAdmission(owner,child,completed);
           if(result!==true)parent.paperAdmission={...evidence,state:'unavailable',reason:'模拟同币占用或本次未获准开仓'};
         }
-      } catch(cause){parent.paperAdmission=await persisted() ?? {...times,state:'unavailable',reason:cause instanceof Error?cause.message:'模拟入场证据不可核验'};}
+      } catch(cause){parent.paperAdmission=await persisted() ?? {...times,state:'unavailable',reason:cause instanceof Error?cause.message:'模拟入场证据不可核验'};}finally{clearTimeout(timer);}
       parent.detail=parent.paperAdmission.state==='eligible'?'模拟盘已准入':('跳过自动模拟首仓 · '+(parent.paperAdmission.reason??'迟准入'));
       const final={...parent,updatedAt:Math.max(Date.now(),parent.updatedAt+1)};
       await savePreEntryLibrary(owner,{version:1,rounds:[completed],records:[final]},true);
