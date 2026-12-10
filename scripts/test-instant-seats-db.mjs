@@ -1,7 +1,7 @@
 // Runs only against a fresh local embedded Postgres cluster. No production URL is accepted.
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
@@ -50,5 +50,18 @@ try {
 
   await assert.rejects(p3.query("select public.instant_paper_seat($1,'id','A',1,'reserve','[]','{}')",[owner]));
   assert.equal((await p3.query('select count(*) as n from public.instant_auto_seats where owner=$1',[owner])).rows[0].n,'0');
+  const migrations = new URL('../supabase/migrations/', import.meta.url);
+  const migration = (await readdir(migrations)).find(name => name.endsWith('_uncap_instant_paper_symbols.sql'));
+  assert.ok(migration);
+  await admin.query(await readFile(new URL(migration, migrations), 'utf8'));
+  assert.equal(await call(p1, ...loser), 'full'); // original capture stays terminal
+  const results = await Promise.all([call(p1, 'new-7', 'NEW7'), call(p2, 'new-8', 'NEW8')]);
+  assert.deepEqual(results, ['held', 'held']);
+  assert.equal(await count(p1), 8);
+  assert.equal(await call(p1, 'past-cap', 'NEW9', 'reserve', [], delayed), 'held');
+  assert.equal(await call(p2, 'duplicate-symbol', 'NEW7'), 'occupied');
+  assert.equal(await call(p2, 'new-7', 'NEW7', 'reserve', [], Date.now(), 'new-7', 'other-device'), 'other-device');
+  assert.equal(await call(p2, 'live-limit', 'NEW8', 'live-full'), 'full');
+  console.log('PASS uncapped paper admissions, delayed capture, historical skips, symbol ownership and live receipts');
   console.log('PASS postgres: grandfathering, B/C/D, delayed capture, replay, concurrent sessions, release, independent books/accounts and RLS');
 } finally {await Promise.all(clients.map(c=>c.end())); if(pgCtl)execFileSync(pgCtl,['-D',databaseDir,'-m','fast','-w','stop'],{windowsHide:true,stdio:'ignore'});else await pg.stop();}
