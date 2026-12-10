@@ -9,15 +9,17 @@ import { emptyPreEntryThreeStage } from '@/lib/fish/preEntryThreeStage';
 import { notifyPersistedStateHydrated, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import type { TradeSignal } from '@/lib/signalLibrary';
 
+const { blacklistGate } = vi.hoisted(() => ({ blacklistGate: vi.fn() }));
 vi.mock('@/hooks/useFishAccountSettings', async original => ({
   ...await original<typeof import('@/hooks/useFishAccountSettings')>(),
   ensureCaptureBlacklistReady: async (owner: string) => {
+    blacklistGate();
     const key = 'sim_' + owner + '_fish-capture-blacklist.v1';
     if (localStorage.getItem(key) === null) localStorage.setItem(key, '[]');
   },
 }));
 vi.mock('@/lib/fish/preEntryPersistence', () => ({ readAutomaticPreEntryCheckpoint: vi.fn() }));
-afterEach(() => { vi.useRealTimers(); localStorage.clear(); vi.clearAllMocks(); });
+afterEach(() => { blacklistGate.mockReset(); vi.useRealTimers(); localStorage.clear(); vi.clearAllMocks(); });
 const T = Date.UTC(2026, 10, 12);
 const signal = (symbol: string): TradeSignal => ({ id: symbol, symbol, timeMs: T, timeLabel: '', fallbackZone: '' });
 
@@ -257,4 +259,64 @@ it('freezes direct admission for a new catch without inheriting manual condition
   await act(async()=>{h.result.current.setAutoPaused(false);await vi.advanceTimersByTimeAsync(2000);});
   expect(startAutomatic).toHaveBeenCalledWith(expect.any(String),signal('NEW'),false,expect.any(Function),
     expect.objectContaining({screeningEnabled:false,plans:[]}),true,T,expect.any(Number));
+});
+
+it('keeps a scan failure tied to its signal until that signal recovers', async () => {
+  vi.useFakeTimers({now:T});
+  const records: {roundId:string; status:string}[] = [];
+  const startAutomatic = vi.fn(async (id:string, source:TradeSignal) => {
+    if (source.symbol === 'AAA' && !records.length) throw Error('fixture');
+    records.push({roundId:id,status:'unmatched'});
+  });
+  const monitor = {ready:true,running:true,library:{rounds:[],records},startAutomatic};
+  const view = renderHook(() => useFishScreeningAutomation('retry',true,monitor as never,{config:{enabled:false}} as never));
+  await act(async () => { for (const s of ['AAA','BBB']) await view.result.current.enqueueSaved(signal(s),T); });
+  monitor.running = false;
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  expect(startAutomatic.mock.calls.map(c=>c[1].symbol)).toEqual(['AAA','BBB']);
+  expect(view.result.current.attemptIssue).toContain('AAA');
+  expect(view.result.current.attemptIssue).toContain('执行筛选');
+  await act(async () => vi.advanceTimersByTimeAsync(62_000));
+  expect(startAutomatic.mock.calls.map(c=>c[1].symbol)).toEqual(['AAA','BBB','AAA']);
+  expect(view.result.current.attemptIssue).toBe('');
+  expect(view.result.current.pending).toBe(0);
+});
+
+it('lets other due signals proceed after a pre-claim exception and clears a completed cross-tab warning', async () => {
+  vi.useFakeTimers({now:T});
+  const records: {roundId:string;status:string}[]=[];
+  const startAutomatic=vi.fn(async (id:string)=>{records.push({roundId:id,status:'unmatched'});});
+  const monitor={ready:true,running:true,library:{rounds:[],records},startAutomatic};
+  const view=renderHook(()=>useFishScreeningAutomation('preclaim',true,monitor as never,{config:{enabled:false}} as never));
+  await act(async()=>{for(const s of ['BAD','NEXT']) await view.result.current.enqueueSaved(signal(s),T);});
+  blacklistGate.mockImplementationOnce(()=>{throw Error('check');});
+  monitor.running=false;
+  await act(async()=>vi.advanceTimersByTimeAsync(3500));
+  expect(startAutomatic.mock.calls.map(c=>c[0])).toEqual([expect.stringContaining('NEXT')]);
+  expect(view.result.current.attemptIssue).toContain('核对黑名单');
+  const key=Object.keys(localStorage).find(k=>k.includes(':instant-job:BAD'))!;
+  await act(async()=>{localStorage.setItem(key,JSON.stringify({done:true,revision:T+4000}));window.dispatchEvent(new StorageEvent('storage',{key}));});
+  expect(view.result.current.pending).toBe(0);
+  expect(view.result.current.attemptIssue).toBe('');
+  await act(async()=>vi.advanceTimersByTimeAsync(65_000));
+  expect(startAutomatic).toHaveBeenCalledOnce();
+});
+
+it('reports an old claimed signal with no checkpoint without consuming it or refreshing its capture time', async () => {
+  vi.useFakeTimers({now:T});
+  const key='veil.fish-screening-queue.v1:old-claim:instant-job:OLD';
+  const captured=T-3_600_000, claimed=captured+1000;
+  const job={key,id:'old',source:signal('OLD'),runner:'other-tab',liveCapturedAt:captured,liveClaimedAt:claimed,
+    instantTrading:true,settings:{hours:0,plans:[],screeningEnabled:false},nextCheckAt:0};
+  localStorage.setItem(key,JSON.stringify(job));
+  const startAutomatic=vi.fn(async()=>{});
+  const monitor={ready:false,instantReady:true,library:{rounds:[],records:[]},startAutomatic};
+  const view=renderHook(()=>useFishScreeningAutomation('old-claim',true,monitor as never,{config:{enabled:false}} as never));
+  await act(async()=>vi.advanceTimersByTimeAsync(3000));
+  expect(startAutomatic).toHaveBeenCalledWith('old',job.source,true,expect.any(Function),job.settings,true,captured,claimed);
+  expect(view.result.current.attemptIssue).toContain('未读到原任务筛选检查点');
+  expect(view.result.current.pending).toBe(1);
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({id:'old',liveCapturedAt:captured,liveClaimedAt:claimed});
+  const evidence=JSON.parse(sessionStorage.getItem('veil.fish-screening-queue.v1:old-claim:scan-diagnostics')!);
+  expect(evidence.map((e:{event:string})=>e.event)).toEqual(['未读到原任务检查点']);
 });
