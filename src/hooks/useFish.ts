@@ -1,3 +1,5 @@
+import { nextSeatCapture, markSeatFull, pendingSeatCatches } from '@/lib/fish/instantSeat';
+import { readFullReceipts, SEAT_EVENT, type SeatNotice } from '@/lib/fish/instantSeatCloud';
 import { accountCaptureAllows, captureBlacklistAvailable, loadCaptureBlacklistMode, type CaptureSymbol } from '@/lib/fish/captureBlacklist';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { captureExclusionKey, readCaptureExclusions } from '@/lib/fish/captureExclusions';
@@ -83,7 +85,7 @@ function applyCatch(list: TradeSignal[], signal: TradeSignal, writes: RoundWrite
   const rated = list.filter(s => signalDedupKey(s) === identity && (s.quality !== undefined || s.fishRatingUpdatedAt))
     .sort((a,b) => (b.fishRatingUpdatedAt ?? 0) - (a.fishRatingUpdatedAt ?? 0) || (b.caughtAt ?? 0) - (a.caughtAt ?? 0))[0];
   const prior = list.find(s => fishDedupKey(s) === key);
-  const firstLiveAt = list.reduce((at,s) => s.fishLiveCaughtAt && signalDedupKey(s) === identity
+  const firstLiveAt = list.filter(s => (s.seatAttempt ?? 0) === (signal.seatAttempt ?? 0)).reduce((at,s) => s.fishLiveCaughtAt && signalDedupKey(s) === identity
     ? Math.min(at, s.fishLiveCaughtAt) : at, liveAt ?? Infinity);
   const membership = { fishListUpdatedAt: Math.max(caughtAt, (prior?.fishListUpdatedAt ?? 0) + 1),
     fishLiveCaughtAt: Number.isFinite(firstLiveAt) ? firstLiveAt : undefined };
@@ -221,6 +223,10 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   }, [userId,reconcile]);
   const recombineRef=useRef<((mode:FishCombination,keys:readonly string[],plans?:readonly FishProgram[])=>boolean)|null>(null);
   const hitRateBusy = useRef(false);
+  const [pendingHits]=useState(pendingSeatCatches);
+  useEffect(()=>()=>pendingHits.clear(),[userId,pendingHits]);
+  const refreshSeatReceipts=useRef<()=>Promise<void>>();
+  const duringScanReceipt=useRef<(s:TradeSignal)=>void>();
   const startWithProgress = useCallback(async (settings: FishScanSettings = {}, liveCapture = false, reportProgress?: (value: FishProgress) => void) => {
     if (controller.current || hitRateBusy.current || deviceRole(ownerRef.current,'capture') < 0) return;
     // 持续挖掘让路：先打断这一档，等取数器空出来（这一档之后原地重扫）
@@ -230,7 +236,18 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const mine = new AbortController(); controller.current = mine;
     const owner = ownerRef.current;
     const scanStarted = performance.now();
-    const knownSignals = new Set(signalsRef.current.map(signalDedupKey));
+    const priorBySignal=new Map<string,TradeSignal[]>();
+    for(const s of signalsRef.current){
+      const key=signalDedupKey(s),rows=priorBySignal.get(key);
+      if(rows)rows.push(s);else priorBySignal.set(key,[s]);
+    }
+    duringScanReceipt.current=s=>{
+      const key=signalDedupKey(s), rows=priorBySignal.get(key);
+      if(rows) rows.push(s);
+    };
+    if(liveCapture && settings.anchorMs==null) void refreshSeatReceipts.current?.();
+    const delivered = new Set<string>();
+    const observed = new Set<string>();
     const valid = () => controller.current === mine && ownerRef.current === owner;
     let scanStartedThisRound = false;
     try {
@@ -287,15 +304,26 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         },
         onSignal: signal => {
           if (valid() && !mine.signal.aborted && accountCaptureAllows(owner, signal) && fishSignalInRoundWindow(signal, captureWindow.current ?? undefined)) {
-            const key = fishDedupKey(signal);
             const detectedAt = liveCapture && settings.anchorMs == null ? delayedHitTimes.get((signal.exchange ?? 'binance') + ':' + signal.symbol) ?? Date.now() : undefined;
+            const prior=priorBySignal.get(signalDedupKey(signal)) ?? [];
+            const fresh = nextSeatCapture(prior,signal);
+            const baseKey=signalDedupKey(signal);
+            if (!fresh && detectedAt!==undefined && !observed.has(baseKey) && prior.some(s=>s.instantCapture || s.fishLiveCaughtAt)) {
+              observed.add(baseKey);
+              pendingHits.observe(signal,detectedAt,instantCapturePage(),Date.now());
+            }
+            // Recombination / historical scans cannot mint an occurrence.
+            const deliver = !!fresh && (!fresh.seatAttempt || detectedAt !== undefined) && !delivered.has(signalDedupKey(signal));
+            if (deliver && fresh && detectedAt !== undefined) signal = {...fresh,instantCapture:{at:detectedAt,page:instantCapturePage()}};
+            else if (fresh?.seatAttempt || prior.some(s=>s.seatFull?.length)) return;
+            const key = fishDedupKey(signal);
             const next = applyCatch(signalsRef.current, signal, writesRef.current, detectedAt);
             if (!next) return;
             const identity = signalDedupKey(signal);
-            if (!knownSignals.has(identity) && writesRef.current.added.has(key)) {
+            if (deliver && writesRef.current.added.has(key)) {
               const caught = next.find(source => fishDedupKey(source) === key);
               if (caught) {
-                knownSignals.add(identity);
+                delivered.add(identity);
                 if (detectedAt !== undefined) {
                   onNewFish.current?.({ ...caught, instantCapture: { at: detectedAt, page: instantCapturePage() } }, detectedAt);
                 } else onNewFish.current?.(caught);
@@ -316,6 +344,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     } finally {
       if (controller.current === mine) {
         controller.current = null;
+        duringScanReceipt.current=undefined;
         liveRef.current = null;
         if (scanStartedThisRound) {
           const round = roundRef.current;
@@ -324,7 +353,50 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         }
       }
     }
-  }, [commit,persist]);
+  }, [commit,persist,pendingHits]);
+  useEffect(() => {
+    if (!userId) return;
+    const controller = new AbortController();
+    const apply = ({owner,source,book}:SeatNotice) => {
+      if (!source || owner !== ownerRef.current || owner !== getUserId()) return;
+      const next = markSeatFull(signalsRef.current,source,book);
+      duringScanReceipt.current?.({...source,seatFull:[book]});
+      if (next !== signalsRef.current && !commit(applyFishTombstones(next,loadFishTombstones()))) throw Error('满仓鱼舱回执尚未写入本机');
+      if (deviceRole(userId,'capture') < 0) return;
+      const hit=pendingHits.take(signalsRef.current,source,Date.now());
+      if (!hit || !accountCaptureAllows(owner,hit)) return;
+      const list=applyCatch(signalsRef.current,hit,emptyWrites(),hit.instantCapture.at);
+      if (!list) return;
+      duringScanReceipt.current?.(hit);
+      commit(list);
+      onNewFish.current?.(hit,hit.instantCapture.at);
+    };
+    const onFull = (e:Event) => {try {apply((e as CustomEvent<SeatNotice>).detail);} catch { /* poll retries the durable receipt */ }};
+    window.addEventListener(SEAT_EVENT,onFull);
+    let channel:BroadcastChannel|undefined;
+    try{channel=new BroadcastChannel(SEAT_EVENT);channel.onmessage=e=>onFull(new CustomEvent(SEAT_EVENT,{detail:e.data}));}catch{/* cloud polling remains available */}
+    let busy=false;
+    const poll=async () => {
+      if(busy || !navigator.onLine) return;
+      busy=true;
+      try {
+        for(const book of ['paper','live'] as const) {
+          const key='veil-seat-receipt-v1:'+userId+':'+book;
+          let cursor=Number(localStorage.getItem(key)) || 0;
+          for (;;) {
+            const rows=await readFullReceipts(userId,cursor,controller.signal,book);
+            if(controller.signal.aborted || ownerRef.current!==userId) return;
+            for(const row of rows) {apply({owner:userId,source:row.source,book});cursor=row.seq;}
+            if(rows.length) localStorage.setItem(key,String(cursor));
+            if(rows.length<200) break;
+          }
+        }
+      } catch { /* Offline receipts remain in the account ledger. */ }
+      finally { busy=false; }
+    };
+    refreshSeatReceipts.current=poll;void poll();const timer=setInterval(poll,10000);
+    return ()=>{refreshSeatReceipts.current=undefined;controller.abort();channel?.close();clearInterval(timer);window.removeEventListener(SEAT_EVENT,onFull);};
+  },[userId,commit,pendingHits]);
   const start = useCallback(async (settings?: FishScanSettings, liveCapture?: boolean) => {
     await startWithProgress(settings, liveCapture);
   }, [startWithProgress]);

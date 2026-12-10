@@ -1,3 +1,4 @@
+import {hasAutomaticSeat} from './usdt-seat-quantity.ts';
 import { randomUUID } from 'node:crypto';
 import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct, templatePhaseStopLine } from '../src/lib/fish/qualityStaticDrawdownSell.ts';
 import { LIVE_ADDITION_V1_WINDOW_MS, LIVE_ADDITION_V2_WINDOW_MS, lateAdditionPriceValid, wantsLiveAdditionV2 } from '../src/lib/fish/usdtLiveAddition.ts';
@@ -99,6 +100,11 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   const stored = store.readAll();
   const rows = new Map(stored.filter(row => !row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
   const mappingOnly = new Map(stored.filter(row => row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
+  const captureIds=new Map<string,string>();
+  for(const row of rows.values()){
+    const roundId=row.campaign.frozenMonitor?.admission.round.id;
+    if(roundId && row.campaign.liveEntry) captureIds.set(roundId,row.campaign.id);
+  }
   const markets = new Map<string, { value: UsdtMarket; at: number }>();
   const cooldown = new Map<string, number>();
   const stepFailures = new Map<string, number>();
@@ -115,12 +121,30 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   let entryAfter = startedAt;
   const openingSync = new Map<string, number>();
   const prewarmed = new Set<string>();
+  // One authorized executor owns this account's SQLite ledger. ingest() and write() are synchronous.
+  const autoSeat = (row:UsdtCampaignLedger) => !!row.campaign.liveEntry && (!row.managed || !!row.managed.followBasis);
+  const seatSymbol = (s:string) => s.replace(/\//g,'').toUpperCase();
+  const symbolOf = (r:UsdtCampaignLedger) => seatSymbol(r.status.market || r.campaign.source.symbol);
+  const holdsSeat = hasAutomaticSeat;
+  const seatIssue = (symbol:string,at:number) => {
+    const current=new Set<string>(), atCapture=new Set<string>();
+    for (const r of rows.values()) {
+      if(!autoSeat(r)) continue;
+      const held=holdsSeat(r), key=symbolOf(r);
+      if(held) current.add(key);
+      if((held || r.seatReleasedAt && r.seatReleasedAt>at) && (r.status.entryTrace?.receivedAt ?? r.campaign.admittedAt)<=at) atCapture.add(key);
+    }
+    if(current.has(symbol)) return;
+    if(current.size>=6 || atCapture.size>=6 && !atCapture.has(symbol)) return '持仓已满，跳过自动开仓';
+  };
   const write = (row: UsdtCampaignLedger) => {
     const trace = row.status.entryTrace;
     if (trace && !trace.decidedAt && (row.status.state === 'ignored' || row.orders.open)) {
       trace.decidedAt = Date.now();
       openingSync.delete(row.campaign.id);
     }
+    if(rows.has(row.campaign.id) && autoSeat(row) && !row.seatReleasedAt && !holdsSeat(row))
+      row.seatReleasedAt = Date.now();
     store.save(row);
     rows.set(row.campaign.id, row);
   };
@@ -189,25 +213,29 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if (row && store.local('imported-monitor:' + incoming.id) && !recovering) continue;
       if (row?.managed) {
         // Only the managed-position protocol may advance this ledger. paper-exit-follow-v1: but a paper exit closes it at once.
-        if (!recovering && row.managed.followBasis && incoming.source.symbol === row.campaign.source.symbol) notePaper(row, paperFollowSnapshot(incoming, now), now);
+        if (!recovering && !row.campaign.frozenMonitor?.admission.record?.liveOnlyMatchedAt && row.managed.followBasis && incoming.source.symbol === row.campaign.source.symbol) notePaper(row, paperFollowSnapshot(incoming, now), now);
         continue;
       }
       if (!row) {
         const open = incoming.actions[0];
         if (!validUsdtLiveEntry(incoming) || incoming.liveEntry.capturedAt < entryAfter || !accepting || incoming.admittedAt < entryAfter || open.at < entryAfter || now - incoming.admittedAt > liveEntryRuleOf(incoming.liveEntry).windowMs ||
           now - open.at > liveEntryRuleOf(incoming.liveEntry).windowMs || incoming.actions.some(action => action.action === 'close')) continue;
+        const roundId=incoming.frozenMonitor?.admission.round.id;
+        if(roundId && captureIds.has(roundId) && captureIds.get(roundId)!==incoming.id) continue;
         const plan = incoming.frozenMonitor?.admission.round.instantMonitor?.plan;
         const feeSized = wantsFeeMirror(plan);
         const invalidFeeMirror = (incoming.liveEntry.version === 2) !== feeSized ||
           feeSized && (!nativeMirrorTakeProfitRule(plan) || !feeMirrorDrawdown(plan));
-        const issue = invalidFeeMirror ? '手续费保本镜像缺少匹配的冻结配置或镜像后自由静态回撤，已跳过首仓' : undefined;
+        const issue = invalidFeeMirror ? '手续费保本镜像缺少匹配的冻结配置或镜像后自由静态回撤，已跳过首仓' : seatIssue(seatSymbol(incoming.source.symbol),incoming.liveEntry.capturedAt);
         const next: UsdtCampaignLedger = { campaign: incoming, orders: {}, skipped: [], status: { id: incoming.id, symbol: incoming.source.symbol,
           entryTrace: { capturedAt: incoming.liveEntry.capturedAt, claimedAt: incoming.frozenMonitor?.admission.round.liveClaimedAt,
             admittedAt: incoming.admittedAt, receivedAt: now },
-          state: issue ? 'ignored' : 'waiting', ...(issue ? {issue} : {}) } };
+          state: issue ? 'ignored' : 'waiting', ...(issue ? {issue} : {}),
+          ...(issue==='持仓已满，跳过自动开仓' && incoming.frozenMonitor ? {seatFullSource:incoming.frozenMonitor.admission.record?.sample?.source} : {}) } };
         if (!recovering) openingSync.set(incoming.id, now);
         syncCheckpoint(next, incoming, now);
         write(next);
+        if(roundId) captureIds.set(roundId,incoming.id);
         continue;
       }
       if (row.campaign.notional !== incoming.notional || row.campaign.leverage !== incoming.leverage ||
@@ -1737,6 +1765,16 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         throw Error('实盘状态已变化，等待空闲后重新核验');
       return updateManaged(id, revision, checkpoint, decision, epoch, USDT_FOLLOW_MONITOR_BASIS, false);
     },
+    acknowledgeSeatReceipts(ids:unknown) {
+      if(!Array.isArray(ids)) return;
+      for(const id of ids.slice(0,100)){
+        const r=rows.get(id);
+        if(r?.status.state==='ignored' && r.status.seatFullSource){
+          delete r.status.seatFullSource;
+          store.save(r); // notification metadata only; never change the trade or its reservation interval
+        }
+      }
+    },
     ingest, adopt, setManualMonitoring, mappingOnly: () => [...mappingOnly].map(([id, row]) => ({ id, revision: row.managed!.selectionRevision! })), switchManaged, switchFollowMonitor, updateManaged, acceptManagedUpdate,
     updateRecovered(incoming: UsdtFollowCampaign) {
       const row = rows.get(incoming.id);
@@ -1852,7 +1890,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     get authFailure() { return authFailure; },
     get paused() { return !accepting; },
     statuses: () => [...rows.values(), ...mappingOnly.values()].map(row => row.campaign.liveEntry && (!row.managed || row.managed.followBasis)
-      ? { ...row.status, followMonitorTemplateId: row.managed?.monitor.templateId ?? row.campaign.liveEntry.templateId,
+      ? { ...row.status,...(row.campaign.frozenMonitor?.admission.record?.liveOnlyMatchedAt ? {liveOnly:true as const}:{}), followMonitorTemplateId: row.managed?.monitor.templateId ?? row.campaign.liveEntry.templateId,
         canSwitchFollowMonitor: !row.managed?.pending && (row.status.state === 'tracking' || row.status.issue === externalReductionIssue),
         ...(row.paperFollow ? { paperCheck: paperCheck(row) } : {}) }
       : row.status),

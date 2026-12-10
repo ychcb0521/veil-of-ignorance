@@ -111,6 +111,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   const automatic = useFishScreeningAutomation(owner, tradingDevice.enabled && (automaticReady || fastReady), executionMonitor, notify,
     preferenceStatus === 'ready' && !!instantPosition.settings && (!usdtFollow.paired || balanceCalibration.ready), preferenceStatus === 'ready');
   simAudit.current = {
+    liveSeatIds:usdtFollow.connected ? new Set(usdtFollow.statuses.filter(s=>s.state!=='ignored' && s.state!=='closed').map(s=>s.id)) : undefined,
     enabled:tradingDevice.enabled && usdtFollow.pairingReady && (!usdtFollow.paired || usdtFollow.connected && !!usdtFollow.handoff?.authorized),
     busy:automatic.pending > 0 && !automatic.paused, watchIds:usdtFollow.simulatedExitAudit?.ids,
     native:usdtFollow.simulatedExitAudit ? usdtFollow.syncSimulatedWatch : undefined,

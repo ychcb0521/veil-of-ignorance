@@ -13,6 +13,8 @@ import { qualitySignalTime } from './qualityAdmissionTime';
 
 export type PreEntryStatus = 'queued' | 'scanning' | 'paused' | 'matched' | 'unmatched' | 'warming' | 'error';
 export interface PreEntryRecord {
+  /** Shadow admission for real execution only. Old clients see an unmatched paper record. */
+  liveOnlyMatchedAt?: number;
   /** Private lightweight page view; restore before execution, persistence or export. */
   processRef?:import('./preEntryArchive').PreEntryProcessRef;
   exclusionProcess?:import('./preEntryExclusionProcess').EntryExclusionProcess;
@@ -46,6 +48,7 @@ export interface PreEntryRound {
   automatic?: boolean;
   directAdmission?: true;
   instantTrading?: true;
+  instantSeatVersion?: 1;
   liveCapturedAt?: number;
   liveClaimedAt?: number;
   liveConfirmedAt?: number;

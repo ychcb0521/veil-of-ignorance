@@ -2312,3 +2312,25 @@ describe('executor-exit-takeover-v1 engine', () => {
     expect(takeoverExchangeProtected({ nativeStop: { ...stop, exitAt: 2 }, entryGuards: tp('active') })).toBe(false);
   });
 });
+
+
+it('reserves the last live seat synchronously, persists full receipts and never backfills a skipped capture',()=>{
+  const at=Date.now(), store=makeStore(file()),venue=exchange();
+  const make=(name:string,symbol=name,time=at)=>({...campaign(time,{symbol:symbol+'USDT',exchange:'binance'}),id:'fish-instant-'+name});
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at-1);
+  runner.ingest(['1','2','3','4','5'].map(s=>make(s)),at);
+  runner.ingest([make('last')],at);
+  runner.ingest(['A','B','C','D'].map(s=>make(s)),at);
+  expect(runner.statuses().filter(s=>s.state==='waiting')).toHaveLength(6);
+  expect(runner.statuses().filter(s=>s.issue==='持仓已满，跳过自动开仓')).toHaveLength(4);
+  expect(venue.order).not.toHaveBeenCalled();
+  const winner=store.readAll().find(r=>r.campaign.id==='fish-instant-last')!;
+  winner.status.state='ignored';winner.seatReleasedAt=at+1;
+  winner.orders.open={id:'test-cancel',side:'BUY',quantity:'1',terminal:true,fills:[]};store.save(winner);
+  const restored=createUsdtFollower(store,venue,owner,'hedge',at-1);
+  restored.ingest([make('A'),make('B')],at+2);
+  expect(restored.statuses().filter(s=>s.state==='waiting')).toHaveLength(5);
+  restored.ingest([make('A-new','A',at+3)],at+3);
+  expect(restored.statuses().find(s=>s.id==='fish-instant-A-new')?.state).toBe('waiting');
+  expect(restored.statuses().filter(s=>s.state==='waiting')).toHaveLength(6);
+});

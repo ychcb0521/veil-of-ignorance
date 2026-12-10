@@ -611,7 +611,7 @@ function formatEntryVeto(v: QualityAdditionEntryVeto): string {
     case 'volatility': return `高震荡(${v.ratio ?? '-'}x)`;
     case 'pullback': return `冲高回落(${v.pct ?? '-'}%)`;
     case 'pullback-atr': return `冲高回落(${v.atr ?? '-'}ATR)`;
-    case 'fast-drop': return `急跌(${v.fastDropWindows?.map(w => `${w.minutes}m≥${w.pct}%`).join('/') ?? ''})`;
+    case 'fast-drop': return `急跌(${v.windows?.map(w => `${w.minutes}m≥${w.pct}%`).join('/') ?? ''})`;
     case 'double-drop': return '双跌否决';
     case 'stall-turn': return '5m 停滞拐头';
     case 'pullback-new-high': return '5m 回踩新高';
@@ -624,7 +624,7 @@ function formatEntryVeto(v: QualityAdditionEntryVeto): string {
 function summarizeAdditionRound(rule: QualityAdditionRoundRule, round: number): AdditionRoundComparison {
   const structure = rule.structure;
   let guardVersionTag: 'v1' | '20261112 回踩版' | null = null;
-  let positionSummary = rule.source === 'indicator' ? '指标位置' : '箱体位置';
+  let positionSummary = rule.source === 'structure' ? '箱体位置' : '指标位置';
   if (rule.source === 'structure' && structure) {
     const tf = structureDbl5Timeframe(structure);
     if (structure.algorithm === 'dbl5' && structure.kSource === 'guard') {
@@ -667,8 +667,8 @@ function summarizeAdditionRound(rule: QualityAdditionRoundRule, round: number): 
   } else if (rule.conditions?.length) {
     preParts.push(...rule.conditions.map(c => `${c.label} ${c.direction} ${c.threshold}`));
   }
-  if (rule.indicatorIncrease?.length) {
-    preParts.push(...rule.indicatorIncrease.map(inc => `${inc.label} 抬升`));
+  if (rule.indicatorIncrease?.metrics?.length) {
+    preParts.push(...rule.indicatorIncrease.metrics.map(inc => `${inc.label} 抬升`));
   }
   const prerequisitesSummary = preParts.length ? preParts.join('；') : '无';
 

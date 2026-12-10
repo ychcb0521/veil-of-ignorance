@@ -123,7 +123,7 @@ export async function readOpenAdmissionCheckpoints(owner: string, recordIds: rea
           row.onsuccess = () => {
             const record: PreEntryRecord | undefined = row.result;
             const round = record && rounds.get(record.roundId);
-            if (!round || record?.id !== id || record.status !== 'matched' || !(record.matchedAt! > 0)) return;
+            if (!round || record?.id !== id || !(record.status === 'matched' && record.matchedAt! > 0 || record.status==='unmatched' && record.liveOnlyMatchedAt!>0)) return;
             result.rounds.push(round);
             result.records.push(record);
           };

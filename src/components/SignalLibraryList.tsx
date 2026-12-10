@@ -213,6 +213,7 @@ interface RowProps {
   algorithm?: string;
   id: string;
   symbol: string;
+  seatLabel?: string;
   timeLabel: string;
   caughtAt?: number;
   showCda: boolean;
@@ -246,7 +247,7 @@ interface RowProps {
  * 这样回调本身可以恒定，不必每行每次渲染各造一个闭包。
  */
 function SignalLibraryRowImpl({
-  id, symbol, timeLabel, phaseTime, caughtAt, showCda, cda, fallbackZone, quality, jumpIssue, exchange, chartUnavailable, market, entryPeriod, entryDurationDays, turingReplaySample,
+  id, symbol, seatLabel, timeLabel, phaseTime, caughtAt, showCda, cda, fallbackZone, quality, jumpIssue, exchange, chartUnavailable, market, entryPeriod, entryDurationDays, turingReplaySample,
   traded, hasDayCampaign, jumping, disabled,
   onJump, onDelete, onSwitchMonitor, onRate, onFocusRow, extraTitle, algorithm, match, showMatch, processSignal, processCaptures, algorithmTypes, confirmDelete = false, selected, onSelect,
 }: RowProps) {
@@ -284,6 +285,7 @@ function SignalLibraryRowImpl({
             : <span aria-hidden />}
           {algorithm ? <span className="flex min-w-0 items-center gap-1"><span className="shrink-0">{symbol}</span><span className="min-w-0 truncate text-[8px] font-normal text-muted-foreground" title={algorithm}>{algorithm}</span>{exchange&&exchange!=='binance'&&<span className="shrink-0 rounded bg-muted px-1 text-[8px]">{EXCHANGE_NAMES[exchange]}</span>}</span> : exchange && exchange !== 'binance' ? <span className="flex min-w-0 items-center gap-1"><span className="truncate">{symbol}</span><span className="shrink-0 rounded bg-muted px-1 text-[8px] font-normal text-muted-foreground">{EXCHANGE_NAMES[exchange]}</span></span> : <span className="truncate">{symbol}</span>}
         </span>
+        {seatLabel && <span title={seatLabel} className="absolute bottom-0 left-2 max-w-[55%] truncate rounded bg-background px-1 text-[9px] leading-[10px] text-amber-600">{seatLabel}</span>}
         {/* 时间：定宽等宽字体，纵向严格成列 */}
         <span className="flex min-w-0 items-center gap-1">
           <span className="truncate font-mono text-[10px] leading-4 tabular-nums text-muted-foreground">{timeLabel}</span>
@@ -629,6 +631,7 @@ function SignalLibraryListImpl({
         algorithmTypes={rowAlgorithmTypes?.(sig)}
         extraTitle={rowTitle?.(sig)}
         algorithm={rowAlgorithm?.(sig)}
+        seatLabel={sig.seatFull?.length ? sig.seatFull.map(b=>b==='paper'?'模拟盘':'实盘').join('、')+'：持仓已满，跳过自动开仓' : undefined}
         symbol={turingCupTicker(sig.symbol)}
         exchange={sig.exchange}
         market={sig.market}

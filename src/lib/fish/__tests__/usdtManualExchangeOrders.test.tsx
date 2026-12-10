@@ -131,7 +131,7 @@ describe('manual-exchange-stop-priority-v1：币安手动止损/止盈纳入就�
     expect(venueExitSource('web_tp_1', 'TAKE_PROFIT_MARKET')).toBe('takeProfit');
     expect(venueExitSource('android_tr_1', 'TRAILING_STOP_MARKET')).toBe('trailing');
 
-    const fill = { id: 'f1', orderId: 'o1', at: 2000, side: 'SELL' as const, price: '0.1105', quantity: '5000', positionQuantity: '0', action: 'reduce' as const };
+    const fill = { realized:0,commission:0,commissionAsset:'USDT',id: 'f1', orderId: 'o1', at: 2000, side: 'SELL' as const, price: '0.1105', quantity: '5000', positionQuantity: '0', action: 'reduce' as const };
     const baseLive = { symbol: 'PONSUSDT', positionSide: 'BOTH' as const, direction: 'long' as const, openedAt: 1000, closedAt: 2000, quantity: '0', fills: [fill] } as unknown as UsdtLiveCampaign;
     expect(usdtSellReason({ ...baseLive, venueExitByOrder: { o1: 'stop' } }, fill)).toBe('币安手动止损成交');
     expect(usdtSellReason({ ...baseLive, venueExitByOrder: { o1: 'takeProfit' } }, fill)).toBe('币安手动止盈成交');

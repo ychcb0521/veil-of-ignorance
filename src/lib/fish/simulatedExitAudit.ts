@@ -36,7 +36,7 @@ export function validSimulatedWatch(w: SimulatedWatch) {
 
 /** Replay exits against only the fills already recorded in the paper ledger. */
 export async function auditSimulatedPosition(w: SimulatedWatch, through: number, signal: AbortSignal,
-  evaluate: typeof readPageInstantMonitor, quote = readInstantPositionQuote, clock = Date.now) {
+  evaluate: typeof readPageInstantMonitor, quote = readInstantPositionQuote, clock = Date.now):Promise<QualityResult> {
   if (!validSimulatedWatch(w)) throw Error('模拟持仓检查点待核对');
   if (through <= w.base.endTime!) return w.base;
   const now = clock();

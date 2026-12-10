@@ -405,7 +405,7 @@ it('runs a checked working-table batch in an isolated draft without loading or w
  h.unmount();
 });
 
-it.each([true,false])('admits without a screening run while respecting the position reservation (%s)', async available => {
+it.each([true,false,'paper-full'] as const)('admits without a screening run while respecting the position reservation (%s)', async available => {
   const reserve = vi.spyOn(admissions,'reserveInstantAdmission').mockResolvedValue(available);
   const run = vi.fn(), match = vi.fn();
   localStorage.setItem('sim_direct-owner_fish-capture-blacklist.v1', '[]');
@@ -421,7 +421,7 @@ it.each([true,false])('admits without a screening run while respecting the posit
     expect(reserve).toHaveBeenCalledOnce();
     expect(h.result.current.library.rounds[0]).toMatchObject({directAdmission:true,state:'complete',instantPosition:{version:1}});
     expect(h.result.current.library.records[0]).toMatchObject({id:'direct:0:instant-direct',
-      matchedAt:available ? t : undefined, status:available ? 'matched' : 'unmatched'});
-    expect(match).toHaveBeenCalledTimes(available ? 1 : 0);
+      matchedAt:available===true ? t : undefined, status:available===true ? 'matched' : 'unmatched',...(available==='paper-full'?{liveOnlyMatchedAt:t,detail:'模拟盘：持仓已满，跳过自动开仓'}:{})});
+    expect(match).toHaveBeenCalledTimes(available===true ? 1 : 0);
   } finally { reserve.mockRestore(); }
 });

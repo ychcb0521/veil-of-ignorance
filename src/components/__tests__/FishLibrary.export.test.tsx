@@ -15,7 +15,7 @@ it('opens a single cabin data menu and exports all stored fish despite filters',
  fireEvent.change(within(cabin).getByLabelText('筛选鱼舱信号'),{target:{value:'AAA'}});
  expect(within(cabin).queryByText('BBBUSDT')).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:'捕捞'}));
- const menu=within(cabin).getByRole('button',{name:'鱼舱导入导出'});
+ const menu=within(cabin).getByRole('button',{name:'鱼舱更多操作'});
  const openMenu=()=>fireEvent.keyDown(menu,{key:'Enter'});
  expect(screen.queryByRole('menuitem',{name:'导出 Excel'})).toBeNull();
  openMenu();
@@ -27,7 +27,7 @@ it('opens a single cabin data menu and exports all stored fish despite filters',
  openMenu();
  fireEvent.click(screen.getByRole('menuitem',{name:'导出 Excel'}));
  expect(downloadFishCabin).toHaveBeenCalledTimes(2);
- expect(screen.getAllByRole('button',{name:'鱼舱导入导出'})).toHaveLength(1);
+ expect(screen.getAllByRole('button',{name:'鱼舱更多操作'})).toHaveLength(1);
  view.rerender(panel([fresh]));
  openMenu();
  expect(screen.getByRole('menuitem',{name:'导出 Excel'})).toHaveAttribute('aria-disabled','true');
@@ -53,12 +53,13 @@ it('鱼舱按实际捕捞时间双向排序，旧记录始终排在末尾', () =
 
 it('新鱼和鱼舱在算法类型左侧显示实际列出的命中类型数量', () => {
  const base = { featureShort:'CBA', average:2, cbi2:2, startAverage:2, previousAverage:1, threshold:1, cutoffMs:2 };
- const result: TradeSignal = {...fresh,fish:{...base,combination:'or',hitAlgorithms:[1,3,4],algorithms:[
+ const result: TradeSignal = {...fresh,caughtAt:Date.now(),fishListUpdatedAt:Date.now(),fish:{...base,combination:'or',hitAlgorithms:[1,3,4],algorithms:[
   base, {...base,featureShort:'未命中'}, {...base,featureShort:'BSS'}, {...base},
  ]}};
  render(panel([result,a]));
  const newList = within(screen.getByTestId('fish-new'));
  const cabin = within(screen.getByTestId('fish-cabin'));
+ if(!newList.queryByTestId('signal-library-header'))fireEvent.click(newList.getByRole('button',{name:/^新鱼/}));
  for (const list of [newList,cabin]) {
   const head = within(list.getByTestId('signal-library-header'));
   expect(head.getByRole('button',{name:'算法数量'}).nextElementSibling).toBe(head.getByRole('button',{name:'算法类型'}));

@@ -56,7 +56,7 @@ describe('FishInstantTrading holding template selector', () => {
 
     render(
       <QualityTemplateNamesContext.Provider value={{ owner: 'test-owner', resolver }}>
-        <FishInstantTrading state={state} />
+        <FishInstantTrading state={state}>{null}</FishInstantTrading>
       </QualityTemplateNamesContext.Provider>,
     );
 

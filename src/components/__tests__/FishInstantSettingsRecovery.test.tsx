@@ -51,7 +51,7 @@ it('opens the separate verified instant settings while research and screening ar
 });
 it('edits position sizing inside after-buy settings and resets only simulated capital', async () => {
   const save = vi.fn().mockResolvedValue(undefined);
-  render(view(setup({instantPreferenceStatus:'ready', instantPosition: {settings:{version:1,availableUsdt:1234,marginPct:5,leverage:8},save}})));
+  render(view(setup({instantPreferenceStatus:'ready', instantPosition: {settings:{version:1,availableUsdt:1234,marginPct:5,leverage:8},save,issue:'',refresh:vi.fn()}})));
   openAfter();
   expect(screen.getByRole('checkbox',{name:'仓位设置'})).not.toBeChecked();
   fireEvent.click(screen.getByRole('checkbox',{name:'仓位设置'}));
@@ -78,7 +78,7 @@ it('shows the settled balance without issuing a new account request when opening
   const live={positions:[],monitorResults:new Map(),mirrorFills:new Map(),manualPositions:new Map(),
     usdtFollow:{connected:true,owner:'cached',orderDesk:1,readDeskQuote},
     balanceCalibration:{ready:true,refreshing:false,availableUsdt:1200,balanceObservedAt:Date.UTC(2026,10,22,10),campaigns:vi.fn(),refresh:vi.fn()}} as unknown as NonNullable<ComponentProps<typeof InstantPositionsContext.Provider>['value']>;
-  render(<InstantPositionsContext.Provider value={live}>{view(setup({instantPreferenceStatus:'ready',instantPosition:{settings:{version:1,availableUsdt:800,marginPct:5,leverage:8},save}}))}</InstantPositionsContext.Provider>);
+  render(<InstantPositionsContext.Provider value={live}>{view(setup({instantPreferenceStatus:'ready',instantPosition:{settings:{version:1,availableUsdt:800,marginPct:5,leverage:8},save,issue:'',refresh:vi.fn()}}))}</InstantPositionsContext.Provider>);
   openAfter();fireEvent.click(screen.getByRole('checkbox',{name:'仓位设置'}));
   expect(screen.getByText(/币安已校准可用资金\s+1200 USDT/)).toBeVisible();
   expect(screen.getByText('预计首仓保证金 60 USDT · 首仓名义仓位 480 USDT')).toBeVisible();

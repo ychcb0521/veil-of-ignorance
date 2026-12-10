@@ -1,8 +1,9 @@
-import { signalDedupKey, type TradeSignal } from '../signalLibrary';
+import { attemptKey } from './instantSeat';
+import { type TradeSignal } from '../signalLibrary';
 import { qualitySignalTime } from './qualityAdmissionTime';
 import { isAutomaticPreEntryRound, preEntrySignal, type PreEntryLibrary } from './preEntryMonitor';
 
-const sourceKey = (source: TradeSignal) => signalDedupKey({ ...source, timeMs: qualitySignalTime(source) });
+const sourceKey = (source: TradeSignal) => attemptKey({ ...source, timeMs: qualitySignalTime(source) });
 
 /** Admission advances this signal permanently, including after its position is sold. */
 export function screenedSourceKeys(library?: PreEntryLibrary): ReadonlySet<string> {

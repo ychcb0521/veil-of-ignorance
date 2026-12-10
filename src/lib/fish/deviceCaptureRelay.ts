@@ -1,12 +1,13 @@
+import {attemptKey} from '@/lib/fish/instantSeat';
 import { supabase } from '@/integrations/supabase/client';
 import type { Json } from '@/integrations/supabase/types';
-import { signalDedupKey, type TradeSignal } from '@/lib/signalLibrary';
+import type { TradeSignal } from '@/lib/signalLibrary';
 import { USDT_ENTRY_MAX_AGE_MS } from './usdtLiveEntry';
 import { deleteFishPreference, readFishPreferenceEntries, updateFishPreference } from './fishPreferencesDb';
 
 // The idb: namespace is excluded from general account-preference hydration.
 const prefix = 'idb:device-catch-v1:';
-const keyFor = (source: TradeSignal) => prefix + encodeURIComponent(signalDedupKey(source));
+const keyFor = (source: TradeSignal) => prefix + encodeURIComponent(attemptKey(source));
 const outbox = (owner: string) => 'device-catch-outbox:' + owner + ':';
 export type DeviceCatch = { source: TradeSignal; at: number; receiver?: string };
 

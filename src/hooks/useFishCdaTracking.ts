@@ -58,7 +58,7 @@ function awaitingSimulatedExit(checkpoint?: Checkpoint) {
     && instantMonitorExitDue(result);
 }
 
-export interface SimAuditControl {enabled:boolean; busy:boolean; watchIds?:readonly string[]; native?:SimulatedAuditCommand}
+export interface SimAuditControl {liveSeatIds?:ReadonlySet<string>;enabled:boolean; busy:boolean; watchIds?:readonly string[]; native?:SimulatedAuditCommand}
 export interface FishCdaTracking {
   simulatedAudit?: string;
   enabled: boolean;
@@ -136,6 +136,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     const rounds = new Map(library.rounds.filter(round => isAutomaticPreEntryRound(round) && round.state === 'complete').map(round => [round.id, round]));
     return library.records.flatMap(record => {
       const round = rounds.get(record.roundId);
+      if (round && record.liveOnlyMatchedAt && record.status === 'unmatched' && round.liveCapturedAt && round.instantPosition?.balanceObservedAt && record.sample.source.seatBooks?.includes('live')!==false)
+        return [{record:{...record,status:'matched' as const,matchedAt:record.liveOnlyMatchedAt},round}];
       return round && record.status === 'matched' && Number.isFinite(record.matchedAt) && record.matchedAt! > 0
         ? [{ record, round }] : [];
     });
@@ -337,6 +339,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       const { config } = current.current.notify;
       if (!config.enabled || fishNotifyMissing(config) || fishEmailQuotaRetryAt(config, getUserPrefix(owner))) return;
       const next = current.current.entries.find(({record}) => {
+        if(record.liveOnlyMatchedAt) return false;
         const checkpoint = read(record);
         return checkpoint?.alert && !checkpoint.delivered && (checkpoint.nextMailAt ?? 0) <= Date.now();
       });
@@ -390,7 +393,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       liveEntryOpen(round) && !read(record)?.monitorResult?.entryStopPreparedAt;
     const watchFor = ({record,round}: ScreenedFishAdmission): SimulatedWatch | undefined => {
       const saved=read(record), base=saved?.monitorResult;
-      if (!base || saved?.manual || saved?.alert || !round.instantMonitor) return;
+      if (record.liveOnlyMatchedAt || !base || saved?.manual || saved?.alert || !round.instantMonitor) return;
       const watch={id:record.id,sample:record.sample,monitor:base.instantMonitorSwitches?.at(-1)?.to ?? round.instantMonitor,
         position:round.instantPosition,buyAt:record.matchedAt!,base};
       return validSimulatedWatch(watch) ? watch : undefined;
@@ -401,6 +404,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     const missed = (w:SimulatedWatch, target:number) =>
       target - w.base.endTime! >= 2*60000 || Math.min(target,missedThrough(w)) > w.base.endTime!;
     const eligible = (entry: ScreenedFishAdmission, target: number) => {
+      if(entry.record.liveOnlyMatchedAt && !liveEntryOpen(entry.round) && auditControl?.current.liveSeatIds
+          && !auditControl.current.liveSeatIds.has(instantPositionInput(entry.record,entry.round,'live')?.id ?? '')) return false;
       const checkpoint = read(entry.record);
       if ((checkpoint?.alert && !awaitingSimulatedExit(checkpoint)) || hasManualIntent(entry.record.id) || (retry.get(entry.record.id) ?? 0) > Date.now()) return false;
       const watch = auditControl && watchFor(entry);
@@ -420,7 +425,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     const checkTemplate = async ({ record, round }: ScreenedFishAdmission, target: number, checkpoint?: Checkpoint) => {
       const monitor = checkpoint?.monitorResult?.instantMonitorSwitches?.at(-1)?.to ?? round.instantMonitor!;
       const firstMinute = Math.floor(record.matchedAt! / 60000)*60000 + 60000;
-      const recoverEntry = auditControl && !checkpoint?.monitorResult && target-firstMinute >= 60000;
+      const recoverEntry = !record.liveOnlyMatchedAt && auditControl && !checkpoint?.monitorResult && target-firstMinute >= 60000;
       if (recoverEntry) {
         const opened=(await readOpenInstantPositions(owner)).find(row=>row.recordId===record.id && row.buyAt===record.matchedAt);
         if (!opened) throw Error('等待模拟首仓成交检查点');
@@ -636,7 +641,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
           try {
             if (!checkpoint) {
               const durable = await readAutomaticPreEntryCheckpoint(owner, round.id);
-              const match = durable?.records.find(saved => saved.id === record.id && saved.status === 'matched');
+              const match = durable?.records.find(saved => saved.id === record.id && (saved.status === 'matched' || saved.liveOnlyMatchedAt === record.matchedAt));
               if (!match || (!autoPositions && match.updatedAt < (settings?.enabledAt ?? Infinity))) {
                 retry.set(record.id, Date.now() + 5000);
                 return;
@@ -947,7 +952,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       const key = jobPrefix + encodeURIComponent(record.id);
       const checkpoint = checkpoints.current.get(key) ?? readLocal<Checkpoint>(key);
       if (!checkpoint?.alert || awaitingSimulatedExit(checkpoint)) {
-        active++;
+        if(!record.liveOnlyMatchedAt) active++;
         const source = record.sample.source;
         if (round.instantMonitor && checkpoint?.monitorResult?.status === 'open' && !checkpoint.manual
           && (source.exchange ?? 'binance') === 'binance' && /^[\p{L}\d]+USDT$/u.test(source.symbol)) {
@@ -955,7 +960,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         }
         if (!checkpoint?.manual || checkpoint.manual.orders) watching = true;
       }
-      if (checkpoint?.alert && !checkpoint.delivered) awaitingMail++;
+      if (!record.liveOnlyMatchedAt && checkpoint?.alert && !checkpoint.delivered) awaitingMail++;
     }
     return { active, awaitingMail, watching, streamSymbols: [...streamSymbols].sort().join(',') };
   }, [entries, jobPrefix, revision]);
@@ -1009,6 +1014,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
   const watchdogRows = useMemo<PaperWatchdogRow[]>(() => {
     const byId = new Map<string, PaperWatchdogRow>();
     for (const { record } of [...(localSales ?? []), ...entries]) {
+      if(record.liveOnlyMatchedAt) continue;
       const key = jobPrefix + encodeURIComponent(record.id);
       const saved = checkpoints.current.get(key) ?? readLocal<Checkpoint>(key);
       if (!saved) continue;

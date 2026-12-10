@@ -1,3 +1,5 @@
+import {liveOnlyRecords} from './instantLiveOnly';
+import { seatRequest } from './instantSeatCloud';
 import { instantCampaignPages } from './instantCampaignPages';
 import { supabase } from '@/integrations/supabase/client';
 import { INSTANT_CAMPAIGN_HEADER, INSTANT_SNAPSHOT_SYNC } from '@/lib/authGateway';
@@ -107,7 +109,7 @@ const isOpenJob = (job: Saved) => !!job.opened && !job.snapshot && !('sell' in j
 /** Recover active admissions with one pass through each account queue, including reserved entries awaiting a fill. */
 export async function readActiveInstantRecordIds(owner: string): Promise<string[]> {
   const jobs = await readInstantJobs(owner, job => isOpenJob(job) || !job.synced && !job.opened && !('sell' in job.input));
-  return [...new Set(jobs.map(job => job.input.recordId))];
+  return [...new Set([...jobs.map(job => job.input.recordId),...await liveOnlyRecords(owner)])];
 }
 const openReads = new Map<string, Promise<InstantPositionFill[]>>();
 export function readOpenInstantPositions(owner: string): Promise<InstantPositionFill[]> {
@@ -124,8 +126,9 @@ export function readPendingInstantCampaignJobs(owner: string, autoPositions: boo
   return readInstantJobs(owner, job => !job.synced && ('sell' in job.input || autoPositions && !job.opened));
 }
 
-export async function saveInstantCampaignInput(owner: string, input: InstantCampaignInput): Promise<Saved> {
+export async function saveInstantCampaignInput(owner: string, input: InstantCampaignInput): Promise<Saved|undefined> {
   const saved = await updateFishPreference<Saved>(localJobKey(owner, input), previous => {
+    if (input.instantSeatVersion && !previous) return undefined; // historical projection on a different device
     if (previous?.snapshot) return previous;
     if (previous && 'sell' in previous.input) {
       return previous.input.metadata || !input.metadata || previous.input.sell.at !== input.sell.at
@@ -133,7 +136,10 @@ export async function saveInstantCampaignInput(owner: string, input: InstantCamp
     }
     return { ...previous, input };
   });
+  if(!saved) return;
   publishInstantCampaigns(owner);
+  // Release on the durable full-sale checkpoint. Cloud archive processing retries after an outage.
+  void seatRequest(owner,input.id,input.source.symbol,input.buyAt,'release').catch(()=>undefined);
   return saved;
 }
 
@@ -154,6 +160,7 @@ export async function saveInstantCampaignSnapshot(owner: string, snapshot: Insta
 }
 
 export async function syncInstantCampaign(owner: string, snapshot: InstantCampaignSnapshot, signal: AbortSignal) {
+  await seatRequest(owner,snapshot.id,snapshot.source.symbol,snapshot.buyAt,'release');
   const key = KEY + snapshot.id;
   if (signal.aborted) return;
   const validateWinner = (row: unknown) => {

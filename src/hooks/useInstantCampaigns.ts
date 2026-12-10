@@ -1,3 +1,5 @@
+import {paperSeatSeed} from '@/lib/fish/instantAdmission';
+import {seatRequest} from '@/lib/fish/instantSeatCloud';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { instantCampaignInput, instantCostModelOf, instantPositionInput, type InstantPositionFill, type InstantPositionInput, type InstantCampaignInput, type InstantCampaignSnapshot } from '@/lib/fish/instantCampaign';
 import { readInstantPositionLedger, reconcileOpenInstantPositions, type InstantPositionClose, readPendingInstantCampaignJobs, saveInstantCampaignInput, saveInstantPosition, saveInstantCampaignSnapshot, subscribeInstantCampaigns, syncInstantCampaign } from '@/lib/fish/instantCampaignStore';
@@ -36,11 +38,18 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
     const unsubscribe = subscribeInstantCampaigns(owner, refresh);
     refresh();
     const lifetime = new AbortController();
-    let reconciling = false;
+    let reconciling = false, seeded = false;
     const reconcile = async () => {
       if (reconciling || !navigator.onLine) return;
       reconciling = true;
-      try { await reconcileOpenInstantPositions(owner, lifetime.signal); }
+      try {
+        await reconcileOpenInstantPositions(owner,lifetime.signal);
+        if(!seeded && !lifetime.signal.aborted){
+          const seed=await paperSeatSeed(owner);
+          if(seed.length && !lifetime.signal.aborted) await seatRequest(owner,'initial','initial',Date.now(),'seed',seed);
+          seeded=true;
+        }
+      }
       catch { /* Keep local executions and retry when connectivity returns. */ }
       finally { reconciling = false; }
     };
@@ -117,7 +126,7 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
         const key = input.id + ('sell' in input ? ':sold' : ':admitted');
         if (seen.has(key)) continue;
         if ('sell' in input) await saveInstantCampaignInput(owner, input);
-        else await saveInstantPosition(owner, input);
+        else if(!input.instantSeatVersion) await saveInstantPosition(owner, input); // v1 jobs exist only on the reserving device
         seen.add(key);
         retries.delete(input.id);
       }

@@ -192,13 +192,13 @@ describe('analyzePlanStopOverview', () => {
       previousAverage: 0,
     };
 
-    const round1 = {
+    const round1:import('../qualityAddition').QualityAdditionRoundRule = {
       source: 'structure' as const,
       stricterPct: 10,
       structure: selectStructureGuardVersion({ ...defaultStructureAddition('dbl5'), kSource: 'guard', buffer: 0.5 }, DBL5_GUARD_VERSION),
       impulse1115Position: { version: IMPULSE_1115_CONFIGURABLE_K_VERSION, bufferAtr: 0.6 },
     };
-    const round2 = {
+    const round2:import('../qualityAddition').QualityAdditionRoundRule = {
       source: 'structure' as const,
       stricterPct: 10,
       structure: selectStructureGuardVersion({ ...defaultStructureAddition('dbl5'), kSource: 'guard', buffer: 0.5 }, DBL5_RETEST_GUARD_VERSION),

@@ -1,3 +1,5 @@
+import {forgetLiveOnly} from '@/lib/fish/instantLiveOnly';
+import {notifyFull,seatRequest} from '@/lib/fish/instantSeatCloud';
 import type { UsdtOpenOrderChange, UsdtOpenOrderSnapshot } from '@/lib/fish/usdtOpenOrders';
 import { captureBlacklistIsCurrent, ensureCaptureBlacklistReady } from './useFishAccountSettings';
 import { accountCaptureAllows } from '@/lib/fish/captureBlacklist';
@@ -132,6 +134,9 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     if (!owner || !token) return;
     const lifetime = new AbortController();
     let running = false, pending = false, startedAt = 0;
+    let supportsSeatLimit = false;
+    const forgotten=new Set<string>();
+    const savedFull = new Set<string>(), writingFull=new Set<string>();
     let supportsFeeMirror = false;
     let supportsGuardPlus = false;
     let supportsHandoff = false;
@@ -155,7 +160,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       };
       const current = latest.current
         .filter(row => known.has(row.id) ? !awaitingFirstOrder.has(row.id) || allowsNew(row) : control.current.executionSafety === USDT_EXECUTION_SAFETY
-          && tradeSince >= 0 && row.liveEntry && row.liveEntry.capturedAt >= tradeSince
+          && supportsSeatLimit && tradeSince >= 0 && row.liveEntry && row.liveEntry.capturedAt >= tradeSince
           && liveEntryOpen(row.liveEntry, now)
           && row.admittedAt >= startedAt && now - row.admittedAt <= liveEntryRuleOf(row.liveEntry).windowMs
           && allowsNew(row))
@@ -176,6 +181,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         credentials: 'omit', redirect: 'error', priority: 'high',
         signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(kind === 'status' ? 6000 : 12000)]),
         body: JSON.stringify({ owner, command: kind, campaigns: entries,
+          ...(kind==='sync' && savedFull.size ? {seatReceipts:[...savedFull].slice(0,100)}:{}),
           ...(revision === undefined ? {} : {controlRevision: revision}) }),
       });
     const tick = async () => {
@@ -238,6 +244,19 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         connectedOnce = payload.executionSafety === USDT_EXECUTION_SAFETY;
         if (command === 'pause' && !connectedOnce) legacyPaused = true;
         control.current = { atrRejectExit:payload.atrRejectExit, marginRejectExit:payload.marginRejectExit, executionSafety: payload.executionSafety, controlRevision: payload.controlRevision };
+        supportsSeatLimit = payload.instantSeatLimit === 6;
+        for(const row of payload.statuses as UsdtFollowStatus[]) {
+          if(row.liveOnly && ['ignored','closed'].includes(row.state) && !forgotten.has(row.id)){
+            forgotten.add(row.id);void forgetLiveOnly(owner,row.id).catch(()=>forgotten.delete(row.id));
+          }
+          const source=row.seatFullSource;
+          if(!source) savedFull.delete(row.id);
+          if(!source || savedFull.has(row.id) || writingFull.has(row.id)) continue;
+          writingFull.add(row.id);
+          void seatRequest(owner,row.id,row.symbol,source.instantCapture?.at ?? row.entryTrace?.capturedAt ?? now,'live-full',[],source)
+            .then(()=>{savedFull.add(row.id);if(!lifetime.signal.aborted)notifyFull(owner,source,'live');})
+            .catch(()=>{}).finally(()=>writingFull.delete(row.id));
+        }
         startedAt = payload.startedAt;
         const capabilityChanged=supportsGuardPlus!==(payload.guardPlusAdditions===1);
         supportsGuardPlus=payload.guardPlusAdditions===1;
@@ -257,7 +276,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           lastResponse = wire;
           setState({ owner, data: payload as FollowState });
         }
-        setIssue(stale ? payload.error : syncIssue);
+        setIssue(stale ? payload.error : syncIssue || (!supportsSeatLimit ? '当前执行器未支持六席限制，新的实盘自动首仓暂缓' : ''));
       } catch (error) {
         if (lifetime.signal.aborted) return;
         connectedOnce = false;

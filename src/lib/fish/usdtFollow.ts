@@ -45,6 +45,8 @@ export interface UsdtEntryTrace {
   webReason?: string;
 }
 export interface UsdtFollowStatus {
+  liveOnly?: true;
+  seatFullSource?: import('../signalLibrary').TradeSignal;
   entryTrace?: UsdtEntryTrace;
   mirrorTransitions?: {orderId:string; firstTradeId:string; filledAt:number; stageSwitchedAt?:number; protectionConfirmedAt?:number;
     protectionPrice?:number; protectionAlgoId?:string; protectionClientId?:string}[];
@@ -104,7 +106,8 @@ export function followAdditionId(fill: QualityAdditionFill, index: number) {
 }
 
 function followCampaign({ record, round }: ScreenedFishAdmission, tracking: FishCdaTracking): UsdtFollowCampaign | undefined {
-  const input = instantPositionInput(record, round);
+  if (record.sample.source.seatBooks && !record.sample.source.seatBooks.includes('live')) return;
+  const input = instantPositionInput(record, round, 'live');
   if (!input) return;
   const monitor = tracking.monitorResults?.get(record.id);
   // Simulated audit receipts belong exclusively to the paper ledger, including their frozen checkpoint.

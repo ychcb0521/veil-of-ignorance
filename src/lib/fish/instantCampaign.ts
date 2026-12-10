@@ -37,6 +37,7 @@ const FIRST_SELL_RULE = 'CDA 原始值低于 −10 或 DBL-5 防守线断裂，�
 const PRICE_VERSION = 'screened-cda-campaign-v1';
 
 export interface InstantPositionInput {
+  instantSeatVersion?: 1;
   id: string;
   recordId: string;
   source: Pick<TradeSignal, 'id' | 'symbol' | 'timeMs' | 'market' | 'exchange' | 'underlying' | 'binanceSymbol'>;
@@ -67,12 +68,14 @@ type SizedInstantCampaignSnapshot = InstantCampaignExecution & { version: 2; mar
 // v1 has implicit sizing; v2 freezes sizing alongside the fill prices.
 export type InstantCampaignSnapshot = (InstantCampaignExecution & { version: 1 }) | SizedInstantCampaignSnapshot;
 
-export function instantPositionInput(record: PreEntryRecord, round: PreEntryRound): InstantPositionInput | undefined {
+export function instantPositionInput(record: PreEntryRecord, round: PreEntryRound, book: 'paper'|'live' = 'paper'): InstantPositionInput | undefined {
+  if (record.liveOnlyMatchedAt && book === 'paper') return;
   const buyAt = record.matchedAt;
   if (record.roundId !== round.id || record.status !== 'matched' || !isAutomaticPreEntryRound(round) || round.state !== 'complete' || !Number.isSafeInteger(buyAt)
     || buyAt! <= 0) return;
   const { id, symbol, market, exchange, underlying, binanceSymbol } = record.sample.source;
   return {
+    ...(round.instantSeatVersion ? {instantSeatVersion:round.instantSeatVersion} : {}),
     id: 'fish-instant-' + shortFishHash(record.id), recordId: record.id, buyAt: buyAt!,
     source: { id, symbol, market, exchange, underlying, binanceSymbol, timeMs: qualitySignalTime(record.sample.source) },
     planLabel: round.plans?.find(plan => plan.id === record.planId)?.label,

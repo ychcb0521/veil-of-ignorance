@@ -290,3 +290,30 @@ it('漏报测试让批量捕捞结束当前档，等取数器释放后只启动�
   expect(runHitRate).toHaveBeenCalledTimes(1);
   expect(result.current.busy()).toBe(false);
 });
+
+it.each(['paper','live'] as const)('a delayed %s receipt releases exactly one independent scanner callback, never a redelivery',async book=>{
+  vi.useFakeTimers();
+  const owner='late-full-'+book,onNewFish=vi.fn();
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:owner}}));
+  const {result}=renderHook(()=>useFish(owner,{onNewFish}));
+  const scan=async()=>{
+    let p!:Promise<void>;
+    act(()=>{p=result.current.start({},true);});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(12);await p;});
+  };
+  await scan();
+  expect(onNewFish).toHaveBeenCalledTimes(1);
+  const first=onNewFish.mock.calls[0][0];
+  await scan();
+  expect(onNewFish).toHaveBeenCalledTimes(1);
+  const {SEAT_EVENT}=await import('@/lib/fish/instantSeatCloud');
+  const receipt=()=>window.dispatchEvent(new CustomEvent(SEAT_EVENT,{detail:{owner,source:first,book}}));
+  act(()=>{receipt();receipt();});
+  expect(onNewFish).toHaveBeenCalledTimes(2);
+  const [second,at]=onNewFish.mock.calls[1];
+  expect(second.seatBooks).toEqual([book]);
+  expect(second.seatAttempt).toBe(1);
+  expect(at).toBeGreaterThan(first.instantCapture.at);
+  expect(second.instantCapture.at).toBe(at);
+  expect(result.current.signals.some(s=>s.seatFull?.includes(book))).toBe(true);
+});

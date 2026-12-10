@@ -17,7 +17,7 @@ export function migrateFishSignal(s: TradeSignal): TradeSignal {
   return {...s,...(s.market==='us_stock'?{underlying:stockCode(s),exchange:s.exchange??'binance'}:{}),id:`fish-${s.market==='us_stock'?`us-${s.exchange??'binance'}-${stockCode(s)}`:`${venue}${s.symbol}`}-${s.timeMs}-${encodeURIComponent(algorithmKey)}${archiveSuffix(s)}`,fish};
 }
 export const fishCatchKey=(s:TradeSignal)=>`${signalDedupKey(s)}|${migrateFishSignal(s).fish!.algorithmKey}`;
-export const fishDedupKey=(s:TradeSignal)=>fishCatchKey(s)+archiveSuffix(s);
+export const fishDedupKey=(s:TradeSignal)=>fishCatchKey(s)+(s.seatAttempt ? `|capture:${s.seatAttempt}` : '')+archiveSuffix(s);
 /** Archive before the next scan: re-catching the same signal must not consume an earlier round’s copy. */
 export function archiveFishForNextRound(list: TradeSignal[], at = Date.now()): TradeSignal[] {
   if (!list.some(s => !s.fishArchive)) return list;
@@ -79,6 +79,7 @@ export function mergeFishListState(merged: TradeSignal, a: TradeSignal, b: Trade
   }
   const liveAt = Math.min(a.fishLiveCaughtAt ?? Infinity, b.fishLiveCaughtAt ?? Infinity);
   if (Number.isFinite(liveAt)) merged.fishLiveCaughtAt = liveAt;
+  if (a.seatFull || b.seatFull) merged.seatFull=[...new Set([...(a.seatFull ?? []),...(b.seatFull ?? [])])];
   if (a.fishAdmitted || b.fishAdmitted) merged.fishAdmitted = true;
   if (a.fishRatingUpdatedAt || b.fishRatingUpdatedAt) {
     const winner = (a.fishRatingUpdatedAt ?? 0) > (b.fishRatingUpdatedAt ?? 0) ? a : b;
@@ -189,7 +190,7 @@ export const legacyFishVisibleCatchKey = (s: TradeSignal) => `${signalDedupKey(s
  */
 export const fishVisibleCatchKey = (s: TradeSignal) => `${signalDedupKey(s)}|${fishCaughtBy(s).join(' · ')}`;
 /** 鱼舱跨轮按表格内容去重；本轮新鱼仍与已入舱的记录分开。 */
-export const fishVisibleKey = (s: TradeSignal) => fishVisibleCatchKey(s)+(s.freshCatch ? '' : '|archive');
+export const fishVisibleKey = (s: TradeSignal) => fishVisibleCatchKey(s)+(s.seatFull?.length ? '|full:'+ (s.seatAttempt ?? 0) : s.seatAttempt ? '|capture:'+s.seatAttempt : '')+(s.freshCatch ? '' : '|archive');
 /** 同一列表显示相同的只留最近捕到的一条，评分沿用；不因入舱编号不同而重复。 */
 export function collapseVisibleFish(list: readonly TradeSignal[]): TradeSignal[] {
   const kept = new Map<string, TradeSignal>();

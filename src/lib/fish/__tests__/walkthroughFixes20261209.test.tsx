@@ -35,7 +35,7 @@ describe('2026-12-09 模拟盘走查 P0/P1 工程修复回归', () => {
       regular: { enabled: true, rule: { ...baseBox, structure: { ...baseBox.structure, kSource: 'guard', buffer: 0 } } },
       impulse: { enabled: false, rule: baseBox },
     });
-    const postMirrorBox = { ...baseBox, version: BOX_STOP_VERSION, structure: { ...baseBox.structure, kSource: 'guard' as const, buffer: 0.2 } };
+    const postMirrorBox: typeof baseBox = { ...baseBox, version: BOX_STOP_VERSION, structure: { ...baseBox.structure, kSource: 'guard' as const, buffer: 0.2 } };
     const plan: QualityGroup = {
       id: 'p1',
       label: '监测_20261209_A',
@@ -85,7 +85,7 @@ describe('2026-12-09 模拟盘走查 P0/P1 工程修复回归', () => {
       ],
     };
     const result: QualityResult = {
-      key: 'k1',
+      key: 'k1',sampleId:'sample',groupId:'p1',
       status: 'open',
       evaluatedAt: 10_000,
       endTime: 10_000,
@@ -173,7 +173,7 @@ describe('2026-12-09 模拟盘走查 P0/P1 工程修复回归', () => {
       confirmedAt: Date.parse('2026-12-09T02:37:00.000Z'),
       executedAt: Date.parse('2026-12-09T02:37:00.000Z'),
       triggerCause: { id: 'v1', label: 'DBL-5 防守线', kind: 'box-stop' as const, direction: '<=' as const, threshold: 0.02401 },
-      addition: { enabled: true, source: 'structure' as const, quantityMode: 'calculator' as const },
+      addition: { enabled: true,stricterPct:10, source: 'structure' as const, quantityMode: 'calculator' as const },
     };
     const { container } = render(
       <>

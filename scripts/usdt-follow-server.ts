@@ -212,7 +212,7 @@ export function serveUsdtFollower({
   const simAudit = handoff && managedClock && createSimulatedExitAudit(store, () => handoff.describe().authorized,
     simIdle, (watch, through, signal) => auditSimulatedPosition(watch, through, signal, evaluateNativeExit), managedClock,
     (watchId, at, reason) => follower.notePaperExit(paperFollowId(watchId), at, reason));
-  const snapshot = () => ({ connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
+  const snapshot = () => ({ instantSeatLimit:6, connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
     ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), paperExitFollow: PAPER_EXIT_FOLLOW, paperLiveConsistency: PAPER_LIVE_CONSISTENCY, manualStopPriority: MANUAL_EXCHANGE_STOP_PRIORITY_VERSION, preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', entryStopFallback: ENTRY_PCT_FALLBACK, watchdog: watchdog.describe(), exitTakeover: takeover.describe(), ...(breaker ? { accountBreaker: breaker.describe() } : {}), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, manualMonitorFrom, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
@@ -369,7 +369,7 @@ export function serveUsdtFollower({
           return json(res, 409, { ...snapshot(), staleControl: true, error: '账户熔断中，请在熔断栏点「解除熔断」' });
         if (content.command === 'pause') follower.pauseNewOrders();
         else follower.resumeNewOrders();
-      } else follower.ingest(campaigns);
+      } else {follower.ingest(campaigns);follower.acknowledgeSeatReceipts(content.seatReceipts);}
       audit?.yieldToTrading();
       if (!simIdle()) simAudit?.interrupt();
       json(res, 200, snapshot());

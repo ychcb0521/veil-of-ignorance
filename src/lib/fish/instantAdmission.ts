@@ -1,22 +1,44 @@
+import {instantMonitorSize} from './instantMonitorExecution';
 import { instantPositionInput } from './instantCampaign';
 import { readOpenInstantPositions, readPendingInstantCampaignJobs, saveInstantPosition } from './instantCampaignStore';
 import type { PreEntryRecord, PreEntryRound } from './preEntryMonitor';
+import { seatSymbol } from './instantSeat';
+import { notifyFull,seatRequest } from './instantSeatCloud';
 
 const liveChecks = new Map<string, (symbol: string) => boolean>();
 export function registerInstantHoldingCheck(owner: string, check: (symbol: string) => boolean) {
   liveChecks.set(owner, check);
   return () => { if (liveChecks.get(owner) === check) liveChecks.delete(owner); };
 }
-export async function reserveInstantAdmission(owner: string, record: PreEntryRecord, round: PreEntryRound) {
+export async function paperSeatSeed(owner:string) {
+  const [open,pending]=await Promise.all([readOpenInstantPositions(owner),readPendingInstantCampaignJobs(owner,true)]);
+  const inputs=[...open,...pending.filter(row=>!('sell' in row.input)).map(row=>row.input)];
+  // Manual trades use the regular journal. Only jobs from automatic screening enter this store.
+  return inputs.map(r=>({id:r.id,symbol:seatSymbol(r.source.binanceSymbol || r.source.symbol),at:r.buyAt}));
+}
+export async function reserveInstantAdmission(owner: string, record: PreEntryRecord, round: PreEntryRound):Promise<boolean|'paper-full'|'live-only'> {
   const input = instantPositionInput(record, round);
   if (!input) throw Error('即时交易入场记录无法核验');
-  const reserve = async () => {
-    const [open, pending] = await Promise.all([readOpenInstantPositions(owner), readPendingInstantCampaignJobs(owner, true)]);
-    const sameSymbol = (symbol: string) => symbol.replace(/\//g, '').toUpperCase() === input.source.symbol.replace(/\//g, '').toUpperCase();
-    const occupied = liveChecks.get(owner)?.(input.source.symbol) ||
-      open.some(row => row.id !== input.id && sameSymbol(row.source.symbol)) ||
-      pending.some(row => row.input.id !== input.id && !('sell' in row.input) && sameSymbol(row.input.source.symbol));
-    if (occupied) return false;
+  const reserve = async ():Promise<boolean|'paper-full'|'live-only'> => {
+    const source=record.sample.source, symbol=input.source.binanceSymbol || input.source.symbol;
+    const liveHeld=liveChecks.get(owner)?.(input.source.symbol);
+    if (source.seatBooks && !source.seatBooks.includes('paper')) return liveHeld ? false : 'live-only';
+    const seed=await paperSeatSeed(owner);
+    const decision=await seatRequest(owner,input.id,symbol,source.instantCapture?.at ?? source.caughtAt ?? Date.now(),'reserve',seed,source);
+    if(decision==='full') { notifyFull(owner,source,'paper');return liveHeld ? false : 'paper-full'; }
+    if(decision==='occupied' || decision==='other-device') return !liveHeld && source.instantCapture && round.instantPosition?.balanceObservedAt ? 'live-only' : false;
+    if(decision==='released') return false;
+    if(decision!=='held') throw Error('未收到模拟盘占位确认');
+    if(liveHeld && !source.seatBooks?.includes('paper') && !seed.some(r=>r.id===input.id)) {
+      await seatRequest(owner,input.id,symbol,input.buyAt,'release');return false;
+    }
+    // Local storage timeouts are ambiguous. Keep the cloud claim so the same device can resume.
+    try { instantMonitorSize(input.monitor,input.instantPosition); }
+    catch {
+      // This immutable budget cannot submit an opening order. No local order has been queued.
+      await seatRequest(owner,input.id,symbol,input.buyAt,'release');
+      throw Error('冻结仓位设置无法生成首仓；已确认零成交并释放名额');
+    }
     await saveInstantPosition(owner, input);
     return true;
   };

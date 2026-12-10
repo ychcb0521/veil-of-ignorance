@@ -2,8 +2,8 @@ import { readPersistedStateRaw, writePersistedStateRaw } from '@/lib/persistedSt
 import { hydrateSimState, pushSimStateImmediately } from '@/lib/simStateSync';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { readFishPreferences, writeFishPreference } from './fishPreferencesDb';
-import type { LiveAdditionVersion } from './usdtLiveAddition';
-import type { LiveEntryVersion } from './usdtLiveEntryV2';
+import type { LIVE_ADDITION_V2 } from './usdtLiveAddition';
+import type { LiveEntryVersion } from './usdtLiveEntry';
 import type { NativeStopVersion } from './usdtNativeStop';
 
 export const LIVE_EXTRAS_VERSION = 'live-extras-v1' as const;
@@ -14,7 +14,7 @@ export interface LiveExtrasConfig {
   version: typeof LIVE_EXTRAS_VERSION;
   liveEntryVersion?: LiveEntryVersion;
   nativeStopVersion?: NativeStopVersion;
-  liveAdditionVersion?: LiveAdditionVersion;
+  liveAdditionVersion?: typeof LIVE_ADDITION_V2;
   exitTakeoverEnabled: boolean;
   accountBreaker: {
     enabled: boolean;

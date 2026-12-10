@@ -1,0 +1,57 @@
+import {expect,it} from 'vitest';
+import type {TradeSignal} from '../../signalLibrary';
+import {attemptKey,nextSeatCapture,markSeatFull,pendingSeatCatches} from '../instantSeat';
+import {archiveFishForNextRound,collapseVisibleFish} from '../records';
+import {groupFishCabin} from '../cabinRows';
+import {instantPositionInput} from '../instantCampaign';
+import {hasAutomaticSeat} from '../../../../scripts/usdt-seat-quantity';
+import type {UsdtCampaignLedger} from '../../../../scripts/usdt-follow-store';
+
+const a:TradeSignal={id:'a',symbol:'AUSDT',timeMs:1,timeLabel:'',fallbackZone:'',caughtAt:100,instantCapture:{page:'p',at:100}};
+it('retains both catches of one market signal and never changes the identity of a redelivery',()=>{
+  let cabin=markSeatFull([a],a,'paper');
+  const original=structuredClone(cabin[0]);
+  expect(cabin[0]).toMatchObject({seatFull:['paper'],freshCatch:undefined});
+  expect(markSeatFull(cabin,a,'paper')).toBe(cabin);
+  expect(attemptKey(original)).toBe(attemptKey(a));
+  const next={...nextSeatCapture(cabin,a)!,caughtAt:106,instantCapture:{page:'p',at:106}};
+  expect(next.seatBooks).toEqual(['paper']);expect(attemptKey(next)).not.toBe(attemptKey(a));
+  expect(nextSeatCapture([...cabin,next],a)).toBeUndefined();
+  cabin=markSeatFull(cabin,a,'live');
+  expect(nextSeatCapture(cabin,a)?.seatBooks?.sort()).toEqual(['live','paper']);
+  expect(nextSeatCapture([...cabin,next],a)?.seatBooks).toEqual(['live']); // live's late receipt survives the paper-only retry
+  const both=collapseVisibleFish([...cabin,...archiveFishForNextRound([next],112)]);
+  expect(groupFishCabin(both)).toHaveLength(2);
+  expect(groupFishCabin(markSeatFull(both,next,'paper'))).toHaveLength(2);
+});
+it('a real-only admission cannot open, archive or advertise a paper fill',()=>{
+  const r={id:'r',roundId:'round',status:'matched',matchedAt:1,liveOnlyMatchedAt:1,sample:{source:a}};
+  const round={id:'round',state:'complete',instantTrading:true};
+  expect(instantPositionInput(r as never,round as never)).toBeUndefined();
+  expect(instantPositionInput(r as never,round as never,'live')?.recordId).toBe('r');
+});
+it('tracks automatic quantities independently of a same-coin manual wallet balance',()=>{
+  const order=(side:string,quantity:number,at:number)=>({side,terminal:true,fills:[{quantity,at,id:''+at}]});
+  const row={campaign:{liveEntry:{}},status:{state:'tracking',quantity:999},orders:{open:order('BUY',100,1),'binance:2':order('BUY',999,2),mirror:order('SELL',50,3)}} as unknown as UsdtCampaignLedger;
+  expect(hasAutomaticSeat(row)).toBe(true);
+  row.orders.close=order('SELL',50,4) as never;expect(hasAutomaticSeat(row)).toBe(false);
+  delete row.orders.close;row.managed={} as never;expect(hasAutomaticSeat(row)).toBe(false);
+  delete row.managed;row.orders.open={terminal:false,fills:[]} as never;expect(hasAutomaticSeat(row)).toBe(true);
+  row.orders.open.terminal=true;expect(hasAutomaticSeat(row)).toBe(false);
+});
+
+
+it.each(['paper','live'] as const)('keeps the actual second scan timestamp when the %s full receipt arrives late',book=>{
+  const waiting=pendingSeatCatches(), cab=markSeatFull([a],a,book);
+  expect(waiting.take(cab,a,105)).toBeUndefined(); // room opened, no scanner callback
+  const raw={...a,caughtAt:undefined,instantCapture:undefined};
+  waiting.observe(raw,106,'scanner',106);
+  waiting.observe(raw,106,'scanner',106);
+  const retry=waiting.take(cab,a,109)!;
+  expect(retry).toMatchObject({seatAttempt:1,seatBooks:[book],instantCapture:{page:'scanner',at:106}});
+  expect(waiting.take(cab,a,110)).toBeUndefined();
+  waiting.observe(cab[0],111,'replay',111);
+  expect(waiting.take(cab,a,112)).toBeUndefined();
+  waiting.observe(raw,120,'scanner',120);
+  expect(waiting.take(cab,a,120+31*60_000)).toBeUndefined();
+});

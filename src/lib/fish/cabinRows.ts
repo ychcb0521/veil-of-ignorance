@@ -1,4 +1,5 @@
-import { normalizeSignalQuality, signalDedupKey, type TradeSignal } from '@/lib/signalLibrary';
+import {cabinGroupKey} from '@/lib/fish/instantSeat';
+import { normalizeSignalQuality, type TradeSignal } from '@/lib/signalLibrary';
 import { fishCaptureTime } from './qualitySources';
 import { fishCaughtBy } from './records';
 
@@ -13,7 +14,7 @@ interface FishCabinRow {
 export function groupFishCabin(signals: readonly TradeSignal[]): FishCabinRow[] {
   const groups = new Map<string, TradeSignal[]>();
   for (const signal of signals) {
-    const key = signalDedupKey(signal);
+    const key = cabinGroupKey(signal);
     const captures = groups.get(key);
     if (captures) captures.push(signal);
     else groups.set(key, [signal]);

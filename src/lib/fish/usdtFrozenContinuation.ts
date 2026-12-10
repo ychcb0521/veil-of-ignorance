@@ -39,7 +39,7 @@ export async function advanceFrozenUsdtFollow(campaign: UsdtFollowCampaign, at: 
     mirrorFills: new Map(next.mirror ? [[record.id, next.mirror]] : []),
   } as unknown as FishCdaTracking;
   const updated = usdtFollowCampaigns(tracking)[0];
-  if (!updated || instantPositionInput(record, round)?.id !== campaign.id) throw Error('交接持仓的原信号身份无法恢复');
+  if (!updated || instantPositionInput(record, round,'live')?.id !== campaign.id) throw Error('交接持仓的原信号身份无法恢复');
   // Preserve every prior action (including unsent decisions) and original order IDs.
   const actions = new Map(campaign.actions.map(action => [action.id, action]));
   for (const action of updated.actions) {

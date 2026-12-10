@@ -1,3 +1,4 @@
+import {cabinGroupKey} from '@/lib/fish/instantSeat';
 import {useFishBulkDelete} from './FishBulkDeletion';
 import {fishDeleteTarget} from '@/lib/fish/libraryDeletion';
 import type {SignalScrollPosition} from './SignalLibraryList';
@@ -9,7 +10,7 @@ import { fishSectionHeading, fishSubHeading, FishCount } from './FishSection';
 import { FishQualityInfo } from './FishQualityModule';
 // 筛选行与「渔」的输入同一套：浅底无框、圆角、统一 28px 高
 const filterCls = 'h-7 w-full appearance-none rounded-md border border-transparent bg-muted/50 pl-2 pr-6 text-[11px] text-foreground outline-none transition-colors hover:bg-muted focus-visible:border-ring/60';
-import { normalizeSignalQuality, signalDedupKey, signalMonthKey, sortSignalsBy, type SignalSortKey } from '@/lib/signalLibrary';
+import { normalizeSignalQuality, signalMonthKey, sortSignalsBy, type SignalSortKey } from '@/lib/signalLibrary';
 import { SignalLibraryHeader } from '@/components/SignalLibraryHeader';
 import { SignalLibraryList } from '@/components/SignalLibraryList';
 
@@ -68,7 +69,7 @@ export const FishLibrary = memo(function FishLibrary(p: Props) {
     return ids;
   }, [displaySignals, p.collapseSoldRows, p.cdaAlerts]);
   const cabinRows = useMemo(() => new Map(cabin?.map(row => [row.signal.id, row])), [cabin]);
-  const selectedKey = useCallback((signal: (typeof p.signals)[number]) => isCabin ? signalDedupKey(signal) : signal.id, [isCabin]);
+  const selectedKey = useCallback((signal: (typeof p.signals)[number]) => isCabin ? cabinGroupKey(signal) : signal.id, [isCabin]);
   const selectedRows = useMemo(() => displaySignals.filter(signal => selected.has(selectedKey(signal))), [displaySignals, selected, selectedKey]);
   const selectedIds = useMemo(() => new Set(selectedRows.map(signal => signal.id)), [selectedRows]);
   useEffect(() => {

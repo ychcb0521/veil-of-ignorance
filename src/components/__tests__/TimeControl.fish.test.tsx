@@ -23,8 +23,9 @@ vi.mock('@/lib/fishScanner', async original => ({ ...await original<typeof impor
     return mocks.scan({...options, onProgress:progress});
   }
   isBusy = () => false;
+  blocksPageReload = () => false;
 } }));
-vi.mock('@/lib/simStateSync', () => ({ hydrateSimState: vi.fn().mockResolvedValue({status:'empty'}), queueSimStatePush: mocks.push }));
+vi.mock('@/lib/simStateSync', () => ({ hydrateSimState: vi.fn().mockResolvedValue({status:'empty'}), queueSimStatePush: mocks.push,pushSimStateImmediately:vi.fn(async()=>true) }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'fish-owner' } }) }));
 vi.mock('@/contexts/TradingContext', () => ({ useTradingContext: () => ({ tradeHistory: [], positionsMap: {}, priceMap: {}, getEffectiveTime: () => 0, getTimelineId: () => null }) }));
 vi.mock('@/hooks/useLatestInstantReplay', () => ({ useLatestInstantReplay: mocks.recentArchive }));
@@ -37,6 +38,8 @@ function control(jump = vi.fn(async () => ({ ok: true as const }))) {
 }
 beforeEach(() => {
   vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear();
+  localStorage.setItem('sb-fixture-auth-token',JSON.stringify({user:{id:'fish-owner'}}));
+  localStorage.setItem('sim_fish-owner_fish-capture-blacklist.v1','[]');
   mocks.recentArchive.mockReturnValue(undefined);
   // 这些用例验证手动捕捞流程；自动默认值和调度另由 useFishAutoScan 测试覆盖。
   saveFishAuto({mode:'manual',hours:1,lastRunAt:Date.now()});
@@ -444,9 +447,17 @@ it('鱼舱合并三轮相同行，标题不显示数量，月份计数正确，�
  await waitFor(() => expect(loadFishSignals()).toHaveLength(0));
 },30000);
 
+// The standalone workspace displays explicitly imported rows. The signal library alone does not populate it.
+async function seedWorkspace(signals:TradeSignal[]) {
+  const {newQualityStudy,importQualityLibrary}=await import('@/lib/fish/quality');
+  const study=importQualityLibrary(newQualityStudy(),signals);
+  localStorage.setItem('fish-quality:time-control-test',JSON.stringify({...study,workspaceUpdatedAt:Date.now()}));
+}
+
 it.each([true, false])('鱼质量的信号库标的可点击定位盘面；跳转成功=%s 时按结果收起渔并阻止重复跳转', async success => {
   const library = { id: 'quality-lib', symbol: 'LIBUSDT', timeMs: 123, timeLabel: '', fallbackZone: '' };
   localStorage.setItem(SIGNAL_LIBRARY_STORAGE_KEY, JSON.stringify([library]));
+  await seedWorkspace([library]);
   let finish!: (result: { ok: true } | { ok: false; reason: string }) => void;
   const jump = vi.fn(() => new Promise<{ ok: true } | { ok: false; reason: string }>(resolve => { finish = resolve; }));
   render(control(jump as any));
@@ -465,33 +476,29 @@ it.each([true, false])('鱼质量的信号库标的可点击定位盘面；跳�
   else expect(quality().getByRole('button', { name: '查看 LIBUSDT 盘面' })).toBeEnabled();
 }, 30000);
 
-it('从组合表进入盘面再打开时恢复筛选、展开状态和内外层滚动',async()=>{
+it('从组合表进入盘面再打开时恢复筛选、排序和内外层滚动',async()=>{
  window.history.replaceState({key:'chart-table-entry',idx:0},'');
  const {newQualityStudy,importQualityLibrary,qualityDisplayRows,qualityComparisonRows,qualityResultKey}=await import('@/lib/fish/quality');const {enableQualityComparison}=await import('@/lib/fish/qualityComparison');
  const T=Date.UTC(2026,9,20),signals=Array.from({length:45},(_,i)=>({id:'quality-chart-'+i,symbol:'RET'+String(i).padStart(3,'0')+'USDT',timeMs:T+i*60000,timeLabel:'',fallbackZone:''}));
  const study=enableQualityComparison(importQualityLibrary(newQualityStudy(T),signals));study.selectedRowIds=qualityDisplayRows(study).map(r=>r.id);study.results=qualityComparisonRows(study).flatMap(row=>study.sellPlans!.map(p=>({key:qualityResultKey(row,p,0),sampleId:row.id,groupId:p.id,evaluatedAt:T,status:'closed' as const,entryTime:T,entryPrice:100,endTime:T+600000,endPrice:110,returnPct:10,pnl:10})));
  localStorage.setItem('fish-quality:time-control-test',JSON.stringify(study));const jump=vi.fn(async()=>({ok:true as const}));render(control(jump));const toggle=screen.getByRole('button',{name:/^渔/});fireEvent.click(toggle);fireEvent.click(screen.getByRole('button',{name:'载入研究工作区'}));await waitFor(()=>expect(screen.getByLabelText('筛选鱼质量信号')).not.toBeDisabled());
- fireEvent.change(screen.getByLabelText('筛选鱼质量信号'),{target:{value:'RET'}});fireEvent.click(screen.getByRole('button',{name:'按标的排序'}));fireEvent.click(screen.getByRole('button',{name:'展开探测算法明细'}));const table=screen.getByTestId('quality-fish-table');table.scrollTop=660;table.scrollLeft=1100;fireEvent.scroll(table);screen.getByTestId('fish-panel').scrollTop=320;
+ fireEvent.change(screen.getByLabelText('筛选鱼质量信号'),{target:{value:'RET'}});fireEvent.click(screen.getByRole('button',{name:'按标的排序'}));const table=screen.getByTestId('quality-fish-table');table.scrollTop=660;table.scrollLeft=1100;fireEvent.scroll(table);screen.getByTestId('fish-panel').scrollTop=320;
  const names=screen.getAllByTestId('quality-fish-row').map(row=>row.textContent);fireEvent.click(within(screen.getAllByTestId('quality-fish-row')[0]).getByRole('button',{name:/^查看 RET.*盘面$/}));await waitFor(()=>expect(screen.queryByTestId('fish-panel')).toBeNull());expect(jump).toHaveBeenCalledOnce();fireEvent.click(toggle);
- await waitFor(()=>{expect(screen.getByLabelText('筛选鱼质量信号')).toHaveValue('RET');expect(screen.getByTestId('quality-fish-table').scrollTop).toBe(660);expect(screen.getByTestId('quality-fish-table').scrollLeft).toBe(1100);});expect(screen.getByTestId('fish-panel').scrollTop).toBe(320);expect(screen.getByRole('button',{name:'展开探测算法明细'})).toHaveAttribute('aria-expanded','true');expect(screen.getAllByTestId('quality-fish-row').map(row=>row.textContent)).toEqual(names);
+ await waitFor(()=>{expect(screen.getByLabelText('筛选鱼质量信号')).toHaveValue('RET');expect(screen.getByTestId('quality-fish-table').scrollTop).toBe(660);expect(screen.getByTestId('quality-fish-table').scrollLeft).toBe(1100);});expect(screen.getByTestId('fish-panel').scrollTop).toBe(320);expect(screen.getAllByTestId('quality-fish-row').map(row=>row.textContent)).toEqual(names);
 },30000);
 
-it('allows another locked row to take over a pending chart jump and keeps the batch on return',async()=>{
+it('allows another imported row to take over a pending chart jump and keeps the workspace selection on return',async()=>{
   const library = ['AAAUSDT','BBBUSDT','CCCUSDT'].map((symbol,i)=>({id:'locked-'+i,symbol,timeMs:123+i,timeLabel:'',fallbackZone:''}));
   localStorage.setItem(SIGNAL_LIBRARY_STORAGE_KEY,JSON.stringify(library));
+  await seedWorkspace(library.slice(0,2));
   const pending: Array<(value:{ok:true})=>void> = [];
   const jump=vi.fn(() => new Promise<{ok:true}>(resolve=>pending.push(resolve)));
   render(control(jump as any));
   const toggle=screen.getByRole('button',{name:/^渔/});
   fireEvent.click(toggle);
   fireEvent.click(screen.getByRole('button',{name:'载入研究工作区'}));
-  for(const symbol of ['AAAUSDT','BBBUSDT']){
-    const checkbox=await screen.findByRole('checkbox',{name:new RegExp('选择 '+symbol)});
-    await waitFor(()=>expect(checkbox).toBeEnabled());
-    fireEvent.click(checkbox);
-  }
-  fireEvent.click(screen.getByRole('button',{name:'锁定所选'}));
-  const first=screen.getByRole('button',{name:'查看 AAAUSDT 盘面'});
+  const first=await screen.findByRole('button',{name:'查看 AAAUSDT 盘面'});
+  await waitFor(()=>expect(first).toBeEnabled());
   const second=screen.getByRole('button',{name:'查看 BBBUSDT 盘面'});
   fireEvent.click(first);
   expect(first).toBeDisabled();
@@ -500,10 +507,10 @@ it('allows another locked row to take over a pending chart jump and keeps the ba
   expect(jump.mock.calls).toEqual([['AAAUSDT',123],['BBBUSDT',124]]);
   await act(async()=>pending[0]({ok:true}));
   expect(second).toBeDisabled();
-  expect(screen.getByTestId('quality-locked-batch')).toHaveTextContent('已锁定 2 条信号');
+  expect(screen.getAllByTestId('quality-fish-row')).toHaveLength(2);
   await act(async()=>pending[1]({ok:true}));
   expect(screen.queryByTestId('fish-panel')).toBeNull();
   fireEvent.click(toggle);
-  expect(await screen.findByTestId('quality-locked-batch')).toHaveTextContent('已锁定 2 条信号');
+  expect(await screen.findAllByTestId('quality-fish-row')).toHaveLength(2);
   expect(screen.queryByRole('button',{name:'查看 CCCUSDT 盘面'})).toBeNull();
 },30000);

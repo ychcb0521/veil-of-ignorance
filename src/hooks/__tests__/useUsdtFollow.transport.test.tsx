@@ -17,6 +17,7 @@ vi.mock('../useFishAccountSettings', () => ({
 }));
 const pairing = vi.hoisted(() => 'a'.repeat(64));
 let savedPairing: string;
+let seatLimit:number|undefined;
 vi.mock('@/lib/fish/fishPreferencesDb', async original => ({ ...await original<typeof import('@/lib/fish/fishPreferencesDb')>(),
   readFishPreferences: vi.fn(async () => [savedPairing]),
   writeFishPreference: vi.fn(async (_key: string, value: string) => { savedPairing = value; }) }));
@@ -39,14 +40,14 @@ function admission(capturedAt:number|undefined=T, admittedAt=T) {
 
 beforeEach(() => {
   vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(T);
-  commands=[];known=[];savedPairing=pairing;
+  commands=[];known=[];savedPairing=pairing;seatLimit=6;
   localStorage.removeItem('veil.usdt-follow-pairing.v1:fixture');
   localStorage.setItem('sim_fixture_fish-capture-blacklist.v1', '[]');
   // jsdom lacks AbortSignal.any; transport is mocked, so the lifetime signal is sufficient here.
   vi.stubGlobal('AbortSignal',{any:(signals:AbortSignal[])=>signals[0],timeout:()=>new AbortController().signal});
   vi.stubGlobal('fetch',vi.fn(async (url:string,init:RequestInit) => {
     const body=JSON.parse(init.body as string);commands.push({url,...body});
-    return new Response(JSON.stringify({connected:true,paused:false,startedAt:T-300_000,executionSafety:2,
+    return new Response(JSON.stringify({connected:true,paused:false,startedAt:T-300_000,executionSafety:2,instantSeatLimit:seatLimit,
       guardPlusAdditions:1,statuses:known}),{headers:{'Content-Type':'application/json'}});
   }));
 });
@@ -188,4 +189,24 @@ it('retains an existing campaign while the device switch blocks a fresh first en
     await waitFor(() => expect(sync().length).toBeGreaterThan(0));
     expect(sync().at(-1)?.campaigns.map((row:{id:string}) => row.id)).toEqual([id]);
   } finally { localStorage.removeItem('veil.device-role.v1:fixture:trade'); }
+});
+
+it('an older executor still receives management updates but no new campaign',async()=>{
+  seatLimit=undefined;
+  const {tracking}=admission(),other=admission(T-10_000,T-10_000);
+  other.tracking.admitted[0].record.id='already-open';
+  const admitted=other.tracking.admitted[0],id=instantPositionInput(admitted.record,admitted.round)!.id;
+  known=[{id,symbol:'JTOUSDT',state:'tracking'}];
+  tracking.admitted.push(admitted);
+  renderHook(()=>useUsdtFollow('fixture',tracking));
+  await waitFor(()=>expect(sync().some(c=>c.campaigns.length)).toBe(true));
+  expect(sync().flatMap(c=>c.campaigns).every(c=>(c as {id:string}).id===id)).toBe(true);
+});
+
+it('a matched live-only projection can open on the independent live book after a paper skip',async()=>{
+  const {tracking,id}=admission();
+  tracking.admitted[0].record.liveOnlyMatchedAt=T;
+  expect(instantPositionInput(tracking.admitted[0].record,tracking.admitted[0].round)).toBeUndefined();
+  renderHook(()=>useUsdtFollow('fixture',tracking));
+  await waitFor(()=>expect(sync().flatMap(c=>c.campaigns)).toContainEqual(expect.objectContaining({id,liveEntry:expect.objectContaining({capturedAt:T})})));
 });

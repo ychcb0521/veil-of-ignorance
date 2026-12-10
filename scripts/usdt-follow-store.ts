@@ -45,6 +45,7 @@ export interface UsdtEntryGuard {
   state: 'planned' | 'sent' | 'active' | 'retired';
 }
 export interface UsdtCampaignLedger {
+  seatReleasedAt?: number;
   entryGuards?: Record<string, UsdtEntryGuard[]>;
   campaign: UsdtFollowCampaign;
   missingOpeningPlan?: boolean;
