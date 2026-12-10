@@ -334,21 +334,36 @@ export class FishScanner {
     return this.pool.whenLiveIdle(signal, run);
   }
 
+  paperAdmissionTrade(source:QualitySample['source'],after:number,signal:AbortSignal){
+    return this.whenLiveIdle(signal,async sg=>{
+      const venue=source.exchange??'binance';
+      if(venue==='binance'){
+        const {firstBinancePaperTrade}=await import('./fish/paperRecoveryPolicy');
+        return firstBinancePaperTrade(source.binanceSymbol??source.symbol,after,sg);
+      }
+      const request=this.requests.get(venue);
+      if(!request || (venue!=='okx'&&venue!=='gate'&&venue!=='bitget'))throw Error('缺少该交易所的合约成交来源');
+      const {firstVenuePaperTrade}=await import('./fish/paperVenueTrade');
+      return firstVenuePaperTrade(venue,source.symbol,after,sg,request);
+    });
+  }
+
   async trackInstantMonitor(sample: QualitySample, monitor: InstantMonitorSettings, buyAt: number,
     target: number, signal: AbortSignal, previous?: QualityResult, exchangeAt?: number, position?: import('./fish/instantPositionSettings').InstantPositionSettings) {
     const read = async (signal: AbortSignal) => {
       const { symbol } = sample.source;
-      const streamTime = !sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance'
+      const historical = sample.paperAdmissionCheckAt != null;
+      const streamTime = !historical && !sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance'
         ? instantStreamClock(symbol, target) : undefined;
       const { now, load, marketEnd, marketStart } = await this.qualityMarket([symbol], signal, undefined, streamTime);
       const end = Math.min(target, await marketEnd?.(symbol) ?? now);
       const start = monitor.plan.initialization ? await marketStart?.(symbol) : undefined;
       const closedMinute = Math.floor(now / 60_000) * 60_000;
-      if (!sample.exitAudit && end === closedMinute) {
+      if (!historical && !sample.exitAudit && end === closedMinute) {
         const positionKey = JSON.stringify([sample.source.exchange ?? 'binance', sample.source.market, symbol, sample.id, buyAt, monitor.plan.initialization, start]);
         load.liveAdditionVeto = this.liveVetoCache.poll(positionKey, closedMinute, signal);
       }
-      if (!sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance' && !isTuringCupSymbol(symbol)
+      if (!historical && !sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance' && !isTuringCupSymbol(symbol)
         && (!sample.binanceEntry || previous?.followBasis) && end === closedMinute && end % 300_000 === 0) {
         let opening: Promise<number | undefined> | undefined;
         load.currentMinuteOpen = at => {
@@ -368,9 +383,14 @@ export class FishScanner {
           return opening;
         };
       }
-      return evaluateInstantMonitor(instantMonitorSample(sample, buyAt), monitor, end, load, signal, previous, start,exchangeAt??Date.now(),position);
+      // Admission is a historical decision. Bound every request, including auxiliary indicators.
+      const bounded:typeof load=historical ? (row,from,cut,plan,sig)=>{
+        if(cut>target)throw Error('迟准入仅可读取确认时已收盘行情');
+        return load(row,from,cut,plan,sig);
+      } : load;
+      return evaluateInstantMonitor(instantMonitorSample(sample, buyAt), monitor, end, bounded, signal, previous, start,exchangeAt??Date.now(),position);
     };
-    return sample.exitAudit ? read(signal) : this.instant(signal, read, true);
+    return sample.paperAdmissionCheckAt!=null ? this.whenLiveIdle(signal,read) : sample.exitAudit ? read(signal) : this.instant(signal, read, true);
   }
 
   async openInstantPosition(input: InstantPositionInput, signal: AbortSignal) {

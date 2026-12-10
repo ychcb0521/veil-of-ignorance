@@ -106,12 +106,12 @@ export function useInstantMonitorSettings(owner: string | undefined) {
       if (inFlight.current?.item.owner === owner) inFlight.current = undefined;
     };
   }, [owner, syncPending]);
-  const save = useCallback(async (template?: InstantMonitorPlanChoice) => {
+  const save = useCallback(async (template?: InstantMonitorPlanChoice, paperExecution?:typeof import('@/lib/fish/paperRecoveryPolicy').PAPER_RECOVERY_V3) => {
     if (!owner) throw new Error('请先登录后保存持仓监测设置');
     const issue = template && instantMonitorTemplateIssue(template);
     if (issue) throw new Error(issue);
     const settings = template ? {
-      version: INSTANT_TEMPLATE_MONITOR, templateId: template.id, name: template.name, plan: structuredClone(template.plan),
+      version: INSTANT_TEMPLATE_MONITOR, ...(paperExecution?{paperExecution}:{}), templateId: template.id, name: template.name, plan: structuredClone(template.plan),
     } : null;
     const key = getUserPrefix(owner) + FISH_INSTANT_MONITOR_KEY;
     const backup = { raw: JSON.stringify(settings), savedAt: Date.now() };

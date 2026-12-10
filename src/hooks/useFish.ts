@@ -131,6 +131,11 @@ export function whenPageTradingIdle<T>(signal: AbortSignal, run: (signal: AbortS
   return pageScanner.whenLiveIdle(signal, run);
 }
 
+export function readPaperAdmissionTrade(...args:Parameters<FishScanner['paperAdmissionTrade']>){
+  pageScanner ??= new FishScanner();
+  return pageScanner.paperAdmissionTrade(...args);
+}
+
 export async function readPageInstantMonitor(...args: Parameters<FishScanner['trackInstantMonitor']>) {
   pageScanner ??= new FishScanner();
   return pageScanner.trackInstantMonitor(...args);

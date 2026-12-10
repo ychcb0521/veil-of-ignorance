@@ -1,3 +1,5 @@
+import {manualInstantMonitorClose as settlePaperExit} from '@/lib/fish/instantMonitorExecution';
+import {paperRecord,PAPER_RECOVERY_V3,activationEstimate,paperActivationTrade} from '@/lib/fish/paperRecoveryPolicy';
 import { auditSimulatedPosition, migrateSimulatedAuditDue, SIMULATED_AUDIT_PERIOD, validSimulatedWatch, type SimulatedWatch, type SimulatedAuditCommand } from '@/lib/fish/simulatedExitAudit';
 import { whenPageTradingIdle } from './useFish';
 import { liveEntryConfirmationValidFor, liveEntryRule } from '@/lib/fish/usdtLiveEntry';
@@ -136,6 +138,17 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     const rounds = new Map(library.rounds.filter(round => isAutomaticPreEntryRound(round) && round.state === 'complete').map(round => [round.id, round]));
     return library.records.flatMap(record => {
       const round = rounds.get(record.roundId);
+      if(round && record.paperAdmission?.version===PAPER_RECOVERY_V3){
+        const books:ScreenedFishAdmission[]=[];
+        if(record.liveOnlyMatchedAt && round.liveCapturedAt && round.instantPosition?.balanceObservedAt)
+          {
+            const monitor=round.instantMonitor;
+            const {paperExecution:_paper,...liveMonitor}=monitor??{};
+            books.push({record:{...record,status:'matched',matchedAt:record.liveOnlyMatchedAt},round:monitor?{...round,instantMonitor:liveMonitor as typeof monitor}:round});
+          }
+        if(record.paperAdmission.state==='eligible')books.push({record:paperRecord(record,record.paperAdmission),round});
+        return books;
+      }
       if (round && record.liveOnlyMatchedAt && record.status === 'unmatched' && round.liveCapturedAt && round.instantPosition?.balanceObservedAt && record.sample.source.seatBooks?.includes('live')!==false)
         return [{record:{...record,status:'matched' as const,matchedAt:record.liveOnlyMatchedAt},round}];
       return round && record.status === 'matched' && Number.isFinite(record.matchedAt) && record.matchedAt! > 0
@@ -394,7 +407,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     const watchFor = ({record,round}: ScreenedFishAdmission): SimulatedWatch | undefined => {
       const saved=read(record), base=saved?.monitorResult;
       if (record.liveOnlyMatchedAt || !base || saved?.manual || saved?.alert || !round.instantMonitor) return;
-      const watch={id:record.id,sample:record.sample,monitor:base.instantMonitorSwitches?.at(-1)?.to ?? round.instantMonitor,
+      const watch={id:record.id,sample:base.paperRecovery?{...record.sample,paperRecovery:base.paperRecovery}:record.sample,monitor:base.instantMonitorSwitches?.at(-1)?.to ?? round.instantMonitor,
         position:round.instantPosition,buyAt:record.matchedAt!,base};
       return validSimulatedWatch(watch) ? watch : undefined;
     };
@@ -425,7 +438,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     const checkTemplate = async ({ record, round }: ScreenedFishAdmission, target: number, checkpoint?: Checkpoint) => {
       const monitor = checkpoint?.monitorResult?.instantMonitorSwitches?.at(-1)?.to ?? round.instantMonitor!;
       const firstMinute = Math.floor(record.matchedAt! / 60000)*60000 + 60000;
-      const recoverEntry = !record.liveOnlyMatchedAt && auditControl && !checkpoint?.monitorResult && target-firstMinute >= 60000;
+      const paper=!!record.paperParentId && record.paperAdmission?.version===PAPER_RECOVERY_V3;
+      const recoverEntry = !record.liveOnlyMatchedAt && auditControl && !checkpoint?.monitorResult && (paper || target-firstMinute >= 60000);
       if (recoverEntry) {
         const opened=(await readOpenInstantPositions(owner)).find(row=>row.recordId===record.id && row.buyAt===record.matchedAt);
         if (!opened) throw Error('等待模拟首仓成交检查点');
@@ -435,9 +449,32 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
           sampleId:record.sample.id,groupId:monitor.plan.id,status:'open',evaluatedAt:entryTime,
           entryTime,endTime:entryTime,entryPrice:opened.entryPrice,endPrice:opened.entryPrice,initialNotional:notional,
           remainingQuantity:notional/opened.entryPrice,remainingCost:notional};
+        if(paper){
+          const trade=record.paperAdmission?.trade;
+          const end=trade?Math.ceil(trade.at/60000)*60000:entryTime;
+          if(end>target)return {...seed,status:'waiting' as const,reason:'等待模拟首仓后的完整行情分钟'};
+          const order=opened.paperMirrorOrder;
+          if(order && (order.version!==PAPER_RECOVERY_V3 || order.id!==opened.id+':tp' || order.symbol!==(opened.source.binanceSymbol??opened.source.symbol) || order.effectiveAt<opened.buyAt))throw Error('模拟镜像委托凭据与本仓不符');
+          seed.endTime=end;seed.paperRecovery={version:PAPER_RECOVERY_V3,trade,order};
+          if(order && order.effectiveAt<end){
+            const touched=await paperActivationTrade(order,lifetime.signal);
+            if(touched){
+              const fill=activationEstimate(order,touched,seed.remainingQuantity!);
+              seed.mirrorFill={...fill,at:Math.floor(touched.at/60000)*60000,gainPct:(fill.price/opened.entryPrice-1)*100};
+              if(fill.estimate.quantity>=seed.remainingQuantity!){
+                const closed=settlePaperExit(seed,monitor,touched.at,fill.price);
+                return {...closed,reason:'预挂模拟镜像全部退出 · '+fill.estimate.note};
+              }
+              seed.remainingQuantity!-=fill.estimate.quantity;
+              seed.remainingCost=seed.remainingQuantity!*opened.entryPrice;
+              seed.remainingFraction=1-fill.fraction;
+              seed.realizedPnl=seed.mirrorRealizedPnl=fill.estimate.quantity*(fill.price-opened.entryPrice);
+            }
+          }
+        }
         return seed;
       }
-      const result = await readPageInstantMonitor({...record.sample, mirrorLiveAt: Date.now()}, monitor, record.matchedAt!, target, lifetime.signal, checkpoint?.monitorResult, undefined, round.instantPosition);
+      const result = await readPageInstantMonitor({...record.sample,...(paper?{paperRecovery:checkpoint?.monitorResult?.paperRecovery}:{}), mirrorLiveAt: Date.now()}, monitor, record.matchedAt!, target, lifetime.signal, checkpoint?.monitorResult, undefined, round.instantPosition);
       if (lifetime.signal.aborted) throw Error('持仓监测已取消');
       if (result.status === 'error') throw Error(result.reason || '持仓监测行情待重试');
       return result;
@@ -477,14 +514,16 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
     let auditing=false;
     const auditTick = async () => {
       const control=auditControl?.current;
-      if (!control?.enabled || control.busy || auditing || scanning || lifetime.signal.aborted || !navigator.onLine) return;
+      if (!control || auditing || lifetime.signal.aborted || !navigator.onLine) return;
+      // Optional background inspection may yield. A lagging open paper position still owns a web retry.
+      const background=()=>!!auditControl?.current.enabled && !auditControl.current.busy && !scanning;
       auditing=true;
-      const idle=()=>!!auditControl?.current.enabled && !auditControl.current.busy && !lifetime.signal.aborted;
+      const idle=()=>!lifetime.signal.aborted && navigator.onLine;
       try {
         auditDue=Math.max(auditDue,readLocal<number>(auditKey) ?? 0);
-        const periodic=Date.now() >= auditDue;
+        const periodic=background() && Date.now() >= auditDue;
         const target=Math.floor((Date.now()-CLOSE_GRACE_MS)/60000)*60000;
-        if (control.native) {
+        if (background() && control.native) {
           const ids=[...new Set([...(control.watchIds ?? []),...lastRegistered.keys()])].filter(id=>!retired.has(id));
           const savedRows=ids.length ? await readCheckpoints(ids.map(id=>jobPrefix+encodeURIComponent(id))) : [];
           for (const [index,id] of ids.entries()) {
@@ -499,21 +538,35 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         let issue='';
         for (const entry of current.current.entries) {
           try {
-            if (!idle() || scanning) return;
+            if (!idle()) return;
             const id=entry.record.id, watch=watchFor(entry);
             if (!watch) continue;
             const gap=missed(watch,Math.floor(Date.now()/60000)*60000);
-            const native=(watch.sample.source.exchange ?? 'binance') === 'binance' && watch.sample.source.market !== 'us_stock' ? control.native : undefined;
+            const native=background() && !entry.record.paperParentId && (watch.sample.source.exchange ?? 'binance') === 'binance' && watch.sample.source.market !== 'us_stock' ? control.native : undefined;
+            if (!background() && !gap) continue;
+            const recoveryKey=configKey+':gap:'+encodeURIComponent(id);
+            const old=readLocal<{since:number;from:number;saved:number;reason:string;worker:string}>(recoveryKey);
+            const since=old?.from===watch.base.endTime ? old.since : Date.now();
+            const reason=!control.enabled?'巡检未启用':control.busy?'巡检忙碌':scanning?'普通扫描进行中':'检查点落后';
+            const note=(worker:string,saved:number)=>{
+              if(!gap)return;
+              const value={since,from:watch.base.endTime,saved,reason,worker,waitMs:Date.now()-since};
+              try { localStorage.setItem(recoveryKey,JSON.stringify(value)); } catch { /* Storage failure must not block recovery. */ }
+              setSimulatedAudit(entry.record.sample.source.symbol+' · '+reason+' · '+worker+' · 等待 '+Math.floor(value.waitMs/1000)+' 秒 · 已落盘 '+new Date(saved).toLocaleTimeString('zh-CN'));
+            };
+            let marketMinute=watch.base.endTime!;
+            let worker='网页恢复'; if(gap) note(native?'执行器巡检':worker,watch.base.endTime!);
             let result:QualityResult|undefined;
             if (native && (lastRegistered.get(id)!==watch.base || periodic || gap)) {
-              result=(await native(id,watch,lifetime.signal)).result;
-              lastRegistered.set(id,watch.base);
+              try { result=(await native(id,watch,lifetime.signal)).result; lastRegistered.set(id,watch.base); if(result)worker='执行器巡检'; }
+              catch(error) { if(!gap || !idle())throw error; }
             }
             if (!gap && !periodic) continue;
             if (!result || result.status==='open' && result.endTime! <= watch.base.endTime!) {
               if (!gap || target <= watch.base.endTime!) continue;
               // Leave the newest closed minute to the ordinary strategy whenever possible.
               const through=Math.min(target,Math.max(watch.base.endTime!+60000,target-60000,missedThrough(watch)));
+              worker='网页恢复'; marketMinute=through;
               result=await whenPageTradingIdle(lifetime.signal, signal=>
                 auditSimulatedPosition(watch,through,signal,readPageInstantMonitor));
             }
@@ -524,6 +577,9 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
               const latest=watchFor(entry);
               if (!idle() || !latest || hasManualIntent(id) || JSON.stringify(latest)!==JSON.stringify(watch)) return;
               await saveTemplate(entry,checked,checked.endTime!);
+              const stored=read(entry.record);
+              if(stored?.monitorResult===checked || stored?.after===checked.endTime)
+                note(worker,worker==='网页恢复'?marketMinute:Math.floor((checked.simulatedExitAudit?.triggerAt ?? checked.endTime!)/60000)*60000);
               if (checked.status==='closed') setSimulatedAudit(entry.record.sample.source.symbol+' 已按巡检时行情模拟平仓');
             });
           } catch(error) {
@@ -536,7 +592,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
           auditDue=Date.now()+SIMULATED_AUDIT_PERIOD;
           try {localStorage.setItem(auditKey,JSON.stringify(auditDue));} catch { /* This tab retains the deadline. */ }
         }
-        if (idle()) setSimulatedAudit(previous=>previous.includes('模拟平仓') ? previous :
+        if (background()) setSimulatedAudit(previous=>previous.includes('模拟平仓') || previous.includes('已落盘') ? previous :
           (control.native?'执行器已连接':'网页巡检')+' · 下次 '+new Date(auditDue).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}));
       } catch(error) {
         if (idle()) setSimulatedAudit(error instanceof Error && error.name!=='AbortError' ? error.message+' · 空闲后重试' : '交易优先，空闲后继续');
@@ -641,7 +697,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
           try {
             if (!checkpoint) {
               const durable = await readAutomaticPreEntryCheckpoint(owner, round.id);
-              const match = durable?.records.find(saved => saved.id === record.id && (saved.status === 'matched' || saved.liveOnlyMatchedAt === record.matchedAt));
+              const match = durable?.records.find(saved => saved.id === (record.paperParentId ?? record.id) && (record.paperParentId ? saved.paperAdmission?.state==='eligible' : saved.status === 'matched' || saved.liveOnlyMatchedAt === record.matchedAt));
               if (!match || (!autoPositions && match.updatedAt < (settings?.enabledAt ?? Infinity))) {
                 retry.set(record.id, Date.now() + 5000);
                 return;

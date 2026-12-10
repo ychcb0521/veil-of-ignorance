@@ -23,7 +23,7 @@ export interface QualityMirrorMissed { at: number; target: number }
 
 /** One limit take-profit per paper position, measured from its original entry. */
 export interface QualityMirrorTakeProfit { enabled: boolean; gainPct: number; sellPct: number; mode?: typeof DBL5_MIRROR_MODE; liveSizing?: typeof LIVE_FEE_MIRROR; catchUp?: typeof MIRROR_CATCHUP_V1 }
-export interface QualityMirrorFill { at: number; price: number; fraction: number; gainPct: number; atOpen: boolean; /** Exchange execution timestamp, separate from the original strategy observation. */ executedAt?:number;
+export interface QualityMirrorFill { estimate?:NonNullable<ReturnType<typeof import('./paperRecoveryPolicy').estimatePaperMirror>>['estimate'] | ReturnType<typeof import('./paperRecoveryPolicy').activationEstimate>['estimate']; at: number; price: number; fraction: number; gainPct: number; atOpen: boolean; /** Exchange execution timestamp, separate from the original strategy observation. */ executedAt?:number;
   /** 错过后按现价补卖：原触价时间、原镜像价与补卖时采用的止损线。 */
   catchUp?: { version: typeof MIRROR_CATCHUP_V1; missedAt: number; target: number; stopLine?: number } }
 export const defaultQualityMirror = (): QualityMirrorTakeProfit => ({ enabled: true, gainPct: 5, sellPct: 50 });

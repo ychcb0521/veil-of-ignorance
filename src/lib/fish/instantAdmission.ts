@@ -10,6 +10,7 @@ export function registerInstantHoldingCheck(owner: string, check: (symbol: strin
   liveChecks.set(owner, check);
   return () => { if (liveChecks.get(owner) === check) liveChecks.delete(owner); };
 }
+export const liveSymbolOccupied=(owner:string,symbol:string)=>!!liveChecks.get(owner)?.(symbol);
 export async function paperSeatSeed(owner:string) {
   const [open,pending]=await Promise.all([readOpenInstantPositions(owner),readPendingInstantCampaignJobs(owner,true)]);
   const inputs=[...open,...pending.filter(row=>!('sell' in row.input)).map(row=>row.input)];

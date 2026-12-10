@@ -146,6 +146,8 @@ export async function saveInstantCampaignInput(owner: string, input: InstantCamp
 export async function saveInstantPosition(owner: string, input: InstantPositionInput, opened?: InstantPositionFill) {
   const saved = await updateFishPreference<Saved>(localJobKey(owner, input), previous => {
     if (previous?.snapshot || previous?.opened || (previous && !opened)) return previous;
+    // The fixed simulated order becomes active with its durable opening receipt.
+    if(opened?.paperMirrorOrder)opened={...opened,paperMirrorOrder:{...opened.paperMirrorOrder,effectiveAt:Math.max(Date.now(),opened.paperMirrorOrder.effectiveAt)}};
     return { ...previous, input: previous?.input ?? input, ...(opened ? { opened } : {}) };
   });
   publishInstantCampaigns(owner);

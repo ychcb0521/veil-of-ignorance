@@ -13,6 +13,8 @@ import { qualitySignalTime } from './qualityAdmissionTime';
 
 export type PreEntryStatus = 'queued' | 'scanning' | 'paused' | 'matched' | 'unmatched' | 'warming' | 'error';
 export interface PreEntryRecord {
+  paperParentId?:string;
+  paperAdmission?:import('./paperRecoveryPolicy').PaperAdmissionEvidence;
   /** Shadow admission for real execution only. Old clients see an unmatched paper record. */
   liveOnlyMatchedAt?: number;
   /** Private lightweight page view; restore before execution, persistence or export. */
@@ -88,8 +90,16 @@ export function mergePreEntryLibraries(a: PreEntryLibrary, b: PreEntryLibrary): 
   const processes=new Map<string,PreEntryRecord>();
   const coverage=(p:NonNullable<PreEntryRecord['exclusionProcess']>)=>p.entries.reduce((at,e)=>Math.max(at,e.through,e.endedAt??0),p.startedAt);
   for(const r of [...a.records,...b.records])if(r.exclusionProcess){const old=processes.get(r.id),next=r.exclusionProcess,previous=old?.exclusionProcess;if(!previous||coverage(next)>coverage(previous)||coverage(next)===coverage(previous)&&(r.processRef?.entries??next.entries.length)>=(old?.processRef?.entries??previous.entries.length))processes.set(r.id,r);}
+  const admission=new Map<string,PreEntryRecord>();
+  const rank=(r:PreEntryRecord)=>r.paperAdmission?.state==='eligible'?3:r.paperAdmission?.state==='unverified'?1:2;
+  for(const row of [...a.records,...b.records])if(row.paperAdmission){
+    const prev=admission.get(row.id);
+    if(!prev || rank(row)>rank(prev) || rank(row)===rank(prev)&&row.updatedAt<prev.updatedAt)admission.set(row.id,row);
+  }
   const clearMarks=new Map<string,number>();for(const r of [...a.records,...b.records])if(r.tableClearedAt)clearMarks.set(r.id,Math.max(clearMarks.get(r.id)??0,r.tableClearedAt));
-  return withPreEntryTableClears({ ...(Object.keys(directoryEdits).length?{directoryEdits}:{}),version: 1, rounds: merge(a.rounds, b.rounds), records: merge(a.records, b.records).map(r=>{const source=processes.get(r.id),mark=clearMarks.get(r.id);if((!source||source.exclusionProcess===r.exclusionProcess&&source.processRef===r.processRef)&&(!mark||mark===r.tableClearedAt))return r;const {processRef:_ref,...plain}=r;return {...plain,...(source?{exclusionProcess:source.exclusionProcess,...(source.processRef?{processRef:source.processRef}:{})}:{}),...(mark?{tableClearedAt:mark}:{})};}), ...(settings ? {settings} : {}), ...(history.length?{settingsHistory:history}:{}) }, mergePreEntryTableClears(a.tableClears,b.tableClears));
+  return withPreEntryTableClears({ ...(Object.keys(directoryEdits).length?{directoryEdits}:{}),version: 1, rounds: merge(a.rounds, b.rounds), records: merge(a.records, b.records).map(r=>{const receipt=admission.get(r.id);
+    if(receipt && receipt!==r)r={...r,paperAdmission:receipt.paperAdmission,detail:receipt.detail,status:receipt.status,matchedAt:receipt.matchedAt,liveOnlyMatchedAt:receipt.liveOnlyMatchedAt};
+    const source=processes.get(r.id),mark=clearMarks.get(r.id);if((!source||source.exclusionProcess===r.exclusionProcess&&source.processRef===r.processRef)&&(!mark||mark===r.tableClearedAt))return r;const {processRef:_ref,...plain}=r;return {...plain,...(source?{exclusionProcess:source.exclusionProcess,...(source.processRef?{processRef:source.processRef}:{})}:{}),...(mark?{tableClearedAt:mark}:{})};}), ...(settings ? {settings} : {}), ...(history.length?{settingsHistory:history}:{}) }, mergePreEntryTableClears(a.tableClears,b.tableClears));
 }
 export function preEntrySignal(record: PreEntryRecord): TradeSignal | null {
   const matchedAt=record.matchedAt;

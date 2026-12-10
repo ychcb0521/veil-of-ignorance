@@ -97,6 +97,7 @@ export async function auditSimulatedPosition(w: SimulatedWatch, through: number,
   const { result: closed, liquidationCapped } = applyPaperLiquidationCap(rawClosed, sizing);
   return {
     ...closed,
+    ...(w.base.paperRecovery?{paperRecovery:w.base.paperRecovery,missedPaperAdditions:result.missedPaperAdditions,missedPaperDetails:result.missedPaperDetails}:{}),
     additionReductions: w.base.additionReductions,
     reason: '巡检确认漏退（离线迟退） · ' + (result.exitSnapshot?.cause?.label || '持仓策略触发退出'),
     exitSnapshot: result.exitSnapshot,

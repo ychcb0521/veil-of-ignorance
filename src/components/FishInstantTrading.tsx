@@ -42,6 +42,7 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
   const monitor = state.instantMonitor;
   const selected = monitor?.settings;
   const [id, setId] = useState(selected?.templateId ?? '');
+  const [recovery,setRecovery]=useState(selected?.paperExecution==='paper-recovery-v3');
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -64,7 +65,8 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
     setError('');
     setSaving(true);
     try {
-      await monitor.save(plan && choice ? { ...choice, plan, name: plan.label } : choice);
+      const next=plan && choice ? { ...choice, plan, name: plan.label } : choice;
+      if(recovery && next) await monitor.save(next,'paper-recovery-v3'); else await monitor.save(next);
       if (mounted.current) done();
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : '持仓监测设置保存失败');
@@ -85,6 +87,7 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
   return <FishConditionSettings dialog title="即时交易 · 买后设置" description="选择自动入选和币安手动开仓使用的监测模板。">
     <div className="space-y-3">
     <FishInstantPositionSettings control={state.instantPosition}/>
+    {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3（已有仓位和实盘保持原版本）</label>}
     <label className="block space-y-1.5">
       <span className="block font-medium">持仓监测模板</span>
       <select className="w-full rounded-md border bg-background px-2 py-1.5" value={id} onChange={event => setId(event.target.value)} disabled={saving}>
