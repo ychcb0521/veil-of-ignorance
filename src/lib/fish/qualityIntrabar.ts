@@ -1,3 +1,4 @@
+import {estimatePaperMirror,activationEstimate,paperActivationTrade} from './paperRecoveryPolicy';
 import { DBL5_MIRROR_MODE, MIRROR_CATCHUP_LATE_MS, MIRROR_CATCHUP_V1, mirrorCatchUpFraction, type QualityMirrorMissed } from './qualityMirror';
 import { dbl5SellAsBox, makeDbl5Sell } from './qualityDbl5Sell';
 import {boxAdditionBlockedAt,createBoxStopReader,type BoxStopState} from './qualityBoxStop';
@@ -83,6 +84,7 @@ export async function findQualityIntrabarExit(o: {
   continueAfterMirrorMarker?: boolean;
   mirror?: QualityMirrorTakeProfit; mirrorFill?: QualityMirrorFill;
   /** mirror-catchup-v1：回放时刻（实时时钟）与上次回放记下的错过触价。 */
+  paperRecovery?:{order?:import('./paperRecoveryPolicy').PaperMirrorOrder;remaining:number;recoveryAt?:number};
   mirrorLiveAt?: number; mirrorMissed?: QualityMirrorMissed;
   boxStopStates?:Record<string,BoxStopState>;
   conditions?: QualityIntrabarCondition[]; vetoes?: readonly QualityHoldingVeto[]; holding?:QualityHoldingPath;
@@ -302,8 +304,25 @@ export async function findQualityIntrabarExit(o: {
     updates.sort((a,b)=>a.at-b.at || Math.abs(b.line-holding!.entry)-Math.abs(a.line-holding!.entry) || a.line-b.line);
     for (const update of updates) mirrorK=update.line;
   };
+  let activationTrade:Awaited<ReturnType<typeof paperActivationTrade>>;
   const mirrorAt=(minute:ResearchBar,openingOnly:boolean):QualityTrigger|undefined=>{
     if(!o.mirror?.enabled || mirrorFill || !holding || minute.openTime<o.since)return;
+    const active=o.paperRecovery?.order;
+    if(active){
+      if(active.symbol!==(o.row.binanceSymbol??o.row.symbol))throw Error('模拟委托币种与仓位不符');
+      const partial=!openingOnly && minute.openTime<active.effectiveAt && active.effectiveAt<minute.openTime+MINUTE && minute.high>=active.trigger;
+      const trade=partial?activationTrade:undefined;
+      const fill=trade?activationEstimate(active,trade,o.paperRecovery!.remaining):estimatePaperMirror(active,minute,openingOnly,o.paperRecovery!.remaining);
+      if(!fill)return;
+      mirrorFill={at:minute.openTime,...fill,gainPct:(fill.price/holding.entry-1)*100};
+      mirrorMissed=undefined;
+      if(enabled.some(v=>v.mirrorStage?.stage==='before'))boxReader.deactivateBefore(postMirrorProtectionAt(mirrorFill)!);
+      if(fill.estimate.quantity>=o.paperRecovery!.remaining)return {at:minute.openTime,reading:mirrorFill.gainPct,barOpenTime:minute.openTime,fillPrice:fill.price,
+        fillPeak:fill.price,atOpen:fill.atOpen,cause:{id:'mirror-take-profit',label:'预挂模拟镜像（无滑点估算）',kind:'mirror-take-profit',direction:'>=',threshold:mirrorFill.gainPct}};
+      return;
+    }
+    const offline=o.paperRecovery?.recoveryAt!=null && minute.openTime < o.paperRecovery.recoveryAt;
+    if(offline && (!o.mirror.catchUp || o.mirror.sellPct>=100))return;
     const dynamic = o.mirror.mode === DBL5_MIRROR_MODE;
     if (dynamic && (!(mirrorK! > 0) || mirrorK! > holding.entry)) return;
     const target=dynamic ? mirrorK!+(holding.entry-mirrorK!)/(o.mirror.sellPct/100) : holding.entry*(1+o.mirror.gainPct/100);
@@ -312,7 +331,7 @@ export async function findQualityIntrabarExit(o: {
     if (!Number.isFinite(target)) throw new Error('镜像止盈价格超出可计算范围，请降低涨幅阈值');
     if (o.mirror.catchUp===MIRROR_CATCHUP_V1 && o.mirrorLiveAt!=null && o.mirror.sellPct<100) {
       // 触价分钟收盘后过久才读到：当时没有成交，只记下错过；回放到实时分钟再按现价补卖。
-      if (minute.openTime+MINUTE+MIRROR_CATCHUP_LATE_MS<=o.mirrorLiveAt) {
+      if (offline || minute.openTime+MINUTE+MIRROR_CATCHUP_LATE_MS<=o.mirrorLiveAt) {
         if(!mirrorMissed&&(observed>=target||Math.abs(observed-target)<=target*1e-12))mirrorMissed={at:minute.openTime,target};
         return;
       }
@@ -393,6 +412,11 @@ export async function findQualityIntrabarExit(o: {
       }
       // A stop wins when high/low ordering is unknown; an observable opening fill is already settled.
       if(boxTrigger?.fillPrice!=null){prices.push(minute);return {trigger:boxTrigger,prices,mirrorFill,mirrorMissed,...boxState()};}
+      const order=o.paperRecovery?.order;
+      if(order && !mirrorFill && minute.openTime>=o.since && minute.openTime<order.effectiveAt && order.effectiveAt<minute.openTime+MINUTE && minute.high>=order.trigger){
+        if(order.symbol!==(o.row.binanceSymbol??o.row.symbol))throw Error('模拟委托币种与仓位不符');
+        activationTrade=await paperActivationTrade(order,signal);
+      }
       const mirrorTrigger=mirrorAt(minute,false);
       if(mirrorTrigger) {prices.push(minute);return {trigger:mirrorTrigger,prices,mirrorFill,mirrorMissed};}
       if(boxTrigger?.cause?.mirrorStage?.stage==='before'&&!mirrorHardStopActive(boxTrigger.cause,mirrorFill,boxTrigger.at))boxTrigger=undefined;

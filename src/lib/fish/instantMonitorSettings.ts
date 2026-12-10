@@ -8,6 +8,7 @@ export const FISH_INSTANT_MONITOR_KEY = 'fish-instant-monitor-settings.v1';
 export const INSTANT_TEMPLATE_MONITOR = 'instant-template-monitor-v1' as const;
 
 export interface InstantMonitorSettings {
+  paperExecution?:typeof import('./paperRecoveryPolicy').PAPER_RECOVERY_V3;
   version: typeof INSTANT_TEMPLATE_MONITOR;
   templateId: string;
   name: string;

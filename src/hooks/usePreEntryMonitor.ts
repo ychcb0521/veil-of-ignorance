@@ -1,3 +1,7 @@
+import {readInstantCampaignJob} from '@/lib/fish/instantCampaignStore';
+import {assessPaperAdmission,paperConfirmation,paperRecord,PAPER_RECOVERY_V3} from '@/lib/fish/paperRecoveryPolicy';
+import {liveSymbolOccupied} from '@/lib/fish/instantAdmission';
+import {readPageInstantMonitor,readPaperAdmissionTrade} from './useFish';
 import { signalDedupKey } from '@/lib/signalLibrary';
 import {readFishLibrary} from '@/lib/fish/libraryLoadQueue';
 import { ensureCaptureBlacklistReady } from './useFishAccountSettings';
@@ -176,6 +180,47 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
   const persistAdmission = useCallback(async (record: PreEntryRecord, completed: PreEntryRound, reserve: boolean) => {
     if (reserve && completed.instantTrading && owner) await ensureCaptureBlacklistReady(owner);
     const excluded = reserve && completed.instantTrading && owner && !accountCaptureAllows(owner, record.sample.source);
+    if(!excluded && reserve && owner && completed.instantTrading && completed.instantMonitor?.paperExecution===PAPER_RECOVERY_V3 &&
+       record.sample.source.seatBooks?.includes('paper')!==false){
+      const admit=async()=>{
+      const times=paperConfirmation(record,completed),source=record.sample.source, monitor=completed.instantMonitor;
+      // Persist the ordinary live signal first. Its campaign id, anchor and frozen strategy remain unchanged.
+      const live=!!completed.liveCapturedAt && !!completed.instantPosition?.balanceObservedAt && source.seatBooks?.includes('live')!==false && !liveSymbolOccupied(owner,source.symbol);
+      const parent:PreEntryRecord={...record,status:'unmatched',matchedAt:undefined,liveOnlyMatchedAt:live?record.matchedAt:undefined,
+        detail:'模拟盘正在复核入场',paperAdmission:{...times,state:'unverified'}};
+      const previous=(await readAutomaticPreEntryCheckpoint(owner,completed.id))?.records.find(r=>r.id===record.id && r.paperAdmission);
+      if(previous?.paperAdmission && previous.paperAdmission.state!=='unverified')return previous;
+      const childInput=instantPositionInput(paperRecord(record,{...times,state:'unverified'}),completed);
+      const persisted=async()=>childInput?(await readInstantCampaignJob(owner,childInput.id))?.input.paperAdmission:undefined;
+      const prior=await persisted();
+      await savePreEntryLibrary(owner,{version:1,rounds:[completed],records:[parent]},true);
+      if(live){
+        const input=instantPositionInput(record,completed,'live');
+        if(input) await rememberLiveOnly(owner,input.id,record.id);
+      }
+      const replace=(r:PreEntryRecord)=>commit({...current.current,rounds:current.current.rounds.map(x=>x.id===completed.id?completed:x),
+        records:current.current.records.map(x=>x.id===r.id?r:x)});
+      const generation=epoch.current; replace({...parent});
+      const signal=AbortSignal.timeout(30000);
+      try {
+        const evidence=prior ?? await assessPaperAdmission(record,completed,(through,prior)=>readPageInstantMonitor({...record.sample,paperAdmissionCheckAt:times.confirmedAt},
+          monitor,record.matchedAt!,through,signal,prior,times.confirmedAt,completed.instantPosition),
+          after=>readPaperAdmissionTrade(source,after,signal));
+        if(epoch.current!==generation || signal.aborted)throw Error('模拟准入已中断');
+        parent.paperAdmission=evidence;
+        if(evidence.state==='eligible' && !prior){
+          const child=paperRecord(record,evidence);
+          const result=await reserveInstantAdmission(owner,child,completed);
+          if(result!==true)parent.paperAdmission={...evidence,state:'unavailable',reason:'模拟同币占用或本次未获准开仓'};
+        }
+      } catch(cause){parent.paperAdmission=await persisted() ?? {...times,state:'unavailable',reason:cause instanceof Error?cause.message:'模拟入场证据不可核验'};}
+      parent.detail=parent.paperAdmission.state==='eligible'?'模拟盘已准入':('跳过自动模拟首仓 · '+(parent.paperAdmission.reason??'迟准入'));
+      const final={...parent,updatedAt:Math.max(Date.now(),parent.updatedAt+1)};
+      await savePreEntryLibrary(owner,{version:1,rounds:[completed],records:[final]},true);
+      return final;
+      };
+      return navigator.locks ? navigator.locks.request('veil-paper-admission:'+owner+':'+record.id,admit) : admit();
+    }
     const decision = !excluded && reserve && completed.instantTrading && owner ? await reserveInstantAdmission(owner,record,completed) : true;
     const occupied = decision === false;
     const result = decision === 'paper-full' || decision === 'live-only' ? {...record,status:'unmatched' as const,liveOnlyMatchedAt:record.matchedAt,matchedAt:undefined,detail:decision==='paper-full' ? '模拟盘：持仓已满，跳过自动开仓' : '本次仅核对实盘开仓资格'} : occupied || excluded
@@ -235,6 +280,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         unconfirmedAdmissions.current.delete(completed.id);
         setAutomaticError('');
         if (saved.status === 'matched') onMatch?.({ record: saved, round: completed });
+              else if(saved.paperAdmission?.state==='eligible') onMatch?.({record:paperRecord(saved,saved.paperAdmission),round:completed});
       }
       void projectCompleted([saved]).catch(() => undefined);
       return true;
@@ -398,6 +444,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
               unconfirmedAdmissions.current.delete(completed.id);
               setAutomaticError('');
               if (saved.status === 'matched') onMatch({ record: saved, round: completed });
+              else if(saved.paperAdmission?.state==='eligible') onMatch({record:paperRecord(saved,saved.paperAdmission),round:completed});
             }
           } catch (reason) {
             if (generation === epoch.current) setAutomaticError(reason instanceof Error ? reason.message : '入选结果尚未保存');

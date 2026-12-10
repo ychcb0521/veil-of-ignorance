@@ -29,6 +29,7 @@ type Position='native'|'impulse'|'impulse1115'|'class1'|'class2';
 type AtrSettings=Pick<QualityAdditionRoundRule,'entryBufferAtr'|'supportOffsetAtr'|'entryDistanceAtr'|'gainBasis'|'indicatorIncrease'|'impulsePosition'|'impulse1115Position'|'classifiedImpulsePositions'>&{entryVetoes?:QualityAdditionEntryVeto[]};
 type RoundScan={candidates:AdditionCandidate[];required?:AdditionCandidate[];unavailable?:string;minGainPct?:number;structure?:StructureAdditionRule}&AtrSettings;
 interface Options extends AtrSettings {
+ observeUnfilled?:(round:number,fill:QualityAdditionFill)=>void;
  atrRejectExit?:QualityAdditionRule['atrRejectExit']; atrRejected?:readonly QualityAdditionFill[];
  roundExits?:QualityAdditionRule['roundExits'];
  positionVersion?:typeof HOLDING_LEDGER_ADDITION_VERSION;
@@ -635,6 +636,11 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   if(advantage)hit={...hit,advantage};
   const addition:QualityAdditionFill={...hit,...(ledgerSizing?{...(independent?{positionVersion:HOLDING_LEDGER_ADDITION_VERSION}:{}),ledger:{costBefore:cost,realizedBefore:held.realized,mirrorQuantityBefore:held.mirrorQuantity,breakevenBefore:Sb}}:{}),...(nextExit.kStopVersion?{kStopVersion:nextExit.kStopVersion}:{}),quantity:sized.addCoins,notional,sizing:{support:K,previousSupport:ledgerSizing?S:Sb,atr:atr!,atrAt,coinsBefore:Q,realAverageBefore:cost/Q,baseCoins:sized.baseCoins,mirrorCoins:sized.mirrorCoins,mirrorUsed:sized.mirrorUsed,mirrorAvailableBefore:ledgerSizing?0:state.mirrorProfitAvailable,costBufferAtr:buffer/atr!,...(hit.structureEvidence?{}:{supportOffsetAtr}),...(!hit.structureEvidence&&round.entryDistanceAtr!=null?{requiredBufferAtr:round.entryDistanceAtr}:{}),coverageGap:sized.coverageGap,...(profitFloor!=null?{profitFloor,floorAtr:profitRule!.atr}:floorRule?{...(followPosition?{positionK:sellK}:{guardK:sellK}),floorAtr:floorRule.atr}:{})}};
   const atrBlock=atrBlocks.get(round)?.get(hit.at);
+  if(o.observeUnfilled){
+    if(!atrBlock)o.observeUnfilled(roundNo,addition);
+    // No execution happened. Do not advance rounds, book costs, or arm successor exits.
+    continue;
+  }
   if(atrBlock){
    const exitSignal={...addition,quantity:0,notional:0,sizing:{...addition.sizing!,mirrorUsed:0}};
    atrRejected.push(exitSignal);signalsOnly.add(exitSignal);fills.push(exitSignal);

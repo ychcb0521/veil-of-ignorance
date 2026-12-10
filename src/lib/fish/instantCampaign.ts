@@ -1,3 +1,7 @@
+import {preparePaperMirror} from './paperRecoveryPolicy';
+import {nativeMirrorTakeProfitRule} from './usdtLiveCompatibility';
+import {binanceSymbolFilters} from '../marketLotSize';
+import {ati6hTickSize} from '../ati6hMarketData';
 import { campaignStatusFromRealizedPnl } from '@/lib/campaignRealizedPnl';
 import { formatUTC8 } from '@/lib/timeFormat';
 import type { TradeCampaign, TradeJournal, CampaignEvent } from '@/types/journal';
@@ -37,6 +41,7 @@ const FIRST_SELL_RULE = 'CDA 原始值低于 −10 或 DBL-5 防守线断裂，�
 const PRICE_VERSION = 'screened-cda-campaign-v1';
 
 export interface InstantPositionInput {
+  paperAdmission?:import('./paperRecoveryPolicy').PaperAdmissionEvidence;
   instantSeatVersion?: 1;
   id: string;
   recordId: string;
@@ -51,7 +56,7 @@ export interface InstantPositionInput {
 
 export type InstantCampaignInput = InstantPositionInput & { sell: ScreenedCdaTrigger; opened?: InstantPositionFill; monitorResult?: QualityResult };
 /** costs：开仓时冻结的手续费口径（instant-cost-v1 起）；没有它的旧仓位按毛盈亏口径。 */
-export type InstantPositionFill = InstantPositionInput & { entryPrice: number; marginUsdt: number; leverage: number; costs?: InstantCostModel };
+export type InstantPositionFill = InstantPositionInput & { paperMirrorOrder?:import('./paperRecoveryPolicy').PaperMirrorOrder; entryPrice: number; marginUsdt: number; leverage: number; costs?: InstantCostModel };
 
 interface InstantCampaignExecution extends InstantCampaignInput {
   entryPrice: number;
@@ -76,6 +81,7 @@ export function instantPositionInput(record: PreEntryRecord, round: PreEntryRoun
   const { id, symbol, market, exchange, underlying, binanceSymbol } = record.sample.source;
   return {
     ...(round.instantSeatVersion ? {instantSeatVersion:round.instantSeatVersion} : {}),
+    ...(book==='paper' && record.paperParentId ? {paperAdmission:record.paperAdmission} : {}),
     id: 'fish-instant-' + shortFishHash(record.id), recordId: record.id, buyAt: buyAt!,
     source: { id, symbol, market, exchange, underlying, binanceSymbol, timeMs: qualitySignalTime(record.sample.source) },
     planLabel: round.plans?.find(plan => plan.id === record.planId)?.label,
@@ -121,7 +127,11 @@ export async function freezeInstantPosition(input: InstantPositionInput, load: F
   const from = Math.floor(input.buyAt / MINUTE) * MINUTE, end = from + MINUTE;
   let entryPrice: number;
   // 这一分钟还没收盘：直接读它的开盘价开仓（价格口径不变，只是不再等收盘）。
-  if (readOpen && now < end) entryPrice = await readOpen(input.source, from, signal);
+  if(input.paperAdmission?.trade){
+    const t=input.paperAdmission.trade;
+    if(t.at!==input.buyAt || t.at<input.paperAdmission.confirmedAt || t.symbol!==((input.source.exchange??'binance')==='binance'?(input.source.binanceSymbol??input.source.symbol):input.source.symbol))throw Error('模拟首仓成交身份不一致');
+    entryPrice=t.price;
+  } else if (readOpen && now < end) entryPrice = await readOpen(input.source, from, signal);
   else {
     const source: TradeSignal = { ...input.source, timeMs: end, timeLabel: '', fallbackZone: '' };
     const bars = await load(source, from, end, instantPricePlan('1m'), signal);
@@ -129,7 +139,22 @@ export async function freezeInstantPosition(input: InstantPositionInput, load: F
     entryPrice = bars[0].open;
   }
   if (!(entryPrice > 0 && Number.isFinite(entryPrice))) throw Error('即时交易缺少有效买入价');
-  return { ...input, ...instantMonitorSize(input.monitor, input.instantPosition), entryPrice };
+  const opened={...input,...instantMonitorSize(input.monitor,input.instantPosition),entryPrice};
+  if(input.paperAdmission?.version==='paper-recovery-v3' && (input.source.exchange??'binance')==='binance'){
+    const rule=nativeMirrorTakeProfitRule(input.monitor?.plan), symbol=input.source.binanceSymbol??input.source.symbol;
+    // A dynamic or fee-sized order needs later execution data. Never invent an earlier active order.
+    if(rule && !rule.liveSizing){
+      const market=binanceSymbolFilters('usdm',symbol)?.market;
+      const tick=market && await ati6hTickSize(symbol,undefined,signal).catch(()=>null);
+      if(market && tick){
+        const order=preparePaperMirror({id:input.id+':tp',symbol,effectiveAt:Date.now(),entry:entryPrice,
+          initial:instantOpeningNotional(opened)/entryPrice,gainPct:rule.gainPct,sellPct:rule.sellPct,
+          priceTick:tick,quantityStep:market.stepSize,min:market.minQty,max:market.maxQty});
+        if(order)return {...opened,paperMirrorOrder:order};
+      }
+    }
+  }
+  return opened;
 }
 
 export async function readInstantMark(input: Pick<InstantPositionInput, 'source' | 'buyAt'>, now: number, load: FishReconstructionLoader, signal: AbortSignal) {
@@ -395,7 +420,7 @@ function buildTemplateInstantCampaignData(owner: string, position: InstantPositi
     title: source.symbol + ' · ' + monitor!.name,
     comparison: { ...comparison, section: 'instant', planLabel: monitor!.name, monitorTemplateId:monitor!.templateId,
       ...(comparison.holdingMetrics ? { holdingMetrics: { ...comparison.holdingMetrics, returnPct: result.status === 'closed' ? (result.pnl ?? 0) / marginUsdt * 100 : null } } : {}),
-      instant: { source, marginUsdt, metadata, sellEvidence: evidence.sell?.evidence, mirrorTakeProfit: monitor!.plan.mirrorTakeProfit, mirrorFill: result.mirrorFill, switches,
+      instant: { source, marginUsdt, metadata,...(position.paperAdmission?{paperAdmission:position.paperAdmission,missedPaperAdditions:result.missedPaperAdditions,missedPaperDetails:result.missedPaperDetails}:{}), sellEvidence: evidence.sell?.evidence, mirrorTakeProfit: monitor!.plan.mirrorTakeProfit, mirrorFill: result.mirrorFill, switches,
         ...(result.offlineReplay ? { offlineReplay: result.offlineReplay } : {}),
         drawdown: evidence.drawdown, staticDrawdown: evidence.staticDrawdown },
     } } };

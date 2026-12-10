@@ -154,6 +154,10 @@ export function InstantPositionRow({ position, mirror, monitor, manual, live, ma
             {position.monitor&&<p>持仓模板 {names?.forMonitor(position.monitor.plan,position.monitor.templateId)?.name??position.monitor.name}</p>}
             {manual&&<p>手动接管</p>}
             {held.mirror&&<p>镜像平衡减仓已成交 {(held.mirror.fraction*100).toFixed(1)}%</p>}
+            {monitor?.mirrorFill?.estimate&&<p>模拟估算 · {monitor.mirrorFill.estimate.model==='contract-trade-no-slippage'?'生效分钟逐笔报价':monitor.mirrorFill.atOpen?'跳空按开盘价':'盘中按触发价'} · {monitor.mirrorFill.estimate.note} · 模拟委托 {monitor.mirrorFill.estimate.orderId}</p>}
+            {position.paperAdmission?.trade&&<p>迟准入成交报价 {formatBeijingTime(position.paperAdmission.trade.at)} · {position.paperAdmission.trade.price} · 合约成交编号 {position.paperAdmission.trade.tradeId}</p>}
+            {monitor?.missedPaperAdditions?.map(a=><p key={a.round+'-'+a.at}>错过第 {a.round} 轮加仓 · {formatBeijingTime(a.at)} · 数量 {a.quantity??'缺少可核验数量'} · 未入账</p>)}
+            {monitor?.missedPaperDetails&&<p>{monitor.missedPaperDetails}</p>}
             {held.additions.length>0&&<p>加仓 {held.additions.length} 次</p>}
             {held.reductions.some(fill=>fill.fraction>0)&&<p>减仓 {held.reductions.filter(fill=>fill.fraction>0).length} 次</p>}
             {orders&&<button type="button" disabled={busy||!manage} onClick={()=>void act({kind:'cancel'})}

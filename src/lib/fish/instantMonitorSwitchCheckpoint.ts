@@ -25,6 +25,7 @@ export function rebaseInstantMonitorCheckpoint(current: QualityResult, initialNo
   const effectiveAt = Math.max(current.endTime, Math.ceil(at / 60_000) * 60_000);
   return {
     ...current,
+    ...(current.paperRecovery?.order ? {paperRecovery:{...current.paperRecovery,order:undefined}} : {}),
     ...(current.atrRejectedAdditions ? {atrRejectedAdditions:undefined} : {}),
     ...(current.marginRejectedAdditions ? {marginRejectedAdditions:undefined} : {}),
     key, groupId: to.plan.id, evaluatedAt: at, endTime: effectiveAt, initialNotional,

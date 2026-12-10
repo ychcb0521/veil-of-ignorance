@@ -118,6 +118,8 @@ export interface QualitySample {
   /** Verified first exchange order for a position adopted by the live monitor. */
   /** Transient read-only replay from an exchange-confirmed checkpoint. */
   exitAudit?: true;
+  paperAdmissionCheckAt?:number;
+  paperRecovery?:{version:'paper-recovery-v3';resumedAt?:number;trade?:import('./paperRecoveryPolicy').PaperTrade;order?:import('./paperRecoveryPolicy').PaperMirrorOrder};
   offlineReplayVersion?: 'paper-offline-replay-v2';
   /** mirror-catchup-v1：本次回放的实时时钟，用于判断镜像触价是否已错过。不参与结果身份。 */
   mirrorLiveAt?: number;
@@ -136,6 +138,9 @@ export interface QualitySample {
   signalId?: string; detectorId?: string;
 }
 export interface QualityResult {
+  paperRecovery?:QualitySample['paperRecovery'];
+  missedPaperAdditions?:import('./paperRecoveryPolicy').MissedPaperAddition[];
+  missedPaperDetails?:string;
   simulatedSkippedThrough?: number;
   simulatedExitAudit?: { triggerAt:number; observedAt:number; quoteAt:number };
   offlineReplay?: import('./paperOfflineReplay').PaperOfflineReplayMeta;
@@ -747,7 +752,7 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
   const at=Math.ceil(sample.enteredAt/QUALITY_MINUTE)*QUALITY_MINUTE;
   const base={key:qualityResultKey(sample,group,observeHours),sampleId:sample.id,groupId:group.id,evaluatedAt:now};
   // Exit-only replay resumes a recorded paper fill. Its admission was decided before this checkpoint.
-  const resumePaper = (sample.exitAudit || previous?.simulatedSkippedThrough != null) &&
+  const resumePaper = (!!sample.paperRecovery || sample.exitAudit || previous?.simulatedSkippedThrough != null) &&
     previous?.status === 'open' && previous.key === base.key && previous.sampleId === sample.id &&
     previous.entryTime === at && Number.isFinite(previous.entryPrice) && previous.entryPrice! > 0 &&
     previous.endTime! >= at && previous.endTime! <= now;
@@ -781,7 +786,7 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
    if (Math.floor(now/QUALITY_MINUTE)*QUALITY_MINUTE>entry) try {
     const at=sample.binanceEntry ? sample.source.timeMs : entry;
     const [bar]=sample.binanceEntry ? [] : await load({...sample.source,timeMs:entry+QUALITY_MINUTE},entry,entry+QUALITY_MINUTE,pricePlan(),signal);
-    const price=sample.binanceEntry?.price??bar?.open;
+    const price=sample.binanceEntry?.price??sample.paperRecovery?.trade?.price??bar?.open;
     if (!(price>0) || !Number.isFinite(price)) throw Error('缺少首仓买入价');
     const {createBoxStopReader}=await import('./qualityBoxStop');
     const reader=createBoxStopReader({vetoes:initialDbl5RiskVetoes(group),row:{...sample.source,timeMs:at},entry:at,since:at,load,signal});
@@ -843,7 +848,7 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
 async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, observeHours: number, now: number, load: FishReconstructionLoader, signal: AbortSignal, previous?: QualityResult,runtime:{initialNotional?:number;pauseAfterAdditionCount?:number;ordinaryUntil?:number;conditionsUntil?:number;trackVetoPath?:boolean;initialPayoffRiskPct?:number|null;liveAt?:number;continueAfterMirrorMarker?:boolean}={}): Promise<QualityResult&{sellStageBoundary?:boolean}> {
   const {initialNotional=QUALITY_NOTIONAL,pauseAfterAdditionCount,ordinaryUntil,conditionsUntil,trackVetoPath,initialPayoffRiskPct,liveAt,continueAfterMirrorMarker}=runtime;
   const key = qualityResultKey(sample, group, observeHours), base = { key, sampleId: sample.id, groupId: group.id, evaluatedAt: now };
-  const actualPrice = sample.binanceEntry?.price;
+  const actualPrice = sample.binanceEntry?.price ?? sample.paperRecovery?.trade?.price;
   if (sample.binanceEntry && (!(actualPrice! > 0) || !Number.isFinite(actualPrice) ||
     !(sample.binanceEntry.quantity > 0) || !Number.isFinite(sample.binanceEntry.quantity) ||
     Math.abs(initialNotional - actualPrice! * sample.binanceEntry.quantity) > 1e-9 * initialNotional)) {
@@ -879,7 +884,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     validateQualityAddition(group.addition);
     validateQualityAdvantage(group);
     const prior = previous?.key === key && previous.status === 'open' && previous.entryPrice! > 0 && previous.endTime! >= entry && previous.endTime! <= end ? previous : undefined;
-    const since = prior?.endTime ?? entry;
+    const since = Math.max(prior?.endTime ?? entry,Math.ceil((sample.paperRecovery?.trade?.at??0)/QUALITY_MINUTE)*QUALITY_MINUTE);
     const readAdvantage=group.advantage?createQualityAdvantageReader(group.advantage,{row,entry,end,load,signal}):undefined;
     let advantageState=prior?.advantageState;
     const advantageChecks:QualityAdvantageState[]=[];
@@ -943,7 +948,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         }
         const conditions:QualityIntrabarCondition[]=vetoes.filter(v=>v.kind==='indicator').map(v=>({...qualityMetricPlan(v.snapshot!,v.metric),...(v.activation?{activation:v.activation}:{}),...(v.mirrorStage?{mirrorStage:v.mirrorStage}:{}),rule:{direction:v.direction,threshold:v.threshold},cause:{id:v.id,label:holdingVetoName(v),kind:v.kind,direction:v.direction,threshold:v.threshold}}));
         if (combo && !afterStaticSell && !afterBoxSell) conditions.push({ ...qualityMetricPlan(combo.after.snapshot, combo.after.rule.metric), rule: { direction: combo.after.rule.direction, threshold: combo.after.rule.threshold }, stage: 'after' as const });
-        const replay = await findQualityIntrabarExit({ row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
+        const replay = await findQualityIntrabarExit({ row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
         openingBlock = replay.openingBlock; openingBoxBreak = replay.openingBoxBreak;
         trigger = replay.trigger; boxStopStates = replay.boxStopStates; boxStopStateAt = replay.boxStopStateAt; replayedPrices = replay.prices; mirrorFill = replay.mirrorFill; mirrorMissed = replay.mirrorMissed;
@@ -992,6 +997,12 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     const additionsBlockedAt=boxAdditionBlockedAt(boxStopStates,prior?.additionsBlockedAt);
     let openingAdditionPreview:QualityResult['openingAdditionPreview'];
     let atrRejected=prior?.atrRejectedAdditions;
+    const missedPaperAdditions=[...(prior?.missedPaperAdditions??[])];
+    let missedPaperDetails=prior?.missedPaperDetails;
+    const noteMissed=(round:number,fill:QualityAdditionFill)=>{
+      if(fill.at<since || fill.at>finalTime || missedPaperAdditions.some(m=>m.at===fill.at&&m.round===round))return;
+      missedPaperAdditions.push({round,at:fill.at,...(Number.isFinite(fill.quantity)&&fill.quantity>0?{quantity:fill.quantity}:{})});
+    };
     let additionFill=prior?.additionFill,additionFills=[...qualityAdditionFills(prior??{})], additionNote: string | undefined, additionVetoes=prior?.additionVetoes,additionReductions=prior?.additionReductions,additionSkips=prior?.additionSkips,additionSkipsFrom=prior?.additionSkipsFrom,impulseTimingAuditFrom=prior?.impulseTimingAuditFrom,additionGuardPlus=prior?.additionGuardPlus;
     const carriedAdditions=prior?.followBasis?.carriedAdditions??0;
     if(group.addition?.enabled && ((!additionFill&&!carriedAdditions)||group.addition.quantityMode==='calculator')) {
@@ -1029,8 +1040,14 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         const {candidates,required,unavailable}=buildAdditionCandidates(config),roundRules=config.rounds?.map((r,i)=>({...buildAdditionCandidates(r),...(config.alternativeRounds?.[i]?{alternative:buildAdditionCandidates(config.alternativeRounds[i])}:{})}));
         const additionEnd=closed&&trigger?.fillPrice!=null&&!trigger.atOpen?finalTime+QUALITY_MINUTE:finalTime;
         if(config.quantityMode==='calculator'){
-          const calculated=await findCalculatorAdditions({additionsBlockedAt:sample.exitAudit ? since : additionsBlockedAt,positionVersion:config.positionVersion,candidates,required,unavailable,structure:config.source==='structure'?config.structure:undefined,roundRules,impulsePosition:config.impulsePosition,attackFromRound:config.attackFromRound,maxRounds:qualityAdditionRoundLimit(config),minGainPct:config.minGainPct,entryVetoes:config.entryVetoes,indicatorIncrease:config.indicatorIncrease,entryBufferAtr:config.entryBufferAtr,entryDistanceAtr:config.entryDistanceAtr,gainBasis:config.gainBasis,supportOffsetAtr:config.supportOffsetAtr,row,entry,entryPrice,notional:initialNotional,end:additionEnd,since,prices,previous:additionFills,marginRejected:prior?.marginRejectedAdditions,atrRejected,atrRejectExit:config.atrRejectExit,previousReductions:prior?.additionReductions,preBuyStopSales:prior?.preBuyStopSales,previousVetoes:prior?.additionVetoes,roundExits:config.roundExits,geometricLock:config.geometricLock,kStopVersion:config.kStopVersion,breakevenFloor:config.breakevenFloor,supportReduction:config.supportReduction,mirror:mirrorFill,repeat:config.repeat!==false,vetoes:group.holdingVetoes,initialPayoffRiskPct,pauseAfterAdditionCount,load,signal,
-            carriedAdditions,impulse1115Position:config.impulse1115Position,classifiedImpulsePositions:config.classifiedImpulsePositions,liveAt,advantage:group.advantage,readAdvantage,ordinaryExit:closed?{at:finalTime,price:finalPrice,atOpen:trigger?.fillPrice==null||!!trigger.atOpen,mirror:trigger?.cause?.kind==='mirror-take-profit'}:undefined});
+          const opts:Parameters<typeof findCalculatorAdditions>[0]={additionsBlockedAt:sample.exitAudit ? since : additionsBlockedAt,positionVersion:config.positionVersion,candidates,required,unavailable,structure:config.source==='structure'?config.structure:undefined,roundRules,impulsePosition:config.impulsePosition,attackFromRound:config.attackFromRound,maxRounds:qualityAdditionRoundLimit(config),minGainPct:config.minGainPct,entryVetoes:config.entryVetoes,indicatorIncrease:config.indicatorIncrease,entryBufferAtr:config.entryBufferAtr,entryDistanceAtr:config.entryDistanceAtr,gainBasis:config.gainBasis,supportOffsetAtr:config.supportOffsetAtr,row,entry,entryPrice,notional:initialNotional,end:additionEnd,since,prices,previous:additionFills,marginRejected:prior?.marginRejectedAdditions,atrRejected,atrRejectExit:config.atrRejectExit,previousReductions:prior?.additionReductions,preBuyStopSales:prior?.preBuyStopSales,previousVetoes:prior?.additionVetoes,roundExits:config.roundExits,geometricLock:config.geometricLock,kStopVersion:config.kStopVersion,breakevenFloor:config.breakevenFloor,supportReduction:config.supportReduction,mirror:mirrorFill,repeat:config.repeat!==false,vetoes:group.holdingVetoes,initialPayoffRiskPct,pauseAfterAdditionCount,load,signal,
+            carriedAdditions,impulse1115Position:config.impulse1115Position,classifiedImpulsePositions:config.classifiedImpulsePositions,liveAt,advantage:group.advantage,readAdvantage,ordinaryExit:closed?{at:finalTime,price:finalPrice,atOpen:trigger?.fillPrice==null||!!trigger.atOpen,mirror:trigger?.cause?.kind==='mirror-take-profit'}:undefined};
+          const calculated=await findCalculatorAdditions(opts);
+          if(sample.paperRecovery && sample.exitAudit && !sample.binanceEntry){
+            try{
+              await findCalculatorAdditions({...opts,additionsBlockedAt,liveAt:undefined,observeUnfilled:noteMissed});
+            }catch(error){if(signal.aborted)throw error; missedPaperDetails='本段离线加仓时点或数量缺少可核验读数';}
+          }
           openingAdditionPreview=calculated.openingPreview;
           atrRejected=calculated.atrRejected;
           additionFills=calculated.fills;additionFill=additionFills[0];if(!additionFills.length&&unavailable)additionNote=unavailable;additionReductions=calculated.reductions;
@@ -1044,7 +1061,13 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
             trigger={at:stop.at,reading:stop.cause?(stop.price/stop.support-1)*100:stop.support,fillPrice:stop.price,fillPeak:exitBar!.open,barOpenTime:stop.at,atOpen:stop.atOpen,cause:stop.cause??(stop.confirmCloses?{id:'addition-guard',kind:'addition-support',label:'防守线 K',direction:'<',threshold:stop.support,confirmCloses:stop.confirmCloses,...(stop.guardTimeframe?{guardTimeframe:stop.guardTimeframe}:{})}:{id:'addition-support',kind:'addition-support',label:'加仓支撑线 K',direction:'<=',threshold:stop.support})};
             if(mirrorFill&&(mirrorFill.at>stop.at||mirrorFill.at===stop.at&&(stop.atOpen||!mirrorFill.atOpen)))mirrorFill=undefined;
           }
-        }else if (!sample.exitAudit){additionFill=await findQualityAddition({entryVetoes:config.entryVetoes,candidates,required,row,entry,end:Math.min(additionEnd,additionsBlockedAt??Infinity),...(config.minGainPct!=null?{priceGate:{referencePrice:entryPrice,thresholdPct:config.minGainPct,basis:'real-average'}}:{}),...(prior?.simulatedSkippedThrough ? {after:prior.simulatedSkippedThrough} : {}),...(config.quantityMode?{after:Math.max(mirrorFill!.at,prior?.simulatedSkippedThrough ?? 0),quantity:config.quantityMode==='entry'?initialNotional/entryPrice*(1-mirrorFill!.fraction):config.quantity}:{notional:config.amountMode==='entry'?initialNotional:config.amountUsdt}),load,signal});additionFills=additionFill?[additionFill]:[];}
+        }else if (!sample.exitAudit || sample.paperRecovery){
+          const opts:Parameters<typeof findQualityAddition>[0]={entryVetoes:config.entryVetoes,candidates,required,row,entry,end:Math.min(additionEnd,additionsBlockedAt??Infinity),...(config.minGainPct!=null?{priceGate:{referencePrice:entryPrice,thresholdPct:config.minGainPct,basis:'real-average'}}:{}),...(prior?.simulatedSkippedThrough ? {after:prior.simulatedSkippedThrough} : {}),...(config.quantityMode?{after:Math.max(mirrorFill!.at,prior?.simulatedSkippedThrough ?? 0),quantity:config.quantityMode==='entry'?initialNotional/entryPrice*(1-mirrorFill!.fraction):config.quantity}:{notional:config.amountMode==='entry'?initialNotional:config.amountUsdt}),load,signal};
+          if(sample.exitAudit){
+            try{const hit=await findQualityAddition({...opts,after:Math.max(opts.after??0,since-1)});if(hit)noteMissed(1,hit);}
+            catch(error){if(signal.aborted)throw error;missedPaperDetails='本段离线加仓时点或数量缺少可核验读数';}
+          }else{additionFill=await findQualityAddition(opts);additionFills=additionFill?[additionFill]:[];}
+        }
       }
     }
     let mirrorLossReviews=prior?.mirrorLossReviews;
@@ -1116,7 +1139,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     let vetoPath:import('./qualityVeto').QualityHoldingPath|undefined;
     if(trackVetoPath){vetoPath=prior?.vetoPath??{entry:entryPrice,peak:previousPeak,minimum:entryPrice*(1+(prior?.adversePct??0)/100),dynamic:prior?.drawdownPct??0};for(const b of held)vetoPath=advanceQualityHolding(vetoPath,b);vetoPath=advanceQualityHolding({...vetoPath,peak:Math.max(vetoPath.peak,fillPeak)},{openTime:finalTime,open:finalPrice,high:finalPrice,low:finalPrice,close:finalPrice,volume:0,takerBuyVolume:0});}
     const drawdownBars = prior ? [{ time: since - QUALITY_MINUTE, open: previousPeak, high: previousPeak, low: previousPeak, close: previousPeak, volume: 0 }, ...klines] : klines;
-    return { ...base,...(prior?.simulatedSkippedThrough ? {simulatedSkippedThrough:prior.simulatedSkippedThrough} : {}),...(isSelectedL0(group.payoffRiskVersion)?{selectedL0Pct:initialPayoffRiskPct??null}:{}),...(initialPayoffRiskPct!==undefined && (group.payoffRiskVersion===DBL5_PAYOFF_RISK_VERSION) ? {initialDbl5RiskPct:initialPayoffRiskPct}:{}),...(mirrorLossReviews?{mirrorLossReviews}:{}),...(savedAdditionBlock!=null&&savedAdditionBlock<=finalTime?{additionsBlockedAt:savedAdditionBlock}:{}),...(boxStopStates?{boxStopStates}:{}),...(vetoPath?{vetoPath}:{}),...(additionVetoes?.length?{additionVetoes}:{}),...(additionSkips?.length?{additionSkips}:{}),...(additionSkipsFrom!=null?{additionSkipsFrom}:{}),...(impulseTimingAuditFrom!=null?{impulseTimingAuditFrom}:{}),...(additionReductions?.length&&(additionFills.length||hasRejectedRound)?{additionReductions}:{}),...(sellStageBoundary?{sellStageBoundary:true}:{}), status: closed ? 'closed' : 'open', entryTime: entry, entryPrice, endTime: finalTime, endPrice: finalPrice,
+    return { ...base,...(sample.paperRecovery?{paperRecovery:sample.exitAudit&&sample.mirrorLiveAt?{...sample.paperRecovery,resumedAt:sample.mirrorLiveAt}:sample.paperRecovery,...(missedPaperAdditions.length?{missedPaperAdditions}:{}),...(missedPaperDetails?{missedPaperDetails}:{})}:{}),...(prior?.simulatedSkippedThrough ? {simulatedSkippedThrough:prior.simulatedSkippedThrough} : {}),...(isSelectedL0(group.payoffRiskVersion)?{selectedL0Pct:initialPayoffRiskPct??null}:{}),...(initialPayoffRiskPct!==undefined && (group.payoffRiskVersion===DBL5_PAYOFF_RISK_VERSION) ? {initialDbl5RiskPct:initialPayoffRiskPct}:{}),...(mirrorLossReviews?{mirrorLossReviews}:{}),...(savedAdditionBlock!=null&&savedAdditionBlock<=finalTime?{additionsBlockedAt:savedAdditionBlock}:{}),...(boxStopStates?{boxStopStates}:{}),...(vetoPath?{vetoPath}:{}),...(additionVetoes?.length?{additionVetoes}:{}),...(additionSkips?.length?{additionSkips}:{}),...(additionSkipsFrom!=null?{additionSkipsFrom}:{}),...(impulseTimingAuditFrom!=null?{impulseTimingAuditFrom}:{}),...(additionReductions?.length&&(additionFills.length||hasRejectedRound)?{additionReductions}:{}),...(sellStageBoundary?{sellStageBoundary:true}:{}), status: closed ? 'closed' : 'open', entryTime: entry, entryPrice, endTime: finalTime, endPrice: finalPrice,
       ...(openingImpulseDecision?{openingImpulseDecision}:{}),
       ...(!closed&&!trigger&&openingAdditionPreview?.at===finalTime?{openingAdditionPreview}:{}),
       ...(additionGuardPlus&&additionGuardPlus.at<=finalTime?{additionGuardPlus}:{}),
@@ -1170,7 +1193,7 @@ export async function evaluateQualitySampleWithMarketRepair(sample: QualitySampl
   const eligible = (r: QualityResult) => r.status === 'error' && (isBoxStopDataError(r.reason) || r.reason === BOX_ADDITION_INVALID_DATA);
   if (!eligible(original)) return original;
   if (repair && !resumeRepair && (isBoxStopDataError(original.reason) || repair.load.boxAdditionMarketLoad)) {
-    const recovered = await evaluate(repair.load, sample.binanceEntry || sample.exitAudit ? previous : undefined);
+    const recovered = await evaluate(repair.load, sample.binanceEntry || sample.exitAudit || sample.paperRecovery ? previous : undefined);
     if (recovered.status === 'open' || recovered.status === 'closed') return { ...recovered, boxMarketRepair: repair.version };
     if (!eligible(recovered)) return recovered;
   }

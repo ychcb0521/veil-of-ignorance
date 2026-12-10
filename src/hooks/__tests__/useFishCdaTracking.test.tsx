@@ -16,6 +16,7 @@ import { freezeQualityPlan } from '@/lib/fish/qualityPlanVersions';
 import { instantManualCheckpointKey, instantMonitorCheckpointKey, SCREENED_POSITION_KEY } from '@/lib/fish/instantPositionProgress';
 import { qualityResultKey, type QualityResult } from '@/lib/fish/quality';
 
+const traffic=vi.hoisted(()=>({active:false}));
 const preferences = vi.hoisted(() => new Map<string, unknown>());
 vi.mock('@/lib/fish/fishPreferencesDb', () => ({
   readFishPreferences: async (keys: string[]) => keys.map(key => preferences.get(key)),
@@ -30,13 +31,13 @@ vi.mock('@/lib/fish/fishPreferencesDb', () => ({
   },
 }));
 vi.mock('@/lib/fish/instantMinuteStream', () => ({ watchInstantMinuteStreams: () => () => undefined }));
-vi.mock('../useFish', () => ({ whenPageTradingIdle:(s:AbortSignal,run:(s:AbortSignal)=>unknown)=>run(s), readPageScreenedCda: vi.fn(), readPageInstantCampaignCandles: vi.fn(), markPageInstantPosition: vi.fn(), readPageInstantMonitor: vi.fn() }));
+vi.mock('../useFish', () => ({ whenPageTradingIdle:(s:AbortSignal,run:(s:AbortSignal)=>unknown)=>traffic.active?Promise.reject(new DOMException("交易优先","AbortError")):run(s), readPageScreenedCda: vi.fn(), readPageInstantCampaignCandles: vi.fn(), markPageInstantPosition: vi.fn(), readPageInstantMonitor: vi.fn() }));
 vi.mock('@/lib/fish/preEntryPersistence', () => ({ readAutomaticPreEntryCheckpoint: vi.fn(), readAutomaticPreEntrySales: async () => [] }));
 vi.mock('@/lib/fish/instantPositionQuote', () => ({ readInstantPositionQuote: vi.fn() }));
 vi.mock('@/lib/fish/instantCampaignStore', () => ({
   publishInstantCampaigns: vi.fn(), saveInstantCampaignInput: vi.fn(async () => undefined),
 }));
-afterEach(() => { localStorage.clear(); preferences.clear(); vi.useRealTimers(); vi.resetAllMocks(); });
+afterEach(() => { traffic.active=false;localStorage.clear(); preferences.clear(); vi.useRealTimers(); vi.resetAllMocks(); });
 
 it('keeps the market timeout visible until the idle audit saves the missing minute', async () => {
   const owner = 'timeout-audit', start = Date.UTC(2026,10,16,10), target = start + 120_000;
@@ -167,12 +168,14 @@ it.each([false,true])('simulated overdue close yields to new signals and settles
   vi.mocked(readPageInstantMonitor).mockResolvedValue({...base,status:'closed',endTime:triggerAt,endPrice:12});
   vi.mocked(readInstantPositionQuote).mockImplementation(async()=>({at:Date.now(),price:8,kind:'mark'}));
   const sync=vi.fn(async()=>({result:{...base,status:'closed' as const,endTime:nativeAt,endPrice:8,pnl:-20,remainingQuantity:0,simulatedExitAudit:{triggerAt,observedAt:nativeAt,quoteAt:nativeAt}}}));
+  traffic.active=true;
   const control={current:{enabled:true,busy:true,native:native?sync:undefined}};
   const library:PreEntryLibrary={version:1,rounds:[round],records:[record]};
   const view=renderHook(()=>useFishCdaTracking(owner,library,true,{config:{enabled:false,emails:[]}} as never,true,control));
   try {
     await act(()=>vi.advanceTimersByTimeAsync(6000));
     expect(saveInstantCampaignInput).not.toHaveBeenCalled();
+    traffic.active=false;
     control.current.busy=false;
     await act(()=>vi.advanceTimersByTimeAsync(15000));
     expect(saveInstantCampaignInput,view.result.current.simulatedAudit).toHaveBeenCalledTimes(1);
