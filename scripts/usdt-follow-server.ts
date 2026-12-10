@@ -21,7 +21,7 @@ import { createUsdtFollower } from './usdt-follow-engine.ts';
 import { createExecutorWatchdog, validWatchdogConfig, WATCHDOG_BEAT_MS, type WatchdogConfig } from './usdt-watchdog.ts';
 import { createExitTakeover } from './usdt-exit-takeover.ts';
 import { createAccountBreaker, type AccountBreakerConfig, type AccountBreakerState } from './usdt-account-breaker.ts';
-import { BUILD_STAMP } from '../src/lib/buildStamp.ts';
+import { BUILD_STAMP } from './usdt-executor-build.ts';
 import type { UsdtFollowCampaign } from '../src/lib/fish/usdtFollow.ts';
 import { binanceManualId, type BinanceManualAnchor, type BinanceManualDecision } from '../src/lib/fish/binanceManualMonitor.ts';
 import type { InstantMonitorSettings } from '../src/lib/fish/instantMonitorSettings.ts';
@@ -165,9 +165,10 @@ export function serveUsdtFollower({
   allowedOrigin?: string | readonly string[]; port?: number; statusFile?: string;
   handoff?: ReturnType<typeof createUsdtHandoffService>;
 }) {
-  const readManaged = campaignReader && managedClock ? async (anchor: BinanceManualAnchor) => {
+  const readManaged = campaignReader && managedClock ? async (anchor: BinanceManualAnchor, requireComplete=false) => {
     const from = Math.max(1, anchor.openedAt - 1000);
     const result = await campaignReader(from, [{ symbol: anchor.symbol, openedAt: anchor.openedAt }], anchor.symbol);
+    if(requireComplete && result.incomplete) throw Error('币安逐笔成交历史不完整，暂缓席位核对');
     const actual = result.campaigns.find(campaign => matchesManualAnchor(anchor, campaign));
     if (!actual) throw Error('币安未返回这一笔仓位的完整成交');
     return actual;
@@ -369,7 +370,7 @@ export function serveUsdtFollower({
           return json(res, 409, { ...snapshot(), staleControl: true, error: '账户熔断中，请在熔断栏点「解除熔断」' });
         if (content.command === 'pause') follower.pauseNewOrders();
         else follower.resumeNewOrders();
-      } else {follower.ingest(campaigns);follower.acknowledgeSeatReceipts(content.seatReceipts);}
+      } else {await follower.ingestCurrent(campaigns,()=>handoff?.assertWritable());follower.acknowledgeSeatReceipts(content.seatReceipts);}
       audit?.yieldToTrading();
       if (!simIdle()) simAudit?.interrupt();
       json(res, 200, snapshot());

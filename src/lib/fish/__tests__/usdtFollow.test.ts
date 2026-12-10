@@ -2325,12 +2325,104 @@ it('reserves the last live seat synchronously, persists full receipts and never 
   expect(runner.statuses().filter(s=>s.issue==='持仓已满，跳过自动开仓')).toHaveLength(4);
   expect(venue.order).not.toHaveBeenCalled();
   const winner=store.readAll().find(r=>r.campaign.id==='fish-instant-last')!;
-  winner.status.state='ignored';winner.seatReleasedAt=at+1;
+  winner.status.state='ignored';winner.seatReleasedAt=at+3;
   winner.orders.open={id:'test-cancel',side:'BUY',quantity:'1',terminal:true,fills:[]};store.save(winner);
   const restored=createUsdtFollower(store,venue,owner,'hedge',at-1);
-  restored.ingest([make('A'),make('B')],at+2);
+  restored.ingest([make('A'),make('B')],at+4);
   expect(restored.statuses().filter(s=>s.state==='waiting')).toHaveLength(5);
-  restored.ingest([make('A-new','A',at+3)],at+3);
+  // Independently caught after A, before the last cancellation, delivered while the seat is available.
+  restored.ingest([make('A-new','A',at+2)],at+4);
   expect(restored.statuses().find(s=>s.id==='fish-instant-A-new')?.state).toBe('waiting');
   expect(restored.statuses().filter(s=>s.state==='waiting')).toHaveLength(6);
+});
+
+
+describe('current Binance automatic seats',()=>{
+  const make=(id:string,at:number)=>({...campaign(at,{symbol:id+'USDT',exchange:'binance'}),id});
+  it('releases only expired unsent reservations and keeps an unresolved POST despite age',async()=>{
+    const at=Date.now(), old=at-600_000,store=makeStore(file()),venue=exchange();
+    const original=createUsdtFollower(store,venue,owner,'hedge',old-1);
+    original.ingest(['a','b','c','d','e','f'].map(id=>make(id,old)),old);
+    const [pending]=store.readAll();
+    pending.orders.open={id:'pending',side:'BUY',quantity:'1',terminal:false};store.save(pending);
+    const runner=createUsdtFollower(store,venue,owner,'hedge',old-1);
+    await Promise.all(['g','h','i','j','k','l'].map(id=>runner.ingestCurrent([make(id,at)])));
+    expect(runner.statuses().find(s=>s.id==='k')?.state).toBe('waiting');
+    expect(runner.statuses().find(s=>s.id==='l')?.issue).toBe('持仓已满，跳过自动开仓');
+    expect(venue.order).not.toHaveBeenCalled();
+  });
+  it.each(['flat','partial','unavailable','wrong order'] as const)('checks %s against original order and fills before granting the last seat',async(scenario)=>{
+    const at=Date.now(), store=makeStore(file()),venue=exchange();
+    const base=createUsdtFollower(store,venue,owner,'hedge',at-2);
+    base.ingest([...['a','b','c','d','e'].map(id=>make(id,at)),{...campaign(at),id:'held'}],at);
+    const held=store.readAll().find(row=>row.campaign.id==='held')!;
+    const fill={id:'11',at,quantity:1000,price:4,realized:0,commission:0,commissionAsset:'USDT'};
+    held.orders.open={id:'open',exchangeId:'21',terminal:true,side:'BUY',quantity:'1',fills:[fill]};
+    held.status.state='tracking';held.status.quantity=1;store.save(held);
+    const read=vi.fn(async():Promise<UsdtLiveCampaign>=>{
+      if(scenario==='unavailable') throw Error('offline');
+      const flat=scenario!=='partial';
+      const buy:UsdtCampaignFill={...fill,side:'BUY',orderId:scenario==='wrong order'?'22':'21',price:'4',quantity:'1',positionQuantity:'1',action:'open'};
+      return {symbol,positionSide:'LONG',direction:'long',asset:'USDT',openedAt:at,
+        quantity:flat?'0':'0.5',...(flat?{closedAt:at+1}:{}),fills:[buy,{...buy,id:'12',orderId:'23',
+          at:at+1,side:'SELL',action:'reduce',quantity:flat?'1':'0.5',positionQuantity:flat?'1':'0.5'}]};
+    });
+    const runner=createUsdtFollower(store,venue,owner,'hedge',at-2,read);
+    await Promise.all([runner.ingestCurrent([make('first',at)]),runner.ingestCurrent([make('second',at)])]);
+    const get=(id:string)=>runner.statuses().find(s=>s.id===id)!;
+    if(scenario==='flat') {
+      expect(get('first').state).toBe('waiting');expect(get('second').issue).toBe('持仓已满，跳过自动开仓');
+    } else {
+      expect(get('first').state).toBe('ignored');expect(get('second').state).toBe('ignored');
+      expect(get('first').issue).toBe(scenario==='partial'?'持仓已满，跳过自动开仓':'实盘席位尚待币安核对，本次未提交自动首仓');
+    }
+    expect(read).toHaveBeenCalled();expect(venue.order).not.toHaveBeenCalled();
+    expect(store.readAll().find(r=>r.campaign.id==='held')!.orders).toEqual(held.orders);
+  });
+});
+
+it.each(['cancelled','partial','unknown'] as const)('queries a pending first order without resubmitting it (%s)',async(outcome)=>{
+  const at=Date.now(), store=makeStore(file()),venue=exchange();
+  const make=(id:string)=>({...campaign(at,{symbol:id+'USDT',exchange:'binance'}),id});
+  createUsdtFollower(store,venue,owner,'hedge',at-1).ingest(['a','b','c','d','e','f'].map(make),at);
+  const row=store.readAll().find(r=>r.campaign.id==='f')!;
+  row.orders.open={id:'original',exchangeId:'21',side:'BUY',quantity:'1',terminal:false};store.save(row);
+  venue.order.mockImplementation(async(_m,_mode,order,send)=>{
+    expect(send).toBe(false);expect(order.id).toBe('original');
+    if(outcome==='unknown') throw Error('request timeout');
+    return {exchangeId:'21',terminal:true,fills:outcome==='cancelled'?[]:[
+      {id:'31',at,quantity:20,price:4,realized:0,commission:0,commissionAsset:'USDT'}]};
+  });
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at-1,venue.readCampaign);
+  await runner.ingestCurrent([make('next')]);
+  const result=runner.statuses().find(s=>s.id==='next')!;
+  expect(result.state).toBe(outcome==='cancelled'?'waiting':'ignored');
+  if(outcome==='unknown') expect(result.issue).toContain('尚待币安核对');
+  expect(venue.order).toHaveBeenCalledTimes(1);expect(venue.readCampaign).not.toHaveBeenCalled();
+});
+
+it('admits six fresh symbols on a verified flat account even if six old ledgers still show inventory',async()=>{
+  const now=Date.now(),at=now-1000,store=makeStore(file()),venue=exchange();
+  venue.market.mockImplementation(async(s?:string)=>({...market,symbol:s!}));
+  const make=(id:string,t=now)=>({...campaign(t,{symbol:id+'USDT',exchange:'binance'}),id});
+  const older=['a','b','c','d','e','f'];
+  createUsdtFollower(store,venue,owner,'hedge',at-1).ingest(older.map(id=>make(id,at)),at);
+  for(const r of store.readAll()) {
+    r.status.quantity=1;r.status.state='tracking';
+    r.orders.open={id:'open',exchangeId:'21',terminal:true,side:'BUY',quantity:'1',fills:[
+      {id:'11',at,quantity:1000,price:4,realized:0,commission:0,commissionAsset:'USDT'}]};
+    store.save(r);
+  }
+  const read=vi.fn(async(anchor:{symbol:string}):Promise<UsdtLiveCampaign>=>{
+    const buy:UsdtCampaignFill={id:'11',at,orderId:'21',price:'4',quantity:'1',positionQuantity:'1',side:'BUY',
+      action:'open',realized:0,commission:0,commissionAsset:'USDT'};
+    return {symbol:anchor.symbol,openedAt:at,closedAt:at+1,positionSide:'LONG',direction:'long',asset:'USDT',quantity:'0',
+      fills:[buy,{...buy,id:'12',orderId:'22',at:at+1,side:'SELL',action:'reduce'}]};
+  });
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at-1,read);
+  const fresh=['g','h','i','j','k','l','m'];
+  await runner.ingestCurrent(fresh.map(id=>make(id)));
+  expect(runner.statuses().filter(s=>fresh.includes(s.id) && s.state==='waiting')).toHaveLength(6);
+  expect(runner.statuses().find(s=>s.id==='m')?.issue).toBe('持仓已满，跳过自动开仓');
+  expect(read).toHaveBeenCalledTimes(6);expect(venue.order).not.toHaveBeenCalled();
 });

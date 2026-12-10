@@ -93,8 +93,8 @@ export const takeoverExchangeProtected = (row: Pick<UsdtCampaignLedger, 'nativeS
   !!row.entryGuards?.open?.some(guard => guard.type === 'TAKE_PROFIT_MARKET' && guard.state === 'active');
 
 export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: string, mode: UsdtPositionMode, startedAt: number,
-  readManaged?: (anchor: BinanceManualAnchor) => Promise<UsdtLiveCampaign>, managedClock = Date.now,
-  protectionIds?: (symbol: string, campaignId: string) => string[], readPositions?: () => Promise<UsdtMirrorSnapshot>,
+  readManaged?: (anchor: BinanceManualAnchor, requireComplete?:boolean) => Promise<UsdtLiveCampaign>, managedClock = Date.now,
+  protectionIds?: (symbol: string, campaignId: string) => string[], readPositions?: (fresh?:boolean) => Promise<UsdtMirrorSnapshot>,
   protection?: { cleanup: (symbol: string) => Promise<void>; beforeOpening: (symbol: string) => Promise<void> },
   nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> | null) {
   const stored = store.readAll();
@@ -110,6 +110,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   const stepFailures = new Map<string, number>();
   const managedChecked = new Map<string, number>();
   let active = false;
+  let stepping:UsdtCampaignLedger | undefined;
   let manual = false;
   let frozen = false;
   let finishTick: (() => void) | undefined;
@@ -122,29 +123,29 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   const openingSync = new Map<string, number>();
   const prewarmed = new Set<string>();
   // One authorized executor owns this account's SQLite ledger. ingest() and write() are synchronous.
-  const autoSeat = (row:UsdtCampaignLedger) => !!row.campaign.liveEntry && (!row.managed || !!row.managed.followBasis);
   const seatSymbol = (s:string) => s.replace(/\//g,'').toUpperCase();
   const symbolOf = (r:UsdtCampaignLedger) => seatSymbol(r.status.market || r.campaign.source.symbol);
-  const holdsSeat = hasAutomaticSeat;
-  const seatIssue = (symbol:string,at:number) => {
-    const current=new Set<string>(), atCapture=new Set<string>();
-    for (const r of rows.values()) {
-      if(!autoSeat(r)) continue;
-      const held=holdsSeat(r), key=symbolOf(r);
-      if(held) current.add(key);
-      if((held || r.seatReleasedAt && r.seatReleasedAt>at) && (r.status.entryTrace?.receivedAt ?? r.campaign.admittedAt)<=at) atCapture.add(key);
+  type SeatProofs = Map<UsdtCampaignLedger,{orders:string; held:boolean}>;
+  function seatIssue(symbol:string, now:number, proofs?:SeatProofs) {
+    const occupied=new Set<string>(), confirmed=new Set<string>();
+    for(const row of rows.values()) {
+      if(!hasAutomaticSeat(row,now,entryAfter)) continue;
+      const key=symbolOf(row), proof=proofs?.get(row);
+      const usable=proof && (proof.held || stepping!==row) && proof.orders===JSON.stringify(row.orders);
+      if(usable && !proof.held) continue;
+      occupied.add(key);
+      if(!proofs || !row.orders.open || usable && proof.held) confirmed.add(key);
     }
-    if(current.has(symbol)) return;
-    if(current.size>=6 || atCapture.size>=6 && !atCapture.has(symbol)) return '持仓已满，跳过自动开仓';
-  };
+    if(occupied.size<6 || confirmed.has(symbol)) return;
+    return confirmed.size>=6 && !occupied.has(symbol) ? '持仓已满，跳过自动开仓' :
+      '实盘席位尚待币安核对，本次未提交自动首仓';
+  }
   const write = (row: UsdtCampaignLedger) => {
     const trace = row.status.entryTrace;
     if (trace && !trace.decidedAt && (row.status.state === 'ignored' || row.orders.open)) {
       trace.decidedAt = Date.now();
       openingSync.delete(row.campaign.id);
     }
-    if(rows.has(row.campaign.id) && autoSeat(row) && !row.seatReleasedAt && !holdsSeat(row))
-      row.seatReleasedAt = Date.now();
     store.save(row);
     rows.set(row.campaign.id, row);
   };
@@ -206,7 +207,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     // The close itself is queued at the start of the next tick, never in the middle of another row's step.
   };
 
-  const ingest = (campaigns: UsdtFollowCampaign[], now = Date.now(), recovering = false) => {
+  const ingest = (campaigns: UsdtFollowCampaign[], now = Date.now(), recovering = false, proofs?:SeatProofs, receivedAt=now) => {
     for (const incoming of campaigns) {
       if (mappingOnly.has(incoming.id)) continue;
       const row = rows.get(incoming.id);
@@ -218,7 +219,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       }
       if (!row) {
         const open = incoming.actions[0];
-        if (!validUsdtLiveEntry(incoming) || incoming.liveEntry.capturedAt < entryAfter || !accepting || incoming.admittedAt < entryAfter || open.at < entryAfter || now - incoming.admittedAt > liveEntryRuleOf(incoming.liveEntry).windowMs ||
+        if (!validUsdtLiveEntry(incoming) || !liveEntryOpen(incoming.liveEntry,now) || incoming.liveEntry.capturedAt < entryAfter || !accepting || incoming.admittedAt < entryAfter || open.at < entryAfter || now - incoming.admittedAt > liveEntryRuleOf(incoming.liveEntry).windowMs ||
           now - open.at > liveEntryRuleOf(incoming.liveEntry).windowMs || incoming.actions.some(action => action.action === 'close')) continue;
         const roundId=incoming.frozenMonitor?.admission.round.id;
         if(roundId && captureIds.has(roundId) && captureIds.get(roundId)!==incoming.id) continue;
@@ -226,13 +227,13 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         const feeSized = wantsFeeMirror(plan);
         const invalidFeeMirror = (incoming.liveEntry.version === 2) !== feeSized ||
           feeSized && (!nativeMirrorTakeProfitRule(plan) || !feeMirrorDrawdown(plan));
-        const issue = invalidFeeMirror ? '手续费保本镜像缺少匹配的冻结配置或镜像后自由静态回撤，已跳过首仓' : seatIssue(seatSymbol(incoming.source.symbol),incoming.liveEntry.capturedAt);
+        const issue = invalidFeeMirror ? '手续费保本镜像缺少匹配的冻结配置或镜像后自由静态回撤，已跳过首仓' : seatIssue(seatSymbol(incoming.source.symbol),now,proofs);
         const next: UsdtCampaignLedger = { campaign: incoming, orders: {}, skipped: [], status: { id: incoming.id, symbol: incoming.source.symbol,
           entryTrace: { capturedAt: incoming.liveEntry.capturedAt, claimedAt: incoming.frozenMonitor?.admission.round.liveClaimedAt,
-            admittedAt: incoming.admittedAt, receivedAt: now },
+            admittedAt: incoming.admittedAt, receivedAt },
           state: issue ? 'ignored' : 'waiting', ...(issue ? {issue} : {}),
           ...(issue==='持仓已满，跳过自动开仓' && incoming.frozenMonitor ? {seatFullSource:incoming.frozenMonitor.admission.record?.sample?.source} : {}) } };
-        if (!recovering) openingSync.set(incoming.id, now);
+        if (!recovering) openingSync.set(incoming.id, receivedAt);
         syncCheckpoint(next, incoming, now);
         write(next);
         if(roundId) captureIds.set(roundId,incoming.id);
@@ -255,7 +256,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         // Other rows, missing checkpoints and old tab snapshots cannot release a waiting buy.
         const currentEnough = !priorCheckpoint || current && current.sampleId === priorCheckpoint.sampleId &&
           current.groupId === priorCheckpoint.groupId && (current.endTime ?? 0) >= (priorCheckpoint.endTime ?? 0);
-        if (now - last <= positionTimeout || currentEnough) openingSync.set(incoming.id, now);
+        if (now - last <= positionTimeout || currentEnough) openingSync.set(incoming.id, Math.max(last,receivedAt));
       }
       const prior = new Map(row.campaign.actions.map(action => [action.id, action]));
       const takenOver = new Set(row.takeover?.ids ?? []);
@@ -284,8 +285,82 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         }
       }
     }
-    lastContactAt = now;
+    lastContactAt = Math.max(lastContactAt,receivedAt);
   };
+
+  // Read-only evidence for this allocation. Never advance a monitor or edit the trading ledger here.
+  async function readSeatProofs():Promise<SeatProofs> {
+    const proofs:SeatProofs=new Map();
+    const candidates=[...rows.values()].filter(row=>row.orders.open && hasAutomaticSeat(row,Date.now(),entryAfter));
+    const snapshot=candidates.length && readPositions ? await readPositions(true).catch(()=>undefined) : undefined;
+    for(const row of candidates) {
+      if(!hasAutomaticSeat(row,Date.now(),entryAfter) || !row.orders.open) continue;
+      const orders=JSON.stringify(row.orders);
+      try {
+        const market=await readMarket(row.campaign.source.symbol);
+        if(!market) continue;
+        const open=row.orders.open;
+        if(!open.terminal) {
+          // Inspect the existing deterministic order only. Never send, retry or advance a strategy here.
+          const report=await exchange.order(market,mode,openingLookup(row,open),false).catch(error=>{
+            if(error instanceof UnresolvedFlatOpening && error.retirable && pendingOpening(row,owner))
+              return {terminal:true,fills:[]};
+            throw error;
+          });
+          if(!report) continue;
+          const onlyBuy=Object.values(row.orders).every(o=>o===open || o.side!=='BUY' || o.terminal && !o.fills?.length);
+          const empty=report.terminal && !report.fills.length && !open.fills?.length && onlyBuy;
+          proofs.set(row,{orders,held:!empty}); continue;
+        }
+        if(Object.values(row.orders).some(o=>o.side==='BUY' && !o.terminal)) continue;
+        const position=snapshot?.positions.find(p=>p.symbol===market?.symbol && p.positionSide===(mode==='hedge'?'LONG':'BOTH') && p.direction==='long');
+        // An unchanged venue position plus the previously confirmed ledger needs no trade-history scan.
+        const lastFill=Math.max(0,...Object.values(row.orders).flatMap(o=>(o.fills??[]).map(f=>f.at)));
+        if(position && lastFill>0 && position.updatedAt===lastFill &&
+          quantityUnits(position.quantity,market.step)===balance(row).held && Number(position.entryPrice)===balance(row).entry) {
+          proofs.set(row,{orders,held:true}); continue;
+        }
+        const anchor=openAnchor(row,market);
+        if(!anchor || !readManaged) continue;
+        const actual=await readManaged(anchor,true);
+        if(!matchesManualAnchor(anchor,actual) || JSON.stringify(row.orders)!==orders) continue;
+        const copy=structuredClone(row);
+        const byId=new Map(actual.fills.map(f=>[f.id,f]));
+        if(Object.values(copy.orders).some(o=>(o.fills??[]).some(f=>{
+          const t=byId.get(f.id);
+          return !t || t.orderId!==o.exchangeId || t.side!==o.side || t.at!==f.at ||
+            quantityUnits(t.positionQuantity,market.step)!==f.quantity || Number(t.price)!==f.price;
+        }))) continue;
+        mergeUsdtExitFills(copy,actual,market,true,true);
+        if(balance(copy).held!==quantityUnits(actual.quantity,market.step)) continue;
+        proofs.set(row,{orders,held:hasAutomaticSeat(copy)});
+      } catch { /* Missing or incomplete exchange evidence keeps the reservation. */ }
+    }
+    return proofs;
+  }
+  let admissions=Promise.resolve();
+  function ingestCurrent(campaigns:UsdtFollowCampaign[], assertWritable?:()=>void) {
+    // Updates for existing positions never wait behind a seat audit.
+    const receivedAt=Date.now();
+    ingest(campaigns.filter(c=>rows.has(c.id)),receivedAt);
+    const incoming=campaigns.filter(c=>!rows.has(c.id) && !mappingOnly.has(c.id) && validUsdtLiveEntry(c));
+    if(!incoming.length) return Promise.resolve();
+    const next=admissions.then(async()=>{
+      let proofs:SeatProofs | undefined;
+      for(const c of incoming) {
+        const now=Date.now();
+        if(rows.has(c.id)) { ingest([c],receivedAt); continue; }
+        if(accepting && validUsdtLiveEntry(c) && liveEntryOpen(c.liveEntry,now) &&
+          c.liveEntry.capturedAt>=entryAfter && !proofs && readManaged &&
+          new Set([...rows.values()].filter(r=>hasAutomaticSeat(r,now,entryAfter)).map(symbolOf)).size>=6)
+          proofs=await readSeatProofs();
+        assertWritable?.();
+        ingest([c],Date.now(),false,proofs,receivedAt);
+      }
+    });
+    admissions=next.catch(()=>{});
+    return next;
+  }
 
   const mayIncrease = (row: UsdtCampaignLedger, action: UsdtFollowAction, at: number, signalTime: number) =>
     accepting && at - lastContactAt <= positionTimeout && action.at >= entryAfter
@@ -1775,7 +1850,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         }
       }
     },
-    ingest, adopt, setManualMonitoring, mappingOnly: () => [...mappingOnly].map(([id, row]) => ({ id, revision: row.managed!.selectionRevision! })), switchManaged, switchFollowMonitor, updateManaged, acceptManagedUpdate,
+    ingest, ingestCurrent, adopt, setManualMonitoring, mappingOnly: () => [...mappingOnly].map(([id, row]) => ({ id, revision: row.managed!.selectionRevision! })), switchManaged, switchFollowMonitor, updateManaged, acceptManagedUpdate,
     updateRecovered(incoming: UsdtFollowCampaign) {
       const row = rows.get(incoming.id);
       if (!row || row.managed || !store.local('imported-monitor:' + incoming.id) || !incoming.frozenMonitor ||
@@ -1936,6 +2011,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
           if (historical && checkedHistorical) continue;
           if (historical) checkedHistorical = true;
           lastStepAt.set(row.campaign.id,Date.now());
+          stepping=row;
           try { await retireGuards(row); await step(row, now); stepFailures.delete(row.campaign.id); }
           catch (error) {
             if (error instanceof UsdtApiError && (error.status === 401 || [-2014, -2015, -1022].includes(error.code ?? 0)))
@@ -1949,6 +2025,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
             stepFailures.set(row.campaign.id, failures);
             cooldown.set(row.campaign.id, Date.now() + (error instanceof UnresolvedFlatOpening ? 60_000 : stepRetryDelay(error, failures)));
           }
+          finally { stepping=undefined; }
           const updated = rows.get(row.campaign.id);
           if (updated) await recordDelayedExit(updated, now).catch(() => undefined);
           if (updated?.status.state === 'closed') {
