@@ -21,7 +21,7 @@ try {
     grant usage on schema auth to authenticated;
     create table public.user_sim_state(user_id uuid,key text,value jsonb,primary key(user_id,key));
     grant select on public.user_sim_state to authenticated;`);
-  await admin.query(await readFile(new URL('../supabase/migrations/20261210132630_instant_paper_seats.sql',import.meta.url),'utf8'));
+  await admin.query(await readFile(new URL('../supabase/migrations/20261210143438_instant_paper_seats.sql',import.meta.url),'utf8'));
   const owner=randomUUID(),other=randomUUID(),p1=await connect(),p2=await connect(),p3=await connect();
   for(const [p,id] of [[p1,owner],[p2,owner],[p3,other]]) {await p.query('set role authenticated');await p.query("select set_config('test.uid',$1,false)",[id]);}
   const call=async(p,id,sym,action='reserve',seed=[],at=null,capture=id,agent='device-1')=>(await p.query('select public.instant_paper_seat(auth.uid(),$1,$2,coalesce($3,floor(extract(epoch from clock_timestamp())*1000)::bigint),$4,$5,$6,$7,$8) as result',[id,sym,at,action,JSON.stringify(seed),JSON.stringify({id,symbol:sym}),capture,agent])).rows[0].result;
