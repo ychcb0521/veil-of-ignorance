@@ -505,3 +505,14 @@ it('edits one exact partial TP while preserving its sibling, quantity and trigge
     expect(v.conditional.has('92')).toBe(true);
   } finally { v.store.close(); }
 });
+
+it('verifies the actual sized stop by venue identity and quantity before reporting coverage',async()=>{
+ const v=venue({hedge:true});
+ try{
+  const id=randomUUID(),confirm=vi.fn(),check=()=>v.controls.guardFollowPosition(id,v.actual,.07,'CONTRACT_PRICE',undefined,false,confirm,true);
+  expect(await check()).toBe('covered');expect(confirm).toHaveBeenCalledTimes(1);
+  const stop=[...v.conditional.values()].find(o=>o.orderType==='STOP_MARKET')!;
+  expect(Number(stop.quantity)).toBe(100);expect(stop.closePosition).not.toBe(true);
+  stop.quantity='50';expect(await check()).toBe('pending');expect(confirm).toHaveBeenCalledTimes(1);
+ }finally{v.store.close();}
+});

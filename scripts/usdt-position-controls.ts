@@ -449,7 +449,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
 
   type Replacement = NonNullable<NonNullable<UsdtCampaignLedger['nativeStop']>['replacement']>;
   async function guardFollowPosition(id: string, actual: UsdtLiveCampaign, triggerPrice: number, workingType = 'MARK_PRICE',
-    replacement?: Replacement, exact = false, onConfirmed?: (proof: StopProof) => void) {
+    replacement?: Replacement, exact = false, onConfirmed?: (proof: StopProof) => void, sizedOnly=false) {
     const targetId = usdtLiveCampaignId(actual);
     const position = (await risk(actual.symbol)).find(p => matchingLeg(p, actual));
     if (!position || actual.closedAt || usdtPositionDecimal(actual.quantity) !== usdtPositionDecimal(position.quantity))
@@ -491,10 +491,18 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         order.closePosition === true && ['STOP_MARKET', 'STOP'].includes(String(order.orderType)));
     };
     // 当 P_sys > P_manual 且用户手动单占用了 closePosition=true 槽位时，系统改挂等量 reduceOnly 止损单以抬升保护，不触发币安 -4130 且不撤手动单。
-    if (await hasManualClosePositionStop()) {
+    if (sizedOnly || await hasManualClosePositionStop()) {
       await execute({ id, target, action: { kind: 'protect', fraction: 1, tp: null, sl: triggerPrice } }, true, workingType, true);
       const qtyStep = store.getPositionControl<Stored>(id)?.steps.find(s => s.method === 'POST' && s.path === algoPath && s.params.type === 'STOP_MARKET');
       if (qtyStep && !qtyStep.exchangeRejected && qtyStep.state === 'done') {
+        // A local acknowledgement is insufficient to retire an existing system stop.
+        if(sizedOnly){
+          const reports=await rawOrders(actual.symbol);
+          const live=Array.isArray(reports)&&reports.find(o=>o.algoStatus==='NEW'&&numberId.test(String(o.algoId))&&protectionMatches(o,qtyStep)&&
+            o.closePosition!==true&&usdtPositionDecimal(String(o.quantity))===usdtPositionDecimal(actual.quantity));
+          if(!live)return 'pending' as const;
+          onConfirmed?.({at:clock(),algoId:String(live.algoId),clientAlgoId:String(live.clientAlgoId)});
+        }
         if (replacement) {
           for (const key of new Set([...replacement.previous, ...(replacement.bridge ? [replacement.bridge] : [])])) {
             if (key !== id) {

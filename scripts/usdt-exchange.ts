@@ -221,7 +221,7 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       return price;
     },
     async check(market: UsdtMarket, mode: UsdtPositionMode, held: number, entry: number, opening: boolean, leverage: number,
-      managed?: 'existing-position' | 'manual-position' | 'frozen-leverage', knownProtection?: readonly string[], unsettledBuyId?: string, confirmOpening?: () => void, openingNotional?: number, reducing = false,
+      managed?: 'existing-position' | 'manual-position' | 'frozen-leverage' | 'joined-position', knownProtection?: readonly string[], unsettledBuyId?: string, confirmOpening?: () => void, openingNotional?: number, reducing = false,
       /** liquidation-guard-v1：首仓止损距离（比例，如 0.03）。 */ stopDistance?: number) {
       const { symbol } = market;
       const [positions, regular, algo, settings, modes, tiers] = await Promise.all([
@@ -230,7 +230,7 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
         request('GET', '/fapi/v1/openAlgoOrders', { symbol }),
         request('GET', '/fapi/v1/symbolConfig', { symbol }),
         request('GET', '/fapi/v1/positionSide/dual'),
-        opening && openingNotional !== undefined ? request('GET', '/fapi/v1/leverageBracket', { symbol }) : undefined,
+        (opening || managed==='joined-position') && openingNotional !== undefined ? request('GET', '/fapi/v1/leverageBracket', { symbol }) : undefined,
       ]);
       if (modes.dualSidePosition !== (mode === 'hedge')) throw Error('币安持仓模式已变化');
       if (![positions, regular, algo, settings].every(Array.isArray)) throw Error('币安仓位或挂单读数不可用');
@@ -254,6 +254,12 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       if (leverage === 0 || managed === 'existing-position' || managed === 'manual-position') return; // Keep the existing exchange setup of an adopted position.
       const config = settings.find((item: Json) => item.symbol === symbol);
       if (!config) throw Error('币安合约配置不可用');
+      if(managed==='joined-position'){
+        if(!openingNotional || config.marginType!=='ISOLATED' || Number(config.leverage)!==leverage ||
+           openingLeverage(tiers,symbol,leverage,held*Number(market.step)*entry+openingNotional,stopDistance)<leverage)
+          throw Error('合并后的保证金、杠杆或保护距离不满足冻结风险要求');
+        confirmOpening?.();return leverage;
+      }
       if (opening) {
         const target = openingNotional !== undefined ? openingLeverage(tiers, symbol, leverage, openingNotional, stopDistance) : leverage;
         await applyOpeningSettings(symbol, config, leverage, target, confirmOpening);
@@ -298,9 +304,10 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       let report: Json;
       let checkedPosition = false;
       if (send) {
+        if(order.entryExecution==='live-first-ioc-v1' && (order.side!=='BUY'|| !order.limitPrice || !quantityText.test(order.limitPrice) || !(Number(order.limitPrice)>0)))throw Error('自动首仓缺少有效的强制限价');
         try {
           report = await request('POST', '/fapi/v1/order', { symbol, side: order.side, positionSide: position,
-            type: 'MARKET',
+            ...(order.entryExecution==='live-first-ioc-v1'?{type:'LIMIT',timeInForce:'IOC',price:order.limitPrice}:{type:'MARKET'}),
             quantity: order.quantity, newClientOrderId: order.id, newOrderRespType: 'RESULT',
             ...(mode === 'one-way' && order.side === 'SELL' ? { reduceOnly: 'true' } : {}) });
         } catch (error) {

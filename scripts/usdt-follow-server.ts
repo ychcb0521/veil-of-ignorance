@@ -176,7 +176,12 @@ export function serveUsdtFollower({
   const controls = positionRequest && positionReader && campaignReader ?
     createUsdtPositionControls(positionRequest, store, owner, exchange.market, campaignReader, positionReader.invalidate, managedClock, exchange.book) : undefined;
   const follower = createUsdtFollower(store, exchange, owner, mode, startedAt, readManaged, managedClock,
-    controls?.protectionIds, controls ? positionReader?.positions : undefined, controls, controls ?? null);
+    controls?.protectionIds, controls ? positionReader?.positions : undefined, controls, controls ?? null,true,
+    campaignReader&&managedClock?async(symbol,leg)=>{
+      const data=await campaignReader(Math.max(1,managedClock()-3600000),[],symbol);
+      if(data.incomplete)throw Error('同合约逐笔成交历史不完整');
+      return data.campaigns.find(c=>c.symbol===symbol&&c.positionSide===leg&&c.direction==='long'&&!c.closedAt);
+    }:undefined);
   const desk = controls && positionRequest && createUsdtOrderDesk(positionRequest, exchange, store, owner, mode, async symbol => {
     if (follower.statuses().some(row => (row.market ?? row.symbol) === symbol && !['closed','ignored'].includes(row.state)))
       throw Error('该合约存在策略跟随的仓位或待核对委托，请先处理原仓位');
@@ -213,7 +218,7 @@ export function serveUsdtFollower({
   const simAudit = handoff && managedClock && createSimulatedExitAudit(store, () => handoff.describe().authorized,
     simIdle, (watch, through, signal) => auditSimulatedPosition(watch, through, signal, evaluateNativeExit), managedClock,
     (watchId, at, reason) => follower.notePaperExit(paperFollowId(watchId), at, reason));
-  const snapshot = () => ({ instantSeatLimit:6, connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
+  const snapshot = () => ({ instantSeatLimit:6, pooledLiveEntry:1, connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
     ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), paperExitFollow: PAPER_EXIT_FOLLOW, paperLiveConsistency: PAPER_LIVE_CONSISTENCY, manualStopPriority: MANUAL_EXCHANGE_STOP_PRIORITY_VERSION, preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', entryStopFallback: ENTRY_PCT_FALLBACK, watchdog: watchdog.describe(), exitTakeover: takeover.describe(), ...(breaker ? { accountBreaker: breaker.describe() } : {}), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, manualMonitorFrom, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),

@@ -1,3 +1,5 @@
+import {entryIocCap,LIVE_FIRST_IOC} from '../../../../scripts/usdt-ioc-price';
+import {hasMergedSeat,mergedSeatLots} from '../../../../scripts/usdt-seat-quantity';
 // @vitest-environment node
 import {defaultQualityAddition} from '../qualityAddition';
 import { createNativeExitAudit } from '../../../../scripts/usdt-exit-audit';
@@ -2425,4 +2427,191 @@ it('admits six fresh symbols on a verified flat account even if six old ledgers 
   expect(runner.statuses().filter(s=>fresh.includes(s.id) && s.state==='waiting')).toHaveLength(6);
   expect(runner.statuses().find(s=>s.id==='m')?.issue).toBe('持仓已满，跳过自动开仓');
   expect(read).toHaveBeenCalledTimes(6);expect(venue.order).not.toHaveBeenCalled();
+});
+
+describe('live-first-ioc-v1 isolated execution',()=>{
+ const event=(id:string,at:number)=>({...campaign(at,{symbol:id+'USDT',exchange:'binance'}),id});
+ const snapshot=async()=>({positions:[]} as never);
+ it('grants a late first delivery once and persists terminal full across restore',async()=>{
+   const now=Date.now(), t=now-119000,store=makeStore(file()),venue=exchange();
+   const run=()=>createUsdtFollower(store,venue,owner,'hedge',t-1,undefined,Date.now,undefined,snapshot,undefined,undefined,true);
+   let f=run();await f.ingestCurrent(['1','2','3','4','5','6'].map(id=>event(id,t)));
+   await f.ingestCurrent([event('old',t)]);
+   expect(store.readAll().find(r=>r.campaign.id==='old')?.status.issue).toContain('持仓已满');
+   const released=store.readAll().find(r=>r.campaign.id==='6')!;released.status.state='ignored';released.orders.open={id:'zero',side:'BUY',quantity:'1',terminal:true,fills:[]};store.save(released);
+   f=run();await f.ingestCurrent([event('old',t)]);
+   await Promise.all([f.ingestCurrent([event('A',t)]),f.ingestCurrent([event('B',now)])]);
+   const a=store.readAll().find(r=>r.campaign.id==='A')!;
+   expect(a.status.state).toBe('waiting');expect(a.seatWait).toBeUndefined();
+   expect(store.readAll().find(r=>r.campaign.id==='B')?.status.issue).toContain('持仓已满');
+   expect(store.readAll().find(r=>r.campaign.id==='old')?.status.state).toBe('ignored');
+   expect(venue.order).not.toHaveBeenCalled();
+ });
+ it('rechecks unknown seats without claiming them, preserves expiration',async()=>{
+   const t=Date.now(), store=makeStore(file()),venue=exchange();let ok=false;
+   const f=createUsdtFollower(store,venue,owner,'hedge',t-1,undefined,Date.now,undefined,async()=>{if(!ok)throw Error('429');return snapshot();},undefined,undefined,true);
+   await f.ingestCurrent([event('A',t),event('B',t)]);
+   const row=()=>store.readAll().find(r=>r.campaign.id==='A')!;
+   expect(row().seatWait).toBeDefined();expect(hasMergedSeat(row(),t)).toBe(false);
+   ok=true;await f.tick(t+5500);
+   expect(row().seatWait).toBeUndefined();expect(row().status.state).toBe('waiting');
+   ok=false;await f.ingestCurrent([event('expired',t)]);await f.tick(t+1000000);
+   expect(store.readAll().find(r=>r.campaign.id==='expired')?.status.issue).toContain('有效期内未核清');
+ });
+ it('keeps a mixed position marked until zero and deduplicates trade ids',()=>{
+  const t=Date.now(),store=makeStore(file()),f=createUsdtFollower(store,exchange(),owner,'hedge',t-1);
+  f.ingest([event('A',t)],t);const r=store.readAll()[0];
+  const o=(id:string,side:'BUY'|'SELL',qty:number)=>({id,exchangeId:id,side,quantity:String(qty),terminal:true,fills:[{id,quantity:qty,price:100,at:t+Number(id),commission:0,commissionAsset:'USDT',realized:0}]});
+  r.orders.open=o('1','BUY',100);r.orders['binance:1']=r.orders.open;
+  r.orders['binance:2']=o('2','BUY',100);r.orders['binance:3']=o('3','SELL',100);
+  expect(mergedSeatLots(r)).toEqual({total:100,marked:true});
+  r.orders['binance:4']=o('4','SELL',100);expect(hasMergedSeat(r)).toBe(false);
+  r.orders['binance:5']=o('5','BUY',100);expect(mergedSeatLots(r)).toEqual({total:100,marked:false});
+  r.orders={'binance:2':o('2','BUY',100),open:{id:'reserve',side:'BUY',terminal:false,quantity:'100'}};
+  expect(hasMergedSeat(r)).toBe(true);r.orders.open.terminal=true;
+  expect(hasMergedSeat(r)).toBe(false);expect(mergedSeatLots(r).total).toBe(100);
+ });
+ it.each([[100,'0.10','102.50'],[99.99,'0.1','102.4'],[0.001,'0.00001','0.00102']] as const)('rounds the hard cap downward from %s', (basis,tick,want)=>{expect(entryIocCap(basis,tick)).toBe(want);});
+ it('sends a capped IOC at the venue, skips a 103 offer and verifies actual partial fills by order id',async()=>{
+  const now=Date.now(),requests:string[]=[];let partial=false;
+  const api=createUsdtExchange(async(method,path,p)=>{
+   requests.push(method+' '+path);
+   if(method==='POST'){
+    expect(p).toMatchObject({type:'LIMIT',timeInForce:'IOC',price:'102.5'});const ask=partial?102.4:103;
+    const size=ask<=Number(p.price)?1:0;
+    return {symbol,orderId:'99',clientOrderId:p.newClientOrderId,side:'BUY',positionSide:'LONG',origQty:'2',executedQty:String(size),status:'EXPIRED',type:'LIMIT',timeInForce:'IOC',price:p.price};
+   }
+   expect(p).toMatchObject({symbol,orderId:'99'});return [{id:'1',orderId:'99',symbol,positionSide:'LONG',side:'BUY',qty:'1',price:'102.4',time:now,commission:'0',commissionAsset:'USDT',realizedPnl:'0'}];
+  });
+  const input:UsdtOrder={id:'id',side:'BUY',quantity:'2',terminal:false,entryExecution:LIVE_FIRST_IOC,limitPrice:'102.5',sentAt:now};
+  expect((await api.order({...market,step:'1'},'hedge',input,true))?.fills).toEqual([]);
+  partial=true;const result=await api.order({...market,step:'1'},'hedge',input,true);
+  expect(result).toMatchObject({terminal:true,exchangeId:'99',fills:[{id:'1',quantity:1,price:102.4}]});
+  expect(requests.filter(s=>s==='GET /fapi/v1/userTrades')).toHaveLength(1);
+ });
+});
+
+it('strict entry protects only the confirmed partial IOC and never chases its remainder after expiration',async()=>{
+ const at=Date.now(),store=makeStore(file()),venue=exchange(),signal=campaign(at);armedSignal(signal,at);
+ signal.frozenMonitor!.checkpoint!.entryPrice=4;
+ const guards={entryGuard:vi.fn(async()=>undefined),guardFollowPosition:vi.fn(async()=> 'covered' as const)};
+ const run=createUsdtFollower(store,venue,owner,'hedge',at-1,venue.readCampaign,undefined,undefined,async()=>({positions:[]} as never),undefined,guards,true);
+ const orig=venue.order.getMockImplementation()!;
+ venue.order.mockImplementation(async(m,mode,o,send)=>{
+   if(send)expect(o).toMatchObject({entryExecution:LIVE_FIRST_IOC,limitPrice:'4.100'});
+   return orig(m,mode,{...o,quantity:'8.000',limitPrice:'4.000'},send);
+ });
+ await run.ingestCurrent([signal]);await run.tick(at+1);
+ const held=store.readAll()[0];
+ expect(held.orders.open.fills?.reduce((n,f)=>n+f.quantity,0)).toBe(8000);
+ expect(held.nativeStop?.protectedQuantity).toBeDefined();
+ expect(Number(held.nativeStop!.protectedQuantity)).toBe(8);
+ expect(guards.guardFollowPosition.mock.calls.some(call=>Number((call as unknown as any[])[1].quantity)===8&&(call as unknown as any[])[7]===true)).toBe(true);
+ const sends=()=>venue.order.mock.calls.filter(c=>c[3]&&c[2].side==='BUY').length;
+ expect(sends()).toBe(1);await run.tick(at+600000);expect(sends()).toBe(1);
+});
+
+it.each([false,true])('joins a verified manual leg only after a real automatic fill (filled=%s)',async filled=>{
+ const at=Date.now(),store=makeStore(file()),venue=exchange(),signal=campaign(at);armedSignal(signal,at);
+ signal.frozenMonitor!.checkpoint!.entryPrice=4;
+ await venue.order(market,'hedge',{id:'manual',side:'BUY',quantity:'100.000',limitPrice:'4.000',terminal:false},true);
+ const read=()=>venue.readCampaign({openingOrderId:'1',positionSide:'LONG'});
+ const snap=async()=>({positions:[{symbol,direction:'long',positionSide:'LONG',quantity:(await read()).quantity,entryPrice:'4',leverage:signal.leverage,marginMode:'isolated'}]} as never);
+ const g={entryGuard:vi.fn(async()=>undefined),guardFollowPosition:vi.fn(async()=> 'covered' as const)};
+ const engine=createUsdtFollower(store,venue,owner,'hedge',at-1,venue.readCampaign,undefined,undefined,snap,undefined,g,true,read);
+ const send=venue.order.getMockImplementation()!;
+ venue.order.mockImplementation((m,md,o,post)=>{if(post)expect(g.entryGuard).not.toHaveBeenCalledWith(expect.anything(),expect.anything(),expect.anything(),'place');return filled?send(m,md,{...o,quantity:'8.000',limitPrice:'4.000'},post):Promise.resolve({terminal:true,fills:[],exchangeId:'2'});});
+ await engine.ingestCurrent([signal]);await engine.tick(at+1);
+ const row=store.readAll()[0];expect(row.orders.open?.terminal,row.status.issue).toBe(true);
+ expect(hasMergedSeat(row)).toBe(filled);
+ expect(mergedSeatLots(row)).toEqual({marked:filled,total:filled?108000:0});
+ if(filled){expect(row.status.quantity).toBe(108);expect(Number(row.nativeStop?.protectedQuantity)).toBe(108);}
+ else {expect(g.guardFollowPosition).not.toHaveBeenCalled();expect(row.status.state).toBe('ignored');}
+});
+
+it('resumes an accepted uncertain seat after restart at the original deadline, but not after manual pause/resume',async()=>{
+ for(const paused of [false,true]){
+  const now=Date.now(), at=now-1600,signal=campaign(at),store=makeStore(file()),venue=exchange();
+  armedSignal(signal,at);signal.frozenMonitor!.checkpoint!.entryPrice=4;
+  const bad=vi.fn(async()=>{throw Error('rate limited');});
+  const first=createUsdtFollower(store,venue,owner,'hedge',at-1,venue.readCampaign,Date.now,undefined,bad,undefined,undefined,true);
+  await first.ingestCurrent([signal]);expect(store.readAll()[0].seatWait).toBeDefined();
+  await first.ingestCurrent([{...campaign(now,{symbol:'BUSDT',exchange:'binance'}),id:'other'}]);expect(bad).toHaveBeenCalledTimes(1);
+  if(paused){ first.pauseNewOrders();first.resumeNewOrders(now); }
+  const recovered=createUsdtFollower(store,venue,owner,'hedge',now,venue.readCampaign,Date.now,undefined,async()=>({positions:[]} as never),undefined,undefined,true);
+  await recovered.ingestCurrent([signal]);await recovered.tick(now+5500);
+  const row=store.readAll().find(r=>r.campaign.id===signal.id)!;
+  expect(row.status.state).toBe(paused?'ignored':'waiting');expect(row.seatWait).toBeUndefined();
+  expect(row.campaign.liveEntry!.capturedAt).toBe(at);
+ }
+});
+it('reconciles independent manual executions into the automatic leg and never inherits an unrelated repurchase',async()=>{
+ const at=Date.now(),store=makeStore(file()),venue=exchange(),signal=campaign(at);armedSignal(signal,at);
+ signal.notional=410;signal.liveEntry!.notional=410;venue.market.mockResolvedValue({...market,max:250000});
+ signal.frozenMonitor!.checkpoint!.entryPrice=4;
+ const send=venue.order.getMockImplementation()!;
+ const manual=(id:string,side:'BUY'|'SELL')=>send(market,'hedge',{id,side,quantity:'100.000',limitPrice:'4',terminal:false},true);
+ let quantity=0;
+ const snap=async()=>({positions:quantity?[{symbol,direction:'long',positionSide:'LONG',quantity:String(quantity),entryPrice:'4',leverage:signal.leverage,marginMode:'isolated'}]:[]} as never);
+ const g={entryGuard:vi.fn(async()=>undefined),guardFollowPosition:vi.fn(async()=> 'covered' as const)};
+ const engine=createUsdtFollower(store,venue,owner,'hedge',at-1,venue.readCampaign,Date.now,undefined,snap,undefined,g,true);
+ venue.order.mockImplementation((m,md,o,post)=>send(m,md,{...o,quantity:'100.000',limitPrice:'4'},post));
+ await engine.ingestCurrent([signal]);await engine.tick(at+1);
+ const get=()=>store.readAll().find(r=>r.campaign.id===signal.id)!;
+ expect(get().orders.open?.fills?.length,get().status.issue).toBe(1);
+ await manual('manual-B','BUY');await manual('manual-S','SELL');quantity=100;
+ await engine.tick(at+15000);
+ expect(mergedSeatLots(get())).toEqual({marked:true,total:100000});
+ expect(Object.values(get().orders).flatMap(o=>o.fills??[])).toHaveLength(3);
+ await engine.tick(at+31000);expect(Object.values(get().orders).flatMap(o=>o.fills??[])).toHaveLength(3);
+ await manual('manual-flat','SELL');await manual('pure-manual','BUY');
+ await engine.tick(at+47000);expect(get().status.state,get().status.issue).toBe('closed');expect(hasMergedSeat(get())).toBe(false);
+});
+
+it.each(['basis','tick'] as const)('does not submit when the frozen %s is missing',async missing=>{
+ const at=Date.now(),store=makeStore(file()),venue=exchange(),signal=campaign(at);armedSignal(signal,at);
+ if(missing==='tick'){signal.frozenMonitor!.checkpoint!.entryPrice=4;venue.market.mockResolvedValue({...market,priceTick:undefined} as never);}
+ const engine=createUsdtFollower(store,venue,owner,'hedge',at-1,venue.readCampaign,Date.now,undefined,async()=>({positions:[]} as never),undefined,undefined,true);
+ await engine.ingestCurrent([signal]);await engine.tick(at+1);expect(venue.order).not.toHaveBeenCalled();expect(store.readAll()[0].orders.open).toBeUndefined();
+});
+
+it('checks the combined directional notional without altering an existing manual setup or protection',async()=>{
+ let threshold=9999;
+ const request=vi.fn(async(method:string,path:string)=>{
+  expect(method).toBe('GET');
+  if(path.endsWith('/positionRisk'))return [{symbol,positionSide:'LONG',positionAmt:'100',entryPrice:'4'}];
+  if(path.endsWith('/openOrders'))return [];
+  if(path.endsWith('/openAlgoOrders'))return [{symbol,positionSide:'LONG',side:'SELL',orderType:'STOP_MARKET',clientAlgoId:'manual'}];
+  if(path.endsWith('/positionSide/dual'))return {dualSidePosition:true};
+  if(path.endsWith('/symbolConfig'))return [{symbol,marginType:'ISOLATED',leverage:'2'}];
+  if(path.endsWith('/leverageBracket'))return [{symbol,brackets:[{initialLeverage:10,notionalCap:threshold,notionalFloor:0,maintMarginRatio:0.005}]}];
+  throw Error(path);
+ });
+ const ex=createUsdtExchange(request as never);
+ const check=()=>ex.check(market,'hedge',100000,4,false,2,'joined-position',[],undefined,undefined,200,false,0.02);
+ expect(await check()).toBe(2);threshold=550;await expect(check()).rejects.toThrow();
+});
+
+it('sells the entire verified combined remainder on a frozen strategy close',async()=>{
+ const at=Date.now(),store=makeStore(file()),venue=exchange(),signal=campaign(at);armedSignal(signal,at);
+ signal.notional=410;signal.liveEntry!.notional=410;venue.market.mockResolvedValue({...market,max:250000});
+ signal.frozenMonitor!.checkpoint!.entryPrice=4;
+ const send=venue.order.getMockImplementation()!;
+ let quantity=0;
+ const snap=async()=>({positions:quantity?[{symbol,direction:'long',positionSide:'LONG',quantity:String(quantity),entryPrice:'4',leverage:signal.leverage,marginMode:'isolated'}]:[]} as never);
+ const g={entryGuard:vi.fn(async()=>undefined),guardFollowPosition:vi.fn(async()=> 'covered' as const)};
+ const make=()=>createUsdtFollower(store,venue,owner,'hedge',at-1,venue.readCampaign,Date.now,undefined,snap,undefined,g,true);
+ const run=make();
+ venue.order.mockImplementation((m,md,o,post)=>send(m,md,{...o,quantity:o.side==='BUY'?'100.000':o.quantity,limitPrice:'4'},post));
+ await run.ingestCurrent([signal]);await run.tick(at+1);
+ await send(market,'hedge',{id:'manual-extra',side:'BUY',quantity:'100.000',limitPrice:'4',terminal:false},true);quantity=200;
+ await run.tick(at+15000);
+ const row=store.readAll().find(r=>r.campaign.id===signal.id)!;expect(row.status.quantity,row.status.issue).toBe(200);
+ const action={id:'sell-all',action:'close' as const,at};
+ if(row.managed)row.managed.pending={kind:'close',reason:'fixture confirmed exit',through:at,action};
+ row.campaign.actions.push(action);store.save(row);
+ const restored=make();await restored.tick(at+32000);
+ const sale=venue.order.mock.calls.find(([,,o,post])=>post && o.side==='SELL');
+ expect(sale?.[2].quantity,store.readAll()[0].status.issue).toBe('200.000');
+ expect(hasMergedSeat(store.readAll()[0])).toBe(false);
 });
