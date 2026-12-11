@@ -1,3 +1,5 @@
+import Decimal from 'decimal.js-light';
+import { randomUUID } from 'node:crypto';
 import { usdtStopReceipts } from './usdt-stop-receipts.ts';
 import { followStopCoverage } from './usdt-stop-coverage.ts';
 import { decodePositions } from './usdt-position-reader.ts';
@@ -484,6 +486,96 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     return check();
   }
 
+  // This state is local to a verified account and a single opening fill. A remount or
+  // a changed native-stop control ID must not give the handoff another time window.
+  type Handoff = {
+    startedAt:number; nextAttemptAt:number; attempts:number; target:number; revision:string;
+    attemptId?:string; guards:Record<string,string>; completed?:boolean; immediateExit?:true;
+  };
+  const handoffKey = (actual:UsdtLiveCampaign) => 'mark-stop-handoff-v1:'+usdtLiveCampaignId(actual);
+  const handoffLimit = 60_000;
+  const backoff = [5_000,10_000,20_000] as const;
+
+  // Query conditional parents by exchange ID as well as open children. In particular
+  // a triggered parent may disappear from openAlgoOrders before its sale reaches our ledger.
+  async function checkHandoffExit(actual:UsdtLiveCampaign, quantity:string) {
+    const state=store.local?.<Handoff>(handoffKey(actual));
+    if (!state || state.completed) return;
+    const fail=()=>Error('止损交接退出前正在核对币安委托及逐笔成交');
+    const leg=async()=>{
+      const p=(await risk(actual.symbol)).find(p=>matchingLeg(p,actual));
+      if (!p || usdtPositionDecimal(p.quantity)!==usdtPositionDecimal(quantity)) throw fail();
+      return usdtMirrorRevision(p);
+    };
+    let baseline:string|undefined;
+    const failOnChange=receipts.observations.begin(actual,{
+      risk(raw) {
+        if (!Array.isArray(raw)) throw fail();
+        const pos=decodePositions(raw).find(p=>matchingLeg(p,actual));
+        if (!pos || usdtPositionDecimal(pos.quantity)!==usdtPositionDecimal(quantity) || baseline && usdtMirrorRevision(pos)!==baseline) throw fail();
+      },
+      orders(raw) {
+        if (!Array.isArray(raw) || raw.some(o=>matchingLegOrder(o,actual) &&
+          (o.algoStatus==='TRIGGERING' || o.algoStatus==='TRIGGERED' || Number(o.actualOrderId)>0))) throw fail();
+        if (followStopCoverage(actual,raw,state.target,'CONTRACT_PRICE').full) throw Error('正式止损已恢复，重新核验交接');
+      },
+      position(pos) {if (matchingLeg(pos,actual) && usdtPositionDecimal(pos.quantity)!==usdtPositionDecimal(quantity)) throw fail();},
+    });
+    const before=baseline=await leg();
+    const latestOrders=await stopOrders(actual);
+    if (!Array.isArray(latestOrders)) throw fail();
+    if (state.attemptId) {
+      const step=store.getPositionControl<Stored>(state.attemptId)?.steps[0];
+      if (step?.sentAt && !step.exchangeRejected) {
+        const result=await request('GET',algoPath,{clientAlgoId:step.params.clientAlgoId});
+        if (!protectionMatches(result,step) || !numberId.test(String(result.algoId))) throw fail();
+        state.guards[String(result.algoId)]=step.params.clientAlgoId;
+      }
+    }
+    for (const o of latestOrders) {
+      if (!numberId.test(String(o.algoId)) || !o.clientAlgoId) throw fail();
+      state.guards[String(o.algoId)]=String(o.clientAlgoId);
+    }
+    store.setLocal(handoffKey(actual),state);
+    if (followStopCoverage(actual,latestOrders,state.target,'CONTRACT_PRICE').full) {
+      const formal=await inspectFollowStop(actual,state.target,'CONTRACT_PRICE');
+      if (formal.full) {formal.assertCurrent?.();return 'restored' as const;}
+      throw fail();
+    }
+    const witnesses:Record<string,any>[]=[];
+    const open=await request('GET','/fapi/v1/openOrders',{symbol:actual.symbol});
+    if (!Array.isArray(open) || open.some(o=>o.symbol===actual.symbol && o.positionSide===actual.positionSide &&
+      o.side===closingSide(actual))) throw fail();
+    for (const [algoId,clientAlgoId] of Object.entries(state.guards)) {
+      const parent=await request('GET',algoPath,{algoId});
+      if (!parent || String(parent.algoId)!==algoId || parent.clientAlgoId!==clientAlgoId ||
+          !matchingLegOrder(parent,actual)) throw fail();
+      const childId=String(parent.actualOrderId || '0');
+      if (childId==='0') {
+        if (!['NEW','CANCELED','EXPIRED','REJECTED'].includes(parent.algoStatus)) throw fail();
+        if (parent.algoStatus==='NEW') witnesses.push(parent);
+        continue;
+      }
+      const child=await request('GET',orderPath,{symbol:actual.symbol,orderId:childId});
+      if (String(child?.orderId)!==childId || child.symbol!==actual.symbol || child.positionSide!==actual.positionSide ||
+          child.side!==closingSide(actual) || !['FILLED','EXPIRED','CANCELED','REJECTED','EXPIRED_IN_MATCH'].includes(child.status)) throw fail();
+      const executed=usdtPositionDecimal(String(child.executedQty));
+      const fills=actual.fills.filter(f=>String(f.orderId)===childId && f.side===child.side);
+      if (!fills.reduce((n,f)=>n.plus(f.quantity),new Decimal(0)).eq(executed)) throw fail();
+    }
+    if (!state.immediateExit && clock()<state.startedAt+handoffLimit && followStopCoverage(actual,
+      witnesses.filter(o=>o.orderType==='STOP_MARKET' && String(o.priceProtect).toLowerCase()!=='true'),
+      state.target,'MARK_PRICE').full) {
+      if (await leg()!==before) throw fail();
+      receipts.assertCurrent(witnesses);
+      return 'restored' as const;
+    }
+    if (await leg()!==before) throw fail();
+    const permit=()=>{receipts.assertCurrent(witnesses);failOnChange();};
+    permit();
+    return permit;
+  }
+
   type Replacement = NonNullable<NonNullable<UsdtCampaignLedger['nativeStop']>['replacement']>;
   async function guardFollowPosition(id: string, actual: UsdtLiveCampaign, triggerPrice: number, workingType = 'MARK_PRICE',
     replacement?: Replacement, exact = false, onConfirmed?: (proof: StopProof) => void, sizedOnly=false) {
@@ -506,7 +598,24 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       const fresh=(await risk(actual.symbol)).find(p=>matchingLeg(p,actual));
       if(!fresh || usdtMirrorRevision(fresh)!==target.revision)throw Error('币安余仓已变化，止损覆盖待重新核实，暂停加仓');
     };
-    if(manual.full){await sameRevision();receipts.assertCurrent(initial);return 'covered' as const;}
+    const stateKey=handoffKey(actual);
+    let handoff=store.local?.<Handoff>(stateKey);
+    const saveHandoff=()=>store.setLocal(stateKey,handoff);
+    const seenKey=stateKey+':mark-parents';
+    const markParents=store.local?.<Record<string,string>>(seenKey) ?? {};
+    if (workingType==='CONTRACT_PRICE') {
+      let added=false;
+      for (const o of initial) {
+        if (o.orderType!=='STOP_MARKET' || o.workingType!=='MARK_PRICE' || !numberId.test(String(o.algoId)) || !o.clientAlgoId) continue;
+        if (markParents[String(o.algoId)]===String(o.clientAlgoId)) continue;
+        markParents[String(o.algoId)]=String(o.clientAlgoId);added=true;
+      }
+      if (added) store.setLocal(seenKey,markParents);
+    }
+    const finishHandoff=()=>{
+      if (handoff && !handoff.completed) {handoff.completed=true;saveHandoff();}
+    };
+    if(manual.full){await sameRevision();receipts.assertCurrent(initial);finishHandoff();return 'covered' as const;}
     // Several fixed-size stops can cover the target together. Keep every contributing
     // guard live; a pre-buy stop must not be retired on the strength of its own quantity.
     if(!replacement && coverage.full && coverage.targetOrders>1){await sameRevision();receipts.assertCurrent(initial);return 'covered-retain' as const;}
@@ -566,6 +675,95 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       save(saved);
       invalidate();
     };
+    const handoffAfterRejection=async (rejected?:Step) => {
+      if (workingType!=='CONTRACT_PRICE') return 'exit' as const;
+      const rows=await readOrders();
+      const marks=rows.filter(o=>o.orderType==='STOP_MARKET' && o.workingType==='MARK_PRICE');
+      if (!marks.length && !Object.keys(markParents).length && (!handoff || handoff.completed)) return 'exit' as const;
+      const formal=followStopCoverage(position,rows,triggerPrice,workingType);
+      if (formal.full) {
+        await sameRevision();receipts.assertCurrent(rows);finishHandoff();
+        return 'covered-retain' as const;
+      }
+      const now=clock();
+      if (!handoff || handoff.completed) {
+        const alreadySized=!!rejected?.params.quantity;
+        handoff={startedAt:now,nextAttemptAt:alreadySized?now+backoff[0]:now,attempts:alreadySized?1:0,
+          target:triggerPrice,revision:target.revision,guards:{...markParents}};
+      }
+      if (handoff.target!==triggerPrice || handoff.revision!==target.revision) {
+        handoff.target=triggerPrice;handoff.revision=target.revision;
+        const old=handoff.attemptId && owned(handoff.attemptId);
+        if (!old || old.step.state!=='sent') delete handoff.attemptId;
+        saveHandoff();
+      }
+      if (rejected?.rejectionCode===-2021) handoff.immediateExit=true;
+      // Keep even a disappearing or triggered parent's identity for exit reconciliation.
+      for (const o of [...initial,...rows]) if (o.orderType==='STOP_MARKET' && numberId.test(String(o.algoId)) && o.clientAlgoId)
+        handoff.guards[String(o.algoId)]=String(o.clientAlgoId);
+      saveHandoff();
+      if (clock()>=handoff.startedAt+handoffLimit || rejected?.rejectionCode===-2021) return 'exit' as const;
+      if (!marks.length && Object.keys(markParents).length) {
+        // Absence from an open list does not alone prove cancellation. If a single lookup still
+        // shows sufficient active protection, wait for a coherent snapshot before progressing.
+        for (const [algoId,clientAlgoId] of Object.entries(markParents)) {
+          const report=await request('GET',algoPath,{algoId});
+          if (!report || report.clientAlgoId!==clientAlgoId || String(report.algoId)!==algoId) throw Error('原标记价止损身份待核，暂停加仓');
+          if (followStopCoverage(position,[report],triggerPrice,'MARK_PRICE').full) throw Error('币安止损清单与单笔回报不一致，暂停加仓');
+        }
+      }
+      const witnesses:Record<string,any>[]=[];
+      for (const o of marks) {
+        if (!followStopCoverage(position,[o],triggerPrice,'MARK_PRICE').targetOrders || String(o.priceProtect).toLowerCase()==='true') continue;
+        const single=await request('GET',algoPath,{algoId:String(o.algoId)});
+        if (String(single?.algoId)!==String(o.algoId) || !o.clientAlgoId || single.clientAlgoId!==o.clientAlgoId ||
+            single.orderType!=='STOP_MARKET' || String(single.priceProtect).toLowerCase()==='true' || !followStopCoverage(position,[single],triggerPrice,'MARK_PRICE').targetOrders) continue;
+        witnesses.push(single);
+      }
+      if (!followStopCoverage(position,witnesses,triggerPrice,'MARK_PRICE').full || clock()>=handoff.startedAt+handoffLimit) return 'exit' as const;
+      await sameRevision();receipts.assertCurrent(witnesses);
+      const prior=handoff.attemptId && owned(handoff.attemptId)?.step;
+      if (prior && (prior.exchangeRejected || prior.state==='failed' && !prior.sentAt)) delete handoff.attemptId;
+      if (!handoff.attemptId && handoff.attempts<backoff.length && clock()>=handoff.nextAttemptAt) {
+        handoff.attemptId=randomUUID();
+        handoff.nextAttemptAt=clock()+backoff[handoff.attempts++];
+        saveHandoff();
+      }
+      if (handoff.attemptId) {
+        // Keep the existing close-all live. A confirmed quantity STOP_MARKET at the
+        // formal source is itself sufficient and needs no cancel-then-replace gap.
+        const key=handoff.attemptId;
+        const item=owned(key);
+        if (item && (item.saved.target.revision!==target.revision || Number(item.step.params.triggerPrice)!==triggerPrice)) {
+          if (item.step.state==='sent') {await recover(item.step);save(item.saved);}
+          if (item.step.state!=='sent') {delete handoff.attemptId;saveHandoff();}
+          return 'temporary-mark' as const;
+        }
+        await execute({id:key,target:item?.saved.target ?? target,action:{kind:'protect',fraction:1,tp:null,sl:triggerPrice}},
+          true,workingType,true);
+        const fresh=await readOrders();
+        const step=owned(key)?.step;
+        const live=step && fresh.find(o=>protectionMatches(o,step) && followStopCoverage(position,[o],triggerPrice,workingType).full);
+        if (!live) {
+          const currentProof=fresh.filter(o=>witnesses.some(w=>String(w.algoId)===String(o.algoId) && w.clientAlgoId===o.clientAlgoId) &&
+            o.orderType==='STOP_MARKET' && String(o.priceProtect).toLowerCase()!=='true');
+          if (!followStopCoverage(position,currentProof,triggerPrice,'MARK_PRICE').full) throw Error('临时止损覆盖已变化，等待重新核对，暂停加仓');
+          await sameRevision();receipts.assertCurrent(currentProof);
+        }
+        if (live) {
+          await sameRevision();receipts.assertCurrent([live]);
+          handoff.guards[String(live.algoId)]=String(live.clientAlgoId);
+          finishHandoff();onConfirmed?.({at:clock(),algoId:String(live.algoId),clientAlgoId:String(live.clientAlgoId)});
+          return 'covered-retain' as const;
+        }
+      }
+      if (clock()>=handoff.startedAt+handoffLimit) return 'exit' as const;
+      return 'temporary-mark' as const;
+    };
+    if (handoff && !handoff.completed && workingType==='CONTRACT_PRICE') return handoffAfterRejection();
+    if (handoff?.completed && coverage.full && workingType==='CONTRACT_PRICE') {
+      await sameRevision();receipts.assertCurrent(initial);return 'covered-retain' as const;
+    }
     const existing=owned(id);
     if(existing && !existing.step.retired &&
         ((existing.step.params.quantity && usdtPositionDecimal(existing.step.params.quantity)!==usdtPositionDecimal(actual.quantity)) ||
@@ -595,7 +793,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         }
         return 'covered' as const;
       }
-      if (qtyStep?.exchangeRejected) return 'exit' as const;
+      if (qtyStep?.exchangeRejected) return handoffAfterRejection(qtyStep);
       return 'pending' as const;
     }
     if (replacement && workingType === 'MARK_PRICE' && Number(position.markPrice) > 0 && Number(position.markPrice) <= triggerPrice)
@@ -610,6 +808,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       });
       // A failed replacement is not evidence that its predecessor stopped protecting the position.
       const afterRejection = async (step: Step, retry: 'retry-bridge' | 'retry-formal') => {
+        if (workingType==='CONTRACT_PRICE' && Object.keys(markParents).length) return handoffAfterRejection(step);
         if (step.rejectionCode === -2021) return 'exit' as const;
         for (const key of [...previousIds, ...(bridgeId ? [bridgeId] : [])]) {
           const item = owned(key);
@@ -668,7 +867,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     if (!replacement && await confirmFollowStop(id, original, triggerPrice, workingType,onConfirmed,sameRevision)) return 'covered' as const;
     if (!replacement && !exact && await covered()) return 'covered' as const;
     const step = store.getPositionControl<Stored>(id)?.steps[0];
-    if (step?.exchangeRejected) return 'exit' as const;
+    if (step?.exchangeRejected) return handoffAfterRejection(step);
     if (step?.state === 'done') {
       const report = await request('GET', algoPath, {clientAlgoId:step.params.clientAlgoId});
       if (protectionMatches(report, step) && ['CANCELED','EXPIRED','FINISHED'].includes(report.algoStatus)) return 'replace' as const;
@@ -784,5 +983,5 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       receipts.remember({symbol,algoId:String(report.algoId),clientAlgoId:guard.id,status:'CANCELED'});
     } else if (report.algoStatus !== 'NEW') throw Error('预挂保护单已失效，取消本次买入');
   }
-  return { inspectFollowStop, entryGuard, execute, confirmFollowStop, guardFollowPosition, cleanup, beforeOpening, readDetails, protectionIds, hasPending: () => store.pendingPositionControls<Stored>().length > 0 };
+  return { checkHandoffExit, inspectFollowStop, entryGuard, execute, confirmFollowStop, guardFollowPosition, cleanup, beforeOpening, readDetails, protectionIds, hasPending: () => store.pendingPositionControls<Stored>().length > 0 };
 }

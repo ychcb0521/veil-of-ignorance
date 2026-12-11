@@ -98,7 +98,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   readManaged?: (anchor: BinanceManualAnchor, requireComplete?:boolean) => Promise<UsdtLiveCampaign>, managedClock = Date.now,
   protectionIds?: (symbol: string, campaignId: string) => string[], readPositions?: (fresh?:boolean) => Promise<UsdtMirrorSnapshot>,
   protection?: { cleanup: (symbol: string) => Promise<void>; beforeOpening: (symbol: string) => Promise<void> },
-  nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> & Partial<Pick<ReturnType<typeof createUsdtPositionControls>, 'inspectFollowStop'>> | null, strictEntry=false, readOpenLeg?:(symbol:string,leg:'LONG'|'BOTH')=>Promise<UsdtLiveCampaign|undefined>,lossGate?:(capturedAt:number)=>string|undefined,prepareLoss?:()=>(()=>boolean)|Promise<()=>boolean>) {
+  nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> & Partial<Pick<ReturnType<typeof createUsdtPositionControls>, 'inspectFollowStop' | 'checkHandoffExit'>> | null, strictEntry=false, readOpenLeg?:(symbol:string,leg:'LONG'|'BOTH')=>Promise<UsdtLiveCampaign|undefined>,lossGate?:(capturedAt:number)=>string|undefined,prepareLoss?:()=>(()=>boolean)|Promise<()=>boolean>) {
   const stored = store.readAll();
   const rows = new Map(stored.filter(row => !row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
   const mappingOnly = new Map(stored.filter(row => row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
@@ -934,7 +934,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         write(row);
         throw Error(proof.text+'，暂停加仓');
       }
-      if (stop.replacement || stop.confirmed?.id !== stop.id || stop.confirmed.phase !== phase || stop.confirmed.price !== trigger || stop.confirmed.revision !== proof?.revision) {
+      if (stop.temporaryMark || stop.replacement || stop.confirmed?.id !== stop.id || stop.confirmed.phase !== phase || stop.confirmed.price !== trigger || stop.confirmed.revision !== proof?.revision) {
+        delete stop.temporaryMark;
         stop.confirmed = {id:stop.id, phase, price:trigger, at:Date.now(),revision:proof?.revision};
         delete stop.replacement;
         write(row);
@@ -960,12 +961,17 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
     if (result === 'exit') {
       stop.exitAt = Date.now();
-      row.status.issue = '交易所止损未覆盖余仓，已启动市价平仓';
+      row.status.issue = '正式止损未确认，正在核对余仓及退出委托';
       write(row);
       return;
     }
     delete stop.confirmed;
     write(row);
+    if (result === 'temporary-mark') {
+      stop.temporaryMark=true;
+      row.status.issue='止损 暂由标记价覆盖全余仓，正在交接合约价止损，暂停加仓';
+      lastGuardCheck.set(row.campaign.id,Date.now());write(row);return;
+    }
     if (result === 'retry-formal') { stop.id = randomUUID(); write(row); }
     if (result === 'retry-bridge' && stop.replacement) { stop.replacement.bridge = randomUUID(); write(row); }
     if (result === 'replace') { rotate(); write(row); }
@@ -1271,7 +1277,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       return actual;
     };
     const reuseStep = (within: number) => stepRead && Date.now() - stepRead.at <= within ? stepRead.actual : undefined;
-    if (!existing && !closing && row.nativeStop && balance(row).held > 0 && (row.nativeStop.replacement || !row.nativeStop.confirmed || (lastGuardCheck.get(campaign.id) ?? 0) + 10000 < Date.now())) {
+    if (!existing && !closing && row.nativeStop && balance(row).held > 0 &&
+        (!row.nativeStop.temporaryMark || (lastGuardCheck.get(campaign.id) ?? 0)+2000<=now) && (row.nativeStop.replacement || !row.nativeStop.confirmed || (lastGuardCheck.get(campaign.id) ?? 0) + 10000 < Date.now())) {
       await checkStop(row, market, readStep);
       if (row.nativeStop.exitAt || rows.get(campaign.id) !== row) return;
     }
@@ -1634,6 +1641,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (action.action === 'add' && nativeProtection !== undefined) {
       if (!row.nativeStop) throw Error('原仓位缺少已冻结交易所止损，暂停加仓');
       await checkStop(row, market, async () => reuseStep(stepReuseMs) ?? readStep());
+      if (row.nativeStop.temporaryMark && !row.nativeStop.exitAt) throw Error('止损 正在交接合约价保护，暂停加仓');
       if (row.nativeStop.exitAt || rows.get(campaign.id) !== row) return;
     }
     if(guarded && readPositions){
@@ -1816,9 +1824,20 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if(JSON.stringify(before.orders)!==JSON.stringify(prior.orders))throw Error('合并前手动成交已变化，重新核对');
       confirmOpening();
     }
+    let verifyHandoffExit:(()=>void)|undefined;
+    if (action.id==='exchange-stop-close' && nativeProtection?.checkHandoffExit) {
+      const actual=await readOriginalPosition(row,market);
+      if (reconcileExit(row,actual,market)) return;
+      const permit=await nativeProtection.checkHandoffExit(actual.activeSegment ?? actual,quantity);
+      if (permit==='restored') {
+        if (row.nativeStop) {delete row.nativeStop.exitAt;delete row.nativeStop.confirmed;write(row);}
+        return;
+      }
+      verifyHandoffExit=permit;
+    }
     const permit=action.action==='open' && campaign.liveEntry ? await prepareLoss?.() : undefined;
     const checkDispatch=()=>{
-      try {verifyAddCoverage?.();} catch (error) {throw new UnsentOrder(error instanceof Error?error.message:'止损回报已变化，暂停加仓');}
+      try {verifyAddCoverage?.();verifyHandoffExit?.();} catch (error) {throw new UnsentOrder(error instanceof Error?error.message:'止损回报已变化，暂停加仓');}
       checkLoss();
       if(permit && (!permit() || !maySendBuy()))throw new UnsentLossPause('首仓条件有更新，重新核对后再提交');
     };
@@ -1830,7 +1849,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       row.status.state = 'waiting';
       row.status.issue = unsettledBuyId ? unsettledBuyIssue : undefined;
       write(row); // Durable before POST. An ambiguous POST is only ever queried by this same ID.
-      report=await exchange.order(market,mode,order,true,...(verifyAddCoverage || action.action==='open' && lossGate?[checkDispatch] as const:[]));
+      report=await exchange.order(market,mode,order,true,...(verifyAddCoverage || verifyHandoffExit || action.action==='open' && lossGate?[checkDispatch] as const:[]));
     }
     catch(e){
       if(!(e instanceof UnsentOrder))throw e;

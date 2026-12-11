@@ -73,8 +73,10 @@ function createBook(store: Store) {
             (params.algoId && params.algoId!==String(r.algoId) || params.clientAlgoId && params.clientAlgoId!==r.clientAlgoId))
           throw Error('币安条件委托回报身份不符，等待重新核验');
         if (!['STOP_MARKET','STOP'].includes(r.orderType ?? r.type)) continue;
-        if (terminal.has(r.algoStatus)) {
-          remember({symbol:r.symbol,algoId:String(r.algoId),clientAlgoId:r.clientAlgoId,status:r.algoStatus,updateTime:r.updateTime});
+        // A linked child can arrive before the parent status switches away from NEW.
+        const status=r.algoStatus==='NEW' && validId(r.actualOrderId) ? 'TRIGGERING' : r.algoStatus;
+        if (terminal.has(status)) {
+          remember({symbol:r.symbol,algoId:String(r.algoId),clientAlgoId:r.clientAlgoId,status,updateTime:r.updateTime});
           pendingIds.delete(String(r.algoId));
         } else if (r.algoStatus==='NEW' && path!=='/fapi/v1/allAlgoOrders') {
           if (!history) {
