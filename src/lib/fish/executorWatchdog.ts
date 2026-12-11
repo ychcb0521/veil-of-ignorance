@@ -24,9 +24,10 @@ export async function newWatchdogToken() {
 
 export const watchdogEmail = (value: string) => /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(value.trim()) && value.trim().length <= 254;
 
-export async function readWatchdogCloud(owner: string): Promise<ExecutorWatchdogCloud | null> {
-  const { data, error } = await supabase.from('executor_watchdog' as never)
-    .select('enabled,recipient,last_beat_at,notified_state,notified_detail,notified_at,last_mail_error').eq('owner', owner).maybeSingle();
+export async function readWatchdogCloud(owner: string, signal?: AbortSignal): Promise<ExecutorWatchdogCloud | null> {
+  const request = supabase.from('executor_watchdog' as never)
+    .select('enabled,recipient,last_beat_at,notified_state,notified_detail,notified_at,last_mail_error').eq('owner', owner);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request).maybeSingle();
   if (error) throw Error(/executor_watchdog/.test(error.message) && /exist|schema cache/i.test(error.message)
     ? '云端看门狗的数据库部分还没安装' : error.message);
   return data as ExecutorWatchdogCloud | null;

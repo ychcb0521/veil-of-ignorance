@@ -73,6 +73,44 @@ describe('LiveExtrasSettings 5 fixes', () => {
     read.mockResolvedValue(null);
   });
 
+  it('首次云端读取仍在等待时，应用会重新读取并保留手填邮箱', async () => {
+    const state = {account:'test', study:newQualityStudy(), ready:true} as FishQualityState;
+    const read = vi.mocked(readWatchdogCloud);
+    const register = vi.mocked(registerWatchdog);
+    read.mockClear();
+    register.mockClear();
+    let resolveInitial!: (value: ExecutorWatchdogCloud | null) => void;
+    const initial = new Promise<ExecutorWatchdogCloud | null>(resolve => { resolveInitial = resolve; });
+    let cloud: ExecutorWatchdogCloud | null = null;
+    read.mockImplementationOnce(() => initial).mockImplementation(async () => cloud);
+    register.mockImplementation(async (_hash, recipient, enabled) => {
+      cloud = {enabled, recipient, last_beat_at:null, notified_state:'ok',
+        notified_detail:null, notified_at:null, last_mail_error:null};
+    });
+    const follow = {
+      connected:true, owner:'test', watchdog:{version:'executor-watchdog-v1', configured:false},
+      configureWatchdog:vi.fn(async () => {
+        cloud!.last_beat_at = new Date().toISOString();
+        return {watchdog:{...follow.watchdog, configured:true}};
+      }),
+    };
+    const view = render(<Dialog open><DialogContent><LiveExtrasSettings state={state} follow={follow as never} done={()=>{}}/></DialogContent></Dialog>);
+    await screen.findByText('云端状态待核对');
+    expect(read).toHaveBeenCalledTimes(1);
+    const email = screen.getByLabelText('实盘看门狗收件邮箱') as HTMLInputElement;
+    fireEvent.click(screen.getByLabelText('实盘云端看门狗（executor-watchdog-v1）'));
+    fireEvent.change(email, {target:{value:'ops@example.test'}});
+    fireEvent.click(screen.getByRole('button',{name:'应用到当前实盘'}));
+    await screen.findByText(/实盘心跳已被云端接收/);
+    expect(read).toHaveBeenNthCalledWith(2, 'test', expect.any(AbortSignal));
+    expect(register).toHaveBeenCalledWith('fixture-hash', 'ops@example.test', true, expect.any(AbortSignal));
+    await act(async () => resolveInitial(null));
+    expect(email.value).toBe('ops@example.test');
+    expect(follow.configureWatchdog).toHaveBeenCalledTimes(1);
+    view.unmount();
+    read.mockResolvedValue(null);
+  });
+
   it('部分配对及云端拒绝逐段反馈，明确修复才重配，复用执行器摘要',async()=>{
     const state={account:'test',study:newQualityStudy(),ready:true} as FishQualityState;
     const read=vi.mocked(readWatchdogCloud),register=vi.mocked(registerWatchdog);

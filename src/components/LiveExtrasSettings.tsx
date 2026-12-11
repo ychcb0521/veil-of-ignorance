@@ -331,7 +331,7 @@ export function LiveExtrasSettings({
       if(watchdogEdited.current.live){
         if(!owner || !follow?.connected)throw Error('实盘执行器未连接，看门狗设置未发送');
         if(!follow.watchdog)throw Error('当前执行器未报告看门狗能力，请更新执行器');
-        const before=await step('读取实盘看门狗云端配置',()=>readWatchdogCloud(owner));
+        const before=await step('读取实盘看门狗云端配置',signal=>readWatchdogCloud(owner,signal));
         const email=draft.executorWatchdog.recipient.trim();
         if(draft.executorWatchdog.enabled){
           if(!watchdogEmail(email))throw Error('请填写有效的实盘看门狗收件邮箱');
@@ -347,9 +347,11 @@ export function LiveExtrasSettings({
           applied.push('实盘看门狗执行器配置');
           if(receipt.watchdog.verifyBeat && receipt.watchdog.lastError)throw Error(receipt.watchdog.lastError);
           const confirmed=await step('核对云端收件人和心跳',async signal=>{
-            let row=await readWatchdogCloud(owner);
+            let row=await readWatchdogCloud(owner,signal);
             for(let attempt=0;attempt<4 && row?.enabled && !row.last_beat_at && !signal.aborted;attempt++){
-              await new Promise(resolve=>setTimeout(resolve,600));row=await readWatchdogCloud(owner);
+              await new Promise(resolve=>setTimeout(resolve,600));
+              if(signal.aborted) break;
+              row=await readWatchdogCloud(owner,signal);
             }
             return row;
           });
@@ -366,7 +368,7 @@ export function LiveExtrasSettings({
           }
           const stopped=await step('实盘看门狗执行器停用',signal=>follow.configureWatchdog(null,signal));
           if(stopped.watchdog.configured)throw Error('执行器未确认停用');
-          const cloud=await step('核对实盘云端停用',()=>readWatchdogCloud(owner));
+          const cloud=await step('核对实盘云端停用',signal=>readWatchdogCloud(owner,signal));
           if(cloud?.enabled || recipient && cloud?.recipient!==recipient)throw Error('云端停用或收件人回读不符');
           setExecCloud(cloud);
           applied.push('实盘看门狗停用');
