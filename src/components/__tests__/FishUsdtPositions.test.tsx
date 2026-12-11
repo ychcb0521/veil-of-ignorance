@@ -40,13 +40,13 @@ it('shows floating P&L separately and labels only ledger-confirmed Binance mirro
   view.rerender(rows([]));
   expect(screen.getByTitle('暂无可核实的首仓捕捞算法')).toHaveTextContent('—');
   view.rerender(rows([status]));
-  expect(screen.getByText(/^余仓浮动盈亏/)).toHaveTextContent('+0.01 USDT');
+  expect(screen.queryByText(/^余仓浮动盈亏/)).not.toBeInTheDocument();
   expect(screen.getByText('镜像减仓已实现 +2.5 USDT（手续费前）')).toBeInTheDocument();
   expect(screen.getByTitle('镜像减仓已成交')).toHaveTextContent('已镜像');
   fireEvent.click(screen.getByText(position.symbol));
-  expect(await screen.findByRole('cell',{name:'镜像减仓'})).toBeVisible();
-  expect(screen.getByText('算法类型 ADX-自制 原值 · BSS 原值')).toBeVisible();
-  expect(screen.getAllByRole('cell',{name:'减仓'})).toHaveLength(2);
+  expect(await screen.findByRole('cell',{name:'减仓（部分镜像已核实）'})).toBeVisible();
+  expect(screen.queryByText('算法类型 ADX-自制 原值 · BSS 原值')).not.toBeInTheDocument();
+  expect(screen.getAllByRole('cell',{name:'减仓'})).toHaveLength(1);
   for (const executions of [[entry,{...exit,fills:[]}],[entry,{...exit,actionId:'manual-reduction'}],[{...entry,orderId:'999'},exit]]) {
     view.rerender(rows([{...status,executions}]));
     expect(screen.queryByText(/镜像减仓已实现/)).not.toBeInTheDocument();
@@ -101,7 +101,7 @@ it('shows and clears real exchange positions in both views with one shared read 
   expect(openChart).toHaveBeenCalledWith('BEATUSDT', undefined, 'BEATUSDT:LONG');
   expect(table.queryByRole('region',{name:'币安实盘持仓'})).not.toBeInTheDocument();
   await waitFor(() => expect(table.getAllByText('开仓时间 2026-11-15 19:28:42.697')).toHaveLength(2));
-  expect(fish.getAllByText('开仓 2026-11-15 19:28:42.697')).toHaveLength(2);
+  expect(fish.getAllByTitle('2026-11-15 19:28:42.697')).toHaveLength(2);
   expect(readPositionHistory).toHaveBeenCalledTimes(2);
   expect(table.queryByRole('button',{name:'一键平仓'})).not.toBeInTheDocument();
   fireEvent.click(table.getByRole('checkbox',{name:'隐藏其他合约'}));

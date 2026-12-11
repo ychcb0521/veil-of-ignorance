@@ -1,6 +1,6 @@
 import { isUsdtTransientIssue, usdtIssueText } from '@/lib/fish/usdtIssueText';
 import { paperLiveDiverged, paperLiveSummary } from '@/lib/fish/paperLiveConsistency';
-import { useContext, useId, useState, type ReactNode } from 'react';
+import { useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { PositionChartOpenerContext } from '@/contexts/PositionChartOpenerContext';
 import {useQualityTemplateNames} from '@/contexts/QualityTemplateNamesContext';
 import { ArrowDown, ArrowUp, ArrowUpDown, CandlestickChart, Swords, ChevronDown, ChevronRight, RefreshCw, Wallet } from 'lucide-react';
@@ -15,11 +15,11 @@ import type { InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings
 import { InstantMonitorSwitchDialog, type InstantMonitorSwitchTarget } from './InstantMonitorSwitchDialog';
 import { confirmedUsdtPositionMirrorFills, findUsdtCampaignFollow, usdtLiveCampaignId } from '@/lib/fish/usdtLiveCampaign';
 import type { UsdtFollowStatus } from '@/lib/fish/usdtFollow';
+import { positionOrderRows } from '@/lib/fish/usdtPositionOrders';
 import { usdtPositionRiskPct, usdtPositionSummary } from '@/lib/fish/usdtPositionSummary';
 import { evaluateTightestStopWithManual, isSystemUsdtOrder } from '@/lib/fish/usdtManualExchangeOrders';
 
 const time = (at:number) => formatUTC8(at)+'.'+String(at%1000).padStart(3,'0');
-const actionNames = {open:'开仓',add:'加仓',reduce:'减仓'} as const;
 // 【用户要求】2026-12-07 名义仓位、浮动盈亏只显示两位小数。
 const money2 = (amount: number) => Number.isFinite(amount) ? (Math.abs(amount) < 0.005 ? 0 : amount).toFixed(2) : '—';
 const signedMoney2 = (amount: number) => (Number.isFinite(amount) && amount >= 0.005 ? '+' : '') + money2(amount);
@@ -182,7 +182,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
             <Cell>
               <span className={summary?.payoffRatio != null ? summary.payoffRatio > 0 ? 'text-[var(--chart-profit)] opacity-80' : summary.payoffRatio < 0 ? 'text-[var(--chart-loss)] opacity-80' : '' : ''}>{summary?.payoffRatio != null ? (summary.payoffRatio > 0 ? '+' : '') + summary.payoffRatio.toFixed(2) : '—'}</span>
             </Cell>
-            <Cell title={evidence?.issue}>{evidence?.openedAt ? formatUTC8(evidence.openedAt).slice(5, 16) : evidence ? '未核验' : '核对中…'}</Cell>
+            <Cell title={evidence?.issue ?? (evidence?.openedAt ? time(evidence.openedAt) : undefined)}>{evidence?.openedAt ? formatUTC8(evidence.openedAt).slice(5, 16) : evidence ? '未核验' : '核对中…'}</Cell>
             {/* 【用户要求】2026-12-07 每行可进入盘面、打开交易战役（新标签页，不打断本页监测）。 */}
             <span onClick={event => event.stopPropagation()}>
               {openChart && <button type="button" className={positionAction}
@@ -199,22 +199,20 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
         </summary>
         <div className="hidden flex-wrap gap-x-4 gap-y-0.5 border-t border-border/40 px-3 py-1.5 font-mono text-muted-foreground group-open:flex">
           <span>数量 {usdtPositionDecimal(position.quantity)} {unit}</span>
-          {algorithm && <span>算法类型 {algorithm}</span>}
-          {(followed || managed) && <span>来源 {followed ? '系统跟单' : managed!.status.state === 'blocked' ? '托管待核对' : managed!.position.pending ? '等待成交回报' : '策略托管'}</span>}
           <span>均价 {position.entryPrice}</span><span>标记价 {position.markPrice}</span>
-          <span>名义仓位 {money2(notional)} {asset}</span>
-          {leverage && <span>杠杆 {leverage}x{position.marginMode === 'isolated' ? ' 逐仓' : position.marginMode === 'cross' ? ' 全仓' : ''}</span>}
           <span>剩余成本 {usdtPositionValue(position.quantity,position.entryPrice)} {asset}</span>
-          <span>余仓浮动盈亏 {signedMoney2(pnl)} {asset}</span>
           {mirrorFills.size > 0 && <span>镜像减仓已实现 {mirrorPnl > 0 ? '+' : ''}{usdtAmountText(mirrorPnl)} {asset}（手续费前）</span>}
-          <span title={evidence?.issue}>开仓 {evidence?.openedAt?time(evidence.openedAt):evidence?'未核验':'核对中…'}</span>
+        </div>
+        <div className="hidden flex-wrap items-baseline gap-x-4 gap-y-0.5 px-3 pb-1 text-muted-foreground group-open:flex">
+          {(followed || managed) && <span>来源 {followed ? '系统跟单' : managed!.status.state === 'blocked' ? '托管待核对' : managed!.position.pending ? '等待成交回报' : '策略托管'}</span>}
+          {position.marginMode && <span>保证金模式 {position.marginMode === 'isolated' ? '逐仓' : '全仓'}</span>}
           {managed && <span>持仓模板 {names?.forMonitor(managed.position.monitor.plan,managed.position.monitor.templateId)?.name??managed.position.monitor.name}</span>}
           {managed?.status.issue && <span className="text-destructive">{usdtIssueText(managed.status.issue)}</span>}
           {!managed && followed?.issue && <span>{usdtIssueText(followed.issue)}</span>}
           {/* paper-live-consistency-v1：与模拟盘逐项核对；模拟盘已退出时实盘立即平仓。 */}
           {followed?.paperCheck && <span className={paperLiveDiverged(followed.paperCheck) ? 'text-destructive' : ''}>模拟盘核对 {paperLiveSummary(followed.paperCheck)}</span>}
           {stopPriority && stopPriority.rankedStops.length > 0 && <span className="w-full text-foreground/85" data-testid="live-manual-stop-summary">
-            就近止损（手动优先）：{stopPriority.rankedStops.map((s, i) => `${i === 0 ? (s.origin === 'manual' ? '★手动优先·当前生效 ' : '★当前生效 ') : ''}${s.label} ${s.price}${s.distanceFromEntryPct != null ? `(${s.distanceFromEntryPct >= 0 ? '+' : ''}${s.distanceFromEntryPct.toFixed(2)}%)` : ''}`).join(' ｜ ')}
+            就近止损：{stopPriority.rankedStops.map(s => `${s.effective ? '当前生效 ' : ''}${s.label} ${s.price}${s.distanceFromEntryPct != null ? `(${s.distanceFromEntryPct >= 0 ? '+' : ''}${s.distanceFromEntryPct.toFixed(2)}%)` : ''}`).join(' ｜ ')}
           </span>}
           {manualTps.length > 0 && <span className="w-full text-sky-700 dark:text-sky-300" data-testid="live-manual-tp-summary">
             币安手动止盈：{manualTps.map(tp => `${tp.triggerPrice}${entryNum > 0 ? `(${(((Number(tp.triggerPrice) - entryNum) / entryNum) * 100) >= 0 ? '+' : ''}${(((Number(tp.triggerPrice) - entryNum) / entryNum) * 100).toFixed(2)}%)` : ''} ${tp.closePosition ? '全仓' : tp.quantity ?? ''}`).join(' · ')}
@@ -266,20 +264,20 @@ function PositionDetails({children,...fillProps}:PositionFillProps & {children:R
 
 function PositionFills({evidence,mirrorFills,asset,unit}:PositionFillProps) {
   const [count,setCount]=useState(100);
-  if(!evidence||!evidence.fills.length)return <p className="px-3 py-2 text-muted-foreground">{evidence?.issue??'正在核对实际成交…'}</p>;
-  const openOrder = evidence.fills[0]?.orderId;
+  const orders = useMemo(() => positionOrderRows(evidence?.fills ?? [], mirrorFills), [evidence?.fills, mirrorFills]);
+  if (!orders.length) return <p className="px-3 py-2 text-muted-foreground">{evidence?.issue ?? '正在核对实际成交…'}</p>;
   return <div className="max-h-64 overflow-auto overscroll-contain">
-    <table className="w-full whitespace-nowrap text-left text-[10px]">
-      <thead className="sticky top-0 bg-muted"><tr>{['实际成交时间','动作','方向','成交价','仓位数量（'+unit+'）','成交金额（'+asset+'）'].map(label=><th scope="col" className="px-3 py-1" key={label}>{label}</th>)}</tr></thead>
-      <tbody>{evidence.fills.slice(0,count).map(fill=><tr key={fill.id} className="border-t font-mono">
-        <td className="px-3 py-1">{time(fill.at)}</td><td className="px-3 py-1">{mirrorFills.has(fill.id) ? '镜像减仓' : actionNames[fill.action==='add'&&fill.orderId===openOrder?'open':fill.action]}</td>
-        <td className="px-3 py-1">{fill.side==='BUY'?'买':'卖'}</td><td className="px-3 py-1">{fill.price}</td>
-        <td className="px-3 py-1">{usdtPositionDecimal(fill.positionQuantity)}</td>
-        <td className="px-3 py-1">{usdtPositionValue(fill.positionQuantity,fill.price)}</td>
+    <table aria-label="实际成交（按币安订单汇总）" className="w-full whitespace-nowrap text-left text-[10px]">
+      <thead className="sticky top-0 bg-muted"><tr>{['首次成交时间','动作','方向','成交均价','成交数量（'+unit+'）','成交金额（'+asset+'）','成交笔数'].map(label=><th scope="col" className="px-3 py-1" key={label}>{label}</th>)}</tr></thead>
+      <tbody>{orders.slice(0,count).map(order=><tr key={order.key} className="border-t font-mono">
+        <td className="px-3 py-1" title={`订单号 ${order.orderId || '—'} · 末次成交 ${time(order.lastAt)}`}>{time(order.firstAt)}</td>
+        <td className="px-3 py-1">{order.action}</td><td className="px-3 py-1">{order.side==='BUY'?'买':'卖'}</td>
+        <td className="px-3 py-1">{order.price}</td><td className="px-3 py-1">{order.quantity}</td>
+        <td className="px-3 py-1">{order.value}</td><td className="px-3 py-1">{order.count}</td>
       </tr>)}</tbody>
     </table>
-    {count<evidence.fills.length&&<button type="button" className="w-full p-2 text-center text-primary hover:bg-muted"
-      onClick={()=>setCount(value=>value+100)}>显示后续成交（已显示 {count}/{evidence.fills.length}）</button>}
+    {count<orders.length&&<button type="button" className="w-full p-2 text-center text-primary hover:bg-muted"
+      onClick={()=>setCount(value=>value+100)}>显示后续订单（已显示 {count}/{orders.length}）</button>}
   </div>;
 }
 export function FishUsdtPositions({follow,live,monitorTemplates}:{follow:Follow;live?:Live;monitorTemplates?:readonly InstantMonitorPlanChoice[]}) {
