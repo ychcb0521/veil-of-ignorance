@@ -122,3 +122,21 @@ it('reads manual conditional parent, child orders, fills and signed funding thro
   const unknown=await reader(100,[],venue.symbol,true);
   expect(lossEvidence(row as never,unknown.campaigns[0],'1')?.outcome).toBe('pending');
 });
+it('settles three actual-ledger fixtures as one ordered batch and keeps the lock after executor restart',async()=>{
+ const db=openUsdtFollowStore(':memory:','acct','owner');let now=100;
+ const {row,venue}=fixtures();
+ const reader=vi.fn(async(_from, _open, symbol:string)=>({observedAt:now,campaigns:[{...venue,symbol}]}));
+ const svc=createLossService(db,reader,async()=>({step:'1'}),()=>now,()=>true);
+ try{
+   expect(svc.describe()?.count).toBe(0);
+   for(const symbol of ['CUSDT','AUSDT','BUSDT']){
+     db.save({...row,skipped:[],status:{id:symbol,symbol,market:symbol,state:'closed'},campaign:{...row.campaign,id:symbol,source:{symbol},admittedAt:101,actions:[]}} as never);
+   }
+   now=220;await svc.poll();
+   expect(svc.describe()).toMatchObject({count:3,threshold:3,locked:true});
+   expect(svc.describe()!.trigger.map(x=>x.symbol)).toEqual(['AUSDT','BUSDT','CUSDT']);
+   now+=31000;await svc.poll();expect(reader).toHaveBeenCalledTimes(3);
+   const restarted=createLossService(db,reader,async()=>({step:'1'}),()=>now,()=>true);
+   expect(restarted.gate(now)).toBeTruthy();expect(restarted.describe()?.count).toBe(3);
+ }finally{db.close();}
+});
