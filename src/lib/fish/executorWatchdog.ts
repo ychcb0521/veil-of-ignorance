@@ -32,8 +32,9 @@ export async function readWatchdogCloud(owner: string): Promise<ExecutorWatchdog
   return data as ExecutorWatchdogCloud | null;
 }
 
-export async function registerWatchdog(hash: string, recipient: string, enabled: boolean) {
-  const { error } = await supabase.rpc('executor_watchdog_register' as never, { p_token_hash: hash, p_recipient: recipient.trim(), p_enabled: enabled } as never);
+export async function registerWatchdog(hash: string, recipient: string, enabled: boolean, signal?: AbortSignal) {
+  const request = supabase.rpc('executor_watchdog_register' as never, { p_token_hash: hash, p_recipient: recipient.trim(), p_enabled: enabled } as never);
+  const { error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw Error(/function .*executor_watchdog_register|schema cache/i.test(error.message) ? '云端看门狗的数据库部分还没安装' : error.message);
 }
 

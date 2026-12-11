@@ -166,22 +166,30 @@ export async function saveLiveExtrasStore(owner: string, store: LiveExtrasStore)
   const key = keyFor(owner);
   const normalized = normalizeStore({ ...store, updatedAt: Date.now() });
   const storageKey = getUserPrefix(owner) + FISH_LIVE_EXTRAS_KEY;
-  writePersistedStateRaw(storageKey, JSON.stringify(normalized));
-  try {
-    await writeFishPreference(key, normalized);
-  } catch {
-    /* Keep localStorage copy even if IndexedDB is temporarily unavailable. */
-  }
-  try {
-    localStorage.setItem(key, JSON.stringify(normalized));
-  } catch {
-    /* Ignore quota errors when IndexedDB already persisted it. */
-  }
-  const synced = await pushSimStateImmediately(owner, FISH_LIVE_EXTRAS_KEY, normalized, {
-    preference: true,
-    waitForRetry: true,
+  const raw = JSON.stringify(normalized);
+  let durable = writePersistedStateRaw(storageKey, raw);
+  try { localStorage.setItem(key, raw); durable = true; } catch { /* Try IndexedDB and cloud. */ }
+  const backup = writeFishPreference(key, normalized).then(() => true, () => false);
+  const cloud = pushSimStateImmediately(owner, FISH_LIVE_EXTRAS_KEY, normalized, {
+    preference: true, waitForRetry: true,
   }).catch(() => false);
-  return { synced };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const local = durable ? Promise.resolve(true) : backup;
+    // A delayed cloud receipt must not hold a durable local edit hostage.
+    const result = await Promise.race([
+      cloud.then(async synced => synced ? 'cloud' : (await local) ? 'local' : 'unknown'),
+      local.then(async ok => {
+        if (!ok) return (await cloud) ? 'cloud' : 'unknown';
+        return Promise.race([cloud.then(ok => ok ? 'cloud' : 'local'),
+          new Promise<string>(resolve => { grace = setTimeout(() => resolve('local'), 1500); })]);
+      }),
+      new Promise<string>(resolve => { timer = setTimeout(() => resolve('unknown'), 15_000); }),
+    ]);
+    if (result === 'unknown') throw Error('模板保存尚未得到本机或云端确认，请核对模板列表后再操作。');
+    return { synced: result === 'cloud' };
+  } finally { clearTimeout(timer); clearTimeout(grace); }
 }
 
 export function upsertLiveExtrasTemplate(

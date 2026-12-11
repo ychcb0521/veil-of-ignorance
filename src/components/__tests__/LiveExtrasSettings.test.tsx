@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LiveExtrasSettings } from '@/components/LiveExtrasSettings';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { instantMonitorTemplateIssue } from '@/lib/fish/instantMonitorSettings';
@@ -67,6 +67,7 @@ describe('LiveExtrasSettings 5 fixes', () => {
       instantMonitor: {
         settings: {
           version: 'instant-template-monitor-v1',
+          paperExecution: 'paper-recovery-v3',
           templateId: 'tpl-b',
           name: '监测_20261208_B',
           plan: originalPlan,
@@ -90,6 +91,7 @@ describe('LiveExtrasSettings 5 fixes', () => {
 
     await waitFor(() => expect(saveMonitor).toHaveBeenCalledTimes(1));
     const saved = savedChoices[0] as { plan: ReturnType<typeof makeFrozenMonitorPlan> };
+    expect(saveMonitor.mock.calls[0][1 as number]).toBe('paper-recovery-v3');
     expect(saved.plan.liveEntryVersion).toBe(LIVE_ENTRY_V5);
     expect(saved.plan.liveAdditionVersion).toBe(LIVE_ADDITION_V2);
     expect(planVersionChanges(saved.plan)).toEqual([]);
@@ -223,5 +225,44 @@ describe('LiveExtrasSettings 5 fixes', () => {
     const badge = screen.getByTestId('live-extras-breaker-badge');
     expect(badge.textContent).toBe('已触发熔断 · 暂停开仓');
     expect(badge.className).toContain('bg-destructive');
+  });
+});
+
+describe('实盘附加应用回执', () => {
+  const renderApply = (save: ReturnType<typeof vi.fn>, follow?: unknown) => {
+    const plan = makeFrozenMonitorPlan({ liveEntryVersion: LIVE_ENTRY_V2 });
+    const state = { account: 'user-a', instantMonitor: { settings: { templateId: 't', name: 'T', plan }, save } };
+    render(<Dialog open><DialogContent><LiveExtrasSettings state={state as never} follow={follow as never} done={() => {}} /></DialogContent></Dialog>);
+    fireEvent.change(screen.getByLabelText('币安实盘首仓有效期'), { target: { value: LIVE_ENTRY_V5 } });
+  };
+  it('stops at a missing acknowledgement, unlocks the form and never advances on late completion', async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: () => void;
+      const save = vi.fn(() => new Promise<void>(r => { finish = r; }));
+      renderApply(save);
+      const button = screen.getByRole('button', { name: '应用到当前实盘' });
+      fireEvent.click(button); fireEvent.click(button);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('正在确认首仓/止损/加仓工作副本…')).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+      expect(screen.getByRole('alert').textContent).toContain('结果待核对');
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+      await act(async () => finish());
+      expect(screen.getByRole('alert').textContent).toContain('后续步骤未执行');
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+  it('keeps the confirmed working copy visible when a subsequent executor operation rejects', async () => {
+    const follow = { connected: true, exitTakeover: { enabled: true, decisions: [] },
+      configureTakeover: vi.fn().mockRejectedValue(Error('执行器未返回确认')) };
+    renderApply(vi.fn().mockResolvedValue(undefined), follow);
+    const box = screen.getByTestId('live-extras-stage-5').querySelector('input[type=checkbox]')!;
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: '应用到当前实盘' }));
+    const err = await screen.findByRole('alert');
+    expect(err.textContent).toContain('已确认首仓/止损/加仓实盘口径');
+    expect(err.textContent).toContain('执行端接管退出判定未确认');
+    expect(follow.configureTakeover).toHaveBeenCalledTimes(1);
   });
 });

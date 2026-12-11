@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
@@ -99,6 +99,9 @@ export function LiveExtrasSettings({
     },
   }));
   const [busy, setBusy] = useState(false);
+  const applying = useRef(false);
+  const watchdogEdited = useRef({ live: false, paper: false });
+  const [progress, setProgress] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
@@ -109,11 +112,11 @@ export function LiveExtrasSettings({
       setExecCloud(row);
       setDraft(prev => ({
         ...prev,
-        executorWatchdog: {
+        executorWatchdog: watchdogEdited.current.live ? prev.executorWatchdog : {
           enabled: !!row?.enabled && !!follow?.watchdog?.configured,
           recipient: prev.executorWatchdog.recipient || row?.recipient || '',
         },
-        paperWatchdog: {
+        paperWatchdog: watchdogEdited.current.paper ? prev.paperWatchdog : {
           enabled: prev.paperWatchdog.enabled || !!paperDog?.cloud?.enabled,
           recipient: prev.paperWatchdog.recipient || paperDog?.cloud?.recipient || row?.recipient || '',
         },
@@ -158,6 +161,7 @@ export function LiveExtrasSettings({
       return;
     }
     setTemplateName(tpl.name);
+    watchdogEdited.current = { live: true, paper: true };
     setDraft(structuredClone(tpl.config));
     setNotice(`已载入模板「${tpl.name}」，点击底部「应用到当前实盘」后生效。`);
   };
@@ -167,6 +171,10 @@ export function LiveExtrasSettings({
       setError('请先登录账号');
       return;
     }
+    if (busy || applying.current) return;
+    applying.current = true;
+    setBusy(true);
+    setProgress(overwrite ? '正在保存当前模板…' : '正在另存模板…');
     setError('');
     setNotice('');
     try {
@@ -180,22 +188,30 @@ export function LiveExtrasSettings({
       setStore(next);
       setSelectedId(template.id);
       setTemplateName(template.name);
-      const syncHint = synced ? '（已同步云端）' : '（已存本机，联网后自动同步云端）';
+      const syncHint = synced ? '（已同步云端）' : '（已存本机，云端尚未确认）';
       setNotice((overwrite ? `已更新模板「${template.name}」` : `已保存为新模板「${template.name}」`) + syncHint);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '模板保存失败');
-    }
+    } finally { applying.current = false; setBusy(false); setProgress(''); }
   };
 
   const removeTemplate = async () => {
     if (!owner || !selectedId) return;
-    const removed = visibleTemplates.find(t => t.id === selectedId);
-    const next = deleteLiveExtrasTemplate(store, selectedId);
-    const { synced } = await saveLiveExtrasStore(owner, next);
-    setStore(next);
-    setSelectedId('');
-    setTemplateName('');
-    setNotice((removed ? `已删除模板「${removed.name}」` : '已删除模板') + (synced ? '（已同步云端）。' : '。'));
+    if (busy || applying.current) return;
+    applying.current = true;
+    setBusy(true);
+    setProgress('正在确认模板删除…');
+    setNotice(''); setError('');
+    try {
+      const removed = visibleTemplates.find(t => t.id === selectedId);
+      const next = deleteLiveExtrasTemplate(store, selectedId);
+      const { synced } = await saveLiveExtrasStore(owner, next);
+      setStore(next);
+      setSelectedId('');
+      setTemplateName('');
+      setNotice((removed ? `已删除模板「${removed.name}」` : '已删除模板') + (synced ? '（已同步云端）。' : '（已存本机，云端尚未确认）。'));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '删除未确认'); }
+    finally { applying.current = false; setBusy(false); setProgress(''); }
   };
 
   const resetBreaker = async () => {
@@ -214,13 +230,32 @@ export function LiveExtrasSettings({
   };
 
   const applyAll = async () => {
-    if (busy) return;
+    if (busy || applying.current) return;
+    applying.current = true;
     setBusy(true);
     setError('');
     setNotice('');
-    const signal = timeoutSignal(30_000);
     const applied: string[] = [];
+    const unchecked: string[] = [];
+    if (!follow?.connected) unchecked.push('未连接的实盘执行器');
+    let current = '';
+    const step = async <T,>(label: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+      current = label;
+      setProgress('正在确认' + label + '…');
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const deadline = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(Error('等待回执超时，结果待核对。请先查看当前状态，避免重复提交。'));
+            controller.abort();
+          }, 30_000);
+        });
+        return await Promise.race([run(controller.signal), deadline]);
+      } finally { clearTimeout(timer); }
+    };
     try {
+      current = '账户熔断';
       // 1. 账户熔断
       if (follow?.connected && follow.accountBreaker) {
         const curLoss = follow.accountBreaker.maxLossUsdt != null ? String(follow.accountBreaker.maxLossUsdt) : '';
@@ -235,11 +270,12 @@ export function LiveExtrasSettings({
             draft.accountBreaker.maxLossUsdt,
             draft.accountBreaker.maxDrawdownPct,
           );
-          await follow.configureBreaker({ config: cfg }, signal);
+          await step('账户熔断', signal => follow.configureBreaker({ config: cfg }, signal));
           applied.push('账户熔断');
         }
       }
 
+      current = '首仓/止损/加仓工作副本';
       // 2. 持仓监测方案里的实盘口径（首仓有效期、原生止损、实盘加仓）
       if (monitor?.settings && currentPlan && !isLegacyQualityPlan(currentPlan)) {
         const planChanged =
@@ -263,58 +299,73 @@ export function LiveExtrasSettings({
             ...(draft.nativeStopVersion ? { nativeStopVersion: draft.nativeStopVersion } : {}),
             ...(draft.liveAdditionVersion ? { liveAdditionVersion: draft.liveAdditionVersion } : {}),
           });
-          await monitor.save({
+          await step('首仓/止损/加仓工作副本', () => monitor.save({
             id: monitor.settings.templateId,
             name: monitor.settings.name,
             plan: nextPlan,
-          });
+          }, monitor.settings?.paperExecution));
           applied.push('首仓/止损/加仓实盘口径');
         }
       }
 
       // 3. 执行端接管退出判定
       if (follow?.connected && follow.exitTakeover && draft.exitTakeoverEnabled !== follow.exitTakeover.enabled) {
-        await follow.configureTakeover(draft.exitTakeoverEnabled, signal);
+        await step('执行端接管退出判定', signal => follow.configureTakeover(draft.exitTakeoverEnabled, signal));
         applied.push('执行端接管退出判定');
       }
 
+      current = '实盘云端看门狗';
       // 4. 实盘云端看门狗
-      if (follow?.connected && follow.watchdog && owner) {
+      if (follow?.connected && follow.watchdog && owner && execCloud === undefined) {
+        if (watchdogEdited.current.live) throw Error('云端当前状态尚未读到，未发送看门狗配置');
+        unchecked.push('实盘看门狗');
+      } else if (follow?.connected && follow.watchdog && owner) {
         const curOn = !!execCloud?.enabled && follow.watchdog.configured;
         const curEmail = execCloud?.recipient ?? '';
         if (draft.executorWatchdog.enabled !== curOn || (draft.executorWatchdog.enabled && draft.executorWatchdog.recipient.trim() !== curEmail)) {
           if (draft.executorWatchdog.enabled) {
             if (!watchdogEmail(draft.executorWatchdog.recipient)) throw Error('请填写有效的实盘看门狗收件邮箱');
-            const { token, hash } = await newWatchdogToken();
-            await registerWatchdog(hash, draft.executorWatchdog.recipient, true);
-            await follow.configureWatchdog(watchdogExecutorConfig(owner, token), signal);
+            const { token, hash } = await step('生成看门狗配对信息', () => newWatchdogToken());
+            await step('实盘看门狗云端启用', signal => registerWatchdog(hash, draft.executorWatchdog.recipient, true, signal));
+            applied.push('实盘看门狗云端启用');
+            await step('实盘看门狗执行器配对', signal => follow.configureWatchdog(watchdogExecutorConfig(owner, token), signal));
           } else {
-            await follow.configureWatchdog(null, signal).catch(() => undefined);
-            const { hash } = await newWatchdogToken();
-            await registerWatchdog(hash, execCloud?.recipient || draft.executorWatchdog.recipient || 'off@invalid.example', false);
+            await step('实盘看门狗执行器停用', signal => follow.configureWatchdog(null, signal));
+            applied.push('实盘看门狗执行器停用');
+            const { hash } = await step('生成看门狗配对信息', () => newWatchdogToken());
+            await step('实盘看门狗云端停用', signal => registerWatchdog(hash, execCloud?.recipient || draft.executorWatchdog.recipient || 'off@invalid.example', false, signal));
           }
-          await refreshExecCloud();
+          void refreshExecCloud();
           applied.push('实盘云端看门狗');
         }
       }
 
+      current = '模拟盘看门狗';
       // 5. 模拟盘云端看门狗
-      if (paperDog) {
+      if (paperDog && paperDog.cloud === undefined) {
+        if (watchdogEdited.current.paper) throw Error('模拟盘看门狗状态尚未读到，未发送配置');
+        unchecked.push('模拟盘看门狗');
+      } else if (paperDog) {
         const curOn = !!paperDog.cloud?.enabled;
         const curEmail = paperDog.cloud?.recipient ?? '';
         if (draft.paperWatchdog.enabled !== curOn || (draft.paperWatchdog.enabled && draft.paperWatchdog.recipient.trim() !== curEmail)) {
           if (draft.paperWatchdog.enabled && !watchdogEmail(draft.paperWatchdog.recipient)) {
             throw Error('请填写有效的模拟盘看门狗收件邮箱');
           }
-          await paperDog.toggle(draft.paperWatchdog.enabled, draft.paperWatchdog.recipient);
+          await step('模拟盘看门狗', signal => paperDog.toggle(draft.paperWatchdog.enabled, draft.paperWatchdog.recipient, signal));
           applied.push('模拟盘看门狗');
         }
       }
 
-      setNotice(applied.length ? `已应用到当前实盘：${applied.join('、')}。` : '当前设置与实盘状态一致，无需变更。');
+      setNotice((applied.length ? `已确认：${applied.join('、')}。` : '已核对的设置无需变更。') +
+        (unchecked.length ? ' 未核对：' + unchecked.join('、') + '。' : ''));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '应用实盘附加设置失败');
+      const reason = cause instanceof Error ? cause.message : '应用实盘附加设置失败';
+      setError((applied.length ? '已确认' + applied.join('、') + '。' : '') +
+        (current ? current + '未确认。' : '') + reason + ' 后续步骤未执行。');
     } finally {
+      applying.current = false;
+      setProgress('');
       setBusy(false);
     }
   };
@@ -747,7 +798,7 @@ export function LiveExtrasSettings({
           </div>
 
           {/* 实盘云端看门狗 */}
-          <div className="space-y-1.5 rounded-md border border-border/50 bg-muted/15 p-2.5">
+          <div onChangeCapture={() => { watchdogEdited.current.live = true; }} className="space-y-1.5 rounded-md border border-border/50 bg-muted/15 p-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <label className="flex items-center gap-1.5 font-medium">
@@ -799,7 +850,7 @@ export function LiveExtrasSettings({
           </div>
 
           {/* 模拟盘云端看门狗 */}
-          <div className="space-y-1.5 rounded-md border border-border/50 bg-muted/15 p-2.5">
+          <div onChangeCapture={() => { watchdogEdited.current.paper = true; }} className="space-y-1.5 rounded-md border border-border/50 bg-muted/15 p-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <label className="flex items-center gap-1.5 font-medium">
@@ -854,11 +905,14 @@ export function LiveExtrasSettings({
           </div>
         </section>
 
-        {notice && <p role="status" className="text-[11px] text-emerald-600 dark:text-emerald-400">{notice}</p>}
-        {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
-
         {/* 底部操作栏：与持仓监测一致（设置图导出 + 保存应用） */}
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5">
+          <div className="mr-auto min-w-0 flex-1 basis-56 text-xs" aria-live="polite">
+            {progress && <p role="status">{progress}</p>}
+            {notice && <p role="status" className="text-[11px] text-emerald-600 dark:text-emerald-400">{notice}</p>}
+            {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
+
+          </div>
           <SettingsImageButton />
           <button
             type="button"

@@ -119,11 +119,12 @@ export async function readPaperWatchdogCloud(owner: string): Promise<PaperWatchd
   return data as PaperWatchdogCloud | null;
 }
 
-export async function registerPaperWatchdog(recipient: string, enabled: boolean): Promise<void> {
-  const { error } = await supabase.rpc('paper_watchdog_register' as never, {
+export async function registerPaperWatchdog(recipient: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
+  const request = supabase.rpc('paper_watchdog_register' as never, {
     p_recipient: recipient.trim(),
     p_enabled: enabled,
   } as never);
+  const { error } = await (signal ? request.abortSignal(signal) : request);
   if (error) {
     throw Error(
       /function .*paper_watchdog_register|schema cache/i.test(error.message)

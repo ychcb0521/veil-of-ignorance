@@ -16,7 +16,7 @@ export interface PaperWatchdogState {
   issue: string;
   lastBeatAt?: number;
   lastError?: string;
-  toggle: (enabled: boolean, recipient: string) => Promise<void>;
+  toggle: (enabled: boolean, recipient: string, signal?: AbortSignal) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -81,9 +81,13 @@ export function usePaperWatchdog(
     return () => window.clearInterval(timer);
   }, [owner, cloud?.enabled, beat]);
 
-  const toggle = useCallback(async (enabled: boolean, recipient: string) => {
-    if (!owner || busy) return;
+  const toggle = useCallback(async (enabled: boolean, recipient: string, signal?: AbortSignal) => {
+    if (!owner || busy) {
+      if (signal) throw Error('请确认已登录且没有其他模拟盘看门狗操作');
+      return;
+    }
     if (enabled && !watchdogEmail(recipient)) {
+      if (signal) throw Error('请填写有效的收件邮箱');
       setIssue('请填写有效的收件邮箱');
       return;
     }
@@ -91,14 +95,15 @@ export function usePaperWatchdog(
     setIssue('');
     try {
       const targetRecipient = enabled ? recipient.trim() : (cloud?.recipient || recipient.trim() || 'off@invalid.example');
-      await registerPaperWatchdog(targetRecipient, enabled);
+      await registerPaperWatchdog(targetRecipient, enabled, signal);
       if (!enabled) {
         setLastBeatAt(undefined);
         setLastError(undefined);
       }
-      await refresh();
+      if (signal) void refresh(); else await refresh();
     } catch (error) {
       setIssue(error instanceof Error ? error.message : '模拟盘看门狗设置失败');
+      if (signal) throw error;
     } finally {
       setBusy(false);
     }
