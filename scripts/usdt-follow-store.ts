@@ -63,7 +63,7 @@ export interface UsdtCampaignLedger {
     tightest?: import('../src/lib/fish/usdtNativeStop.ts').NativeStopVersion; source?: import('../src/lib/fish/usdtNativeStop.ts').NativeStopSource;
     /** native-stop-template-lines-v3: raise-only holds only within this stage (mirror state × addition count). */
     stage?: string;
-    confirmed?: {id:string; phase:'entry'|'mirror'|'addition'; price:number; at:number};
+    confirmed?: {id:string; phase:'entry'|'mirror'|'addition'; price:number; at:number; revision?:string};
     replacement?: { previous: string[]; bridge?: string; closedCampaignIds?:string[] } };
   managed?: BinanceManualPosition;
   /** paper-live-consistency-v1：网页最近一次送来的模拟盘动作摘要（托管跟单仓位也记录）。 */

@@ -98,7 +98,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   readManaged?: (anchor: BinanceManualAnchor, requireComplete?:boolean) => Promise<UsdtLiveCampaign>, managedClock = Date.now,
   protectionIds?: (symbol: string, campaignId: string) => string[], readPositions?: (fresh?:boolean) => Promise<UsdtMirrorSnapshot>,
   protection?: { cleanup: (symbol: string) => Promise<void>; beforeOpening: (symbol: string) => Promise<void> },
-  nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> | null, strictEntry=false, readOpenLeg?:(symbol:string,leg:'LONG'|'BOTH')=>Promise<UsdtLiveCampaign|undefined>,lossGate?:(capturedAt:number)=>string|undefined,prepareLoss?:()=>(()=>boolean)|Promise<()=>boolean>) {
+  nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> & Partial<Pick<ReturnType<typeof createUsdtPositionControls>, 'inspectFollowStop'>> | null, strictEntry=false, readOpenLeg?:(symbol:string,leg:'LONG'|'BOTH')=>Promise<UsdtLiveCampaign|undefined>,lossGate?:(capturedAt:number)=>string|undefined,prepareLoss?:()=>(()=>boolean)|Promise<()=>boolean>) {
   const stored = store.readAll();
   const rows = new Map(stored.filter(row => !row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
   const mappingOnly = new Map(stored.filter(row => row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
@@ -892,8 +892,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         ...(stop.replacement?.bridge ? [stop.replacement.bridge] : []),stop.id])],closedCampaignIds:actual.closedCampaignIds ?? stop.replacement?.closedCampaignIds};
       stop.id = randomUUID();
     };
-    if(row.entryExecution===LIVE_FIRST_IOC && stop.protectedQuantity!==actual.quantity){
-      if(stop.protectedQuantity && stop.price!=null)rotate();
+    if(stop.protectedQuantity!==actual.quantity){
+      if(row.entryExecution===LIVE_FIRST_IOC && stop.protectedQuantity && stop.price!=null)rotate();
+      delete stop.confirmed;
       stop.protectedQuantity=actual.quantity;write(row);
     }
     if (crossed || stop.price !== trigger || stop.phase !== phase || stop.workingType !== workingType) {
@@ -926,17 +927,31 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const result = phase === 'entry' && !stop.replacement && !coveredAdd
       ? row.entryExecution===LIVE_FIRST_IOC?await nativeProtection.guardFollowPosition(stop.id,venue,trigger,workingType,undefined,false,confirm,true):await nativeProtection.guardFollowPosition(stop.id,venue,trigger,workingType)
       : await nativeProtection.guardFollowPosition(stop.id,venue,trigger,workingType,stop.replacement,true,confirm,...(row.entryExecution===LIVE_FIRST_IOC?[true] as const:[]));
-    if (result === 'covered') {
-      if (stop.replacement || stop.confirmed?.id !== stop.id || stop.confirmed.phase !== phase || stop.confirmed.price !== trigger) {
-        stop.confirmed = {id:stop.id, phase, price:trigger, at:Date.now()};
+    if (result === 'covered' || result === 'covered-retain') {
+      const proof = await nativeProtection.inspectFollowStop?.(venue,trigger,workingType);
+      if (proof && !proof.full) {
+        delete stop.confirmed;
+        write(row);
+        throw Error(proof.text+'，暂停加仓');
+      }
+      if (stop.replacement || stop.confirmed?.id !== stop.id || stop.confirmed.phase !== phase || stop.confirmed.price !== trigger || stop.confirmed.revision !== proof?.revision) {
+        stop.confirmed = {id:stop.id, phase, price:trigger, at:Date.now(),revision:proof?.revision};
         delete stop.replacement;
         write(row);
       }
+      if (row.status.issue?.startsWith('止损 ') && row.status.issue.endsWith('暂停加仓')) {
+        delete row.status.issue;
+        write(row);
+      }
       for (const [key,guards] of Object.entries(row.entryGuards ?? {})) {
+        if (result === 'covered-retain') break;
         const buy=row.orders[key];
         if (!buy?.fills?.length || key === 'open' && !buy.terminal) continue;
         for (const guard of guards) {
           if (guard.type !== 'STOP_MARKET' || !guard.quantity || guard.state !== 'active') continue;
+          // Recheck without the order being retired. Overlapping partial stops may be essential.
+          const independent = await nativeProtection.inspectFollowStop?.(venue,trigger,workingType,[guard.id]);
+          if (independent && (!independent.full || independent.revision !== proof?.revision)) continue;
           await retireBuyGuard(row,key,guard,market);
         }
       }
@@ -949,10 +964,13 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       write(row);
       return;
     }
+    delete stop.confirmed;
+    write(row);
     if (result === 'retry-formal') { stop.id = randomUUID(); write(row); }
     if (result === 'retry-bridge' && stop.replacement) { stop.replacement.bridge = randomUUID(); write(row); }
     if (result === 'replace') { rotate(); write(row); }
-    throw Error('交易所止损尚未确认，正在核对，暂停加仓');
+    const coverage = await nativeProtection.inspectFollowStop?.(venue,trigger,workingType);
+    throw Error(coverage ? coverage.text+'，正式止损交接待核，暂停加仓' : '交易所止损尚未确认，正在核对，暂停加仓');
   }
 
   async function readMirrorChild(row: UsdtCampaignLedger, market: UsdtMarket) {
@@ -1757,6 +1775,16 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         if (action.action === 'add' && held !== current.held) throw Error('加仓前实际余仓变化，重新评估');
         if (!(freshAsk>0 && freshAsk<=Number(book)*1.01+Number.EPSILON*freshAsk*4))
           throw Error('预保护核验期间卖一价上涨超过 1%，未提交市价买单');
+        if (action.action === 'add' && nativeProtection.inspectFollowStop) {
+          const stop = row.nativeStop;
+          const actual = stepRead?.actual;
+          if (!actual || !stop?.price || !stop.workingType || !stop.confirmed?.revision)
+            throw Error('当前余仓的正式止损待核，暂停加仓');
+          const proof = await nativeProtection.inspectFollowStop(actual.activeSegment ?? actual,
+            stop.price, stop.workingType, guards.map(g => g.id));
+          if (!proof.full || proof.revision !== stop.confirmed.revision)
+            throw Error(proof.text+'，余仓保护需重新核对，暂停加仓');
+        }
         confirmOpening();
       } catch (error) {
         const rejected = guards.some(guard => guard.state === 'retired');

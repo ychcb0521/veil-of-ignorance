@@ -1643,13 +1643,13 @@ it('a tick requested while the executor is busy runs right after it finishes (li
   await vi.waitFor(()=>expect(v.market).toHaveBeenCalledWith('OTHERUSDT'));
 });
 
-async function followedAddition(changedBeforeBuy = false) {
+async function followedAddition(changedBeforeBuy = false, inspectFollowStop?: NonNullable<Parameters<typeof createUsdtFollower>[10]>['inspectFollowStop']) {
   const at=Date.now(),v=exchange(),signal=campaign(at),store=makeStore(file());
   armedSignal(signal,at);
   const plan=signal.frozenMonitor!.admission.round.instantMonitor!.plan;
   delete plan.mirrorTakeProfit;
   plan.addition={...fixedBudget,supportOffsetAtr:1,breakevenFloor:{enabled:true,version:'breakeven-floor-v3',atr:0}};
-  const guard={guardFollowPosition:vi.fn(async()=>'covered' as const),
+  const guard={inspectFollowStop,guardFollowPosition:vi.fn(async()=>'covered' as const),
     entryGuard:vi.fn<NonNullable<Parameters<typeof createUsdtFollower>[10]>['entryGuard']>(async()=>{})};
   let clock=at;
   const wall=vi.spyOn(Date,'now').mockImplementation(()=>clock);
@@ -2655,4 +2655,14 @@ it('rechecks the loss permit just before the exchange receives a first BUY and r
   expect(db.readAll()[0].skipped).not.toContain('open');
   follower.ingest([campaign(t)],t+1000);await follower.tick(t+1000);
   expect(sends).toBe(1);expect(prepare).toHaveBeenCalledTimes(2);expect(db.readAll()[0].orders.open.fills?.length).toBe(1);
+});
+
+it.each(['full','partial','revision'] as const)('authorizes a new add only on latest independent target coverage (%s)',async state=>{
+  const inspect = vi.fn<NonNullable<NonNullable<Parameters<typeof createUsdtFollower>[10]>['inspectFollowStop']>>(
+    async (actual,_price,_source,excluded=[]) => ({quantity:actual.quantity,total:actual.quantity,targetQuantity:excluded.length && state==='partial'?'74':actual.quantity,
+      full:!(excluded.length && state==='partial'),targetOrders:1,revision:excluded.length && state==='revision'?'changed':'initial',
+      text:'止损 186/186，目标 3.2504（合约价）覆盖 74/186，其余 112 @ 3.2442'}));
+  const {v,row}=await followedAddition(false,inspect);
+  expect(inspect.mock.calls.some(call=>call[3]?.length)).toBe(true);
+  expect(v.order.mock.calls.filter(([, ,order,send])=>send && order.role==='add'), row.status.issue).toHaveLength(state==='full'?1:0);
 });
