@@ -184,7 +184,7 @@ export function serveUsdtFollower({
       const data=await campaignReader(Math.max(1,managedClock()-3600000),[],symbol);
       if(data.incomplete)throw Error('同合约逐笔成交历史不完整');
       return data.campaigns.find(c=>c.symbol===symbol&&c.positionSide===leg&&c.direction==='long'&&!c.closedAt);
-    }:undefined,loss?.gate);
+    }:undefined,loss?.gate,loss?.prepareOpen);
   const desk = controls && positionRequest && createUsdtOrderDesk(positionRequest, exchange, store, owner, mode, async symbol => {
     if (follower.statuses().some(row => (row.market ?? row.symbol) === symbol && !['closed','ignored'].includes(row.state)))
       throw Error('该合约存在策略跟随的仓位或待核对委托，请先处理原仓位');

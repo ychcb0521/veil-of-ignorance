@@ -24,6 +24,7 @@ export interface UsdtLiveCampaign {
   venueExitByOrder?: Record<string, import('./usdtSellReason').UsdtVenueExit>;
   /** 币安资金流水里不属于成交的收支（结算资产计）：资金费、强平清算费（负数为支出）。
    *  【用户要求】2026-12-07 FIGHT 战役 +2.30 与币安 −2.48 不一致：币安已实现盈亏另扣了强平清算费和资金费。旧执行端不带此项。 */
+  lossIncome?: {id:string;at:number;amount:string;kind:string;ambiguous?:true}[];
   lossOrigins?:Record<string,{client:string;parentId?:string;origin?:'manual'|'automatic'}>;
   venueIncome?: { funding: number; liquidationFee: number };
   management?: Pick<BinanceManualPosition, 'version' | 'monitor' | 'armedAt'> & {

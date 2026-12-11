@@ -2634,3 +2634,25 @@ it('keeps a paused capture terminal in the cabin across reset and bypasses the g
   await runner.tick(at+16000);
   expect(venue.order.mock.calls.some(c=>c[2].side==='SELL'),JSON.stringify(store.readAll().map(r=>r.status))).toBe(true);
 });
+
+
+it('rechecks the loss permit just before the exchange receives a first BUY and retries only while eligible',async()=>{
+  const t=Date.now(), db=makeStore(file()), venue=exchange();
+  let revision=0, sends=0;
+  const submit=venue.order.getMockImplementation()!;
+  venue.order.mockImplementation(async(m,mode,order,send,beforeDispatch)=>{
+    if(send && order.side==='BUY'){
+      if(revision===0)revision++;
+      beforeDispatch?.();
+      sends++;
+    }
+    return submit(m,mode,order,send);
+  });
+  const prepare=vi.fn(async()=>{const checked=revision;return ()=>checked===revision;});
+  const follower=createUsdtFollower(db,venue,owner,'hedge',t,venue.readCampaign,undefined,undefined,undefined,undefined,undefined,false,undefined,()=>undefined,prepare);
+  follower.ingest([campaign(t)],t);await follower.tick(t);
+  expect(sends).toBe(0);expect(db.readAll()[0].orders.open).toBeUndefined();
+  expect(db.readAll()[0].skipped).not.toContain('open');
+  follower.ingest([campaign(t)],t+1000);await follower.tick(t+1000);
+  expect(sends).toBe(1);expect(prepare).toHaveBeenCalledTimes(2);expect(db.readAll()[0].orders.open.fills?.length).toBe(1);
+});

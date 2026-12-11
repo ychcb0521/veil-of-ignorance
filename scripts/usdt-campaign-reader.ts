@@ -235,6 +235,10 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
           const at = row.time as number;
           const owners = campaigns.filter(c => c.symbol === row.symbol && c.asset === row.asset && c.openedAt <= at && at <= (c.closedAt ?? observedAt));
           // 双向持仓同时有多空两笔战役时，流水无法分到某一笔：不猜。
+          if (lossAudit) for (const campaign of owners) {
+            (campaign.lossIncome ??= []).push({id:String(row.tranId), at, amount:String(row.income), kind:type,
+              ...(owners.length > 1 ? {ambiguous:true as const} : {})});
+          }
           if (owners.length !== 1) continue;
           const income = owners[0].venueIncome ??= { funding: 0, liquidationFee: 0 };
           if (type === 'FUNDING_FEE') income.funding += Number(row.income); else income.liquidationFee += Number(row.income);

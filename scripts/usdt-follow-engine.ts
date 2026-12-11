@@ -98,7 +98,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   readManaged?: (anchor: BinanceManualAnchor, requireComplete?:boolean) => Promise<UsdtLiveCampaign>, managedClock = Date.now,
   protectionIds?: (symbol: string, campaignId: string) => string[], readPositions?: (fresh?:boolean) => Promise<UsdtMirrorSnapshot>,
   protection?: { cleanup: (symbol: string) => Promise<void>; beforeOpening: (symbol: string) => Promise<void> },
-  nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> | null, strictEntry=false, readOpenLeg?:(symbol:string,leg:'LONG'|'BOTH')=>Promise<UsdtLiveCampaign|undefined>,lossGate?:(capturedAt:number)=>string|undefined) {
+  nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> | null, strictEntry=false, readOpenLeg?:(symbol:string,leg:'LONG'|'BOTH')=>Promise<UsdtLiveCampaign|undefined>,lossGate?:(capturedAt:number)=>string|undefined,prepareLoss?:()=>Promise<()=>boolean>) {
   const stored = store.readAll();
   const rows = new Map(stored.filter(row => !row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
   const mappingOnly = new Map(stored.filter(row => row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
@@ -1088,7 +1088,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     });
   }
 
-  async function retireGuards(row: UsdtCampaignLedger) {
+  async function retireGuards(row: UsdtCampaignLedger, retryKey?:string) {
     for (const [key, guards] of expiredGuards(row)) {
       for (const guard of guards) {
         if (guard.type === 'TAKE_PROFIT_MARKET' && guard.state !== 'retired' && row.orders.open?.fills?.length && !balance(row).held) {
@@ -1111,7 +1111,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         write(row);
       }
       delete row.entryGuards![key];
-      if (!row.orders[key]) {
+      if (!row.orders[key] && key!==retryKey) {
         if (!row.skipped.includes(key)) row.skipped.push(key);
         const managed=row.managed;
         if (managed?.pending?.action.id===key) {
@@ -1777,19 +1777,27 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if(JSON.stringify(before.orders)!==JSON.stringify(prior.orders))throw Error('合并前手动成交已变化，重新核对');
       confirmOpening();
     }
-    checkLoss();
-    order.sentAt=Date.now();
-    row.orders[key] = order;
-    row.status.state = 'waiting';
-    row.status.issue = unsettledBuyId ? unsettledBuyIssue : undefined;
-    write(row); // Durable before POST. An ambiguous POST is only ever queried by this same ID.
+    const permit=action.action==='open' && campaign.liveEntry ? await prepareLoss?.() : undefined;
+    const checkDispatch=()=>{
+      checkLoss();
+      if(permit && (!permit() || !maySendBuy()))throw new UnsentLossPause('首仓条件有更新，重新核对后再提交');
+    };
     let report;
-    try { report=await exchange.order(market,mode,order,true,...(action.action==='open' && lossGate?[checkLoss] as const:[])); }
+    try {
+      checkDispatch();
+      order.sentAt=Date.now();
+      row.orders[key] = order;
+      row.status.state = 'waiting';
+      row.status.issue = unsettledBuyId ? unsettledBuyIssue : undefined;
+      write(row); // Durable before POST. An ambiguous POST is only ever queried by this same ID.
+      report=await exchange.order(market,mode,order,true,...(action.action==='open' && lossGate?[checkDispatch] as const:[]));
+    }
     catch(e){
       if(!(e instanceof UnsentLossPause))throw e;
-      delete row.orders[key];row.status.state='ignored';row.status.issue=e.message;
-      row.status.lossPauseSource=campaign.frozenMonitor?.admission.record?.sample?.source;write(row);
-      await retireGuards(row);return;
+      delete row.orders[key];row.status.state=e.message===LOSS_PAUSE_SKIP?'ignored':'waiting';row.status.issue=e.message;
+      if(e.message===LOSS_PAUSE_SKIP)row.status.lossPauseSource=campaign.frozenMonitor?.admission.record?.sample?.source;
+      write(row);
+      await retireGuards(row,e.message===LOSS_PAUSE_SKIP?undefined:key);return;
     }
     if (!report) throw Error('币安订单回报未齐，正在按原编号核对');
     applyReport(row, key, market, report);

@@ -29,9 +29,9 @@ describe('账户连亏锁存',()=>{
    s=editLossPause(s,s.revision,{threshold:6},241);expect(s.locked).toBe(true);expect(s.count).toBe(2);
    for(const n of [0,-1,1.5,Infinity])expect(()=>editLossPause(s,s.revision,{threshold:n},241)).toThrow();
  });
- it('waits at unresolved provenance; a late verified win interrupts the streak',()=>{
+ it('skips unresolved provenance; a late verified win interrupts the streak',()=>{
    const seq=settleLossBatch(first(),[event(1),event(2,'pending'),event(3),event(4)]);
-   expect(seq.locked).toBe(false);expect(seq.pending).toBe(1);
+   expect(seq.locked).toBe(true);expect(seq.pending).toBe(1);
    expect(settleLossBatch(seq,[event(2,'profit')])).toMatchObject({count:2,locked:false,pending:0});
    expect(settleLossBatch(seq,[event(2)])).toMatchObject({locked:true,count:4});
  });
@@ -139,4 +139,40 @@ it('settles three actual-ledger fixtures as one ordered batch and keeps the lock
    const restarted=createLossService(db,reader,async()=>({step:'1'}),()=>now,()=>true);
    expect(restarted.gate(now)).toBeTruthy();expect(restarted.describe()?.count).toBe(3);
  }finally{db.close();}
+});
+
+it('records ordered corrections, preserves a later valid crossing and fences captures on automatic release',()=>{
+  const losses=[1,3,4,6,7,8].map(i=>event(i));
+  const locked=settleLossBatch(first(),[...losses,event(5,'profit')],250);
+  const corrected=settleLossBatch(locked,[event(2,'profit')],260);
+  expect(corrected.trigger.map(e=>e.id)).toEqual(['c6','c7','c8']);
+  expect(corrected.correction?.at).toBe(260);
+  const released=settleLossBatch(corrected,[event(7,'profit')],270);
+  expect(released).toMatchObject({count:1,locked:false,resumeAfter:270,trigger:[]});
+  expect(released.observations?.at(-1)).toMatchObject({wasLocked:true,locked:false,previousTrigger:['c6','c7','c8'],
+    changes:[{before:{id:'c7',outcome:'loss'},after:{id:'c7',outcome:'profit'}}]});
+  expect(lossAdmission(released,270)).toBeTruthy();expect(lossAdmission(released,271)).toBeUndefined();
+  expect(settleLossBatch(released,[event(7,'profit')],280)).toBe(released);
+});
+it('rechecks a fresh closure at final admission even without a poll and invalidates an earlier wire permit',async()=>{
+  const db=openUsdtFollowStore(':memory:','account','owner');
+  let clock=100;
+  const {row,venue}=fixtures();
+  let pending=true;
+  const read=vi.fn(async(_from:number,_open:unknown,symbol?:string)=>({observedAt:clock,campaigns:[
+    {...venue,symbol:symbol!,lossOrigins:pending && symbol==='CUSDT'?{}:venue.lossOrigins}]}));
+  const service=createLossService(db,read,async()=>({step:'1'}),()=>clock,()=>true);
+  function close(symbol:string){
+    db.save({...row,status:{state:'closed',market:symbol,id:symbol,symbol},campaign:{...row.campaign,id:symbol,source:{symbol},admittedAt:101,actions:[]}} as never);
+  }
+  try{
+    service.describe();close('AUSDT');close('BUSDT');clock=220;await service.poll();
+    const permit=await service.prepareOpen();expect(permit()).toBe(true);
+    close('CUSDT');expect(permit()).toBe(false);
+    expect((await service.prepareOpen())()).toBe(true);
+    expect(service.describe()).toMatchObject({count:2,pending:1,locked:false});expect(service.gate(clock)).toBeUndefined();
+    pending=false;clock+=61_000;
+    await service.prepareOpen();expect(service.gate(clock)).toBeTruthy();
+    expect(service.describe()).toMatchObject({count:3,pending:0,locked:true});
+  }finally{db.close();}
 });

@@ -143,7 +143,8 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
     try { const result = run(); db.exec('COMMIT'); return result; }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   };
-  let lossRevision=0;
+  let lossRevision=0,lossLedgerRevision=0;
+  const closingEvidence=new Map<string,{proof:string;revision:number}>();
   const snapshot = (): UsdtLedgerSnapshot => {
     const known = new Set<string>([...USDT_LEDGER_TABLES, 'connection', 'handoff_local']);
     if (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().some(row => !known.has(String(row.name))))
@@ -158,6 +159,7 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
     return { version: 1, account, owner, tables };
   };
   return {
+    lossLedgerRevision:(id?:string)=>id===undefined?lossLedgerRevision:closingEvidence.get(id)?.revision??0,
     lossRevision:()=>lossRevision,
     lossState():import('../src/lib/fish/liveLossPause').LossPauseState|undefined {
       const row=localGet.get('loss-pause-v1');return row && JSON.parse(String(row.value));
@@ -169,7 +171,7 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
     importSnapshot(value: UsdtLedgerSnapshot, localState: unknown) {
       if (value.version !== 1 || value.account !== account || value.owner !== owner ||
         Object.keys(value.tables ?? {}).sort().join() !== [...USDT_LEDGER_TABLES].sort().join()) throw Error('交接账本的版本或账户不符');
-      lossRevision++;
+      lossRevision++;lossLedgerRevision++;closingEvidence.clear();
       transaction(() => {
         for (const table of USDT_LEDGER_TABLES) {
           const columns = table === 'settings' ? ['key', 'value'] : ['id', 'payload', ...(['position_controls', 'desk_orders'].includes(table) ? ['pending'] : [])];
@@ -236,6 +238,13 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
         const payload: SwitchedFollowLedger = { ...rest, status: { ...status, state: 'ignored' }, switchedMonitor: managed, switchedStatus: status };
         save.run(row.campaign.id, JSON.stringify(payload));
       } else (row.managed ? saveManaged : save).run(row.campaign.id, JSON.stringify(row));
+      if(row.campaign.liveEntry && row.orders.open?.fills?.length){
+        const sales=Object.values(row.orders).filter(o=>o.side==='SELL' && o.fills?.length);
+        if(row.status.state==='closed' || row.seatReleasedAt || sales.length){
+          const proof=JSON.stringify([row.status.state==='closed',row.seatReleasedAt,row.orders,row.lossStopSources,row.manualOpening?.orders]);
+          if(closingEvidence.get(row.campaign.id)?.proof!==proof)closingEvidence.set(row.campaign.id,{proof,revision:++lossLedgerRevision});
+        }
+      }
     },
     getPositionControl<T>(id: string): T | undefined {
       const row = getControl.get(id);

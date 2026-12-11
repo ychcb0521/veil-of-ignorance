@@ -24,6 +24,7 @@ export function LiveLossPauseSettings({follow,disabled}:{follow?:ReturnType<type
     {!latest?<p>当前执行器未报告此规则生效。</p>:<>
       <p>{latest.locked?'已暂停自动首仓':'监测中'} · 当前连亏 {latest.count} 场 · 阈值 {latest.threshold} 场 · 生效于 {formatUTC8(latest.enabledAt)}</p>
       {latest.pending>0 && <p>有 {latest.pending} 场结算证据待核对。</p>}
+      {latest.correction && <p>{formatUTC8(latest.correction.at)} · {latest.correction.reason}</p>}
       {latest.issue && <p>{latest.issue}</p>}
       {latest.locked && <ul aria-label="触发暂停的战役">{latest.trigger.map(e=><li key={e.id}>{e.symbol} · {formatUTC8(e.closed)} · {e.net} USDT · {e.id}</li>)}</ul>}
       <label>连续亏损次数 <input aria-label="连续亏损次数" type="number" min={1} step={1} value={draft} onChange={e=>setDraft(e.target.value)} disabled={busy||disabled} className="w-16 rounded border px-1"/></label>{' '}

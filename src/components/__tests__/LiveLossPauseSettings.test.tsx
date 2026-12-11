@@ -18,6 +18,6 @@ it('shows capability without activating an old executor, edits only the account 
     await waitFor(()=>expect(screen.getByLabelText('触发暂停的战役').children).toHaveLength(2));
     fireEvent.click(screen.getByText('解除暂停并重新计数'));
     await waitFor(()=>expect(screen.getByText('本项暂停已解除，计数已清零。')).toBeTruthy());
-    expect(configureLossPause.mock.calls.map(row=>row[0])).toEqual([{revision:0,threshold:2},{revision:2,reset:true}]);
+    expect(configureLossPause.mock.calls.map(row=>row[0])).toEqual([{revision:1,threshold:2},{revision:2,reset:true}]);
   }finally{if(saved)Object.defineProperty(AbortSignal,'timeout',saved);else Reflect.deleteProperty(AbortSignal,'timeout');}
 });
