@@ -381,9 +381,10 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const expired=(e:Event)=>{
       const data=(e as CustomEvent<{owner:string;source:TradeSignal}>).detail;
       if(!data?.source || data.owner!==userId || ownerRef.current!==userId)return;
-      const list=markSeatExpired(signalsRef.current,data.source);
+      const list=markSeatExpired(signalsRef.current,data.source,e.type==='veil-live-loss-pause'?'liveLossPaused':'liveSeatExpired');
       if(list!==signalsRef.current)commit(list);
     };
+    window.addEventListener('veil-live-loss-pause',expired);
     window.addEventListener('veil-live-seat-expired',expired);
     window.addEventListener(SEAT_EVENT,onFull);
     let channel:BroadcastChannel|undefined;
@@ -408,7 +409,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       finally { busy=false; }
     };
     refreshSeatReceipts.current=poll;void poll();const timer=setInterval(poll,10000);
-    return ()=>{refreshSeatReceipts.current=undefined;controller.abort();channel?.close();clearInterval(timer);window.removeEventListener('veil-live-seat-expired',expired);window.removeEventListener(SEAT_EVENT,onFull);};
+    return ()=>{refreshSeatReceipts.current=undefined;controller.abort();channel?.close();clearInterval(timer);window.removeEventListener('veil-live-loss-pause',expired);window.removeEventListener('veil-live-seat-expired',expired);window.removeEventListener(SEAT_EVENT,onFull);};
   },[userId,commit,pendingHits]);
   const start = useCallback(async (settings?: FishScanSettings, liveCapture?: boolean) => {
     await startWithProgress(settings, liveCapture);

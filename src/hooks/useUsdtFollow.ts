@@ -77,6 +77,7 @@ interface FollowState {
   watchdog?: import('@/lib/fish/executorWatchdog').ExecutorWatchdogLocal;
   exitTakeover?: import('@/lib/fish/executorTakeover').ExecutorTakeoverState;
   /** account-circuit-breaker-v1 */
+  lossPause?:import('@/lib/fish/liveLossPause').LossPauseStatus & {issue?:string};
   accountBreaker?: import('@/lib/fish/executorBreaker').AccountBreakerStatus;
 }
 const disconnected: FollowState = { connected: false, paused: false, startedAt: 0, statuses: [] };
@@ -250,6 +251,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           if(row.liveOnly && ['ignored','closed'].includes(row.state) && !forgotten.has(row.id)){
             forgotten.add(row.id);void forgetLiveOnly(owner,row.id).catch(()=>forgotten.delete(row.id));
           }
+          if(row.lossPauseSource)window.dispatchEvent(new CustomEvent('veil-live-loss-pause',{detail:{owner,source:row.lossPauseSource}}));
           if(row.seatExpiredSource)window.dispatchEvent(new CustomEvent('veil-live-seat-expired',{detail:{owner,source:row.seatExpiredSource}}));
           const source=row.seatFullSource;
           if(!source) savedFull.delete(row.id);
@@ -418,6 +420,8 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     readMirror<{watchdog: import('@/lib/fish/executorWatchdog').ExecutorWatchdogLocal}>({ command: 'watchdog-config', config }, signal, 20_000, true), [readMirror]);
   const configureTakeover = useCallback((enabled: boolean, signal: AbortSignal) =>
     readMirror<{exitTakeover: import('@/lib/fish/executorTakeover').ExecutorTakeoverState}>({ command: 'exit-takeover-config', enabled }, signal, 20_000, true), [readMirror]);
+  const configureLossPause=useCallback((request:{revision:number;threshold:number}|{revision:number;reset:true},signal:AbortSignal)=>
+    readMirror<{lossPause:import('@/lib/fish/liveLossPause').LossPauseStatus}>({command:'loss-pause-config',...request},signal,20000,true),[readMirror]);
   const configureBreaker = useCallback((request: { config: import('@/lib/fish/executorBreaker').AccountBreakerSettings } | { reset: true }, signal: AbortSignal) =>
     readMirror<{accountBreaker: import('@/lib/fish/executorBreaker').AccountBreakerStatus}>({ command: 'account-breaker-config', ...request }, signal, 30_000, true), [readMirror]);
   const controlPosition = useCallback((request: UsdtPositionControlRequest, signal: AbortSignal) =>
@@ -487,6 +491,6 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     return rows;
   }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing, data.handoff?.authorized]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
-  return { ...data, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, configureWatchdog, configureTakeover, configureBreaker, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
+  return { ...data, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, configureLossPause, configureWatchdog, configureTakeover, configureBreaker, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, selectManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }

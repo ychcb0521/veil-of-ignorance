@@ -53,6 +53,7 @@ export interface TradeSignal {
   seatAttempt?: number;
   seatBooks?: ('paper' | 'live')[];
   liveSeatExpired?:true;
+  liveLossPaused?:true;
   seatFull?: ('paper' | 'live')[];
   instantCapture?: { at: number; page: string; relayed?: true };
   /** Explicit cabin import time for deletion checks. The original capture time is preserved. */

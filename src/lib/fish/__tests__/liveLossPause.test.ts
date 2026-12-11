@@ -1,0 +1,124 @@
+// @vitest-environment node
+import {describe,it,expect,vi} from 'vitest';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {initialLossPause,settleLossBatch,editLossPause,lossAdmission,type LossSettlement} from '../liveLossPause';
+import {createLossService,lossEvidence} from '../../../../scripts/usdt-loss-pause';
+import {createUsdtRequest,UnsentLossPause} from '../../../../scripts/usdt-exchange';
+import {createUsdtCampaignReader} from '../../../../scripts/usdt-campaign-reader';
+import {openUsdtFollowStore} from '../../../../scripts/usdt-follow-store';
+const event=(n:number,outcome:LossSettlement['outcome']='loss'):LossSettlement=>({id:'c'+n,opened:101,closed:200+n,symbol:'BTCUSDT',outcome,net:outcome==='loss'?-1:1});
+const first=()=>initialLossPause(100);
+describe('账户连亏锁存',()=>{
+ it('sorts and deduplicates losing, manual, flat and winning campaigns; latches the exact triggers',()=>{
+   const evidence=[event(5),event(1),event(2,'manual'),event(4,'flat'),event(3),event(3)];
+   const s=settleLossBatch(first(),evidence);
+   expect(s.trigger.map(e=>e.id)).toEqual(['c1','c3','c5']);expect(s.count).toBe(3);
+   expect(settleLossBatch(s,evidence)).toBe(s);
+   const after=settleLossBatch(s,[event(6,'profit')]);expect(after.locked).toBe(true);expect(after.count).toBe(0);
+   expect(settleLossBatch(first(),[event(1),event(2),event(3,'profit'),event(4)]).count).toBe(1);
+ });
+ it('recognises a newly proven historical run even when its final two receipts arrived first',()=>{
+   const before=settleLossBatch(first(),[event(2),event(3)]);
+   expect(settleLossBatch(before,[event(1)]).trigger.map(e=>e.id)).toEqual(['c1','c2','c3']);
+ });
+ it('changes the threshold without rewriting outcomes, resetting losses or unlocking',()=>{
+   let s=settleLossBatch(first(),[event(1),event(2)]);
+   s=editLossPause(s,s.revision,{threshold:2},240);expect(s.locked).toBe(true);
+   s=editLossPause(s,s.revision,{threshold:6},241);expect(s.locked).toBe(true);expect(s.count).toBe(2);
+   for(const n of [0,-1,1.5,Infinity])expect(()=>editLossPause(s,s.revision,{threshold:n},241)).toThrow();
+ });
+ it('waits at unresolved provenance; a late verified win interrupts the streak',()=>{
+   const seq=settleLossBatch(first(),[event(1),event(2,'pending'),event(3),event(4)]);
+   expect(seq.locked).toBe(false);expect(seq.pending).toBe(1);
+   expect(settleLossBatch(seq,[event(2,'profit')])).toMatchObject({count:2,locked:false,pending:0});
+   expect(settleLossBatch(seq,[event(2)])).toMatchObject({locked:true,count:4});
+ });
+ it('excludes pre-activation campaigns and old closure receipts after reset, accepts only fresh captures',()=>{
+   const s=settleLossBatch(first(),[{...event(0),opened:99},event(1),event(2),event(3)]);
+   expect(s.events.c0).toBeUndefined();const cleared=editLossPause(s,s.revision,{reset:true},250);
+   expect(()=>editLossPause(cleared,s.revision,{reset:true},251)).toThrow();
+   expect(lossAdmission(cleared,249)).toBeTruthy();expect(lossAdmission(cleared,250)).toBeTruthy();expect(lossAdmission(cleared,251)).toBeUndefined();
+   expect(settleLossBatch(cleared,[event(1),{...event(8),opened:105,closed:260}])).toMatchObject({count:1});
+ });
+ it('persists restart, keeps other restrictions and initialises only on execution authority',()=>{
+   const dir=mkdtempSync(join(tmpdir(),'veil-loss-'));const path=join(dir,'test.sqlite');
+   let db=openUsdtFollowStore(path,'account','owner');let now=100,authority=false;
+   const service=()=>createLossService(db,vi.fn(),vi.fn(),()=>now,()=>authority);
+   try{
+     let svc=service();expect(svc.describe()).toBeUndefined();expect(db.lossState()).toBeUndefined();now=125;authority=true;
+     expect(svc.describe()?.enabledAt).toBe(125);db.setPaused(true);
+     db.saveLoss(settleLossBatch(db.lossState()!,[1,2,3].map(i=>({...event(i),opened:126}))));
+     db.close();db=openUsdtFollowStore(path,'account','owner');svc=service();
+     const rev=svc.describe()!.revision;expect(svc.gate(230)).toBeTruthy();now=300;
+     svc.edit(rev,{reset:true});expect(()=>svc.edit(rev,{reset:true})).toThrow();expect(db.paused()).toBe(true);
+     expect(svc.gate(280)).toBeTruthy();expect(svc.gate(301)).toBeUndefined();
+     expect(db.snapshot().tables.settings.some(v=>v.key==='loss-pause-v1')).toBe(true);
+   }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+ });
+ it('fences a first-order POST after asynchronous exchange-clock lookup, without blocking other order paths',async()=>{
+   let unlock!:()=>void;const clock=new Promise<void>(r=>{unlock=r;});
+   const fetcher=vi.fn(async(url:URL|string|Request)=>{if(String(url).endsWith('/time')){await clock;return Response.json({serverTime:Date.now()});}return Response.json({ok:true});});
+   let s=settleLossBatch(first(),[event(1),event(2)]);
+   const wire=createUsdtRequest({apiKey:'fixture',secret:Buffer.from('fixture')},fetcher);
+   const sent=wire('POST','/fapi/v1/order',{side:'BUY'},()=>{if(lossAdmission(s,207))throw new UnsentLossPause();});
+   s=settleLossBatch(s,[event(3)]);unlock();await expect(sent).rejects.toThrow(UnsentLossPause);
+   expect(fetcher).toHaveBeenCalledTimes(1);await wire('POST','/fapi/v1/order',{side:'SELL'});expect(fetcher).toHaveBeenCalledTimes(2);
+ });
+});
+function fixtures(){
+ const fill=(id:string,orderId:string,side:'BUY'|'SELL',n:number,realized:number)=>({id,orderId,side,action:side==='BUY'?'open' as const:'reduce' as const,
+   price:'100',quantity:String(n),positionQuantity:String(n),commission:0.1,commissionAsset:'USDT',realized,at:Number(id)+100});
+ const fills=[fill('1','10','BUY',2,0),fill('2','20','SELL',1,1),fill('3','30','SELL',1,-1)];
+ const venue={symbol:'BTCUSDT',positionSide:'LONG' as const,direction:'long' as const,asset:'USDT',openedAt:101,closedAt:103,quantity:'0',fills,
+   lossOrigins:{'20':{client:'mirror'},'30':{client:'close'}},venueIncome:{funding:.1,liquidationFee:0}};
+ const order=(i:number,id:string)=>({id,exchangeId:fills[i].orderId,side:fills[i].side,terminal:true,quantity:fills[i].quantity,fills:[{...fills[i],price:100,quantity:Number(fills[i].quantity)}]});
+ const row={campaign:{id:'campaign',liveEntry:{}},orders:{open:order(0,'open'),mirror:order(1,'mirror'),close:order(2,'close')}};
+ return {row,venue};
+}
+describe('整场成交归属及净盈亏',()=>{
+ it('uses all actual fills plus attributable funding and fees, ignores still-open positions and pure manual positions',()=>{
+   const {row,venue}=fixtures();expect(lossEvidence(row as never,venue,'1')).toMatchObject({outcome:'loss',net:-.2,fees:.3});
+   expect(lossEvidence(row as never,{...venue,quantity:'1',closedAt:undefined},'1')).toBeUndefined();
+   expect(lossEvidence({...row,campaign:{}} as never,venue,'1')).toBeUndefined();
+   expect(lossEvidence({...row,orders:{...row.orders,open:{...row.orders.open,terminal:false}}} as never,venue,'1')?.outcome).toBe('pending');
+ });
+ it('excludes any manual reducing order including a user-placed conditional parent, and leaves unknown origins pending',()=>{
+   const {row,venue}=fixtures();
+   for(const id of ['20','30']){
+     const manual={...venue,lossOrigins:{...venue.lossOrigins,[id]:{client:'web_user_conditional',origin:'manual' as const}}};
+     expect(lossEvidence(row as never,manual,'1')?.outcome).toBe('manual');
+     expect(lossEvidence(row as never,{...venue,lossOrigins:{...venue.lossOrigins,[id]:{client:'unresolved'}}},'1')?.outcome).toBe('pending');
+   }
+ });
+ it('keeps the frozen free static-drawdown flat classification without erasing cash flow',()=>{
+   const {row,venue}=fixtures();
+   const orders={...row.orders,close:{...row.orders.close,lossExitBasis:'free-static'}};
+   expect(lossEvidence({...row,orders} as never,venue,'1')).toMatchObject({outcome:'flat',net:-.2});
+ });
+});
+
+
+it('reads manual conditional parent, child orders, fills and signed funding through the real reader without a write',async()=>{
+  const {row,venue}=fixtures();
+  const raw=venue.fills.map(f=>({...f,symbol:venue.symbol,positionSide:'LONG',time:f.at,qty:f.quantity,commission:String(f.commission),realizedPnl:String(f.realized),marginAsset:'USDT'}));
+  let parent='web_real-user';let fundingQueries=0;
+  const read=vi.fn(async(method:string,path:string,p?:Record<string,string>)=>{
+    expect(method).toBe('GET');
+    if(path.endsWith('positionRisk'))return [];
+    if(path.endsWith('userTrades'))return raw;
+    if(path.endsWith('allOrders'))return raw.map(f=>({...f,clientOrderId:f.side==='SELL'&&f.orderId==='20'?'triggered_child':f.orderId==='30'?'close':'open',executedQty:f.qty,type:'MARKET'}));
+    if(path.endsWith('allAlgoOrders'))return [{symbol:venue.symbol,positionSide:'LONG',side:'SELL',actualOrderId:'20',clientAlgoId:parent,algoId:'99'}];
+    if(path.endsWith('income')){fundingQueries++;return p?.incomeType==='FUNDING_FEE'?Array(2).fill({tranId:'9007199254740999',incomeType:'FUNDING_FEE',symbol:venue.symbol,time:102,income:'0.1',asset:'USDT'}):[];}
+    throw Error(path);
+  });
+  const reader=createUsdtCampaignReader(read,()=>200);
+  const batch=await reader(100,[{symbol:venue.symbol,openedAt:101}],venue.symbol,true);
+  expect(batch.incomplete).toBeFalsy();expect(fundingQueries).toBe(2);
+  expect(batch.campaigns[0].venueIncome?.funding).toBe(.1);
+  expect(lossEvidence(row as never,batch.campaigns[0],'1')?.outcome).toBe('manual');
+  parent='unattributed-client';
+  const unknown=await reader(100,[],venue.symbol,true);
+  expect(lossEvidence(row as never,unknown.campaigns[0],'1')?.outcome).toBe('pending');
+});

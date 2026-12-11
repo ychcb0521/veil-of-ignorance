@@ -82,10 +82,11 @@ export function formatQuantity(units: number, step: string) {
 }
 
 type Json = any;
-export type UsdtRequest = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, params?: Record<string, string>) => Promise<Json>;
+export class UnsentLossPause extends Error {}
+export type UsdtRequest = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, params?: Record<string, string>, beforeDispatch?:()=>void) => Promise<Json>;
 export function createUsdtRequest(credentials: { apiKey: string; secret: Buffer }, fetcher: typeof fetch = fetch, authorizeWrite?: () => void): UsdtRequest {
   const clocks = new Map<string, { offset: number; sampled: number }>();
-  const send = async (method: Parameters<UsdtRequest>[0], path: string, params: Record<string, string>) => {
+  const send = async (method: Parameters<UsdtRequest>[0], path: string, params: Record<string, string>, beforeDispatch?:()=>void) => {
     const base = path.startsWith('/fapi/') ? futures : spot;
     if (!/^\/(?:fapi|sapi|api)\/v\d+\/(?:[a-zA-Z]+\/)*[a-zA-Z0-9]+$/.test(path)
       || method === 'PUT' && path !== '/fapi/v1/order'
@@ -102,7 +103,7 @@ export function createUsdtRequest(credentials: { apiKey: string; secret: Buffer 
       clocks.set(base, clock);
     }
     // Recheck after every await and immediately before dispatch. A freeze during clock lookup must fence this request.
-    if (method !== 'GET') authorizeWrite?.();
+    if (method !== 'GET') { authorizeWrite?.(); beforeDispatch?.(); }
     const query = new URLSearchParams({ ...params, recvWindow: method === 'GET' ? '12000' : '5000', timestamp: String(Date.now() + clock.offset) });
     query.set('signature', createHmac('sha256', credentials.secret).update(query.toString()).digest('hex'));
     const response = await fetcher(base + path + (method === 'POST' ? '' : '?' + query), {
@@ -111,15 +112,15 @@ export function createUsdtRequest(credentials: { apiKey: string; secret: Buffer 
       ...(method === 'POST' ? { body: query.toString() } : {}),
     });
     const body = await response.text().then(text => JSON.parse(text, (key, value, context?: { source?: string }) =>
-      ['orderId', 'uid', 'id', 'algoId', 'actualOrderId'].includes(key) && typeof value === 'number' && /^\d+$/.test(context?.source ?? '') ? context!.source : value,
+      ['orderId', 'uid', 'id', 'algoId', 'actualOrderId', 'tranId'].includes(key) && typeof value === 'number' && /^\d+$/.test(context?.source ?? '') ? context!.source : value,
     )).catch(() => undefined);
     if (body?.code === -1021) clocks.delete(base);
     if (!response.ok || body?.code < 0) throw new UsdtApiError(response.status, typeof body?.code === 'number' ? body.code : undefined);
     if (body == null) throw Error('币安响应不可识别');
     return body;
   };
-  return async (method, path, params = {}) => {
-    try { return await send(method, path, params); }
+  return async (method, path, params = {}, beforeDispatch) => {
+    try { return await send(method, path, params,beforeDispatch); }
     catch (error) {
       if (method === 'GET' && (error instanceof TypeError || error instanceof DOMException
         || error instanceof UsdtApiError && (error.code === -1021 || error.status >= 500))) return send(method, path, params);
@@ -298,7 +299,7 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
       await applyOpeningSettings(symbol, config, leverage, target);
       return target;
     },
-    async order(market: UsdtMarket, mode: UsdtPositionMode, order: UsdtOrder, send: boolean): Promise<UsdtOrderReport | undefined> {
+    async order(market: UsdtMarket, mode: UsdtPositionMode, order: UsdtOrder, send: boolean, beforeDispatch?:()=>void): Promise<UsdtOrderReport | undefined> {
       const { symbol } = market;
       const position = positionSide(mode);
       let report: Json;
@@ -309,8 +310,9 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
           report = await request('POST', '/fapi/v1/order', { symbol, side: order.side, positionSide: position,
             ...(order.entryExecution==='live-first-ioc-v1'?{type:'LIMIT',timeInForce:'IOC',price:order.limitPrice}:{type:'MARKET'}),
             quantity: order.quantity, newClientOrderId: order.id, newOrderRespType: 'RESULT',
-            ...(mode === 'one-way' && order.side === 'SELL' ? { reduceOnly: 'true' } : {}) });
+            ...(mode === 'one-way' && order.side === 'SELL' ? { reduceOnly: 'true' } : {}) },...(beforeDispatch?[beforeDispatch] as const:[]));
         } catch (error) {
+          if(error instanceof UnsentLossPause)throw error;
           // Any definite rejection ends this order now. Otherwise an unlisted code (e.g. -2027, -4131) left it
           // "unsettled" forever, because Binance can never return an order it did not accept.
           if (error instanceof UsdtApiError && ([-1013, -1021, -1102, -1111, -2014, -2015, -2018, -2019, -2022, -4164].includes(error.code ?? 0)

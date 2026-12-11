@@ -30,7 +30,7 @@ type Algo = UsdtProtectionOrder & { clientId?: string };
 type Step = { method: 'POST' | 'DELETE'; path: string; params: Record<string, string>;
   exchangeRejected?: boolean; rejectionCode?: number; replacementId?: string; state?: 'sent' | 'done' | 'failed'; sentAt?: number;
   issue?: string; filledQuantity?: string; retired?: boolean };
-type Stored = { id: string; target: UsdtPositionTarget; fingerprint: string; steps: Step[]; checkedRevision?: string };
+type Stored = { origin?:'automatic'|'manual'; id: string; target: UsdtPositionTarget; fingerprint: string; steps: Step[]; checkedRevision?: string };
 type Store = ReturnType<typeof openUsdtFollowStore>;
 const isDone = (step: Step) => step.state === 'done';
 const isTrackedProtection = (step: Step) => step.method === 'POST' && step.path === algoPath && !step.retired
@@ -292,7 +292,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
           }
         }
       }
-      row = { id, target, fingerprint, steps };
+      row = { id, target, fingerprint, steps, origin:preserveExisting?'automatic':'manual' };
       save(row);
     }
     await advance(row, action.kind === 'protect' || action.kind === 'edit-trigger');

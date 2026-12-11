@@ -2615,3 +2615,22 @@ it('sells the entire verified combined remainder on a frozen strategy close',asy
  expect(sale?.[2].quantity,store.readAll()[0].status.issue).toBe('200.000');
  expect(hasMergedSeat(store.readAll()[0])).toBe(false);
 });
+
+it('keeps a paused capture terminal in the cabin across reset and bypasses the gate for funded campaign management', async()=>{
+  const at=Date.now(), store=makeStore(file()), venue=exchange();
+  let locked=true;
+  const gate=vi.fn((captured:number)=>locked || captured<=at ? '实盘连亏暂停，跳过自动首仓':undefined);
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,undefined,undefined,undefined,undefined,undefined,false,undefined,gate);
+  const held=campaign(at), source={symbol,caughtAt:at};
+  held.frozenMonitor!.admission.record={sample:{source}} as never;
+  runner.ingest([held],at);await runner.tick(at);
+  expect(store.readAll()[0].status).toMatchObject({state:'ignored',lossPauseSource:source});
+  locked=false;runner.ingest([held],at+1);await runner.tick(at+1);expect(venue.order).not.toHaveBeenCalled();
+  const fresh={...campaign(at+2),id:'fresh-after-reset'};
+  runner.ingest([fresh],at+2);await runner.tick(at+2);
+  expect(venue.order.mock.calls.some(c=>c[2].side==='BUY')).toBe(true);
+  locked=true;
+  runner.ingest([{...fresh,actions:[...fresh.actions,{id:'close',action:'close',at:at+3}]}],at+3);
+  await runner.tick(at+16000);
+  expect(venue.order.mock.calls.some(c=>c[2].side==='SELL'),JSON.stringify(store.readAll().map(r=>r.status))).toBe(true);
+});

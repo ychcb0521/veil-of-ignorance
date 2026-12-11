@@ -13,6 +13,7 @@ export interface UsdtFill {
   realized: number;
 }
 export interface UsdtOrder {
+  lossExitBasis?:'free-static'|'unverified';
   historicalActionId?: string;
   id: string;
   side: 'BUY' | 'SELL';
@@ -46,6 +47,7 @@ export interface UsdtEntryGuard {
   state: 'planned' | 'sent' | 'active' | 'retired';
 }
 export interface UsdtCampaignLedger {
+  lossStopSources?:Record<string,{algoId:string;flat:boolean}>;
   seatReleasedAt?: number;
   entryGuards?: Record<string, UsdtEntryGuard[]>;
   campaign: UsdtFollowCampaign;
@@ -141,6 +143,7 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
     try { const result = run(); db.exec('COMMIT'); return result; }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   };
+  let lossRevision=0;
   const snapshot = (): UsdtLedgerSnapshot => {
     const known = new Set<string>([...USDT_LEDGER_TABLES, 'connection', 'handoff_local']);
     if (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().some(row => !known.has(String(row.name))))
@@ -148,15 +151,25 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
     const tables = Object.fromEntries(USDT_LEDGER_TABLES.map(table => [table, db.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all()])) as UsdtLedgerSnapshot['tables'];
     if (tables.settings.some(row => !/^(paused|follow-control-revision|position-leverage:.+)$/.test(String(row.key))))
       throw Error('账本包含未识别的执行设置，需先确认用途；不会把未知配置或凭证放入交接包');
+    // Keep the on-disk settings table readable/exportable by the rollback runtime.
+    // Only the compatible handoff snapshot carries this extra, non-secret risk setting.
+    const loss=localGet.get('loss-pause-v1');
+    if(loss)tables.settings.push({key:'loss-pause-v1',value:String(loss.value)});
     return { version: 1, account, owner, tables };
   };
   return {
+    lossRevision:()=>lossRevision,
+    lossState():import('../src/lib/fish/liveLossPause').LossPauseState|undefined {
+      const row=localGet.get('loss-pause-v1');return row && JSON.parse(String(row.value));
+    },
+    saveLoss(state:import('../src/lib/fish/liveLossPause').LossPauseState){localSet.run('loss-pause-v1', JSON.stringify(state));lossRevision++;},
     local<T>(key: string): T | undefined { const row = localGet.get(key); return row && JSON.parse(String(row.value)); },
     setLocal(key: string, value: unknown) { localSet.run(key, JSON.stringify(value)); },
     snapshot: () => transaction(snapshot),
     importSnapshot(value: UsdtLedgerSnapshot, localState: unknown) {
       if (value.version !== 1 || value.account !== account || value.owner !== owner ||
         Object.keys(value.tables ?? {}).sort().join() !== [...USDT_LEDGER_TABLES].sort().join()) throw Error('交接账本的版本或账户不符');
+      lossRevision++;
       transaction(() => {
         for (const table of USDT_LEDGER_TABLES) {
           const columns = table === 'settings' ? ['key', 'value'] : ['id', 'payload', ...(['position_controls', 'desk_orders'].includes(table) ? ['pending'] : [])];
@@ -167,6 +180,14 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
           for (const row of rows) {
             if (!row || Object.keys(row).sort().join() !== [...columns].sort().join() ||
               columns.some(key => key === 'pending' ? row[key] !== 0 && row[key] !== 1 : typeof row[key] !== 'string')) throw Error('交接账本行格式无效');
+            if(table==='settings' && row.key==='loss-pause-v1'){
+              const s=JSON.parse(String(row.value));
+              if(s?.version!=='live-account-loss-streak-v1' || !Number.isSafeInteger(s.threshold) || s.threshold<1 ||
+                !Number.isSafeInteger(s.enabledAt) || s.enabledAt<1 || !Number.isSafeInteger(s.resetAt) || s.resetAt<0 ||
+                !Number.isSafeInteger(s.revision) || s.revision<0 || typeof s.locked!=='boolean' || !Array.isArray(s.trigger) ||
+                !s.events || typeof s.events!=='object')throw Error('交接连亏状态无效');
+              localSet.run('loss-pause-v1',String(row.value));continue;
+            }
             if ('payload' in row) JSON.parse(String(row.payload));
             insert.run(...columns.map(key => row[key]));
           }
@@ -222,7 +243,7 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
     },
     pendingPositionControls<T>(): T[] { return listControls.all().map(row => JSON.parse(String(row.payload))); },
     campaignControlSteps(campaignId: string): import('./usdt-campaign-reader.ts').ControlOrderStep[] {
-      return campaignControls.all(campaignId).flatMap(row => JSON.parse(String(row.payload)).steps ?? []);
+      return campaignControls.all(campaignId).flatMap(row => { const control=JSON.parse(String(row.payload)); return (control.steps??[]).map((step:import('./usdt-campaign-reader').ControlOrderStep)=>({...step,origin:control.origin})); });
     },
     savePositionControl(id: string, value: unknown, pending: boolean) { saveControl.run(id, JSON.stringify(value), Number(pending)); },
     getDeskOrder<T>(id: string): T | undefined {
