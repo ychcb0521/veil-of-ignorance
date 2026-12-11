@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {readWatchdogCloud,registerWatchdog,newWatchdogToken,watchdogExecutorConfig,type ExecutorWatchdogCloud} from '@/lib/fish/executorWatchdog';
+import {readWatchdogMailReceipts} from '@/lib/fish/watchdogMailStatus';
 import { LiveExtrasSettings } from '@/components/LiveExtrasSettings';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { instantMonitorTemplateIssue } from '@/lib/fish/instantMonitorSettings';
@@ -13,6 +14,11 @@ import { ACCOUNT_BREAKER_VERSION, isAccountBreakerTriggered } from '@/lib/fish/e
 import { activeLiveExtrasTemplates, defaultLiveExtrasConfig, deleteLiveExtrasTemplate, mergeLiveExtrasStores, upsertLiveExtrasTemplate } from '@/lib/fish/liveExtrasSettings';
 import { newQualityStudy } from '@/lib/fish/quality';
 import type { FishQualityState } from '@/hooks/useFishQuality';
+
+vi.mock('@/lib/fish/watchdogMailStatus', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/fish/watchdogMailStatus')>('@/lib/fish/watchdogMailStatus');
+  return {...actual, readWatchdogMailReceipts:vi.fn().mockResolvedValue({})};
+});
 
 vi.mock('@/lib/fish/executorWatchdog', async () => {
   const actual = await vi.importActual<typeof import('@/lib/fish/executorWatchdog')>('@/lib/fish/executorWatchdog');
@@ -47,6 +53,21 @@ function makeFrozenMonitorPlan(overrides?: {
 }
 
 describe('LiveExtrasSettings 5 fixes', () => {
+  it('实盘心跳正常时仍单独显示报警邮件缺少密钥',async()=>{
+    const read=vi.mocked(readWatchdogCloud), readMail=vi.mocked(readWatchdogMailReceipts);
+    read.mockResolvedValue({enabled:true,recipient:'ops@example.test',last_beat_at:new Date().toISOString(),
+      notified_state:'ok',notified_detail:null,notified_at:null,last_mail_error:null});
+    readMail.mockResolvedValue({live:{state:'not_attempted',configProblem:'missing_api_key',attemptedAt:null,
+      acceptedAt:null,providerId:null,error:null}});
+    const state={account:'test',study:newQualityStudy(),ready:true} as FishQualityState;
+    const follow={owner:'test',connected:true,watchdog:{configured:true,version:'executor-watchdog-v1'}};
+    const view=render(<Dialog open><DialogContent><LiveExtrasSettings state={state} follow={follow as never} done={()=>{}}/></DialogContent></Dialog>);
+    await screen.findByText('已开启');
+    await screen.findByText(/报警邮件不可用.*缺少 Resend 发信密钥/);
+    expect(screen.getByText(/暂无发送尝试或回执/)).toBeTruthy();
+    view.unmount(); read.mockResolvedValue(null); readMail.mockResolvedValue({});
+  });
+
   it('云端读超时会退出等待，可重试且晚回报不覆盖最近确认状态', async () => {
     const state = {account:'test', study:newQualityStudy(), ready:true} as FishQualityState;
     const read = vi.mocked(readWatchdogCloud);

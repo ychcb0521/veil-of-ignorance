@@ -1,3 +1,4 @@
+import { readWatchdogMailReceipts, watchdogMailLines, type WatchdogMailReceipts } from '@/lib/fish/watchdogMailStatus';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
@@ -86,6 +87,7 @@ export function LiveExtrasSettings({
   const [templateName, setTemplateName] = useState('');
   const [cloudError,setCloudError]=useState('');
   const [cloudReading, setCloudReading] = useState(false);
+  const [mailStatus, setMailStatus] = useState<WatchdogMailReceipts | null>();
   const cloudRead = useRef<AbortController | null>(null);
   const cloudOwner = useRef(owner);
   cloudOwner.current = owner;
@@ -170,6 +172,40 @@ export function LiveExtrasSettings({
       request?.abort();
     };
   }, [owner, refreshExecCloud]);
+
+  useEffect(() => {
+    setMailStatus(undefined);
+    if (!owner) return;
+    let alive = true;
+    let current: AbortController | undefined;
+    const refresh = async () => {
+      if (current) return;
+      const controller = new AbortController();
+      current = controller;
+      const {signal} = controller;
+      const timeout = setTimeout(() => controller.abort(), 8_000);
+      const deadline = new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), {once:true});
+      });
+      try {
+        const status = await Promise.race([deadline, readWatchdogMailReceipts(signal)]);
+        if (alive) setMailStatus(status);
+      } catch {
+        if (alive) setMailStatus(null);
+      } finally {
+        clearTimeout(timeout);
+        current = undefined;
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 30_000);
+    return () => { alive = false; clearInterval(timer); current?.abort(); };
+  }, [owner]);
+
+  const mailLines = (book: 'live' | 'paper') => {
+    const receipt = mailStatus?.[book];
+    return receipt ? watchdogMailLines(receipt) : mailStatus === null ? ['报警邮件状态暂未核对'] : [];
+  };
 
   useEffect(() => {
     if (!owner) return;
@@ -935,8 +971,11 @@ export function LiveExtrasSettings({
                 {cloudError ? '上次读取 · ' : ''}执行端上报 {fmtTime(follow?.watchdog?.lastBeatAt)} · 云端收到 {fmtTime(execCloud?.last_beat_at)} · {execOn?stateText[execCloud!.notified_state]:'等待有效心跳'}
               </p>
             )}
-            {execCloud?.last_mail_error && (
-              <p className="text-[10.5px] text-amber-600 dark:text-amber-400">上次报警邮件未发出：{execCloud.last_mail_error}</p>
+            {execCloud?.enabled && mailLines('live').map(line =>
+              <p key={line} className="break-all text-[10.5px] text-muted-foreground">{line}</p>
+            )}
+            {!mailStatus?.live && execCloud?.last_mail_error && (
+              <p className="text-[10.5px] text-amber-600 dark:text-amber-400">最近报警邮件未获确认 · {execCloud.last_mail_error}</p>
             )}
           </div>
 
@@ -990,8 +1029,11 @@ export function LiveExtrasSettings({
             {paperDog?.lastError && (
               <p className="text-[10.5px] text-amber-600 dark:text-amber-400">{paperDog.lastError}</p>
             )}
-            {paperDog?.cloud?.last_mail_error && (
-              <p className="text-[10.5px] text-amber-600 dark:text-amber-400">上次报警邮件未发出：{paperDog.cloud.last_mail_error}</p>
+            {paperDog?.cloud?.enabled && mailLines('paper').map(line =>
+              <p key={line} className="break-all text-[10.5px] text-muted-foreground">{line}</p>
+            )}
+            {!mailStatus?.paper && paperDog?.cloud?.last_mail_error && (
+              <p className="text-[10.5px] text-amber-600 dark:text-amber-400">最近报警邮件未获确认 · {paperDog.cloud.last_mail_error}</p>
             )}
           </div>
         </section>
