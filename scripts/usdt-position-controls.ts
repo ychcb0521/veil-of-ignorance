@@ -1,3 +1,4 @@
+import { usdtStopReceipts } from './usdt-stop-receipts.ts';
 import { followStopCoverage } from './usdt-stop-coverage.ts';
 import { decodePositions } from './usdt-position-reader.ts';
 import { definitelyRejected, formatQuantity, quantityUnits, UsdtApiError, usdtOrderId, type UsdtMarket, type UsdtRequest } from './usdt-exchange.ts';
@@ -99,8 +100,31 @@ function protectionRows(raw: unknown, position: UsdtMirrorPosition): Algo[] {
 export function createUsdtPositionControls(request: UsdtRequest, store: Store, owner: string,
   readMarket: (symbol: string) => Promise<UsdtMarket | undefined>, readCampaigns: ReturnType<typeof createUsdtCampaignReader>,
   invalidate: () => void, clock = Date.now, readBook?: (symbol: string, side: 'BUY' | 'SELL') => Promise<string>) {
+  const receipts = usdtStopReceipts(store);
+  request = receipts.observe(request);
   const rawOrders = (symbol: string) => request('GET', openAlgoPath, { symbol });
-  const risk = async (symbol: string) => decodePositions(await request('GET', riskPath, { symbol }));
+  const stopOrders = async (target:Pick<UsdtPositionTarget,'symbol'|'direction'|'positionSide'>) => {
+    const rows = await rawOrders(target.symbol);
+    if (!Array.isArray(rows)) return rows;
+    const matching=rows.filter(o=>o.symbol===target.symbol && o.positionSide===target.positionSide &&
+      o.side===closingSide(target) && ['STOP','STOP_MARKET'].includes(o.orderType));
+    receipts.assertCurrent(matching);
+    return matching;
+  };
+  const riskKey = (p:Pick<UsdtMirrorPosition,'symbol'|'positionSide'|'direction'>) => [p.symbol,p.positionSide,p.direction].join(':');
+  const latest = new Map<string,{revision:string;at:number}>();
+  const risk = async (symbol:string) => {
+    const positions = decodePositions(await request('GET',riskPath,{symbol}));
+    const observed = new Set<string>();
+    for (const p of positions) {
+      const key=riskKey(p), prior=latest.get(key), revision=usdtMirrorRevision(p);
+      observed.add(key);
+      if (prior && p.updatedAt<prior.at) throw Error('币安返回较早的仓位修订，暂停加仓');
+      if (prior?.revision!==revision) latest.set(key,{revision,at:p.updatedAt});
+    }
+    for (const key of latest.keys()) if (key.startsWith(symbol+':') && !observed.has(key)) latest.delete(key);
+    return positions;
+  };
   const activeCampaign = async (target: UsdtPositionTarget) => (await readCampaigns(Math.max(1, target.openedAt - 1000),
     [{ symbol: target.symbol, openedAt: target.openedAt }], target.symbol)).campaigns
     .find(row => usdtLiveCampaignId(row) === target.campaignId);
@@ -323,6 +347,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
           if (step.replacementId) {
             const replacement = row.steps.find(candidate => candidate.params.clientAlgoId === step.replacementId);
             const orders = await rawOrders(row.target.symbol);
+            if (Array.isArray(orders) && replacement) receipts.assertCurrent(orders.filter(o=>o.clientAlgoId===replacement.params.clientAlgoId));
             if (!Array.isArray(orders) || !replacement || !isDone(replacement) || !orders.some(order =>
               order.algoStatus === 'NEW' && protectionMatches(order, replacement))) {
               throw Error('币安未确认新保护单，未发送旧单撤销请求');
@@ -433,7 +458,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     onConfirmed?: (proof: StopProof) => void, verifyRevision?:()=>Promise<void>) {
     const clientAlgoId = usdtOrderId(owner, target.campaignId, id + 'sl');
     const check = async () => {
-      const orders = await rawOrders(target.symbol);
+      const orders = await stopOrders(target);
       if (!Array.isArray(orders)) throw Error('币安保护单状态暂不可读');
       const order = orders.find(order => order.clientAlgoId === clientAlgoId && numberId.test(String(order.algoId)) &&
         order.symbol === target.symbol && order.positionSide === target.positionSide && order.side === closingSide(target) &&
@@ -441,6 +466,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         order.workingType === workingType && Number(order.triggerPrice) === triggerPrice);
       if (order && order.actualOrderId && String(order.actualOrderId)!=='0') return false;
       if (order) await verifyRevision?.();
+      if (order) receipts.assertCurrent([order]);
       if (order) onConfirmed?.({at:clock(), algoId:String(order.algoId), clientAlgoId});
       return !!order;
     };
@@ -460,7 +486,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     const target = {symbol:actual.symbol, direction:actual.direction, positionSide:actual.positionSide,
       openedAt:actual.openedAt, campaignId:targetId, revision:usdtMirrorRevision(position)};
     const readOrders=async()=>{
-      const rows=await rawOrders(actual.symbol);
+      const rows=await stopOrders(actual);
       if(!Array.isArray(rows))throw Error('币安止损委托待核，暂停加仓');
       return rows;
     };
@@ -471,18 +497,18 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       const fresh=(await risk(actual.symbol)).find(p=>matchingLeg(p,actual));
       if(!fresh || usdtMirrorRevision(fresh)!==target.revision)throw Error('币安余仓已变化，止损覆盖待重新核实，暂停加仓');
     };
-    if(manual.full){await sameRevision();return 'covered' as const;}
+    if(manual.full){await sameRevision();receipts.assertCurrent(initial);return 'covered' as const;}
     // Several fixed-size stops can cover the target together. Keep every contributing
     // guard live; a pre-buy stop must not be retired on the strength of its own quantity.
-    if(!replacement && coverage.full && coverage.targetOrders>1){await sameRevision();return 'covered-retain' as const;}
+    if(!replacement && coverage.full && coverage.targetOrders>1){await sameRevision();receipts.assertCurrent(initial);return 'covered-retain' as const;}
     const covered = async () => {
       const rows = await readOrders();
       const summary = followStopCoverage(position,rows.filter(o=>o.orderType==='STOP_MARKET' && o.closePosition===true),triggerPrice,workingType);
-      if (summary.full) await sameRevision();
+      if (summary.full) {await sameRevision();receipts.assertCurrent(rows);}
       return summary.full;
     };
     const hasManualClosePositionStop = async () => {
-      const rows = await rawOrders(actual.symbol);
+      const rows = await stopOrders(actual);
       if (!Array.isArray(rows)) return false;
       return rows.some(order => order.symbol === actual.symbol && order.positionSide === actual.positionSide &&
         order.side === closingSide(target) && order.algoStatus === 'NEW' && !isSystemUsdtOrder(order.clientAlgoId) &&
@@ -501,10 +527,10 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     const activeProof = async (controlId: string, exactPrice: boolean) => {
       const item = owned(controlId);
       if (!item || item.step.retired) return false;
-      const orders = await rawOrders(target.symbol);
+      const orders = await stopOrders(target);
       if (!Array.isArray(orders)) throw Error('币安保护单状态暂不可读');
       followStopCoverage(position,orders,triggerPrice,workingType);
-      return orders.some(o => followStopCoverage(position,[o],triggerPrice,workingType).total===usdtPositionDecimal(actual.quantity) &&
+      return orders.find(o => followStopCoverage(position,[o],triggerPrice,workingType).total===usdtPositionDecimal(actual.quantity) &&
         protectionMatches(o,item.step) && (o.closePosition === true || usdtPositionDecimal(String(o.quantity)) === usdtPositionDecimal(actual.quantity)) &&
         (!exactPrice || o.workingType === workingType && Number(o.triggerPrice) === triggerPrice));
     };
@@ -517,11 +543,15 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       if (report.algoStatus === 'NEW') {
         assertSystemOrderMutable(step.params.clientAlgoId, '托管止损轮换');
         await freshTarget(target);
-        if (!await activeProof(proofId, true))
+        const witness=await activeProof(proofId,true);
+        if (!witness)
           throw Error('币安尚未确认新整仓止损，保留原保护');
         await sameRevision();
+        receipts.assertCurrent([witness]);
         const ack = await request('DELETE',algoPath,{clientAlgoId:step.params.clientAlgoId});
         if (ack?.clientAlgoId !== step.params.clientAlgoId || String(ack.code) !== '200') throw Error('原止损撤销回报待确认');
+        if (ack.algoId!=null && String(ack.algoId)!==String(report.algoId)) throw Error('原止损撤销回报身份不符');
+        if (numberId.test(String(report.algoId))) receipts.remember({symbol:target.symbol,algoId:String(report.algoId),clientAlgoId:step.params.clientAlgoId,status:'CANCELED'});
       } else if (!['CANCELED','EXPIRED','REJECTED','FINISHED'].includes(report.algoStatus)) throw Error('原止损正在触发，等待成交核对');
       step.retired = true;
       save(saved);
@@ -547,6 +577,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         }
         if (!followStopCoverage(position,[live],triggerPrice,workingType).full) return 'pending' as const;
         await sameRevision();
+        receipts.assertCurrent([live]);
         onConfirmed?.({at:clock(),algoId:String(live.algoId),clientAlgoId:String(live.clientAlgoId)});
         if (replacement) {
           for (const key of new Set([...replacement.previous, ...(replacement.bridge ? [replacement.bridge] : [])])) {
@@ -638,16 +669,26 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     return 'pending' as const;
   }
 
-  async function inspectFollowStop(actual:UsdtLiveCampaign,price:number,source:string,excluded:readonly string[]=[]){
+  async function inspectFollowStop(actual:UsdtLiveCampaign,price:number,source:string,excluded:readonly string[]=[]):
+    Promise<ReturnType<typeof followStopCoverage> & {revision:string;assertCurrent?:()=>void}> {
     const current=async()=>(await risk(actual.symbol)).find(p=>matchingLeg(p,actual));
     const before=await current();
     if(!before || usdtPositionDecimal(before.quantity)!==usdtPositionDecimal(actual.quantity))throw Error('币安余仓与成交待对齐，暂停加仓');
-    const raw=await rawOrders(actual.symbol);
+    const riskStamp=latest.get(riskKey(actual));
+    const raw=await stopOrders(actual);
     if(!Array.isArray(raw))throw Error('币安止损委托待核，暂停加仓');
     const summary=followStopCoverage(before,raw.filter(o=>!excluded.includes(o.clientAlgoId)),price,source);
     const after=await current();
     if(!after || usdtMirrorRevision(before)!==usdtMirrorRevision(after))throw Error('币安余仓已变化，止损覆盖待重新核实，暂停加仓');
-    return {...summary,revision:usdtMirrorRevision(after)};
+    // A terminal receipt can arrive while the final risk read or the request signature is pending.
+    const currentOrders = raw.filter(o => !excluded.includes(o.clientAlgoId) && o.positionSide===actual.positionSide &&
+      o.side===closingSide(actual) && ['STOP','STOP_MARKET'].includes(o.orderType));
+    const assertCurrent = () => {
+      if (riskStamp!==latest.get(riskKey(actual))) throw Error('币安余仓修订已变化，暂停加仓');
+      receipts.assertCurrent(currentOrders);
+    };
+    assertCurrent();
+    return {...summary,revision:usdtMirrorRevision(after),assertCurrent};
   }
 
   const protectionIds = (symbol: string, campaignId: string) => store.pendingPositionControls<Stored>().flatMap(row =>
@@ -704,6 +745,8 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       if (report.algoStatus !== 'NEW') throw Error('预挂保护单正在触发，等待币安终态');
       const canceled = await request('DELETE', algoPath, identity);
       if (canceled?.clientAlgoId !== guard.id || String(canceled.code) !== '200') throw Error('预挂保护单撤销待确认');
+      if (canceled.algoId!=null && String(canceled.algoId)!==String(report.algoId)) throw Error('预挂保护单撤销回报身份不符');
+      receipts.remember({symbol,algoId:String(report.algoId),clientAlgoId:guard.id,status:'CANCELED'});
     } else if (report.algoStatus !== 'NEW') throw Error('预挂保护单已失效，取消本次买入');
   }
   return { inspectFollowStop, entryGuard, execute, confirmFollowStop, guardFollowPosition, cleanup, beforeOpening, readDetails, protectionIds, hasPending: () => store.pendingPositionControls<Stored>().length > 0 };

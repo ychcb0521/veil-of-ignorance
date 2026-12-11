@@ -1643,7 +1643,7 @@ it('a tick requested while the executor is busy runs right after it finishes (li
   await vi.waitFor(()=>expect(v.market).toHaveBeenCalledWith('OTHERUSDT'));
 });
 
-async function followedAddition(changedBeforeBuy = false, inspectFollowStop?: NonNullable<Parameters<typeof createUsdtFollower>[10]>['inspectFollowStop']) {
+async function followedAddition(changedBeforeBuy = false, inspectFollowStop?: NonNullable<Parameters<typeof createUsdtFollower>[10]>['inspectFollowStop'], beforeAddDispatch?:()=>Promise<void>) {
   const at=Date.now(),v=exchange(),signal=campaign(at),store=makeStore(file());
   armedSignal(signal,at);
   const plan=signal.frozenMonitor!.admission.round.instantMonitor!.plan;
@@ -1671,8 +1671,21 @@ async function followedAddition(changedBeforeBuy = false, inspectFollowStop?: No
   v.check.mockImplementation(async(...args:unknown[])=>{steps.push('check '+(args[0] as {symbol:string}).symbol);return undefined;});
   v.market.mockImplementation(async(...args:unknown[])=>({...market,symbol:args[0] as string}));
   if (changedBeforeBuy) v.heldUnits.mockResolvedValueOnce(0);
+  const receivedAdds:string[]=[];
+  if (beforeAddDispatch) {
+    const transmit=v.order.getMockImplementation()!;
+    v.order.mockImplementation(async (...args)=>{
+      const [, ,order,send,check]=args;
+      if (send && order.role==='add') {
+        await beforeAddDispatch();
+        check?.();
+        receivedAdds.push(order.id);
+      }
+      return transmit(...args);
+    });
+  }
   await runner.tick(clock);
-  return {v,steps,row:store.readAll().find(row=>row.campaign.id===signal.id)!,decision};
+  return {v,steps,row:store.readAll().find(row=>row.campaign.id===signal.id)!,decision,receivedAdds};
 }
 
 it('adds to a followed position after one fill reconciliation, ahead of fresh openings (live-addition-fastlane-v1)',async()=>{
@@ -2665,4 +2678,18 @@ it.each(['full','partial','revision'] as const)('authorizes a new add only on la
   const {v,row}=await followedAddition(false,inspect);
   expect(inspect.mock.calls.some(call=>call[3]?.length)).toBe(true);
   expect(v.order.mock.calls.filter(([, ,order,send])=>send && order.role==='add'), row.status.issue).toHaveLength(state==='full'?1:0);
+});
+
+it('checks terminal evidence after signing and clears the unsent addition before retrying',async()=>{
+  const {usdtStopReceipts}=await import('../../../../scripts/usdt-stop-receipts');
+  const receipts=usdtStopReceipts(makeStore(file()));
+  const live={symbol,orderType:'STOP_MARKET',algoId:'701',clientAlgoId:'veil-test',algoStatus:'NEW'};
+  const request=receipts.observe(async()=>({...live,algoStatus:'CANCELED'}));
+  const {row,decision,receivedAdds}=await followedAddition(false,async actual=>({
+    full:true,revision:'r',quantity:actual.quantity,targetQuantity:actual.quantity,total:actual.quantity,
+    targetOrders:1,text:'已核实',assertCurrent:()=>receipts.assertCurrent([live])
+  }),async()=>{await request('GET','/fapi/v1/algoOrder',{algoId:live.algoId});});
+  expect(receivedAdds).toEqual([]);
+  expect(row.orders[decision.action.id]).toBeUndefined();
+  expect(row.status.issue).toContain('终态');
 });

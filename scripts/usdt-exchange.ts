@@ -82,7 +82,8 @@ export function formatQuantity(units: number, step: string) {
 }
 
 type Json = any;
-export class UnsentLossPause extends Error {}
+export class UnsentOrder extends Error {}
+export class UnsentLossPause extends UnsentOrder {}
 export type UsdtRequest = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, params?: Record<string, string>, beforeDispatch?:()=>void) => Promise<Json>;
 export function createUsdtRequest(credentials: { apiKey: string; secret: Buffer }, fetcher: typeof fetch = fetch, authorizeWrite?: () => void): UsdtRequest {
   const clocks = new Map<string, { offset: number; sampled: number }>();
@@ -312,7 +313,7 @@ export function createUsdtExchange(request: UsdtRequest, fetcher: typeof fetch =
             quantity: order.quantity, newClientOrderId: order.id, newOrderRespType: 'RESULT',
             ...(mode === 'one-way' && order.side === 'SELL' ? { reduceOnly: 'true' } : {}) },...(beforeDispatch?[beforeDispatch] as const:[]));
         } catch (error) {
-          if(error instanceof UnsentLossPause)throw error;
+          if(error instanceof UnsentOrder)throw error;
           // Any definite rejection ends this order now. Otherwise an unlisted code (e.g. -2027, -4131) left it
           // "unsettled" forever, because Binance can never return an order it did not accept.
           if (error instanceof UsdtApiError && ([-1013, -1021, -1102, -1111, -2014, -2015, -2018, -2019, -2022, -4164].includes(error.code ?? 0)

@@ -1,3 +1,4 @@
+import { usdtStopReceipts } from './usdt-stop-receipts.ts';
 import { PAPER_EXIT_FOLLOW, PAPER_LIVE_CONSISTENCY, paperFollowId } from '../src/lib/fish/paperLiveConsistency.ts';
 import { MANUAL_EXCHANGE_STOP_PRIORITY_VERSION } from '../src/lib/fish/usdtManualExchangeOrders.ts';
 import { createSimulatedExitAudit } from './simulated-exit-audit';
@@ -174,6 +175,7 @@ export function serveUsdtFollower({
     if (!actual) throw Error('币安未返回这一笔仓位的完整成交');
     return actual;
   } : undefined;
+  if (positionRequest) positionRequest=usdtStopReceipts(store).observe(positionRequest);
   const controls = positionRequest && positionReader && campaignReader ?
     createUsdtPositionControls(positionRequest, store, owner, exchange.market, campaignReader, positionReader.invalidate, managedClock, exchange.book) : undefined;
   const loss=campaignReader && managedClock ? createLossService(store,campaignReader,exchange.market,managedClock,
@@ -455,7 +457,8 @@ async function main() {
   if (config.account !== createHash('sha256').update(verified.id).digest('hex')) throw Error('本机配对账户不符');
   const unlock = lockUsdtDirectory(directory);
   const store = openUsdtFollowStore(join(directory, 'usdt-follow.sqlite'), verified.id, config.owner);
-  const handoff = createUsdtHandoffService(store, verified.id, config.owner, usdtRuntime(), exchange, request);
+  const observed=usdtStopReceipts(store).observe(request);
+  const handoff = createUsdtHandoffService(store, verified.id, config.owner, usdtRuntime(), exchange, observed);
   authorizeWrite = handoff.assertWritable;
   process.once('exit', () => { try { store.close(); } finally { unlock(); credentials.secret.fill(0); } });
   const clockStart = performance.now();
@@ -465,8 +468,8 @@ async function main() {
   const clockMidpoint = (clockStart + performance.now()) / 2;
   const managedClock = () => Math.round(serverTime + performance.now() - clockMidpoint);
   const server = serveUsdtFollower({ owner: config.owner, token: config.token, exchange, store, mode: verified.mode, managedClock,
-    startedAt: Date.now(), positionReader: createUsdtPositionReader(request, managedClock), campaignReader: createUsdtCampaignReader(request, managedClock, store.campaignControlSteps),
-    positionRequest: request, handoff,
+    startedAt: Date.now(), positionReader: createUsdtPositionReader(observed, managedClock), campaignReader: createUsdtCampaignReader(observed, managedClock, store.campaignControlSteps),
+    positionRequest: observed, handoff,
     statusFile: join(directory, 'usdt-follow-status.json') });
   server.once('listening', () => console.log('本机接口已就绪；以交接状态及本次账户对账结果决定是否允许执行。'));
   for (const signal of ['SIGINT','SIGTERM'] as const) process.once(signal, () => {

@@ -9,7 +9,7 @@ import { sizeFeeMirror } from './usdt-fee-mirror.ts';
 import { wantsFeeMirror, feeMirrorDrawdown, liveFreeStaticDrawdown, nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
 import type { createUsdtPositionControls } from './usdt-position-controls.ts';
 import { LOSS_PAUSE_SKIP } from '../src/lib/fish/liveLossPause.ts';
-import { UnsentLossPause, openingLookup, pendingOpening, UnresolvedFlatOpening, UsdtApiError, usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
+import { UnsentOrder, UnsentLossPause, openingLookup, pendingOpening, UnresolvedFlatOpening, UsdtApiError, usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
 import { openUsdtFollowStore, type UsdtCampaignLedger, type UsdtEntryGuard, type UsdtOrder } from './usdt-follow-store.ts';
 import type { UsdtFollowAction, UsdtFollowCampaign } from '../src/lib/fish/usdtFollow.ts';
 import { BINANCE_MANUAL_MONITOR_VERSION, MANAGED_MINUTE, binanceManualId, initialBinanceManualCheckpoint, type BinanceManualAnchor, type BinanceManualDecision, type BinanceManualPosition } from '../src/lib/fish/binanceManualMonitor.ts';
@@ -1720,6 +1720,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         linked && row.managed?.pending?.kind==='close' && row.managed.pending.reason.includes('自由静态'))order.lossExitBasis='unverified';
     }
     if (action.action === 'add' || action.action === 'mirror' || key === 'mirror') order.role = action.action === 'add' ? 'add' : 'mirror';
+    let verifyAddCoverage:(()=>void)|undefined;
     if (side === 'BUY' && nativeProtection !== undefined) {
       const plan = row.managed?.monitor.plan ?? campaign.frozenMonitor?.admission.round.instantMonitor?.plan;
       const tick = market.priceTick;
@@ -1780,18 +1781,28 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
           const actual = stepRead?.actual;
           if (!actual || !stop?.price || !stop.workingType || !stop.confirmed?.revision)
             throw Error('当前余仓的正式止损待核，暂停加仓');
+          const {id,price,workingType,phase}=stop;
+          const revision=stop.confirmed.revision;
           const proof = await nativeProtection.inspectFollowStop(actual.activeSegment ?? actual,
-            stop.price, stop.workingType, guards.map(g => g.id));
-          if (!proof.full || proof.revision !== stop.confirmed.revision)
-            throw Error(proof.text+'，余仓保护需重新核对，暂停加仓');
+            price,workingType,guards.map(g => g.id)).catch(error => {
+              throw new UnsentOrder(error instanceof Error ? error.message : '止损回报待核，暂停加仓');
+            });
+          if (!proof.full || proof.revision !== revision)
+            throw new UnsentOrder(proof.text+'，余仓保护需重新核对，暂停加仓');
+          verifyAddCoverage=()=>{
+            if (row.nativeStop!==stop || stop.exitAt || stop.id!==id || stop.price!==price ||
+                stop.phase!==phase || stop.workingType!==workingType || stop.confirmed?.revision!==revision)
+              throw Error('正式止损目标已变化，等待重新核验，暂停加仓');
+            proof.assertCurrent?.();
+          };
         }
         confirmOpening();
       } catch (error) {
         const rejected = guards.some(guard => guard.state === 'retired');
         const reason = error instanceof Error ? error.message : '交易所未确认';
-        row.status.issue = `${action.action === 'add' ? '加仓' : '首仓'}预挂止损${rejected ? '被拒' : '未确认'}，未提交买单。${reason}`;
+        row.status.issue = error instanceof UnsentOrder ? reason : `${action.action === 'add' ? '加仓' : '首仓'}预挂止损${rejected ? '被拒' : '未确认'}，未提交买单。${reason}`;
         write(row);
-        await retireGuards(row);
+        await retireGuards(row,error instanceof UnsentOrder ? key : undefined);
         if (rejected) { row.status.state = action.action === 'open' ? 'ignored' : balance(row).held ? 'tracking' : 'closed'; return write(row); }
         throw Error(row.status.issue);
       }
@@ -1807,6 +1818,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
     const permit=action.action==='open' && campaign.liveEntry ? await prepareLoss?.() : undefined;
     const checkDispatch=()=>{
+      try {verifyAddCoverage?.();} catch (error) {throw new UnsentOrder(error instanceof Error?error.message:'止损回报已变化，暂停加仓');}
       checkLoss();
       if(permit && (!permit() || !maySendBuy()))throw new UnsentLossPause('首仓条件有更新，重新核对后再提交');
     };
@@ -1818,10 +1830,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       row.status.state = 'waiting';
       row.status.issue = unsettledBuyId ? unsettledBuyIssue : undefined;
       write(row); // Durable before POST. An ambiguous POST is only ever queried by this same ID.
-      report=await exchange.order(market,mode,order,true,...(action.action==='open' && lossGate?[checkDispatch] as const:[]));
+      report=await exchange.order(market,mode,order,true,...(verifyAddCoverage || action.action==='open' && lossGate?[checkDispatch] as const:[]));
     }
     catch(e){
-      if(!(e instanceof UnsentLossPause))throw e;
+      if(!(e instanceof UnsentOrder))throw e;
       delete row.orders[key];row.status.state=e.message===LOSS_PAUSE_SKIP?'ignored':'waiting';row.status.issue=e.message;
       if(e.message===LOSS_PAUSE_SKIP)row.status.lossPauseSource=campaign.frozenMonitor?.admission.record?.sample?.source;
       write(row);
