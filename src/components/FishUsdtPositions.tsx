@@ -3,7 +3,7 @@ import { paperLiveDiverged, paperLiveSummary } from '@/lib/fish/paperLiveConsist
 import { useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { PositionChartOpenerContext } from '@/contexts/PositionChartOpenerContext';
 import {useQualityTemplateNames} from '@/contexts/QualityTemplateNamesContext';
-import { ArrowDown, ArrowUp, ArrowUpDown, CandlestickChart, ChartNetwork, ChevronDown, ChevronRight, RefreshCw, Wallet } from 'lucide-react';
+import { ArrowDown, ArrowUp, CandlestickChart, ChartNetwork, ChevronDown, ChevronRight, RefreshCw, Wallet } from 'lucide-react';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import type { useUsdtLiveTrading } from '@/hooks/useUsdtLiveTrading';
 import { manualPositionAnchor, type useBinanceManualMonitor } from '@/hooks/useBinanceManualMonitor';
@@ -89,7 +89,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
             className={'inline-flex items-center gap-0.5 whitespace-nowrap rounded hover:text-foreground focus-visible:outline focus-visible:outline-1 ' + (active ? 'text-foreground' : '')}
             onClick={() => setSort(current => current.key === column.key ? { key: column.key, dir: current.dir === 'desc' ? 'asc' : 'desc' } : { key: column.key, dir: column.key === 'symbol' || column.key === 'algorithm' ? 'asc' : 'desc' })}>
             {column.label}
-            {active ? sort.dir === 'asc' ? <ArrowUp aria-hidden className="h-3 w-3"/> : <ArrowDown aria-hidden className="h-3 w-3"/> : <ArrowUpDown aria-hidden className="h-3 w-3 opacity-40"/>}
+            {active && (sort.dir === 'asc' ? <ArrowUp aria-hidden className="h-3 w-3"/> : <ArrowDown aria-hidden className="h-3 w-3"/>)}
           </button>
         </span>;
       })}

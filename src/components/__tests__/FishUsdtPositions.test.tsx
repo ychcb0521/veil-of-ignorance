@@ -198,7 +198,9 @@ it('lists live positions under one sortable header with two-decimal notional and
   expect(screen.getByRole('columnheader', { name: '开仓' })).toHaveAttribute('aria-sort', 'ascending');
   expect(order()).toEqual(['MMTUSDT', 'MORPHOUSDT', 'PONSUSDT']);
   const header = (name: string) => screen.getByRole('button', { name });
+  expect(screen.getAllByRole('columnheader').filter(cell => cell.querySelector('svg'))).toEqual([header('开仓').parentElement]);
   fireEvent.click(header('浮动盈亏'));
+  expect(screen.getAllByRole('columnheader').filter(cell => cell.querySelector('svg'))).toEqual([header('浮动盈亏').parentElement]);
   expect(screen.getByRole('columnheader', { name: '浮动盈亏' })).toHaveAttribute('aria-sort', 'descending');
   expect(order()).toEqual(['MMTUSDT', 'MORPHOUSDT', 'PONSUSDT']);
   fireEvent.click(header('浮动盈亏'));
