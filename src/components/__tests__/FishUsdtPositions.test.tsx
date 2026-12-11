@@ -30,9 +30,15 @@ it('shows floating P&L separately and labels only ledger-confirmed Binance mirro
   const exit = {actionId:'mirror:2',orderId:'101',side:'SELL',fills:[
     {...receipt,id:'11',realized:2.5},{...receipt,id:'13',realized:10}
   ]} as const;
-  const status = {market:position.symbol,executions:[entry,exit]};
-  const rows = (statuses:unknown[]) => <UsdtPositionRows live={live as never} followStatuses={statuses as never}/>;
+  const status = {id:'capture-1',market:position.symbol,executions:[entry,exit]};
+  const rows = (statuses:unknown[]) => <UsdtPositionRows live={live as never} followStatuses={statuses as never} openingAlgorithms={new Map([['capture-1','ADX · BSS']])}/>;
   const view = render(rows([status]));
+  expect(screen.getByText(position.symbol).closest('summary')!.querySelector('summary > span')!.children[1]).toHaveTextContent('ADX · BSS');
+  view.rerender(rows([{...status,executions:[{...entry,orderId:'999'}]}]));
+  expect(screen.getByTitle('暂无可核实的首仓捕捞算法')).toHaveTextContent('—');
+  view.rerender(rows([]));
+  expect(screen.getByTitle('暂无可核实的首仓捕捞算法')).toHaveTextContent('—');
+  view.rerender(rows([status]));
   expect(screen.getByText(/^余仓浮动盈亏/)).toHaveTextContent('+0.01 USDT');
   expect(screen.getByText('镜像减仓已实现 +2.5 USDT（手续费前）')).toBeInTheDocument();
   expect(screen.getByTitle('镜像减仓已成交')).toHaveTextContent('已镜像');
@@ -183,7 +189,7 @@ it('lists live positions under one sortable header with two-decimal notional and
   fireEvent.click(screen.getByRole('button', { name: '开仓' }));
   const order = () => screen.getAllByText(/^(MMT|MORPHO|PONS)USDT$/).map(node => node.textContent);
   expect(screen.getAllByRole('columnheader').map(cell => cell.textContent))
-    .toEqual(['合约', '名义仓位', '杠杆', '浮动盈亏', '镜像', '加仓', '几何仓位 M', '盈亏比 b', '开仓', '盘面', '战役']);
+    .toEqual(['合约', '算法类型', '名义仓位', '杠杆', '浮动盈亏', '镜像', '加仓', '几何仓位 M', '盈亏比 b', '开仓', '盘面', '战役']);
   expect(screen.getByText('+12.39')).toBeVisible();
   expect(screen.getByText('-4.35')).toBeVisible();
   expect(screen.getByTitle('名义仓位 601.92 USDT')).toHaveTextContent('601.92');

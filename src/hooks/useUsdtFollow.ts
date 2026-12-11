@@ -22,6 +22,7 @@ import { guardPageReload, pageWorkFinished } from '@/lib/pageRecovery';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FishCdaTracking } from './useFishCdaTracking';
 import { readFishPreferences, writeFishPreference } from '@/lib/fish/fishPreferencesDb';
+import { fishCaughtBy } from '@/lib/fish/records';
 import { currentUsdtFollowCampaign, usdtFollowCampaigns, type UsdtFollowStatus } from '@/lib/fish/usdtFollow';
 import { liveEntryVersionOf } from '@/lib/fish/usdtLiveEntryV2';
 import { liveEntryDeadline, liveEntryOpen, liveEntryRule, liveEntryRuleOf, USDT_EXECUTION_PATH, USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
@@ -89,6 +90,16 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
   const token = pairing.owner === owner ? pairing.token : undefined;
   const campaigns = useMemo(() => token ? usdtFollowCampaigns(tracking) : [],
     [token, tracking.admitted, tracking.localSales, tracking.alerts, tracking.monitorResults, tracking.mirrorFills, tracking.manualPositions]);
+  const openingAlgorithms = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const campaign of campaigns) {
+      const source = campaign.frozenMonitor?.admission.record.sample.source;
+      if (!source?.fish) continue;
+      const label = fishCaughtBy(source).join(' · ');
+      if (label) labels.set(campaign.id, label);
+    }
+    return labels;
+  }, [campaigns]);
   const latest = useRef(campaigns);
   latest.current = campaigns;
   const wake = useRef<() => void>();
@@ -485,6 +496,6 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     return rows;
   }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing, data.handoff?.authorized]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
-  return { ...data, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, configureWatchdog, configureTakeover, configureBreaker, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
+  return { ...data, openingAlgorithms, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, configureWatchdog, configureTakeover, configureBreaker, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, selectManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }

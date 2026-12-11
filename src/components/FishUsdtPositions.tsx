@@ -25,7 +25,8 @@ const money2 = (amount: number) => Number.isFinite(amount) ? (Math.abs(amount) <
 const signedMoney2 = (amount: number) => (Number.isFinite(amount) && amount >= 0.005 ? '+' : '') + money2(amount);
 // 【用户要求】2026-12-07 持仓列表改成表头在上、各列竖向对齐，表头可点击排序。
 const POSITION_COLUMNS = [
-  { key: 'symbol', label: '合约' }, { key: 'notional', label: '名义仓位', title: '币安持仓数量 × 当前标记价' },
+  { key: 'symbol', label: '合约' }, { key: 'algorithm', label: '算法类型', title: '首仓捕获时命中的捕捞算法' },
+  { key: 'notional', label: '名义仓位', title: '币安持仓数量 × 当前标记价' },
   // 【用户要求】2026-12-07 币安实盘持仓还要显示杠杆倍数。
   { key: 'leverage', label: '杠杆', title: '币安实盘杠杆倍数（名义仓位 ÷ 起始保证金）' },
   { key: 'pnl', label: '浮动盈亏', title: '余仓浮动盈亏（币安标记价，手续费前）' }, { key: 'mirror', label: '镜像' },
@@ -36,7 +37,7 @@ const POSITION_COLUMNS = [
 type PositionSortKey = typeof POSITION_COLUMNS[number]['key'];
 type PositionSort = { key: PositionSortKey; dir: 'asc' | 'desc' };
 // 【用户要求】2026-12-07 表格左对齐、紧凑：列宽按内容定，不拉满整行。
-const POSITION_GRID = 'grid w-max grid-cols-[9.5rem_4.5rem_3rem_4.5rem_3.5rem_3rem_5rem_4rem_6rem_2.5rem_2.5rem] items-center gap-x-4';
+const POSITION_GRID = 'grid w-max grid-cols-[9.5rem_7rem_4.5rem_3rem_4.5rem_3.5rem_3rem_5rem_4rem_6rem_2.5rem_2.5rem] items-center gap-x-4';
 function comparePositionValues(a: string | number | undefined, b: string | number | undefined, dir: PositionSort['dir']) {
   // 空值（核对中、未核验）不论升降序都排在最后。
   if (a === undefined || b === undefined) return a === b ? 0 : a === undefined ? 1 : -1;
@@ -46,10 +47,11 @@ function comparePositionValues(a: string | number | undefined, b: string | numbe
 type Follow = ReturnType<typeof useUsdtFollow>;
 type Live = ReturnType<typeof useUsdtLiveTrading> & { management?: ReturnType<typeof useBinanceManualMonitor> };
 
-export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? [], monitorTemplates, followStatuses = []}:{
+export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? [], monitorTemplates, openingAlgorithms, followStatuses = []}:{
   live: Live;
   positions?: readonly UsdtMirrorPosition[];
   monitorTemplates?: readonly InstantMonitorPlanChoice[];
+  openingAlgorithms?: ReadonlyMap<string, string>;
   followStatuses?: readonly UsdtFollowStatus[];
 }) {
   const { snapshot, issue, histories } = live;
@@ -80,7 +82,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
         return <span key={column.key} role="columnheader" className={column.key === 'symbol' ? 'pl-[18px]' : undefined} aria-sort={active ? sort.dir === 'asc' ? 'ascending' : 'descending' : 'none'}>
           <button type="button" title={'title' in column ? column.title : undefined}
             className={'inline-flex items-center gap-0.5 rounded px-0.5 hover:text-foreground focus-visible:outline focus-visible:outline-1 ' + (active ? 'text-foreground' : '')}
-            onClick={() => setSort(current => current.key === column.key ? { key: column.key, dir: current.dir === 'desc' ? 'asc' : 'desc' } : { key: column.key, dir: column.key === 'symbol' ? 'asc' : 'desc' })}>
+            onClick={() => setSort(current => current.key === column.key ? { key: column.key, dir: current.dir === 'desc' ? 'asc' : 'desc' } : { key: column.key, dir: column.key === 'symbol' || column.key === 'algorithm' ? 'asc' : 'desc' })}>
             {column.label}
             {active ? sort.dir === 'asc' ? <ArrowUp aria-hidden className="h-3 w-3"/> : <ArrowDown aria-hidden className="h-3 w-3"/> : <ArrowUpDown aria-hidden className="h-3 w-3 opacity-40"/>}
           </button>
@@ -99,6 +101,8 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
       const update = live.management?.switchMonitor;
       const updateFollow = live.management?.switchFollow;
       const linked = opening && position.direction === 'long' ? findUsdtCampaignFollow({ symbol: position.symbol, fills: [opening] }, followStatuses) : undefined;
+      const algorithm = linked && opening?.action === 'open' && evidence?.openedAt === opening.at
+        ? openingAlgorithms?.get(linked.id) : undefined;
       const followed = linked?.followMonitorTemplateId ? linked : undefined;
       const manualId = opening && usdtLiveCampaignId({ ...position, fills: [opening] });
       const mirrorFills = confirmedUsdtPositionMirrorFills(evidence, linked ?? managed?.status ?? followStatuses.find(status => status.id === manualId));
@@ -146,7 +150,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
       }) : undefined;
       const manualTps = manualProtections.filter(o => o.kind === 'tp');
       const values: Record<PositionSortKey, string | number | undefined> = {
-        symbol: position.symbol, notional: Number.isFinite(notional) ? notional : undefined, leverage, pnl: Number.isFinite(pnl) ? pnl : undefined,
+        symbol: position.symbol, algorithm, notional: Number.isFinite(notional) ? notional : undefined, leverage, pnl: Number.isFinite(pnl) ? pnl : undefined,
         mirror: mirrorFills.size ? 1 : 0, adds: summary?.addCount, geometric: summary?.geometric ?? undefined, payoff: summary?.payoffRatio ?? undefined,
         openedAt: evidence?.openedAt,
       };
@@ -161,6 +165,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
               {stopPriority?.winner === 'manual' && <span className="rounded bg-amber-500/15 px-1 text-[9px] font-medium text-amber-700 dark:text-amber-300" title="币安手动止损紧于系统模板止损，手动优先生效">手动优先</span>}
               {managed?.status.state === 'blocked' && !followed && <span className="text-destructive/80" title="托管待核对">待核对</span>}
             </span>
+            <Cell title={algorithm ?? '暂无可核实的首仓捕捞算法'}>{algorithm ?? '—'}</Cell>
             <Cell title={'名义仓位 ' + money2(notional) + ' ' + asset}>{money2(notional)}</Cell>
             <Cell title={leverage ? '杠杆 ' + leverage + ' 倍' : '币安未返回保证金，暂无法确定杠杆'}>{leverage ? leverage + 'x' : '—'}</Cell>
             <Cell title="余仓浮动盈亏（币安标记价，手续费前）">
@@ -283,7 +288,7 @@ export function FishUsdtPositions({follow,live,monitorTemplates}:{follow:Follow;
     <div id={id} hidden={!open}>
       {open && (follow.connected && follow.positionMirror === 1 && live ?
         <>
-          <UsdtPositionRows live={live} monitorTemplates={monitorTemplates} followStatuses={follow.statuses}/>
+          <UsdtPositionRows live={live} monitorTemplates={monitorTemplates} followStatuses={follow.statuses} openingAlgorithms={follow.openingAlgorithms}/>
           {!follow.campaignMirror && <p className="px-2 pb-1 text-[10px] text-muted-foreground">更新本机执行端后可同步实盘战役。</p>}
           {follow.accountBreaker?.tripped && <p role="status" className="px-2 pb-1 text-[11px] text-destructive">账户已熔断（{follow.accountBreaker.tripped.reason}），请在「条件设置 → 实盘附加」解除。</p>}
           {follow.exitTakeover?.active && <p role="status" className="px-2 pb-1 text-[11px] text-amber-600 dark:text-amber-400">执行端正在接管退出判定，可在「条件设置 → 实盘附加」查看详情。</p>}
