@@ -490,7 +490,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
   // a changed native-stop control ID must not give the handoff another time window.
   type Handoff = {
     startedAt:number; nextAttemptAt:number; attempts:number; target:number; revision:string;
-    attemptId?:string; guards:Record<string,string>; completed?:boolean; immediateExit?:true;
+    attemptId?:string; guards:Record<string,string>; pendingSellIds?:string[]; completed?:boolean; immediateExit?:true;
   };
   const handoffKey = (actual:UsdtLiveCampaign) => 'mark-stop-handoff-v1:'+usdtLiveCampaignId(actual);
   const handoffLimit = 60_000;
@@ -535,8 +535,37 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       if (!p || usdtPositionDecimal(p.quantity)!==usdtPositionDecimal(quantity)) throw fail();
       return usdtMirrorRevision(p);
     };
+    const sameExitLeg=(o:Record<string,any>)=>o?.symbol===actual.symbol && o.positionSide===actual.positionSide && o.side===closingSide(actual);
+    const rememberSell=(o:Record<string,any>)=>{
+      const id=String(o.orderId);
+      if (numberId.test(id) && !state.pendingSellIds?.includes(id)) {
+        (state.pendingSellIds??=[]).push(id);
+        store.setLocal(key,state);
+      }
+    };
+    const awaitChild=(o:Record<string,any>)=>{
+      if (!['FILLED','EXPIRED','CANCELED','REJECTED','EXPIRED_IN_MATCH'].includes(o.status)) {
+        rememberSell(o);
+        throw fail();
+      }
+      const filled=actual.fills.filter(f=>String(f.orderId)===String(o.orderId) && f.side===o.side)
+        .reduce((sum,f)=>sum.plus(f.quantity),new Decimal(0));
+      if (!filled.eq(usdtPositionDecimal(String(o.executedQty)))) {rememberSell(o);throw fail();}
+    };
     let baseline:string|undefined;
     const failOnChange=receipts.observations.begin(actual,{
+      ordinary(raw) {
+        if (!Array.isArray(raw)) throw fail();
+        const selling=raw.filter(sameExitLeg);
+        for (const order of selling) rememberSell(order);
+        if (selling.length) throw fail();
+      },
+      child(raw) {
+        if (!raw || typeof raw!=='object') throw fail();
+        const order=raw as Record<string,any>;
+        if (sameExitLeg(order) && (state.pendingSellIds?.includes(String(order.orderId)) ||
+          !order.time || Number(order.time)>=actual.openedAt)) awaitChild(order);
+      },
       risk(raw) {
         if (!Array.isArray(raw)) throw fail();
         const pos=decodePositions(raw).find(p=>matchingLeg(p,actual));
@@ -574,6 +603,11 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     const open=await request('GET','/fapi/v1/openOrders',{symbol:actual.symbol});
     if (!Array.isArray(open) || open.some(o=>o.symbol===actual.symbol && o.positionSide===actual.positionSide &&
       o.side===closingSide(actual))) throw fail();
+    for (const orderId of state.pendingSellIds ?? []) {
+      const child=await request('GET',orderPath,{symbol:actual.symbol,orderId});
+      if (!child || !sameExitLeg(child) || String(child.orderId)!==orderId) throw fail();
+      awaitChild(child);
+    }
     for (const [algoId,clientAlgoId] of Object.entries(state.guards)) {
       const parent=await request('GET',algoPath,{algoId});
       if (!parent || String(parent.algoId)!==algoId || parent.clientAlgoId!==clientAlgoId ||

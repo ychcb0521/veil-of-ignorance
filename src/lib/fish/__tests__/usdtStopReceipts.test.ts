@@ -201,3 +201,27 @@ it('compares position-panel revisions without letting earlier cached details inv
     expect((await v.inspect()).full).toBe(true);
   } finally {v.store.close();}
 });
+
+
+it('fences exits while a new ordinary list or single order read is pending and retains a conflicting result', async () => {
+  const {createStopObservations}=await import('../../../../scripts/usdt-stop-observations');
+  const observations=createStopObservations();
+  const leg={symbol:'XPLUSDT',positionSide:'LONG',direction:'long'};
+  const check=observations.begin(leg,{risk(){},orders(){},position(){},child(){},
+    ordinary(rows){if(!(Array.isArray(rows) && rows.length===0))throw Error('open sale');}});
+  observations.start('/fapi/v3/positionRisk',leg.symbol)!([]);
+  observations.start('/fapi/v1/openAlgoOrders',leg.symbol)!([]);
+  observations.start('/fapi/v1/openOrders',leg.symbol)!([]);
+  expect(check).not.toThrow();
+  for(const path of ['/fapi/v1/order','/fapi/v1/algoOrder']){
+    const finish=observations.start(path,leg.symbol)!;
+    expect(check).toThrow();
+    finish({});expect(check).not.toThrow();
+  }
+  const sameAccount=observations.start('/fapi/v1/openOrders')!;
+  expect(check).toThrow();
+  sameAccount([{symbol:leg.symbol,side:'SELL'}]);
+  expect(check).toThrow('open sale');
+  observations.start('/fapi/v1/openOrders',leg.symbol)!([]);
+  expect(check).toThrow('open sale');
+});
