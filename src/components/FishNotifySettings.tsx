@@ -28,11 +28,11 @@ export function FishNotifySettings({ notify, algorithms = [] }: { notify: FishNo
     notify.update({ ...config, emails }); setDraft(''); setHint('');
   };
   return <div className="space-y-2 rounded-lg bg-muted/30 px-3 py-2.5 text-[11px]" data-testid="fish-notify" aria-label="邮件提醒设置">
-    {notify.screening && <><FishTradeMailSettings/>{notify.tradeMailIssue&&<p role="alert">成交通知待重试 · {notify.tradeMailIssue}</p>}</>}
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <label className="flex items-center gap-1.5 font-medium"><FishCheck aria-label={notify.screening ? '已入选发到邮箱' : '新鱼发到邮箱'} checked={config.enabled} onChange={e => notify.update({ ...config, enabled: e.target.checked })} />{notify.screening ? '已入选发到邮箱' : '新鱼发到邮箱'}</label>
-      <span className="text-[10.5px] text-muted-foreground">{notify.screening ? '新鱼自动进入动态筛选，入选后发送邮件。' : '每轮捕捞结束（手动或自动）按已保存的来源筛选；和上一封比有变化才发，多出来的标「新」'}</span>
-    </div>
+    {notify.screening && <><FishTradeMailSettings screeningNotify={notify}/>{notify.tradeMailIssue&&<p role="alert">成交通知待重试 · {notify.tradeMailIssue}</p>}</>}
+    {!notify.screening && <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <label className="flex items-center gap-1.5 font-medium"><FishCheck aria-label="新鱼发到邮箱" checked={config.enabled} onChange={e => notify.update({ ...config, enabled: e.target.checked })} />新鱼发到邮箱</label>
+      <span className="text-[10.5px] text-muted-foreground">每轮捕捞结束（手动或自动）按已保存的来源筛选；和上一封比有变化才发，多出来的标「新」</span>
+    </div>}
     {!notify.screening && <details className="rounded-md bg-background/40 px-2.5 py-2" data-testid="fish-notify-sources">
       <summary className="cursor-pointer list-none text-[10.5px] text-muted-foreground hover:text-foreground">来源算法 · <span className="text-foreground/75">{fishEmailSourceLabel(config)}</span></summary>
       <div className="mt-2 space-y-2">
@@ -46,12 +46,12 @@ export function FishNotifySettings({ notify, algorithms = [] }: { notify: FishNo
         {!sources.length && <p role="status" className="text-[10.5px] text-amber-700 dark:text-amber-400">尚未选择来源，自动提醒暂停发送。</p>}
       </div>
     </details>}
-    <div className="flex flex-wrap items-center gap-1.5">
+    {!notify.screening && <div className="flex flex-wrap items-center gap-1.5">
       {config.emails.map(e => <span key={e} className="inline-flex h-6 items-center gap-1 rounded-md bg-background pl-2 pr-1 font-mono text-[10.5px]">{e}<button type="button" aria-label={`删除 ${e}`} className="rounded p-0.5 text-muted-foreground/60 hover:bg-muted hover:text-foreground" onClick={() => notify.update({ ...config, emails: config.emails.filter(x => x !== e) })}><X className="h-3 w-3" /></button></span>)}
       <input aria-label="添加收件邮箱" placeholder={config.emails.length ? '再加一个邮箱…' : '收件邮箱，如 me@qq.com'} value={draft} onChange={e => { setDraft(e.target.value); setHint(''); }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} className={`${field} w-48 font-mono`} />
       <button type="button" onClick={add} disabled={!draft.trim()} className="h-7 rounded-md border border-border/70 bg-background px-2.5 hover:bg-muted disabled:opacity-40">添加</button>
       {hint && <span className="text-destructive/80" role="alert">{hint}</span>}
-    </div>
+    </div>}
     <label className="flex items-center gap-1.5 text-[10.5px]">
       <FishCheck aria-label="用本站服务器发信" checked={server} onChange={e => notify.update({ ...config, transport: e.target.checked ? FISH_MAIL_SERVER : undefined })}/>
       用本站服务器发信（Resend）
