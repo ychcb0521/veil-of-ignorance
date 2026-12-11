@@ -21,7 +21,7 @@ import { createUsdtFollower } from './usdt-follow-engine.ts';
 import { createExecutorWatchdog, validWatchdogConfig, WATCHDOG_BEAT_MS, type WatchdogConfig } from './usdt-watchdog.ts';
 import { createExitTakeover } from './usdt-exit-takeover.ts';
 import { createAccountBreaker, type AccountBreakerConfig, type AccountBreakerState } from './usdt-account-breaker.ts';
-import { BUILD_STAMP } from '../src/lib/buildStamp.ts';
+import { BUILD_STAMP } from './usdt-executor-build.ts';
 import type { UsdtFollowCampaign } from '../src/lib/fish/usdtFollow.ts';
 import { binanceManualId, type BinanceManualAnchor, type BinanceManualDecision } from '../src/lib/fish/binanceManualMonitor.ts';
 import type { InstantMonitorSettings } from '../src/lib/fish/instantMonitorSettings.ts';
@@ -165,9 +165,10 @@ export function serveUsdtFollower({
   allowedOrigin?: string | readonly string[]; port?: number; statusFile?: string;
   handoff?: ReturnType<typeof createUsdtHandoffService>;
 }) {
-  const readManaged = campaignReader && managedClock ? async (anchor: BinanceManualAnchor) => {
+  const readManaged = campaignReader && managedClock ? async (anchor: BinanceManualAnchor, requireComplete=false) => {
     const from = Math.max(1, anchor.openedAt - 1000);
     const result = await campaignReader(from, [{ symbol: anchor.symbol, openedAt: anchor.openedAt }], anchor.symbol);
+    if(requireComplete && result.incomplete) throw Error('币安逐笔成交历史不完整，暂缓席位核对');
     const actual = result.campaigns.find(campaign => matchesManualAnchor(anchor, campaign));
     if (!actual) throw Error('币安未返回这一笔仓位的完整成交');
     return actual;
@@ -175,7 +176,12 @@ export function serveUsdtFollower({
   const controls = positionRequest && positionReader && campaignReader ?
     createUsdtPositionControls(positionRequest, store, owner, exchange.market, campaignReader, positionReader.invalidate, managedClock, exchange.book) : undefined;
   const follower = createUsdtFollower(store, exchange, owner, mode, startedAt, readManaged, managedClock,
-    controls?.protectionIds, controls ? positionReader?.positions : undefined, controls, controls ?? null);
+    controls?.protectionIds, controls ? positionReader?.positions : undefined, controls, controls ?? null,true,
+    campaignReader&&managedClock?async(symbol,leg)=>{
+      const data=await campaignReader(Math.max(1,managedClock()-3600000),[],symbol);
+      if(data.incomplete)throw Error('同合约逐笔成交历史不完整');
+      return data.campaigns.find(c=>c.symbol===symbol&&c.positionSide===leg&&c.direction==='long'&&!c.closedAt);
+    }:undefined);
   const desk = controls && positionRequest && createUsdtOrderDesk(positionRequest, exchange, store, owner, mode, async symbol => {
     if (follower.statuses().some(row => (row.market ?? row.symbol) === symbol && !['closed','ignored'].includes(row.state)))
       throw Error('该合约存在策略跟随的仓位或待核对委托，请先处理原仓位');
@@ -212,7 +218,7 @@ export function serveUsdtFollower({
   const simAudit = handoff && managedClock && createSimulatedExitAudit(store, () => handoff.describe().authorized,
     simIdle, (watch, through, signal) => auditSimulatedPosition(watch, through, signal, evaluateNativeExit), managedClock,
     (watchId, at, reason) => follower.notePaperExit(paperFollowId(watchId), at, reason));
-  const snapshot = () => ({ instantSeatLimit:6, connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
+  const snapshot = () => ({ instantSeatLimit:6, pooledLiveEntry:1, connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
     ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), paperExitFollow: PAPER_EXIT_FOLLOW, paperLiveConsistency: PAPER_LIVE_CONSISTENCY, manualStopPriority: MANUAL_EXCHANGE_STOP_PRIORITY_VERSION, preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', entryStopFallback: ENTRY_PCT_FALLBACK, watchdog: watchdog.describe(), exitTakeover: takeover.describe(), ...(breaker ? { accountBreaker: breaker.describe() } : {}), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, manualMonitorFrom, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
@@ -369,7 +375,7 @@ export function serveUsdtFollower({
           return json(res, 409, { ...snapshot(), staleControl: true, error: '账户熔断中，请在熔断栏点「解除熔断」' });
         if (content.command === 'pause') follower.pauseNewOrders();
         else follower.resumeNewOrders();
-      } else {follower.ingest(campaigns);follower.acknowledgeSeatReceipts(content.seatReceipts);}
+      } else {await follower.ingestCurrent(campaigns,()=>handoff?.assertWritable());follower.acknowledgeSeatReceipts(content.seatReceipts);}
       audit?.yieldToTrading();
       if (!simIdle()) simAudit?.interrupt();
       json(res, 200, snapshot());

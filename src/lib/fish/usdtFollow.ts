@@ -46,6 +46,7 @@ export interface UsdtEntryTrace {
 }
 export interface UsdtFollowStatus {
   liveOnly?: true;
+  seatExpiredSource?: import('../signalLibrary').TradeSignal;
   seatFullSource?: import('../signalLibrary').TradeSignal;
   entryTrace?: UsdtEntryTrace;
   mirrorTransitions?: {orderId:string; firstTradeId:string; filledAt:number; stageSwitchedAt?:number; protectionConfirmedAt?:number;

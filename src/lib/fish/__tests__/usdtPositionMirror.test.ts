@@ -88,3 +88,14 @@ it('only authenticated, paired loopback requests can read; a read command never 
    store.close();
  }
 });
+
+it('reads past the four-second UI cache for a seat decision without clearing it on failure',async()=>{
+  const rows=[raw()], request=venue(rows,[]), reader=createUsdtPositionReader(request,()=>now);
+  expect((await reader.positions()).positions).toHaveLength(1);
+  rows.length=0;
+  expect((await reader.positions()).positions).toHaveLength(1);
+  request.mockRejectedValueOnce(Error('timeout'));
+  await expect(reader.positions(true)).rejects.toThrow('timeout');
+  expect((await reader.positions()).positions).toHaveLength(1);
+  expect((await reader.positions(true)).positions).toHaveLength(0);
+});

@@ -1,3 +1,4 @@
+import {markSeatExpired} from '../instantSeat';
 import {expect,it} from 'vitest';
 import type {TradeSignal} from '../../signalLibrary';
 import {attemptKey,nextSeatCapture,markSeatFull,pendingSeatCatches} from '../instantSeat';
@@ -54,4 +55,11 @@ it.each(['paper','live'] as const)('keeps the actual second scan timestamp when 
   expect(waiting.take(cab,a,112)).toBeUndefined();
   waiting.observe(raw,120,'scanner',120);
   expect(waiting.take(cab,a,120+31*60_000)).toBeUndefined();
+});
+
+it('an unknown-seat expiry annotates only its original capture without granting a scanner retry',()=>{
+ const next={...a,instantCapture:{page:'p',at:106},seatAttempt:1};
+ const list=markSeatExpired([a,next],a);
+ expect(list[0].liveSeatExpired).toBe(true);expect(list[0].seatFull).toBeUndefined();expect(list[1]).toBe(next);
+ expect(markSeatExpired(list,a)).toBe(list);expect(nextSeatCapture(list,a)).toBeUndefined();expect(markSeatExpired([],a)).toEqual([]);
 });

@@ -17,7 +17,7 @@ await writeFile(join(out,'Windows执行器开关.cmd'),'@echo off\r\nsetlocal\r\
 await copyFile('docs/usdt-executor-handoff.md',join(out,'交接与恢复说明.md'));
 // Windows PowerShell 5 需要 BOM 才能正确读中文。
 await writeFile(join(out,'换新执行端并重启.ps1'),'\uFEFF'+(await readFile('scripts/windows-switch-executor.ps1','utf8')).replace(/\r?\n/g,'\r\n'));
-const stampSource = await readFile('src/lib/buildStamp.ts','utf8');
+const stampSource = await readFile('scripts/usdt-executor-build.ts','utf8');
 const source = stampSource.match(/veil-build:\d{4}-\d{2}-\d{2}-\d+/)?.[0];
 if (!source) throw Error('缺少执行器构建版本');
 const runtime=createHash('sha256').update(await readFile(join(out,'usdt-follow-server.mjs'))).digest('hex');

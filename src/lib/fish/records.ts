@@ -79,6 +79,7 @@ export function mergeFishListState(merged: TradeSignal, a: TradeSignal, b: Trade
   }
   const liveAt = Math.min(a.fishLiveCaughtAt ?? Infinity, b.fishLiveCaughtAt ?? Infinity);
   if (Number.isFinite(liveAt)) merged.fishLiveCaughtAt = liveAt;
+  if(a.liveSeatExpired || b.liveSeatExpired)merged.liveSeatExpired=true;
   if (a.seatFull || b.seatFull) merged.seatFull=[...new Set([...(a.seatFull ?? []),...(b.seatFull ?? [])])];
   if (a.fishAdmitted || b.fishAdmitted) merged.fishAdmitted = true;
   if (a.fishRatingUpdatedAt || b.fishRatingUpdatedAt) {

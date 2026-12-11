@@ -18,6 +18,7 @@ export interface UsdtOrder {
   side: 'BUY' | 'SELL';
   quantity: string;
   limitPrice?: string;
+  entryExecution?:'live-first-ioc-v1';
   /** When this order was first submitted, or first found unsettled in an older ledger. */
   sentAt?: number;
   heldBefore?: string;
@@ -52,7 +53,7 @@ export interface UsdtCampaignLedger {
   /** Most recent confirmed pre-mirror checkpoint, for a late native fill arriving after a page update. */
   beforeMirror?: NonNullable<BinanceManualPosition['checkpoint']>;
   waitingForEntryStop?: true;
-  nativeStop?: { id: string; venueCampaignId?:string; pct?: number; fixedEntry?: number;
+  nativeStop?: { id: string; protectedQuantity?:string; venueCampaignId?:string; pct?: number; fixedEntry?: number;
     /** entry-pct-fallback-v1：开仓时箱体线未确认，先按百分比止损开出。 */
     entryFallback?: typeof import('../src/lib/fish/usdtEntryStopFallback.ts').ENTRY_PCT_FALLBACK; price?: number; exitAt?: number;
     phase?: 'entry' | 'mirror' | 'addition'; workingType?: 'MARK_PRICE' | 'CONTRACT_PRICE';
@@ -67,6 +68,11 @@ export interface UsdtCampaignLedger {
   paperFollow?: import('../src/lib/fish/paperLiveConsistency.ts').PaperFollowSnapshot;
   /** paper-exit-follow-v1：模拟盘已退出时，实盘立即平仓的记录。 */
   paperExitRemedy?: { at: number; paperExitAt: number; reason: string; actionId: string };
+  entryExecution?:'live-first-ioc-v1';
+  limitBreach?:boolean;
+  openingBasis?:number;
+  manualOpening?:{anchor:import('../src/lib/fish/binanceManualMonitor.ts').BinanceManualAnchor;quantity:number;entry:number;orders:Record<string,UsdtOrder>};
+  seatWait?:{since:number;nextAt:number};
   orders: Record<string, UsdtOrder>;
   skipped: string[];
   status: UsdtFollowStatus;
