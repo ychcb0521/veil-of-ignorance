@@ -538,10 +538,13 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     const sameExitLeg=(o:Record<string,any>)=>o?.symbol===actual.symbol && o.positionSide===actual.positionSide && o.side===closingSide(actual);
     const rememberSell=(o:Record<string,any>)=>{
       const id=String(o.orderId);
-      if (numberId.test(id) && !state.pendingSellIds?.includes(id)) {
-        (state.pendingSellIds??=[]).push(id);
-        store.setLocal(key,state);
-      }
+      if (!numberId.test(id)) return;
+      const saved=store.local?.<Handoff>(key) ?? state;
+      const ids=new Set([...(saved.pendingSellIds ?? []),...(state.pendingSellIds ?? []),id]);
+      const changed=saved.pendingSellIds?.length!==ids.size || !saved.pendingSellIds.includes(id);
+      state.pendingSellIds=[...ids];
+      if (changed)
+        store.setLocal(key,{...saved,pendingSellIds:[...ids]});
     };
     const awaitChild=(o:Record<string,any>)=>{
       if (!['FILLED','EXPIRED','CANCELED','REJECTED','EXPIRED_IN_MATCH'].includes(o.status)) {

@@ -225,3 +225,21 @@ it('fences exits while a new ordinary list or single order read is pending and r
   observations.start('/fapi/v1/openOrders',leg.symbol)!([]);
   expect(check).toThrow('open sale');
 });
+
+it('keeps a child query pending across exit retries and delivers its result to the current permit', async () => {
+  const {createStopObservations}=await import('../../../../scripts/usdt-stop-observations');
+  const observations=createStopObservations(),leg={symbol:'EDENUSDT',positionSide:'LONG',direction:'long'};
+  const begin=()=>{
+    const permit=observations.begin(leg,{risk(){},orders(){},ordinary(){},position(){},
+      child(order){if((order as {status:string}).status==='PARTIALLY_FILLED')throw Error('unsettled child');}});
+    for(const p of ['/fapi/v3/positionRisk','/fapi/v1/openOrders','/fapi/v1/openAlgoOrders'])
+      observations.start(p,leg.symbol)!([]);
+    return permit;
+  };
+  const first=begin(), finish=observations.start('/fapi/v1/order',leg.symbol)!;
+  expect(first).toThrow();
+  const next=begin();expect(next).toThrow();
+  finish({status:'PARTIALLY_FILLED'});
+  expect(next).toThrow('unsettled child');
+  expect(begin()).not.toThrow();
+});
