@@ -3,7 +3,7 @@ import { paperLiveDiverged, paperLiveSummary } from '@/lib/fish/paperLiveConsist
 import { useContext, useId, useState, type ReactNode } from 'react';
 import { PositionChartOpenerContext } from '@/contexts/PositionChartOpenerContext';
 import {useQualityTemplateNames} from '@/contexts/QualityTemplateNamesContext';
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, RefreshCw, Wallet } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, CandlestickChart, Swords, ChevronDown, ChevronRight, RefreshCw, Wallet } from 'lucide-react';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import type { useUsdtLiveTrading } from '@/hooks/useUsdtLiveTrading';
 import { manualPositionAnchor, type useBinanceManualMonitor } from '@/hooks/useBinanceManualMonitor';
@@ -36,9 +36,10 @@ const POSITION_COLUMNS = [
 ] as const;
 type PositionSortKey = typeof POSITION_COLUMNS[number]['key'];
 type PositionSort = { key: PositionSortKey; dir: 'asc' | 'desc' };
-// 【用户要求】2026-12-07 表格左对齐、紧凑：列宽按内容定，不拉满整行。
-const POSITION_GRID = 'grid w-max grid-cols-[8.5rem_4rem_3.75rem_2.5rem_3.75rem_2.5rem_2.5rem_5.25rem_3.5rem_5rem_1.5rem_1.5rem] items-center gap-x-2 text-left';
-const geometricCell = 'rounded-sm bg-primary/10 px-1 font-semibold text-foreground';
+// 【用户要求】2026-12-07 表格整行铺满，固定列宽靠左排列，右侧留白。
+const POSITION_GRID = 'grid w-full min-w-max justify-start grid-cols-[8.5rem_4rem_3.75rem_2.5rem_3.75rem_2.5rem_2.5rem_5.25rem_3.5rem_5rem_1.5rem_1.5rem] items-center gap-x-2 text-left';
+const geometricCell = 'font-semibold text-foreground';
+const positionAction = 'inline-flex h-6 w-6 items-center justify-start rounded text-foreground/70 hover:text-primary focus-visible:outline focus-visible:outline-1';
 function compactAlgorithm(label: string) {
   return label.split(' · ').map(name => name.replace(/ 原值$/, '')).join('/');
 }
@@ -66,7 +67,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
   // 【用户要求】2026-12-07 默认按开仓时间排（新开的在上），点表头可改。
   const openChart = useContext(PositionChartOpenerContext);
   const [sort, setSort] = useState<PositionSort>({ key: 'openedAt', dir: 'desc' });
-  return <div className="w-fit max-w-full space-y-1 rounded-md border border-border/60 bg-card/60 p-1.5 text-left text-[10px]">
+  return <div className="w-full min-w-0 space-y-1 rounded-md border border-border/60 bg-card/60 p-1.5 text-left text-[10px]">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
       <span>{snapshot ? '同步于 ' + formatUTC8(snapshot.observedAt) + '（北京）' : '北京时间'}</span>
       <button type="button" onClick={live.retryPositions}
@@ -79,7 +80,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
     {live.management?.issue && <p role="status" className="text-muted-foreground">{live.management.issue}</p>}
     {!snapshot&&!issue&&<p role="status">正在读取币安持仓…</p>}
     {snapshot&&!positions.length&&!issue&&<p role="status" className="py-1 text-muted-foreground">当前无实盘持仓</p>}
-    {positions.length > 0 && <div className="overflow-x-auto"><div className="w-min space-y-0.5">
+    {positions.length > 0 && <div className="overflow-x-auto"><div className="w-min min-w-full space-y-0.5">
     <div role="row" className={POSITION_GRID + ' border-b border-border/50 px-[5px] pb-0.5 text-muted-foreground'}>
       {POSITION_COLUMNS.map(column => {
         const active = sort.key === column.key;
@@ -92,8 +93,8 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
           </button>
         </span>;
       })}
-      <span role="columnheader">盘面</span>
-      <span role="columnheader">战役</span>
+      <span role="columnheader" title="盘面"><CandlestickChart aria-hidden className="size-3.5"/><span className="sr-only">盘面</span></span>
+      <span role="columnheader" title="战役"><Swords aria-hidden className="size-3.5"/><span className="sr-only">战役</span></span>
     </div>
     {positions.map((position, index)=>{
       const evidence=histories.get(usdtMirrorRevision(position));
@@ -184,15 +185,15 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
             <Cell title={evidence?.issue}>{evidence?.openedAt ? formatUTC8(evidence.openedAt).slice(5, 16) : evidence ? '未核验' : '核对中…'}</Cell>
             {/* 【用户要求】2026-12-07 每行可进入盘面、打开交易战役（新标签页，不打断本页监测）。 */}
             <span onClick={event => event.stopPropagation()}>
-              {openChart && <button type="button" className="rounded text-foreground/60 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline focus-visible:outline-1"
-                aria-label={'打开 ' + position.symbol + ' 盘面'}
-                onClick={event => { event.preventDefault(); openChart(position.symbol, undefined, usdtMirrorKey(position)); }}>盘面</button>}
+              {openChart && <button type="button" className={positionAction}
+                title="打开盘面" aria-label={'打开 ' + position.symbol + ' 盘面'}
+                onClick={event => { event.preventDefault(); openChart(position.symbol, undefined, usdtMirrorKey(position)); }}><CandlestickChart aria-hidden className="size-4"/></button>}
             </span>
             <span onClick={event => event.stopPropagation()}>
               {manualId ? <a href={'/journal/campaigns/' + encodeURIComponent(manualId)} target="_blank" rel="noopener"
-                className="rounded text-foreground/60 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline focus-visible:outline-1" aria-label={'打开 ' + position.symbol + ' 交易战役'}
-                onClick={event => event.stopPropagation()}>战役</a>
-                : <span className="text-muted-foreground/40" title="开仓成交核对后可打开交易战役">战役</span>}
+                className={positionAction} title="打开交易战役" aria-label={'打开 ' + position.symbol + ' 交易战役'}
+                onClick={event => event.stopPropagation()}><Swords aria-hidden className="size-4"/></a>
+                : <span className="inline-flex h-6 items-center text-muted-foreground/40" title="开仓成交核对后可打开交易战役"><Swords aria-hidden className="size-4"/><span className="sr-only">开仓成交核对后可打开交易战役</span></span>}
             </span>
           </span>
         </summary>
