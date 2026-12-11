@@ -63,6 +63,8 @@ export interface UsdtCampaignLedger {
     tightest?: import('../src/lib/fish/usdtNativeStop.ts').NativeStopVersion; source?: import('../src/lib/fish/usdtNativeStop.ts').NativeStopSource;
     /** native-stop-template-lines-v3: raise-only holds only within this stage (mirror state × addition count). */
     stage?: string;
+    projection?: typeof import('./usdt-frozen-phase-stop.ts').FROZEN_PHASE_STOP;
+    projectionBasis?: number;
     confirmed?: {id:string; phase:'entry'|'mirror'|'addition'; price:number; at:number; revision?:string};
     replacement?: { previous: string[]; bridge?: string; closedCampaignIds?:string[] } };
   managed?: BinanceManualPosition;

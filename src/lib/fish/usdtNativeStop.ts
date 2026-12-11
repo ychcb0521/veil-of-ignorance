@@ -55,7 +55,7 @@ export const nativeStopVersionLabel = (version: NativeStopVersion) =>
 export const nativeStopVersionSummary = (version: NativeStopVersion) =>
   version === NATIVE_STOP_TEMPLATE_LINES_VERSION ? NATIVE_STOP_TEMPLATE_LINES_SUMMARY : NATIVE_STOP_TIGHTEST_SUMMARY;
 
-export type NativeStopSource = 'entry-line' | 'entry-static' | 'box-line' | 'template-line' | 'free-static' | 'addition-floor' | 'ratchet';
+export type NativeStopSource = 'limited-static' | 'entry-line' | 'entry-static' | 'box-line' | 'template-line' | 'free-static' | 'addition-floor' | 'ratchet';
 export type NativeStopWorkingType = 'MARK_PRICE' | 'CONTRACT_PRICE';
 export interface NativeStopCandidate {
   source: NativeStopSource;

@@ -615,10 +615,9 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     const finishHandoff=()=>{
       if (handoff && !handoff.completed) {handoff.completed=true;saveHandoff();}
     };
-    if(manual.full){await sameRevision();receipts.assertCurrent(initial);finishHandoff();return 'covered' as const;}
     // Several fixed-size stops can cover the target together. Keep every contributing
     // guard live; a pre-buy stop must not be retired on the strength of its own quantity.
-    if(!replacement && coverage.full && coverage.targetOrders>1){await sameRevision();receipts.assertCurrent(initial);return 'covered-retain' as const;}
+    if(!manual.full && !replacement && coverage.full && coverage.targetOrders>1){await sameRevision();receipts.assertCurrent(initial);return 'covered-retain' as const;}
     const covered = async () => {
       const rows = await readOrders();
       const summary = followStopCoverage(position,rows.filter(o=>o.orderType==='STOP_MARKET' && o.closePosition===true),triggerPrice,workingType);
@@ -648,11 +647,15 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       const orders = await stopOrders(target);
       if (!Array.isArray(orders)) throw Error('币安保护单状态暂不可读');
       followStopCoverage(position,orders,triggerPrice,workingType);
-      return orders.find(o => followStopCoverage(position,[o],triggerPrice,workingType).total===usdtPositionDecimal(actual.quantity) &&
-        protectionMatches(o,item.step) && (o.closePosition === true || usdtPositionDecimal(String(o.quantity)) === usdtPositionDecimal(actual.quantity)) &&
-        (!exactPrice || o.workingType === workingType && Number(o.triggerPrice) === triggerPrice));
+      return orders.find(o => {
+        if (!protectionMatches(o,item.step) || o.algoStatus !== 'NEW' || (o.actualOrderId && String(o.actualOrderId) !== '0')) return false;
+        if (o.closePosition !== true && usdtPositionDecimal(String(o.quantity)) !== usdtPositionDecimal(actual.quantity)) return false;
+        const coverage = followStopCoverage(position,[o],triggerPrice,workingType);
+        return exactPrice ? coverage.full && o.workingType === workingType && Number(o.triggerPrice) === triggerPrice
+          : coverage.total === usdtPositionDecimal(actual.quantity);
+      });
     };
-    const retire = async (controlId: string, proofId: string) => {
+    const retire = async (controlId: string, proofId?: string) => {
       const item = owned(controlId);
       if (!item || item.step.retired || item.step.exchangeRejected || item.step.state === 'failed' && !item.step.sentAt) return;
       const {saved,step} = item;
@@ -661,12 +664,16 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       if (report.algoStatus === 'NEW') {
         assertSystemOrderMutable(step.params.clientAlgoId, '托管止损轮换');
         await freshTarget(target);
-        const witness=await activeProof(proofId,true);
-        if (!witness)
-          throw Error('币安尚未确认新整仓止损，保留原保护');
-        await sameRevision();
-        receipts.assertCurrent([witness]);
-        const ack = await request('DELETE',algoPath,{clientAlgoId:step.params.clientAlgoId});
+        const witness = proofId ? await activeProof(proofId,true) : undefined;
+        if (proofId && !witness) throw Error('币安尚未确认新整仓止损，保留原保护');
+        const qualifies = (o:Record<string,any>) => o.orderType === 'STOP_MARKET' && String(o.priceProtect).toLowerCase() !== 'true' &&
+          (witness ? String(o.algoId) === String(witness.algoId) && o.clientAlgoId === witness.clientAlgoId :
+            !!o.clientAlgoId && !isSystemUsdtOrder(o.clientAlgoId));
+        const independent = await inspectFollowStop(actual,triggerPrice,workingType,[],qualifies);
+        if (!independent.full || independent.revision !== target.revision) throw Error('新保护或余仓待核，保留原止损');
+        const permit = () => independent.assertCurrent?.();
+        permit();
+        const ack = await request('DELETE',algoPath,{clientAlgoId:step.params.clientAlgoId},permit);
         if (ack?.clientAlgoId !== step.params.clientAlgoId || String(ack.code) !== '200') throw Error('原止损撤销回报待确认');
         if (ack.algoId!=null && String(ack.algoId)!==String(report.algoId)) throw Error('原止损撤销回报身份不符');
         if (numberId.test(String(report.algoId))) receipts.remember({symbol:target.symbol,algoId:String(report.algoId),clientAlgoId:step.params.clientAlgoId,status:'CANCELED'});
@@ -675,6 +682,15 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       save(saved);
       invalidate();
     };
+    if (manual.full) {
+      await sameRevision();
+      receipts.assertCurrent(initial);
+      for (const prior of new Set([...(replacement?.previous ?? []), ...(replacement?.bridge ? [replacement.bridge] : [])])) {
+        if (prior !== id) await retire(prior);
+      }
+      finishHandoff();
+      return 'covered' as const;
+    }
     const handoffAfterRejection=async (rejected?:Step) => {
       if (workingType!=='CONTRACT_PRICE') return 'exit' as const;
       const rows=await readOrders();
@@ -793,7 +809,18 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
         }
         return 'covered' as const;
       }
-      if (qtyStep?.exchangeRejected) return handoffAfterRejection(qtyStep);
+      if (qtyStep?.exchangeRejected) {
+        // A still-live previous contract stop can cover a looser post-fill target.
+        // Recheck its full coverage before waiting for the existing replacement retry.
+        if (replacement && workingType === 'CONTRACT_PRICE' && qtyStep.rejectionCode !== -2021) {
+          const older = await inspectFollowStop(actual, triggerPrice, workingType, [qtyStep.params.clientAlgoId]);
+          if (older.full && older.revision === target.revision) {
+            older.assertCurrent?.();
+            return clock() - (qtyStep.sentAt ?? clock()) >= 30_000 ? 'retry-formal' as const : 'pending' as const;
+          }
+        }
+        return handoffAfterRejection(qtyStep);
+      }
       return 'pending' as const;
     }
     if (replacement && workingType === 'MARK_PRICE' && Number(position.markPrice) > 0 && Number(position.markPrice) <= triggerPrice)
@@ -877,13 +904,14 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     return 'pending' as const;
   }
 
-  async function inspectFollowStop(actual:UsdtLiveCampaign,price:number,source:string,excluded:readonly string[]=[]):
+  async function inspectFollowStop(actual:UsdtLiveCampaign,price:number,source:string,excluded:readonly string[]=[],qualifies?:(order:Record<string,any>)=>boolean):
     Promise<ReturnType<typeof followStopCoverage> & {revision:string;assertCurrent?:()=>void}> {
+    const included=(o:Record<string,any>)=>!excluded.includes(o.clientAlgoId) && (!qualifies || qualifies(o));
     let baseline:UsdtMirrorPosition|undefined;
     const checkLatest=receipts.observations.begin(actual,{
       orders(raw) {
         if (!Array.isArray(raw)) throw Error('币安止损清单待核，暂停加仓');
-        const rows=raw.filter(o=>matchingLegOrder(o,actual) && !excluded.includes(o.clientAlgoId));
+        const rows=raw.filter(o=>matchingLegOrder(o,actual) && included(o));
         receipts.assertCurrent(rows);
         const coverage=followStopCoverage(actual,rows,price,source);
         if (!coverage.full) throw Error(coverage.text+'，暂停加仓');
@@ -909,11 +937,11 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     const riskStamp=latest.get(riskKey(actual));
     const raw=await stopOrders(actual);
     if(!Array.isArray(raw))throw Error('币安止损委托待核，暂停加仓');
-    const summary=followStopCoverage(before,raw.filter(o=>!excluded.includes(o.clientAlgoId)),price,source);
+    const summary=followStopCoverage(before,raw.filter(included),price,source);
     const after=await current();
     if(!after || usdtMirrorRevision(before)!==usdtMirrorRevision(after))throw Error('币安余仓已变化，止损覆盖待重新核实，暂停加仓');
     // A terminal receipt can arrive while the final risk read or the request signature is pending.
-    const currentOrders = raw.filter(o => !excluded.includes(o.clientAlgoId) && o.positionSide===actual.positionSide &&
+    const currentOrders = raw.filter(o => included(o) && o.positionSide===actual.positionSide &&
       o.side===closingSide(actual) && ['STOP','STOP_MARKET'].includes(o.orderType));
     const assertCurrent = () => {
       if (riskStamp!==latest.get(riskKey(actual))) throw Error('币安余仓修订已变化，暂停加仓');
@@ -929,7 +957,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     row.target.symbol === symbol && row.target.campaignId === campaignId ?
     row.steps.filter(step => isTrackedProtection(step) && step.state === 'done')
       .map(step => step.params.clientAlgoId) : []);
-  async function entryGuard(symbol: string, positionSide: 'BOTH' | 'LONG', guard: UsdtEntryGuard, operation: 'place' | 'verify' | 'cancel' | 'inspect'): Promise<void | {id:string;exchangeId:string;quantity:string}> {
+  async function entryGuard(symbol: string, positionSide: 'BOTH' | 'LONG', guard: UsdtEntryGuard, operation: 'place' | 'verify' | 'cancel' | 'inspect', beforeCancel?:()=>void): Promise<void | {id:string;exchangeId:string;quantity:string}> {
     const identity = {clientAlgoId:guard.id};
     if (operation === 'place') {
       try {
@@ -977,7 +1005,8 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     if (operation === 'cancel') {
       if (['CANCELED','EXPIRED','REJECTED','FINISHED'].includes(report.algoStatus)) return;
       if (report.algoStatus !== 'NEW') throw Error('预挂保护单正在触发，等待币安终态');
-      const canceled = await request('DELETE', algoPath, identity);
+      beforeCancel?.();
+      const canceled = await request('DELETE', algoPath, identity,...(beforeCancel ? [beforeCancel] as const : []));
       if (canceled?.clientAlgoId !== guard.id || String(canceled.code) !== '200') throw Error('预挂保护单撤销待确认');
       if (canceled.algoId!=null && String(canceled.algoId)!==String(report.algoId)) throw Error('预挂保护单撤销回报身份不符');
       receipts.remember({symbol,algoId:String(report.algoId),clientAlgoId:guard.id,status:'CANCELED'});

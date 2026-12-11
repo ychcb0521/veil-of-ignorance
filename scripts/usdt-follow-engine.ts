@@ -8,6 +8,7 @@ import { calculateAdditionFloor, freezeAdditionFloor } from './usdt-addition-flo
 import { sizeFeeMirror } from './usdt-fee-mirror.ts';
 import { wantsFeeMirror, feeMirrorDrawdown, liveFreeStaticDrawdown, nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
 import type { createUsdtPositionControls } from './usdt-position-controls.ts';
+import { frozenLimitedStopPct, FROZEN_PHASE_STOP } from './usdt-frozen-phase-stop.ts';
 import { LOSS_PAUSE_SKIP } from '../src/lib/fish/liveLossPause.ts';
 import { UnsentOrder, UnsentLossPause, openingLookup, pendingOpening, UnresolvedFlatOpening, UsdtApiError, usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
 import { openUsdtFollowStore, type UsdtCampaignLedger, type UsdtEntryGuard, type UsdtOrder } from './usdt-follow-store.ts';
@@ -824,7 +825,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const floor = additions.map(([,order]) => order.fixedExit).filter((p): p is number => p != null && Number.isFinite(p) && p > 0).at(-1);
     const mirrored = Object.entries(row.orders).some(([k,o]) => (k === 'mirror' || o.role === 'mirror') && o.side === 'SELL' && o.fills?.length);
     const free = mirrored && liveFreeStaticDrawdown(plan,additions.length,checkpoint?.routeDecision);
-    const phase = floor ? 'addition' : free ? 'mirror' : 'entry';
+    const vetoRound = Math.max(additions.length + (checkpoint?.marginRejectedAdditions?.length ?? 0) +
+      (checkpoint?.atrRejectedAdditions?.length ?? 0), checkpoint?.activeVetoStage?.afterAdditions ?? 0);
+    const limited = frozenLimitedStopPct(plan, vetoRound, mirrored, checkpoint?.routeDecision);
+    const phase = floor ? 'addition' : mirrored && (free || limited || stop.projection === FROZEN_PHASE_STOP) ? 'mirror' : 'entry';
     const venue=actual.activeSegment ?? actual;
     const venueCampaignId=usdtLiveCampaignId(venue);
     const crossed=!!actual.activeSegment && stop.venueCampaignId!==venueCampaignId;
@@ -833,27 +837,40 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (wantsTemplateLineNativeStop(plan)) {
       // native-stop-template-lines-v3: only the template's sell lines (each already minus its own redundancy) compete;
       // the addition breakeven floor F sizes the addition and is never a stop by itself. Raise-only holds within one stage.
-      const stage = (mirrored ? 'mirrored' : 'pre-mirror') + ':' + additions.length;
+      const round = limited !== undefined || stop.projection === FROZEN_PHASE_STOP ? vetoRound : additions.length;
+      const stage = (mirrored ? 'mirrored' : 'pre-mirror') + ':' + round;
       const candidates: NativeStopCandidate[] = [
+        {source:'limited-static', price:limited && entry * (1 - limited / 100), round:'up'},
         {source:'entry-line', price:phase === 'entry' ? stop.fixedEntry : undefined, round:'down'},
         {source:'entry-static', price:stop.pct ? entry * (1 - stop.pct / 100) : undefined, round:phase === 'entry' && stop.fixedEntry ? 'down' : 'up'},
         {source:'template-line', price:plan && checkpoint ? templatePhaseStopLine(plan, checkpoint, mirrored) : undefined, round:'down'},
         {source:'free-static', price:free ? entry * (1 - free / 100) : undefined, round:'up'},
       ];
-      const held = !crossed && stop.tightest === NATIVE_STOP_TEMPLATE_LINES_VERSION && stop.stage === stage && stop.price && stop.price > 0 ? stop.price : undefined;
+      const held = !crossed && stop.tightest === NATIVE_STOP_TEMPLATE_LINES_VERSION && stop.stage === stage &&
+        (limited === undefined || stop.projection === FROZEN_PHASE_STOP && stop.projectionBasis === entry) && stop.price && stop.price > 0 ? stop.price : undefined;
       let best = tightestNativeStop(candidates, Number(tick));
-      if (best && !(held && best.trigger <= held)) best = tightestNativeStop(candidates, Number(tick), Number(await exchange.book(market.symbol, 'SELL')));
+      if (best && !(held && best.trigger <= held)) {
+        const bid = Number(await exchange.book(market.symbol, 'SELL'));
+        best = tightestNativeStop(candidates, Number(tick), bid);
+        // A bid is not a contract trade. Let the exchange decide whether the frozen floor is already triggered.
+        const minimum = limited && tightestNativeStop([candidates[0]], Number(tick));
+        if (minimum && (!best || best.trigger < minimum.trigger)) best = minimum;
+      }
       if (held && (!best || best.trigger <= held)) {
         trigger = held;
         workingType = stop.workingType ?? 'CONTRACT_PRICE';
       } else {
         if (!best) throw Error('交易所保护价待核验');
         trigger = best.trigger;
-        workingType = best.source === 'entry-static' && phase === 'entry' && !stop.fixedEntry ? 'MARK_PRICE' : 'CONTRACT_PRICE';
+        workingType = limited === undefined && best.source === 'entry-static' && phase === 'entry' && !stop.fixedEntry ? 'MARK_PRICE' : 'CONTRACT_PRICE';
         if (stop.source !== best.source) stop.source = best.source;
       }
       if (stop.tightest !== NATIVE_STOP_TEMPLATE_LINES_VERSION) stop.tightest = NATIVE_STOP_TEMPLATE_LINES_VERSION;
       if (stop.stage !== stage) stop.stage = stage;
+      if (limited !== undefined) {
+        stop.projection = FROZEN_PHASE_STOP;
+        stop.projectionBasis = entry;
+      }
     } else if (wantsTightestNativeStop(plan)) {
       // native-stop-tightest-v2: every in-force exit reference competes; the highest (least loss) wins and never moves down.
       const candidates: NativeStopCandidate[] = [
@@ -899,6 +916,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
     if (crossed || stop.price !== trigger || stop.phase !== phase || stop.workingType !== workingType) {
       if (crossed || stop.price != null && (stop.price !== trigger || (stop.workingType ?? (stop.fixedEntry ? 'CONTRACT_PRICE' : 'MARK_PRICE')) !== workingType)) rotate();
+      delete stop.confirmed;
       Object.assign(stop,{price:trigger,phase,workingType,venueCampaignId});
       write(row);
     }
@@ -952,8 +970,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
           if (guard.type !== 'STOP_MARKET' || !guard.quantity || guard.state !== 'active') continue;
           // Recheck without the order being retired. Overlapping partial stops may be essential.
           const independent = await nativeProtection.inspectFollowStop?.(venue,trigger,workingType,[guard.id]);
+          if (stop.projection === FROZEN_PHASE_STOP && !independent?.full) continue;
           if (independent && (!independent.full || independent.revision !== proof?.revision)) continue;
-          await retireBuyGuard(row,key,guard,market);
+          await retireBuyGuard(row,key,guard,market,independent?.assertCurrent);
         }
       }
       lastGuardCheck.set(row.campaign.id, Date.now());
@@ -1071,9 +1090,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     }
   }
 
-  async function retireBuyGuard(row:UsdtCampaignLedger,key:string,guard:UsdtEntryGuard,market:UsdtMarket) {
+  async function retireBuyGuard(row:UsdtCampaignLedger,key:string,guard:UsdtEntryGuard,market:UsdtMarket,permit?:()=>void) {
     if (!nativeProtection) throw Error('交易所预保护接口待核对');
-    const child = guard.child ?? await nativeProtection.entryGuard(market.symbol,mode === 'hedge'?'LONG':'BOTH',guard,'cancel');
+    const child = guard.child ?? await nativeProtection.entryGuard(market.symbol,mode === 'hedge'?'LONG':'BOTH',guard,'cancel',...(permit ? [permit] as const : []));
     if (child) {
       if (!(Number(child.quantity)>0 && Number(child.quantity)<=Number(guard.quantity))) throw Error('预保护子单数量超出原委托');
       const saleKey='pre-buy-stop:'+key;
@@ -1735,10 +1754,23 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if (!nativeProtection || !row.nativeStop || !tick || !plan) throw Error('缺少已核验的交易所保护');
       const guards: UsdtEntryGuard[] = [];
       if (action.action === 'open') {
-        const rawTrigger = row.nativeStop.fixedEntry !== undefined
-          ? row.nativeStop.fixedEntry
-          : Number(book) * (1 - row.nativeStop.pct! / 100) * 0.99;
-        const trigger = formatQuantity(Math.floor(rawTrigger / Number(tick) + 1e-9), tick);
+        const limited = frozenLimitedStopPct(plan, 0, false);
+        const rawTrigger = row.nativeStop.fixedEntry ?? Number(book) * (1 - row.nativeStop.pct! / 100) * 0.99;
+        let trigger = formatQuantity(Math.floor(rawTrigger / Number(tick) + 1e-9), tick);
+        if (limited !== undefined) {
+          // The opening ask is provisional. The first real buy fills replace this basis in checkStop.
+          const checkpoint = campaign.frozenMonitor?.checkpoint;
+          const candidates: NativeStopCandidate[] = [
+            {source:'limited-static', price:Number(book) * (1 - limited / 100), round:'up'},
+            {source:'entry-line', price:row.nativeStop.fixedEntry, round:'down'},
+            {source:'entry-static', price:row.nativeStop.pct && Number(book) * (1 - row.nativeStop.pct / 100), round:'up'},
+            {source:'template-line', price:checkpoint && templatePhaseStopLine(plan, checkpoint, false), round:'down'},
+          ];
+          const best = tightestNativeStop(candidates, Number(tick), Number(book));
+          const minimum = tightestNativeStop([candidates[0]], Number(tick));
+          if (!best || !minimum || best.trigger < minimum.trigger) throw Error('镜像前预保护价待核实');
+          trigger = formatQuantity(Math.round(best.trigger / Number(tick)), tick);
+        }
         if (!(Number(trigger) > 0) || Number(trigger) >= Number(book)) throw Error('独立止损低于合约最小价位');
         // An armed SELL on a pre-existing manual long could execute before the first automatic fill.
         // Until a real buy joins that leg only its previous owner may manage it.
