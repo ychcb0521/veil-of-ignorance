@@ -11,7 +11,7 @@ export interface ExecutorWatchdogCloud {
   enabled: boolean; recipient: string; last_beat_at: string | null; notified_state: 'ok' | 'down' | 'fault';
   notified_detail: string | null; notified_at: string | null; last_mail_error: string | null;
 }
-export interface ExecutorWatchdogLocal { version: string; configured: boolean; lastBeatAt?: number; lastError?: string }
+export interface ExecutorWatchdogLocal { version: string; configured: boolean; verifyBeat?:boolean; lastBeatAt?: number; lastError?: string }
 export interface ExecutorWatchdogConfig { url: string; key: string; owner: string; token: string }
 
 const hex = (bytes: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');

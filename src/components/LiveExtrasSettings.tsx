@@ -28,6 +28,8 @@ import { LIVE_ADDITION_V2 } from '@/lib/fish/usdtLiveAddition';
 import { isLiveEntryVersion, LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, LIVE_ENTRY_V5 } from '@/lib/fish/usdtLiveEntryV2';
 import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
 import { formatUTC8 } from '@/lib/timeFormat';
+import { LiveSeatSettings } from './LiveSeatSettings';
+import { LiveCooldownSettings } from './LiveCooldownSettings';
 import { LiveLossPauseSettings } from './LiveLossPauseSettings';
 import { FishConditionSettings } from './FishConditionSettings';
 import { FishSettingsHelp } from './FishSettingsHelp';
@@ -82,6 +84,8 @@ export function LiveExtrasSettings({
   const [store, setStore] = useState<LiveExtrasStore>(() => emptyLiveExtrasStore());
   const [selectedId, setSelectedId] = useState('');
   const [templateName, setTemplateName] = useState('');
+  const [cloudError,setCloudError]=useState('');
+  const cloudRead=useRef(0);
   const [execCloud, setExecCloud] = useState<ExecutorWatchdogCloud | null | undefined>();
   const [draft, setDraft] = useState<LiveExtrasConfig>(() => ({
     ...defaultLiveExtrasConfig(),
@@ -108,27 +112,34 @@ export function LiveExtrasSettings({
 
   const refreshExecCloud = useCallback(async () => {
     if (!owner) return;
+    const sequence=++cloudRead.current;
     try {
       const row = await readWatchdogCloud(owner);
+      if(sequence!==cloudRead.current)return;
+      setCloudError('');
       setExecCloud(row);
       setDraft(prev => ({
         ...prev,
         executorWatchdog: watchdogEdited.current.live ? prev.executorWatchdog : {
-          enabled: !!row?.enabled && !!follow?.watchdog?.configured,
-          recipient: prev.executorWatchdog.recipient || row?.recipient || '',
+          enabled: !!row?.enabled,
+          recipient: row?.recipient || '',
         },
         paperWatchdog: watchdogEdited.current.paper ? prev.paperWatchdog : {
           enabled: prev.paperWatchdog.enabled || !!paperDog?.cloud?.enabled,
           recipient: prev.paperWatchdog.recipient || paperDog?.cloud?.recipient || row?.recipient || '',
         },
       }));
-    } catch {
-      /* Cloud watchdog may not be installed yet; keep editable. */
+    } catch(cause) {
+      if(sequence!==cloudRead.current)return;
+      setExecCloud(undefined);
+      setCloudError(cause instanceof Error?cause.message:'云端看门狗状态读取失败');
     }
   }, [owner, follow?.watchdog?.configured, paperDog?.cloud?.enabled, paperDog?.cloud?.recipient]);
 
   useEffect(() => {
     void refreshExecCloud();
+    const timer=setInterval(()=>void refreshExecCloud(),30_000);
+    return ()=>{clearInterval(timer);cloudRead.current++;};
   }, [refreshExecCloud]);
 
   useEffect(() => {
@@ -317,29 +328,52 @@ export function LiveExtrasSettings({
 
       current = '实盘云端看门狗';
       // 4. 实盘云端看门狗
-      if (follow?.connected && follow.watchdog && owner && execCloud === undefined) {
-        if (watchdogEdited.current.live) throw Error('云端当前状态尚未读到，未发送看门狗配置');
-        unchecked.push('实盘看门狗');
-      } else if (follow?.connected && follow.watchdog && owner) {
-        const curOn = !!execCloud?.enabled && follow.watchdog.configured;
-        const curEmail = execCloud?.recipient ?? '';
-        if (draft.executorWatchdog.enabled !== curOn || (draft.executorWatchdog.enabled && draft.executorWatchdog.recipient.trim() !== curEmail)) {
-          if (draft.executorWatchdog.enabled) {
-            if (!watchdogEmail(draft.executorWatchdog.recipient)) throw Error('请填写有效的实盘看门狗收件邮箱');
-            const { token, hash } = await step('生成看门狗配对信息', () => newWatchdogToken());
-            await step('实盘看门狗云端启用', signal => registerWatchdog(hash, draft.executorWatchdog.recipient, true, signal));
-            applied.push('实盘看门狗云端启用');
-            await step('实盘看门狗执行器配对', signal => follow.configureWatchdog(watchdogExecutorConfig(owner, token), signal));
-          } else {
-            await step('实盘看门狗执行器停用', signal => follow.configureWatchdog(null, signal));
-            applied.push('实盘看门狗执行器停用');
-            const { hash } = await step('生成看门狗配对信息', () => newWatchdogToken());
-            await step('实盘看门狗云端停用', signal => registerWatchdog(hash, execCloud?.recipient || draft.executorWatchdog.recipient || 'off@invalid.example', false, signal));
+      if(watchdogEdited.current.live){
+        if(!owner || !follow?.connected)throw Error('实盘执行器未连接，看门狗设置未发送');
+        if(!follow.watchdog)throw Error('当前执行器未报告看门狗能力，请更新执行器');
+        const before=await step('读取实盘看门狗云端配置',()=>readWatchdogCloud(owner));
+        const email=draft.executorWatchdog.recipient.trim();
+        if(draft.executorWatchdog.enabled){
+          if(!watchdogEmail(email))throw Error('请填写有效的实盘看门狗收件邮箱');
+          const existing=follow.watchdog.verifyBeat && follow.watchdog.configured?
+            (await step('读取执行器配对摘要',signal=>follow.readWatchdogBinding(signal))).hash:undefined;
+          const pairing=existing?{hash:existing,token:undefined}:await step('生成看门狗配对信息',()=>newWatchdogToken());
+          const config=pairing.token?watchdogExecutorConfig(owner,pairing.token):undefined;
+          await step('实盘看门狗云端登记',signal=>registerWatchdog(pairing.hash,email,true,signal));
+          applied.push('实盘看门狗云端登记');
+          const receipt=config?await step('实盘看门狗执行器配对',signal=>follow.configureWatchdog(config,signal)):
+            await step('实盘看门狗执行器心跳',signal=>follow.verifyWatchdog(signal));
+          if(!receipt?.watchdog?.configured)throw Error('执行器未确认配对配置');
+          applied.push('实盘看门狗执行器配置');
+          if(receipt.watchdog.verifyBeat && receipt.watchdog.lastError)throw Error(receipt.watchdog.lastError);
+          const confirmed=await step('核对云端收件人和心跳',async signal=>{
+            let row=await readWatchdogCloud(owner);
+            for(let attempt=0;attempt<4 && row?.enabled && !row.last_beat_at && !signal.aborted;attempt++){
+              await new Promise(resolve=>setTimeout(resolve,600));row=await readWatchdogCloud(owner);
+            }
+            return row;
+          });
+          if(!confirmed?.enabled || confirmed.recipient!==email)throw Error('云端收件人或开关回读不符');
+          if(!confirmed.last_beat_at)throw Error('配置已保存，云端尚未收到首次心跳，请核对执行器回报');
+          setExecCloud(confirmed);applied.push('实盘心跳已被云端接收');
+        }else if(before?.enabled || follow.watchdog.configured || email && email!==before?.recipient){
+          const recipient=email||before?.recipient;
+          if(recipient && !watchdogEmail(recipient))throw Error('请填写有效的实盘看门狗收件邮箱');
+          if(recipient && (before?.enabled || before?.recipient!==recipient)){
+            const {hash}=await newWatchdogToken();
+            await step('实盘看门狗云端停用',signal=>registerWatchdog(hash,recipient,false,signal));
+            applied.push('实盘看门狗云端停用');
           }
-          void refreshExecCloud();
-          applied.push('实盘云端看门狗');
+          const stopped=await step('实盘看门狗执行器停用',signal=>follow.configureWatchdog(null,signal));
+          if(stopped.watchdog.configured)throw Error('执行器未确认停用');
+          const cloud=await step('核对实盘云端停用',()=>readWatchdogCloud(owner));
+          if(cloud?.enabled || recipient && cloud?.recipient!==recipient)throw Error('云端停用或收件人回读不符');
+          setExecCloud(cloud);
+          applied.push('实盘看门狗停用');
         }
-      }
+        watchdogEdited.current.live=false;
+        await refreshExecCloud();
+      }else if(!follow?.watchdog || execCloud===undefined)unchecked.push('实盘看门狗');
 
       current = '模拟盘看门狗';
       // 5. 模拟盘云端看门狗
@@ -361,6 +395,7 @@ export function LiveExtrasSettings({
       setNotice((applied.length ? `已确认：${applied.join('、')}。` : '已核对的设置无需变更。') +
         (unchecked.length ? ' 未核对：' + unchecked.join('、') + '。' : ''));
     } catch (cause) {
+      if(watchdogEdited.current.live)void refreshExecCloud();
       const reason = cause instanceof Error ? cause.message : '应用实盘附加设置失败';
       setError((applied.length ? '已确认' + applied.join('、') + '。' : '') +
         (current ? current + '未确认。' : '') + reason + ' 后续步骤未执行。');
@@ -373,7 +408,13 @@ export function LiveExtrasSettings({
 
   const breaker = follow?.accountBreaker;
   const takeover = follow?.exitTakeover;
-  const execOn = !!execCloud?.enabled && !!follow?.watchdog?.configured;
+  const execOn = !!follow?.connected && !!execCloud?.enabled && !!follow.watchdog?.configured &&
+    !follow.watchdog.lastError && !!execCloud.last_beat_at && Date.now()-Date.parse(execCloud.last_beat_at)<180_000;
+  const execState = cloudError?'云端读取失败':execCloud===undefined?'云端状态待核对':
+    !follow?.connected?'执行器未连接':!follow.watchdog?'执行器版本未支持':
+    !execCloud?.enabled && !follow.watchdog.configured?'未开启':
+    !execCloud?.enabled?'云端已停用，执行器仍已配置':!follow.watchdog.configured?'云端已登记，执行器未配对':
+    follow.watchdog.lastError?'心跳失败':execOn?'已开启':'等待云端心跳';
   const paperOn = !!paperDog?.cloud?.enabled;
 
   return (
@@ -568,6 +609,8 @@ export function LiveExtrasSettings({
           </div>
         </section>
 
+        <LiveSeatSettings follow={follow} disabled={busy}/>
+        <LiveCooldownSettings follow={follow} disabled={busy}/>
         <LiveLossPauseSettings follow={follow} disabled={busy}/>
 
         {/* ② 首仓开仓（信号入选 → 买入成交） */}
@@ -823,7 +866,7 @@ export function LiveExtrasSettings({
                 </FishSettingsHelp>
               </div>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${execOn ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
-                {execOn ? '已开启' : '未开启'}
+                {execState}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -842,9 +885,17 @@ export function LiveExtrasSettings({
                 disabled={busy}
               />
             </div>
-            {execOn && (
+            {cloudError && <p role="status">云端读取失败 · {cloudError}</p>}
+            {follow?.watchdog?.lastError && <p role="status">{follow.watchdog.lastError}</p>}
+            {execCloud?.enabled && !execOn && follow?.connected && follow.watchdog &&
+              <button type="button" className="rounded border px-2" disabled={busy} onClick={()=>{
+                watchdogEdited.current.live=true;
+                setDraft(prev=>({...prev,executorWatchdog:{enabled:true,recipient:prev.executorWatchdog.recipient||execCloud.recipient}}));
+                setNotice('已选择修复配对，请点击「应用到当前实盘」。');
+              }}>修复实盘心跳配对</button>}
+            {execCloud && (
               <p className="text-[10.5px] text-muted-foreground">
-                执行端上报 {fmtTime(follow?.watchdog?.lastBeatAt)} · 云端收到 {fmtTime(execCloud?.last_beat_at)} · {stateText[execCloud!.notified_state]}
+                执行端上报 {fmtTime(follow?.watchdog?.lastBeatAt)} · 云端收到 {fmtTime(execCloud?.last_beat_at)} · {execOn?stateText[execCloud!.notified_state]:'等待有效心跳'}
               </p>
             )}
             {execCloud?.last_mail_error && (

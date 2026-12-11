@@ -71,7 +71,7 @@ export function pendingSeatCatches() {
 }
 
 // An expiry annotates the same capture. It never creates a capture or a full-seat retry.
-export function markSeatExpired(list:TradeSignal[], source:TradeSignal,field:'liveSeatExpired'|'liveLossPaused'='liveSeatExpired'){
+export function markSeatExpired(list:TradeSignal[], source:TradeSignal,field:'liveSeatExpired'|'liveLossPaused'|'liveCooldownSkipped'='liveSeatExpired'){
   const at=source.instantCapture?.at ?? source.fishLiveCaughtAt ?? source.caughtAt;
   if(!at)return list;
   const key=attemptKey(source);

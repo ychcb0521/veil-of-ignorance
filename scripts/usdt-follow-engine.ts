@@ -9,6 +9,9 @@ import { sizeFeeMirror } from './usdt-fee-mirror.ts';
 import { wantsFeeMirror, feeMirrorDrawdown, liveFreeStaticDrawdown, nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
 import type { createUsdtPositionControls } from './usdt-position-controls.ts';
 import { frozenLimitedStopPct, FROZEN_PHASE_STOP } from './usdt-frozen-phase-stop.ts';
+import { DEFAULT_LIVE_SEAT_LIMIT, FULL_LIVE_SEATS, validSeatLimit, type LiveSeatConfig, type LiveSeatStatus } from '../src/lib/fish/liveSeatLimit.ts';
+import { COOLDOWN_SKIP } from '../src/lib/fish/instantCooldown.ts';
+import type { createInstantCooldown } from './usdt-instant-cooldown.ts';
 import { LOSS_PAUSE_SKIP } from '../src/lib/fish/liveLossPause.ts';
 import { UnsentOrder, UnsentLossPause, openingLookup, pendingOpening, UnresolvedFlatOpening, UsdtApiError, usdtOrderId, formatQuantity, quantityUnits, type UsdtExchange, type UsdtMarket, type UsdtPositionMode } from './usdt-exchange.ts';
 import { openUsdtFollowStore, type UsdtCampaignLedger, type UsdtEntryGuard, type UsdtOrder } from './usdt-follow-store.ts';
@@ -99,7 +102,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   readManaged?: (anchor: BinanceManualAnchor, requireComplete?:boolean) => Promise<UsdtLiveCampaign>, managedClock = Date.now,
   protectionIds?: (symbol: string, campaignId: string) => string[], readPositions?: (fresh?:boolean) => Promise<UsdtMirrorSnapshot>,
   protection?: { cleanup: (symbol: string) => Promise<void>; beforeOpening: (symbol: string) => Promise<void> },
-  nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> & Partial<Pick<ReturnType<typeof createUsdtPositionControls>, 'inspectFollowStop' | 'checkHandoffExit'>> | null, strictEntry=false, readOpenLeg?:(symbol:string,leg:'LONG'|'BOTH')=>Promise<UsdtLiveCampaign|undefined>,lossGate?:(capturedAt:number)=>string|undefined,prepareLoss?:()=>(()=>boolean)|Promise<()=>boolean>) {
+  nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> & Partial<Pick<ReturnType<typeof createUsdtPositionControls>, 'inspectFollowStop' | 'checkHandoffExit'>> | null, strictEntry=false, readOpenLeg?:(symbol:string,leg:'LONG'|'BOTH')=>Promise<UsdtLiveCampaign|undefined>,lossGate?:(capturedAt:number)=>string|undefined,prepareLoss?:()=>(()=>boolean)|Promise<()=>boolean>, instantCooldown?:ReturnType<typeof createInstantCooldown>) {
   const stored = store.readAll();
   const rows = new Map(stored.filter(row => !row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
   const mappingOnly = new Map(stored.filter(row => row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
@@ -134,9 +137,14 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   const hasSeat=(r:UsdtCampaignLedger,now=Date.now(),boundary=0)=>strictEntry?hasMergedSeat(r,now,waitsOnStartup.has(r.campaign.id)?resumeBoundary:boundary):hasAutomaticSeat(r,now,boundary);
   const uncertain='实盘席位尚待币安核对，原有效期内重核';
   type SeatProofs = Map<UsdtCampaignLedger,{orders:string; held:boolean}>&{snapshotOk?:boolean};
-  function seatIssue(symbol:string, now:number, proofs?:SeatProofs) {
+  const seatConfig=():LiveSeatConfig=>store.local<LiveSeatConfig>('live-seat-limit-v1')??{revision:0,limit:DEFAULT_LIVE_SEAT_LIMIT};
+  let lastProofs:SeatProofs|undefined, proofAt=0, proofSequence=0;
+  function seatBook(now:number, proofs?:SeatProofs, candidate?:UsdtCampaignLedger) {
     const occupied=new Set<string>(), confirmed=new Set<string>();
+    let afterCandidate=false;
     for(const row of rows.values()) {
+      if(row===candidate){afterCandidate=true;continue;}
+      if(afterCandidate && !row.orders.open)continue;
       if(!hasSeat(row,now,entryAfter)) continue;
       const key=symbolOf(row), proof=proofs?.get(row);
       const usable=proof && (proof.held || stepping!==row) && proof.orders===JSON.stringify(row.orders);
@@ -144,9 +152,15 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       occupied.add(key);
       if(!proofs || !row.orders.open || usable && proof.held) confirmed.add(key);
     }
-    if(strictEntry && (!proofs?.snapshotOk || [...occupied].some(s=>!confirmed.has(s))))return uncertain;
-    if(occupied.size<6 || confirmed.has(symbol)) return;
-    return confirmed.size>=6 && !occupied.has(symbol) ? '持仓已满，跳过自动开仓' :strictEntry?uncertain:
+    return {occupied,confirmed,verified:!strictEntry || !!proofs?.snapshotOk && [...occupied].every(s=>confirmed.has(s))};
+  }
+  function seatIssue(symbol:string, now:number, proofs?:SeatProofs, candidate?:UsdtCampaignLedger) {
+    const {limit}=seatConfig();
+    if(limit===null)return;
+    const {occupied,confirmed,verified}=seatBook(now,proofs,candidate);
+    if(!verified)return uncertain;
+    if(occupied.size<limit || confirmed.has(symbol))return;
+    return confirmed.size>=limit && !occupied.has(symbol) ? FULL_LIVE_SEATS :strictEntry?uncertain:
       '实盘席位尚待币安核对，本次未提交自动首仓';
   }
   const write = (row: UsdtCampaignLedger) => {
@@ -228,6 +242,13 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       }
       if (!row) {
         const open = incoming.actions[0];
+        const coolIssue=!recovering && validUsdtLiveEntry(incoming) ? instantCooldown?.gate(incoming,receivedAt) : undefined;
+        if(coolIssue){
+          const next:UsdtCampaignLedger={campaign:incoming,orders:{},skipped:[],status:{id:incoming.id,symbol:incoming.source.symbol,
+            state:'ignored',issue:coolIssue,cooldownSource:incoming.frozenMonitor?.admission.record?.sample?.source,
+            entryTrace:{capturedAt:incoming.liveEntry!.capturedAt,receivedAt,admittedAt:incoming.admittedAt}}};
+          write(next);continue;
+        }
         if (!validUsdtLiveEntry(incoming) || !liveEntryOpen(incoming.liveEntry,now) || incoming.liveEntry.capturedAt < entryAfter || !accepting || incoming.admittedAt < entryAfter || open.at < entryAfter || now - incoming.admittedAt > liveEntryRuleOf(incoming.liveEntry).windowMs ||
           now - open.at > liveEntryRuleOf(incoming.liveEntry).windowMs || incoming.actions.some(action => action.action === 'close')) continue;
         const roundId=incoming.frozenMonitor?.admission.round.id;
@@ -306,6 +327,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   async function readSeatProofs(at=Date.now()):Promise<SeatProofs> {
     const proofs:SeatProofs=new Map();
     if(strictEntry && at<retrySeatAt)return proofs;
+    const sequence=++proofSequence;
     const candidates=[...rows.values()].filter(row=>row.orders.open && hasSeat(row,Date.now(),entryAfter));
     const snapshot=(strictEntry || candidates.length) && readPositions ? await readPositions(true).catch(()=>undefined) : undefined;
     proofs.snapshotOk=Array.isArray(snapshot?.positions);
@@ -361,8 +383,13 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       } catch { /* Missing or incomplete exchange evidence keeps the reservation. */ }
     }
     if(strictEntry && (!proofs.snapshotOk || candidates.some(r=>!proofs.has(r))))retrySeatAt=at+5000;
+    if(sequence===proofSequence){lastProofs=proofs;proofAt=Date.now();}
     return proofs;
   }
+  const seatStatus=():LiveSeatStatus=>{
+    const now=Date.now(),book=seatBook(now,lastProofs);
+    return {...seatConfig(),used:now-proofAt<15_000 && book.verified ? book.occupied.size : null};
+  };
   let admissions=Promise.resolve();
   function ingestCurrent(campaigns:UsdtFollowCampaign[], assertWritable?:()=>void) {
     // Updates for existing positions never wait behind a seat audit.
@@ -370,26 +397,38 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     ingest(campaigns.filter(c=>rows.has(c.id)),receivedAt);
     const incoming=campaigns.filter(c=>!rows.has(c.id) && !mappingOnly.has(c.id) && validUsdtLiveEntry(c));
     if(!incoming.length) return Promise.resolve();
-    const next=admissions.then(async()=>{
-      let proofs:SeatProofs | undefined;
-      for(const c of incoming) {
-        const now=Date.now();
-        if(rows.has(c.id)) { ingest([c],receivedAt); continue; }
-        if(accepting && validUsdtLiveEntry(c) && liveEntryOpen(c.liveEntry,now) &&
-          c.liveEntry.capturedAt>=entryAfter && !proofs && (strictEntry || readManaged &&
-          new Set([...rows.values()].filter(r=>hasAutomaticSeat(r,now,entryAfter)).map(symbolOf)).size>=6))
-          proofs=await readSeatProofs();
-        assertWritable?.();
-        const decided=Date.now();
-        if(strictEntry && !rows.has(c.id) && validUsdtLiveEntry(c) && liveEntryOpen(c.liveEntry,receivedAt) && !liveEntryOpen(c.liveEntry,decided)){
-          ingest([c],receivedAt,false,undefined,receivedAt);
-          const expired=rows.get(c.id);
-          if(expired?.seatWait){delete expired.seatWait;expired.status.state='ignored';expired.status.issue='有效期内未核清实盘席位，本次留舱，未提交买单';expired.status.seatExpiredSource=c.frozenMonitor?.admission.record?.sample?.source;write(expired);}
-        }else ingest([c],decided,false,proofs,receivedAt);
-      }
-    });
-    admissions=next.catch(()=>{});
-    return next;
+    const admit=(batch:UsdtFollowCampaign[])=>{
+      const next=admissions.then(async()=>{
+        let proofs:SeatProofs | undefined;
+        for(const c of batch) {
+          const now=Date.now();
+          assertWritable?.();
+          if(rows.has(c.id)) { ingest([c],receivedAt); continue; }
+          if(instantCooldown?.gate(c,receivedAt)){ingest([c],now,false,undefined,receivedAt);continue;}
+          if(accepting && validUsdtLiveEntry(c) && liveEntryOpen(c.liveEntry,now) &&
+            c.liveEntry.capturedAt>=entryAfter && seatConfig().limit!==null && !proofs && (strictEntry || readManaged &&
+            new Set([...rows.values()].filter(r=>hasAutomaticSeat(r,now,entryAfter)).map(symbolOf)).size>=(seatConfig().limit??Infinity)))
+            proofs=await readSeatProofs();
+          assertWritable?.();
+          const decided=Date.now();
+          if(strictEntry && !rows.has(c.id) && validUsdtLiveEntry(c) && liveEntryOpen(c.liveEntry,receivedAt) && !liveEntryOpen(c.liveEntry,decided)){
+            ingest([c],receivedAt,false,undefined,receivedAt);
+            const expired=rows.get(c.id);
+            if(expired?.seatWait){delete expired.seatWait;expired.status.state='ignored';expired.status.issue='有效期内未核清实盘席位，本次留舱，未提交买单';expired.status.seatExpiredSource=c.frozenMonitor?.admission.record?.sample?.source;write(expired);}
+          }else ingest([c],decided,false,proofs,receivedAt);
+        }
+      });
+      admissions=next.catch(()=>{});
+      return next;
+    };
+    if(!instantCooldown || !accepting)return admit(incoming);
+    // The shared seat decision still serializes admissions. Exchange reads for one
+    // symbol take place outside that queue so they cannot hold another symbol.
+    return Promise.all(incoming.map(async c=>{
+      assertWritable?.();
+      if(!instantCooldown.gate(c,receivedAt))await instantCooldown.prepare(c).catch(()=>undefined);
+      await admit([c]);
+    })).then(()=>undefined);
   }
 
   const mayIncrease = (row: UsdtCampaignLedger, action: UsdtFollowAction, at: number, signalTime: number) =>
@@ -1225,6 +1264,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (row.status.state === 'closed' || row.status.state === 'ignored') return;
     const { campaign } = row;
     const opened = row.orders.open;
+    if(!opened && campaign.liveEntry && instantCooldown?.gate(campaign,row.status.entryTrace?.receivedAt)){
+      row.status.state='ignored';row.status.issue=COOLDOWN_SKIP;delete row.seatWait;
+      row.status.cooldownSource=campaign.frozenMonitor?.admission.record?.sample?.source;return write(row);
+    }
     if(!opened && campaign.liveEntry && lossGate?.(campaign.liveEntry.capturedAt)===LOSS_PAUSE_SKIP){
       row.status.state='ignored';row.status.issue=LOSS_PAUSE_SKIP;delete row.seatWait;
       row.status.lossPauseSource=campaign.frozenMonitor?.admission.record?.sample?.source;return write(row);
@@ -1261,7 +1304,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       const check=admissions.then(async()=>{
         if(!row.seatWait || row.status.state==='ignored')return;
         row.seatWait.nextAt=Date.now()+5000;
-        const proofs=await readSeatProofs(Math.max(now,Date.now())), at=Math.max(now,Date.now());
+        const proofs=seatConfig().limit===null?undefined:await readSeatProofs(Math.max(now,Date.now())), at=Math.max(now,Date.now());
         if(!row.seatWait || row.orders.open || !accepting)return;
         if(!campaign.liveEntry || !liveEntryOpen(campaign.liveEntry,at) || at>campaign.actions[0].at+liveEntryRuleOf(campaign.liveEntry).windowMs){
           row.status.seatExpiredSource=campaign.frozenMonitor?.admission.record?.sample?.source;delete row.seatWait;row.status.state='ignored';row.status.issue='有效期内未核清实盘席位，本次留舱';write(row);return;
@@ -1603,7 +1646,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     };
     const checkLoss=()=>{
       if(action.action==='open' && campaign.liveEntry){
-        const reason=lossGate?.(campaign.liveEntry.capturedAt);
+        const reason=instantCooldown?.gate(campaign,row.status.entryTrace?.receivedAt) ?? lossGate?.(campaign.liveEntry.capturedAt);
         if(reason)throw new UnsentLossPause(reason);
       }
     };
@@ -1865,10 +1908,23 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       }
       verifyHandoffExit=permit;
     }
+    if(action.action==='open' && campaign.liveEntry)await instantCooldown?.prepare(campaign);
     const permit=action.action==='open' && campaign.liveEntry ? await prepareLoss?.() : undefined;
+    let wireSeats:SeatProofs|undefined, wireSeatAt=0;
+    const seatFence=action.action==='open' && (strictEntry || seatConfig().revision>0);
+    if(seatFence && seatConfig().limit!==null){
+      wireSeats=Date.now()-proofAt<5000 && lastProofs?.snapshotOk ? lastProofs : await readSeatProofs();
+      wireSeatAt=proofAt;
+    }
     const checkDispatch=()=>{
       try {verifyAddCoverage?.();verifyHandoffExit?.();} catch (error) {throw new UnsentOrder(error instanceof Error?error.message:'止损回报已变化，暂停加仓');}
       checkLoss();
+      if(seatFence || action.action==='open' && seatConfig().revision>0){
+        const proof=lastProofs && proofAt>=Date.now()-5000?lastProofs:wireSeatAt>=Date.now()-5000?wireSeats:undefined;
+        const seat=seatIssue(symbolOf(row),Date.now(),proof,row);
+        if(seat)throw new UnsentOrder(seat);
+      }
+      if(action.action==='open' && instantCooldown && !instantCooldown.ready(campaign))throw new UnsentLossPause('冷静期清仓回报更新中，重新核对后提交');
       if(permit && (!permit() || !maySendBuy()))throw new UnsentLossPause('首仓条件有更新，重新核对后再提交');
     };
     let report;
@@ -1879,14 +1935,17 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       row.status.state = 'waiting';
       row.status.issue = unsettledBuyId ? unsettledBuyIssue : undefined;
       write(row); // Durable before POST. An ambiguous POST is only ever queried by this same ID.
-      report=await exchange.order(market,mode,order,true,...(verifyAddCoverage || verifyHandoffExit || action.action==='open' && lossGate?[checkDispatch] as const:[]));
+      report=await exchange.order(market,mode,order,true,...(verifyAddCoverage || verifyHandoffExit || action.action==='open' && (lossGate || instantCooldown || seatFence)?[checkDispatch] as const:[]));
     }
     catch(e){
       if(!(e instanceof UnsentOrder))throw e;
-      delete row.orders[key];row.status.state=e.message===LOSS_PAUSE_SKIP?'ignored':'waiting';row.status.issue=e.message;
+      delete row.orders[key];row.status.state=e.message===LOSS_PAUSE_SKIP || e.message===COOLDOWN_SKIP || e.message===FULL_LIVE_SEATS?'ignored':'waiting';
+      if(e.message===FULL_LIVE_SEATS){delete row.seatWait;row.status.seatFullSource=campaign.frozenMonitor?.admission.record?.sample?.source;}
+      if(e.message===uncertain){row.seatWait={since:row.status.entryTrace?.receivedAt??now,nextAt:Date.now()+5000};}
+      if(e.message===COOLDOWN_SKIP){delete row.seatWait;row.status.cooldownSource=campaign.frozenMonitor?.admission.record?.sample?.source;}row.status.issue=e.message;
       if(e.message===LOSS_PAUSE_SKIP)row.status.lossPauseSource=campaign.frozenMonitor?.admission.record?.sample?.source;
       write(row);
-      await retireGuards(row,e.message===LOSS_PAUSE_SKIP?undefined:key);return;
+      await retireGuards(row,row.status.state==='ignored'?undefined:key);return;
     }
     if (!report) throw Error('币安订单回报未齐，正在按原编号核对');
     applyReport(row, key, market, report);
@@ -2062,6 +2121,15 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   };
 
   return {
+    seatStatus,
+    async inspectSeats(){await readSeatProofs();return seatStatus();},
+    configureSeats(revision:number,limit:number|null){
+      const prior=seatConfig();
+      if(!Number.isSafeInteger(revision) || prior.revision!==revision)throw Error('实盘名额设置已变化，请核对最新状态');
+      if(!validSeatLimit(limit))throw Error('名额上限必须为正整数');
+      if(prior.limit!==limit)store.setLocal('live-seat-limit-v1',{revision:prior.revision+1,limit});
+      return seatStatus();
+    },
     get processing() { return active || manual; },
     auditIdle() {
       if (frozen || manual) return false;
@@ -2262,6 +2330,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
               authFailure = { at: Date.now(), text: error.code === -2015 ? 'API Key、IP 白名单或权限不符（-2015）'
                 : error.code === -2014 ? 'API Key 格式无效（-2014）' : error.code === -1022 ? '签名无效（-1022）' : 'HTTP 401' };
             if (row !== rows.get(row.campaign.id)) continue;
+            if(error instanceof UnsentLossPause && !row.orders.open && error.message===COOLDOWN_SKIP){
+              row.status.state='ignored';row.status.issue=error.message;delete row.seatWait;
+              row.status.cooldownSource=row.campaign.frozenMonitor?.admission.record?.sample?.source;write(row);continue;
+            }
             if(error instanceof UnsentLossPause && !row.orders.open && error.message===LOSS_PAUSE_SKIP){
               row.status.state='ignored';row.status.issue=error.message;delete row.seatWait;
               row.status.lossPauseSource=row.campaign.frozenMonitor?.admission.record?.sample?.source;write(row);continue;

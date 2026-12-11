@@ -631,7 +631,7 @@ function SignalLibraryListImpl({
         algorithmTypes={rowAlgorithmTypes?.(sig)}
         extraTitle={rowTitle?.(sig)}
         algorithm={rowAlgorithm?.(sig)}
-        seatLabel={[sig.seatFull?.length ? sig.seatFull.map(b=>b==='paper'?'模拟盘':'实盘').join('、')+'：持仓已满，跳过自动开仓' : '',sig.liveLossPaused?'实盘连亏暂停，跳过自动首仓':'',sig.liveSeatExpired?'实盘有效期内未核清席位，未提交买单':''].filter(Boolean).join(' · ') || undefined}
+        seatLabel={[sig.seatFull?.length ? sig.seatFull.map(b=>b==='paper'?'模拟盘':'实盘').join('、')+'：持仓已满，跳过自动开仓' : '',sig.liveCooldownSkipped?'冷静期跳过':'',sig.liveLossPaused?'实盘连亏暂停，跳过自动首仓':'',sig.liveSeatExpired?'实盘有效期内未核清席位，未提交买单':''].filter(Boolean).join(' · ') || undefined}
         symbol={turingCupTicker(sig.symbol)}
         exchange={sig.exchange}
         market={sig.market}

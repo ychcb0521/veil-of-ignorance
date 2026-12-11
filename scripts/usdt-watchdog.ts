@@ -12,6 +12,7 @@
  *
  * 只上报，不下单、不撤单、不改任何交易状态。令牌只存在执行端本机库，云端只存它的 SHA-256。
  */
+import { createHash } from 'node:crypto';
 export const EXECUTOR_WATCHDOG_VERSION = 'executor-watchdog-v1';
 export const WATCHDOG_BEAT_MS = 60_000;
 const stopGraceMs = 2 * 60_000;
@@ -78,15 +79,14 @@ export function createExecutorWatchdog(options: {
 }) {
   const clock = options.clock ?? Date.now, fetcher = options.fetcher ?? fetch;
   const since = new Map<string, number>();
-  let lastBeatAt: number | undefined, lastError: string | undefined, sending = false;
-  async function beat() {
-    const config = options.read();
-    if (!config || sending) return;
-    sending = true;
+  let lastBeatAt: number | undefined, lastError: string | undefined;
+  let generation=0, flight:Promise<void>|undefined;
+  async function send(config:WatchdogConfig,epoch:number) {
     try {
       const now = clock();
-      const incidents = watchdogIncidents({ ...options.input(), now }, since);
-      const held = options.input().rows.filter(row => row.held).length;
+      const input=options.input();
+      const incidents = watchdogIncidents({ ...input, now }, since);
+      const held = input.rows.filter(row => row.held).length;
       const response = await fetcher(config.url + '/rest/v1/rpc/executor_watchdog_beat', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
         headers: { apikey: config.key, Authorization: 'Bearer ' + config.key, 'Content-Type': 'application/json' },
@@ -94,17 +94,31 @@ export function createExecutorWatchdog(options: {
           p_beat: { version: EXECUTOR_WATCHDOG_VERSION, build: options.build, at: now, held, incidents } }),
       });
       const accepted = response.ok ? await response.json().catch(() => false) : false;
+      if(epoch!==generation)return;
       if (accepted === true) { lastBeatAt = now; lastError = undefined; }
       else lastError = response.ok ? '云端未接受心跳（令牌已更换或看门狗已关闭）' : '云端心跳请求失败（HTTP ' + response.status + '）';
     } catch (error) {
+      if(epoch!==generation)return;
       lastError = '云端心跳发送失败：' + (error instanceof Error ? error.message : '网络错误');
-    } finally {
-      sending = false;
     }
+  }
+  function beat(){
+    const config=options.read();if(!config)return Promise.resolve();
+    if(flight)return flight;
+    const pending=send(config,generation).finally(()=>{if(flight===pending)flight=undefined;});
+    flight=pending;return pending;
   }
   return {
     beat,
-    configure(config: WatchdogConfig | undefined) { options.write(config); lastError = undefined; if (config) void beat(); },
-    describe: () => ({ version: EXECUTOR_WATCHDOG_VERSION, configured: !!options.read(), lastBeatAt, lastError }),
+    configure(config: WatchdogConfig | undefined) {
+      options.write(config);generation++;flight=undefined;lastBeatAt=undefined;lastError=undefined;
+      if(config)return beat();
+    },
+    pairingHash:()=>{const config=options.read();return config?createHash('sha256').update(config.token).digest('hex'):undefined;},
+    describe: () => {
+      const config=options.read();
+      return {version:EXECUTOR_WATCHDOG_VERSION,configured:!!config,verifyBeat:true,
+        lastBeatAt,lastError};
+    },
   };
 }

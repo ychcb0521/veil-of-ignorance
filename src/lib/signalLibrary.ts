@@ -53,6 +53,7 @@ export interface TradeSignal {
   seatAttempt?: number;
   seatBooks?: ('paper' | 'live')[];
   liveSeatExpired?:true;
+  liveCooldownSkipped?:true;
   liveLossPaused?:true;
   seatFull?: ('paper' | 'live')[];
   instantCapture?: { at: number; page: string; relayed?: true };

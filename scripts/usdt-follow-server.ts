@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { mkdirSync, openSync, closeSync, unlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { createUsdtExchange, createUsdtRequest } from './usdt-exchange.ts';
 import { openUsdtFollowStore } from './usdt-follow-store.ts';
+import {createInstantCooldown} from './usdt-instant-cooldown.ts';
 import {createLossService} from './usdt-loss-pause.ts';
 import { createUsdtFollower } from './usdt-follow-engine.ts';
 import { createExecutorWatchdog, validWatchdogConfig, WATCHDOG_BEAT_MS, type WatchdogConfig } from './usdt-watchdog.ts';
@@ -167,6 +168,20 @@ export function serveUsdtFollower({
   allowedOrigin?: string | readonly string[]; port?: number; statusFile?: string;
   handoff?: ReturnType<typeof createUsdtHandoffService>;
 }) {
+  const cooldown=campaignReader && managedClock ? createInstantCooldown(store,campaignReader,exchange.market,managedClock,
+    ()=>!handoff || handoff.describe().authorized) : undefined;
+  if(campaignReader && cooldown){
+    const original=campaignReader;
+    campaignReader=async (...args)=>{
+      const finish=cooldown.beginRead(args[2]);
+      let complete=false;
+      try{
+        const result=await original(...args);
+        if(!result.incomplete){cooldown.observe(result.campaigns);complete=true;}
+        return result;
+      }finally{finish?.(complete);}
+    };
+  }
   const readManaged = campaignReader && managedClock ? async (anchor: BinanceManualAnchor, requireComplete=false) => {
     const from = Math.max(1, anchor.openedAt - 1000);
     const result = await campaignReader(from, [{ symbol: anchor.symbol, openedAt: anchor.openedAt }], anchor.symbol);
@@ -186,7 +201,7 @@ export function serveUsdtFollower({
       const data=await campaignReader(Math.max(1,managedClock()-3600000),[],symbol);
       if(data.incomplete)throw Error('同合约逐笔成交历史不完整');
       return data.campaigns.find(c=>c.symbol===symbol&&c.positionSide===leg&&c.direction==='long'&&!c.closedAt);
-    }:undefined,loss?.gate,loss?.prepareOpen);
+    }:undefined,loss?.gate,loss?.prepareOpen,cooldown);
   const desk = controls && positionRequest && createUsdtOrderDesk(positionRequest, exchange, store, owner, mode, async symbol => {
     if (follower.statuses().some(row => (row.market ?? row.symbol) === symbol && !['closed','ignored'].includes(row.state)))
       throw Error('该合约存在策略跟随的仓位或待核对委托，请先处理原仓位');
@@ -223,7 +238,8 @@ export function serveUsdtFollower({
   const simAudit = handoff && managedClock && createSimulatedExitAudit(store, () => handoff.describe().authorized,
     simIdle, (watch, through, signal) => auditSimulatedPosition(watch, through, signal, evaluateNativeExit), managedClock,
     (watchId, at, reason) => follower.notePaperExit(paperFollowId(watchId), at, reason));
-  const snapshot = () => ({ lossPause:loss?.describe(), instantSeatLimit:6, pooledLiveEntry:1, connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
+  // instantSeatLimit is also the v1 capability handshake for already-open web clients.
+  const snapshot = () => ({ liveSeatLimit:(!handoff || handoff.describe().authorized)?follower.seatStatus():undefined, cooldown:cooldown?.describe(), lossPause:loss?.describe(), instantSeatLimit:6, pooledLiveEntry:1, connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
     ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), paperExitFollow: PAPER_EXIT_FOLLOW, paperLiveConsistency: PAPER_LIVE_CONSISTENCY, manualStopPriority: MANUAL_EXCHANGE_STOP_PRIORITY_VERSION, preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', entryStopFallback: ENTRY_PCT_FALLBACK, watchdog: watchdog.describe(), exitTakeover: takeover.describe(), ...(breaker ? { accountBreaker: breaker.describe() } : {}), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, manualMonitorFrom, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
@@ -237,6 +253,20 @@ export function serveUsdtFollower({
         store.setLocal('exit-takeover', { enabled: content.enabled });
         return json(res, 200, { exitTakeover: takeover.describe() });
       }
+      if(content.command==='seat-limit-status' && req.url===USDT_EXECUTION_PATH){
+        if(handoff && !handoff.describe().authorized)throw Error('本机尚未取得执行权');
+        return json(res,200,{liveSeatLimit:await follower.inspectSeats()});
+      }
+      if(content.command==='seat-limit-config' && req.url===USDT_EXECUTION_PATH){
+        handoff?.assertWritable();
+        return json(res,200,{liveSeatLimit:follower.configureSeats(content.revision,content.limit)});
+      }
+      if(content.command==='cooldown-release' && req.url===USDT_EXECUTION_PATH){
+        handoff?.assertWritable();
+        if(!cooldown)throw Error('冷静期执行器未连接');
+        cooldown.release(content.symbol,content.id);
+        return json(res,200,{cooldown:cooldown.describe()});
+      }
       if(content.command==='loss-pause-config' && req.url===USDT_EXECUTION_PATH){
         if(!loss)throw Error('账户连亏规则尚未启用');
         loss.edit(content.revision,content.reset===true?{reset:true}:{threshold:content.threshold});
@@ -248,8 +278,18 @@ export function serveUsdtFollower({
         else breaker.configure(content.config);
         return json(res, 200, { ...snapshot(), accountBreaker: breaker.describe() });
       }
+      if(content.command==='watchdog-binding' && req.url===USDT_EXECUTION_PATH){
+        handoff?.assertWritable();
+        return json(res,200,{hash:watchdog.pairingHash()});
+      }
+      if(content.command==='watchdog-verify' && req.url===USDT_EXECUTION_PATH){
+        handoff?.assertWritable();
+        await watchdog.beat();
+        return json(res,200,{watchdog:watchdog.describe()});
+      }
       if (content.command === 'watchdog-config' && req.url === USDT_EXECUTION_PATH) {
-        watchdog.configure(content.config === null ? undefined : validWatchdogConfig(content.config, owner));
+        handoff?.assertWritable();
+        await watchdog.configure(content.config === null ? undefined : validWatchdogConfig(content.config, owner));
         return json(res, 200, { watchdog: watchdog.describe() });
       }
       if (content.command?.startsWith('handoff-') && content.command !== 'handoff-monitor-state' ||
@@ -385,7 +425,10 @@ export function serveUsdtFollower({
           return json(res, 409, { ...snapshot(), staleControl: true, error: '账户熔断中，请在熔断栏点「解除熔断」' });
         if (content.command === 'pause') follower.pauseNewOrders();
         else follower.resumeNewOrders();
-      } else {await follower.ingestCurrent(campaigns,()=>handoff?.assertWritable());follower.acknowledgeSeatReceipts(content.seatReceipts);}
+      } else {
+        if(cooldown && Array.isArray(content.cooldownCaptures))
+          for(const c of content.cooldownCaptures.slice(0,100))if(c)cooldown.captureOnly(c.symbol,c.signalAt,c.campaign,c.capturedAt);
+        await follower.ingestCurrent(campaigns,()=>handoff?.assertWritable());follower.acknowledgeSeatReceipts(content.seatReceipts);}
       audit?.yieldToTrading();
       if (!simIdle()) simAudit?.interrupt();
       json(res, 200, snapshot());
@@ -402,6 +445,7 @@ export function serveUsdtFollower({
     if (!simIdle() || !handoff?.describe().authorized) simAudit?.interrupt();
     void follower.tick().then(async () => { await audit?.poll(); await simAudit?.poll(); }).catch(() => undefined);
     void takeover.poll().catch(() => undefined);
+    void cooldown?.poll().catch(()=>undefined);
     void loss?.poll(follower.auditIdle()).catch(()=>undefined);
     void breaker?.poll()?.catch(() => undefined);
     if (statusFile) {

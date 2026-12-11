@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {readWatchdogCloud,registerWatchdog,newWatchdogToken,watchdogExecutorConfig,type ExecutorWatchdogCloud} from '@/lib/fish/executorWatchdog';
 import { LiveExtrasSettings } from '@/components/LiveExtrasSettings';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { instantMonitorTemplateIssue } from '@/lib/fish/instantMonitorSettings';
@@ -15,7 +16,9 @@ import type { FishQualityState } from '@/hooks/useFishQuality';
 
 vi.mock('@/lib/fish/executorWatchdog', async () => {
   const actual = await vi.importActual<typeof import('@/lib/fish/executorWatchdog')>('@/lib/fish/executorWatchdog');
-  return { ...actual, readWatchdogCloud: vi.fn().mockResolvedValue(null) };
+  return { ...actual, readWatchdogCloud: vi.fn().mockResolvedValue(null),registerWatchdog:vi.fn(),
+    newWatchdogToken:vi.fn(async()=>({token:'fixture-token',hash:'fixture-hash'})),
+    watchdogExecutorConfig:vi.fn((owner,token)=>({owner,token,url:'https://fixture.invalid',key:'fixture'})) };
 });
 
 vi.mock('@/lib/simStateSync', async () => {
@@ -44,6 +47,108 @@ function makeFrozenMonitorPlan(overrides?: {
 }
 
 describe('LiveExtrasSettings 5 fixes', () => {
+  it('看门狗从正常入口开启、填写测试邮箱、回读云端心跳、重开后关闭',async()=>{
+    const state={account:'test',study:newQualityStudy(),ready:true} as FishQualityState;
+    let cloud:ExecutorWatchdogCloud|null=null;
+    const read=vi.mocked(readWatchdogCloud), register=vi.mocked(registerWatchdog);
+    read.mockImplementation(async()=>cloud);
+    register.mockImplementation(async(_hash,recipient,enabled)=>{cloud={enabled,recipient,last_beat_at:null,notified_state:'ok',
+      notified_detail:null,notified_at:null,last_mail_error:null};});
+    const follow={connected:true,owner:'test',watchdog:{version:'executor-watchdog-v1',configured:false,verifyBeat:true},
+      configureWatchdog:vi.fn(async(config)=>{follow.watchdog.configured=!!config;if(config)cloud!.last_beat_at=new Date().toISOString();
+        return {watchdog:{...follow.watchdog}};})};
+    const renderPanel=()=>render(<Dialog open><DialogContent><LiveExtrasSettings state={state} follow={follow as never} done={()=>{}}/></DialogContent></Dialog>);
+    let view=renderPanel();await waitFor(()=>expect(read).toHaveBeenCalled());
+    const checkbox=()=>screen.getByLabelText('实盘云端看门狗（executor-watchdog-v1）');
+    const email=()=>screen.getByLabelText('实盘看门狗收件邮箱') as HTMLInputElement;
+    fireEvent.click(checkbox());fireEvent.change(email(),{target:{value:'ops@example.test'}});
+    fireEvent.click(screen.getByRole('button',{name:'应用到当前实盘'}));
+    await screen.findByText(/实盘心跳已被云端接收/);
+    expect(follow.configureWatchdog.mock.calls.length).toBe(1);
+    view.unmount();view=renderPanel();
+    await waitFor(()=>expect(email().value).toBe('ops@example.test'));expect((checkbox() as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(checkbox());fireEvent.click(screen.getByRole('button',{name:'应用到当前实盘'}));
+    await waitFor(()=>expect(cloud?.enabled).toBe(false));expect(cloud?.recipient).toBe('ops@example.test');
+    await waitFor(()=>expect(follow.watchdog.configured).toBe(false));view.unmount();
+    read.mockResolvedValue(null);
+  });
+
+  it('部分配对及云端拒绝逐段反馈，明确修复才重配，复用执行器摘要',async()=>{
+    const state={account:'test',study:newQualityStudy(),ready:true} as FishQualityState;
+    const read=vi.mocked(readWatchdogCloud),register=vi.mocked(registerWatchdog);
+    read.mockResolvedValue({enabled:true,recipient:'ops@example.test',last_beat_at:null,notified_state:'ok',
+      last_mail_error:null,notified_detail:null,notified_at:null});
+    register.mockResolvedValue(undefined);register.mockClear();
+    const local={version:'executor-watchdog-v1',configured:true,verifyBeat:true,lastError:'云端未接受心跳'};
+    const follow={connected:true,owner:'test',watchdog:local,
+      readWatchdogBinding:vi.fn(async()=>({hash:'existing'})),verifyWatchdog:vi.fn(async()=>({watchdog:local})),
+      configureWatchdog:vi.fn()};
+    const view=render(<Dialog open><DialogContent><LiveExtrasSettings state={state} follow={follow as never} done={()=>{}}/></DialogContent></Dialog>);
+    await screen.findByText('心跳失败');
+    fireEvent.click(screen.getByRole('button',{name:'修复实盘心跳配对'}));
+    fireEvent.click(screen.getByRole('button',{name:'应用到当前实盘'}));
+    await screen.findByText(/未确认。云端未接受心跳/);
+    expect(register).toHaveBeenCalledWith('existing','ops@example.test',true,expect.anything());
+    expect(follow.configureWatchdog).not.toHaveBeenCalled();
+    view.unmount();read.mockResolvedValue(null);
+  });
+
+  it('云端读失败和旧执行器缺少看门狗能力有明确反馈',async()=>{
+    const state={account:'test',study:newQualityStudy(),ready:true} as FishQualityState;
+    const read=vi.mocked(readWatchdogCloud);read.mockRejectedValue(Error('fixture cloud unavailable'));
+    const register=vi.mocked(registerWatchdog);register.mockClear();
+    const view=render(<Dialog open><DialogContent><LiveExtrasSettings state={state} follow={{owner:'test',connected:true,instantSeatLimit:6} as never} done={()=>{}}/></DialogContent></Dialog>);
+    await screen.findByText(/云端读取失败 · fixture/);
+    expect(screen.getByText('当前执行器固定上限 6，已用名额待核对')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('实盘云端看门狗（executor-watchdog-v1）'));
+    fireEvent.click(screen.getByRole('button',{name:'应用到当前实盘'}));
+    await screen.findByText(/当前执行器未报告看门狗能力/);expect(register).not.toHaveBeenCalled();
+    view.unmount();read.mockResolvedValue(null);
+  });
+
+  it('备用执行器不将兼容字段显示为账户实际六席',async()=>{
+    const state={account:'test',study:newQualityStudy(),ready:true} as FishQualityState;
+    const follow={owner:'test',connected:true,instantSeatLimit:6,handoff:{stage:'standby',authorized:false}};
+    render(<Dialog open><DialogContent><LiveExtrasSettings state={state} follow={follow as never} done={()=>{}}/></DialogContent></Dialog>);
+    await screen.findByText('等待执行器报告名额设置');
+    expect(screen.queryByRole('button',{name:'保存上限'})).toBeNull();
+  });
+
+  it('名额草稿、执行器确认、解除与重新启用独立显示',async()=>{
+    const state={account:'test',study:newQualityStudy(),ready:true} as FishQualityState;
+    const saved={revision:0,limit:6 as number|null,used:4};
+    const readSeatLimit=vi.fn(async()=>({liveSeatLimit:{...saved}}));
+    const configureSeatLimit=vi.fn(async(revision:number,limit:number|null)=>{
+      expect(revision).toBe(saved.revision);saved.revision++;saved.limit=limit;return {liveSeatLimit:{...saved}};
+    });
+    const follow={connected:true,owner:'test',liveSeatLimit:{...saved},readSeatLimit,configureSeatLimit};
+    render(<Dialog open><DialogContent><LiveExtrasSettings state={state} follow={follow as never} done={()=>{}}/></DialogContent></Dialog>);
+    const field=screen.getByLabelText('名额上限');
+    fireEvent.change(field,{target:{value:'3'}});expect(screen.getByText('已用 4 / 上限 6')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'保存上限'}));await screen.findByText('已用 4 / 上限 3');
+    fireEvent.click(screen.getByRole('button',{name:'解除名额限制'}));await screen.findByText('名额限制已解除 · 已用 4');
+    fireEvent.change(field,{target:{value:'2'}});fireEvent.click(screen.getByRole('button',{name:'设置并启用上限'}));
+    await screen.findByText('已用 4 / 上限 2');
+  });
+
+  it('冷静期从实盘附加展开，显示已核对订单与捕获，解除以执行器回执为准',async()=>{
+    const now=Date.now(),period={id:'order:trade',symbol:'EDENUSDT',reason:'策略信号平仓',closedAt:now-1000,
+      expiresAt:now+1799000,orderId:'1234',tradeId:'44',fills:[{id:'44',at:now-1000,quantity:'5',price:'0.11507'}],
+      captures:[{id:'EDENUSDT@1',capturedAt:now,campaign:'fish-instant-signal'}]};
+    let finish!:()=>void;const ready=new Promise<void>(resolve=>finish=resolve);
+    const follow={connected:true,owner:'test',cooldown:{revision:1,periods:[period]},
+      releaseCooldown:vi.fn(async()=>{await ready;return {cooldown:{revision:2,periods:[{...period,releasedAt:Date.now()}]}};})};
+    const state={account:'test',study:newQualityStudy(),ready:true,running:false,filterRunning:false} as FishQualityState;
+    render(<Dialog open><DialogContent><LiveExtrasSettings state={state} follow={follow as never} done={()=>{}}/></DialogContent></Dialog>);
+    fireEvent.click(screen.getByRole('button',{name:'冷静期 · 1 个合约生效'}));
+    expect(screen.getByText('平仓订单 1234')).toBeTruthy();
+    expect(screen.getByText('被拦捕获 1 条')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'解除 EDENUSDT 冷静期'}));
+    expect(screen.getByRole('button',{name:'冷静期 · 1 个合约生效'})).toBeTruthy();
+    await act(async()=>{finish();await ready;});
+    expect(screen.getByRole('button',{name:'冷静期 · 0 个合约生效'})).toBeTruthy();
+    expect(follow.releaseCooldown).toHaveBeenCalledWith('EDENUSDT','order:trade',expect.anything());
+  });
   it('P0 #1: re-freezes working copy when applying liveEntryVersion/nativeStopVersion/liveAdditionVersion without version mismatch or mutating original plan', async () => {
     const originalPlan = makeFrozenMonitorPlan({
       liveEntryVersion: LIVE_ENTRY_V2,

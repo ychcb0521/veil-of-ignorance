@@ -100,7 +100,7 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
   const fundingRevision = createFundingRevisionCheck(read);
   let running: Promise<UsdtCampaignBatch> | undefined;
   let cached: { key: string; data: UsdtCampaignBatch } | undefined;
-  async function scan(since: number, known: ReadonlyMap<string, ReadonlySet<number>>, target?: string, lossAudit=false): Promise<UsdtCampaignBatch> {
+  async function scan(since: number, known: ReadonlyMap<string, ReadonlySet<number>>, target?: string, lossAudit:boolean|'cooldown'=false): Promise<UsdtCampaignBatch> {
     const params = target ? { symbol: target } : undefined;
     const positions = decodePositions(await read('GET', '/fapi/v3/positionRisk', params));
     const observedAt = clock();
@@ -199,7 +199,7 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
     if(lossAudit && target && campaigns.some(c=>c.closedAt)){
       const oldest=Math.min(...campaigns.map(c=>c.openedAt));
       const ordinary=await windows('/fapi/v1/allOrders',oldest,observedAt,{symbol:target}) as ArchiveOrder[];
-      const parents=await windows('/fapi/v1/allAlgoOrders',oldest,observedAt,{symbol:target}) as {symbol:string;side:string;positionSide:string;actualOrderId:string;clientAlgoId:string;algoId?:string}[];
+      const parents=await windows('/fapi/v1/allAlgoOrders',oldest,observedAt,{symbol:target}) as {symbol:string;side:string;positionSide:string;actualOrderId:string;clientAlgoId:string;algoId?:string;orderType?:string;type?:string}[];
       for(const c of campaigns){
         if(!c.closedAt)continue;
         c.lossOrigins={};
@@ -211,11 +211,15 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
           const id=parent?.clientAlgoId || order.clientOrderId;
           const step=steps.find(s=>s.method==='POST' && !s.exchangeRejected && s.params.symbol===target &&
             s.params.side===f.side && s.params.positionSide===c.positionSide && (s.params.clientAlgoId===id || s.params.newClientOrderId===id));
+          if(lossAudit==='cooldown'){
+            const source=venueExitSource(id??'',parent?.orderType??parent?.type??order.origType??order.type??'');
+            if(source)(c.venueExitByOrder??={})[f.orderId]=source;
+          }
           if(id)c.lossOrigins[f.orderId]={client:id,parentId:parent?.algoId?String(parent.algoId):undefined,origin:step?.origin ?? (/^(ios|android|web)_/i.test(id)?'manual':undefined)};
         }
       }
     }
-    if ((!target || lossAudit && campaigns.some(c=>c.closedAt)) && campaigns.length) {
+    if ((!target || lossAudit===true && campaigns.some(c=>c.closedAt)) && campaigns.length) {
       const opened = Math.min(...campaigns.map(row => row.openedAt));
       for (const type of ['FUNDING_FEE', 'INSURANCE_CLEAR'] as const) {
         const rows = await windows('/fapi/v1/income', Math.max(earliest, opened), observedAt, { incomeType: type, ...(target?{symbol:target}:{}) });
@@ -250,7 +254,7 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
     if (anchor(positions) !== anchor(current)) throw Error('币安仓位刚发生变化，正在重新核对成交');
     return { observedAt, campaigns, ...(incomplete ? { incomplete } : {}) };
   }
-  const readBatch = (since: unknown, open: unknown, target?: string, lossAudit=false): Promise<UsdtCampaignBatch> => {
+  const readBatch = (since: unknown, open: unknown, target?: string, lossAudit:boolean|'cooldown'=false): Promise<UsdtCampaignBatch> => {
     if (typeof since !== 'number' || !Number.isSafeInteger(since) || since < 1 || since > clock() + 60_000 ||
       !Array.isArray(open) || open.length > 200) throw Error('币安战役同步请求无效');
     const known = new Map<string, Set<number>>();

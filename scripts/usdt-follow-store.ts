@@ -1,4 +1,5 @@
 import type { FrozenAdditionFloor, calculateAdditionFloor } from './usdt-addition-floor.ts';
+import { validSeatLimit } from '../src/lib/fish/liveSeatLimit.ts';
 import { DatabaseSync } from 'node:sqlite';
 import type { UsdtFollowCampaign, UsdtFollowStatus } from '../src/lib/fish/usdtFollow.ts';
 import type { BinanceManualPosition } from '../src/lib/fish/binanceManualMonitor.ts';
@@ -93,6 +94,8 @@ type SwitchedFollowLedger = Omit<UsdtCampaignLedger, 'managed'> & {
 export const USDT_LEDGER_TABLES = ['settings', 'campaigns', 'managed_campaigns', 'position_controls', 'desk_orders'] as const;
 export interface UsdtLedgerSnapshot {
   version: 1;
+  instantCooldown?:string;
+  liveSeatLimit?:import('../src/lib/fish/liveSeatLimit').LiveSeatConfig;
   account: string;
   owner: string;
   tables: Record<typeof USDT_LEDGER_TABLES[number], Record<string, string | number>[]>;
@@ -147,6 +150,7 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
   };
   let lossRevision=0,lossLedgerRevision=0;
   let onLossLedgerChange:((row?:UsdtCampaignLedger)=>void)|undefined;
+  let onCooldownLedger:((row?:UsdtCampaignLedger)=>void)|undefined;
   const closingEvidence=new Map<string,{proof:string;revision:number}>();
   const snapshot = (): UsdtLedgerSnapshot => {
     const known = new Set<string>([...USDT_LEDGER_TABLES, 'connection', 'handoff_local']);
@@ -158,10 +162,15 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
     // Keep the on-disk settings table readable/exportable by the rollback runtime.
     // Only the compatible handoff snapshot carries this extra, non-secret risk setting.
     const loss=localGet.get('loss-pause-v1');
+    const cooldown=localGet.get('instant-cooldown-v1');
+    const seats=localGet.get('live-seat-limit-v1');
     if(loss)tables.settings.push({key:'loss-pause-v1',value:String(loss.value)});
-    return { version: 1, account, owner, tables };
+    return { version: 1, account, owner, tables,
+      ...(cooldown ? {instantCooldown:String(cooldown.value)} : {}),
+      ...(seats ? {liveSeatLimit:JSON.parse(String(seats.value))} : {}) };
   };
   return {
+    watchCooldownLedger(listener:(row?:UsdtCampaignLedger)=>void){onCooldownLedger=listener;},
     watchLossLedger(listener:(row?:UsdtCampaignLedger)=>void){onLossLedgerChange=listener;},
     lossLedgerRevision:(id?:string)=>id===undefined?lossLedgerRevision:closingEvidence.get(id)?.revision??0,
     lossRevision:()=>lossRevision,
@@ -197,6 +206,18 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
             insert.run(...columns.map(key => row[key]));
           }
         }
+        if(value.instantCooldown!==undefined){
+          const s=JSON.parse(value.instantCooldown);
+          if(!Number.isSafeInteger(s?.revision) || !Array.isArray(s.periods) || !s.settled ||
+            s.periods.some(p=>!p.id || !p.symbol || !Number.isSafeInteger(p.closedAt) || p.expiresAt!==p.closedAt+1800000 ||
+              !Array.isArray(p.captures) || !Array.isArray(p.fills)))throw Error('冷静期交接记录无效');
+          localSet.run('instant-cooldown-v1',value.instantCooldown);
+        }
+        if(value.liveSeatLimit!==undefined){
+          const s=value.liveSeatLimit;
+          if(!Number.isSafeInteger(s.revision) || s.revision<0 || !validSeatLimit(s.limit))throw Error('开仓名额交接记录无效');
+          localSet.run('live-seat-limit-v1',JSON.stringify(s));
+        }
         localSet.run('authority', JSON.stringify(localState));
         for (const row of [...read.all(), ...readManaged.all()].map(row => decodeLedger(row.payload))) {
           if (!row.managed && !['closed','ignored'].includes(row.status.state))
@@ -205,7 +226,7 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
         saveSetting.run('paused', '1');
         saveSetting.run('follow-control-revision', String(controlRevision() + 1));
       });
-      lossRevision++;lossLedgerRevision++;closingEvidence.clear();onLossLedgerChange?.();
+      lossRevision++;lossLedgerRevision++;closingEvidence.clear();onLossLedgerChange?.();onCooldownLedger?.();
     },
     paused: () => db.prepare("SELECT 1 FROM settings WHERE key='paused'").get() != null,
     controlRevision,
@@ -243,6 +264,7 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
         save.run(row.campaign.id, JSON.stringify(payload));
       } else (row.managed ? saveManaged : save).run(row.campaign.id, JSON.stringify(row));
       if(row.campaign.liveEntry && row.orders.open?.fills?.length){
+        onCooldownLedger?.(row);
         const sales=Object.values(row.orders).filter(o=>o.side==='SELL' && o.fills?.length);
         if(row.status.state==='closed' || row.seatReleasedAt || sales.length){
           const proof=JSON.stringify([row.status.state==='closed',row.seatReleasedAt,row.orders,row.lossStopSources,row.manualOpening?.orders]);

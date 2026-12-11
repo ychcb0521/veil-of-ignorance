@@ -78,6 +78,9 @@ interface FollowState {
   watchdog?: import('@/lib/fish/executorWatchdog').ExecutorWatchdogLocal;
   exitTakeover?: import('@/lib/fish/executorTakeover').ExecutorTakeoverState;
   /** account-circuit-breaker-v1 */
+  liveSeatLimit?:import('@/lib/fish/liveSeatLimit').LiveSeatStatus;
+  instantSeatLimit?:number;
+  cooldown?:import('@/lib/fish/instantCooldown').CooldownStatus;
   lossPause?:import('@/lib/fish/liveLossPause').LossPauseStatus & {issue?:string};
   accountBreaker?: import('@/lib/fish/executorBreaker').AccountBreakerStatus;
 }
@@ -148,6 +151,20 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     const lifetime = new AbortController();
     let running = false, pending = false, startedAt = 0;
     let supportsSeatLimit = false;
+    let cooldownStatus:FollowState['cooldown'];
+    function cooldownCaptures(){
+      if(!cooldownStatus?.periods.length)return [];
+      return latest.current.flatMap(c=>{
+        const source=c.frozenMonitor?.admission.record?.sample?.source;
+        const capturedAt=source?.instantCapture?.at??c.liveEntry?.capturedAt;
+        if(!c.frozenMonitor?.admission.round.instantTrading || !source?.timeMs || !capturedAt ||
+          source.seatBooks && !source.seatBooks.includes('live'))return [];
+        const symbol=c.source.symbol.replace(/\//g,'').toUpperCase();
+        const hit=cooldownStatus!.periods.find(p=>p.symbol===symbol && capturedAt>=p.closedAt && capturedAt<p.expiresAt && (p.releasedAt===undefined || capturedAt<=p.releasedAt));
+        return hit && !hit.captures.some(s=>s.id===symbol+'@'+source.timeMs)?
+          [{symbol,signalAt:source.timeMs,campaign:c.id,capturedAt}]:[];
+      }).slice(0,100);
+    }
     const forgotten=new Set<string>();
     const savedFull = new Set<string>(), writingFull=new Set<string>();
     let supportsFeeMirror = false;
@@ -194,6 +211,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         credentials: 'omit', redirect: 'error', priority: 'high',
         signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(kind === 'status' ? 6000 : 12000)]),
         body: JSON.stringify({ owner, command: kind, campaigns: entries,
+          ...(kind==='sync' && cooldownStatus ? {cooldownCaptures:cooldownCaptures()}:{}),
           ...(kind==='sync' && savedFull.size ? {seatReceipts:[...savedFull].slice(0,100)}:{}),
           ...(revision === undefined ? {} : {controlRevision: revision}) }),
       });
@@ -258,10 +276,20 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         if (command === 'pause' && !connectedOnce) legacyPaused = true;
         control.current = { atrRejectExit:payload.atrRejectExit, marginRejectExit:payload.marginRejectExit, executionSafety: payload.executionSafety, controlRevision: payload.controlRevision };
         supportsSeatLimit = payload.instantSeatLimit === 6;
+        if(payload.cooldown && payload.cooldown.revision!==cooldownStatus?.revision){
+          const skipped=new Set<string>(payload.cooldown.periods.flatMap(p=>p.captures.map(c=>c.id)));
+          for(const c of latest.current){
+            const source=c.frozenMonitor?.admission.record?.sample?.source;
+            if(source && skipped.has(c.source.symbol.replace(/\//g,'').toUpperCase()+'@'+source.timeMs))
+              window.dispatchEvent(new CustomEvent('veil-live-cooldown',{detail:{owner,source}}));
+          }
+        }
+        cooldownStatus=payload.cooldown;
         for(const row of payload.statuses as UsdtFollowStatus[]) {
           if(row.liveOnly && ['ignored','closed'].includes(row.state) && !forgotten.has(row.id)){
             forgotten.add(row.id);void forgetLiveOnly(owner,row.id).catch(()=>forgotten.delete(row.id));
           }
+          if(row.cooldownSource)window.dispatchEvent(new CustomEvent('veil-live-cooldown',{detail:{owner,source:row.cooldownSource}}));
           if(row.lossPauseSource)window.dispatchEvent(new CustomEvent('veil-live-loss-pause',{detail:{owner,source:row.lossPauseSource}}));
           if(row.seatExpiredSource)window.dispatchEvent(new CustomEvent('veil-live-seat-expired',{detail:{owner,source:row.seatExpiredSource}}));
           const source=row.seatFullSource;
@@ -427,10 +455,20 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
   const advanceManualMonitor = useCallback((id: string, revision: number, checkpoint: QualityResult, decision: BinanceManualDecision | undefined, signal: AbortSignal, planEpoch?: number) =>
     readMirror({ command: 'manual-monitor-update', id, revision, checkpoint, decision, planEpoch,
       followBasisVersion: checkpoint.followBasis?.version }, signal, 15_000, true), [readMirror]);
+  const readWatchdogBinding = useCallback((signal:AbortSignal)=>
+    readMirror<{hash?:string}>({command:'watchdog-binding'},signal,20000,true),[readMirror]);
+  const verifyWatchdog = useCallback((signal:AbortSignal)=>
+    readMirror<{watchdog:import('@/lib/fish/executorWatchdog').ExecutorWatchdogLocal}>({command:'watchdog-verify'},signal,20000,true),[readMirror]);
   const configureWatchdog = useCallback((config: import('@/lib/fish/executorWatchdog').ExecutorWatchdogConfig | null, signal: AbortSignal) =>
     readMirror<{watchdog: import('@/lib/fish/executorWatchdog').ExecutorWatchdogLocal}>({ command: 'watchdog-config', config }, signal, 20_000, true), [readMirror]);
   const configureTakeover = useCallback((enabled: boolean, signal: AbortSignal) =>
     readMirror<{exitTakeover: import('@/lib/fish/executorTakeover').ExecutorTakeoverState}>({ command: 'exit-takeover-config', enabled }, signal, 20_000, true), [readMirror]);
+  const readSeatLimit=useCallback((signal:AbortSignal)=>
+    readMirror<{liveSeatLimit:import('@/lib/fish/liveSeatLimit').LiveSeatStatus}>({command:'seat-limit-status'},signal,20000,true),[readMirror]);
+  const configureSeatLimit=useCallback((revision:number,limit:number|null,signal:AbortSignal)=>
+    readMirror<{liveSeatLimit:import('@/lib/fish/liveSeatLimit').LiveSeatStatus}>({command:'seat-limit-config',revision,limit},signal,20000,true),[readMirror]);
+  const releaseCooldown=useCallback((symbol:string,id:string,signal:AbortSignal)=>
+    readMirror<{cooldown:import('@/lib/fish/instantCooldown').CooldownStatus}>({command:'cooldown-release',symbol,id},signal,20000,true),[readMirror]);
   const configureLossPause=useCallback((request:{revision:number;threshold:number}|{revision:number;reset:true},signal:AbortSignal)=>
     readMirror<{lossPause:import('@/lib/fish/liveLossPause').LossPauseStatus}>({command:'loss-pause-config',...request},signal,20000,true),[readMirror]);
   const configureBreaker = useCallback((request: { config: import('@/lib/fish/executorBreaker').AccountBreakerSettings } | { reset: true }, signal: AbortSignal) =>
@@ -502,6 +540,6 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     return rows;
   }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing, data.handoff?.authorized]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
-  return { ...data, openingAlgorithms, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, configureLossPause, configureWatchdog, configureTakeover, configureBreaker, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
+  return { ...data, openingAlgorithms, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, readSeatLimit, configureSeatLimit, releaseCooldown, configureLossPause, readWatchdogBinding, verifyWatchdog, configureWatchdog, configureTakeover, configureBreaker, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, selectManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }

@@ -2629,6 +2629,101 @@ it('sells the entire verified combined remainder on a frozen strategy close',asy
  expect(hasMergedSeat(store.readAll()[0])).toBe(false);
 });
 
+it('可配置名额按合约并发占位，解除后不重放满额回执，重启保留上限',async()=>{
+  const t=Date.now(),db=makeStore(file()),venue=exchange();
+  const make=(id:string,symbol=id+'USDT')=>({...campaign(t,{symbol,exchange:'binance'}),id});
+  const run=()=>createUsdtFollower(db,venue,owner,'hedge',t-1);
+  const f=run();expect(f.seatStatus()).toEqual({revision:0,limit:6,used:null});
+  const cfg=f.configureSeats(0,1);
+  for(const invalid of [0,-1,1.2,Infinity])expect(()=>f.configureSeats(cfg.revision,invalid)).toThrow();
+  expect(()=>f.configureSeats(0,null)).toThrow();
+  const a=make('first'),b=make('second');await Promise.all([f.ingestCurrent([a]),f.ingestCurrent([b])]);
+  expect(f.statuses().find(r=>r.id===b.id)?.issue).toBe('持仓已满，跳过自动开仓');
+  expect((await f.inspectSeats()).used).toBe(1);
+  await f.ingestCurrent([make('merged',a.source.symbol)]);expect((await f.inspectSeats()).used).toBe(1);
+  f.configureSeats(cfg.revision,null);await f.ingestCurrent([b,make('third')]);
+  expect(f.statuses().find(r=>r.id===b.id)?.state).toBe('ignored');
+  expect((await f.inspectSeats()).used).toBe(2);
+  f.configureSeats(2,1);await f.ingestCurrent([make('fourth')]);
+  expect(f.statuses().find(r=>r.id==='fourth')?.state).toBe('ignored');
+  expect(run().seatStatus().limit).toBe(1);
+  expect(venue.order).not.toHaveBeenCalled();
+});
+
+it('五个已用合约调至三，降到二后仅允许一个新合约；占用未核清报告待核对',async()=>{
+  const at=Date.now(),db=makeStore(file()),venue=exchange();
+  const runner=()=>createUsdtFollower(db,venue,owner,'hedge',at-1);
+  const make=(id:string)=>({...campaign(at,{symbol:id+'USDT',exchange:'binance'}),id});
+  let f=runner();await f.ingestCurrent(['A','B','C','D','E'].map(make));
+  expect((await f.inspectSeats()).used).toBe(5);
+  f.configureSeats(0,3);await f.ingestCurrent([make('F')]);expect(f.statuses().find(r=>r.id==='F')?.state).toBe('ignored');
+  for(const row of db.readAll().filter(r=>['A','B','C'].includes(r.campaign.id))){row.status.state='closed';db.save(row);}
+  f=runner();expect((await f.inspectSeats()).used).toBe(2);
+  await Promise.all([f.ingestCurrent([make('G')]),f.ingestCurrent([make('H')])]);
+  expect(f.statuses().filter(r=>['G','H'].includes(r.id) && r.state==='waiting')).toHaveLength(1);
+  expect((await f.inspectSeats()).used).toBe(3);
+  const uncertain=createUsdtFollower(db,venue,owner,'hedge',at-1,undefined,undefined,undefined,
+    async()=>{throw Error('mock unavailable')},undefined,undefined,true);
+  expect((await uncertain.inspectSeats()).used).toBeNull();
+});
+
+it('降低上限发生在 BUY 签名前，保留实仓，只拦新增合约',async()=>{
+  const t=Date.now(),db=makeStore(file()),venue=exchange();
+  const same=campaign(t), held={...campaign(t,{symbol:'OTHERUSDT',exchange:'binance'}),id:'held'};
+  const f=createUsdtFollower(db,venue,owner,'hedge',t-1);
+  f.configureSeats(0,3);
+  f.ingest([held],t);
+  // The other symbol has a previously submitted and filled opening, in this account ledger.
+  const row=db.readAll()[0];
+  row.orders.open={id:'held-order',exchangeId:'10',side:'BUY',terminal:true,quantity:'1',fills:[{id:'9',at:t,price:4,quantity:1000,commission:0,commissionAsset:'USDT',realized:0}]};
+  row.status.state='tracking';row.status.quantity=1;db.save(row);
+  const perSymbol={...venue,market:async(s:string)=>({...market,symbol:s})};
+  const livePositions=async()=>({positions:[{symbol:'OTHERUSDT',positionSide:'LONG',direction:'long',quantity:'1',entryPrice:'4',updatedAt:t}]}) as never;
+  const runner=createUsdtFollower(db,perSymbol,owner,'hedge',t-1,undefined,undefined,undefined,livePositions);
+  const submit=venue.order.getMockImplementation()!;let posts=0;
+  venue.order.mockImplementation(async(m,mode,o,send,check)=>{
+    if(send && o.side==='BUY'){runner.configureSeats(1,1);expect(check).toBeTypeOf('function');check!();posts++;}
+    return submit(m,mode,o,send,check);
+  });
+  await runner.ingestCurrent([same]);await runner.tick(t+1);
+  expect(posts).toBe(0);
+  expect(runner.statuses().find(r=>r.id===same.id)?.issue).toBe('持仓已满，跳过自动开仓');
+  expect(db.readAll().find(r=>r.campaign.id===held.id)?.orders.open.exchangeId).toBe('10');
+});
+
+it('冷静期在收件、过期补报和签名前生效，解除后仍遵守连亏门槛',async()=>{
+  const t=Date.now(), db=makeStore(file()), venue=exchange();
+  let blocked=true, loss=false, activateAtWire=false, sent=0;
+  const cooldown={gate:()=>blocked?'冷静期跳过':undefined,prepare:async()=>{},ready:()=>true};
+  const follow=createUsdtFollower(db,venue,owner,'hedge',t,venue.readCampaign,undefined,undefined,undefined,undefined,undefined,
+    false,undefined,()=>loss?'实盘连亏暂停，跳过自动首仓':undefined,undefined,cooldown as never);
+  const first=campaign(t);
+  await follow.ingestCurrent([first]);await follow.tick(t);
+  expect(db.readAll()[0].status).toMatchObject({state:'ignored',issue:'冷静期跳过'});
+  const late={...campaign(t-3600000),id:'fish-instant-delayed'};
+  await follow.ingestCurrent([late]);
+  expect(db.readAll().find(r=>r.campaign.id===late.id)?.status.issue).toBe('冷静期跳过');
+  blocked=false;loss=true;
+  const second={...campaign(t),id:'fish-instant-loss'};
+  await follow.ingestCurrent([first,second]);await follow.tick(t);
+  expect(db.readAll().find(r=>r.campaign.id===second.id)?.status.issue).toMatch(/连亏/);
+  expect(venue.order).not.toHaveBeenCalled();
+  loss=false;
+  const original=venue.order.getMockImplementation()!;
+  venue.order.mockImplementation(async(m,mode,order,send,check)=>{
+    if(send && activateAtWire){blocked=true;expect(check).toBeTypeOf('function');check!();}
+    if(send)sent++;return original(m,mode,order,send,check);
+  });
+  const queued={...campaign(t),id:'fish-instant-queued'};
+  await follow.ingestCurrent([queued]);activateAtWire=true;await follow.tick(t+1);
+  expect(db.readAll().find(r=>r.campaign.id===queued.id)?.status).toMatchObject({state:'ignored',issue:'冷静期跳过'});
+  expect(sent).toBe(0);
+  blocked=false;activateAtWire=false;
+  await follow.ingestCurrent([first,queued]);await follow.tick(t+2);expect(sent).toBe(0);
+  const fresh={...campaign(t+3),id:'fish-instant-fresh'};
+  follow.ingest([fresh],t+3);await follow.tick(t+3);expect(sent).toBe(1);
+});
+
 it('keeps a paused capture terminal in the cabin across reset and bypasses the gate for funded campaign management', async()=>{
   const at=Date.now(), store=makeStore(file()), venue=exchange();
   let locked=true;

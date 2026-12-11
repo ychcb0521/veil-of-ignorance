@@ -75,6 +75,24 @@ describe('executor-watchdog-v1 config and beat', () => {
   });
 });
 
+it('旧心跳乱序返回不能覆盖新配对结果，重建执行器读取持久配置',async()=>{
+  const store=openUsdtFollowStore(':memory:','isolated',owner);
+  try{
+    let finish!:(r:Response)=>void;
+    const pending=new Promise<Response>(resolve=>finish=resolve);
+    const make=(fetcher:typeof fetch)=>createExecutorWatchdog({read:()=>store.local<WatchdogConfig>('executor-watchdog'),
+      write:c=>store.setLocal('executor-watchdog',c??null),input:()=>({rows:[],lastPageAt:0,startedAt:0}),build:'1099',fetcher});
+    const f=vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(Response.json(true));const first=make(f);
+    const stale=first.configure(config);const changed={...config,token:'b'.repeat(64)};
+    await first.configure(changed);finish(Response.json(false));await stale;
+    expect(first.describe().lastError).toBeUndefined();expect(first.describe().lastBeatAt).toBeGreaterThan(0);
+    const restarted=make(async()=>Response.json(false));expect(restarted.describe().configured).toBe(true);
+    expect(restarted.pairingHash()).toBe(first.pairingHash());await restarted.beat();
+    expect(restarted.describe().lastError).toContain('云端未接受心跳');
+    await restarted.configure(undefined);expect(make(f).describe().configured).toBe(false);
+  }finally{store.close();}
+});
+
 describe('executor-watchdog-v1 server command', () => {
   it('stores a valid config only on the execution path, rejects foreign urls, and reports it in the snapshot', async () => {
     const store = openUsdtFollowStore(':memory:', 'synthetic-account', owner);
