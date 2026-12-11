@@ -3,6 +3,9 @@ import type {QualityResult} from './quality';
 import {assertBinancePublicAllowed,noteBinanceRateLimit} from '../binanceRateLimit';
 
 export const PAPER_RECOVERY_V3='paper-recovery-v3' as const;
+// A receipt-level version. Existing template fingerprints and older order readers stay valid.
+export const PAPER_FIXED_MIRROR_V1='paper-fixed-mirror-v1' as const;
+const PAPER_RECORD_SUFFIX='~paper-v3';
 export const PAPER_ENTRY_MAX_AGE_MS = 180_000;
 export const PAPER_ENTRY_VERIFICATION_MS = 30_000;
 
@@ -29,12 +32,15 @@ export interface PaperAdmissionEvidence {
 export interface PaperMirrorOrder {
   version:typeof PAPER_RECOVERY_V3; id:string; symbol:string; effectiveAt:number;
   type:'TAKE_PROFIT_MARKET'; source:'CONTRACT_PRICE'; trigger:number; quantity:number; initial:number;
+  sizing?:typeof PAPER_FIXED_MIRROR_V1;
 }
 export interface MissedPaperAddition {round:number;at:number;quantity?:number}
 export function paperRecord(record:PreEntryRecord, evidence:PaperAdmissionEvidence):PreEntryRecord {
-  return {...record,id:record.id+'~paper-v3',status:'matched',matchedAt:evidence.trade?.at ?? evidence.signalAt,liveOnlyMatchedAt:undefined,
+  return {...record,id:record.id+PAPER_RECORD_SUFFIX,status:'matched',matchedAt:evidence.trade?.at ?? evidence.signalAt,liveOnlyMatchedAt:undefined,
     paperParentId:record.id,paperAdmission:evidence,sample:{...record.sample,source:{...record.sample.source,seatBooks:['paper']}}};
 }
+export const paperParentRecordId=(recordId:string)=>recordId.endsWith(PAPER_RECORD_SUFFIX)
+  ? recordId.slice(0,-PAPER_RECORD_SUFFIX.length) : undefined;
 export function paperConfirmation(record:PreEntryRecord,round:PreEntryRound) {
   const capturedAt=record.sample.source.instantCapture?.at ?? record.sample.source.caughtAt ?? record.sample.source.timeMs;
   const confirmedAt=round.liveConfirmedAt ?? round.updatedAt, signalAt=record.matchedAt!;
@@ -92,6 +98,16 @@ export function preparePaperMirror(input:{id:string;symbol:string;effectiveAt:nu
   if(quantity<min || quantity>max || quantity>initial*(1+1e-12))return;
   return {version:PAPER_RECOVERY_V3,id,symbol,effectiveAt,type:'TAKE_PROFIT_MARKET',source:'CONTRACT_PRICE',
     trigger:Math.ceil(entry*(1+gainPct/100)/priceTick-1e-10)*priceTick,quantity,initial};
+}
+
+/** The live-fee option changes real Binance quantities only. Paper holds the frozen fractional order. */
+export function prepareFixedPaperMirror(input:{id:string;symbol:string;effectiveAt:number;entry:number;initial:number;gainPct:number;sellPct:number}):PaperMirrorOrder|undefined{
+  const {id,symbol,effectiveAt,entry,initial,gainPct,sellPct}=input;
+  const trigger=entry*(1+gainPct/100),quantity=initial*(sellPct/100);
+  if(!id||!symbol||!Number.isSafeInteger(effectiveAt)||effectiveAt<=0||sellPct>100
+    ||![entry,initial,gainPct,sellPct,trigger,quantity].every(n=>Number.isFinite(n)&&n>0))return;
+  return {version:PAPER_RECOVERY_V3,sizing:PAPER_FIXED_MIRROR_V1,id,symbol,effectiveAt,
+    type:'TAKE_PROFIT_MARKET',source:'CONTRACT_PRICE',trigger,quantity,initial};
 }
 export function estimatePaperMirror(order:PaperMirrorOrder,minute:{openTime:number;open:number;high:number},openingOnly:boolean,remaining:number){
   if(order.version!==PAPER_RECOVERY_V3||!order.id||!order.symbol||!Number.isSafeInteger(order.effectiveAt)||![remaining,order.initial,order.quantity,order.trigger,minute.openTime,minute.open,...(openingOnly?[]:[minute.high])].every(Number.isFinite)||minute.open<=0||(!openingOnly&&minute.high<minute.open)||order.type!=='TAKE_PROFIT_MARKET'||order.source!=='CONTRACT_PRICE'||order.effectiveAt>minute.openTime ||

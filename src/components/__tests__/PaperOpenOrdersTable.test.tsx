@@ -17,6 +17,22 @@ function ticket(id: string, type: PendingOrder['type']): PaperOrder {
 }
 
 describe('模拟当前委托', () => {
+  it.each(['pre-armed','monitor'] as const)('shows the exact AKE mirror trigger in the table and dialog (%s)', source=>{
+    const condition={key:'ake-protection',at:1796994945144,symbol:'AKEUSDT',kind:'mirror' as const,
+      price:.0006192025,quantity:483330.84038612805,
+      label:source==='pre-armed'?'模拟预挂 · 按合约成交价触发':'监测条件 · 未生成模拟预挂',
+      mirrorSource:source};
+    render(<PaperOpenOrdersTable tickets={[]} conditions={[condition]}/>);
+    const row=screen.getByRole('button',{name:'查看保护'}).closest('tr')!;
+    expect(within(row).getByText('≥ 0.0006192025')).toBeInTheDocument();
+    expect(within(row).queryByText('≥ 0.0006192')).toBeNull();
+    expect(within(row).getByText(source==='pre-armed'?'已模拟预挂':'监测条件')).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('button',{name:'查看保护'}));
+    const dialog=within(screen.getByRole('dialog'));
+    expect(dialog.getByText('0.0006192025')).toBeInTheDocument();
+    expect(dialog.queryByText('0.0006192')).toBeNull();
+  });
+
   it('在条件委托中查看当前保护，全撤只处理该分类中的模拟挂单', async () => {
     const basic = ticket('limit', 'LIMIT');
     const conditional = ticket('trigger', 'CONDITIONAL');

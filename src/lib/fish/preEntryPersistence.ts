@@ -5,6 +5,7 @@ import type {LibraryDirectoryEdits} from './libraryDirectoryEdits';
 import { serializeAccountBlobChunks } from '../accountBlobCodec';
 import {restorePreEntryRecord,projectPreEntryRecord,projectPreEntryRecords} from './preEntryArchive';
 import { mergePreEntryTableClears, validPreEntryTableClears, withPreEntryTableClears, type PreEntryTableClears } from './preEntryTableClears';
+import {paperParentRecordId,paperRecord,PAPER_RECOVERY_V3} from './paperRecoveryPolicy';
 
 // Same database/version/store. Keep the legacy key intact, add independent
 // record checkpoints and display marks, and reconstruct the original wire shape.
@@ -110,6 +111,7 @@ export function validPreEntryLibrary(value: unknown): value is PreEntryLibrary {
 export async function readOpenAdmissionCheckpoints(owner: string, recordIds: readonly string[]): Promise<PreEntryLibrary> {
   const result = emptyPreEntryLibrary();
   if (!recordIds.length) return result;
+  const requested=new Set(recordIds);
   const db = await open();
   try {
     await new Promise<void>((resolve, reject) => {
@@ -118,21 +120,34 @@ export async function readOpenAdmissionCheckpoints(owner: string, recordIds: rea
       meta.onsuccess = () => {
         const rounds = new Map((validPreEntryLibrary(meta.result) ? meta.result.rounds : [])
           .filter(round => isAutomaticPreEntryRound(round) && round.state === 'complete').map(round => [round.id, round]));
-        for (const id of new Set(recordIds)) {
-          const row = store.get(rowPrefix(owner) + id);
-          row.onsuccess = () => {
-            const record: PreEntryRecord | undefined = row.result;
-            const round = record && rounds.get(record.roundId);
-            if (!round || record?.id !== id || !(record.status === 'matched' && record.matchedAt! > 0 || record.status==='unmatched' && record.liveOnlyMatchedAt!>0)) return;
-            result.rounds.push(round);
-            result.records.push(record);
-          };
-        }
+        const parentIds=[...requested].map(paperParentRecordId).filter((id):id is string=>!!id);
+        const rows=new Map([...new Set([...requested,...parentIds])].map(id=>[id,store.get(rowPrefix(owner)+id)]));
+        tx.oncomplete=()=>{
+          const saved=new Map<string,PreEntryRecord>(), savedRounds=new Map<string,PreEntryRound>();
+          for(const id of requested){
+            // Exact identity wins, including older literal IDs that end with the suffix.
+            const exact=rows.get(id)?.result as PreEntryRecord|undefined;
+            const parentId=paperParentRecordId(id);
+            const record=exact ?? (parentId ? rows.get(parentId)?.result as PreEntryRecord|undefined : undefined);
+            const round=record && rounds.get(record.roundId);
+            const evidence=record?.paperAdmission;
+            const matches=exact
+              ? exact.id===id && (exact.status==='matched'&&exact.matchedAt!>0 || exact.status==='unmatched'&&exact.liveOnlyMatchedAt!>0)
+              : record?.id===parentId && evidence?.version===PAPER_RECOVERY_V3 && evidence.state==='eligible'
+                && paperRecord(record!,evidence).id===id
+                && Number.isSafeInteger(evidence.trade?.at??evidence.signalAt) && (evidence.trade?.at??evidence.signalAt)>0;
+            if(!record||!round||!matches){reject(Error('有持仓的原始入选记录待恢复'));return;}
+            // Consumers construct the virtual paper row once, using the frozen parent.
+            saved.set(record.id,record);
+            savedRounds.set(round.id,round);
+          }
+          result.records=[...saved.values()];
+          result.rounds=[...savedRounds.values()];
+          resolve();
+        };
       };
-      tx.oncomplete = () => resolve();
       tx.onerror = tx.onabort = () => reject(tx.error ?? Error('即时持仓记录读取失败'));
     });
-    if (result.records.length !== new Set(recordIds).size) throw Error('有持仓的原始入选记录待恢复');
     return result;
   } finally { db.close(); }
 }

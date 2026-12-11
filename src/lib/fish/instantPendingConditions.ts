@@ -24,6 +24,7 @@ export interface PaperCondition {
   label: string;
   price: number;
   quantity: number;
+  mirrorSource?: 'pre-armed' | 'monitor';
   /** All currently active stop candidates sorted from highest (tightest) to lowest, for transparent inspection. */
   candidates?: PaperStopCandidate[];
 }
@@ -94,12 +95,18 @@ export function instantPendingConditions(position: InstantPositionFill, result?:
   const base = { at: position.buyAt, symbol: position.source.symbol };
   const rows: PaperCondition[] = [];
   const tp = plan ? plan.mirrorTakeProfit : SCREENED_MIRROR;
-  if (tp?.enabled && !held.mirror && !('mode' in tp && tp.mode === DBL5_MIRROR_MODE)) {
+  const order=result ? result.paperRecovery?.order : position.paperMirrorOrder;
+  const symbol=position.source.binanceSymbol??position.source.symbol;
+  if (tp?.enabled && !held.mirror && order?.id===position.id+':tp' && order.symbol===symbol
+    && order.effectiveAt>=position.buyAt && positive(order.trigger) && positive(order.quantity)){
+    rows.push({ ...base, at:order.effectiveAt, key:position.id+':mirror',kind:'mirror',
+      label:'模拟预挂 · 按合约成交价触发',price:order.trigger,quantity:Math.min(held.remainingQuantity,order.quantity),mirrorSource:'pre-armed' });
+  } else if (tp?.enabled && !held.mirror && !('mode' in tp && tp.mode === DBL5_MIRROR_MODE)) {
     const price = held.entryPrice * (1 + tp.gainPct / 100);
     const originalQuantity = instantOpeningNotional(position) / held.entryPrice;
     const quantity = tp.sellPct === 100 ? held.remainingQuantity : Math.min(held.remainingQuantity, originalQuantity * tp.sellPct / 100);
     if (positive(price) && positive(quantity)) {
-      rows.push({ ...base, key: position.id + ':mirror', kind: 'mirror', label: '镜像止盈', price, quantity });
+      rows.push({ ...base, key: position.id + ':mirror', kind: 'mirror', label: '监测条件 · 未生成模拟预挂', price, quantity, mirrorSource:'monitor' });
     }
   }
   const stop = currentStop(plan, held.entryPrice, position.buyAt, result, held.mirror);

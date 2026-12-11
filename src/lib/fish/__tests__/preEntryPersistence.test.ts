@@ -45,6 +45,31 @@ it('restores only requested open admissions, rejects an incomplete checkpoint an
   expect(await readAutomaticPreEntryCheckpoint('alice', 'new', true)).toBeUndefined();
 });
 
+it('restores the AKE virtual paper ID from its exact parent and reads a shared parent only once',async()=>{
+  const input=fixture(), signal=1796994900000, confirm=1796994919289;
+  const round={...input.rounds[0],state:'complete' as const,instantTrading:true as const};
+  const id='pre-entry-auto-AKEUSDT%401796994900000:0:instant-direct';
+  const paperId=id+'~paper-v3';
+  const record={...input.records[0],id,status:'unmatched' as const,liveOnlyMatchedAt:signal,
+    paperAdmission:{version:'paper-recovery-v3' as const,state:'eligible' as const,signalAt:signal,through:signal,
+      capturedAt:1796994907477,confirmedAt:confirm,trade:{symbol:'AKEUSDT',at:1796994919663,price:.0006041,tradeId:'303018599'}}};
+  await writePreEntrySnapshot('alice',{version:1,rounds:[round],records:[record]},true);
+  reads.length=0;puts.length=0;
+  const restored={version:1,rounds:[round],records:[record]};
+  expect(await readOpenAdmissionCheckpoints('alice',[paperId])).toEqual(restored);
+  expect(await readOpenAdmissionCheckpoints('alice',[paperId,id,paperId])).toEqual(restored);
+  expect(reads.filter(k=>k.endsWith(':record:'+id))).toHaveLength(2);
+  expect(puts).toEqual([]);
+  await expect(readOpenAdmissionCheckpoints('bob',[paperId])).rejects.toThrow('入选记录待恢复');
+  const key='incremental:user:alice:record:'+id;
+  disk.set(key,{...record,paperAdmission:{...record.paperAdmission,state:'unverified'}});
+  await expect(readOpenAdmissionCheckpoints('alice',[paperId])).rejects.toThrow('入选记录待恢复');
+  disk.set(key,record);
+  const literal={...record,id:paperId,status:'matched',matchedAt:signal,paperAdmission:undefined};
+  disk.set('incremental:user:alice:record:'+paperId,literal);
+  expect((await readOpenAdmissionCheckpoints('alice',[paperId])).records).toEqual([literal]);
+});
+
 it('removes only retired v6 browse pages and preserves raw records on index rebuild',async()=>{
  const {retireScreenDirectory}=await import('../preEntryPersistence');
  const lib=fixture();lib.records[0].status='matched';

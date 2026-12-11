@@ -1,4 +1,4 @@
-import {preparePaperMirror} from './paperRecoveryPolicy';
+import {prepareFixedPaperMirror,preparePaperMirror} from './paperRecoveryPolicy';
 import {nativeMirrorTakeProfitRule} from './usdtLiveCompatibility';
 import {binanceSymbolFilters} from '../marketLotSize';
 import {ati6hTickSize} from '../ati6hMarketData';
@@ -142,8 +142,12 @@ export async function freezeInstantPosition(input: InstantPositionInput, load: F
   const opened={...input,...instantMonitorSize(input.monitor,input.instantPosition),entryPrice};
   if(input.paperAdmission?.version==='paper-recovery-v3' && (input.source.exchange??'binance')==='binance'){
     const rule=nativeMirrorTakeProfitRule(input.monitor?.plan), symbol=input.source.binanceSymbol??input.source.symbol;
-    // A dynamic or fee-sized order needs later execution data. Never invent an earlier active order.
-    if(rule && !rule.liveSizing){
+    if(rule?.liveSizing){
+      const order=prepareFixedPaperMirror({id:input.id+':tp',symbol,effectiveAt:Date.now(),entry:entryPrice,
+        initial:instantOpeningNotional(opened)/entryPrice,gainPct:rule.gainPct,sellPct:rule.sellPct});
+      if(order)return {...opened,paperMirrorOrder:order};
+    } else if(rule){
+      // Preserve the original simulated order for templates without the live-fee flag.
       const market=binanceSymbolFilters('usdm',symbol)?.market;
       const tick=market && await ati6hTickSize(symbol,undefined,signal).catch(()=>null);
       if(market && tick){

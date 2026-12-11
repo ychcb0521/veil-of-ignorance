@@ -7,6 +7,7 @@ import { formatPrice } from '@/lib/formatters';
 import { restingOrderSize } from '@/lib/restingOrderSize';
 import { isCoinSettled } from '@/lib/tradingSettlement';
 import type { PaperCondition } from '@/lib/fish/instantPendingConditions';
+import { plainDecimal } from '@/lib/fish/plainDecimal';
 import type { PendingOrder } from '@/types/trading';
 
 export type PaperOrder = {
@@ -24,6 +25,8 @@ const triggerText = (o: PendingOrder, symbol: string) => {
   if (o.type === 'TRAILING_STOP') return [o.stopPrice > 0 && '激活价 ' + formatPrice(o.stopPrice,symbol), o.callbackRate && '回调 ' + o.callbackRate + '%'].filter(Boolean).join(' · ') || '--';
   return o.stopPrice > 0 ? ['最新价格', o.operator ?? (o.triggerDirection === 'UP' ? '>=' : o.triggerDirection === 'DOWN' ? '<=' : ''), formatPrice(o.stopPrice,symbol)].join(' ') : '--';
 };
+const paperTriggerPrice = (condition: PaperCondition) => condition.kind === 'mirror'
+  ? plainDecimal(condition.price) ?? '--' : formatPrice(condition.price,condition.symbol);
 function sameOrder(a: PendingOrder, b: PendingOrder) {
   return a.id === b.id && a.status === b.status && a.createdAt === b.createdAt && a.price === b.price &&
     a.stopPrice === b.stopPrice && a.quantity === b.quantity && a.twapFilledQty === b.twapFilledQty;
@@ -102,11 +105,12 @@ export function PaperOpenOrdersTable({ tickets, conditions, onSelectSymbol }: {
         const units = o ? restingOrderSize(o).units : condition?.quantity;
         const quantityText = units == null || (o && isCoinSettled(o)) ? null
           : units.toLocaleString('en-US', { maximumFractionDigits: 12 }) + ' ' + unit;
-        const conditionText = condition && (condition.kind === 'stop' ? '≤ ' : '≥ ') + formatPrice(condition.price,symbol);
+        const conditionText = condition && (condition.kind === 'stop' ? '≤ ' : '≥ ') + paperTriggerPrice(condition);
         return <tr key={key} className="bg-muted/25 hover:bg-muted/50">
           <td><OrderTime at={at}/></td>
           <td><OrderContract symbol={symbol} onSelect={onSelectSymbol}/></td>
-          <td>{o ? orderType(o) : condition?.kind === 'stop' ? '模拟止损' : '模拟镜像止盈'}{ticket?.badges}</td>
+          <td>{o ? orderType(o) : condition?.kind === 'stop' ? '模拟止损' : '模拟镜像止盈'}
+            {condition?.kind==='mirror' && <span className="ml-1 text-xs text-muted-foreground">{condition.mirrorSource==='pre-armed'?'已模拟预挂':'监测条件'}</span>}{ticket?.badges}</td>
           <td className={buy ? 'text-trading-green' : 'text-trading-red'}>{reduce ? buy ? '平空' : '平多' : buy ? '开多' : '开空'}</td>
           <td className="text-right">{typeof limitPrice === 'number' && limitPrice > 0 ? formatPrice(limitPrice,symbol) : '市价'}{ticket && basic(ticket.order) && editButton(ticket,'修改价格')}</td>
           <td className="text-right">{o?.reducePercentage === 100 ? '全部平仓' : quantityText}
@@ -122,7 +126,7 @@ export function PaperOpenOrdersTable({ tickets, conditions, onSelectSymbol }: {
       }}/>
     {details && <Dialog open onOpenChange={v=>{if (!v) setDetailsKey(undefined);}}><DialogContent>
       <DialogHeader><DialogTitle>{details.symbol} · {details.kind === 'stop' ? '模拟止损' : '模拟镜像止盈'}</DialogTitle><DialogDescription>{details.label}</DialogDescription></DialogHeader>
-      <div className="grid gap-2 text-sm"><p>当前生效触发价　<span className="font-mono">{formatPrice(details.price,details.symbol)}</span></p>
+      <div className="grid gap-2 text-sm"><p>{details.mirrorSource==='monitor'?'监测参考价':'当前生效触发价'}　<span className="font-mono">{paperTriggerPrice(details)}</span></p>
       <p>方向　平多</p><p>数量　{details.quantity.toLocaleString('en-US',{maximumFractionDigits:12})}</p>
       {details.kind === 'stop' && details.candidates && details.candidates.length > 1 && <div className="mt-1 space-y-1 border-t border-border/60 pt-2 text-xs text-muted-foreground">
         <p className="font-medium text-foreground">在效触价止损线（取最高价先触发）</p>

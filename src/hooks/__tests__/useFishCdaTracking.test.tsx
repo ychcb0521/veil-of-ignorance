@@ -15,6 +15,7 @@ import { STATIC_DRAWDOWN_SELL_CHOICE } from '@/lib/fish/qualityStaticDrawdownSel
 import { freezeQualityPlan } from '@/lib/fish/qualityPlanVersions';
 import { instantManualCheckpointKey, instantMonitorCheckpointKey, SCREENED_POSITION_KEY } from '@/lib/fish/instantPositionProgress';
 import { qualityResultKey, type QualityResult } from '@/lib/fish/quality';
+import { estimatePaperMirror, paperRecord, prepareFixedPaperMirror, type PaperAdmissionEvidence } from '@/lib/fish/paperRecoveryPolicy';
 
 const traffic=vi.hoisted(()=>({active:false}));
 const preferences = vi.hoisted(() => new Map<string, unknown>());
@@ -38,6 +39,64 @@ vi.mock('@/lib/fish/instantCampaignStore', () => ({
   publishInstantCampaigns: vi.fn(), saveInstantCampaignInput: vi.fn(async () => undefined),
 }));
 afterEach(() => { traffic.active=false;localStorage.clear(); preferences.clear(); vi.useRealTimers(); vi.resetAllMocks(); });
+
+it('advances the restored paper admission after a live-priority interruption, records one mirror, and continues after remount',async()=>{
+  const owner='ake-restored', baseAt=1796995320000, bar={openTime:1796997180000,open:.0006151,high:.0006232};
+  const now=bar.openTime+180_000;
+  vi.useFakeTimers({now});
+  const trade={symbol:'AKEUSDT',at:1796994919663,price:.0006041,tradeId:'303018599'};
+  const evidence:PaperAdmissionEvidence={version:'paper-recovery-v3',state:'eligible',trade,capturedAt:1796994907477,
+    confirmedAt:1796994919289,signalAt:1796994900000,through:1796994900000};
+  const sample={id:'ake-sample',source:{id:'ake-signal',symbol:trade.symbol,timeMs:evidence.signalAt,timeLabel:'',fallbackZone:''},
+    readings:{},groups:[],enteredAt:null,basis:'signal' as const,importedAt:trade.at};
+  const record:PreEntryRecord={id:'pre-entry-auto-AKEUSDT%401796994900000:0:instant-direct',roundId:'r',sample,
+    status:'unmatched',startTime:evidence.signalAt,cursor:evidence.through,readings:[],updatedAt:1796994945144,paperAdmission:evidence};
+  const monitor={version:INSTANT_TEMPLATE_MONITOR,templateId:'ake',name:'D',
+    plan:freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]),
+      mirrorTakeProfit:{enabled:true,gainPct:2.5,sellPct:58.3}})};
+  const round:PreEntryRound={id:'r',state:'complete',instantTrading:true,filters:[],hours:1,
+    startedAt:evidence.signalAt,updatedAt:record.updatedAt,instantMonitor:monitor};
+  const virtual=paperRecord(record,evidence);
+  const key=SCREENED_POSITION_KEY+owner+':'+encodeURIComponent(virtual.id);
+  const order=prepareFixedPaperMirror({id:'fish-instant-1e6z31jb36kmr:tp',symbol:trade.symbol,effectiveAt:record.updatedAt,
+    entry:trade.price,initial:829040.8926005628,gainPct:2.5,sellPct:58.3})!;
+  const base:QualityResult={key:'ake',sampleId:sample.id,groupId:monitor.plan.id,evaluatedAt:baseAt,
+    status:'open',entryTime:evidence.signalAt,endTime:baseAt,entryPrice:trade.price,endPrice:.000604,
+    paperRecovery:{version:'paper-recovery-v3',trade,order}};
+  preferences.set(key,{after:baseAt,monitorResult:base});
+  vi.mocked(readPageInstantMonitor).mockImplementation(async(_sample,_monitor,_buy,through,_signal,prior)=>{
+    let mirrorFill=prior?.mirrorFill;
+    if(!mirrorFill && through>bar.openTime){
+      const result=estimatePaperMirror(order,bar,false,order.initial)!;
+      mirrorFill={...result,at:bar.openTime,gainPct:2.5};
+    }
+    return {...base,evaluatedAt:through,endTime:through,mirrorFill};
+  });
+  const audit={current:{enabled:false,busy:true}};
+  const library:PreEntryLibrary={version:1,rounds:[round],records:[record]};
+  const mount=()=>renderHook(()=>useFishCdaTracking(owner,library,true,{config:{enabled:false,emails:[]}} as never,true,audit));
+  traffic.active=true;
+  let view=mount();
+  try{
+    await act(()=>vi.advanceTimersByTimeAsync(5500));
+    expect(readPageInstantMonitor).not.toHaveBeenCalled();
+    expect(view.result.current.admitted).toHaveLength(1);
+    traffic.active=false;
+    await act(()=>vi.advanceTimersByTimeAsync(6000));
+    const saved=view.result.current.monitorResults?.get(virtual.id);
+    expect(saved?.mirrorFill).toMatchObject({at:bar.openTime,price:.0006192025,fraction:.583});
+    expect(saved!.endTime).toBeGreaterThan(bar.openTime);
+    expect(publishInstantCampaigns).toHaveBeenCalledTimes(1);
+    view.unmount();
+    view=mount();
+    await act(()=>vi.advanceTimersByTimeAsync(120_000));
+    const restored=view.result.current.monitorResults?.get(virtual.id);
+    expect(restored?.mirrorFill).toEqual(saved?.mirrorFill);
+    expect(restored!.endTime).toBeGreaterThan(saved!.endTime!);
+    expect(publishInstantCampaigns).toHaveBeenCalledTimes(1);
+    expect(saveInstantCampaignInput).not.toHaveBeenCalled();
+  }finally{view.unmount();}
+});
 
 it('keeps the market timeout visible until the idle audit saves the missing minute', async () => {
   const owner = 'timeout-audit', start = Date.UTC(2026,10,16,10), target = start + 120_000;
