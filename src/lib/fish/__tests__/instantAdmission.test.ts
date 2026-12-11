@@ -26,3 +26,12 @@ it('includes manually opened Binance positions',async()=>{
  const release=registerInstantHoldingCheck('live',()=>true);
  try{expect(await reserveInstantAdmission('live',{input:a,sample} as never,{} as never)).toBe(false);}finally{release();}
 });
+
+it('passes manual-held and unknown live-only captures to a verified pooled executor without admitting paper',async()=>{
+ const source={...sample.source,instantCapture:{at:2,page:'p'},seatBooks:['live']};
+ for(const check of [()=>true,()=>{throw Error('not verified yet');}]){
+   const end=registerInstantHoldingCheck('strict',check,true);
+   try{expect(await reserveInstantAdmission('strict',{input:a,sample:{source}} as never,{} as never)).toBe('live-only');expect(state.pending).toHaveLength(0);}
+   finally{end();}
+ }
+});
