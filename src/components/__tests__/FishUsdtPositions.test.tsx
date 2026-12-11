@@ -216,12 +216,22 @@ it('opens the holding chart in place and its campaign in a new tab from each liv
   const live = {snapshot:{observedAt:at,positions:[position]},histories:new Map([[usdtMirrorRevision(position),{openedAt:at,fills:[opening]}]])};
   const open = vi.fn();
   render(<PositionChartOpenerContext.Provider value={open}><UsdtPositionRows live={live as never}/></PositionChartOpenerContext.Provider>);
-  fireEvent.click(screen.getByRole('button', { name: '打开 BEATUSDT 盘面' }));
+  for (const label of ['盘面', '战役']) {
+    const header = screen.getByRole('columnheader', { name: label });
+    expect(header.querySelector('svg, .sr-only')).toBeNull();
+    expect(header).toHaveTextContent(label);
+  }
+  const chart = screen.getByRole('button', { name: '打开 BEATUSDT 盘面' });
+  expect(chart.textContent).toBe('');
+  expect(chart.querySelector('svg')).toBeTruthy();
+  fireEvent.click(chart);
   expect(open).toHaveBeenCalledWith('BEATUSDT', undefined, usdtMirrorKey(position));
   expect(screen.getByText('数量 100 BEAT').closest('details')).not.toHaveAttribute('open');
   const campaign = screen.getByRole('link', { name: '打开 BEATUSDT 交易战役' });
   expect(campaign).toHaveAttribute('href', '/journal/campaigns/fish-instant-live-BEATUSDT-LONG-long-10-100');
   expect(campaign).toHaveAttribute('target', '_blank');
+  expect(campaign.textContent).toBe('');
+  expect(campaign.querySelector('svg')).toBeTruthy();
 });
 
 it('shows the Binance leverage column derived from initial margin', () => {

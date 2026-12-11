@@ -3,7 +3,7 @@ import { paperLiveDiverged, paperLiveSummary } from '@/lib/fish/paperLiveConsist
 import { useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { PositionChartOpenerContext } from '@/contexts/PositionChartOpenerContext';
 import {useQualityTemplateNames} from '@/contexts/QualityTemplateNamesContext';
-import { ArrowDown, ArrowUp, ArrowUpDown, CandlestickChart, Swords, ChevronDown, ChevronRight, RefreshCw, Wallet } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, CandlestickChart, ChartNetwork, ChevronDown, ChevronRight, RefreshCw, Wallet } from 'lucide-react';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import type { useUsdtLiveTrading } from '@/hooks/useUsdtLiveTrading';
 import { manualPositionAnchor, type useBinanceManualMonitor } from '@/hooks/useBinanceManualMonitor';
@@ -39,7 +39,7 @@ type PositionSort = { key: PositionSortKey; dir: 'asc' | 'desc' };
 // 【用户要求】2026-12-07 表格整行铺满，固定列宽靠左排列，右侧留白。
 const POSITION_GRID = 'grid w-full min-w-max justify-start grid-cols-[8.5rem_4rem_3.75rem_2.5rem_3.75rem_2.5rem_2.5rem_5.25rem_3.5rem_5rem_1.5rem_1.5rem] items-center gap-x-2 text-left';
 const geometricCell = 'font-semibold text-foreground';
-const positionAction = 'inline-flex h-6 w-6 items-center justify-start rounded text-foreground/70 hover:text-primary focus-visible:outline focus-visible:outline-1';
+const positionAction = 'inline-flex h-6 w-6 items-center justify-start rounded text-muted-foreground/80 hover:text-foreground focus-visible:text-foreground focus-visible:outline focus-visible:outline-1';
 function compactAlgorithm(label: string) {
   return label.split(' · ').map(name => name.replace(/ 原值$/, '')).join('/');
 }
@@ -93,8 +93,8 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
           </button>
         </span>;
       })}
-      <span role="columnheader" title="盘面"><CandlestickChart aria-hidden className="size-3.5"/><span className="sr-only">盘面</span></span>
-      <span role="columnheader" title="战役"><Swords aria-hidden className="size-3.5"/><span className="sr-only">战役</span></span>
+      <span role="columnheader">盘面</span>
+      <span role="columnheader">战役</span>
     </div>
     {positions.map((position, index)=>{
       const evidence=histories.get(usdtMirrorRevision(position));
@@ -187,13 +187,13 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
             <span onClick={event => event.stopPropagation()}>
               {openChart && <button type="button" className={positionAction}
                 title="打开盘面" aria-label={'打开 ' + position.symbol + ' 盘面'}
-                onClick={event => { event.preventDefault(); openChart(position.symbol, undefined, usdtMirrorKey(position)); }}><CandlestickChart aria-hidden className="size-4"/></button>}
+                onClick={event => { event.preventDefault(); openChart(position.symbol, undefined, usdtMirrorKey(position)); }}><CandlestickChart aria-hidden strokeWidth={1.6} className="size-4"/></button>}
             </span>
             <span onClick={event => event.stopPropagation()}>
               {manualId ? <a href={'/journal/campaigns/' + encodeURIComponent(manualId)} target="_blank" rel="noopener"
                 className={positionAction} title="打开交易战役" aria-label={'打开 ' + position.symbol + ' 交易战役'}
-                onClick={event => event.stopPropagation()}><Swords aria-hidden className="size-4"/></a>
-                : <span className="inline-flex h-6 items-center text-muted-foreground/40" title="开仓成交核对后可打开交易战役"><Swords aria-hidden className="size-4"/><span className="sr-only">开仓成交核对后可打开交易战役</span></span>}
+                onClick={event => event.stopPropagation()}><ChartNetwork aria-hidden strokeWidth={1.6} className="size-4"/></a>
+                : <span className="inline-flex h-6 items-center text-muted-foreground/40" title="开仓成交核对后可打开交易战役"><ChartNetwork aria-hidden strokeWidth={1.6} className="size-4"/><span className="sr-only">开仓成交核对后可打开交易战役</span></span>}
             </span>
           </span>
         </summary>
