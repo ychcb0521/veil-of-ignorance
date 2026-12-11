@@ -93,14 +93,14 @@ export function reconstructUsdtCampaigns(symbol: string, positions: readonly Usd
 type ArchiveOrder = { symbol: string; orderId: string | number; clientOrderId: string; positionSide: string;
   side: string; origType?: string; type: string; executedQty: string };
 export type ControlOrderStep = { method: string; state?: string; exchangeRejected?: boolean;
-  params: Record<string, string> };
+  params: Record<string, string>; origin?: 'automatic'|'manual' };
 
 export function createUsdtCampaignReader(read: Read, clock = Date.now,
   controlSteps?: (campaignId: string) => ControlOrderStep[]) {
   const fundingRevision = createFundingRevisionCheck(read);
   let running: Promise<UsdtCampaignBatch> | undefined;
   let cached: { key: string; data: UsdtCampaignBatch } | undefined;
-  async function scan(since: number, known: ReadonlyMap<string, ReadonlySet<number>>, target?: string): Promise<UsdtCampaignBatch> {
+  async function scan(since: number, known: ReadonlyMap<string, ReadonlySet<number>>, target?: string, lossAudit=false): Promise<UsdtCampaignBatch> {
     const params = target ? { symbol: target } : undefined;
     const positions = decodePositions(await read('GET', '/fapi/v3/positionRisk', params));
     const observedAt = clock();
@@ -127,6 +127,7 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
     const orders = target ? [] : await windows('/fapi/v1/allOrders', start, observedAt);
     const venueOrders = new Map<string, ArchiveOrder>();
     const symbols = new Set([...groups.keys(), ...known.keys()]);
+    if(lossAudit && target)symbols.add(target);
     for (const order of orders) {
       const item = order as { symbol?: string; executedQty?: string };
       if (item.symbol && symbolPattern.test(item.symbol) && item.executedQty && units(item.executedQty) > 0n) symbols.add(item.symbol);
@@ -142,7 +143,15 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
       const recent = (a: number, b: number) => windows('/fapi/v1/userTrades', a, b, { symbol })
         .then(rows => rows.map(row => readTrade(row, symbol, a, b)));
       let trades = await recent(from, observedAt);
-      const unique = () => [...new Map(trades.map(trade => [trade.id, trade])).values()];
+      const unique = () => {
+        const seen=new Map<string,UsdtActualTrade>();
+        for(const t of trades){
+          const prior=seen.get(t.id);
+          if(lossAudit && prior && JSON.stringify(prior)!==JSON.stringify(t))throw Error('同一逐笔成交回报不一致');
+          seen.set(t.id,t);
+        }
+        return [...seen.values()];
+      };
       const before = () => [...startingBalances(current, unique()).values()].some(value => value !== 0n);
       while (from > earliest && before()) {
         const prior = Math.max(earliest, from - WINDOW);
@@ -187,14 +196,42 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
     const queue = [...symbols];
     for (let i = 0; i < queue.length; i += 3) await Promise.all(queue.slice(i, i + 3).map(scanSymbol));
     // 资金费与强平清算费只在资金流水里，不在成交里。只读，不影响交易；只在账户战役同步里读取。
-    if (!target && campaigns.length) {
+    if(lossAudit && target && campaigns.some(c=>c.closedAt)){
+      const oldest=Math.min(...campaigns.map(c=>c.openedAt));
+      const ordinary=await windows('/fapi/v1/allOrders',oldest,observedAt,{symbol:target}) as ArchiveOrder[];
+      const parents=await windows('/fapi/v1/allAlgoOrders',oldest,observedAt,{symbol:target}) as {symbol:string;side:string;positionSide:string;actualOrderId:string;clientAlgoId:string;algoId?:string}[];
+      for(const c of campaigns){
+        if(!c.closedAt)continue;
+        c.lossOrigins={};
+        const steps=controlSteps?.(usdtLiveCampaignId(c))??[];
+        for(const f of c.fills.filter(f=>f.action==='reduce')){
+          const order=ordinary.find(o=>String(o.orderId)===f.orderId && o.symbol===target && o.side===f.side && o.positionSide===c.positionSide);
+          if(!order)continue;
+          const parent=parents.find(o=>String(o.actualOrderId)===f.orderId && o.symbol===target && o.side===f.side && o.positionSide===c.positionSide);
+          const id=parent?.clientAlgoId || order.clientOrderId;
+          const step=steps.find(s=>s.method==='POST' && !s.exchangeRejected && s.params.symbol===target &&
+            s.params.side===f.side && s.params.positionSide===c.positionSide && (s.params.clientAlgoId===id || s.params.newClientOrderId===id));
+          if(id)c.lossOrigins[f.orderId]={client:id,parentId:parent?.algoId?String(parent.algoId):undefined,origin:step?.origin ?? (/^(ios|android|web)_/i.test(id)?'manual':undefined)};
+        }
+      }
+    }
+    if ((!target || lossAudit && campaigns.some(c=>c.closedAt)) && campaigns.length) {
       const opened = Math.min(...campaigns.map(row => row.openedAt));
       for (const type of ['FUNDING_FEE', 'INSURANCE_CLEAR'] as const) {
-        const rows = await windows('/fapi/v1/income', Math.max(earliest, opened), observedAt, { incomeType: type });
+        const rows = await windows('/fapi/v1/income', Math.max(earliest, opened), observedAt, { incomeType: type, ...(target?{symbol:target}:{}) });
+        const seenIncome=new Map<string,string>();
         for (const raw of rows) {
-          const row = raw as { symbol?: unknown; incomeType?: unknown; income?: unknown; asset?: unknown; time?: unknown };
+          const row = raw as { tranId?:unknown; symbol?: unknown; incomeType?: unknown; income?: unknown; asset?: unknown; time?: unknown };
           if (row.incomeType !== type || typeof row.symbol !== 'string' || typeof row.income !== 'string' || !decimal.test(row.income) ||
-              !Number.isSafeInteger(row.time)) continue;
+              !Number.isSafeInteger(row.time)) { if(lossAudit)throw Error('资金流水格式待核对'); continue; }
+          if(lossAudit){
+            const id=String(row.tranId??'');
+            if(!idPattern.test(id))throw Error('资金流水编号待核对');
+            const fingerprint=JSON.stringify([row.symbol,row.time,row.asset,row.income]);
+            const prev=seenIncome.get(id);if(prev===fingerprint)continue;
+            if(prev!==undefined)throw Error('同一资金流水回报不一致');
+            seenIncome.set(id,fingerprint);
+          }
           const at = row.time as number;
           const owners = campaigns.filter(c => c.symbol === row.symbol && c.asset === row.asset && c.openedAt <= at && at <= (c.closedAt ?? observedAt));
           // 双向持仓同时有多空两笔战役时，流水无法分到某一笔：不猜。
@@ -209,7 +246,7 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
     if (anchor(positions) !== anchor(current)) throw Error('币安仓位刚发生变化，正在重新核对成交');
     return { observedAt, campaigns, ...(incomplete ? { incomplete } : {}) };
   }
-  const readBatch = (since: unknown, open: unknown, target?: string): Promise<UsdtCampaignBatch> => {
+  const readBatch = (since: unknown, open: unknown, target?: string, lossAudit=false): Promise<UsdtCampaignBatch> => {
     if (typeof since !== 'number' || !Number.isSafeInteger(since) || since < 1 || since > clock() + 60_000 ||
       !Array.isArray(open) || open.length > 200) throw Error('币安战役同步请求无效');
     const known = new Map<string, Set<number>>();
@@ -221,7 +258,7 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
       known.set(anchor.symbol, openingTimes);
     }
     // Execution identity checks need a fresh snapshot and must not queue behind an account archive read.
-    if (target) return scan(since, known, target);
+    if (target) return scan(since, known, target,lossAudit);
     const key = JSON.stringify([since, target, [...known].map(([symbol, openingTimes]) => [symbol, [...openingTimes]])]);
     if (cached?.key === key && clock() - cached.data.observedAt < 4000) return Promise.resolve(cached.data);
     if (running) return running.then(() => readBatch(since, open, target), () => readBatch(since, open, target));

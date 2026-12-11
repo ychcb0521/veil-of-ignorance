@@ -28,6 +28,7 @@ import { LIVE_ADDITION_V2 } from '@/lib/fish/usdtLiveAddition';
 import { isLiveEntryVersion, LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, LIVE_ENTRY_V5 } from '@/lib/fish/usdtLiveEntryV2';
 import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
 import { formatUTC8 } from '@/lib/timeFormat';
+import { LiveLossPauseSettings } from './LiveLossPauseSettings';
 import { FishConditionSettings } from './FishConditionSettings';
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { SettingsImageButton } from './SettingsImageExport';
@@ -566,6 +567,8 @@ export function LiveExtrasSettings({
             />
           </div>
         </section>
+
+        <LiveLossPauseSettings follow={follow} disabled={busy}/>
 
         {/* ② 首仓开仓（信号入选 → 买入成交） */}
         <section className={sectionClass} data-testid="live-extras-stage-2">
