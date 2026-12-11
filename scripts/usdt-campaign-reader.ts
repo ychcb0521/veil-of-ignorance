@@ -143,7 +143,15 @@ export function createUsdtCampaignReader(read: Read, clock = Date.now,
       const recent = (a: number, b: number) => windows('/fapi/v1/userTrades', a, b, { symbol })
         .then(rows => rows.map(row => readTrade(row, symbol, a, b)));
       let trades = await recent(from, observedAt);
-      const unique = () => [...new Map(trades.map(trade => [trade.id, trade])).values()];
+      const unique = () => {
+        const seen=new Map<string,UsdtActualTrade>();
+        for(const t of trades){
+          const prior=seen.get(t.id);
+          if(lossAudit && prior && JSON.stringify(prior)!==JSON.stringify(t))throw Error('同一逐笔成交回报不一致');
+          seen.set(t.id,t);
+        }
+        return [...seen.values()];
+      };
       const before = () => [...startingBalances(current, unique()).values()].some(value => value !== 0n);
       while (from > earliest && before()) {
         const prior = Math.max(earliest, from - WINDOW);

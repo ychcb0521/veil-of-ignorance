@@ -6,8 +6,8 @@ import {quantityUnits} from './usdt-exchange.ts';
 type Store=Pick<ReturnType<typeof openUsdtFollowStore>,'lossState'|'saveLoss'|'readAll'|'lossRevision'>;
 export function lossEvidence(row:UsdtCampaignLedger,venue:UsdtLiveCampaign,step:string):LossSettlement|undefined{
   const open=row.orders.open;
-  if(!row.campaign.liveEntry || !open?.fills?.length || !open.exchangeId || !venue.closedAt || venue.quantity!=='0' || venue.direction!=='long')return;
-  if(!venue.fills.some(f=>f.orderId===open.exchangeId && open.fills!.some(l=>l.id===f.id)))return;
+  if(!row.campaign.liveEntry || open?.side!=='BUY' || !open.fills?.length || !open.exchangeId || !venue.closedAt || venue.quantity!=='0' || venue.direction!=='long')return;
+  if(!venue.fills.some(f=>f.side==='BUY' && f.orderId===open.exchangeId && open.fills!.some(l=>l.id===f.id)))return;
   const item:LossSettlement={id:row.campaign.id,symbol:venue.symbol,opened:venue.openedAt,closed:venue.closedAt,outcome:'pending'};
   if(!venue.lossOrigins || venue.fills.at(-1)?.at!==venue.closedAt || venue.fills.at(-1)?.action!=='reduce')return item;
   const ledger=Object.entries({...row.manualOpening?.orders,...row.orders});
