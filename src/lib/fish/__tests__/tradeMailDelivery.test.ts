@@ -1,14 +1,18 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {deliverTradeNotices} from '../tradeMailDelivery';
-const state=vi.hoisted(()=>({store:new Map(),owner:'one',send:vi.fn()}));
+const state=vi.hoisted(()=>({store:new Map(),owner:'one',send:vi.fn(),mirror:false}));
 vi.mock('../fishPreferencesDb',()=>({
   updateFishPreference:async(k:string,fn:Function)=>{const next=fn(state.store.get(k));state.store.set(k,next);return next;},
   readFishPreferenceEntries:async(prefix:string,keep:Function)=>[...state.store].filter(([k,v])=>k.startsWith(prefix)&&keep(v)).map(([k,v])=>[k.slice(prefix.length),v])
 }));
 vi.mock('@/lib/userStoragePrefix',()=>({getUserId:()=>state.owner,getUserPrefix:(id:string)=>id}));
-vi.mock('../tradeMailRoutes',()=>({tradeMailLabels:{paperBuy:'模拟买入',liveSell:'实盘卖出'},readTradeRoutes:()=>({liveSell:{enabledAt:1,recipients:[{email:'sell@site.com',since:1}]},paperBuy:{enabledAt:1,recipients:['a@site.com','b@site.com'].map(email=>({email,since:1}))}})}));
+vi.mock('../tradeMailRoutes',()=>({tradeMailLabels:{paperBuy:'模拟买入',liveSell:'实盘卖出'},readTradeRoutes:()=>({
+  liveSell:{enabledAt:1,recipients:[{email:'sell@site.com',since:1}]},
+  paperBuy:{enabledAt:1,recipients:['a@site.com','b@site.com'].map(email=>({email,since:1}))},
+  ...(state.mirror && {mirrorReduction:{enabledAt:2,recipients:[{email:'mirror@site.com',since:2}]}}),
+})}));
 vi.mock('../notify',()=>({fishEmailQuotaRetryAt:()=>0,fishMailStale:()=>false,fishNotifyMissing:()=>'',readFishNotify:()=>({}),sendFishEmail:state.send}));
-afterEach(()=>vi.useRealTimers());
+afterEach(()=>{state.mirror=false;vi.useRealTimers();});
 it('retries only the failed address, deduplicates repeats, and never delivers another account’s job',async()=>{
   let fail=true;
   state.send.mockImplementation(async({emails},_content,_request,delivery)=>{
@@ -39,6 +43,22 @@ it('drops a pending legacy mirror reduction and delivers another partial sell to
   expect(state.store.get(prefix+'old-mirror')).toMatchObject({pending:[],sent:[]});
   expect(state.send).toHaveBeenCalledTimes(1);
   expect(state.send.mock.calls[0][1].message).toContain('加仓支撑下移减仓');
+});
+
+it('sends each mirror notice only to its own recipients and skips history and retries of sent jobs',async()=>{
+  state.store.clear();
+  state.send.mockClear();
+  state.mirror=true;
+  state.send.mockImplementation(async({emails},_content,_request,delivery)=>delivery.onRecipient(emails[0]));
+  state.store.set('instant-trade-mail-live-v1/one/since',1);
+  const mirror={id:'live-mirror',route:'liveSell' as const,symbol:'TEST',at:3,mirrorReduction:true as const,exchange:{at:3,price:1}};
+  const notices=[{...mirror,id:'historical',at:1,exchange:{at:1,price:1}},
+    {...mirror,id:'paper-mirror',route:'paperSell' as const,exchange:undefined,paper:{at:3,price:1}},
+    mirror,{...mirror,id:'ordinary',mirrorReduction:undefined}];
+  const run=()=>deliverTradeNotices('one',notices,new AbortController().signal,new Set());
+  await run();await run();
+  expect(state.send.mock.calls.map(([config])=>config.emails)).toEqual([['mirror@site.com'],['mirror@site.com'],['sell@site.com']]);
+  expect(state.store.has('instant-trade-mail/v1/one/historical')).toBe(false);
 });
 
 it('keeps the first activation across reloads, skips historical events, and honors the old receipt key',async()=>{

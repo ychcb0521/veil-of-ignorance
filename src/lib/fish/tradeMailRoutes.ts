@@ -4,13 +4,22 @@ import { readPersistedStateRaw,subscribePersistedStateHydration,writePersistedSt
 import { queueSimStatePush } from '@/lib/simStateSync';
 import { FISH_NOTIFY_MAX_EMAILS,isEmail } from './notify';
 
-export const tradeMailLabels = {paperBuy:'模拟买入',paperSell:'模拟卖出',liveBuy:'实盘买入',liveSell:'实盘卖出',unexpected:'意外提醒'} as const;
+export const tradeMailLabels = {paperBuy:'模拟买入',paperSell:'模拟卖出',liveBuy:'实盘买入',liveSell:'实盘卖出',unexpected:'意外提醒',mirrorReduction:'推送镜像平衡减仓'} as const;
 export type MailRoute = keyof typeof tradeMailLabels;
 export const routeNames = Object.keys(tradeMailLabels) as MailRoute[];
 export interface TradeRoute { enabledAt:number; recipients:{email:string;since:number}[] }
 export type TradeRoutes = Partial<Record<MailRoute,TradeRoute>> & { mirrorReductionsSince?: number };
 const key = 'fish_trade_email_routes_v1';
-const localKey=(owner:string)=>getUserPrefix(owner)+key;
+// Older pages rewrite their five known routes. Store the new route separately
+// so an older page editing another category cannot erase it.
+const mirrorKey = 'fish_trade_email_mirror_reduction_v1';
+const localKey=(owner:string,name=key)=>getUserPrefix(owner)+name;
+function parseStoredRoutes(raw:string|null,mirrorRaw:string|null):TradeRoutes {
+  const routes=parseTradeRoutes(raw);
+  const mirrorReduction=parseTradeRoutes(mirrorRaw).mirrorReduction;
+  if(mirrorReduction) routes.mirrorReduction=mirrorReduction;
+  return routes;
+}
 export function parseTradeRoutes(raw:string|null):TradeRoutes {
   let saved;
   try { saved=JSON.parse(raw??'{}'); } catch {return {};}
@@ -32,33 +41,43 @@ export function parseTradeRoutes(raw:string|null):TradeRoutes {
   }
   return routes;
 }
-export const readTradeRoutes=(owner:string)=>parseTradeRoutes(readPersistedStateRaw(localKey(owner)));
+export const readTradeRoutes=(owner:string)=>parseStoredRoutes(
+  readPersistedStateRaw(localKey(owner)),readPersistedStateRaw(localKey(owner,mirrorKey)));
+function persistRoutes(owner:string,name:string,next:TradeRoutes){
+  writePersistedStateRaw(localKey(owner,name),JSON.stringify(next));
+  queueSimStatePush(owner,name,next);
+}
 function updateTradeRoutes(owner:string, edit:(routes:TradeRoutes)=>void){
   if(!owner||owner!==getUserId())return;
-  const routes=readTradeRoutes(owner);
+  const routes=parseTradeRoutes(readPersistedStateRaw(localKey(owner)));
   edit(routes);
   const next=parseTradeRoutes(JSON.stringify(routes));
-  writePersistedStateRaw(localKey(owner),JSON.stringify(next));
-  queueSimStatePush(owner,key,next);
+  persistRoutes(owner,key,next);
 }
 export function saveTradeRoute(owner:string,name:MailRoute,edit:(prior:TradeRoute)=>TradeRoute){
+  if(name==='mirrorReduction'){
+    if(!owner||owner!==getUserId())return;
+    const routes=readTradeRoutes(owner);
+    const mirrorReduction=edit(routes.mirrorReduction ?? {enabledAt:routes.mirrorReductionsSince ?? 0,recipients:[]});
+    // Stop legacy tabs from routing future mirror notices through sell settings.
+    if(routes.mirrorReductionsSince) updateTradeRoutes(owner, prior=>{delete prior.mirrorReductionsSince;});
+    persistRoutes(owner,mirrorKey,parseTradeRoutes(JSON.stringify({mirrorReduction})));
+    return;
+  }
   updateTradeRoutes(owner, routes => { routes[name] = edit(routes[name] ?? {enabledAt:0,recipients:[]}); });
-}
-export function setMirrorReductionMail(owner:string, enabled:boolean){
-  updateTradeRoutes(owner, routes => {
-    if (enabled) routes.mirrorReductionsSince ??= Date.now();
-    else delete routes.mirrorReductionsSince;
-  });
 }
 export function useTradeRoutes(owner?:string){
   const subscribe=useCallback((refresh:()=>void)=>{
     if(!owner)return ()=>{};
     const full=localKey(owner);
-    const onStorage=(event:StorageEvent)=>{if(event.key===full)refresh();};
+    const mirror=localKey(owner,mirrorKey);
+    const onStorage=(event:StorageEvent)=>{if(event.key===full||event.key===mirror)refresh();};
     window.addEventListener('storage',onStorage);
     const unsubscribe=subscribePersistedStateHydration(full,refresh);
-    return ()=>{unsubscribe();window.removeEventListener('storage',onStorage);};
+    const unsubscribeMirror=subscribePersistedStateHydration(mirror,refresh);
+    return ()=>{unsubscribe();unsubscribeMirror();window.removeEventListener('storage',onStorage);};
   },[owner]);
   const raw=useSyncExternalStore(subscribe,()=>owner?readPersistedStateRaw(localKey(owner)):null,()=>null);
-  return useMemo(()=>parseTradeRoutes(raw),[raw]);
+  const mirrorRaw=useSyncExternalStore(subscribe,()=>owner?readPersistedStateRaw(localKey(owner,mirrorKey)):null,()=>null);
+  return useMemo(()=>parseStoredRoutes(raw,mirrorRaw),[raw,mirrorRaw]);
 }

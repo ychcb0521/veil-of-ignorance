@@ -25,23 +25,31 @@ describe('trade email routes',()=>{
     expect(live.message_html).not.toContain('成交数量');
     expect(tradeMailContent({...events[1],paper:events[0].paper}).message).not.toContain('模拟成交');
   });
-  it('keeps partial sells and their confirmed Binance fills on the two sell routes',()=>{
+  it('routes both mirror reductions independently while keeping full exits on the two sell routes',()=>{
     const tracking={mirrorFills:new Map([['admission',{at:28,price:4,fraction:0.5,gainPct:1,atOpen:false}]])};
     const executions=[{...receipt.executions[0],side:'SELL' as const,actionId:'mirror',orderId:'s2',fills:[{...receipt.executions[0].fills[0],at:29,price:4.2}]}];
     const events=tradeMailEvents([job],tracking,[{...receipt,quantity:1,executions}]);
     expect(events.map(e=>e.route)).toEqual(['paperBuy','paperSell','liveSell']);
     const route={enabledAt:1,recipients:[{email:'sells@example.com',since:1}]};
     const routes=parseTradeRoutes(JSON.stringify({liveSell:route,paperSell:route}));
+    const mirrorRoute={enabledAt:28,recipients:[{email:'mirror@example.com',since:28},{email:'added-later@example.com',since:30}]};
+    const configured={...routes,mirrorReduction:mirrorRoute};
     for (const notice of events.slice(1)) {
       expect(notice.mirrorReduction).toBe(true);
       expect(tradeRecipients(notice,routes)).toEqual([]);
       expect(tradeRecipients(notice,{...routes,mirrorReductionsSince:25})).toEqual(['sells@example.com']);
       expect(tradeRecipients(notice,{...routes,mirrorReductionsSince:30})).toEqual([]);
+      expect(tradeRecipients(notice,{mirrorReduction:mirrorRoute})).toEqual(['mirror@example.com']);
+      expect(tradeRecipients(notice,configured)).toEqual(['mirror@example.com']);
+      expect(tradeRecipients(notice,{...configured,mirrorReductionsSince:1,mirrorReduction:{...mirrorRoute,enabledAt:0}})).toEqual([]);
+      expect(tradeRecipients(notice,{...configured,mirrorReduction:{...mirrorRoute,enabledAt:30}})).toEqual([]);
+      expect(tradeRecipients({...notice,mirrorReduction:undefined},configured)).toEqual(['mirror@example.com']);
     }
     const full=tradeMailEvents([job],{mirrorFills:new Map([['admission',{at:28,price:4,fraction:1,gainPct:1,atOpen:false}]])},[{...receipt,state:'closed',quantity:0,executions}]);
     for (const notice of full.slice(1)) {
       expect(notice.fullExit).toBe(true);
       expect(tradeRecipients(notice,routes)).toEqual(['sells@example.com']);
+      expect(tradeRecipients(notice,configured)).toEqual(['sells@example.com']);
     }
     const mail=tradeMailContent(events[2]);
     expect(mail.subject).toBe('【卖出】币安实盘 · AAAUSDT · 8.40 USDT');

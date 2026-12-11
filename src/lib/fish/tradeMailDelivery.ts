@@ -7,12 +7,15 @@ import {isLiveTradeMail,mergeLiveTradeMail} from './liveTradeMail';
 
 interface Delivery {queuedAt?:number;notice:TradeNotice; sent:string[]; pending:string[]; retryAt:number}
 export function tradeRecipients(notice:TradeNotice,routes:TradeRoutes){
-  const route=routes[notice.route];
-  if(!route?.enabledAt||notice.at<route.enabledAt)return [];
   // Queued notices written before the explicit flag used this reason for mirror fills.
   const mirrorReduction = notice.mirrorReduction || (notice.fullExit === false && notice.sellReason === '镜像止盈');
-  if (mirrorReduction && (!routes.mirrorReductionsSince || (notice.exchange?.at ?? notice.at) < routes.mirrorReductionsSince)) return [];
-  return route.recipients.filter(r=>notice.at>=r.since).map(r=>r.email);
+  const standalone = mirrorReduction ? routes.mirrorReduction : undefined;
+  const at = standalone ? (notice.exchange?.at ?? notice.paper?.at ?? notice.at) : notice.at;
+  const route = standalone ?? routes[notice.route];
+  if (!route?.enabledAt || at < route.enabledAt) return [];
+  // Preserve the old per-side recipients and cutoffs until the user edits this row.
+  if (mirrorReduction && !standalone && (!routes.mirrorReductionsSince || (notice.exchange?.at ?? notice.at) < routes.mirrorReductionsSince)) return [];
+  return route.recipients.filter(r=>at>=r.since).map(r=>r.email);
 }
 export async function deliverTradeNotices(owner:string,notices:TradeNotice[],signal:AbortSignal,recorded:Set<string>){
   const active=()=>!signal.aborted&&getUserId()===owner;

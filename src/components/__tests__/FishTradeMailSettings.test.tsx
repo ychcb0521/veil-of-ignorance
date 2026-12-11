@@ -1,18 +1,24 @@
-import {afterEach,expect,it,vi} from 'vitest';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {FishTradeMailSettings} from '../FishTradeMailSettings';
 import {readTradeRoutes} from '@/lib/fish/tradeMailRoutes';
 const auth=vi.hoisted(()=>({owner:'one'}));
 vi.mock('@/lib/userStoragePrefix',()=>({getUserId:()=>auth.owner,getUserPrefix:(id:string)=>'sim_'+id+'_'}));
 vi.mock('@/lib/simStateSync',()=>({queueSimStatePush:vi.fn()}));
+beforeEach(()=>{auth.owner='one';});
 afterEach(()=>{cleanup();localStorage.clear();});
 it('saves each category independently and clears the previous account view on switch',async()=>{
   const ui=render(<FishTradeMailSettings/>);
   const mirror=()=>screen.getByRole('checkbox',{name:'推送镜像平衡减仓'});
+  expect(screen.getAllByRole('checkbox')).toEqual(['模拟买入','模拟卖出','实盘买入','实盘卖出','意外提醒','推送镜像平衡减仓']
+    .map(name=>screen.getByRole('checkbox',{name})));
   expect(mirror()).not.toBeChecked();
   fireEvent.click(mirror());
   await waitFor(()=>expect(mirror()).toBeChecked());
-  expect(readTradeRoutes('one').mirrorReductionsSince).toBeGreaterThan(0);
+  expect(readTradeRoutes('one').mirrorReduction?.enabledAt).toBeGreaterThan(0);
+  fireEvent.change(screen.getByLabelText('推送镜像平衡减仓收件邮箱'),{target:{value:'mirror@example.com'}});
+  fireEvent.click(screen.getByLabelText('添加推送镜像平衡减仓邮箱'));
+  await screen.findByLabelText('删除推送镜像平衡减仓邮箱 mirror@example.com');
   fireEvent.click(screen.getByRole('checkbox',{name:'实盘买入'}));
   fireEvent.change(screen.getByLabelText('实盘买入收件邮箱'),{target:{value:'alice@example.com bob@example.com'}});
   fireEvent.click(screen.getByLabelText('添加实盘买入邮箱'));
@@ -27,7 +33,7 @@ it('saves each category independently and clears the previous account view on sw
   await waitFor(()=>expect(mirror()).toBeChecked());
   fireEvent.click(mirror());
   await waitFor(()=>expect(mirror()).not.toBeChecked());
-  expect(readTradeRoutes('one').mirrorReductionsSince).toBeUndefined();
+  expect(readTradeRoutes('one').mirrorReduction).toMatchObject({enabledAt:0,recipients:[{email:'mirror@example.com'}]});
   expect(readTradeRoutes('one').liveBuy?.recipients).toHaveLength(2);
   fireEvent.click(mirror());
   auth.owner='two';
@@ -36,4 +42,23 @@ it('saves each category independently and clears the previous account view on sw
   expect(screen.getByRole('checkbox',{name:'实盘买入'})).not.toBeChecked();
   expect(mirror()).not.toBeChecked();
   expect(readTradeRoutes('two')).toEqual({});
+});
+
+it('keeps legacy settings until this row is edited and survives old-page settings writes',async()=>{
+  const key='sim_one_fish_trade_email_routes_v1';
+  const existing={liveSell:{enabledAt:1,recipients:[{email:'sell@example.com',since:1}]}};
+  localStorage.setItem(key,JSON.stringify({...existing,mirrorReductionsSince:2}));
+  const ui=render(<FishTradeMailSettings/>);
+  expect(screen.getByRole('checkbox',{name:'推送镜像平衡减仓'})).toBeChecked();
+  expect(screen.getByText(/沿用原卖出收件人/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('推送镜像平衡减仓收件邮箱'),{target:{value:'mirror@example.com'}});
+  fireEvent.click(screen.getByLabelText('添加推送镜像平衡减仓邮箱'));
+  await screen.findByLabelText('删除推送镜像平衡减仓邮箱 mirror@example.com');
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(existing);
+  ui.unmount();
+  localStorage.setItem(key,JSON.stringify({liveSell:{...existing.liveSell,enabledAt:0}}));
+  render(<FishTradeMailSettings/>);
+  expect(screen.getByRole('checkbox',{name:'实盘卖出'})).not.toBeChecked();
+  expect(screen.getByRole('checkbox',{name:'推送镜像平衡减仓'})).toBeChecked();
+  expect(screen.getByLabelText('删除推送镜像平衡减仓邮箱 mirror@example.com')).toBeInTheDocument();
 });
