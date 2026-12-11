@@ -26,6 +26,9 @@ const positiveDecimal = /^\d{1,20}(?:\.\d{1,18})?$/;
 const closingSide = (position: Pick<UsdtPositionTarget, 'direction'>) => position.direction === 'long' ? 'SELL' : 'BUY';
 const matchingLeg = (row: UsdtMirrorPosition, target: Pick<UsdtPositionTarget, 'symbol' | 'positionSide' | 'direction'>) =>
   row.symbol === target.symbol && row.positionSide === target.positionSide && row.direction === target.direction;
+const matchingLegOrder = (order:Record<string,unknown>, target:Pick<UsdtPositionTarget,'symbol'|'direction'|'positionSide'>) =>
+  order.symbol===target.symbol && order.positionSide===target.positionSide && order.side===closingSide(target) &&
+  (order.orderType==='STOP' || order.orderType==='STOP_MARKET');
 const percent = (value: number) => Number.isFinite(value) && value > 0 && value <= 1;
 
 type Algo = UsdtProtectionOrder & { clientId?: string };
@@ -106,8 +109,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
   const stopOrders = async (target:Pick<UsdtPositionTarget,'symbol'|'direction'|'positionSide'>) => {
     const rows = await rawOrders(target.symbol);
     if (!Array.isArray(rows)) return rows;
-    const matching=rows.filter(o=>o.symbol===target.symbol && o.positionSide===target.positionSide &&
-      o.side===closingSide(target) && ['STOP','STOP_MARKET'].includes(o.orderType));
+    const matching=rows.filter(o=>matchingLegOrder(o,target));
     receipts.assertCurrent(matching);
     return matching;
   };
@@ -139,6 +141,12 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
   }
 
   const readDetails = async (snapshot: UsdtMirrorSnapshot) => {
+    for (const position of snapshot.positions) {
+      const key=riskKey(position), prior=latest.get(key);
+      if (!prior || position.updatedAt>prior.at)
+        latest.set(key,{revision:usdtMirrorRevision(position),at:position.updatedAt});
+      receipts.observations.position(position);
+    }
     const symbols = [...new Set(snapshot.positions.map(row => row.symbol))];
     const details = new Map(await Promise.all(symbols.map(async symbol => {
       const [orders, settings] = await Promise.allSettled([rawOrders(symbol), request('GET', configPath, { symbol })]);
@@ -479,6 +487,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
   type Replacement = NonNullable<NonNullable<UsdtCampaignLedger['nativeStop']>['replacement']>;
   async function guardFollowPosition(id: string, actual: UsdtLiveCampaign, triggerPrice: number, workingType = 'MARK_PRICE',
     replacement?: Replacement, exact = false, onConfirmed?: (proof: StopProof) => void, sizedOnly=false) {
+    receipts.observations.invalidate(actual,Error('正式止损正在重新核验，暂停加仓'));
     const targetId = usdtLiveCampaignId(actual);
     const position = (await risk(actual.symbol)).find(p => matchingLeg(p, actual));
     if (!position || actual.closedAt || usdtPositionDecimal(actual.quantity) !== usdtPositionDecimal(position.quantity))
@@ -671,6 +680,30 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
 
   async function inspectFollowStop(actual:UsdtLiveCampaign,price:number,source:string,excluded:readonly string[]=[]):
     Promise<ReturnType<typeof followStopCoverage> & {revision:string;assertCurrent?:()=>void}> {
+    let baseline:UsdtMirrorPosition|undefined;
+    const checkLatest=receipts.observations.begin(actual,{
+      orders(raw) {
+        if (!Array.isArray(raw)) throw Error('币安止损清单待核，暂停加仓');
+        const rows=raw.filter(o=>matchingLegOrder(o,actual) && !excluded.includes(o.clientAlgoId));
+        receipts.assertCurrent(rows);
+        const coverage=followStopCoverage(actual,rows,price,source);
+        if (!coverage.full) throw Error(coverage.text+'，暂停加仓');
+      },
+      risk(raw) {
+        if (!Array.isArray(raw)) throw Error('币安最新余仓待核，暂停加仓');
+        const leg=decodePositions(raw.filter(p=>p?.symbol===actual.symbol && p.positionSide===actual.positionSide))
+          .find(p=>matchingLeg(p,actual));
+        if (!leg || usdtPositionDecimal(leg.quantity)!==usdtPositionDecimal(actual.quantity) ||
+            baseline && usdtMirrorRevision(leg)!==usdtMirrorRevision(baseline))
+          throw Error('币安余仓修订已变化，暂停加仓');
+        baseline=leg;
+      },
+      position(leg) {
+        // The panel can supply a cached position. Only contemporaneous or newer revisions supersede our risk read.
+        if (baseline && leg.updatedAt>=baseline.updatedAt && usdtMirrorRevision(leg)!==usdtMirrorRevision(baseline))
+          throw Error('币安详情中的持仓修订已变化，暂停加仓');
+      },
+    });
     const current=async()=>(await risk(actual.symbol)).find(p=>matchingLeg(p,actual));
     const before=await current();
     if(!before || usdtPositionDecimal(before.quantity)!==usdtPositionDecimal(actual.quantity))throw Error('币安余仓与成交待对齐，暂停加仓');
@@ -686,8 +719,10 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
     const assertCurrent = () => {
       if (riskStamp!==latest.get(riskKey(actual))) throw Error('币安余仓修订已变化，暂停加仓');
       receipts.assertCurrent(currentOrders);
+      checkLatest();
     };
-    assertCurrent();
+    receipts.assertCurrent(currentOrders);
+    if (summary.full) assertCurrent();
     return {...summary,revision:usdtMirrorRevision(after),assertCurrent};
   }
 

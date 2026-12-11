@@ -28,7 +28,7 @@ function fixture(file=':memory:', account='fixture') {
   };
   const query=usdtStopReceipts(store).observe(transport);
   const controls=createUsdtPositionControls(query,store,'owner',async()=>undefined,async()=>({observedAt:1,campaigns:[]}),()=>{});
-  return {store,state,query,inspect:()=>controls.inspectFollowStop(actual,price,source)};
+  return {store,state,query,controls,inspect:()=>controls.inspectFollowStop(actual,price,source)};
 }
 
 it('persists terminal identity across a SQLite reopen and accepts a new Binance ID even with reused client ID',async()=>{
@@ -115,4 +115,89 @@ it('retains the owner established by a single-order lookup across restart and re
       expect((await next.inspect()).full).toBe(true);
     } finally {next.store.close();}
   } finally {rmSync(dir,{force:true,recursive:true});}
+});
+
+const openList='/fapi/v1/openAlgoOrders';
+it('blocks while a newer list is pending, rejects late positive evidence and requires a fresh proof after recovery',async()=>{
+  const v=fixture();
+  try {
+    const proof=await v.inspect();
+    let release!:()=>void;
+    const delay=new Promise<void>(r=>{release=r;});
+    const slow=usdtStopReceipts(v.store).observe(async()=>{await delay;return [old];});
+    const earlier=slow('GET',openList,{symbol});
+    expect(()=>proof.assertCurrent!()).toThrow('待核');
+    v.state.orders=[];
+    await v.query('GET',openList,{symbol});
+    expect(()=>proof.assertCurrent!()).toThrow('目标缺口 186');
+    release();
+    await expect(earlier).rejects.toThrow('过时');
+    expect(()=>proof.assertCurrent!()).toThrow('暂停加仓');
+    v.state.orders=[old];
+    await v.query('GET',openList,{symbol});
+    expect(()=>proof.assertCurrent!()).toThrow('暂停加仓');
+    const fresh=await v.inspect();expect(fresh.full).toBe(true);expect(()=>fresh.assertCurrent!()).not.toThrow();
+  } finally {v.store.close();}
+});
+
+it('ignores a late earlier failure after a newer complete verification, and keeps unrelated contracts independent',async()=>{
+  const v=fixture();
+  try {
+    await v.inspect();
+    let release!:()=>void;
+    const delay=new Promise<void>(r=>{release=r;});
+    const slow=usdtStopReceipts(v.store).observe(async()=>{await delay;throw Error('old failure');});
+    const pending=slow('GET',openList,{symbol});
+    const newer=await v.inspect();
+    release();await expect(pending).rejects.toThrow('old failure');
+    const failed=usdtStopReceipts(v.store).observe(async()=>{throw Error('network');});
+    await expect(failed('GET',openList,{symbol:'OTHERUSDT'})).rejects.toThrow();
+    expect(()=>newer.assertCurrent!()).not.toThrow();
+    await expect(failed('GET',openList,{symbol})).rejects.toThrow();
+    expect(()=>newer.assertCurrent!()).toThrow('待核');
+    expect((await v.inspect()).full).toBe(true);
+  } finally {v.store.close();}
+});
+
+it('re-evaluates the signed addition target, trigger source and pre-buy exclusion on refreshed full-account lists',async()=>{
+  const v=fixture();
+  try {
+    const guard='veil-new-addition';
+    const proof=await v.controls.inspectFollowStop(actual,price,source,[guard]);
+    v.state.orders=[{...old,quantity:'74'},{...old,algoId:'200',clientAlgoId:'ios-lower',quantity:'112',triggerPrice:'3.2442'},
+      {...old,algoId:'201',clientAlgoId:guard}];
+    await v.query('GET',openList);
+    expect(()=>proof.assertCurrent!()).toThrow('目标缺口 112');
+    v.state.orders=[old];
+    const next=await v.inspect();
+    v.state.orders=[{...old,workingType:'MARK_PRICE'}];
+    await v.query('GET',openList,{symbol});
+    expect(()=>next.assertCurrent!()).toThrow('目标缺口 186');
+  } finally {v.store.close();}
+});
+
+it('a failed or malformed current position read invalidates the signed proof without inferring a flat position',async()=>{
+  const v=fixture();
+  try {
+    const proof=await v.inspect();
+    const bad=usdtStopReceipts(v.store).observe(async()=>({unavailable:true}));
+    await bad('GET','/fapi/v3/positionRisk',{symbol});
+    expect(()=>proof.assertCurrent!()).toThrow('余仓待核');
+    expect((await v.inspect()).full).toBe(true);
+  } finally {v.store.close();}
+});
+
+it('compares position-panel revisions without letting earlier cached details invalidate a fresh position',async()=>{
+  const v=fixture();
+  try {
+    const proof=await v.inspect();
+    const p={symbol,positionSide:'LONG' as const,direction:'long' as const,quantity:'200',entryPrice:'3.2',markPrice:'3.4',unrealizedPnl:'0',updatedAt:9};
+    await v.controls.readDetails({observedAt:100,positions:[p]});
+    expect(()=>proof.assertCurrent!()).not.toThrow();
+    await v.controls.readDetails({observedAt:101,positions:[{...p,updatedAt:11}]});
+    expect(()=>proof.assertCurrent!()).toThrow('修订');
+    await expect(v.inspect()).rejects.toThrow('较早');
+    v.state.risk.updateTime=12;
+    expect((await v.inspect()).full).toBe(true);
+  } finally {v.store.close();}
 });

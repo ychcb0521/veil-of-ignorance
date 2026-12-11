@@ -458,7 +458,8 @@ async function main() {
   const unlock = lockUsdtDirectory(directory);
   const store = openUsdtFollowStore(join(directory, 'usdt-follow.sqlite'), verified.id, config.owner);
   const observed=usdtStopReceipts(store).observe(request);
-  const handoff = createUsdtHandoffService(store, verified.id, config.owner, usdtRuntime(), exchange, observed);
+  const liveExchange=createUsdtExchange(observed);
+  const handoff = createUsdtHandoffService(store, verified.id, config.owner, usdtRuntime(), liveExchange, observed);
   authorizeWrite = handoff.assertWritable;
   process.once('exit', () => { try { store.close(); } finally { unlock(); credentials.secret.fill(0); } });
   const clockStart = performance.now();
@@ -467,7 +468,7 @@ async function main() {
   if (!clockReply.ok || !Number.isSafeInteger(serverTime) || serverTime <= 0) throw Error('币安服务器时间暂不可用');
   const clockMidpoint = (clockStart + performance.now()) / 2;
   const managedClock = () => Math.round(serverTime + performance.now() - clockMidpoint);
-  const server = serveUsdtFollower({ owner: config.owner, token: config.token, exchange, store, mode: verified.mode, managedClock,
+  const server = serveUsdtFollower({ owner: config.owner, token: config.token, exchange:liveExchange, store, mode: verified.mode, managedClock,
     startedAt: Date.now(), positionReader: createUsdtPositionReader(observed, managedClock), campaignReader: createUsdtCampaignReader(observed, managedClock, store.campaignControlSteps),
     positionRequest: observed, handoff,
     statusFile: join(directory, 'usdt-follow-status.json') });

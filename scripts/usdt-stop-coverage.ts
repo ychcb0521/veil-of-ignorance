@@ -5,7 +5,7 @@ const Amount = Decimal.clone({ precision: 80 });
 const decimal = (value: unknown) => typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value);
 const sourceLabel = (source: string) => source === 'MARK_PRICE' ? '标记价' : '合约价';
 
-export function followStopCoverage(position: UsdtMirrorPosition, orders: Record<string, unknown>[], target: number, source: string) {
+export function followStopCoverage(position: Pick<UsdtMirrorPosition,'symbol'|'positionSide'|'direction'|'quantity'>, orders: Record<string, unknown>[], target: number, source: string) {
   const size = new Amount(position.quantity);
   if (!size.gt(0) || !(target > 0) || !Number.isFinite(target) || !['MARK_PRICE','CONTRACT_PRICE'].includes(source))
     throw Error('止损目标或持仓数量待核，暂停加仓');
@@ -66,5 +66,5 @@ export function followStopCoverage(position: UsdtMirrorPosition, orders: Record<
   const total = size.minus(remaining).toFixed(), quantity = size.toFixed();
   return {full: atTarget.eq(size), targetOrders, total, targetQuantity: atTarget.toFixed(), quantity,
     text: '止损 '+total+'/'+quantity+'，目标 '+target+'（'+sourceLabel(source)+'）覆盖 '+atTarget.toFixed()+'/'+quantity+
-      (other.length ? '，其余 '+other.join('、') : '')};
+      (atTarget.lt(size) ? '，目标缺口 '+size.minus(atTarget).toFixed() : '') + (other.length ? '，其余 '+other.join('、') : '')};
 }

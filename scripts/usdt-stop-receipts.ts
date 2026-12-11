@@ -1,3 +1,4 @@
+import { createStopObservations } from './usdt-stop-observations.ts';
 import type { UsdtRequest } from './usdt-exchange.ts';
 import type { openUsdtFollowStore } from './usdt-follow-store.ts';
 
@@ -36,6 +37,7 @@ function createBook(store: Store) {
       if (verified && (verified.status!=='NEW' || verified.clientAlgoId!==o.clientAlgoId)) throw conflicting();
     }
   };
+  const observations=createStopObservations();
   const wrappers = new WeakSet<UsdtRequest>();
   // DELETE replies can omit the symbol. Resolve them only against an observed exchange order.
   const pendingIds = new Map<string,{symbol:string;clientAlgoId:string}>();
@@ -43,9 +45,17 @@ function createBook(store: Store) {
     if (wrappers.has(transport)) return transport;
     const request:UsdtRequest = async (...args) => {
       const [method,path,params={}] = args;
-      const reply = await transport(...args);
+      const finish = method==='GET' ? observations.start(path,params.symbol) : undefined;
+      let reply;
+      try { reply=await transport(...args); }
+      catch (error) { finish?.(undefined); throw error; }
+      const latest=finish?.(reply);
+      const deliver=()=>{
+        if (latest===false) throw Error('币安较早的持仓或止损清单已过时，等待重新核验');
+        return reply;
+      };
       const history = path==='/fapi/v1/allAlgoOrders' || path==='/fapi/v1/openAlgoOrders';
-      if (!(path===single || history) || !reply) return reply;
+      if (!(path===single || history) || !reply) return deliver();
       if (path===single && method==='DELETE' && String(reply.code)==='200' && validId(reply.algoId)) {
         const id=String(reply.algoId), known=pendingIds.get(id);
         if (known) {
@@ -74,12 +84,12 @@ function createBook(store: Store) {
           pendingIds.set(String(r.algoId),{symbol:r.symbol,clientAlgoId:r.clientAlgoId});
         }
       }
-      return reply;
+      return deliver();
     };
     wrappers.add(request);
     return request;
   };
-  return {observe,assertCurrent,remember};
+  return {observe,assertCurrent,remember,observations};
 }
 
 export function usdtStopReceipts(store:Store) {

@@ -242,3 +242,21 @@ it('shows the Binance leverage column derived from initial margin', () => {
   expect(screen.getByRole('columnheader',{name:/杠杆/})).toBeInTheDocument();
   expect(screen.getByTitle('杠杆 5 倍')).toHaveTextContent('5x');
 });
+
+it.each(['managed','follow-only','linked-only'])('shows the target deficit and add pause in red, then clears the message (%s)',mode=>{
+  const opening={id:'10',orderId:'100',side:'BUY',action:'open',price:'3',quantity:'186',positionQuantity:'186',at};
+  const p={...position,symbol:'BTWUSDT',quantity:'186'};
+  const text='止损 186/186，目标 3.2504（合约价）覆盖 74/186，目标缺口 112，其余 112 @ 3.2442，暂停加仓';
+  const renderRow=(issue?:string)=>{
+    const status={id:'capture',symbol:p.symbol,market:p.symbol,followMonitorTemplateId:mode==='linked-only'?undefined:'frozen',issue,
+      executions:[{actionId:'open',orderId:'100',side:'BUY',fills:[{...opening,quantity:186,price:3}]}]};
+    const live={snapshot:{observedAt:at,positions:[p]},histories:new Map([[usdtMirrorRevision(p),{openedAt:at,fills:[opening]}]]),
+      management:mode==='managed'?{positions:[{position:{anchor:{symbol:p.symbol,positionSide:p.positionSide,openedAt:at},monitor:{templateId:'frozen',plan:{}}},status}]}:undefined};
+    return <UsdtPositionRows live={live as never} followStatuses={[status] as never}/>;
+  };
+  const view=render(renderRow(text));
+  fireEvent.click(screen.getByText('BTWUSDT'));
+  expect(screen.getByText(text)).toHaveClass('text-destructive');
+  view.rerender(renderRow());
+  expect(screen.queryByText(text)).not.toBeInTheDocument();
+});
