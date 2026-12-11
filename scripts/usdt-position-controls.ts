@@ -498,10 +498,38 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
 
   // Query conditional parents by exchange ID as well as open children. In particular
   // a triggered parent may disappear from openAlgoOrders before its sale reaches our ledger.
-  async function checkHandoffExit(actual:UsdtLiveCampaign, quantity:string) {
-    const state=store.local?.<Handoff>(handoffKey(actual));
+  async function checkHandoffExit(actual:UsdtLiveCampaign, quantity:string,
+    scoped?:Pick<UsdtCampaignLedger,'nativeStop'|'entryGuards'>) {
+    const mark = store.local?.<Handoff>(handoffKey(actual));
+    const stop = scoped?.nativeStop;
+    const frozenExit = stop?.price && (!mark || mark.completed);
+    const key = frozenExit ? 'frozen-stop-exit-v1:'+usdtLiveCampaignId(actual)+':'+stop.id : handoffKey(actual);
+    const state = frozenExit ? store.local?.<Handoff>(key) ?? {
+      startedAt:clock(),nextAttemptAt:0,attempts:0,target:stop.price!,revision:'',guards:{},immediateExit:true
+    } as Handoff : mark;
     if (!state || state.completed) return;
     const fail=()=>Error('止损交接退出前正在核对币安委托及逐笔成交');
+    if (stop) {
+      // A parent can vanish from the open list before its child is settled.
+      const known = new Map<string,string|undefined>();
+      for (const guard of Object.values(scoped?.entryGuards ?? {}).flat()) {
+        if (guard.type==='STOP_MARKET' && guard.state!=='retired' && guard.state!=='planned') known.set(guard.id,guard.exchangeId);
+      }
+      for (const id of [stop.id,...stop.replacement?.previous ?? [],stop.replacement?.bridge]) {
+        const record = id && store.getPositionControl<Stored>(id);
+        for (const step of record?.steps ?? []) {
+          if (step.params.type==='STOP_MARKET' && step.sentAt && !step.exchangeRejected && !step.retired)
+            known.set(step.params.clientAlgoId,undefined);
+        }
+      }
+      for (const [clientAlgoId,algoId] of known) {
+        const parent=await request('GET',algoPath,algoId ? {algoId} : {clientAlgoId});
+        if (!matchingLegOrder(parent ?? {},actual) || parent.clientAlgoId!==clientAlgoId || !numberId.test(String(parent.algoId)) ||
+          (algoId && String(parent.algoId)!==algoId)) throw fail();
+        state.guards[String(parent.algoId)]=clientAlgoId;
+      }
+      store.setLocal(key,state);
+    }
     const leg=async()=>{
       const p=(await risk(actual.symbol)).find(p=>matchingLeg(p,actual));
       if (!p || usdtPositionDecimal(p.quantity)!==usdtPositionDecimal(quantity)) throw fail();
@@ -536,7 +564,7 @@ export function createUsdtPositionControls(request: UsdtRequest, store: Store, o
       if (!numberId.test(String(o.algoId)) || !o.clientAlgoId) throw fail();
       state.guards[String(o.algoId)]=String(o.clientAlgoId);
     }
-    store.setLocal(handoffKey(actual),state);
+    store.setLocal(key,state);
     if (followStopCoverage(actual,latestOrders,state.target,'CONTRACT_PRICE').full) {
       const formal=await inspectFollowStop(actual,state.target,'CONTRACT_PRICE');
       if (formal.full) {formal.assertCurrent?.();return 'restored' as const;}

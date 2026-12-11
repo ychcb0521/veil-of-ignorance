@@ -849,12 +849,10 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       const held = !crossed && stop.tightest === NATIVE_STOP_TEMPLATE_LINES_VERSION && stop.stage === stage &&
         (limited === undefined || stop.projection === FROZEN_PHASE_STOP && stop.projectionBasis === entry) && stop.price && stop.price > 0 ? stop.price : undefined;
       let best = tightestNativeStop(candidates, Number(tick));
-      if (best && !(held && best.trigger <= held)) {
-        const bid = Number(await exchange.book(market.symbol, 'SELL'));
-        best = tightestNativeStop(candidates, Number(tick), bid);
-        // A bid is not a contract trade. Let the exchange decide whether the frozen floor is already triggered.
-        const minimum = limited && tightestNativeStop([candidates[0]], Number(tick));
-        if (minimum && (!best || best.trigger < minimum.trigger)) best = minimum;
+      // An active contract-price trigger is adjudicated by Binance. A bid at the line
+      // cannot justify discarding a tighter frozen line or cancelling its existing stop.
+      if (limited === undefined && stop.projection !== FROZEN_PHASE_STOP && best && !(held && best.trigger <= held)) {
+        best = tightestNativeStop(candidates, Number(tick), Number(await exchange.book(market.symbol, 'SELL')));
       }
       if (held && (!best || best.trigger <= held)) {
         trigger = held;
@@ -1766,9 +1764,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
             {source:'entry-static', price:row.nativeStop.pct && Number(book) * (1 - row.nativeStop.pct / 100), round:'up'},
             {source:'template-line', price:checkpoint && templatePhaseStopLine(plan, checkpoint, false), round:'down'},
           ];
-          const best = tightestNativeStop(candidates, Number(tick), Number(book));
-          const minimum = tightestNativeStop([candidates[0]], Number(tick));
-          if (!best || !minimum || best.trigger < minimum.trigger) throw Error('镜像前预保护价待核实');
+          const best = tightestNativeStop(candidates, Number(tick));
+          if (!best || best.trigger >= Number(book)) throw Error('镜像前预保护价待核实');
           trigger = formatQuantity(Math.round(best.trigger / Number(tick)), tick);
         }
         if (!(Number(trigger) > 0) || Number(trigger) >= Number(book)) throw Error('独立止损低于合约最小价位');
@@ -1860,7 +1857,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     if (action.id==='exchange-stop-close' && nativeProtection?.checkHandoffExit) {
       const actual=await readOriginalPosition(row,market);
       if (reconcileExit(row,actual,market)) return;
-      const permit=await nativeProtection.checkHandoffExit(actual.activeSegment ?? actual,quantity);
+      const scoped = row.nativeStop?.projection === FROZEN_PHASE_STOP ? row : undefined;
+      const permit=await nativeProtection.checkHandoffExit(actual.activeSegment ?? actual,quantity,scoped);
       if (permit==='restored') {
         if (row.nativeStop) {delete row.nativeStop.exitAt;delete row.nativeStop.confirmed;write(row);}
         return;
