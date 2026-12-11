@@ -1,8 +1,7 @@
 import {readInstantCampaignJob} from '@/lib/fish/instantCampaignStore';
-import {assessPaperAdmission,paperConfirmation,paperRecord,PAPER_RECOVERY_V3,type PaperAdmissionEvidence,type PaperAdmissionVerification} from '@/lib/fish/paperRecoveryPolicy';
+import {assessPaperAdmission,paperAdmissionDeadline,paperConfirmation,paperRecord,PAPER_ENTRY_VERIFICATION_MS,PAPER_RECOVERY_V3,type PaperAdmissionEvidence,type PaperAdmissionVerification} from '@/lib/fish/paperRecoveryPolicy';
 import {liveSymbolOccupied} from '@/lib/fish/instantAdmission';
 import {FishIdlePreempted,fishDelay} from '@/lib/fish/shared';
-import { USDT_ENTRY_MAX_AGE_MS } from '@/lib/fish/usdtLiveEntry';
 import {paperAdmissionIdle,readPageInstantMonitor,readPaperAdmissionTrade} from './useFish';
 import { signalDedupKey } from '@/lib/signalLibrary';
 import {readFishLibrary} from '@/lib/fish/libraryLoadQueue';
@@ -239,8 +238,9 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
       paperReads.current.add(controller);
       const startedAt = Date.now();
       const timeout = new DOMException('模拟入场证据核验超时（30 秒）', 'TimeoutError');
-      const timer = setTimeout(() => controller.abort(timeout), 30_000);
-      const retryUntil = Math.min(startedAt + 30_000, times.capturedAt + USDT_ENTRY_MAX_AGE_MS + 1);
+      const timer = setTimeout(() => controller.abort(timeout), PAPER_ENTRY_VERIFICATION_MS);
+      const retryUntil = paperAdmissionDeadline(times.capturedAt, startedAt);
+      const expired = new DOMException('模拟首仓已超过首次捕获后的 3 分钟有效期', 'TimeoutError');
       const trace: PaperAdmissionVerification = { firstAttemptAt:startedAt, lastAttemptAt:startedAt, attempts:0 };
       const stop = () => { clearTimeout(timer); paperReads.current.delete(controller); };
       const skipped = (reason: string): PaperAdmissionEvidence => ({...times,state:'unavailable',reason});
@@ -254,7 +254,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         const check = () => {
           if (!active()) throw new DOMException('模拟准入已中断', 'AbortError');
           if (signal.aborted) throw signal.reason ?? new DOMException('已取消', 'AbortError');
-          if (resuming && Date.now() >= retryUntil) throw new DOMException('模拟首仓续核已逾期', 'TimeoutError');
+          if (Date.now() >= retryUntil) throw retryUntil === startedAt + PAPER_ENTRY_VERIFICATION_MS ? timeout : expired;
         };
         check();
         if (resuming && !accountCaptureAllows(owner,source)) return skipped('捕捞黑名单检查未通过，跳过开仓');
@@ -268,7 +268,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         const checkPaperReserve = () => {
           check();
           if (!accountCaptureAllows(owner,source)) throw Error('捕捞黑名单检查未通过，跳过开仓');
-          if (!paperAdmissionIdle()) throw new FishIdlePreempted('waiting');
+          if (resuming && !paperAdmissionIdle()) throw new FishIdlePreempted('waiting');
         };
         const waitForPaperIdle = async () => {
           for (;;) {
@@ -280,9 +280,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
             }
           }
         };
-        const result = resuming
-          ? await reserveInstantAdmission(owner,child,completed,checkPaperReserve,waitForPaperIdle)
-          : await reserveInstantAdmission(owner,child,completed);
+        const result = await reserveInstantAdmission(owner,child,completed,checkPaperReserve,resuming ? waitForPaperIdle : undefined);
         if (result === true) return evidence;
         if (result === 'paper-full') trace.outcome = 'seat-full';
         return {...evidence, state:'unavailable', reason:result==='paper-full' ? '模拟盘名额已满' : '模拟同币占用或本次未获准开仓'};
@@ -302,7 +300,8 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
           trace.outcome = error === timeout ? 'timeout' : error instanceof FishIdlePreempted ? 'expired'
             : error instanceof DOMException && error.name === 'AbortError' ? 'cancelled'
             : error instanceof DOMException && error.name === 'TimeoutError' ? 'expired' : 'unavailable';
-          const message = trace.outcome === 'expired' ? '即时交易抢占后，模拟首仓续核已逾期'
+          const message = error === expired && !resuming ? expired.message
+            : trace.outcome === 'expired' ? '即时交易抢占后，模拟首仓续核已逾期'
             : error instanceof DOMException || error instanceof Error ? error.message : '模拟入场证据不可核验';
           return skipped(message);
         }

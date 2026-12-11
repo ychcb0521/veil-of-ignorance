@@ -3,6 +3,13 @@ import type {QualityResult} from './quality';
 import {assertBinancePublicAllowed,noteBinanceRateLimit} from '../binanceRateLimit';
 
 export const PAPER_RECOVERY_V3='paper-recovery-v3' as const;
+export const PAPER_ENTRY_MAX_AGE_MS = 180_000;
+export const PAPER_ENTRY_VERIFICATION_MS = 30_000;
+
+export function paperAdmissionDeadline(capturedAt: number, startedAt: number): number {
+  // The capture age is inclusive. The verification timer expires at 30 seconds.
+  return Math.min(capturedAt + PAPER_ENTRY_MAX_AGE_MS + 1, startedAt + PAPER_ENTRY_VERIFICATION_MS);
+}
 export interface PaperTrade { at:number; price:number; tradeId:string; symbol:string }
 export interface PaperAdmissionVerification {
   firstAttemptAt: number;

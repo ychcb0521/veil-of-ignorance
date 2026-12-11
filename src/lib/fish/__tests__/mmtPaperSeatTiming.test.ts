@@ -1,6 +1,7 @@
 import {beforeEach, expect, it, vi} from 'vitest';
 import {reserveInstantAdmission} from '../instantAdmission';
 import {FishIdlePreempted} from '../shared';
+import {paperAdmissionDeadline} from '../paperRecoveryPolicy';
 
 const ledger = vi.hoisted(() => ({
   prior: undefined as unknown, writes: [] as unknown[], calls: [] as string[],
@@ -41,7 +42,8 @@ beforeEach(() => {
 it.each([
   ['核验 30 秒内',confirmed+30_000,-1,true],
   ['核验 30 秒后',confirmed+30_000,1,false],
-  ['首捕 120 秒后',capture+120_001,1,false],
+  ['首捕满 180 秒',paperAdmissionDeadline(capture,capture+170_000),-1,true],
+  ['首捕超过 180 秒',paperAdmissionDeadline(capture,capture+170_000),0,false],
 ] as const)('%s收到模拟占位回执',async (_label,deadline,offset,allowed) => {
   let now=deadline-1100;
   ledger.reserve = async () => { now=deadline+offset; return 'held'; };
@@ -84,4 +86,18 @@ it('在持久事务取到旧值后才逾期，不写入并释放',async () => {
   await expect(run(()=>{ if(expired) throw expiry(); })).rejects.toMatchObject({name:'TimeoutError'});
   expect(ledger.writes).toEqual([]);
   expect(ledger.calls).toEqual(['reserve','release']);
+});
+
+it('RIVER 的确认晚于 120 秒，空闲后仍可在 3 分钟和 30 秒的双重时限内续核',async () => {
+  const capturedAt=1796993727636, startedAt=1796993856766, preemptedAt=1796993857953;
+  const deadline=paperAdmissionDeadline(capturedAt,startedAt);
+  expect(preemptedAt-capturedAt).toBeGreaterThan(120_000);
+  expect(deadline).toBe(startedAt+30_000);
+  let now=preemptedAt, busy=true;
+  const guard=()=>{if(now>=deadline)throw expiry();if(busy)throw new FishIdlePreempted('reading');};
+  const wait=async()=>{busy=false;now=preemptedAt+1500;};
+  await expect(run(guard,wait)).rejects.toBeInstanceOf(FishIdlePreempted);
+  busy=false;
+  await expect(run(guard,wait)).resolves.toBe(true);
+  expect(ledger.writes).toHaveLength(1);
 });
