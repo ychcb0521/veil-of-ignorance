@@ -92,9 +92,9 @@ export function createUsdtPositionReader(read: Read, clock = Date.now) {
   let loading: Promise<UsdtMirrorSnapshot> | undefined;
   const histories = new Map<string, { revision: string; history: UsdtMirrorHistory }>();
   const working = new Map<string, Promise<UsdtMirrorHistory>>();
-  const positions = () => {
+  const positions = (fresh=false) => {
     if (loading) return loading;
-    if (snapshot && clock() - snapshot.observedAt < 4000 && clock() >= snapshot.observedAt) return Promise.resolve(snapshot);
+    if (!fresh && snapshot && clock() - snapshot.observedAt < 4000 && clock() >= snapshot.observedAt) return Promise.resolve(snapshot);
     loading = (async () => {
       const positions = decodePositions(await read('GET', '/fapi/v3/positionRisk'));
       const keys = new Set(positions.map(usdtMirrorKey));

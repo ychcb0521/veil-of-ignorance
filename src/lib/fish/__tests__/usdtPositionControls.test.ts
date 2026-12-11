@@ -505,3 +505,181 @@ it('edits one exact partial TP while preserving its sibling, quantity and trigge
     expect(v.conditional.has('92')).toBe(true);
   } finally { v.store.close(); }
 });
+
+it('verifies the actual sized stop by venue identity and quantity before reporting coverage',async()=>{
+ const v=venue({hedge:true});
+ try{
+  const id=randomUUID(),confirm=vi.fn(),check=()=>v.controls.guardFollowPosition(id,v.actual,.07,'CONTRACT_PRICE',undefined,false,confirm,true);
+  expect(await check()).toBe('covered');expect(confirm).toHaveBeenCalledTimes(1);
+  const stop=[...v.conditional.values()].find(o=>o.orderType==='STOP_MARKET')!;
+  expect(Number(stop.quantity)).toBe(100);expect(stop.closePosition).not.toBe(true);
+  stop.quantity='50';expect(await check()).toBe('pending');expect(confirm).toHaveBeenCalledTimes(1);
+  stop.quantity='100';const next=randomUUID();
+  expect(await v.controls.guardFollowPosition(next,v.actual,.071,'CONTRACT_PRICE',{previous:[id]},true,confirm,true)).toBe('covered');
+  expect([...v.conditional.values()].some(o=>o.clientAlgoId===stop.clientAlgoId)).toBe(false);
+  expect([...v.conditional.values()].some(o=>Number(o.triggerPrice)===.071 && Number(o.quantity)===100)).toBe(true);
+ }finally{v.store.close();}
+});
+
+it('renews a legacy sized stop after 74 → 186 and preserves existing protection until Binance confirms the target', async () => {
+  const v = venue({hedge:true});
+  try {
+    const formal = randomUUID(), next = randomUUID(), bridge = randomUUID();
+    v.actual.quantity = v.raw.positionAmt = '74';
+    await expect(v.controls.guardFollowPosition(formal,v.actual,.07,'CONTRACT_PRICE',undefined,true,undefined,true)).resolves.toBe('covered');
+    const saved = [...v.conditional.values()][0];
+    v.conditional.set('700',{...saved,algoId:'700',clientAlgoId:'manual-keep',triggerPrice:'0.069',quantity:'112'});
+    v.actual.quantity = v.raw.positionAmt = '186';
+    v.raw.updateTime++;
+    const first = v.request.mock.calls.length;
+    await expect(v.controls.guardFollowPosition(formal,v.actual,.07,'CONTRACT_PRICE',undefined,true)).resolves.toBe('replace');
+    expect(v.request.mock.calls.slice(first).every(([m])=>m==='GET')).toBe(true);
+    const split = await v.controls.inspectFollowStop(v.actual,.07,'CONTRACT_PRICE');
+    expect(split).toMatchObject({total:'186',targetQuantity:'74',full:false});
+    expect(split.text).toContain('112 @ 0.069');
+    const previous = {previous:[formal],bridge};
+    await expect(v.controls.guardFollowPosition(next,v.actual,.07,'CONTRACT_PRICE',previous,true)).resolves.toBe('covered');
+    expect(await v.controls.inspectFollowStop(v.actual,.07,'CONTRACT_PRICE')).toMatchObject({targetQuantity:'186',full:true});
+    expect(v.conditional.get('700')?.clientAlgoId).toBe('manual-keep');
+    expect(v.request.mock.calls.filter(([m,,p])=>m==='DELETE' && p.clientAlgoId==='manual-keep')).toHaveLength(0);
+  } finally { v.store.close(); }
+});
+
+it('checks for changing position revision even at unchanged quantity and price', async () => {
+  const v=venue({hedge:true});
+  try {
+    const read=v.request.getMockImplementation()!;
+    v.request.mockImplementation(async(m,p,q)=>{
+      if(p.endsWith('/openAlgoOrders'))v.raw.updateTime++;
+      return read(m,p,q);
+    });
+    await expect(v.controls.inspectFollowStop(v.actual,.07,'CONTRACT_PRICE')).rejects.toThrow('余仓已变化');
+  } finally { v.store.close(); }
+});
+
+it('waits on a missing venue snapshot and rotates only after terminal evidence for the same sized stop', async () => {
+  const v=venue({hedge:true});
+  try {
+    const id=randomUUID();
+    const check=()=>v.controls.guardFollowPosition(id,v.actual,.07,'CONTRACT_PRICE',undefined,true,undefined,true);
+    expect(await check()).toBe('covered');
+    const order=[...v.conditional.values()][0];
+    const read=v.request.getMockImplementation()!;
+    v.request.mockImplementation((m,p,q)=>p.endsWith('/openAlgoOrders') ? Promise.resolve([]) : read(m,p,q));
+    expect(await check()).toBe('pending');
+    await v.request('DELETE','/fapi/v1/algoOrder',{clientAlgoId:String(order.clientAlgoId)});
+    expect(await check()).toBe('replace');
+    expect(v.request.mock.calls.filter(([m])=>m==='POST')).toHaveLength(1);
+  } finally {v.store.close();}
+});
+
+// A mark-price close-all survives the user's cancellation of a tighter contract stop.
+function markHandoff() {
+  const v=venue({hedge:true}), id=randomUUID(), t={now};
+  v.conditional.set('410',{symbol,positionSide:'LONG',side:'SELL',orderType:'STOP_MARKET',algoStatus:'NEW',
+    workingType:'MARK_PRICE',triggerPrice:'0.07',algoId:'410',clientAlgoId:'old-stop',closePosition:true});
+  const original=v.request.getMockImplementation()!;
+  const wire={rejectSized:true,open:false,child:''};
+  v.request.mockImplementation(async (m,path,p={})=>{
+    if (m==='GET' && path.endsWith('/openOrders')) return wire.open?[{symbol,positionSide:'LONG',side:'SELL'}]:[];
+    if (m==='GET' && path.endsWith('/order') && p.orderId==='812') return {orderId:'812',symbol,positionSide:'LONG',side:'SELL',status:wire.child,executedQty:'20'};
+    if (m==='POST' && path.endsWith('/algoOrder') && (p.closePosition==='true' || wire.rejectSized)) throw new UsdtApiError(400,-4130);
+    return original(m,path,p);
+  });
+  const controls=()=>createUsdtPositionControls(v.request,v.store,owner,async()=>market,v.readCampaigns,()=>{},()=>t.now);
+  const swap=()=>controls().guardFollowPosition(id,v.actual,.07,'CONTRACT_PRICE',undefined,true);
+  return {...v,id,t,wire,swap,controls};
+}
+
+it('keeps the deadline and the same request across reattachment, restores contract protection without cancelling a guard', async()=>{
+  const v=markHandoff();
+  try {
+    await expect(v.swap()).resolves.toBe('temporary-mark');
+    await expect(v.controls().inspectFollowStop(v.actual,.07,'CONTRACT_PRICE')).resolves.toMatchObject({full:false});
+    v.t.now+=4999;
+    await expect(v.swap()).resolves.toBe('temporary-mark');
+    // The old manual close-all occupies the slot, so the first rejected formal order was already sized.
+    expect(v.request.mock.calls.filter(([m])=>m==='POST')).toHaveLength(1);
+    v.wire.rejectSized=false;
+    v.t.now++;
+    await expect(v.swap()).resolves.toBe('covered-retain');
+    await expect(v.swap()).resolves.toBe('covered-retain');
+    expect(v.request.mock.calls.filter(([m])=>m==='DELETE')).toHaveLength(0);
+    expect([...v.conditional.values()]).toContainEqual(expect.objectContaining({workingType:'CONTRACT_PRICE',quantity:'100',side:'SELL',positionSide:'LONG'}));
+  } finally {v.store.close();}
+});
+
+it.each(['under','looser','wrong leg','triggered','limit stop','cancelled'])('rejects unqualified temporary protection: %s',async mode=>{
+  const v=markHandoff();
+  try {
+    const o=v.conditional.get('410')!;
+    Object.assign(o,mode==='under'?{closePosition:false,quantity:'99'}:mode==='looser'?{triggerPrice:'0.069'}:
+      mode==='wrong leg'?{positionSide:'SHORT'}:mode==='triggered'?{actualOrderId:'812'}:
+      mode==='cancelled'?{algoStatus:'CANCELED'}:{orderType:'STOP'});
+    await expect(v.swap()).resolves.toBe('exit');
+  } finally {v.store.close();}
+});
+
+it('times out without renewing on changed quantity, waits for in-flight children, and sizes the exit to reconciled fills',async()=>{
+  const v=markHandoff();
+  try {
+    await expect(v.swap()).resolves.toBe('temporary-mark');
+    v.t.now+=15_000;
+    v.actual.quantity=v.raw.positionAmt='80';
+    v.raw.updateTime++;
+    await expect(v.swap()).resolves.toBe('temporary-mark');
+    v.t.now+=45_000;
+    await expect(v.swap()).resolves.toBe('exit');
+    const preflight=()=>v.controls().checkHandoffExit(v.actual,'80');
+    v.wire.open=true;
+    await expect(preflight()).rejects.toThrow();
+    v.wire.open=false;
+    Object.assign(v.conditional.get('410')!,{algoStatus:'TRIGGERED',actualOrderId:'812'});
+    v.wire.child='PARTIALLY_FILLED';
+    await expect(preflight()).rejects.toThrow();
+    // The parent left the open list but is still returned by the single-order query.
+    const parent=v.conditional.get('410')!;
+    v.conditional.delete('410');
+    const base=v.request.getMockImplementation()!;
+    v.request.mockImplementation((m,path,p={})=>m==='GET' && path.endsWith('/algoOrder') && p.algoId==='410'?Promise.resolve(parent):base(m,path,p));
+    v.wire.child='FILLED';
+    await expect(preflight()).rejects.toThrow();
+    v.actual.fills.push({...v.actual.fills[0],id:'999',orderId:'812',side:'SELL',action:'reduce',quantity:'20',positionQuantity:'80'});
+    const permit=await preflight();
+    expect(typeof permit).toBe('function');
+    if (typeof permit==='function') permit();
+  } finally {v.store.close();}
+});
+
+it('revokes a safety exit when the old stop triggers during signing and recognizes newer formal coverage',async()=>{
+  const v=markHandoff();
+  try {
+    await expect(v.swap()).resolves.toBe('temporary-mark');
+    v.t.now+=60_000;
+    await expect(v.swap()).resolves.toBe('exit');
+    const permit=await v.controls().checkHandoffExit(v.actual,'100');
+    expect(typeof permit).toBe('function');
+    const base=v.request.getMockImplementation()!, current=v.conditional.get('410')!;
+    v.request.mockImplementation((m,path,p={})=>m==='GET' && path.endsWith('/algoOrder') && p.algoId==='410'
+      ?Promise.resolve({...current,algoStatus:'TRIGGERING'}):base(m,path,p));
+    // An independent single read records the terminal transition in the same account receipt book.
+    await expect(v.controls().checkHandoffExit(v.actual,'100')).rejects.toThrow();
+    if (typeof permit==='function') expect(permit).toThrow();
+    v.conditional.delete('410');
+    v.conditional.set('411',{...current,algoId:'411',clientAlgoId:'new-independent',workingType:'CONTRACT_PRICE'});
+    await expect(v.controls().checkHandoffExit(v.actual,'100')).resolves.toBe('restored');
+  } finally {v.store.close();}
+});
+
+it('rechecks conflicting single and list snapshots without resubmitting or discarding the retained parent',async()=>{
+  const v=markHandoff();
+  try {
+    await expect(v.swap()).resolves.toBe('temporary-mark');
+    const count=v.request.mock.calls.filter(([m])=>m==='POST').length;
+    const base=v.request.getMockImplementation()!;
+    v.request.mockImplementation((m,path,p={})=>m==='GET' && path.endsWith('/openAlgoOrders')?Promise.resolve([]):base(m,path,p));
+    await expect(v.swap()).rejects.toThrow('不一致');
+    expect(v.request.mock.calls.filter(([m])=>m==='POST')).toHaveLength(count);
+    expect(v.request.mock.calls.filter(([m])=>m==='DELETE')).toHaveLength(0);
+  } finally {v.store.close();}
+});

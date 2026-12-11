@@ -109,6 +109,8 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
       const algorithm = linked && opening?.action === 'open' && evidence?.openedAt === opening.at
         ? openingAlgorithms?.get(linked.id) : undefined;
       const followed = linked?.followMonitorTemplateId ? linked : undefined;
+      const positionIssue = managed ? managed.status.issue : linked?.issue;
+      const alertIssue = !!managed?.status.issue || !!positionIssue?.includes('暂停加仓');
       const manualId = opening && usdtLiveCampaignId({ ...position, fills: [opening] });
       const mirrorFills = confirmedUsdtPositionMirrorFills(evidence, linked ?? managed?.status ?? followStatuses.find(status => status.id === manualId));
       const mirrorPnl = [...mirrorFills.values()].reduce((sum, realized) => sum + realized, 0);
@@ -207,8 +209,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
           {(followed || managed) && <span>来源 {followed ? '系统跟单' : managed!.status.state === 'blocked' ? '托管待核对' : managed!.position.pending ? '等待成交回报' : '策略托管'}</span>}
           {position.marginMode && <span>保证金模式 {position.marginMode === 'isolated' ? '逐仓' : '全仓'}</span>}
           {managed && <span>持仓模板 {names?.forMonitor(managed.position.monitor.plan,managed.position.monitor.templateId)?.name??managed.position.monitor.name}</span>}
-          {managed?.status.issue && <span className="text-destructive">{usdtIssueText(managed.status.issue)}</span>}
-          {!managed && followed?.issue && <span>{usdtIssueText(followed.issue)}</span>}
+          {positionIssue && <span className={alertIssue ? 'text-destructive' : undefined}>{usdtIssueText(positionIssue)}</span>}
           {/* paper-live-consistency-v1：与模拟盘逐项核对；模拟盘已退出时实盘立即平仓。 */}
           {followed?.paperCheck && <span className={paperLiveDiverged(followed.paperCheck) ? 'text-destructive' : ''}>模拟盘核对 {paperLiveSummary(followed.paperCheck)}</span>}
           {stopPriority && stopPriority.rankedStops.length > 0 && <span className="w-full text-foreground/85" data-testid="live-manual-stop-summary">
