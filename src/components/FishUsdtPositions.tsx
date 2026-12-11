@@ -37,7 +37,11 @@ const POSITION_COLUMNS = [
 type PositionSortKey = typeof POSITION_COLUMNS[number]['key'];
 type PositionSort = { key: PositionSortKey; dir: 'asc' | 'desc' };
 // 【用户要求】2026-12-07 表格左对齐、紧凑：列宽按内容定，不拉满整行。
-const POSITION_GRID = 'grid w-max grid-cols-[9.5rem_7rem_4.5rem_3rem_4.5rem_3.5rem_3rem_5rem_4rem_6rem_2.5rem_2.5rem] items-center gap-x-4';
+const POSITION_GRID = 'grid w-max grid-cols-[8.5rem_4rem_3.75rem_2.5rem_3.75rem_2.5rem_2.5rem_5.25rem_3.5rem_5rem_1.5rem_1.5rem] items-center gap-x-2 text-left';
+const geometricCell = 'rounded-sm bg-primary/10 px-1 font-semibold text-foreground';
+function compactAlgorithm(label: string) {
+  return label.split(' · ').map(name => name.replace(/ 原值$/, '')).join('/');
+}
 function comparePositionValues(a: string | number | undefined, b: string | number | undefined, dir: PositionSort['dir']) {
   // 空值（核对中、未核验）不论升降序都排在最后。
   if (a === undefined || b === undefined) return a === b ? 0 : a === undefined ? 1 : -1;
@@ -62,8 +66,8 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
   // 【用户要求】2026-12-07 默认按开仓时间排（新开的在上），点表头可改。
   const openChart = useContext(PositionChartOpenerContext);
   const [sort, setSort] = useState<PositionSort>({ key: 'openedAt', dir: 'desc' });
-  return <div className="space-y-2 rounded-md border border-border/60 bg-card/60 px-2.5 pb-2.5 pt-1.5 text-[10px]">
-    <div className="flex flex-wrap items-center justify-between gap-1.5 text-muted-foreground">
+  return <div className="w-fit max-w-full space-y-1 rounded-md border border-border/60 bg-card/60 p-1.5 text-left text-[10px]">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
       <span>{snapshot ? '同步于 ' + formatUTC8(snapshot.observedAt) + '（北京）' : '北京时间'}</span>
       <button type="button" onClick={live.retryPositions}
         className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-muted focus-visible:outline focus-visible:outline-1"><RefreshCw aria-hidden className="h-3 w-3"/>重新同步</button>
@@ -75,13 +79,13 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
     {live.management?.issue && <p role="status" className="text-muted-foreground">{live.management.issue}</p>}
     {!snapshot&&!issue&&<p role="status">正在读取币安持仓…</p>}
     {snapshot&&!positions.length&&!issue&&<p role="status" className="py-1 text-muted-foreground">当前无实盘持仓</p>}
-    {positions.length > 0 && <div className="overflow-x-auto"><div className="w-max min-w-full space-y-1">
-    <div role="row" className={POSITION_GRID + ' border-b border-border/50 px-[9px] pb-1 text-muted-foreground'}>
+    {positions.length > 0 && <div className="overflow-x-auto"><div className="w-min space-y-0.5">
+    <div role="row" className={POSITION_GRID + ' border-b border-border/50 px-[5px] pb-0.5 text-muted-foreground'}>
       {POSITION_COLUMNS.map(column => {
         const active = sort.key === column.key;
-        return <span key={column.key} role="columnheader" className={column.key === 'symbol' ? 'pl-[18px]' : undefined} aria-sort={active ? sort.dir === 'asc' ? 'ascending' : 'descending' : 'none'}>
+        return <span key={column.key} role="columnheader" className={column.key === 'symbol' ? 'pl-4' : column.key === 'geometric' ? geometricCell : undefined} aria-sort={active ? sort.dir === 'asc' ? 'ascending' : 'descending' : 'none'}>
           <button type="button" title={'title' in column ? column.title : undefined}
-            className={'inline-flex items-center gap-0.5 rounded px-0.5 hover:text-foreground focus-visible:outline focus-visible:outline-1 ' + (active ? 'text-foreground' : '')}
+            className={'inline-flex items-center gap-0.5 whitespace-nowrap rounded hover:text-foreground focus-visible:outline focus-visible:outline-1 ' + (active ? 'text-foreground' : '')}
             onClick={() => setSort(current => current.key === column.key ? { key: column.key, dir: current.dir === 'desc' ? 'asc' : 'desc' } : { key: column.key, dir: column.key === 'symbol' || column.key === 'algorithm' ? 'asc' : 'desc' })}>
             {column.label}
             {active ? sort.dir === 'asc' ? <ArrowUp aria-hidden className="h-3 w-3"/> : <ArrowDown aria-hidden className="h-3 w-3"/> : <ArrowUpDown aria-hidden className="h-3 w-3 opacity-40"/>}
@@ -155,17 +159,17 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
         openedAt: evidence?.openedAt,
       };
       return { index, values, node: <PositionDetails key={usdtMirrorKey(position)} evidence={evidence} mirrorFills={mirrorFills} asset={asset} unit={unit}>
-        <summary className="cursor-pointer list-none rounded-md px-2 py-1.5 hover:bg-muted/50 focus-visible:outline focus-visible:outline-1 [&::-webkit-details-marker]:hidden">
+        <summary className="cursor-pointer list-none rounded-md px-1 py-1 hover:bg-muted/50 focus-visible:outline focus-visible:outline-1 [&::-webkit-details-marker]:hidden">
           {/* 【用户要求】2026-12-07 一行只放关键读数，其余细节展开后查看。 */}
           <span className={POSITION_GRID}>
-            <span className="inline-flex min-w-0 items-center gap-1.5">
+            <span className="inline-flex min-w-0 items-center gap-1">
               <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground group-open:rotate-90"/>
-              <span className="truncate font-mono text-[11px] font-medium text-foreground/85">{position.symbol}</span>
+              <span title={position.symbol} className="truncate font-mono text-[11px] font-medium text-foreground/85">{position.symbol}</span>
               <span className={position.direction==='long'?'text-[var(--chart-profit)] opacity-80':'text-[var(--chart-loss)] opacity-80'}>{position.direction==='long'?'多':'空'}</span>
               {stopPriority?.winner === 'manual' && <span className="rounded bg-amber-500/15 px-1 text-[9px] font-medium text-amber-700 dark:text-amber-300" title="币安手动止损紧于系统模板止损，手动优先生效">手动优先</span>}
               {managed?.status.state === 'blocked' && !followed && <span className="text-destructive/80" title="托管待核对">待核对</span>}
             </span>
-            <Cell title={algorithm ?? '暂无可核实的首仓捕捞算法'}>{algorithm ?? '—'}</Cell>
+            <Cell title={algorithm ?? '暂无可核实的首仓捕捞算法'}>{algorithm ? compactAlgorithm(algorithm) : '—'}</Cell>
             <Cell title={'名义仓位 ' + money2(notional) + ' ' + asset}>{money2(notional)}</Cell>
             <Cell title={leverage ? '杠杆 ' + leverage + ' 倍' : '币安未返回保证金，暂无法确定杠杆'}>{leverage ? leverage + 'x' : '—'}</Cell>
             <Cell title="余仓浮动盈亏（币安标记价，手续费前）">
@@ -173,7 +177,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
             </Cell>
             <Cell title={mirrorFills.size ? '镜像减仓已成交' : '尚未镜像减仓'}>{mirrorFills.size ? '已镜像' : '未镜像'}</Cell>
             <Cell>{summary ? summary.addCount + ' 次' : '—'}</Cell>
-            <Cell>{summary?.geometric != null ? summary.geometric.toFixed(2) + '×' : '—'}</Cell>
+            <strong className={geometricCell + ' whitespace-nowrap font-mono text-xs tabular-nums'}>{summary?.geometric != null ? summary.geometric.toFixed(2) + '×' : '—'}</strong>
             <Cell>
               <span className={summary?.payoffRatio != null ? summary.payoffRatio > 0 ? 'text-[var(--chart-profit)] opacity-80' : summary.payoffRatio < 0 ? 'text-[var(--chart-loss)] opacity-80' : '' : ''}>{summary?.payoffRatio != null ? (summary.payoffRatio > 0 ? '+' : '') + summary.payoffRatio.toFixed(2) : '—'}</span>
             </Cell>
@@ -194,6 +198,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
         </summary>
         <div className="hidden flex-wrap gap-x-4 gap-y-0.5 border-t border-border/40 px-3 py-1.5 font-mono text-muted-foreground group-open:flex">
           <span>数量 {usdtPositionDecimal(position.quantity)} {unit}</span>
+          {algorithm && <span>算法类型 {algorithm}</span>}
           {(followed || managed) && <span>来源 {followed ? '系统跟单' : managed!.status.state === 'blocked' ? '托管待核对' : managed!.position.pending ? '等待成交回报' : '策略托管'}</span>}
           <span>均价 {position.entryPrice}</span><span>标记价 {position.markPrice}</span>
           <span>名义仓位 {money2(notional)} {asset}</span>

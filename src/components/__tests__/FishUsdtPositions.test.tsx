@@ -31,9 +31,10 @@ it('shows floating P&L separately and labels only ledger-confirmed Binance mirro
     {...receipt,id:'11',realized:2.5},{...receipt,id:'13',realized:10}
   ]} as const;
   const status = {id:'capture-1',market:position.symbol,executions:[entry,exit]};
-  const rows = (statuses:unknown[]) => <UsdtPositionRows live={live as never} followStatuses={statuses as never} openingAlgorithms={new Map([['capture-1','ADX · BSS']])}/>;
+  const rows = (statuses:unknown[]) => <UsdtPositionRows live={live as never} followStatuses={statuses as never} openingAlgorithms={new Map([['capture-1','ADX-自制 原值 · BSS 原值']])}/>;
   const view = render(rows([status]));
-  expect(screen.getByText(position.symbol).closest('summary')!.querySelector('summary > span')!.children[1]).toHaveTextContent('ADX · BSS');
+  expect(screen.getByText(position.symbol).closest('summary')!.querySelector('summary > span')!.children[1]).toHaveTextContent('ADX-自制/BSS');
+  expect(screen.getByTitle('ADX-自制 原值 · BSS 原值')).toBeVisible();
   view.rerender(rows([{...status,executions:[{...entry,orderId:'999'}]}]));
   expect(screen.getByTitle('暂无可核实的首仓捕捞算法')).toHaveTextContent('—');
   view.rerender(rows([]));
@@ -44,6 +45,7 @@ it('shows floating P&L separately and labels only ledger-confirmed Binance mirro
   expect(screen.getByTitle('镜像减仓已成交')).toHaveTextContent('已镜像');
   fireEvent.click(screen.getByText(position.symbol));
   expect(await screen.findByRole('cell',{name:'镜像减仓'})).toBeVisible();
+  expect(screen.getByText('算法类型 ADX-自制 原值 · BSS 原值')).toBeVisible();
   expect(screen.getAllByRole('cell',{name:'减仓'})).toHaveLength(2);
   for (const executions of [[entry,{...exit,fills:[]}],[entry,{...exit,actionId:'manual-reduction'}],[{...entry,orderId:'999'},exit]]) {
     view.rerender(rows([{...status,executions}]));
