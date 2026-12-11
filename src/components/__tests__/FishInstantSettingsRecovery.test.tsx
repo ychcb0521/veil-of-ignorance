@@ -157,3 +157,16 @@ it('研究区未载完时，即时交易的持仓监测条件仍可编辑保存�
   fireEvent.click(screen.getByRole('button',{name:'编辑持仓监测条件'}));
   expect(screen.getByRole('button',{name:/保存到「/})).toBeEnabled();
 }, 30000);
+
+it('keeps background checkpoint recovery quiet while retaining current storage alerts', () => {
+  const automatic={paused:false,pending:1,awaitingMail:0,backgroundRecoveryOnly:true,screeningPending:true,storageIssue:false,setAutoPaused:vi.fn()};
+  const state=setup({automaticScreening:automatic,preEntry:{automaticError:'旧任务异常',library:emptyPreEntryLibrary()} as never});
+  const page=render(view(state));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByText('筛选中')).toBeNull();
+  page.rerender(view({...state,automaticScreening:{...automatic,storageIssue:true}}));
+  expect(screen.getByRole('alert')).toHaveTextContent('本机队列暂未保存');
+  page.rerender(view({...state,preEntry:undefined,automaticScreening:{...automatic,backgroundRecoveryOnly:false,attemptIssue:'AAA · 执行筛选中断，正在自动重试'}}));
+  expect(screen.getByText(/AAA · 执行筛选中断/)).toHaveAttribute('role','status');
+  expect(screen.queryByRole('alert')).toBeNull();
+});

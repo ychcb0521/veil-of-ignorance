@@ -302,7 +302,7 @@ it('lets other due signals proceed after a pre-claim exception and clears a comp
   expect(startAutomatic).toHaveBeenCalledOnce();
 });
 
-it('reports an old claimed signal with no checkpoint without consuming it or refreshing its capture time', async () => {
+it('quietly rechecks an old claimed signal with no checkpoint without consuming it or refreshing its capture time', async () => {
   vi.useFakeTimers({now:T});
   const key='veil.fish-screening-queue.v1:old-claim:instant-job:OLD';
   const captured=T-3_600_000, claimed=captured+1000;
@@ -314,9 +314,30 @@ it('reports an old claimed signal with no checkpoint without consuming it or ref
   const view=renderHook(()=>useFishScreeningAutomation('old-claim',true,monitor as never,{config:{enabled:false}} as never));
   await act(async()=>vi.advanceTimersByTimeAsync(3000));
   expect(startAutomatic).toHaveBeenCalledWith('old',job.source,true,expect.any(Function),job.settings,true,captured,claimed);
-  expect(view.result.current.attemptIssue).toContain('未读到原任务筛选检查点');
+  expect(view.result.current.attemptIssue).toBe('');
+  expect(view.result.current.backgroundRecoveryOnly).toBe(true);
   expect(view.result.current.pending).toBe(1);
   expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({id:'old',liveCapturedAt:captured,liveClaimedAt:claimed});
   const evidence=JSON.parse(sessionStorage.getItem('veil.fish-screening-queue.v1:old-claim:scan-diagnostics')!);
   expect(evidence.map((e:{event:string})=>e.event)).toEqual(['未读到原任务检查点']);
+  startAutomatic.mockRejectedValueOnce(Error('offline'));
+  await act(async()=>vi.advanceTimersByTimeAsync(65_000));
+  expect(startAutomatic.mock.calls.length).toBeGreaterThan(1);
+  expect(view.result.current.backgroundRecoveryOnly).toBe(true);
+  expect(view.result.current.attemptIssue).toBe('');
+});
+
+it('expires a repeated interruption while the job is still queued and eligible for retry', async () => {
+  vi.useFakeTimers({now:T});
+  const monitor={ready:true,running:true,library:{rounds:[],records:[]},startAutomatic:vi.fn()};
+  const view=renderHook(()=>useFishScreeningAutomation('expiry',true,monitor as never,{config:{enabled:false}} as never));
+  await act(async()=>{await view.result.current.enqueueSaved(signal('TTL'),T);});
+  blacklistGate.mockClear().mockImplementation(()=>{throw Error('offline');});
+  monitor.running=false;
+  await act(async()=>vi.advanceTimersByTimeAsync(3500));
+  expect(view.result.current.attemptIssue).toContain('TTL');
+  await act(async()=>vi.advanceTimersByTimeAsync(32_000));
+  expect(view.result.current.attemptIssue).toBe('');
+  expect(view.result.current.pending).toBe(1);
+  expect(blacklistGate.mock.calls.length).toBeGreaterThan(1);
 });

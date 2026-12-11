@@ -141,12 +141,12 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
   const retrySettings = !instantReady ? state.retryInstantPreferences : state.preEntry?.retry;
   const settingsDialog = settingsView === 'before' || settingsView === 'after' || settingsView === 'extras';
   const closeSettings = () => setSettingsView(null);
-  const pending = automatic?.pending ?? 0;
+  const pending = automatic?.backgroundRecoveryOnly ? 0 : automatic?.pending ?? 0;
   const screeningPending = automatic?.screeningPending ?? (pending > 0 && !!(automatic?.settings ?? state.preEntry?.library.settings)?.plans.length);
   const direct = instantReady && (!automatic?.settings || automatic.settings.screeningEnabled === false);
   const directProcessing = pending ? automatic?.directPending : direct;
   const needsSettings = pending > 0 && beforeReady && !screeningPending;
-  const screening = !automatic?.paused && (!!state.preEntry?.automaticRunning || screeningPending && !automatic?.waitingReason);
+  const screening = !automatic?.backgroundRecoveryOnly && !automatic?.paused && (!!state.preEntry?.automaticRunning || screeningPending && !automatic?.waitingReason);
   const realPositions = follow?.connected && !live?.issue ? live?.snapshot?.positions : undefined;
   const liveHolding = !!realPositions?.length;
   const following = realPositions?.some(position => position.direction === 'long' && follow?.statuses.some(status =>
@@ -155,14 +155,14 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
   const holding = liveHolding || !!instant?.positions.length;
   const verifiedExecutor = follow?.executionSafety === USDT_EXECUTION_SAFETY;
   const { label: stage, icon: StageIcon } = holding ? { label: '持仓中', icon: BriefcaseBusiness }
-    : !automatic?.paused && automatic?.waitingReason ? { label: automatic.waitingReason, icon: Clock3 }
+    : !automatic?.backgroundRecoveryOnly && !automatic?.paused && automatic?.waitingReason ? { label: automatic.waitingReason, icon: Clock3 }
     : screening ? { label: directProcessing ? '处理信号中' : '筛选中', icon: Filter }
     : automatic?.paused && pending > 0 ? { label: directProcessing ? '信号处理已暂停' : '筛选已暂停', icon: Pause }
     : capturing ? { label: '捕捞中', icon: Pickaxe } : { label: '等待中', icon: Clock3 };
   const followStatus = follow?.connected
     ? follow.handoff && !follow.handoff.authorized ? '未取得交易许可' : follow.paused ? '开仓已暂停' : verifiedExecutor ? '已连接' : '待更新'
     : follow?.manuallyDisconnected ? '已手动断开' : follow?.issue ? '后台重连中' : '连接中';
-  const screeningIssue = state.preEntry?.automaticError || automatic?.attemptIssue;
+  const screeningIssue = pending > 0 && !automatic?.paused && state.preEntry?.automaticError;
   return <FishQualityModule title="即时交易" icon={Zap} testId="quality-instant-controls" defaultOpen subsection={<div className={fishRail + ' mt-2 space-y-1'}>
     {children}{follow && <FishUsdtPositions key={follow.owner} follow={follow} live={live}
       monitorTemplates={activeQualityPlanTemplates({ planTemplates: mergeQualityPlanTemplates(state.study.planTemplates, state.templateCatalog) })}/>}
@@ -200,6 +200,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       {state.preEntry?.automaticRunning && screening && <progress aria-label="筛选鱼进度" className="h-1 w-16 accent-primary"/>}
       {(cda?.error || cda?.campaignIssue) && <span role="alert" className="text-destructive">{cda.error || cda.campaignIssue}</span>}
       {screeningIssue && <span role="alert" className="text-destructive">{screeningIssue}</span>}
+      {!screeningIssue && automatic.attemptIssue && <span role="status" className={qualityRowItem}>{automatic.attemptIssue}</span>}
       {live?.archiveIssue && <span role="status">实盘战役 · {live.archiveIssue}</span>}
       {automatic.storageIssue && <span role="alert" className="text-destructive">本机队列暂未保存，正在重试，请保留页面</span>}
       </>}

@@ -26,6 +26,7 @@ function freshCapture(job: Job, now: number) {
 }
 
 const MINUTE = 60_000;
+const SCAN_NOTICE_MS = 30_000;
 export const screenedFishMailLock = (owner: string) => screeningQueuePrefix(owner) + 'mail';
 
 type ScanIssue = { stage: string; at: number; retryAfter: number; waiting?: boolean };
@@ -100,7 +101,6 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
   const pauseKey = prefix ? prefix + 'paused' : '';
   const [paused, setPaused] = useState(() => !!pauseKey && readPersistedStateRaw(pauseKey) === '1');
   const [storageIssue, setStorageIssue] = useState(false);
-  const [mailIssue, setMailIssue] = useState('');
   const [jobs, setJobs] = useState(() => [...queue.entries.values()].filter(isScreeningJob));
   const current = useRef({ ready, monitor, notify, paused, positionReady, preferencesReady });
   current.current = { ready, monitor, notify, paused, positionReady, preferencesReady };
@@ -198,7 +198,6 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
     const initialPause = readPersistedStateRaw(pauseKey) === '1';
     current.current.paused = initialPause;
     setPaused(initialPause);
-    setMailIssue('');
     publish();
     const lifetime = new AbortController();
     const busy = { scan: false, mail: false };
@@ -261,7 +260,7 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       }
       return isScreeningJob(value) ? value : undefined;
     };
-    const exclusive = async (kind: 'scan' | 'mail', run: () => Promise<boolean | void>, onError?: (cause: unknown) => void) => {
+    const exclusive = async (kind: 'scan' | 'mail', run: () => Promise<boolean | void>, onError: (cause: unknown) => void) => {
       if (busy[kind] || lifetime.signal.aborted) return;
       busy[kind] = true;
       let advanced: boolean | void = undefined;
@@ -270,10 +269,7 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
           ? await navigator.locks.request(kind === 'mail' ? screenedFishMailLock(owner) : prefix + kind, { ifAvailable: true }, lock => lock ? run() : undefined)
           : await run();
       } catch (cause) {
-        if (!lifetime.signal.aborted) {
-          if (onError) onError(cause);
-          else if (kind === 'mail') setMailIssue('入选通知待重试');
-        }
+        if (!lifetime.signal.aborted) onError(cause);
       } finally {
         busy[kind] = false;
         if (advanced && !lifetime.signal.aborted) queueMicrotask(() => wake.current?.());
@@ -292,7 +288,7 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
         // Admissions that waited out a mail outage are dropped instead of sent late.
         if (fishMailStale(record.matchedAt)) { await save(job, true); return true; }
         const live = current.current.notify;
-        if (!live.config.enabled) { await save(job, true); setMailIssue(''); return true; }
+        if (!live.config.enabled) { await save(job, true); return true; }
         if (fishNotifyMissing(live.config) || fishEmailQuotaRetryAt(live.config, getUserPrefix(owner))) return;
         const sent = new Set(job.sent);
         const recipients = live.config.emails.filter(recipient => !sent.has(recipient));
@@ -311,13 +307,13 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
         if (lifetime.signal.aborted) return;
         const latest = await readJob(job.key);
         if (!latest) return;
-        if (delivered) { await save(latest, true); setMailIssue(''); }
+        if (delivered) await save(latest, true);
         else {
           const mailFailures = (latest.mailFailures ?? 0) + 1;
           await save({ ...latest, mailFailures, nextMailAt: Date.now() + Math.min(MINUTE, 5000 * 2 ** Math.min(mailFailures - 1, 4)) });
         }
         return true;
-      });
+      }, cause => noteScan(prefix, entry, '发送入选通知', '待重试', cause));
     };
     let retryAt = 0;
     const resumeJobs = new Set<string>();
@@ -414,7 +410,9 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       }, cause => {
         const at = Date.now();
         // A failure before claiming must not monopolize the next timer tick.
-        queue.scanIssues.set(next.key, { stage, at, retryAfter: at + 5000 });
+        const previous = queue.scanIssues.get(next.key);
+        const issue = previous && (previous.waiting || previous.stage === stage) ? previous : { stage, at };
+        queue.scanIssues.set(next.key, { ...issue, retryAfter: at + 5000 });
         noteScan(prefix, next, stage, '中断', cause);
         publish();
       });
@@ -478,13 +476,20 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       waitingReason = monitor?.missingCheckpoint ? '正在恢复该信号的原始筛选进度' : '正在恢复待处理信号的原始条件';
     }
   }
-  const issueJob = pendingJobs.filter(job => queue.scanIssues.has(job.key)).sort((a,b) => {
-    const x = queue.scanIssues.get(a.key)!, y = queue.scanIssues.get(b.key)!;
-    return Number(!!x.waiting) - Number(!!y.waiting) || y.at - x.at;
-  })[0];
-  const issue = issueJob && queue.scanIssues.get(issueJob.key);
-  const scanIssue = issue && issueJob ? issueJob.source.symbol + ' · ' + (issue.waiting
-    ? '未读到原任务筛选检查点' : issue.stage + '中断') + (paused ? '，处理已暂停' : '，等待自动复核') : '';
-  return { enqueue, enqueueSaved, paused, setAutoPaused, pending, directPending, needsHistory, waitingReason, screeningPending, awaitingMail: jobs.length - pending, storageIssue,
-    attemptIssue: scanIssue || (jobs.length > pending ? mailIssue : ''), settings, saveSettings };
+  const backgroundRecoveryOnly = pending > 0 && pendingJobs.every(job => queue.scanIssues.get(job.key)?.waiting);
+  // Expiry belongs to the first interruption of this job/stage. Retrying must not renew the notice.
+  const now = Date.now();
+  const recentIssue = !paused && pendingJobs.flatMap(job => {
+    const issue = queue.scanIssues.get(job.key);
+    return issue && !issue.waiting && now < issue.at + SCAN_NOTICE_MS ? [{ job, issue }] : [];
+  }).sort((a, b) => b.issue.at - a.issue.at)[0];
+  const expiresAt = recentIssue ? recentIssue.issue.at + SCAN_NOTICE_MS : undefined;
+  useEffect(() => {
+    if (expiresAt === undefined) return;
+    const timer = setTimeout(publish, Math.max(0, expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expiresAt, publish]);
+  const attemptIssue = recentIssue ? recentIssue.job.source.symbol + ' · ' + recentIssue.issue.stage + '中断，正在自动重试' : '';
+  return { enqueue, enqueueSaved, paused, setAutoPaused, pending, backgroundRecoveryOnly, directPending, needsHistory, waitingReason, screeningPending, awaitingMail: jobs.length - pending, storageIssue,
+    attemptIssue, settings, saveSettings };
 }
