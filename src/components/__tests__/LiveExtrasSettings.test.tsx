@@ -47,6 +47,39 @@ function makeFrozenMonitorPlan(overrides?: {
 }
 
 describe('LiveExtrasSettings 5 fixes', () => {
+  it('云端读超时会退出等待，可重试且晚回报不覆盖最近确认状态', async () => {
+    const state = {account:'test', study:newQualityStudy(), ready:true} as FishQualityState;
+    const read = vi.mocked(readWatchdogCloud);
+    read.mockClear();
+    let completeInitial!: (row: ExecutorWatchdogCloud | null) => void;
+    const row: ExecutorWatchdogCloud = {enabled:true, recipient:'ops@example.test', last_beat_at:new Date().toISOString(),
+      notified_state:'ok', notified_detail:null, notified_at:null, last_mail_error:null};
+    read.mockImplementationOnce(() => new Promise(resolve => { completeInitial = resolve; }))
+      .mockResolvedValueOnce(row).mockRejectedValueOnce(Error('fixture polling error')).mockResolvedValue(row);
+    const follow = {owner:'test', connected:true, watchdog:{configured:true, version:'executor-watchdog-v1'}};
+    vi.useFakeTimers();
+    try {
+      const view = render(<Dialog open><DialogContent><LiveExtrasSettings state={state} follow={follow as never} done={()=>{}}/></DialogContent></Dialog>);
+      const email = screen.getByLabelText('实盘看门狗收件邮箱') as HTMLInputElement;
+      expect(screen.getByText('云端状态待核对')).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_000); });
+      expect(read.mock.calls[0]?.[1]?.aborted).toBe(true);
+      expect(screen.getByText(/等待云端响应超时/)).toBeTruthy();
+      await act(async () => { fireEvent.click(screen.getByRole('button',{name:'重新读取云端状态'})); });
+      expect(email.value).toBe(row.recipient);
+      expect(screen.getByText('已开启')).toBeTruthy();
+      await act(async () => { completeInitial(null); });
+      expect(email.value).toBe(row.recipient);
+      await act(async () => { await vi.advanceTimersByTimeAsync(22_000); });
+      expect(screen.getByText(/fixture polling error.*保留上次读取结果/)).toBeTruthy();
+      expect(email.value).toBe(row.recipient);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+      read.mockResolvedValue(null);
+    }
+  });
+
   it('看门狗从正常入口开启、填写测试邮箱、回读云端心跳、重开后关闭',async()=>{
     const state={account:'test',study:newQualityStudy(),ready:true} as FishQualityState;
     let cloud:ExecutorWatchdogCloud|null=null;

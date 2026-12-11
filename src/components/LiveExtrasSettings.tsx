@@ -85,7 +85,12 @@ export function LiveExtrasSettings({
   const [selectedId, setSelectedId] = useState('');
   const [templateName, setTemplateName] = useState('');
   const [cloudError,setCloudError]=useState('');
-  const cloudRead=useRef(0);
+  const [cloudReading, setCloudReading] = useState(false);
+  const cloudRead = useRef<AbortController | null>(null);
+  const cloudOwner = useRef(owner);
+  cloudOwner.current = owner;
+  const paperCloud = useRef(paperDog?.cloud);
+  paperCloud.current = paperDog?.cloud;
   const [execCloud, setExecCloud] = useState<ExecutorWatchdogCloud | null | undefined>();
   const [draft, setDraft] = useState<LiveExtrasConfig>(() => ({
     ...defaultLiveExtrasConfig(),
@@ -110,12 +115,22 @@ export function LiveExtrasSettings({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
-  const refreshExecCloud = useCallback(async () => {
-    if (!owner) return;
-    const sequence=++cloudRead.current;
+  const refreshExecCloud = useCallback(async (force = false) => {
+    if (!owner || cloudOwner.current !== owner) return;
+    if (cloudRead.current && !force) return;
+    cloudRead.current?.abort();
+    const controller = new AbortController();
+    cloudRead.current = controller;
+    setCloudReading(true);
+    const timeout = setTimeout(() => {
+      controller.abort(new Error('等待云端响应超时，请重试。'));
+    }, 8_000);
+    const cancelled = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {once:true});
+    });
     try {
-      const row = await readWatchdogCloud(owner);
-      if(sequence!==cloudRead.current)return;
+      const row = await Promise.race([cancelled, readWatchdogCloud(owner, controller.signal)]);
+      if (cloudRead.current !== controller) return;
       setCloudError('');
       setExecCloud(row);
       setDraft(prev => ({
@@ -125,22 +140,36 @@ export function LiveExtrasSettings({
           recipient: row?.recipient || '',
         },
         paperWatchdog: watchdogEdited.current.paper ? prev.paperWatchdog : {
-          enabled: prev.paperWatchdog.enabled || !!paperDog?.cloud?.enabled,
-          recipient: prev.paperWatchdog.recipient || paperDog?.cloud?.recipient || row?.recipient || '',
+          enabled: prev.paperWatchdog.enabled || !!paperCloud.current?.enabled,
+          recipient: prev.paperWatchdog.recipient || paperCloud.current?.recipient || row?.recipient || '',
         },
       }));
-    } catch(cause) {
-      if(sequence!==cloudRead.current)return;
-      setExecCloud(undefined);
-      setCloudError(cause instanceof Error?cause.message:'云端看门狗状态读取失败');
+    } catch (cause) {
+      if (cloudRead.current !== controller) return;
+      setCloudError(cause instanceof Error ? cause.message : '云端看门狗状态读取失败');
+    } finally {
+      clearTimeout(timeout);
+      if (cloudRead.current === controller) {
+        cloudRead.current = null;
+        setCloudReading(false);
+      }
     }
-  }, [owner, follow?.watchdog?.configured, paperDog?.cloud?.enabled, paperDog?.cloud?.recipient]);
+  }, [owner]);
 
   useEffect(() => {
+    setExecCloud(undefined);
+    setCloudError('');
+    setCloudReading(false);
+    if (!owner) return;
     void refreshExecCloud();
-    const timer=setInterval(()=>void refreshExecCloud(),30_000);
-    return ()=>{clearInterval(timer);cloudRead.current++;};
-  }, [refreshExecCloud]);
+    const timer = setInterval(() => void refreshExecCloud(), 30_000);
+    return () => {
+      clearInterval(timer);
+      const request = cloudRead.current;
+      cloudRead.current = null;
+      request?.abort();
+    };
+  }, [owner, refreshExecCloud]);
 
   useEffect(() => {
     if (!owner) return;
@@ -374,7 +403,7 @@ export function LiveExtrasSettings({
           applied.push('实盘看门狗停用');
         }
         watchdogEdited.current.live=false;
-        await refreshExecCloud();
+        await refreshExecCloud(true);
       }else if(!follow?.watchdog || execCloud===undefined)unchecked.push('实盘看门狗');
 
       current = '模拟盘看门狗';
@@ -397,7 +426,7 @@ export function LiveExtrasSettings({
       setNotice((applied.length ? `已确认：${applied.join('、')}。` : '已核对的设置无需变更。') +
         (unchecked.length ? ' 未核对：' + unchecked.join('、') + '。' : ''));
     } catch (cause) {
-      if(watchdogEdited.current.live)void refreshExecCloud();
+      if(watchdogEdited.current.live)void refreshExecCloud(true);
       const reason = cause instanceof Error ? cause.message : '应用实盘附加设置失败';
       setError((applied.length ? '已确认' + applied.join('、') + '。' : '') +
         (current ? current + '未确认。' : '') + reason + ' 后续步骤未执行。');
@@ -412,7 +441,7 @@ export function LiveExtrasSettings({
   const takeover = follow?.exitTakeover;
   const execOn = !!follow?.connected && !!execCloud?.enabled && !!follow.watchdog?.configured &&
     !follow.watchdog.lastError && !!execCloud.last_beat_at && Date.now()-Date.parse(execCloud.last_beat_at)<180_000;
-  const execState = cloudError?'云端读取失败':execCloud===undefined?'云端状态待核对':
+  const execState = !owner?'等待账号连接':cloudError?'云端读取失败':execCloud===undefined?'云端状态待核对':
     !follow?.connected?'执行器未连接':!follow.watchdog?'执行器版本未支持':
     !execCloud?.enabled && !follow.watchdog.configured?'未开启':
     !execCloud?.enabled?'云端已停用，执行器仍已配置':!follow.watchdog.configured?'云端已登记，执行器未配对':
@@ -867,7 +896,7 @@ export function LiveExtrasSettings({
                   <p>执行端每分钟报一次心跳。超过 3 分钟失联、止损未确认超 2 分钟、等人工超 5 分钟、有持仓且网页断开超 3 分钟或币安拒签时发邮件；恢复后再发一封。</p>
                 </FishSettingsHelp>
               </div>
-              <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${execOn ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${execOn && !cloudError ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
                 {execState}
               </span>
             </div>
@@ -887,9 +916,15 @@ export function LiveExtrasSettings({
                 disabled={busy}
               />
             </div>
-            {cloudError && <p role="status">云端读取失败 · {cloudError}</p>}
+            {cloudError && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p role="status">云端读取失败 · {cloudError}{execCloud !== undefined ? ' 页面保留上次读取结果。' : ''}</p>
+                <button type="button" className="rounded border px-2" disabled={busy || cloudReading}
+                  onClick={() => void refreshExecCloud(true)}>重新读取云端状态</button>
+              </div>
+            )}
             {follow?.watchdog?.lastError && <p role="status">{follow.watchdog.lastError}</p>}
-            {execCloud?.enabled && !execOn && follow?.connected && follow.watchdog &&
+            {execCloud?.enabled && !cloudError && !execOn && follow?.connected && follow.watchdog &&
               <button type="button" className="rounded border px-2" disabled={busy} onClick={()=>{
                 watchdogEdited.current.live=true;
                 setDraft(prev=>({...prev,executorWatchdog:{enabled:true,recipient:prev.executorWatchdog.recipient||execCloud.recipient}}));
@@ -897,7 +932,7 @@ export function LiveExtrasSettings({
               }}>修复实盘心跳配对</button>}
             {execCloud && (
               <p className="text-[10.5px] text-muted-foreground">
-                执行端上报 {fmtTime(follow?.watchdog?.lastBeatAt)} · 云端收到 {fmtTime(execCloud?.last_beat_at)} · {execOn?stateText[execCloud!.notified_state]:'等待有效心跳'}
+                {cloudError ? '上次读取 · ' : ''}执行端上报 {fmtTime(follow?.watchdog?.lastBeatAt)} · 云端收到 {fmtTime(execCloud?.last_beat_at)} · {execOn?stateText[execCloud!.notified_state]:'等待有效心跳'}
               </p>
             )}
             {execCloud?.last_mail_error && (
