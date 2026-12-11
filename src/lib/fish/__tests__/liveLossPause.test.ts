@@ -154,7 +154,7 @@ it('records ordered corrections, preserves a later valid crossing and fences cap
   expect(lossAdmission(released,270)).toBeTruthy();expect(lossAdmission(released,271)).toBeUndefined();
   expect(settleLossBatch(released,[event(7,'profit')],280)).toBe(released);
 });
-it('rechecks a fresh closure at final admission even without a poll and invalidates an earlier wire permit',async()=>{
+it('rechecks a fresh closure at final admission even without a poll and admits while provenance is pending',async()=>{
   const db=openUsdtFollowStore(':memory:','account','owner');
   let clock=100;
   const {row,venue}=fixtures();
@@ -168,11 +168,71 @@ it('rechecks a fresh closure at final admission even without a poll and invalida
   try{
     service.describe();close('AUSDT');close('BUSDT');clock=220;await service.poll();
     const permit=await service.prepareOpen();expect(permit()).toBe(true);
-    close('CUSDT');expect(permit()).toBe(false);
-    expect((await service.prepareOpen())()).toBe(true);
+    close('CUSDT');expect(permit()).toBe(true);
+    expect(service.prepareOpen()()).toBe(true);await service.poll();
     expect(service.describe()).toMatchObject({count:2,pending:1,locked:false});expect(service.gate(clock)).toBeUndefined();
     pending=false;clock+=61_000;
-    await service.prepareOpen();expect(service.gate(clock)).toBeTruthy();
+    await service.poll();expect(service.gate(clock)).toBeTruthy();
     expect(service.describe()).toMatchObject({count:3,pending:0,locked:true});
   }finally{db.close();}
+});
+
+it('publishes a corrected loss while another pending symbol is reading, including at the signed wire boundary',async()=>{
+  const db=openUsdtFollowStore(':memory:','acct','owner');
+  const {row,venue}=fixtures();
+  let clock=100,late=false,release!:()=>void,readStarted!:()=>void,confirmed!:()=>void;
+  const slow=new Promise<void>(r=>release=r),started=new Promise<void>(r=>readStarted=r);
+  const ready=new Promise<void>(r=>confirmed=r);
+  const save=db.saveLoss.bind(db);
+  db.saveLoss=state=>{save(state);if(state.locked)confirmed();};
+  const reader=vi.fn(async(_from:number,_open:unknown,symbol?:string)=>{
+    if(late && symbol==='CUSDT'){readStarted();await slow;}
+    const pending=symbol==='CUSDT' || symbol==='DUSDT' && !late;
+    return {observedAt:clock,campaigns:[{...venue,symbol:symbol!,lossOrigins:pending?{}:venue.lossOrigins}]};
+  });
+  const svc=createLossService(db,reader,async()=>({step:'1'}),()=>clock,()=>true);
+  try{
+    svc.describe();
+    for(const symbol of ['AUSDT','BUSDT','CUSDT','DUSDT'])db.save({...row,status:{id:symbol,state:'closed',market:symbol},campaign:{...row.campaign,id:symbol,source:{symbol},admittedAt:101,actions:[]}} as never);
+    clock=220;await svc.poll();expect(svc.describe()).toMatchObject({locked:false,count:2,pending:2});
+    let finishClock!:()=>void;
+    const signing=new Promise<void>(r=>finishClock=r);
+    const http=vi.fn(async(url:URL|string|Request)=>{
+      if(String(url).endsWith('/time')){await signing;return Response.json({serverTime:Date.now()});}
+      return Response.json({ok:true});
+    });
+    const wire=createUsdtRequest({apiKey:'fixture',secret:Buffer.from('fixture')},http);
+    const capture=clock;const permit=svc.prepareOpen();
+    const request=wire('POST','/fapi/v1/order',{side:'BUY'},()=>{if(!permit()||svc.gate(capture))throw new UnsentLossPause();});
+    await svc.poll();
+    late=true;clock+=61_000;
+    const background=svc.poll();await started;await ready;
+    expect(svc.describe()).toMatchObject({locked:true,count:3,pending:1});
+    finishClock();await expect(request).rejects.toThrow(UnsentLossPause);
+    expect(http).toHaveBeenCalledTimes(1);
+    release();await background;
+  }finally{release();db.close();}
+});
+
+it('matches newly written local ledger proof to retained fills before a slower archive reread returns',async()=>{
+  const db=openUsdtFollowStore(':memory:','acct','owner');
+  const {row,venue}=fixtures();
+  let clock=100,delay=false,release!:()=>void;
+  const slow=new Promise<void>(r=>release=r);
+  const reader=vi.fn(async(_from:number,_open:unknown,symbol?:string)=>{
+    if(delay)await slow;
+    return {observedAt:clock,campaigns:[{...venue,symbol:symbol!}]};
+  });
+  const svc=createLossService(db,reader,async()=>({step:'1'}),()=>clock,()=>true);
+  function close(symbol:string,terminal:boolean){
+    db.save({...row,orders:{...row.orders,close:{...row.orders.close,terminal}},status:{id:symbol,state:'closed',market:symbol},
+      campaign:{...row.campaign,id:symbol,source:{symbol},admittedAt:101,actions:[]}} as never);
+  }
+  try{
+    svc.describe();clock=220;close('AUSDT',true);close('BUSDT',true);close('CUSDT',false);await svc.poll();
+    expect(svc.describe()).toMatchObject({count:2,pending:1,locked:false});
+    delay=true;close('CUSDT',true);
+    expect(svc.gate(clock)).toBeTruthy();expect(svc.describe()).toMatchObject({count:3,pending:0,locked:true});
+    release();await svc.poll();
+  }finally{release();db.close();}
 });

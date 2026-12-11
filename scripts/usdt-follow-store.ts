@@ -144,6 +144,7 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
     catch (error) { db.exec('ROLLBACK'); throw error; }
   };
   let lossRevision=0,lossLedgerRevision=0;
+  let onLossLedgerChange:((row?:UsdtCampaignLedger)=>void)|undefined;
   const closingEvidence=new Map<string,{proof:string;revision:number}>();
   const snapshot = (): UsdtLedgerSnapshot => {
     const known = new Set<string>([...USDT_LEDGER_TABLES, 'connection', 'handoff_local']);
@@ -159,6 +160,7 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
     return { version: 1, account, owner, tables };
   };
   return {
+    watchLossLedger(listener:(row?:UsdtCampaignLedger)=>void){onLossLedgerChange=listener;},
     lossLedgerRevision:(id?:string)=>id===undefined?lossLedgerRevision:closingEvidence.get(id)?.revision??0,
     lossRevision:()=>lossRevision,
     lossState():import('../src/lib/fish/liveLossPause').LossPauseState|undefined {
@@ -171,7 +173,6 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
     importSnapshot(value: UsdtLedgerSnapshot, localState: unknown) {
       if (value.version !== 1 || value.account !== account || value.owner !== owner ||
         Object.keys(value.tables ?? {}).sort().join() !== [...USDT_LEDGER_TABLES].sort().join()) throw Error('交接账本的版本或账户不符');
-      lossRevision++;lossLedgerRevision++;closingEvidence.clear();
       transaction(() => {
         for (const table of USDT_LEDGER_TABLES) {
           const columns = table === 'settings' ? ['key', 'value'] : ['id', 'payload', ...(['position_controls', 'desk_orders'].includes(table) ? ['pending'] : [])];
@@ -202,6 +203,7 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
         saveSetting.run('paused', '1');
         saveSetting.run('follow-control-revision', String(controlRevision() + 1));
       });
+      lossRevision++;lossLedgerRevision++;closingEvidence.clear();onLossLedgerChange?.();
     },
     paused: () => db.prepare("SELECT 1 FROM settings WHERE key='paused'").get() != null,
     controlRevision,
@@ -242,7 +244,10 @@ export function openUsdtFollowStore(file: string, account: string, owner: string
         const sales=Object.values(row.orders).filter(o=>o.side==='SELL' && o.fills?.length);
         if(row.status.state==='closed' || row.seatReleasedAt || sales.length){
           const proof=JSON.stringify([row.status.state==='closed',row.seatReleasedAt,row.orders,row.lossStopSources,row.manualOpening?.orders]);
-          if(closingEvidence.get(row.campaign.id)?.proof!==proof)closingEvidence.set(row.campaign.id,{proof,revision:++lossLedgerRevision});
+          if(closingEvidence.get(row.campaign.id)?.proof!==proof){
+            closingEvidence.set(row.campaign.id,{proof,revision:++lossLedgerRevision});
+            onLossLedgerChange?.(row);
+          }
         }
       }
     },

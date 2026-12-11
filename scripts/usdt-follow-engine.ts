@@ -98,7 +98,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   readManaged?: (anchor: BinanceManualAnchor, requireComplete?:boolean) => Promise<UsdtLiveCampaign>, managedClock = Date.now,
   protectionIds?: (symbol: string, campaignId: string) => string[], readPositions?: (fresh?:boolean) => Promise<UsdtMirrorSnapshot>,
   protection?: { cleanup: (symbol: string) => Promise<void>; beforeOpening: (symbol: string) => Promise<void> },
-  nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> | null, strictEntry=false, readOpenLeg?:(symbol:string,leg:'LONG'|'BOTH')=>Promise<UsdtLiveCampaign|undefined>,lossGate?:(capturedAt:number)=>string|undefined,prepareLoss?:()=>Promise<()=>boolean>) {
+  nativeProtection?: Pick<ReturnType<typeof createUsdtPositionControls>, 'guardFollowPosition' | 'entryGuard'> | null, strictEntry=false, readOpenLeg?:(symbol:string,leg:'LONG'|'BOTH')=>Promise<UsdtLiveCampaign|undefined>,lossGate?:(capturedAt:number)=>string|undefined,prepareLoss?:()=>(()=>boolean)|Promise<()=>boolean>) {
   const stored = store.readAll();
   const rows = new Map(stored.filter(row => !row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
   const mappingOnly = new Map(stored.filter(row => row.managed?.mappingOnly).map(row => [row.campaign.id, row]));
