@@ -70,3 +70,13 @@ it('defers the audit during live work and cancels an idle audit as soon as a liv
   done();
   await expect(pool.whenLiveIdle(signal, async () => 'ok')).resolves.toBe('ok');
 });
+
+it('retains outer cancellation identity even when the transport strips it', async () => {
+  const pool = new FishRequestPool(true), outer = new AbortController();
+  const reason = new DOMException('模拟入场证据核验超时（30 秒）', 'TimeoutError');
+  const task = pool.whenLiveIdle(outer.signal, signal => new Promise<void>((_resolve,reject) => {
+    signal.addEventListener('abort',() => reject(new DOMException('signal is aborted without reason','AbortError')),{once:true});
+  }));
+  outer.abort(reason);
+  await expect(task).rejects.toBe(reason);
+});

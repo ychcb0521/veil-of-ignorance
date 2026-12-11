@@ -4,8 +4,19 @@ import {assertBinancePublicAllowed,noteBinanceRateLimit} from '../binanceRateLim
 
 export const PAPER_RECOVERY_V3='paper-recovery-v3' as const;
 export interface PaperTrade { at:number; price:number; tradeId:string; symbol:string }
+export interface PaperAdmissionVerification {
+  firstAttemptAt: number;
+  lastAttemptAt: number;
+  attempts: number;
+  lastQuoteRequestAt?: number;
+  preemption?: { at: number; phase: 'waiting' | 'reading' };
+  retryUntil?: number;
+  finishedAt?: number;
+  outcome?: 'verified' | 'timeout' | 'cancelled' | 'expired' | 'unavailable' | 'seat-full';
+}
 export interface PaperAdmissionEvidence {
   version:typeof PAPER_RECOVERY_V3; capturedAt:number; confirmedAt:number; signalAt:number;
+  verification?: PaperAdmissionVerification;
   through:number; state:'eligible'|'strategy-exited'|'entry-rejected'|'unverified'|'unavailable'; theoreticalExitAt?:number; reason?:string; trade?:PaperTrade;
 }
 export interface PaperMirrorOrder {

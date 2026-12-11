@@ -70,3 +70,15 @@ it.each(['okx','bitget','gate'] as const)('selects the first verifiable public f
  const read=vi.fn(async()=>venue==='gate'?rows:{code:venue==='bitget'?'00000':'0',data:rows});
  expect(await firstVenuePaperTrade(venue,symbol,confirm,new AbortController().signal,read)).toEqual({symbol,tradeId:'1',at:confirm+1,price:101});
 });
+
+it('merges an in-progress preemption receipt ahead of the original unchecked receipt', () => {
+ const unverified = {...rec,paperAdmission:{version:PAPER_RECOVERY_V3,capturedAt:start,signalAt:start,confirmedAt:confirm,
+   through:confirm,state:'unverified' as const}};
+ const deferred = {...unverified,updatedAt:rec.updatedAt+1,paperAdmission:{...unverified.paperAdmission,verification:{
+   firstAttemptAt:confirm,lastAttemptAt:confirm,attempts:1,preemption:{phase:'reading' as const,at:confirm+1000},
+   retryUntil:confirm+30_000}}};
+ const wrap = (record:PreEntryRecord) => ({version:1 as const,rounds:[],records:[record]});
+ for (const [a,b] of [[unverified,deferred],[deferred,unverified]]) {
+   expect(mergePreEntryLibraries(wrap(a),wrap(b)).records[0].paperAdmission).toEqual(deferred.paperAdmission);
+ }
+});

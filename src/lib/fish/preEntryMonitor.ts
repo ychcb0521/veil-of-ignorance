@@ -91,7 +91,8 @@ export function mergePreEntryLibraries(a: PreEntryLibrary, b: PreEntryLibrary): 
   const coverage=(p:NonNullable<PreEntryRecord['exclusionProcess']>)=>p.entries.reduce((at,e)=>Math.max(at,e.through,e.endedAt??0),p.startedAt);
   for(const r of [...a.records,...b.records])if(r.exclusionProcess){const old=processes.get(r.id),next=r.exclusionProcess,previous=old?.exclusionProcess;if(!previous||coverage(next)>coverage(previous)||coverage(next)===coverage(previous)&&(r.processRef?.entries??next.entries.length)>=(old?.processRef?.entries??previous.entries.length))processes.set(r.id,r);}
   const admission=new Map<string,PreEntryRecord>();
-  const rank=(r:PreEntryRecord)=>r.paperAdmission?.state==='eligible'?3:r.paperAdmission?.state==='unverified'?1:2;
+  const rank=(r:PreEntryRecord)=>r.paperAdmission?.state==='eligible'?4:
+    r.paperAdmission?.state!=='unverified'?3:r.paperAdmission.verification?.retryUntil?2:1;
   for(const row of [...a.records,...b.records])if(row.paperAdmission){
     const prev=admission.get(row.id);
     if(!prev || rank(row)>rank(prev) || rank(row)===rank(prev)&&row.updatedAt<prev.updatedAt)admission.set(row.id,row);

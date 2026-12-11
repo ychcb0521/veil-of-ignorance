@@ -448,3 +448,100 @@ it.each(['open','closed'] as const)('isolates a delayed v3 paper admission from 
   }else{expect(reserve).not.toHaveBeenCalled();expect(quote).not.toHaveBeenCalled();}
  }finally{h.unmount();[plan,durable,lookup,reserve,evaluate,quote].forEach(m=>m.mockRestore());}
 });
+
+it.each(['resume', 'expired', 'existing', 'paused', 'invalid', 'full', 'timeout'] as const)(
+  'handles MMTUSDT interrupted paper admission without holding the screening lane (%s)', async outcome => {
+    const monitors = await import('@/lib/fish/instantMonitorSettings');
+    const data = await import('../useFish');
+    const { FishRequestPool } = await import('@/lib/fish/shared');
+    const { firstBinancePaperTrade } = await import('@/lib/fish/paperRecoveryPolicy');
+    const signalAt = Date.parse('2026-12-11T16:25:00.000+08:00');
+    const capturedAt = signalAt + 28_390, confirmedAt = signalAt + 38_304;
+    const firstTradeAt = signalAt + 40_179;
+    const pool = new FishRequestPool(true);
+    const live = new AbortController();
+    let release: (() => void) | undefined, wireReads = 0;
+    const plan = vi.spyOn(monitors,'readInstantMonitorSettings').mockReturnValue({
+      version:monitors.INSTANT_TEMPLATE_MONITOR, templateId:'saved', name:'saved', paperExecution:'paper-recovery-v3', plan:{id:'p'},
+    } as never);
+    const checkpoint = vi.spyOn(checkpoints,'readAutomaticPreEntryCheckpoint').mockResolvedValue(undefined);
+    const lookup = vi.spyOn(campaigns,'readInstantCampaignJob').mockResolvedValue(undefined);
+    if (outcome === 'existing') lookup.mockResolvedValueOnce(undefined).mockResolvedValue({input:{recordId:'existing'},opened:{}} as never);
+    const reserve = vi.spyOn(admissions,'reserveInstantAdmission').mockImplementation(async (_owner,_record,_round,guard) => {
+      guard?.();
+      return outcome === 'full' ? 'paper-full' : true;
+    });
+    const evaluate = vi.spyOn(data,'readPageInstantMonitor');
+    const idle = vi.spyOn(data,'paperAdmissionIdle').mockImplementation(() => !pool.hasLiveWork());
+    const time = vi.spyOn(Date,'now').mockReturnValue(confirmedAt);
+    const realSetTimeout = globalThis.setTimeout;
+    const accelerated = outcome === 'timeout' ? vi.spyOn(globalThis,'setTimeout').mockImplementation(
+      (handler, ms, ...args) => realSetTimeout(handler, ms === 30_000 ? 75 : ms, ...args),
+    ) : undefined;
+    const quote = vi.spyOn(data,'readPaperAdmissionTrade').mockImplementation((source,after,signal,onQuoteRequest) =>
+      pool.whenLiveIdle(signal, async readSignal => {
+        expect(after).toBe(confirmedAt);
+        return firstBinancePaperTrade(source.symbol,after,readSignal,async (_url,opts) => {
+          onQuoteRequest?.();
+          wireReads++;
+          if (wireReads === 1) return new Promise<Response>((_resolve,reject) => {
+            opts?.signal?.addEventListener('abort',() => reject(new DOMException('signal is aborted without reason','AbortError')),{once:true});
+            if (outcome === 'timeout') return;
+            time.mockReturnValue(confirmedAt+21_700);
+            release = pool.prioritize(live.signal);
+          });
+          return Response.json([{T:outcome==='invalid'?confirmedAt-1:firstTradeAt,a:56373461,p:'0.1174',q:'1'}]);
+        });
+      }));
+    const owner='mmt-paper-'+outcome;
+    localStorage.setItem('sim_'+owner+'_fish-capture-blacklist.v1','[]');
+    const match=vi.fn(), h=renderHook(() => usePreEntryMonitor(owner,true,vi.fn()));
+    try {
+      await waitFor(() => expect(h.result.current.ready).toBe(true));
+      const input=study();
+      Object.assign(input.samples[0].source,{symbol:'MMTUSDT',timeMs:signalAt,instantCapture:{at:capturedAt,page:'fixture'}});
+      await act(() => h.result.current.startAutomatic('mmt',input,false,match,
+        {screeningEnabled:false,plans:[],hours:48,updatedAt:signalAt},true,capturedAt));
+      expect(h.result.current.automaticRunning).toBe(false);
+      if (outcome === 'timeout') {
+        expect(h.result.current.library.records[0].paperAdmission).toMatchObject({
+          state:'unavailable',reason:'模拟入场证据核验超时（30 秒）',verification:{attempts:1,outcome:'timeout'},
+        });
+        expect(quote).toHaveBeenCalledTimes(1);
+        expect(reserve).not.toHaveBeenCalled();
+        expect(match).not.toHaveBeenCalled();
+        return;
+      }
+      expect(h.result.current.library.records[0].paperAdmission).toMatchObject({
+        state:'unverified',verification:{attempts:1,lastQuoteRequestAt:confirmedAt,preemption:{phase:'reading',at:confirmedAt+21_700}},
+      });
+      expect(reserve).not.toHaveBeenCalled();
+      expect(evaluate).not.toHaveBeenCalled();
+      if (outcome==='paused') act(() => h.result.current.pauseAutomatic());
+      if (outcome==='expired') time.mockReturnValue(confirmedAt+30_000);
+      release?.();
+      await waitFor(() => expect(h.result.current.library.records[0].paperAdmission?.state).not.toBe('unverified'),{timeout:2000});
+      const evidence = h.result.current.library.records[0].paperAdmission;
+      if (outcome==='resume') {
+        expect(evidence).toMatchObject({state:'eligible',trade:{symbol:'MMTUSDT',at:firstTradeAt,price:0.1174,tradeId:'56373461'}});
+        expect(reserve).toHaveBeenCalledTimes(1);
+        expect(match).toHaveBeenCalledTimes(1);
+        await act(() => h.result.current.startAutomatic('mmt',input,false,match,
+          {screeningEnabled:false,plans:[],hours:48,updatedAt:signalAt},true,capturedAt));
+        expect(reserve).toHaveBeenCalledTimes(1);
+      } else {
+        expect(evidence?.state).toBe('unavailable');
+        expect(match).not.toHaveBeenCalled();
+        expect(reserve).toHaveBeenCalledTimes(outcome==='full' ? 1 : 0);
+        expect(wireReads).toBe(outcome==='invalid'||outcome==='full' ? 2 : 1);
+        if(outcome==='full') expect(evidence?.verification?.outcome).toBe('seat-full');
+        if(outcome==='expired') expect(evidence?.verification?.outcome).toBe('expired');
+        if(outcome==='paused') expect(evidence?.verification?.outcome).toBe('cancelled');
+      }
+    } finally {
+      release?.();
+      h.unmount();
+      accelerated?.mockRestore();
+      [plan,checkpoint,lookup,reserve,evaluate,idle,time,quote].forEach(mock=>mock.mockRestore());
+    }
+  });

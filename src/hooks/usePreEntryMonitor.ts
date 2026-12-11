@@ -1,14 +1,16 @@
 import {readInstantCampaignJob} from '@/lib/fish/instantCampaignStore';
-import {assessPaperAdmission,paperConfirmation,paperRecord,PAPER_RECOVERY_V3} from '@/lib/fish/paperRecoveryPolicy';
+import {assessPaperAdmission,paperConfirmation,paperRecord,PAPER_RECOVERY_V3,type PaperAdmissionEvidence,type PaperAdmissionVerification} from '@/lib/fish/paperRecoveryPolicy';
 import {liveSymbolOccupied} from '@/lib/fish/instantAdmission';
-import {readPageInstantMonitor,readPaperAdmissionTrade} from './useFish';
+import {FishIdlePreempted,fishDelay} from '@/lib/fish/shared';
+import { USDT_ENTRY_MAX_AGE_MS } from '@/lib/fish/usdtLiveEntry';
+import {paperAdmissionIdle,readPageInstantMonitor,readPaperAdmissionTrade} from './useFish';
 import { signalDedupKey } from '@/lib/signalLibrary';
 import {readFishLibrary} from '@/lib/fish/libraryLoadQueue';
 import { ensureCaptureBlacklistReady } from './useFishAccountSettings';
 import { accountCaptureAllows } from '@/lib/fish/captureBlacklist';
 import {rememberLiveOnly} from '@/lib/fish/instantLiveOnly';
 import {instantPositionInput} from '@/lib/fish/instantCampaign';
-import { reserveInstantAdmission } from '@/lib/fish/instantAdmission';
+import { PaperSeatReleaseUnconfirmed, reserveInstantAdmission } from '@/lib/fish/instantAdmission';
 import { readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { freezeCalibratedLivePositionBudget } from '@/lib/fish/instantBalanceCalibration';
 import { readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
@@ -53,6 +55,10 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
   const unconfirmedAdmissions = useRef(new Map<string, PreEntryRound>());
   const lanes = useRef<{ manual: ScreeningLane; automatic: ScreeningLane }>({ manual: {}, automatic: {} });
   const epoch = useRef(0);
+  const paperReads = useRef(new Set<AbortController>());
+  const stopPaperReads = () => {
+    for (const controller of paperReads.current) controller.abort(new DOMException('模拟准入已取消', 'AbortError'));
+  };
   const persistence = useMemo(() => createPreEntryCheckpoint(async value => {
     if(isolatedWorkspace)return savePreEntryWorkspaceDraft(owner,value);
     if (!workspaceMode) return savePreEntryLibrary(owner,value);
@@ -100,6 +106,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         lane.controller?.abort();
         clearTimeout(lane.timer);
       }
+      stopPaperReads();
       lanes.current = { manual: {}, automatic: {} };
       flush(); epoch.current = generation + 1; clearTimeout(retryPositions);
       window.removeEventListener('pagehide', flush);
@@ -201,7 +208,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
     return ()=>{active=false;};
   },[owner,libraryOwner,library,commit]);
 
-  const persistAdmission = useCallback(async (record: PreEntryRecord, completed: PreEntryRound, reserve: boolean) => {
+  const persistAdmission = useCallback(async (record: PreEntryRecord, completed: PreEntryRound, reserve: boolean, onDeferredMatch?: (match: AutomaticScreeningMatch) => void) => {
     if (reserve && completed.instantTrading && owner) await ensureCaptureBlacklistReady(owner);
     const excluded = reserve && completed.instantTrading && owner && !accountCaptureAllows(owner, record.sample.source);
     if(!excluded && reserve && owner && completed.instantTrading && completed.instantMonitor?.paperExecution===PAPER_RECOVERY_V3 &&
@@ -215,8 +222,8 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
       const previous=(await readAutomaticPreEntryCheckpoint(owner,completed.id))?.records.find(r=>r.id===record.id && r.paperAdmission);
       if(previous?.paperAdmission && previous.paperAdmission.state!=='unverified')return previous;
       const childInput=instantPositionInput(paperRecord(record,{...times,state:'unverified'}),completed);
-      const persisted=async()=>childInput?(await readInstantCampaignJob(owner,childInput.id))?.input.paperAdmission:undefined;
-      const prior=await persisted();
+      const readJob = () => childInput ? readInstantCampaignJob(owner, childInput.id) : undefined;
+      const existing = await readJob();
       await savePreEntryLibrary(owner,{version:1,rounds:[completed],records:[parent]},true);
       if(live){
         const input=instantPositionInput(record,completed,'live');
@@ -224,27 +231,137 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
       }
       const replace=(r:PreEntryRecord)=>commit({...current.current,rounds:current.current.rounds.map(x=>x.id===completed.id?completed:x),
         records:current.current.records.map(x=>x.id===r.id?r:x)});
-      const generation=epoch.current; replace({...parent});
-      const timeout=new AbortController(), signal=timeout.signal;
-      const timer=setTimeout(()=>timeout.abort(),30000);
-      try {
-        const evidence=prior ?? await assessPaperAdmission(record,completed,(through,prior)=>readPageInstantMonitor({...record.sample,paperAdmissionCheckAt:times.confirmedAt},
-          monitor,record.matchedAt!,through,signal,prior,times.confirmedAt,completed.instantPosition),
-          after=>readPaperAdmissionTrade(source,after,signal));
-        if(epoch.current!==generation || signal.aborted)throw Error('模拟准入已中断');
-        parent.paperAdmission=evidence;
-        if(evidence.state==='eligible' && !prior){
-          const child=paperRecord(record,evidence);
-          const result=await reserveInstantAdmission(owner,child,completed);
-          if(result!==true)parent.paperAdmission={...evidence,state:'unavailable',reason:'模拟同币占用或本次未获准开仓'};
+      const generation=epoch.current;
+      const active = () => epoch.current === generation;
+      replace({...parent});
+
+      const controller = new AbortController(), signal = controller.signal;
+      paperReads.current.add(controller);
+      const startedAt = Date.now();
+      const timeout = new DOMException('模拟入场证据核验超时（30 秒）', 'TimeoutError');
+      const timer = setTimeout(() => controller.abort(timeout), 30_000);
+      const retryUntil = Math.min(startedAt + 30_000, times.capturedAt + USDT_ENTRY_MAX_AGE_MS + 1);
+      const trace: PaperAdmissionVerification = { firstAttemptAt:startedAt, lastAttemptAt:startedAt, attempts:0 };
+      const stop = () => { clearTimeout(timer); paperReads.current.delete(controller); };
+      const skipped = (reason: string): PaperAdmissionEvidence => ({...times,state:'unavailable',reason});
+      const prepare = async (resuming: boolean): Promise<PaperAdmissionEvidence> => {
+        const prior = resuming ? await readJob() : existing;
+        if (prior) {
+          const receipt = prior.input.paperAdmission;
+          return prior.input.recordId === childInput?.recordId && receipt?.state === 'eligible'
+            ? receipt : skipped('已有模拟准入或仓位记录，等待核对');
         }
-      } catch(cause){parent.paperAdmission=await persisted() ?? {...times,state:'unavailable',reason:cause instanceof Error?cause.message:'模拟入场证据不可核验'};}finally{clearTimeout(timer);}
-      parent.detail=parent.paperAdmission.state==='eligible'?'模拟盘已准入':('跳过自动模拟首仓 · '+(parent.paperAdmission.reason??'迟准入'));
-      const final={...parent,updatedAt:Math.max(Date.now(),parent.updatedAt+1)};
-      await savePreEntryLibrary(owner,{version:1,rounds:[completed],records:[final]},true);
-      return final;
+        const check = () => {
+          if (!active()) throw new DOMException('模拟准入已中断', 'AbortError');
+          if (signal.aborted) throw signal.reason ?? new DOMException('已取消', 'AbortError');
+          if (resuming && Date.now() >= retryUntil) throw new DOMException('模拟首仓续核已逾期', 'TimeoutError');
+        };
+        check();
+        if (resuming && !accountCaptureAllows(owner,source)) return skipped('捕捞黑名单检查未通过，跳过开仓');
+        const evidence = await assessPaperAdmission(record,completed,(through,prior)=>readPageInstantMonitor(
+          {...record.sample,paperAdmissionCheckAt:times.confirmedAt},
+          monitor,record.matchedAt!,through,signal,prior,times.confirmedAt,completed.instantPosition),
+          after=>readPaperAdmissionTrade(source,after,signal,()=>{ trace.lastQuoteRequestAt = Date.now(); }));
+        check();
+        if (evidence.state !== 'eligible') return evidence;
+        const child = paperRecord(record,evidence);
+        const checkPaperReserve = () => {
+          check();
+          if (!accountCaptureAllows(owner,source)) throw Error('捕捞黑名单检查未通过，跳过开仓');
+          if (!paperAdmissionIdle()) throw new FishIdlePreempted('waiting');
+        };
+        const waitForPaperIdle = async () => {
+          for (;;) {
+            try { checkPaperReserve(); return; }
+            catch (error) {
+              if (!(error instanceof FishIdlePreempted)) throw error;
+              trace.preemption = {at:Date.now(),phase:error.phase};
+              await fishDelay(Math.min(500,Math.max(0,retryUntil-Date.now())),signal);
+            }
+          }
+        };
+        const result = resuming
+          ? await reserveInstantAdmission(owner,child,completed,checkPaperReserve,waitForPaperIdle)
+          : await reserveInstantAdmission(owner,child,completed);
+        if (result === true) return evidence;
+        if (result === 'paper-full') trace.outcome = 'seat-full';
+        return {...evidence, state:'unavailable', reason:result==='paper-full' ? '模拟盘名额已满' : '模拟同币占用或本次未获准开仓'};
       };
-      return navigator.locks ? navigator.locks.request('veil-paper-admission:'+owner+':'+record.id,admit) : admit();
+      const attempt = async (resuming: boolean): Promise<PaperAdmissionEvidence | undefined> => {
+        trace.lastAttemptAt = Date.now();
+        trace.attempts++;
+        try { return await prepare(resuming); }
+        catch (cause) {
+          const error = signal.aborted && !(cause instanceof PaperSeatReleaseUnconfirmed) ? signal.reason : cause;
+          if (error instanceof FishIdlePreempted) {
+            trace.preemption = {at:Date.now(),phase:error.phase};
+            if (active() && Date.now() < retryUntil) return;
+          }
+          const prior = (await readJob())?.input.paperAdmission;
+          if (prior?.state === 'eligible') return prior;
+          trace.outcome = error === timeout ? 'timeout' : error instanceof FishIdlePreempted ? 'expired'
+            : error instanceof DOMException && error.name === 'AbortError' ? 'cancelled'
+            : error instanceof DOMException && error.name === 'TimeoutError' ? 'expired' : 'unavailable';
+          const message = trace.outcome === 'expired' ? '即时交易抢占后，模拟首仓续核已逾期'
+            : error instanceof DOMException || error instanceof Error ? error.message : '模拟入场证据不可核验';
+          return skipped(message);
+        }
+      };
+      const saveResult = async (evidence?: PaperAdmissionEvidence, reason?: string) => {
+        const finished = evidence || reason;
+        const verification: PaperAdmissionVerification = finished ? {...trace, finishedAt:Date.now(),
+          outcome:trace.outcome ?? (evidence?.state === 'unavailable' ? 'unavailable' : 'verified')} : {...trace,retryUntil};
+        const receipt = {...(evidence ?? (reason ? skipped(reason) : {...times,state:'unverified' as const})), verification};
+        const detail = receipt.state==='eligible' ? '模拟盘已准入' : receipt.state==='unverified' ? '即时交易优先，模拟首仓等待续核'
+          : '跳过自动模拟首仓 · '+(receipt.reason??'迟准入');
+        const final:PreEntryRecord = {...parent,paperAdmission:receipt,detail,updatedAt:Math.max(Date.now(),parent.updatedAt+1)};
+        if (active()) await savePreEntryLibrary(owner,{version:1,rounds:[completed],records:[final]},true);
+        return final;
+      };
+
+      let deferred = false;
+      try {
+        const result = await attempt(false);
+        if (result) return await saveResult(result);
+        const pending = await saveResult();
+        const resume = async () => {
+          try {
+            let result: PaperAdmissionEvidence | undefined;
+            while (active() && !signal.aborted && Date.now() < retryUntil) {
+              await fishDelay(Math.min(500,Math.max(0,retryUntil-Date.now())),signal).catch(()=>undefined);
+              if (!active() || signal.aborted || Date.now() >= retryUntil) break;
+              if (!paperAdmissionIdle()) continue;
+              result = await withLock(async () => {
+                if (!active() || signal.aborted || Date.now() >= retryUntil) return;
+                const latest = (await readAutomaticPreEntryCheckpoint(owner,completed.id))?.records.find(r=>r.id===record.id);
+                if (latest?.paperAdmission && latest.paperAdmission.state!=='unverified') return latest.paperAdmission;
+                return attempt(true);
+              }, signal);
+              if (result) break;
+            }
+            if (!active()) return;
+            if (!result) trace.outcome = signal.aborted && signal.reason !== timeout ? 'cancelled' : 'expired';
+            const final = await saveResult(result, result ? undefined : trace.outcome === 'cancelled'
+              ? '模拟准入已取消' : '即时交易抢占后，模拟首仓续核已逾期');
+            if (!active()) return;
+            replace(final);
+            if (final.paperAdmission?.state==='eligible') onDeferredMatch?.({record:paperRecord(final,final.paperAdmission),round:completed});
+          } catch (cause) {
+            if (!active()) return;
+            trace.outcome = signal.aborted ? 'cancelled' : 'unavailable';
+            const final = await saveResult(undefined,cause instanceof Error ? cause.message : '模拟入场续核失败');
+            if (active()) replace(final);
+          } finally { stop(); }
+        };
+        deferred = true;
+        void resume().catch(() => { /* The saved unverified receipt is never replayed after storage failure. */ });
+        return pending;
+      } finally { if (!deferred) stop(); }
+      };
+      const withLock = <T,>(run: () => Promise<T>, signal?: AbortSignal) => navigator.locks
+        ? navigator.locks.request('veil-paper-admission:'+owner+':'+record.id,signal ? {signal} : {},run)
+        : run();
+      return withLock(admit);
     }
     const decision = !excluded && reserve && completed.instantTrading && owner ? await reserveInstantAdmission(owner,record,completed) : true;
     const occupied = decision === false;
@@ -298,7 +415,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         admittedRound = completed;
         unconfirmedAdmissions.current.set(completed.id, completed);
       }
-      const saved = await persistAdmission(record, completed, true);
+      const saved = await persistAdmission(record, completed, true, onMatch);
       if (live()) {
         commit({ ...current.current, rounds: current.current.rounds.map(r => r.id === completed.id ? completed : r),
           records: current.current.records.map(r => r.id === record.id ? saved : r) });
@@ -462,7 +579,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
               completed = { ...completed, instantPosition };
               unconfirmedAdmissions.current.set(existing.id, completed);
             }
-            const saved = await persistAdmission(record, completed, pendingAdmission);
+            const saved = await persistAdmission(record, completed, pendingAdmission, onMatch);
             if (generation === epoch.current) {
               commit({ ...current.current, rounds: current.current.rounds.map(r => r.id === completed.id ? completed : r),
                 records: current.current.records.map(r => r.id === record.id ? saved : r) });
@@ -617,6 +734,6 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
     savedLibrary: sameOwner ? savedLibrary : emptyPreEntryLibrary(), saveWorkspaceScreening, savingWorkspaceDraft, ready: sameOwner && ready, running, automaticRunning, automaticError, error, progress, start, resume, restart, configure, useSavedSettings,importLibrary,clearTableResults,
     startAutomatic: (id: string, study: FishQualityStudy, recover: boolean, onMatch?: (match: AutomaticScreeningMatch) => void, settings?: PreEntrySettings, instantTrading?: true, liveCapturedAt?: number, liveClaimedAt?: number) =>
       start(study, newPreEntryHours((settings ?? current.current.settings)?.hours), id, recover, onMatch, settings, instantTrading, liveCapturedAt, liveClaimedAt),
-    pauseAutomatic: () => lanes.current.automatic.controller?.abort(),
+    pauseAutomatic: () => { lanes.current.automatic.controller?.abort(); stopPaperReads(); },
     pause: () => lanes.current.manual.controller?.abort(), retry: () => setReload(n => n + 1) };
 }

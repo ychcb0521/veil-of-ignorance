@@ -85,6 +85,12 @@ export function validateFishBars(bars: readonly ResearchBar[], cutoffMs: number,
 
 }
 
+export class FishIdlePreempted extends DOMException {
+  constructor(readonly phase: 'waiting' | 'reading') {
+    super('即时交易优先', 'AbortError');
+  }
+}
+
 /** Shared network cap. Live screening has a reserved slot and takes the next available slot. */
 export class FishRequestPool {
   private active = 0;
@@ -97,17 +103,26 @@ export class FishRequestPool {
 
   /** A strategy audit never takes a live slot. A new live task cancels its public-data reads. */
   async whenLiveIdle<T>(signal: AbortSignal, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    if (this.liveSignals.size || this.idleRead) throw new DOMException('即时交易优先', 'AbortError');
+    if (signal.aborted) throw signal.reason ?? new DOMException('已取消', 'AbortError');
+    if (this.liveSignals.size || this.idleRead) throw new FishIdlePreempted('waiting');
     const task = new AbortController();
     this.idleRead = task;
-    const cancel = () => task.abort();
+    const cancel = () => task.abort(signal.reason);
     if (signal.aborted) cancel(); else signal.addEventListener('abort', cancel, {once:true});
-    try { check(task.signal); return await read(task.signal); }
+    try {
+      if (task.signal.aborted) throw task.signal.reason;
+      const result = await read(task.signal);
+      if (task.signal.aborted) throw task.signal.reason;
+      return result;
+    } catch (cause) {
+      if (task.signal.aborted) throw task.signal.reason;
+      throw cause;
+    }
     finally { signal.removeEventListener('abort', cancel); this.idleRead = undefined; }
   }
 
   prioritize(signal: AbortSignal) {
-    this.idleRead?.abort();
+    this.idleRead?.abort(new FishIdlePreempted('reading'));
     this.liveSignals.set(signal, true);
     return () => { this.liveSignals.delete(signal); this.dispatch(); };
   }

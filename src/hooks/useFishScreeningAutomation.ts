@@ -6,7 +6,7 @@ import { readPersistedStateRaw, subscribePersistedStateHydration, writePersisted
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { DEFAULT_PRE_ENTRY_HOURS, FISH_AUTOMATIC_SCREENING_KEY, newInstantScreeningSettings, readAutomaticScreeningSettings, selectedPreEntryPlan } from '@/lib/fish/preEntryActivePlan';
 import { TURING_SCREENING_INITIALIZATION_VERSION } from '@/lib/fish/qualityInitialization';
-import { isAutomaticPreEntryRound, type PreEntrySettings } from '@/lib/fish/preEntryMonitor';
+import { isAutomaticPreEntryRound, type PreEntryRecord, type PreEntrySettings } from '@/lib/fish/preEntryMonitor';
 import { isScreeningJob, readLocalScreeningQueue, readLocalScreeningValue, readScreeningQueue, readScreeningValue,
   screeningQueueJobKey, screeningQueuePrefix, writeScreeningQueueValue, type ScreeningJob as Job, type ScreeningQueueValue } from '@/lib/fish/screeningQueue';
 import type { QualityGroup } from '@/lib/fish/quality';
@@ -348,7 +348,9 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       const currentChoice = current.current.preferencesReady ? newInstantScreeningSettings(owner) : undefined;
       const jobSettings = (job: Job) => job.settings ?? (job.optionalScreening ? currentChoice : legacy);
       const isMail = (job: Job) => job.matched || completed.has(job.id) && records.get(job.id)?.status === 'matched';
-      const canScreen = (job: Job) => (!job.instantTrading || current.current.positionReady) && (monitor.ready || job.instantTrading) &&
+      const paperRetryPending = (record: PreEntryRecord | undefined) => record?.paperAdmission?.state === 'unverified' &&
+        (record.paperAdmission.verification?.retryUntil ?? 0) > Date.now();
+      const canScreen = (job: Job) => !paperRetryPending(records.get(job.id)) && (!job.instantTrading || current.current.positionReady) && (monitor.ready || job.instantTrading) &&
         (records.has(job.id) || jobSettings(job)?.screeningEnabled === false || jobSettings(job)?.plans.length || job.runner && !monitor.ready);
       // Ready tabs compete for the account's scan lock and reread the durable job before claiming it.
       const next = jobs.filter(job => canScreen(job) && !isMail(job) && (queue.scanIssues.get(job.key)?.retryAfter ?? 0) <= now && (resumeJobs.has(job.key) || job.nextCheckAt <= now))
@@ -392,6 +394,7 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
         if (!saved || saved.matched) return true;
         const checkpoint = typeof indexedDB === 'undefined' ? undefined : await readAutomaticPreEntryCheckpoint(owner, job.id);
         const record = checkpoint?.records[0] ?? current.current.monitor?.library.records.find(record => record.roundId === job.id);
+        if (paperRetryPending(record)) return true;
         if ((record?.status === 'unmatched' || record?.status === 'warming') && (checkpoint || typeof indexedDB === 'undefined')) {
           await save(saved, true);
           return true;
@@ -419,7 +422,7 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       const pendingMail = jobs.find(job => (job.nextMailAt ?? 0) <= now && isMail(job));
       if (pendingMail) mail(pendingMail);
       const config = current.current.notify.config;
-      return retryStorage || (!paused && jobs.some(job => canScreen(job) && !isMail(job)))
+      return retryStorage || (!paused && jobs.some(job => paperRetryPending(records.get(job.id)) || canScreen(job) && !isMail(job)))
         || ((!config.enabled || !fishNotifyMissing(config)) && jobs.some(isMail));
     };
     let timer: ReturnType<typeof setTimeout> | undefined;

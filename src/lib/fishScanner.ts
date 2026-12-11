@@ -330,16 +330,21 @@ export class FishScanner {
     });
   }
 
+  paperAdmissionIdle() { return !this.pool.hasLiveWork(); }
+
   whenLiveIdle<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
     return this.pool.whenLiveIdle(signal, run);
   }
 
-  paperAdmissionTrade(source:QualitySample['source'],after:number,signal:AbortSignal){
+  paperAdmissionTrade(source:QualitySample['source'],after:number,signal:AbortSignal,onQuoteRequest?:()=>void){
     return this.whenLiveIdle(signal,async sg=>{
       const venue=source.exchange??'binance';
       if(venue==='binance'){
         const {firstBinancePaperTrade}=await import('./fish/paperRecoveryPolicy');
-        return firstBinancePaperTrade(source.binanceSymbol??source.symbol,after,sg);
+        return firstBinancePaperTrade(source.binanceSymbol??source.symbol,after,sg,(url,options)=>{
+          onQuoteRequest?.();
+          return fetch(url,options);
+        });
       }
       const request=this.requests.get(venue);
       if(!request || (venue!=='okx'&&venue!=='gate'&&venue!=='bitget'))throw Error('缺少该交易所的合约成交来源');

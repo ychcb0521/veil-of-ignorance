@@ -143,13 +143,20 @@ export async function saveInstantCampaignInput(owner: string, input: InstantCamp
   return saved;
 }
 
-export async function saveInstantPosition(owner: string, input: InstantPositionInput, opened?: InstantPositionFill) {
-  const saved = await updateFishPreference<Saved>(localJobKey(owner, input), previous => {
+export async function saveInstantPosition(owner: string, input: InstantPositionInput, opened?: InstantPositionFill, beforeCreate?: () => void) {
+  let blocked: {cause:unknown} | undefined;
+  const saved = await updateFishPreference<Saved | undefined>(localJobKey(owner, input), previous => {
     if (previous?.snapshot || previous?.opened || (previous && !opened)) return previous;
+    if (!previous && beforeCreate) {
+      try { beforeCreate(); }
+      catch (cause) { blocked = {cause}; return previous; }
+    }
     // The fixed simulated order becomes active with its durable opening receipt.
     if(opened?.paperMirrorOrder)opened={...opened,paperMirrorOrder:{...opened.paperMirrorOrder,effectiveAt:Math.max(Date.now(),opened.paperMirrorOrder.effectiveAt)}};
     return { ...previous, input: previous?.input ?? input, ...(opened ? { opened } : {}) };
   });
+  if (blocked) throw blocked.cause;
+  if (!saved) throw Error('即时交易首仓任务未写入');
   publishInstantCampaigns(owner);
   return saved;
 }
