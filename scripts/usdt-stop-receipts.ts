@@ -74,7 +74,7 @@ function createBook(store: Store) {
           throw Error('币安条件委托回报身份不符，等待重新核验');
         if (!['STOP_MARKET','STOP'].includes(r.orderType ?? r.type)) continue;
         // A linked child can arrive before the parent status switches away from NEW.
-        const status=r.algoStatus==='NEW' && validId(r.actualOrderId) ? 'TRIGGERING' : r.algoStatus;
+        const status=path===single && r.algoStatus==='NEW' && validId(r.actualOrderId) ? 'TRIGGERING' : r.algoStatus;
         if (terminal.has(status)) {
           remember({symbol:r.symbol,algoId:String(r.algoId),clientAlgoId:r.clientAlgoId,status,updateTime:r.updateTime});
           pendingIds.delete(String(r.algoId));

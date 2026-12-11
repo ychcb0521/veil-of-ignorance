@@ -616,8 +616,7 @@ it.each(['under','looser','wrong leg','triggered','limit stop','cancelled'])('re
     Object.assign(o,mode==='under'?{closePosition:false,quantity:'99'}:mode==='looser'?{triggerPrice:'0.069'}:
       mode==='wrong leg'?{positionSide:'SHORT'}:mode==='triggered'?{actualOrderId:'812'}:
       mode==='cancelled'?{algoStatus:'CANCELED'}:{orderType:'STOP'});
-    if (mode==='triggered') await expect(v.swap()).rejects.toThrow('终态');
-    else await expect(v.swap()).resolves.toBe('exit');
+    await expect(v.swap()).resolves.toBe('exit');
   } finally {v.store.close();}
 });
 
