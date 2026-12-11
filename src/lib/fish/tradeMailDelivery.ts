@@ -3,6 +3,7 @@ import {fishEmailQuotaRetryAt,fishMailStale,fishNotifyMissing,readFishNotify,sen
 import {getUserId,getUserPrefix} from '@/lib/userStoragePrefix';
 import {tradeMailContent,type TradeNotice} from './tradeMailEvents';
 import {readTradeRoutes,type TradeRoutes} from './tradeMailRoutes';
+import {isLiveTradeMail,mergeLiveTradeMail} from './liveTradeMail';
 
 interface Delivery {queuedAt?:number;notice:TradeNotice; sent:string[]; pending:string[]; retryAt:number}
 export function tradeRecipients(notice:TradeNotice,routes:TradeRoutes){
@@ -18,14 +19,23 @@ export async function deliverTradeNotices(owner:string,notices:TradeNotice[],sig
   if(!active())return;
   const prefix='instant-trade-mail/v1/'+encodeURIComponent(owner)+'/';
   const routes=readTradeRoutes(owner);
+  // First use of independent live mail is account-scoped and survives reloads and multiple tabs.
+  const liveSince=await updateFishPreference<number>('instant-trade-mail-live-v1/'+encodeURIComponent(owner)+'/since',
+    prior=>typeof prior==='number' && Number.isSafeInteger(prior) && prior>0 ? prior : Date.now());
   for(const notice of notices){
     if(!active())return;
-    if(recorded.has(notice.id))continue;
+    if(recorded.has(notice.id) && !isLiveTradeMail(notice))continue;
     // Notices older than the mail freshness window are never queued (no catch-up after an outage).
     if(fishMailStale(notice.at)){recorded.add(notice.id);continue;}
+    if (isLiveTradeMail(notice) && notice.at <= liveSince) continue;
     const pending=tradeRecipients(notice,routes);
     if(!pending.length)continue;
-    await updateFishPreference<Delivery>(prefix+notice.id,old=>old??{queuedAt:Date.now(),notice,pending,sent:[],retryAt:0});
+    await updateFishPreference<Delivery>(prefix+notice.id,old=>{
+      if (!old) return {queuedAt:Date.now(),notice,pending,sent:[],retryAt:0};
+      if (!old.pending.length || !isLiveTradeMail(notice)) return old;
+      const merged=mergeLiveTradeMail(old.notice,notice);
+      return merged===old.notice ? old : {...old,notice:merged};
+    });
     recorded.add(notice.id);
   }
   const jobs=await readFishPreferenceEntries<Delivery>(prefix,job=>job.pending.length>0&&Date.now()>=job.retryAt);
@@ -42,7 +52,8 @@ export async function deliverTradeNotices(owner:string,notices:TradeNotice[],sig
     if(job.lease!==lease)continue;
     let retryDelay = 60_000;
     try{
-      const current = latest.get(job.notice.id) ?? job.notice;
+      const latestNotice = latest.get(job.notice.id);
+      const current = latestNotice ? (isLiveTradeMail(job.notice) ? mergeLiveTradeMail(job.notice,latestNotice) : latestNotice) : job.notice;
       if (fishMailStale(current.at)) { await mutate(stale=>({...stale,pending:[]})); continue; }
       const notice = current.route === 'liveSell' || current.route === 'paperSell'
         ? await import('./tradeMailSettlement').then(({settledTradeNotice}) => settledTradeNotice(owner,current)).catch(() => current)

@@ -9,9 +9,9 @@ const job={input,opened:{...input,entryPrice:3,marginUsdt:10,leverage:5}};
 const receipt={id:'campaign-a',symbol:'AAAUSDT',state:'tracking',executions:[{actionId:'open',orderId:'b1',side:'BUY',
   fills:[{id:'1',at:22,price:3.1,quantity:2,realized:0,commission:0,commissionAsset:'USDT'}]}]} satisfies UsdtFollowStatus;
 describe('trade email routes',()=>{
-  it('waits for actual paper and Binance executions and associates the exact action and campaign',()=>{
-    expect(tradeMailEvents([{input}],{},[receipt])).toEqual([]);
-    expect(tradeMailEvents([job],{},[{...receipt,id:'campaign-b'},{...receipt,executions:[{...receipt.executions[0],fills:[]}]}]).map(e=>e.route)).toEqual(['paperBuy']);
+  it('requires confirmed exchange fills for live mail and leaves simulated mail independent',()=>{
+    expect(tradeMailEvents([{input}],{},[receipt]).map(e=>e.route)).toEqual(['liveBuy']);
+    expect(tradeMailEvents([job],{},[{...receipt,executions:[{...receipt.executions[0],fills:[]}]}]).map(e=>e.route)).toEqual(['paperBuy']);
     const fills=[...receipt.executions[0].fills,...receipt.executions[0].fills,{...receipt.executions[0].fills[0],id:'2',at:24,price:4,quantity:3}];
     const events=tradeMailEvents([job],{},[{...receipt,executions:[{...receipt.executions[0],fills}]},receipt]);
     expect(events.map(e=>e.route)).toEqual(['paperBuy','liveBuy']);
@@ -28,7 +28,7 @@ describe('trade email routes',()=>{
   it('keeps partial sells and their confirmed Binance fills on the two sell routes',()=>{
     const tracking={mirrorFills:new Map([['admission',{at:28,price:4,fraction:0.5,gainPct:1,atOpen:false}]])};
     const executions=[{...receipt.executions[0],side:'SELL' as const,actionId:'mirror',orderId:'s2',fills:[{...receipt.executions[0].fills[0],at:29,price:4.2}]}];
-    const events=tradeMailEvents([job],tracking,[{...receipt,executions}]);
+    const events=tradeMailEvents([job],tracking,[{...receipt,quantity:1,executions}]);
     expect(events.map(e=>e.route)).toEqual(['paperBuy','paperSell','liveSell']);
     const route={enabledAt:1,recipients:[{email:'sells@example.com',since:1}]};
     const routes=parseTradeRoutes(JSON.stringify({liveSell:route,paperSell:route}));
@@ -38,7 +38,7 @@ describe('trade email routes',()=>{
       expect(tradeRecipients(notice,{...routes,mirrorReductionsSince:25})).toEqual(['sells@example.com']);
       expect(tradeRecipients(notice,{...routes,mirrorReductionsSince:30})).toEqual([]);
     }
-    const full=tradeMailEvents([job],{mirrorFills:new Map([['admission',{at:28,price:4,fraction:1,gainPct:1,atOpen:false}]])},[{...receipt,executions}]);
+    const full=tradeMailEvents([job],{mirrorFills:new Map([['admission',{at:28,price:4,fraction:1,gainPct:1,atOpen:false}]])},[{...receipt,state:'closed',quantity:0,executions}]);
     for (const notice of full.slice(1)) {
       expect(notice.fullExit).toBe(true);
       expect(tradeRecipients(notice,routes)).toEqual(['sells@example.com']);
@@ -56,6 +56,42 @@ describe('trade email routes',()=>{
     expect(settled.message).toContain('战役盈亏比 b　-0.75');
     expect(settled.message_html).toContain('F &lt; K');
   });
+  it('combines out-of-order native fill fragments per real order without a paper position',()=>{
+    const opening=receipt.executions[0];
+    const first={...opening.fills[0],id:'20',at:30,price:2,quantity:3};
+    const second={...first,id:'21',at:31,price:3,quantity:4};
+    const order={actionId:'binance:20',orderId:'native-sell',side:'SELL' as const,fills:[second]};
+    const latest={...receipt,state:'closed' as const,quantity:0,executions:[opening,order]};
+    const fragment={...opening,actionId:'binance:21',orderId:order.orderId,side:'SELL' as const,fills:[first,second]};
+    const row={...latest,executions:[fragment,order,opening]};
+    const output=tradeMailEvents([],{},[row,latest]);
+    expect(output.map(e=>e.route)).toEqual(['liveBuy','liveSell']);
+    expect(output[1]).toMatchObject({id:JSON.stringify([receipt.id,order.orderId,'SELL']),at:30,fillId:'20',
+      fullExit:true,exchange:{amount:18,price:18/7}});
+    expect(tradeMailEvents([],{},[latest,row])).toEqual(output);
+    const unlinked={...opening,actionId:'binance:20',orderId:'unrelated-acquisition'};
+    expect(tradeMailEvents([],{},[{...row,executions:[unlinked]}])).toEqual([]);
+  });
+  it('confirms a native exit in the old ignored state only when a known entry balances the sold quantity',()=>{
+    const opening=receipt.executions[0];
+    const native={...opening,side:'SELL' as const,orderId:'stop',actionId:'binance:50',
+      fills:[{...opening.fills[0],id:'50',at:45}]};
+    const ignored={...receipt,state:'ignored' as const,quantity:0,executions:[opening,native]};
+    const sell=(s:UsdtFollowStatus)=>tradeMailEvents([],{},[s]).find(n=>n.route==='liveSell');
+    expect(sell(ignored)?.fullExit).toBe(true);
+    expect(sell({...ignored,executions:[native]})?.fullExit).toBeUndefined();
+    expect(sell({...ignored,executions:[opening,{...native,fills:[{...native.fills[0],quantity:1}]}]})?.fullExit).toBeUndefined();
+    expect(sell({...ignored,quantity:1})?.fullExit).toBe(false);
+  });
+  it('keeps a real mirror sale behind the existing preference even without a simulated fill',()=>{
+    const partial={...receipt,quantity:1,executions:[{...receipt.executions[0],orderId:'mirror-order',actionId:'mirror:1',side:'SELL' as const}]};
+    const [notice]=tradeMailEvents([],{},[partial]);
+    expect(notice).toMatchObject({mirrorReduction:true,fullExit:false,sellReason:'镜像止盈'});
+    const routes=parseTradeRoutes(JSON.stringify({liveSell:{enabledAt:1,recipients:[{email:'ops@example.test',since:1}]}}));
+    expect(tradeRecipients(notice,routes)).toEqual([]);
+    expect(tradeRecipients(notice,{...routes,mirrorReductionsSince:20})).toEqual(['ops@example.test']);
+  });
+
   it('alerts once per campaign for a delayed full exit and a verified same-side balance',()=>{
     const tracking={mirrorFills:new Map([['admission',{at:28,price:4,fraction:1,gainPct:1,atOpen:false}]])};
     const snapshot={observedAt:60_028,positions:[{symbol:'AAAUSDT',direction:'long' as const,positionSide:'LONG' as const,
@@ -74,7 +110,7 @@ describe('trade email routes',()=>{
     expect(body.querySelector('p')?.style.color).toBe('rgb(234, 179, 8)');
     expect(body.firstElementChild?.nextElementSibling?.textContent).toBe(mail.subject);
     expect(events(receipt,{...snapshot,observedAt:65_000})[0].id).toBe(notice.id);
-    expect(tradeMailEvents([],{},[{...receipt,state:'closed',unexpectedExit:notice.unexpectedExit}])).toEqual([notice]);
+    expect(tradeMailEvents([],{},[{...receipt,state:'closed',unexpectedExit:notice.unexpectedExit}]).filter(n=>n.route==='unexpected')).toEqual([notice]);
     expect(tradeRecipients(notice,{liveSell:{enabledAt:10,recipients:[{email:'sell@example.com',since:10}]}})).toEqual([]);
     expect(tradeRecipients(notice,{unexpected:{enabledAt:10,recipients:[{email:'alert@example.com',since:10}]}})).toEqual(['alert@example.com']);
   });

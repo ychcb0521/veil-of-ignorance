@@ -21,10 +21,21 @@ export function useInstantTradeMail(owner:string|undefined,tracking:FishCdaTrack
     const signal=controller.signal;
     let running=false,again=false;
     let jobs:Awaited<ReturnType<typeof readLocalInstantCampaignJobs>>=[];
-    let dirty=true;
+    let dirty=true,readingJobs=false;
+    let paperIssue:string|undefined;
     const recorded=new Set<string>();
     const run=async()=>{
-      if(dirty){dirty=false;try{jobs=await readLocalInstantCampaignJobs(owner);}catch(error){dirty=true;throw error;}}
+      if(dirty && !readingJobs){
+        dirty=false;readingJobs=true;
+        void readLocalInstantCampaignJobs(owner).then(loaded=>{
+          jobs=loaded;paperIssue=undefined;
+          refresh();
+        },error=>{
+          dirty=true;
+          paperIssue=error instanceof Error ? error.message : '模拟成交记录暂不可读';
+          if(!signal.aborted)setStatus({owner,issue:paperIssue});
+        }).finally(()=>{readingJobs=false;});
+      }
       if(signal.aborted)return;
       const {tracking,statuses,snapshot,histories}=current.current;
       const deliver=()=>deliverTradeNotices(owner,tradeMailEvents(jobs,tracking,statuses,snapshot,histories),signal,recorded);
@@ -35,7 +46,7 @@ export function useInstantTradeMail(owner:string|undefined,tracking:FishCdaTrack
       if(signal.aborted)return;
       if(running){again=true;return;}
       running=true;
-      void run().then(()=>{if(!signal.aborted)setStatus(old=>old?.issue?undefined:old);},error=>{
+      void run().then(()=>{if(!signal.aborted)setStatus(old=>paperIssue?{owner,issue:paperIssue}:old?.issue?undefined:old);},error=>{
         if(!signal.aborted)setStatus({owner,issue:error instanceof Error?error.message:'成交通知待重试'});
       }).finally(()=>{
         running=false;

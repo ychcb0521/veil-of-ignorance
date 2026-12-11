@@ -8,6 +8,7 @@ import {shortFishHash} from './algorithm';
 import type {FishCdaTracking} from '@/hooks/useFishCdaTracking';
 import type {readLocalInstantCampaignJobs} from './instantCampaignStore';
 import type {UsdtFollowStatus} from './usdtFollow';
+import {liveTradeMailEvents,type LiveMailFill} from './liveTradeMail';
 import {tradeMailLabels,type MailRoute} from './tradeMailRoutes';
 
 import {usdtMirrorRevision,type UsdtMirrorSnapshot,type UsdtMirrorHistory} from './usdtPositionMirror';
@@ -15,7 +16,7 @@ import {usdtMirrorRevision,type UsdtMirrorSnapshot,type UsdtMirrorHistory} from 
 type Job = Awaited<ReturnType<typeof readLocalInstantCampaignJobs>>[number];
 type Tracking = Pick<FishCdaTracking,'mirrorFills'|'monitorResults'|'manualPositions'> & Partial<Pick<FishCdaTracking,'alerts'>>;
 export interface TradeFill {at:number;price:number;quantity?:number;amount?:number}
-export interface TradeNotice {id:string;route:MailRoute;symbol:string;at:number;paper?:TradeFill;exchange?:TradeFill;orderId?:string;campaignId?:string;market?:string;fillId?:string;sellReason?:string;mirrorReduction?:true;fullExit?:boolean;payoffPercent?:number|null;unexpectedExit?:UsdtFollowStatus['unexpectedExit']}
+export interface TradeNotice {id:string;route:MailRoute;symbol:string;at:number;paper?:TradeFill;exchange?:TradeFill;exchangeFills?:readonly LiveMailFill[];orderId?:string;campaignId?:string;market?:string;fillId?:string;sellReason?:string;mirrorReduction?:true;fullExit?:boolean;payoffPercent?:number|null;unexpectedExit?:UsdtFollowStatus['unexpectedExit']}
 const positive=(v:number)=>Number.isFinite(v)&&v>0;
 function confirmed(fill:TradeFill){return positive(fill.price)&&Number.isSafeInteger(fill.at)&&fill.at>0;}
 /** 跟随实盘监测的退出最迟应在：模拟退出 + 实盘建仓延迟（取整到分钟）+ 两分钟（一分钟判定、一分钟成交与核对）。 */
@@ -43,7 +44,7 @@ export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:r
       const key=JSON.stringify([id,action]);
       const amount=fill.amount ?? (fill.quantity == null ? undefined : fill.quantity * fill.price);
       const notice={id:key,route,symbol,at:fill.at,campaignId:id,sellReason,fullExit,...(action==='mirror' && fullExit===false && {mirrorReduction:true as const}),paper:{at:fill.at,price:fill.price,...(amount && positive(amount)?{amount}:{})}};
-      result.set(key,notice);paper.set(key,notice);
+      result.set(key,notice);
     };
     const position=sizedInstantPosition(open);
     add('open','paperBuy',{at:input.buyAt,price:open.entryPrice,amount:instantOpeningNotional(position)});
@@ -100,21 +101,8 @@ export function tradeMailEvents(jobs:readonly Job[],tracking:Tracking,statuses:r
       const id=JSON.stringify([status.id,'unexpected-exit']);
       result.set(id,{id,route:'unexpected',symbol,at:followed && due!==undefined ? due : issue.exitAt+60_000,unexpectedExit:issue});
     }
-    for(const execution of status.executions??[]){
-      if(!execution.orderId||!['BUY','SELL'].includes(execution.side))continue;
-      const simulated=paper.get(JSON.stringify([status.id,execution.actionId.replace(/:\d+$/,'')]));
-      if(!simulated||simulated.route!==(execution.side==='BUY'?'paperBuy':'paperSell'))continue;
-      const fills=[...new Map(execution.fills.filter(f=>confirmed(f)&&positive(f.quantity)).map(f=>[f.id,f])).values()].sort((a,b)=>a.at-b.at);
-      const fill=fills[0];
-      if(!fill)continue;
-      const amount=fills.reduce((sum,f)=>sum+f.quantity*f.price,0);
-      const quantity=fills.reduce((sum,f)=>sum+f.quantity,0);
-      const id=JSON.stringify([status.id,execution.orderId,execution.side]);
-      if ((result.get(id)?.exchange?.amount ?? 0) >= amount) continue;
-      result.set(id,{id,route:execution.side==='BUY'?'liveBuy':'liveSell',symbol:simulated.symbol,at:Math.max(simulated.at,fill.at),
-        campaignId:status.id,market:symbol.replace('/','').toUpperCase(),fillId:fill.id,sellReason:simulated.sellReason,mirrorReduction:simulated.mirrorReduction,fullExit:simulated.fullExit,exchange:{at:fill.at,price:amount/quantity,amount},orderId:execution.orderId});
-    }
   }
+  for (const notice of liveTradeMailEvents(statuses)) result.set(notice.id,notice);
   return [...result.values()].sort((a,b)=>a.at-b.at);
 }
 const mailAmounts = new Intl.NumberFormat('zh-CN', {minimumFractionDigits:2,maximumFractionDigits:8});
