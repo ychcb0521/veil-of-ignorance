@@ -10,6 +10,8 @@ import {collectFishSuggestion,type FishSuggestionOptions,type FishSuggestion} fr
 import {readFishPreference} from '@/lib/fish/preferences';
 import type {TradeSignal} from '@/lib/signalLibrary';
 const def={...CBI2_DEF,id:'ui-suggest',name:'建议自检',short:'Z',formula:'n = 2 # 常数\nV = Q # 成交额\nC',scale:2,unit:'点',builtin:false};
+// 统计量菜单只列出指标主序列与均值。用成交额作第二个指标的主序列。
+const turnoverDef = {...def,id:'ui-turnover',short:'Q',name:'成交额自检',chartCore:'V',formula:'n = 2 # 常数\nV = Q # 成交额'};
 const signals:TradeSignal[]=['AAAUSDT','BBBUSDT'].map((symbol,i)=>({id:symbol,symbol,timeMs:Date.UTC(2026,5,20)+i*300000,timeLabel:'',fallbackZone:''}));
 const load=vi.fn(async({symbol}:{symbol:string},cut:number,plan:FishProgram)=>Array.from({length:plan.N},(_,i)=>({openTime:cut-(plan.N-i)*plan.step,open:1,close:symbol==='AAAUSDT'?1:3,high:4,low:0,volume:1,quoteVolume:symbol==='AAAUSDT'?100:300,takerBuyQuoteVolume:50,takerBuyVolume:null,refClose:50000})));
 const suggest=vi.fn((options:FishSuggestionOptions)=>collectFishSuggestion(options,load));
@@ -19,12 +21,12 @@ function Harness({onSuggest=suggest}:{onSuggest?:FishPanelProps['onSuggest']}){
  return <><button onClick={()=>setLibrary([...signals,{...signals[0],id:'extra',timeMs:signals[0].timeMs+300000}])}>增加信号</button><FishPanel librarySignals={library} onSuggest={onSuggest} signals={[]} progress={null} inputs={inputs} onInputsChange={onInputsChange} selection={selection} onSelectionChange={onSelectionChange} onStart={start} onCancel={()=>{}} onJump={()=>{}} onDelete={()=>{}} onRate={()=>{}} jumpingSignalId={null} tradedDayIndex={new Set()} campaignDayIndex={new Set()}/></>;
 }
 function select(){fireEvent.change(screen.getByLabelText('捕捞算法'),{target:{value:def.id}});expect(screen.queryByLabelText('捕捞平均时长')).toBeNull();}
-beforeEach(()=>{localStorage.clear();sessionStorage.clear();sessionStorage.setItem('veil.fish.open', JSON.stringify({ settings: true }));localStorage.setItem(getUserPrefix()+FEATURES_KEY,JSON.stringify([def]));suggest.mockClear();load.mockClear();start.mockClear();});
+beforeEach(()=>{localStorage.clear();sessionStorage.clear();sessionStorage.setItem('veil.fish.open', JSON.stringify({ settings: true }));localStorage.setItem(getUserPrefix()+FEATURES_KEY,JSON.stringify([def,turnoverDef]));suggest.mockClear();load.mockClear();start.mockClear();});
 const help=(index=1)=>{const b=screen.getByRole('button',{name:`算法 ${index} 说明`});if(b.getAttribute('aria-expanded')!=='true')fireEvent.click(b);};
 const closeHelp=(index=1)=>{const b=screen.getByRole('button',{name:`算法 ${index} 说明`});if(b.getAttribute('aria-expanded')==='true')fireEvent.click(b);};
 const rule=()=>{const b=screen.getByRole('button',{name:'组合说明'});if(b.getAttribute('aria-expanded')!=='true')fireEvent.click(b);return screen.getByTestId('fish-rule');};
-it('小下拉排除常数并显示行注释，中间量使用原值，选择按特征值保存',()=>{
- render(<Harness/>);select();const stat=screen.getByLabelText('捕捞统计量');expect(within(stat).getByRole('option',{name:'V · 成交额'})).toBeVisible();expect(within(stat).queryByRole('option',{name:/常数/})).toBeNull();fireEvent.change(stat,{target:{value:'V'}});help();expect(screen.getByRole('dialog',{name:'算法 1 说明'})).toHaveTextContent('原值');closeHelp();fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'200'}});fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));expect(start).toHaveBeenCalledWith(expect.objectContaining({algorithm:expect.objectContaining({statistic:'V'})}));fireEvent.change(screen.getByLabelText('捕捞算法'),{target:{value:'cbi2'}});fireEvent.change(screen.getByLabelText('捕捞算法'),{target:{value:def.id}});expect(stat).toHaveValue('V');expect(readFishPreference(def.id).statistic).toBe('V');
+it('统计量菜单排除常数，成交额原值选择按特征值保存',()=>{
+ render(<Harness/>);fireEvent.change(screen.getByLabelText('捕捞算法'),{target:{value:turnoverDef.id}});const stat=screen.getByLabelText('捕捞统计量');expect(within(stat).getByRole('option',{name:'原值'})).toBeVisible();expect(within(stat).queryByRole('option',{name:/常数/})).toBeNull();fireEvent.change(stat,{target:{value:'V'}});help();expect(screen.getByRole('dialog',{name:'算法 1 说明'})).toHaveTextContent('原值');closeHelp();fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'200'}});fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));expect(start).toHaveBeenCalledWith(expect.objectContaining({algorithm:expect.objectContaining({statistic:'V'})}));fireEvent.change(screen.getByLabelText('捕捞算法'),{target:{value:'cbi2'}});fireEvent.change(screen.getByLabelText('捕捞算法'),{target:{value:turnoverDef.id}});expect(stat).toHaveValue('V');expect(readFishPreference(turnoverDef.id).statistic).toBe('V');
 });
 // 【用户要求】2026-10-19「默认的建议区间…源于信号库中所有信号的统计所得」：不用点，打开就在后台算
 it('打开就在后台自动算，空阈值>自动填P25；换方向不重算，仍为上次建议时改填P75；手动改过的不覆盖',async()=>{
@@ -49,14 +51,15 @@ it('计算期间锁定设置与捕捞，可取消；进度收在明细入口',as
  render(<Harness onSuggest={delayed}/>);select();help();fireEvent.click(screen.getByRole('button',{name:'计算建议'}));expect(screen.getByLabelText('捕捞统计量')).toBeDisabled();expect(screen.queryByRole('button',{name:'开始捕捞'})).toBeNull();expect(screen.getByRole('button',{name:'取消'})).toBeEnabled();expect(screen.queryByTestId('fish-suggestion-detail')).toBeNull();fireEvent.click(screen.getByRole('button',{name:'捕捞说明'}));expect(screen.getByTestId('fish-suggestion-detail')).toHaveTextContent('1 / 2');fireEvent.click(screen.getByRole('button',{name:'取消'}));await waitFor(()=>expect(screen.getByTestId('fish-suggestion-detail')).toHaveTextContent('已取消'));expect(delayed.mock.calls[0][0].signal.aborted).toBe(true);expect(screen.getByLabelText('捕捞统计量')).toBeEnabled();
 });
 
-it('共享定义只平均一次，所有命名序列仍可显式选中，保存的公式不被修改',()=>{
- const edited={...CBI2_DEF,formula:CBI2_DEF.formula+'\navg_CBI2 = avg(CBI2,24)'};localStorage.setItem(getUserPrefix()+FEATURES_KEY,JSON.stringify([edited]));render(<Harness/>);expect(rule()).toHaveTextContent('avg_CBI2_2 > 0.04');expect(screen.queryByTestId('fish-use-builtin')).toBeNull();fireEvent.change(screen.getByLabelText('捕捞统计量'),{target:{value:'F'}});expect(rule()).toHaveTextContent('F > ');fireEvent.change(screen.getByLabelText('捕捞统计量'),{target:{value:'avg_CBI2'}});expect(rule()).toHaveTextContent('avg_CBI2 > ');expect(rule()).not.toHaveTextContent('avg(');expect(JSON.parse(localStorage.getItem(getUserPrefix()+FEATURES_KEY)!)[0].formula).toBe(edited.formula);
+it('共享定义只平均一次，主序列和均值仍可显式选中，保存的公式不被修改',()=>{
+ const edited={...CBI2_DEF,formula:CBI2_DEF.formula+'\navg_CBI2 = avg(CBI2,24)'};localStorage.setItem(getUserPrefix()+FEATURES_KEY,JSON.stringify([edited]));render(<Harness/>);expect(rule()).toHaveTextContent('avg_CBI2_2 > 0.04');expect(screen.queryByTestId('fish-use-builtin')).toBeNull();fireEvent.change(screen.getByLabelText('捕捞统计量'),{target:{value:'CBI2'}});expect(rule()).toHaveTextContent('CBI2 > ');fireEvent.change(screen.getByLabelText('捕捞统计量'),{target:{value:'avg_CBI2'}});expect(rule()).toHaveTextContent('avg_CBI2 > ');expect(rule()).not.toHaveTextContent('avg(');expect(JSON.parse(localStorage.getItem(getUserPrefix()+FEATURES_KEY)!)[0].formula).toBe(edited.formula);
 });
 
 // 【用户要求】2026-10-19「CBI 这里为何没有」：每一张算法卡都有自己的信号库建议，按卡片顺序在后台逐张算，空阈值自动填
 it('附加算法卡也有信号库建议：第 1 张算完接着算第 2 张，空阈值自动填 P25；同设置的卡共用一份不重算',async()=>{
  render(<Harness/>);select();await waitFor(()=>expect(screen.getByLabelText('捕捞阈值')).toHaveValue(3),{timeout:3000});const first=suggest.mock.calls.length;
  fireEvent.click(screen.getByRole('button',{name:'+ 算法'}));await act(()=>new Promise(r=>setTimeout(r,1000)));expect(suggest).toHaveBeenCalledTimes(first);
+ fireEvent.change(screen.getByLabelText('算法 2 特征值'),{target:{value:turnoverDef.id}});
  fireEvent.change(screen.getByLabelText('算法 2 统计量'),{target:{value:'V'}});expect(screen.getByLabelText('算法 2 阈值')).toHaveValue(null);
  await waitFor(()=>expect(screen.getByLabelText('算法 2 阈值')).toHaveValue(150),{timeout:3000});help(2);expect(screen.getByTestId('fish-suggestion-2')).toHaveTextContent('信号库建议 150 ~ 250（2 / 2 条）');
  fireEvent.change(screen.getByLabelText('算法 2 方向'),{target:{value:'<'}});expect(screen.getByLabelText('算法 2 阈值')).toHaveValue(250);

@@ -21,6 +21,8 @@ afterEach(() => { cleanup(); vi.clearAllTimers(); vi.useRealTimers(); vi.restore
 it('keeps the real monitor running, saving and completing when its display fails immediately after Start', async () => {
   vi.useFakeTimers(); vi.spyOn(console, 'error').mockImplementation(() => {});
   const study = enableQualityComparison(importQualityFish(newQualityStudy(T), fish));
+  // 此用例仅提供捕捞信号，不依赖筛选库恢复。
+  study.monitorTimeBasis = 'signal';
   study.selectedRowIds = qualityDisplayRows(study).map(row => row.id);
   study.sellPlans![0].rule = { metric: 'state', direction: '<', threshold: .5 };
   mocks.load.mockResolvedValue({ study }); mocks.save.mockResolvedValue(true); mocks.failOnRun = true;

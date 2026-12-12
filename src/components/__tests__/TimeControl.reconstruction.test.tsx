@@ -21,7 +21,7 @@ vi.mock('@/lib/signalJumpDiagnostics', async original => ({ ...await original<ty
 const time = Date.UTC(2026, 9, 19, 0);
 const row = (id: string, symbol: string, offset: number): TradeSignal => ({ id, symbol, timeMs: time + offset, timeLabel: `2026-10-19 08:${String(offset / 60000).padStart(2, '0')}:00`, fallbackZone: '' });
 const library = [row('library-a', 'AAAUSDT', 0), row('library-b', 'BBBUSDT', 300000)];
-const catches = [row('old-fish', 'OLDUSDT', 600000), { ...row('new-fish', 'NEWUSDT', 900000), freshCatch: true }];
+const catches = [row('old-fish', 'OLDUSDT', 600000), { ...row('new-fish', 'NEWUSDT', 900000), caughtAt: Date.now(), freshCatch: true }];
 const metrics: FishReconstructionMetrics = { total: 2, valid: 2, skipped: { gap: 0, history: 0, retention: 0, failed: 0, readings: 0 }, strictHits: 2, looseHits: 2, strictRate: 1, looseRate: 1, noiseStarts: 0, matchedStarts: 2, totalStarts: 2, coinDays: 3, noiseRate: 0, precision: 1, f1: 1 };
 function resultFor(options: FishReconstructionOptions): FishReconstructionResult {
   return { createdAt: time, fingerprint: 'library-only-fixture', algorithms: [{ key: 'fixture', algorithmKey: 'fixture', featureId: 'cbi2', label: 'LIBRARY', statistic: '结果', unit: '', step: 300000, currentThreshold: .3, bestThreshold: .023, train: metrics, test: metrics, scan: [{ threshold: .023, train: metrics, test: metrics }], perSignal: options.signals.map((s, i) => ({ id: s.id, key: s.id, symbol: s.symbol, timeMs: s.timeMs, split: i === 0 ? 'train' : 'test', reading: .4, best: { reading: .4, start: s.timeMs, strict: true, loose: true, active: true, unknown: false }, current: { reading: .4, start: s.timeMs, strict: true, loose: true, active: true, unknown: false } })) }] };
