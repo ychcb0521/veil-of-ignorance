@@ -1,7 +1,6 @@
 import {attemptKey} from '@/lib/fish/instantSeat';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TradeSignal } from '@/lib/signalLibrary';
-import { fishEmailQuotaRetryAt, fishMailStale, fishNotifyMissing } from '@/lib/fish/notify';
 import { readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { DEFAULT_PRE_ENTRY_HOURS, FISH_AUTOMATIC_SCREENING_KEY, newInstantScreeningSettings, readAutomaticScreeningSettings, selectedPreEntryPlan } from '@/lib/fish/preEntryActivePlan';
@@ -275,45 +274,19 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
         if (advanced && !lifetime.signal.aborted) queueMicrotask(() => wake.current?.());
       }
     };
+    // 【用户要求】2026-12-12「进入新鱼之后，立马发邮件。一个信号只发一次。」新鱼邮件改在进入新鱼时发（useFishNotify.sendNewFish，
+    // new-fish-mail-v1）；入选时不再发信，这里只把已入选的任务收尾。
     const mail = (entry: Job, match?: AutomaticScreeningMatch) => {
-      const config = current.current.notify.config;
-      if (config.enabled && (fishNotifyMissing(config) || fishEmailQuotaRetryAt(config, getUserPrefix(owner)))) return;
       void exclusive('mail', async () => {
         const job = await readJob(entry.key);
-        if (!job || (job.nextMailAt ?? 0) > Date.now() || lifetime.signal.aborted) return;
+        if (!job || lifetime.signal.aborted) return;
         const saved = match ? undefined : await readAutomaticPreEntryCheckpoint(owner, job.id);
         const round = match?.round ?? saved?.rounds[0], record = match?.record ?? saved?.records[0];
         if (!round || round.id !== job.id || round.state !== 'complete' || !isAutomaticPreEntryRound(round) || record?.roundId !== job.id || record.status !== 'matched'
           || !Number.isFinite(record.matchedAt) || record.matchedAt! <= 0 || lifetime.signal.aborted) return;
-        // Admissions that waited out a mail outage are dropped instead of sent late.
-        if (fishMailStale(record.matchedAt)) { await save(job, true); return true; }
-        const live = current.current.notify;
-        if (!live.config.enabled) { await save(job, true); return true; }
-        if (fishNotifyMissing(live.config) || fishEmailQuotaRetryAt(live.config, getUserPrefix(owner))) return;
-        const sent = new Set(job.sent);
-        const recipients = live.config.emails.filter(recipient => !sent.has(recipient));
-        if (!recipients.length) { await save(job, true); return true; }
-        // Keep a recovery delay if the tab closes during an unacknowledged request.
-        if (!await save({ ...job, matched: true, nextMailAt: Date.now() + MINUTE })) return;
-        if (lifetime.signal.aborted) return;
-        const delivered = await live.sendAdmission(record, round, recipients, {
-          signal: lifetime.signal,
-          onRecipient: async recipient => {
-            sent.add(recipient);
-            const latest = await readJob(job.key);
-            if (latest && !await save({ ...latest, sent: [...sent], nextMailAt: Date.now() + MINUTE })) throw Error('邮件回执保存待重试');
-          },
-        });
-        if (lifetime.signal.aborted) return;
-        const latest = await readJob(job.key);
-        if (!latest) return;
-        if (delivered) await save(latest, true);
-        else {
-          const mailFailures = (latest.mailFailures ?? 0) + 1;
-          await save({ ...latest, mailFailures, nextMailAt: Date.now() + Math.min(MINUTE, 5000 * 2 ** Math.min(mailFailures - 1, 4)) });
-        }
+        await save(job, true);
         return true;
-      }, cause => noteScan(prefix, entry, '发送入选通知', '待重试', cause));
+      }, cause => noteScan(prefix, entry, '收尾入选任务', '待重试', cause));
     };
     let retryAt = 0;
     const resumeJobs = new Set<string>();
@@ -421,9 +394,8 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
       });
       const pendingMail = jobs.find(job => (job.nextMailAt ?? 0) <= now && isMail(job));
       if (pendingMail) mail(pendingMail);
-      const config = current.current.notify.config;
       return retryStorage || (!paused && jobs.some(job => paperRetryPending(records.get(job.id)) || canScreen(job) && !isMail(job)))
-        || ((!config.enabled || !fishNotifyMissing(config)) && jobs.some(isMail));
+        || jobs.some(isMail);
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = (resumeNow = false) => {

@@ -8,6 +8,7 @@ import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { fishVisibleCatchKey } from '@/lib/fish/records';
 import { composeFishEmail, composeScreenedFishEmail, FishEmailQuotaError, fishEmailMatches, fishEmailSourceLabel, fishEmailQuotaRetryAt, fishTableChange, fishMailTransportStorageKey, readFishNotify, saveFishNotify, saveLastFishTable, sendFishEmail, type FishNotifyConfig } from '@/lib/fish/notify';
+import { claimNewFishMail, composeNewFishEmail, createNewFishMailer, markNewFishMailSent } from '@/lib/fish/newFishMail';
 import type { PreEntryRecord, PreEntryRound } from '@/lib/fish/preEntryMonitor';
 import { validScreenedSale, type ScreenedCdaTrigger } from '@/lib/fish/screenedCda';
 
@@ -79,6 +80,14 @@ export function useFishNotify(account: string | undefined, request?: typeof fetc
     if (record.status !== 'matched' || !record.matchedAt || !configRef.current.enabled || !recipients.length) return Promise.resolve(false);
     return deliverContent(composeScreenedFishEmail(record, round), { ...configRef.current, emails: recipients }, false, delivery);
   }, [deliverContent]);
+  // new-fish-mail-v1：新鱼进入列表即发，每个信号只发一次（云端抢占防重）。
+  const newFish = useRef<ReturnType<typeof createNewFishMailer>>();
+  newFish.current ??= createNewFishMailer({
+    config: () => configRef.current,
+    claim: claimNewFishMail, markSent: markNewFishMailSent,
+    send: (content, c, onRecipient) => deliverContent(content, c, false, { onRecipient, signal: new AbortController().signal }),
+  });
+  const sendNewFish = useCallback((source: TradeSignal, at: number | undefined, signal: AbortSignal) => newFish.current!(source, at, signal), []);
   const sendCdaAlert = useCallback((record: PreEntryRecord, round: PreEntryRound, trigger: ScreenedCdaTrigger, recipients: string[], delivery: {
     onRecipient: (recipient: string) => void | Promise<void>; signal: AbortSignal;
   }) => {
@@ -88,13 +97,11 @@ export function useFishNotify(account: string | undefined, request?: typeof fetc
   const test = useCallback(async () => {
     const now = Date.now(), source = { id: 'test', symbol: 'TESTUSDT', timeMs: now, timeLabel: '', fallbackZone: '' };
     if (screening) {
-      await deliverContent(composeScreenedFishEmail({
-        sample: { id: source.id, source, groups: [], enteredAt: now, basis: 'signal', importedAt: now }, matchedAt: now,
-      }), configRef.current, true);
+      await deliverContent(composeNewFishEmail(source, now), configRef.current, true);
       return;
     }
     const fresh = (getFresh?.() ?? []).filter(signal => fishEmailMatches(signal, configRef.current));
     await deliver(fresh.length ? fresh : [{ ...source, fish: { average: 0, cbi2: 0, startAverage: 0, previousAverage: 0, cutoffMs: now, threshold: 0, featureShort: '示例' } }], true);
   }, [deliver, deliverContent, getFresh, screening]);
-  return { config, status, sending, update, send, test, sendAdmission, sendCdaAlert, screening };
+  return { config, status, sending, update, send, test, sendAdmission, sendNewFish, sendCdaAlert, screening };
 }

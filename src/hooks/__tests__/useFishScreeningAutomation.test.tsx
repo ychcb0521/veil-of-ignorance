@@ -43,7 +43,8 @@ it('rejects a relayed blacklist coin and rechecks queued coins before screening'
   expect(monitor.startAutomatic).not.toHaveBeenCalled();
 });
 
-it('queues a capture once, waits for a durable match, and retries only the unsent recipient after reload', async () => {
+// new-fish-mail-v1（2026-12-12）：入选不再发信，新鱼邮件在进入新鱼时发；入选任务在持久匹配后直接收尾。
+it('queues a capture once, waits for a durable match, and finishes the job without an admission mail', async () => {
   vi.useFakeTimers({ now: T });
   const library: PreEntryLibrary = { version: 1, rounds: [], records: [], settings: { updatedAt: T, plans: [{} as never], hours: 48 } };
   const writeResult = (id: string, source: TradeSignal, status: PreEntryRecord['status']) => {
@@ -83,20 +84,20 @@ it('queues a capture once, waits for a durable match, and retries only the unsen
   expect(send).not.toHaveBeenCalled();
   vi.mocked(readAutomaticPreEntryCheckpoint).mockResolvedValue({ version: 1, records: library.records.filter(record => record.roundId === id), rounds: library.rounds.filter(round => round.id === id) });
   await wait();
-  expect(send.mock.calls[0][2]).toEqual(['a@example.test', 'b@example.test']);
   view.unmount();
   view = mount();
   await wait(63_000);
-  expect(send.mock.calls[1][2]).toEqual(['b@example.test']);
+  expect(send).not.toHaveBeenCalled();
   expect(view.result.current.pending).toBe(0);
   expect(view.result.current.awaitingMail).toBe(0);
   expect(view.result.current.screeningPending).toBe(false);
   act(() => view.result.current.enqueue(source));
   await wait(2500);
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).not.toHaveBeenCalled();
+  expect(monitor.startAutomatic).toHaveBeenCalledTimes(2);
 });
 
-it('sends immediately after a committed match while manual screening is still running', async () => {
+it('finishes a committed match immediately while manual screening is still running, without an admission mail', async () => {
   vi.useFakeTimers({now:T});
   const library:PreEntryLibrary={version:1,rounds:[],records:[],settings:{updatedAt:T,plans:[{} as never],hours:48}};
   let confirm: (() => void) | undefined;
@@ -116,7 +117,7 @@ it('sends immediately after a committed match while manual screening is still ru
   await act(async()=>confirm?.());
   expect(Date.now()).toBe(T);
   expect(monitor.running).toBe(true);
-  expect(sendAdmission).toHaveBeenCalledOnce();
+  expect(sendAdmission).not.toHaveBeenCalled();
   expect(view.result.current.awaitingMail).toBe(0);
   expect(view.result.current.pending).toBe(0);
 });

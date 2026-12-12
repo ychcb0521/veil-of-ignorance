@@ -4,13 +4,19 @@ import { deviceRole, useFishDeviceRole } from '@/lib/fish/deviceRoles';
 import { publishDeviceCatches, queueDeviceCatch, receiveDeviceCatches, receiverIdentity } from '@/lib/fish/deviceCaptureRelay';
 
 type Enqueue = (source: TradeSignal, capturedAt?: number) => void | Promise<void>;
+/** new-fish-mail-v1：进入新鱼即发邮件（每个信号只发一次，云端防重）。 */
+type MailNewFish = (source: TradeSignal, capturedAt: number | undefined, signal: AbortSignal) => Promise<unknown>;
 
-export function useFishDeviceRelay(owner: string | undefined, enqueue: Enqueue, executionReady: boolean) {
+export function useFishDeviceRelay(owner: string | undefined, enqueue: Enqueue, executionReady: boolean, mailNewFish?: MailNewFish) {
   const capture = useFishDeviceRole(owner,'capture'), trade = useFishDeviceRole(owner,'trade');
   const [status,setStatus] = useState('');
   const wake = useRef<() => void>();
+  const mailLifetime = useRef(new AbortController());
+  useEffect(() => { const lifetime = new AbortController(); mailLifetime.current = lifetime; return () => lifetime.abort(); },[owner]);
   const onCatch = useCallback(async (source: TradeSignal, at?: number) => {
     if (!owner || deviceRole(owner,'capture') < 0) return;
+    // 【用户要求】2026-12-12「进入新鱼之后，立马发邮件。一个信号只发一次。」由进入新鱼的捕捞页发，不等筛选。
+    if (mailNewFish) void mailNewFish(source,at,mailLifetime.current.signal).catch(() => undefined);
     if (deviceRole(owner,'trade') >= 0) {
       try { await enqueue(source,at); } catch { setStatus('本机待处理队列尚未保存'); }
       return;
@@ -20,7 +26,7 @@ export function useFishDeviceRelay(owner: string | undefined, enqueue: Enqueue, 
       await queueDeviceCatch(owner,source,at);
       wake.current?.();
     } catch { setStatus('新鱼发送队列保存失败，请检查本机存储'); }
-  },[owner,enqueue]);
+  },[owner,enqueue,mailNewFish]);
 
   useEffect(() => {
     setStatus('');

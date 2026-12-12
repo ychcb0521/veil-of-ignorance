@@ -118,7 +118,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   };
   useEffect(() => guardPageReload(() => simAudit.current.busy || pageMarketWorkActive()), []);
   const exitAudit = useUsdtExitAudit(usdtFollow, automatic.pending > 0 && !automatic.paused, tradingDevice.enabled);
-  const relay = useFishDeviceRelay(owner,automatic.enqueueSaved,!!(usdtFollow.connected && usdtFollow.handoff?.authorized && !usdtFollow.paused && balanceCalibration.ready && preferenceStatus === 'ready' && !automatic.paused && (automaticReady || fastReady)));
+  const relay = useFishDeviceRelay(owner,automatic.enqueueSaved,!!(usdtFollow.connected && usdtFollow.handoff?.authorized && !usdtFollow.paused && balanceCalibration.ready && preferenceStatus === 'ready' && !automatic.paused && (automaticReady || fastReady)), notify.sendNewFish);
   let waitingReason = automatic.waitingReason;
   if (!automaticReady && automatic.pending && !automatic.paused) {
     if (preferenceStatus !== 'ready') waitingReason = preferenceStatus === 'error' ? '账号设置读取失败，正在自动重试' : '正在读取即时交易设置';

@@ -58,7 +58,7 @@ export function FishTradeMailSettings({screeningNotify}:{screeningNotify?:Pick<F
   if(!owner)return null;
   const screening=screeningNotify?.config;
   return <fieldset className="space-y-2 rounded-md border p-2"><legend className="px-1 font-medium"><span className="inline-flex items-center gap-1">即时交易邮件通知
-      <FishSettingsHelp label="即时交易邮件通知说明"><p>每项通知都有自己的开关和收件人。模拟全部退出满 1 分钟后，若币安同合约仍有多仓，将发送意外提醒。</p><p>模拟和实盘的镜像部分减仓归第六项，其他卖出仍按各自设置发送。第七项在新鱼通过动态筛选、进入入选库后发送。</p></FishSettingsHelp>
+      <FishSettingsHelp label="即时交易邮件通知说明"><p>每项通知都有自己的开关和收件人。模拟全部退出满 1 分钟后，若币安同合约仍有多仓，将发送意外提醒。</p><p>模拟和实盘的镜像部分减仓归第六项，其他卖出仍按各自设置发送。第七项：新鱼进入列表即发送，每个信号只发一次。</p></FishSettingsHelp>
     </span></legend>
     {routeNames.map(name=><RouteRow key={owner+name} owner={owner} name={name} route={routes[name]}
       legacyMirror={name==='mirrorReduction'&&!routes.mirrorReduction&&!!routes.mirrorReductionsSince}/>)}
