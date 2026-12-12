@@ -52,6 +52,20 @@ const cell=field+' h-7 px-1 text-center tabular-nums';
 function InfoBlock({title,children}:{title:string;children:ReactNode}){
  return <section className="space-y-1"><h6 className="text-[11px] font-medium text-foreground">{title}</h6><div className="space-y-1 text-[11px] leading-relaxed text-muted-foreground">{children}</div></section>;
 }
+function InspectionPanel({title,round,info,children}:{title:'否决'|'位置';round:number;info:ReactNode;children:ReactNode}) {
+ const veto=title==='否决';
+ return <section aria-label={title} className="min-w-0 space-y-3 rounded-lg border border-border bg-background p-3"
+   data-testid={veto?'addition-vetoes':'addition-timing'}>
+   <header className="flex flex-wrap items-center gap-2">
+     <span aria-hidden="true" className="rounded bg-primary/10 px-2 py-1 text-[11px] tabular-nums text-primary">{veto?'01':'02'}</span>
+     <h3 className="text-sm font-semibold">{title}</h3>
+     <FishSettingsHelp label={title+'说明'}>{info}</FishSettingsHelp>
+     <span className="ml-auto text-xs font-medium text-primary">第 {round} 次加仓</span>
+   </header>
+   <p className="text-[11px] text-muted-foreground">{veto?'任一启用条件命中，本轮不加仓。':'方向条件全部满足且未被否决时，按本轮位置判断是否加仓。'}</p>
+   {children}
+ </section>;
+}
 function Part({title,role,info,children,testId}:{title:string;role:string;info:ReactNode;children:ReactNode;testId:string}){
  return <section className="space-y-2 rounded-md border border-border/60 bg-background/60 p-2.5" data-testid={testId}>
   <div className="flex items-center gap-1.5"><h5 className="text-[11px] font-medium">{title}</h5><span className="text-[10px] text-muted-foreground">{role}</span><FishSettingsHelp label={`${title}说明`}>{info}</FishSettingsHelp></div>
@@ -65,11 +79,13 @@ function PositionSetting({label,children,wide=false}:{label:ReactNode;children:R
  </div>;
 }
 /** vetoStages：每次加仓「卖出」里的否决条件，存为方案的 vetoStages（afterAdditions = 第几次），与硬性终止同一套条件和引擎。 */
-export function NewAdditionSections({inspection,draft:all,setDraft,vetoStages,setVetoStages,imageRound,stickyRounds=false,positionExtra,onRemoveRound}:{inspection:boolean;onRemoveRound?:(addition:AdditionDraft,vetoStages?:VetoStagesDraft)=>void;draft:AdditionDraft;setDraft:(draft:AdditionDraft)=>void;vetoStages?:VetoStagesDraft;setVetoStages?:(draft:VetoStagesDraft)=>void;imageRound?:number;stickyRounds?:boolean;positionExtra?:ReactNode}) {
+export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft:all,setDraft,vetoStages,setVetoStages,imageRound,stickyRounds=false,positionExtra,onRemoveRound}:{inspection:boolean;firstEntry?:ReactNode;inspectionRound?:[number,(index:number)=>void];onRemoveRound?:(addition:AdditionDraft,vetoStages?:VetoStagesDraft)=>void;draft:AdditionDraft;setDraft:(draft:AdditionDraft)=>void;vetoStages?:VetoStagesDraft;setVetoStages?:(draft:VetoStagesDraft)=>void;imageRound?:number;stickyRounds?:boolean;positionExtra?:ReactNode}) {
  const imageCapture=useSettingsImageCapture();
  const defs=useFeatureDefinitions(),choices=useMemo(()=>qualityFilterMenuChoices(defs),[defs]);
  const features=[...new Map(choices.map(c=>[c.featureId,c.group])).entries()];
- const [selectedRound,setSelectedRound]=useState(0),count=Math.min(100,Math.max(1,Math.floor(Number(all.maxRounds)||1))),index=imageRound??Math.min(selectedRound,count-1);
+ const ownRound=useState(0);
+ const [selectedRound,setSelectedRound]=inspectionRound??ownRound;
+ const count=Math.min(100,Math.max(1,Math.floor(Number(all.maxRounds)||1))),index=imageRound??Math.min(selectedRound,count-1);
  const roundIndices = Array.from({length:count}, (_, round) => round);
  const showRoundTabs = !stickyRounds || count <= 8;
  function navigateRoundTabs(event: KeyboardEvent<HTMLButtonElement>, round: number) {
@@ -86,7 +102,9 @@ export function NewAdditionSections({inspection,draft:all,setDraft,vetoStages,se
   event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus({preventScroll:true});
  }
  const metricDefinitions=useMemo(()=>qualityFilterDefinitions(defs),[defs]);
- const current=index?all.otherRounds[index-1]??all:all,d={...all,...current};
+ const current=index?all.otherRounds[index-1]??all:all;
+ // Optional fields missing in a later inspection round must not inherit the first round's inputs.
+ const d=inspection?{...current,enabled:all.enabled}:{...all,...current};
  const growth=d.increaseMetrics??[];
  const availableGrowth=choices.filter(choice=>!growth.some(row=>row.choice===choice.key));
  const defaultGrowth=availableGrowth.find(choice=>choice.key===DEFAULT_INCREASE_METRIC)??availableGrowth[0]??choices[0];
@@ -166,7 +184,7 @@ export function NewAdditionSections({inspection,draft:all,setDraft,vetoStages,se
  ].join('');
  return <section className="space-y-3 rounded-lg border border-primary/20 bg-primary/[0.03] p-3" data-testid="quality-addition-editor">
   {inspection ? <>
-   <div className="flex items-center justify-between gap-3"><h4 className="text-xs font-medium">加仓细节</h4><label className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"><input aria-label="启用条件加仓" type="checkbox" checked={d.enabled} onChange={e=>patch({enabled:e.target.checked})} className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"/>启用</label></div>
+   <div className="flex items-center justify-between gap-3"><span className="text-xs font-medium">加仓轮次</span><label className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"><input aria-label="启用条件加仓" type="checkbox" checked={d.enabled} onChange={e=>patch({enabled:e.target.checked})} className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"/>启用条件加仓</label></div>
   <div className="flex flex-wrap items-center gap-1">
     <label className="flex flex-wrap items-center gap-2 text-[11px]">加仓执行口径<select aria-label="加仓执行口径" className={field} value={all.positionVersion??'legacy-mirror'} onChange={e=>setDraft({...all,positionVersion:e.target.value==='legacy-mirror'?undefined:HOLDING_LEDGER_ADDITION_VERSION})}><option value={HOLDING_LEDGER_ADDITION_VERSION}>通用持仓账 · 镜像可选</option><option value="legacy-mirror">历史口径 · 镜像成交后</option></select></label>
     <FishSettingsHelp label="加仓执行口径说明"><p>{all.positionVersion===HOLDING_LEDGER_ADDITION_VERSION?'镜像不是加仓前提。未发生卖出时，按全部实际持仓、落袋盈亏 0 计算；发生镜像或减仓后，按当时余仓、剩余成本及已实现净盈亏计算。预算不足或已清仓时不加仓。':'此方案保留历史镜像前置规则。需要无镜像加仓时，选择通用持仓账并保存新方案或副本；旧模板和历史轮次不变。'}</p></FishSettingsHelp>
@@ -199,36 +217,8 @@ export function NewAdditionSections({inspection,draft:all,setDraft,vetoStages,se
   </div>
 
   {inspection ? <>
-  <Part title="方向" role="必要不充分 · 位置那一刻须全部满足" testId="addition-prerequisites" info={<p>方向条件本身不会触发加仓：只有在「位置」达到的那一刻，下列指标和涨幅门槛全部满足，这次加仓才成立；不满足就等下一个位置。指标只读当时最后一根已收盘 K 线。涨幅门槛＝那一刻收盘价相对最新成本线 S 的涨幅（首轮 S 为首次买入价，之后为上一次实际加仓的定量线）。探测算法：这条信号的原探测算法（或只选其中一个）在那一刻的读数，须沿原探测方向达到原门槛再提高 x%（调整量＝原门槛绝对值 × x%，原门槛为 0 时按 1 个单位）；信号没有所选的探测算法就不加仓。</p>}>
-   <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-[11px]">
-   {d.source!=='custom'&&(()=>{const dp=d.detectorPre??{enabled:false,featureId:'',stricterPct:'10'},setDp=(next:Partial<DetectorPreDraft>)=>patch({detectorPre:{...dp,...next}});
-    return <><label className="flex items-center gap-2 whitespace-nowrap"><input type="checkbox" className="h-3.5 w-3.5 accent-[hsl(var(--primary))]" aria-label="启用探测算法方向条件" disabled={!d.enabled} checked={dp.enabled} onChange={e=>setDp({enabled:e.target.checked})}/><span className={dp.enabled?'font-medium':'text-muted-foreground'}>探测算法</span></label>
-     <div className={`flex flex-wrap items-center gap-1.5 text-muted-foreground ${dp.enabled?'':'opacity-55'}`} data-testid="addition-detector-prerequisite"><select aria-label="方向探测算法" disabled={!d.enabled||!dp.enabled} value={dp.featureId} onChange={e=>setDp({featureId:e.target.value})} className={field+' h-7 w-52'}><option value="">全部原探测算法（同时满足）</option>{features.map(([id,group])=><option key={id} value={id}>{group}</option>)}</select>探测值比原门槛提高 ≥<input aria-label="探测值提高百分比" type="number" min="0" step="any" disabled={!d.enabled||!dp.enabled} value={dp.stricterPct} onChange={e=>setDp({stricterPct:e.target.value})} className={cell+' w-14'}/>%</div></>;})()}
-    <label className="flex items-center gap-2 whitespace-nowrap"><input type="checkbox" className="h-3.5 w-3.5 accent-[hsl(var(--primary))]" aria-label="启用加仓涨幅门槛" disabled={!d.enabled} checked={d.gainEnabled} onChange={e=>patch({gainEnabled:e.target.checked})}/><span className={d.gainEnabled?'font-medium':'text-muted-foreground'}>涨幅门槛</span></label>
-    <div className={`flex items-center gap-1.5 text-muted-foreground ${d.gainEnabled?'':'opacity-55'}`}>{/* 2026-11-04 涨幅门槛基准可选：相对成本线 S（11-01 起）或相对持仓均价（10-31 版） */}<select aria-label="涨幅门槛基准" disabled={!d.enabled||!d.gainEnabled} value={d.gainBasis??'cost-line'} onChange={e=>patch({gainBasis:e.target.value as 'average'|'cost-line'})} className={field+' h-7 px-1.5'}><option value="cost-line">相对最新成本线 S</option><option value="average">相对持仓均价</option></select>上涨 ≥<input aria-label="加仓涨幅门槛" type="number" min="0" step="any" disabled={!d.enabled||!d.gainEnabled} className={cell+' w-14'} value={d.minGainPct} onChange={e=>patch({minGainPct:e.target.value})}/>%</div>
-    <span className="self-start pt-1.5 text-muted-foreground">指标条件</span>
-    <div className="space-y-1.5">{d.extraConditions.map(prerequisiteRow)}<button type="button" disabled={!d.enabled} className="text-[11px] text-primary disabled:opacity-40" onClick={()=>patch({extraConditions:[...d.extraConditions,{choice:choices[0]?.key??'',direction:'>',threshold:'0'}]})}>＋ 添加方向条件</button></div>
-    <span className="self-start pt-1.5 text-muted-foreground">指标读数递增</span>
-    <div className="min-w-0 space-y-1.5">
-     <p className="text-muted-foreground">首次与首仓买入时比，之后与上一次实际加仓时比。所选算法的已收盘读数都须严格增大。</p>
-     {growth.map((row,i)=><div key={i} className="flex flex-wrap items-center gap-1.5">
-      <select aria-label={`递增加仓算法 ${i+1}`} className={field+' min-w-0 flex-1'} disabled={!d.enabled} value={row.choice}
-       onChange={e=>{const choice=e.target.value;patch({increaseMetrics:growth.map((item,j)=>j===i?{choice}:item)});}}>
-       {!choices.some(choice=>choice.key===row.choice)&&<option value={row.choice}>{row.saved?.label??row.choice}</option>}
-       {choices.map(choice=><option key={choice.key} value={choice.key}>{choice.key===DEFAULT_INCREASE_METRIC?'状态 S · avg₂':choice.label}</option>)}
-      </select>
-      {timeControls(row,`递增加仓算法 ${i+1}`,!d.enabled,time=>patch({increaseMetrics:growth.map((item,j)=>j===i?{...item,time}:item)}),row.saved?.snapshot,row.saved?.metric)}
-      <button type="button" disabled={!d.enabled} aria-label={`删除递增加仓算法 ${i+1}`} className="shrink-0 px-1 text-muted-foreground hover:text-destructive disabled:opacity-40"
-       onClick={()=>patch({increaseMetrics:growth.filter((_,j)=>j!==i)})}>删除</button>
-     </div>)}
-     <button type="button" disabled={!d.enabled||!defaultGrowth} className="text-primary disabled:opacity-40"
-      onClick={()=>{if(defaultGrowth)patch({increaseMetrics:[...growth,{choice:defaultGrowth.key}]});}}>＋ 添加递增条件</button>
-    </div>
-   </div>
-  </Part>
-
-  {/* 【用户要求】2026-11-03 否决与位置要整齐紧凑：左列条件名 / 标签定宽，右列参数同高同宽、居中对齐；长说明进 ⓘ */}
-  <Part title="否决" role="任一成立则这次不加仓 · 等下一个新 C" testId="addition-vetoes" info={<div className="space-y-2">
+  <p className="text-[11px] text-muted-foreground" aria-live="polite">{all.enabled?'切换轮次时，否决和位置一起切换。每轮参数独立保存。':'启用条件加仓后，可按轮次设置否决和位置。'}</p>
+  <InspectionPanel title="否决" round={index+1} info={<div className="space-y-2">
    <p>方向满足、新 C 出现之后再看这里：任一勾选的条件在加仓那一刻成立，这一次就不加仓，继续等下一个新 C。只用已收盘的 5 分钟 K 线，ATR 为 5 分钟 ATR(14)。</p>
    <ul className="list-disc space-y-0.5 pl-4"><li>持仓期间急跌：买入后任意 N 分钟内（窗口首根开盘 → 末根收盘）跌幅达到设定值，与硬性终止「N 分钟内跌幅」同口径；跌幅留空即不用这一组。</li><li>长上影线：冲高被砸，上方抛压重。</li><li>向下大插针：有人砸盘、扫止损，K 容易被打到。</li><li>高震荡：波动放大或来回多、净涨少，加仓后被扫几乎必然。</li><li>未收复最高点前不再加（冲高回落两行各自可勾）：某次加仓被冲高回落否决后锁住，之后只要还没有一根 5 分钟收盘价回到当时的持仓最高点，后面每一个新 C、每一次加仓都不加（不论那一次有没有勾否决）；收复后解锁。防止挡掉一次后在下一个新 C 又加进去（PENGU 04-23 的情况）。</li><li>冲高回落·仅ATR：只按 ATR 判断回落、不看百分比。回放里胜率明显更高，但会把 SAPIEN 这类大单也挡掉（+3936 → +533）；与「冲高回落（且 4%）」各自勾选，同时勾上时以先成立的为准，相当于只用这一条。</li><li>冲高回落：从持仓最高点已明显回落、还没收复。可按 ATR、按百分比，或两者「且 / 或」组合；两项都填默认「且」；哪一项留空就不用那一项（回放里 ATR 更能分出成败，百分比适合再要求回落的绝对幅度够大）。</li></ul>
    <ul className="list-disc space-y-0.5 pl-4">
@@ -243,9 +233,10 @@ export function NewAdditionSections({inspection,draft:all,setDraft,vetoStages,se
    <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground" data-testid="addition-veto-presets"><span>回放预设</span>
     {VETO_PRESETS.map(p=><button key={p.name} type="button" disabled={!d.enabled} title={p.detail} aria-label={`否决预设 ${p.name}`} className="rounded border border-border/60 px-2 py-0.5 hover:bg-muted disabled:opacity-40" onClick={()=>{const base=d.entryVetoes??vetoDraftOf(),next={...base};for(const [kind,v] of Object.entries(p.set) as [Exclude<AdditionEntryVetoKind,'indicator'>,Partial<VetoFieldDraft>|false][])next[kind]={...base[kind],...(v===false?{enabled:false}:{enabled:true,...v})};patch({entryVetoes:next});}}>{p.name}</button>)}
     <FishQualityInfo label="否决预设说明"><div className="space-y-1.5 text-[11px]"><p>「组合算法1」44 场回放（基准约 +5590；去掉最赚 2 笔后基准约 +230）：</p><ul className="list-disc space-y-0.5 pl-4">{VETO_PRESETS.map(p=><li key={p.name}><span className="font-medium">{p.name}</span>：{p.detail}</li>)}</ul><p className="text-muted-foreground">预设只改冲高回落、冲高回落·仅ATR、长上影线三项，其他否决保持原样；只作用于当前选中的这一次加仓。</p></div></FishQualityInfo></div>
-   <FishQualityEntryVetoEditor definitions={defs} draft={d.entryVetoes??vetoDraftOf()} setDraft={entryVetoes=>patch({entryVetoes})} enabled={d.enabled}/>
-  </Part>
-  <Part title="位置" role="必要充分 · 达到即加仓" testId="addition-timing" info={<div className="space-y-3">
+   <FishQualityEntryVetoEditor key={index} definitions={defs} draft={d.entryVetoes??vetoDraftOf()} setDraft={entryVetoes=>patch({entryVetoes})} enabled={d.enabled}/>
+   {firstEntry}
+  </InspectionPanel>
+  <InspectionPanel title="位置" round={index+1} info={<div className="space-y-3">
    <p className="text-muted-foreground">同一轮只成交一次。{d.classified?.length?'原位置和分类位置可并选，先达标者成交；同分钟原位置优先。':d.impulse
      ?`同分钟依次评估${[nativeActive?nativePositionName:null,IMPULSE_5M_DISPLAY_NAME,d.impulse1115?IMPULSE_1115_DISPLAY_NAME:null].filter(Boolean).join('、')}。`
      :nativeActive&&d.impulse1115
@@ -323,7 +314,7 @@ export function NewAdditionSections({inspection,draft:all,setDraft,vetoStages,se
      <div data-testid="addition-sttk-trigger">{indicator(d,'加仓条件 {x}',change=>patch(change),!d.enabled,true)}</div>
     </PositionSetting>
     <PositionSetting label="入场距离">
-    <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground" data-testid="addition-entry-distance">T ≥ S ＋<input aria-label="入场距离ATR倍数" type="number" min="0" step="any" placeholder="不限" disabled={!d.enabled} value={d.entryDistanceAtr??''} onChange={e=>patch({entryDistanceAtr:e.target.value})} className={cell+' w-14'}/>ATR<span className="text-[10px] text-muted-foreground/70">T 加仓价 · S 成本线</span></div>
+    <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground" data-testid="addition-entry-distance">T ≥ S ＋<input aria-label="入场距离ATR倍数" type="number" min="0" step="any" placeholder="不限" disabled={!d.enabled} value={d.entryDistanceAtr??''} onChange={e=>patch({entryDistanceAtr:e.target.value})} className={cell+' w-24 max-w-full'}/>ATR<span className="text-[10px] text-muted-foreground/70">T 加仓价 · S 成本线</span></div>
     </PositionSetting>
     <PositionSetting label="K =">
     <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground" data-testid="addition-sttk-k">T −<input aria-label="K回撤ATR倍数" type="number" min="0" step="any" disabled={!d.enabled} value={d.supportOffsetAtr} onChange={e=>patch({supportOffsetAtr:e.target.value})} className={cell+' w-14'}/>× ATR</div>
@@ -412,7 +403,36 @@ export function NewAdditionSections({inspection,draft:all,setDraft,vetoStages,se
    {positionExtra&&<details className="text-[11px]"><summary className="cursor-pointer text-muted-foreground">分类结果显示设置（本方案）</summary>{positionExtra}</details>}
 
    </div>
-  </Part>
+   <details className="space-y-2 border-t border-border/60 pt-2 text-[11px]" data-testid="addition-prerequisites">
+    <summary className="cursor-pointer font-medium">方向条件 · 第 {index+1} 次加仓</summary>
+    <div className="text-muted-foreground"><p>方向条件本身不会触发加仓。只有在「位置」达到的那一刻，下列指标和涨幅门槛全部满足，这次加仓才成立；不满足就等下一个位置。指标只读当时最后一根已收盘 K 线。涨幅门槛＝那一刻收盘价相对最新成本线 S 的涨幅（首轮 S 为首次买入价，之后为上一次实际加仓的定量线）。探测算法：这条信号的原探测算法（或只选其中一个）在那一刻的读数，须沿原探测方向达到原门槛再提高 x%（调整量＝原门槛绝对值 × x%，原门槛为 0 时按 1 个单位）；信号没有所选的探测算法就不加仓。</p></div>
+   <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-[11px]">
+   {d.source!=='custom'&&(()=>{const dp=d.detectorPre??{enabled:false,featureId:'',stricterPct:'10'},setDp=(next:Partial<DetectorPreDraft>)=>patch({detectorPre:{...dp,...next}});
+    return <><label className="flex items-center gap-2 whitespace-nowrap"><input type="checkbox" className="h-3.5 w-3.5 accent-[hsl(var(--primary))]" aria-label="启用探测算法方向条件" disabled={!d.enabled} checked={dp.enabled} onChange={e=>setDp({enabled:e.target.checked})}/><span className={dp.enabled?'font-medium':'text-muted-foreground'}>探测算法</span></label>
+     <div className={`flex flex-wrap items-center gap-1.5 text-muted-foreground ${dp.enabled?'':'opacity-55'}`} data-testid="addition-detector-prerequisite"><select aria-label="方向探测算法" disabled={!d.enabled||!dp.enabled} value={dp.featureId} onChange={e=>setDp({featureId:e.target.value})} className={field+' h-7 w-52'}><option value="">全部原探测算法（同时满足）</option>{features.map(([id,group])=><option key={id} value={id}>{group}</option>)}</select>探测值比原门槛提高 ≥<input aria-label="探测值提高百分比" type="number" min="0" step="any" disabled={!d.enabled||!dp.enabled} value={dp.stricterPct} onChange={e=>setDp({stricterPct:e.target.value})} className={cell+' w-14'}/>%</div></>;})()}
+    <label className="flex items-center gap-2 whitespace-nowrap"><input type="checkbox" className="h-3.5 w-3.5 accent-[hsl(var(--primary))]" aria-label="启用加仓涨幅门槛" disabled={!d.enabled} checked={d.gainEnabled} onChange={e=>patch({gainEnabled:e.target.checked})}/><span className={d.gainEnabled?'font-medium':'text-muted-foreground'}>涨幅门槛</span></label>
+    <div className={`flex items-center gap-1.5 text-muted-foreground ${d.gainEnabled?'':'opacity-55'}`}>{/* 2026-11-04 涨幅门槛基准可选：相对成本线 S（11-01 起）或相对持仓均价（10-31 版） */}<select aria-label="涨幅门槛基准" disabled={!d.enabled||!d.gainEnabled} value={d.gainBasis??'cost-line'} onChange={e=>patch({gainBasis:e.target.value as 'average'|'cost-line'})} className={field+' h-7 px-1.5'}><option value="cost-line">相对最新成本线 S</option><option value="average">相对持仓均价</option></select>上涨 ≥<input aria-label="加仓涨幅门槛" type="number" min="0" step="any" disabled={!d.enabled||!d.gainEnabled} className={cell+' w-14'} value={d.minGainPct} onChange={e=>patch({minGainPct:e.target.value})}/>%</div>
+    <span className="self-start pt-1.5 text-muted-foreground">指标条件</span>
+    <div className="space-y-1.5">{d.extraConditions.map(prerequisiteRow)}<button type="button" disabled={!d.enabled} className="text-[11px] text-primary disabled:opacity-40" onClick={()=>patch({extraConditions:[...d.extraConditions,{choice:choices[0]?.key??'',direction:'>',threshold:'0'}]})}>＋ 添加方向条件</button></div>
+    <span className="self-start pt-1.5 text-muted-foreground">指标读数递增</span>
+    <div className="min-w-0 space-y-1.5">
+     <p className="text-muted-foreground">首次与首仓买入时比，之后与上一次实际加仓时比。所选算法的已收盘读数都须严格增大。</p>
+     {growth.map((row,i)=><div key={i} className="flex flex-wrap items-center gap-1.5">
+      <select aria-label={`递增加仓算法 ${i+1}`} className={field+' min-w-0 flex-1'} disabled={!d.enabled} value={row.choice}
+       onChange={e=>{const choice=e.target.value;patch({increaseMetrics:growth.map((item,j)=>j===i?{choice}:item)});}}>
+       {!choices.some(choice=>choice.key===row.choice)&&<option value={row.choice}>{row.saved?.label??row.choice}</option>}
+       {choices.map(choice=><option key={choice.key} value={choice.key}>{choice.key===DEFAULT_INCREASE_METRIC?'状态 S · avg₂':choice.label}</option>)}
+      </select>
+      {timeControls(row,`递增加仓算法 ${i+1}`,!d.enabled,time=>patch({increaseMetrics:growth.map((item,j)=>j===i?{...item,time}:item)}),row.saved?.snapshot,row.saved?.metric)}
+      <button type="button" disabled={!d.enabled} aria-label={`删除递增加仓算法 ${i+1}`} className="shrink-0 px-1 text-muted-foreground hover:text-destructive disabled:opacity-40"
+       onClick={()=>patch({increaseMetrics:growth.filter((_,j)=>j!==i)})}>删除</button>
+     </div>)}
+     <button type="button" disabled={!d.enabled||!defaultGrowth} className="text-primary disabled:opacity-40"
+      onClick={()=>{if(defaultGrowth)patch({increaseMetrics:[...growth,{choice:defaultGrowth.key}]});}}>＋ 添加递增条件</button>
+    </div>
+   </div>
+   </details>
+  </InspectionPanel>
 
   </> : <>
   <Part title="卖出" role={`第 ${index+1} 次加仓成交后生效`} testId="addition-sell" info={<div className="space-y-2">

@@ -1,4 +1,4 @@
-import {createContext,useContext,type ComponentProps} from 'react';
+import {createContext,useContext,type ReactNode,type ComponentProps} from 'react';
 import {createPortal} from 'react-dom';
 import {NewAdditionSections} from './NewAdditionSections';
 import {AfterMirrorRules,PeriodRules} from './NewWithdrawalRules';
@@ -70,17 +70,18 @@ function PlanFields({renderHolding,...props}:ComponentProps<typeof FishQualitySe
     <div ref={setSlot}/>
   </>;
 }
-function HoldingMonitorEditor({ ready, plan, draft, setDraft, save, error, allDirty, count, displayName=plan.label, hideSave = false }: {
-  ready: boolean; plan: QualityGroup; draft: MonitorDraft; setDraft: (draft: MonitorDraft) => void;
+function HoldingMonitorEditor({ firstEntry, ready, plan, draft, setDraft, save, error, allDirty, count, displayName=plan.label, hideSave = false }: {
+  firstEntry?: ReactNode; ready: boolean; plan: QualityGroup; draft: MonitorDraft; setDraft: (draft: MonitorDraft) => void;
   save: () => void; error: string; allDirty: boolean; count: number; displayName?:string; hideSave?: boolean;
 }) {
   const inspection=useContext(Inspection);
+  const inspectionRound=useState(0);
   const update=(vetoes:MonitorDraft['vetoes'])=>setDraft({...draft,vetoes});
   const updateStages=(vetoStages:VetoStagesDraft)=>setDraft({...draft,vetoStages});
   return <div className="space-y-3" data-testid="quality-monitor-editor" data-plan-id={plan.id}>
     <p className="text-xs font-medium">当前方案 · {displayName}</p>
     {inspection ? (
-    <NewAdditionSections inspection positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>
+    <NewAdditionSections inspection inspectionRound={inspectionRound} firstEntry={firstEntry} positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>
     ) : <>
     <section className="space-y-3 rounded-lg border border-border p-3" aria-label="通用撤出条件">
       <h4 className="text-xs font-medium">全程终止条件</h4>
@@ -246,7 +247,8 @@ function parseChangedMonitorDraft(plan: QualityGroup, draft: MonitorDraft, defin
 
 type RouterDraftHandle = { build: () => import('@/lib/fish/qualityPlanRouter').QualityPlanRouter };
 /** Keep both branch forms mounted so raw edits survive tab switches and are saved atomically. */
-function EditableQualityRouter({ plan, ready, controller, onDirtyChange }: {
+function EditableQualityRouter({ plan, ready, controller, onDirtyChange, firstEntry }: {
+  firstEntry?: ReactNode;
   plan: QualityGroup; ready: boolean; controller: { current: RouterDraftHandle | null }; onDirtyChange: (id: string, dirty: boolean) => void;
 }) {
   const imageCapture=useSettingsImageCapture();
@@ -300,7 +302,7 @@ function EditableQualityRouter({ plan, ready, controller, onDirtyChange }: {
         <PlanFields plans={branchPlans[key]} ready={ready} embedded onSave={() => {}} extraDirty={monitorDirty}
           onDirtyChange={branchDirtyCallbacks[key]}
           prepare={plans => monitorDirty ? plans.map(p => ({ ...p, ...parseChangedMonitorDraft(original, drafts[key], definitions) })) : plans}
-          renderHolding={view => { views.current[key] = view; return <HoldingMonitorEditor ready={ready} plan={view.plans[0]} displayName={view.displayName(view.plans[0])} draft={drafts[key]}
+          renderHolding={view => { views.current[key] = view; return <HoldingMonitorEditor firstEntry={firstEntry} ready={ready} plan={view.plans[0]} displayName={view.displayName(view.plans[0])} draft={drafts[key]}
             setDraft={draft => setDrafts(old => ({ ...old, [key]: draft }))} save={() => {}} error="" allDirty={false} count={1} hideSave/>; }}/>
       </div>;
     })}
@@ -357,6 +359,16 @@ export default function NewHoldingSettings({plans,saveDraft}:{
     return {...plan,firstEntryVetoes:firstEntryVetoes.length?firstEntryVetoes:undefined};
   });
   const [inspection,setInspection]=useState(false);
+  const firstEntry = (plan: QualityGroup) => {
+    if(!inspection || isLegacyQualityPlan(plan)) return null;
+    const rows = entryDrafts[plan.id] ?? indicatorVetoDrafts(plan.firstEntryVetoes) ?? [];
+    return <details className="space-y-2 border-t border-border/60 pt-2 text-xs">
+      <summary className="cursor-pointer font-medium">首仓一票否决 · 仅首仓，不参与加仓</summary>
+      <p className="text-muted-foreground">只在首次开仓前检查。切换加仓轮次不改变此处设置。</p>
+      <FishIndicatorEntryVetoFields definitions={definitions} enabled rows={rows}
+        onChange={next=>setEntryDrafts(current=>({...current,[plan.id]:next}))}/>
+    </details>;
+  };
   return <Inspection.Provider value={inspection}>
     <div role="group" aria-label="新版持仓监测通道" className="mb-4 flex gap-5 border-b border-border">
       {['消防通道','安检通道'].map((name,i)=><button type="button" key={name} aria-pressed={inspection===(i===1)}
@@ -383,23 +395,14 @@ export default function NewHoldingSettings({plans,saveDraft}:{
         return <button type="button" role="tab" key={p.id} data-plan-id={p.id} aria-selected={active?.id===p.id} onClick={()=>choosePlan(p.id)} className={`inline-flex min-h-6 items-center gap-1 rounded px-2 py-1 ${active?.id===p.id?'bg-background font-medium shadow-sm':'text-muted-foreground hover:text-foreground'}`}><span className="text-muted-foreground">{i+1}.</span>{planName(p)}<span title="当前填写中已启用的监测条件数" className="rounded bg-primary/15 px-1 text-[9px] tabular-nums text-primary">{n} 项条件</span></button>;
       })}</div>}
       {!inspection && !active && <><Heading title="镜像之前撤出预案" index="02"/><Heading title="镜像之后撤出预案" index="03"/></>}
-      {inspection && active && !isLegacyQualityPlan(active) && (
-    <section aria-label="拒绝开仓" className="mb-3 space-y-2 rounded-md border border-border/60 p-3">
-      <div className="flex items-center gap-1"><h4 className="text-xs font-medium">拒绝开仓 · 首仓一票否决</h4>
-        <FishSettingsHelp label="首仓一票否决说明"><p>首仓前检查最近已收盘的指标值，任一启用条件命中即跳过该信号。</p></FishSettingsHelp>
-      </div>
-      <FishIndicatorEntryVetoFields definitions={definitions} enabled
-        rows={entryDrafts[active.id]??indicatorVetoDrafts(active.firstEntryVetoes)??[]}
-        onChange={rows=>setEntryDrafts(current=>({...current,[active.id]:rows}))}/>
-    </section>
-      )}
+      {inspection && !active && <><Heading title="否决" index="01"/><Heading title="位置" index="02"/></>}
       {!inspection && active && !isLegacyQualityPlan(active) && <div className="mb-3">
         <FishQualityPositionManagement
           draft={positions[active.id] ?? positionManagementDraft(active.positionManagement ?? qualityPositionSize(active))}
           onChange={draft => setPositions(current => ({ ...current, [active.id]: draft }))}/>
       </div>}
       {view.plans.filter(p=>p.router&&(imageCapture||active?.id===p.id||visitedPlans.has(p.id))).map(p=><div key={p.id+':'+JSON.stringify(p.router)} hidden={active?.id!==p.id} data-settings-image-include="">
-        <EditableQualityRouter plan={p} ready controller={controllers.current[p.id]??(controllers.current[p.id]={current:null})} onDirtyChange={setRouterDirtyFlag}/>
+        <EditableQualityRouter firstEntry={firstEntry(p)} plan={p} ready controller={controllers.current[p.id]??(controllers.current[p.id]={current:null})} onDirtyChange={setRouterDirtyFlag}/>
       </div>)}
       {active&&isLegacyQualityPlan(active)?<div className="space-y-3" data-testid="quality-monitor-legacy" data-plan-id={active.id}>
         <p className="text-xs font-medium">持仓监测 · {planName(active)}</p>
@@ -412,9 +415,9 @@ export default function NewHoldingSettings({plans,saveDraft}:{
           <SettingsImageButton/>
           <button type="button" onClick={()=>view.save()} className="h-7 rounded-md border border-primary/30 px-2.5 text-[11px] text-primary disabled:opacity-40">保存新版草稿</button>
         </div>
-      </div>:active?<HoldingMonitorEditor key={active.id} ready plan={active} displayName={planName(active)} draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}
+      </div>:active?<HoldingMonitorEditor firstEntry={firstEntry(active)} key={active.id} ready plan={active} displayName={planName(active)} draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}
         allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))} count={view.plans.length} error={view.error} save={()=>view.save()}/>:<p className="pb-3 text-[11px] text-muted-foreground">请在消防通道新增方案，再设置条件。<SettingsImageButton className="ml-2"/></p>}
-      {imageCapture&&<div hidden data-settings-image-include="">{view.plans.filter(p=>p.id!==active?.id&&!p.router).map(p=><div key={p.id}><h3>持仓监测 · {planName(p)}</h3>{isLegacyQualityPlan(p)?<FishQualityMonitorSettingsView plan={p} holdingOnly/>:<HoldingMonitorEditor ready={false} plan={p} displayName={planName(p)} draft={forPlan(p)} setDraft={()=>{}} save={()=>{}} error="" allDirty={false} count={view.plans.length} hideSave/>}</div>)}</div>}
+      {imageCapture&&<div hidden data-settings-image-include="">{view.plans.filter(p=>p.id!==active?.id&&!p.router).map(p=><div key={p.id}><h3>持仓监测 · {planName(p)}</h3>{isLegacyQualityPlan(p)?<FishQualityMonitorSettingsView plan={p} holdingOnly/>:<HoldingMonitorEditor firstEntry={firstEntry(p)} ready={false} plan={p} displayName={planName(p)} draft={forPlan(p)} setDraft={()=>{}} save={()=>{}} error="" allDirty={false} count={view.plans.length} hideSave/>}</div>)}</div>}
     </>;
   }}/>
   </Inspection.Provider>;
