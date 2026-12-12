@@ -19,4 +19,10 @@ describe('watchdog mail feedback',()=>{
     expect(accepted).toContain('实际送达未核验');
     expect(accepted).toContain('fixture-123');
   });
+  it('names the server relay channel and no longer reports a missing key once the relay is in place',()=>{
+    const lines=watchdogMailLines({...empty,transport:'relay',lastTransport:null});
+    expect(lines).toEqual(['报警邮件通道 · 本站服务器代发','报警邮件 · 暂无发送尝试或回执']);
+    expect(watchdogMailLines({...empty,transport:'direct'}).join()).not.toContain('代发');
+    expect(watchdogMailLines({...empty,transport:'relay',state:'failed',error:'本站中转 503：服务器未配置 RESEND_API_KEY'}).join()).toContain('本站中转 503');
+  });
 });

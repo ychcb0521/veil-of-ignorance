@@ -26,6 +26,14 @@
 
 没有模拟持仓时不报网页失联。两套看门狗恢复后都会再发一封「已恢复」，同一账号各自两封邮件至少间隔 5 分钟，每天各自最多 40 封。
 
+## 发信通道（2026-12-12 起，watchdog-mail-relay-v1）
+
+- Vault 里同时有 `resend_api_key` 和有效的 `watchdog_mail_from`：照旧由 Supabase 直接调 Resend（direct）。
+- 缺任何一项：改由本站服务器代发（relay）。数据库为每封信生成一次性令牌，POST 到 `https://www.veilofignorance.tech/api/watchdog-mail`；本站用令牌调 `watchdog_mail_claim_v1` 领取这封信（5 分钟内、只能领一次），再用 Vercel 上已配好的 `RESEND_API_KEY`、`MAIL_FROM` 发出。**不需要再往 Supabase 存 Resend 密钥。**
+- 回执 `watchdog_mail_status_v1`：`transport` 为当前通道，`directConfigProblem` 是直发缺什么（仅供参考），`configProblem` 在有中转后为 null；失败时 `error` 形如 `本站中转 503：…` 或 `Resend 403`。
+- 不发信也能核对：`GET https://www.veilofignorance.tech/api/watchdog-mail` 返回 `{"ready":true}` 表示本站发信配置齐全。
+- 中转地址可在 Vault 用 `watchdog_relay_url` 覆盖（一般不需要）。
+
 ## 一次性安装（用户本人操作，约 5 分钟）
 
 1. **Resend**：已按「本站服务器发信」设置过 Resend 的，直接复用那个域名和 Key（也可另建一个只有发送权限的 Key）；没设置过的，在 resend.com 注册，验证发信域名 `veilofignorance.tech`（按它给的 DNS 记录添加），创建一个只有「发送」权限的 API Key。
