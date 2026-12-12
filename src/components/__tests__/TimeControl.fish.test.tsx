@@ -33,7 +33,7 @@ vi.mock('@/lib/journalApi', () => ({ listAllCampaigns: vi.fn(async () => []) }))
 vi.mock('@/components/journal/PreTradeSnapshotDialog', () => ({ PreTradeSnapshotDialog: () => null }));
 vi.mock('@/lib/signalJumpDiagnostics', async original => ({ ...await original<typeof import('@/lib/signalJumpDiagnostics')>(), preflightSignalJumpIssues: vi.fn(async () => new Map()) }));
 const SIGNAL: TradeSignal = { id: 'fish-AAAUSDT-123', symbol: 'AAAUSDT', timeMs: 123, timeLabel: '2026-10-19 08:00:00', fallbackZone: '', fish: { average: 0.35, cbi2: 0.4, startAverage: 0.31, previousAverage: 0.29, threshold: 0.3, cutoffMs: 123 } };
-function control(jump = vi.fn(async () => ({ ok: true as const }))) {
+function control(jump: React.ComponentProps<typeof TimeControl>['onJumpToSignal'] = vi.fn(async () => ({ ok: true as const }))) {
   return <TimeControl status="paused" currentSimulatedTime={123} speed={1} onStart={() => {}} onPause={() => {}} onResume={() => {}} onStop={() => {}} onSetSpeed={() => {}} onJumpToSignal={jump} />;
 }
 beforeEach(() => {
@@ -130,6 +130,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     saveFishAuto({mode:'manual',hours:64,lastRunAt:Date.now()});render(control());
     const toggle=screen.getByRole('button',{name:/^渔/});fireEvent.click(toggle);
     fireEvent.click(screen.getByRole('button',{name:'捕捞设置'}));
+    fireEvent.click(screen.getByText('其他', {selector:'summary'}));
     expect(screen.getByRole('radio',{name:'自动'})).toHaveAttribute('aria-checked','true');
     expect(screen.getByLabelText('自动捕捞间隔')).toHaveValue(60);
     fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'0.123'}});
@@ -324,6 +325,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     // 【用户要求】2026-10-21 市场、邮件提醒和复原收进捕捞设置，顶栏不直接显示
     for(const name of ['捕捞范围','查单个币','邮件提醒','复原'])expect(screen.queryByRole('button',{name})).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'捕捞设置'}));
+    fireEvent.click(screen.getByText('其他', {selector:'summary'}));
     expect(screen.getByRole('checkbox',{name:'币安'})).toBeChecked();
     for(const name of ['OKX','Bitget','Gate']){expect(screen.getByRole('checkbox',{name})).not.toBeChecked();fireEvent.click(screen.getByRole('checkbox',{name}));}
     for(const name of ['Bybit','KuCoin 合约','MEXC 合约'])expect(screen.queryByRole('checkbox',{name})).not.toBeInTheDocument();
@@ -353,7 +355,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
   });
 
   it('【用户要求】2026-10-19 渔界面只显示命中与进度：进度旁不再有明细入口；整次扫描失败时仍写出报错',async()=>{
-    const venue=(status:any,extra={})=>({...initialFishProgress(),status,total:10,done:10,...extra});
+    const venue=(status:ReturnType<typeof initialFishProgress>['status'],extra={})=>({...initialFishProgress(),status,total:10,done:10,...extra});
     mocks.scan.mockImplementation(async o=>{const p={...initialFishProgress(),status:'complete' as const,cutoffMs:123,total:10,done:10,counts:{...initialFishProgress().counts,hit:3},venues:{binance:venue('complete',{counts:{...initialFishProgress().counts,hit:3}}),okx:venue('skipped',{total:0,done:0,skippedReason:'历史成交只保留约 90 天'})}};o.onProgress(p);return p;});
     render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));
     fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
@@ -369,6 +371,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
 
 it('默认只币安、不选美股；其他交易所与美股仅明确勾选后传入扫描',async()=>{
  render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));fireEvent.click(screen.getByRole('button',{name:'捕捞设置'}));
+ fireEvent.click(screen.getByText('其他', {selector:'summary'}));
  expect(screen.getByRole('checkbox',{name:'币安'})).toBeChecked();
  for(const name of ['OKX','Bitget','Gate','美股'])expect(screen.getByRole('checkbox',{name})).not.toBeChecked();
  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(1));
@@ -388,6 +391,7 @@ it('自动模式下打开时间框是「现在」（不恢复以前输过的）�
  saveFishAuto({mode:'auto',hours:1,lastRunAt:Date.now()});
  render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));
  fireEvent.click(screen.getByRole('button',{name:'捕捞设置'}));
+ fireEvent.click(screen.getByText('其他', {selector:'summary'}));
  const time=()=>screen.getByLabelText('捕捞时间（UTC+8）') as HTMLInputElement;
  expect(time().value).toBe('');expect(time()).toHaveAttribute('autocomplete','off');
  fireEvent.change(time(),{target:{value:'2026-10-18 12:34:56'}});expect(time().value).toBe('2026-10-18 12:34:56');
@@ -399,6 +403,7 @@ it('即使上次手动模式也恢复自动和现在',()=>{
  render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));
  expect((screen.getByLabelText('捕捞时间（UTC+8）') as HTMLInputElement).value).toBe('');
  fireEvent.click(screen.getByRole('button',{name:'捕捞设置'}));
+ fireEvent.click(screen.getByText('其他', {selector:'summary'}));
  expect(screen.getByRole('radio',{name:'自动'})).toHaveAttribute('aria-checked','true');
 });
 
@@ -460,7 +465,7 @@ it.each([true, false])('鱼质量的信号库标的可点击定位盘面；跳�
   await seedWorkspace([library]);
   let finish!: (result: { ok: true } | { ok: false; reason: string }) => void;
   const jump = vi.fn(() => new Promise<{ ok: true } | { ok: false; reason: string }>(resolve => { finish = resolve; }));
-  render(control(jump as any));
+  render(control(jump));
   fireEvent.click(screen.getByRole('button', { name: /^渔/ }));
   const quality = () => within(screen.getByTestId('fish-quality'));
   expect(quality().queryByRole('button', {name:'查看 LIBUSDT 盘面'})).toBeNull();
@@ -493,7 +498,7 @@ it('allows another imported row to take over a pending chart jump and keeps the 
   await seedWorkspace(library.slice(0,2));
   const pending: Array<(value:{ok:true})=>void> = [];
   const jump=vi.fn(() => new Promise<{ok:true}>(resolve=>pending.push(resolve)));
-  render(control(jump as any));
+  render(control(jump));
   const toggle=screen.getByRole('button',{name:/^渔/});
   fireEvent.click(toggle);
   fireEvent.click(screen.getByRole('button',{name:'载入研究工作区'}));

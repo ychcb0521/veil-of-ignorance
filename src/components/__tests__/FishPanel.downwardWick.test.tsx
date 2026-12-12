@@ -58,13 +58,46 @@ beforeEach(()=>{
   saveFishPreference('cbi2',{statistic:'结果',direction:'>',threshold:'.3',constraints:[]});
 });
 
-async function openSettings() {
+async function openSettings(razor = true) {
   const capture = screen.getByRole('button', { name: '捕捞' });
   if (capture.getAttribute('aria-expanded') === 'false') fireEvent.click(capture);
   const toggle = screen.getByRole('button', { name: '捕捞设置' });
   if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
-  return within(await screen.findByRole('region', { name: '捕捞设置' }));
+  const settings = within(await screen.findByRole('region', { name: '捕捞设置' }));
+  if (razor) fireEvent.click(settings.getByRole('button', { name: '奥卡姆剃刀' }));
+  return settings;
 }
+
+it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他独立折叠', async () => {
+  render(<FishPanel {...props}/>);
+  const settings = await openSettings(false);
+  const compass = settings.getByRole('button', {name:'趋势指南针', pressed:true});
+  const razor = settings.getByRole('button', {name:'奥卡姆剃刀', pressed:false});
+  const algorithms = settings.getByTestId('fish-algorithms');
+  const filters = ['指标排除', '币种黑名单', '成交额门槛', '插针过滤'].map(title => settings.getByText(title, {selector:'summary'}));
+  const other = settings.getByText('其他', {selector:'summary'});
+  expect(compass).toHaveTextContent('领航员');
+  expect(razor).toHaveTextContent('安检员');
+  expect(algorithms).toBeVisible();
+  for (const filter of filters) expect(filter).not.toBeVisible();
+  expect(other.closest('details')).not.toHaveAttribute('open');
+  expect(settings.getByText('来源市场')).not.toBeVisible();
+  fireEvent.click(razor);
+  expect(algorithms).not.toBeVisible();
+  for (const filter of filters) expect(filter).toBeVisible();
+  fireEvent.click(filters[3]);
+  fireEvent.change(settings.getByLabelText('回看时长'), {target:{value:'17'}});
+  fireEvent.click(other);
+  expect(settings.getByText('来源市场')).toBeVisible();
+  fireEvent.click(compass);
+  expect(settings.getByText('来源市场')).toBeVisible();
+  expect(settings.getByLabelText('回看时长')).not.toBeVisible();
+  expect(readFishDownwardWick().hours).toBe(48);
+  fireEvent.click(razor);
+  expect(settings.getByLabelText('回看时长')).toBeVisible();
+  expect(settings.getByLabelText('回看时长')).toHaveValue(17);
+  expect(start).not.toHaveBeenCalled();
+});
 
 it('saves only submitted settings and gives manual and automatic scans the same custom rule', async () => {
   const view = render(<FishPanel {...props}/>);
@@ -103,6 +136,7 @@ it('has one settings save and validates all edited sections before applying any 
   const view = render(<FishPanel {...props}/>);
   const settings = await openSettings();
   fireEvent.click(settings.getByText('币种黑名单'));
+  fireEvent.click(settings.getByText('其他', {selector:'summary'}));
   fireEvent.click(settings.getByText('默认展开'));
   const opening = settings.getByLabelText('进入「渔」时默认展开捕捞') as HTMLInputElement;
   const expanded = !opening.checked;
@@ -125,13 +159,16 @@ it('has one settings save and validates all edited sections before applying any 
   expect(wick.closest('details')).not.toHaveAttribute('open');
   expect(turnover.closest('details')).not.toHaveAttribute('open');
   fireEvent.change(settings.getByLabelText('黑名单币种'), {target:{value:'bad?'}});
+  fireEvent.click(settings.getByRole('button', {name:'趋势指南针'}));
   const save = settings.getByRole('button',{name:'保存捕捞设置'});
   expect(settings.getAllByRole('button',{name:/保存/})).toEqual([save]);
   fireEvent.click(save);
   expect(await settings.findByRole('alert')).toHaveTextContent('无效币种');
+  expect(settings.getByRole('button', {name:'奥卡姆剃刀', pressed:true})).toBeVisible();
   expect(readCaptureTurnoverSettings().floors[0].min).toBe(1_000_000);
   expect(readFishDownwardWick().atrMultiple).toBe(3);
   fireEvent.change(settings.getByLabelText('黑名单币种'), {target:{value:'ETH'}});
+  fireEvent.click(settings.getByRole('button', {name:'趋势指南针'}));
   fireEvent.click(save);
   await waitFor(() => expect(readFishDownwardWick().atrMultiple).toBe(4.5));
   await waitFor(() => expect(save).toBeEnabled());
@@ -139,6 +176,7 @@ it('has one settings save and validates all edited sections before applying any 
   render(<FishPanel {...props}/>);
   const restored = await openSettings();
   fireEvent.click(restored.getByText('币种黑名单'));
+  fireEvent.click(restored.getByText('其他', {selector:'summary'}));
   fireEvent.click(restored.getByText('默认展开'));
   expect((restored.getByLabelText('进入「渔」时默认展开捕捞') as HTMLInputElement).checked).toBe(expanded);
   expect(restored.getByLabelText('黑名单币种')).toHaveValue('ETH');

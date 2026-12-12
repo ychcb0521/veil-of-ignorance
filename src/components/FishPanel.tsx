@@ -31,7 +31,7 @@ import {readFishPreference,saveFishPreference,withFishDefaultThreshold,type Fish
 import { fishRuleText } from '@/lib/fishRule';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUDITED_EXCHANGES, EXCHANGE_NAMES, type FishExchange } from '@/lib/fish/exchanges';
-import { Activity, ChevronDown, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
+import { Activity, ChevronDown, ChevronRight, CircleHelp, Clock3, Compass, ListChecks, ListFilter, Play, Plus, Settings, Square } from 'lucide-react';
 import { fishInfoTrigger, fishRail, fishSectionHeading, fishSubHeading } from './FishSection';
 import { FishQualityInfo } from './FishQualityModule';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
@@ -106,6 +106,11 @@ export {FISH_DEFAULT_ALGORITHMS};
 const cleanPreference=(p:FishPreference):FishPreference=>({...p,constraints:[]});
 const OPEN_KEY = 'veil.fish.open';
 const catchingDefaultKey = () => getUserPrefix() + FISH_CAPTURE_OPEN_KEY;
+const captureChannels = [
+  { id: 'compass', name: '趋势指南针', owner: '领航员', icon: Compass },
+  { id: 'razor', name: '奥卡姆剃刀', owner: '安检员', icon: ListFilter },
+] as const;
+type CaptureChannel = typeof captureChannels[number]['id'];
 type FishOpen = { settings: boolean; catching: boolean; cabin: boolean; algorithms: boolean };
 function readCatchingDefault() {
   try {
@@ -117,8 +122,8 @@ function readCatchingDefault() {
 function readOpen(): FishOpen {
   const pick = (v: unknown, fallback: boolean) => typeof v === 'boolean' ? v : fallback;
   const catching = readCatchingDefault();
-  try { const v = JSON.parse(sessionStorage.getItem(OPEN_KEY) ?? '{}'); return { settings: v.settings === true, catching: pick(v.catching, catching), cabin: pick(v.cabin, FISH_PANEL_DEFAULTS.cabin), algorithms: pick(v.algorithms, FISH_PANEL_DEFAULTS.secondary) }; }
-  catch { return { settings: false, catching, cabin: FISH_PANEL_DEFAULTS.cabin, algorithms: FISH_PANEL_DEFAULTS.secondary }; }
+  try { const v = JSON.parse(sessionStorage.getItem(OPEN_KEY) ?? '{}'); return { settings: v.settings === true, catching: pick(v.catching, catching), cabin: pick(v.cabin, FISH_PANEL_DEFAULTS.cabin), algorithms: pick(v.algorithms, true) }; }
+  catch { return { settings: false, catching, cabin: FISH_PANEL_DEFAULTS.cabin, algorithms: true }; }
 }
 const coverageUnits = (hours: number) => hours < 1 ? 60 : 1;
 const coverageText = (hours: number) => coverageUnits(hours) === 60 ? fishIntervalMinutes(hours) + ' 分钟' : hours + ' 小时';
@@ -126,6 +131,8 @@ const STATUS: Record<FishProgress['status'], string> = { running: '捕捞中', c
 
 export function FishPanel(p: FishPanelProps) {
   const [error,setError]=useState(''),defs=useFishFeatures();
+  const [channel, setChannel] = useState<CaptureChannel>('compass');
+  const otherSettings = useRef<HTMLDetailsElement>(null);
   const [open, setOpenState] = useState(readOpen);
   const setOpen = (patch: Partial<FishOpen>) => setOpenState(o => {
     const next = { ...o, ...patch };
@@ -291,19 +298,29 @@ export function FishPanel(p: FishPanelProps) {
     setSavingParameters(true);
     setSaveError('');
     setSavedNotice(null);
+    let checkingFilters = false;
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      if (multiple.error) throw new Error(multiple.error);
-      if (!p.selection.exchanges.length) throw new Error('请至少选择一家交易所');
+      if (multiple.error) {
+        setChannel('compass');
+        setOpen({ algorithms: true });
+        throw new Error(multiple.error);
+      }
+      if (!p.selection.exchanges.length) {
+        if (otherSettings.current) otherSettings.current.open = true;
+        throw new Error('请至少选择一家交易所');
+      }
       const profile = parameterDraft();
       if (profile.auto) {
         profile.captureScheduleRevision = crypto.randomUUID();
       }
+      checkingFilters = true;
       const wick = fields.wick && parseWickDraft(fields.wick);
       const nextTurnover = fields.turnover && validateFishTurnoverSettings(fields.turnover);
       const exclusions = fields.exclusions && validateCaptureExclusions(parseIndicatorVetoRows(fields.exclusions));
       if (exclusions) rememberSubmittedExclusions(owner, exclusions);
       const saveBlacklist = blacklistEditor.current?.prepareSave();
+      checkingFilters = false;
       if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
       const saveProfile = userId && prepareAccountSave(profile);
       const runSave = async () => {
@@ -341,8 +358,10 @@ export function FishPanel(p: FishPanelProps) {
       const stamp = formatUTC8(Date.now()).slice(11, 19);
       setSavedNotice({ owner, text: userId ? `已保存并同步 · ${stamp}` : `已保存到本机 · ${stamp}` });
       toast.success(userId ? '捕捞设置已同步到账号' : '捕捞设置已保存到本机');
-    } catch (cause) { setSaveError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { clearTimeout(saveTimer); setSavingParameters(false); }
+    } catch (cause) {
+      if (checkingFilters) setChannel('razor');
+      setSaveError(cause instanceof Error ? cause.message : String(cause));
+    } finally { clearTimeout(saveTimer); setSavingParameters(false); }
   };
 
   const suggestionCompiled=useMemo(()=>{try{const definition=captureCardDefinition(firstCard,listedDef);if(!definition)return null;return compileFishPreference(definition,pref,pref.threshold.trim()?Number(pref.threshold):0);}catch{return null;}},[firstCard,listedDef,pref]);
@@ -569,11 +588,19 @@ export function FishPanel(p: FishPanelProps) {
     <section id="fish-capture-settings" aria-label="捕捞设置" hidden={!open.settings}
       className="w-full min-w-0 max-w-6xl space-y-3 rounded-lg border border-border/60 bg-background p-3 text-[11px] sm:p-4">
       <fieldset disabled={savingParameters} className="min-w-0 space-y-3">
-      {userId && <label className="flex items-center gap-2 font-medium">
-        <input type="checkbox" checked={captureDevice.enabled} onChange={e=>captureDevice.setEnabled(e.target.checked)}/>
-        开启本机捕捞
-      </label>}
-      {p.quality?.automaticScreening?.deviceStatus && <p role="status">{p.quality.automaticScreening.deviceStatus}</p>}
+      <div role="group" aria-label="捕捞设置通道" className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-1">
+        {captureChannels.map(({ id, name, owner: role, icon: Icon }) => (
+          <button key={id} type="button" aria-pressed={channel === id} aria-controls={`fish-capture-${id}`}
+            onClick={() => setChannel(id)}
+            className={`flex min-h-9 flex-wrap items-center justify-center gap-x-1.5 rounded-md px-2 py-1 transition-colors ${channel === id
+              ? 'bg-background font-medium text-foreground shadow-sm'
+              : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'}`}>
+            <Icon aria-hidden className="h-3.5 w-3.5"/>
+            <span className="text-xs">{name}</span>
+            <span aria-hidden className="text-[10.5px] font-normal text-muted-foreground">{role}</span>
+          </button>
+        ))}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={savingParameters} onClick={() => void saveParameters()} className="h-7 rounded-md bg-primary px-3 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
           {savingParameters ? '保存中…' : '保存捕捞设置'}
@@ -584,97 +611,115 @@ export function FishPanel(p: FishPanelProps) {
         {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
           snapshot={captureTemplate} apply={applyCaptureTemplate}/>}
       </div>
-      <div className={`grid gap-3 ${auto ? 'sm:grid-cols-2' : ''}`}>
-        <fieldset className="min-w-0 rounded-md border border-border/60 px-3 pb-3">
-          <legend className="px-1 font-medium">来源市场</legend>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
-            {AUDITED_EXCHANGES.map(exchange => <label key={exchange} className="flex items-center gap-1.5">
-              <FishCheck disabled={running} checked={exchanges.includes(exchange)} onChange={event => p.onSelectionChange({
-                ...p.selection, exchanges: AUDITED_EXCHANGES.filter(id => id === exchange ? event.target.checked : exchanges.includes(id)),
-              })}/>
-              {EXCHANGE_NAMES[exchange]}
-            </label>)}
-            <label className="flex items-center gap-1.5">
-              <FishCheck disabled={running} checked={includeUsStocks} onChange={event => p.onSelectionChange({ ...p.selection, includeUsStocks: event.target.checked })}/>美股
-            </label>
-            <label className="flex items-center gap-1.5">
-              <FishCheck disabled={running} checked={includeDuplicates} onChange={event => p.onSelectionChange({ ...p.selection, includeDuplicates: event.target.checked })}/>含重复币
-            </label>
-          </div>
-        </fieldset>
-        {auto && <fieldset className="min-w-0 rounded-md border border-border/60 px-3 pb-3">
-          <legend className="px-1 font-medium">模式与频率</legend>
-          <div className="flex flex-wrap items-center gap-2">
-            <div role="radiogroup" aria-label="捕捞模式" className="inline-flex h-7 shrink-0 items-center rounded-md bg-muted/70 p-0.5">
-              {(['manual', 'auto'] as const).map(mode => <button key={mode} type="button" role="radio" aria-checked={auto.mode === mode}
-                onClick={() => saveSchedule(mode, auto.hours)}
-                className={`h-6 rounded px-2.5 transition-colors ${auto.mode === mode ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-                {mode === 'manual' ? '手动' : '自动'}
-              </button>)}
-            </div>
-            {auto.mode === 'auto' && <span className="relative shrink-0">
-              <label className="inline-flex h-7 items-center gap-1 rounded-md bg-muted/50 px-2">每
-                <input aria-label="自动捕捞间隔" type="number" min="0.5" max="3840" step="any"
-                  className="w-16 bg-transparent text-center tabular-nums" value={intervalDraft ?? fishIntervalMinutes(auto.hours)}
-                  onChange={event => setIntervalDraft(event.target.value)}
-                  onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
-                  onBlur={() => {
-                    if (intervalDraft === null) return;
-                    try { saveSchedule(auto.mode, parseFishIntervalMinutes(intervalDraft)); setIntervalDraft(null); }
-                    catch (cause) { setError(cause instanceof Error ? cause.message : '扫描间隔无效'); }
-                  }}/>分钟</label>
-            </span>}
-            {auto.mode === 'auto' && auto.hours <= 5/60 && <span className="text-[10.5px] text-muted-foreground">按已收盘 K 线捕捞，忙时顺延</span>}
-            {lookback.followsInterval
-              ? <span className="text-[10.5px] text-muted-foreground">自动捕捞覆盖时间随频率</span>
-              : <button type="button" onClick={() => void updateLookback(FISH_DEFAULT_LOOKBACK_HOURS, true)}
-                  className="rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40">覆盖时间跟随频率</button>}
-          </div>
-        </fieldset>}
-      </div>
-      <section className="space-y-1.5" data-testid="fish-algorithm-section">
-      <div className="flex min-w-0 items-center gap-2"><button type="button" aria-expanded={open.algorithms} aria-controls="fish-algorithms-content" onClick={()=>setOpen({algorithms:!open.algorithms})} className={fishSubHeading}><ListChecks aria-hidden className="h-3 w-3 text-muted-foreground"/><span>算法</span><ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open.algorithms?'rotate-180':''}`}/></button>
-      {!open.algorithms&&<span className="min-w-0 truncate text-[10.5px] text-muted-foreground" title={ruleText}>{enabledCardNumbers.length} 个启用{enabledCardNumbers.length>1?` · ${combination==='or'?'并集':'交集'}`:''}</span>}</div>
-      <div id="fish-algorithms-content" hidden={!open.algorithms} className="space-y-1.5">
-      <div className="min-w-0 overflow-hidden rounded-lg border border-border/60" data-testid="fish-algorithms">
-      <div className="divide-y divide-border/50">
-      <FishAlgorithmCard card={firstCard} defs={defs} index={1} locked={running} canDelete={extraCards.length>0} onRecalculate={()=>void calculateSuggestion('manual')} recalculateDisabled={running||!p.onSuggest||!suggestionCompiled||!!suggestionCompiled.unavailable} recalculating={suggestionProgress?.status==='running'&&suggestionRun.current?.target==='first'} footer={<>
-      {suggestion&&<span className="text-[10px] text-muted-foreground" data-testid="fish-suggestion" title={fishSuggestionTitle(suggestion)}>{suggestion.samples.p25===null?'信号库暂无有效建议':`信号库建议 ${Number(suggestion.samples.p25.toPrecision(6))} ~ ${Number(suggestion.samples.p75!.toPrecision(6))}`}（{suggestion.samples.n} / {suggestionStale?suggestion.samples.attempted:library.length} 条）{suggestionStale?(autoSuggesting?' · 更新中':' · 已过期'):''}</span>}
-      {!suggestion&&suggestionProgress?.status==='running'&&suggestionRun.current?.target==='first'&&suggestionProgress&&<span className="text-[10px] text-muted-foreground/70" data-testid="fish-suggestion-auto">信号库建议计算中 {suggestionProgress.done} / {suggestionProgress.total||library.length}</span>}
-      </>}
-      onChange={next=>{setFirstEnabled(next.enabled);if(next.frozen===firstFrozen&&next.featureId===selected&&next.pref.direction!==pref.direction&&!fishRangeFields(next.pref.threshold)&&!fishRangeFields(pref.threshold)){changeDirection(next.pref.direction);return;}setSelected(next.featureId);setFirstFrozen(next.frozen);setPref(cleanPreference(next.pref));if(!next.frozen)saveFishPreference(next.featureId,cleanPreference(next.pref));setError('');p.onInputsChange({...p.inputs,threshold:next.pref.threshold});}}
-      onDelete={()=>replaceCards(extraCards)}/>
-      {extraCards.map((card,i)=><FishAlgorithmCard key={card.id} card={card} defs={defs} index={i+2} locked={running} onRecalculate={()=>{const target=extraSuggest[i];if(target)void calculateSuggestion('manual',{id:target.id,plan:target.plan});}} recalculateDisabled={running||!p.onSuggest||!extraSuggest[i]} recalculating={suggestionProgress?.status==='running'&&suggestionRun.current?.target===card.id} suggestion={extraSuggest[i]?.cached??null} queued={!!extraSuggest[i]?.queued} librarySize={library.length} computing={suggestionProgress?.status==='running'&&suggestionRun.current?.target===card.id&&suggestionProgress?`${suggestionProgress.done} / ${suggestionProgress.total||library.length}`:''} onChange={next=>setExtraCards(cs=>cs.map(c=>c.id===next.id?next:c))} onDelete={()=>setExtraCards(cs=>cs.filter(c=>c.id!==card.id))}/>)}
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 bg-muted/20 px-2 py-1.5">
-      <button type="button" aria-label="+ 算法" title={`添加一个算法（最多 ${FISH_MAX_ALGORITHMS} 个）`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={running||extraCards.length>=FISH_MAX_ALGORITHMS-1} onClick={()=>setExtraCards(cs=>cs.length>=FISH_MAX_ALGORITHMS-1?cs:[...cs,{...structuredClone(firstCard),id:crypto.randomUUID(),enabled:true}])}><Plus aria-hidden className="h-3 w-3"/>算法</button>
-      {extraCards.length>0&&<div role="radiogroup" aria-label="多重算法合并方式" className="inline-flex h-6 shrink-0 items-center rounded-md bg-muted/70 p-0.5 text-[10.5px]">
-      {([['and','交集','每个算法都命中才留下'],['or','并集','任一算法命中即留下']] as const).map(([value,text,hint])=><button key={value} type="button" role="radio" aria-checked={combination===value} title={hint} disabled={running&&!(scanning&&p.onLiveCombination)} onClick={()=>{if(value===combination)return;setCombination(value);if(scanning)p.onLiveCombination?.(value);}} className={`h-5 rounded px-2 transition-colors disabled:opacity-50 ${combination===value?'bg-background font-medium text-foreground shadow-sm':'text-muted-foreground hover:text-foreground'}`}>{text}</button>)}
-      </div>}
-      <Popover><PopoverTrigger asChild><button type="button" aria-label="组合说明" title="组合说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-[11px] leading-relaxed" aria-label="组合说明"><p className="font-medium">{combination==='or'?'并集：任一算法命中即留下':'交集：每个算法都命中才留下'}</p><p className="break-words text-muted-foreground" data-testid="fish-rule">{ruleText}</p></PopoverContent></Popover>
-      </div>
-      </div>
-      {staleRound&&!running&&<p className="text-[10.5px] text-muted-foreground" data-testid="fish-stale-round">{staleText}</p>}
-      </div>
-      </section>
-      <FishCaptureSettingsSection title="插针过滤">
-        <div className="mt-2">
-          <FishWickSettings draft={fields.wick ?? wickDraftFrom(downwardWick)} locked={running} onChange={wick => editFields({wick})}/>
+      {p.quality?.automaticScreening?.deviceStatus && <p role="status">{p.quality.automaticScreening.deviceStatus}</p>}
+      {/* 两边共用一次保存，切换时保留输入草稿和黑名单编辑器。 */}
+      <div id="fish-capture-compass" hidden={channel !== 'compass'}>
+        <section className="space-y-1.5" data-testid="fish-algorithm-section">
+        <div className="flex min-w-0 items-center gap-2"><button type="button" aria-expanded={open.algorithms} aria-controls="fish-algorithms-content" onClick={()=>setOpen({algorithms:!open.algorithms})} className={fishSubHeading}><ListChecks aria-hidden className="h-3 w-3 text-muted-foreground"/><span>算法</span><ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open.algorithms?'rotate-180':''}`}/></button>
+        {!open.algorithms&&<span className="min-w-0 truncate text-[10.5px] text-muted-foreground" title={ruleText}>{enabledCardNumbers.length} 个启用{enabledCardNumbers.length>1?` · ${combination==='or'?'并集':'交集'}`:''}</span>}</div>
+        <div id="fish-algorithms-content" hidden={!open.algorithms} className="space-y-1.5">
+        <div className="min-w-0 overflow-hidden rounded-lg border border-border/60" data-testid="fish-algorithms">
+        <div className="divide-y divide-border/50">
+        <FishAlgorithmCard card={firstCard} defs={defs} index={1} locked={running} canDelete={extraCards.length>0} onRecalculate={()=>void calculateSuggestion('manual')} recalculateDisabled={running||!p.onSuggest||!suggestionCompiled||!!suggestionCompiled.unavailable} recalculating={suggestionProgress?.status==='running'&&suggestionRun.current?.target==='first'} footer={<>
+        {suggestion&&<span className="text-[10px] text-muted-foreground" data-testid="fish-suggestion" title={fishSuggestionTitle(suggestion)}>{suggestion.samples.p25===null?'信号库暂无有效建议':`信号库建议 ${Number(suggestion.samples.p25.toPrecision(6))} ~ ${Number(suggestion.samples.p75!.toPrecision(6))}`}（{suggestion.samples.n} / {suggestionStale?suggestion.samples.attempted:library.length} 条）{suggestionStale?(autoSuggesting?' · 更新中':' · 已过期'):''}</span>}
+        {!suggestion&&suggestionProgress?.status==='running'&&suggestionRun.current?.target==='first'&&suggestionProgress&&<span className="text-[10px] text-muted-foreground/70" data-testid="fish-suggestion-auto">信号库建议计算中 {suggestionProgress.done} / {suggestionProgress.total||library.length}</span>}
+        </>}
+        onChange={next=>{setFirstEnabled(next.enabled);if(next.frozen===firstFrozen&&next.featureId===selected&&next.pref.direction!==pref.direction&&!fishRangeFields(next.pref.threshold)&&!fishRangeFields(pref.threshold)){changeDirection(next.pref.direction);return;}setSelected(next.featureId);setFirstFrozen(next.frozen);setPref(cleanPreference(next.pref));if(!next.frozen)saveFishPreference(next.featureId,cleanPreference(next.pref));setError('');p.onInputsChange({...p.inputs,threshold:next.pref.threshold});}}
+        onDelete={()=>replaceCards(extraCards)}/>
+        {extraCards.map((card,i)=><FishAlgorithmCard key={card.id} card={card} defs={defs} index={i+2} locked={running} onRecalculate={()=>{const target=extraSuggest[i];if(target)void calculateSuggestion('manual',{id:target.id,plan:target.plan});}} recalculateDisabled={running||!p.onSuggest||!extraSuggest[i]} recalculating={suggestionProgress?.status==='running'&&suggestionRun.current?.target===card.id} suggestion={extraSuggest[i]?.cached??null} queued={!!extraSuggest[i]?.queued} librarySize={library.length} computing={suggestionProgress?.status==='running'&&suggestionRun.current?.target===card.id&&suggestionProgress?`${suggestionProgress.done} / ${suggestionProgress.total||library.length}`:''} onChange={next=>setExtraCards(cs=>cs.map(c=>c.id===next.id?next:c))} onDelete={()=>setExtraCards(cs=>cs.filter(c=>c.id!==card.id))}/>)}
         </div>
-      </FishCaptureSettingsSection>
-      <FishCaptureSettingsSection title="成交额门槛" hint="USDT">
-        <fieldset disabled={running} aria-label="成交额门槛（USDT）" className="mt-2 min-w-0">
-          <FishTurnoverSettingsFields value={fields.turnover ?? turnover} onChange={turnover => editFields({turnover})}/>
-        </fieldset>
-      </FishCaptureSettingsSection>
-      <FishCaptureExclusions key={draftScope} visible={open.settings} draft={fields.exclusions} onDraft={exclusions => editFields({exclusions})} owner={userId} locked={savingParameters}/>
-      <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
-      <FishCaptureSettingsSection title="默认展开">
-        <div className="pt-2"><FishCaptureOpenSettings value={opening?.owner === owner ? opening.value : readCatchingDefault()} onChange={value => setOpening({owner,value})}/></div>
-      </FishCaptureSettingsSection>
-      {p.notify && <FishCaptureSettingsSection title="邮件提醒">
-        <div className="pt-2"><FishNotifySettings notify={p.notify} algorithms={emailAlgorithms}/></div>
-      </FishCaptureSettingsSection>}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 bg-muted/20 px-2 py-1.5">
+        <button type="button" aria-label="+ 算法" title={`添加一个算法（最多 ${FISH_MAX_ALGORITHMS} 个）`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={running||extraCards.length>=FISH_MAX_ALGORITHMS-1} onClick={()=>setExtraCards(cs=>cs.length>=FISH_MAX_ALGORITHMS-1?cs:[...cs,{...structuredClone(firstCard),id:crypto.randomUUID(),enabled:true}])}><Plus aria-hidden className="h-3 w-3"/>算法</button>
+        {extraCards.length>0&&<div role="radiogroup" aria-label="多重算法合并方式" className="inline-flex h-6 shrink-0 items-center rounded-md bg-muted/70 p-0.5 text-[10.5px]">
+        {([['and','交集','每个算法都命中才留下'],['or','并集','任一算法命中即留下']] as const).map(([value,text,hint])=><button key={value} type="button" role="radio" aria-checked={combination===value} title={hint} disabled={running&&!(scanning&&p.onLiveCombination)} onClick={()=>{if(value===combination)return;setCombination(value);if(scanning)p.onLiveCombination?.(value);}} className={`h-5 rounded px-2 transition-colors disabled:opacity-50 ${combination===value?'bg-background font-medium text-foreground shadow-sm':'text-muted-foreground hover:text-foreground'}`}>{text}</button>)}
+        </div>}
+        <Popover><PopoverTrigger asChild><button type="button" aria-label="组合说明" title="组合说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-[11px] leading-relaxed" aria-label="组合说明"><p className="font-medium">{combination==='or'?'并集：任一算法命中即留下':'交集：每个算法都命中才留下'}</p><p className="break-words text-muted-foreground" data-testid="fish-rule">{ruleText}</p></PopoverContent></Popover>
+        </div>
+        </div>
+        {staleRound&&!running&&<p className="text-[10.5px] text-muted-foreground" data-testid="fish-stale-round">{staleText}</p>}
+        </div>
+        </section>
+      </div>
+      <div id="fish-capture-razor" hidden={channel !== 'razor'} className="space-y-3">
+        <FishCaptureExclusions key={draftScope} visible={open.settings} draft={fields.exclusions} onDraft={exclusions => editFields({exclusions})} owner={userId} locked={savingParameters}/>
+        <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
+        <FishCaptureSettingsSection title="成交额门槛" hint="USDT">
+          <fieldset disabled={running} aria-label="成交额门槛（USDT）" className="mt-2 min-w-0">
+            <FishTurnoverSettingsFields value={fields.turnover ?? turnover} onChange={turnover => editFields({turnover})}/>
+          </fieldset>
+        </FishCaptureSettingsSection>
+        <FishCaptureSettingsSection title="插针过滤">
+          <div className="mt-2">
+            <FishWickSettings draft={fields.wick ?? wickDraftFrom(downwardWick)} locked={running} onChange={wick => editFields({wick})}/>
+          </div>
+        </FishCaptureSettingsSection>
+      </div>
+      <details ref={otherSettings} className="group/other min-w-0 rounded-md border border-border/60 p-3">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium [&::-webkit-details-marker]:hidden">
+          <ChevronRight aria-hidden className="h-3 w-3 text-muted-foreground group-open/other:rotate-90"/>
+          其他
+        </summary>
+        <div className="mt-3 space-y-3">
+          {userId && <label className="flex items-center gap-2 font-medium">
+            <input type="checkbox" checked={captureDevice.enabled} onChange={e=>captureDevice.setEnabled(e.target.checked)}/>
+            开启本机捕捞
+          </label>}
+          <div className={`grid gap-3 ${auto ? 'sm:grid-cols-2' : ''}`}>
+            <fieldset className="min-w-0 rounded-md border border-border/60 px-3 pb-3">
+              <legend className="px-1 font-medium">来源市场</legend>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
+                {AUDITED_EXCHANGES.map(exchange => <label key={exchange} className="flex items-center gap-1.5">
+                  <FishCheck disabled={running} checked={exchanges.includes(exchange)} onChange={event => p.onSelectionChange({
+                    ...p.selection, exchanges: AUDITED_EXCHANGES.filter(id => id === exchange ? event.target.checked : exchanges.includes(id)),
+                  })}/>
+                  {EXCHANGE_NAMES[exchange]}
+                </label>)}
+                <label className="flex items-center gap-1.5">
+                  <FishCheck disabled={running} checked={includeUsStocks} onChange={event => p.onSelectionChange({ ...p.selection, includeUsStocks: event.target.checked })}/>美股
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <FishCheck disabled={running} checked={includeDuplicates} onChange={event => p.onSelectionChange({ ...p.selection, includeDuplicates: event.target.checked })}/>含重复币
+                </label>
+              </div>
+            </fieldset>
+            {auto && <fieldset className="min-w-0 rounded-md border border-border/60 px-3 pb-3">
+              <legend className="px-1 font-medium">模式与频率</legend>
+              <div className="flex flex-wrap items-center gap-2">
+                <div role="radiogroup" aria-label="捕捞模式" className="inline-flex h-7 shrink-0 items-center rounded-md bg-muted/70 p-0.5">
+                  {(['manual', 'auto'] as const).map(mode => <button key={mode} type="button" role="radio" aria-checked={auto.mode === mode}
+                    onClick={() => saveSchedule(mode, auto.hours)}
+                    className={`h-6 rounded px-2.5 transition-colors ${auto.mode === mode ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+                    {mode === 'manual' ? '手动' : '自动'}
+                  </button>)}
+                </div>
+                {auto.mode === 'auto' && <span className="relative shrink-0">
+                  <label className="inline-flex h-7 items-center gap-1 rounded-md bg-muted/50 px-2">每
+                    <input aria-label="自动捕捞间隔" type="number" min="0.5" max="3840" step="any"
+                      className="w-16 bg-transparent text-center tabular-nums" value={intervalDraft ?? fishIntervalMinutes(auto.hours)}
+                      onChange={event => setIntervalDraft(event.target.value)}
+                      onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+                      onBlur={() => {
+                        if (intervalDraft === null) return;
+                        try { saveSchedule(auto.mode, parseFishIntervalMinutes(intervalDraft)); setIntervalDraft(null); }
+                        catch (cause) { setError(cause instanceof Error ? cause.message : '扫描间隔无效'); }
+                      }}/>分钟</label>
+                </span>}
+                {auto.mode === 'auto' && auto.hours <= 5/60 && <span className="text-[10.5px] text-muted-foreground">按已收盘 K 线捕捞，忙时顺延</span>}
+                {lookback.followsInterval
+                  ? <span className="text-[10.5px] text-muted-foreground">自动捕捞覆盖时间随频率</span>
+                  : <button type="button" onClick={() => void updateLookback(FISH_DEFAULT_LOOKBACK_HOURS, true)}
+                      className="rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40">覆盖时间跟随频率</button>}
+              </div>
+            </fieldset>}
+          </div>
+          <FishCaptureSettingsSection title="默认展开">
+            <div className="pt-2"><FishCaptureOpenSettings value={opening?.owner === owner ? opening.value : readCatchingDefault()} onChange={value => setOpening({owner,value})}/></div>
+          </FishCaptureSettingsSection>
+          {p.notify && <FishCaptureSettingsSection title="邮件提醒">
+            <div className="pt-2"><FishNotifySettings notify={p.notify} algorithms={emailAlgorithms}/></div>
+          </FishCaptureSettingsSection>}
+        </div>
+      </details>
       </fieldset>
     </section>
     {!!x?.exclusionDetails?.length && <details className="px-3 text-[11px]">

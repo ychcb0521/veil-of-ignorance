@@ -21,11 +21,13 @@ const panel=(extra:object={})=><FishPanel defaultAlgorithms={FISH_DEFAULT_ALGORI
 const features=()=>[1,2,3,4,5,6].flatMap(i=>{const el=screen.queryByLabelText(i===1?'捕捞算法':`算法 ${i} 特征值`,{selector:'select'});return el?[(el as HTMLSelectElement).selectedOptions[0]?.dataset.featureId]:[];});
 beforeEach(()=>{localStorage.clear();sessionStorage.setItem('veil.fish.open', JSON.stringify({ settings: true }));start.mockClear();defs.list=fishFeatureDefinitions([CBI2_DEF,CBI_DEF,CBA_DEF,DRIFT_SPEED_Z_DEF,CDA_DEF,BSS_DEF,STATE_DEF]);});
 async function editCaptureExclusion() {
+  fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
   fireEvent.click(screen.getByText('指标排除', {selector:'summary'}));
   const add = await screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   const adx = Array.from(add.options).find(option => option.value.startsWith('adx-v1:'))!;
   fireEvent.change(add, {target:{value:adx.value}});
   fireEvent.change(screen.getByLabelText('算法否决 1 阈值'), {target:{value:'30'}});
+  fireEvent.click(screen.getByRole('button', {name:'趋势指南针'}));
 }
 const expectedExclusion = {enabled:true, indicator:{threshold:30,snapshot:{featureId:'adx-v1'}}};
 
@@ -246,6 +248,7 @@ it('邮件来源展示实际捕捞序列与已保存的额外来源，打开或�
  const source={key:JSON.stringify(['drift-speed-z','avg_a_2']),label:'DSP·a·avg₂'};
  const notify={config:{enabled:false,emails:[],serviceId:'',templateId:'',publicKey:'',sourceAlgorithms:[source],sourceCombination:'or' as const},status:null,sending:false,update:vi.fn(),send:vi.fn(),test:vi.fn()};
  render(panel({notify}));
+ fireEvent.click(screen.getByText('其他', {selector:'summary'}));
  fireEvent.click(screen.getByText('邮件提醒', { selector: 'summary' }));
  fireEvent.click(screen.getByText(/来源算法 ·/));
  expect(screen.getByRole('checkbox',{name:'邮件来源：DSP·a·avg₂'})).toBeChecked();
@@ -294,6 +297,7 @@ it('keeps edited exclusion values available to retry when the account has not ac
   const push = vi.spyOn(sync,'pushSimStateImmediately').mockImplementation(async (_owner,key) => online || key !== 'fish-capture-exclusions.v1');
   try {
     const first = render(panel());
+    fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
     fireEvent.click(screen.getByText('指标排除', {selector:'summary'}));
     const add = await screen.findByLabelText('添加算法否决');
     for (const [i, [choice, direction, threshold]] of [
@@ -313,6 +317,7 @@ it('keeps edited exclusion values available to retry when the account has not ac
     // A reload can hydrate the previous cloud settings before the retry.
     localStorage.setItem(getUserPrefix()+'fish-capture-exclusions.v1','[]');
     render(panel());
+    fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
     const exclusions = screen.getByText('指标排除', {selector:'summary'});
     expect(exclusions).toHaveTextContent('已选 3 项 · 未保存');
     fireEvent.click(exclusions);
