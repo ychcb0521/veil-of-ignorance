@@ -1,11 +1,13 @@
+import {createContext,useContext,type ComponentProps} from 'react';
+import {createPortal} from 'react-dom';
+import {NewAdditionSections} from './NewAdditionSections';
+import {AfterMirrorRules,PeriodRules} from './NewWithdrawalRules';
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { isSelectedL0, L0_DBL5, L0_DRAWDOWN } from '@/lib/fish/qualityVeto';
 import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
 import { LIVE_ADDITION_V2 } from '@/lib/fish/usdtLiveAddition';
 import { isLiveEntryVersion, LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, LIVE_ENTRY_V5 } from '@/lib/fish/usdtLiveEntryV2';
 import {additionExitKeys,additionExitForRound,buildRoundExits} from '@/lib/fish/qualityAddition';
-import {FishQualityHardStopStagesEditor} from './FishQualityHardStopStagesEditor';
-import {FishQualityStopOverview,stopOverviewInputFromDraft} from './FishQualityStopOverview';
 import {FishHoldingImpulse1115Settings} from './FishHoldingImpulse1115Settings';
 import {validateHoldingImpulse1115Rule,type HoldingImpulse1115Rule} from '@/lib/fish/holdingImpulse1115Classification';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -20,11 +22,9 @@ import { validateQualitySellStages } from '@/lib/fish/qualitySellStages';
 import type { VetoStagesDraft } from './FishQualityVetoStagesEditor';
 import { validateQualityVetoStages } from '@/lib/fish/qualityVetoStages';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
-import { FishQualityAdditionEditor, additionDraft, parseAdditionDraft, parseAdditionSellStages } from './FishQualityAdditionEditor';
+import { additionDraft, parseAdditionDraft, parseAdditionSellStages } from './FishQualityAdditionEditor';
 import { FishQualityMirrorEditor, mirrorDraft, parseMirrorDraft } from './FishQualityMirrorEditor';
 import { defaultQualityMirror, validateQualityMirror } from '@/lib/fish/qualityMirror';
-import { FishQualityHoldingVetoEditor } from './FishQualityHoldingVetoEditor';
-import { FishQualityInfo } from './FishQualityModule';
 import { type QualityGroup } from '@/lib/fish/quality';
 import { holdingVetoDraft, planHoldingVetoDraft, parseHoldingVetoDraft } from '@/lib/fish/qualityFilters';
 import { FishIndicatorEntryVetoFields } from './FishIndicatorEntryVetoFields';
@@ -33,7 +33,6 @@ import { FishQualityPositionManagement, positionManagementDraft, parsePositionMa
 import { qualityPositionSize } from '@/lib/fish/qualityPositionManagement';
 
 const field = 'h-7 min-w-0 rounded-md border border-transparent bg-muted/50 px-2 text-[11px] outline-none hover:bg-muted focus-visible:border-ring/60';
-const button = 'inline-flex h-7 items-center gap-1 rounded-md px-2 text-[10.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40';
 
 /**
  * 【用户要求】2026-10-27「持仓监测中也需要一个条件设置」「持仓一票否决卖出其实隶属于持仓监测」：
@@ -50,12 +49,44 @@ function parseMonitorDraft(draft: MonitorDraft, definitions: Parameters<typeof p
   const staged={vetoStages,vetoStageMode:draft.vetoStages.mode,vetoPeakBasis:draft.vetoStages.peakBasis};validateQualityVetoStages({...staged,addition});
   validateQualitySellStages({sellStages,addition});validateQualityMirror(mirrorTakeProfit); return { payoffRiskVersion:draft.payoffRiskVersion, nativeStopVersion:draft.nativeStopVersion, liveAdditionVersion:draft.liveAdditionVersion, liveEntryVersion:draft.liveEntryVersion, holdingVetoes, mirrorTakeProfit, addition, sellStages,...staged,impulse1115Classification:draft.impulse1115Classification };
 }
+const Inspection = createContext(false);
+
+function Heading({title,index}:{title:string;index:string}) {
+  return <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold">
+    <span aria-hidden="true" className="rounded bg-primary/10 px-2 py-1 text-[11px] tabular-nums text-primary">{index}</span>
+    {title}
+  </h3>;
+}
+
+// Keep the algorithm form mounted with its unsaved inputs while showing the other channel.
+function PlanFields({renderHolding,...props}:ComponentProps<typeof FishQualitySellPlansEditor>) {
+  const inspection=useContext(Inspection);
+  const [slot,setSlot]=useState<HTMLDivElement|null>(null);
+  return <>
+    <section hidden={inspection} aria-label={props.embedded ? undefined : "通用撤出预案"} className="mb-3">
+      {!props.embedded && <Heading index="01" title="通用撤出预案"/>}
+      <FishQualitySellPlansEditor {...props} renderHolding={view=>slot && createPortal(renderHolding!(view),slot)}/>
+    </section>
+    <div ref={setSlot}/>
+  </>;
+}
 function HoldingMonitorEditor({ ready, plan, draft, setDraft, save, error, allDirty, count, displayName=plan.label, hideSave = false }: {
   ready: boolean; plan: QualityGroup; draft: MonitorDraft; setDraft: (draft: MonitorDraft) => void;
   save: () => void; error: string; allDirty: boolean; count: number; displayName?:string; hideSave?: boolean;
 }) {
+  const inspection=useContext(Inspection);
+  const update=(vetoes:MonitorDraft['vetoes'])=>setDraft({...draft,vetoes});
+  const updateStages=(vetoStages:VetoStagesDraft)=>setDraft({...draft,vetoStages});
   return <div className="space-y-3" data-testid="quality-monitor-editor" data-plan-id={plan.id}>
-    <div className="flex items-center gap-1.5"><p className="text-xs font-medium">持仓监测 · {displayName}</p><FishQualityInfo label="持仓监测说明"><p>买入之后依次是：① 组合算法（上方卡片）→ ② 镜像平衡减仓 → ③ 加仓细节 → ④ 硬性终止。各项分别保存在对应方案中；切换方案保留本次填写，保存时一起保存。</p></FishQualityInfo></div>
+    <p className="text-xs font-medium">当前方案 · {displayName}</p>
+    {inspection ? (
+    <NewAdditionSections inspection positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>
+    ) : <>
+    <section className="space-y-3 rounded-lg border border-border p-3" aria-label="通用撤出条件">
+      <h4 className="text-xs font-medium">全程终止条件</h4>
+      <PeriodRules scope="general" label="通用 " rows={draft.vetoes} update={update}/>
+      <details className="space-y-2 border-t border-border/60 pt-2 text-xs">
+        <summary className="cursor-pointer font-medium">镜像减仓与实盘附加设置 <span className="text-muted-foreground">· 镜像{draft.mirror.enabled?'已启用':'未启用'}</span></summary>
     <FishQualityMirrorEditor draft={draft.mirror} setDraft={mirror => setDraft({...draft,mirror})} additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/>
     <section className="space-y-2 rounded-lg border border-border/60 p-3">
       <div className="flex flex-wrap items-center gap-1">
@@ -126,11 +157,25 @@ function HoldingMonitorEditor({ ready, plan, draft, setDraft, save, error, allDi
           : '沿用原口径：首次捕到至入选确认须在 120 秒内，否则只进模拟盘，实盘不开首仓。'}</p></FishSettingsHelp>
       </div>
     </section>
-    <FishQualityAdditionEditor positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})} initialVetoes={draft.vetoes}/>
-    <section className="space-y-2 rounded-lg border border-destructive/20 bg-destructive/[0.02] p-3" data-testid="quality-hard-stop"><div className="flex items-center gap-1.5"><h4 className="text-xs font-medium">④ 硬性终止</h4><span className="text-[10px] text-muted-foreground">任一条件触发即清仓</span><FishQualityInfo label="硬性终止说明"><p>与「加仓细节 · 卖出」并列：硬性终止的任一启用条件、或某次加仓的卖出条件，任何一个先达标，都立即卖出全部仓位（含各次加仓买入的部分），不等普通卖出算法。某次加仓后另加或收紧的否决条件，在「③ 加仓细节 · 卖出」里按次设置。</p></FishQualityInfo></div>
-      <FishQualityHardStopStagesEditor draft={draft.vetoes} setDraft={vetoes => setDraft({...draft,vetoes})}/>
+      </details>
+      <details className="space-y-2 border-t border-border/60 pt-2 text-xs">
+        <summary className="cursor-pointer font-medium">加仓后的通用卖出设置</summary>
+        <NewAdditionSections inspection={false} stickyRounds draft={draft.addition}
+          setDraft={addition=>setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={updateStages}/>
+      </details>
     </section>
-    <FishQualityStopOverview plan={stopOverviewInputFromDraft(plan,draft)}/>
+    <section className="rounded-lg border border-border p-3" aria-label="镜像之前撤出预案">
+      <Heading index="02" title="镜像之前撤出预案"/>
+      <p className="mb-2 text-xs text-muted-foreground">从首仓成交到镜像减仓成交前。未发生镜像减仓时，继续使用本段条件。</p>
+      <PeriodRules scope="before" label="镜像前 " rows={draft.vetoes} update={update}/>
+    </section>
+    <section className="rounded-lg border border-border p-3" aria-label="镜像之后撤出预案">
+      <Heading index="03" title="镜像之后撤出预案"/>
+      <AfterMirrorRules rows={draft.vetoes} update={update} stages={draft.vetoStages}
+        updateStages={updateStages} enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}
+        mirrorEnabled={draft.mirror.enabled}/>
+    </section>
+    </>}
     {!hideSave && <div className="sticky bottom-0 -mx-4 flex flex-wrap justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5"><SettingsImageButton/><button type="button" disabled={!ready} onClick={save} className="h-7 rounded-md bg-primary px-2.5 text-[11px] text-primary-foreground disabled:opacity-40">{allDirty ? `保存全部 ${count} 套新版草稿` : `保存新版草稿到「${displayName}」`}</button></div>}
     {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
   </div>;
@@ -205,6 +250,7 @@ function EditableQualityRouter({ plan, ready, controller, onDirtyChange }: {
   plan: QualityGroup; ready: boolean; controller: { current: RouterDraftHandle | null }; onDirtyChange: (id: string, dirty: boolean) => void;
 }) {
   const imageCapture=useSettingsImageCapture();
+  const inspection = useContext(Inspection);
   const router = plan.router!, definitions = useFeatureDefinitions();
   const [branch, setBranch] = useState<'structure' | 'attack'>('structure');
   const [visited, setVisited] = useState({ structure: true, attack: false });
@@ -233,7 +279,7 @@ function EditableQualityRouter({ plan, ready, controller, onDirtyChange }: {
   } };
   return <section className="space-y-3 rounded border border-primary/25 bg-primary/5 p-3 text-[11px]" data-testid="quality-router-editor">
     <p className="font-medium">条件分支 · 编辑工作副本</p>
-    {isRaceRouter(router) ? <div className="flex flex-wrap items-center gap-2">每一次加仓前都分流：结构分支与进攻分支这一次的加仓规则同时等候，先满足者成交（同一分钟先结构）。进攻分支各次的状态 S 门槛不低于
+    {inspection && (isRaceRouter(router) ? <div className="flex flex-wrap items-center gap-2">每一次加仓前都分流：结构分支与进攻分支这一次的加仓规则同时等候，先满足者成交（同一分钟先结构）。进攻分支各次的状态 S 门槛不低于
       <input aria-label="分支状态 S 门槛" type="number" step="any" min="0" max="1" value={threshold} onChange={e => setThreshold(e.target.value)} className={field + ' w-20'}/>
       ；进攻分支从第
       <input aria-label="进攻分支从第几次加仓起参与" type="number" step="1" min="1" max="100" value={attackFrom} onChange={e => setAttackFrom(e.target.value)} className={field + ' w-16'}/>
@@ -241,17 +287,17 @@ function EditableQualityRouter({ plan, ready, controller, onDirtyChange }: {
     </div> : <label className="flex flex-wrap items-center gap-2">第{routerOrdinal(router)}次结构加仓时，此前已收盘状态 S 大于
       <input aria-label="分支状态 S 门槛" type="number" step="any" min="0" max="1" value={threshold} onChange={e => setThreshold(e.target.value)} className={field + ' w-20'}/>
       则从第{routerNextOrdinal(router)}次起使用进攻分支，否则保持结构分支。只选择一次。
-    </label>}
+    </label>)}
     <p className="text-muted-foreground">{isRaceRouter(router)
-      ? '这是独立工作副本，修改后可保存、运行，再存为新模板。初始卖出、镜像、止损、加仓通用设置、卖出切换和否决阶段为公共设置；修改一边后，保存时同步到另一边。两个分支各次加仓条件分别修改，进攻分支的轮数不多于结构分支。'
-      : `这是独立工作副本，修改后可保存、运行，再存为新模板。初始卖出、镜像、止损、加仓通用设置和${routerPrefixText(router)}加仓为公共设置；修改一边后，保存时同步到另一边。第${routerNextOrdinal(router)}次及之后的加仓、卖出切换和否决阶段可分别修改。`}</p>
+      ? '初始卖出、镜像、止损、加仓通用设置、卖出切换和否决阶段为公共设置；修改一边后，保存时同步到另一边。两个分支各次加仓条件分别修改，进攻分支的轮数不多于结构分支。'
+      : `初始卖出、镜像、止损、加仓通用设置和${routerPrefixText(router)}加仓为公共设置；修改一边后，保存时同步到另一边。第${routerNextOrdinal(router)}次及之后的加仓、卖出切换和否决阶段可分别修改。`}</p>
     <div role="tablist" aria-label="编辑条件分支" className="flex gap-2">{(['structure', 'attack'] as const).map(key => <button type="button" role="tab" aria-selected={branch === key} key={key} onClick={() => { setBranch(key); setVisited(old => ({ ...old, [key]: true })); }} className={`rounded px-2 py-1 ${branch === key ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}>{key === 'structure' ? '结构分支' : '进攻分支'}</button>)}</div>
     {(['structure', 'attack'] as const).map(key => {
       if (!visited[key] && !imageCapture) return null;
       const original = router[key], monitorDirty = JSON.stringify(drafts[key]) !== JSON.stringify(monitorDraftOf(original));
       return <div key={key} hidden={branch !== key} data-settings-image-include="" data-testid={`router-branch-${key}`}>
         {imageCapture&&<h3 hidden data-settings-image-include="">{key==='structure'?'结构分支':'进攻分支'}</h3>}
-        <FishQualitySellPlansEditor plans={branchPlans[key]} ready={ready} embedded onSave={() => {}} extraDirty={monitorDirty}
+        <PlanFields plans={branchPlans[key]} ready={ready} embedded onSave={() => {}} extraDirty={monitorDirty}
           onDirtyChange={branchDirtyCallbacks[key]}
           prepare={plans => monitorDirty ? plans.map(p => ({ ...p, ...parseChangedMonitorDraft(original, drafts[key], definitions) })) : plans}
           renderHolding={view => { views.current[key] = view; return <HoldingMonitorEditor ready={ready} plan={view.plans[0]} displayName={view.displayName(view.plans[0])} draft={drafts[key]}
@@ -310,7 +356,14 @@ export default function NewHoldingSettings({plans,saveDraft}:{
     const firstEntryVetoes=parseIndicatorVetoRows(draft);
     return {...plan,firstEntryVetoes:firstEntryVetoes.length?firstEntryVetoes:undefined};
   });
-  return <FishQualitySellPlansEditor plans={plans} ready onSave={next=>{
+  const [inspection,setInspection]=useState(false);
+  return <Inspection.Provider value={inspection}>
+    <div role="group" aria-label="新版持仓监测通道" className="mb-4 flex gap-5 border-b border-border">
+      {['消防通道','安检通道'].map((name,i)=><button type="button" key={name} aria-pressed={inspection===(i===1)}
+        onClick={()=>setInspection(i===1)}
+        className="border-b-2 border-transparent px-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary">{name}</button>)}
+    </div>
+  <PlanFields plans={plans} ready onSave={next=>{
     saveDraft(next);
     setEntryDrafts({});
     setPositions({});
@@ -320,26 +373,27 @@ export default function NewHoldingSettings({plans,saveDraft}:{
     if (position) setPositions(current => ({ ...current, [copy.id]: { ...position } }));
     if(copy.router){copy.router=structuredClone(controllers.current[source.id]?.current?.build()??copy.router);return;}
     setDrafts(current=>({...current,[copy.id]:{base:monitorBaseKey(copy),draft:structuredClone(forPlan(source))}}));
-  }} extraDirty={extraDirty} prepare={merge} renderPlanEntry={plan=>{
-    if(isLegacyQualityPlan(plan))return null;
-    return <section aria-label="拒绝开仓" className="mb-3 space-y-2 rounded-md border border-border/60 p-3">
-      <div className="flex items-center gap-1"><h4 className="text-xs font-medium">拒绝开仓 · 首仓一票否决</h4>
-        <FishSettingsHelp label="首仓一票否决说明"><p>首仓前检查最近已收盘的指标值，任一启用条件命中即跳过该信号。</p></FishSettingsHelp>
-      </div>
-      <FishIndicatorEntryVetoFields definitions={definitions} enabled
-        rows={entryDrafts[plan.id]??indicatorVetoDrafts(plan.firstEntryVetoes)??[]}
-        onChange={rows=>setEntryDrafts(current=>({...current,[plan.id]:rows}))}/>
-    </section>;
-  }} renderHolding={view=>{
+  }} extraDirty={extraDirty} prepare={merge} renderHolding={view=>{
     const planName=view.displayName;
     const active=view.plans.find(p=>p.id===activeId)??view.plans[0];
     return <>
-      <p className="mb-2 text-[10.5px] text-muted-foreground" data-testid="monitor-plan-draft-count">监测方案 {view.plans.length} 套 · 与上方按编号一一对应{view.dirty?' · 有待保存设置':''}</p>
+      <p className="mb-2 text-[10.5px] text-muted-foreground" data-testid="monitor-plan-draft-count">监测方案 {view.plans.length} 套{view.dirty?' · 有待保存设置':''}</p>
       {view.plans.length>0&&<div role="tablist" aria-label="选择要设置持仓监测的卖出方案" className="mb-3 flex flex-wrap gap-1 rounded-md bg-muted/60 p-1 text-[10.5px]">{view.plans.map((p,i)=>{
         const d=forPlan(p),n=(entryDrafts[p.id]??p.firstEntryVetoes??[]).filter(v=>v.enabled).length+d.vetoes.filter(v=>v.enabled).length+(d.mirror.enabled?1:0)+(d.addition.enabled?1:0)+[d.addition,...d.addition.otherRounds].slice(0,Math.max(1,Number(d.addition.maxRounds)||1)).filter(r=>r.sellSwitch?.enabled).length+(d.vetoStages.enabled?d.vetoStages.stages.length:0);
         return <button type="button" role="tab" key={p.id} data-plan-id={p.id} aria-selected={active?.id===p.id} onClick={()=>choosePlan(p.id)} className={`inline-flex min-h-6 items-center gap-1 rounded px-2 py-1 ${active?.id===p.id?'bg-background font-medium shadow-sm':'text-muted-foreground hover:text-foreground'}`}><span className="text-muted-foreground">{i+1}.</span>{planName(p)}<span title="当前填写中已启用的监测条件数" className="rounded bg-primary/15 px-1 text-[9px] tabular-nums text-primary">{n} 项条件</span></button>;
       })}</div>}
-      {active && !isLegacyQualityPlan(active) && <div className="mb-3">
+      {!inspection && !active && <><Heading title="镜像之前撤出预案" index="02"/><Heading title="镜像之后撤出预案" index="03"/></>}
+      {inspection && active && !isLegacyQualityPlan(active) && (
+    <section aria-label="拒绝开仓" className="mb-3 space-y-2 rounded-md border border-border/60 p-3">
+      <div className="flex items-center gap-1"><h4 className="text-xs font-medium">拒绝开仓 · 首仓一票否决</h4>
+        <FishSettingsHelp label="首仓一票否决说明"><p>首仓前检查最近已收盘的指标值，任一启用条件命中即跳过该信号。</p></FishSettingsHelp>
+      </div>
+      <FishIndicatorEntryVetoFields definitions={definitions} enabled
+        rows={entryDrafts[active.id]??indicatorVetoDrafts(active.firstEntryVetoes)??[]}
+        onChange={rows=>setEntryDrafts(current=>({...current,[active.id]:rows}))}/>
+    </section>
+      )}
+      {!inspection && active && !isLegacyQualityPlan(active) && <div className="mb-3">
         <FishQualityPositionManagement
           draft={positions[active.id] ?? positionManagementDraft(active.positionManagement ?? qualityPositionSize(active))}
           onChange={draft => setPositions(current => ({ ...current, [active.id]: draft }))}/>
@@ -349,7 +403,7 @@ export default function NewHoldingSettings({plans,saveDraft}:{
       </div>)}
       {active&&isLegacyQualityPlan(active)?<div className="space-y-3" data-testid="quality-monitor-legacy" data-plan-id={active.id}>
         <p className="text-xs font-medium">持仓监测 · {planName(active)}</p>
-        <FishQualityMonitorSettingsView plan={active} holdingOnly/>
+        {inspection ? <p className="text-xs">此历史方案只读，请在消防通道转为可编辑副本。</p> : <FishQualityMonitorSettingsView plan={active} holdingOnly/>}
         <div className="sticky bottom-0 -mx-4 flex flex-wrap justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5"><SettingsImageButton/><button type="button" onClick={()=>view.save()} className="h-7 rounded-md bg-primary px-2.5 text-[11px] text-primary-foreground disabled:opacity-40">{`保存全部 ${view.plans.length} 套方案`}</button></div>
         {view.error&&<p role="alert" className="text-[11px] text-destructive">{view.error}</p>}
       </div>:active?.router?<div className="contents" data-testid="quality-monitor-router-settings">
@@ -359,8 +413,9 @@ export default function NewHoldingSettings({plans,saveDraft}:{
           <button type="button" onClick={()=>view.save()} className="h-7 rounded-md border border-primary/30 px-2.5 text-[11px] text-primary disabled:opacity-40">保存新版草稿</button>
         </div>
       </div>:active?<HoldingMonitorEditor key={active.id} ready plan={active} displayName={planName(active)} draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}
-        allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))} count={view.plans.length} error={view.error} save={()=>view.save()}/>:<p className="pb-3 text-[11px] text-muted-foreground">暂无监测方案；新增上方算法后即可设置加仓条件。<SettingsImageButton className="ml-2"/></p>}
+        allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))} count={view.plans.length} error={view.error} save={()=>view.save()}/>:<p className="pb-3 text-[11px] text-muted-foreground">请在消防通道新增方案，再设置条件。<SettingsImageButton className="ml-2"/></p>}
       {imageCapture&&<div hidden data-settings-image-include="">{view.plans.filter(p=>p.id!==active?.id&&!p.router).map(p=><div key={p.id}><h3>持仓监测 · {planName(p)}</h3>{isLegacyQualityPlan(p)?<FishQualityMonitorSettingsView plan={p} holdingOnly/>:<HoldingMonitorEditor ready={false} plan={p} displayName={planName(p)} draft={forPlan(p)} setDraft={()=>{}} save={()=>{}} error="" allDirty={false} count={view.plans.length} hideSave/>}</div>)}</div>}
     </>;
-  }}/>;
+  }}/>
+  </Inspection.Provider>;
 }
