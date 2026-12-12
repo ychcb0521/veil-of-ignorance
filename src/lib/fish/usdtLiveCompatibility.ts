@@ -160,7 +160,23 @@ function additionNeedsMirror(plan: QualityGroup): string | undefined {
  * Assess Binance USDT-M live executor compatibility for a saved holding monitor
  * template without modifying any template parameters, versions, or fingerprints.
  */
-export function assessUsdtLiveCompatibility(plan: QualityGroup): UsdtLiveCompatibility {
+/** 【用户要求】2026-12-12 交易所止损镜像前取限制静态最大回撤（执行端 1095 起，提交 0dab0e5b）。 */
+export const MIRROR_PHASE_LIMITED_STOP_EXECUTOR = 1095;
+export const MIRROR_PHASE_LIMITED_STOP_NOTE = '实盘交易所止损按镜像阶段挂：镜像前取限制静态最大回撤（多条取最紧），镜像有成交（含部分成交）后按镜像后阶段重挂；须本机执行端 1095 及以上，低于 1095 的执行端只按全程有效的静态回撤挂止损，请切换执行端。';
+/** 模板是否用到「镜像阶段限制静态最大回撤 → 交易所止损」：native-stop v3 且有启用的限制静态最大回撤。 */
+export function wantsMirrorPhaseLimitedStop(plan: QualityGroup): boolean {
+  if (!wantsTemplateLineNativeStop(plan)) return false;
+  const branches = plan.router ? [plan.router.structure, plan.router.attack] : [plan];
+  return branches.some(branch => [...branch.holdingVetoes ?? [], ...(branch.vetoStages ?? []).flatMap(stage => stage.conditions)]
+    .some(v => v.enabled && isLimitedStaticDrawdownVeto(v)));
+}
+/** 在役执行端低于 1095 时给出切换提示；版本未知时不提示。 */
+export function mirrorPhaseLimitedStopExecutorWarning(build: number | undefined): string | undefined {
+  return build !== undefined && build < MIRROR_PHASE_LIMITED_STOP_EXECUTOR
+    ? `在役执行端 ${build} 低于 ${MIRROR_PHASE_LIMITED_STOP_EXECUTOR}：镜像前的限制静态最大回撤不会挂到交易所，请切换到新执行端包（由你本人切换）。` : undefined;
+}
+
+export function assessUsdtLiveCompatibility(plan: QualityGroup, executorBuild?: number): UsdtLiveCompatibility {
   const warnings: string[] = [];
   if (plan.engine) {
     return {
@@ -241,6 +257,11 @@ export function assessUsdtLiveCompatibility(plan: QualityGroup): UsdtLiveCompati
     warnings.push('交易所止损取模板卖出线（native-stop-template-lines-v3）须本机执行端更新到支持此项的版本并重启后才生效；旧执行端会按原口径挂止损。');
   if (wantsTightestNativeStop(plan))
     warnings.push('交易所止损取最小损失参照（native-stop-tightest-v2）须本机执行端更新到支持此项的版本并重启后才生效；旧执行端仍按原口径挂止损。');
+  if (wantsMirrorPhaseLimitedStop(plan)) {
+    warnings.push(MIRROR_PHASE_LIMITED_STOP_NOTE);
+    const old = mirrorPhaseLimitedStopExecutorWarning(executorBuild);
+    if (old) warnings.push(old);
+  }
 
   return { canAutoOpen, entryStopKind, additionSupported, additionNote, mirrorMode, liveOpenBlockReason, warnings };
 }

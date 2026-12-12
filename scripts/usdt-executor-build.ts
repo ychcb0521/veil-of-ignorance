@@ -1,1 +1,1 @@
-export const BUILD_STAMP = 'veil-build:2026-12-11-1099';
+export const BUILD_STAMP = 'veil-build:2026-12-12-1116';

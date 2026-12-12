@@ -4,7 +4,9 @@ import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import { accountBreakerSettings, isAccountBreakerTriggered } from '@/lib/fish/executorBreaker';
+import { mirrorPhaseLimitedStopExecutorWarning } from '@/lib/fish/usdtLiveCompatibility';
 import {
+  executorBuildNumber,
   newWatchdogToken,
   readWatchdogCloud,
   registerWatchdog,
@@ -971,6 +973,8 @@ export function LiveExtrasSettings({
                 {cloudError ? '上次读取 · ' : ''}执行端上报 {fmtTime(follow?.watchdog?.lastBeatAt)} · 云端收到 {fmtTime(execCloud?.last_beat_at)} · {execOn?stateText[execCloud!.notified_state]:'等待有效心跳'}
               </p>
             )}
+            {(() => { const warning = mirrorPhaseLimitedStopExecutorWarning(executorBuildNumber(execCloud?.beat?.build));
+              return warning && <p role="alert" data-testid="executor-build-warning" className="text-[10.5px] text-amber-500">{warning}</p>; })()}
             {execCloud?.enabled && mailLines('live').map(line =>
               <p key={line} className="break-all text-[10.5px] text-muted-foreground">{line}</p>
             )}

@@ -10,6 +10,14 @@ export const EXECUTOR_WATCHDOG_VERSION = 'executor-watchdog-v1';
 export interface ExecutorWatchdogCloud {
   enabled: boolean; recipient: string; last_beat_at: string | null; notified_state: 'ok' | 'down' | 'fault';
   notified_detail: string | null; notified_at: string | null; last_mail_error: string | null;
+  /** 执行端最近一次心跳（含 build，如 veil-build:2026-12-11-1068）；旧查询没有此列。 */
+  beat?: { build?: unknown } | null;
+}
+
+/** 从执行端心跳的 build 读出版本号（veil-build:…-1068 → 1068）；读不出返回 undefined。 */
+export function executorBuildNumber(build: unknown): number | undefined {
+  const match = typeof build === 'string' ? /^veil-build:\d{4}-\d{2}-\d{2}-(\d+)$/.exec(build) : null;
+  return match ? Number(match[1]) : undefined;
 }
 export interface ExecutorWatchdogLocal { version: string; configured: boolean; verifyBeat?:boolean; lastBeatAt?: number; lastError?: string }
 export interface ExecutorWatchdogConfig { url: string; key: string; owner: string; token: string }
@@ -26,7 +34,7 @@ export const watchdogEmail = (value: string) => /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\
 
 export async function readWatchdogCloud(owner: string, signal?: AbortSignal): Promise<ExecutorWatchdogCloud | null> {
   const request = supabase.from('executor_watchdog' as never)
-    .select('enabled,recipient,last_beat_at,notified_state,notified_detail,notified_at,last_mail_error').eq('owner', owner);
+    .select('enabled,recipient,last_beat_at,beat,notified_state,notified_detail,notified_at,last_mail_error').eq('owner', owner);
   const { data, error } = await (signal ? request.abortSignal(signal) : request).maybeSingle();
   if (error) throw Error(/executor_watchdog/.test(error.message) && /exist|schema cache/i.test(error.message)
     ? '云端看门狗的数据库部分还没安装' : error.message);
