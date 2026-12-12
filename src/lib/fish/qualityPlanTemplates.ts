@@ -22,6 +22,10 @@ export interface QualityPlanTemplate {
   numberingKind?: QualityTemplateKind;
   /** 旧模板在 2026-11-02 版本保护上线时按当时代码补记版本清单的时间。 */
   versionsBackfilledAt?: number;
+  /** 【用户要求】2026-12-12 正式模板：模板库置顶并标「正式」；旧页面忽略此字段，按普通模板显示。 */
+  formal?: true;
+  /** 正式模板的复制来源（源模板编号、原名、复制时显示名、导出文件 SHA-256）。 */
+  copiedFrom?: import('./qualityFormalTemplate').QualityTemplateCopySource;
 }
 export function qualityTemplateKind(template:QualityPlanTemplate): QualityTemplateKind|undefined {
   const plan=template.plan;
@@ -107,4 +111,20 @@ export function qualityPlanTemplateSummary(plan: QualityGroup): string {
   const addition = plan.addition?.enabled ? `加仓最多 ${plan.addition.maxRounds ?? (plan.addition.repeat === false ? 1 : '多')} 次` : '加仓关';
   const stops = activeHoldingVetoes(plan.holdingVetoes).length;
   return [sell, mirror, addition, `硬性终止 ${stops} 条`].join(' · ');
+}
+
+/** 正式模板在模板库里的分组摘要（逐项对齐显示）；条件分支、筛选、过滤模板沿用一行摘要。 */
+export function qualityPlanTemplateSummaryParts(plan: QualityGroup): {label: string; value: string}[] | undefined {
+  if (plan.staticFilter || plan.preEntryThreeStage || plan.preEntryConditions || plan.router) return;
+  const sell = plan.combo && plan.rule ? `${qualityExitAlgorithmLabel(plan.rule,plan.combo.beforeLabel)} ${qualityExitThresholdText(plan.rule)} → 涨 ${plan.combo.switchPct}% 后 ${qualityExitAlgorithmLabel(plan.combo.after.rule,plan.combo.after.label)} ${qualityExitThresholdText(plan.combo.after.rule)}`
+    : plan.rule ? `${qualityExitAlgorithmLabel(plan.rule,plan.snapshot.featureShort ?? plan.label)} ${qualityExitThresholdText(plan.rule)}` : '无普通卖出门槛';
+  const firstVetoes = (plan.firstEntryVetoes ?? []).filter(v => v.enabled).length;
+  const stages = plan.vetoStages?.length ?? 0;
+  return [
+    ...(plan.positionManagement ? [{label: '首仓', value: `名义 ${Number(plan.positionManagement.notional.toFixed(2))} USDT · ${plan.positionManagement.leverage} 倍${firstVetoes ? ` · 拒绝开仓 ${firstVetoes} 项` : ''}`}] : []),
+    {label: '卖出', value: sell},
+    {label: '镜像', value: plan.mirrorTakeProfit?.enabled ? `涨 ${plan.mirrorTakeProfit.gainPct}% 卖 ${plan.mirrorTakeProfit.sellPct}%` : '关'},
+    {label: '加仓', value: plan.addition?.enabled ? `最多 ${plan.addition.maxRounds ?? (plan.addition.repeat === false ? 1 : '多')} 次${stages ? ` · 一票条件切换 ${stages} 段` : ''}` : '关'},
+    {label: '硬性终止', value: `${activeHoldingVetoes(plan.holdingVetoes).length} 条`},
+  ];
 }

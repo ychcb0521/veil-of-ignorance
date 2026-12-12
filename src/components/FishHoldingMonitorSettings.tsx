@@ -375,7 +375,7 @@ export function HoldingMonitorSettings({state,activeId,onSelect,done,selectedCou
   const templates=!instant&&state.savePlanTemplate&&state.deletePlanTemplate?{
     owner:state.account,restore:state.restorePlanTemplate,
     templates:activeQualityPlanTemplates(settingsReady?templateStudy:{planTemplates:state.templateCatalog}),
-    save:state.savePlanTemplate,remove:state.deletePlanTemplate,
+    save:state.savePlanTemplate,remove:state.deletePlanTemplate,copyFormal:state.copyFormalPlanTemplate,
   }:undefined;
   if(!instant&&!settingsReady) return <div className="space-y-2 text-[11px]">
     <div className="flex flex-wrap items-center justify-between gap-2">
