@@ -1,3 +1,4 @@
+import { readBackgroundMetric } from './backgroundRuntime';
 import { type FishRange, withinCaptureLimit } from '@/lib/fish/thresholdRange';
 import { qualityHistoryFrom, qualityInitializationPending } from './qualityInitialization';
 import { createIndicatorEntryVetoReader, warmIndicatorEntryVetoes } from './qualityIndicatorEntryVeto';
@@ -30,6 +31,15 @@ function observation(candidate:AdditionCandidate,bars:readonly ResearchBar[],val
  if(plan.stateHold&&!(plan.stateHoldAlternatives??[plan.stateHold]).some(route=>at>=first+(route.samples-1)*plan.step&&i>=route.samples-1&&values.average.subarray(i-route.samples+1,i+1).every(v=>Number.isFinite(v)&&v>route.threshold)))return;
  return {...(prsEvidence?{prsEvidence}:{}),at,reading,threshold:candidate.threshold,direction:candidate.direction,metric:candidate.metric,label:candidate.label,featureId:candidate.featureId,definitionKey:candidate.definitionKey,barOpenTime:bars[i].openTime};
 }
+async function backgroundObservation(candidate:AdditionCandidate, o:ScanOptions, at:number):Promise<QualityAdditionObservation|undefined> {
+ const {plan,threshold,direction,metric,label,featureId,definitionKey}=candidate;
+ const value=await readBackgroundMetric(o.row,plan,at,o.load,o.signal);
+ if(value.initializing)return;
+ const reading=value.value;
+ if(candidate.captureRange&&!withinCaptureLimit(reading,{range:candidate.captureRange,threshold,direction},1))return;
+ if(!(direction==='>'?reading>threshold:reading<threshold))return;
+ return {at,reading,threshold,direction,metric,label,featureId,definitionKey,barOpenTime:value.barOpenTime,background:value.background};
+}
 /** At t use only the most recent fully closed bar, never the forming/future bar. */
 function constraintReader(candidate:AdditionCandidate,o:ScanOptions){
  const {plan}=candidate;let cache:{from:number;to:number;bars:readonly ResearchBar[];values:ReturnType<typeof evaluateFishProgram>}|undefined;
@@ -37,6 +47,7 @@ function constraintReader(candidate:AdditionCandidate,o:ScanOptions){
   const closedAt=Math.floor(at/plan.step)*plan.step,barAt=closedAt-plan.step;
   if(closedAt<=o.entry)return;
   if(plan.unavailable)throw Error(plan.unavailable);
+  if(plan.background)return backgroundObservation(candidate,o,closedAt);
   if(!cache||barAt<cache.from||barAt>=cache.to){
    const from=qualityHistoryFrom(o.load,barAt-plan.warm*plan.step,plan.step),to=Math.min(Math.floor(o.end/plan.step)*plan.step,barAt+500*plan.step);
    if(from<0)throw Error('加仓探测公式预热历史不足');
@@ -67,14 +78,19 @@ export async function findQualityAdditionTrigger(o:ScanOptions):Promise<Omit<Qua
   let cursor=start;const stop=Math.floor(Math.min(o.end,best?.at??Infinity)/plan.step)*plan.step;
   while(cursor<stop){
    if(o.signal.aborted)throw new DOMException('已暂停','AbortError');
-   const cut=Math.min(stop,cursor+500*plan.step),from=qualityHistoryFrom(o.load,cursor-plan.warm*plan.step,plan.step);
+   // A native reader issues one causal observation at a time. The price gate always
+   // uses the traded symbol, even if the investigation follows a different one.
+   const cut=Math.min(stop,cursor+(plan.background?1:500)*plan.step);
+   if(plan.background&&(cut>=o.end||best&&cut>=best.at))break;
+   const from=plan.background?cursor:qualityHistoryFrom(o.load,cursor-plan.warm*plan.step,plan.step);
    if(from<0)throw Error('加仓探测公式预热历史不足');
-   const bars=await o.load(o.row,from,cut,plan,o.signal);validateFishBars(bars,cut,(cut-from)/plan.step,plan.step);
-   const values=evaluateFishProgram(bars,plan);
-   for(let i=0;i<bars.length;i++){
-    const at=bars[i].openTime+plan.step;
+   const bars=plan.background&&!o.priceGate?[]:await o.load(o.row,from,cut,plan,o.signal);
+   if(!plan.background||o.priceGate)validateFishBars(bars,cut,(cut-from)/plan.step,plan.step);
+   const values=plan.background?undefined:evaluateFishProgram(bars,plan);
+   for(let i=0;i<(plan.background?1:bars.length);i++){
+    const at=plan.background?cut:bars[i].openTime+plan.step;
     if(at<=o.entry||at<=(o.after??-Infinity)||at<=cursor||at>=o.end||best&&at>=best.at)continue;
-    const primary=observation(candidate,bars,values,i,o.entry,o.load);if(!primary)continue;
+    const primary=values?observation(candidate,bars,values,i,o.entry,o.load):await backgroundObservation(candidate,o,at);if(!primary)continue;
     const conditions=[primary];let qualified=true;
     for(const read of required){const confirmed=await read(at);if(!confirmed){qualified=false;break;}conditions.push(confirmed);}
     if(!qualified)continue;
@@ -93,7 +109,7 @@ export async function findQualityAdditionTrigger(o:ScanOptions):Promise<Omit<Qua
     best={...primary,scanFrom:o.entry,...(required.length?{conditions}:{}),...(priceGate?{priceGate}:{}),...(increase?{indicatorIncrease:increase}:{})};break;
    }
    if(best&&best.at<=cut)break;
-   cursor=cut;await fishDelay(0,o.signal);
+   cursor=cut;if(!plan.background||(cursor-start)%(12*plan.step)===0)await fishDelay(0,o.signal);
   }
  }
  if(!best)return;

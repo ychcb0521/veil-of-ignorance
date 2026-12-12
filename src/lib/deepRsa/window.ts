@@ -18,6 +18,8 @@ export const HALF_LIFE_CANDIDATES_H = [2, 6, 12] as const;
 export type HalfLifeHours = (typeof HALF_LIFE_CANDIDATES_H)[number];
 
 export interface ResearchBar {
+  /** 5m 背景调查可选。仅带收盘前已披露的资金费、持仓量。 */
+  fundingRate?:number|null; openInterest?:number|null;
   turingReopen?: TuringReopen;
   /** Exact exchange price increment, supplied only by ATI6H research adapter. */
   ATI6H_tick_size?:number|null;

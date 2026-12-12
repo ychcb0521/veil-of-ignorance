@@ -24,6 +24,6 @@ export class LiveAdditionVetoCache {
       inflight.set(key, work);
       return work;
     };
-    return {boundary, read};
+    return {boundary, read, backgroundScope: this as object};
   }
 }

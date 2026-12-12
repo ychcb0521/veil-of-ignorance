@@ -17,6 +17,8 @@ import { accountFeatureDefs, chartFeaturePeriod, featureCoreName, namedChartForm
 import { featureTemplateId, featureUsesMbi, featureUsesMbi2, featureUsesMbiFamily, BUILTIN_FEATURES, BSS_COMPONENT_FEATURES, IMPULSE_1115_CLASSIFICATION_DEF, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { CTBA_DEFAULTS, CTBA_ABSOLUTE_BOUND } from '@/lib/ctba';
 /** Deep dig chart features: raw value and the two named averages share one formula. */
+import { BACKGROUND_INDICATORS, backgroundChartSeries, isBackgroundIndicator } from './fish/backgroundIndicators';
+import type { BackgroundResult } from './fish/backgroundRisk';
 import type { KLineData } from 'klinecharts';
 import { chartFeatureDef as accountFeatureDef, chartFeatureSeries, chartFeatureHistoryBars } from '@/lib/featureSource';
 import { compileFeatureFormula, avgHoursOf, halfLifeOf } from '@/lib/deepDig/features';
@@ -146,6 +148,7 @@ export function accountResearchIndicators(definitions: readonly DeepDigFeatureDe
     const def = definitions.find(d => d.id === item.featureId);
     return def ? researchIndicatorForFeature(def) : item;
   }), ...definitions.filter(def => def.focusVersion || def.btcFreeSourceId || !BUILTIN_FEATURES.some(item => item.id === def.id)).map(researchIndicatorForFeature), GUARD_1115_CHART, IMPULSE_1115_CHART, GUARD_PLUS_0_CHART, researchIndicatorForFeature(definitions.find(d=>d.id===IMPULSE_1115_CLASSIFICATION_VERSION)??IMPULSE_1115_CLASSIFICATION_DEF)];
+  items.push(...BACKGROUND_INDICATORS);
   accountRegistryCache.set(definitions, items);
   return items;
 }
@@ -347,9 +350,11 @@ function continueDisplay(data: KLineData[], key: string, result: DisplaySeries):
   }
   return result;
 }
-type ChartSeriesOptions = { fetchReference?: boolean; averageHours?: number; guardVersion?: Dbl5GuardVersion };
+type ChartSeriesOptions = { backgroundResults?: readonly BackgroundResult[]; fetchReference?: boolean; averageHours?: number; guardVersion?: Dbl5GuardVersion };
 const liveSeriesCache = new WeakMap<KLineData[], Map<string, { generation: number; result: ReturnType<typeof calculateChartSeries> }>>();
-export function researchChartSeries(data: KLineData[], item: ResearchIndicator, period: number, options: ChartSeriesOptions = {}) {
+export function researchChartSeries(data: KLineData[], item: ResearchIndicator, period: number, options: ChartSeriesOptions = {}): DisplaySeries {
+  // 背景指标必须绑定同标的调查快照，缺失时保留空点。
+  if (isBackgroundIndicator(item)) return backgroundChartSeries(item, chartInterval(data) === 300000 ? options.backgroundResults ?? [] : [], data.map(bar => bar.timestamp));
   const generation = chartDataGenerations.get(data);
   const def = accountFeatureDef(item.featureId);
   const guardKey = options.guardVersion ? `|${options.guardVersion}` : '';

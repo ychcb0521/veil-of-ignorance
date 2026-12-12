@@ -7,7 +7,7 @@ export function preEntryWindowLoader(base:FishReconstructionLoader,end:number):F
   const windows=new WeakMap<FishProgram,{key:string;bars:readonly ResearchBar[]}>();
   const load:FishReconstructionLoader=async(row,from,cut,plan,signal)=>{
     if(signal.aborted)throw new DOMException('已暂停','AbortError');
-    if(plan.step!==300000&&plan.step!==60000)return base(row,from,cut,plan,signal);
+    if(plan.background || (plan.step!==300000&&plan.step!==60000))return base(row,from,cut,plan,signal);
     const key=JSON.stringify([row.symbol,row.exchange,row.market,row.underlying,row.timeMs]);
     const cached=windows.get(plan);
     let bars=cached?.key===key?cached.bars:undefined;
@@ -29,6 +29,7 @@ export function preEntryWindowLoader(base:FishReconstructionLoader,end:number):F
     validateFishBars(prefix,cut,(cut-from)/plan.step,plan.step);
     return prefix;
   };
+  load.backgroundScope=base.backgroundScope??base;
   load.liveAdditionVeto=base.liveAdditionVeto;
   load.currentMinuteOpen=base.currentMinuteOpen;
   load.turingInitialization=base.turingInitialization;

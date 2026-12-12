@@ -1,3 +1,5 @@
+import { readBackgroundConfig } from './backgroundRegistry';
+import { backgroundTransport } from './backgroundRuntime';
 import {stableEntryJson} from './preEntryThreeStage';
 import { encodeFishRange } from '@/lib/fish/thresholdRange';
 import {
@@ -345,6 +347,11 @@ export function qualityDefinition(f: FishSnapshot): DeepDigFeatureDef {
   };
 }
 export function qualityMetricPlan(f: FishSnapshot, metric = 'capture'): { plan: FishProgram; scale: number } {
+  const background = readBackgroundConfig(f);
+  if (background) {
+    if (f.interval !== '5m' || f.H || f.constraints?.length) throw Error('背景调查仅可按原生 5 分钟线计算');
+    return {plan:backgroundTransport(background, metric === 'capture' ? f.statistic ?? '' : metric), scale:1};
+  }
   let def = qualityDefinition(f), statistic = metric === 'capture' ? f.statistic ?? '结果' : metric;
   if (metric === 'capture' && f.H != null && f.H > 0) {
     const last = compileFeatureFormula(def.formula).program.statements.at(-1)!;
@@ -685,8 +692,8 @@ export async function evaluateQualityFilter(row: QualitySample, f: QualityBuyFil
         ? withTuringInitialization(load, row.source.symbol, await marketStart?.(row.source.symbol) ?? NaN) : load;
       return {key,...await readStaticDblDistance(row,f,initialized,signal)};
     }
-    if (f.initialization) {
-      const initialized = withTuringInitialization(load, row.source.symbol, await marketStart?.(row.source.symbol) ?? NaN);
+    if (f.initialization || readBackgroundConfig(f.snapshot)) {
+      const initialized = f.initialization ? withTuringInitialization(load, row.source.symbol, await marketStart?.(row.source.symbol) ?? NaN) : load;
       const { readQualityMetricAt } = await import('./qualityEntry');
       const reading = await readQualityMetricAt(row.source, f.snapshot, f.metric, row.enteredAt, 'closed', initialized, now, signal, '买入');
       return reading.initializing ? { key, error: '买入时刻等待指标初始化' } : { key, value: reading.value, at: reading.at };
@@ -1014,7 +1021,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         const candidates: AdditionCandidate[]=[];let unavailable:string|undefined;
         const addCandidate=(snapshot:FishSnapshot,metric:string,direction:'<'|'>',threshold:number,label:string, constraints:string[] = [],preserveCaptureRange=false)=>{
           const base=qualityMetricPlan(snapshot,metric);
-          const plan=compileFishProgram(base.plan.def,{...base.plan.settings,direction,constraints:constraints.filter(text=>text!==FISH_STATE_HOLD_TEXT).map((text,i)=>({id:'add-'+i,text,enabled:true}))});
+          const plan=base.plan.background ? base.plan : compileFishProgram(base.plan.def,{...base.plan.settings,direction,constraints:constraints.filter(text=>text!==FISH_STATE_HOLD_TEXT).map((text,i)=>({id:'add-'+i,text,enabled:true}))});
           candidates.push({...(preserveCaptureRange&&snapshot.range?{captureRange:snapshot.range}:{}),plan,scale:base.scale,metric,label,direction,threshold,featureId:snapshot.featureId,definitionKey:snapshot.definitionKey});
         };
         if(condition.source==='custom') {

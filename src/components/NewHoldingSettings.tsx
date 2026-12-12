@@ -1,3 +1,4 @@
+import { BackgroundInvestigation } from './BackgroundInvestigation';
 import {createContext,useContext,type ReactNode,type ComponentProps} from 'react';
 import {createPortal} from 'react-dom';
 import {NewAdditionSections} from './NewAdditionSections';
@@ -375,6 +376,7 @@ export default function NewHoldingSettings({plans,saveDraft}:{
         onClick={()=>setInspection(i===1)}
         className="border-b-2 border-transparent px-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary">{name}</button>)}
     </div>
+    {inspection && <BackgroundInvestigation/>}
   <PlanFields plans={plans} ready onSave={next=>{
     saveDraft(next);
     setEntryDrafts({});

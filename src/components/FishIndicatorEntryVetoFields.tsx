@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from 'react';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
-import { qualityFilterMenuChoices, qualityFilterChoiceKey, makeQualityBuyFilter } from '@/lib/fish/qualityFilters';
+import { inspectionMetricChoices, qualityFilterChoiceKey, makeQualityBuyFilter } from '@/lib/fish/qualityFilters';
 import { INDICATOR_ENTRY_VETO_VERSION } from '@/lib/fish/qualityAdditionVeto';
 import type { IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import type { QualityOperator } from '@/lib/fish/qualityVeto';
@@ -12,13 +12,13 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
   help?: ReactNode;
   rows:IndicatorVetoDraft[]; definitions:readonly DeepDigFeatureDef[]; enabled:boolean; onChange:(rows:IndicatorVetoDraft[])=>void;
 }) {
-  const choices=useMemo(()=>qualityFilterMenuChoices(definitions),[definitions]);
+  const choices=useMemo(()=>inspectionMetricChoices(definitions),[definitions]);
   const options=useMemo(()=>[...new Set(choices.map(c=>c.group))].map(group=><optgroup key={group} label={group}>
     {choices.filter(c=>c.group===group).map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
   </optgroup>),[choices]);
   const newRow=(key:string):IndicatorVetoDraft=>{
     const {label,metric,snapshot}=makeQualityBuyFilter(key,'>',0,true,definitions);
-    return {base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'>=',threshold:0},enabled:true,threshold:''};
+    return {base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'>=',threshold:0},enabled:true,threshold:metric==='bg_decision'?'2':''};
   };
   return <div className="space-y-2">
     <div className="flex items-center gap-1"><select className={field} aria-label="添加算法否决" disabled={!enabled} value="" onChange={e=>onChange([...rows,newRow(e.target.value)])}>
@@ -31,7 +31,8 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
         <input type="checkbox" aria-label={'启用'+label} checked={row.enabled} disabled={!enabled} onChange={e=>patch({enabled:e.target.checked})}/>
         <select className={field} aria-label={label+' 指标'} value={key} disabled={disabled} onChange={e=>{
           const next=newRow(e.target.value);
-          patch({base:{...next.base,direction:row.base.direction},time:undefined});
+          patch({base:{...next.base,direction:row.base.direction},time:row.time?.background && next.base.snapshot.featureId===row.base.snapshot.featureId ? row.time : undefined,
+            ...(next.base.metric==='bg_decision' && !row.threshold ? {threshold:'2'} : {})});
         }}>{!choices.some(c=>c.key===key)&&<option value={key}>{row.base.label}</option>}{options}</select>
         <select className={field} aria-label={label+' 比较方式'} value={row.base.direction} disabled={disabled}
           onChange={e=>patch({base:{...row.base,direction:e.target.value as QualityOperator}})}>

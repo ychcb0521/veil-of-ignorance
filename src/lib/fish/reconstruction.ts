@@ -41,6 +41,8 @@ export interface FishReconstructionOptions {
   onProgress:(progress:FishReconstructionProgress)=>void;
 }
 export type FishReconstructionLoader = ((row:TradeSignal,from:number,cut:number,plan:FishProgram,signal:AbortSignal)=>Promise<readonly ResearchBar[]>) & {
+  /** Scope of a native background series across transport wrappers for the same replay. */
+  backgroundScope?: object;
   /** Opening trade of the current minute, isolated from closed OHLC history. */
   liveAdditionVeto?: ReturnType<import('./liveAdditionVeto').LiveAdditionVetoCache['poll']>;
   currentMinuteOpen?: (at: number) => Promise<number | undefined>;

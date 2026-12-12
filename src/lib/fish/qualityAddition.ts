@@ -201,6 +201,7 @@ export interface QualityAdditionFill {
     profitFloor?:number;floorAtr?:number;requiredBufferAtr?:number;supportOffsetAtr?:number;coverageGap?:number};
 }
 export interface QualityAdditionObservation {
+  background?:import('./backgroundRuntime').BackgroundEvidence;
   prsEvidence?:import('../prs6h').PrsRow;
   at:number;barOpenTime:number;reading:number;threshold:number;direction:'<'|'>';metric:string;label:string;featureId?:string;definitionKey?:string;
 }

@@ -82,6 +82,8 @@ function applySums(bars: readonly ResearchBar[], sums: Map<number,{buy:number;se
 export interface FishBarQuery { marketEvidence?:boolean; /** Reconstruction drops out-of-window upstream rows before parsing. */ beforeCutoff?: boolean; allowPartial?: boolean; interval: ResearchInterval; count: number }
 export interface FishDataAdapter {
   readonly exchange: FishExchange;
+  /** Only online adapters opt in. Offline replay never fetches missing funding. */
+  backgroundFunding?(symbol:string, from:number, cut:number, signal:AbortSignal):Promise<{fundingTime:number;rate:number}[]>;
   list(signal: AbortSignal): Promise<FishMarket[]>;
   btc(): FishMarket;
   candles(market: FishMarket, cut: number, signal: AbortSignal, query?: FishBarQuery): Promise<ResearchBar[]>;
@@ -96,6 +98,36 @@ export class FishAdapter implements FishDataAdapter {
     rows.sort((a,b)=>a.openTime-b.openTime);this.cache.set(key,rows);
   }
   private markets: FishMarket[] = [];
+  private readonly fundingWindows = new Map<string, {from:number; cut:number; events:{fundingTime:number; rate:number}[]}>();
+  async backgroundFunding(symbol:string, from:number, cut:number, signal:AbortSignal) {
+    if (this.exchange !== 'binance') return [];
+    const start = Math.max(0, from - 24 * 3600_000);
+    const previous = this.fundingWindows.get(symbol);
+    const cached = previous && previous.from <= start && previous.cut >= start ? previous : undefined;
+    if (cached && cached.cut >= cut) return cached.events.filter(e => e.fundingTime <= cut);
+    const events = cached ? [...cached.events] : [];
+    let cursor = cached ? cached.cut + 1 : start;
+    while (cursor <= cut) {
+      const params = new URLSearchParams({symbol, startTime:String(cursor), endTime:String(cut), limit:'1000'});
+      const rows = await this.request('fundingRate?' + params, 1, signal);
+      if (!Array.isArray(rows)) throw new FishError('资金费历史响应无效','readings');
+      let next = cursor;
+      for (const item of rows) {
+        if (item?.symbol !== symbol || item.fundingRate == null || item.fundingRate === '') continue;
+        const fundingTime = Number(item.fundingTime), rate = Number(item.fundingRate);
+        if (!Number.isSafeInteger(fundingTime) || fundingTime < cursor || fundingTime > cut || !Number.isFinite(rate)) continue;
+        events.push({fundingTime,rate});
+        next = Math.max(next, fundingTime + 1);
+      }
+      if (rows.length < 1000) break;
+      if (next === cursor) throw new FishError('资金费历史分页无进展','readings');
+      cursor = next;
+    }
+    const keepFrom = Math.max(cached?.from ?? start, cut - 64 * 86400_000);
+    this.fundingWindows.set(symbol, {from:keepFrom, cut, events:events.filter(e => e.fundingTime >= keepFrom)});
+    if (this.fundingWindows.size > 128) this.fundingWindows.delete(this.fundingWindows.keys().next().value!);
+    return events;
+  }
   private livePrecision = new WeakMap<AbortSignal, Promise<Map<string, number>>>();
   constructor(readonly exchange: FishExchange, readonly request: FishRequest, private isLive?: (signal: AbortSignal) => boolean) {}
 

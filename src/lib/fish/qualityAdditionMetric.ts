@@ -1,3 +1,4 @@
+import { backgroundDefinitionKey, readBackgroundConfig, type BackgroundConfig } from './backgroundRegistry';
 import { usesHourlyCda } from '@/lib/cdaPeriods';
 import { ADX_DEF, SIGNED_ADX_DEF, ATR_PRICE_PCT_DEF, compileFeatureFormula, definitionKey, intervalOf, type CompiledFeature, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { RESEARCH_INTERVALS } from '@/lib/deepRsa/marketData';
@@ -13,7 +14,7 @@ const BASE_FIELD = 'addition-base=';
 const BASE_LABEL_FIELD = 'addition-label=';
 const BASE_INTERVAL_FIELD = 'base-interval=';
 type TimeField = 'window' | 'avgh' | 'hl';
-export type AdditionMetricTime = Partial<Record<TimeField, string>> & { interval?: ResearchInterval; atrBars?: string; adxBars?: string; returnWeight?: string };
+export type AdditionMetricTime = Partial<Record<TimeField, string>> & { background?: BackgroundConfig; interval?: ResearchInterval; atrBars?: string; adxBars?: string; returnWeight?: string };
 const atrPriceCall = /^(\s*ATRP\s*=\s*atr\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*\))/m;
 
 const adxCall = /^(\s*ADX\s*=\s*adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*\))/m;
@@ -46,6 +47,8 @@ export function additionMetricBaseDefinition(snapshot: FishSnapshot) {
 }
 
 export function additionMetricTime(snapshot: FishSnapshot): AdditionMetricTime {
+  const background = readBackgroundConfig(snapshot);
+  if (background) return {background};
   const encoded = timedDefinitionFields(snapshot).find(value => value.startsWith(TIME_FIELD));
   try { return encoded ? JSON.parse(encoded.slice(TIME_FIELD.length)) : {}; }
   catch { return {}; }
@@ -114,6 +117,13 @@ export function withMetricSnapshotTime<T extends Pick<QualityBuyFilter, 'label' 
 export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMetricTime = {}): QualityBuyFilter {
   const snapshot = base.snapshot;
   const originalTime = additionMetricTime(snapshot);
+  if (originalTime.background) {
+    if (time.interval && time.interval!=='5m') throw Error('背景调查只支持 5 分钟 K 线');
+    const definitionKey = backgroundDefinitionKey(time.background ?? originalTime.background);
+    if (definitionKey===snapshot.definitionKey) return base;
+    const id = 'buy-'+shortFishHash(JSON.stringify([snapshot.featureId+':'+base.metric,base.direction,base.threshold,definitionKey]));
+    return {...base,id,snapshot:{...snapshot,definitionKey}};
+  }
   if ((['interval','window','avgh','hl','atrBars','adxBars','returnWeight'] as const).every(field => time[field] === originalTime[field])) return base;
   const key = JSON.parse(snapshot.definitionKey!) as unknown[];
   // The original key lets future edits start from the same frozen account formula.

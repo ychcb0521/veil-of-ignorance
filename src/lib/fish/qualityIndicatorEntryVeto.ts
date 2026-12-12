@@ -1,5 +1,6 @@
 import type { TradeSignal } from '../signalLibrary';
 import { intervalMs, type ResearchInterval } from '../deepRsa/marketData';
+import { readBackgroundConfig } from './backgroundRegistry';
 import { readQualityMetricAt } from './qualityEntry';
 import { additionVetoLabel, validateAdditionVetoes, type QualityAdditionEntryVeto } from './qualityAdditionVeto';
 import type { FishReconstructionLoader } from './reconstruction';
@@ -11,21 +12,25 @@ export function createIndicatorEntryVetoReader(rules:readonly QualityAdditionEnt
 }) {
   const active = rules.filter(rule => rule.enabled && rule.kind === 'indicator');
   validateAdditionVetoes(active);
-  const readers = active.map(rule => {
+  // Existing cross-sectional red lines take priority. A new native rule can only
+  // add a rejection, never suppress a hard veto or bypass its original threshold.
+  const byType = active.map(rule=>({rule,native:!!readBackgroundConfig(rule.indicator!.snapshot)}));
+  const readers = byType.sort((a,b)=>Number(a.native)-Number(b.native)).map(({rule,native}) => {
     const metric = rule.indicator!;
     const step = intervalMs(metric.snapshot.interval as ResearchInterval);
     const live = o.load.liveAdditionVeto;
-    const key = live ? JSON.stringify(['indicator', rule]) : '';
+    const key = live ? JSON.stringify(native ? ['indicator',o.row.exchange,o.row.market,o.row.symbol,rule] : ['indicator',rule]) : '';
     let cached: {cut:number; result:HistoryVetoResult} | undefined;
     return async (at:number):Promise<HistoryVetoResult> => {
       const cut = Math.floor(at / step) * step;
       if (cached?.cut === cut) return cached.result;
       const calculate = async () => {
         const reading = await readQualityMetricAt(o.row, metric.snapshot, metric.metric, at, 'closed', o.load, at, o.signal, '算法否决');
+        const evidence = 'background' in reading ? {background:reading.background} : {};
         let result:HistoryVetoResult = {};
         if (reading.initializing) result = {pending:metric.label + '：等待指标预热', pendingKind:'indicator'};
         else if (qualityConditionMet(reading.value, metric.direction, metric.threshold)) {
-          result = {hit:{kind:'indicator', label:additionVetoLabel(rule), reading:`已收盘读数 ${reading.value}${metric.snapshot.unit ?? ''}`}};
+          result = {hit:{...evidence, kind:'indicator', label:additionVetoLabel(rule), reading:`已收盘读数 ${reading.value}${metric.snapshot.unit ?? ''}`}};
         }
         return result;
       };

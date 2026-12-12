@@ -11,7 +11,10 @@ import { groupDeepDigFeatures } from '@/lib/customIndicatorGroups';
  * 特征值定义（改过的内置项 + 新增项）与手动修改的规律跟账号走；运行结果按特征值存在本机。
  * 只读研究页：不改交易逻辑，不自动实盘，不编造结果。分组取交易战役列表同一份缓存行。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { BACKGROUND_FEATURES } from '@/lib/deepDig/features';
+import { BACKGROUND_INDICATORS } from '@/lib/fish/backgroundIndicators';
+import { BackgroundFeatureTable } from '@/components/BackgroundRiskDetails';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ChevronRight, Copy, Plus, X as XIcon } from 'lucide-react';
 import { BackButton } from '@/components/journal/BackButton';
@@ -175,6 +178,7 @@ export default function JournalDeepDigPage() {
           />
         ) : (
           <DeepDigDirectory
+            initialIndicator={new URLSearchParams(location.search).get('background') ?? undefined}
             defs={defs}
             results={Object.fromEntries(defs.map(d => [d.id, loadDeepDigResults(user?.id, d.id)]))}
             excluded={Object.fromEntries(defs.map(d => [d.id, excludedOf(d.id)]))}
@@ -290,7 +294,10 @@ function FeaturePage({ def, userId, report, samples, signals, blockedReason, not
   );
 }
 
-export function DeepDigDirectory({ defs, results, excluded = {}, notes, onOpen, onAdd, onCopy, onDelete, removed = [], onRestore }: {
+const Investigation = lazy(async () => ({ default:(await import('@/components/BackgroundInvestigation')).BackgroundInvestigation }));
+
+export function DeepDigDirectory({ initialIndicator, defs, results, excluded = {}, notes, onOpen, onAdd, onCopy, onDelete, removed = [], onRestore }: {
+  initialIndicator?: string;
   onDelete?: (def: DeepDigFeatureDef) => void;
   onCopy?: (def: DeepDigFeatureDef) => void;
   removed?: readonly DeepDigFeatureDef[];
@@ -303,11 +310,24 @@ export function DeepDigDirectory({ defs, results, excluded = {}, notes, onOpen, 
   onAdd: () => void;
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
+  const chosen = BACKGROUND_INDICATORS.find(x=>x.id===initialIndicator);
+  const [inspect,setInspect] = useState(!!chosen);
   const groups = groupDeepDigFeatures(defs);
   let ordinal = 0;
   return (
     <section className="space-y-2 text-[12px]" data-testid="deep-dig-directory">
       <h2 className="text-[12.5px] font-medium">目录<span className="ml-2 text-[11px] font-normal text-muted-foreground">特征值 {defs.length}</span></h2>
+      <details open={chosen ? true : undefined} className="rounded-md border border-border/60 p-3">
+        <summary className="cursor-pointer font-medium">安检员 · 背景调查特征值（5 分钟） · {BACKGROUND_FEATURES.length} 项</summary>
+        <div className="mt-2 min-w-0 space-y-2">
+          <button type="button" aria-expanded={inspect} className="rounded-md border px-2 py-1" onClick={()=>setInspect(value=>!value)}>
+            {inspect ? '收起调查' : '调查标的与导出读数'}
+          </button>
+          {inspect && <Suspense fallback={<p role="status">加载背景调查…</p>}><Investigation expanded initialIndicator={chosen?.id}/></Suspense>}
+          {chosen && <p className="text-muted-foreground">已选指标 · {chosen.name}</p>}
+          <BackgroundFeatureTable/>
+        </div>
+      </details>
       <div className="space-y-5 pt-1">
         {groups.map(group => <section key={group.key} aria-label={group.title} data-testid={`deep-dig-group-${group.key}`}>
           <h3 className="flex items-center gap-2 rounded-md border border-border/50 bg-muted/50 px-3 py-2 text-[11.5px] font-medium text-foreground/85">

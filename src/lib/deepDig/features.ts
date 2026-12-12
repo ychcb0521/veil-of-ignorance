@@ -45,6 +45,12 @@ import { US_STOCK_UNSUPPORTED } from '@/lib/signalMarket';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { evaluateProgram, evaluateProgramVars, programHistoryBars, FormulaError, lastValue, parseFormula, programVariables, type Program, type FormulaEvaluationCache } from '@/lib/deepDig/formula';
 
+import { readBackgroundFeature, type BackgroundField } from '../fish/backgroundFeatures';
+import type { BackgroundResult } from '../fish/backgroundRisk';
+
+// 安检原生 5m 字段取自有状态的调查快照，不经无状态公式解释器。
+export { BACKGROUND_FEATURES, BACKGROUND_AUDIT_FIELDS, backgroundFeatureValues } from '../fish/backgroundFeatures';
+
 export interface DeepDigFeatureDef extends MbiParams, Mbi2Params {
   DBL5C_parameters?:Partial<Impulse1115ClassificationParams>;
   DBL5_config?:Partial<Dbl5Config>;
@@ -1341,7 +1347,7 @@ export function compileFeatureFormula(formula: string): CompiledFeature {
 }
 
 /** 在观察窗上算一次：取最后一根的值；算不出来或成交额覆盖不足 → null。 */
-export function computeFeatureValue(window: ObservationWindow | null, compiled: CompiledFeature, params: ParamDef = {}): number | null {
+export function computeFeatureValue(window: ObservationWindow | null, compiled: CompiledFeature | BackgroundField, params: ParamDef & {backgroundResult?:BackgroundResult} = {}): number | null {
   return computeFeatureValues(window, compiled, params).value;
 }
 
@@ -1351,9 +1357,10 @@ export function computeFeatureValue(window: ObservationWindow | null, compiled: 
  */
 export function computeFeatureValues(
   window: ObservationWindow | null,
-  compiled: CompiledFeature,
-  params: ParamDef = {},
+  compiled: CompiledFeature | BackgroundField,
+  params: ParamDef & {backgroundResult?:BackgroundResult} = {},
 ): { value: number | null; vars: Record<string, number | null> } {
+  if ('native' in compiled) return readBackgroundFeature(window?.anchorMs,compiled,params.backgroundResult);
   const { names } = programVariables(compiled.program);
   const none = () => ({ value: null, vars: Object.fromEntries(names.map(n => [n, null])) });
   if (!window) return none();

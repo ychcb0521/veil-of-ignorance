@@ -20,7 +20,7 @@ import { FishMetricTimeFields } from './FishMetricTimeFields';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
 import { defaultBreakevenFloor } from '@/lib/fish/qualityAddition';
 import { useSettingsImageCapture } from './SettingsImageExport';
-import { qualityFilterDefinitions, qualityFilterMenuChoices } from '@/lib/fish/qualityFilters';
+import { qualityFilterDefinitions, qualityFilterMenuChoices, inspectionMetricChoices } from '@/lib/fish/qualityFilters';
 import { type QualitySellStage } from '@/lib/fish/qualitySellStages';
 import { defaultStructureAddition, type StructureAdditionRule } from '@/lib/fish/qualityAdditionStructure';
 import { selectStructureTimeframe } from '@/lib/fish/qualityAdditionStructure';
@@ -81,7 +81,7 @@ function PositionSetting({label,children,wide=false}:{label:ReactNode;children:R
 /** vetoStages：每次加仓「卖出」里的否决条件，存为方案的 vetoStages（afterAdditions = 第几次），与硬性终止同一套条件和引擎。 */
 export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft:all,setDraft,vetoStages,setVetoStages,imageRound,stickyRounds=false,positionExtra,onRemoveRound}:{inspection:boolean;firstEntry?:ReactNode;inspectionRound?:[number,(index:number)=>void];onRemoveRound?:(addition:AdditionDraft,vetoStages?:VetoStagesDraft)=>void;draft:AdditionDraft;setDraft:(draft:AdditionDraft)=>void;vetoStages?:VetoStagesDraft;setVetoStages?:(draft:VetoStagesDraft)=>void;imageRound?:number;stickyRounds?:boolean;positionExtra?:ReactNode}) {
  const imageCapture=useSettingsImageCapture();
- const defs=useFeatureDefinitions(),choices=useMemo(()=>qualityFilterMenuChoices(defs),[defs]);
+ const defs=useFeatureDefinitions(),choices=useMemo(()=>inspection ? inspectionMetricChoices(defs) : qualityFilterMenuChoices(defs),[defs,inspection]);
  const features=[...new Map(choices.map(c=>[c.featureId,c.group])).entries()];
  const ownRound=useState(0);
  const [selectedRound,setSelectedRound]=inspectionRound??ownRound;
@@ -131,13 +131,13 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
   snapshot?: QualityBuyFilter['snapshot'], metric?: string) => {
   const choice = choices.find(item => item.key === row.choice);
   return <FishMetricTimeFields label={label} disabled={disabled} time={row.time} onChange={setTime}
-    metric={metric ?? choice?.metric} snapshot={snapshot} definition={choice && metricDefinitions.get(choice.featureId)}/>;
+    metric={metric ?? choice?.metric} featureId={choice?.featureId} snapshot={snapshot} definition={choice && metricDefinitions.get(choice.featureId)}/>;
  };
  /** 特征值、变量、方向、门槛与公式时间参数。 */
  const indicator=(row:ConditionDraft,label:string,update:(change:Partial<ConditionDraft>)=>void,disabled=!d.enabled,compact=false)=>{
   const feature=choices.find(c=>c.key===row.choice)?.featureId??row.choice.split(':')[0];
   const saved = row.savedStage ?? row.savedCondition;
-  const select = (choice: string) => update({choice,time:undefined,savedCondition:undefined,savedStage:undefined});
+  const select = (choice: string) => update({choice,time:choice.split(':')[0]===feature && row.time?.background ? row.time : undefined,savedCondition:undefined,savedStage:undefined});
   const columns=compact?'grid-cols-2 [@container(min-width:420px)]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]':'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]';
   return <div className="space-y-1.5"><div className={`grid gap-1.5 ${columns}`}>
    <select aria-label={label.replace('{x}','特征值')} disabled={disabled} value={feature} className={field} onChange={e=>select(choices.find(c=>c.featureId===e.target.value)!.key)}><option value="" disabled>选择特征值</option>{features.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>

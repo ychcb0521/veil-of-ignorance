@@ -1,3 +1,4 @@
+import { backgroundChoices, backgroundSnapshot, defaultBackgroundConfig } from './backgroundRegistry';
 import {MIRROR_HARD_STOP_STAGES_VERSION,type MirrorHardStopStage} from './qualityMirrorHardStopStages';
 import {MIRROR_DEADLINE_KIND,MIRROR_DEADLINE_VERSION,MIRROR_DEADLINE_LABEL} from './qualityMirrorDeadline';
 import {MIRROR_LOSS_REVIEW_KIND,MIRROR_LOSS_REVIEW_VERSION,MIRROR_LOSS_REVIEW_LABEL,MIRROR_PNL_THRESHOLD_VERSION,MIRROR_LOSS_THRESHOLD_VERSION,MIRROR_REVIEW_SCHEDULE_VERSION,MIRROR_REVIEW_ONCE_VERSION,type MirrorLossThreshold,type MirrorReviewSchedule} from './qualityMirrorLossReview';
@@ -50,7 +51,18 @@ export function qualityFilterMenuChoices(definitions: readonly DeepDigFeatureDef
   });
   return originalPeriod ? [...menu, ...guardDistanceSignalChoices] : menu;
 }
+/** 仅已接入原生 5m 执行器的安检入口可选择纵向调查。 */
+export const inspectionMetricChoices = (definitions:readonly DeepDigFeatureDef[]) =>
+  [...qualityFilterMenuChoices(definitions),...backgroundChoices];
+
 export function makeQualityBuyFilter(choiceKey: string, direction: '<' | '>', threshold: number, enabled = true, definitions: readonly DeepDigFeatureDef[] = accountFeatureDefs()): QualityBuyFilter {
+  const background = backgroundChoices.find(item=>item.key===choiceKey);
+  if (background) {
+    if (!Number.isFinite(threshold)) throw Error('过滤阈值须为有限数字');
+    const snapshot = backgroundSnapshot(background,defaultBackgroundConfig(),threshold,direction);
+    return {id:'buy-'+shortFishHash(JSON.stringify([choiceKey,direction,threshold,snapshot.definitionKey])),
+      label:background.label,metric:background.metric,direction,threshold,enabled,snapshot};
+  }
   const {choices,defs}=build(definitions),choice=choices.find(c=>c.key===choiceKey),def=choice&&defs.get(choice.featureId);
   if (!choice || !def) throw new Error('未知的过滤指标，请检查账号公式');
   if (!Number.isFinite(threshold)) throw new Error('过滤阈值须为有限数字');

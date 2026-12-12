@@ -1,3 +1,4 @@
+import { readBackgroundMetric } from './backgroundRuntime';
 import { qualityHistoryFrom, qualityInitializationPending, withTuringInitialization } from './qualityInitialization';
 /** Independent, causal entry observations. Never replay or replace an exit to fill this column. */
 import type {ResearchBar} from '@/lib/deepRsa/window';
@@ -33,6 +34,7 @@ export async function readQualityMetricAt(source: TradeSignal, snapshot: FishSna
   if (!Number.isFinite(time) || time <= 0) throw Error(`缺少有效${label}时间`);
   if (minute>Math.floor(now/60000)*60000) throw Error(`${label}时刻尚未到达，不能提前读取`);
   const cut = Math.floor(minute/plan.step)*plan.step;
+  if (plan.background) return readBackgroundMetric(source, plan, cut, load, signal);
   const from = qualityHistoryFrom(load,cut-(plan.warm+(closed?1:0))*plan.step,plan.step);
   if (from<0) throw new FishError(`${label === '买入' ? '入场' : label}公式预热所需历史不足`, 'history');
   const row={...source,timeMs:now},history=from<cut?[...await load(row,from,cut,plan,signal)]:[];

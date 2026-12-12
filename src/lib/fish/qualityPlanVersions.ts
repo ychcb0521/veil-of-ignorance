@@ -1,3 +1,4 @@
+import { readBackgroundConfig } from './backgroundRegistry';
 import {isSelectedL0,L0_DBL5,LIMITED_STATIC_DRAWDOWN_VETO_VERSION,LIMITED_STATIC_DRAWDOWN_LABEL,isLimitedStaticDrawdownVeto} from './qualityVeto';
 import {MIRROR_DEADLINE_KIND,MIRROR_DEADLINE_VERSION} from './qualityMirrorDeadline';
 import {MIRROR_LOSS_REVIEW_KIND} from './qualityMirrorLossReview';
@@ -153,6 +154,11 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
     ...(screening?.sellRules??[]).flatMap(rule=>expressionConditions(rule.expression).map(condition=>condition.snapshot)),
     ...(screening?.hardVetoes??[]).map(rule=>rule.snapshot),
   ].filter((snapshot):snapshot is FishSnapshot=>!!snapshot);
+  const backgroundSnapshots = [...metricSnapshots, ...[...(plan.firstEntryVetoes??[]),...indicators]
+    .flatMap(v=>v.indicator ? [v.indicator.snapshot] : [])].filter(snapshot=>readBackgroundConfig(snapshot));
+  if (backgroundSnapshots.length) add('background-risk','安检通道','纵向背景调查 · 5m',
+    join([...new Set(backgroundSnapshots.map(s=>readBackgroundConfig(s)!.version+' #'+formulaFingerprint(s)))]),
+    '冻结调查对象、横截面对照池、方向、回看窗口、风险参数与各条件使用的变量。');
   const impulseClassifications=metricSnapshots.filter(s=>s.definitionKey?.includes(IMPULSE_1115_CLASSIFICATION_VERSION));
   if(impulseClassifications.length)add('impulse-1115-classification','持仓指标',IMPULSE_1115_CLASSIFICATION_LABEL,
     join([IMPULSE_1115_CLASSIFICATION_VERSION,...new Set(impulseClassifications.map(formulaFingerprint))]),

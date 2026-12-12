@@ -3,6 +3,7 @@ import {IMPULSE_1115_CLASS_COLORS,IMPULSE_1115_CLASSIFICATION_DESCRIPTION} from 
 import { CDA_HOURLY_CHART_ID, CDA_HOURLY_AVERAGE_HOURS } from '@/lib/cdaPeriods';
 import { chartFeaturePeriod } from '@/lib/featureSource';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
+import { isBackgroundIndicator } from '@/lib/fish/backgroundIndicators';
 import { accountResearchIndicators, IMPULSE_1115_CLASSIFICATION_CHART, GUARD_1115_CHART, GUARD_1115_CHART_ID, GUARD_PLUS_0_CHART, GUARD_PLUS_0_CHART_ID, IMPULSE_1115_CHART, IMPULSE_1115_CHART_DESCRIPTION, IMPULSE_1115_CHART_ID, supportsDbl5GuardVersion, supportsAverageWindow } from '@/lib/researchIndicators';
 import { DBL5_GUARD_VERSION, DBL5_RETEST_GUARD_VERSION, type Dbl5GuardVersion } from '@/lib/dbl5m';
 import { boxAlgorithmVersion } from '@/lib/fish/boxAlgorithmVersions';
@@ -465,6 +466,10 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
 
   if (!open) return null;
 
+  const investigation = categoryFilter === 'custom' || !categoryFilter
+    ? researchItems.filter(isBackgroundIndicator).filter(item =>
+      ('背景调查 安检 5m ' + item.name + ' ' + item.id + ' ' + item.core).toLowerCase().includes(search.trim().toLowerCase()))
+    : [];
   const missingSelections = categoryFilter === 'selected'
     ? indicators.filter(ind => !availableCatalog.some(item => item.id === ind.type) && ind.type.toLowerCase().includes(search.trim().toLowerCase()))
     : [];
@@ -552,7 +557,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
           aria-label={`移除 ${ind.type}`} onClick={() => onIndicatorsChange(indicators.filter(item => item.type !== ind.type))}>
           {ind.type}<X aria-hidden className="h-3.5 w-3.5" />
         </button>)}
-        {filtered.length === 0 && missingSelections.length === 0 && (
+        {filtered.length === 0 && !investigation.length && missingSelections.length === 0 && (
           <div className="px-4 py-8 text-center text-xs text-muted-foreground">未找到匹配的指标</div>
         )}
 
@@ -586,6 +591,12 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
             ))}
           </>
         )}
+        {investigation.length>0 && <section aria-label="安检背景调查指标" className="border-t border-border">
+          <div className="bg-secondary px-3 py-2 text-[11px] font-medium">背景调查 · 5 分钟</div>
+          <p className="px-3 pt-2 text-[10px] text-muted-foreground">在新页面设置标的、止损和对照池，运行调查后查看指标。</p>
+          {investigation.map(item=><a key={item.id} href={'/journal/deep-dig?background='+item.id} target="_blank" rel="noopener noreferrer"
+            className="block px-3 py-2 text-xs hover:bg-muted hover:underline">{item.name}<span aria-hidden> ↗</span></a>)}
+        </section>}
       </div>
 
       <div className="shrink-0 px-3 py-2 border-t border-border flex items-center justify-between bg-card">

@@ -1,3 +1,4 @@
+import { attachBackgroundFunding } from './backgroundFunding';
 import { intervalOf } from '@/lib/deepDig/features';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { FishDataAdapter } from './adapters';
@@ -86,7 +87,7 @@ export function createFishReconstructionLoader(
     const exchange = row.exchange ?? 'binance';
     const adapter = adapters.get(exchange);
     if (!adapter) throw new FishError(`不支持的交易所 ${exchange}`, 'history');
-    const query = { interval: intervalOf(plan.def), count, beforeCutoff: true,...((plan.requiresMarketEvidence||plan.compiled.usesDbl5||plan.compiled.usesSbs5m||plan.compiled.usesPrs6h||plan.compiled.usesAti6h)?{marketEvidence:true}:{}) };
+    const query = { interval: intervalOf(plan.def), count, beforeCutoff: true, ...(plan.background ? {allowPartial:true} : {}),...((plan.requiresMarketEvidence||plan.compiled.usesDbl5||plan.compiled.usesSbs5m||plan.compiled.usesPrs6h||plan.compiled.usesAti6h)?{marketEvidence:true}:{}) };
     const retention = fishRetentionReason(exchange, cut, now, count, plan.step, plan.usesTaker, query.interval);
     if (retention) throw new FishError(`${EXCHANGE_NAMES[exchange]}：${retention}`, 'skipped');
     let market: FishMarket | undefined;
@@ -104,6 +105,19 @@ export function createFishReconstructionLoader(
     // Defend the evaluation boundary even against an injected/misbehaving adapter or a warm cache.
     const bounded = (bars: readonly ResearchBar[]) => bars.filter(b => b.openTime >= from && b.openTime + plan.step <= cut);
     const raw = bounded(await adapter.candles(market, cut, signal, query));
+    if (plan.background) {
+      // Newly listed assets may have fewer candles. Internal/terminal holes still fail.
+      validateFishBars(raw, cut, raw.length, plan.step);
+      if (exchange !== 'binance' || row.market === 'us_stock' || !adapter.backgroundFunding ||
+          raw.every(b => Number.isFinite(b.fundingRate) || Number.isFinite(b.openInterest))) return raw;
+      try {
+        const events = await adapter.backgroundFunding(market.instrument, from, cut, signal);
+        return attachBackgroundFunding(raw, events);
+      } catch (error) {
+        if (signal.aborted || error instanceof FishError && (error.kind === 'banned' || error.detail?.status === 429)) throw error;
+        return raw;
+      }
+    }
     validateFishBars(raw, cut, count, plan.step);
     const bars = plan.usesTaker ? bounded(await adapter.taker(market, raw, signal, query)) : raw;
     validateFishBars(bars, cut, count, plan.step);

@@ -98,6 +98,8 @@ function convergenceHistory(program: Program,params: Record<string,number>,minut
   return maximum;
 }
 export interface FishProgram {
+  /** Native 5m state reader. The compiled price transport cannot be used as an indicator. */
+  background?: {config: import('./backgroundRegistry').BackgroundConfig; metric: string};
   /** Request verified quote precision and native market amounts for a direct price reader. */
   requiresMarketEvidence?: boolean;
   usesTaker: boolean; def: DeepDigFeatureDef; settings: FishAlgorithmSettings; compiled: CompiledFeature;
@@ -175,6 +177,7 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
 }
 export interface FishValues { DBL5C_details?:import('../impulse1115Classification').Impulse1115ClassificationRow[]; DBL5_details?:import('../dbl5m').Dbl5Row[]; DBL5P_details?:Dbl5GuardPlusRow[]; SBS5M_details?:import('../sbs5m').SbsRow[]; PRS6H_details?:import('../prs6h').PrsRow[]; value: Float64Array; average: Float64Array; main: Float64Array; constraints: Float64Array[]; condition: Float64Array }
 export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgram): FishValues {
+  if (plan.background) throw new Error('背景调查只可用已收盘的专用 5 分钟读数');
   const out=evaluateOnBars(bars,plan.compiled,plan.def),n=bars.length;
   const series=(name:string)=>{const x=out.vars.get(name)??NaN;return typeof x==='number'?new Float64Array(n).fill(x):x;};
   const value=series(plan.statisticName),average=series(plan.averageName),main=series(plan.mainName),constraints=plan.constraintNames.map(series);
