@@ -127,6 +127,12 @@ export function BackgroundRiskDetails({results,symbol,params,method,peers,skippe
       {!long && <span>本底窗口插针 {audit.eventCount} 次</span>}
       <button type="button" className={button+' ml-auto'} onClick={exportAudit}>导出调查记录</button>
     </div>
+    <div aria-label="上下插针比" className="flex flex-wrap gap-2 rounded-md bg-muted/40 p-2 tabular-nums">
+      <strong>上下插针比</strong>
+      <span>上针 {format(audit.upEventCount??null)} 次 ÷ 下针 {format(audit.downEventCount??null)} 次</span>
+      <span>{audit.upDownPinRatio!=null ? '= '+audit.upDownPinRatio+' 倍'
+        : audit.downEventCount===0 ? '无读数（下针为零）' : '无读数（未满窗口）'}</span>
+    </div>
     {long && <div className="grid gap-2 sm:grid-cols-2" aria-label="做多插针分向统计">
       <div className="rounded-md bg-orange-500/10 p-2">
         <strong>↓ 下插针 · 风险</strong>{' '}{audit.atr==null?'预热中':audit.mark>0?'本根触发':'本根未触发'}

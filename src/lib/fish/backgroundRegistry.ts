@@ -59,10 +59,13 @@ export const BACKGROUND_PARAMETERS = [
   ['pinReduce','插针黄线概率','裁决'], ['scalarMin','缩放下限','裁决'], ['scalarMax','缩放上限','裁决'],
 ] as const;
 export const BAR_PARAMETERS = new Set<string>(['atrPeriod','baseWindow','halfLife','slowHalfLife','holdBars','evtWindow','libraryBars','evalBars','embargoBars','decayBars']);
+export const PIN_RATIO_METRIC = 'bg_up_down_pin_ratio';
+export const PIN_RATIO_CHOICE = 'sec_hawkes_pin_toxicity:'+PIN_RATIO_METRIC;
 const upwardKeys = {
+  [PIN_RATIO_METRIC]:'upDownPinRatio',
   bg_up_pin:'upPin', bg_up_event_count:'upEventCount', bg_up_htr:'upHtr', bg_up_probability_1h:'upProbability1h',
 } as const;
-const upwardUnits:Record<keyof typeof upwardKeys,string> = {bg_up_pin:'0/1',bg_up_event_count:'次',bg_up_htr:'倍',bg_up_probability_1h:'概率'};
+const upwardUnits:Record<keyof typeof upwardKeys,string> = {[PIN_RATIO_METRIC]:'倍',bg_up_pin:'0/1',bg_up_event_count:'次',bg_up_htr:'倍',bg_up_probability_1h:'概率'};
 const auditKeys = {
   ...upwardKeys,
   bg_event_count:'eventCount', bg_mae_safety:'maeSafety', bg_hawkes_htr_slow:'htrSlow', bg_hawkes_pin_prob_hold:'pinProbHold',

@@ -326,3 +326,23 @@ describe('做多只防下插针，独立记录上插针正向信号',()=>{
     }
   });
 });
+
+it('上下插针比只在完整预热后可读，三种风险方向共用相同的上下针定义',()=>{
+  const sample=Array.from({length:2030},(_,i)=>flat(i));
+  sample[13].low=90;
+  sample[2001].high=110;
+  sample[2028].high=110;
+  for(const direction of ['long','short','both'] as const){
+    const engine=new BackgroundRiskEngine({direction});
+    for(const bar of sample.slice(0,2027)) engine.warm(bar);
+    const early=engine.update(sample[2027],context(2027));
+    expect(early.audit).toMatchObject({upEventCount:1,downEventCount:1,upDownPinRatio:null});
+    const full=engine.update(sample[2028],context(2028));
+    expect(full.audit).toMatchObject({upEventCount:2,downEventCount:1,upDownPinRatio:2});
+    expect(backgroundMetricValue(full,'bg_up_down_pin_ratio')).toBe(2);
+    expect(engine.update(sample[2029],context(2029)).audit).toMatchObject({downEventCount:0,upDownPinRatio:null});
+  }
+  const zero=evaluateBackground(sample,context(19),{baseWindow:7});
+  expect(zero.audit.upDownPinRatio).toBe(0);
+  expect(evaluateBackground(sample,context(20),{baseWindow:7}).audit.upDownPinRatio).toBeNull();
+});

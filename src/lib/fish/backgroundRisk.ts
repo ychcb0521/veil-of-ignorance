@@ -38,6 +38,7 @@ export interface BackgroundAudit {
   evtValid:boolean; eventCount:number; eta:number; lambdaSlow:number; htrSlow:number; pinProbHold:number;
   wickVar:number|null; wickES:number|null; mae:number|null; breach:number|null; whipsaw:number|null;
   neighbors:BackgroundNeighbor[]; prior?:BackgroundPrior;
+  downEventCount?:number|null; upDownPinRatio?:number|null;
   upPin?:boolean|null; upEventCount?:number|null; upHtr?:number|null; upProbability1h?:number|null;
   tr:number; upperWick:number; lowerWick:number; wick:number|null; wickRatio:number; mark:number;
   mu:number; meanMark:number; alpha:number; rho:number; state:number; stateSlow:number; expectedPins:number;
@@ -184,6 +185,7 @@ export class BackgroundRiskEngine {
   private atrLong=new Wilder(288);
   private riskPins:PinHistory;
   private upPins?:PinHistory;
+  private downPins?:PinHistory;
   private index=-1;
   private history:Ring<Sample>;
   private wicks:Ring<number>;
@@ -207,6 +209,7 @@ export class BackgroundRiskEngine {
     this.atr=new Wilder(p.atrPeriod);
     this.riskPins=new PinHistory(p);
     if (p.direction!=='short') this.upPins=new PinHistory(p);
+    if (p.direction!=='long') this.downPins=new PinHistory(p);
     this.history=new Ring(p.libraryBars+1);
     this.wicks=new Ring(p.evtWindow);
     this.library=new Ring(p.libraryBars-p.evalBars+1);
@@ -268,6 +271,8 @@ export class BackgroundRiskEngine {
     const {wick,wickRatio,mark,mu,meanMark,fast,slow,count}=this.riskPins.next(side,range,atr);
     // Only the risk stream feeds the neighbor vector, EVT and decisions.
     const up=this.upPins?.next(upperWick,range,atr) ?? {mark,count,fast};
+    // In short and dual modes the risk stream does not count lower pins.
+    const downCount=this.downPins?.next(lowerWick,range,atr).count ?? count;
     if (wick!==null) this.wicks.set(i,wick);
     // 仅有效的归一化影线进入 POT，未形成完整 ATR 的前缀不补零。
     const wickCount=i+2-p.atrPeriod;
@@ -356,6 +361,8 @@ export class BackgroundRiskEngine {
       asOf,atr:atrReady?atr:null,atrLong:i>=287?atrLong:null,stopAtr,maeSafety:null,evtValid:!!risk99,eventCount:count,eta:p.eta,
       lambdaSlow:slow.lambda,htrSlow:slow.htr,pinProbHold,wickVar:risk?.var??null,wickES:risk?.es??null,
       mae,breach,whipsaw,neighbors,
+      downEventCount:atrReady?downCount:null,
+      upDownPinRatio:wickCount>=p.baseWindow && downCount>0 ? up.count/downCount : null,
       upPin:atrReady?up.mark>0:null,upEventCount:atrReady?up.count:null,
       upHtr:atrReady?up.fast.htr:null,upProbability1h:atrReady?-Math.expm1(-up.fast.expected(12)):null,
       tr,upperWick,lowerWick,wick,wickRatio,mark,mu,meanMark,alpha:fast.alpha,rho:fast.rho,state:fast.state,

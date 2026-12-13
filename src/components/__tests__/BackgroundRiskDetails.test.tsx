@@ -76,6 +76,7 @@ it('新币切换四组图表，回看时只导出所选时刻及以前的快照�
   const save = vi.spyOn(files,'downloadTextFile').mockReturnValue('saved');
   render(<BackgroundRiskDetails symbol="TESTUSDT" method="sec_eb_shrinkage" peers={["ABC","DEF"]} skipped={["DEF"]} initialIndicator="IND_EB_SAFETY_SCORE" results={results} params={{holdBars:12}}/>);
   expect(screen.getByText('↓ 下插针 · 风险')).toBeVisible();
+  expect(screen.getByLabelText('上下插针比')).toHaveTextContent('无读数');
   expect(screen.getByText('↑ 上插针 · 正向观察')).toBeVisible();
   const select=screen.getByRole('combobox',{name:'背景调查指标'});
   expect(select).toHaveValue('IND_EB_SAFETY_SCORE');
@@ -92,4 +93,5 @@ it('新币切换四组图表，回看时只导出所选时刻及以前的快照�
   const report=JSON.parse(save.mock.calls[0][1]) as {results:BackgroundResult[]};
   expect(report).toMatchObject({symbol:'TESTUSDT',interval:'5m',method:'sec_eb_shrinkage',peers:['ABC','DEF'],skipped:['DEF'],params:{holdBars:12},asOf:results[1].audit.asOf});
   expect(report.results).toEqual(results.slice(0,2));
+  expect(report.results[1].audit).toMatchObject({upDownPinRatio:null,downEventCount:0});
 });

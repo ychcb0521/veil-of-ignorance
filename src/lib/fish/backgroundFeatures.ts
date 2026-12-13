@@ -41,6 +41,7 @@ export const BACKGROUND_AUDIT_FIELDS = {
   mae:'个体自适应回撤分位', breach:'个体止损击穿率', whipsaw:'个体扫损反转率',
   neighbors:'历史邻居', prior:'横截面先验', tr:'真实波幅', upperWick:'上影线', lowerWick:'下影线', wick:'影线强度（ATR）',
   wickRatio:'影线占比', mark:'插针标记', mu:'本底事件率', meanMark:'平均标记', alpha:'自激系数', rho:'衰减特征根',
+  downEventCount:'本底窗口下插针次数', upDownPinRatio:'上下插针比（上针次数 ÷ 下针次数）',
   upPin:'本根上插针（1 是、0 否）', upEventCount:'本底窗口上插针次数', upHtr:'上插针聚集度 HTR', upProbability1h:'未来 1 小时上插针概率',
   state:'短核递推状态', stateSlow:'长核递推状态', expectedPins:'预期累计插针次数',
   evtCount:'超阈值样本数', evtThreshold:'EVT 阈值', evtScale:'EVT 尺度', evtBar:'EVT 校准时间',

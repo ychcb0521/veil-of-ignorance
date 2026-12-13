@@ -357,3 +357,29 @@ it('retries an unconfirmed capture save in the background until the account conf
     expect(readFishAccountSettings()?.cards[0].pref.threshold).toContain('0.707196');
   } finally {push.mockRestore();vi.useRealTimers();}
 }, 60000);
+
+it('奥卡姆剃刀支持上下插针比，明确填写阈值后保存并恢复同一窗口',async()=>{
+  const view=render(panel());
+  const open=async()=>{
+    fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+    fireEvent.click(screen.getByText('指标排除',{selector:'summary'}));
+    return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
+  };
+  const menu=await open();
+  const key='sec_hawkes_pin_toxicity:bg_up_down_pin_ratio';
+  expect(Array.from(menu.options).find(o=>o.value===key)?.text).toContain('上下插针比');
+  fireEvent.change(menu,{target:{value:key}});
+  expect(screen.getByLabelText('算法否决 1 比较方式')).toHaveValue('<');
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(null);
+  expect(screen.getByText(/未满窗或下针为零/)).toHaveTextContent('2029');
+  fireEvent.change(screen.getByLabelText('算法否决 1 阈值'),{target:{value:'0.875'}});
+  fireEvent.change(screen.getByLabelText('算法否决 1 本底窗口'),{target:{value:'576'}});
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readCaptureExclusions()).toMatchObject([{enabled:true,indicator:{threshold:.875,direction:'<',metric:'bg_up_down_pin_ratio'}}]));
+  view.unmount();
+  render(panel());
+  await open();
+  expect(await screen.findByLabelText('算法否决 1 指标')).toHaveValue(key);
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(.875);
+  expect(screen.getByLabelText('算法否决 1 本底窗口')).toHaveValue(576);
+},30000);

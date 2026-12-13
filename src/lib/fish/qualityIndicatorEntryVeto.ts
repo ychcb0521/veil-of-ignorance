@@ -1,6 +1,6 @@
 import type { TradeSignal } from '../signalLibrary';
 import { intervalMs, type ResearchInterval } from '../deepRsa/marketData';
-import { readBackgroundConfig } from './backgroundRegistry';
+import { PIN_RATIO_METRIC, readBackgroundConfig } from './backgroundRegistry';
 import { readQualityMetricAt } from './qualityEntry';
 import { additionVetoLabel, validateAdditionVetoes, type QualityAdditionEntryVeto } from './qualityAdditionVeto';
 import type { FishReconstructionLoader } from './reconstruction';
@@ -28,6 +28,9 @@ export function createIndicatorEntryVetoReader(rules:readonly QualityAdditionEnt
         const reading = await readQualityMetricAt(o.row, metric.snapshot, metric.metric, at, 'closed', o.load, at, o.signal, '算法否决');
         const evidence = 'background' in reading ? {background:reading.background} : {};
         let result:HistoryVetoResult = {};
+        // A missing ratio (short window or zero denominator) cannot match a numeric veto.
+        // Continue checking the other rules. Loader failures still propagate.
+        if (native && metric.metric===PIN_RATIO_METRIC && reading.initializing) return result;
         if (reading.initializing) result = {pending:metric.label + '：等待指标预热', pendingKind:'indicator'};
         else if (qualityConditionMet(reading.value, metric.direction, metric.threshold)) {
           result = {hit:{...evidence, kind:'indicator', label:additionVetoLabel(rule), reading:`已收盘读数 ${reading.value}${metric.snapshot.unit ?? ''}`}};

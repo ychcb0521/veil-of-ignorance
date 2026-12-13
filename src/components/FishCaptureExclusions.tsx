@@ -77,7 +77,7 @@ export function FishCaptureExclusions({ owner, visible, locked, draft, onDraft }
   return <FishCaptureSettingsSection title="指标排除" hint={hint} onToggle={event => setOpen(event.currentTarget.open)}>
     {open && <div className="mt-2 space-y-2">
       {error && <p role="alert" className="text-destructive">{error}</p>}
-      <CaptureExclusionFields help={<FishSettingsHelp label="指标排除说明"><p>捕捞命中后只核对该标的。先查币种黑名单，再查已启用的指标排除条件。指标取本轮捕捞时刻已收盘的 K 线，读数缺失时跳过该标的。</p></FishSettingsHelp>} rows={draft ?? indicatorVetoDrafts(saved) ?? []}
+      <CaptureExclusionFields help={<FishSettingsHelp label="指标排除说明"><p>捕捞命中后只核对该标的。先查币种黑名单，再查已启用的指标排除条件。指标取本轮捕捞时刻已收盘的 K 线。上下插针比未满窗口或下针为零时，只跳过这条规则，继续核对其他条件。行情读取失败或其他指标读数缺失时跳过该标的。</p></FishSettingsHelp>} rows={draft ?? indicatorVetoDrafts(saved) ?? []}
         enabled={!locked} onChange={onDraft}/>
     </div>}
   </FishCaptureSettingsSection>;

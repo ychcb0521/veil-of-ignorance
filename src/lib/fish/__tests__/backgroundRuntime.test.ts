@@ -112,8 +112,36 @@ it('只在用户要求上插针且读数不足时拦截，出现上插针时放�
   }
 });
 
-it.each([[true,false],[false,false],[true,true],[false,true]])('frozen 5m rule blocks dynamic screening and only its own addition lane (primary=%s, require upper pin=%s)',async (primaryVeto,requireUpper)=>{
-  const signal=abort(), load=vi.fn(fixture), blocked=[requireUpper?requireUpPin():veto()];
+const ratioConfig={...config,params:{...config.params,baseWindow:48}};
+const ratioVeto=(threshold:number,cfg=ratioConfig)=>{
+  const rule=veto('bg_up_down_pin_ratio',cfg);
+  return {...rule,indicator:{...rule.indicator,direction:'<' as const,threshold,
+    snapshot:{...rule.indicator.snapshot,direction:'<' as const,threshold}}};
+};
+const ratioLoad:FishReconstructionLoader=async (...args)=>(await fixture(...args)).map(bar=>
+  bar.openTime===T-3*F?{...bar,high:150}:bar.openTime===T-2*F?{...bar,low:50}:bar);
+
+it('上下插针比在排除与位置使用同一闭合读数，缺值只跳过该条否决',async()=>{
+  const signal=abort(), market={symbol:source.symbol};
+  const capture=(rules:Parameters<typeof createCaptureExclusionCheck>[0],load=ratioLoad)=>
+    createCaptureExclusionCheck(rules,load,signal)('binance',market,T);
+  expect(await capture([ratioVeto(.5)])).toBeUndefined();
+  expect(await capture([ratioVeto(.5001)])).toContain('已收盘读数 0.5倍');
+  expect(await capture([ratioVeto(1,config)])).toBeUndefined();
+  expect(await capture([ratioVeto(1,config),veto()])).toContain('已收盘读数 2');
+  const noDown:FishReconstructionLoader=async (...args)=>(await ratioLoad(...args)).map(bar=>({...bar,low:99}));
+  expect(await capture([ratioVeto(1)],noDown)).toBeUndefined();
+  expect(await capture([ratioVeto(1),veto('bg_up_event_count')],noDown)).toContain('已收盘读数 1');
+  const p=filter('bg_up_down_pin_ratio',ratioConfig);
+  const opts={row:source,entry:T,end:T+6*M,load:ratioLoad,signal,notional:110,
+    candidates:[{...p,...qualityMetricPlan(p.snapshot,p.metric),threshold:.499}]};
+  expect(await findQualityAddition(opts)).toMatchObject({reading:.5,at:T+F});
+  expect(await findQualityAddition({...opts,load:noDown})).toBeUndefined();
+});
+
+it.each([[true,'count'],[false,'count'],[true,'upper'],[false,'upper'],[true,'ratio'],[false,'ratio']] as const)('frozen 5m rule blocks dynamic screening and only its own addition lane (primary=%s, metric=%s)',async (primaryVeto,kind)=>{
+  const signal=abort(), load=vi.fn(fixture);
+  const blocked=[kind==='ratio'?ratioVeto(.5001):kind==='upper'?requireUpPin():veto()];
   const round={source:'custom' as const,stricterPct:0,condition:{id:'add',enabled:true,label:'价格',snapshot,metric:'raw',direction:'>' as const,threshold:90}};
   const g:QualityGroup={id:'race',label:'同刻加仓',metric:'raw',snapshot,execution:'intrabar-1m',rule:{metric:'raw',direction:'<',threshold:0},
     mirrorTakeProfit:{enabled:true,gainPct:5,sellPct:50},addition:{...defaultQualityAddition(),enabled:true,maxRounds:1,...round,

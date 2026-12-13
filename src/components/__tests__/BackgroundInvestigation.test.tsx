@@ -46,7 +46,7 @@ it('saves a local investigation without changing any running settings and reject
   fireEvent.focus(picker);change(picker,'插针对照');
   expect(screen.getByLabelText('背景调查 短核半衰期')).toHaveValue(48);
 });
-it('freezes distinct investigation inputs in veto and position, restores them, and rejects version drift',()=>{
+it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_pin_ratio']])('freezes distinct investigation inputs in veto %s and position %s, restores them, and rejects version drift',(vetoMetric,positionMetric)=>{
   const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'fire'),
     addition:{enabled:true,source:'detector',stricterPct:10,quantityMode:'calculator',maxRounds:2}});
   const before=JSON.stringify(plan);
@@ -55,12 +55,12 @@ it('freezes distinct investigation inputs in veto and position, restores them, a
   fireEvent.click(screen.getByText('安检通道'));
   const panel=within(screen.getByTestId('addition-vetoes'));
   const add=panel.getAllByLabelText('添加算法否决')[0];
-  change(add,'sec_hawkes_pin_toxicity:bg_event_count');
+  change(add,'sec_hawkes_pin_toxicity:'+vetoMetric);
   change(panel.getByLabelText('算法否决 1 阈值'),'3');
   change(panel.getByLabelText('算法否决 1 本底窗口'),'576');
   input('加仓条件来源','custom');
   input('加仓条件 特征值','sec_hawkes_pin_toxicity');
-  input('加仓条件 指标变量','sec_hawkes_pin_toxicity:bg_hawkes_htr');
+  input('加仓条件 指标变量','sec_hawkes_pin_toxicity:'+positionMetric);
   input('加仓条件 指标门槛','2.1');
   input('加仓条件 本底窗口','864');
   fireEvent.click(screen.getByText(/保存新版草稿到/));
@@ -72,6 +72,8 @@ it('freezes distinct investigation inputs in veto and position, restores them, a
   expect(JSON.stringify(frozen.frozenVersions)).toContain('background-risk-5m-v1');
   const round=frozen.addition!.rounds![0];
   const veto=round.entryVetoes!.find(v=>v.kind==='indicator')!.indicator!;
+  expect(veto.metric).toBe(vetoMetric);
+  expect(round.condition!.metric).toBe(positionMetric);
   expect(readBackgroundConfig(veto.snapshot)?.params.baseWindow).toBe(576);
   expect(readBackgroundConfig(round.condition!.snapshot)?.params.baseWindow).toBe(864);
   view.unmount();
