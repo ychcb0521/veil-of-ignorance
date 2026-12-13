@@ -15,6 +15,7 @@ import { activeAdditionVetoes, additionVetoLabel } from './qualityAdditionVeto';
 import { qualitySellStagesLabel } from './qualitySellStages';
 import { qualityVetoStagesLabel } from './qualityVetoStages';
 import { qualityPlanVersions } from './qualityPlanVersions';
+import { additionContinuationLabel } from './qualityAdditionContinuation';
 import { qualityGeometricPosition, qualityPayoffRatio, qualityRelativeGain } from './qualityPresentation';
 import { hasPreBoxAdditionShape, isLegacyQualityPlan, LEGACY_ENGINE_LABEL } from './qualityLegacyEngine';
 import type { QualityAdditionRoundRule } from './qualityAddition';
@@ -57,6 +58,7 @@ export function qualityPlanDetailSheet(plans: readonly QualityGroup[]): XlsxShee
     if (!a?.enabled) add(plan, '加仓', '条件加仓', '未启用');
     else {
       add(plan, '加仓', '总设置', additionLabel(a), versions.get('addition')?.version ?? '');
+      if (a.continuation) add(plan, '加仓', '趋势与性价比', additionContinuationLabel(a.continuation), versions.get('addition-continuation')?.version ?? '');
       const writeExits=(section:string,exit:QualityAdditionExitRule)=>{
         if (exit.supportReduction?.enabled) add(plan, section, '支撑线下移减仓', `下移 ≥ ${exit.supportReduction.minDropAtr} ATR · 单次最多减 ${exit.supportReduction.maxPct}%${exit.supportReduction.exitAfterDrops != null ? ` · K 连续下移 ${exit.supportReduction.exitAfterDrops} 次全仓卖出` : ''}`);
         if (exit.breakevenFloor?.enabled) add(plan, section, '保本底线', exit.breakevenFloor.version===ADDITION_PROFIT_FLOOR_VERSION?`F＝本次加仓 K ＋ ${exit.breakevenFloor.atr}×ATR，加仓量按 K 算，盘中触及 F 全仓退出`:`F＝${additionFloorFollowsPosition(exit.breakevenFloor.version)?'本次加仓 K':'防守线 K'} − ${exit.breakevenFloor.atr}×ATR：盘中碰到即按 F 卖出全部持仓，加仓量按 F 算`);

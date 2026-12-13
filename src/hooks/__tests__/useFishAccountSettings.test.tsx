@@ -29,7 +29,7 @@ import { resetFishAuto } from '@/lib/fish/autoScan';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick } from '@/lib/fish/downwardWick';
 import { ensureCaptureExclusionsReady } from '../useFishAccountSettings';
 import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
-import { FISH_INSTANT_MONITOR_KEY, readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
+import { FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_MONITOR_V2_KEY, readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { captureExclusionKey, readCaptureExclusions } from '@/lib/fish/captureExclusions';
 import { captureTemplateVersion, freezeFishCaptureTemplate, validateFishCaptureTemplate } from '@/lib/fish/captureTemplates';
 import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
@@ -302,4 +302,22 @@ it('restores the saved blacklist switch, default expansion and schedule over a p
   expect(captureBlacklistMode(getUserPrefix())).toBe('default');
   expect(localStorage.getItem(getUserPrefix()+FISH_CAPTURE_OPEN_KEY)).toBeNull();
   await expect(persistFishAccountPreference(owner,FISH_CAPTURE_OPEN_KEY,true)).rejects.toThrow('账号已切换');
+});
+
+it('hydrates versioned buy-after snapshots independently of a polling older page',async()=>{
+  const old={version:'instant-template-monitor-v1',templateId:'old',name:'old',plan:{frozenVersions:[]}};
+  const next={...old,templateId:'new',name:'new'};
+  const v1=FISH_INSTANT_MONITOR_KEY,v2=FISH_INSTANT_MONITOR_V2_KEY;
+  cloud.rows.set('A'+v2,{key:v2,value:next,updated_at:new Date().toISOString()});
+  cloud.rows.set('A'+v1,{key:v1,value:old,updated_at:new Date().toISOString()});
+  await loadFishAccountPreferences('A');
+  expect(readInstantMonitorSettings('A')).toEqual(next);
+  expect(readInstantMonitorSettings('B')).toBeUndefined();
+  expect(JSON.parse(localStorage.getItem(getUserPrefix('A')+v1)!)).toEqual(old);
+  await persistFishAccountPreference('A',v2,null);
+  expect(cloud.rows.get('A'+v2)?.value).toEqual({version:'instant-default-monitor-v1'});
+  expect(cloud.rows.get('A'+v1)?.value).toEqual(old);
+  localStorage.clear();__resetSimStateSyncForTests();login('A');
+  await hydrateSimState('A',[v2,v1]);
+  expect(readInstantMonitorSettings('A')).toBeUndefined();
 });

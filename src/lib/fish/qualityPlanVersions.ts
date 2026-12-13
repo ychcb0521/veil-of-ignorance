@@ -44,6 +44,7 @@ import { activeHoldingVetoes, holdingVetoIdentity, holdingVetoLabel, validateHol
 import { DBL5_MIRROR_MODE, mirrorExecutionIdentity, mirrorIdentity } from './qualityMirror';
 import { ADDITION_ROUND_EXITS_VERSION, additionExitIdentity, ADDITION_PROFIT_FLOOR_VERSION, ADDITION_POSITION_FLOOR_INTRABAR_VERSION, activeDetectorPrerequisite, additionIdentity, additionIncreaseIdentity, additionMirrorIdentity, qualityAdditionConditions, qualityAdditionPrerequisites } from './qualityAddition';
 import { qualityVetoStagesIdentity } from './qualityVetoStages';
+import { additionContinuationIdentity, additionContinuationLabel, validateAdditionContinuation } from './qualityAdditionContinuation';
 import { qualitySellStagesIdentity } from './qualitySellStages';
 import { BOX_K_EXECUTION_VERSIONS, boxAlgorithmVersion, freezeStructureVersions, structureVersions } from './boxAlgorithmVersions';
 import { structureKSourceLabel } from './qualityAdditionStructure';
@@ -238,6 +239,13 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
     add(`hard-stop-box-${i}`, '硬性终止', boxStopLabel(r), version, summary);
   });
   const a = plan.addition;
+  if (a?.continuation !== undefined) {
+    const rule = a.continuation;
+    validateAdditionContinuation(rule, !a.enabled || a.quantityMode === 'calculator');
+    add('addition-continuation', '加仓计算器', '趋势与性价比',
+      rule.version + ' · 参数 #' + shortFishHash(JSON.stringify(additionContinuationIdentity(rule))),
+      additionContinuationLabel(rule) + '。只读已收盘价，按拟成交价与支撑估算新增风险。未通过不推进加仓轮次。');
+  }
   if (a?.enabled) {
     const doubleDrops=[a,...(a.rounds??[]),...(a.alternativeRounds??[])].map(r=>(r.entryVetoes??[]).filter(v=>v.enabled&&v.kind==='double-drop')).filter(r=>r.length);
     if(doubleDrops.length)add('addition-support-quality','加仓否决','二次急跌未收复前高',DOUBLE_DROP_VERSION+' · 参数 #'+shortFishHash(JSON.stringify(doubleDrops)), '首次急跌前高与 ATR 固定；连续下跌只计一次，反弹脱离急跌区后再跌计第二次；5 分钟收盘收复前高才恢复。原箱体和防守线输出不变。');

@@ -270,7 +270,10 @@ describe('native box decisions for holding additions',()=>{
   const addLeg=data.legs.find(l=>l.leg_role==='main_add_1')!,K=result.additionFills![0].sizing!.support;
   const {buildCampaignLegsExportRows}=await import('../campaignLegsPngExport');
   const rows=buildCampaignLegsExportRows({campaign:data.campaign,legs:data.legs,tradeRecords:data.tradeRecords,reverseHedgeOrders:[]});
-  expect(rows.find(r=>r.kind==='leg'&&r.legId===addLeg.id)!.cells[15].map(l=>l.text).join(' ')).toMatch(new RegExp(`^支撑线 K ${String(K).replace('.','\\.')}`));
+  // 与 campaignLegsPngExport 的表头保持一致。加入即时几何仓位后，第 16 列为手续费，第 17 列为委托。
+  const addCells=rows.find(r=>r.kind==='leg'&&r.legId===addLeg.id)!.cells;
+  expect(addCells).toHaveLength(17);
+  expect(addCells[16].map(l=>l.text).join(' ')).toMatch(new RegExp(`^支撑线 K ${String(K).replace('.','\\.')}`));
   const {render,screen,cleanup}=await import('@testing-library/react'),{createElement}=await import('react'),{MemoryRouter}=await import('react-router-dom'),{CampaignLegsList}=await import('@/components/journal/CampaignLegsList');
   render(createElement(MemoryRouter,null,createElement(CampaignLegsList,{campaign:data.campaign,legs:data.legs,tradeRecords:data.tradeRecords,reverseHedgeOrders:[]})));
   expect(screen.getByTestId(`leg-addition-stop-${addLeg.id}`)).toHaveTextContent('支撑线 K');expect(screen.queryByTestId(`leg-addition-stop-${data.legs[0].id}`)).toBeNull();cleanup();

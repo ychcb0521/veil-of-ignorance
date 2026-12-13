@@ -5,12 +5,24 @@ import type { QualityPlanTemplate } from './qualityPlanTemplates';
 import { planVersionChanges } from './qualityPlanVersions';
 
 export const FISH_INSTANT_MONITOR_KEY = 'fish-instant-monitor-settings.v1';
+// Older pages poll v1 while running. A new calculator must not replace their selection.
+export const FISH_INSTANT_MONITOR_V2_KEY = 'fish-instant-monitor-settings.v2';
+export const monitorPreferenceKeys = [FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY] as const;
+export type MonitorPreferenceKey = typeof monitorPreferenceKeys[number];
+export function monitorPreferenceKey(owner: string): MonitorPreferenceKey {
+  // An explicit reset ('null') in v2 must not resurrect an older selection.
+  return readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_MONITOR_V2_KEY) !== null
+    ? FISH_INSTANT_MONITOR_V2_KEY : FISH_INSTANT_MONITOR_KEY;
+}
+
 export const INSTANT_TEMPLATE_MONITOR = 'instant-template-monitor-v1' as const;
 
 export interface InstantMonitorSettings {
   paperExecution?:typeof import('./paperRecoveryPolicy').PAPER_RECOVERY_V3;
   version: typeof INSTANT_TEMPLATE_MONITOR;
   templateId: string;
+  /** Initial, unedited template snapshot while the larger catalog loads. */
+  newHoldingDefault?: true;
   name: string;
   plan: QualityGroup;
 }
@@ -24,7 +36,7 @@ export function instantMonitorTemplateIssue(template: InstantMonitorPlanChoice) 
 
 export function readInstantMonitorSettings(owner: string): InstantMonitorSettings | undefined {
   try {
-    const value = JSON.parse(readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_MONITOR_KEY) ?? 'null');
+    const value = JSON.parse(readPersistedStateRaw(getUserPrefix(owner) + monitorPreferenceKey(owner)) ?? 'null');
     if (value?.version === INSTANT_TEMPLATE_MONITOR && typeof value.templateId === 'string'
       && typeof value.name === 'string' && Array.isArray(value.plan?.frozenVersions)) return value;
   } catch {

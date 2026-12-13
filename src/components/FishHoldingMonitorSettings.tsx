@@ -4,7 +4,7 @@ import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from
 import { LIVE_ADDITION_V2 } from '@/lib/fish/usdtLiveAddition';
 import { isLiveEntryVersion, LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, LIVE_ENTRY_V5 } from '@/lib/fish/usdtLiveEntryV2';
 import {FishRunTimeChoices} from './FishRunTimeChoices';
-import {additionExitKeys,additionExitForRound,buildRoundExits} from '@/lib/fish/qualityAddition';
+import {additionExitKeys,additionExitForRound,buildRoundExits,validateQualityAddition} from '@/lib/fish/qualityAddition';
 import {FishQualityHardStopStagesEditor} from './FishQualityHardStopStagesEditor';
 import {FishQualityStopOverview,stopOverviewInputFromDraft} from './FishQualityStopOverview';
 import {FishHoldingImpulse1115Settings} from './FishHoldingImpulse1115Settings';
@@ -163,6 +163,13 @@ function parseChangedMonitorDraft(plan: QualityGroup, draft: MonitorDraft, defin
   }
   if (same(draft.addition, original.addition)) { parsed.addition = plan.addition; parsed.sellStages = plan.sellStages; return parsed; }
   if (plan.addition && parsed.addition) {
+    if (parsed.addition.continuation && same({...draft.addition, continuation: undefined}, {...original.addition, continuation: undefined})) {
+      // The global sizing check must not rebuild historical per-round timing or exit fields.
+      parsed.addition = { ...plan.addition, continuation: parsed.addition.continuation };
+      validateQualityAddition(parsed.addition);
+      parsed.sellStages = plan.sellStages;
+      return parsed;
+    }
     const restoreAdditionField=<K extends keyof NonNullable<QualityGroup['addition']>>(key:K)=>{
       if (plan.addition![key] === undefined) delete parsed.addition![key];
       else parsed.addition![key]=plan.addition![key];

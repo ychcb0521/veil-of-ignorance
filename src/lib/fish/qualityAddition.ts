@@ -3,6 +3,7 @@ export const ADDITION_K_TOUCH_VERSION='addition-k-touch-v1' as const;
 export const ADDITION_INDICATOR_INCREASE_VERSION='addition-indicator-increase-v1' as const;
 /** Conditional paper additions; disabled and legacy rules retain their frozen identities. */
 import { activeAdditionVetoes, additionVetoIdentity, validateAdditionVetoes } from './qualityAdditionVeto';
+import { additionContinuationIdentity, validateAdditionContinuation, type AdditionContinuationRule } from './qualityAdditionContinuation';
 import type { QualityBuyFilter } from './quality';
 import { IMPULSE_5M_VERSION } from '@/lib/impulse5m';
 import { IMPULSE_1115_CONFIGURABLE_K_VERSION, IMPULSE_1115_DISPLAY_NAME, IMPULSE_1115_POSITION_VERSION, isImpulse1115PositionVersion } from '@/lib/dbl5GuardPlus';
@@ -39,6 +40,8 @@ export const additionUsesNativePosition = (rule: Pick<QualityAdditionRule,'impul
   !rule.impulsePosition?.skipNative && !rule.impulse1115Position?.skipNative && !rule.classifiedImpulsePositions?.some(p=>p.skipNative);
 
 export interface QualityAdditionRule {
+  /** 所有轮次及备选在拟成交价与支撑确定后，共用同一组计算器成交条件。 */
+  continuation?: AdditionContinuationRule;
   atrRejectExit?: 'atr-price-reject-exit-v1';
   marginRejectExit?: 'margin-reject-exit-v1';
   classifiedImpulsePositions?:ClassifiedImpulsePosition[];
@@ -249,6 +252,7 @@ export const additionIdentity = (rule?: QualityAdditionRule): unknown[] => !rule
   ...([rule,...(rule.rounds??[])].some(r=>r.gainBasis==='average')?[['gain-basis-average-v1',[rule,...(rule.rounds??[])].map(r=>r.gainBasis??null)]]:[]),
   ...(rule.geometricLock?.enabled?[['geometric-lock-v1',rule.geometricLock.multiple,rule.geometricLock.pct]]:[]),
   ...(rule.roundExits ? [[ADDITION_ROUND_EXITS_VERSION, Object.entries(rule.roundExits.overrides).map(([round,exit])=>[Number(round),additionExitIdentity(exit)])]] : []),
+  ...(rule.continuation ? [additionContinuationIdentity(rule.continuation)] : []),
   ...(rule.atrRejectExit?[[rule.atrRejectExit]]:[]),
   ...(rule.marginRejectExit?[[rule.marginRejectExit]]:[]),
   ...(rule.kStopVersion?[[rule.kStopVersion]]:[]),
@@ -268,6 +272,7 @@ function validateAdditionExits(rule:QualityAdditionExitRule):void {
   if(rule.supportReduction?.enabled){const r=rule.supportReduction;if(!Number.isFinite(r.minDropAtr)||r.minDropAtr<0||r.minDropAtr>20)throw new Error('支撑下移减仓：触发的下移幅度须为 0–20 倍 ATR');if(!Number.isFinite(r.maxPct)||r.maxPct<=0||r.maxPct>100)throw new Error('支撑下移减仓：单次减仓上限须为 0–100%');if(r.exitAfterDrops!=null&&(!Number.isInteger(r.exitAfterDrops)||r.exitAfterDrops<1||r.exitAfterDrops>20))throw new Error('K 连续下移全仓卖出：次数须为 1–20 的整数');}
 }
 export function validateQualityAddition(rule?: QualityAdditionRule): void {
+  if (rule?.continuation !== undefined) validateAdditionContinuation(rule.continuation, !rule.enabled || rule.quantityMode === 'calculator');
   if(rule?.kStopVersion!=null&&rule.kStopVersion!==ADDITION_K_TOUCH_VERSION)throw new Error('加仓 K 止损执行版本不可用，请保留原方案并选择受支持的新版');
   if (!rule?.enabled) return;
   if(rule.positionVersion!==undefined&&(rule.positionVersion!==HOLDING_LEDGER_ADDITION_VERSION||rule.quantityMode!=='calculator'))throw Error('加仓持仓账版本不可用');

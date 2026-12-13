@@ -1,4 +1,5 @@
 import { FishSettingsHelp } from './FishSettingsHelp';
+import { FishAdditionContinuation, continuationDraft, parseContinuation, type ContinuationDraft } from './FishAdditionContinuation';
 import {FishClassifiedImpulsePositions,type ClassifiedImpulsePositionDraft} from './FishClassifiedImpulsePositions';
 import {defaultClassifiedImpulsePosition,classifiedImpulsePositionLabel} from '@/lib/fish/qualityClassifiedImpulsePosition';
 import {HOLDING_LEDGER_ADDITION_VERSION} from '@/lib/fish/qualityHoldingLedger';
@@ -91,6 +92,7 @@ export function BreakevenFloorNotes({immediate=false,followPosition=false,intrab
  <p><b className="font-medium text-foreground">取舍</b>：m 越大，F 离 K 越远，防守线的噪音容忍度保留越多，但加仓量也越小。本次加仓以防守线为 K 时生效。</p>
 </div>;}
 export interface AdditionDraft extends RoundDraft {atrRejectExit?:QualityAdditionRule['atrRejectExit'];marginRejectExit?:QualityAdditionRule['marginRejectExit'];alternativeRounds?:QualityAdditionRoundRule[];attackFromRound?:number;positionVersion?:typeof HOLDING_LEDGER_ADDITION_VERSION;enabled:boolean;quantityMode:'calculator'|'entry'|'fixed';quantity:string;repeat:boolean;maxRounds:string;otherRounds:RoundDraft[];
+  continuation?: ContinuationDraft;
   /** 设在「最多加仓次数」之后的旧切换阶段：原样保留，不在轮次里显示。 */
   laterSellStages?:QualitySellStage[]}
 const conditionDraft=(f?:QualityBuyFilter):ConditionDraft=>f
@@ -150,6 +152,7 @@ export function additionDraft(rule:QualityAdditionRule|undefined=undefined,sellS
  const first=roundDraft(rule.rounds?.[0]??rule,stageAt(1),rule.enabled),later=stages.filter(s=>s.afterAdditions>count);
  return {...first,...(rule.atrRejectExit?{atrRejectExit:rule.atrRejectExit}:{}),...(rule.marginRejectExit?{marginRejectExit:rule.marginRejectExit}:{}),...roundExitDraft(additionExitForRound(rule,1)),alternativeRounds:structuredClone(rule.alternativeRounds),attackFromRound:rule.attackFromRound,...(rule.positionVersion?{positionVersion:rule.positionVersion}:{}),
   enabled:rule.enabled,quantityMode:'calculator',quantity:'1',repeat:count>1,maxRounds:String(count),
+  ...(rule.continuation ? {continuation:continuationDraft(rule.continuation)} : {}),
   otherRounds:Array.from({length:count-1},(_,i)=>({...roundDraft(rule.rounds?.[i+1]??rule,stageAt(i+2),rule.enabled),...roundExitDraft(additionExitForRound(rule,i+2))})),
   ...(later.length?{laterSellStages:later}:{})};
 }
@@ -220,6 +223,7 @@ export function parseAdditionDraft(d:AdditionDraft,defs:readonly DeepDigFeatureD
  const exits=buildRoundExits(firstExit,[firstExit,...Array.from({length:n-1},(_,i)=>parseRoundExit(d.otherRounds[i]??d))]);
  const rule:QualityAdditionRule={enabled:d.enabled,...(d.atrRejectExit?{atrRejectExit:d.atrRejectExit}:{}),...(d.marginRejectExit?{marginRejectExit:d.marginRejectExit}:{}),...(d.positionVersion?{positionVersion:d.positionVersion}:{}),quantityMode:'calculator',quantity:1,repeat:n>1,maxRounds:n,rounds,
   ...(d.alternativeRounds?.length?{alternativeRounds:structuredClone(d.alternativeRounds),attackFromRound:d.attackFromRound}:{}),...rounds[0],...firstExit,
+  ...(d.continuation ? {continuation:parseContinuation(d.continuation)} : {}),
   ...(exits?{roundExits:exits}:{})};
  validateQualityAddition(rule);return rule;
 }
@@ -297,13 +301,14 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
  const setLimit=(value:string)=>{const limit=Math.min(100,Math.max(1,Math.floor(Number(value)||1)));const others=Array.from({length:Math.max(limit-1,all.otherRounds.length)},(_,i)=>all.otherRounds[i]??copyRound(all));setSelectedRound(Math.min(index,limit-1));setDraft({...all,maxRounds:value,repeat:limit>1,otherRounds:others});};
  const removeRound = () => {
   if (!onRemoveRound || count <= 1) return;
-  const {enabled, quantityMode, quantity, atrRejectExit, marginRejectExit, positionVersion, alternativeRounds, attackFromRound, laterSellStages,
+  const {enabled, quantityMode, quantity, atrRejectExit, marginRejectExit, positionVersion, continuation, alternativeRounds, attackFromRound, laterSellStages,
     otherRounds, repeat, maxRounds, ...first} = all;
   const rounds = [first, ...Array.from({length:Math.max(count-1, otherRounds.length)}, (_,i) => otherRounds[i] ?? copyRound(first))];
   rounds.splice(index,1);
   const removed = index+1;
   const shift = (n:number) => n > removed ? n-1 : n;
   const next:AdditionDraft = {...rounds[0], enabled, quantityMode, quantity, atrRejectExit, marginRejectExit, positionVersion,
+    ...(continuation ? {continuation} : {}),
     repeat:count>2, maxRounds:String(count-1), otherRounds:rounds.slice(1),
     alternativeRounds:alternativeRounds?.filter((_,i)=>i!==index), attackFromRound:attackFromRound && shift(attackFromRound),
     laterSellStages:laterSellStages?.filter(s=>s.afterAdditions!==removed).map(s=>({...s,afterAdditions:shift(s.afterAdditions)}))};
@@ -408,6 +413,8 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
     <label className="flex flex-wrap items-center gap-2 text-[11px]">加仓执行口径<select aria-label="加仓执行口径" className={field} value={all.positionVersion??'legacy-mirror'} onChange={e=>setDraft({...all,positionVersion:e.target.value==='legacy-mirror'?undefined:HOLDING_LEDGER_ADDITION_VERSION})}><option value={HOLDING_LEDGER_ADDITION_VERSION}>通用持仓账 · 镜像可选</option><option value="legacy-mirror">历史口径 · 镜像成交后</option></select></label>
     <FishSettingsHelp label="加仓执行口径说明"><p>{all.positionVersion===HOLDING_LEDGER_ADDITION_VERSION?'镜像不是加仓前提。未发生卖出时，按全部实际持仓、落袋盈亏 0 计算；发生镜像或减仓后，按当时余仓、剩余成本及已实现净盈亏计算。预算不足或已清仓时不加仓。':'此方案保留历史镜像前置规则。需要无镜像加仓时，选择通用持仓账并保存新方案或副本；旧模板和历史轮次不变。'}</p></FishSettingsHelp>
   </div>
+  {all.continuation && imageRound == null && <FishAdditionContinuation enabled={all.enabled} value={all.continuation}
+    onChange={continuation=>setDraft({...all,continuation})}/>}
   <div className={`flex flex-wrap items-center gap-2 ${stickyRounds ? 'addition-round-picker' : ''}`}>
    <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
     最多加仓<input aria-label="最多加仓次数" type="number" min="1" max="100" step="1" disabled={!d.enabled} value={all.maxRounds} onChange={e=>setLimit(e.target.value)} className={field+' w-16'}/>次

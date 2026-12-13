@@ -1,5 +1,6 @@
 // 新版沿用原有草稿和解析函数。这里只拆分表单，旧版文件保持原样。
 import { GuardLineNotes, BreakevenFloorNotes, type AdditionDraft } from './FishQualityAdditionEditor';
+import { FishAdditionContinuation } from './FishAdditionContinuation';
 import { PeriodRules } from './NewWithdrawalRules';
 import { setRoundConditions } from '@/lib/fish/newWithdrawalDraft';
 import { FishSettingsHelp } from './FishSettingsHelp';
@@ -108,13 +109,14 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
  const setLimit=(value:string)=>{const limit=Math.min(100,Math.max(1,Math.floor(Number(value)||1)));const others=Array.from({length:Math.max(limit-1,all.otherRounds.length)},(_,i)=>all.otherRounds[i]??copyRound(all));setSelectedRound(Math.min(index,limit-1));setDraft({...all,maxRounds:value,repeat:limit>1,otherRounds:others});};
  const removeRound = () => {
   if (!onRemoveRound || count <= 1) return;
-  const {enabled, quantityMode, quantity, atrRejectExit, marginRejectExit, positionVersion, alternativeRounds, attackFromRound, laterSellStages,
+  const {enabled, quantityMode, quantity, atrRejectExit, marginRejectExit, positionVersion, continuation, alternativeRounds, attackFromRound, laterSellStages,
     otherRounds, repeat, maxRounds, ...first} = all;
   const rounds = [first, ...Array.from({length:Math.max(count-1, otherRounds.length)}, (_,i) => otherRounds[i] ?? copyRound(first))];
   rounds.splice(index,1);
   const removed = index+1;
   const shift = (n:number) => n > removed ? n-1 : n;
   const next:AdditionDraft = {...rounds[0], enabled, quantityMode, quantity, atrRejectExit, marginRejectExit, positionVersion,
+    ...(continuation ? {continuation} : {}),
     repeat:count>2, maxRounds:String(count-1), otherRounds:rounds.slice(1),
     alternativeRounds:alternativeRounds?.filter((_,i)=>i!==index), attackFromRound:attackFromRound && shift(attackFromRound),
     laterSellStages:laterSellStages?.filter(s=>s.afterAdditions!==removed).map(s=>({...s,afterAdditions:shift(s.afterAdditions)}))};
@@ -197,6 +199,8 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
   <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.atrRejectExit} onChange={e=>setDraft({...all,atrRejectExit:e.target.checked?'atr-price-reject-exit-v1':undefined})}/>真实波动率占现价（%）否决加仓时仍启用本轮卖出设置</label>
   <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.marginRejectExit} onChange={e=>setDraft({...all,marginRejectExit:e.target.checked?'margin-reject-exit-v1':undefined})}/>本金不足时仍启用本次加仓的卖出设置</label>
   </>}
+  {inspection && imageRound == null && <FishAdditionContinuation enabled={all.enabled} value={all.continuation}
+    onChange={continuation=>setDraft({...all,continuation})}/>}
   {inspection && <div className={`flex flex-wrap items-center gap-2 ${stickyRounds ? 'addition-round-picker' : ''}`}>
    {inspection && <>
    <label className="flex items-center gap-2 text-[11px] text-muted-foreground">

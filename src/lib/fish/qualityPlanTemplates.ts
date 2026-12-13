@@ -20,6 +20,8 @@ export interface QualityPlanTemplate {
   deleted?: true; plan?: QualityGroup;
   /** Retain the ordinal's bucket when writing a deletion tombstone. */
   numberingKind?: QualityTemplateKind;
+  /** 此账号新版持仓监测的默认工作副本来源。 */
+  newHoldingDefault?: true;
   /** 旧模板在 2026-11-02 版本保护上线时按当时代码补记版本清单的时间。 */
   versionsBackfilledAt?: number;
   /** 【用户要求】2026-12-12 正式模板：模板库置顶并标「正式」；旧页面忽略此字段，按普通模板显示。 */

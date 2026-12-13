@@ -6,6 +6,7 @@ import { DBL5_PROFILES } from '@/lib/dbl5m';
 import {HOLDING_LEDGER_ADDITION_VERSION,replayQualityHoldingLedger,calculateHoldingLedgerAddition} from './qualityHoldingLedger';
 import { createIndicatorEntryVetoReader, warmIndicatorEntryVetoes } from './qualityIndicatorEntryVeto';
 import { createAdditionIncreaseReader } from './qualityAdditionIncrease';
+import { additionContinuationBlock } from './qualityAdditionContinuation';
 import { createImpulseAdditionReader } from './qualityImpulseAddition';
 import { createVetoHistoryReader } from './qualityVetoHistory';
 import { qualityHistoryFrom } from './qualityInitialization';
@@ -29,6 +30,7 @@ type Position='native'|'impulse'|'impulse1115'|'class1'|'class2';
 type AtrSettings=Pick<QualityAdditionRoundRule,'entryBufferAtr'|'supportOffsetAtr'|'entryDistanceAtr'|'gainBasis'|'indicatorIncrease'|'impulsePosition'|'impulse1115Position'|'classifiedImpulsePositions'>&{entryVetoes?:QualityAdditionEntryVeto[]};
 type RoundScan={candidates:AdditionCandidate[];required?:AdditionCandidate[];unavailable?:string;minGainPct?:number;structure?:StructureAdditionRule}&AtrSettings;
 interface Options extends AtrSettings {
+ continuation?:QualityAdditionRule['continuation'];
  observeUnfilled?:(round:number,fill:QualityAdditionFill)=>void;
  atrRejectExit?:QualityAdditionRule['atrRejectExit']; atrRejected?:readonly QualityAdditionFill[];
  roundExits?:QualityAdditionRule['roundExits'];
@@ -636,6 +638,16 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   if(advantage)hit={...hit,advantage};
   const addition:QualityAdditionFill={...hit,...(ledgerSizing?{...(independent?{positionVersion:HOLDING_LEDGER_ADDITION_VERSION}:{}),ledger:{costBefore:cost,realizedBefore:held.realized,mirrorQuantityBefore:held.mirrorQuantity,breakevenBefore:Sb}}:{}),...(nextExit.kStopVersion?{kStopVersion:nextExit.kStopVersion}:{}),quantity:sized.addCoins,notional,sizing:{support:K,previousSupport:ledgerSizing?S:Sb,atr:atr!,atrAt,coinsBefore:Q,realAverageBefore:cost/Q,baseCoins:sized.baseCoins,mirrorCoins:sized.mirrorCoins,mirrorUsed:sized.mirrorUsed,mirrorAvailableBefore:ledgerSizing?0:state.mirrorProfitAvailable,costBufferAtr:buffer/atr!,...(hit.structureEvidence?{}:{supportOffsetAtr}),...(!hit.structureEvidence&&round.entryDistanceAtr!=null?{requiredBufferAtr:round.entryDistanceAtr}:{}),coverageGap:sized.coverageGap,...(profitFloor!=null?{profitFloor,floorAtr:profitRule!.atr}:floorRule?{...(followPosition?{positionK:sellK}:{guardK:sellK}),floorAtr:floorRule.atr}:{})}};
   const atrBlock=atrBlocks.get(round)?.get(hit.at);
+  // ATRP 最终拒绝仍按旧规则推进卖出阶段。成交条件未通过只跳过机会，不记作拒单或漏单。
+  if (!atrBlock && o.continuation) {
+    const block = additionContinuationBlock(o.continuation, {
+      at: hit.at, price: hit.price, support: K, quantity: sized.addCoins, series: readAtr.series(),
+    });
+    if (block) {
+      vetoed.push({ at: hit.at, round: roundNo, ...block });
+      continue;
+    }
+  }
   if(o.observeUnfilled){
     if(!atrBlock)o.observeUnfilled(roundNo,addition);
     // No execution happened. Do not advance rounds, book costs, or arm successor exits.

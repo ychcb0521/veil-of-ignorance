@@ -27,7 +27,7 @@ import { mergeMiningStates, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY,
 import { ACCOUNT_BLOB_PREFIX } from '@/lib/accountBlobSync';
 import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_TEMPLATES_KEY } from '@/lib/fish/accountSettings';
 import { FISH_INSTANT_POSITION_KEY } from '@/lib/fish/instantPositionSettings';
-import { FISH_INSTANT_MONITOR_KEY } from '@/lib/fish/instantMonitorSettings';
+import { monitorPreferenceKeys } from '@/lib/fish/instantMonitorSettings';
 import { FISH_LIVE_EXTRAS_KEY, mergeLiveExtrasStores } from '@/lib/fish/liveExtrasSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY } from '@/lib/fish/lookback';
@@ -333,7 +333,7 @@ async function syncAccountCatalog(owner: string, key: string, submitted: unknown
 }
 
 async function pushNow(userId: string, key: string, value: unknown, gen: number, retry = true, options: ImmediatePushOptions = {}): Promise<void> {
-  const monitor = key === FISH_INSTANT_MONITOR_KEY;
+  const monitor = monitorPreferenceKeys.some(k => k === key);
   const retryDelay = monitor ? 1_000 : 3_000;
   const retryOnce = () => new Promise<void>(resolve => {
     setTimeout(() => {
@@ -549,7 +549,7 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
   for (const key of acknowledged.keys()) if (key.startsWith(`${userId}\u0000`) && (!keys || keys.includes(key.slice(userId.length + 1)))) acknowledged.delete(key);
   // Saved account preferences use the server row as authority, independent of device clock skew.
   const preferenceGenerations = new Map(
-    [FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_AUTOMATIC_SCREENING_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_EXCLUSIONS_KEY].map(key => {
+    [FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, FISH_INSTANT_POSITION_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_EXCLUSIONS_KEY].map(key => {
       const id = genKey(userId, key);
       return [key, { generation:generation.get(id) ?? 0, pending:unsyncedGeneration.has(id) }] as const;
     }),
@@ -580,7 +580,7 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
     let applied = 0;
     for (const stored of rows) {
       if (EXCLUDED_KEYS.has(stored.key) || stored.key.startsWith(ACCOUNT_BLOB_PREFIX)) continue;
-      const row = stored.key === FISH_INSTANT_MONITOR_KEY && (stored.value as {version?: unknown} | null)?.version === defaultMonitorSnapshot.version
+      const row = monitorPreferenceKeys.some(key => stored.key === key) && (stored.value as {version?: unknown} | null)?.version === defaultMonitorSnapshot.version
         ? { ...stored, value: null } : stored;
       const fullKey = storageKeyFor(row.key, userId);
       if (row.key === FISH_CAPTURE_TEMPLATES_KEY && validCatalog(row.value)) void cacheCaptureTemplateCatalog(fullKey, row.value);

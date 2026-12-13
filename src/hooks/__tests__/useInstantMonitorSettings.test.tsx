@@ -1,6 +1,10 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { FISH_INSTANT_MONITOR_KEY } from '@/lib/fish/instantMonitorSettings';
+import { freezeQualityPlan } from '@/lib/fish/qualityPlanVersions';
+import { defaultAdditionContinuation } from '@/lib/fish/qualityAdditionContinuation';
+import { makeQualitySellPlan } from '@/lib/fish/qualitySellPlans';
+import { STATIC_DRAWDOWN_SELL_CHOICE } from '@/lib/fish/qualityStaticDrawdownSell';
+import { FISH_INSTANT_MONITOR_V2_KEY, readInstantMonitorSettings, FISH_INSTANT_MONITOR_KEY } from '@/lib/fish/instantMonitorSettings';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { pushSimStateImmediately } from '@/lib/simStateSync';
 import { useInstantMonitorSettings } from '../useInstantMonitorSettings';
@@ -15,6 +19,7 @@ const key = getUserPrefix(owner) + FISH_INSTANT_MONITOR_KEY;
 afterEach(() => {
   cleanup();
   localStorage.removeItem(key);
+  localStorage.removeItem(getUserPrefix(owner) + FISH_INSTANT_MONITOR_V2_KEY);
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -58,4 +63,24 @@ it('keeps the latest edit pending when an older reply arrives, and retries immed
   expect(result.current.pendingCloud).toBe(false);
   await act(() => vi.advanceTimersByTimeAsync(30_000));
   expect(push).toHaveBeenCalledTimes(3);
+});
+
+it('keeps the old page selection intact and never revives it after a v2 reset', async()=>{
+  const push=vi.mocked(pushSimStateImmediately).mockClear().mockResolvedValue(true);
+  const old=freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'old'));
+  const raw=JSON.stringify({version:'instant-template-monitor-v1',templateId:'before',name:'原版',plan:old});
+  localStorage.setItem(key,raw);
+  const {result}=renderHook(()=>useInstantMonitorSettings(owner));
+  await waitFor(()=>expect(result.current.restoreStatus).toBe('ready'));
+  expect(result.current.settings?.templateId).toBe('before');
+  const plan=freezeQualityPlan({...old,addition:{enabled:true,source:'detector',stricterPct:10,quantityMode:'calculator',
+    continuation:defaultAdditionContinuation()}});
+  await act(async()=>result.current.save({id:'next',name:'长趋势',plan},'paper-recovery-v3'));
+  expect(result.current.settings?.templateId).toBe('next');
+  expect(readInstantMonitorSettings(owner)?.paperExecution).toBe('paper-recovery-v3');
+  expect(push.mock.calls[0][1]).toBe(FISH_INSTANT_MONITOR_V2_KEY);
+  await act(async()=>result.current.save());
+  expect(push.mock.calls[1][1]).toBe(FISH_INSTANT_MONITOR_V2_KEY);
+  expect(readInstantMonitorSettings(owner)).toBeUndefined();
+  expect(localStorage.getItem(key)).toBe(raw);
 });

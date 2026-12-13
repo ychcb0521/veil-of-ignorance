@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getUnpersistedStateMetadata, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
-import { FISH_INSTANT_MONITOR_KEY, INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue, readInstantMonitorSettings, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
+import { FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY, monitorPreferenceKey, monitorPreferenceKeys, type MonitorPreferenceKey, INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue, readInstantMonitorSettings, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
 import { readFishPreferences, updateFishPreference } from '@/lib/fish/fishPreferencesDb';
 import { pushSimStateImmediately, sameJsonContent } from '@/lib/simStateSync';
 
 type Backup = { raw: string; savedAt: number; synced?: true };
-const backupKey = (owner: string) => 'instant-monitor-settings.v1/' + encodeURIComponent(owner);
+const backupKey = (owner: string, key: MonitorPreferenceKey) =>
+  (key === FISH_INSTANT_MONITOR_V2_KEY ? 'instant-monitor-settings.v2/' : 'instant-monitor-settings.v1/') + encodeURIComponent(owner);
 const syncOptions = { preference: true, waitForRetry: true };
-type Pending = { owner: string; backup: Backup; localBackup?: Promise<boolean> };
+type Pending = { owner: string; preference: MonitorPreferenceKey; backup: Backup; localBackup?: Promise<boolean> };
 
-async function markBackupSynced(owner: string, backup: Backup) {
+async function markBackupSynced(owner: string, preference: MonitorPreferenceKey, backup: Backup) {
   try {
     if (typeof indexedDB === 'undefined') return;
-    await updateFishPreference<Backup | null>(backupKey(owner), previous =>
+    await updateFishPreference<Backup | null>(backupKey(owner, preference), previous =>
       previous?.raw === backup.raw && previous.savedAt === backup.savedAt ? { ...previous, synced: true } : previous ?? null);
   } catch { /* The server already confirmed the snapshot. */ }
 }
@@ -31,17 +32,17 @@ export function useInstantMonitorSettings(owner: string | undefined) {
     if (!item || item.owner !== owner) return Promise.resolve(false);
     if (inFlight.current?.item === item) return inFlight.current.result;
     clearTimeout(retryTimer.current);
-    const raw = readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_MONITOR_KEY);
-    if (raw === null || !sameJsonContent(raw, item.backup.raw)) {
+    const raw = readPersistedStateRaw(getUserPrefix(owner) + item.preference);
+    if (item.preference !== monitorPreferenceKey(owner) || raw === null || !sameJsonContent(raw, item.backup.raw)) {
       // Another tab replaced the local selection. Do not send the superseded copy.
       pending.current = undefined;
       setPendingOwner(undefined);
       return Promise.resolve(false);
     }
-    const result = pushSimStateImmediately(item.owner, FISH_INSTANT_MONITOR_KEY, JSON.parse(item.backup.raw), syncOptions)
+    const result = pushSimStateImmediately(item.owner, item.preference, JSON.parse(item.backup.raw), syncOptions)
       .catch(() => false).then(confirmed => {
         if (inFlight.current?.item === item) inFlight.current = undefined;
-        if (confirmed) void Promise.resolve(item.localBackup).then(() => markBackupSynced(item.owner, item.backup));
+        if (confirmed) void Promise.resolve(item.localBackup).then(() => markBackupSynced(item.owner, item.preference, item.backup));
         if (pending.current !== item) return confirmed;
         if (confirmed) {
           pending.current = undefined;
@@ -57,10 +58,10 @@ export function useInstantMonitorSettings(owner: string | undefined) {
   }, [owner]);
   useEffect(() => {
     if (!owner) return;
-    const key = getUserPrefix(owner) + FISH_INSTANT_MONITOR_KEY;
+    const keys = monitorPreferenceKeys.map(k => getUserPrefix(owner) + k);
     const refresh = () => setSaved({ owner, settings: readInstantMonitorSettings(owner) });
-    const onStorage = (event: StorageEvent) => { if (event.key === key) refresh(); };
-    const unsubscribe = subscribePersistedStateHydration(key, refresh);
+    const onStorage = (event: StorageEvent) => { if (event.key && keys.includes(event.key)) refresh(); };
+    const unsubscribe = keys.map(key => subscribePersistedStateHydration(key, refresh));
     window.addEventListener('storage', onStorage);
     refresh();
 
@@ -68,10 +69,15 @@ export function useInstantMonitorSettings(owner: string | undefined) {
     const onOnline = () => { retryDelay.current = 1_000; void syncPending(); };
     window.addEventListener('online', onOnline);
 
-    const startingRaw = readPersistedStateRaw(key);
+    const initial = keys.map(key => readPersistedStateRaw(key));
     const restoreBackup = async () => {
-      const [backup] = typeof indexedDB === 'undefined' ? [] : await readFishPreferences<Backup | null>([backupKey(owner)]);
-      if (!active || !backup || pending.current || inFlight.current || readPersistedStateRaw(key) !== startingRaw) return;
+      if (typeof indexedDB === 'undefined') return;
+      const backups = await readFishPreferences<Backup | null>(monitorPreferenceKeys.map(k => backupKey(owner, k)));
+      const preference = initial[0] !== null || backups[0] ? FISH_INSTANT_MONITOR_V2_KEY : FISH_INSTANT_MONITOR_KEY;
+      const index = monitorPreferenceKeys.indexOf(preference);
+      const backup = backups[index], key = keys[index], startingRaw = initial[index];
+      if (!active || !backup || pending.current || inFlight.current || readPersistedStateRaw(key) !== startingRaw ||
+        (preference === FISH_INSTANT_MONITOR_KEY && monitorPreferenceKey(owner) !== preference)) return;
       const metadata = getUnpersistedStateMetadata(key);
       let shadow = 0;
       try { shadow = Number(localStorage.getItem(key + '__syncts')) || 0; } catch { /* Storage unavailable. */ }
@@ -84,7 +90,7 @@ export function useInstantMonitorSettings(owner: string | undefined) {
         writePersistedStateRaw(key, backup.raw, backup.synced ? { source: 'remote', updatedAt: backup.savedAt } : undefined);
       }
       if (!backup.synced) {
-        pending.current = { owner, backup };
+        pending.current = { owner, preference, backup };
         setPendingOwner(owner);
         if (navigator.onLine !== false) onOnline();
       }
@@ -98,7 +104,7 @@ export function useInstantMonitorSettings(owner: string | undefined) {
     read();
     return () => {
       active = false; clearTimeout(retry); clearTimeout(retryTimer.current);
-      unsubscribe();
+      unsubscribe.forEach(stop => stop());
       window.removeEventListener('online', onOnline);
       window.removeEventListener('storage', onStorage);
       if (pending.current?.owner === owner) pending.current = undefined;
@@ -113,21 +119,23 @@ export function useInstantMonitorSettings(owner: string | undefined) {
     const settings = template ? {
       version: INSTANT_TEMPLATE_MONITOR, ...(paperExecution?{paperExecution}:{}), templateId: template.id, name: template.name, plan: structuredClone(template.plan),
     } : null;
-    const key = getUserPrefix(owner) + FISH_INSTANT_MONITOR_KEY;
+    const preference = template?.plan.addition?.continuation || template?.plan.router?.structure.addition?.continuation ||
+      template?.plan.router?.attack.addition?.continuation ? FISH_INSTANT_MONITOR_V2_KEY : monitorPreferenceKey(owner);
+    const key = getUserPrefix(owner) + preference;
     const backup = { raw: JSON.stringify(settings), savedAt: Date.now() };
     const savedLocally = writePersistedStateRaw(key, backup.raw);
     const localBackup = (async () => {
       try {
         if (typeof indexedDB === 'undefined') return false;
         // A full localStorage must not make the frozen plan exist only in memory.
-        const stored = await updateFishPreference<Backup | null>(backupKey(owner), previous => {
+        const stored = await updateFishPreference<Backup | null>(backupKey(owner, preference), previous => {
           if (readPersistedStateRaw(key) !== backup.raw) return previous ?? null;
           return backup;
         });
         return stored?.raw === backup.raw && stored.savedAt === backup.savedAt;
       } catch { return false; }
     })();
-    pending.current = { owner, backup, localBackup };
+    pending.current = { owner, preference, backup, localBackup };
     retryDelay.current = 1_000;
     setPendingOwner(owner);
     const cloudSave = syncPending();

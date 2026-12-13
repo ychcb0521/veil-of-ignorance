@@ -3,7 +3,8 @@ import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/reac
 import {HoldingSettingsEditions} from '../HoldingSettingsEditions';
 import {newQualityStudy} from '@/lib/fish/quality';
 import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
-import {freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
+import {defaultAdditionContinuation} from '@/lib/fish/qualityAdditionContinuation';
+import {planVersionChanges,freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
 import {STATIC_DRAWDOWN_SELL_CHOICE} from '@/lib/fish/qualityStaticDrawdownSell';
 import type {FishQualityState} from '@/hooks/useFishQuality';
 
@@ -65,4 +66,53 @@ it('retains the original save path and never creates a draft by switching',async
   click('保存全部方案');
   expect(state.setSellPlans).toHaveBeenCalledOnce();
   expect(Object.keys(localStorage).some(key=>key.startsWith('veil:holding:new:'))).toBe(false);
+},30000);
+
+it('seeds an editable per-account draft without consuming the earlier local draft or changing a frozen selection', async()=>{
+  const {plan, props, state}=setup();
+  const previousKey='veil:holding:new:draft:1:"alice"';
+  const previous=JSON.stringify({schema:1,plans:[plan]});
+  localStorage.setItem(previousKey,previous);
+  const seeded=freezeQualityPlan({...plan,id:'saved-long',label:'长趋势组合',
+    mirrorTakeProfit:{enabled:true,gainPct:2,sellPct:30},
+    addition:{enabled:true,source:'detector',stricterPct:10,quantityMode:'calculator',maxRounds:2,
+      continuation:defaultAdditionContinuation()}});
+  const template={id:'tpl-long',plan:seeded,name:'长趋势组合',savedAt:12,updatedAt:12,newHoldingDefault:true as const};
+  state.templateCatalog=[template];
+  const before=JSON.stringify(template);
+  const view=render(<HoldingSettingsEditions {...props}/>);
+  click('新版');
+  await screen.findByText('安检通道',{selector:'button'});
+  click('安检通道');
+  expect(screen.getByLabelText('长趋势加仓回看根数')).toHaveValue(36);
+  fireEvent.change(screen.getByLabelText('加仓最低延续收益风险比'),{target:{value:'0.4'}});
+  fireEvent.click(screen.getByRole('button',{name:/保存新版草稿到/}));
+  expect(screen.getByText('新版草稿已保存到本机')).toBeInTheDocument();
+  const saved=JSON.parse(localStorage.getItem(previousKey+':template:tpl-long')!).plans[0];
+  expect(saved.addition.continuation.minRR).toBe(.4);
+  expect(planVersionChanges(saved)).toEqual([]);
+  expect(localStorage.getItem(previousKey)).toEqual(previous);
+  expect(JSON.stringify(template)).toBe(before);
+  expect(state.setSellPlans).not.toHaveBeenCalled();
+  expect(state.savePlanTemplate).not.toHaveBeenCalled();
+  click('查看原新版草稿');
+  expect(threshold().value).toBe('3');
+  click('返回默认模板草稿');
+  view.unmount();
+  render(<HoldingSettingsEditions {...props}/>);
+  click('新版');click('安检通道');
+  expect(screen.getByLabelText('加仓最低延续收益风险比')).toHaveValue(.4);
+},30000);
+
+it('uses the selected default while the catalog is loading and respects a later tombstone', async()=>{
+  const {plan,state,props}=setup();
+  state.instantMonitor={settings:{templateId:'fast',version:'instant-template-monitor-v1',plan,name:'长趋势组合',newHoldingDefault:true},
+    save:vi.fn(),pendingCloud:false,restoreStatus:'ready'};
+  const view=render(<HoldingSettingsEditions {...props}/>);
+  click('新版');
+  expect(await screen.findByText('长趋势组合',{selector:'strong'})).toBeInTheDocument();
+  const tombstone={id:'fast',name:'长趋势组合',deleted:true as const,savedAt:1,updatedAt:2};
+  view.rerender(<HoldingSettingsEditions {...props} state={{...state,templateCatalog:[tombstone]}}/>);
+  expect(screen.queryByText('长趋势组合',{selector:'strong'})).toBeNull();
+  expect(threshold().value).toBe('3');
 },30000);
