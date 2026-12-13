@@ -400,7 +400,7 @@ it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值带入�
   const edit=(label:string,value:string)=>fireEvent.change(screen.getByLabelText('算法否决 1 '+label),{target:{value}});
   fireEvent.change(menu,{target:{value:key}});
   expect(screen.getByLabelText('算法否决 1 比较方式')).toHaveValue('<');
-  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-4');
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-5');
   edit('阈值','-');
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-');
   edit('阈值','−4');
@@ -409,7 +409,7 @@ it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值带入�
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(0.55);
   edit('阈值','1.25');
   edit('指标',key);
-  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-4');
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-5');
   edit('阈值','－1.5');
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-1.5');
   fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
@@ -439,11 +439,11 @@ it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数�
     expect(entry(metric).text).toContain('完整窗口');
     fireEvent.change(menu,{target:{value:prefix+metric}});
     expect(control(i,'比较方式')).toHaveValue(directions[i]);
-    expect(control(i,'阈值')).toHaveValue([5,18,11][i]);
+    expect(control(i,'阈值')).toHaveValue([8,16,19][i]);
     fireEvent.change(control(i,'阈值'),{target:{value:String(i+3)}});
   }
   fireEvent.change(control(0,'指标'),{target:{value:prefix+metrics[2]}});
-  expect(control(0,'阈值')).toHaveValue(11);
+  expect(control(0,'阈值')).toHaveValue(19);
   fireEvent.change(control(0,'指标'),{target:{value:prefix+metrics[0]}});
   fireEvent.change(control(0,'阈值'),{target:{value:'0'}});
   fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
@@ -486,8 +486,8 @@ it('奥卡姆剃刀无排除记录时只预勾四项，保存后五行完整恢�
   };
   await save();
   expect(readCaptureExclusions().map(r=>[r.indicator?.metric,r.indicator?.direction,r.indicator?.threshold,r.enabled])).toEqual([
-    ['bg_up_pin_count','<',5,true],['bg_down_pin_count','>=',18,true],['bg_total_pin_count','<',11,true],
-    ['bg_up_down_pin_difference','<',-4,true],['bg_up_down_pin_ratio','<',0.55,false],
+    ['bg_up_pin_count','<',8,true],['bg_down_pin_count','>=',16,true],['bg_total_pin_count','<',19,true],
+    ['bg_up_down_pin_difference','<',-5,true],['bg_up_down_pin_ratio','<',0.55,false],
   ]);
   await reopen();
   expect(flags()).toEqual([true,true,true,true,false]);
@@ -534,4 +534,15 @@ it('奥卡姆剃刀手动套用只改完整窗口五项勾选、保留参数及�
   fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
   await waitFor(()=>expect(readCaptureExclusions()).toHaveLength(6));
   expect(readCaptureExclusions().slice(0,3)).toEqual([saved[0],{...saved[1],enabled:true},{...saved[2],enabled:false}]);
+  const beforeB=readCaptureExclusions();
+  fireEvent.click(screen.getByRole('button',{name:'套用方案 B 数值'}));
+  expect(readCaptureExclusions()).toEqual(beforeB);
+  expect(screen.getByLabelText('算法否决 2 本底窗口')).toHaveValue(576);
+  expect(screen.getByLabelText('算法否决 2 比较方式')).toHaveValue('>=');
+  expect(screen.getByLabelText('算法否决 2 阈值')).toHaveValue(16);
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readCaptureExclusions()[1].indicator?.threshold).toBe(16));
+  expect(readCaptureExclusions()[0]).toEqual(saved[0]);
+  expect(readCaptureExclusions()[2]).toEqual({...saved[2],enabled:false});
+  expect(readCaptureExclusions().map(r=>r.indicator?.threshold)).toEqual([30,16,0.82,8,19,-5]);
 },60000);

@@ -46,17 +46,23 @@ export function CaptureExclusionFields(props: Omit<Parameters<typeof FishIndicat
 }
 
 // Only the capture editor offers this preset. Never seed persisted or running rules on read.
-function pinPreset(rows: IndicatorVetoDraft[]): IndicatorVetoDraft[] {
+function pinPreset(rows: IndicatorVetoDraft[], applyValues = false): IndicatorVetoDraft[] {
   const existing = new Set(rows.map(row => qualityFilterChoiceKey(row.base)));
-  const updated = rows.map(row => isFullWindowPinChoice(qualityFilterChoiceKey(row.base))
-    ? {...row, enabled:row.base.metric !== PIN_RATIO_METRIC} : row);
+  const updated = rows.map((row):IndicatorVetoDraft => {
+    const key = qualityFilterChoiceKey(row.base);
+    if (!isFullWindowPinChoice(key)) return row;
+    const enabled = row.base.metric !== PIN_RATIO_METRIC;
+    if (!applyValues || !enabled) return {...row, enabled};
+    return {...row, enabled, threshold:pinInitialThreshold(key,'occamB'),
+      base:{...row.base, direction:defaultsToPinBelow(key)?'<':'>='}};
+  });
   for (const {key} of backgroundChoices) {
     if (!isFullWindowPinChoice(key) || existing.has(key)) continue;
     const below = defaultsToPinBelow(key);
     const {label,metric,snapshot} = makeQualityBuyFilter(key,below?'<':'>',0,true,[]);
     updated.push({
       base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:below?'<':'>=',threshold:0},
-      enabled:metric !== PIN_RATIO_METRIC, threshold:pinInitialThreshold(key),
+      enabled:metric !== PIN_RATIO_METRIC, threshold:pinInitialThreshold(key,'occamB'),
     });
   }
   return updated;
@@ -109,9 +115,11 @@ export function FishCaptureExclusions({ state, locked, draft, onDraft }: {
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button type="button" className="rounded border px-2 py-1 disabled:opacity-50" disabled={locked || pending || !!error}
           onClick={() => onDraft(pinPreset(rows))}>套用四项默认勾选</button>
-        <span className="text-muted-foreground">勾选上针、下针、合计和差值，取消比值。补齐缺项，保留已有参数和其他条件，保存后生效。</span>
+        <button type="button" className="rounded border px-2 py-1 disabled:opacity-50" disabled={locked || pending || !!error}
+          onClick={() => onDraft(pinPreset(rows, true))}>套用方案 B 数值</button>
+        <span className="text-muted-foreground">默认勾选四项、关闭比值。仅套用勾选会保留已有参数。方案 B 同时设置上针＜8、下针≥16、合计＜19、差值＜−5，保留调查窗口。保存后生效。</span>
       </div>
-      <CaptureExclusionFields help={<FishSettingsHelp label="指标排除说明"><p>捕捞命中后只核对该标的。先查币种黑名单，再查已启用的指标排除条件。指标取本轮捕捞时刻已收盘的 K 线。完整窗口的插针次数、比值和差值未满窗时只跳过本条，继续核对其他条件。下针为零时比值无读数，差值仍按上针次数减下针次数计算。行情读取失败或其他指标读数缺失时跳过该标的。</p></FishSettingsHelp>} rows={rows}
+      <CaptureExclusionFields pinPreset="occamB" help={<FishSettingsHelp label="指标排除说明"><p>捕捞命中后只核对该标的。先查币种黑名单，再查已启用的指标排除条件。指标取本轮捕捞时刻已收盘的 K 线。完整窗口的插针次数、比值和差值未满窗时只跳过本条，继续核对其他条件。下针为零时比值无读数，差值仍按上针次数减下针次数计算。行情读取失败或其他指标读数缺失时跳过该标的。</p></FishSettingsHelp>} rows={rows}
         enabled={!locked && !pending && !error} onChange={onDraft}/>
     </div>}
   </FishCaptureSettingsSection>;

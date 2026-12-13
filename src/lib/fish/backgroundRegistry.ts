@@ -81,9 +81,14 @@ const pinThresholds: Record<keyof typeof pinWindowHelp,number> = {
   bg_up_pin_count:5, bg_down_pin_count:18, bg_total_pin_count:11,
   [PIN_DIFFERENCE_METRIC]:-4, [PIN_RATIO_METRIC]:0.55,
 };
-export function pinInitialThreshold(key:string) {
+// The Occam preset only seeds newly selected capture conditions. Inspection retains its own defaults.
+const occamBThresholds: typeof pinThresholds = {
+  ...pinThresholds, bg_up_pin_count:8, bg_down_pin_count:16, bg_total_pin_count:19,
+  [PIN_DIFFERENCE_METRIC]:-5,
+};
+export function pinInitialThreshold(key:string, preset:'inspection'|'occamB'='inspection') {
   const metric=key.split(':')[1];
-  return isFullWindowPinChoice(key) && isFullWindowPinMetric(metric) ? String(pinThresholds[metric]) : '';
+  return isFullWindowPinChoice(key) && isFullWindowPinMetric(metric) ? String((preset==='occamB'?occamBThresholds:pinThresholds)[metric]) : '';
 }
 const fullWindowChoices=new Set(Object.keys(pinWindowHelp).map(metric=>'sec_hawkes_pin_toxicity:'+metric));
 export const isFullWindowPinChoice=(key:string) => fullWindowChoices.has(key);

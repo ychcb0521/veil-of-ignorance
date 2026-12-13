@@ -10,8 +10,9 @@ import { FishMetricTimeFields } from './FishMetricTimeFields';
 
 const field = 'min-w-0 rounded border border-border/60 bg-background p-1.5 text-xs';
 
-export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChange, help}:{
+export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChange, help, pinPreset}:{
   help?: ReactNode;
+  pinPreset?: 'occamB';
   rows:IndicatorVetoDraft[]; definitions:readonly DeepDigFeatureDef[]; enabled:boolean; onChange:(rows:IndicatorVetoDraft[])=>void;
 }) {
   const investigation=useContext(InvestigationEnabled);
@@ -22,7 +23,7 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
   const newRow=(key:string):IndicatorVetoDraft=>{
     const below=investigation && defaultsToPinBelow(key);
     const {label,metric,snapshot}=makeQualityBuyFilter(key,below?'<':'>',0,true,definitions);
-    return {base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:below?'<':'>=',threshold:0},enabled:true,threshold:investigation ? (metric==='bg_decision'?'2':pinInitialThreshold(key)) : ''};
+    return {base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:below?'<':'>=',threshold:0},enabled:true,threshold:investigation ? (metric==='bg_decision'?'2':pinInitialThreshold(key,pinPreset)) : ''};
   };
   return <div className="space-y-2">
     <div className="flex items-center gap-1"><select className={field} aria-label="添加算法否决" disabled={!enabled} value="" onChange={e=>onChange([...rows,newRow(e.target.value)])}>
