@@ -28,7 +28,13 @@ const change = (value:string) => fireEvent.change(threshold(),{target:{value}});
 it('keeps both pending forms, persists only the new copy and isolates accounts',async()=>{
   const {plan,original,props,state}=setup();
   const view=render(<HoldingSettingsEditions {...props}/>);
-  expect(screen.getByRole('button',{name:'旧版'})).toHaveAttribute('aria-pressed','true');
+  expect(screen.getByRole('button',{name:'新版'})).toHaveAttribute('aria-pressed','true');
+  expect(screen.getByRole('button',{name:'旧版'})).toHaveAttribute('aria-pressed','false');
+  await screen.findByText(/新版草稿仅保存在本机/,{}, {timeout:10000});
+  expect(state.setSellPlans).not.toHaveBeenCalled();
+  expect(state.savePlanTemplate).not.toHaveBeenCalled();
+  expect(Object.keys(localStorage).some(key=>key.startsWith('veil:holding:new:'))).toBe(false);
+  click('旧版');
   const originalMenus=screen.getAllByLabelText('添加算法否决') as HTMLSelectElement[];
   for(const menu of originalMenus)expect(Array.from(menu.options).some(option=>option.value.startsWith('sec_'))).toBe(false);
   change('4.25');
@@ -48,20 +54,21 @@ it('keeps both pending forms, persists only the new copy and isolates accounts',
   expect(state.deletePlanTemplate).not.toHaveBeenCalled();
   expect(props.done).not.toHaveBeenCalled();
   expect(JSON.stringify(plan)).toBe(original);
+  click('旧版');
   view.unmount();
   const reopened=render(<HoldingSettingsEditions {...props}/>);
-  expect(threshold().value).toBe('3');
-  click('新版');
+  expect(screen.getByRole('button',{name:'新版'})).toHaveAttribute('aria-pressed','true');
   expect(threshold().value).toBe('5.25');
+  click('旧版');
+  expect(threshold().value).toBe('3');
   reopened.rerender(<HoldingSettingsEditions {...props} state={{...state,account:'bob'}}/>);
-  click('新版');
+  expect(screen.getByRole('button',{name:'新版'})).toHaveAttribute('aria-pressed','true');
   expect(threshold().value).toBe('3');
 },60000);
 
 it('retains the original save path and never creates a draft by switching',async()=>{
   const {props,state}=setup();
   render(<HoldingSettingsEditions {...props}/>);
-  click('新版');
   await screen.findByText(/新版草稿仅保存在本机/);
   click('旧版');
   change('6.25');
@@ -69,6 +76,51 @@ it('retains the original save path and never creates a draft by switching',async
   expect(state.setSellPlans).toHaveBeenCalledOnce();
   expect(Object.keys(localStorage).some(key=>key.startsWith('veil:holding:new:'))).toBe(false);
 },30000);
+
+it('routes a template saved from the old editor into the new library without saving drafts or changing the active plan',async()=>{
+  const {plan,original,state,props}=setup();
+  const old={id:'older',name:'历史模板',savedAt:2,updatedAt:2,plan};
+  state.study={...state.study,planTemplates:[old]};
+  const saveHolding=vi.fn();
+  state.saveHoldingTemplate=saveHolding;
+  const save=vi.fn((id:string,name:string)=>{
+    expect(id).toBe(plan.id);
+    state.study=saveQualityPlanTemplate(state.study,plan,name);
+  });
+  state.savePlanTemplate=save;
+  const view=render(<HoldingSettingsEditions {...props}/>);
+  await screen.findByText('新版模板库',{selector:'button'},{timeout:10000});
+  change('4.75');
+  click('旧版');
+  expect(saveHolding).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'把卖出算法 1 存为模板'}));
+  expect(screen.getByText('保存到新版模板库')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('模板名称'),{target:{value:'新版新存'}});
+  click('保存模板');
+  expect(save).toHaveBeenCalledOnce();
+  const saved=state.study.planTemplates!.at(-1)!;
+  expect(saved.holdingEdition).toBe('new');
+  expect(saved.newHoldingDefault).toBeUndefined();
+  expect(saved.plan).toEqual(plan);
+  expect(saved.plan).not.toBe(plan);
+  expect(state.study.planTemplates![0]).toBe(old);
+  view.rerender(<HoldingSettingsEditions {...props}/>);
+  fireEvent.click(screen.getByRole('button',{name:/从模板新建/}));
+  expect(screen.getByRole('button',{name:'用模板 历史模板 新建方案'})).toBeEnabled();
+  expect(screen.queryByRole('button',{name:'用模板 新版新存 新建方案'})).toBeNull();
+  fireEvent.keyDown(screen.getByTestId('plan-template-list'),{key:'Escape'});
+  click('新版');
+  expect(threshold()).toHaveValue(4.75);
+  click('新版模板库');
+  expect(screen.getByRole('button',{name:'用模板 新版新存 新建方案'})).toBeEnabled();
+  expect(screen.queryByRole('button',{name:'用模板 历史模板 新建方案'})).toBeNull();
+  expect(saveHolding).not.toHaveBeenCalled();
+  expect(state.setSellPlans).not.toHaveBeenCalled();
+  expect(state.start).not.toHaveBeenCalled();
+  expect(Object.keys(localStorage).some(key=>key.startsWith('veil:holding:new:'))).toBe(false);
+  expect(JSON.stringify(plan)).toEqual(original);
+},60000);
 
 it('seeds an editable per-account draft without consuming the earlier local draft or changing a frozen selection', async()=>{
   const {plan, props, state}=setup();

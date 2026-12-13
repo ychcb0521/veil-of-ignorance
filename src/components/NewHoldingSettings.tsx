@@ -409,7 +409,12 @@ function HoldingSaveActions({active, view, plans, saveTemplate, account, draftSa
   </div>;
 }
 
-export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account,draftSaved,library}:{
+export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account,draftSaved,library,instant}:{
+  /** 买后只编辑选中的工作副本，仓位和保存由即时交易管理。 */
+  instant?: {
+    templateName?: ComponentProps<typeof FishQualitySellPlansEditor>['templateName'];
+    renderActions: (view: SellPlansDraftView) => ReactNode;
+  };
   plans: QualityGroup[];
   saveDraft:(plans:QualityGroup[], copies?:QualityGroup[])=>void;
   saveTemplate?: SaveTemplate;
@@ -466,7 +471,7 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
   });
   const [inspection,setInspection]=useState(false);
   const firstEntry = (plan: QualityGroup) => {
-    if(!inspection || isLegacyQualityPlan(plan)) return null;
+    if(instant || !inspection || isLegacyQualityPlan(plan)) return null;
     const rows = entryDrafts[plan.id] ?? indicatorVetoDrafts(plan.firstEntryVetoes) ?? [];
     return <details className="space-y-2 border-t border-border/60 pt-2 text-xs">
       <summary className="cursor-pointer font-medium">首仓一票否决 · 仅首仓，不参与加仓</summary>
@@ -483,7 +488,7 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
     </div>
     {inspection && <BackgroundInvestigation/>}
   <div className="contents" onChangeCapture={() => setReceipt(undefined)}>
-  <PlanFields plans={plans} ready onSave={next=>{
+  <PlanFields plans={plans} ready singlePlan={!!instant} templateName={instant?.templateName} onSave={next=>{
     setReceipt(undefined);
     saveDraft(next, [...templateCopies.current.values()]);
     templateCopies.current.clear();
@@ -505,20 +510,20 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
     const planName=view.displayName;
     const active=view.plans.find(p=>p.id===activeId)??view.plans[0];
     return <>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+      {!instant && <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
         <p className="text-[10.5px] text-muted-foreground" data-testid="monitor-plan-draft-count">监测方案 {view.plans.length} 套{view.dirty?' · 有待保存设置':''}</p>
         {library && view.fromTemplate && <div data-settings-image-skip="">
           <TemplatePicker holdingEdition="new" actions={library} disabled={false} onUse={view.fromTemplate}/>
         </div>}
-      </div>
+      </div>}
       {!active && view.error && <p role="alert" className="text-xs text-destructive">{view.error}</p>}
-      {view.plans.length>0&&<div role="tablist" aria-label="选择要设置持仓监测的卖出方案" className="mb-3 flex flex-wrap gap-1 rounded-md bg-muted/60 p-1 text-[10.5px]">{view.plans.map((p,i)=>{
+      {!instant && view.plans.length>0&&<div role="tablist" aria-label="选择要设置持仓监测的卖出方案" className="mb-3 flex flex-wrap gap-1 rounded-md bg-muted/60 p-1 text-[10.5px]">{view.plans.map((p,i)=>{
         const d=forPlan(p),n=(entryDrafts[p.id]??p.firstEntryVetoes??[]).filter(v=>v.enabled).length+d.vetoes.filter(v=>v.enabled).length+(d.mirror.enabled?1:0)+(d.addition.enabled?1:0)+[d.addition,...d.addition.otherRounds].slice(0,Math.max(1,Number(d.addition.maxRounds)||1)).filter(r=>r.sellSwitch?.enabled).length+(d.vetoStages.enabled?d.vetoStages.stages.length:0);
         return <button type="button" role="tab" key={p.id} data-plan-id={p.id} aria-selected={active?.id===p.id} onClick={()=>choosePlan(p.id)} className={`inline-flex min-h-6 items-center gap-1 rounded px-2 py-1 ${active?.id===p.id?'bg-background font-medium shadow-sm':'text-muted-foreground hover:text-foreground'}`}><span className="text-muted-foreground">{i+1}.</span>{planName(p)}<span title="当前填写中已启用的监测条件数" className="rounded bg-primary/15 px-1 text-[9px] tabular-nums text-primary">{n} 项条件</span></button>;
       })}</div>}
       {!inspection && !active && <><Heading title="通用撤出预案" index="01"/><Heading title="镜像之前撤出预案" index="02"/><Heading title="镜像之后撤出预案" index="03"/></>}
       {inspection && !active && <><Heading title="否决" index="01"/><Heading title="位置" index="02"/></>}
-      {inspection && active && <div className="mb-3">
+      {!instant && inspection && active && <div className="mb-3">
         <FishQualityPositionManagement
           draft={positions[active.id] ?? positionManagementDraft(active.positionManagement ?? qualityPositionSize(active))}
           onChange={isLegacyQualityPlan(active) ? undefined : draft => setPositions(current => ({ ...current, [active.id]: draft }))}/>
@@ -528,13 +533,13 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
       </div>)}
       {active&&isLegacyQualityPlan(active)?<div className="space-y-3" data-testid="quality-monitor-legacy" data-plan-id={active.id}>
         <p className="text-xs font-medium">持仓监测 · {planName(active)}</p>
-        {inspection ? <p className="text-xs">此历史方案只读，请在消防通道转为可编辑副本。</p> : <FishQualityMonitorSettingsView plan={active} holdingOnly showSize={false}/>}
+        {inspection ? <p className="text-xs">此历史方案只读，请在消防通道转为可编辑副本。</p> : <fieldset disabled className="min-w-0"><FishQualityMonitorSettingsView plan={active} holdingOnly showSize={false}/></fieldset>}
       </div>:active && !active.router ? <HoldingMonitorEditor firstEntry={firstEntry(active)} key={active.id} plan={active}
         draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}/>:null}
       {active ? <div className="contents" data-testid={active.router ? 'quality-monitor-router-settings' : undefined}>
-        <HoldingSaveActions key={active.id} view={view} active={active} plans={[...plans,...templateCopies.current.values()]} account={account}
+        {instant ? instant.renderActions(view) : <HoldingSaveActions key={active.id} view={view} active={active} plans={[...plans,...templateCopies.current.values()]} account={account}
           allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))}
-          saveTemplate={saveTemplate} draftSaved={draftSaved && !view.algorithmsDirty} receipt={receipt} setReceipt={setReceipt}/>
+          saveTemplate={saveTemplate} draftSaved={draftSaved && !view.algorithmsDirty} receipt={receipt} setReceipt={setReceipt}/>}
       </div> : <p className="pb-3 text-[11px] text-muted-foreground">请在消防通道新增方案，再设置条件。<SettingsImageButton className="ml-2"/></p>}
       {imageCapture&&<div hidden data-settings-image-include="">{view.plans.filter(p=>p.id!==active?.id&&!p.router).map(p=><div key={p.id}><h3>持仓监测 · {planName(p)}</h3>{isLegacyQualityPlan(p)?<FishQualityMonitorSettingsView plan={p} holdingOnly showSize={inspection}/>:<HoldingMonitorEditor firstEntry={firstEntry(p)} plan={p} displayName={planName(p)} draft={forPlan(p)} setDraft={()=>{}}/>}</div>)}</div>}
     </>;

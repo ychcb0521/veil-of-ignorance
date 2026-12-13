@@ -22,7 +22,7 @@ export interface QualityPlanTemplate {
   numberingKind?: QualityTemplateKind;
   /** 此账号新版持仓监测的默认工作副本来源。 */
   newHoldingDefault?: true;
-  /** 仅标记模板所属的编辑器。另存副本不改变新版默认方案。 */
+  /** 新存的持仓模板归新版。此标记不改变默认方案或实际执行版本。 */
   holdingEdition?: 'new';
   /** 旧模板在 2026-11-02 版本保护上线时按当时代码补记版本清单的时间。 */
   versionsBackfilledAt?: number;
@@ -54,13 +54,17 @@ export function saveQualityPlanTemplate(study: FishQualityStudy, plan: QualityGr
   // 没冻结过、又是 11-01 之前形态的方案（10-31 及更早的战役）：按旧引擎冻结，不能按当前代码记版本
   const frozen = plan.frozenVersions ? plan : !plan.engine && hasPreBoxAdditionShape(plan) ? withLegacyEngine(plan) : freezeQualityPlan(plan);
   const template: QualityPlanTemplate = { id: newTemplateId(), name: trimmed, savedAt: now, updatedAt: now, plan: structuredClone(frozen),...(scope?{entryHours:scope.entryHours}:{}) };
+  if (qualityTemplateKind(template) === 'monitor') template.holdingEdition = 'new';
   return { ...study, planTemplates: [...(study.planTemplates ?? []), template] };
 }
 /** Restore into a new catalog entry; original frozen versions and current active entries remain intact. */
 export function restoreQualityPlanTemplate(study:FishQualityStudy,archived:QualityPlanTemplate,now=Date.now()):FishQualityStudy{
   if(!archived.plan||archived.deleted)throw Error('归档不包含完整方案');
   const name=activeQualityPlanTemplates(study).some(t=>t.name===archived.name)?archived.name+'（恢复）':archived.name;
-  const template:QualityPlanTemplate={id:newTemplateId(),name,savedAt:now,updatedAt:now,plan:structuredClone(archived.plan),...(archived.entryHours!=null?{entryHours:archived.entryHours}:{}),...(archived.holdingEdition==='new'?{holdingEdition:'new' as const}:{})};
+  const template:QualityPlanTemplate={id:newTemplateId(),name,savedAt:now,updatedAt:now,plan:structuredClone(archived.plan),
+    ...(archived.entryHours!=null?{entryHours:archived.entryHours}:{}),
+    ...(archived.versionsBackfilledAt!=null?{versionsBackfilledAt:archived.versionsBackfilledAt}:{})};
+  if (qualityTemplateKind(template) === 'monitor') template.holdingEdition = 'new';
   return {...study,planTemplates:[...(study.planTemplates??[]),template]};
 }
 export function deleteQualityPlanTemplate(study: FishQualityStudy, id: string, now = Date.now()): FishQualityStudy {
@@ -100,8 +104,8 @@ export function mergeQualityPlanTemplates(left?: readonly QualityPlanTemplate[],
   for (const t of [...(left ?? []), ...(right ?? [])]) { const old = map.get(t.id); if (!old || t.updatedAt >= old.updatedAt) map.set(t.id, t); }
   return [...map.values()];
 }
-/** 从模板新建方案：全部参数照搬，换新编号与名称。 */
-export const qualityPlanFromTemplate = (template: QualityPlanTemplate & { plan: QualityGroup }, id: string, label = template.name): QualityGroup => {
+/** 从模板新建方案：全部参数照搬，换新编号与名称。买后设置先于目录到达时不含目录时间戳。 */
+export const qualityPlanFromTemplate = <T extends { id: string; name: string; plan: QualityGroup }>(template: T, id: string, label = template.name): QualityGroup => {
   // 【用户要求】2026-11-02 模板冻结的算法版本与当前代码不同时不新建，免得按另一版逻辑运行
   const changes = planVersionChanges(template.plan);
   if (changes.length) throw new Error(`模板「${template.name}」的算法版本与当前代码不同：${changes.map(c => `${c.part}「${c.name}」${c.from ?? '（无）'} → ${c.to ?? '（已不存在）'}`).join('；')}`);

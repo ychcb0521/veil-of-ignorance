@@ -1,3 +1,5 @@
+import { DEFAULT_ADAPTIVE_MARGIN, FISH_INSTANT_POSITION_V2_KEY } from '@/lib/fish/instantPositionSettings';
+import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { createInstantBalanceCalibration } from '@/lib/fish/instantBalanceCalibration';
 import * as campaigns from '@/lib/fish/instantCampaignStore';
 import * as checkpoints from '@/lib/fish/preEntryPersistence';
@@ -545,3 +547,36 @@ it.each(['resume', 'expired', 'existing', 'paused', 'invalid', 'full', 'timeout'
       [plan,checkpoint,lookup,reserve,evaluate,idle,time,quote].forEach(mock=>mock.mockRestore());
     }
   });
+
+it('freezes a previous net loss before reserving a direct admission and never sizes it from a simultaneous close', async () => {
+  const owner = 'margin-direct';
+  const reserve = vi.spyOn(admissions, 'reserveInstantAdmission').mockResolvedValue(true);
+  const key = getUserPrefix(owner) + FISH_INSTANT_POSITION_V2_KEY;
+  localStorage.setItem(key, JSON.stringify({ version: 1, availableUsdt: 800, marginPct: 5, leverage: 20, adaptiveMargin: DEFAULT_ADAPTIVE_MARGIN }));
+  localStorage.setItem(getUserPrefix(owner) + 'fish-capture-blacklist.v1', '[]');
+  const session = createInstantBalanceCalibration(owner, 'test', async () => '1000', () => {}, async () => {});
+  const h = renderHook(() => usePreEntryMonitor(owner, true, vi.fn()));
+  try {
+    const fill = { price: '10', quantity: '1', positionQuantity: '1', commission: 0.1, commissionAsset: 'USDT' };
+    session.campaigns([t-1, t].map((at, i) => ({
+      symbol:'AAAUSDT', direction:'long', asset:'USDT', positionSide:'LONG', quantity:'0', openedAt:at-1, closedAt:at,
+      fills:[
+        {...fill,id:String(1+2*i),orderId:String(1+2*i),at:at-1,side:'BUY',action:'open',realized:0},
+        {...fill,id:String(2+2*i),orderId:String(2+2*i),at,side:'SELL',action:'reduce',realized:i ? 10 : 0.1},
+      ],
+    })));
+    await act(async () => { await session.refresh(); });
+    await waitFor(()=>expect(h.result.current.ready).toBe(true));
+    const captured = Date.now(), input = study();
+    input.samples[0].source.instantCapture = {at:captured,page:'fixture'};
+    await act(()=>h.result.current.startAutomatic('adaptive',input,false,vi.fn(),
+      {screeningEnabled:false,plans:[],hours:48,updatedAt:t},true,captured));
+    const budget = reserve.mock.calls[0][2].instantPosition;
+    expect(budget).toMatchObject({availableUsdt:1000,marginPct:1,leverage:20,
+      marginDecision:{book:'live',basePct:5,previousNetUsdt:-0.1}});
+    expect(h.result.current.library.rounds[0].instantPosition).toEqual(budget);
+  } finally {
+    reserve.mockRestore(); session.dispose(); h.unmount();
+    localStorage.removeItem(key); localStorage.removeItem(getUserPrefix(owner) + 'fish-capture-blacklist.v1');
+  }
+});

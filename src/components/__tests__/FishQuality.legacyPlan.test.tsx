@@ -33,6 +33,7 @@ const params = ({ label: _l, ...rest }: QualityGroup) => rest;
 it('旧引擎方案在条件设置里只读，按 10-31 原始参数显示；保存时原样不动', () => {
   const s = state(); render(<FishQuality state={s}/>);
   fireEvent.click(screen.getByRole('button', { name: '持仓监测条件' }));
+  fireEvent.click(screen.getByRole('button', { name: '旧版' }));
   expect(screen.getByTestId('sell-plan-legacy-0')).toHaveTextContent('2026-10-31 旧引擎 · 只读');
   expect(screen.getByLabelText('卖出算法 1 类型')).toBeDisabled();
   expect(screen.getByLabelText('卖出算法 1 门槛')).toBeDisabled();
@@ -50,6 +51,7 @@ it('旧引擎方案在条件设置里只读，按 10-31 原始参数显示；保
 it('可以改名称，其余参数（含 8 次加仓的入场距离）不变；改另一套普通方案也不碰它', () => {
   const s = state(); render(<FishQuality state={s}/>);
   fireEvent.click(screen.getByRole('button', { name: '持仓监测条件' }));
+  fireEvent.click(screen.getByRole('button', { name: '旧版' }));
   fireEvent.change(screen.getByLabelText('卖出算法 1 名称'), { target: { value: 'RAVE 复原' } });
   fireEvent.click(screen.getByRole('tab', { name: /状态 S 原始值/ }));
   fireEvent.click(screen.getByRole('button', { name: /^保存全部 \d+ 套方案$/ }));
@@ -70,6 +72,7 @@ it('交易战役里的「持仓监测」：10-31 的方案（没有旧引擎标�
 it('「转为可编辑」复制出当前引擎的 S/T/K 方案（入场距离沿用、涨幅按持仓均价），旧方案原样保留', () => {
   const s = state(); render(<FishQuality state={s}/>);
   fireEvent.click(screen.getByRole('button', { name: '持仓监测条件' }));
+  fireEvent.click(screen.getByRole('button', { name: '旧版' }));
   fireEvent.click(screen.getByRole('button', { name: '转为可编辑 1' }));
   expect(screen.getByLabelText('卖出算法 2 名称')).toHaveValue('算法组合3-0（b=2005.48）（可编辑）');
   expect(screen.getByLabelText('卖出算法 2 门槛')).not.toBeDisabled();

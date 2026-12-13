@@ -265,6 +265,21 @@ export function readIndexedInstantCampaignJobs(keys: string[]) {
   return readFishPreferences<Saved>(keys).then(jobs => jobs.filter((job): job is Saved => !!job));
 }
 
+// Resolve duplicate queues before ranking closes. Read just the winning snapshot, not all trade bodies.
+export async function readPreviousPaperClose(owner: string, before: number) {
+  const closed = await projectInstantJobs(owner, (job, prefix) => {
+    const sale = job.snapshot ?? ('sell' in job.input ? job.input : undefined);
+    if (!sale || sale.sell.at >= before || sale.sell.at <= sale.buyAt) return;
+    return { at: sale.sell.at, symbol: sale.source.symbol, key: prefix + sale.id };
+  });
+  const last = closed.sort((a,b) => b.at - a.at || b.symbol.localeCompare(a.symbol) || b.key.localeCompare(a.key))[0];
+  if (!last) return;
+  const [job] = await readFishPreferences<Saved>([last.key]);
+  if (!job?.snapshot || job.snapshot.sell.at !== last.at)
+    throw Error('上一笔模拟仓尚未完成结算，等待净盈亏确认');
+  return job.snapshot;
+}
+
 export async function readLatestLocalInstantReplay(owner: string) {
   let latest: InstantReplayEntry | undefined;
   await readInstantJobs(owner, job => {

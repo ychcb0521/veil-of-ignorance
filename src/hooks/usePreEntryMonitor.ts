@@ -11,6 +11,7 @@ import {rememberLiveOnly} from '@/lib/fish/instantLiveOnly';
 import {instantPositionInput} from '@/lib/fish/instantCampaign';
 import { PaperSeatReleaseUnconfirmed, reserveInstantAdmission } from '@/lib/fish/instantAdmission';
 import { readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
+import { freezeAdmissionMargin } from '@/lib/fish/instantMarginAdmission';
 import { freezeCalibratedLivePositionBudget } from '@/lib/fish/instantBalanceCalibration';
 import { readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { createPreEntryCheckpoint } from '@/lib/fish/preEntryCheckpoint';
@@ -407,8 +408,11 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
     let matchCheckpoint: Promise<boolean> | undefined, admittedRound: PreEntryRound | undefined;
     const checkpointMatch = (record: PreEntryRecord, completed: PreEntryRound): Promise<boolean> => (async () => {
       completed = unconfirmedAdmissions.current.get(completed.id) ?? completed;
-      if (completed.instantPosition && completed.liveCapturedAt && owner) {
-        const instantPosition = freezeCalibratedLivePositionBudget(owner, completed.instantPosition);
+      if (completed.instantPosition && (completed.liveCapturedAt || completed.instantPosition.adaptiveMargin) && owner) {
+        let instantPosition = completed.liveCapturedAt
+          ? freezeCalibratedLivePositionBudget(owner, completed.instantPosition) : completed.instantPosition;
+        if (instantPosition.adaptiveMargin && !instantPosition.marginDecision)
+          instantPosition = await freezeAdmissionMargin(owner, instantPosition, record.matchedAt);
         if (!live() || aborter.signal.aborted) return false;
         completed = { ...completed, instantPosition };
         admittedRound = completed;
@@ -572,8 +576,10 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
             if (pendingAdmission && owner && completed.instantTrading) {
               const position = completed.instantPosition ?? readInstantPositionSettings(owner);
               if (!position) throw Error('仓位设置不可用，等待恢复后核对入选');
-              const instantPosition = completed.liveCapturedAt
+              let instantPosition = completed.liveCapturedAt
                 ? freezeCalibratedLivePositionBudget(owner, position) : position;
+              if (instantPosition.adaptiveMargin && !instantPosition.marginDecision)
+                instantPosition = await freezeAdmissionMargin(owner, instantPosition, record.matchedAt);
               if (generation !== epoch.current) return;
               completed = { ...completed, instantPosition };
               unconfirmedAdmissions.current.set(existing.id, completed);

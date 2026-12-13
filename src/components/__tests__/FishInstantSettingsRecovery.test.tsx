@@ -154,8 +154,8 @@ it('研究区未载完时，即时交易的持仓监测条件仍可编辑保存�
   render(view(setup({ready:false, instantPreferenceStatus:'ready', instantMonitor})));
   openAfter();
   expect(screen.queryByText(/须本机执行端更新/)).toBeNull();
-  fireEvent.click(screen.getByRole('button',{name:'编辑持仓监测条件'}));
-  expect(screen.getByRole('button',{name:/保存到「/})).toBeEnabled();
+  expect(screen.getByRole('group',{name:'新版持仓监测通道'})).toBeVisible();
+  expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
 }, 30000);
 
 it('keeps background checkpoint recovery quiet while retaining current storage alerts', () => {

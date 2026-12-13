@@ -1092,10 +1092,7 @@ export function useFishQuality(owner: string | undefined, signals: readonly Trad
       throw Error('模板目录尚在读取，请稍后重试');
     const epoch = generation.current;
     const source = readyRef.current ? current.current : settingsSnapshot.current.study;
-    const template: QualityPlanTemplate = {
-      ...saveQualityPlanTemplate(source, plan, name).planTemplates!.at(-1)!,
-      holdingEdition: 'new',
-    };
+    const template = saveQualityPlanTemplate(source, plan, name).planTemplates!.at(-1)!;
     let durable: QualityPlanTemplate[];
     try { durable = await saveDurableQualityPlanCatalog(owner, [template]); }
     catch { throw Error('模板未保存，请检查浏览器存储空间和权限后重试。当前输入已保留。'); }

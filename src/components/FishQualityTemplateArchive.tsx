@@ -58,7 +58,7 @@ export function FishQualityTemplateArchive({ owner, purpose, restore }: {
       }
       await restore(template);
       if (!isCurrent()) return;
-      setMessage('已恢复到模板库，原有模板保留。');
+      setMessage(purpose === 'sell' ? '已恢复到新版模板库，原有模板保留。' : '已恢复到模板库，原有模板保留。');
     } catch (cause) {
       if (isCurrent()) setError(cause instanceof Error ? cause.message : '恢复失败');
     } finally {

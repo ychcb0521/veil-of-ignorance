@@ -18,12 +18,14 @@ const source=(study:FishQualityStudy)=>activeQualityPlanTemplates(study)[0];
 
 describe('copy as formal template',()=>{
   it('deep-copies the plan body verbatim and leaves the source template untouched',async()=>{
-    const study=catalog(),original=structuredClone(study.planTemplates),src=source(study);
+    const study=catalog(),src=source(study);
+    delete src.holdingEdition;
+    const original=structuredClone(study.planTemplates);
     const {study:next,template}=copyQualityPlanTemplateAsFormal(study,src.id,'监测_20261212_A',COPY_AT,'abc','tpl-formal');
     expect(study.planTemplates).toEqual(original);
     expect(next.planTemplates!.slice(0,-1)).toEqual(original);
     expect(next.planTemplates![0]).toBe(study.planTemplates![0]);
-    expect(template).toMatchObject({id:'tpl-formal',name:'监测_20261212_A',savedAt:COPY_AT,updatedAt:COPY_AT,formal:true,
+    expect(template).toMatchObject({id:'tpl-formal',name:'监测_20261212_A',savedAt:COPY_AT,updatedAt:COPY_AT,formal:true,holdingEdition:'new',
       copiedFrom:{id:src.id,name:'监测_20261211_A',displayName:'监测_20261211_A',fileSha256:'abc'}});
     expect(template.plan).not.toBe(src.plan);
     expect(exactTemplateValue(template.plan)).toBe(exactTemplateValue(src.plan));

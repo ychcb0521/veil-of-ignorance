@@ -115,16 +115,18 @@ it('keeps the old and new holding pickers separate and reacts to historical memb
   expect(screen.queryByText('新版默认')).toBeNull();expect(JSON.stringify(templates)).toBe(previous);
  }finally{ui.unmount();removePersistedStateRaw(key);}
 });
-it('imports into the new library as a separate template without promoting it or changing its frozen plan',async()=>{
+it.each(['new','old'] as const)('imports from %s into the new library as a separate template without promoting it or changing its frozen plan',async holdingEdition=>{
  const {saveQualityPlanTemplate,restoreQualityPlanTemplate,isNewHoldingTemplate}=await import('@/lib/fish/qualityPlanTemplates');
  const {copyQualityPlanTemplateAsFormal}=await import('@/lib/fish/qualityFormalTemplate');
  const study=newQualityStudy(),plan=enableQualityComparison(study).sellPlans![0];
  const source={...saveQualityPlanTemplate(study,plan,'导入',100).planTemplates![0],newHoldingDefault:true as const};
+ delete source.holdingEdition;
  const restore=vi.fn();
- render(<TemplatePicker disabled={false} holdingEdition="new" actions={{templates:[],remove:vi.fn(),restore}}/>);
- fireEvent.click(screen.getByRole('button',{name:/新版模板库/}));
+ render(<TemplatePicker disabled={false} holdingEdition={holdingEdition} actions={{templates:[],remove:vi.fn(),restore}}/>);
+ fireEvent.click(screen.getByRole('button',{name:/模板库/}));
  fireEvent.change(screen.getByLabelText('选择模板文件'),{target:{files:[{text:async()=>JSON.stringify(source)}]}});
  await waitFor(()=>expect(restore).toHaveBeenCalledOnce());
+ expect(restore.mock.calls[0][0]).toEqual(JSON.parse(JSON.stringify(source)));
  const saved=restoreQualityPlanTemplate(study,restore.mock.calls[0][0]);
  const copy=saved.planTemplates![0];
  expect(copy.id).not.toBe(source.id);
@@ -132,6 +134,20 @@ it('imports into the new library as a separate template without promoting it or 
  expect(copy.newHoldingDefault).toBeUndefined();expect(isNewHoldingTemplate(copy)).toBe(true);
  const formal=copyQualityPlanTemplateAsFormal(saved,copy.id,'新正式').template;
  expect(formal.holdingEdition).toBe('new');expect(formal.newHoldingDefault).toBeUndefined();
+});
+it('lets the simulation workspace reuse both editions and keeps the new library freeze checks',async()=>{
+ const {freezeQualityPlan}=await import('@/lib/fish/qualityPlanVersions');
+ const plan=freezeQualityPlan(enableQualityComparison(newQualityStudy()).sellPlans![0]);
+ const older={id:'old',name:'旧库',savedAt:1,updatedAt:1,plan};
+ const newer={...older,id:'new',name:'新库',holdingEdition:'new' as const};
+ const invalid={...newer,id:'bad',name:'补记',versionsBackfilledAt:10};
+ const onUse=vi.fn();
+ render(<TemplatePicker disabled={false} onUse={onUse} actions={{includeBothHoldingEditions:true,templates:[older,newer,invalid],remove:vi.fn()}}/>);
+ fireEvent.click(screen.getByRole('button',{name:/从模板新建/}));
+ expect(screen.getByRole('button',{name:'用模板 旧库 新建方案'})).toBeEnabled();
+ expect(screen.getByRole('button',{name:'用模板 补记 新建方案'})).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'用模板 新库 新建方案'}));
+ expect(onUse).toHaveBeenCalledWith(newer);
 });
 it('disables creating a new holding draft from missing or backfilled version manifests',()=>{
  const plan=enableQualityComparison(newQualityStudy()).sellPlans![0];

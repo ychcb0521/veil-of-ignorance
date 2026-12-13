@@ -91,7 +91,7 @@ export function QualityMonitorSettingsButton({ plan, campaign }: { plan: Quality
   const save = async () => {
     if (busy || !templates?.ready || !templates.save) return;
     setBusy(true); setError('');
-    try { await templates.save(plan, name); setSavingForm(false); setMessage('已保存，可在持仓监测设置的「从模板新建」中查看'); }
+    try { await templates.save(plan, name); setSavingForm(false); setMessage('已保存，可在持仓监测设置的「新版模板库」中查看'); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '模板保存失败，请重试'); }
     finally { setBusy(false); }
   };

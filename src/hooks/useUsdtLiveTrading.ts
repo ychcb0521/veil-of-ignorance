@@ -1,3 +1,4 @@
+import { readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { usdtIssueText } from '@/lib/fish/usdtIssueText';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { useUsdtFollow } from './useUsdtFollow';
@@ -64,7 +65,7 @@ function usePositionHistories(snapshot: UsdtMirrorSnapshot | undefined, read: Fo
   return hasPositions ? histories : EMPTY_HISTORIES;
 }
 
-export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follow, 'connected' | 'positionMirror' | 'campaignMirror' | 'readPositions' | 'readCampaigns' | 'readPositionHistory'> & Partial<Pick<Follow, 'statuses'>>,
+export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follow, 'connected' | 'positionMirror' | 'campaignMirror' | 'readPositions' | 'readCampaigns' | 'readPositionHistory'> & Partial<Pick<Follow, 'statuses' | 'startedAt'>>,
   onCampaigns?: (rows: readonly UsdtLiveCampaign[]) => void) {
   const statuses = useRef(follow.statuses);
   statuses.current = follow.statuses;
@@ -126,6 +127,7 @@ export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follo
     // Recheck the recent fills once for accounts synced by the older browser. Campaign IDs make the scan idempotent.
     const cursorKey = 'usdt-campaign-sync-v2/' + encodeURIComponent(owner);
     let busy = false;
+    let checkedMarginHistory = false;
     const sync = async () => {
       if (signal.aborted) return;
       const [previous] = await readFishPreferences<number>([cursorKey]);
@@ -138,11 +140,19 @@ export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follo
       // A cursor from an executor that previously reported a future time must not block subsequent syncs.
       const resetCursor = previous !== undefined && exchangeTime !== undefined && previous > exchangeTime + 60_000;
       const since = Math.max(1, ((resetCursor ? undefined : previous) ?? (exchangeTime ?? Date.now()) - recentHistory) - retryOverlap);
-      const batch = await readCampaigns(since, open, signal);
+      // The old archive cursor can skip a previous close. Recheck the normal 24-hour window on first opt-in.
+      let refreshMargin = false;
+      if (!checkedMarginHistory && follow.startedAt) {
+        try { refreshMargin = !!readInstantPositionSettings(owner)?.adaptiveMargin; }
+        catch { /* A bad sizing preference must never interrupt the ordinary fill stream. */ }
+      }
+      const marginStart = Math.max(1, (exchangeTime ?? Date.now()) - recentHistory - retryOverlap);
+      const batch = await readCampaigns(refreshMargin ? Math.min(since, marginStart) : since, open, signal);
       if (signal.aborted) return;
       // Start settlement calibration before archive storage and cloud sync.
-      campaignObserver.current?.(batch.campaigns);
       const campaigns = batch.campaigns.map(row => withUsdtOrderActions(row, statuses.current ?? []));
+      campaignObserver.current?.(campaigns);
+      if (refreshMargin && !batch.incomplete) checkedMarginHistory = true;
       await saveUsdtCampaignBatch(owner, campaigns, batch.observedAt);
       if (signal.aborted) return;
       setOpenCampaigns({ owner, rows: campaigns.filter(row => !row.closedAt) });
@@ -172,7 +182,7 @@ export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follo
     window.addEventListener('online', poll);
     if (!positionMirror || snapshotClock.current?.snapshot) poll();
     return () => { lifetime.abort(); wakeCampaigns.current = undefined; window.clearInterval(interval); window.removeEventListener('online', poll); };
-  }, [owner, connected, positionMirror, campaignMirror, readCampaigns]);
+  }, [owner, connected, positionMirror, campaignMirror, readCampaigns, follow.startedAt]);
 
   useEffect(() => {
     if (campaignRevision !== undefined) wakeCampaigns.current?.();

@@ -1,38 +1,37 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
-import { subscribePersistedStateHydration, readPersistedStateRaw } from '@/lib/persistedStateStorage';
+import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 import { hydrateSimState } from '@/lib/simStateSync';
-import { DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_KEY, sizeInstantEntry, type InstantPositionSettings } from '@/lib/fish/instantPositionSettings';
+import { DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_V2_KEY, instantPositionPreference, instantPositionRaw, parseInstantPositionPreference,
+  positionPreferenceKey, positionPreferenceKeys, type InstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { persistFishAccountPreference } from './useFishAccountSettings';
 
 export function useInstantPositionSettings(owner?: string) {
-  const key = owner && getUserPrefix(owner) + FISH_INSTANT_POSITION_KEY;
+  const keys = useMemo(() => owner ? positionPreferenceKeys.map(key => getUserPrefix(owner) + key) : [], [owner]);
   const subscribe = useCallback((notify: () => void) => {
-    if (!key) return () => {};
-    const unsubscribe = subscribePersistedStateHydration(key, notify);
-    const onStorage = (event: StorageEvent) => { if (event.key === key || event.key === null) notify(); };
+    if (!keys.length) return () => {};
+    const unsubscribe = keys.map(key => subscribePersistedStateHydration(key, notify));
+    const onStorage = (event: StorageEvent) => { if (event.key === null || keys.includes(event.key)) notify(); };
     window.addEventListener('storage', onStorage);
-    return () => { unsubscribe(); window.removeEventListener('storage', onStorage); };
-  }, [key]);
-  const raw = useSyncExternalStore(subscribe, () => key ? readPersistedStateRaw(key) : null);
+    return () => { unsubscribe.forEach(stop => stop()); window.removeEventListener('storage', onStorage); };
+  }, [keys]);
+  const raw = useSyncExternalStore(subscribe, () => owner ? instantPositionRaw(owner) : null);
   const parsed = useMemo(() => {
-    try {
-      const settings: InstantPositionSettings | null = JSON.parse(raw ?? 'null');
-      if (settings) sizeInstantEntry(settings);
-      return { settings: settings ?? DEFAULT_INSTANT_POSITION };
-    } catch { return { settings: null, issue: '已存仓位参数无效，请重新设置' }; }
+    try { return { settings: parseInstantPositionPreference(raw) }; }
+    catch { return { settings: null, issue: '已存仓位参数无效，请重新设置' }; }
   }, [raw]);
   const save = async (settings: InstantPositionSettings | null) => {
     if (!owner) throw Error('请先登录后保存仓位设置');
-    if (settings) sizeInstantEntry(settings);
-    await persistFishAccountPreference(owner, FISH_INSTANT_POSITION_KEY, settings);
+    const value = instantPositionPreference(settings ?? DEFAULT_INSTANT_POSITION);
+    const preference = value.adaptiveMargin ? FISH_INSTANT_POSITION_V2_KEY : positionPreferenceKey(owner);
+    await persistFishAccountPreference(owner, preference, value);
   };
   const refresh = useCallback(async () => {
     if (!owner) return;
     const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
       ? AbortSignal.timeout(10_000)
       : undefined;
-    await hydrateSimState(owner, [FISH_INSTANT_POSITION_KEY], signal).catch(() => undefined);
+    await hydrateSimState(owner, positionPreferenceKeys, signal).catch(() => undefined);
   }, [owner]);
-  return { ...parsed, save, refresh };
+  return { ...parsed, save, refresh, ...(owner ? { owner } : {}) };
 }

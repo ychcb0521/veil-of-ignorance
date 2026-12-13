@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { notifyPersistedStateHydrated, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { cacheCaptureTemplateCatalog, hydrateSimState, mergeCachedCaptureTemplates, pushSimStateImmediately } from '@/lib/simStateSync';
-import { FISH_INSTANT_POSITION_KEY } from '@/lib/fish/instantPositionSettings';
+import { positionPreferenceKeys } from '@/lib/fish/instantPositionSettings';
 import { monitorPreferenceKeys } from '@/lib/fish/instantMonitorSettings';
 import { FISH_LIVE_EXTRAS_KEY } from '@/lib/fish/liveExtrasSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
@@ -37,7 +37,7 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   }
 }
 
-const fishPreferenceKeys = [FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, FISH_INSTANT_POSITION_KEY, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
+const fishPreferenceKeys = [FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
 const exclusionsCheckedAt = new Map<string, number>();
 export class CapturePreferenceUnavailable extends Error {}
 export async function ensureCaptureExclusionsReady(owner: string, signal: AbortSignal) {

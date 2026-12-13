@@ -18,7 +18,9 @@ import type { QualityGroup } from '@/lib/fish/quality';
 import { replaceQualitySellPlans } from '@/lib/fish/qualitySellPlans';
 import { FishInstantPositionSettings } from './FishInstantPositionSettings';
 import { FishConditionDialogContent, FishConditionSettings } from './FishConditionSettings';
-import { HoldingMonitorSettings } from './FishHoldingMonitorSettings';
+import NewHoldingSettings from './NewHoldingSettings';
+import { FishQualityMonitorSettingsView } from './FishQualityMonitorSettingsView';
+import { SettingsImageButton } from './SettingsImageExport';
 import { FishPreEntrySettings } from './FishPreEntrySettings';
 import { FishQualityInfo, FishQualityModule, qualityPauseAction, qualityPrimaryAction, qualityRowItem, qualitySettingsAction } from './FishQualityModule';
 import { fishRail } from './FishSection';
@@ -28,13 +30,36 @@ import { Switch } from './ui/switch';
 import { USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
 import { usdtHandoffBlockedText } from '@/lib/fish/usdtHandoffNotice';
 
-function InstantHoldingPlanEditor({ state, plan, save, templateName }: { state: FishQualityState; plan: QualityGroup; save: (plan: QualityGroup) => Promise<void>;templateName?:QualityTemplateName }) {
+function InstantHoldingPlanEditor({ plan, save, templateName, saving, error }: {
+  plan: QualityGroup; save: (plan?: QualityGroup) => Promise<void>; templateName?: QualityTemplateName;
+  saving: boolean; error: string;
+}) {
   const study = useMemo(() => ({ version: 1 as const, startedAt: 0, entryMode: 'signal' as const, observeHours: 0, tracking: false,
     groups: [], samples: [], results: [], sellPlans: [plan] }), [plan]);
-  return <HoldingMonitorSettings instant templateName={templateName} state={{ ...state, ready: true, study, setSellPlans: plans => {
-      const next = replaceQualitySellPlans(study, plans).sellPlans?.[0];
-      if (next) void save(next);
-    } }} activeId={plan.id} onSelect={() => {}} done={() => {}} selectedCount={0}/>;
+  const [problem, setProblem] = useState('');
+  const saveCopy = (plans: QualityGroup[]) => {
+    if (plans.length !== 1 || plans[0].id !== plan.id) throw Error('监测模板已变更，请重新选择');
+    const next = replaceQualitySellPlans(study, plans).sellPlans?.[0];
+    if (!next) throw Error('未找到持仓监测工作副本');
+    void save(next);
+  };
+  return <fieldset disabled={saving} className="min-w-0">
+    <NewHoldingSettings plans={study.sellPlans} saveDraft={saveCopy} instant={{ templateName, renderActions: view =>
+      <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t bg-popover px-4 py-2.5" data-settings-image-skip="">
+        {(problem || view.error || error) && <p role="alert" className="w-full break-words text-destructive">{problem || view.error || error}</p>}
+        <span className="mr-auto text-xs text-muted-foreground">{view.dirty ? '工作副本有未保存的修改' : '仅应用于新持仓'}</span>
+        <SettingsImageButton/>
+        <button type="button" className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-40"
+          disabled={saving} onClick={() => {
+            setProblem('');
+            // 未编辑时直接保留所选模板快照。异步写入失败也不清除表单的修改标记。
+            if (!view.dirty) { void save(); return; }
+            try { saveCopy(view.build(undefined, plan.id)); }
+            catch (cause) { setProblem(cause instanceof Error ? cause.message : '监测条件无效'); }
+          }}>{saving ? '保存中…' : '保存设置'}</button>
+      </div>
+    }}/>
+  </fieldset>;
 }
 
 function HoldingTemplateSettings({ state, done }: { state: FishQualityState; done: () => void }) {
@@ -43,7 +68,6 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
   const selected = monitor?.settings;
   const [id, setId] = useState(selected?.templateId ?? '');
   const [recovery,setRecovery]=useState(selected?.paperExecution==='paper-recovery-v3');
-  const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const mounted = useRef(false);
@@ -75,22 +99,14 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
     }
   };
   const saveNotice = saving ? '正在确认保存…' : '';
-  if (editing && choice) return <FishConditionSettings dialog imageExport title="即时交易 · 买后设置" description="编辑本次选用的工作副本，应用于保存后新入选的持仓。">
-    <button className="px-4 pt-3 text-xs text-primary" type="button" disabled={saving}
-      onClick={() => setEditing(false)}>返回模板选择</button>
-    <fieldset disabled={saving}>
-      <InstantHoldingPlanEditor state={state} plan={choice.plan} save={save} templateName={choiceName}/>
-    </fieldset>
-    {saveNotice && <p role="status" className="p-3 text-xs text-muted-foreground">{saveNotice}</p>}
-    {error && <p role="alert" className="p-3 text-xs text-destructive">{error}</p>}
-  </FishConditionSettings>;
-  return <FishConditionSettings dialog title="即时交易 · 买后设置" description="选择自动入选和币安手动开仓使用的监测模板。">
+  const editable = choice && !issue && !isLegacyQualityPlan(choice.plan) ? choice : undefined;
+  return <FishConditionSettings dialog imageExport={!!editable} title="即时交易 · 买后设置" description="选择监测模板，修改只应用于保存后新入选的持仓。">
     <div className="space-y-3">
     <FishInstantPositionSettings control={state.instantPosition}/>
-    {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3（已有仓位和实盘保持原版本）</label>}
+    {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3（已有仓位和实盘保持原版本）</label>}
     <label className="block space-y-1.5">
       <span className="block font-medium">持仓监测模板</span>
-      <select className="w-full rounded-md border bg-background px-2 py-1.5" value={id} onChange={event => setId(event.target.value)} disabled={saving}>
+      <select className="w-full rounded-md border bg-background px-2 py-1.5" value={id} onChange={event => { setId(event.target.value); setError(''); }} disabled={saving}>
         <option value="">即时交易默认规则</option>
         {selected && !templates.some(value => value.id === selected.templateId) &&
           <option value={selected.templateId} disabled>{names?.forMonitor(selected.plan,selected.templateId)?.name??selected.name}（已选快照）</option>}
@@ -106,13 +122,20 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
         {liveCompat.liveOpenBlockReason && <p className="font-medium text-amber-300">币安实盘提示：{liveCompat.liveOpenBlockReason}</p>}
       </div>
     )}
+    {editable ? <InstantHoldingPlanEditor key={editable.id} plan={editable.plan} save={save} templateName={choiceName}
+      saving={saving} error={error}/> : <>
+    {choice && !issue && isLegacyQualityPlan(choice.plan) && <details className="rounded-lg border p-3">
+      <summary className="cursor-pointer text-xs">历史引擎 · 查看原持仓监测条件（只读）</summary>
+      <fieldset disabled className="min-w-0">
+        <FishQualityMonitorSettingsView plan={choice.plan} templateName={choiceName} savedOnly showSize={false}/>
+      </fieldset>
+    </details>}
     {saveNotice && <p role="status" className="text-muted-foreground">{saveNotice}</p>}
     {(error || issue) && <p role="alert" className="text-destructive">{error || issue}</p>}
     <div className="sticky bottom-0 -mx-4 flex flex-wrap justify-end gap-2 border-t px-4">
-      {choice && !issue && !isLegacyQualityPlan(choice.plan) && <button type="button" className="rounded-md border px-3 py-1.5"
-        disabled={saving} onClick={() => setEditing(true)}>编辑持仓监测条件</button>}
       <button type="button" className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-40"
       disabled={!monitor || !(state.instantPreferenceStatus === 'ready' || state.ready) || saving || !!issue || (!!id && !choice)} onClick={() => void save()}>{saving ? '保存中…' : '保存设置'}</button></div>
+    </>}
     </div>
   </FishConditionSettings>;
 }

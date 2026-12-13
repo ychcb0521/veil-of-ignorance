@@ -899,7 +899,7 @@ it('saves and deletes plan templates without pausing a running monitor', async (
   const monitoring = tasks.find(t => t.task === 'monitor')!, plan = h.result.current.study.sellPlans![0];
   act(() => h.result.current.savePlanTemplate(plan.id, '好组合'));
   const [t] = activeQualityPlanTemplates(h.result.current.study);
-  expect(t).toMatchObject({ name: '好组合', plan: { id: plan.id, label: plan.label } }); expect(monitoring.signal.aborted).toBe(false); expect(h.result.current.running).toBe(true);
+  expect(t).toMatchObject({ name: '好组合', holdingEdition: 'new', plan: { id: plan.id, label: plan.label } }); expect(monitoring.signal.aborted).toBe(false); expect(h.result.current.running).toBe(true);
   expect(() => h.result.current.savePlanTemplate('missing', 'x')).toThrow('先保存');
   act(() => h.result.current.deletePlanTemplate(t.id));
   expect(activeQualityPlanTemplates(h.result.current.study)).toEqual([]); expect(monitoring.signal.aborted).toBe(false);
@@ -931,7 +931,7 @@ it('confirms new holding templates only after durable account storage and never 
     expect(persist).toHaveBeenLastCalledWith('holding-test',[created]);
     expect(created.holdingEdition).toBe('new');
     expect(created.newHoldingDefault).toBeUndefined();
-    expect(h.result.current.templateCatalog.find(t=>t.name==='期间保存')?.holdingEdition).toBeUndefined();
+    expect(h.result.current.templateCatalog.find(t=>t.name==='期间保存')?.holdingEdition).toBe('new');
     expect(created.plan).toEqual(draft);
     expect(h.result.current.templateCatalog).toContainEqual(created);
     expect(h.result.current.study.planTemplates?.some(t=>t.name==='期间保存')).toBe(true);
@@ -972,6 +972,7 @@ it('saves the exact counterfactual plan to the shared catalog, including when it
   });
   expect(h.result.current.study.planTemplates?.find(t => t.name === '相同 ID')?.plan).toEqual(simulation);
   expect(h.result.current.study.planTemplates?.find(t => t.name === '仅反事实法')?.plan).toEqual(independent);
+  expect(h.result.current.study.planTemplates?.find(t => t.name === '仅反事实法')?.holdingEdition).toBe('new');
   expect(h.result.current.study.sellPlans).toEqual(active);
   expect(() => h.result.current.savePlanTemplate('wrong-id', '错误', independent)).toThrow('所选方案已变更');
 });
@@ -988,6 +989,7 @@ it('persists a campaign snapshot absent from current plans and exposes it to the
   await act(async () => { await h.result.current.savePlanSnapshot(historical, '战役好组合'); });
   const [template] = activeQualityPlanTemplates(h.result.current.study);
   expect(template.plan).toMatchObject(historical);
+  expect(template.holdingEdition).toBe('new');
   expect(template.plan).not.toBe(historical);
   expect(template.plan.frozenVersions?.length).toBeGreaterThan(0);
   expect(storage.save).toHaveBeenCalledWith('a', expect.objectContaining({ planTemplates: [template] }));

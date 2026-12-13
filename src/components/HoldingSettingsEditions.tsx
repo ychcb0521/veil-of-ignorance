@@ -57,7 +57,7 @@ function LocalDraft({storageKey, source, template, state, library}: {
     <p className="mb-3 rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
       {template ? <>默认模板 · <strong>{template.name}</strong>。新版草稿仅保存在本机。</>
         : '新版草稿仅保存在本机，首次打开复制旧版已保存的方案。'}
-      从新版模板库新建可编辑副本，另存时保留原模板和即时交易买后设置。
+      从新版模板库新建可编辑副本，另存时保留原模板和即时交易买后设置。旧版可保存监测方案，返回持仓监测后点「开始监测」运行。
     </p>
     <NewHoldingSettings plans={plans} saveDraft={saveDraft} draftSaved={saved}
       saveTemplate={state.saveHoldingTemplate} account={state.account} library={library}/>
@@ -102,8 +102,11 @@ function DraftWorkspace({state, storageKey}: {state: Props['state']; storageKey:
 }
 
 function Editions(props: Props) {
-  const [edition, setEdition] = useState<'old' | 'new'>('old');
-  const [visited, setVisited] = useState(false);
+  const [edition, setEdition] = useState<'old' | 'new'>('new');
+  const [visitedOld, setVisitedOld] = useState(false);
+  // 切进旧版后只保留已交互的新版表单。没有输入时，回来可读取旧版刚保存的方案。
+  const [keepNew, setKeepNew] = useState(false);
+  const retainNew = () => setKeepNew(true);
   const settings = props.state.monitorSettings ?? props.state;
   const storageKey = 'veil:holding:new:draft:1:' + JSON.stringify(props.state.account ?? null);
   return <>
@@ -112,12 +115,12 @@ function Editions(props: Props) {
       {(['old', 'new'] as const).map(value => <button type="button" key={value}
         aria-pressed={edition === value}
         className="rounded-md px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-primary aria-pressed:shadow-sm"
-        onClick={() => { if (value === 'new') setVisited(true); setEdition(value); }}>
+        onClick={() => { if (value === 'old') setVisitedOld(true); setEdition(value); }}>
         {value === 'old' ? '旧版' : '新版'}
       </button>)}
     </div>
-    <div hidden={edition !== 'old'}><HoldingMonitorSettings {...props}/></div>
-    {visited && <div hidden={edition !== 'new'}>
+    {visitedOld && <div hidden={edition !== 'old'}><HoldingMonitorSettings {...props}/></div>}
+    {(edition === 'new' || keepNew) && <div hidden={edition !== 'new'} onClickCapture={retainNew} onChangeCapture={retainNew}>
       <DraftBoundary>
         <Suspense fallback={<p role="status">正在打开新版…</p>}>
           {settings.ready

@@ -77,6 +77,6 @@ function FormalCopyDone({ template, sourcePlanSha }: { template: QualityPlanTemp
   const copySha = useSha(template, 'plan');
   const same = copySha && sourcePlanSha ? copySha === sourcePlanSha : undefined;
   return <p role="status" className={same === false ? 'text-destructive' : 'text-primary'}>
-    已复制为正式模板「{template.name}」，已置顶。方案正文指纹 {short(copySha)}{same === undefined ? '' : same ? ' · 与源模板一致' : ' · 与源模板不一致，请勿使用并回报'}
+    已复制为正式模板「{template.name}」，已在新版模板库置顶。方案正文指纹 {short(copySha)}{same === undefined ? '' : same ? ' · 与源模板一致' : ' · 与源模板不一致，请勿使用并回报'}
   </p>;
 }

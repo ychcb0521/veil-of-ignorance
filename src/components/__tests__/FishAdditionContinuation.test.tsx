@@ -207,14 +207,16 @@ it.each([false,true])('edits a selected instant post-buy copy, preserving the te
   fireEvent.click(screen.getByRole('button',{name:'即时交易条件设置'}));
   fireEvent.click(screen.getByRole('button',{name:/买后设置/}));
   fireEvent.change(screen.getByLabelText('持仓监测模板'),{target:{value:template.id}});
-  fireEvent.click(screen.getByRole('button',{name:'编辑持仓监测条件'}));
+  expect(screen.getByRole('button',{name:'消防通道'})).toHaveAttribute('aria-pressed','true');
+  expect(saveChoice).not.toHaveBeenCalled();
+  open();
   expect(field('rr')).toHaveValue(0.25);
   if (split) {
     expect(field('first')).toHaveValue(1.25);
     set('first','1.5');
   }
   set('rr','0.42');
-  fireEvent.click(screen.getByRole('button',{name:/保存到「/}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(saveChoice).toHaveBeenCalledOnce());
   const choice = saveChoice.mock.calls[0][0];
   expect(choice.id).toBe(template.id);

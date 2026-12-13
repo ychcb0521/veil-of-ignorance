@@ -2,6 +2,7 @@ import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as gateway from '@/lib/authGateway';
+import { createAuthFetch } from '@/lib/authTransport';
 const cloud = vi.hoisted(() => ({ rows: new Map<string, {key:string;value:unknown;updated_at:string}>(), reads: [] as string[][], fail: false, mismatch:false, writes: 0, setHeader:vi.fn() }));
 vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
   upsert:(row:{user_id:string;key:string;value:unknown;updated_at:string})=>{
@@ -30,6 +31,8 @@ import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick } from '@/lib/fish/downwar
 import { ensureCaptureExclusionsReady } from '../useFishAccountSettings';
 import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
 import { FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_MONITOR_V2_KEY, readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
+import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_KEY, FISH_INSTANT_POSITION_V2_KEY, readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
+import { useInstantPositionSettings } from '../useInstantPositionSettings';
 import { captureExclusionKey, readCaptureExclusions } from '@/lib/fish/captureExclusions';
 import { captureTemplateVersion, freezeFishCaptureTemplate, validateFishCaptureTemplate } from '@/lib/fish/captureTemplates';
 import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
@@ -50,10 +53,68 @@ it('confirms the default buy-after selection through the non-null account column
   expect(localStorage.getItem(getUserPrefix('A')+key)).toBe('null');
   expect(readInstantMonitorSettings('A')).toBeUndefined();
 });
-it.each([FISH_CAPTURE_EXCLUSIONS_KEY,FISH_ACCOUNT_SETTINGS_KEY])('confirms %s in the write response and retries an unconfirmed save', async key => {
+it('keeps the fixed v1 position intact while syncing adaptive sizing, disabling it and switching users', async () => {
+  login('position-owner');
+  const v1 = FISH_INSTANT_POSITION_KEY, v2 = FISH_INSTANT_POSITION_V2_KEY;
+  const fixed = { ...DEFAULT_INSTANT_POSITION, marginPct: 4, leverage: 20 };
+  const adaptive = { ...fixed, adaptiveMargin: DEFAULT_ADAPTIVE_MARGIN };
+  const {result, unmount} = renderHook(() => useInstantPositionSettings('position-owner'));
+  await act(async () => result.current.save(fixed));
+  expect(cloud.rows.get('position-owner'+v1)?.value).toEqual(fixed);
+  expect(cloud.rows.has('position-owner'+v2)).toBe(false);
+  await act(async () => result.current.save(adaptive));
+  expect(result.current.settings).toEqual(adaptive);
+  expect(readInstantPositionSettings('position-owner')).toEqual(adaptive);
+  expect(readInstantPositionSettings('B')).toEqual(DEFAULT_INSTANT_POSITION);
+  expect(cloud.rows.get('position-owner'+v1)?.value).toEqual(fixed);
+  expect(cloud.rows.get('position-owner'+v2)?.value).toEqual(adaptive);
+  unmount();
+  localStorage.clear(); __resetSimStateSyncForTests(); login('position-owner');
+  await loadFishAccountPreferences('position-owner');
+  expect(readInstantPositionSettings('position-owner')).toEqual(adaptive);
+  const restored = renderHook(() => useInstantPositionSettings('position-owner'));
+  await act(async () => persistFishAccountPreference('position-owner', v1, DEFAULT_INSTANT_POSITION));
+  expect(restored.result.current.settings).toEqual(adaptive);
+  await act(async () => restored.result.current.save(fixed));
+  expect(cloud.rows.get('position-owner'+v2)?.value).toEqual(fixed);
+  expect(cloud.rows.get('position-owner'+v1)?.value).toEqual(DEFAULT_INSTANT_POSITION);
+  expect(readInstantPositionSettings('position-owner')).toEqual(fixed);
+  await act(async () => restored.result.current.refresh());
+  expect(cloud.reads[cloud.reads.length - 1]).toEqual([v2,v1]);
+  login('B');
+  await expect(restored.result.current.save(adaptive)).rejects.toThrow('账号已切换');
+  restored.unmount();
+});
+it('does not fall back to fixed sizing on a corrupt adaptive preference', () => {
+  localStorage.setItem(getUserPrefix('A')+FISH_INSTANT_POSITION_V2_KEY, JSON.stringify({
+    ...DEFAULT_INSTANT_POSITION, adaptiveMargin: {...DEFAULT_ADAPTIVE_MARGIN, winPct: 0},
+  }));
+  const {result, unmount} = renderHook(() => useInstantPositionSettings('A'));
+  expect(result.current.settings).toBeNull();
+  expect(result.current.issue).toContain('无效');
+  expect(() => readInstantPositionSettings('A')).toThrow('盈利后保证金比例');
+  unmount();
+});
+it('preserves the adaptive position upsert through the production retry gateway', async () => {
+  const origin = 'https://veil-of-ignorance-ten.vercel.app';
+  const search = '?on_conflict=user_id%2Ckey&select=key%2Cvalue';
+  const body = JSON.stringify({user_id:'test', key:FISH_INSTANT_POSITION_V2_KEY,
+    value:{ ...DEFAULT_INSTANT_POSITION, adaptiveMargin:DEFAULT_ADAPTIVE_MARGIN }});
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(JSON.parse(body)));
+  const response = await createAuthFetch(fetcher, 1000, origin)(gateway.AUTH_BACKEND_ORIGIN+'/rest/v1/user_sim_state'+search, {
+    method:'POST', body, headers:{[gateway.INSTANT_CAMPAIGN_HEADER]:'1', 'Content-Type':'application/json'},
+  });
+  expect(await response.json()).toEqual(JSON.parse(body));
+  const [route, request] = fetcher.mock.calls[0];
+  expect(route).toEqual(origin+'/instant-campaign-api'+search);
+  expect(request).toMatchObject({ method:'POST', body, cache:'no-store' });
+  expect(new Headers(request?.headers).has(gateway.INSTANT_CAMPAIGN_HEADER)).toBe(false);
+});
+it.each([FISH_CAPTURE_EXCLUSIONS_KEY,FISH_ACCOUNT_SETTINGS_KEY,FISH_INSTANT_POSITION_V2_KEY])('confirms %s in the write response and retries an unconfirmed save', async key => {
   const {label,metric,snapshot} = makeQualityBuyFilter('adx-v1:ADX','<',25,true,[ADX_DEF]);
   const rules = [{kind:'indicator',enabled:true,indicator:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'<=',threshold:25}}];
-  const submitted = key === FISH_ACCOUNT_SETTINGS_KEY ? value : rules;
+  const submitted = key === FISH_ACCOUNT_SETTINGS_KEY ? value : key === FISH_INSTANT_POSITION_V2_KEY
+    ? { ...DEFAULT_INSTANT_POSITION, adaptiveMargin: DEFAULT_ADAPTIVE_MARGIN } : rules;
   const origin = vi.spyOn(gateway,'productionAuthOrigin').mockReturnValue('https://veil-of-ignorance-ten.vercel.app');
   cloud.setHeader.mockClear();
   vi.useFakeTimers();
@@ -72,6 +133,9 @@ it.each([FISH_CAPTURE_EXCLUSIONS_KEY,FISH_ACCOUNT_SETTINGS_KEY])('confirms %s in
     if (key === FISH_ACCOUNT_SETTINGS_KEY) {
       await hydrateSimState('A',[key]);
       expect(readFishCards()).toEqual(value.cards);
+    } else if (key === FISH_INSTANT_POSITION_V2_KEY) {
+      await hydrateSimState('A',[key]);
+      expect(readInstantPositionSettings('A')).toEqual(submitted);
     } else {
       await ensureCaptureExclusionsReady('A',new AbortController().signal);
       expect(readCaptureExclusions()).toEqual(rules);

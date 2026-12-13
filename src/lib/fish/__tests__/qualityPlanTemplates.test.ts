@@ -11,6 +11,8 @@ const plan = { id: 'p1', label: '组合算法1', metric: 'state', snapshot: { fe
 it('saves a full snapshot, creates new plans with every parameter, and keeps the saved copy independent', () => {
   let s = saveQualityPlanTemplate(newQualityStudy(1), plan, '  好组合  ', 100);
   const [t] = activeQualityPlanTemplates(s);
+  expect(t.holdingEdition).toBe('new');
+  expect(t.newHoldingDefault).toBeUndefined();
   // 2026-11-02 起模板另带保存时冻结的版本清单
   const { frozenVersions, ...body } = t.plan;
   expect(t.name).toBe('好组合'); expect(body).toEqual(plan); expect(frozenVersions?.length).toBeGreaterThan(0); expect(t.plan).not.toBe(plan);
@@ -21,6 +23,21 @@ it('saves a full snapshot, creates new plans with every parameter, and keeps the
   s = saveQualityPlanTemplate(s, plan, '第二个', 200); expect(activeQualityPlanTemplates(s).map(x => x.name)).toEqual(['第二个', '好组合']);
   expect(qualityPlanTemplateSummary(plan)).toBe('状态 < 0.5 · 镜像 2.5% 卖 67% · 加仓最多 2 次 · 硬性终止 1 条');
 });
+it('keeps filter and screening templates outside the holding editions even when restoring',async()=>{
+ const {restoreQualityPlanTemplate,qualityTemplateKind}=await import('../qualityPlanTemplates');
+ const {createStaticFilterPlan}=await import('../qualityStaticFilterPlan');
+ const {makeQualityBuyFilter}=await import('../qualityFilters');
+ const study=newQualityStudy(1);
+ const filter=createStaticFilterPlan([makeQualityBuyFilter('state:state','>',.42)],[]);
+ const f=saveQualityPlanTemplate(study,filter,'过滤',10).planTemplates![0];
+ const s=saveQualityPlanTemplate(study,plan,'筛选',10,{entryHours:0}).planTemplates![0];
+ expect([qualityTemplateKind(f),qualityTemplateKind(s)]).toEqual(['filter','screen']);
+ for (const t of [f,s]) {
+   expect(t.holdingEdition).toBeUndefined();
+   expect(restoreQualityPlanTemplate(study,t,100).planTemplates![0].holdingEdition).toBeUndefined();
+ }
+});
+
 it('renames and deletes with tombstones that win a merge, so another device cannot bring a deleted template back', () => {
   const a = saveQualityPlanTemplate(newQualityStudy(1), plan, '模板', 100), id = a.planTemplates![0].id;
   const renamed = renameQualityPlanTemplate(a, id, '新名字', 150), deleted = deleteQualityPlanTemplate(a, id, 200);
@@ -35,7 +52,11 @@ it('renames and deletes with tombstones that win a merge, so another device cann
 it('restores archived versions into a new entry without overwriting current or re-freezing history',async()=>{
  const {restoreQualityPlanTemplate}=await import('../qualityPlanTemplates');
  const initial=saveQualityPlanTemplate(newQualityStudy(1),plan,'好组合',100),archived=structuredClone(initial.planTemplates![0]);
+ delete archived.holdingEdition;
+ archived.versionsBackfilledAt=10;
  archived.plan!.frozenVersions![0].version='historical-v0';
  const restored=restoreQualityPlanTemplate(initial,archived,300),t=restored.planTemplates!.at(-1)!;
+ expect(t.holdingEdition).toBe('new');expect(t.versionsBackfilledAt).toBe(10);
+ expect(archived.holdingEdition).toBeUndefined();
  expect(restored.planTemplates![0]).toEqual(initial.planTemplates![0]);expect(t.id).not.toBe(archived.id);expect(t.name).toBe('好组合（恢复）');expect(t.plan).toEqual(archived.plan);expect(t.plan).not.toBe(archived.plan);
 });

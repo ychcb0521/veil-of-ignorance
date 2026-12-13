@@ -2,11 +2,19 @@ import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 
 export const FISH_INSTANT_POSITION_KEY = 'fish-instant-position.v1';
+// Older clients write only the fixed percentage. Keep their preference separate.
+export const FISH_INSTANT_POSITION_V2_KEY = 'fish-instant-position.v2';
+export const positionPreferenceKeys = [FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_KEY] as const;
+export const INSTANT_PRIOR_NET_V1 = 'instant-prior-net-v1';
+export const DEFAULT_ADAPTIVE_MARGIN = { version: INSTANT_PRIOR_NET_V1, winPct: 5.5, lossPct: 1 } as const;
 export interface InstantPositionSettings {
   version: 1;
   availableUsdt: number;
   marginPct: number;
   leverage: number;
+  adaptiveMargin?: { version: typeof INSTANT_PRIOR_NET_V1; winPct: number; lossPct: number };
+  /** Admissions alone carry this decision. marginPct then holds the applied percentage. */
+  marginDecision?: { basePct: number; previousNetUsdt?: number; book?: 'paper' | 'live' };
   /** The linked account balance snapshot frozen for this admission. */
   balanceObservedAt?: number;
   /** New budgets use the completed post-campaign calibration; old snapshots retain their policy. */
@@ -41,11 +49,45 @@ export async function freezeLivePositionBudget(owner: string, settings: InstantP
   }
 }
 
+function validatePct(pct: number, label: string) {
+  if (!Number.isFinite(pct) || pct <= 0 || pct > 100) throw Error(label + '须大于 0 且不超过 100%');
+}
+
+function adaptivePct(rule: NonNullable<InstantPositionSettings['adaptiveMargin']>, basePct: number, previousNetUsdt?: number) {
+  if (previousNetUsdt === undefined || previousNetUsdt === 0) return basePct;
+  if (!Number.isFinite(previousNetUsdt)) throw Error('上一笔净盈亏无效');
+  return previousNetUsdt > 0 ? rule.winPct : rule.lossPct;
+}
+
+/** Resolve once at admission. Retries, later balance calibration and replay reuse the frozen percentage. */
+export function freezeInstantMargin(settings: InstantPositionSettings, previousNetUsdt?: number): InstantPositionSettings {
+  sizeInstantEntry(settings);
+  if (!settings.adaptiveMargin || settings.marginDecision) return settings;
+  const basePct = settings.marginPct;
+  const marginPct = adaptivePct(settings.adaptiveMargin, basePct, previousNetUsdt);
+  const frozen = { ...settings, adaptiveMargin: { ...settings.adaptiveMargin }, marginPct,
+    marginDecision: previousNetUsdt === undefined ? { basePct } : { basePct, previousNetUsdt } };
+  sizeInstantEntry(frozen);
+  return frozen;
+}
+
 export function sizeInstantEntry(settings: InstantPositionSettings) {
   const { availableUsdt, marginPct, leverage } = settings;
   if (settings.version !== 1) throw Error('无法识别仓位设置版本');
   if (!Number.isFinite(availableUsdt) || availableUsdt <= 0) throw Error('可用资金须大于 0 USDT');
-  if (!Number.isFinite(marginPct) || marginPct <= 0 || marginPct > 100) throw Error('保证金比例须大于 0 且不超过 100%');
+  validatePct(marginPct, '保证金比例');
+  const { adaptiveMargin, marginDecision } = settings;
+  if (adaptiveMargin !== undefined) {
+    if (adaptiveMargin?.version !== INSTANT_PRIOR_NET_V1) throw Error('无法识别按上一笔盈亏调整保证金的规则版本');
+    validatePct(adaptiveMargin.winPct, '盈利后保证金比例');
+    validatePct(adaptiveMargin.lossPct, '亏损后保证金比例');
+  }
+  if (marginDecision !== undefined) {
+    if (!adaptiveMargin || !marginDecision) throw Error('保证金取档记录无效');
+    validatePct(marginDecision.basePct, '基础保证金比例');
+    if (marginPct !== adaptivePct(adaptiveMargin, marginDecision.basePct, marginDecision.previousNetUsdt))
+      throw Error('保证金比例与已冻结的盈亏档位不符');
+  }
   if (!Number.isInteger(leverage) || leverage < 1 || leverage > 125) throw Error('杠杆须为 1 至 125 的整数');
   const marginUsdt = availableUsdt * (marginPct / 100);
   const notional = marginUsdt * leverage;
@@ -53,10 +95,30 @@ export function sizeInstantEntry(settings: InstantPositionSettings) {
   return { marginUsdt, notional, leverage };
 }
 
-export function readInstantPositionSettings(owner: string): InstantPositionSettings | undefined {
-  const raw = readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_POSITION_KEY);
-  if (raw == null || raw === 'null') return { ...DEFAULT_INSTANT_POSITION };
-  const settings = JSON.parse(raw) as InstantPositionSettings;
+export function positionPreferenceKey(owner: string) {
+  return readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_POSITION_V2_KEY) !== null
+    ? FISH_INSTANT_POSITION_V2_KEY : FISH_INSTANT_POSITION_KEY;
+}
+
+/** An account preference cannot carry a prior admission's percentage, balance or decision. */
+export function instantPositionPreference(settings: InstantPositionSettings): InstantPositionSettings {
+  if (settings.marginDecision !== undefined) throw Error('不能将已入选仓位的盈亏取档记录保存为仓位设置');
   sizeInstantEntry(settings);
-  return { version: 1, availableUsdt: settings.availableUsdt, marginPct: settings.marginPct, leverage: settings.leverage };
+  const { availableUsdt, marginPct, leverage, adaptiveMargin } = settings;
+  return { version: 1, availableUsdt, marginPct, leverage,
+    ...(adaptiveMargin ? { adaptiveMargin: { ...adaptiveMargin } } : {}) };
+}
+
+export function parseInstantPositionPreference(raw: string | null): InstantPositionSettings {
+  const settings = raw == null ? null : JSON.parse(raw);
+  return settings === null ? { ...DEFAULT_INSTANT_POSITION } : instantPositionPreference(settings);
+}
+
+export function instantPositionRaw(owner: string) {
+  const prefix = getUserPrefix(owner);
+  return readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_V2_KEY) ?? readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_KEY);
+}
+
+export function readInstantPositionSettings(owner: string): InstantPositionSettings | undefined {
+  return parseInstantPositionPreference(instantPositionRaw(owner));
 }

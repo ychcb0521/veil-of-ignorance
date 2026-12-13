@@ -10,6 +10,11 @@ import type { FishQualityState } from '@/hooks/useFishQuality';
 import { RouteLoadBoundary } from '@/components/RouteLoadBoundary';
 import { STATIC_DRAWDOWN_SELL_VERSION } from '@/lib/fish/qualityStaticDrawdownSell';
 const T = Date.UTC(2026, 9, 20);
+// 原有监测方案的保存和启动仍在旧版。默认新版入口另由 HoldingSettingsEditions 覆盖。
+function openOriginalMonitor(trigger: HTMLElement = screen.getByLabelText('持仓监测条件')) {
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('button',{name:'旧版'}));
+}
 
 it('shows directly imported frozen readings and allows table selection before loading the historical study',async()=>{
   const {browseInformationStudy}=await import('@/lib/fish/browseInformationStudy');
@@ -61,10 +66,32 @@ it('enables filtering and holding actions for a prepared imported workspace whil
  fireEvent.click(screen.getByRole('button',{name:'基于信号时间'}));expect(s.start).toHaveBeenCalledWith(false,undefined,false,'signal');
 });
 
+it('opens the new monitor first on each visit without submitting a draft, a template or a run',async()=>{
+  const s=state(),before=JSON.stringify(s.study);
+  s.saveHoldingTemplate=vi.fn(); s.savePlanTemplate=vi.fn(); s.deletePlanTemplate=vi.fn();
+  render(<FishQuality state={s}/>);
+  const open=()=>fireEvent.click(screen.getByLabelText('持仓监测条件'));
+  open();
+  expect(await screen.findByRole('group',{name:'新版持仓监测通道'},{timeout:15000})).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'旧版'}));
+  expect(screen.getByRole('button',{name:'保存全部方案'})).toBeVisible();
+  fireEvent.keyDown(screen.getByRole('dialog'),{key:'Escape'});
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('button',{name:'开始监测'})).toBeVisible();
+  open();
+  expect(screen.getByRole('button',{name:'新版'})).toHaveAttribute('aria-pressed','true');
+  expect(screen.getByRole('group',{name:'新版持仓监测通道'})).toBeVisible();
+  expect(s.setSellPlans).not.toHaveBeenCalled();
+  expect(s.savePlanTemplate).not.toHaveBeenCalled();
+  expect(s.saveHoldingTemplate).not.toHaveBeenCalled();
+  expect(s.start).not.toHaveBeenCalled();
+  expect(JSON.stringify(s.study)).toBe(before);
+},45000);
+
 it('defaults the combination sell algorithm to 3% even when the independent stop stays empty', () => {
   const s = state();
   render(<FishQuality state={s}/>);
-  fireEvent.click(screen.getByLabelText('持仓监测条件'));
+  openOriginalMonitor();
   fireEvent.change(screen.getByLabelText('卖出算法 1 指标 特征值'), { target: { value: STATIC_DRAWDOWN_SELL_VERSION } });
   expect(screen.getByLabelText('卖出算法 1 门槛')).toHaveValue(3);
   const hardStop = within(screen.getByTestId('quality-hard-stop'));
@@ -92,7 +119,11 @@ function defaultDetectorState(): FishQualityState {
 function openBuyFilters() {
   fireEvent.click(screen.getByRole('button', {name:'买前过滤'}));
 }
-afterEach(cleanup);
+afterEach(async () => {
+  cleanup();
+  // 连续同步操作多套监测表单时，给懒加载和 Vitest 的进度回执留出一次事件循环。
+  await new Promise<void>(resolve => setImmediate(resolve));
+});
 it('sends the saved counterfactual plan to the shared template catalog', async () => {
   const store = await import('@/lib/fish/parallelUniverseStore');
   const s = state();
@@ -170,7 +201,7 @@ it('shows stored templates while holding research loads and resumes normal editi
   const loading = {...s, study:newQualityStudy(), templateCatalog:[template], ready:false, savePlanTemplate:vi.fn(),
     deletePlanTemplate:vi.fn(), restorePlanTemplate:restore, retryStudyLoad:retry };
   const view = render(<FishQuality state={loading}/>);
-  fireEvent.click(screen.getByLabelText('持仓监测条件'));
+  openOriginalMonitor();
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByRole('status')).toHaveTextContent('正在读取持仓监测方案');
   expect(dialog.queryByText('监测方案 0 套', {exact:false})).toBeNull();
@@ -238,7 +269,7 @@ it('saves detached structure/attack plans without rebuilding the selected branch
  const {freezeQualityPlan}=await import('@/lib/fish/qualityPlanVersions');
  const s=state(),plan=freezeQualityPlan(buildFusionTemplatePlan(BUILTIN_FEATURES,'split-original','原组合'));
  s.study.sellPlans=[plan];const before=structuredClone(plan);
- render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ render(<FishQuality state={s}/>);openOriginalMonitor();
  fireEvent.click(screen.getByLabelText('拆分卖出组合 1'));
  expect(s.setSellPlans).toHaveBeenCalledOnce();
  const structureId=screen.getByTestId('sell-plan-draft-1').getAttribute('data-plan-id');
@@ -256,7 +287,7 @@ it('saves a Turing copy without enabling default holding conditions or changing 
  delete original.mirrorTakeProfit; delete original.addition;
  s.study.sellPlans=[original];
  render(<FishQuality state={s}/>);
- fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ openOriginalMonitor();
  fireEvent.click(screen.getByLabelText('新建图灵杯专用副本 1'));
  fireEvent.click(screen.getByRole('button',{name:'保存全部 2 套方案'}));
  const saved=vi.mocked(s.setSellPlans).mock.calls[0][0];
@@ -339,7 +370,7 @@ it('allows a veto-only sell plan to run and be fixed for detector comparison wit
  expect(screen.queryByRole('button',{name:'设置状态 S 原始值卖出算法'})).toBeNull();
  // 【用户要求】2026-11-01 卖出列表头只留三栏名称（进程已删），与「静态最大回撤」同一行
  expect(screen.getAllByTestId('quality-sell-parts')[0]).toHaveTextContent(/^加仓次数.*几何仓位.*相对涨幅.*盈亏比$/);
- fireEvent.click(screen.getByLabelText('持仓监测条件'));fireEvent.click(screen.getByRole('button',{name:'固定此方案，比较探测算法'}));
+ openOriginalMonitor();fireEvent.click(screen.getByRole('button',{name:'固定此方案，比较探测算法'}));
  expect(s.selectSell).toHaveBeenCalledWith(plan.id);expect(screen.queryByRole('button',{name:'清除门槛'})).toBeNull();
 
 });
@@ -425,7 +456,7 @@ it('opens sell parameter editing from monitoring conditions, outside the combina
   const s = state(); render(<FishQuality state={s}/>);
   const table = within(screen.getByTestId('quality-fish-table'));
   expect(table.queryByRole('button', { name: /^设置.*卖出算法$/ })).toBeNull();
-  fireEvent.click(screen.getByLabelText('持仓监测条件'));
+  openOriginalMonitor();
   expect(screen.getByTestId('sell-plan-draft-0')).toBeVisible();
   expect(s.setRule).not.toHaveBeenCalled();
   expect(s.setSellPlans).not.toHaveBeenCalled();
@@ -438,7 +469,7 @@ it('lets the user fix one sell plan for detector comparisons from monitoring set
   // 【用户要求】2026-10-26 盈亏分布模块删掉
   expect(screen.queryByRole('button', { name: /盈亏分布/ })).toBeNull(); expect(screen.queryByTestId('quality-distribution')).toBeNull();
   const settings=screen.getByLabelText('持仓监测条件');
-  fireEvent.click(settings);
+  openOriginalMonitor(settings);
   fireEvent.click(screen.getByRole('button', { name: '固定此方案，比较探测算法' }));
   fireEvent.click(settings);
   expect(s.selectSell).toHaveBeenCalledWith('sell-state-raw');
@@ -454,7 +485,7 @@ it('keeps monitoring details behind help and removes the observation settings co
   fireEvent.click(screen.getByRole('button', { name: '持仓监测说明' }));
   expect(screen.getByText('新方案默认 333 USDT 名义仓位、5 倍杠杆。')).toBeVisible();
   expect(s.setObserveHours).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: '持仓监测条件' }));
+  openOriginalMonitor(screen.getByRole('button', {name:'持仓监测条件'}));
   expect(screen.getByTestId('quality-monitor-editor')).toBeVisible(); expect(screen.queryByLabelText('鱼质量观察小时')).toBeNull();
   expect(screen.queryByLabelText('自动跟踪新鱼及更新收益')).toBeNull();
 });
@@ -779,7 +810,7 @@ it('shift-click selects (or clears) the whole run of rows between the last click
   expect(boxes()[0]).toHaveAttribute('title', '按住 Shift 点另一行可连续选择');
 });
 it('provides two unconfigured drawdown vetoes, validates the user threshold, and can add an account indicator veto', () => {
- const s=state();render(<FishQuality state={s}/>);fireEvent.click(screen.getByRole('button',{name:'持仓监测条件'}));
+ const s=state();render(<FishQuality state={s}/>);openOriginalMonitor(screen.getByRole('button', {name:'持仓监测条件'}));
  const legacy=screen.getByTestId('quality-hard-stop-legacy');fireEvent.click(legacy.querySelector('summary')!);
  const editor=within(legacy).getByTestId('quality-holding-veto-editor');
  expect(within(editor).getByLabelText('持仓否决 1 指标')).toHaveValue('static-drawdown');
@@ -801,7 +832,7 @@ it('provides two unconfigured drawdown vetoes, validates the user threshold, and
 it('shows the effective decimal threshold for duplicate static vetoes without silently enabling a dynamic veto',async()=>{
  const {makeQualityHoldingVeto}=await import('@/lib/fish/qualityFilters');
  const s=state();s.study.sellPlans![0].holdingVetoes=[makeQualityHoldingVeto('static-drawdown','>=',7.7),makeQualityHoldingVeto('static-drawdown','>=',30)];
- render(<FishQuality state={s}/>);fireEvent.click(screen.getByRole('button',{name:'持仓监测条件'}));
+ render(<FishQuality state={s}/>);openOriginalMonitor(screen.getByRole('button', {name:'持仓监测条件'}));
  const summary=screen.getByTestId('quality-veto-risk-summary');
  expect(summary).toHaveTextContent('自由静态最大回撤 ≥ 7.7%（同类条件中较小阈值先触发）；动态回撤否决未启用');
  expect(s.setHoldingVetoes).not.toHaveBeenCalled();expect(s.setSellPlans).not.toHaveBeenCalled();
@@ -927,7 +958,7 @@ it('keeps holding vetoes under 持仓监测, per sell plan', async () => {
   fireEvent.click(within(monitor).getByRole('button', { name: '持仓监测说明' })); expect(screen.queryByText('1 项监测条件')).toBeNull();
   fireEvent.click(within(filter).getByRole('button', { name: '静态过滤说明' })); expect(screen.getByRole('dialog', { name: '静态过滤说明' })).not.toHaveTextContent('否决');
   fireEvent.click(within(filter).getByRole('button', { name: '静态过滤说明' }));
-  fireEvent.click(within(monitor).getByRole('button', { name: '持仓监测条件' }));
+  openOriginalMonitor(within(monitor).getByRole('button', {name:'持仓监测条件'}));
   const tab = screen.getByRole('tab', { name: new RegExp(s.study.sellPlans![1].label) });
   fireEvent.click(tab);
   expect(screen.getByTestId('quality-monitor-editor')).toHaveTextContent(`持仓监测 · ${s.study.sellPlans![1].label}`);
@@ -1076,7 +1107,7 @@ it('starts and pauses filtering and monitoring independently while bulk mining i
 
 it('offers 1-minute and 5-minute fall vetoes with user percentage thresholds and applies both to the chosen plan', () => {
  const s=state();render(<FishQuality state={s}/>);
- fireEvent.click(screen.getByRole('button',{name:'持仓监测条件'}));
+ openOriginalMonitor(screen.getByRole('button', {name:'持仓监测条件'}));
  fireEvent.change(screen.getByLabelText('持仓否决 1 指标'),{target:{value:'drop-1m'}});
  fireEvent.change(screen.getByLabelText('持仓否决 2 指标'),{target:{value:'drop-5m'}});
  for(const [i,value] of [[1,'2.5'],[2,'4']] as const){fireEvent.click(screen.getByLabelText(`启用持仓否决 ${i}`));fireEvent.change(screen.getByLabelText(`持仓否决 ${i} 阈值`),{target:{value}});expect(screen.getByLabelText(`持仓否决 ${i} 方向`)).toBeDisabled();}
@@ -1174,7 +1205,7 @@ it('saves the chosen L0 source beneath the mirror settings on the active holding
  const s=state();
  s.study=replaceQualitySellPlans(s.study,[{...makeQualitySellPlan('sell-dbl5-guard:line','<',0,[]),id:'sell-state-raw'}]);
  render(<FishQuality state={s}/>);
- fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ openOriginalMonitor();
  const select=screen.getByRole('combobox',{name:'L0 选择'});
  expect(screen.getByLabelText('启用镜像平衡减仓策略').compareDocumentPosition(select)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  expect(select).toHaveValue('');
@@ -1185,7 +1216,7 @@ it('saves the chosen L0 source beneath the mirror settings on the active holding
 
 it('offers mirror values on explicit enable and validates custom percentages before saving any settings',()=>{
  const s=state();render(<FishQuality state={s}/>);
- fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ openOriginalMonitor();
  const enable=screen.getByLabelText('启用镜像平衡减仓策略');
  expect(enable).not.toBeChecked();
  expect(screen.getByLabelText('镜像平衡减仓涨幅')).toBeDisabled();
@@ -1209,7 +1240,7 @@ it('saving an unrelated holding stop does not enable an absent mirror or rewrite
  s.study=saveQualityPlanTemplate({...s.study,sellPlans:[original,...s.study.sellPlans!.slice(1)]},original,'冻结原始方案',T);
  const savedTemplate=JSON.stringify(s.study.planTemplates);
  render(<FishQuality state={s}/>);
- fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ openOriginalMonitor();
  expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();
  fireEvent.change(screen.getByLabelText('持仓否决 1 阈值'),{target:{value:'15'}});
  fireEvent.click(screen.getByRole('button',{name:/^保存到/}));
@@ -1305,7 +1336,7 @@ it('places folded capture values after ratings, aligns each detector reading aft
 it('keeps algorithm cards and monitoring tabs in the same live order, preserves addition drafts by ID through rename and deletion, and commits once',()=>{
  const s=state(),first=s.study.sellPlans![0],second=s.study.sellPlans![1];
  s.study.sellPlans=[first,second,{...structuredClone(first),id:'same-variable-later',label:'另一个 S 方案'}];
- const before=structuredClone(s.study);render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ const before=structuredClone(s.study);render(<FishQuality state={s}/>);openOriginalMonitor();
  const tabs=()=>within(screen.getByRole('tablist',{name:'选择要设置持仓监测的卖出方案'})).getAllByRole('tab');
  expect(tabs().map(t=>t.getAttribute('data-plan-id'))).toEqual(s.study.sellPlans.map(p=>p.id));
  fireEvent.click(screen.getByRole('button',{name:'新增卖出算法'}));
@@ -1332,7 +1363,7 @@ it('keeps algorithm cards and monitoring tabs in the same live order, preserves 
  expect(s.setHoldingVetoes).not.toHaveBeenCalled();expect(s.study).toEqual(before);
 });
 it('removes the selected monitor target when every draft is deleted and creates a fresh matching target when adding again',()=>{
- const s=state();render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ const s=state();render(<FishQuality state={s}/>);openOriginalMonitor();
  fireEvent.click(screen.getByLabelText('删除卖出算法 1'));fireEvent.click(screen.getByLabelText('删除卖出算法 1'));
  expect(screen.getByTestId('monitor-plan-draft-count')).toHaveTextContent('0 套');expect(screen.queryByTestId('quality-monitor-editor')).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:'新增卖出算法'}));
@@ -1341,7 +1372,7 @@ it('removes the selected monitor target when every draft is deleted and creates 
 });
 
 it('saves renamed algorithms and edited addition conditions together from the upper save button',()=>{
- const s=state();render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ const s=state();render(<FishQuality state={s}/>);openOriginalMonitor();
  fireEvent.click(screen.getByLabelText('启用条件加仓'));fireEvent.click(screen.getByLabelText('启用加仓涨幅门槛'));fireEvent.change(screen.getByLabelText('加仓涨幅门槛'),{target:{value:'7.5'}});
  fireEvent.change(screen.getByLabelText('箱体支撑冗余'),{target:{value:'2'}});
  fireEvent.click(within(screen.getByRole('tablist',{name:'选择加仓轮次'})).getByRole('tab',{name:'第 2 次'}));fireEvent.click(screen.getByLabelText('第 2 次加仓后改用卖出算法'));fireEvent.change(screen.getByLabelText('第 2 次加仓后卖出 指标门槛'),{target:{value:'.5'}});fireEvent.click(within(screen.getByRole('tablist',{name:'选择加仓轮次'})).getByRole('tab',{name:'第 3 次'}));fireEvent.click(screen.getByLabelText('第 3 次加仓后改用卖出算法'));fireEvent.change(screen.getByLabelText('第 3 次加仓后卖出 指标门槛'),{target:{value:'.8'}});fireEvent.click(within(screen.getByRole('tablist',{name:'选择加仓轮次'})).getByRole('tab',{name:'第 1 次'}));
@@ -1385,21 +1416,21 @@ const addRoundVeto=(n:number,kind:string,threshold:string)=>{roundTab(n);fireEve
  fireEvent.change(screen.getByLabelText(`第 ${n} 次加仓后 持仓否决 ${i} 指标`),{target:{value:kind}});fireEvent.change(screen.getByLabelText(`第 ${n} 次加仓后 持仓否决 ${i} 阈值`),{target:{value:threshold}});fireEvent.click(screen.getByLabelText(`第 ${n} 次加仓后 启用持仓否决 ${i}`));};
 // 【用户要求】2026-11-01 加仓「卖出」= 一条条否决条件，像硬性终止那样可不断增加（如碰到 K、5 分钟跌幅超 10%）；存为方案的 vetoStages。
 it('saves per-round sell veto conditions from the addition editor without starting monitoring, and restores them on reopen',()=>{
- const s=state(),view=render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ const s=state(),view=render(<FishQuality state={s}/>);openOriginalMonitor();
  expect(screen.queryByLabelText('启用一票条件次数切换')).toBeNull();expect(within(screen.getByTestId('addition-sell')).getByLabelText('碰到K卖出')).toBeChecked();
  expect(within(screen.getByTestId('addition-timing')).getByLabelText('箱体支撑冗余')).toBeInTheDocument();
  addRoundVeto(2,'drop-5m','10');addRoundVeto(2,'dynamic-drawdown','20');addRoundVeto(3,'dynamic-drawdown','15');
  roundTab(1);expect(within(screen.getByTestId('addition-sell-vetoes')).queryAllByLabelText(/持仓否决 \d+ 阈值/)).toHaveLength(0);
  fireEvent.click(screen.getByRole('button',{name:'保存全部方案'}));
  expect(s.setSellPlans).toHaveBeenCalledOnce();const saved=vi.mocked(s.setSellPlans).mock.calls[0][0];expect(saved[0]).toMatchObject({vetoStageMode:'overlay',vetoPeakBasis:'stage',vetoStages:[{afterAdditions:2,conditions:[{kind:'drop-5m',threshold:10,enabled:true},{kind:'dynamic-drawdown',threshold:20,enabled:true}]},{afterAdditions:3,conditions:[{kind:'dynamic-drawdown',threshold:15,enabled:true}]}]});expect(saved[1].vetoStages).toBeUndefined();expect(s.start).not.toHaveBeenCalled();
- view.unmount();s.study={...s.study,sellPlans:saved};render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));roundTab(2);expect(screen.getByLabelText('第 2 次加仓后 持仓否决 1 阈值')).toHaveValue(10);expect(screen.getByLabelText('第 2 次加仓后 持仓否决 2 阈值')).toHaveValue(20);
+ view.unmount();s.study={...s.study,sellPlans:saved};render(<FishQuality state={s}/>);openOriginalMonitor();roundTab(2);expect(screen.getByLabelText('第 2 次加仓后 持仓否决 1 阈值')).toHaveValue(10);expect(screen.getByLabelText('第 2 次加仓后 持仓否决 2 阈值')).toHaveValue(20);
  fireEvent.click(screen.getByLabelText('第 2 次加仓后 删除持仓否决 2'));fireEvent.click(screen.getByLabelText('第 2 次加仓后 删除持仓否决 1'));roundTab(3);expect(screen.getByLabelText('第 3 次加仓后 持仓否决 1 阈值')).toHaveValue(15);
  fireEvent.click(screen.getByRole('button',{name:'保存全部方案'}));expect(vi.mocked(s.setSellPlans).mock.calls.at(-1)![0][0].vetoStages).toMatchObject([{afterAdditions:3}]);
 
 },30_000);
 
 it('copies pending combination, per-round additions, mirror and both exit stages together and keeps later edits independent',()=>{
- const s=state(),a=s.study.sellPlans![0],b=s.study.sellPlans![1];s.study.sellPlans=[{...a,label:'组合模板',rule:{metric:a.metric,direction:'<',threshold:.5},combo:{switchPct:5.1,beforeLabel:a.label,after:{label:b.label,metric:b.metric,snapshot:b.snapshot,rule:{metric:b.metric,direction:'<',threshold:.4}}}}];const before=structuredClone(s.study.sellPlans);render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ const s=state(),a=s.study.sellPlans![0],b=s.study.sellPlans![1];s.study.sellPlans=[{...a,label:'组合模板',rule:{metric:a.metric,direction:'<',threshold:.5},combo:{switchPct:5.1,beforeLabel:a.label,after:{label:b.label,metric:b.metric,snapshot:b.snapshot,rule:{metric:b.metric,direction:'<',threshold:.4}}}}];const before=structuredClone(s.study.sellPlans);render(<FishQuality state={s}/>);openOriginalMonitor();
  fireEvent.click(screen.getByLabelText('启用条件加仓'));fireEvent.change(screen.getByLabelText('最多加仓次数'),{target:{value:'7'}});fireEvent.change(screen.getByLabelText('箱体支撑冗余'),{target:{value:'3.25'}});fireEvent.click(screen.getByLabelText('启用镜像平衡减仓策略'));fireEvent.change(screen.getByLabelText('镜像平衡减仓涨幅'),{target:{value:'8'}});addRoundVeto(6,'dynamic-drawdown','20');addRoundVeto(7,'dynamic-drawdown','15');roundTab(6);fireEvent.click(screen.getByLabelText('第 6 次加仓后改用卖出算法'));fireEvent.change(screen.getByLabelText('第 6 次加仓后卖出 指标门槛'),{target:{value:'.4'}});fireEvent.click(within(screen.getByRole('tablist',{name:'选择加仓轮次'})).getByRole('tab',{name:'第 7 次'}));fireEvent.click(screen.getByLabelText('第 7 次加仓后改用卖出算法'));fireEvent.change(screen.getByLabelText('第 7 次加仓后卖出 指标门槛'),{target:{value:'.7'}});fireEvent.click(within(screen.getByRole('tablist',{name:'选择加仓轮次'})).getByRole('tab',{name:'第 1 次'}));fireEvent.change(screen.getByLabelText('卖出算法 1 门槛'),{target:{value:'.25'}});
  fireEvent.click(screen.getByLabelText('复制卖出算法 1'));expect(s.setSellPlans).not.toHaveBeenCalled();expect(screen.getByTestId('sell-plan-draft-count')).toHaveTextContent('2 套');const copyId=screen.getByTestId('sell-plan-draft-1').getAttribute('data-plan-id');expect(screen.getByTestId('quality-monitor-editor')).toHaveAttribute('data-plan-id',copyId);expect(screen.getByLabelText('箱体支撑冗余')).toHaveValue(3.25);expect(screen.getByLabelText('镜像平衡减仓涨幅')).toHaveValue(8);expect(screen.getByLabelText('卖出算法 2 门槛')).toHaveValue(.25);
  fireEvent.change(screen.getByLabelText('箱体支撑冗余'),{target:{value:'4.5'}});fireEvent.change(screen.getByLabelText('镜像平衡减仓涨幅'),{target:{value:'9'}});roundTab(6);expect(screen.getByLabelText('第 6 次加仓后 持仓否决 1 阈值')).toHaveValue(20);fireEvent.change(screen.getByLabelText('第 6 次加仓后 持仓否决 1 阈值'),{target:{value:'18'}});fireEvent.change(screen.getByLabelText('卖出算法 2 门槛'),{target:{value:'.35'}});
@@ -1482,8 +1513,9 @@ it('saves a saved plan as a named template and creates a new plan from a templat
   const good = { ...a, label: '好组合', rule: { metric: a.metric, direction: '<' as const, threshold: .45 }, mirrorTakeProfit: { enabled: true, gainPct: 2.5, sellPct: 67 },
     holdingVetoes: [{ id: 'v1', label: '持仓过程静态最大回撤', kind: 'static-drawdown' as const, direction: '>=' as const, threshold: 5, enabled: true }] };
   s.study = saveQualityPlanTemplate(s.study, good, '好组合', 1);
+  delete s.study.planTemplates!.at(-1)!.holdingEdition; // 此用例模拟历史旧版模板。
   s.savePlanTemplate = vi.fn(); s.deletePlanTemplate = vi.fn();
-  render(<FishQuality state={s}/>); fireEvent.click(screen.getByLabelText('持仓监测条件'));
+  render(<FishQuality state={s}/>); openOriginalMonitor();
   // 存为模板：已保存的方案可存，弹出命名框
   fireEvent.click(screen.getByLabelText('把卖出算法 1 存为模板'));
   fireEvent.change(screen.getByLabelText('模板名称'), { target: { value: '我的模板' } }); fireEvent.click(screen.getByText('保存模板', {selector:'button'}));
@@ -1521,7 +1553,7 @@ it('keeps branch edits when changing advantage controls and saves the overlay to
  const {BUILTIN_FEATURES}=await import('@/lib/deepDig/features');
  const s=state(),p=buildQualityAdvantageTemplate(buildFusionTemplatePlan(BUILTIN_FEATURES),'advantage');
  s.study.sellPlans=[p];s.study.selectedSellId=p.id;
- render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ render(<FishQuality state={s}/>);openOriginalMonitor();
  const branch=screen.getByTestId('router-branch-structure');
  fireEvent.change(within(branch).getByLabelText('镜像平衡减仓卖出百分比'),{target:{value:'12'}});
  fireEvent.click(screen.getByLabelText('筛掉同步走弱的加仓机会'));
@@ -1543,7 +1575,7 @@ it('creates a frozen routed plan from the template library without flattening it
  const attack={...structuredClone(structure),id:'attack'};
  const p=freezeQualityPlan({...structure,router:{version:'second-structural-addition-state-router-v1',afterAdditions:2,threshold:.9,structure,attack}});
  s.study.planTemplates=[{id:'hybrid-tpl',name:'结构为底·强势进攻',savedAt:1,updatedAt:1,plan:p}];s.savePlanTemplate=vi.fn();s.deletePlanTemplate=vi.fn();
- render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));fireEvent.click(screen.getByRole('button',{name:/从模板新建/}));
+ render(<FishQuality state={s}/>);openOriginalMonitor();fireEvent.click(screen.getByRole('button',{name:/从模板新建/}));
  fireEvent.click(screen.getByRole('button',{name:'用模板 结构为底·强势进攻 新建方案'}));
  expect(screen.getByTestId('quality-router-editor')).toHaveTextContent('此前已收盘');
  fireEvent.click(screen.getByRole('button',{name:'保存全部方案'}));
@@ -1559,7 +1591,7 @@ it.each([true,false])('saves a routed template and explicitly starts selected si
  s.study.planTemplates=[{id:'route-tpl',name:'条件分支',savedAt:1,updatedAt:1,plan:p}];s.savePlanTemplate=vi.fn();s.deletePlanTemplate=vi.fn();if(!selected)s.study.selectedRowIds=[];
  s.setSellPlans=vi.fn(plans=>{s.study=replaceQualitySellPlans(s.study,plans);});
  s.start=vi.fn(async()=>{const saved=s.study.sellPlans!.at(-1)!;expect(saved.router).toEqual(p.router);expect(planVersionChanges(saved)).toEqual([]);});
- render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));fireEvent.click(screen.getByRole('button',{name:/从模板新建/}));fireEvent.click(screen.getByRole('button',{name:'用模板 条件分支 新建方案'}));
+ render(<FishQuality state={s}/>);openOriginalMonitor();fireEvent.click(screen.getByRole('button',{name:/从模板新建/}));fireEvent.click(screen.getByRole('button',{name:'用模板 条件分支 新建方案'}));
  const run=screen.getByRole('button',{name:'保存并开始监测'});expect(screen.getByRole('button',{name:'保存方案'})).toBeEnabled();expect(s.start).not.toHaveBeenCalled();
  if(!selected){expect(run).toBeDisabled();fireEvent.click(screen.getByRole('button',{name:'保存方案'}));expect(s.setSellPlans).toHaveBeenCalledOnce();expect(s.start).not.toHaveBeenCalled();}
  else{expect(run).toBeEnabled();fireEvent.click(run);fireEvent.click(screen.getByRole('button',{name:'基于信号时间'}));expect(s.setSellPlans).toHaveBeenCalledOnce();expect(s.start).toHaveBeenCalledOnce();expect(vi.mocked(s.setSellPlans).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(s.start).mock.invocationCallOrder[0]);}
@@ -1579,7 +1611,7 @@ it('edits a copied routed plan, saves and runs its new version, and saves it as 
  const preserved=structuredClone(original);s.study.sellPlans=[original];s.study.planTemplates=[{id:'original',name:'原模板',savedAt:1,updatedAt:1,plan:structuredClone(original)}];
  s.setSellPlans=vi.fn(plans=>{s.study=replaceQualitySellPlans(s.study,plans);});
  s.savePlanTemplate=vi.fn((id,name)=>{s.study=saveQualityPlanTemplate(s.study,s.study.sellPlans!.find(p=>p.id===id)!,name);});s.deletePlanTemplate=vi.fn();
- const view=render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));fireEvent.click(screen.getByRole('button',{name:'复制卖出算法 1'}));
+ const view=render(<FishQuality state={s}/>);openOriginalMonitor();fireEvent.click(screen.getByRole('button',{name:'复制卖出算法 1'}));
  const copyEditor=screen.getAllByTestId('quality-router-editor').at(-1)!,shared=within(copyEditor).getByTestId('router-branch-structure');
  fireEvent.change(within(copyEditor).getByLabelText('分支状态 S 门槛'),{target:{value:''}});fireEvent.click(screen.getByRole('button',{name:'保存并开始监测'}));fireEvent.click(screen.getByRole('button',{name:'基于信号时间'}));expect(s.start).not.toHaveBeenCalled();expect(s.setSellPlans).not.toHaveBeenCalled();expect(screen.getByRole('alert')).toHaveTextContent('请填写分支状态 S 门槛');
  fireEvent.change(within(copyEditor).getByLabelText('分支状态 S 门槛'),{target:{value:'.8'}});
@@ -1613,7 +1645,7 @@ it('edits a copied routed plan, saves and runs its new version, and saves it as 
  expect(copied.router!.attack.addition!.rounds![2].entryVetoes).toMatchObject([{kind:'guard-distance',atr:4.75}]);
  expect(s.study.sellPlans![0]).toEqual(preserved);expect(s.study.planTemplates![0].plan).toEqual(preserved);
  s.study=JSON.parse(JSON.stringify(s.study));view.rerender(<FishQuality state={s}/>);
- fireEvent.click(screen.getByLabelText('持仓监测条件'));fireEvent.click(screen.getByRole('button',{name:'把卖出算法 2 存为模板'}));fireEvent.change(screen.getByLabelText('模板名称'),{target:{value:'副本新组合'}});fireEvent.click(screen.getByRole('button',{name:'保存模板'}));
+ openOriginalMonitor();fireEvent.click(screen.getByRole('button',{name:'把卖出算法 2 存为模板'}));fireEvent.change(screen.getByLabelText('模板名称'),{target:{value:'副本新组合'}});fireEvent.click(screen.getByRole('button',{name:'保存模板'}));
  expect(s.savePlanTemplate).toHaveBeenCalledWith(copied.id,'副本新组合');expect(s.study.planTemplates).toHaveLength(2);expect(s.study.planTemplates![1].plan!.router!.threshold).toBe(.8);expect(planVersionChanges(s.study.planTemplates![1].plan!)).toEqual([]);
  expect(s.study.planTemplates![1].plan!.router!.structure.addition!.rounds![2].entryVetoes).toEqual(copied.router!.structure.addition!.rounds![2].entryVetoes);
  expect(s.study.planTemplates![1].plan!.router!.attack.addition!.rounds![2].entryVetoes).toEqual(copied.router!.attack.addition!.rounds![2].entryVetoes);
@@ -1820,7 +1852,7 @@ it('configures a same-signal percentage threshold from the legacy combination-ta
 });
 
 it('configures an independent ATRP first-entry veto inside its own plan card',()=>{
- const s=state();render(<FishQuality state={s}/>);fireEvent.click(screen.getByLabelText('持仓监测条件'));
+ const s=state();render(<FishQuality state={s}/>);openOriginalMonitor();
  const card=screen.getByTestId('sell-plan-draft-0');
  const section=within(card).getByRole('region',{name:'拒绝开仓'});
  expect(section.compareDocumentPosition(within(card).getByLabelText('卖出算法 1 门槛')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

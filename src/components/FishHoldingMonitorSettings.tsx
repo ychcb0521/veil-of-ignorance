@@ -380,7 +380,7 @@ export function HoldingMonitorSettings({state,activeId,onSelect,done,selectedCou
     [instant,state.account,settingsStudy.sellPlans,settingsStudy.monitorLibrary,settingsStudy.campaignRuns]);
   const templateStudy=templateSource??settingsStudy;
   const templates=!instant&&state.savePlanTemplate&&state.deletePlanTemplate?{
-    owner:state.account,restore:state.restorePlanTemplate,
+    owner:state.account,restore:state.restorePlanTemplate,includeBothHoldingEditions:!!templateSource,
     templates:activeQualityPlanTemplates(settingsReady?templateStudy:{planTemplates:state.templateCatalog}),
     save:state.savePlanTemplate,remove:state.deletePlanTemplate,copyFormal:state.copyFormalPlanTemplate,
   }:undefined;

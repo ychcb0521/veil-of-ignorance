@@ -48,6 +48,11 @@ export function InstantCampaignMetadataButtons({ campaign }: { campaign: TradeCa
     </MetadataButton>
     {instant.metadata?.position && <MetadataButton label="仓位设置" icon={<Wallet aria-hidden className="h-3.5 w-3.5"/>}>
       <p>{instant.metadata.position.balanceObservedAt ? '入选时币安可用资金' : '模拟可用资金'} {instant.metadata.position.availableUsdt} USDT · 保证金比例 {instant.metadata.position.marginPct}%</p>
+      {instant.metadata.position.marginDecision && <p>
+        按上一笔{instant.metadata.position.marginDecision.book === 'live' ? '实盘' : '模拟'}全平净额选档 · {instant.metadata.position.marginDecision.previousNetUsdt == null
+          ? '无前笔，使用基础比例' : instant.metadata.position.marginDecision.previousNetUsdt + ' USDT'}
+        {instant.metadata.position.adaptiveMargin && <> · 盈后 {instant.metadata.position.adaptiveMargin.winPct}% · 亏后 {instant.metadata.position.adaptiveMargin.lossPct}% · 基础 {instant.metadata.position.marginDecision.basePct}%</>}
+      </p>}
       <p>首仓保证金 {instant.marginUsdt} USDT · 杠杆 {campaign.initial_leverage} 倍 · 首仓名义仓位 {campaign.initial_main_size_usdt} USDT</p>
       {instant.metadata.position.liveBalanceIssue && <p>本次实盘未开仓 · {instant.metadata.position.liveBalanceIssue}</p>}
     </MetadataButton>}
