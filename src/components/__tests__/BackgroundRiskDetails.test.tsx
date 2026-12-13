@@ -75,6 +75,8 @@ it('新币切换四组图表，回看时只导出所选时刻及以前的快照�
   const results = observations(true);
   const save = vi.spyOn(files,'downloadTextFile').mockReturnValue('saved');
   render(<BackgroundRiskDetails symbol="TESTUSDT" method="sec_eb_shrinkage" peers={["ABC","DEF"]} skipped={["DEF"]} initialIndicator="IND_EB_SAFETY_SCORE" results={results} params={{holdBars:12}}/>);
+  expect(screen.getByText('↓ 下插针 · 风险')).toBeVisible();
+  expect(screen.getByText('↑ 上插针 · 正向观察')).toBeVisible();
   const select=screen.getByRole('combobox',{name:'背景调查指标'});
   expect(select).toHaveValue('IND_EB_SAFETY_SCORE');
   for(const item of BACKGROUND_INDICATORS) {

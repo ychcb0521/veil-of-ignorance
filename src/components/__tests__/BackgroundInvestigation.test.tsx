@@ -83,3 +83,17 @@ it('freezes distinct investigation inputs in veto and position, restores them, a
   snapshot.definitionKey=snapshot.definitionKey!.replace('background-risk-5m-v1','background-risk-5m-v0');
   expect(()=>qualityMetricPlan(snapshot,veto.metric)).toThrow(/版本/);
 },30000);
+
+it('上插针增加不会默认否决，用户明确设置低于门槛后才能生效',()=>{
+  const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'up'),
+    addition:{enabled:true,source:'detector',stricterPct:10,quantityMode:'calculator',maxRounds:1}});
+  render(<NewHoldingSettings plans={[plan]} saveDraft={vi.fn()}/>);
+  fireEvent.click(screen.getByText('安检通道'));
+  const panel=within(screen.getByTestId('addition-vetoes'));
+  change(panel.getAllByLabelText('添加算法否决')[0],'sec_hawkes_pin_toxicity:bg_up_event_count');
+  expect(panel.getByLabelText('算法否决 1 比较方式')).toHaveValue('<');
+  expect(panel.getByLabelText('算法否决 1 阈值')).toHaveValue(null);
+  expect(panel.getByLabelText('算法否决 1 插针方向')).toHaveValue('long');
+  change(panel.getByLabelText('算法否决 1 指标'),'sec_hawkes_pin_toxicity:bg_event_count');
+  expect(panel.getByLabelText('算法否决 1 比较方式')).toHaveValue('>=');
+},90000);

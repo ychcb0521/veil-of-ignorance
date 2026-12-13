@@ -38,6 +38,7 @@ export interface BackgroundAudit {
   evtValid:boolean; eventCount:number; eta:number; lambdaSlow:number; htrSlow:number; pinProbHold:number;
   wickVar:number|null; wickES:number|null; mae:number|null; breach:number|null; whipsaw:number|null;
   neighbors:BackgroundNeighbor[]; prior?:BackgroundPrior;
+  upPin?:boolean|null; upEventCount?:number|null; upHtr?:number|null; upProbability1h?:number|null;
   tr:number; upperWick:number; lowerWick:number; wick:number|null; wickRatio:number; mark:number;
   mu:number; meanMark:number; alpha:number; rho:number; state:number; stateSlow:number; expectedPins:number;
   evtCount:number; evtThreshold:number|null; evtScale:number|null; evtBar:number|null;
@@ -149,20 +150,45 @@ function combine(individual:number|null, prior:number|undefined, weight:number) 
   return individual===null||weight===0?prior:individual*weight+(1-weight)*prior;
 }
 
+// Independent directional histories, sharing only the causal Wilder ATR and bar range.
+export class PinHistory {
+  private fast:Excitation;
+  private slow:Excitation;
+  private marks:Ring<number>;
+  private index=0;
+  private events=0;
+  private sumMark=0;
+  constructor(private readonly p:Readonly<BackgroundParams>) {
+    this.fast=new Excitation(p.halfLife);
+    this.slow=new Excitation(p.slowHalfLife);
+    this.marks=new Ring(p.baseWindow);
+  }
+  next(side:number,range:number,atr:number) {
+    const p=this.p,i=this.index++,atrReady=i+1>=p.atrPeriod;
+    const wick=atrReady?side/(atr+EPS):null,wickRatio=side/(range+EPS);
+    const mark=wick!==null && wick>p.pinThreshold && wickRatio>=p.minWickRatio?1+Math.log1p(wick-p.pinThreshold):0;
+    const expired=this.marks.get(i-p.baseWindow)??0;
+    this.marks.set(i,mark);
+    this.events+=Number(mark>0)-Number(expired>0);
+    this.sumMark+=mark-expired;
+    if (this.events===0) this.sumMark=0;
+    const mu=(this.events+1)/(p.baseWindow+2),meanMark=this.events?this.sumMark/this.events:1;
+    const fast=this.fast.next(mark,meanMark,mu,p.eta),slow=this.slow.next(mark,meanMark,mu,p.eta);
+    return {wick,wickRatio,mark,mu,meanMark,fast,slow,count:this.events};
+  }
+}
+
 export class BackgroundRiskEngine {
   readonly params:BackgroundParams;
   private atr:Wilder;
   private atrLong=new Wilder(288);
-  private fast:Excitation;
-  private slow:Excitation;
+  private riskPins:PinHistory;
+  private upPins?:PinHistory;
   private index=-1;
   private history:Ring<Sample>;
   private wicks:Ring<number>;
-  private marks:Ring<number>;
   private library:Ring<StatePoint>;
   private lookup=new NeighborIndex();
-  private events=0;
-  private sumMark=0;
   private emaVolume=0;
   private emaClose=0;
   private absMove=0;
@@ -179,11 +205,10 @@ export class BackgroundRiskEngine {
   constructor(params:Partial<BackgroundParams>={}) {
     const p=this.params=Object.freeze(validateBackgroundParams(params));
     this.atr=new Wilder(p.atrPeriod);
-    this.fast=new Excitation(p.halfLife);
-    this.slow=new Excitation(p.slowHalfLife);
+    this.riskPins=new PinHistory(p);
+    if (p.direction!=='short') this.upPins=new PinHistory(p);
     this.history=new Ring(p.libraryBars+1);
     this.wicks=new Ring(p.evtWindow);
-    this.marks=new Ring(p.baseWindow);
     this.library=new Ring(p.libraryBars-p.evalBars+1);
     this.aci=p.aciAlpha;
   }
@@ -239,15 +264,10 @@ export class BackgroundRiskEngine {
     const upperWick=high-Math.max(open,close),lowerWick=Math.min(open,close)-low;
     const side=p.direction==='long'?lowerWick:p.direction==='short'?upperWick:Math.max(upperWick,lowerWick);
     const atrReady=i+1>=p.atrPeriod;
-    const wick=atrReady?side/(atr+EPS):null,wickRatio=side/(high-low+EPS);
-    const mark=wick!==null && wick>p.pinThreshold && wickRatio>=p.minWickRatio?1+Math.log1p(wick-p.pinThreshold):0;
-    const expired=this.marks.get(i-p.baseWindow)??0;
-    this.marks.set(i,mark);
-    this.events+=Number(mark>0)-Number(expired>0);
-    this.sumMark+=mark-expired;
-    if (this.events===0) this.sumMark=0;
-    const mu=(this.events+1)/(p.baseWindow+2),meanMark=this.events?this.sumMark/this.events:1;
-    const fast=this.fast.next(mark,meanMark,mu,p.eta),slow=this.slow.next(mark,meanMark,mu,p.eta);
+    const range=high-low;
+    const {wick,wickRatio,mark,mu,meanMark,fast,slow,count}=this.riskPins.next(side,range,atr);
+    // Only the risk stream feeds the neighbor vector, EVT and decisions.
+    const up=this.upPins?.next(upperWick,range,atr) ?? {mark,count,fast};
     if (wick!==null) this.wicks.set(i,wick);
     // 仅有效的归一化影线进入 POT，未形成完整 ATR 的前缀不补零。
     const wickCount=i+2-p.atrPeriod;
@@ -333,9 +353,11 @@ export class BackgroundRiskEngine {
       bg_analog_breach_prob_post:null,bg_analog_whipsaw_prob_post:null,bg_eb_shrinkage_weight:0,
       bg_aci_alpha:this.aci,bg_inspector_risk_scalar:0,
     },audit:{
-      asOf,atr:atrReady?atr:null,atrLong:i>=287?atrLong:null,stopAtr,maeSafety:null,evtValid:!!risk99,eventCount:this.events,eta:p.eta,
+      asOf,atr:atrReady?atr:null,atrLong:i>=287?atrLong:null,stopAtr,maeSafety:null,evtValid:!!risk99,eventCount:count,eta:p.eta,
       lambdaSlow:slow.lambda,htrSlow:slow.htr,pinProbHold,wickVar:risk?.var??null,wickES:risk?.es??null,
       mae,breach,whipsaw,neighbors,
+      upPin:atrReady?up.mark>0:null,upEventCount:atrReady?up.count:null,
+      upHtr:atrReady?up.fast.htr:null,upProbability1h:atrReady?-Math.expm1(-up.fast.expected(12)):null,
       tr,upperWick,lowerWick,wick,wickRatio,mark,mu,meanMark,alpha:fast.alpha,rho:fast.rho,state:fast.state,
       stateSlow:slow.state,expectedPins,evtCount:this.tail?.k??0,evtThreshold:this.tail?.u??null,
       evtScale:this.tail?.sigma??null,evtBar:this.evtBar,stateVector:[...z],dimensions:d,covarianceBar:this.covarianceBar,

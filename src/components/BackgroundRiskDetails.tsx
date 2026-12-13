@@ -3,7 +3,7 @@ import { downloadTextFile, safeExportFileName } from '@/lib/downloadTextFile';
 import { formatUTC8 } from '@/lib/timeFormat';
 import { BACKGROUND_FEATURES, BACKGROUND_AUDIT_FIELDS, backgroundFeatureValues } from '@/lib/fish/backgroundFeatures';
 import { BACKGROUND_INDICATORS, backgroundChartSeries, type BackgroundIndicator } from '@/lib/fish/backgroundIndicators';
-import { BACKGROUND_VERSION, type BackgroundParams, type BackgroundResult } from '@/lib/fish/backgroundRisk';
+import { BACKGROUND_DEFAULTS, BACKGROUND_VERSION, type BackgroundParams, type BackgroundResult } from '@/lib/fish/backgroundRisk';
 
 type Value = number | null;
 const tones = ['#0284c7', '#d97706', '#0d9488'];
@@ -15,6 +15,7 @@ const reasons:Record<string,string> = {
 };
 const statusText = { REJECT:'否决', REDUCE:'降低仓位', PASS:'放行' };
 const format = (v:Value) => v == null || !Number.isFinite(v) ? '—' : Number(v.toPrecision(6)).toString();
+const percent = (v?:Value) => v==null ? '—' : (100*v).toFixed(2)+'%';
 const display = (v:unknown) => v == null ? '—' : typeof v === 'boolean' ? v ? '是' : '否' : typeof v === 'object' ? JSON.stringify(v) : String(v);
 const button = 'rounded border border-border/70 px-2 py-1 hover:bg-muted disabled:opacity-40';
 
@@ -70,7 +71,7 @@ function Plot({lines, unit, times}:{lines:Line[]; unit:string; times:number[]}) 
   </div>;
 }
 
-function IndicatorPlot({item,rows}:{item:BackgroundIndicator;rows:readonly BackgroundResult[]}) {
+function IndicatorPlot({item,rows,long}:{long:boolean;item:BackgroundIndicator;rows:readonly BackgroundResult[]}) {
   const {core,components} = backgroundChartSeries(item,rows);
   const a = components[item.components[0]], b = components[item.components[1]];
   const times = rows.map(r=>r.audit.asOf);
@@ -79,9 +80,12 @@ function IndicatorPlot({item,rows}:{item:BackgroundIndicator;rows:readonly Backg
   const charts = () => {
     switch (item.id) {
       case 'IND_HAWKES_TOXICITY':
-        return <>{plot('倍',line('相对毒性',core,0),line('警戒线',a,1,true))}{plot('概率',line('1 小时插针概率',b,2))}</>;
+        return long ? <>
+          {plot('倍',line('下插针毒性',core,0),line('下插针警戒线',a,1,true),line('上插针聚集度',rows.map(r=>r.audit.upHtr??null),2))}
+          {plot('未来 1 小时',line('下插针概率',b,0),line('上插针概率',rows.map(r=>r.audit.upProbability1h??null),2))}
+        </> : <>{plot('倍',line('相对毒性',core,0),line('警戒线',a,1,true))}{plot('概率',line('1 小时插针概率',b,2))}</>;
       case 'IND_EVT_WICK_ENVELOPE':
-        return plot('价格距离',line('VaR99',core,0),line('ES99',a,1),line('预设止损距离',b,2,true));
+        return plot('价格距离',line(long?'下影 VaR99':'VaR99',core,0),line(long?'下影 ES99':'ES99',a,1),line('预设止损距离',b,2,true));
       case 'IND_ANALOG_MAE_BAND':
         return <>{plot('ATR',line('回撤边界',core.map(v=>v==null ? null : -v),0),line('盈利中位数',a,1))}
           {plot('个',line('有效样本量',b,2))}</>;
@@ -109,6 +113,7 @@ export function BackgroundRiskDetails({results,symbol,params,method,peers,skippe
   const found = time == null ? -1 : results.findIndex(row=>row.audit.asOf===time);
   const index = found<0 ? results.length-1 : found;
   const row = results[index], {audit,decision,reason_codes} = row;
+  const long=(params?.direction??BACKGROUND_DEFAULTS.direction)==='long';
   const select = (i:number)=>setTime(i===results.length-1?undefined:results[i].audit.asOf);
   const exportAudit = () => {
     const report = {version:BACKGROUND_VERSION,symbol,interval:'5m',method,params,peers,skipped,indicator:chart.id,asOf:audit.asOf,
@@ -119,9 +124,22 @@ export function BackgroundRiskDetails({results,symbol,params,method,peers,skippe
     <div className="flex flex-wrap items-center gap-2">
       <strong>{symbol} · {statusText[decision]}</strong>
       <span className="tabular-nums">{formatUTC8(audit.asOf)} UTC+8</span>
-      <span>本底窗口插针 {audit.eventCount} 次</span>
+      {!long && <span>本底窗口插针 {audit.eventCount} 次</span>}
       <button type="button" className={button+' ml-auto'} onClick={exportAudit}>导出调查记录</button>
     </div>
+    {long && <div className="grid gap-2 sm:grid-cols-2" aria-label="做多插针分向统计">
+      <div className="rounded-md bg-orange-500/10 p-2">
+        <strong>↓ 下插针 · 风险</strong>{' '}{audit.atr==null?'预热中':audit.mark>0?'本根触发':'本根未触发'}
+        <div>窗口内 {audit.atr==null?'—':audit.eventCount} 次 · HTR {audit.atr==null?'—':format(row.features.bg_hawkes_htr)}
+          · 未来 1 小时 {percent(audit.atr==null?null:row.features.bg_hawkes_pin_prob_1h)}</div>
+      </div>
+      <div className="rounded-md bg-emerald-500/10 p-2">
+        <strong>↑ 上插针 · 正向观察</strong>{' '}{audit.upPin==null?'暂无读数':audit.upPin?'本根触发':'本根未触发'}
+        <div>窗口内 {format(audit.upEventCount??null)} 次 · HTR {format(audit.upHtr??null)}
+          · 未来 1 小时 {percent(audit.upProbability1h)}</div>
+      </div>
+      <p className="text-muted-foreground sm:col-span-2">窗口为 {params?.baseWindow??BACKGROUND_DEFAULTS.baseWindow} 根 5 分钟线。上插针不触发或抵消风险裁决。插针概率不代表涨跌概率。</p>
+    </div>}
     {reason_codes.length>0 && <p className="break-words font-mono text-[11px]">{reason_codes.map(code=><span className="mr-3 inline-block" key={code}>{reasons[code]} <code className="text-muted-foreground">{code}</code></span>)}</p>}
     {!audit.evtValid && <p className="text-muted-foreground">EVT 样本不足，个体尾部估计不可用。</p>}
     {results.length>1 && <div className="flex items-center gap-2">
@@ -134,7 +152,7 @@ export function BackgroundRiskDetails({results,symbol,params,method,peers,skippe
       onChange={e=>setChart(BACKGROUND_INDICATORS.find(item=>item.id===e.target.value)!)}>
       {BACKGROUND_INDICATORS.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
     </select>
-    <IndicatorPlot item={chart} rows={results.slice(Math.max(0,index-287),index+1)}/>
+    <IndicatorPlot long={long} item={chart} rows={results.slice(Math.max(0,index-287),index+1)}/>
     <details><summary className="cursor-pointer py-1">背景调查特征值 · {BACKGROUND_FEATURES.length} 项</summary>
       <BackgroundFeatureTable result={row}/>
     </details>

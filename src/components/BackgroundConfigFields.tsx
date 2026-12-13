@@ -60,7 +60,7 @@ export function BackgroundConfigFields({label,disabled,config,method,onChange,ex
           const direction=e.target.value as typeof p.direction;
           changeParams({direction,...(direction==='both'?{}:{pathDirection:direction})});
         }}>
-          <option value="long">做多 · 下影</option><option value="short">做空 · 上影</option><option value="both">双向 · 较长影线</option>
+          <option value="long">做多 · 下插针风险，上插针正向</option><option value="short">做空 · 上影风险</option><option value="both">兼容双向 · 较长影线计风险</option>
         </select>
       </label>
       {p.direction==='both' && <label className="grid gap-1">历史路径方向
@@ -73,6 +73,11 @@ export function BackgroundConfigFields({label,disabled,config,method,onChange,ex
           onChange={e=>update({stopAtr:e.target.valueAsNumber})}/>
       </label>
     </div>
+    <p className="text-muted-foreground">
+      {p.direction==='long' ? '做多时，下影用于插针风险和极值评估，上影单独记为正向信号，不抵扣风险。'
+        : '当前口径把上影纳入风险。只防下插针时请选择做多。'}
+      影线长度超过 {p.pinThreshold} 倍 ATR({p.atrPeriod})，且占本根振幅至少 {Number((100*p.minWickRatio).toFixed(8))}% 才记一次。
+    </p>
     <label className="grid gap-1">同流动性对照池 · 同一收盘时刻取中位数
       <input aria-label={label+' 对照池'} className={backgroundInput+' w-full'} placeholder="完整合约代码，逗号分隔" value={config.peers.join(',')}
         onChange={e=>update({peers:e.target.value.toUpperCase().split(/[,，、\s]+/)})}/>
@@ -96,7 +101,7 @@ export function BackgroundConfigFields({label,disabled,config,method,onChange,ex
     </details>)}
   </fieldset>;
   return expanded ? body : <details className="w-full min-w-0 rounded-md border border-border/60 p-2">
-    <summary className="cursor-pointer text-xs">调查参数 · {config.symbol||'当前标的'} · 5m · {p.direction==='long'?'下影':p.direction==='short'?'上影':'双向'}</summary>
+    <summary className="cursor-pointer text-xs">调查参数 · {config.symbol||'当前标的'} · 5m · {p.direction==='long'?'下插针风险 · 上插针正向':p.direction==='short'?'上影':'双向'}</summary>
     <div className="mt-2">{body}</div>
   </details>;
 }

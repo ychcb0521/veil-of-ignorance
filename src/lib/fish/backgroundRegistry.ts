@@ -59,7 +59,12 @@ export const BACKGROUND_PARAMETERS = [
   ['pinReduce','插针黄线概率','裁决'], ['scalarMin','缩放下限','裁决'], ['scalarMax','缩放上限','裁决'],
 ] as const;
 export const BAR_PARAMETERS = new Set<string>(['atrPeriod','baseWindow','halfLife','slowHalfLife','holdBars','evtWindow','libraryBars','evalBars','embargoBars','decayBars']);
+const upwardKeys = {
+  bg_up_pin:'upPin', bg_up_event_count:'upEventCount', bg_up_htr:'upHtr', bg_up_probability_1h:'upProbability1h',
+} as const;
+const upwardUnits:Record<keyof typeof upwardKeys,string> = {bg_up_pin:'0/1',bg_up_event_count:'次',bg_up_htr:'倍',bg_up_probability_1h:'概率'};
 const auditKeys = {
+  ...upwardKeys,
   bg_event_count:'eventCount', bg_mae_safety:'maeSafety', bg_hawkes_htr_slow:'htrSlow', bg_hawkes_pin_prob_hold:'pinProbHold',
   bg_evt_wick_var:'wickVar', bg_evt_wick_es:'wickES', bg_analog_mae:'mae', bg_analog_breach:'breach',
   bg_analog_whipsaw:'whipsaw', bg_evt_wick_var_post:'wickVarPost', bg_evt_valid:'evtValid',
@@ -67,7 +72,7 @@ const auditKeys = {
 } as const;
 export const BACKGROUND_METRICS = [
   ...BACKGROUND_FEATURES,
-  ...Object.entries(auditKeys).map(([key,field])=>({key,label:BACKGROUND_AUDIT_FIELDS[field],unit:''})),
+  ...Object.entries(auditKeys).map(([key,field])=>({key,label:BACKGROUND_AUDIT_FIELDS[field],unit:upwardUnits[key as keyof typeof upwardKeys]??''})),
   {key:'bg_decision',label:'综合裁决（通过 0、降仓建议 1、否决 2）',unit:''},
 ];
 export function backgroundMetricValue(result: BackgroundResult, key: string): number | null {
@@ -90,7 +95,7 @@ function method(id:string, name:string, groups:string[], metrics:string[]) {
 }
 export const BACKGROUND_ALGORITHMS = [
   method('sec_hawkes_pin_toxicity','霍克斯插针毒性排查（5m 纵向）',['插针'],
-    ['bg_hawkes_htr','bg_event_count','bg_hawkes_lambda','bg_hawkes_pin_prob_1h','bg_hawkes_htr_slow','bg_hawkes_pin_prob_hold','bg_hawkes_expected','bg_wick_strength','bg_wick_ratio','bg_atr','bg_atr_long']),
+    ['bg_hawkes_htr','bg_event_count','bg_hawkes_lambda','bg_hawkes_pin_prob_1h','bg_hawkes_htr_slow','bg_hawkes_pin_prob_hold','bg_hawkes_expected','bg_wick_strength','bg_wick_ratio','bg_atr','bg_atr_long',...Object.keys(upwardKeys)]),
   method('sec_evt_tail_fingerprint','EVT 极值尾险指纹排查（5m 纵向）',['极值'],
     ['bg_evt_tail_xi','bg_evt_wick_var99','bg_evt_wick_es99','bg_evt_safety_ratio','bg_evt_wick_var','bg_evt_wick_es','bg_evt_valid']),
   method('sec_analog_mae_forecast','马氏距离历史类比与条件 MAE 排查（5m 纵向）',['插针','类比'],
@@ -103,6 +108,8 @@ export const backgroundChoices:QualityFilterChoice[] = BACKGROUND_ALGORITHMS.fla
   const field=BACKGROUND_METRICS.find(f=>f.key===metric)!;
   return {key:method.id+':'+metric,featureId:method.id,metric,label:field.label,group:method.name};
 }));
+const upwardChoices = new Set(backgroundChoices.filter(c=>Object.prototype.hasOwnProperty.call(upwardKeys,c.metric)).map(c=>c.key));
+export const isUpwardPinChoice=(key:string)=>upwardChoices.has(key);
 export function backgroundSnapshot(choice:QualityFilterChoice,config:BackgroundConfig,threshold:number,direction:'>'|'<'):FishSnapshot {
   return {featureId:choice.featureId,featureName:choice.group,featureShort:choice.group,statistic:choice.metric,
     definitionKey:backgroundDefinitionKey(config),interval:'5m',scale:1,unit:BACKGROUND_METRICS.find(f=>f.key===choice.metric)?.unit,

@@ -1,3 +1,4 @@
+import { isUpwardPinChoice } from '@/lib/fish/backgroundRegistry';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { useContext, useMemo, type ReactNode } from 'react';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
@@ -19,8 +20,9 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
     {choices.filter(c=>c.group===group).map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
   </optgroup>),[choices]);
   const newRow=(key:string):IndicatorVetoDraft=>{
-    const {label,metric,snapshot}=makeQualityBuyFilter(key,'>',0,true,definitions);
-    return {base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'>=',threshold:0},enabled:true,threshold:investigation && metric==='bg_decision'?'2':''};
+    const positive=investigation && isUpwardPinChoice(key);
+    const {label,metric,snapshot}=makeQualityBuyFilter(key,positive?'<':'>',0,true,definitions);
+    return {base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:positive?'<':'>=',threshold:0},enabled:true,threshold:investigation && metric==='bg_decision'?'2':''};
   };
   return <div className="space-y-2">
     <div className="flex items-center gap-1"><select className={field} aria-label="添加算法否决" disabled={!enabled} value="" onChange={e=>onChange([...rows,newRow(e.target.value)])}>
@@ -33,8 +35,9 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
         <input type="checkbox" aria-label={'启用'+label} checked={row.enabled} disabled={!enabled} onChange={e=>patch({enabled:e.target.checked})}/>
         <select className={field} aria-label={label+' 指标'} value={key} disabled={disabled} onChange={e=>{
           const next=newRow(e.target.value);
-          patch({base:{...next.base,direction:row.base.direction},time:investigation && row.time?.background && next.base.snapshot.featureId===row.base.snapshot.featureId ? row.time : undefined,
-            ...(investigation && next.base.metric==='bg_decision' && !row.threshold ? {threshold:'2'} : {})});
+          const switchSide=investigation && isUpwardPinChoice(e.target.value)!==isUpwardPinChoice(key);
+          patch({base:{...next.base,direction:switchSide?next.base.direction:row.base.direction},time:investigation && row.time?.background && next.base.snapshot.featureId===row.base.snapshot.featureId ? row.time : undefined,
+            ...(switchSide ? {threshold:next.threshold} : investigation && next.base.metric==='bg_decision' && !row.threshold ? {threshold:'2'} : {})});
         }}>{!choices.some(c=>c.key===key)&&<option value={key}>{row.base.label}</option>}{options}</select>
         <select className={field} aria-label={label+' 比较方式'} value={row.base.direction} disabled={disabled}
           onChange={e=>patch({base:{...row.base,direction:e.target.value as QualityOperator}})}>
@@ -44,6 +47,9 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
           aria-label={label+' 阈值'} placeholder="阈值" value={row.threshold} disabled={disabled} onChange={e=>patch({threshold:e.target.value})}/>
         {row.base.snapshot.unit}
         <button type="button" aria-label={'移除'+label} disabled={!enabled} onClick={()=>onChange(rows.filter((_,n)=>n!==i))}>×</button>
+        {investigation && isUpwardPinChoice(key) && <span className="basis-full text-xs text-muted-foreground">
+          上插针为做多正向观察。这里设置的是否决条件，选择「&lt;」表示读数低于门槛才否决。
+        </span>}
         <FishMetricTimeFields label={label} metric={row.base.metric} snapshot={row.base.snapshot} time={row.time}
           disabled={disabled} onChange={time=>patch({time})}/>
       </div>;

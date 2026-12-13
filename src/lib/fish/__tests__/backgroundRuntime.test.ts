@@ -97,8 +97,23 @@ it('isolates symbols, settings and source data, never borrowing the captured sym
   await expect(readQualityMetricAt(source,f.snapshot,f.metric,T+F,'closed',load,T,signal)).rejects.toThrow('提前');
 });
 
-it.each([true,false])('frozen 5m rule blocks dynamic screening and only its own addition lane (primary=%s)',async primaryVeto=>{
-  const signal=abort(), load=vi.fn(fixture), blocked=[veto()];
+const requireUpPin = () => {
+  const rule=veto('bg_up_event_count');
+  return {...rule,indicator:{...rule.indicator,direction:'<' as const,threshold:1,
+    snapshot:{...rule.indicator.snapshot,direction:'<' as const,threshold:1}}};
+};
+
+it('只在用户要求上插针且读数不足时拦截，出现上插针时放行',async()=>{
+  const upper:FishReconstructionLoader=async (...args)=>(await fixture(...args)).map(bar=>
+    bar.openTime===T-F?{...bar,high:150,low:99}:bar);
+  for(const load of [fixture,upper]){
+    const check=createCaptureExclusionCheck([requireUpPin()],load,abort());
+    expect(!!(await check('binance',{symbol:source.symbol},T))).toBe(load===fixture);
+  }
+});
+
+it.each([[true,false],[false,false],[true,true],[false,true]])('frozen 5m rule blocks dynamic screening and only its own addition lane (primary=%s, require upper pin=%s)',async (primaryVeto,requireUpper)=>{
+  const signal=abort(), load=vi.fn(fixture), blocked=[requireUpper?requireUpPin():veto()];
   const round={source:'custom' as const,stricterPct:0,condition:{id:'add',enabled:true,label:'价格',snapshot,metric:'raw',direction:'>' as const,threshold:90}};
   const g:QualityGroup={id:'race',label:'同刻加仓',metric:'raw',snapshot,execution:'intrabar-1m',rule:{metric:'raw',direction:'<',threshold:0},
     mirrorTakeProfit:{enabled:true,gainPct:5,sellPct:50},addition:{...defaultQualityAddition(),enabled:true,maxRounds:1,...round,

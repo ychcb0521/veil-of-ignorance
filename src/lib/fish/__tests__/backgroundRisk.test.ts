@@ -1,3 +1,4 @@
+import { backgroundMetricValue } from '../backgroundRegistry';
 import { describe, expect, it } from 'vitest';
 import {
   BackgroundRiskEngine, evaluateBackground, fuseBackground, medianBackgroundPrior, validateBackgroundParams,
@@ -282,5 +283,46 @@ describe('冷启动和审查边界',()=>{
     expect(withPrior.features.bg_evt_safety_ratio).toBeCloseTo(2/(withPrior.audit.wickVarPost!+1e-8),10);
     const missing=evaluateBackground([...all,flat(800)],context(800));
     expect(missing.audit.dimensions).toBe(5);
+  });
+});
+
+describe('做多只防下插针，独立记录上插针正向信号',()=>{
+  const sample=(high:number,low:number)=>[...Array.from({length:48},(_,i)=>flat(i)),{...flat(48),high,low}];
+  it('相同振幅的上插针只触发正向读数，下插针才触发风暴红线',()=>{
+    const params={stormProb:.01,pinReduce:.005,stormHtr:2};
+    const up=evaluateBackground(sample(105,100),context(48),params);
+    const down=evaluateBackground(sample(100,95),context(48),params);
+    expect(up.audit).toMatchObject({upPin:true,upEventCount:1,eventCount:0,mark:0});
+    expect(down.audit).toMatchObject({upPin:false,upEventCount:0,eventCount:1});
+    expect(up.audit.upHtr).toEqual(down.features.bg_hawkes_htr);
+    expect(up.audit.upProbability1h).toEqual(down.features.bg_hawkes_pin_prob_1h);
+    expect(up.features.bg_hawkes_htr).toEqual(down.audit.upHtr);
+    expect(up.reason_codes).not.toContain('HAWKES_PIN_STORM');
+    expect(down.reason_codes).toContain('HAWKES_PIN_STORM');
+    const hard=evaluateBackground(sample(105,100),{...context(48),hardReject:true},params);
+    expect(hard.reason_codes).toContain('CROSS_SECTION_HARD_REJECT');
+    expect(hard.decision).toBe('REJECT');
+    expect(backgroundMetricValue(up,'bg_up_pin')).toBe(1);
+    expect(backgroundMetricValue(down,'bg_up_pin')).toBe(0);
+  });
+  it('长实体、双长影与预热不足不误报，放宽占比后两侧同时触发也不相抵',()=>{
+    const body=sample(105,100);body[48].close=105;
+    expect(evaluateBackground(body,context(48)).audit).toMatchObject({upPin:false,eventCount:0});
+    const two=sample(105,95);
+    expect(evaluateBackground(two,context(48)).audit).toMatchObject({upPin:false,eventCount:0});
+    const result=evaluateBackground(two,context(48),{minWickRatio:.45});
+    expect(result.audit).toMatchObject({upPin:true,upEventCount:1,eventCount:1});
+    expect(evaluateBackground(two,context(10)).audit.upPin).toBeNull();
+    const expired=evaluateBackground([...two,flat(49),flat(50)],context(50),{minWickRatio:.45,baseWindow:2});
+    expect(expired.audit).toMatchObject({upPin:false,upEventCount:0,eventCount:0});
+  });
+  it('保留旧做空、双向风险口径，且做多上插针读数与同参数上影独立计算一致',()=>{
+    const source=sample(105,100);
+    const long=evaluateBackground(source,context(48));
+    for(const direction of ['short','both'] as const){
+      const legacy=evaluateBackground(source,context(48),{direction});
+      expect(legacy.audit.eventCount).toBe(1);
+      expect(long.audit.upProbability1h).toBe(legacy.features.bg_hawkes_pin_prob_1h);
+    }
   });
 });
