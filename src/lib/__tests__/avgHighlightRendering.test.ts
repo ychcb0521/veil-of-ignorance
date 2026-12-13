@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-const templates = vi.hoisted(() => new Map<string, any>());
-vi.mock('klinecharts', () => ({ registerIndicator: (template: any) => templates.set(template.name, template) }));
+interface ChartTemplate {
+  name: string;
+  figures: { key: string; styles: (args: unknown) => { color: string } }[];
+  calc: (data: unknown[], indicator: unknown) => unknown;
+  draw: (args: unknown) => unknown;
+}
+const templates = vi.hoisted(() => new Map<string, ChartTemplate>());
+vi.mock('klinecharts', () => ({ registerIndicator: (template: ChartTemplate) => templates.set(template.name, template) }));
 vi.mock('@/lib/avgHighlightClient', () => ({ avgCalibrationContext: (featureId: string) => {
   const center = ['state', 'state2'].includes(featureId) ? .5 : 0;
   return { status: '已缓存', limits: { lower: center - .1, upper: center + .1, d: .1, count: 100, above: .2, below: .2 } };
@@ -11,10 +17,23 @@ import { averageAreaColor } from '../drawAverageArea';
 import { CUSTOM_RESEARCH_INDICATORS, researchKcName } from '../researchIndicators';
 
 registerCustomIndicators();
-describe('all custom averages share calibrated highlight behavior', () => {
-  it('covers both average panes for every custom indicator', () => {
+describe('calibrated custom average panes', () => {
+  it('calibrates both panes only for the supported charts, never plain averages or raw-only overlays', () => {
+    // The original eleven plus native hourly CDA. MBI and later box overlays have
+    // independent axes, even when the registry has a corresponding research ID.
+    const calibrated = new Set([
+      'DSP_VA', 'DSP_Z', 'CBI2', 'CDI2', 'SELLER_CONTROL', 'STATE', 'STATE2', 'BSS', 'DSS', 'CBA', 'CDA', 'CDA_1H',
+    ]);
+    expect(AVG_HIGHLIGHT_SPECS.map(spec => spec.id).sort()).toEqual([...calibrated].sort());
     for (const item of CUSTOM_RESEARCH_INDICATORS) for (const level of [1, 2]) {
-      expect(calibratedAverageForName(researchKcName(item.id, level)), item.id).toBeDefined();
+      const name = researchKcName(item.id, level);
+      const match = calibratedAverageForName(name);
+      if (calibrated.has(item.id)) {
+        expect(match, name).toMatchObject({spec: {id: item.id, featureId: item.featureId}, kind: level === 1 ? 'avg' : 'avg2'});
+      } else {
+        expect(match, name).toBeUndefined();
+      }
+      expect(templates.has(name), name).toBe(!('rawOnly' in item && item.rawOnly));
     }
   });
   it.each(AVG_HIGHLIGHT_SPECS)('$id has independent avg/avg2 and preserves raw registration', spec => {
