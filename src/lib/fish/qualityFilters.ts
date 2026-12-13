@@ -53,7 +53,12 @@ export function qualityFilterMenuChoices(definitions: readonly DeepDigFeatureDef
 }
 /** 仅已接入原生 5m 执行器的安检入口可选择纵向调查。 */
 export const inspectionMetricChoices = (definitions:readonly DeepDigFeatureDef[]) =>
-  [...qualityFilterMenuChoices(definitions),...backgroundChoices];
+  [...qualityFilterMenuChoices(definitions),...backgroundChoices.map(c=>{
+    // Menu labels only. Legacy frozen rules keep their original label and semantics.
+    if(c.metric==='bg_event_count') return {...c,label:'风险方向插针次数（兼容 · 允许短窗）'};
+    if(c.metric==='bg_up_event_count') return {...c,label:'上插针次数（兼容 · 允许短窗）'};
+    return c;
+  })];
 
 export function makeQualityBuyFilter(choiceKey: string, direction: '<' | '>', threshold: number, enabled = true, definitions: readonly DeepDigFeatureDef[] = accountFeatureDefs()): QualityBuyFilter {
   const background = backgroundChoices.find(item=>item.key===choiceKey);

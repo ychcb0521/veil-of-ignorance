@@ -415,3 +415,40 @@ it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值清空�
   expect(await screen.findByLabelText('算法否决 1 指标')).toHaveValue(key);
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-1.5');
 },30000);
+
+it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数，切换清空阈值',async()=>{
+  const view=render(panel());
+  const open=async()=>{
+    fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+    fireEvent.click(screen.getByText('指标排除',{selector:'summary'}));
+    return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
+  };
+  const menu=await open(),prefix='sec_hawkes_pin_toxicity:';
+  const entry=(metric:string)=>Array.from(menu.options).find(o=>o.value===prefix+metric)!;
+  for(const metric of ['bg_event_count','bg_up_event_count']) expect(entry(metric).text).toContain('允许短窗');
+  const metrics=['bg_up_pin_count','bg_down_pin_count','bg_total_pin_count'];
+  const directions=['<','>=','<'];
+  const control=(i:number,field:string)=>screen.getByLabelText('算法否决 '+(i+1)+' '+field);
+  for(const [i,metric] of metrics.entries()){
+    expect(entry(metric).text).toContain('完整窗口');
+    fireEvent.change(menu,{target:{value:prefix+metric}});
+    expect(control(i,'比较方式')).toHaveValue(directions[i]);
+    expect(control(i,'阈值')).toHaveValue(null);
+    fireEvent.change(control(i,'阈值'),{target:{value:String(i+3)}});
+  }
+  fireEvent.change(control(0,'指标'),{target:{value:prefix+metrics[2]}});
+  expect(control(0,'阈值')).toHaveValue(null);
+  fireEvent.change(control(0,'指标'),{target:{value:prefix+metrics[0]}});
+  fireEvent.change(control(0,'阈值'),{target:{value:'0'}});
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readCaptureExclusions()).toMatchObject(metrics.map((metric,i)=>({
+    enabled:true,indicator:{metric,direction:directions[i],threshold:i?i+3:0},
+  }))));
+  view.unmount();
+  render(panel());
+  await open();
+  for(const [i,metric] of metrics.entries()){
+    expect(control(i,'指标')).toHaveValue(prefix+metric);
+    expect(control(i,'阈值')).toHaveValue(i?i+3:0);
+  }
+},30000);

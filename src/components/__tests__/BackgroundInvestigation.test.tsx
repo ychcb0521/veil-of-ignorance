@@ -46,7 +46,8 @@ it('saves a local investigation without changing any running settings and reject
   fireEvent.focus(picker);change(picker,'插针对照');
   expect(screen.getByLabelText('背景调查 短核半衰期')).toHaveValue(48);
 });
-it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_pin_ratio'],['bg_up_down_pin_difference','bg_up_down_pin_difference']])('freezes distinct investigation inputs in veto %s and position %s, restores them, and rejects version drift',(vetoMetric,positionMetric)=>{
+it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_pin_ratio'],['bg_up_down_pin_difference','bg_up_down_pin_difference'],
+  ['bg_down_pin_count','bg_up_pin_count'],['bg_total_pin_count','bg_down_pin_count'],['bg_up_pin_count','bg_total_pin_count']])('freezes distinct investigation inputs in veto %s and position %s, restores them, and rejects version drift',(vetoMetric,positionMetric)=>{
   const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'fire'),
     addition:{enabled:true,source:'detector',stricterPct:10,quantityMode:'calculator',maxRounds:2}});
   const before=JSON.stringify(plan);
@@ -91,6 +92,12 @@ it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_
   render(<NewHoldingSettings plans={saved} saveDraft={save}/>);
   fireEvent.click(screen.getByText('安检通道'));
   expect(screen.getByLabelText('加仓条件 本底窗口')).toHaveValue(864);
+  expect(screen.getByLabelText('加仓条件 指标变量')).toHaveValue('sec_hawkes_pin_toxicity:'+positionMetric);
+  expect(screen.getByLabelText('算法否决 1 指标')).toHaveValue('sec_hawkes_pin_toxicity:'+vetoMetric);
+  if(positionMetric==='bg_up_pin_count'){
+    input('加仓条件 指标变量','sec_hawkes_pin_toxicity:bg_total_pin_count');
+    expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue(null);
+  }
   if(signed){
     expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-3');
     expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue('-2.1');

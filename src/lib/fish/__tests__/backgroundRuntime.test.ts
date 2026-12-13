@@ -168,9 +168,35 @@ it('上下插针差值按有符号阈值比较，零下针也有效，未满窗�
   expect(await findQualityAddition({...opts,candidates:[{...cold,...qualityMetricPlan(cold.snapshot,cold.metric),threshold:-2}]})).toBeUndefined();
 });
 
-it.each([[true,'count'],[false,'count'],[true,'upper'],[false,'upper'],[true,'ratio'],[false,'ratio'],[true,'difference'],[false,'difference']] as const)('frozen 5m rule blocks dynamic screening and only its own addition lane (primary=%s, metric=%s)',async (primaryVeto,kind)=>{
+const fullCountVeto=(metric:string,threshold:number,direction:'<'|'>=',cfg=ratioConfig)=>{
+  const rule=veto(metric,cfg);
+  return {...rule,indicator:{...rule.indicator,direction,threshold,
+    snapshot:{...rule.indicator.snapshot,direction:direction==='<'?'<' as const:'>' as const,threshold}}};
+};
+it.each([['bg_up_pin_count',1],['bg_down_pin_count',2],['bg_total_pin_count',3]] as const)(
+  '完整窗口计数 %s 真实拦截、零与预热、位置触发',async(metric,count)=>{
+    const signal=abort(), market={symbol:source.symbol};
+    const capture=(rules:Parameters<typeof createCaptureExclusionCheck>[0],load=ratioLoad)=>
+      createCaptureExclusionCheck(rules,load,signal)('binance',market,T);
+    expect(await capture([fullCountVeto(metric,count,'<')])).toBeUndefined();
+    expect(await capture([fullCountVeto(metric,count,'>=')])).toContain('已收盘读数 '+count+'次');
+    expect(await capture([fullCountVeto(metric,100,'<',config)])).toBeUndefined();
+    expect(await capture([fullCountVeto(metric,100,'<',config),veto()])).toContain('已收盘读数 2');
+    const flat:FishReconstructionLoader=async (...args)=>(await fixture(...args)).map(bar=>({...bar,low:99}));
+    expect(await capture([fullCountVeto(metric,1,'<')],flat)).toContain('已收盘读数 0次');
+    const opts={row:source,entry:T,end:T+6*M,load:ratioLoad,signal,notional:110};
+    const p=filter(metric,ratioConfig);
+    const cand={...p,...qualityMetricPlan(p.snapshot,p.metric),threshold:count-.5};
+    expect(await findQualityAddition({...opts,candidates:[cand]})).toMatchObject({reading:count,at:T+F});
+    const cold=filter(metric,config);
+    expect(await findQualityAddition({...opts,candidates:[{...cold,...qualityMetricPlan(cold.snapshot,cold.metric),threshold:-1}]})).toBeUndefined();
+  });
+
+it.each([[true,'count'],[false,'count'],[true,'upper'],[false,'upper'],[true,'ratio'],[false,'ratio'],[true,'difference'],[false,'difference'],
+  [true,'bg_up_pin_count'],[false,'bg_up_pin_count'],[true,'bg_down_pin_count'],[false,'bg_down_pin_count'],[true,'bg_total_pin_count'],[false,'bg_total_pin_count']] as const)('frozen 5m rule blocks dynamic screening and only its own addition lane (primary=%s, metric=%s)',async (primaryVeto,kind)=>{
   const signal=abort(), load=vi.fn(fixture);
-  const blocked=[kind==='difference'?differenceVeto(-.5):kind==='ratio'?ratioVeto(.5001):kind==='upper'?requireUpPin():veto()];
+  const blocked=[kind.startsWith('bg_')?fullCountVeto(kind,kind==='bg_total_pin_count'?2:1,kind==='bg_down_pin_count'?'>=':'<'):
+    kind==='difference'?differenceVeto(-.5):kind==='ratio'?ratioVeto(.5001):kind==='upper'?requireUpPin():veto()];
   const round={source:'custom' as const,stricterPct:0,condition:{id:'add',enabled:true,label:'价格',snapshot,metric:'raw',direction:'>' as const,threshold:90}};
   const g:QualityGroup={id:'race',label:'同刻加仓',metric:'raw',snapshot,execution:'intrabar-1m',rule:{metric:'raw',direction:'<',threshold:0},
     mirrorTakeProfit:{enabled:true,gainPct:5,sellPct:50},addition:{...defaultQualityAddition(),enabled:true,maxRounds:1,...round,

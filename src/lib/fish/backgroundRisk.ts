@@ -38,6 +38,7 @@ export interface BackgroundAudit {
   evtValid:boolean; eventCount:number; eta:number; lambdaSlow:number; htrSlow:number; pinProbHold:number;
   wickVar:number|null; wickES:number|null; mae:number|null; breach:number|null; whipsaw:number|null;
   neighbors:BackgroundNeighbor[]; prior?:BackgroundPrior;
+  fullUpPinCount?:number|null; fullDownPinCount?:number|null; fullTotalPinCount?:number|null;
   downEventCount?:number|null; upDownPinRatio?:number|null; upDownPinDifference?:number|null;
   upPin?:boolean|null; upEventCount?:number|null; upHtr?:number|null; upProbability1h?:number|null;
   tr:number; upperWick:number; lowerWick:number; wick:number|null; wickRatio:number; mark:number;
@@ -276,6 +277,7 @@ export class BackgroundRiskEngine {
     if (wick!==null) this.wicks.set(i,wick);
     // 仅有效的归一化影线进入 POT，未形成完整 ATR 的前缀不补零。
     const wickCount=i+2-p.atrPeriod;
+    const fullWindow=wickCount>=p.baseWindow;
     if (wickCount>=288 && (wickCount-288)%12===0) {
       this.tail=fitTail(this.wicks.values(),p.evtThreshold);
       this.evtBar=asOf;
@@ -362,8 +364,11 @@ export class BackgroundRiskEngine {
       lambdaSlow:slow.lambda,htrSlow:slow.htr,pinProbHold,wickVar:risk?.var??null,wickES:risk?.es??null,
       mae,breach,whipsaw,neighbors,
       downEventCount:atrReady?downCount:null,
-      upDownPinDifference:wickCount>=p.baseWindow ? up.count-downCount : null,
-      upDownPinRatio:wickCount>=p.baseWindow && downCount>0 ? up.count/downCount : null,
+      fullUpPinCount:fullWindow ? up.count : null,
+      fullDownPinCount:fullWindow ? downCount : null,
+      fullTotalPinCount:fullWindow ? up.count+downCount : null,
+      upDownPinDifference:fullWindow ? up.count-downCount : null,
+      upDownPinRatio:fullWindow && downCount>0 ? up.count/downCount : null,
       upPin:atrReady?up.mark>0:null,upEventCount:atrReady?up.count:null,
       upHtr:atrReady?up.fast.htr:null,upProbability1h:atrReady?-Math.expm1(-up.fast.expected(12)):null,
       tr,upperWick,lowerWick,wick,wickRatio,mark,mu,meanMark,alpha:fast.alpha,rho:fast.rho,state:fast.state,
