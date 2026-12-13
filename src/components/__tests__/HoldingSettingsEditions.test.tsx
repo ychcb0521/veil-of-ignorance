@@ -26,6 +26,8 @@ it('keeps both pending forms, persists only the new copy and isolates accounts',
   const {plan,original,props,state}=setup();
   const view=render(<HoldingSettingsEditions {...props}/>);
   expect(screen.getByRole('button',{name:'旧版'})).toHaveAttribute('aria-pressed','true');
+  const originalMenus=screen.getAllByLabelText('添加算法否决') as HTMLSelectElement[];
+  for(const menu of originalMenus)expect(Array.from(menu.options).some(option=>option.value.startsWith('sec_'))).toBe(false);
   change('4.25');
   click('新版');
   await waitFor(()=>expect(threshold().value).toBe('3'),{timeout:5000});

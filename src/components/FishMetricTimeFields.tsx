@@ -1,7 +1,8 @@
+import { InvestigationEnabled } from './InvestigationEnabled';
 import { BackgroundConfigFields } from './BackgroundConfigFields';
 import { BACKGROUND_ALGORITHMS, defaultBackgroundConfig } from '@/lib/fish/backgroundRegistry';
 import { CDA_HOURLY_TIME_SCALE, usesHourlyCda } from '@/lib/cdaPeriods';
-import { useId, useMemo } from 'react';
+import { useContext, useId, useMemo } from 'react';
 import { AVG_HOURS_PRESETS, HALF_LIFE_PRESETS, avgHoursOf, halfLifeOf, intervalOf, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { additionMetricBaseDefinition, additionMetricTime, additionMetricTimeFields, metricBarPeriod, metricIntervalOptions, type AdditionMetricTime } from '@/lib/fish/qualityAdditionMetric';
 import type { FishSnapshot } from '@/lib/fish/algorithm';
@@ -29,7 +30,7 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
       return;
     }
   }, [definition, snapshot, metric]);
-  const method = BACKGROUND_ALGORITHMS.find(item=>item.id===(snapshot?.featureId ?? featureId));
+  const method = useContext(InvestigationEnabled) && BACKGROUND_ALGORITHMS.find(item=>item.id===(snapshot?.featureId ?? featureId));
   if (method) return <BackgroundConfigFields label={label} disabled={disabled} method={method.id}
     config={draftTime?.background ?? (snapshot && additionMetricTime(snapshot).background) ?? defaultBackgroundConfig()}
     onChange={background=>onChange({background})}/>;

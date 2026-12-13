@@ -1,3 +1,4 @@
+import { InvestigationEnabled } from './InvestigationEnabled';
 import { BackgroundInvestigation } from './BackgroundInvestigation';
 import {createContext,useContext,type ReactNode,type ComponentProps} from 'react';
 import {createPortal} from 'react-dom';
@@ -381,7 +382,7 @@ export default function NewHoldingSettings({plans,saveDraft}:{
         onChange={next=>setEntryDrafts(current=>({...current,[plan.id]:next}))}/>
     </details>;
   };
-  return <Inspection.Provider value={inspection}>
+  return <InvestigationEnabled.Provider value={inspection}><Inspection.Provider value={inspection}>
     <div role="group" aria-label="新版持仓监测通道" className="mb-4 flex gap-5 border-b border-border">
       {['消防通道','安检通道'].map((name,i)=><button type="button" key={name} aria-pressed={inspection===(i===1)}
         onClick={()=>setInspection(i===1)}
@@ -433,5 +434,5 @@ export default function NewHoldingSettings({plans,saveDraft}:{
       {imageCapture&&<div hidden data-settings-image-include="">{view.plans.filter(p=>p.id!==active?.id&&!p.router).map(p=><div key={p.id}><h3>持仓监测 · {planName(p)}</h3>{isLegacyQualityPlan(p)?<FishQualityMonitorSettingsView plan={p} holdingOnly showSize={inspection}/>:<HoldingMonitorEditor firstEntry={firstEntry(p)} ready={false} plan={p} displayName={planName(p)} draft={forPlan(p)} setDraft={()=>{}} save={()=>{}} error="" allDirty={false} count={view.plans.length} hideSave/>}</div>)}</div>}
     </>;
   }}/>
-  </Inspection.Provider>;
+  </Inspection.Provider></InvestigationEnabled.Provider>;
 }

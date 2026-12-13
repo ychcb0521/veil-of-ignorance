@@ -1,3 +1,4 @@
+import { InvestigationEnabled } from './InvestigationEnabled';
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
@@ -38,7 +39,7 @@ export async function saveCaptureExclusions(owner: string | null, rules: Capture
 
 export function CaptureExclusionFields(props: Omit<Parameters<typeof FishIndicatorEntryVetoFields>[0], 'definitions'>) {
   const definitions = useFeatureDefinitions();
-  return <FishIndicatorEntryVetoFields {...props} definitions={definitions}/>;
+  return <InvestigationEnabled.Provider value={true}><FishIndicatorEntryVetoFields {...props} definitions={definitions}/></InvestigationEnabled.Provider>;
 }
 
 export function FishCaptureExclusions({ owner, visible, locked, draft, onDraft }: {
