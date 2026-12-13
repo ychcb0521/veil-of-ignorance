@@ -12,6 +12,10 @@ const captured=vi.hoisted(()=>({sheets:[] as XlsxSheet[]}));
 vi.mock('@/lib/fish/qualityTableExport',async original=>({...await original<typeof import('@/lib/fish/qualityTableExport')>(),downloadQualityTableSheet:(sheet:XlsxSheet)=>{captured.sheets.push(sheet);return 'test.xlsx';}}));
 const T=Date.UTC(2026,10,8),noop=vi.fn();
 afterEach(()=>{cleanup();localStorage.clear();sessionStorage.clear();captured.sheets=[];vi.clearAllMocks();});
+function openBuyFilters(){
+ const group=within(screen.getByTestId('quality-filter-controls'));
+ fireEvent.click(group.getByRole('button',{name:'买前过滤',expanded:false}));
+}
 function fixture():FishQualityState{
  const filter=makeQualityBuyFilter('state:state','>',.7),round={id:'r',startedAt:T,updatedAt:T,filters:[filter],state:'complete' as const,hours:1};
  const library:PreEntryLibrary={version:1,rounds:[round],records:[0,1].map(i=>({id:'record'+i,roundId:'r',status:'matched',matchedAt:T+(i+1)*60000,startTime:T,cursor:T+(i+1)*60000,updatedAt:T+(i+1)*60000,readings:[{key:filter.id,value:.8+i/10}],detail:'首次全部满足',sample:{id:'s'+i,source:{id:'s'+i,symbol:'TEST'+i+'USDT',timeMs:T,timeLabel:'',fallbackZone:''},enteredAt:T,basis:'signal',importedAt:T,groups:[]}}))};
@@ -22,7 +26,7 @@ function fixture():FishQualityState{
  return {study,ready:true,running:false,progress:null,filterRunning:false,filterProgress:null,filterError:'',warning:'',error:'',start:noop,restart:noop,cancel:noop,startFilter:noop,cancelFilter:noop,setRule:noop,setCombo:noop,setObserveHours:noop,selectSell:noop,setSelectedRows:noop,setPriority:noop,setScope:noop,setFilters:noop,setHoldingVetoes:noop,setSellPlans:noop,clearFilterResults:vi.fn(),clearScreeningResults:vi.fn(),preEntry:{library,ready:true,running:false,error:'',progress:null,start:noop,restart:noop,resume:noop,pause:noop,retry:noop,configure:noop,useSavedSettings:noop,importLibrary:vi.fn(),clearTableResults:vi.fn()}};
 }
 it('duplicates the existing quiet icons on the two module rows and toggles only the matching table group',()=>{
- const state=fixture();render(<FishQuality state={state}/>);
+ const state=fixture();render(<FishQuality state={state}/>);openBuyFilters();
  const fixed=within(screen.getByTestId('quality-static-controls')),dynamic=within(screen.getByTestId('quality-dynamic-controls'));
  const staticEye=fixed.getByRole('button',{name:'隐藏组合表中的静态过滤结果'}),dynamicEye=dynamic.getByRole('button',{name:'隐藏组合表中的动态筛选结果'});
  expect(staticEye.className).toBe(dynamicEye.className);expect(fixed.getByRole('button',{name:'清除组合表中的静态过滤结果'}).className).toBe(dynamic.getByRole('button',{name:'清除组合表中的动态筛选结果'}).className);
@@ -39,7 +43,7 @@ it('keeps all table headers/body/column widths aligned and sorts the saved first
 it('confirms each erase separately and clears only the matching working-table results',async()=>{
  const initial=fixture(),original=structuredClone(initial.preEntry!.library),holding=structuredClone(initial.study.results),clearDynamic=vi.fn(),clearStatic=vi.fn();
  function Harness(){const [state,setState]=useState(initial);return <FishQuality state={{...state,clearFilterResults:()=>{clearStatic();setState(s=>({...s,study:{...s.study,filterReadings:[]}}));},clearScreeningResults:async()=>{clearDynamic();setState(s=>({...s,preEntry:{...s.preEntry!,library:{...s.preEntry!.library,records:s.preEntry!.library.records.map(r=>({...r,tableClearedAt:T+9999999}))}},study:{...s.study,screeningResults:[]}}));return true;}}}/>;}
- render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'清除组合表中的动态筛选结果'}));expect(clearDynamic).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'确认清除'}));await waitFor(()=>expect(screen.getAllByTestId('quality-screening-result').every(cell=>cell.textContent==='—')).toBe(true));
+ render(<Harness/>);openBuyFilters();fireEvent.click(screen.getByRole('button',{name:'清除组合表中的动态筛选结果'}));expect(clearDynamic).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'确认清除'}));await waitFor(()=>expect(screen.getAllByTestId('quality-screening-result').every(cell=>cell.textContent==='—')).toBe(true));
  expect(clearStatic).not.toHaveBeenCalled();expect(screen.getAllByTestId('quality-filter-cell')).toHaveLength(2);expect(initial.preEntry!.library).toEqual(original);expect(initial.study.results).toEqual(holding);
  fireEvent.click(screen.getByRole('button',{name:'清除组合表中的静态过滤结果'}));fireEvent.click(screen.getByRole('button',{name:'确认清除'}));await waitFor(()=>expect(clearStatic).toHaveBeenCalledOnce());expect(clearDynamic).toHaveBeenCalledOnce();expect(screen.queryByTestId('quality-filter-cell')).toBeNull();expect(screen.getAllByTestId('quality-sell-relative-gain')).toHaveLength(4);
 });
@@ -54,6 +58,7 @@ it('exports only the visible groups and completes a requested export if the boar
  expect(shown.columns.map(c=>c.header)).toEqual(expect.arrayContaining(['筛选方案','筛选结果','首次满足时间']));
  expect(shown.rows).toHaveLength(2);
  fireEvent.click(toggle);
+ openBuyFilters();
  fireEvent.click(screen.getByRole('button',{name:'隐藏组合表中的动态筛选结果'}));
  fireEvent.click(exportButton());await waitFor(()=>expect(captured.sheets).toHaveLength(2));
  const hidden=captured.sheets[1];
@@ -61,7 +66,7 @@ it('exports only the visible groups and completes a requested export if the boar
  expect(hidden.headerRows![0].map(c=>c.text)).toContain('静态过滤');
 });
 it('retains the confirmation and current results when clearing cannot be saved',async()=>{
- const state=fixture();state.clearScreeningResults=vi.fn().mockResolvedValue(false);render(<FishQuality state={state}/>);fireEvent.click(screen.getByRole('button',{name:'清除组合表中的动态筛选结果'}));fireEvent.click(screen.getByRole('button',{name:'确认清除'}));await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('清除未保存'));expect(screen.getAllByTestId('quality-screening-result').every(cell=>cell.textContent==='已入选')).toBe(true);
+ const state=fixture();state.clearScreeningResults=vi.fn().mockResolvedValue(false);render(<FishQuality state={state}/>);openBuyFilters();fireEvent.click(screen.getByRole('button',{name:'清除组合表中的动态筛选结果'}));fireEvent.click(screen.getByRole('button',{name:'确认清除'}));await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('清除未保存'));expect(screen.getAllByTestId('quality-screening-result').every(cell=>cell.textContent==='已入选')).toBe(true);
 });
 
 it('refreshes an older selected screening directory to the started round immediately and keeps it live through completion',async()=>{
@@ -71,7 +76,7 @@ it('refreshes an older selected screening directory to the started round immedia
  const records=qualityDisplayRows(initial.study).map((sample,i)=>({id:'working-'+i,roundId:round.id,planId:'current-plan',sample:structuredClone(sample),status:'queued' as const,startTime:sample.enteredAt!,cursor:sample.enteredAt!,readings:[],updatedAt:T+180000}));
  let update!:(status:'scanning'|'complete')=>void;
  function Harness(){const [state,setState]=useState(initial);update=status=>setState(s=>({...s,preEntry:{...s.preEntry!,running:status!=='complete',library:{...s.preEntry!.library,rounds:[...history.rounds,{...round,state:status==='complete'?'complete':'running'}],records:[...history.records,...records.map((r,i)=>({...r,status:status==='complete'?(i?'unmatched' as const:'matched' as const):(i?'queued' as const:'scanning' as const),matchedAt:status==='complete'&&!i?T+300000:undefined,updatedAt:T+300000}))]}}}));return <FishQuality state={{...state,preEntry:{...state.preEntry!,start:async()=>setState(s=>({...s,preEntry:{...s.preEntry!,running:true,library:{...s.preEntry!.library,rounds:[...history.rounds,round],records:[...history.records,...records]}}}))}}}/>;}
- render(<Harness/>);expect(screen.getAllByTestId('quality-screening-result').every(c=>c.textContent==='已入选')).toBe(true);const shownHoldings=screen.getAllByTestId('quality-sell-relative-gain').map(c=>c.textContent);
+ render(<Harness/>);openBuyFilters();expect(screen.getAllByTestId('quality-screening-result').every(c=>c.textContent==='已入选')).toBe(true);const shownHoldings=screen.getAllByTestId('quality-sell-relative-gain').map(c=>c.textContent);
  fireEvent.click(screen.getByRole('button',{name:'开始筛选'}));await waitFor(()=>expect(screen.getAllByTestId('quality-screening-result').every(c=>c.textContent==='待筛选')).toBe(true));
  fireEvent.click(screen.getByRole('button',{name:'导出已选组合表数据'}));await waitFor(()=>expect(captured.sheets).toHaveLength(1));
  const exported=captured.sheets[0],statusColumn=exported.columns.findIndex(c=>c.header==='筛选结果'),timeColumn=exported.columns.findIndex(c=>c.header==='首次满足时间');
