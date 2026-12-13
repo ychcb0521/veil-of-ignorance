@@ -1,3 +1,7 @@
+import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
+import { beijingTemplateDay, nextQualityPlanName } from '@/lib/fish/qualityTemplateNames';
+import type { QualityPlanTemplate } from '@/lib/fish/qualityPlanTemplates';
+import { freezeSavedPlans, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { BackgroundInvestigation } from './BackgroundInvestigation';
 import {createContext,useContext,type ReactNode,type ComponentProps} from 'react';
@@ -75,9 +79,9 @@ function PlanFields({renderHolding,...props}:ComponentProps<typeof FishQualitySe
     <div ref={setSlot}/>
   </>;
 }
-function HoldingMonitorEditor({ firstEntry, ready, plan, draft, setDraft, save, error, allDirty, count, displayName=plan.label, hideSave = false }: {
-  firstEntry?: ReactNode; ready: boolean; plan: QualityGroup; draft: MonitorDraft; setDraft: (draft: MonitorDraft) => void;
-  save: () => void; error: string; allDirty: boolean; count: number; displayName?:string; hideSave?: boolean;
+function HoldingMonitorEditor({ firstEntry, plan, draft, setDraft, displayName }: {
+  firstEntry?: ReactNode; plan: QualityGroup; draft: MonitorDraft; setDraft: (draft: MonitorDraft) => void;
+  displayName?:string;
 }) {
   const inspection=useContext(Inspection);
   const inspectionRound=useState(0);
@@ -91,7 +95,7 @@ function HoldingMonitorEditor({ firstEntry, ready, plan, draft, setDraft, save, 
   const line='flex min-h-9 items-center gap-1.5 border-t border-border/50 py-1';
   const setting='grid min-w-0 flex-1 grid-cols-[7rem_minmax(0,1fr)] items-center gap-2 text-xs font-medium';
   return <div className="space-y-3" data-testid="quality-monitor-editor" data-plan-id={plan.id}>
-    {hideSave && <p className="text-xs font-medium">当前方案 · {displayName}</p>}
+    {displayName && <p className="text-xs font-medium">当前方案 · {displayName}</p>}
     {inspection ? (
     <NewAdditionSections inspection inspectionRound={inspectionRound} firstEntry={firstEntry} positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>
     ) : <>
@@ -190,8 +194,6 @@ function HoldingMonitorEditor({ firstEntry, ready, plan, draft, setDraft, save, 
         mirrorEnabled={draft.mirror.enabled}/>
     </section>
     </>}
-    {!hideSave && <div className="sticky bottom-0 -mx-4 flex flex-wrap justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5"><SettingsImageButton/><button type="button" disabled={!ready} onClick={save} className="h-7 rounded-md bg-primary px-2.5 text-[11px] text-primary-foreground disabled:opacity-40">{allDirty ? `保存全部 ${count} 套新版草稿` : `保存新版草稿到「${displayName}」`}</button></div>}
-    {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
   </div>;
 }
 /** Editing one section must not rebuild the frozen formulas/settings in the other sections. */
@@ -322,24 +324,105 @@ function EditableQualityRouter({ plan, ready, controller, onDirtyChange, firstEn
         <PlanFields plans={branchPlans[key]} ready={ready} embedded onSave={() => {}} extraDirty={monitorDirty}
           onDirtyChange={branchDirtyCallbacks[key]}
           prepare={plans => monitorDirty ? plans.map(p => ({ ...p, ...parseChangedMonitorDraft(original, drafts[key], definitions) })) : plans}
-          renderHolding={view => { views.current[key] = view; return <HoldingMonitorEditor firstEntry={firstEntry} ready={ready} plan={view.plans[0]} displayName={view.displayName(view.plans[0])} draft={drafts[key]}
-            setDraft={draft => setDrafts(old => ({ ...old, [key]: draft }))} save={() => {}} error="" allDirty={false} count={1} hideSave/>; }}/>
+          renderHolding={view => { views.current[key] = view; return <HoldingMonitorEditor firstEntry={firstEntry} plan={view.plans[0]} displayName={view.displayName(view.plans[0])} draft={drafts[key]}
+            setDraft={draft => setDrafts(old => ({ ...old, [key]: draft }))}/>; }}/>
       </div>;
     })}
   </section>;
 }
 
 /** The tab list and algorithm cards are projections of the same draft IDs and order. */
-/** 新版入口只接收方案快照和草稿写入函数。改动共用控件时先在新版下独立实现。 */
-export default function NewHoldingSettings({plans,saveDraft}:{
+type SaveTemplate = (plan: QualityGroup, name: string) => Promise<QualityPlanTemplate>;
+
+function HoldingSaveActions({active, view, plans, saveTemplate, account, draftSaved, allDirty, receipt, setReceipt}: {
+  active:QualityGroup; view:SellPlansDraftView; plans:QualityGroup[]; saveTemplate?:SaveTemplate;
+  account?:string; draftSaved?:boolean; allDirty:boolean;
+  receipt?:QualityPlanTemplate; setReceipt:(template?:QualityPlanTemplate)=>void;
+}) {
+  const names = useQualityTemplateNames();
+  const [name, setName] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const saving = useRef(false);
+  const editing = name !== null;
+  const open = () => {
+    const now = Date.now();
+    const reserved = names?.numberedCount('monitor', beijingTemplateDay(now)!);
+    view.clearError?.();
+    setName(nextQualityPlanName('monitor', view.plans.map(p => p.label), reserved, now));
+    setReceipt(undefined);
+    setError('');
+  };
+  const submit = async () => {
+    if (saving.current || !saveTemplate || name === null) return;
+    if (!name.trim()) { setError('请填写模板名称'); return; }
+    saving.current = true;
+    setPending(true);
+    setError('');
+    try {
+      // 比对未编辑的来源，只冻结这次明确另存的副本。不能按方案编号回查旧版设置。
+      const source = plans.find(p => p.id === active.id);
+      if (source && planVersionChanges(source).length) throw Error('来源方案的冻结版本不兼容，已保留原内容，不能存为模板。');
+      const [plan] = view.build(undefined, active.id);
+      if (!plan || plan.id !== active.id) throw Error('所选方案已变更，请重新选择后保存模板');
+      const [snapshot] = freezeSavedPlans(plans, [plan]);
+      const saved = await saveTemplate(snapshot, name.trim());
+      setReceipt(saved);
+      setName(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '模板未保存，请重试。当前输入已保留。');
+    } finally {
+      saving.current = false;
+      setPending(false);
+    }
+  };
+  const button = 'min-h-7 rounded-md px-2.5 py-1 text-[11px] disabled:opacity-40';
+  const primary = button + ' bg-primary text-primary-foreground';
+  const draftLabel = isLegacyQualityPlan(active) ? `保存全部 ${view.plans.length} 套方案` : active.router
+    ? '保存新版草稿' : allDirty ? `保存全部 ${view.plans.length} 套新版草稿` : `保存新版草稿到「${view.displayName(active)}」`;
+  const problem = editing ? error : view.error;
+  const alias = receipt && names?.names.get(receipt.id)?.name;
+  return <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5 text-[11px]" data-settings-image-skip="">
+    {problem && <p role="alert" className="w-full break-words text-destructive">{problem}</p>}
+    {editing ? <>
+      <label className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="shrink-0">模板名称</span>
+        <input autoFocus aria-label="模板名称" className={field+' w-full'} value={name} disabled={pending}
+          onChange={e => { setName(e.target.value); setError(''); }}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
+          }}/>
+      </label>
+      <button type="button" className={button} disabled={pending} onClick={() => setName(null)}>取消</button>
+      <button type="button" className={primary} disabled={pending} onClick={() => void submit()}>{pending ? '正在保存…' : '保存模板'}</button>
+    </> : <>
+      {receipt && !problem ? <p role="status" className="w-full break-words text-primary">
+        「{receipt.name}」已保存到本机模板库{alias && alias !== receipt.name ? `（编号 ${alias}）` : ''}。{account && '已提交账号同步。'}买后设置未切换。
+      </p> : draftSaved && !problem && <p role="status" className="mr-auto text-primary">新版草稿已保存到本机</p>}
+      <SettingsImageButton/>
+      <button type="button" className={button+' border border-primary/30 text-primary'} onClick={() => {
+        setReceipt(undefined);
+        view.save();
+      }}>{draftLabel}</button>
+      {saveTemplate && <button type="button" className={primary} onClick={open}>另存为模板</button>}
+    </>}
+  </div>;
+}
+
+export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account,draftSaved}:{
   plans: QualityGroup[];
   saveDraft:(plans:QualityGroup[])=>void;
+  saveTemplate?: SaveTemplate;
+  account?:string;
+  draftSaved?:boolean;
 }) {
   const imageCapture=useSettingsImageCapture();
   const definitions=useFeatureDefinitions();
   const [activeId,onSelect]=useState<string|null>(null);
+  const [receipt, setReceipt] = useState<QualityPlanTemplate>();
   const [visitedPlans,setVisitedPlans]=useState<ReadonlySet<string>>(()=>new Set());
   const choosePlan=(id:string)=>{
+    setReceipt(undefined);
     setVisitedPlans(previous=>new Set([...previous,id,activeId??plans[0]?.id].filter((value):value is string=>!!value)));
     onSelect(id);
   };
@@ -396,11 +479,14 @@ export default function NewHoldingSettings({plans,saveDraft}:{
         className="border-b-2 border-transparent px-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary">{name}</button>)}
     </div>
     {inspection && <BackgroundInvestigation/>}
+  <div className="contents" onChangeCapture={() => setReceipt(undefined)}>
   <PlanFields plans={plans} ready onSave={next=>{
+    setReceipt(undefined);
     saveDraft(next);
     setEntryDrafts({});
     setPositions({});
   }} onSelectPlan={choosePlan} onCopyPlan={(source,copy)=>{
+    if (planVersionChanges(source).length) throw Error('来源方案的冻结版本不兼容，已保留原内容。');
     if(entryDrafts[source.id])setEntryDrafts(current=>({...current,[copy.id]:structuredClone(entryDrafts[source.id])}));
     const position = positions[source.id];
     if (position) setPositions(current => ({ ...current, [copy.id]: { ...position } }));
@@ -428,18 +514,16 @@ export default function NewHoldingSettings({plans,saveDraft}:{
       {active&&isLegacyQualityPlan(active)?<div className="space-y-3" data-testid="quality-monitor-legacy" data-plan-id={active.id}>
         <p className="text-xs font-medium">持仓监测 · {planName(active)}</p>
         {inspection ? <p className="text-xs">此历史方案只读，请在消防通道转为可编辑副本。</p> : <FishQualityMonitorSettingsView plan={active} holdingOnly showSize={false}/>}
-        <div className="sticky bottom-0 -mx-4 flex flex-wrap justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5"><SettingsImageButton/><button type="button" onClick={()=>view.save()} className="h-7 rounded-md bg-primary px-2.5 text-[11px] text-primary-foreground disabled:opacity-40">{`保存全部 ${view.plans.length} 套方案`}</button></div>
-        {view.error&&<p role="alert" className="text-[11px] text-destructive">{view.error}</p>}
-      </div>:active?.router?<div className="contents" data-testid="quality-monitor-router-settings">
-        <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5">
-          {view.error&&<p role="alert" className="w-full text-[11px] text-destructive">{view.error}</p>}
-          <SettingsImageButton/>
-          <button type="button" onClick={()=>view.save()} className="h-7 rounded-md border border-primary/30 px-2.5 text-[11px] text-primary disabled:opacity-40">保存新版草稿</button>
-        </div>
-      </div>:active?<HoldingMonitorEditor firstEntry={firstEntry(active)} key={active.id} ready plan={active} displayName={planName(active)} draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}
-        allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))} count={view.plans.length} error={view.error} save={()=>view.save()}/>:<p className="pb-3 text-[11px] text-muted-foreground">请在消防通道新增方案，再设置条件。<SettingsImageButton className="ml-2"/></p>}
-      {imageCapture&&<div hidden data-settings-image-include="">{view.plans.filter(p=>p.id!==active?.id&&!p.router).map(p=><div key={p.id}><h3>持仓监测 · {planName(p)}</h3>{isLegacyQualityPlan(p)?<FishQualityMonitorSettingsView plan={p} holdingOnly showSize={inspection}/>:<HoldingMonitorEditor firstEntry={firstEntry(p)} ready={false} plan={p} displayName={planName(p)} draft={forPlan(p)} setDraft={()=>{}} save={()=>{}} error="" allDirty={false} count={view.plans.length} hideSave/>}</div>)}</div>}
+      </div>:active && !active.router ? <HoldingMonitorEditor firstEntry={firstEntry(active)} key={active.id} plan={active}
+        draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}/>:null}
+      {active ? <div className="contents" data-testid={active.router ? 'quality-monitor-router-settings' : undefined}>
+        <HoldingSaveActions key={active.id} view={view} active={active} plans={plans} account={account}
+          allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))}
+          saveTemplate={saveTemplate} draftSaved={draftSaved} receipt={receipt} setReceipt={setReceipt}/>
+      </div> : <p className="pb-3 text-[11px] text-muted-foreground">请在消防通道新增方案，再设置条件。<SettingsImageButton className="ml-2"/></p>}
+      {imageCapture&&<div hidden data-settings-image-include="">{view.plans.filter(p=>p.id!==active?.id&&!p.router).map(p=><div key={p.id}><h3>持仓监测 · {planName(p)}</h3>{isLegacyQualityPlan(p)?<FishQualityMonitorSettingsView plan={p} holdingOnly showSize={inspection}/>:<HoldingMonitorEditor firstEntry={firstEntry(p)} plan={p} displayName={planName(p)} draft={forPlan(p)} setDraft={()=>{}}/>}</div>)}</div>}
     </>;
   }}/>
+  </div>
   </Inspection.Provider></InvestigationEnabled.Provider>;
 }

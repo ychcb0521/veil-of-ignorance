@@ -58,7 +58,7 @@ const draftOf = (plan: QualityGroup): Draft => ({ id: plan.id, original: plan, l
   afterTime: plan.combo && additionMetricTime(plan.combo.after.snapshot),
   afterDirection: plan.combo?.after.rule.direction ?? '<', afterThreshold: plan.combo ? String(plan.combo.after.rule.threshold) : '', switchPct: String(plan.combo?.switchPct ?? 5.1) });
 
-export interface SellPlansDraftView { plans: QualityGroup[]; displayName: (plan:QualityGroup)=>string; dirty: boolean; algorithmsDirty: boolean; error: string; build: (after?: (plans: QualityGroup[]) => QualityGroup[]) => QualityGroup[]; save: (after?: (plans: QualityGroup[]) => QualityGroup[]) => boolean }
+export interface SellPlansDraftView { plans: QualityGroup[]; displayName: (plan:QualityGroup)=>string; dirty: boolean; algorithmsDirty: boolean; error: string; clearError?: () => void; build: (after?: (plans: QualityGroup[]) => QualityGroup[], onlyId?:string) => QualityGroup[]; save: (after?: (plans: QualityGroup[]) => QualityGroup[]) => boolean }
 /** 【用户要求】2026-11-02 模板：方案卡片「存为模板」、顶部「从模板新建」；模板保存的是已保存的整套设置。 */
 export interface PlanTemplateActions { owner?:string;restore?:(t:QualityPlanTemplate)=>void | Promise<void>; templates: readonly (QualityPlanTemplate & { plan: QualityGroup })[]; save: (planId: string, name: string) => void; remove: (id: string) => void;
   /** 【用户要求】2026-12-12 复制为正式模板（只在持仓监测模板库提供）。 */
@@ -226,10 +226,12 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
       onSelectPlan?.(copyBase.id);
     } catch(cause) { setError(cause instanceof Error?cause.message:'从模板新建失败'); }
   };
-  const build = (after?: (plans: QualityGroup[]) => QualityGroup[]) => {
+  const build = (after?: (plans: QualityGroup[]) => QualityGroup[], onlyId?:string) => {
+      // 另存单个模板时，旁边未填完的草稿不参与校验或写入。
+      const selected = onlyId === undefined ? drafts : drafts.filter(d => d.id === onlyId);
       const currentIds=new Set(plans.map(p=>p.id));
-      if(drafts.some(d=>draftPlanIds.current.has(d.id)&&!currentIds.has(d.id)))throw Error('有方案已被另一页面或设备删除；当前修改保留，请移除该方案或复制为新方案后再保存');
-      const next = drafts.map(d => {
+      if(selected.some(d=>draftPlanIds.current.has(d.id)&&!currentIds.has(d.id)))throw Error('有方案已被另一页面或设备删除；当前修改保留，请移除该方案或复制为新方案后再保存');
+      const next = selected.map(d => {
         const base = baseOf(d);
         if(base?.router)return {...base,id:d.id,label:labelOf(d,base)};
         // 旧引擎方案只改名称，其余原样保存
@@ -276,7 +278,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
         return plan;
       });
       // A newly hydrated plan was never a deletion decision in this open form.
-      next.push(...plans.filter(p=>!draftPlanIds.current.has(p.id)&&!next.some(n=>n.id===p.id)).map(p=>structuredClone(p)));
+      if (onlyId === undefined) next.push(...plans.filter(p=>!draftPlanIds.current.has(p.id)&&!next.some(n=>n.id===p.id)).map(p=>structuredClone(p)));
       const withAdvantage = next.map(p=>withQualityAdvantageOptions(p,drafts.find(d=>d.id===p.id)?.advantageOptions));
       const prepared = (prepare ? prepare(withAdvantage) : withAdvantage).map(p=>withQualityAdvantageOptions(p,drafts.find(d=>d.id===p.id)?.advantageOptions));
       const saved=after?after(prepared):prepared;
@@ -429,5 +431,5 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     {!readOnly && !embedded && <div className="flex flex-wrap items-center gap-2"><button type="button" disabled={!ready || !(dirty || extraDirty)} onClick={() => apply()} className="h-7 rounded-md border border-primary/30 bg-primary/10 px-2.5 text-[11px] text-primary disabled:opacity-40">{renderHolding ? '保存全部方案' : `保存${action}算法`}</button>
       <span className="text-[10px] text-muted-foreground">{purpose === 'entry' ? '每套筛选方案须填写门槛；确认条件可选，启用后须与筛选算法同时满足。' : '未填普通门槛时，可单独使用该方案的加仓、镜像平衡减仓或持仓否决。'}</span></div>}
     {error && !renderHolding && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
-  </section></fieldset>{renderHolding?.({ plans: preview, displayName, dirty: dirty || extraDirty, algorithmsDirty: dirty, error, build, save: apply })}</>;
+  </section></fieldset>{renderHolding?.({ plans: preview, displayName, dirty: dirty || extraDirty, algorithmsDirty: dirty, error, clearError: () => setError(''), build, save: apply })}</>;
 }

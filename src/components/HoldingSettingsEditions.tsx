@@ -19,8 +19,8 @@ class DraftBoundary extends Component<{children: ReactNode}, {failed: boolean}> 
 }
 
 type DefaultTemplate = {id: string; name: string; plan: QualityGroup};
-function LocalDraft({storageKey, source, template}: {
-  storageKey: string; source: readonly QualityGroup[]; template?: DefaultTemplate;
+function LocalDraft({storageKey, source, template, state}: {
+  storageKey: string; source: readonly QualityGroup[]; template?: DefaultTemplate; state: Props['state'];
 }) {
   const [initial] = useState(() => {
     const raw = localStorage.getItem(storageKey);
@@ -39,14 +39,14 @@ function LocalDraft({storageKey, source, template}: {
 
   function saveDraft(next: QualityGroup[]) {
     // Only freeze the edited copy. Never bless an incompatible source or re-save a template.
-    if (template && plans.some(plan => planVersionChanges(plan).length))
+    if (plans.some(plan => planVersionChanges(plan).length))
       throw Error('草稿的执行版本不兼容，已保留原内容');
-    const updated = template ? freezeSavedPlans(plans, next) : next;
+    const updated = freezeSavedPlans(plans, next);
     const raw = JSON.stringify({schema: 1, plans: updated});
     if (localStorage.getItem(storageKey) !== revision.current)
       throw Error('其他页面已更新新版草稿。请重新打开设置后再编辑。');
     try { localStorage.setItem(storageKey, raw); }
-    catch { throw Error('新版草稿未保存，请检查浏览器存储空间。'); }
+    catch { throw Error('新版草稿未保存，请检查浏览器存储空间。当前输入已保留，可尝试另存为模板。'); }
     revision.current = raw;
     setPlans(updated);
     setSaved(true);
@@ -54,11 +54,12 @@ function LocalDraft({storageKey, source, template}: {
 
   return <div onChangeCapture={() => setSaved(false)}>
     <p className="mb-3 rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-      {template ? <>默认模板 · <strong>{template.name}</strong>。可修改并在本机保存副本，模板与即时交易买后设置保持不变。</>
-        : '新版草稿仅保存在本机，首次打开复制旧版已保存的方案。不会更改旧版、模板或正在运行的监测。'}
+      {template ? <>默认模板 · <strong>{template.name}</strong>。新版草稿仅保存在本机。</>
+        : '新版草稿仅保存在本机，首次打开复制旧版已保存的方案。'}
+      另存为模板会将当前方案加入模板库，保留原模板和即时交易买后设置。
     </p>
-    {saved && <p role="status" className="mb-2 text-xs text-primary">新版草稿已保存到本机</p>}
-    <NewHoldingSettings plans={plans} saveDraft={saveDraft}/>
+    <NewHoldingSettings plans={plans} saveDraft={saveDraft} draftSaved={saved}
+      saveTemplate={state.saveHoldingTemplate} account={state.account}/>
   </div>;
 }
 
@@ -83,13 +84,13 @@ function DraftWorkspace({state, storageKey}: {state: Props['state']; storageKey:
     }}>{previous ? '返回默认模板草稿' : '查看原新版草稿'}</button>}
     {template && <div hidden={showPrevious} key={template.id}>
       <DraftBoundary>
-        <LocalDraft storageKey={storageKey + ':template:' + template.id} source={[]} template={template}/>
+        <LocalDraft state={state} storageKey={storageKey + ':template:' + template.id} source={[]} template={template}/>
       </DraftBoundary>
     </div>}
     {(showPrevious || visitedPrevious) && <div key="previous" hidden={!showPrevious}
       onChangeCapture={() => { setPrevious(true); setVisitedPrevious(true); }}>
       <DraftBoundary>
-        <LocalDraft storageKey={storageKey} source={study.sellPlans ?? []}/>
+        <LocalDraft state={state} storageKey={storageKey} source={study.sellPlans ?? []}/>
       </DraftBoundary>
     </div>}
   </>;

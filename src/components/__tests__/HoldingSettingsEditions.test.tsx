@@ -1,7 +1,9 @@
 import {afterEach, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {HoldingSettingsEditions} from '../HoldingSettingsEditions';
-import {newQualityStudy} from '@/lib/fish/quality';
+import {newQualityStudy, type QualityGroup} from '@/lib/fish/quality';
+import {saveQualityPlanTemplate, type QualityPlanTemplate} from '@/lib/fish/qualityPlanTemplates';
+import {instantMonitorTemplateIssue} from '@/lib/fish/instantMonitorSettings';
 import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
 import {defaultAdditionContinuation} from '@/lib/fish/qualityAdditionContinuation';
 import {planVersionChanges,freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
@@ -115,4 +117,105 @@ it('uses the selected default while the catalog is loading and respects a later 
   view.rerender(<HoldingSettingsEditions {...props} state={{...state,templateCatalog:[tombstone]}}/>);
   expect(screen.queryByText('长趋势组合',{selector:'strong'})).toBeNull();
   expect(threshold().value).toBe('3');
+},30000);
+
+it('saves pending edits from both channels once as a separate template without changing the draft, default or selection', async()=>{
+  const {plan,state,props}=setup();
+  const seeded = freezeQualityPlan({...plan, label:'监测_A',
+    mirrorTakeProfit:{enabled:true,gainPct:2,sellPct:30,liveSizing:'mirror-live-fee-breakeven-v1'},
+    addition:{enabled:true,source:'detector',stricterPct:10,quantityMode:'calculator',maxRounds:2,
+      continuation:defaultAdditionContinuation()}});
+  const source={id:'long',plan:seeded,name:seeded.label,savedAt:1,updatedAt:1,newHoldingDefault:true as const};
+  state.templateCatalog=[source];
+  state.instantMonitor={settings:{templateId:source.id,version:'instant-template-monitor-v1',plan:seeded,name:source.name},
+    save:vi.fn(),pendingCloud:false,restoreStatus:'ready'};
+  const original=JSON.stringify(source);
+  let accept!:(template:QualityPlanTemplate)=>void;
+  const save=vi.fn((_plan:QualityGroup,_name:string)=>new Promise<QualityPlanTemplate>(resolve=>{accept=resolve;}));
+  state.saveHoldingTemplate=save;
+  render(<HoldingSettingsEditions {...props}/>);
+  click('新版');
+  await screen.findByText('另存为模板',{selector:'button'},{timeout:10000});
+  const sell=screen.getAllByLabelText('镜像平衡减仓卖出百分比').find(el=>!el.closest('[hidden]'))!;
+  fireEvent.change(sell,{target:{value:'63.636364'}});
+  click('安检通道');
+  fireEvent.change(screen.getByLabelText('加仓最低延续收益风险比'),{target:{value:'0.35'}});
+  click('另存为模板');
+  const name = screen.getByLabelText('模板名称');
+  fireEvent.change(name,{target:{value:'  监测_B  '}});
+  fireEvent.keyDown(name,{key:'Enter'});
+  fireEvent.keyDown(name,{key:'Enter'});
+  expect(save,screen.queryAllByRole('alert').map(el=>el.textContent).join()).toHaveBeenCalledOnce();
+  expect(screen.getByText('正在保存…',{selector:'button'})).toBeDisabled();
+  const [copy,title]=save.mock.calls[0];
+  expect(title).toBe('监测_B');
+  expect(copy.mirrorTakeProfit).toEqual({...seeded.mirrorTakeProfit,sellPct:63.636364});
+  expect(copy.addition?.continuation).toEqual({...seeded.addition!.continuation,minRR:.35});
+  expect(planVersionChanges(copy)).toEqual([]);
+  const saved=saveQualityPlanTemplate({...state.study,planTemplates:[source]}, copy, title).planTemplates!.at(-1)!;
+  expect(saved.id).not.toBe(source.id);
+  expect(instantMonitorTemplateIssue({...saved,plan:saved.plan!})).toBeUndefined();
+  accept(saved);
+  expect(await screen.findByText(/监测_B.*已保存到本机模板库/)).toHaveTextContent('已提交账号同步');
+  expect(JSON.stringify(source)).toBe(original);
+  expect(state.instantMonitor.save).not.toHaveBeenCalled();
+  expect(state.setSellPlans).not.toHaveBeenCalled();
+  expect(state.savePlanTemplate).not.toHaveBeenCalled();
+  expect(Object.keys(localStorage).some(key=>key.startsWith('veil:holding:new:'))).toBe(false);
+},60000);
+
+it('reports quota failures at the action, preserves inputs and retries via the independent template path',async()=>{
+  const {state,props}=setup();
+  const save=vi.fn(async(plan:QualityGroup,name:string)=>saveQualityPlanTemplate(state.study,plan,name).planTemplates!.at(-1)!);
+  state.saveHoldingTemplate=save.mockRejectedValueOnce(Error('模板写入失败'));
+  render(<HoldingSettingsEditions {...props}/>);
+  click('新版');
+  await screen.findByText('另存为模板',{selector:'button'},{timeout:10000});
+  change('4.75');
+  const local = vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw new DOMException('full','QuotaExceededError');});
+  try {
+    fireEvent.click(screen.getByText(/保存全部 .* 套新版草稿/,{selector:'button'}));
+    expect(screen.getByText(/新版草稿未保存/).closest('.sticky')).not.toBeNull();
+    expect(screen.queryByText('新版草稿已保存到本机')).toBeNull();
+    click('另存为模板');
+    const input=screen.getByLabelText('模板名称');
+    fireEvent.change(input,{target:{value:'  '}});
+    click('保存模板');
+    expect(screen.getByText('请填写模板名称')).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.change(input,{target:{value:'测试重试'}});
+    click('保存模板');
+    expect(await screen.findByText('模板写入失败')).toBeInTheDocument();
+    expect(input).toHaveValue('测试重试');
+    expect(threshold()).toHaveValue(4.75);
+    click('保存模板');
+    expect(await screen.findByText(/测试重试.*已保存到本机模板库/)).toBeInTheDocument();
+    expect(save.mock.calls[1][0].rule?.threshold).toBe(4.75);
+    expect(screen.queryByText(/新版草稿未保存/)).toBeNull();
+    change('4.8');
+    expect(screen.queryByText(/测试重试.*已保存到本机模板库/)).toBeNull();
+    fireEvent.click(screen.getByText('管理卖出方案'));
+    const saveAll=screen.getAllByText('保存全部方案',{selector:'button'}).find(el=>!el.closest('[hidden]'))!;
+    fireEvent.click(saveAll);
+    expect(screen.getByText(/新版草稿未保存/)).toBeVisible();
+    expect(threshold()).toHaveValue(4.8);
+  } finally {local.mockRestore();}
+},60000);
+
+it('rejects stale frozen draft sources before applying edits or writing a template',async()=>{
+  const {state,plan,props}=setup();
+  const stale=structuredClone(plan);
+  stale.frozenVersions![0].version='future-engine';
+  expect(planVersionChanges(stale).length).toBeGreaterThan(0);
+  const key='veil:holding:new:draft:1:"alice"',raw=JSON.stringify({schema:1,plans:[stale]});
+  localStorage.setItem(key,raw);
+  state.saveHoldingTemplate=vi.fn();
+  render(<HoldingSettingsEditions {...props}/>);
+  click('新版');
+  await screen.findByText('另存为模板',{selector:'button'},{timeout:10000});
+  change('4.75');
+  click('另存为模板');click('保存模板');
+  expect(screen.getByText(/来源方案的冻结版本不兼容/)).toBeVisible();
+  expect(state.saveHoldingTemplate).not.toHaveBeenCalled();
+  expect(localStorage.getItem(key)).toBe(raw);
 },30000);

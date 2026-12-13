@@ -905,6 +905,57 @@ it('saves and deletes plan templates without pausing a running monitor', async (
   expect(activeQualityPlanTemplates(h.result.current.study)).toEqual([]); expect(monitoring.signal.aborted).toBe(false);
 });
 
+it('confirms new holding templates only after durable account storage and never replaces an in-use plan',async()=>{
+  const catalog = await import('@/hooks/useQualityPlanCatalog');
+  const {freezeQualityPlan} = await import('@/lib/fish/qualityPlanVersions');
+  const persist=vi.spyOn(catalog,'saveDurableQualityPlanCatalog');
+  try {
+    const h=renderHook(()=>useFishQuality('holding-test', [signal], async()=>{}));
+    await flush();
+    const before=structuredClone(h.result.current.study.sellPlans!);
+    const draft=freezeQualityPlan({...before[0],id:'draft',mirrorTakeProfit:{enabled:true,gainPct:2,sellPct:63.636364}});
+    persist.mockRejectedValueOnce(Error('not durable'));
+    await act(async()=>{await expect(h.result.current.saveHoldingTemplate(draft,'副本')).rejects.toThrow('模板未保存');});
+    expect(h.result.current.templateCatalog.some(t=>t.name==='副本')).toBe(false);
+    const stale=structuredClone(draft);
+    stale.frozenVersions![0].version='future-v1';
+    await act(async()=>{await expect(h.result.current.saveHoldingTemplate(stale,'错误')).rejects.toThrow('算法版本');});
+    expect(persist).toHaveBeenCalledOnce();
+    let finish!:()=>void;
+    persist.mockImplementationOnce((_owner,templates)=>new Promise(resolve=>{finish=()=>resolve([...templates]);}));
+    const save=h.result.current.saveHoldingTemplate(draft,'副本');
+    expect(h.result.current.templateCatalog.some(t=>t.name==='副本')).toBe(false);
+    act(()=>h.result.current.savePlanTemplate(before[0].id,'期间保存'));
+    await act(async()=>{finish();await save;});
+    const created=await save;
+    expect(persist).toHaveBeenLastCalledWith('holding-test',[created]);
+    expect(created.plan).toEqual(draft);
+    expect(h.result.current.templateCatalog).toContainEqual(created);
+    expect(h.result.current.study.planTemplates?.some(t=>t.name==='期间保存')).toBe(true);
+    expect(h.result.current.study.sellPlans).toEqual(before);
+    h.unmount();
+    const reopened=renderHook(()=>useFishQuality('holding-test', [signal], async()=>{}));
+    await flush();
+    expect(reopened.result.current.templateCatalog).toContainEqual(created);
+  } finally {persist.mockRestore();}
+});
+
+it('never publishes pending saves into another account after a switch',async()=>{
+  const catalog=await import('@/hooks/useQualityPlanCatalog');
+  const persist=vi.spyOn(catalog,'saveDurableQualityPlanCatalog');
+  try {
+    const h=renderHook(({owner})=>useFishQuality(owner,[signal],async()=>{}),{initialProps:{owner:'holding-one'}});
+    await flush();
+    let finish!:()=>void;
+    persist.mockImplementationOnce((_owner,templates)=>new Promise(resolve=>{finish=()=>resolve([...templates]);}));
+    const save=h.result.current.saveHoldingTemplate(h.result.current.study.sellPlans![0],'原账号专属');
+    h.rerender({owner:'holding-two'});
+    await flush();
+    await act(async()=>{finish();await expect(save).rejects.toThrow('原账号');});
+    expect(h.result.current.templateCatalog.some(t=>t.name==='原账号专属')).toBe(false);
+  } finally {persist.mockRestore();}
+});
+
 it('saves the exact counterfactual plan to the shared catalog, including when its id is reused', async () => {
   const {freezeQualityPlan} = await import('@/lib/fish/qualityPlanVersions');
   const h = renderHook(() => useFishQuality('a', [signal], async () => {}));
