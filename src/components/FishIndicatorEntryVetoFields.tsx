@@ -1,4 +1,4 @@
-import { pinInitialThreshold, defaultsToPinBelow, PIN_DIFFERENCE_CHOICE, isFullWindowPinChoice, pinThresholdDraft } from '@/lib/fish/backgroundRegistry';
+import { BACKGROUND_ALGORITHMS, pinInitialThreshold, defaultsToPinBelow, PIN_DIFFERENCE_CHOICE, isFullWindowPinChoice, pinThresholdDraft } from '@/lib/fish/backgroundRegistry';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { useContext, useMemo, type ReactNode } from 'react';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
@@ -31,10 +31,11 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
     </select>{help}</div>
     {rows.map((row,i)=>{
       const label='算法否决 '+(i+1),key=qualityFilterChoiceKey(row.base),disabled=!enabled||!row.enabled;
+      const compact = pinPreset === 'occamB' && BACKGROUND_ALGORITHMS.some(item=>item.id===row.base.snapshot.featureId);
       const patch=(change:Partial<IndicatorVetoDraft>)=>onChange(rows.map((v,n)=>n===i?{...v,...change}:v));
-      return <div key={i} className="flex flex-wrap items-center gap-2 rounded border border-border/50 p-2">
+      return <div key={i} className={compact ? "flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 rounded-md border border-border/50 px-2 py-2 text-xs sm:gap-x-2 sm:px-3" : "flex flex-wrap items-center gap-2 rounded border border-border/50 p-2"}>
         <input type="checkbox" aria-label={'启用'+label} checked={row.enabled} disabled={!enabled} onChange={e=>patch({enabled:e.target.checked})}/>
-        <select className={field} aria-label={label+' 指标'} value={key} disabled={disabled} onChange={e=>{
+        <select className={compact ? field+' w-[17rem] max-w-[calc(100%-2rem)]' : field} aria-label={label+' 指标'} value={key} disabled={disabled} onChange={e=>{
           const next=newRow(e.target.value);
           const switchSide=investigation && (defaultsToPinBelow(e.target.value)!==defaultsToPinBelow(key)
             || isFullWindowPinChoice(key) || isFullWindowPinChoice(e.target.value));
@@ -48,13 +49,13 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
         <input className={field+' font-mono text-right'} style={{width:`calc(${Math.max(5,row.threshold.length)}ch + 3rem)`}}
           {...(investigation && key===PIN_DIFFERENCE_CHOICE ? {type:'text'} : {type:'number',step:'any'})}
           aria-label={label+' 阈值'} placeholder="阈值" value={row.threshold} disabled={disabled} onChange={e=>patch({threshold:pinThresholdDraft(key,e.target.value)})}/>
-        {row.base.snapshot.unit}
-        <button type="button" aria-label={'移除'+label} disabled={!enabled} onClick={()=>onChange(rows.filter((_,n)=>n!==i))}>×</button>
-        {investigation && (isFullWindowPinChoice(key) || defaultsToPinBelow(key)) && <span className="basis-full text-xs text-muted-foreground">
+        {compact ? <span className="min-w-4 text-muted-foreground">{row.base.snapshot.unit}</span> : row.base.snapshot.unit}
+        <button type="button" className={compact ? 'order-2 grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-destructive' : undefined} aria-label={'移除'+label} disabled={!enabled} onClick={()=>onChange(rows.filter((_,n)=>n!==i))}>×</button>
+        {!compact && investigation && (isFullWindowPinChoice(key) || defaultsToPinBelow(key)) && <span className="basis-full text-xs text-muted-foreground">
           {isFullWindowPinChoice(key) ? '同一窗口分别统计上针和下针。' : '上插针为做多正向观察。'}
           这里设置的是否决条件。「&lt;」表示低于门槛时否决，「≥」表示达到或超过门槛时否决。
         </span>}
-        <FishMetricTimeFields label={label} metric={row.base.metric} snapshot={row.base.snapshot} time={row.time}
+        <FishMetricTimeFields compactVeto={compact} label={label} metric={row.base.metric} snapshot={row.base.snapshot} time={row.time}
           disabled={disabled} onChange={time=>patch({time})}/>
       </div>;
     })}

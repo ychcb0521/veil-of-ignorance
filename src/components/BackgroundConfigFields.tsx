@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { FishSettingsHelp } from './FishSettingsHelp';
+import { type ReactNode, useState } from 'react';
 import { BACKGROUND_ALGORITHMS, normalizeBackgroundConfig, type BackgroundConfig } from '@/lib/fish/backgroundRegistry';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 
@@ -36,14 +37,20 @@ export function ProfilePicker({onPick,disabled}:{onPick:(item:InvestigationProfi
     {error && <span role="alert">{error}</span>}
   </>;
 }
-type Props = {label:string; disabled?:boolean; config:BackgroundConfig; method:string; onChange:(config:BackgroundConfig)=>void; expanded?:boolean};
-export function BackgroundConfigFields({label,disabled,config,method,onChange,expanded}:Props) {
+type Props = {label:string; disabled?:boolean; config:BackgroundConfig; method:string; onChange:(config:BackgroundConfig)=>void; expanded?:boolean; inlineHelp?:ReactNode};
+export function BackgroundConfigFields({label,disabled,config,method,onChange,expanded,inlineHelp}:Props) {
   const spec=BACKGROUND_ALGORITHMS.find(item=>item.id===method)!;
   const {params:p}=config;
   const update=(change:Partial<BackgroundConfig>)=>onChange({...config,...change});
   const changeParams=(change:Partial<typeof p>)=>update({params:{...p,...change}});
   const groups = [...new Set(spec.paramsSchema.map(field=>field.group))];
   const input = backgroundInput+' w-full min-w-[10rem] font-mono tabular-nums';
+  const directionNote = <p className="text-muted-foreground">
+    {p.direction==='long' ? '做多时，下影用于插针风险和极值评估，上影单独记为正向信号，不抵扣风险。'
+      : '当前口径把上影纳入风险。只防下插针时请选择做多。'}
+    影线长度超过 {p.pinThreshold} 倍 ATR({p.atrPeriod})，且占本根振幅至少 {Number((100*p.minWickRatio).toFixed(8))}% 才记一次。
+  </p>;
+  const peerNote = <p className="text-muted-foreground">自选同流动性标的，不含调查对象。{inlineHelp && '同一收盘时刻取中位数。'}止损距离仅供调查计算，不会修改止损单。</p>;
   const body = <fieldset disabled={disabled} className="min-w-0 space-y-3 text-xs">
     <div className="flex flex-wrap items-center gap-2">
       {!expanded && <ProfilePicker disabled={disabled} onPick={item=>onChange(item.config)}/>}
@@ -73,16 +80,12 @@ export function BackgroundConfigFields({label,disabled,config,method,onChange,ex
           onChange={e=>update({stopAtr:e.target.valueAsNumber})}/>
       </label>
     </div>
-    <p className="text-muted-foreground">
-      {p.direction==='long' ? '做多时，下影用于插针风险和极值评估，上影单独记为正向信号，不抵扣风险。'
-        : '当前口径把上影纳入风险。只防下插针时请选择做多。'}
-      影线长度超过 {p.pinThreshold} 倍 ATR({p.atrPeriod})，且占本根振幅至少 {Number((100*p.minWickRatio).toFixed(8))}% 才记一次。
-    </p>
-    <label className="grid gap-1">同流动性对照池 · 同一收盘时刻取中位数
+    {!inlineHelp && directionNote}
+    <label className="grid gap-1">同流动性对照池{!inlineHelp && ' · 同一收盘时刻取中位数'}
       <input aria-label={label+' 对照池'} className={backgroundInput+' w-full'} placeholder="完整合约代码，逗号分隔" value={config.peers.join(',')}
         onChange={e=>update({peers:e.target.value.toUpperCase().split(/[,，、\s]+/)})}/>
     </label>
-    <p className="text-muted-foreground">自选同流动性标的，不含调查对象。止损距离仅供调查计算，不会修改止损单。</p>
+    {!inlineHelp && peerNote}
     {!config.peers.some(item=>item.trim() && item.trim()!==config.symbol.trim()) &&
       <p className="text-amber-700 dark:text-amber-400">未配置有效对照池。个体读数可用，后验变量缺失，综合安检不会给出正常放行。</p>}
     {groups.map(group=><details key={group} className="rounded border border-border/60 p-2" open={group==='基础' || undefined}>
@@ -100,6 +103,20 @@ export function BackgroundConfigFields({label,disabled,config,method,onChange,ex
       </div>
     </details>)}
   </fieldset>;
+  if (inlineHelp && !expanded) return <>
+    <FishSettingsHelp label={label+' 调查说明'}>
+      <p className="font-medium">{config.symbol || '当前标的'} · 5 分钟 · 仅已收盘</p>
+      {inlineHelp}
+      {directionNote}
+      {peerNote}
+    </FishSettingsHelp>
+    <details className="min-w-0 open:order-3 open:basis-full">
+      <summary className="cursor-pointer rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={label+' 调查参数'}>
+        调查参数{config.symbol && ' · '+config.symbol}
+      </summary>
+      <div className="mt-2 border-t border-border/50 pt-3">{body}</div>
+    </details>
+  </>;
   return expanded ? body : <details className="w-full min-w-0 rounded-md border border-border/60 p-2">
     <summary className="cursor-pointer text-xs">调查参数 · {config.symbol||'当前标的'} · 5m · {p.direction==='long'?'下插针风险 · 上插针正向':p.direction==='short'?'上影':'双向'}</summary>
     <div className="mt-2">{body}</div>

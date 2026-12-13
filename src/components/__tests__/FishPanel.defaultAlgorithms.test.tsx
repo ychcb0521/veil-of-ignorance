@@ -375,7 +375,20 @@ it('奥卡姆剃刀支持上下插针比，明确填写阈值后保存并恢复�
   fireEvent.change(menu,{target:{value:key}});
   expect(screen.getByLabelText('算法否决 1 比较方式')).toHaveValue('<');
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(0.55);
-  expect(screen.getByText(/未满窗或下针为零/)).toHaveTextContent('2029');
+  expect(screen.queryByText(/未满窗或下针为零/)).toBeNull();
+  expect(screen.queryByText(/命中条件即排除/)).toBeNull();
+  const help=screen.getByRole('button',{name:'算法否决 1 调查说明'});
+  fireEvent.click(help);
+  const tip=await screen.findByRole('dialog',{name:'算法否决 1 调查说明'});
+  expect(tip).toHaveTextContent('未满窗或下针为零');
+  expect(tip).toHaveTextContent('2029');
+  expect(tip).toHaveTextContent('命中条件即排除');
+  fireEvent.keyDown(tip,{key:'Escape'});
+  await waitFor(()=>expect(screen.queryByText(/未满窗或下针为零/)).toBeNull());
+  const params=screen.getByLabelText('算法否决 1 调查参数');
+  expect(params.closest('details')).not.toHaveAttribute('open');
+  fireEvent.click(params);
+  expect(params.closest('details')).toHaveAttribute('open');
   fireEvent.change(screen.getByLabelText('算法否决 1 阈值'),{target:{value:'0.875'}});
   fireEvent.change(screen.getByLabelText('算法否决 1 本底窗口'),{target:{value:'576'}});
   fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
@@ -472,6 +485,13 @@ it('奥卡姆剃刀无排除记录时只预勾四项，保存后五行完整恢�
   expect(screen.getByText('指标排除',{selector:'summary'})).toHaveTextContent('默认勾选 4 项 · 保存后生效');
   const flags=()=>screen.queryAllByLabelText<HTMLInputElement>(/^启用算法否决 /).map(el=>el.checked);
   expect(flags()).toEqual([true,true,true,true,false]);
+  expect(screen.getAllByLabelText(/^算法否决 .* 调查说明$/)).toHaveLength(5);
+  expect(screen.queryByText(/计算与风险方向无关/)).toBeNull();
+  expect(screen.queryByText(/方案 B 同时设置/)).toBeNull();
+  fireEvent.click(screen.getByLabelText('插针预设说明'));
+  const presetTip=await screen.findByRole('dialog',{name:'插针预设说明'});
+  expect(presetTip).toHaveTextContent('上针＜8、下针≥16、合计＜19、差值＜−5');
+  fireEvent.keyDown(presetTip,{key:'Escape'});
   expect(localStorage.getItem(key)).toBeNull();
   expect(readCaptureExclusions()).toEqual([]);
   const save=async()=>{

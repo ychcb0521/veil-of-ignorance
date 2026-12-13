@@ -117,7 +117,10 @@ export function FishCaptureExclusions({ state, locked, draft, onDraft }: {
           onClick={() => onDraft(pinPreset(rows))}>套用四项默认勾选</button>
         <button type="button" className="rounded border px-2 py-1 disabled:opacity-50" disabled={locked || pending || !!error}
           onClick={() => onDraft(pinPreset(rows, true))}>套用方案 B 数值</button>
-        <span className="text-muted-foreground">默认勾选四项、关闭比值。仅套用勾选会保留已有参数。方案 B 同时设置上针＜8、下针≥16、合计＜19、差值＜−5，保留调查窗口。保存后生效。</span>
+        <FishSettingsHelp label="插针预设说明">
+          <p>默认勾选上针、下针、合计和差值，关闭比值。仅套用勾选会保留已有参数。</p>
+          <p>方案 B 同时设置上针＜8、下针≥16、合计＜19、差值＜−5，保留调查窗口。保存后生效。</p>
+        </FishSettingsHelp>
       </div>
       <CaptureExclusionFields pinPreset="occamB" help={<FishSettingsHelp label="指标排除说明"><p>捕捞命中后只核对该标的。先查币种黑名单，再查已启用的指标排除条件。指标取本轮捕捞时刻已收盘的 K 线。完整窗口的插针次数、比值和差值未满窗时只跳过本条，继续核对其他条件。下针为零时比值无读数，差值仍按上针次数减下针次数计算。行情读取失败或其他指标读数缺失时跳过该标的。</p></FishSettingsHelp>} rows={rows}
         enabled={!locked && !pending && !error} onChange={onDraft}/>

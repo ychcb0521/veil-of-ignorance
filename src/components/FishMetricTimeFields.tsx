@@ -9,7 +9,7 @@ import type { FishSnapshot } from '@/lib/fish/algorithm';
 
 const field = 'h-7 min-w-0 rounded border border-border/60 bg-background px-2 text-foreground';
 
-export function FishMetricTimeFields({ label, metric, featureId, definition, snapshot, time: draftTime, onChange, disabled, className = '' }: {
+export function FishMetricTimeFields({ label, metric, featureId, definition, snapshot, time: draftTime, onChange, disabled, compactVeto, className = '' }: {
   label: string;
   metric?: string;
   featureId?: string;
@@ -18,6 +18,7 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
   time?: AdditionMetricTime;
   onChange: (time: AdditionMetricTime) => void;
   disabled?: boolean;
+  compactVeto?: boolean;
   className?: string;
 }) {
   const id = useId();
@@ -35,13 +36,18 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
     const config=draftTime?.background ?? (snapshot && additionMetricTime(snapshot).background) ?? defaultBackgroundConfig();
     const {baseWindow,atrPeriod}=config.params;
     const pinHelp=metric && fullWindowPinHelp(metric);
-    return <>
-      {pinHelp && <p className="basis-full text-xs text-muted-foreground">
+    const windowNote = pinHelp && <p className="basis-full text-xs text-muted-foreground">
         {pinHelp}
         计算与风险方向无关。窗口 {baseWindow} 根 5 分钟线（{baseWindow*5} 分钟），含 ATR 预热需 {baseWindow+atrPeriod-1} 根。
         {metric===PIN_RATIO_METRIC ? '未满窗或下针为零' : '未满窗'}时跳过本条否决，位置条件不触发。
-      </p>}
-      <BackgroundConfigFields label={label} disabled={disabled} method={method.id} config={config}
+      </p>;
+    return <>
+      {!compactVeto && windowNote}
+      <BackgroundConfigFields label={label} inlineHelp={compactVeto ? <>
+        <p>命中条件即排除。「＜」表示低于门槛，「≥」表示达到或超过门槛。</p>
+        {pinHelp && <p>同一窗口分别统计上针和下针。</p>}
+        {windowNote}
+      </> : undefined} disabled={disabled} method={method.id} config={config}
         onChange={background=>onChange({background})}/>
     </>;
   }
