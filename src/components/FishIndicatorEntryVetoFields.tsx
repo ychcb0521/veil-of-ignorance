@@ -1,4 +1,4 @@
-import { defaultsToPinBelow, PIN_DIFFERENCE_CHOICE, isFullWindowPinChoice, pinThresholdDraft } from '@/lib/fish/backgroundRegistry';
+import { pinInitialThreshold, defaultsToPinBelow, PIN_DIFFERENCE_CHOICE, isFullWindowPinChoice, pinThresholdDraft } from '@/lib/fish/backgroundRegistry';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { useContext, useMemo, type ReactNode } from 'react';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
@@ -22,7 +22,7 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
   const newRow=(key:string):IndicatorVetoDraft=>{
     const below=investigation && defaultsToPinBelow(key);
     const {label,metric,snapshot}=makeQualityBuyFilter(key,below?'<':'>',0,true,definitions);
-    return {base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:below?'<':'>=',threshold:0},enabled:true,threshold:investigation && metric==='bg_decision'?'2':''};
+    return {base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:below?'<':'>=',threshold:0},enabled:true,threshold:investigation ? (metric==='bg_decision'?'2':pinInitialThreshold(key)) : ''};
   };
   return <div className="space-y-2">
     <div className="flex items-center gap-1"><select className={field} aria-label="添加算法否决" disabled={!enabled} value="" onChange={e=>onChange([...rows,newRow(e.target.value)])}>

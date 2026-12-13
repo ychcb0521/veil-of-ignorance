@@ -370,7 +370,7 @@ it('奥卡姆剃刀支持上下插针比，明确填写阈值后保存并恢复�
   expect(Array.from(menu.options).find(o=>o.value===key)?.text).toContain('上下插针比');
   fireEvent.change(menu,{target:{value:key}});
   expect(screen.getByLabelText('算法否决 1 比较方式')).toHaveValue('<');
-  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(null);
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(0.55);
   expect(screen.getByText(/未满窗或下针为零/)).toHaveTextContent('2029');
   fireEvent.change(screen.getByLabelText('算法否决 1 阈值'),{target:{value:'0.875'}});
   fireEvent.change(screen.getByLabelText('算法否决 1 本底窗口'),{target:{value:'576'}});
@@ -384,7 +384,7 @@ it('奥卡姆剃刀支持上下插针比，明确填写阈值后保存并恢复�
   expect(screen.getByLabelText('算法否决 1 本底窗口')).toHaveValue(576);
 },30000);
 
-it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值清空阈值并恢复已保存负数',async()=>{
+it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值带入对应默认阈值并恢复已保存负数',async()=>{
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
@@ -395,16 +395,16 @@ it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值清空�
   const edit=(label:string,value:string)=>fireEvent.change(screen.getByLabelText('算法否决 1 '+label),{target:{value}});
   fireEvent.change(menu,{target:{value:key}});
   expect(screen.getByLabelText('算法否决 1 比较方式')).toHaveValue('<');
-  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('');
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-4');
   edit('阈值','-');
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-');
   edit('阈值','−4');
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-4');
   edit('指标','sec_hawkes_pin_toxicity:bg_up_down_pin_ratio');
-  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(null);
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(0.55);
   edit('阈值','1.25');
   edit('指标',key);
-  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('');
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-4');
   edit('阈值','－1.5');
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-1.5');
   fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
@@ -416,7 +416,7 @@ it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值清空�
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-1.5');
 },30000);
 
-it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数，切换清空阈值',async()=>{
+it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数，切换带入对应默认阈值',async()=>{
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
@@ -433,11 +433,11 @@ it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数�
     expect(entry(metric).text).toContain('完整窗口');
     fireEvent.change(menu,{target:{value:prefix+metric}});
     expect(control(i,'比较方式')).toHaveValue(directions[i]);
-    expect(control(i,'阈值')).toHaveValue(null);
+    expect(control(i,'阈值')).toHaveValue([5,18,11][i]);
     fireEvent.change(control(i,'阈值'),{target:{value:String(i+3)}});
   }
   fireEvent.change(control(0,'指标'),{target:{value:prefix+metrics[2]}});
-  expect(control(0,'阈值')).toHaveValue(null);
+  expect(control(0,'阈值')).toHaveValue(11);
   fireEvent.change(control(0,'指标'),{target:{value:prefix+metrics[0]}});
   fireEvent.change(control(0,'阈值'),{target:{value:'0'}});
   fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));

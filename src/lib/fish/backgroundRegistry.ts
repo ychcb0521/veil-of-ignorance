@@ -76,6 +76,15 @@ export const isFullWindowPinMetric=(metric:string):metric is keyof typeof pinWin
   Object.prototype.hasOwnProperty.call(pinWindowHelp,metric);
 export const fullWindowPinHelp=(metric:string) =>
   isFullWindowPinMetric(metric) ? pinWindowHelp[metric] : undefined;
+// Only seed newly selected conditions. Frozen rules retain their own values, including zero.
+const pinThresholds: Record<keyof typeof pinWindowHelp,number> = {
+  bg_up_pin_count:5, bg_down_pin_count:18, bg_total_pin_count:11,
+  [PIN_DIFFERENCE_METRIC]:-4, [PIN_RATIO_METRIC]:0.55,
+};
+export function pinInitialThreshold(key:string) {
+  const metric=key.split(':')[1];
+  return isFullWindowPinChoice(key) && isFullWindowPinMetric(metric) ? String(pinThresholds[metric]) : '';
+}
 const fullWindowChoices=new Set(Object.keys(pinWindowHelp).map(metric=>'sec_hawkes_pin_toxicity:'+metric));
 export const isFullWindowPinChoice=(key:string) => fullWindowChoices.has(key);
 const pinKeys = {

@@ -16,7 +16,7 @@ import { SBS5M_DEFAULTS } from '@/lib/sbs5m';
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { type AdditionMetricTime } from '@/lib/fish/qualityAdditionMetric';
 import type { QualityBuyFilter } from '@/lib/fish/quality';
-import { isFullWindowPinChoice, PIN_DIFFERENCE_CHOICE, pinThresholdDraft } from '@/lib/fish/backgroundRegistry';
+import { pinInitialThreshold, defaultsToPinBelow, isFullWindowPinChoice, PIN_DIFFERENCE_CHOICE, pinThresholdDraft } from '@/lib/fish/backgroundRegistry';
 import { FishMetricTimeFields } from './FishMetricTimeFields';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
 import { defaultBreakevenFloor } from '@/lib/fish/qualityAddition';
@@ -135,7 +135,9 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
   const saved = row.savedStage ?? row.savedCondition;
   const comparison=inspection && isFullWindowPinChoice(row.choice);
   const select = (choice: string) => update({choice,time:choice.split(':')[0]===feature && row.time?.background ? row.time : undefined,savedCondition:undefined,savedStage:undefined,
-    ...(inspection && (comparison || isFullWindowPinChoice(choice))?{threshold:''}:{})});
+    ...(inspection && isFullWindowPinChoice(choice)
+      ? {threshold:pinInitialThreshold(choice),direction:defaultsToPinBelow(choice)?'>':'<'}
+      : inspection && comparison ? {threshold:''} : {})});
   const columns=comparison ? 'grid-cols-2' : compact?'grid-cols-2 [@container(min-width:420px)]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]':'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]';
   return <div className="space-y-1.5"><div className={`grid gap-1.5 ${columns}`}>
    <select aria-label={label.replace('{x}','特征值')} disabled={disabled} value={feature} className={field} onChange={e=>select(choices.find(c=>c.featureId===e.target.value)!.key)}><option value="" disabled>选择特征值</option>{features.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>

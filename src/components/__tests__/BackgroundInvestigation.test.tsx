@@ -57,6 +57,8 @@ it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_
   const panel=within(screen.getByTestId('addition-vetoes'));
   const add=panel.getAllByLabelText('添加算法否决')[0];
   change(add,'sec_hawkes_pin_toxicity:'+vetoMetric);
+  const defaults:Record<string,number|string>={bg_up_pin_count:5,bg_down_pin_count:18,bg_total_pin_count:11,bg_up_down_pin_ratio:0.55,bg_up_down_pin_difference:'-4'};
+  if(vetoMetric in defaults) expect(panel.getByLabelText('算法否决 1 阈值')).toHaveValue(defaults[vetoMetric]);
   const signed=vetoMetric==='bg_up_down_pin_difference';
   if(signed){
     input('算法否决 1 阈值','-');
@@ -67,6 +69,10 @@ it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_
   input('加仓条件来源','custom');
   input('加仓条件 特征值','sec_hawkes_pin_toxicity');
   input('加仓条件 指标变量','sec_hawkes_pin_toxicity:'+positionMetric);
+  if(positionMetric in defaults){
+    expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue(defaults[positionMetric]);
+    expect(screen.getByLabelText('加仓条件 方向')).toHaveValue(positionMetric==='bg_down_pin_count'?'<':'>');
+  }
   if(signed){
     input('加仓条件 指标门槛','-');
     expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue('-');
@@ -96,13 +102,13 @@ it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_
   expect(screen.getByLabelText('算法否决 1 指标')).toHaveValue('sec_hawkes_pin_toxicity:'+vetoMetric);
   if(positionMetric==='bg_up_pin_count'){
     input('加仓条件 指标变量','sec_hawkes_pin_toxicity:bg_total_pin_count');
-    expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue(null);
+    expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue(11);
   }
   if(signed){
     expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-3');
     expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue('-2.1');
     input('加仓条件 指标变量','sec_hawkes_pin_toxicity:bg_up_down_pin_ratio');
-    expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue(null);
+    expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue(0.55);
   }
   expect(screen.getByLabelText('算法否决 1 本底窗口')).toHaveValue(576);
   const snapshot=structuredClone(veto.snapshot);
