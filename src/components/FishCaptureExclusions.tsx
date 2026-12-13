@@ -1,6 +1,9 @@
+import { backgroundChoices, defaultsToPinBelow, isFullWindowPinChoice, PIN_RATIO_METRIC, pinInitialThreshold } from '@/lib/fish/backgroundRegistry';
+import { makeQualityBuyFilter, qualityFilterChoiceKey } from '@/lib/fish/qualityFilters';
+import { INDICATOR_ENTRY_VETO_VERSION } from '@/lib/fish/qualityAdditionVeto';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { FishSettingsHelp } from './FishSettingsHelp';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
 import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
 import { validateCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
@@ -42,9 +45,24 @@ export function CaptureExclusionFields(props: Omit<Parameters<typeof FishIndicat
   return <InvestigationEnabled.Provider value={true}><FishIndicatorEntryVetoFields {...props} definitions={definitions}/></InvestigationEnabled.Provider>;
 }
 
-export function FishCaptureExclusions({ owner, visible, locked, draft, onDraft }: {
-  owner: string | null; visible: boolean; locked: boolean; draft?: IndicatorVetoDraft[]; onDraft: (rows?: IndicatorVetoDraft[]) => void;
-}) {
+// Only the capture editor offers this preset. Never seed persisted or running rules on read.
+function pinPreset(rows: IndicatorVetoDraft[]): IndicatorVetoDraft[] {
+  const existing = new Set(rows.map(row => qualityFilterChoiceKey(row.base)));
+  const updated = rows.map(row => isFullWindowPinChoice(qualityFilterChoiceKey(row.base))
+    ? {...row, enabled:row.base.metric !== PIN_RATIO_METRIC} : row);
+  for (const {key} of backgroundChoices) {
+    if (!isFullWindowPinChoice(key) || existing.has(key)) continue;
+    const below = defaultsToPinBelow(key);
+    const {label,metric,snapshot} = makeQualityBuyFilter(key,below?'<':'>',0,true,[]);
+    updated.push({
+      base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:below?'<':'>=',threshold:0},
+      enabled:metric !== PIN_RATIO_METRIC, threshold:pinInitialThreshold(key),
+    });
+  }
+  return updated;
+}
+
+export function useCaptureExclusionState(owner: string | null, visible: boolean) {
   const key = getUserPrefix(owner) + FISH_CAPTURE_EXCLUSIONS_KEY;
   const subscribe = useCallback((refresh: () => void) => {
     const stop = subscribePersistedStateHydration(key, refresh);
@@ -53,7 +71,6 @@ export function FishCaptureExclusions({ owner, visible, locked, draft, onDraft }
     return () => { stop(); window.removeEventListener('storage', storage); };
   }, [key]);
   const raw = useSyncExternalStore(subscribe, () => readPersistedStateRaw(key));
-  const [open, setOpen] = useState(false);
   const [confirmedEmpty, setConfirmedEmpty] = useState<string>();
   useEffect(() => {
     if (!visible || !owner || raw !== null || confirmedEmpty === key) return;
@@ -67,18 +84,35 @@ export function FishCaptureExclusions({ owner, visible, locked, draft, onDraft }
     check();
     return () => { controller.abort(); clearTimeout(retry); };
   }, [owner, key, raw, visible, confirmedEmpty]);
+  const pending = !!owner && raw === null && confirmedEmpty !== key;
+  const defaults = useMemo(() => visible && !pending && raw === null ? pinPreset([]) : undefined, [visible, pending, raw]);
+  return {key, raw, pending, defaults};
+}
+
+export function FishCaptureExclusions({ state, locked, draft, onDraft }: {
+  state: ReturnType<typeof useCaptureExclusionState>; locked: boolean; draft?: IndicatorVetoDraft[]; onDraft: (rows: IndicatorVetoDraft[]) => void;
+}) {
+  const {raw, pending, defaults} = state;
+  const [open, setOpen] = useState(false);
   let saved: CaptureExclusions = [];
   let error = '';
   try { saved = validateCaptureExclusions(JSON.parse(raw ?? '[]')); }
   catch { error = '已保存的排除条件无法读取，命中后需核验才能入选。'; }
+  const rows = draft ?? defaults ?? indicatorVetoDrafts(saved) ?? [];
   const hint = draft ? `已选 ${draft.filter(rule => rule.enabled).length} 项 · 未保存`
-    : error ? '读取失败' : owner && raw === null && confirmedEmpty !== key
+    : defaults ? '默认勾选 4 项 · 保存后生效' : error ? '读取失败' : pending
       ? '待读取' : `已启用 ${saved.filter(rule => rule.enabled).length} 项`;
   return <FishCaptureSettingsSection title="指标排除" hint={hint} onToggle={event => setOpen(event.currentTarget.open)}>
     {open && <div className="mt-2 space-y-2">
+      {pending && <p className="text-xs text-muted-foreground">正在读取账号排除条件，读取完成后可编辑。</p>}
       {error && <p role="alert" className="text-destructive">{error}</p>}
-      <CaptureExclusionFields help={<FishSettingsHelp label="指标排除说明"><p>捕捞命中后只核对该标的。先查币种黑名单，再查已启用的指标排除条件。指标取本轮捕捞时刻已收盘的 K 线。完整窗口的插针次数、比值和差值未满窗时只跳过本条，继续核对其他条件。下针为零时比值无读数，差值仍按上针次数减下针次数计算。行情读取失败或其他指标读数缺失时跳过该标的。</p></FishSettingsHelp>} rows={draft ?? indicatorVetoDrafts(saved) ?? []}
-        enabled={!locked} onChange={onDraft}/>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <button type="button" className="rounded border px-2 py-1 disabled:opacity-50" disabled={locked || pending || !!error}
+          onClick={() => onDraft(pinPreset(rows))}>套用四项默认勾选</button>
+        <span className="text-muted-foreground">勾选上针、下针、合计和差值，取消比值。补齐缺项，保留已有参数和其他条件，保存后生效。</span>
+      </div>
+      <CaptureExclusionFields help={<FishSettingsHelp label="指标排除说明"><p>捕捞命中后只核对该标的。先查币种黑名单，再查已启用的指标排除条件。指标取本轮捕捞时刻已收盘的 K 线。完整窗口的插针次数、比值和差值未满窗时只跳过本条，继续核对其他条件。下针为零时比值无读数，差值仍按上针次数减下针次数计算。行情读取失败或其他指标读数缺失时跳过该标的。</p></FishSettingsHelp>} rows={rows}
+        enabled={!locked && !pending && !error} onChange={onDraft}/>
     </div>}
   </FishCaptureSettingsSection>;
 }

@@ -6,7 +6,7 @@ import { FISH_WICK_SETTINGS_KEY } from '@/lib/fish/downwardWick';
 import { FISH_CAPTURE_TURNOVER_KEY } from '@/lib/fish/turnoverSettings';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { useState } from 'react';
-import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings } from '@/lib/fish/accountSettings';
+import { FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings } from '@/lib/fish/accountSettings';
 import { buildFishScanSettings } from '@/lib/fish/scanPlan';
 import { freezeCaptureDefinition } from '@/lib/fish/captureDefinition';
 import {beforeEach,it,expect,vi} from 'vitest';
@@ -124,6 +124,7 @@ it('saves and reloads capture templates and runs the original formula after the 
   const push = vi.spyOn(sync, 'pushSimStateImmediately').mockResolvedValue(true);
   try {
   localStorage.setItem('sb-fixture-auth-token', JSON.stringify({user:{id:'capture-template-test'}}));
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
   const formula = defs.list.find(def => def.id === 'cbi2')!.formula;
   const view = render(panel());
   await editCaptureExclusion();
@@ -262,6 +263,7 @@ it('邮件来源展示实际捕捞序列与已保存的额外来源，打开或�
 
 it('保存参数提交整套账号配置，重开时忽略本机旧卡片和未保存的临时阈值',async()=>{
  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'saved-user'}}));
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
  const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
  const view=render(panel());
  await editCaptureExclusion();
@@ -293,6 +295,7 @@ it('保存参数提交整套账号配置，重开时忽略本机旧卡片和未�
 
 it('keeps edited exclusion values available to retry when the account has not acknowledged the save', async () => {
   localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'save-retry'}}));
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
   let online = false;
   const push = vi.spyOn(sync,'pushSimStateImmediately').mockImplementation(async (_owner,key) => online || key !== 'fish-capture-exclusions.v1');
   try {
@@ -359,6 +362,7 @@ it('retries an unconfirmed capture save in the background until the account conf
 }, 60000);
 
 it('奥卡姆剃刀支持上下插针比，明确填写阈值后保存并恢复同一窗口',async()=>{
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
@@ -385,6 +389,7 @@ it('奥卡姆剃刀支持上下插针比，明确填写阈值后保存并恢复�
 },30000);
 
 it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值带入对应默认阈值并恢复已保存负数',async()=>{
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
@@ -417,6 +422,7 @@ it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值带入�
 },30000);
 
 it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数，切换带入对应默认阈值',async()=>{
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
@@ -452,3 +458,80 @@ it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数�
     expect(control(i,'阈值')).toHaveValue(i?i+3:0);
   }
 },30000);
+
+async function showCaptureExclusions() {
+  fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+  fireEvent.click(screen.getByText('指标排除',{selector:'summary'}));
+  return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
+}
+
+it('奥卡姆剃刀无排除记录时只预勾四项，保存后五行完整恢复，修改和删空均不会回填',async()=>{
+  const key=getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY;
+  let view=render(panel());
+  await showCaptureExclusions();
+  expect(screen.getByText('指标排除',{selector:'summary'})).toHaveTextContent('默认勾选 4 项 · 保存后生效');
+  const flags=()=>screen.queryAllByLabelText<HTMLInputElement>(/^启用算法否决 /).map(el=>el.checked);
+  expect(flags()).toEqual([true,true,true,true,false]);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(readCaptureExclusions()).toEqual([]);
+  const save=async()=>{
+    const button=screen.getByRole('button',{name:'保存捕捞设置'});
+    fireEvent.click(button);
+    await waitFor(()=>expect(button).toBeEnabled());
+  };
+  const reopen=async()=>{
+    view.unmount();
+    view=render(panel());
+    await showCaptureExclusions();
+  };
+  await save();
+  expect(readCaptureExclusions().map(r=>[r.indicator?.metric,r.indicator?.direction,r.indicator?.threshold,r.enabled])).toEqual([
+    ['bg_up_pin_count','<',5,true],['bg_down_pin_count','>=',18,true],['bg_total_pin_count','<',11,true],
+    ['bg_up_down_pin_difference','<',-4,true],['bg_up_down_pin_ratio','<',0.55,false],
+  ]);
+  await reopen();
+  expect(flags()).toEqual([true,true,true,true,false]);
+  fireEvent.click(screen.getByLabelText('启用算法否决 5'));
+  fireEvent.change(screen.getByLabelText('算法否决 5 阈值'),{target:{value:'0.73'}});
+  fireEvent.click(screen.getByLabelText('启用算法否决 1'));
+  fireEvent.click(screen.getByLabelText('移除算法否决 2'));
+  await save();
+  await reopen();
+  expect(flags()).toEqual([false,true,true,true]);
+  expect(screen.getByLabelText('算法否决 4 阈值')).toHaveValue(0.73);
+  for(let i=4;i>0;i--) fireEvent.click(screen.getByLabelText('移除算法否决 '+i));
+  await save();
+  expect(localStorage.getItem(key)).toBe('[]');
+  await reopen();
+  expect(flags()).toEqual([]);
+},60000);
+
+it('奥卡姆剃刀手动套用只改完整窗口五项勾选、保留参数及其他规则，补缺后重复套用不增行',async()=>{
+  const key=getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY;
+  localStorage.setItem(key,'[]');
+  const first=render(panel());
+  const add=await showCaptureExclusions();
+  const edit=(field:string,value:string)=>fireEvent.change(screen.getByLabelText(field),{target:{value}});
+  for(const [i,[value,threshold]] of [['adx-v1:ADX','30'],['sec_hawkes_pin_toxicity:bg_down_pin_count','7'],
+      ['sec_hawkes_pin_toxicity:bg_up_down_pin_ratio','0.82']].entries()){
+    fireEvent.change(add,{target:{value}});
+    edit('算法否决 '+(i+1)+' 阈值', threshold);
+  }
+  edit('算法否决 2 比较方式','<=');
+  edit('算法否决 2 本底窗口','576');
+  fireEvent.click(screen.getByLabelText('启用算法否决 2'));
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readCaptureExclusions()).toHaveLength(3));
+  const saved=readCaptureExclusions();
+  first.unmount();
+  render(panel());
+  await showCaptureExclusions();
+  const preset=screen.getByRole('button',{name:'套用四项默认勾选'});
+  fireEvent.click(preset);
+  fireEvent.click(preset);
+  expect(readCaptureExclusions()).toEqual(saved);
+  expect(screen.getAllByLabelText<HTMLInputElement>(/^启用算法否决 /).map(el=>el.checked)).toEqual([true,true,false,true,true,true]);
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readCaptureExclusions()).toHaveLength(6));
+  expect(readCaptureExclusions().slice(0,3)).toEqual([saved[0],{...saved[1],enabled:true},{...saved[2],enabled:false}]);
+},60000);

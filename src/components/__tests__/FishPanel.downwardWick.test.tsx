@@ -8,9 +8,12 @@ import { initialFishProgress } from '@/lib/fishScanner';
 import { buildFishScanSettings } from '@/lib/fish/scanPlan';
 import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
 import { readFishCards } from '@/lib/fish/cards';
+import { getUserPrefix } from '@/lib/userStoragePrefix';
+import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
 import { readCaptureExclusions } from '@/lib/fish/captureExclusions';
 
 it('persists only submitted capture exclusions and restores the frozen threshold and comparison', async () => {
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
   const view = render(<FishPanel {...props}/>);
   const openExclusions = async () => {
     const settings = await openSettings();

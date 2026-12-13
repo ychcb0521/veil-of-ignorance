@@ -49,7 +49,7 @@ import { FishCaptureOpenSettings } from '@/components/FishCaptureSettings';
 import { FishCaptureBlacklist, type BlacklistEditor } from './FishCaptureBlacklist';
 import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
 import './FishCaptureSettings.css';
-import { FishCaptureExclusions, readSubmittedExclusions, rememberSubmittedExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
+import { FishCaptureExclusions, useCaptureExclusionState, readSubmittedExclusions, rememberSubmittedExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
 import { readCaptureExclusions, validateCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
 import { FishCaptureTemplates } from './FishCaptureTemplates';
 import { captureCardDefinition, type FishCaptureDefinition } from '@/lib/fish/captureDefinition';
@@ -261,13 +261,18 @@ export function FishPanel(p: FishPanelProps) {
   },[selectionSignature,p.roundPlans]);
   const [captureCopyRevision, setCaptureCopyRevision] = useState(0);
   const draftScope = owner + ':' + captureCopyRevision;
-  type CaptureDraft = {wick?: WickDraft; turnover?: FishTurnoverSettings; exclusions?: IndicatorVetoDraft[]};
+  type CaptureDraft = {wick?: WickDraft; turnover?: FishTurnoverSettings; exclusions?: IndicatorVetoDraft[]; fromPreset?: boolean};
   const restored = useMemo<CaptureDraft>(() => ({exclusions:readSubmittedExclusions(owner)}), [owner, captureCopyRevision]);
   const [edited, setEdited] = useState<{scope:string; fields:CaptureDraft}>();
   const fields = edited?.scope === draftScope ? edited.fields : restored;
   const editFields = (patch: CaptureDraft) => setEdited(current => ({
     scope:draftScope, fields:{...(current?.scope === draftScope ? current.fields : restored), ...patch},
   }));
+  const exclusionState = useCaptureExclusionState(userId, open.settings);
+  // A saved account list arriving late takes precedence over an unsubmitted preset, including an explicit [].
+  const superseded = fields.fromPreset && exclusionState.raw !== null && !readSubmittedExclusions(owner);
+  const draftExclusions = superseded ? undefined : fields.exclusions;
+  const exclusionRows = draftExclusions ?? exclusionState.defaults;
   const blacklistEditor = useRef<BlacklistEditor>(null);
   const [opening, setOpening] = useState<{owner:string; value:boolean}>();
   const [saveError, setSaveError] = useState('');
@@ -318,8 +323,7 @@ export function FishPanel(p: FishPanelProps) {
       checkingFilters = true;
       const wick = fields.wick && parseWickDraft(fields.wick);
       const nextTurnover = fields.turnover && validateFishTurnoverSettings(fields.turnover);
-      const exclusions = fields.exclusions && validateCaptureExclusions(parseIndicatorVetoRows(fields.exclusions));
-      if (exclusions) rememberSubmittedExclusions(owner, exclusions);
+      const exclusions = exclusionRows && validateCaptureExclusions(parseIndicatorVetoRows(exclusionRows));
       const saveBlacklist = blacklistEditor.current?.prepareSave();
       checkingFilters = false;
       if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
@@ -328,10 +332,16 @@ export function FishPanel(p: FishPanelProps) {
         // A blacklist edit merges against the latest account list before we write the other preferences.
         if (saveBlacklist) await saveBlacklist();
         if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
+        if (exclusions && exclusionState.defaults && readPersistedStateRaw(exclusionState.key) !== null) {
+          throw Error('账号已有排除条件更新，请核对后再保存');
+        }
         const writes: Promise<void>[] = [];
         if (wick) writes.push(saveDownwardWick(wick));
         if (nextTurnover) writes.push(saveTurnover(nextTurnover));
-        if (exclusions) writes.push(saveCaptureExclusions(userId, exclusions));
+        if (exclusions) {
+          rememberSubmittedExclusions(owner, exclusions);
+          writes.push(saveCaptureExclusions(userId, exclusions));
+        }
         if (opening?.owner === owner && userId) writes.push(persistFishAccountPreference(userId, FISH_CAPTURE_OPEN_KEY, opening.value));
         if (saveProfile) writes.push(saveProfile());
         const results = await Promise.allSettled(writes);
@@ -456,7 +466,7 @@ export function FishPanel(p: FishPanelProps) {
       cards: draft.cards, combination, selection: p.selection,
       lookback: { hours: draft.lookbackHours, followsInterval: draft.lookbackFollowsInterval },
       ...(auto && { schedule: { mode: auto.mode, hours: auto.hours } }),
-      exclusions: fields.exclusions ? parseIndicatorVetoRows(fields.exclusions) : readCaptureExclusions(owner),
+      exclusions: exclusionRows ? parseIndicatorVetoRows(exclusionRows) : readCaptureExclusions(owner),
       wick: fields.wick ? parseWickDraft(fields.wick) : readFishDownwardWick(owner),
       turnover: fields.turnover ? validateFishTurnoverSettings(fields.turnover) : readCaptureTurnoverSettings(owner),
     }, defs);
@@ -651,7 +661,8 @@ export function FishPanel(p: FishPanelProps) {
         </section>
       </div>
       <div id="fish-capture-razor" hidden={channel !== 'razor'} className="space-y-3">
-        <FishCaptureExclusions key={draftScope} visible={open.settings} draft={fields.exclusions} onDraft={exclusions => editFields({exclusions})} owner={userId} locked={savingParameters}/>
+        <FishCaptureExclusions key={draftScope} state={exclusionState} draft={draftExclusions} locked={savingParameters}
+          onDraft={exclusions => editFields({exclusions, fromPreset:!!exclusionState.defaults})}/>
         <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
         <FishCaptureSettingsSection title="成交额门槛" hint="USDT">
           <fieldset disabled={running} aria-label="成交额门槛（USDT）" className="mt-2 min-w-0">
