@@ -66,12 +66,7 @@ function InspectionPanel({title,round,info,children}:{title:'否决'|'位置';ro
    {children}
  </section>;
 }
-function Part({title,role,info,children,testId}:{title:string;role:string;info:ReactNode;children:ReactNode;testId:string}){
- return <section className="space-y-2 rounded-md border border-border/60 bg-background/60 p-2.5" data-testid={testId}>
-  <div className="flex items-center gap-1.5"><h5 className="text-[11px] font-medium">{title}</h5><span className="text-[10px] text-muted-foreground">{role}</span><FishSettingsHelp label={`${title}说明`}>{info}</FishSettingsHelp></div>
-  {children}
- </section>;
-}
+
 function PositionSetting({label,children,wide=false}:{label:ReactNode;children:ReactNode;wide?:boolean}){
  return <div className={`min-w-0 space-y-1${wide?' col-span-full':''}`}>
   <div className="flex min-h-6 flex-wrap items-center gap-1 text-muted-foreground">{label}</div>
@@ -182,7 +177,7 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
    nativeActive||d.impulse?'价格盘中碰到本次加仓的 K 即卖出全部持仓。':'',
   d.impulse1115?`${IMPULSE_1115_DISPLAY_NAME} 成交后，一根 5 分钟 K 线收盘严格低于本次 K 即确认卖出。`:'',
  ].join('');
- return <section className="space-y-3 rounded-lg border border-primary/20 bg-primary/[0.03] p-3" data-testid="quality-addition-editor">
+ return <section className={inspection?"space-y-3 rounded-lg border border-primary/20 bg-primary/[0.03] p-3":"space-y-2 border-t border-border/50 pt-2 text-xs"} data-testid="quality-addition-editor">
   {inspection ? <>
    <div className="flex items-center justify-between gap-3"><span className="text-xs font-medium">加仓轮次</span><label className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"><input aria-label="启用条件加仓" type="checkbox" checked={d.enabled} onChange={e=>patch({enabled:e.target.checked})} className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"/>启用条件加仓</label></div>
   <div className="flex flex-wrap items-center gap-1">
@@ -190,12 +185,11 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
     <FishSettingsHelp label="加仓执行口径说明"><p>{all.positionVersion===HOLDING_LEDGER_ADDITION_VERSION?'镜像不是加仓前提。未发生卖出时，按全部实际持仓、落袋盈亏 0 计算；发生镜像或减仓后，按当时余仓、剩余成本及已实现净盈亏计算。预算不足或已清仓时不加仓。':'此方案保留历史镜像前置规则。需要无镜像加仓时，选择通用持仓账并保存新方案或副本；旧模板和历史轮次不变。'}</p></FishSettingsHelp>
   </div>
   </> : <>
-   <h4 className="text-xs font-medium">按加仓轮次撤出</h4>
-   <p className="text-[11px] text-muted-foreground">按本轮加仓条件设置卖出。需要同时满足镜像成交的终止条件，请在「镜像之后撤出预案」中设置。</p>
+
   <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.atrRejectExit} onChange={e=>setDraft({...all,atrRejectExit:e.target.checked?'atr-price-reject-exit-v1':undefined})}/>真实波动率占现价（%）否决加仓时仍启用本轮卖出设置</label>
   <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.marginRejectExit} onChange={e=>setDraft({...all,marginRejectExit:e.target.checked?'margin-reject-exit-v1':undefined})}/>本金不足时仍启用本次加仓的卖出设置</label>
   </>}
-  <div className={`flex flex-wrap items-center gap-2 ${stickyRounds ? 'addition-round-picker' : ''}`}>
+  {inspection && <div className={`flex flex-wrap items-center gap-2 ${stickyRounds ? 'addition-round-picker' : ''}`}>
    {inspection && <>
    <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
     最多加仓<input aria-label="最多加仓次数" type="number" min="1" max="100" step="1" disabled={!d.enabled} value={all.maxRounds} onChange={e=>setLimit(e.target.value)} className={field+' w-16'}/>次
@@ -214,7 +208,7 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
     data-settings-image-skip={showRoundTabs ? '' : undefined}>
     {roundIndices.map(round => <option key={round} value={round}>第 {round+1} 次</option>)}
    </select>}
-  </div>
+  </div>}
 
   {inspection ? <>
   <p className="text-[11px] text-muted-foreground" aria-live="polite">{all.enabled?'切换轮次时，否决和位置一起切换。每轮参数独立保存。':'启用条件加仓后，可按轮次设置否决和位置。'}</p>
@@ -435,7 +429,8 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
   </InspectionPanel>
 
   </> : <>
-  <Part title="卖出" role={`第 ${index+1} 次加仓成交后生效`} testId="addition-sell" info={<div className="space-y-2">
+  <div className="space-y-2" data-testid="addition-sell">
+   <div className="flex items-center gap-1 text-xs">第 {index+1} 次加仓成交后<FishSettingsHelp label="加仓后卖出说明"><div className="space-y-2">
    <p>这里的卖出条件与 通用终止条件并列：任何一个先达标，都立即卖出全部仓位（含各次加仓买入的部分）。</p>
    <p>碰到 K：本次加仓后价格跌到「位置」里算出的 K 即卖出全部持仓，跳空按开盘价；同一分钟先后不明时优先止损。这一条始终生效。</p>
    <p>否决条件：本次加仓实际成交后开始检查，可添加多条，任一条达标即卖出全部持仓；条件类型与 通用终止条件相同（静态 / 动态回撤、1 / 5 分钟内跌幅、指标、加仓止盈约束）。后面某次加仓没有另设时，继续沿用这里的条件。</p>
@@ -444,7 +439,7 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
    <p>保住有效涨幅：整笔几何仓位 M（现持币数 ÷ 首仓币数）大于门槛（默认 10）时，止损线从最近一次加仓的 Kₘ 上移到 Kₘ＋x%×首次开仓价 E（默认 x＝1%），价格盘中碰到即卖出全部持仓（跳空按开盘价）。这样卖出时开仓价的有效涨幅 ΔP÷E＝(卖出价−Kₘ)÷E 至少约为 x%。这条线不等收盘确认：即使 K 取防守线，碰线也当场卖出。M 不超过门槛时照旧按 K 卖出；之后的加仓把 Kₘ 换成新的 K，线随之重算。</p>
    <p>K 连续下移 N 次即全仓卖出：自最近一次加仓起，K 每下移一次计一次（加仓把 K 上移后重新计数）；第 N 次下移确认时不再减仓，按下一分钟开盘价卖出全部持仓。</p>
    <p>改用的卖出算法：本次加仓实际成交后，普通卖出算法换成这里设置的指标，直到下一次加仓另有设置；未设置则沿用之前的卖出算法。镜像平衡减仓与硬性终止继续生效。</p>
-  </div>}>
+   </div></FishSettingsHelp></div>
    <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-[11px]">
     <label className="flex items-center gap-2 whitespace-nowrap"><input type="checkbox" className="h-3.5 w-3.5 accent-[hsl(var(--primary))]" checked disabled aria-label="碰到K卖出"/><span className="font-medium">碰到 K</span></label>
     <div className="space-y-1 text-muted-foreground" data-testid="addition-sell-k"><select aria-label="碰到K执行版本" className={field+' h-7 max-w-full'} disabled={!d.enabled} value={d.kStopVersion??'legacy'} onChange={e=>patch({kStopVersion:e.target.value===ADDITION_K_TOUCH_VERSION?ADDITION_K_TOUCH_VERSION:undefined})}><option value={ADDITION_K_TOUCH_VERSION}>即时触价新版 · 碰到 K 全仓卖出（最灵敏）</option><option value="legacy">保留原版执行方式</option></select><p>{d.kStopVersion===ADDITION_K_TOUCH_VERSION?'低于或等于 K 即按 K 卖出全部余仓与加仓；开盘越线按开盘价。影线算，不等 1 分钟或 5 分钟收盘确认。':legacyStopNote}</p>{d.kStopVersion===ADDITION_K_TOUCH_VERSION&&<p className="text-[10px] text-primary">本次加仓成交后，K / K′ 采用即时触价。</p>}</div>
@@ -485,7 +480,7 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
     })()}
    <label className="inline-flex items-center gap-1.5 text-[11px]"><input type="checkbox" aria-label={`第 ${index+1} 次加仓后改用卖出算法`} checked={d.sellSwitch.enabled} onChange={e=>patch({sellSwitch:{...d.sellSwitch,enabled:e.target.checked,choice:d.sellSwitch.choice||choices[0]?.key||''}})}/>本次加仓后改用卖出算法</label>
    {d.sellSwitch.enabled&&indicator(d.sellSwitch,`第 ${index+1} 次加仓后卖出 {x}`,change=>patch({sellSwitch:{...d.sellSwitch,...change}}),false)}
-  </Part>
+  </div>
   {!!all.laterSellStages?.length&&<p className="text-[10px] text-muted-foreground">另有 {all.laterSellStages.length} 个卖出切换设在第 {all.laterSellStages.map(s=>s.afterAdditions).join('、')} 次加仓后，超过最多加仓次数，暂不生效（已保留）。</p>}
   {!!vetoStages?.stages.some(s=>Number(s.afterAdditions)>count)&&<p className="text-[10px] text-muted-foreground">另有否决条件设在第 {vetoStages.stages.filter(s=>Number(s.afterAdditions)>count).map(s=>s.afterAdditions).join('、')} 次加仓后，超过最多加仓次数，暂不生效（已保留）。</p>}
   </>}

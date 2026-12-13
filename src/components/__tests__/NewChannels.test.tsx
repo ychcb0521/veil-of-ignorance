@@ -2,7 +2,9 @@ import {cleanup,fireEvent,render,screen,within} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import NewHoldingSettings from '../NewHoldingSettings';
 import {editPeriod,setRoundConditions} from '@/lib/fish/newWithdrawalDraft';
-import {AfterMirrorRules} from '../NewWithdrawalRules';
+import {LEGACY_QUALITY_ENGINE} from '@/lib/fish/qualityLegacyEngine';
+import {MIRROR_DEADLINE_KIND} from '@/lib/fish/qualityMirrorDeadline';
+import {AfterMirrorRules,PeriodRules} from '../NewWithdrawalRules';
 import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
 import {STATIC_DRAWDOWN_SELL_CHOICE} from '@/lib/fish/qualityStaticDrawdownSell';
 import {freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
@@ -53,7 +55,7 @@ it('opens fire first, isolates entry controls and saves different after-mirror t
   click('消防通道');
   click('第 1 次加仓后');
   expect(screen.getByLabelText('镜像后 第 1 次加仓后 持仓否决 1 阈值')).toHaveValue(4.5);
-  click('保存全部方案');
+  fireEvent.click(screen.getByRole('button',{name:/保存新版草稿到/}));
   expect(saveDraft,screen.queryAllByRole('alert').map(x=>x.textContent).join(',')).toHaveBeenCalledOnce();
   const saved=saveDraft.mock.calls[0][0][0];
   expect(saved.holdingVetoes?.filter(v=>v.enabled).map(v=>[v.mirrorStage?.stage,v.threshold])).toEqual([['before',7],['after',6]]);
@@ -147,4 +149,68 @@ it('keeps the two inspection panels on one round and restores both sets of param
   expectRound(1,3.25,0.45);
   chooseByMenu('11');
   expectRound(12,5.75,1.25);
+},90000);
+
+it('keeps management out of withdrawal plans and saves sizing only from inspection',()=>{
+  const plan=sample(), original=JSON.stringify(plan);
+  const saveDraft=vi.fn<(next:QualityGroup[])=>void>();
+  render(<NewHoldingSettings plans={[plan]} saveDraft={saveDraft}/>);
+  const general=within(screen.getByLabelText('通用撤出预案'));
+  expect(screen.queryByLabelText('仓位管理')).toBeNull();
+  expect(screen.getByTestId('quality-sell-plans-editor')).not.toBeVisible();
+  expect(general.queryByText(/组合算法|镜像限时|镜像减仓后/)).toBeNull();
+  expect(general.queryByLabelText('启用镜像平衡减仓策略')).toBeNull();
+  expect(general.getAllByText('添加条件')).toHaveLength(1);
+  const before=within(screen.getByLabelText('镜像之前撤出预案'));
+  expect(before.getAllByText('添加镜像限时终止')).toHaveLength(1);
+  expect(before.queryByText('添加盈亏比止盈')).toBeNull();
+  fireEvent.click(before.getByLabelText('启用镜像平衡减仓策略'));
+  change('镜像平衡减仓涨幅','6');
+  change('通用预案轮次','1');
+  expect(general.getAllByText('添加条件')).toHaveLength(1);
+  expect(general.getByTestId('addition-sell')).toBeVisible();
+  click('安检通道');
+  change('杠杆（倍）','5');
+  change('名义仓位（USDT）','240');
+  click('消防通道');
+  expect(screen.queryByLabelText('仓位管理')).toBeNull();
+  expect(screen.getByLabelText('镜像平衡减仓涨幅')).toHaveValue(6);
+  click('安检通道');
+  expect(screen.getByLabelText('名义仓位（USDT）')).toHaveValue(240);
+  fireEvent.click(screen.getByRole('button',{name:/保存新版草稿到/}));
+  expect(saveDraft).toHaveBeenCalledOnce();
+  expect(saveDraft.mock.calls[0][0][0]).toMatchObject({
+    positionManagement:{leverage:5,notional:240},mirrorTakeProfit:{enabled:true,gainPct:6},
+  });
+  expect(JSON.stringify(plan)).toBe(original);
+},90000);
+
+it('edits exact pre-mirror copies together without losing interleaved stages, versions or thresholds',()=>{
+  const before:HoldingVetoDraft={choice:'static-drawdown',direction:'>=',threshold:'5',enabled:true,mirrorStage:mirrorHardStopStage('before')};
+  const general={...before,mirrorStage:undefined};
+  const timer={...general,choice:MIRROR_DEADLINE_KIND};
+  const after={...before,mirrorStage:mirrorHardStopStage('after')};
+  const rows=[before,general,timer,after,{...before},{...before,threshold:'7'}];
+  const update=vi.fn();
+  render(<PeriodRules rows={rows} label="镜像前 " scope="before" update={update}/>);
+  expect(screen.getAllByLabelText(/启用持仓否决/)).toHaveLength(3);
+  expect(screen.getByText('相同 ×2')).toBeVisible();
+  change('镜像前 持仓否决 1 阈值','4');
+  expect(update.mock.calls[0][0]).toEqual([{...before,threshold:'4'},general,timer,after,{...before,threshold:'4'},rows[5]]);
+  change('镜像前 持仓否决 2 镜像时限（小时）','9');
+  expect(update.mock.calls[1][0][2]).toEqual({...timer,threshold:'9'});
+  fireEvent.click(screen.getByLabelText('镜像前 删除持仓否决 1'));
+  expect(update.mock.calls[2][0]).toEqual([general,timer,after,rows[5]]);
+});
+
+it('shows frozen legacy sizing read-only in inspection only',()=>{
+  const plan=freezeQualityPlan({...sample(),engine:LEGACY_QUALITY_ENGINE});
+  const saveDraft=vi.fn();
+  render(<NewHoldingSettings plans={[plan]} saveDraft={saveDraft}/>);
+  expect(screen.getByTestId('quality-monitor-legacy')).toBeVisible();
+  expect(screen.queryByLabelText('仓位管理')).toBeNull();
+  click('安检通道');
+  expect(screen.getByLabelText('杠杆（倍）')).toHaveAttribute('readonly');
+  expect(screen.getByLabelText('名义仓位（USDT）')).toHaveAttribute('readonly');
+  expect(saveDraft).not.toHaveBeenCalled();
 },90000);

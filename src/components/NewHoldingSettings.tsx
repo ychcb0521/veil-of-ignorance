@@ -2,7 +2,8 @@ import { BackgroundInvestigation } from './BackgroundInvestigation';
 import {createContext,useContext,type ReactNode,type ComponentProps} from 'react';
 import {createPortal} from 'react-dom';
 import {NewAdditionSections} from './NewAdditionSections';
-import {AfterMirrorRules,PeriodRules} from './NewWithdrawalRules';
+import {AfterMirrorRules,BeforeMirrorRules,PeriodRules,RoundPicker} from './NewWithdrawalRules';
+import { NewMirrorTrigger } from './NewMirrorTrigger';
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { isSelectedL0, L0_DBL5, L0_DRAWDOWN } from '@/lib/fish/qualityVeto';
 import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
@@ -24,7 +25,7 @@ import type { VetoStagesDraft } from './FishQualityVetoStagesEditor';
 import { validateQualityVetoStages } from '@/lib/fish/qualityVetoStages';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
 import { additionDraft, parseAdditionDraft, parseAdditionSellStages } from './FishQualityAdditionEditor';
-import { FishQualityMirrorEditor, mirrorDraft, parseMirrorDraft } from './FishQualityMirrorEditor';
+import { mirrorDraft, parseMirrorDraft } from './FishQualityMirrorEditor';
 import { defaultQualityMirror, validateQualityMirror } from '@/lib/fish/qualityMirror';
 import { type QualityGroup } from '@/lib/fish/quality';
 import { holdingVetoDraft, planHoldingVetoDraft, parseHoldingVetoDraft } from '@/lib/fish/qualityFilters';
@@ -53,7 +54,7 @@ function parseMonitorDraft(draft: MonitorDraft, definitions: Parameters<typeof p
 const Inspection = createContext(false);
 
 function Heading({title,index}:{title:string;index:string}) {
-  return <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold">
+  return <h3 className="flex items-center gap-2 text-sm font-semibold">
     <span aria-hidden="true" className="rounded bg-primary/10 px-2 py-1 text-[11px] tabular-nums text-primary">{index}</span>
     {title}
   </h3>;
@@ -64,10 +65,12 @@ function PlanFields({renderHolding,...props}:ComponentProps<typeof FishQualitySe
   const inspection=useContext(Inspection);
   const [slot,setSlot]=useState<HTMLDivElement|null>(null);
   return <>
-    <section hidden={inspection} aria-label={props.embedded ? undefined : "通用撤出预案"} className="mb-3">
-      {!props.embedded && <Heading index="01" title="通用撤出预案"/>}
-      <FishQualitySellPlansEditor {...props} renderHolding={view=>slot && createPortal(renderHolding!(view),slot)}/>
-    </section>
+    <div hidden={inspection}>
+      <details open={!props.plans.length} className="mb-2 text-xs">
+        <summary className="w-fit cursor-pointer py-1 text-muted-foreground hover:text-primary">{props.embedded ? '编辑分支方案' : '管理卖出方案'}</summary>
+        <FishQualitySellPlansEditor {...props} renderHolding={view=>slot && createPortal(renderHolding!(view),slot)}/>
+      </details>
+    </div>
     <div ref={setSlot}/>
   </>;
 }
@@ -79,99 +82,107 @@ function HoldingMonitorEditor({ firstEntry, ready, plan, draft, setDraft, save, 
   const inspectionRound=useState(0);
   const update=(vetoes:MonitorDraft['vetoes'])=>setDraft({...draft,vetoes});
   const updateStages=(vetoStages:VetoStagesDraft)=>setDraft({...draft,vetoStages});
+  const imageCapture=useSettingsImageCapture();
+  const [selected,setSelected]=useState(0);
+  const limit=draft.addition.enabled ? Math.min(100,Math.max(0,Math.floor(Number(draft.addition.maxRounds)||0))) : 0;
+  const round=Math.min(selected,limit);
+  const panel='space-y-2 rounded-lg border border-border px-3 py-2.5 text-xs';
+  const line='flex min-h-9 items-center gap-1.5 border-t border-border/50 py-1';
+  const setting='grid min-w-0 flex-1 grid-cols-[7rem_minmax(0,1fr)] items-center gap-2 text-xs font-medium';
   return <div className="space-y-3" data-testid="quality-monitor-editor" data-plan-id={plan.id}>
-    <p className="text-xs font-medium">当前方案 · {displayName}</p>
+    {hideSave && <p className="text-xs font-medium">当前方案 · {displayName}</p>}
     {inspection ? (
     <NewAdditionSections inspection inspectionRound={inspectionRound} firstEntry={firstEntry} positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>
     ) : <>
-    <section className="space-y-3 rounded-lg border border-border p-3" aria-label="通用撤出条件">
-      <h4 className="text-xs font-medium">全程终止条件</h4>
-      <PeriodRules scope="general" label="通用 " rows={draft.vetoes} update={update}/>
-      <details className="space-y-2 border-t border-border/60 pt-2 text-xs">
-        <summary className="cursor-pointer font-medium">镜像减仓与实盘附加设置 <span className="text-muted-foreground">· 镜像{draft.mirror.enabled?'已启用':'未启用'}</span></summary>
-    <FishQualityMirrorEditor draft={draft.mirror} setDraft={mirror => setDraft({...draft,mirror})} additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/>
-    <section className="space-y-2 rounded-lg border border-border/60 p-3">
-      <div className="flex flex-wrap items-center gap-1">
-        <label className="flex flex-wrap items-center gap-3 text-xs font-medium">
-          L0 选择
-          <select className={field} value={isSelectedL0(draft.payoffRiskVersion) ? draft.payoffRiskVersion : ''}
-            onChange={event => setDraft({...draft, payoffRiskVersion: isSelectedL0(event.target.value) ? event.target.value : isSelectedL0(plan.payoffRiskVersion) ? undefined : plan.payoffRiskVersion})}>
-            <option value="">沿用原方案</option>
-            <option value={L0_DRAWDOWN}>限制静态最大回撤</option>
-            <option value={L0_DBL5}>DBL-5 线</option>
-          </select>
-        </label>
-        <FishSettingsHelp label="L0 计算说明"><p>{draft.payoffRiskVersion===L0_DRAWDOWN
-          ? 'L0 = 首仓名义金额 × 首仓限制静态最大回撤比例。'
-          : draft.payoffRiskVersion===L0_DBL5
-          ? 'L0 = 首仓数量 ×（买入价 − 首仓 DBL-5 执行线）。多条有效线取买入价下方最近的一条。'
-          : '沿用此方案已有的盈亏比计算规则。'}{isSelectedL0(draft.payoffRiskVersion) && ' 盈亏比和盈亏比止盈共用开仓时确定的 L0。'}</p></FishSettingsHelp>
+    <section className={panel} aria-label="通用撤出预案">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Heading index="01" title="通用撤出预案"/>
+        {limit>0 && <RoundPicker label="通用预案轮次" limit={limit} value={round} onChange={setSelected}/>}
       </div>
+      {(round===0 || imageCapture) && <>
+        <PeriodRules scope="general" label="通用 " rows={draft.vetoes} update={update}/>
+        <div>
+          <div className={line}>
+            <label className={setting}>
+              <span>L0 选择</span>
+              <select className={field} value={isSelectedL0(draft.payoffRiskVersion) ? draft.payoffRiskVersion : ''}
+                onChange={event => setDraft({...draft, payoffRiskVersion: isSelectedL0(event.target.value) ? event.target.value : isSelectedL0(plan.payoffRiskVersion) ? undefined : plan.payoffRiskVersion})}>
+                <option value="">沿用原方案</option>
+                <option value={L0_DRAWDOWN}>限制静态最大回撤</option>
+                <option value={L0_DBL5}>DBL-5 线</option>
+              </select>
+            </label>
+            <FishSettingsHelp label="L0 计算说明"><p>{draft.payoffRiskVersion===L0_DRAWDOWN
+              ? 'L0 = 首仓名义金额 × 首仓限制静态最大回撤比例。'
+              : draft.payoffRiskVersion===L0_DBL5
+              ? 'L0 = 首仓数量 ×（买入价 − 首仓 DBL-5 执行线）。多条有效线取买入价下方最近的一条。'
+              : '沿用此方案已有的盈亏比计算规则。'}{isSelectedL0(draft.payoffRiskVersion) && ' 盈亏比和盈亏比止盈共用开仓时确定的 L0。'}</p></FishSettingsHelp>
+          </div>
+          <div className={line} data-testid="quality-native-stop">
+            <label className={setting}>
+              <span>币安实盘止损</span>
+              <select aria-label="币安实盘止损口径" className={field}
+                value={draft.nativeStopVersion ?? ''}
+                onChange={event => setDraft({...draft, nativeStopVersion: (event.target.value || undefined) as MonitorDraft['nativeStopVersion']})}>
+                {!draft.nativeStopVersion && <option value="" disabled>原口径（按阶段单一参照 · 已保存旧配置）</option>}
+                {draft.nativeStopVersion===NATIVE_STOP_TIGHTEST_VERSION && <option value={NATIVE_STOP_TIGHTEST_VERSION} disabled>取最小损失参照（v2，含加仓保本底线 · 已保存旧配置）</option>}
+                <option value={NATIVE_STOP_TEMPLATE_LINES_VERSION}>取模板卖出线（v3，保本线不作止损）</option>
+              </select>
+            </label>
+            <FishSettingsHelp label="交易所止损说明"><p>{draft.nativeStopVersion===NATIVE_STOP_TEMPLATE_LINES_VERSION
+              ? '保本线只用于加仓定量，不作为止损依据；保本线＋冗余才组成止损线。交易所止损单每次核对时，只在模板卖出线里取最高一条：当下阶段生效的触碰型箱体卖出线（含 DBL-5，已扣各自设定的冗余；标「镜像前」的只在镜像前、「镜像后」与镜像后保护只在镜像后）、静态回撤线、镜像后自由静态最大回撤线。加仓保本底线不挂交易所。同一阶段内只上移；镜像成交或加仓换阶段时按新阶段的模板线重新取。需要收盘确认的线不挂交易所，仍由网页端收盘后触发。需要本机执行端更新到支持此项的版本。'
+              : draft.nativeStopVersion===NATIVE_STOP_TIGHTEST_VERSION
+              ? '交易所止损单每次核对时，在最新已确认的触碰型箱体线（含 DBL-5）、静态回撤线、镜像后自由静态最大回撤线、加仓保底价中取最高一条，只上移、不下调。需要收盘确认的线不挂交易所，仍由网页端收盘后触发。需要本机执行端更新到支持此项的版本。'
+              : '沿用原口径：首仓按开仓时冻结的止损线，镜像成交后改用自由静态最大回撤线，加仓后改用加仓保底价。'}</p></FishSettingsHelp>
+          </div>
+          <div className={line}>
+            <label className={setting}>
+              <span>币安实盘加仓</span>
+              <span className="flex h-7 items-center gap-1.5 rounded-md bg-muted/50 px-2 text-[11px]">
+              <input type="checkbox" checked={draft.liveAdditionVersion===LIVE_ADDITION_V2}
+                onChange={event => setDraft({...draft, liveAdditionVersion: event.target.checked ? LIVE_ADDITION_V2 : undefined})}/>
+              完整执行</span>
+            </label>
+            <FishSettingsHelp label="实盘加仓说明"><p>{draft.liveAdditionVersion===LIVE_ADDITION_V2
+              ? '加仓补单有效期延长到信号后 5 分钟：超过 120 秒后，卖一价须不高于信号价 1% 且高于本轮支撑线，否则继续等待；执行端未见镜像实际成交时等待镜像成交；实盘风险预算小于方案金额时按缩小后的额度加仓。等待期间网页端的后续监测会暂停到加仓完成或作废，交易所止损照常保护。需要本机执行端更新到支持此项的版本。'
+              : '沿用原口径：信号后 120 秒内未送达、执行端未见镜像实际成交、或实盘风险预算小于方案金额，本轮加仓跳过。'}</p></FishSettingsHelp>
+          </div>
+          <div className={line}>
+            <label className={setting}>
+              <span>币安实盘首仓有效期</span>
+              <select className={field} aria-label="币安实盘首仓有效期" value={draft.liveEntryVersion ?? ''}
+                onChange={event => setDraft({...draft, liveEntryVersion: isLiveEntryVersion(event.target.value) ? event.target.value : undefined})}>
+                {!draft.liveEntryVersion && <option value="" disabled>捕到起 120 秒（原口径 · 已保存旧配置）</option>}
+                <option value={LIVE_ENTRY_V2}>入选起 120 秒（v2，超时限价 +1%）</option>
+                {draft.liveEntryVersion===LIVE_ENTRY_V3 && <option value={LIVE_ENTRY_V3} disabled>捕到起 300 秒（v3 · 已保存旧配置）</option>}
+                {draft.liveEntryVersion===LIVE_ENTRY_V4 && <option value={LIVE_ENTRY_V4} disabled>入选起 300 秒（v4，满 300s 限价 +3% · 已保存旧配置）</option>}
+                <option value={LIVE_ENTRY_V5}>捕到起 300 秒（v5，限价上限 +2.5%）</option>
+              </select>
+            </label>
+            <FishSettingsHelp label="实盘首仓说明"><p>{draft.liveEntryVersion===LIVE_ENTRY_V2
+              ? '首仓有效期从入选确认起算 120 秒：捕捞整轮扫描、逐条直接入选或筛选排队造成的延迟不再让实盘错过。首次捕到后超过 120 秒才下单时，卖一价须不高于模拟盘入场价 1%，否则在有效期内继续等待；首次捕到至入选确认超过 30 分钟的信号仍只进模拟盘。需要本机执行端更新到支持此项的版本。'
+              : draft.liveEntryVersion===LIVE_ENTRY_V5
+              ? '首仓有效期从首次捕到起算 300 秒，且全程卖一价须不高于模拟盘入场价 +2.5%（更便宜照买），超过 +2.5% 不追高、在有效期内继续等待；首次捕到至入选确认超过 300 秒的信号只进模拟盘。旧执行端仍按 120 秒处理。'
+              : draft.liveEntryVersion===LIVE_ENTRY_V3
+              ? '首仓有效期从首次捕到起算 300 秒；首次捕到至入选确认超过 300 秒的信号只进模拟盘。需要本机执行端 1049 及以后；旧执行端仍按 120 秒处理。'
+              : draft.liveEntryVersion===LIVE_ENTRY_V4
+              ? '首仓有效期从入选确认起算 300 秒。首次捕到满 300 秒后，卖一价须不高于模拟盘入场价 3%（更便宜照买），否则在有效期内继续等待；从首次捕到起最多等 30 分钟，首次捕到至入选确认超过 30 分钟的信号只进模拟盘。需要本机执行端 1049 及以后；旧执行端仍按 v2 的 120 秒、1% 处理。'
+              : '沿用原口径：首次捕到至入选确认须在 120 秒内，否则只进模拟盘，实盘不开首仓。'}</p></FishSettingsHelp>
+          </div>
+        </div>
+      </>}
+      {(round>0 || (imageCapture && limit>0)) && <NewAdditionSections inspection={false}
+        inspectionRound={[Math.max(0,round-1),i=>setSelected(i+1)]}
+        draft={draft.addition} setDraft={addition=>setDraft({...draft,addition})}
+        vetoStages={draft.vetoStages} setVetoStages={updateStages}/>}
     </section>
-    <section className="space-y-2 rounded-lg border border-border/60 p-3" data-testid="quality-native-stop">
-      <div className="flex flex-wrap items-center gap-1">
-        <label className="flex items-center gap-2 text-xs font-medium">
-          币安实盘止损
-          <select aria-label="币安实盘止损口径" className="h-7 rounded border border-border bg-background px-1 text-xs"
-            value={draft.nativeStopVersion ?? ''}
-            onChange={event => setDraft({...draft, nativeStopVersion: (event.target.value || undefined) as MonitorDraft['nativeStopVersion']})}>
-            {!draft.nativeStopVersion && <option value="" disabled>原口径（按阶段单一参照 · 已保存旧配置）</option>}
-            {draft.nativeStopVersion===NATIVE_STOP_TIGHTEST_VERSION && <option value={NATIVE_STOP_TIGHTEST_VERSION} disabled>取最小损失参照（v2，含加仓保本底线 · 已保存旧配置）</option>}
-            <option value={NATIVE_STOP_TEMPLATE_LINES_VERSION}>取模板卖出线（v3，保本线不作止损）</option>
-          </select>
-        </label>
-        <FishSettingsHelp label="交易所止损说明"><p>{draft.nativeStopVersion===NATIVE_STOP_TEMPLATE_LINES_VERSION
-          ? '保本线只用于加仓定量，不作为止损依据；保本线＋冗余才组成止损线。交易所止损单每次核对时，只在模板卖出线里取最高一条：当下阶段生效的触碰型箱体卖出线（含 DBL-5，已扣各自设定的冗余；标「镜像前」的只在镜像前、「镜像后」与镜像后保护只在镜像后）、静态回撤线、镜像后自由静态最大回撤线。加仓保本底线不挂交易所。同一阶段内只上移；镜像成交或加仓换阶段时按新阶段的模板线重新取。需要收盘确认的线不挂交易所，仍由网页端收盘后触发。需要本机执行端更新到支持此项的版本。'
-          : draft.nativeStopVersion===NATIVE_STOP_TIGHTEST_VERSION
-          ? '交易所止损单每次核对时，在最新已确认的触碰型箱体线（含 DBL-5）、静态回撤线、镜像后自由静态最大回撤线、加仓保底价中取最高一条，只上移、不下调。需要收盘确认的线不挂交易所，仍由网页端收盘后触发。需要本机执行端更新到支持此项的版本。'
-          : '沿用原口径：首仓按开仓时冻结的止损线，镜像成交后改用自由静态最大回撤线，加仓后改用加仓保底价。'}</p></FishSettingsHelp>
-      </div>
-      <div className="flex flex-wrap items-center gap-1">
-        <label className="flex items-center gap-2 text-xs font-medium">
-          <input type="checkbox" checked={draft.liveAdditionVersion===LIVE_ADDITION_V2}
-            onChange={event => setDraft({...draft, liveAdditionVersion: event.target.checked ? LIVE_ADDITION_V2 : undefined})}/>
-          币安实盘加仓：完整执行
-        </label>
-        <FishSettingsHelp label="实盘加仓说明"><p>{draft.liveAdditionVersion===LIVE_ADDITION_V2
-          ? '加仓补单有效期延长到信号后 5 分钟：超过 120 秒后，卖一价须不高于信号价 1% 且高于本轮支撑线，否则继续等待；执行端未见镜像实际成交时等待镜像成交；实盘风险预算小于方案金额时按缩小后的额度加仓。等待期间网页端的后续监测会暂停到加仓完成或作废，交易所止损照常保护。需要本机执行端更新到支持此项的版本。'
-          : '沿用原口径：信号后 120 秒内未送达、执行端未见镜像实际成交、或实盘风险预算小于方案金额，本轮加仓跳过。'}</p></FishSettingsHelp>
-      </div>
-      <div className="flex flex-wrap items-center gap-1">
-        <label className="flex items-center gap-2 text-xs font-medium">
-          币安实盘首仓有效期
-          <select className="h-7 rounded border bg-background px-1.5 text-xs" aria-label="币安实盘首仓有效期" value={draft.liveEntryVersion ?? ''}
-            onChange={event => setDraft({...draft, liveEntryVersion: isLiveEntryVersion(event.target.value) ? event.target.value : undefined})}>
-            {!draft.liveEntryVersion && <option value="" disabled>捕到起 120 秒（原口径 · 已保存旧配置）</option>}
-            <option value={LIVE_ENTRY_V2}>入选起 120 秒（v2，超时限价 +1%）</option>
-            {draft.liveEntryVersion===LIVE_ENTRY_V3 && <option value={LIVE_ENTRY_V3} disabled>捕到起 300 秒（v3 · 已保存旧配置）</option>}
-            {draft.liveEntryVersion===LIVE_ENTRY_V4 && <option value={LIVE_ENTRY_V4} disabled>入选起 300 秒（v4，满 300s 限价 +3% · 已保存旧配置）</option>}
-            <option value={LIVE_ENTRY_V5}>捕到起 300 秒（v5，限价上限 +2.5%）</option>
-          </select>
-        </label>
-        <FishSettingsHelp label="实盘首仓说明"><p>{draft.liveEntryVersion===LIVE_ENTRY_V2
-          ? '首仓有效期从入选确认起算 120 秒：捕捞整轮扫描、逐条直接入选或筛选排队造成的延迟不再让实盘错过。首次捕到后超过 120 秒才下单时，卖一价须不高于模拟盘入场价 1%，否则在有效期内继续等待；首次捕到至入选确认超过 30 分钟的信号仍只进模拟盘。需要本机执行端更新到支持此项的版本。'
-          : draft.liveEntryVersion===LIVE_ENTRY_V5
-          ? '首仓有效期从首次捕到起算 300 秒，且全程卖一价须不高于模拟盘入场价 +2.5%（更便宜照买），超过 +2.5% 不追高、在有效期内继续等待；首次捕到至入选确认超过 300 秒的信号只进模拟盘。旧执行端仍按 120 秒处理。'
-          : draft.liveEntryVersion===LIVE_ENTRY_V3
-          ? '首仓有效期从首次捕到起算 300 秒；首次捕到至入选确认超过 300 秒的信号只进模拟盘。需要本机执行端 1049 及以后；旧执行端仍按 120 秒处理。'
-          : draft.liveEntryVersion===LIVE_ENTRY_V4
-          ? '首仓有效期从入选确认起算 300 秒。首次捕到满 300 秒后，卖一价须不高于模拟盘入场价 3%（更便宜照买），否则在有效期内继续等待；从首次捕到起最多等 30 分钟，首次捕到至入选确认超过 30 分钟的信号只进模拟盘。需要本机执行端 1049 及以后；旧执行端仍按 v2 的 120 秒、1% 处理。'
-          : '沿用原口径：首次捕到至入选确认须在 120 秒内，否则只进模拟盘，实盘不开首仓。'}</p></FishSettingsHelp>
-      </div>
-    </section>
-      </details>
-      <details className="space-y-2 border-t border-border/60 pt-2 text-xs">
-        <summary className="cursor-pointer font-medium">加仓后的通用卖出设置</summary>
-        <NewAdditionSections inspection={false} stickyRounds draft={draft.addition}
-          setDraft={addition=>setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={updateStages}/>
-      </details>
-    </section>
-    <section className="rounded-lg border border-border p-3" aria-label="镜像之前撤出预案">
+    <section className={panel} aria-label="镜像之前撤出预案">
       <Heading index="02" title="镜像之前撤出预案"/>
-      <p className="mb-2 text-xs text-muted-foreground">从首仓成交到镜像减仓成交前。未发生镜像减仓时，继续使用本段条件。</p>
-      <PeriodRules scope="before" label="镜像前 " rows={draft.vetoes} update={update}/>
+      <NewMirrorTrigger draft={draft.mirror} setDraft={mirror => setDraft({...draft,mirror})} additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/>
+      <BeforeMirrorRules rows={draft.vetoes} update={update} stages={draft.vetoStages} updateStages={updateStages}
+        enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}/>
     </section>
-    <section className="rounded-lg border border-border p-3" aria-label="镜像之后撤出预案">
+    <section className={panel} aria-label="镜像之后撤出预案">
       <Heading index="03" title="镜像之后撤出预案"/>
       <AfterMirrorRules rows={draft.vetoes} update={update} stages={draft.vetoStages}
         updateStages={updateStages} enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}
@@ -396,19 +407,19 @@ export default function NewHoldingSettings({plans,saveDraft}:{
         const d=forPlan(p),n=(entryDrafts[p.id]??p.firstEntryVetoes??[]).filter(v=>v.enabled).length+d.vetoes.filter(v=>v.enabled).length+(d.mirror.enabled?1:0)+(d.addition.enabled?1:0)+[d.addition,...d.addition.otherRounds].slice(0,Math.max(1,Number(d.addition.maxRounds)||1)).filter(r=>r.sellSwitch?.enabled).length+(d.vetoStages.enabled?d.vetoStages.stages.length:0);
         return <button type="button" role="tab" key={p.id} data-plan-id={p.id} aria-selected={active?.id===p.id} onClick={()=>choosePlan(p.id)} className={`inline-flex min-h-6 items-center gap-1 rounded px-2 py-1 ${active?.id===p.id?'bg-background font-medium shadow-sm':'text-muted-foreground hover:text-foreground'}`}><span className="text-muted-foreground">{i+1}.</span>{planName(p)}<span title="当前填写中已启用的监测条件数" className="rounded bg-primary/15 px-1 text-[9px] tabular-nums text-primary">{n} 项条件</span></button>;
       })}</div>}
-      {!inspection && !active && <><Heading title="镜像之前撤出预案" index="02"/><Heading title="镜像之后撤出预案" index="03"/></>}
+      {!inspection && !active && <><Heading title="通用撤出预案" index="01"/><Heading title="镜像之前撤出预案" index="02"/><Heading title="镜像之后撤出预案" index="03"/></>}
       {inspection && !active && <><Heading title="否决" index="01"/><Heading title="位置" index="02"/></>}
-      {!inspection && active && !isLegacyQualityPlan(active) && <div className="mb-3">
+      {inspection && active && <div className="mb-3">
         <FishQualityPositionManagement
           draft={positions[active.id] ?? positionManagementDraft(active.positionManagement ?? qualityPositionSize(active))}
-          onChange={draft => setPositions(current => ({ ...current, [active.id]: draft }))}/>
+          onChange={isLegacyQualityPlan(active) ? undefined : draft => setPositions(current => ({ ...current, [active.id]: draft }))}/>
       </div>}
       {view.plans.filter(p=>p.router&&(imageCapture||active?.id===p.id||visitedPlans.has(p.id))).map(p=><div key={p.id+':'+JSON.stringify(p.router)} hidden={active?.id!==p.id} data-settings-image-include="">
         <EditableQualityRouter firstEntry={firstEntry(p)} plan={p} ready controller={controllers.current[p.id]??(controllers.current[p.id]={current:null})} onDirtyChange={setRouterDirtyFlag}/>
       </div>)}
       {active&&isLegacyQualityPlan(active)?<div className="space-y-3" data-testid="quality-monitor-legacy" data-plan-id={active.id}>
         <p className="text-xs font-medium">持仓监测 · {planName(active)}</p>
-        {inspection ? <p className="text-xs">此历史方案只读，请在消防通道转为可编辑副本。</p> : <FishQualityMonitorSettingsView plan={active} holdingOnly/>}
+        {inspection ? <p className="text-xs">此历史方案只读，请在消防通道转为可编辑副本。</p> : <FishQualityMonitorSettingsView plan={active} holdingOnly showSize={false}/>}
         <div className="sticky bottom-0 -mx-4 flex flex-wrap justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5"><SettingsImageButton/><button type="button" onClick={()=>view.save()} className="h-7 rounded-md bg-primary px-2.5 text-[11px] text-primary-foreground disabled:opacity-40">{`保存全部 ${view.plans.length} 套方案`}</button></div>
         {view.error&&<p role="alert" className="text-[11px] text-destructive">{view.error}</p>}
       </div>:active?.router?<div className="contents" data-testid="quality-monitor-router-settings">
@@ -419,7 +430,7 @@ export default function NewHoldingSettings({plans,saveDraft}:{
         </div>
       </div>:active?<HoldingMonitorEditor firstEntry={firstEntry(active)} key={active.id} ready plan={active} displayName={planName(active)} draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}
         allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))} count={view.plans.length} error={view.error} save={()=>view.save()}/>:<p className="pb-3 text-[11px] text-muted-foreground">请在消防通道新增方案，再设置条件。<SettingsImageButton className="ml-2"/></p>}
-      {imageCapture&&<div hidden data-settings-image-include="">{view.plans.filter(p=>p.id!==active?.id&&!p.router).map(p=><div key={p.id}><h3>持仓监测 · {planName(p)}</h3>{isLegacyQualityPlan(p)?<FishQualityMonitorSettingsView plan={p} holdingOnly/>:<HoldingMonitorEditor firstEntry={firstEntry(p)} ready={false} plan={p} displayName={planName(p)} draft={forPlan(p)} setDraft={()=>{}} save={()=>{}} error="" allDirty={false} count={view.plans.length} hideSave/>}</div>)}</div>}
+      {imageCapture&&<div hidden data-settings-image-include="">{view.plans.filter(p=>p.id!==active?.id&&!p.router).map(p=><div key={p.id}><h3>持仓监测 · {planName(p)}</h3>{isLegacyQualityPlan(p)?<FishQualityMonitorSettingsView plan={p} holdingOnly showSize={inspection}/>:<HoldingMonitorEditor firstEntry={firstEntry(p)} ready={false} plan={p} displayName={planName(p)} draft={forPlan(p)} setDraft={()=>{}} save={()=>{}} error="" allDirty={false} count={view.plans.length} hideSave/>}</div>)}</div>}
     </>;
   }}/>
   </Inspection.Provider>;

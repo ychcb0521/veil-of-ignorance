@@ -1,8 +1,8 @@
 import {useState} from 'react';
 import type {HoldingVetoDraft} from '@/lib/fish/qualityFilters';
-import {type Scope,scopeOf,editPeriod,setRoundConditions} from '@/lib/fish/newWithdrawalDraft';
+import {type Scope,scopeOf,setRoundConditions} from '@/lib/fish/newWithdrawalDraft';
 import type {VetoStagesDraft} from './FishQualityVetoStagesEditor';
-import {FishQualityHoldingVetoEditor} from './FishQualityHoldingVetoEditor';
+import {NewWithdrawalRows} from './NewWithdrawalRows';
 
 type Props = {
   rows: HoldingVetoDraft[];
@@ -15,14 +15,34 @@ type Props = {
 };
 
 export function PeriodRules({scope, rows, update, label}: Pick<Props,'rows'|'update'> & {scope: Scope; label:string}) {
-  const selected = rows.filter(row => scopeOf(row) === scope);
-  return <FishQualityHoldingVetoEditor compact hardStopPanel
-    mirrorPhase={scope === 'general' ? undefined : scope} labelPrefix={label}
-    onMoveToFull={scope==='after' ? index=>update(rows.map(row=>row===selected[index]
-      ? {...row,activation:undefined,mirrorStage:undefined} : row)) : undefined}
-    draft={selected} setDraft={next => update(editPeriod(rows,scope,next))}/>;
+
+  return <NewWithdrawalRows scope={scope} rows={rows} update={update} labelPrefix={label}/>;
 }
 
+export function RoundPicker({label,limit,value,onChange}:{
+  label:string; limit:number; value:number; onChange:(round:number)=>void;
+}) {
+  return <select aria-label={label} className="h-7 rounded-md bg-muted/60 px-2 text-xs"
+    value={value} onChange={e=>onChange(Number(e.target.value))}>
+    <option value={0}>基础条件</option>
+    {Array.from({length:limit},(_,i)=><option key={i} value={i+1}>第 {i+1} 次加仓后</option>)}
+  </select>;
+}
+
+export function BeforeMirrorRules({rows,update,stages,updateStages,maxRounds,enabled}:Omit<Props,'mirrorEnabled'>) {
+  const [picked,setPicked]=useState(0);
+  // Existing rounds may contain pre-mirror timers saved via the old shared add menu.
+  const limit=enabled ? Math.min(100,Math.floor(Number(maxRounds)||0)) : 0;
+  const round=picked<=limit ? picked : 0;
+  const selected=stages.stages.find(stage=>Number(stage.afterAdditions)===round);
+  const hasTimers=stages.stages.some(stage=>Number(stage.afterAdditions)<=limit && stage.conditions.some(row=>scopeOf(row)==='before'));
+  return <>
+    {limit>0 && (round>0 || hasTimers) && <RoundPicker label="镜像前预案轮次" limit={limit} value={round} onChange={setPicked}/>}
+    <PeriodRules key={round} scope="before" label={round ? '镜像前 第 '+round+' 次加仓后 ' : '镜像前 '}
+      rows={round ? selected?.conditions??[] : rows}
+      update={next=>round ? updateStages(setRoundConditions(stages,round,next)) : update(next)}/>
+  </>;
+}
 export function AfterMirrorRules({rows,update,stages,updateStages,maxRounds,enabled,mirrorEnabled}:Props) {
   const [picked,setPicked] = useState(0);
   const limit = enabled ? Math.min(100, Math.max(0, Math.floor(Number(maxRounds) || 0))) : 0;
@@ -34,9 +54,8 @@ export function AfterMirrorRules({rows,update,stages,updateStages,maxRounds,enab
   const configured = (i:number) => conditions(i).some(row => scopeOf(row)==='after');
   const outside = stages.stages.filter(s => Number(s.afterAdditions)>limit && s.conditions.some(r=>scopeOf(r)==='after'));
   return <div className="space-y-2 text-xs">
-    <p className="text-muted-foreground">按镜像减仓成交时及之后的累计加仓次数设置。未加仓是基础条件，后续未另设的轮次沿用之前的条件。</p>
-    {!mirrorEnabled && <p className="text-amber-700 dark:text-amber-400">镜像未启用，可先填写预案。未发生镜像成交时，镜像后条件不生效。</p>}
-    {!enabled && <p className="text-muted-foreground">在「安检通道」启用条件加仓并设置最多次数后，可逐次设置预案。</p>}
+    {!mirrorEnabled && <p className="text-amber-700 dark:text-amber-400">镜像未启用，以下条件仅在镜像成交后生效。</p>}
+    {!enabled && <p className="text-muted-foreground">在安检通道开启加仓后，可逐次设置。</p>}
     {outside.length>0 && <p className="text-muted-foreground">第 {outside.map(s=>s.afterAdditions).join('、')} 次的镜像后条件已保留，恢复对应加仓次数后可编辑。</p>}
     <div role="group" aria-label="镜像后加仓轮次" className="flex flex-wrap items-center gap-1.5">
       <span className="mr-1 font-medium">累计加仓次数</span>
@@ -48,7 +67,7 @@ export function AfterMirrorRules({rows,update,stages,updateStages,maxRounds,enab
           {rounds.map(i=><option key={i} value={i}>{label(i)}{configured(i)?' · 已设置':''}</option>)}
         </select>}
     </div>
-    {count>0 && !configured(count) && <p className="text-muted-foreground">本轮尚未单独设置镜像后条件。</p>}
+    {count>0 && !configured(count) && <p className="text-muted-foreground">本轮未单独设置。请核对上一轮条件与替换范围。</p>}
     {count>0 && <p className="text-muted-foreground">与已有条件的关系按本方案的「{stages.mode==='replace'?'整组替换':'同类替换，其余并存'}」处理。{stages.mode==='replace' && '整组替换会同时替换其他阶段的条件，请检查通用预案。'}</p>}
     <PeriodRules key={count} scope="after" label={'镜像后 '+label(count)+' '} rows={conditions(count)}
       update={next=>count===0 ? update(next) : updateStages(setRoundConditions(stages,count,next))}/>

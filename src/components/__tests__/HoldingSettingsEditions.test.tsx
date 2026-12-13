@@ -34,6 +34,7 @@ it('keeps both pending forms, persists only the new copy and isolates accounts',
   expect(threshold().value).toBe('4.25');
   click('新版');
   expect(threshold().value).toBe('5.25');
+  fireEvent.click(screen.getByText('管理卖出方案'));
   click('保存全部方案');
   expect(screen.getByText('新版草稿已保存到本机')).toBeInTheDocument();
   expect(state.setSellPlans).not.toHaveBeenCalled();

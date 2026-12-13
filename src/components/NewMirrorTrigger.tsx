@@ -1,0 +1,56 @@
+import { FishSettingsHelp } from './FishSettingsHelp';
+import { DBL5_MIRROR_MODE, LIVE_FEE_MIRROR, MIRROR_CATCHUP_LABEL, MIRROR_CATCHUP_V1 } from '@/lib/fish/qualityMirror';
+import type { MirrorDraft } from './FishQualityMirrorEditor';
+
+const field='h-7 w-16 rounded-md bg-muted/60 px-1.5 text-right tabular-nums disabled:opacity-50';
+export function NewMirrorTrigger({draft,setDraft,additionEnabled,holdingLedger}:{
+  draft:MirrorDraft; setDraft:(next:MirrorDraft)=>void; additionEnabled:boolean; holdingLedger:boolean;
+}) {
+  const feeSizing=draft.enabled && !draft.mode && draft.liveSizing === LIVE_FEE_MIRROR;
+  return <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/50 pt-2 text-xs">
+    <div className="flex items-center gap-1">
+      <label className="inline-flex min-h-7 items-center gap-2 font-medium">
+        <input type="checkbox" aria-label="启用镜像平衡减仓策略" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>
+        镜像平衡减仓
+      </label>
+        <FishSettingsHelp label="镜像平衡减仓说明">
+          <p>上涨时兑现一部分，余仓继续监测。每笔持仓仅触发一次。</p>
+          {draft.mode && <p>建仓时取最近的 DBL-5 防守线或急拉线。新线确认后，以新线和原开仓价重新计算触发价。</p>}
+          <p>模拟按止盈限价成交，跳空高开超过门槛时按开盘价成交。同一分钟触及止损和止盈且先后不明时，按止损先成交。</p>
+          <p>卖出比例按初始币数计算，设为 100% 时全部卖出。余仓沿用原卖出算法、确认周期、否决条件、买入价和阈值。</p>
+          {draft.enabled && !draft.mode && <p>启用手续费保本量减仓时，币安实盘按镜像后的自由静态回撤计算减仓量，模拟仍用填写的卖出比例。</p>}
+          {holdingLedger && <p>通用持仓账允许先加仓后镜像。卖出数量与成本按当时各笔实际持仓占比分配，部分减仓最多卖出现有可卖币数，100% 卖出当时全部实际持仓。尚未成交的镜像不提供落袋预算。</p>}
+          <p>回撤按持仓期间的价格路径计算。总盈亏 = 镜像减仓已兑现盈亏 + 余仓盈亏。回报率 = 总盈亏 ÷ {additionEnabled ? '累计投入' : '开仓总金额'}。未触发时沿用原计算。</p>
+          <p>设置应用后生效，历史结果保留。</p>
+        </FishSettingsHelp>
+    </div>
+    {draft.enabled && <>
+      <select className="h-7 rounded-md bg-muted/60 px-2" aria-label="镜像平衡减仓触发方式" value={draft.mode??''} onChange={e=>setDraft({...draft,mode:e.target.value?DBL5_MIRROR_MODE:undefined})}>
+        <option value="">固定涨幅</option><option value={DBL5_MIRROR_MODE}>DBL-5 反推触发价</option>
+      </select>
+      {!draft.mode && <label className="inline-flex items-center gap-2 text-muted-foreground">上涨
+        <input aria-label="镜像平衡减仓涨幅" type="number" min="0" step="any" value={draft.gainPct} onChange={e=>setDraft({...draft,gainPct:e.target.value})} className={field+' text-foreground'}/> %
+      </label>}
+      <label className="inline-flex items-center gap-2 text-muted-foreground">{feeSizing ? '模拟卖出比例' : '卖出比例'}
+        <input aria-label="镜像平衡减仓卖出百分比" type="number" min="0" max="100" step="any" value={draft.sellPct} onChange={e=>setDraft({...draft,sellPct:e.target.value})} className={field+' text-foreground'}/> %
+      </label>
+    {!draft.mode && <label className="flex items-center gap-2 text-[11px]">
+      <input type="checkbox" checked={feeSizing} onChange={e=>setDraft({...draft,liveSizing:e.target.checked ? LIVE_FEE_MIRROR : undefined})}/>
+      币安实盘按手续费保本量减仓
+    </label>}
+    <label className="flex items-center gap-2 text-[11px]">
+      <input type="checkbox" aria-label={MIRROR_CATCHUP_LABEL} checked={draft.catchUp === MIRROR_CATCHUP_V1} disabled={draft.sellPct.trim() === '100'}
+        onChange={e=>setDraft({...draft,catchUp:e.target.checked ? MIRROR_CATCHUP_V1 : undefined})}/>
+      {MIRROR_CATCHUP_LABEL}（模拟盘与实盘）
+      <FishSettingsHelp label="错过镜像止盈后补卖说明">
+        <p>网络中断、页面或执行端离线时，镜像止盈价被触及却没能成交。读到这次触价时已超过 2 分钟，就视为错过。</p>
+        <p>回放到实时的那一分钟，若开盘价仍高于镜像止盈价，立即按现价卖出。卖出比例 =（成本线 − 止损线）÷（现价 − 止损线），不超过上面填写的卖出比例。卖出后余仓即使跌到止损线，亏损也由这笔止盈抵掉。</p>
+        {feeSizing&&<p>同时勾选「币安实盘按手续费保本量减仓」时：币安上挂的镜像止盈单照常按手续费保本量成交；只有这张单没能成交、执行端核查发现已错过时，才按上式补卖，上限仍是上面填写的比例。</p>}
+        <p>止损线：DBL-5 反推取当时的防守线；固定涨幅取当时生效的静态／动态回撤止损中最高的一条，没有时按原比例。</p>
+        <p>现价已回落到镜像价或以下时不补卖，之后再次触价按原规则成交。只补一次。</p>
+        <p>不适用于 100% 卖出和「手续费保本量减仓」。交易所预挂的镜像止盈单由币安执行，不受此项影响。</p>
+      </FishSettingsHelp>
+    </label>
+    </>}
+  </div>;
+}
