@@ -1,6 +1,6 @@
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { BackgroundConfigFields } from './BackgroundConfigFields';
-import { BACKGROUND_ALGORITHMS, defaultBackgroundConfig, PIN_RATIO_METRIC } from '@/lib/fish/backgroundRegistry';
+import { BACKGROUND_ALGORITHMS, defaultBackgroundConfig, PIN_DIFFERENCE_METRIC, PIN_RATIO_METRIC } from '@/lib/fish/backgroundRegistry';
 import { CDA_HOURLY_TIME_SCALE, usesHourlyCda } from '@/lib/cdaPeriods';
 import { useContext, useId, useMemo } from 'react';
 import { AVG_HOURS_PRESETS, HALF_LIFE_PRESETS, avgHoursOf, halfLifeOf, intervalOf, type DeepDigFeatureDef } from '@/lib/deepDig/features';
@@ -35,9 +35,10 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
     const config=draftTime?.background ?? (snapshot && additionMetricTime(snapshot).background) ?? defaultBackgroundConfig();
     const {baseWindow,atrPeriod}=config.params;
     return <>
-      {metric===PIN_RATIO_METRIC && <p className="basis-full text-xs text-muted-foreground">
-        上针次数 ÷ 下针次数，与风险方向无关。窗口 {baseWindow} 根 5 分钟线（{baseWindow*5} 分钟），
-        含 ATR 预热需 {baseWindow+atrPeriod-1} 根。未满窗或下针为零时跳过本条否决，位置条件不触发。
+      {(metric===PIN_RATIO_METRIC || metric===PIN_DIFFERENCE_METRIC) && <p className="basis-full text-xs text-muted-foreground">
+        {metric===PIN_DIFFERENCE_METRIC ? '上针次数 − 下针次数，可为负数或零。' : '上针次数 ÷ 下针次数。'}
+        计算与风险方向无关。窗口 {baseWindow} 根 5 分钟线（{baseWindow*5} 分钟），含 ATR 预热需 {baseWindow+atrPeriod-1} 根。
+        {metric===PIN_DIFFERENCE_METRIC ? '未满窗' : '未满窗或下针为零'}时跳过本条否决，位置条件不触发。
       </p>}
       <BackgroundConfigFields label={label} disabled={disabled} method={method.id} config={config}
         onChange={background=>onChange({background})}/>

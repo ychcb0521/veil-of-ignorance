@@ -383,3 +383,35 @@ it('奥卡姆剃刀支持上下插针比，明确填写阈值后保存并恢复�
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(.875);
   expect(screen.getByLabelText('算法否决 1 本底窗口')).toHaveValue(576);
 },30000);
+
+it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值清空阈值并恢复已保存负数',async()=>{
+  const view=render(panel());
+  const open=async()=>{
+    fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+    fireEvent.click(screen.getByText('指标排除',{selector:'summary'}));
+    return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
+  };
+  const menu=await open(), key='sec_hawkes_pin_toxicity:bg_up_down_pin_difference';
+  const edit=(label:string,value:string)=>fireEvent.change(screen.getByLabelText('算法否决 1 '+label),{target:{value}});
+  fireEvent.change(menu,{target:{value:key}});
+  expect(screen.getByLabelText('算法否决 1 比较方式')).toHaveValue('<');
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('');
+  edit('阈值','-');
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-');
+  edit('阈值','−4');
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-4');
+  edit('指标','sec_hawkes_pin_toxicity:bg_up_down_pin_ratio');
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(null);
+  edit('阈值','1.25');
+  edit('指标',key);
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('');
+  edit('阈值','－1.5');
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-1.5');
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readCaptureExclusions()).toMatchObject([{enabled:true,indicator:{threshold:-1.5,direction:'<',metric:'bg_up_down_pin_difference'}}]));
+  view.unmount();
+  render(panel());
+  await open();
+  expect(await screen.findByLabelText('算法否决 1 指标')).toHaveValue(key);
+  expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-1.5');
+},30000);

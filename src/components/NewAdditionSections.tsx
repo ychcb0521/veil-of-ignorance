@@ -16,7 +16,7 @@ import { SBS5M_DEFAULTS } from '@/lib/sbs5m';
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { type AdditionMetricTime } from '@/lib/fish/qualityAdditionMetric';
 import type { QualityBuyFilter } from '@/lib/fish/quality';
-import { PIN_RATIO_CHOICE } from '@/lib/fish/backgroundRegistry';
+import { isPinComparison, PIN_DIFFERENCE_CHOICE, pinThresholdDraft } from '@/lib/fish/backgroundRegistry';
 import { FishMetricTimeFields } from './FishMetricTimeFields';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
 import { defaultBreakevenFloor } from '@/lib/fish/qualityAddition';
@@ -133,16 +133,18 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
  const indicator=(row:ConditionDraft,label:string,update:(change:Partial<ConditionDraft>)=>void,disabled=!d.enabled,compact=false)=>{
   const feature=choices.find(c=>c.key===row.choice)?.featureId??row.choice.split(':')[0];
   const saved = row.savedStage ?? row.savedCondition;
-  const ratio=inspection && row.choice===PIN_RATIO_CHOICE;
+  const comparison=inspection && isPinComparison(row.choice);
   const select = (choice: string) => update({choice,time:choice.split(':')[0]===feature && row.time?.background ? row.time : undefined,savedCondition:undefined,savedStage:undefined,
-    ...(inspection && ratio!==(choice===PIN_RATIO_CHOICE)?{threshold:''}:{})});
-  const columns=ratio ? 'grid-cols-2' : compact?'grid-cols-2 [@container(min-width:420px)]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]':'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]';
+    ...(inspection && (comparison || isPinComparison(choice))?{threshold:''}:{})});
+  const columns=comparison ? 'grid-cols-2' : compact?'grid-cols-2 [@container(min-width:420px)]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]':'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]';
   return <div className="space-y-1.5"><div className={`grid gap-1.5 ${columns}`}>
    <select aria-label={label.replace('{x}','特征值')} disabled={disabled} value={feature} className={field} onChange={e=>select(choices.find(c=>c.featureId===e.target.value)!.key)}><option value="" disabled>选择特征值</option>{features.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
    <select aria-label={label.replace('{x}','指标变量')} disabled={disabled} value={row.choice} className={field} onChange={e=>select(e.target.value)}><option value="" disabled>选择变量</option>{row.choice&&!choices.some(c=>c.key===row.choice)&&<option hidden disabled value={row.choice}>已保存指标：{row.choice}</option>}{choices.filter(c=>c.featureId===feature).map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select>
    <select aria-label={label.replace('{x}','方向')} className={field} disabled={disabled} value={row.direction} onChange={e=>update({direction:e.target.value as '<'|'>'})}><option value=">">&gt;</option><option value="<">&lt;</option></select>
-   <input aria-label={label.replace('{x}','指标门槛')} className={ratio?field+' font-mono tabular-nums':field}
-     style={ratio?{minWidth:`calc(${Math.max(6,row.threshold.length)}ch + 3rem)`}:undefined} disabled={disabled} type="number" step="any" placeholder="门槛" value={row.threshold} onChange={e=>update({threshold:e.target.value})}/>
+   <input aria-label={label.replace('{x}','指标门槛')} className={comparison?field+' font-mono tabular-nums':field}
+     style={comparison?{minWidth:`calc(${Math.max(6,row.threshold.length)}ch + 3rem)`}:undefined} disabled={disabled}
+     {...(inspection && row.choice===PIN_DIFFERENCE_CHOICE ? {type:'text'} : {type:'number',step:'any'})}
+     placeholder="门槛" value={row.threshold} onChange={e=>update({threshold:pinThresholdDraft(row.choice,e.target.value)})}/>
   </div>{timeControls(row,label.replace('{x}','').trim(),disabled,time=>update({time}),saved?.snapshot,saved?.metric)}</div>;
  };
  const prerequisiteRow=(row:ConditionDraft,i:number)=><div key={i} className="flex items-center gap-1.5" data-testid="addition-prerequisite">

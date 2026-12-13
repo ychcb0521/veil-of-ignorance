@@ -336,13 +336,16 @@ it('上下插针比只在完整预热后可读，三种风险方向共用相同�
     const engine=new BackgroundRiskEngine({direction});
     for(const bar of sample.slice(0,2027)) engine.warm(bar);
     const early=engine.update(sample[2027],context(2027));
-    expect(early.audit).toMatchObject({upEventCount:1,downEventCount:1,upDownPinRatio:null});
+    expect(early.audit).toMatchObject({upEventCount:1,downEventCount:1,upDownPinRatio:null,upDownPinDifference:null});
     const full=engine.update(sample[2028],context(2028));
     expect(full.audit).toMatchObject({upEventCount:2,downEventCount:1,upDownPinRatio:2});
     expect(backgroundMetricValue(full,'bg_up_down_pin_ratio')).toBe(2);
-    expect(engine.update(sample[2029],context(2029)).audit).toMatchObject({downEventCount:0,upDownPinRatio:null});
+    expect(backgroundMetricValue(full,'bg_up_down_pin_difference')).toBe(1);
+    expect(engine.update(sample[2029],context(2029)).audit).toMatchObject({downEventCount:0,upDownPinRatio:null,upDownPinDifference:2});
   }
   const zero=evaluateBackground(sample,context(19),{baseWindow:7});
   expect(zero.audit.upDownPinRatio).toBe(0);
+  expect(zero.audit.upDownPinDifference).toBe(-1);
+  expect(evaluateBackground(sample,context(20),{baseWindow:7}).audit.upDownPinDifference).toBe(0);
   expect(evaluateBackground(sample,context(20),{baseWindow:7}).audit.upDownPinRatio).toBeNull();
 });

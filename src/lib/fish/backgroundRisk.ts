@@ -38,7 +38,7 @@ export interface BackgroundAudit {
   evtValid:boolean; eventCount:number; eta:number; lambdaSlow:number; htrSlow:number; pinProbHold:number;
   wickVar:number|null; wickES:number|null; mae:number|null; breach:number|null; whipsaw:number|null;
   neighbors:BackgroundNeighbor[]; prior?:BackgroundPrior;
-  downEventCount?:number|null; upDownPinRatio?:number|null;
+  downEventCount?:number|null; upDownPinRatio?:number|null; upDownPinDifference?:number|null;
   upPin?:boolean|null; upEventCount?:number|null; upHtr?:number|null; upProbability1h?:number|null;
   tr:number; upperWick:number; lowerWick:number; wick:number|null; wickRatio:number; mark:number;
   mu:number; meanMark:number; alpha:number; rho:number; state:number; stateSlow:number; expectedPins:number;
@@ -362,6 +362,7 @@ export class BackgroundRiskEngine {
       lambdaSlow:slow.lambda,htrSlow:slow.htr,pinProbHold,wickVar:risk?.var??null,wickES:risk?.es??null,
       mae,breach,whipsaw,neighbors,
       downEventCount:atrReady?downCount:null,
+      upDownPinDifference:wickCount>=p.baseWindow ? up.count-downCount : null,
       upDownPinRatio:wickCount>=p.baseWindow && downCount>0 ? up.count/downCount : null,
       upPin:atrReady?up.mark>0:null,upEventCount:atrReady?up.count:null,
       upHtr:atrReady?up.fast.htr:null,upProbability1h:atrReady?-Math.expm1(-up.fast.expected(12)):null,

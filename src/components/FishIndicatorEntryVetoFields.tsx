@@ -1,4 +1,4 @@
-import { isUpwardPinChoice, PIN_RATIO_CHOICE } from '@/lib/fish/backgroundRegistry';
+import { isUpwardPinChoice, PIN_DIFFERENCE_CHOICE, isPinComparison, pinThresholdDraft } from '@/lib/fish/backgroundRegistry';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { useContext, useMemo, type ReactNode } from 'react';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
@@ -36,7 +36,7 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
         <select className={field} aria-label={label+' 指标'} value={key} disabled={disabled} onChange={e=>{
           const next=newRow(e.target.value);
           const switchSide=investigation && (isUpwardPinChoice(e.target.value)!==isUpwardPinChoice(key)
-            || (e.target.value===PIN_RATIO_CHOICE)!==(key===PIN_RATIO_CHOICE));
+            || isPinComparison(key) || isPinComparison(e.target.value));
           patch({base:{...next.base,direction:switchSide?next.base.direction:row.base.direction},time:investigation && row.time?.background && next.base.snapshot.featureId===row.base.snapshot.featureId ? row.time : undefined,
             ...(switchSide ? {threshold:next.threshold} : investigation && next.base.metric==='bg_decision' && !row.threshold ? {threshold:'2'} : {})});
         }}>{!choices.some(c=>c.key===key)&&<option value={key}>{row.base.label}</option>}{options}</select>
@@ -44,12 +44,13 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
           onChange={e=>patch({base:{...row.base,direction:e.target.value as QualityOperator}})}>
           {['>','>=','<','<='].map(op=><option value={op} key={op}>{op.replace('>=','≥').replace('<=','≤')}</option>)}
         </select>
-        <input className={field+' font-mono text-right'} style={{width:`calc(${Math.max(5,row.threshold.length)}ch + 3rem)`}} type="number" step="any"
-          aria-label={label+' 阈值'} placeholder="阈值" value={row.threshold} disabled={disabled} onChange={e=>patch({threshold:e.target.value})}/>
+        <input className={field+' font-mono text-right'} style={{width:`calc(${Math.max(5,row.threshold.length)}ch + 3rem)`}}
+          {...(investigation && key===PIN_DIFFERENCE_CHOICE ? {type:'text'} : {type:'number',step:'any'})}
+          aria-label={label+' 阈值'} placeholder="阈值" value={row.threshold} disabled={disabled} onChange={e=>patch({threshold:pinThresholdDraft(key,e.target.value)})}/>
         {row.base.snapshot.unit}
         <button type="button" aria-label={'移除'+label} disabled={!enabled} onClick={()=>onChange(rows.filter((_,n)=>n!==i))}>×</button>
         {investigation && isUpwardPinChoice(key) && <span className="basis-full text-xs text-muted-foreground">
-          {key===PIN_RATIO_CHOICE ? '上下插针比按同一窗口分别计数。' : '上插针为做多正向观察。'}
+          {isPinComparison(key) ? '同一窗口分别统计上针和下针。' : '上插针为做多正向观察。'}
           这里设置的是否决条件，选择「&lt;」表示读数低于门槛才否决。
         </span>}
         <FishMetricTimeFields label={label} metric={row.base.metric} snapshot={row.base.snapshot} time={row.time}

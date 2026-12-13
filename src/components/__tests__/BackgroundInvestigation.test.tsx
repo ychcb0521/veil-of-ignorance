@@ -46,7 +46,7 @@ it('saves a local investigation without changing any running settings and reject
   fireEvent.focus(picker);change(picker,'插针对照');
   expect(screen.getByLabelText('背景调查 短核半衰期')).toHaveValue(48);
 });
-it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_pin_ratio']])('freezes distinct investigation inputs in veto %s and position %s, restores them, and rejects version drift',(vetoMetric,positionMetric)=>{
+it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_pin_ratio'],['bg_up_down_pin_difference','bg_up_down_pin_difference']])('freezes distinct investigation inputs in veto %s and position %s, restores them, and rejects version drift',(vetoMetric,positionMetric)=>{
   const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'fire'),
     addition:{enabled:true,source:'detector',stricterPct:10,quantityMode:'calculator',maxRounds:2}});
   const before=JSON.stringify(plan);
@@ -56,12 +56,21 @@ it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_
   const panel=within(screen.getByTestId('addition-vetoes'));
   const add=panel.getAllByLabelText('添加算法否决')[0];
   change(add,'sec_hawkes_pin_toxicity:'+vetoMetric);
-  change(panel.getByLabelText('算法否决 1 阈值'),'3');
+  const signed=vetoMetric==='bg_up_down_pin_difference';
+  if(signed){
+    input('算法否决 1 阈值','-');
+    expect(panel.getByLabelText('算法否决 1 阈值')).toHaveValue('-');
+  }
+  change(panel.getByLabelText('算法否决 1 阈值'),signed?'－3':'3');
   change(panel.getByLabelText('算法否决 1 本底窗口'),'576');
   input('加仓条件来源','custom');
   input('加仓条件 特征值','sec_hawkes_pin_toxicity');
   input('加仓条件 指标变量','sec_hawkes_pin_toxicity:'+positionMetric);
-  input('加仓条件 指标门槛','2.1');
+  if(signed){
+    input('加仓条件 指标门槛','-');
+    expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue('-');
+  }
+  input('加仓条件 指标门槛',signed?'−2.1':'2.1');
   input('加仓条件 本底窗口','864');
   fireEvent.click(screen.getByText(/保存新版草稿到/));
   expect(save,screen.queryAllByRole('alert').map(x=>x.textContent).join(',')).toHaveBeenCalledOnce();
@@ -73,6 +82,8 @@ it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_
   const round=frozen.addition!.rounds![0];
   const veto=round.entryVetoes!.find(v=>v.kind==='indicator')!.indicator!;
   expect(veto.metric).toBe(vetoMetric);
+  expect(veto.threshold).toBe(signed?-3:3);
+  expect(round.condition!.threshold).toBe(signed?-2.1:2.1);
   expect(round.condition!.metric).toBe(positionMetric);
   expect(readBackgroundConfig(veto.snapshot)?.params.baseWindow).toBe(576);
   expect(readBackgroundConfig(round.condition!.snapshot)?.params.baseWindow).toBe(864);
@@ -80,6 +91,12 @@ it.each([['bg_event_count','bg_hawkes_htr'],['bg_up_down_pin_ratio','bg_up_down_
   render(<NewHoldingSettings plans={saved} saveDraft={save}/>);
   fireEvent.click(screen.getByText('安检通道'));
   expect(screen.getByLabelText('加仓条件 本底窗口')).toHaveValue(864);
+  if(signed){
+    expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-3');
+    expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue('-2.1');
+    input('加仓条件 指标变量','sec_hawkes_pin_toxicity:bg_up_down_pin_ratio');
+    expect(screen.getByLabelText('加仓条件 指标门槛')).toHaveValue(null);
+  }
   expect(screen.getByLabelText('算法否决 1 本底窗口')).toHaveValue(576);
   const snapshot=structuredClone(veto.snapshot);
   snapshot.definitionKey=snapshot.definitionKey!.replace('background-risk-5m-v1','background-risk-5m-v0');
