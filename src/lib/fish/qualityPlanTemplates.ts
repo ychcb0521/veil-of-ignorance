@@ -22,6 +22,8 @@ export interface QualityPlanTemplate {
   numberingKind?: QualityTemplateKind;
   /** 此账号新版持仓监测的默认工作副本来源。 */
   newHoldingDefault?: true;
+  /** 仅标记模板所属的编辑器。另存副本不改变新版默认方案。 */
+  holdingEdition?: 'new';
   /** 旧模板在 2026-11-02 版本保护上线时按当时代码补记版本清单的时间。 */
   versionsBackfilledAt?: number;
   /** 【用户要求】2026-12-12 正式模板：模板库置顶并标「正式」；旧页面忽略此字段，按普通模板显示。 */
@@ -33,6 +35,11 @@ export function qualityTemplateKind(template:QualityPlanTemplate): QualityTempla
   const plan=template.plan;
   return !plan ? template.numberingKind : plan.staticFilter ? 'filter'
     : template.entryHours!==undefined||plan.preEntryThreeStage||plan.preEntryConditions ? 'screen' : 'monitor';
+}
+export function isNewHoldingTemplate(template: QualityPlanTemplate, assigned?: ReadonlySet<string>): boolean {
+  return qualityTemplateKind(template) === 'monitor' && (template.holdingEdition === 'new' ||
+    template.newHoldingDefault === true || assigned?.has(template.id) === true ||
+    (!!template.copiedFrom && assigned?.has(template.copiedFrom.id) === true));
 }
 const newTemplateId = () => `tpl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 export const activeQualityPlanTemplates = (study: Pick<FishQualityStudy, 'planTemplates'>): (QualityPlanTemplate & { plan: QualityGroup })[] =>
@@ -53,7 +60,7 @@ export function saveQualityPlanTemplate(study: FishQualityStudy, plan: QualityGr
 export function restoreQualityPlanTemplate(study:FishQualityStudy,archived:QualityPlanTemplate,now=Date.now()):FishQualityStudy{
   if(!archived.plan||archived.deleted)throw Error('归档不包含完整方案');
   const name=activeQualityPlanTemplates(study).some(t=>t.name===archived.name)?archived.name+'（恢复）':archived.name;
-  const template:QualityPlanTemplate={id:newTemplateId(),name,savedAt:now,updatedAt:now,plan:structuredClone(archived.plan),...(archived.entryHours!=null?{entryHours:archived.entryHours}:{})};
+  const template:QualityPlanTemplate={id:newTemplateId(),name,savedAt:now,updatedAt:now,plan:structuredClone(archived.plan),...(archived.entryHours!=null?{entryHours:archived.entryHours}:{}),...(archived.holdingEdition==='new'?{holdingEdition:'new' as const}:{})};
   return {...study,planTemplates:[...(study.planTemplates??[]),template]};
 }
 export function deleteQualityPlanTemplate(study: FishQualityStudy, id: string, now = Date.now()): FishQualityStudy {

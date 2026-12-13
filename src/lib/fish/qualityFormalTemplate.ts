@@ -10,7 +10,7 @@
  */
 import type {FishQualityStudy} from './quality';
 import {serializeAccountBlob} from '@/lib/accountBlobCodec';
-import {activeQualityPlanTemplates, type QualityPlanTemplate} from './qualityPlanTemplates';
+import {activeQualityPlanTemplates, isNewHoldingTemplate, type QualityPlanTemplate} from './qualityPlanTemplates';
 import {exactTemplateValue, qualityTemplateNames} from './qualityTemplateNames';
 
 export interface QualityTemplateCopySource {
@@ -42,6 +42,7 @@ export function copyQualityPlanTemplateAsFormal(study: FishQualityStudy, sourceI
     id, name: trimmed, savedAt: now, updatedAt: now, plan: structuredClone(source.plan),
     ...(source.entryHours !== undefined ? {entryHours: source.entryHours} : {}),
     formal: true,
+    ...(isNewHoldingTemplate(source) ? {holdingEdition:'new' as const} : {}),
     copiedFrom: {id: source.id, name: source.name, ...(before.get(source.id)?.name ? {displayName: before.get(source.id)!.name} : {}),
       ...(sourceFileSha256 ? {fileSha256: sourceFileSha256} : {})},
   };

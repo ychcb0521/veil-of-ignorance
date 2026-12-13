@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { NEW_HOLDING_TEMPLATE_IDS_KEY } from '@/lib/qualityPlanCatalogMerge';
 import { refreshMonitorCatalogs } from '@/lib/fish/monitorCatalogSync';
 import { __resetSimStateSyncForTests, hydrateSimState, pushSimStateImmediately } from '@/lib/simStateSync';
 import * as preferences from '@/lib/fish/fishPreferencesDb';
@@ -117,4 +118,18 @@ it('restores exact snapshots, checks only revisions on repeat, and ignores a log
   await refreshMonitorCatalogs(owner,revisions,cancel.signal);
   expect(readPersistedStateRaw(getUserPrefix()+key)).toBeNull();
   expect(cloud.writes).toBe(0);
+});
+
+it('hydrates the account edition index without writing it back or touching template bodies', async () => {
+  const name = NEW_HOLDING_TEMPLATE_IDS_KEY;
+  cloud.rows.set(owner+name,{user_id:owner,key:name,value:['B','C'],updated_at:'2026-12-13T12:00:00.000Z'});
+  const signal=new AbortController().signal, revisions = new Map<string,string|null>();
+  await refreshMonitorCatalogs(owner,revisions,signal);
+  expect(JSON.parse(readPersistedStateRaw(getUserPrefix(owner)+name)!)).toEqual(['B','C']);
+  expect(readPersistedStateRaw(getUserPrefix('other')+name)).toBeNull();
+  expect(readPersistedStateRaw(getUserPrefix(owner)+'quality_plan_templates_v1')).toBeNull();
+  expect(cloud.writes).toBe(0);
+  const n=cloud.valuesRead;
+  await refreshMonitorCatalogs(owner,revisions,signal);
+  expect(cloud.valuesRead).toBe(n);
 });

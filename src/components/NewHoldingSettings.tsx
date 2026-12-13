@@ -24,7 +24,7 @@ import { prepareQualityRouterDraft } from '@/lib/fish/qualityRouterDraft';
 import { isRaceRouter, raceAttackFromRound, routerNextOrdinal, routerOrdinal, routerPrefixText } from '@/lib/fish/qualityPlanRouter';
 import { FishQualityMonitorSettingsView } from './FishQualityMonitorSettingsView';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
-import { FishQualitySellPlansEditor, type SellPlansDraftView } from './FishQualitySellPlansEditor';
+import { FishQualitySellPlansEditor, TemplatePicker, type SellPlansDraftView } from './FishQualitySellPlansEditor';
 import { validateQualitySellStages } from '@/lib/fish/qualitySellStages';
 import type { VetoStagesDraft } from './FishQualityVetoStagesEditor';
 import { validateQualityVetoStages } from '@/lib/fish/qualityVetoStages';
@@ -397,7 +397,7 @@ function HoldingSaveActions({active, view, plans, saveTemplate, account, draftSa
       <button type="button" className={primary} disabled={pending} onClick={() => void submit()}>{pending ? '正在保存…' : '保存模板'}</button>
     </> : <>
       {receipt && !problem ? <p role="status" className="w-full break-words text-primary">
-        「{receipt.name}」已保存到本机模板库{alias && alias !== receipt.name ? `（编号 ${alias}）` : ''}。{account && '已提交账号同步。'}买后设置未切换。
+        「{receipt.name}」已保存到本机新版模板库{alias && alias !== receipt.name ? `（编号 ${alias}）` : ''}。{account && '已提交账号同步。'}买后设置未切换。
       </p> : draftSaved && !problem && <p role="status" className="mr-auto text-primary">新版草稿已保存到本机</p>}
       <SettingsImageButton/>
       <button type="button" className={button+' border border-primary/30 text-primary'} onClick={() => {
@@ -409,10 +409,11 @@ function HoldingSaveActions({active, view, plans, saveTemplate, account, draftSa
   </div>;
 }
 
-export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account,draftSaved}:{
+export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account,draftSaved,library}:{
   plans: QualityGroup[];
-  saveDraft:(plans:QualityGroup[])=>void;
+  saveDraft:(plans:QualityGroup[], copies?:QualityGroup[])=>void;
   saveTemplate?: SaveTemplate;
+  library?: ComponentProps<typeof TemplatePicker>['actions'];
   account?:string;
   draftSaved?:boolean;
 }) {
@@ -420,6 +421,8 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
   const definitions=useFeatureDefinitions();
   const [activeId,onSelect]=useState<string|null>(null);
   const [receipt, setReceipt] = useState<QualityPlanTemplate>();
+  // 新建的副本已有自己的方案 ID，但还不在本机草稿中。保留原始冻结清单，供保存时比对。
+  const templateCopies = useRef(new Map<string, QualityGroup>());
   const [visitedPlans,setVisitedPlans]=useState<ReadonlySet<string>>(()=>new Set());
   const choosePlan=(id:string)=>{
     setReceipt(undefined);
@@ -482,11 +485,17 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
   <div className="contents" onChangeCapture={() => setReceipt(undefined)}>
   <PlanFields plans={plans} ready onSave={next=>{
     setReceipt(undefined);
-    saveDraft(next);
+    saveDraft(next, [...templateCopies.current.values()]);
+    templateCopies.current.clear();
     setEntryDrafts({});
     setPositions({});
   }} onSelectPlan={choosePlan} onCopyPlan={(source,copy)=>{
     if (planVersionChanges(source).length) throw Error('来源方案的冻结版本不兼容，已保留原内容。');
+    if (source.id.startsWith('template:')) {
+      if (!copy.frozenVersions?.length) throw Error('模板缺少冻结版本，不能从它新建方案。');
+      templateCopies.current.set(copy.id, structuredClone(copy));
+      return;
+    }
     if(entryDrafts[source.id])setEntryDrafts(current=>({...current,[copy.id]:structuredClone(entryDrafts[source.id])}));
     const position = positions[source.id];
     if (position) setPositions(current => ({ ...current, [copy.id]: { ...position } }));
@@ -496,7 +505,13 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
     const planName=view.displayName;
     const active=view.plans.find(p=>p.id===activeId)??view.plans[0];
     return <>
-      <p className="mb-2 text-[10.5px] text-muted-foreground" data-testid="monitor-plan-draft-count">监测方案 {view.plans.length} 套{view.dirty?' · 有待保存设置':''}</p>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+        <p className="text-[10.5px] text-muted-foreground" data-testid="monitor-plan-draft-count">监测方案 {view.plans.length} 套{view.dirty?' · 有待保存设置':''}</p>
+        {library && view.fromTemplate && <div data-settings-image-skip="">
+          <TemplatePicker holdingEdition="new" actions={library} disabled={false} onUse={view.fromTemplate}/>
+        </div>}
+      </div>
+      {!active && view.error && <p role="alert" className="text-xs text-destructive">{view.error}</p>}
       {view.plans.length>0&&<div role="tablist" aria-label="选择要设置持仓监测的卖出方案" className="mb-3 flex flex-wrap gap-1 rounded-md bg-muted/60 p-1 text-[10.5px]">{view.plans.map((p,i)=>{
         const d=forPlan(p),n=(entryDrafts[p.id]??p.firstEntryVetoes??[]).filter(v=>v.enabled).length+d.vetoes.filter(v=>v.enabled).length+(d.mirror.enabled?1:0)+(d.addition.enabled?1:0)+[d.addition,...d.addition.otherRounds].slice(0,Math.max(1,Number(d.addition.maxRounds)||1)).filter(r=>r.sellSwitch?.enabled).length+(d.vetoStages.enabled?d.vetoStages.stages.length:0);
         return <button type="button" role="tab" key={p.id} data-plan-id={p.id} aria-selected={active?.id===p.id} onClick={()=>choosePlan(p.id)} className={`inline-flex min-h-6 items-center gap-1 rounded px-2 py-1 ${active?.id===p.id?'bg-background font-medium shadow-sm':'text-muted-foreground hover:text-foreground'}`}><span className="text-muted-foreground">{i+1}.</span>{planName(p)}<span title="当前填写中已启用的监测条件数" className="rounded bg-primary/15 px-1 text-[9px] tabular-nums text-primary">{n} 项条件</span></button>;
@@ -517,9 +532,9 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
       </div>:active && !active.router ? <HoldingMonitorEditor firstEntry={firstEntry(active)} key={active.id} plan={active}
         draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}/>:null}
       {active ? <div className="contents" data-testid={active.router ? 'quality-monitor-router-settings' : undefined}>
-        <HoldingSaveActions key={active.id} view={view} active={active} plans={plans} account={account}
+        <HoldingSaveActions key={active.id} view={view} active={active} plans={[...plans,...templateCopies.current.values()]} account={account}
           allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))}
-          saveTemplate={saveTemplate} draftSaved={draftSaved} receipt={receipt} setReceipt={setReceipt}/>
+          saveTemplate={saveTemplate} draftSaved={draftSaved && !view.algorithmsDirty} receipt={receipt} setReceipt={setReceipt}/>
       </div> : <p className="pb-3 text-[11px] text-muted-foreground">请在消防通道新增方案，再设置条件。<SettingsImageButton className="ml-2"/></p>}
       {imageCapture&&<div hidden data-settings-image-include="">{view.plans.filter(p=>p.id!==active?.id&&!p.router).map(p=><div key={p.id}><h3>持仓监测 · {planName(p)}</h3>{isLegacyQualityPlan(p)?<FishQualityMonitorSettingsView plan={p} holdingOnly showSize={inspection}/>:<HoldingMonitorEditor firstEntry={firstEntry(p)} plan={p} displayName={planName(p)} draft={forPlan(p)} setDraft={()=>{}}/>}</div>)}</div>}
     </>;

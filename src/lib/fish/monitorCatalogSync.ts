@@ -1,5 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
-import { monitorCatalogKeys } from '@/lib/qualityPlanCatalogMerge';
+import { monitorCatalogKeys, NEW_HOLDING_TEMPLATE_IDS_KEY } from '@/lib/qualityPlanCatalogMerge';
 import { hasUnsyncedState, hydrateSimState, queueSimStatePush, pushSimStateImmediately, simStateWriteFailed } from '@/lib/simStateSync';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
@@ -15,6 +15,7 @@ export async function confirmSavedMonitorPlans(owner:string) {
   }
 }
 
+const watchedKeys = [...monitorCatalogKeys, NEW_HOLDING_TEMPLATE_IDS_KEY] as const;
 type Revisions = Map<string, string | null>;
 
 // The active monitor plans and their templates can be large. Poll timestamps, read changed rows only.
@@ -22,10 +23,10 @@ export async function refreshMonitorCatalogs(owner: string, revisions: Revisions
   const active = () => !signal.aborted && getUserId() === owner;
   if (!active()) return;
   const { data, error } = await supabase.from('user_sim_state').select('key,updated_at')
-    .eq('user_id',owner).in('key',monitorCatalogKeys).abortSignal(signal);
+    .eq('user_id',owner).in('key',watchedKeys).abortSignal(signal);
   if (error || !data || !active()) return;
   const remote = new Map(data.map(row => [row.key,row.updated_at]));
-  const changed = monitorCatalogKeys.filter(key => remote.has(key) && revisions.get(key) !== remote.get(key));
+  const changed = watchedKeys.filter(key => remote.has(key) && revisions.get(key) !== remote.get(key));
   if (changed.length) {
     const result = await hydrateSimState(owner,changed,signal);
     if (!active() || result.status !== 'hydrated') return;

@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import type { QualityGroup } from '@/lib/fish/quality';
 import { freezeSavedPlans, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
-import { mergeQualityPlanTemplates, qualityPlanFromTemplate, qualityTemplateKind } from '@/lib/fish/qualityPlanTemplates';
+import { activeQualityPlanTemplates, mergeQualityPlanTemplates, qualityPlanFromTemplate, qualityTemplateKind } from '@/lib/fish/qualityPlanTemplates';
 import { HoldingMonitorSettings } from './FishHoldingMonitorSettings';
 
 const NewHoldingSettings = lazy(() => import('./NewHoldingSettings'));
@@ -19,8 +19,9 @@ class DraftBoundary extends Component<{children: ReactNode}, {failed: boolean}> 
 }
 
 type DefaultTemplate = {id: string; name: string; plan: QualityGroup};
-function LocalDraft({storageKey, source, template, state}: {
+function LocalDraft({storageKey, source, template, state, library}: {
   storageKey: string; source: readonly QualityGroup[]; template?: DefaultTemplate; state: Props['state'];
+  library: ComponentProps<typeof NewHoldingSettings>['library'];
 }) {
   const [initial] = useState(() => {
     const raw = localStorage.getItem(storageKey);
@@ -37,11 +38,11 @@ function LocalDraft({storageKey, source, template, state}: {
   const [plans, setPlans] = useState(initial.plans);
   const [saved, setSaved] = useState(false);
 
-  function saveDraft(next: QualityGroup[]) {
+  function saveDraft(next: QualityGroup[], copies: QualityGroup[] = []) {
     // Only freeze the edited copy. Never bless an incompatible source or re-save a template.
     if (plans.some(plan => planVersionChanges(plan).length))
       throw Error('草稿的执行版本不兼容，已保留原内容');
-    const updated = freezeSavedPlans(plans, next);
+    const updated = freezeSavedPlans([...copies, ...plans], next);
     const raw = JSON.stringify({schema: 1, plans: updated});
     if (localStorage.getItem(storageKey) !== revision.current)
       throw Error('其他页面已更新新版草稿。请重新打开设置后再编辑。');
@@ -56,16 +57,20 @@ function LocalDraft({storageKey, source, template, state}: {
     <p className="mb-3 rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
       {template ? <>默认模板 · <strong>{template.name}</strong>。新版草稿仅保存在本机。</>
         : '新版草稿仅保存在本机，首次打开复制旧版已保存的方案。'}
-      另存为模板会将当前方案加入模板库，保留原模板和即时交易买后设置。
+      从新版模板库新建可编辑副本，另存时保留原模板和即时交易买后设置。
     </p>
     <NewHoldingSettings plans={plans} saveDraft={saveDraft} draftSaved={saved}
-      saveTemplate={state.saveHoldingTemplate} account={state.account}/>
+      saveTemplate={state.saveHoldingTemplate} account={state.account} library={library}/>
   </div>;
 }
 
 function DraftWorkspace({state, storageKey}: {state: Props['state']; storageKey: string}) {
   const study = state.monitorSettings?.study ?? state.study;
   const catalog = mergeQualityPlanTemplates(study.planTemplates, state.templateCatalog) ?? [];
+  const library = state.deletePlanTemplate ? {
+    owner: state.account, templates: activeQualityPlanTemplates({planTemplates: catalog}),
+    restore: state.restorePlanTemplate, remove: state.deletePlanTemplate, copyFormal: state.copyFormalPlanTemplate,
+  } : undefined;
   const designated = catalog.filter(item => item.newHoldingDefault && !item.deleted && item.plan &&
     !item.versionsBackfilledAt && qualityTemplateKind(item) === 'monitor').sort((a,b) => b.savedAt - a.savedAt)[0];
   const selected = state.instantMonitor?.settings;
@@ -84,13 +89,13 @@ function DraftWorkspace({state, storageKey}: {state: Props['state']; storageKey:
     }}>{previous ? '返回默认模板草稿' : '查看原新版草稿'}</button>}
     {template && <div hidden={showPrevious} key={template.id}>
       <DraftBoundary>
-        <LocalDraft state={state} storageKey={storageKey + ':template:' + template.id} source={[]} template={template}/>
+        <LocalDraft state={state} storageKey={storageKey + ':template:' + template.id} source={[]} template={template} library={library}/>
       </DraftBoundary>
     </div>}
     {(showPrevious || visitedPrevious) && <div key="previous" hidden={!showPrevious}
       onChangeCapture={() => { setPrevious(true); setVisitedPrevious(true); }}>
       <DraftBoundary>
-        <LocalDraft state={state} storageKey={storageKey} source={study.sellPlans ?? []}/>
+        <LocalDraft state={state} storageKey={storageKey} source={study.sellPlans ?? []} library={library}/>
       </DraftBoundary>
     </div>}
   </>;

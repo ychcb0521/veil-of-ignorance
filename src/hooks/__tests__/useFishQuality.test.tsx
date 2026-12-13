@@ -929,6 +929,9 @@ it('confirms new holding templates only after durable account storage and never 
     await act(async()=>{finish();await save;});
     const created=await save;
     expect(persist).toHaveBeenLastCalledWith('holding-test',[created]);
+    expect(created.holdingEdition).toBe('new');
+    expect(created.newHoldingDefault).toBeUndefined();
+    expect(h.result.current.templateCatalog.find(t=>t.name==='期间保存')?.holdingEdition).toBeUndefined();
     expect(created.plan).toEqual(draft);
     expect(h.result.current.templateCatalog).toContainEqual(created);
     expect(h.result.current.study.planTemplates?.some(t=>t.name==='期间保存')).toBe(true);

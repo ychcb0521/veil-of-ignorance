@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { TemplatePicker } from '../FishQualitySellPlansEditor';
 import { enableQualityComparison } from '@/lib/fish/qualityComparison';
@@ -86,4 +86,58 @@ it('shows the refusal and does not offer copying outside the holding library', a
   fireEvent.click(screen.getByRole('button',{name:/模板库/}));
   fireEvent.click(screen.getByRole('button',{name:/的算法版本/}));
   expect(screen.queryByRole('button',{name:'复制为正式模板'})).not.toBeInTheDocument();
+});
+
+it('keeps the old and new holding pickers separate and reacts to historical membership by account',async()=>{
+ const {freezeQualityPlan}=await import('@/lib/fish/qualityPlanVersions');
+ const {writePersistedStateRaw,notifyPersistedStateHydrated,removePersistedStateRaw}=await import('@/lib/persistedStateStorage');
+ const {NEW_HOLDING_TEMPLATE_IDS_KEY}=await import('@/lib/qualityPlanCatalogMerge');
+ const key='sim_editorA_'+NEW_HOLDING_TEMPLATE_IDS_KEY;
+ const plan=freezeQualityPlan(enableQualityComparison(newQualityStudy()).sellPlans![0]);
+ const make=(id:string)=>({id,name:id,savedAt:1,updatedAt:1,plan});
+ const templates=[make('旧库'),{...make('新版默认'),newHoldingDefault:true as const},make('同名历史'),
+   {...make('新存'),holdingEdition:'new' as const},{...make('非持仓'),holdingEdition:'new' as const,entryHours:3}];
+ const previous=JSON.stringify(templates);
+ const show=(owner:string,holdingEdition:'old'|'new')=><TemplatePicker holdingEdition={holdingEdition} disabled={false} actions={{owner,templates,remove:vi.fn()}}/>;
+ const ui=render(show('editorA','new'));
+ try{
+  fireEvent.click(screen.getByRole('button',{name:/新版模板库/}));
+  expect(screen.getByText('新版默认')).toBeVisible();expect(screen.getByText('新存')).toBeVisible();
+  expect(screen.queryByText('同名历史')).toBeNull();expect(screen.queryByText('旧库')).toBeNull();
+  expect(screen.queryByText('非持仓')).toBeNull();
+  act(()=>{writePersistedStateRaw(key,JSON.stringify(['同名历史']),{source:'remote'});notifyPersistedStateHydrated(key);});
+  expect(screen.getByText('同名历史')).toBeVisible();
+  ui.rerender(show('editorB','new'));
+  expect(screen.queryByText('同名历史')).toBeNull();
+  ui.rerender(show('editorA','old'));
+  expect(screen.getByText('旧库')).toBeVisible();
+  expect(screen.queryByText('同名历史')).toBeNull();expect(screen.queryByText('新存')).toBeNull();
+  expect(screen.queryByText('新版默认')).toBeNull();expect(JSON.stringify(templates)).toBe(previous);
+ }finally{ui.unmount();removePersistedStateRaw(key);}
+});
+it('imports into the new library as a separate template without promoting it or changing its frozen plan',async()=>{
+ const {saveQualityPlanTemplate,restoreQualityPlanTemplate,isNewHoldingTemplate}=await import('@/lib/fish/qualityPlanTemplates');
+ const {copyQualityPlanTemplateAsFormal}=await import('@/lib/fish/qualityFormalTemplate');
+ const study=newQualityStudy(),plan=enableQualityComparison(study).sellPlans![0];
+ const source={...saveQualityPlanTemplate(study,plan,'导入',100).planTemplates![0],newHoldingDefault:true as const};
+ const restore=vi.fn();
+ render(<TemplatePicker disabled={false} holdingEdition="new" actions={{templates:[],remove:vi.fn(),restore}}/>);
+ fireEvent.click(screen.getByRole('button',{name:/新版模板库/}));
+ fireEvent.change(screen.getByLabelText('选择模板文件'),{target:{files:[{text:async()=>JSON.stringify(source)}]}});
+ await waitFor(()=>expect(restore).toHaveBeenCalledOnce());
+ const saved=restoreQualityPlanTemplate(study,restore.mock.calls[0][0]);
+ const copy=saved.planTemplates![0];
+ expect(copy.id).not.toBe(source.id);
+ expect(copy.plan).toEqual(JSON.parse(JSON.stringify(source.plan)));
+ expect(copy.newHoldingDefault).toBeUndefined();expect(isNewHoldingTemplate(copy)).toBe(true);
+ const formal=copyQualityPlanTemplateAsFormal(saved,copy.id,'新正式').template;
+ expect(formal.holdingEdition).toBe('new');expect(formal.newHoldingDefault).toBeUndefined();
+});
+it('disables creating a new holding draft from missing or backfilled version manifests',()=>{
+ const plan=enableQualityComparison(newQualityStudy()).sellPlans![0];
+ const template={id:'lost',name:'未冻结',savedAt:1,updatedAt:1,plan:{...plan,frozenVersions:undefined},holdingEdition:'new' as const};
+ render(<TemplatePicker holdingEdition="new" disabled={false} actions={{templates:[template,{...template,id:'recovered',name:'补记',versionsBackfilledAt:10,plan}],remove:vi.fn()}}/>);
+ fireEvent.click(screen.getByRole('button',{name:/新版模板库/}));
+ expect(screen.getByRole('button',{name:'用模板 未冻结 新建方案'})).toBeDisabled();
+ expect(screen.getByRole('button',{name:'用模板 补记 新建方案'})).toBeDisabled();
 });

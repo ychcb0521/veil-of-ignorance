@@ -1,5 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest';
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {HoldingSettingsEditions} from '../HoldingSettingsEditions';
 import {newQualityStudy, type QualityGroup} from '@/lib/fish/quality';
 import {saveQualityPlanTemplate, type QualityPlanTemplate} from '@/lib/fish/qualityPlanTemplates';
@@ -156,7 +156,7 @@ it('saves pending edits from both channels once as a separate template without c
   expect(saved.id).not.toBe(source.id);
   expect(instantMonitorTemplateIssue({...saved,plan:saved.plan!})).toBeUndefined();
   accept(saved);
-  expect(await screen.findByText(/监测_B.*已保存到本机模板库/)).toHaveTextContent('已提交账号同步');
+  expect(await screen.findByText(/监测_B.*已保存到本机新版模板库/)).toHaveTextContent('已提交账号同步');
   expect(JSON.stringify(source)).toBe(original);
   expect(state.instantMonitor.save).not.toHaveBeenCalled();
   expect(state.setSellPlans).not.toHaveBeenCalled();
@@ -189,11 +189,11 @@ it('reports quota failures at the action, preserves inputs and retries via the i
     expect(input).toHaveValue('测试重试');
     expect(threshold()).toHaveValue(4.75);
     click('保存模板');
-    expect(await screen.findByText(/测试重试.*已保存到本机模板库/)).toBeInTheDocument();
+    expect(await screen.findByText(/测试重试.*已保存到本机新版模板库/)).toBeInTheDocument();
     expect(save.mock.calls[1][0].rule?.threshold).toBe(4.75);
     expect(screen.queryByText(/新版草稿未保存/)).toBeNull();
     change('4.8');
-    expect(screen.queryByText(/测试重试.*已保存到本机模板库/)).toBeNull();
+    expect(screen.queryByText(/测试重试.*已保存到本机新版模板库/)).toBeNull();
     fireEvent.click(screen.getByText('管理卖出方案'));
     const saveAll=screen.getAllByText('保存全部方案',{selector:'button'}).find(el=>!el.closest('[hidden]'))!;
     fireEvent.click(saveAll);
@@ -219,3 +219,85 @@ it('rejects stale frozen draft sources before applying edits or writing a templa
   expect(state.saveHoldingTemplate).not.toHaveBeenCalled();
   expect(localStorage.getItem(key)).toBe(raw);
 },30000);
+
+it('opens an independent new-edition plan beside pending inputs and keeps its original freeze until edited',async()=>{
+  const {plan,state,props}=setup();
+  const key='veil:holding:new:draft:1:"alice"';
+  const raw=JSON.stringify({schema:1,plans:[plan]});
+  localStorage.setItem(key,raw);
+  const fresh=freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',5,[],undefined,'frozen-id'));
+  // A compatible version list with historical annotation must survive an unchanged copy.
+  fresh.frozenVersions![0].summary='已存档说明';
+  const source:QualityPlanTemplate={id:'saved',name:'监测_20261213_c',savedAt:2,updatedAt:2,plan:fresh,holdingEdition:'new'};
+  const old={id:'old',name:'旧版持仓',savedAt:1,updatedAt:1,plan};
+  state.study={...state.study,planTemplates:[old]};
+  const save=vi.fn(async (p:QualityGroup,name:string)=>saveQualityPlanTemplate(state.study,p,name).planTemplates!.at(-1)!);
+  state.saveHoldingTemplate=save;
+  state.instantMonitor={settings:{templateId:old.id,version:'instant-template-monitor-v1',plan,name:old.name},save:vi.fn(),pendingCloud:false,restoreStatus:'ready'};
+  const original=JSON.stringify(source);
+  const view=render(<HoldingSettingsEditions {...props}/>);
+  click('新版');
+  await screen.findByText('新版模板库',{selector:'button'},{timeout:10000});
+  change('4.25');
+  view.rerender(<HoldingSettingsEditions {...props} state={{...state,templateCatalog:[source]}}/>);
+  click('安检通道');
+  click('新版模板库');
+  expect(screen.getAllByTestId('plan-template-item')).toHaveLength(1);
+  expect(screen.queryByLabelText('用模板 旧版持仓 新建方案')).toBeNull();
+  fireEvent.click(screen.getByLabelText('用模板 监测_20261213_c 新建方案'));
+  const tabs=within(screen.getByRole('tablist',{name:'选择要设置持仓监测的卖出方案'})).getAllByRole('tab');
+  expect(tabs).toHaveLength(2);
+  expect(tabs[1]).toHaveAttribute('aria-selected','true');
+  expect(tabs[1]).toHaveTextContent(source.name);
+  const copyId=tabs[1].getAttribute('data-plan-id')!;
+  expect(copyId).not.toBe(fresh.id);
+  expect(localStorage.getItem(key)).toEqual(raw);
+  click('消防通道');
+  fireEvent.click(tabs[0]);
+  expect(threshold()).toHaveValue(4.25);
+  fireEvent.click(tabs[1]);
+  click('另存为模板');click('保存模板');
+  await waitFor(()=>expect(save).toHaveBeenCalledTimes(1));
+  expect(save.mock.calls[0][0]).toEqual({...fresh,id:copyId,label:source.name});
+  expect(localStorage.getItem(key)).toEqual(raw);
+  fireEvent.click(screen.getByText(/保存全部 2 套新版草稿/,{selector:'button'}));
+  const saved=JSON.parse(localStorage.getItem(key)!).plans;
+  expect(saved[0].rule.threshold).toBe(4.25);
+  expect(saved[1]).toEqual(JSON.parse(JSON.stringify({...fresh,id:copyId,label:source.name})));
+  expect(screen.getByText('新版草稿已保存到本机')).toBeVisible();
+  click('新版模板库');
+  fireEvent.click(screen.getByLabelText('用模板 监测_20261213_c 新建方案'));
+  expect(screen.queryByText('新版草稿已保存到本机')).toBeNull();
+  expect(JSON.parse(localStorage.getItem(key)!).plans).toEqual(saved);
+  expect(JSON.stringify(source)).toBe(original);
+  expect(state.setSellPlans).not.toHaveBeenCalled();
+  expect(state.savePlanTemplate).not.toHaveBeenCalled();
+  expect(state.instantMonitor.save).not.toHaveBeenCalled();
+  expect(state.start).not.toHaveBeenCalled();
+},60000);
+
+it('keeps the new library usable with no starting plan and blocks stale or missing versions',async()=>{
+  const {plan,state,props}=setup();
+  const stale=structuredClone(plan);
+  stale.frozenVersions![0].version='future-engine';
+  const template:QualityPlanTemplate={id:'ok',name:'完好模板',savedAt:2,updatedAt:2,holdingEdition:'new',plan};
+  state.study={...state.study,sellPlans:[],planTemplates:[template,{...template,id:'deleted',name:'已删除模板'}]};
+  state.templateCatalog=[{...template,id:'deleted',updatedAt:5,deleted:true,plan:undefined},
+    {...template,id:'stale',name:'旧冻结清单',plan:stale},
+    {...template,id:'missing',name:'无冻结清单',plan:{...plan,frozenVersions:undefined}}];
+  const view=render(<HoldingSettingsEditions {...props}/>);
+  click('新版');
+  await screen.findByText('新版模板库',{selector:'button'},{timeout:10000});
+  click('新版模板库');
+  expect(screen.queryByLabelText('用模板 已删除模板 新建方案')).toBeNull();
+  expect(screen.getByLabelText('用模板 旧冻结清单 新建方案')).toBeDisabled();
+  expect(screen.getByLabelText('用模板 无冻结清单 新建方案')).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('用模板 完好模板 新建方案'));
+  expect(screen.getByRole('tablist',{name:'选择要设置持仓监测的卖出方案'})).toHaveTextContent('完好模板');
+  change('6.25');
+  view.rerender(<HoldingSettingsEditions {...props} state={{...state,account:'bob',templateCatalog:[],study:{...state.study,planTemplates:[]}}}/>);
+  click('新版');click('新版模板库');
+  expect(screen.queryByLabelText('用模板 完好模板 新建方案')).toBeNull();
+  expect(screen.queryByTestId('plan-template-item')).toBeNull();
+  expect(Object.keys(localStorage).some(k=>k.startsWith('veil:holding:new:'))).toBe(false);
+},60000);
