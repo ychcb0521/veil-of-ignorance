@@ -1,0 +1,142 @@
+/* Inline settings frame uses the same surface, typography and section spacing as holding settings. */
+.fish-capture-settings {
+  width: 100%;
+  min-width: 0;
+  max-width: 72rem;
+  border: 1px solid hsl(var(--border));
+  border-radius: 12px;
+  background: hsl(var(--muted) / .28);
+  box-shadow: 0 5px 14px hsl(220 30% 8% / .08);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.fish-capture-settings__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 14px 16px;
+  border-bottom: 1px solid hsl(var(--border));
+  border-radius: 11px 11px 0 0;
+  background: hsl(var(--popover));
+}
+
+.fish-capture-settings__title {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.fish-capture-settings__title-icon {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  place-items: center;
+  border: 1px solid hsl(var(--primary) / .23);
+  border-radius: 8px;
+  background: hsl(var(--primary) / .12);
+  color: hsl(var(--foreground));
+}
+
+.fish-capture-settings__actions {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fish-capture-settings__status {
+  flex: 0 0 100%;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+
+.fish-capture-settings__status:empty { display: none; }
+
+.fish-capture-settings__body {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  padding: 12px 16px 16px;
+}
+
+.fish-capture-settings__channels {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 9px;
+  background: hsl(var(--muted) / .65);
+}
+
+.fish-capture-settings__channel {
+  display: flex;
+  min-width: 0;
+  min-height: 40px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: hsl(var(--muted-foreground));
+  text-align: start;
+}
+
+.fish-capture-settings__channel:hover { color: hsl(var(--foreground)); }
+
+.fish-capture-settings__channel[aria-pressed="true"] {
+  border-color: hsl(var(--primary) / .42);
+  background: hsl(var(--popover));
+  box-shadow: 0 1px 3px hsl(220 30% 8% / .08);
+  color: hsl(var(--foreground));
+}
+
+.fish-capture-settings__channel-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.fish-capture-settings__channel-text {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.fish-capture-settings__channel-name { font-weight: 600; }
+.fish-capture-settings__channel-role { color: hsl(var(--muted-foreground)); font-size: 10px; }
+
+.fish-capture-settings__surface {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+  background: hsl(var(--popover));
+}
+
+.fish-capture-settings__surface:has(> summary):not([open]):hover {
+  border-color: hsl(var(--foreground) / .28);
+}
+
+.fish-capture-settings :is(.fish-capture-settings__channel, summary):focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 2px;
+}
+
+@media (max-width: 600px) {
+  .fish-capture-settings__header { padding: 10px 12px; }
+  .fish-capture-settings__body { gap: 9px; padding: 10px 10px 12px; }
+  .fish-capture-settings__surface { padding: 8px; }
+  .fish-capture-settings__channel { gap: 6px; padding-inline: 5px; }
+}

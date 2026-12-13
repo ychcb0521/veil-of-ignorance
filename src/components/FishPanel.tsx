@@ -48,6 +48,7 @@ import { FishWickSettings, wickDraftFrom, parseWickDraft, type WickDraft } from 
 import { FishCaptureOpenSettings } from '@/components/FishCaptureSettings';
 import { FishCaptureBlacklist, type BlacklistEditor } from './FishCaptureBlacklist';
 import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
+import './FishCaptureSettings.css';
 import { FishCaptureExclusions, readSubmittedExclusions, rememberSubmittedExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
 import { readCaptureExclusions, validateCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
 import { FishCaptureTemplates } from './FishCaptureTemplates';
@@ -557,7 +558,7 @@ export function FishPanel(p: FishPanelProps) {
           :<button type="button" className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:opacity-40 disabled:shadow-none" disabled={!captureDevice.enabled||running||!!multiple.error&&!(p.onRecombine&&multiple.error==='请启用至少一个算法')} onClick={()=>void start()}><Play aria-hidden className="h-2.5 w-2.5 fill-current"/>开始捕捞</button>}
         <button type="button" aria-expanded={open.settings} aria-controls="fish-capture-settings"
           onClick={() => { setOpen({ settings: !open.settings }); }}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border/60 px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border/60 px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:border-primary/45 aria-expanded:bg-primary/10 aria-expanded:text-foreground">
           <Settings aria-hidden className="h-3.5 w-3.5"/>捕捞设置
           <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${open.settings ? 'rotate-180' : ''}`}/>
         </button>
@@ -585,36 +586,45 @@ export function FishPanel(p: FishPanelProps) {
       </div>
       <div className="relative h-px bg-border/60">{scanning && x && x.total > 0 && <span role="progressbar" aria-label="捕捞进度" aria-valuemin={0} aria-valuemax={x.total} aria-valuenow={Math.min(x.done, x.total)} className="absolute bottom-0 left-0 h-[2px] rounded-r-full bg-primary transition-[width] duration-300" style={{ width: `${Math.min(100, (x.done / x.total) * 100)}%` }} />}</div>
       </header>
-    <section id="fish-capture-settings" aria-label="捕捞设置" hidden={!open.settings}
-      className="w-full min-w-0 max-w-6xl space-y-3 rounded-lg border border-border/60 bg-background p-3 text-[11px] sm:p-4">
-      <fieldset disabled={savingParameters} className="min-w-0 space-y-3">
-      <div role="group" aria-label="捕捞设置通道" className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-1">
+    <section id="fish-capture-settings" aria-labelledby="fish-capture-settings-title" hidden={!open.settings}
+      className="fish-capture-settings">
+      <fieldset disabled={savingParameters} className="min-w-0">
+      <header className="fish-capture-settings__header">
+        <h3 id="fish-capture-settings-title" className="fish-capture-settings__title">
+          <span className="fish-capture-settings__title-icon"><Settings aria-hidden className="h-4 w-4"/></span>
+          捕捞设置
+        </h3>
+        <div className="fish-capture-settings__actions">
+          {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
+            snapshot={captureTemplate} apply={applyCaptureTemplate}/>}
+          <button type="button" disabled={savingParameters} onClick={() => void saveParameters()}
+            className="min-h-[30px] rounded-md bg-primary px-3 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+            {savingParameters ? '保存中…' : '保存捕捞设置'}
+          </button>
+        </div>
+        <div className="fish-capture-settings__status">
+          {saveError && <p role="alert" className="text-destructive">{saveError}</p>}
+          {!savingParameters && !saveError && savedNotice?.owner === owner && <p role="status" className="font-medium text-emerald-600 dark:text-emerald-400" data-testid="fish-save-success">{savedNotice.text}</p>}
+          {!savingParameters && pendingAlgorithmOwner === owner && <p role="status">上次提交的算法尚未确认，可再次保存当前卡片。{userId&&'确认前自动捕捞仍按账号里上次保存的设置运行；正在后台自动重试保存。'}</p>}
+        </div>
+      </header>
+      <div className="fish-capture-settings__body">
+      <div role="group" aria-label="捕捞设置通道" className="fish-capture-settings__channels">
         {captureChannels.map(({ id, name, owner: role, icon: Icon }) => (
           <button key={id} type="button" aria-pressed={channel === id} aria-controls={`fish-capture-${id}`}
-            onClick={() => setChannel(id)}
-            className={`flex min-h-9 flex-wrap items-center justify-center gap-x-1.5 rounded-md px-2 py-1 transition-colors ${channel === id
-              ? 'bg-background font-medium text-foreground shadow-sm'
-              : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'}`}>
-            <Icon aria-hidden className="h-3.5 w-3.5"/>
-            <span className="text-xs">{name}</span>
-            <span aria-hidden className="text-[10.5px] font-normal text-muted-foreground">{role}</span>
+            onClick={() => setChannel(id)} className="fish-capture-settings__channel">
+            <Icon aria-hidden className="fish-capture-settings__channel-icon"/>
+            <span className="fish-capture-settings__channel-text">
+              <span className="fish-capture-settings__channel-name">{name}</span>
+              <span aria-hidden className="fish-capture-settings__channel-role">{role}</span>
+            </span>
           </button>
         ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" disabled={savingParameters} onClick={() => void saveParameters()} className="h-7 rounded-md bg-primary px-3 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-          {savingParameters ? '保存中…' : '保存捕捞设置'}
-        </button>
-        {saveError && <p role="alert" className="text-destructive">{saveError}</p>}
-        {!savingParameters && !saveError && savedNotice?.owner === owner && <p role="status" className="font-medium text-emerald-600 dark:text-emerald-400" data-testid="fish-save-success">{savedNotice.text}</p>}
-        {!savingParameters && pendingAlgorithmOwner === owner && <p role="status">上次提交的算法尚未确认，可再次保存当前卡片。{userId&&'确认前自动捕捞仍按账号里上次保存的设置运行；正在后台自动重试保存。'}</p>}
-        {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
-          snapshot={captureTemplate} apply={applyCaptureTemplate}/>}
       </div>
       {p.quality?.automaticScreening?.deviceStatus && <p role="status">{p.quality.automaticScreening.deviceStatus}</p>}
       {/* 两边共用一次保存，切换时保留输入草稿和黑名单编辑器。 */}
       <div id="fish-capture-compass" hidden={channel !== 'compass'}>
-        <section className="space-y-1.5" data-testid="fish-algorithm-section">
+        <section className="fish-capture-settings__surface space-y-2" data-testid="fish-algorithm-section">
         <div className="flex min-w-0 items-center gap-2"><button type="button" aria-expanded={open.algorithms} aria-controls="fish-algorithms-content" onClick={()=>setOpen({algorithms:!open.algorithms})} className={fishSubHeading}><ListChecks aria-hidden className="h-3 w-3 text-muted-foreground"/><span>算法</span><ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open.algorithms?'rotate-180':''}`}/></button>
         {!open.algorithms&&<span className="min-w-0 truncate text-[10.5px] text-muted-foreground" title={ruleText}>{enabledCardNumbers.length} 个启用{enabledCardNumbers.length>1?` · ${combination==='or'?'并集':'交集'}`:''}</span>}</div>
         <div id="fish-algorithms-content" hidden={!open.algorithms} className="space-y-1.5">
@@ -654,7 +664,7 @@ export function FishPanel(p: FishPanelProps) {
           </div>
         </FishCaptureSettingsSection>
       </div>
-      <details ref={otherSettings} className="group/other min-w-0 rounded-md border border-border/60 p-3">
+      <details ref={otherSettings} className="fish-capture-settings__surface group/other">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium [&::-webkit-details-marker]:hidden">
           <ChevronRight aria-hidden className="h-3 w-3 text-muted-foreground group-open/other:rotate-90"/>
           其他
@@ -720,6 +730,7 @@ export function FishPanel(p: FishPanelProps) {
           </FishCaptureSettingsSection>}
         </div>
       </details>
+      </div>
       </fieldset>
     </section>
     {!!x?.exclusionDetails?.length && <details className="px-3 text-[11px]">
