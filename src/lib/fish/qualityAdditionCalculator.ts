@@ -641,6 +641,7 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   // ATRP 最终拒绝仍按旧规则推进卖出阶段。成交条件未通过只跳过机会，不记作拒单或漏单。
   if (!atrBlock && o.continuation) {
     const block = additionContinuationBlock(o.continuation, {
+      roundNo,
       at: hit.at, price: hit.price, support: K, quantity: sized.addCoins, series: readAtr.series(),
     });
     if (block) {

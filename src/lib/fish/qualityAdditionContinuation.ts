@@ -1,14 +1,17 @@
 /** 计算器已选定位置与增量后才有 T、K 和数量。两项成交条件只约束本次新增仓位。 */
 export const ADDITION_CONTINUATION_VERSION = 'addition-continuation-v1' as const;
+export const ADDITION_CONTINUATION_V2 = 'addition-continuation-v2' as const;
 
 export interface AdditionContinuationRule {
-  version: typeof ADDITION_CONTINUATION_VERSION;
+  version: typeof ADDITION_CONTINUATION_VERSION | typeof ADDITION_CONTINUATION_V2;
   /** 收盘价间隔数。斜率与延续价差共用 bars + 1 个已完成的 5 分钟收盘价。 */
   bars: number;
   slopeEnabled: boolean;
   minSlope: number;
   rewardRiskEnabled: boolean;
   minRR: number;
+  /** v2 专用。仅策略第 1 轮覆盖 minRR，含备选分支。 */
+  firstRoundMinRR?: number;
   /** 单边假设成本，基点。只用于延续收益风险比。 */
   feeBps: number;
 }
@@ -19,7 +22,12 @@ export const defaultAdditionContinuation = (): AdditionContinuationRule => ({
 });
 
 export function validateAdditionContinuation(rule: AdditionContinuationRule, calculator = true) {
-  if (rule?.version !== ADDITION_CONTINUATION_VERSION) throw Error('加仓趋势与性价比执行版本不可用');
+  if (rule?.version !== ADDITION_CONTINUATION_VERSION && rule?.version !== ADDITION_CONTINUATION_V2)
+    throw Error('加仓趋势与性价比执行版本不可用');
+  if (rule.version === ADDITION_CONTINUATION_V2) {
+    if (typeof rule.firstRoundMinRR !== 'number' || !Number.isFinite(rule.firstRoundMinRR) || rule.firstRoundMinRR < 0)
+      throw Error('首轮加仓收益风险比下限须为非负有限数字');
+  } else if (rule.firstRoundMinRR !== undefined) throw Error('首轮独立收益风险比需要加仓趋势与性价比 v2');
   if (typeof rule.slopeEnabled !== 'boolean' || typeof rule.rewardRiskEnabled !== 'boolean')
     throw Error('加仓趋势与性价比开关无效');
   if (!calculator && (rule.slopeEnabled || rule.rewardRiskEnabled))
@@ -33,15 +41,20 @@ export function validateAdditionContinuation(rule: AdditionContinuationRule, cal
 }
 
 export const additionContinuationIdentity = (rule: AdditionContinuationRule) =>
-  [rule.version, rule.bars, rule.slopeEnabled, rule.minSlope, rule.rewardRiskEnabled, rule.minRR, rule.feeBps];
+  [rule.version, rule.bars, rule.slopeEnabled, rule.minSlope, rule.rewardRiskEnabled, rule.minRR, rule.feeBps,
+    ...(rule.version === ADDITION_CONTINUATION_V2 ? [rule.firstRoundMinRR] : [])];
 
-export const additionContinuationLabel = (rule: AdditionContinuationRule) =>
-  `全部轮次与分支 · ${rule.bars} 个 5 分钟间隔（${rule.bars * 5} 分钟）` +
-  ` · 对数斜率${rule.slopeEnabled ? ' ≥ ' + rule.minSlope + '% / 5分钟' : '关闭'}` +
-  ` · 延续收益风险比${rule.rewardRiskEnabled ? ' ≥ ' + rule.minRR + '，单侧 ' + rule.feeBps + ' 基点' : '关闭'}`;
+export function additionContinuationLabel(rule: AdditionContinuationRule) {
+  const rounds = rule.version === ADDITION_CONTINUATION_V2 ? `第 1 轮 ≥ ${rule.firstRoundMinRR}，第 2 轮起` : '';
+  return `全部轮次与分支 · ${rule.bars} 个 5 分钟间隔（${rule.bars * 5} 分钟）` +
+    ` · 对数斜率${rule.slopeEnabled ? ' ≥ ' + rule.minSlope + '% / 5分钟' : '关闭'}` +
+    ` · 延续收益风险比${rule.rewardRiskEnabled ? rounds + ' ≥ ' + rule.minRR + '，单侧 ' + rule.feeBps + ' 基点' : '关闭'}`;
+}
 
 const STEP = 300_000;
 interface Candidate {
+  /** 由计算器提供，含带入的轮次与占轮的拒加信号。 */
+  roundNo?: number;
   at: number;
   price: number;
   support: number;
@@ -53,7 +66,9 @@ interface Candidate {
 export function additionContinuationBlock(rule: AdditionContinuationRule, candidate: Candidate) {
   validateAdditionContinuation(rule);
   if (!rule.slopeEnabled && !rule.rewardRiskEnabled) return;
-  const { at, price: T, support: K, quantity, series } = candidate;
+  const { roundNo, at, price: T, support: K, quantity, series } = candidate;
+  if (rule.version === ADDITION_CONTINUATION_V2 && (roundNo === undefined || !Number.isInteger(roundNo) || roundNo < 1))
+    throw Error('首轮独立收益风险比需要有效的策略加仓轮次');
   if (!(T > K && K > 0 && quantity > 0) || ![at, T, K, quantity].every(Number.isFinite))
     throw Error('加仓趋势与性价比计算需要有效的成交价、支撑和新增数量');
   const cut = Math.floor(at / STEP) * STEP;
@@ -85,8 +100,9 @@ export function additionContinuationBlock(rule: AdditionContinuationRule, candid
   const risk = quantity * (T - K + fee * (T + K));
   const rr = reward / risk;
   if (!Number.isFinite(rr)) throw Error('加仓延续收益风险比无法计算');
-  if (rr < rule.minRR) return {
+  const minRR = rule.version === ADDITION_CONTINUATION_V2 && roundNo === 1 ? rule.firstRoundMinRR! : rule.minRR;
+  if (rr < minRR) return {
     kind: 'continuation-reward-risk', label: '加仓延续收益风险比不足',
-    reading: `${rr} < ${rule.minRR}，成交价 ${T}，支撑 ${K}，延续价差 ${move}`,
+    reading: `${rr} < ${minRR}，成交价 ${T}，支撑 ${K}，延续价差 ${move}`,
   };
 }

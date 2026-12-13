@@ -1,10 +1,14 @@
 import { expect, it } from 'vitest';
 import { ATR_PRICE_PCT_DEF, definitionKey } from '@/lib/deepDig/features';
 import { additionIdentity, defaultQualityAddition, validateQualityAddition } from '../qualityAddition';
-import { additionContinuationBlock, defaultAdditionContinuation, validateAdditionContinuation } from '../qualityAdditionContinuation';
+import {
+  ADDITION_CONTINUATION_V2, additionContinuationBlock, additionContinuationIdentity, additionContinuationLabel,
+  defaultAdditionContinuation, validateAdditionContinuation, type AdditionContinuationRule,
+} from '../qualityAdditionContinuation';
+import { qualityPlanDetailSheet } from '../qualityExportDetails';
 import { INDICATOR_ENTRY_VETO_VERSION } from '../qualityAdditionVeto';
 import { makeQualityBuyFilter } from '../qualityFilters';
-import { evaluateQualitySample, newQualityStudy, type QualityGroup, type QualitySample } from '../quality';
+import { evaluateQualitySample, newQualityStudy, qualityResultKey, type QualityGroup, type QualitySample } from '../quality';
 import { comparePlanVersions, freezeQualityPlan, planVersionChanges } from '../qualityPlanVersions';
 import { qualityPlanFromTemplate, saveQualityPlanTemplate } from '../qualityPlanTemplates';
 import { evaluateInstantMonitor } from '../instantMonitorExecution';
@@ -36,6 +40,95 @@ const market = (delta: number, jump = 0): FishReconstructionLoader => async (_ro
 const candidate = (close: number[]) => ({
   at: T + M, price: 110, support: 106, quantity: 2,
   series: close.map((price, i) => ({ bar: { openTime: T - (close.length - i) * STEP, close: price, high: price + 1 } })),
+});
+const split = (): AdditionContinuationRule => ({
+  ...defaultAdditionContinuation(), version: ADDITION_CONTINUATION_V2, firstRoundMinRR: 1.25,
+});
+
+it('overrides only the first strategy round, keeping both comparisons inclusive', () => {
+  const rule = { ...split(), bars: 1, feeBps: 0 };
+  const check = (roundNo: number, move: number) =>
+    additionContinuationBlock(rule, { ...candidate([100, 100 + move]), roundNo });
+  expect(check(1, 5)).toBeUndefined();
+  expect(check(1, 4.999)?.reading).toContain(' < 1.25，');
+  for (let roundNo = 2; roundNo <= 8; roundNo++) {
+    expect(check(roundNo, 1)).toBeUndefined();
+    expect(check(roundNo, .999)?.reading).toContain(' < 0.25，');
+  }
+  expect(additionContinuationBlock({ ...rule, rewardRiskEnabled:false }, { ...candidate([100, 101]), roundNo:1 })).toBeUndefined();
+  expect(additionContinuationBlock({ ...rule, firstRoundMinRR:0 }, { ...candidate([100, 100]), roundNo:1 })).toBeUndefined();
+  for (const roundNo of [undefined, NaN, 0, -1, 1.5])
+    expect(() => additionContinuationBlock(rule, { ...candidate([100, 105]), roundNo })).toThrow('策略加仓轮次');
+  for (const firstRoundMinRR of [undefined, NaN, Infinity, -1])
+    expect(() => validateAdditionContinuation({ ...rule, firstRoundMinRR })).toThrow('首轮');
+  expect(() => validateAdditionContinuation({ ...defaultAdditionContinuation(), firstRoundMinRR:1.25 })).toThrow('v2');
+});
+
+it('preserves v1 identity and fingerprints both v2 cutoffs through export, copy and edit detection', () => {
+  const old = freezeQualityPlan(group()), cfg = old.addition!.continuation!;
+  expect(additionContinuationIdentity(cfg)).toEqual(['addition-continuation-v1', 36, true, 0, true, .25, 5]);
+  expect(additionContinuationLabel(cfg)).toEqual('全部轮次与分支 · 36 个 5 分钟间隔（180 分钟） · 对数斜率 ≥ 0% / 5分钟 · 延续收益风险比 ≥ 0.25，单侧 5 基点');
+  const g = group();
+  g.addition!.continuation = split();
+  const frozen = freezeQualityPlan(g);
+  const library = saveQualityPlanTemplate(newQualityStudy(T), frozen, '分轮', T);
+  const copy = qualityPlanFromTemplate(JSON.parse(JSON.stringify(library.planTemplates))[0], 'copy');
+  expect(copy.addition).toEqual(frozen.addition);
+  expect(planVersionChanges(copy)).toEqual([]);
+  expect(qualityPlanDetailSheet([copy]).rows).toContainEqual([
+    copy.label, '加仓', '趋势与性价比', expect.stringContaining('第 1 轮 ≥ 1.25，第 2 轮起 ≥ 0.25'),
+    expect.stringContaining('addition-continuation-v2 · 参数 #'),
+  ]);
+  for (const continuation of [cfg, { ...split(), firstRoundMinRR: 1.2 }, { ...split(), minRR: .3 }]) {
+    const changed = { ...frozen, addition: { ...frozen.addition!, continuation } };
+    expect(additionIdentity(changed.addition)).not.toEqual(additionIdentity(frozen.addition));
+    expect(qualityResultKey(sample, changed, 0)).not.toEqual(qualityResultKey(sample, frozen, 0));
+    expect(planVersionChanges(changed).map(x => x.key).sort()).toEqual(continuation === cfg
+      ? ['addition', 'addition-continuation'] : ['addition-continuation']);
+    expect(() => saveQualityPlanTemplate(library, changed, '改动', T)).toThrow('版本');
+  }
+  expect(planVersionChanges(old)).toEqual([]);
+});
+
+it.each(['structure', 'attack'] as const)('retains round 1 on %s retries and after an ordinary veto across resume', async lane => {
+  const g = group(), active = { source: 'custom' as const, stricterPct: 0, condition };
+  const inactive = { ...active, condition: { ...condition, threshold: 10000 } };
+  g.addition = { ...g.addition!, maxRounds: 1, rounds: [lane === 'structure' ? active : inactive],
+    alternativeRounds: [lane === 'attack' ? active : inactive] };
+  const path = market(.1), until = T + 6 * M;
+  const original = await evaluateQualitySample(sample, freezeQualityPlan(g), 0, until, path, signal);
+  expect(original.additionFills).toMatchObject([{ at: T + M, lane }]);
+  g.addition.continuation = split();
+  const monitor = { version: INSTANT_TEMPLATE_MONITOR, templateId: 't', name: '分轮', plan: freezeQualityPlan(g) };
+  const before = await evaluateInstantMonitor(sample, monitor, T + 3 * M, path, signal);
+  const resumed = await evaluateInstantMonitor(sample, monitor, until, path, signal, before);
+  const whole = await evaluateInstantMonitor(sample, monitor, until, path, signal);
+  expect(whole.additionFills ?? []).toHaveLength(0);
+  expect(whole.additionVetoes).toMatchObject([T + M, T + 5 * M].map(at => ({
+    at, round: 1, kind: 'continuation-reward-risk', reading: expect.stringContaining(' < 1.25，'),
+  })));
+  expect(resumed.additionVetoes).toEqual(whole.additionVetoes);
+  expect(resumed.additionFills).toEqual(whole.additionFills);
+});
+
+it('uses round 2 on the alternate lane after an ATRP rejection consumed round 1 without a fill', async () => {
+  const g = group(), active = { source: 'custom' as const, stricterPct: 0, condition };
+  const inactive = { ...active, condition: { ...condition, threshold: 10000 } };
+  const metric = makeQualityBuyFilter('atr-price-pct-v1:ATRP', '>', 0, true, [ATR_PRICE_PCT_DEF]);
+  g.addition = { ...g.addition!, maxRounds: 2, atrRejectExit: 'atr-price-reject-exit-v1', continuation: split(),
+    rounds: [{ ...active, entryVetoes: [{ kind: 'indicator', enabled: true,
+      indicator: { ...metric, version: INDICATOR_ENTRY_VETO_VERSION, direction: '>=' } }] }, inactive],
+    alternativeRounds: [inactive, active] };
+  const monitor = { version: INSTANT_TEMPLATE_MONITOR, templateId: 't', name: '分轮', plan: freezeQualityPlan(g) };
+  const path = market(.1), until = T + 6 * M;
+  const before = await evaluateInstantMonitor(sample, monitor, T + 3 * M, path, signal);
+  const resumed = await evaluateInstantMonitor(sample, monitor, until, path, signal, before);
+  const whole = await evaluateInstantMonitor(sample, monitor, until, path, signal);
+  expect(whole.atrRejectedAdditions).toMatchObject([{ at:T + M, quantity:0, notional:0 }]);
+  expect(whole.additionVetoes).toMatchObject([{ at:T + M, round:1, kind:'indicator' }]);
+  expect(whole.additionFills).toMatchObject([{ at:T + 5 * M, lane:'attack' }]);
+  expect(resumed.additionFills).toEqual(whole.additionFills);
+  expect(resumed.atrRejectedAdditions).toEqual(whole.atrRejectedAdditions);
 });
 
 it('uses 37 consecutive closed samples for 36 intervals even if a competing branch prefetched later candles', () => {

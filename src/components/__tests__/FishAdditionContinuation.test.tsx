@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { newQualityStudy, type QualityGroup } from '@/lib/fish/quality';
-import { defaultAdditionContinuation } from '@/lib/fish/qualityAdditionContinuation';
+import { ADDITION_CONTINUATION_V2, defaultAdditionContinuation } from '@/lib/fish/qualityAdditionContinuation';
 import { mergedRacePlan, QUALITY_ROUTER_RACE_VERSION } from '@/lib/fish/qualityPlanRouter';
 import { freezeQualityPlan, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
 import { makeQualitySellPlan } from '@/lib/fish/qualitySellPlans';
@@ -15,6 +15,7 @@ afterEach(cleanup);
 const names = {
   bars: '长趋势加仓回看根数', slope: '加仓最低对数斜率', rr: '加仓最低延续收益风险比', fee: '加仓预估单侧费率（bp）',
   enableSlope: '启用加仓对数斜率', enableRR: '启用加仓延续收益风险比',
+  split: '启用首轮独立延续收益风险比', first: '首轮最低延续收益风险比',
 };
 const field = (name: keyof typeof names) => screen.getByLabelText(names[name]);
 const set = (name: keyof typeof names, value: string) => fireEvent.change(field(name), { target: {value} });
@@ -80,6 +81,49 @@ it('stores one sizing check for every round without reconstructing untouched tim
   });
 }, 30000);
 
+it('enables, edits, restores and explicitly clears a separate first-round threshold without altering the source', () => {
+  const p = plan(), before = JSON.stringify(p), saveDraft = vi.fn<(plans: QualityGroup[])=>void>();
+  const view = render(<NewHoldingSettings plans={[p]} saveDraft={saveDraft}/>);
+  open();
+  expect(field('split')).not.toBeChecked();
+  expect(screen.queryByLabelText(names.first)).toBeNull();
+  fireEvent.click(field('split'));
+  expect(field('first')).toHaveValue(1.25);
+  expect(field('rr')).toHaveValue(.25);
+  expect(screen.getByTestId('addition-continuation')).toHaveTextContent('第 2 轮起');
+  set('first','');
+  save();
+  expect(saveDraft).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toHaveTextContent('首轮');
+  set('first','1.23456789');
+  set('rr','0.3');
+  fireEvent.click(field('enableRR'));
+  expect(field('first')).toBeDisabled();
+  expect(field('split')).toBeDisabled();
+  fireEvent.click(field('enableRR'));
+  fireEvent.click(within(screen.getByRole('tablist',{name:'选择加仓轮次'})).getByText('第 2 次'));
+  expect(field('first')).toHaveValue(1.23456789);
+  save();
+  expect(saveDraft).toHaveBeenCalledOnce();
+  const saved = saveDraft.mock.calls[0][0][0], savedBefore = JSON.stringify(saved);
+  expect(saved.addition).toEqual({...p.addition,continuation:{
+    ...defaultAdditionContinuation(), version:ADDITION_CONTINUATION_V2, firstRoundMinRR:1.23456789, minRR:.3,
+  }});
+  view.unmount();
+  render(<NewHoldingSettings plans={[saved]} saveDraft={saveDraft}/>);
+  open();
+  expect(field('split')).toBeChecked();
+  expect(field('first')).toHaveValue(1.23456789);
+  expect(field('rr')).toHaveValue(.3);
+  fireEvent.click(field('split'));
+  save();
+  const reverted = saveDraft.mock.calls[1][0][0];
+  expect(reverted.addition).toEqual({...p.addition,continuation:{...defaultAdditionContinuation(),minRR:.3}});
+  expect(reverted.addition?.continuation).not.toHaveProperty('firstRoundMinRR');
+  expect(JSON.stringify(saved)).toEqual(savedBefore);
+  expect(JSON.stringify(p)).toEqual(before);
+}, 30000);
+
 it('leaves older plans unconfigured on load and after cancelling an opt-in', () => {
   const p = plan(false), saveDraft = vi.fn<(plans: QualityGroup[])=>void>();
   expect(parseAdditionDraft(additionDraft(p.addition),[])).not.toHaveProperty('continuation');
@@ -130,22 +174,29 @@ it('applies a sizing edit to both branches while keeping separate round triggers
   render(<NewHoldingSettings plans={[routed]} saveDraft={saveDraft}/>);
   open();
   fireEvent.click(screen.getByRole('tab', {name: '进攻分支'}));
-  fireEvent.change(within(screen.getByTestId('router-branch-attack')).getByLabelText(names.rr), {target: {value:'0.4'}});
+  const panel = within(screen.getByTestId('router-branch-attack'));
+  fireEvent.change(panel.getByLabelText(names.rr), {target: {value:'0.4'}});
+  fireEvent.click(panel.getByLabelText(names.split));
+  fireEvent.change(panel.getByLabelText(names.first), {target: {value:'1.4'}});
   fireEvent.click(screen.getByText('保存新版草稿', { selector: 'button' }));
   expect(saveDraft,screen.queryAllByRole('alert').map(x=>x.textContent).join(',')).toHaveBeenCalledOnce();
   const router = saveDraft.mock.calls[0][0][0].router!;
   expect(router.attack.addition?.continuation?.minRR).toBe(0.4);
   expect(router.structure.addition?.continuation).toEqual(router.attack.addition?.continuation);
   const merged = mergedRacePlan(router).addition!;
-  expect(merged.continuation?.minRR).toBe(0.4);
+  expect(merged.continuation).toMatchObject({version:ADDITION_CONTINUATION_V2, minRR:.4, firstRoundMinRR:1.4});
   expect(merged.rounds).toEqual(structure.addition?.rounds);
   expect(merged.alternativeRounds).toEqual(attack.addition?.rounds);
   expect(merged.rounds).not.toEqual(merged.alternativeRounds);
   expect(JSON.stringify(routed)).toEqual(before);
 }, 30000);
 
-it('edits a selected instant post-buy copy, preserving the template and freezing the adjusted rules', async () => {
-  const template = {id:'long',name:'长趋势',plan:plan(),savedAt:1,updatedAt:1};
+it.each([false,true])('edits a selected instant post-buy copy, preserving the template and freezing the adjusted rules (split %s)', async split => {
+  const original = plan();
+  const source = split ? freezeQualityPlan({...original,addition:{...original.addition!,continuation:{
+    ...defaultAdditionContinuation(),version:ADDITION_CONTINUATION_V2,firstRoundMinRR:1.25,
+  }}}) : original;
+  const template = {id:'long',name:'长趋势',plan:source,savedAt:1,updatedAt:1};
   const before = JSON.stringify(template), saveChoice = vi.fn().mockResolvedValue(undefined);
   const state = {
     study: {...newQualityStudy(),planTemplates:[template]}, ready:false,running:false,filterRunning:false,
@@ -158,12 +209,18 @@ it('edits a selected instant post-buy copy, preserving the template and freezing
   fireEvent.change(screen.getByLabelText('持仓监测模板'),{target:{value:template.id}});
   fireEvent.click(screen.getByRole('button',{name:'编辑持仓监测条件'}));
   expect(field('rr')).toHaveValue(0.25);
+  if (split) {
+    expect(field('first')).toHaveValue(1.25);
+    set('first','1.5');
+  }
   set('rr','0.42');
   fireEvent.click(screen.getByRole('button',{name:/保存到「/}));
   await waitFor(()=>expect(saveChoice).toHaveBeenCalledOnce());
   const choice = saveChoice.mock.calls[0][0];
   expect(choice.id).toBe(template.id);
-  expect(choice.plan.addition).toEqual({...template.plan.addition,continuation:{...defaultAdditionContinuation(),minRR:0.42}});
+  expect(choice.plan.addition).toEqual({...template.plan.addition,continuation:{
+    ...defaultAdditionContinuation(),minRR:0.42,...(split ? {version:ADDITION_CONTINUATION_V2,firstRoundMinRR:1.5} : {}),
+  }});
   expect(planVersionChanges(choice.plan)).toEqual([]);
   expect(choice.plan.frozenVersions).not.toEqual(template.plan.frozenVersions);
   expect(JSON.stringify(template)).toEqual(before);
