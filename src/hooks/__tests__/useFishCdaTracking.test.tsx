@@ -421,6 +421,11 @@ it('gives a confirmed manual action priority over an unpublished automatic exit 
     expect(saveInstantCampaignInput).not.toHaveBeenCalled();
     expect(view.result.current.manualPositions?.get(record.id)?.orders).toEqual({ tp: 110, sl: 95, percentage: 50 });
     view.unmount();
+    // A manual takeover retains the last automatic snapshot, even after a full sale.
+    const manualKey = instantManualCheckpointKey(SCREENED_POSITION_KEY + 'manual-fixture:' + encodeURIComponent(record.id));
+    preferences.set(manualKey, { ...preferences.get(manualKey) as object, monitorResult: {
+      status: 'open', entryTime: buyAt, entryPrice: 100, evaluatedAt: buyAt, endTime: buyAt, endPrice: 100,
+    } });
     view = mount();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(view.result.current.manualPositions?.get(record.id)?.orders).toEqual({ tp: 110, sl: 95, percentage: 50 });
@@ -433,10 +438,13 @@ it('gives a confirmed manual action priority over an unpublished automatic exit 
     expect(partial?.orders).toEqual({ tp: null, sl: 95, percentage: 50 });
     expect(partial?.fills).toHaveLength(1);
     expect(partial?.fills[0]).toMatchObject({ reason: 'take-profit', fraction: .5, price: 111 });
+    expect(view.result.current.watchdogRows).toContainEqual(expect.objectContaining({ id: record.id, open: true }));
     expect(publishInstantCampaigns).toHaveBeenCalledExactlyOnceWith('manual-fixture');
     expect(saveInstantCampaignInput).not.toHaveBeenCalled();
     await act(() => view.result.current.managePosition!(position, { kind: 'close', fraction: 1 }));
     expect(view.result.current.alerts.get(record.id)?.manual?.fills.map(fill => fill.reason)).toEqual(['take-profit', 'manual']);
+    expect(view.result.current.monitorResults?.get(record.id)?.status).toBe('open');
+    expect(view.result.current.watchdogRows).toContainEqual(expect.objectContaining({ id: record.id, open: false }));
     expect(readPageScreenedCda).toHaveBeenCalledTimes(1);
     expect(saveInstantCampaignInput).toHaveBeenCalledTimes(1);
     view.unmount();

@@ -1076,14 +1076,18 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       if (!saved) continue;
       const result = saved.monitorResult;
       const pendingExit = awaitingSimulatedExit(saved);
-      const open = result ? result.status === 'open' : (!saved.alert && (!saved.manual || !!saved.manual.orders) && !!record.matchedAt);
+      // Manual exits retain the last automatic snapshot. Only a validated full
+      // sale supersedes it; a pending template exit still needs monitoring.
+      const manualClosed = saved.alert?.evidence?.version === INSTANT_MANUAL_EXECUTION && validScreenedSale(saved.alert);
+      const open = !manualClosed && (result ? result.status === 'open'
+        : (!saved.alert && (!saved.manual || !!saved.manual.orders) && !!record.matchedAt));
       const evaluatedAt = saved.manual ? saved.manual.through : (saved.after ?? result?.evaluatedAt ?? record.matchedAt);
       byId.set(record.id, {
         id: record.id,
         symbol: record.sample.source.symbol,
         open,
         evaluatedAt,
-        pendingExitAt: pendingExit ? (saved.alert?.observedAt ?? result?.pendingExit?.at) : undefined,
+        pendingExitAt: pendingExit && !manualClosed ? (saved.alert?.observedAt ?? result?.pendingExit?.at) : undefined,
         alertAt: saved.alert ? (saved.alert.observedAt ?? saved.alert.at) : undefined,
         mailPending: !!saved.alert && !saved.delivered,
       });
