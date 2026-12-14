@@ -65,6 +65,10 @@ describe('LiveExtrasSettings 5 fixes', () => {
     await screen.findByText('已开启');
     await screen.findByText(/报警邮件不可用.*缺少 Resend 发信密钥/);
     expect(screen.getByText(/暂无发送尝试或回执/)).toBeTruthy();
+    expect(screen.queryByText(/live-close-fastlane-v1/)).toBeNull();
+    expect(screen.getByText(/模拟盘全平将联动实盘退出/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('退出与接管内置规则'));
+    expect(await screen.findByText(/live-close-fastlane-v1/)).toBeTruthy();
     view.unmount(); read.mockResolvedValue(null); readMail.mockResolvedValue({});
   });
 

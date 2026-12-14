@@ -40,9 +40,8 @@ import { SettingsImageButton } from './SettingsImageExport';
 
 type Follow = ReturnType<typeof useUsdtFollow>;
 
-const sectionClass = 'space-y-2.5 rounded-lg border border-border/60 p-3 text-xs';
+const sectionClass = 'space-y-2 rounded-lg border border-border/60 p-3 text-xs';
 const fieldClass = 'h-7 min-w-0 rounded-md border border-border bg-background px-2 text-xs outline-none focus-visible:border-ring';
-const rulePillClass = 'inline-flex items-center gap-1 rounded-md bg-muted/60 px-2 py-0.5 text-[10.5px] text-muted-foreground';
 const stateText = { ok: '正常', down: '已报失联', fault: '已报异常' } as const;
 
 const timeoutSignal = (ms: number) =>
@@ -54,13 +53,16 @@ const fmtTime = (at?: number | string | null) =>
   at ? formatUTC8(typeof at === 'string' ? Date.parse(at) : at).slice(5, 19) : '无';
 
 function BuiltInRule({ label, help }: { label: string; help: string }) {
+  return <div className="mb-3 last:mb-0"><strong>{label}</strong><p>{help}</p></div>;
+}
+
+function MailDetails({ lines }: { lines: string[] }) {
+  if (!lines.length) return null;
   return (
-    <span className={rulePillClass}>
-      <span>{label}</span>
-      <FishSettingsHelp label={label + '说明'}>
-        <p>{help}</p>
-      </FishSettingsHelp>
-    </span>
+    <details className="text-[11px] text-muted-foreground">
+      <summary className="cursor-pointer">邮件回执</summary>
+      {lines.map(line => <p key={line} className="break-all">{line}</p>)}
+    </details>
   );
 }
 
@@ -204,9 +206,14 @@ export function LiveExtrasSettings({
     return () => { alive = false; clearInterval(timer); current?.abort(); };
   }, [owner]);
 
-  const mailLines = (book: 'live' | 'paper') => {
+  const renderMailStatus = (book: 'live' | 'paper') => {
     const receipt = mailStatus?.[book];
-    return receipt ? watchdogMailLines(receipt) : mailStatus === null ? ['报警邮件状态暂未核对'] : [];
+    if (!receipt) return <MailDetails lines={mailStatus === null ? ['报警邮件状态暂未核对'] : []} />;
+    const lines = watchdogMailLines(receipt);
+    if (receipt.configProblem || receipt.state === 'failed' || receipt.state === 'pending') {
+      return lines.map(line => <p key={line} className="break-all text-[11px] text-amber-600 dark:text-amber-400">{line}</p>);
+    }
+    return <MailDetails lines={lines} />;
   };
 
   useEffect(() => {
@@ -491,9 +498,9 @@ export function LiveExtrasSettings({
       dialog
       imageExport
       title="即时交易 · 实盘附加"
-      description="按时间顺序集中管理超出「持仓监测」范围的币安实盘执行、风控与看门狗规则，支持保存为模板并导出设置图。"
+      description="实盘执行、风控与报警"
     >
-      <div className="space-y-3" data-testid="live-extras-settings">
+      <div className="space-y-2" data-testid="live-extras-settings">
         {/* 模板栏：与持仓监测保持一致的模板选择与保存体验 */}
         <section className="space-y-2 rounded-lg border border-border/70 bg-muted/20 p-3 text-xs" aria-label="实盘附加模板">
           <div className="flex flex-wrap items-center gap-2">
@@ -564,7 +571,16 @@ export function LiveExtrasSettings({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <h4 className="font-medium">① 账户与全局风控</h4>
-              <span className="text-[10px] text-muted-foreground">开仓前 / 全天候</span>
+              <FishSettingsHelp label="账户风控内置规则">
+                <BuiltInRule
+                  label="强平保护 (liquidation-guard-v1)"
+                  help="开仓前自动测算强平价；若强平价落在止损线之内，自动降低杠杆直至强平价安全位于止损线之外，否则拒开。"
+                />
+                <BuiltInRule
+                  label="实盘资金自动校准"
+                  help="首次连接初始化币安可用余额，此后每次实盘战役全部平仓后自动重新校准，新开仓直接按校准金额计算。"
+                />
+              </FishSettingsHelp>
             </div>
             {breaker && (() => {
               const triggered = isAccountBreakerTriggered(breaker);
@@ -666,16 +682,6 @@ export function LiveExtrasSettings({
             </div>
           )}
 
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
-            <BuiltInRule
-              label="强平保护 (liquidation-guard-v1)"
-              help="开仓前自动测算强平价；若强平价落在止损线之内，自动降低杠杆直至强平价安全位于止损线之外，否则拒开。"
-            />
-            <BuiltInRule
-              label="实盘资金自动校准"
-              help="首次连接初始化币安可用余额，此后每次实盘战役全部平仓后自动重新校准，新开仓直接按校准金额计算。"
-            />
-          </div>
         </section>
 
         <LiveSeatSettings follow={follow} disabled={busy}/>
@@ -686,7 +692,24 @@ export function LiveExtrasSettings({
         <section className={sectionClass} data-testid="live-extras-stage-2">
           <div className="flex items-center gap-1.5">
             <h4 className="font-medium">② 首仓开仓</h4>
-            <span className="text-[10px] text-muted-foreground">信号入选 → 买入成交</span>
+            <FishSettingsHelp label="首仓内置规则">
+              <BuiltInRule
+                label="市价开仓 (market-v1)"
+                help="首仓与加仓采用市价单提交，避免限价挂单踏空。"
+              />
+              <BuiltInRule
+                label="首仓预热 (entry-prewarm-v1)"
+                help="等待首仓止损检查点期间提前预热逐仓模式、杠杆与旧挂单清理，缩短成交延迟。"
+              />
+              <BuiltInRule
+                label="静态百分比止损兜底 (entry-pct-fallback-v1)"
+                help="首仓箱体止损线尚未确认时，先按模板静态百分比止损线开仓并挂保护单，待箱体线确认后再上移。"
+              />
+              <BuiltInRule
+                label="未成交首仓 20 分钟作废"
+                help="超过 20 分钟仍未成交的空仓首单自动退役，不再阻塞同合约后续信号。"
+              />
+            </FishSettingsHelp>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -724,31 +747,26 @@ export function LiveExtrasSettings({
             </FishSettingsHelp>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
-            <BuiltInRule
-              label="市价开仓 (market-v1)"
-              help="首仓与加仓采用市价单提交，避免限价挂单踏空。"
-            />
-            <BuiltInRule
-              label="首仓预热 (entry-prewarm-v1)"
-              help="等待首仓止损检查点期间提前预热逐仓模式、杠杆与旧挂单清理，缩短成交延迟。"
-            />
-            <BuiltInRule
-              label="静态百分比止损兜底 (entry-pct-fallback-v1)"
-              help="首仓箱体止损线尚未确认时，先按模板静态百分比止损线开仓并挂保护单，待箱体线确认后再上移。"
-            />
-            <BuiltInRule
-              label="未成交首仓 20 分钟作废"
-              help="超过 20 分钟仍未成交的空仓首单自动退役，不再阻塞同合约后续信号。"
-            />
-          </div>
         </section>
 
         {/* ③ 持仓中 · 止损与镜像减仓 */}
         <section className={sectionClass} data-testid="live-extras-stage-3">
           <div className="flex items-center gap-1.5">
             <h4 className="font-medium">③ 持仓中 · 止损与镜像减仓</h4>
-            <span className="text-[10px] text-muted-foreground">交易所原生保护</span>
+            <FishSettingsHelp label="止损与镜像内置规则">
+              <BuiltInRule
+                label="买前预挂止损 (long-stop-before-buy-v1)"
+                help="实盘买入前先核对/准备止损保护，降低裸奔风险。"
+              />
+              <BuiltInRule
+                label="成交即时挂镜像止盈单 (exchange-mirror-fill-v1)"
+                help="首仓成交后直接按实盘成交价与手续费口径挂币安原生镜像止盈单。"
+              />
+              <BuiltInRule
+                label="低价科学计数法解析"
+                help="极低价合约止损/止盈触发价自动兼容科学计数法，防止精度拒单。"
+              />
+            </FishSettingsHelp>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -782,27 +800,22 @@ export function LiveExtrasSettings({
             </FishSettingsHelp>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
-            <BuiltInRule
-              label="买前预挂止损 (long-stop-before-buy-v1)"
-              help="实盘买入前先核对/准备止损保护，降低裸奔风险。"
-            />
-            <BuiltInRule
-              label="成交即时挂镜像止盈单 (exchange-mirror-fill-v1)"
-              help="首仓成交后直接按实盘成交价与手续费口径挂币安原生镜像止盈单。"
-            />
-            <BuiltInRule
-              label="低价科学计数法解析"
-              help="极低价合约止损/止盈触发价自动兼容科学计数法，防止精度拒单。"
-            />
-          </div>
         </section>
 
         {/* ④ 持仓中 · 加仓执行 */}
         <section className={sectionClass} data-testid="live-extras-stage-4">
           <div className="flex items-center gap-1.5">
             <h4 className="font-medium">④ 持仓中 · 加仓执行</h4>
-            <span className="text-[10px] text-muted-foreground">实盘补单与快车道</span>
+            <FishSettingsHelp label="加仓内置规则">
+              <BuiltInRule
+                label="加仓快车道 (live-addition-fastlane-v1)"
+                help="加仓优先于新开仓执行；成交只核对一次，预挂止损后仅核对余仓数量。"
+              />
+              <BuiltInRule
+                label="错过加仓不补"
+                help="因超时、离线或强平保护错过的加仓不事后追补，避免在错误价位放大风险。"
+              />
+            </FishSettingsHelp>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -827,24 +840,27 @@ export function LiveExtrasSettings({
             </FishSettingsHelp>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
-            <BuiltInRule
-              label="加仓快车道 (live-addition-fastlane-v1)"
-              help="加仓优先于新开仓执行；成交只核对一次，预挂止损后仅核对余仓数量。"
-            />
-            <BuiltInRule
-              label="错过加仓不补"
-              help="因超时、离线或强平保护错过的加仓不事后追补，避免在错误价位放大风险。"
-            />
-          </div>
         </section>
 
-        {/* ⑤ 退出、接管与一致性兜底 */}
+        {/* ⑤ 退出与接管 */}
         <section className={sectionClass} data-testid="live-extras-stage-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <h4 className="font-medium">⑤ 退出、接管与一致性兜底</h4>
-              <span className="text-[10px] text-muted-foreground">平仓保障与离线接管</span>
+              <h4 className="font-medium">⑤ 退出与接管</h4>
+              <FishSettingsHelp label="退出与接管内置规则">
+                <BuiltInRule
+                  label="平仓快车道 + 退避重试 (live-close-fastlane-v1)"
+                  help="平仓拥有最高优先级，成交核对一次；失败时自动退避重试并确认全部平清。"
+                />
+                <BuiltInRule
+                  label="模拟盘退出即令实盘退出 (paper-exit-follow-v1)"
+                  help="模拟盘出现全部退出而实盘仍持有时，执行端约 1 秒内以市价全平实盘（已手动切接续方案的除外）。"
+                />
+                <BuiltInRule
+                  label="模拟/实盘一致性核对 (paper-live-consistency-v1)"
+                  help="逐笔比对开仓、加仓、镜像、退出；退出立即补救，加仓/镜像超 5 分钟差异标红提示不自动补单。"
+                />
+              </FishSettingsHelp>
             </div>
             {takeover && (
               <span
@@ -869,7 +885,7 @@ export function LiveExtrasSettings({
                 onChange={event => setDraft(prev => ({ ...prev, exitTakeoverEnabled: event.target.checked }))}
                 disabled={busy}
               />
-              执行端接管退出判定（网页断开 2 分钟自动接管）
+              网页断开 2 分钟后由执行端接管退出
             </label>
             <FishSettingsHelp label="执行端接管说明">
               <p>
@@ -889,27 +905,13 @@ export function LiveExtrasSettings({
             </p>
           ))}
 
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
-            <BuiltInRule
-              label="平仓快车道 + 退避重试 (live-close-fastlane-v1)"
-              help="平仓拥有最高优先级，成交核对一次；失败时自动退避重试并确认全部平清。"
-            />
-            <BuiltInRule
-              label="模拟盘退出即令实盘退出 (paper-exit-follow-v1)"
-              help="模拟盘出现全部退出而实盘仍持有时，执行端约 1 秒内以市价全平实盘（已手动切接续方案的除外）。"
-            />
-            <BuiltInRule
-              label="模拟/实盘一致性核对 (paper-live-consistency-v1)"
-              help="逐笔比对开仓、加仓、镜像、退出；退出立即补救，加仓/镜像超 5 分钟差异标红提示不自动补单。"
-            />
-          </div>
+          <p className="text-[11px]">模拟盘全平将联动实盘退出（手动接续除外）。</p>
         </section>
 
         {/* ⑥ 离线看门狗与报警（全天候监控） */}
         <section className={sectionClass} data-testid="live-extras-stage-6">
           <div className="flex items-center gap-1.5">
             <h4 className="font-medium">⑥ 离线看门狗与报警</h4>
-            <span className="text-[10px] text-muted-foreground">Supabase 云端每分钟巡检 · Resend 邮件</span>
           </div>
 
           {/* 实盘云端看门狗 */}
@@ -928,9 +930,11 @@ export function LiveExtrasSettings({
                     }
                     disabled={busy}
                   />
-                  实盘云端看门狗（executor-watchdog-v1）
+                  实盘云端看门狗<span className="sr-only">（executor-watchdog-v1）</span>
                 </label>
                 <FishSettingsHelp label="实盘云端看门狗说明">
+                  <p>执行端上报 {fmtTime(follow?.watchdog?.lastBeatAt)}</p>
+                  <p>Supabase 每分钟巡检 · Resend 邮件 · executor-watchdog-v1</p>
                   <p>执行端每分钟报一次心跳。超过 3 分钟失联、止损未确认超 2 分钟、等人工超 5 分钟、有持仓且网页断开超 3 分钟或币安拒签时发邮件；恢复后再发一封。</p>
                 </FishSettingsHelp>
               </div>
@@ -970,14 +974,12 @@ export function LiveExtrasSettings({
               }}>修复实盘心跳配对</button>}
             {execCloud && (
               <p className="text-[10.5px] text-muted-foreground">
-                {cloudError ? '上次读取 · ' : ''}执行端上报 {fmtTime(follow?.watchdog?.lastBeatAt)} · 云端收到 {fmtTime(execCloud?.last_beat_at)} · {execOn?stateText[execCloud!.notified_state]:'等待有效心跳'}
+                {cloudError ? '上次读取 · ' : ''}云端收到 {fmtTime(execCloud.last_beat_at)} · {execOn ? stateText[execCloud.notified_state] : '等待有效心跳'}
               </p>
             )}
             {(() => { const warning = mirrorPhaseLimitedStopExecutorWarning(executorBuildNumber(execCloud?.beat?.build));
               return warning && <p role="alert" data-testid="executor-build-warning" className="text-[10.5px] text-amber-500">{warning}</p>; })()}
-            {execCloud?.enabled && mailLines('live').map(line =>
-              <p key={line} className="break-all text-[10.5px] text-muted-foreground">{line}</p>
-            )}
+            {execCloud?.enabled && renderMailStatus('live')}
             {!mailStatus?.live && execCloud?.last_mail_error && (
               <p className="text-[10.5px] text-amber-600 dark:text-amber-400">最近报警邮件未获确认 · {execCloud.last_mail_error}</p>
             )}
@@ -999,9 +1001,11 @@ export function LiveExtrasSettings({
                     }
                     disabled={busy}
                   />
-                  模拟盘云端看门狗（paper-watchdog-v1）
+                  模拟盘云端看门狗<span className="sr-only">（paper-watchdog-v1）</span>
                 </label>
                 <FishSettingsHelp label="模拟盘云端看门狗说明">
+                  <p>网页上报 {fmtTime(paperDog?.lastBeatAt)}</p>
+                  <p>Supabase 每分钟巡检 · Resend 邮件 · paper-watchdog-v1</p>
                   <p>网页每分钟报一次模拟盘心跳。有模拟持仓且超 5 分钟失联（执行端已报失联时自动合并去重）、判定落后超 3 分钟、或退出/卖出邮件超 2 分钟未完成时发邮件。</p>
                 </FishSettingsHelp>
               </div>
@@ -1027,15 +1031,13 @@ export function LiveExtrasSettings({
             </div>
             {paperOn && (
               <p className="text-[10.5px] text-muted-foreground">
-                网页上报 {fmtTime(paperDog?.lastBeatAt)} · 云端收到 {fmtTime(paperDog?.cloud?.last_beat_at)} · {stateText[paperDog!.cloud!.notified_state]}
+                云端收到 {fmtTime(paperDog?.cloud?.last_beat_at)} · {stateText[paperDog!.cloud!.notified_state]}
               </p>
             )}
             {paperDog?.lastError && (
               <p className="text-[10.5px] text-amber-600 dark:text-amber-400">{paperDog.lastError}</p>
             )}
-            {paperDog?.cloud?.enabled && mailLines('paper').map(line =>
-              <p key={line} className="break-all text-[10.5px] text-muted-foreground">{line}</p>
-            )}
+            {paperDog?.cloud?.enabled && renderMailStatus('paper')}
             {!mailStatus?.paper && paperDog?.cloud?.last_mail_error && (
               <p className="text-[10.5px] text-amber-600 dark:text-amber-400">最近报警邮件未获确认 · {paperDog.cloud.last_mail_error}</p>
             )}
