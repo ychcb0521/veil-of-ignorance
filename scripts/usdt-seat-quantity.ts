@@ -47,3 +47,24 @@ export function hasMergedSeat(row:UsdtCampaignLedger,now=Date.now(),entryAfter=0
   if(Object.values(row.orders).some(o=>o.side==='BUY'&&!o.terminal))return true;
   try{return mergedSeatLots(row).marked;}catch{return true;} // An incomplete old ledger must be verified at the venue.
 }
+
+// Capacity only. A mirrored leg is still a live position for ownership, protection and exit.
+// Join by exchange order id so a newly reconciled trade can count before the next order poll.
+export function hasSeatMirrorFill(row:UsdtCampaignLedger, now:number) {
+  const open=row.orders.open;
+  if (!open?.terminal || open.side!=='BUY' || !open.exchangeId) return false;
+  const start=Math.min(...(open.fills??[]).filter(f=>f.id && f.quantity>0 && Number.isSafeInteger(f.at)).map(f=>f.at));
+  if (!Number.isFinite(start) || start<=0 || start>now) return false;
+  const mirrorIds=new Set<string>();
+  for (const [key,order] of Object.entries(row.orders)) {
+    // Archived orders can belong to an earlier manual leg. Never inherit its mirror.
+    if (key.startsWith('binance:') || order.historicalActionId || order.side!=='SELL' ||
+        !order.exchangeId || order.exchangeId===open.exchangeId) continue;
+    if (order.role==='mirror' || /^mirror(?::\d+)?$/.test(key)) mirrorIds.add(order.exchangeId);
+  }
+  if (!mirrorIds.size) return false;
+  return Object.values(row.orders).some(order=>order.side==='SELL' && !!order.exchangeId &&
+    mirrorIds.has(order.exchangeId) && order.fills?.some(f=>!!f.id && Number.isSafeInteger(f.at) &&
+      f.at>=start && f.at<=now && Number.isSafeInteger(f.quantity) && f.quantity>0 &&
+      Number.isFinite(f.price) && f.price>0));
+}

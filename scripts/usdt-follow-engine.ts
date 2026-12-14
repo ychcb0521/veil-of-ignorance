@@ -1,5 +1,5 @@
 import {entryIocCap,LIVE_FIRST_IOC} from './usdt-ioc-price.ts';
-import {mergedSeatLots,hasMergedSeat,hasAutomaticSeat} from './usdt-seat-quantity.ts';
+import {mergedSeatLots,hasMergedSeat,hasAutomaticSeat,hasSeatMirrorFill} from './usdt-seat-quantity.ts';
 import { randomUUID } from 'node:crypto';
 import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStopPct, templatePhaseStopLine } from '../src/lib/fish/qualityStaticDrawdownSell.ts';
 import { LIVE_ADDITION_V1_WINDOW_MS, LIVE_ADDITION_V2_WINDOW_MS, lateAdditionPriceValid, wantsLiveAdditionV2 } from '../src/lib/fish/usdtLiveAddition.ts';
@@ -136,7 +136,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
   const symbolOf = (r:UsdtCampaignLedger) => seatSymbol(r.status.market || r.campaign.source.symbol);
   const hasSeat=(r:UsdtCampaignLedger,now=Date.now(),boundary=0)=>strictEntry?hasMergedSeat(r,now,waitsOnStartup.has(r.campaign.id)?resumeBoundary:boundary):hasAutomaticSeat(r,now,boundary);
   const uncertain='实盘席位尚待币安核对，原有效期内重核';
-  type SeatProofs = Map<UsdtCampaignLedger,{orders:string; held:boolean}>&{snapshotOk?:boolean};
+  type SeatProofs = Map<UsdtCampaignLedger,{orders:string; held:boolean; mirrored?:boolean}>&{snapshotOk?:boolean};
   const seatConfig=():LiveSeatConfig=>store.local<LiveSeatConfig>('live-seat-limit-v1')??{revision:0,limit:DEFAULT_LIVE_SEAT_LIMIT};
   let lastProofs:SeatProofs|undefined, proofAt=0, proofSequence=0;
   function seatBook(now:number, proofs?:SeatProofs, candidate?:UsdtCampaignLedger) {
@@ -148,7 +148,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if(!hasSeat(row,now,entryAfter)) continue;
       const key=symbolOf(row), proof=proofs?.get(row);
       const usable=proof && (proof.held || stepping!==row) && proof.orders===JSON.stringify(row.orders);
-      if(usable && !proof.held) continue;
+      if(usable && (!proof.held || proof.mirrored)) continue;
+      if(!proofs && hasSeatMirrorFill(row,now)) continue;
       occupied.add(key);
       if(!proofs || !row.orders.open || usable && proof.held) confirmed.add(key);
     }
@@ -363,7 +364,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         const lastFill=Math.max(0,...Object.values(reconciled.orders).flatMap(o=>(o.fills??[]).map(f=>f.at)));
         if(position && (!strictEntry || mergedSeatLots(reconciled).marked) && lastFill>0 && position.updatedAt===lastFill &&
           quantityUnits(position.quantity,market.step)===balance(reconciled).held && Number(position.entryPrice)===balance(reconciled).entry) {
-          proofs.set(row,{orders,held:true}); continue;
+          proofs.set(row,{orders,held:true,mirrored:hasSeatMirrorFill(reconciled,Date.now())}); continue;
         }
         const anchor=openAnchor(reconciled,market);
         if(!anchor || !readManaged) continue;
@@ -379,7 +380,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         }))) continue;
         mergeUsdtExitFills(copy,actual,market,true,true);
         if(balance(copy).held!==quantityUnits(actual.quantity,market.step)) continue;
-        proofs.set(row,{orders,held:strictEntry?mergedSeatLots(copy).marked:hasSeat(copy)});
+        proofs.set(row,{orders,held:strictEntry?mergedSeatLots(copy).marked:hasSeat(copy),mirrored:hasSeatMirrorFill(copy,Date.now())});
       } catch { /* Missing or incomplete exchange evidence keeps the reservation. */ }
     }
     if(strictEntry && (!proofs.snapshotOk || candidates.some(r=>!proofs.has(r))))retrySeatAt=at+5000;

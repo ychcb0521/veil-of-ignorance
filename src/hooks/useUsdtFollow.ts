@@ -80,6 +80,7 @@ interface FollowState {
   /** account-circuit-breaker-v1 */
   liveSeatLimit?:import('@/lib/fish/liveSeatLimit').LiveSeatStatus;
   instantSeatLimit?:number;
+  mirrorSeatRelease?:1;
   cooldown?:import('@/lib/fish/instantCooldown').CooldownStatus;
   lossPause?:import('@/lib/fish/liveLossPause').LossPauseStatus & {issue?:string};
   accountBreaker?: import('@/lib/fish/executorBreaker').AccountBreakerStatus;

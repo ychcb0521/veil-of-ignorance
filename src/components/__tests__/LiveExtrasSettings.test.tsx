@@ -192,6 +192,7 @@ describe('LiveExtrasSettings 5 fixes', () => {
     const view=render(<Dialog open><DialogContent><LiveExtrasSettings state={state} follow={{owner:'test',connected:true,instantSeatLimit:6} as never} done={()=>{}}/></DialogContent></Dialog>);
     await screen.findByText(/云端读取失败 · fixture/);
     expect(screen.getByText('当前执行器固定上限 6，已用名额待核对')).toBeTruthy();
+    expect(screen.getByText(/当前执行器仍将镜像后的余仓计入名额/)).toBeTruthy();
     fireEvent.click(screen.getByLabelText('实盘云端看门狗（executor-watchdog-v1）'));
     fireEvent.click(screen.getByRole('button',{name:'应用到当前实盘'}));
     await screen.findByText(/当前执行器未报告看门狗能力/);expect(register).not.toHaveBeenCalled();
@@ -213,8 +214,9 @@ describe('LiveExtrasSettings 5 fixes', () => {
     const configureSeatLimit=vi.fn(async(revision:number,limit:number|null)=>{
       expect(revision).toBe(saved.revision);saved.revision++;saved.limit=limit;return {liveSeatLimit:{...saved}};
     });
-    const follow={connected:true,owner:'test',liveSeatLimit:{...saved},readSeatLimit,configureSeatLimit};
+    const follow={connected:true,owner:'test',instantSeatLimit:6,mirrorSeatRelease:1,liveSeatLimit:{...saved},readSeatLimit,configureSeatLimit};
     render(<Dialog open><DialogContent><LiveExtrasSettings state={state} follow={follow as never} done={()=>{}}/></DialogContent></Dialog>);
+    expect(screen.getByText(/镜像减仓首笔成交后不占名额/)).toBeTruthy();
     const field=screen.getByLabelText('名额上限');
     fireEvent.change(field,{target:{value:'3'}});expect(screen.getByText('已用 4 / 上限 6')).toBeTruthy();
     fireEvent.click(screen.getByRole('button',{name:'保存上限'}));await screen.findByText('已用 4 / 上限 3');

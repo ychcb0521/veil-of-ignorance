@@ -45,6 +45,10 @@ export function LiveSeatSettings({follow,disabled}:{follow?:ReturnType<typeof us
   }
   return <section aria-label="实盘自动开仓名额" className="space-y-2 rounded border p-2">
     <h5 className="font-medium">实盘自动开仓名额</h5>
+    {follow?.connected && follow.handoff?.authorized!==false && follow.instantSeatLimit===6 &&
+      <p className="text-xs text-muted-foreground">{follow.mirrorSeatRelease===1
+        ? '镜像减仓首笔成交后不占名额，余仓继续监测。挂单和普通减仓不释放名额。'
+        : '当前执行器仍将镜像后的余仓计入名额。'}</p>}
     {!latest?<p>{follow?.connected && follow.handoff?.authorized!==false && follow.instantSeatLimit===6?'当前执行器固定上限 6，已用名额待核对':'等待执行器报告名额设置'}</p>:<>
       <p>{latest.limit===null?'名额限制已解除 · 已用 '+(latest.used??'待核对'):'已用 '+(latest.used??'待核对')+' / 上限 '+latest.limit}</p>
       <label>名额上限 <input className="h-7 w-20 rounded border bg-background px-2" inputMode="numeric" value={draft} onChange={e=>setDraft(e.target.value)}/></label>
