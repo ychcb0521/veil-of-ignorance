@@ -272,6 +272,12 @@ export function FishPanel(p: FishPanelProps) {
   // A saved account list arriving late takes precedence over an unsubmitted preset, including an explicit [].
   const superseded = fields.fromPreset && exclusionState.raw !== null && !readSubmittedExclusions(owner);
   const draftExclusions = superseded ? undefined : fields.exclusions;
+  const turnoverDraft = fields.turnover ?? turnover;
+  const wickDraft = fields.wick ?? wickDraftFrom(downwardWick);
+  const turnoverHint = !turnoverDraft.enabled ? '已关闭' : turnoverDraft.floors.every(f => Number.isFinite(f.min) && f.min > 0)
+    ? turnoverDraft.floors.map(f => f.hours + 'h\u00a0' + formatTurnoverWan(f.min).replace(' ', '\u00a0')).join(' · ') : '待填写';
+  const wickHint = !wickDraft.enabled ? '已关闭' : Number(wickDraft.duration) > 0 && Number(wickDraft.multiple) > 0
+    ? `${wickDraft.duration} ${wickDraft.unit === 'hour' ? '小时' : '分钟'} · ${wickDraft.multiple} × ATR` : '待填写';
   const exclusionRows = draftExclusions ?? exclusionState.defaults;
   const blacklistEditor = useRef<BlacklistEditor>(null);
   const [opening, setOpening] = useState<{owner:string; value:boolean}>();
@@ -660,21 +666,21 @@ export function FishPanel(p: FishPanelProps) {
         </div>
         </section>
       </div>
-      <div id="fish-capture-razor" hidden={channel !== 'razor'} className="space-y-3">
-        <FishCaptureExclusions key={draftScope} state={exclusionState} draft={draftExclusions} locked={savingParameters}
-          onDraft={exclusions => editFields({exclusions, fromPreset:!!exclusionState.defaults})}/>
-        <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
-        <FishCaptureSettingsSection title="成交额门槛" hint="USDT">
-          <fieldset disabled={running} aria-label="成交额门槛（USDT）" className="mt-2 min-w-0">
-            <FishTurnoverSettingsFields value={fields.turnover ?? turnover} onChange={turnover => editFields({turnover})}/>
+      <section id="fish-capture-razor" hidden={channel !== 'razor'} aria-label="指标排除"
+        className="fish-capture-settings__surface fish-razor">
+        <h3 className="font-semibold">指标排除</h3>
+        <FishCaptureSettingsSection title="成交额门槛" hint={turnoverHint + (fields.turnover ? ' · 未保存' : '')}>
+          <fieldset disabled={running} aria-label="成交额门槛（USDT）" className="fish-razor-turnover min-w-0">
+            <FishTurnoverSettingsFields value={turnoverDraft} showUnit onChange={turnover => editFields({turnover})}/>
           </fieldset>
         </FishCaptureSettingsSection>
-        <FishCaptureSettingsSection title="插针过滤">
-          <div className="mt-2">
-            <FishWickSettings draft={fields.wick ?? wickDraftFrom(downwardWick)} locked={running} onChange={wick => editFields({wick})}/>
-          </div>
+        <FishCaptureSettingsSection title="向下插针" hint={wickHint + (fields.wick ? ' · 未保存' : '')}>
+          <FishWickSettings draft={wickDraft} locked={running} onChange={wick => editFields({wick})}/>
         </FishCaptureSettingsSection>
-      </div>
+        <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
+        <FishCaptureExclusions key={draftScope} state={exclusionState} draft={draftExclusions} locked={savingParameters}
+          onDraft={exclusions => editFields({exclusions, fromPreset:!!exclusionState.defaults})}/>
+      </section>
       <details ref={otherSettings} className="fish-capture-settings__surface group/other">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium [&::-webkit-details-marker]:hidden">
           <ChevronRight aria-hidden className="h-3 w-3 text-muted-foreground group-open/other:rotate-90"/>

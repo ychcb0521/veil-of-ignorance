@@ -108,21 +108,25 @@ export function FishCaptureExclusions({ state, locked, draft, onDraft }: {
   const hint = draft ? `已选 ${draft.filter(rule => rule.enabled).length} 项 · 未保存`
     : defaults ? '默认勾选 4 项 · 保存后生效' : error ? '读取失败' : pending
       ? '待读取' : `已启用 ${saved.filter(rule => rule.enabled).length} 项`;
-  return <FishCaptureSettingsSection title="指标排除" hint={hint} onToggle={event => setOpen(event.currentTarget.open)}>
+  const toolbar = <>
+    <FishSettingsHelp label="指标排除说明"><p>捕捞命中后只核对该标的。先查币种黑名单，再查已启用的指标排除条件。指标取本轮捕捞时刻已收盘的 K 线。完整窗口的插针次数、比值和差值未满窗时只跳过本条，继续核对其他条件。下针为零时比值无读数，差值仍按上针次数减下针次数计算。行情读取失败或其他指标读数缺失时跳过该标的。</p></FishSettingsHelp>
+    <div className="flex flex-wrap items-center gap-1 text-[11px]">
+      <span className="text-muted-foreground">插针预设</span>
+      <button type="button" className="rounded border px-2 py-1 disabled:opacity-50" disabled={locked || pending || !!error}
+        onClick={() => onDraft(pinPreset(rows))}>默认勾选四项</button>
+      <button type="button" className="rounded border px-2 py-1 disabled:opacity-50" disabled={locked || pending || !!error}
+        onClick={() => onDraft(pinPreset(rows, true))}>套用 B 数值</button>
+      <FishSettingsHelp label="插针预设说明">
+        <p>默认勾选上针、下针、合计和差值，关闭比值。仅套用勾选会保留已有参数。</p>
+        <p>方案 B 同时设置上针＜8、下针≥16、合计＜19、差值＜−5，保留调查窗口。保存后生效。</p>
+      </FishSettingsHelp>
+    </div>
+  </>;
+  return <FishCaptureSettingsSection title="算法条件" hint={hint} onToggle={event => setOpen(event.currentTarget.open)}>
     {open && <div className="mt-2 space-y-2">
       {pending && <p className="text-xs text-muted-foreground">正在读取账号排除条件，读取完成后可编辑。</p>}
       {error && <p role="alert" className="text-destructive">{error}</p>}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <button type="button" className="rounded border px-2 py-1 disabled:opacity-50" disabled={locked || pending || !!error}
-          onClick={() => onDraft(pinPreset(rows))}>套用四项默认勾选</button>
-        <button type="button" className="rounded border px-2 py-1 disabled:opacity-50" disabled={locked || pending || !!error}
-          onClick={() => onDraft(pinPreset(rows, true))}>套用方案 B 数值</button>
-        <FishSettingsHelp label="插针预设说明">
-          <p>默认勾选上针、下针、合计和差值，关闭比值。仅套用勾选会保留已有参数。</p>
-          <p>方案 B 同时设置上针＜8、下针≥16、合计＜19、差值＜−5，保留调查窗口。保存后生效。</p>
-        </FishSettingsHelp>
-      </div>
-      <CaptureExclusionFields pinPreset="occamB" help={<FishSettingsHelp label="指标排除说明"><p>捕捞命中后只核对该标的。先查币种黑名单，再查已启用的指标排除条件。指标取本轮捕捞时刻已收盘的 K 线。完整窗口的插针次数、比值和差值未满窗时只跳过本条，继续核对其他条件。下针为零时比值无读数，差值仍按上针次数减下针次数计算。行情读取失败或其他指标读数缺失时跳过该标的。</p></FishSettingsHelp>} rows={rows}
+      <CaptureExclusionFields pinPreset="occamB" help={toolbar} rows={rows}
         enabled={!locked && !pending && !error} onChange={onDraft}/>
     </div>}
   </FishCaptureSettingsSection>;

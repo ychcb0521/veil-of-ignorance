@@ -22,7 +22,7 @@ const features=()=>[1,2,3,4,5,6].flatMap(i=>{const el=screen.queryByLabelText(i=
 beforeEach(()=>{localStorage.clear();sessionStorage.setItem('veil.fish.open', JSON.stringify({ settings: true }));start.mockClear();defs.list=fishFeatureDefinitions([CBI2_DEF,CBI_DEF,CBA_DEF,DRIFT_SPEED_Z_DEF,CDA_DEF,BSS_DEF,STATE_DEF]);});
 async function editCaptureExclusion() {
   fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('指标排除', {selector:'summary'}));
+  fireEvent.click(screen.getByText('算法条件', {selector:'summary'}));
   const add = await screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   const adx = Array.from(add.options).find(option => option.value.startsWith('adx-v1:'))!;
   fireEvent.change(add, {target:{value:adx.value}});
@@ -301,7 +301,7 @@ it('keeps edited exclusion values available to retry when the account has not ac
   try {
     const first = render(panel());
     fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
-    fireEvent.click(screen.getByText('指标排除', {selector:'summary'}));
+    fireEvent.click(screen.getByText('算法条件', {selector:'summary'}));
     const add = await screen.findByLabelText('添加算法否决');
     for (const [i, [choice, direction, threshold]] of [
       ['atr-price-pct-v1:ATRP','>=','4'], ['adx-v1:ADX','<=','25'], ['bss:avg_BSS_2','<=','-0.3'],
@@ -311,20 +311,24 @@ it('keeps edited exclusion values available to retry when the account has not ac
       fireEvent.change(screen.getByLabelText(label+'比较方式'),{target:{value:direction}});
       fireEvent.change(screen.getByLabelText(label+'阈值'),{target:{value:threshold}});
     }
+    fireEvent.click(screen.getByLabelText('算法否决 2 周期参数'));
     fireEvent.change(screen.getByLabelText('算法否决 2 ADX 周期（根）'),{target:{value:'12'}});
+    fireEvent.click(screen.getByLabelText('算法否决 3 周期参数'));
     fireEvent.change(screen.getByLabelText('算法否决 3 均值窗口（小时）'),{target:{value:'6'}});
     fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
     expect(await screen.findByRole('alert')).toHaveTextContent('云端尚未确认');
-    expect(screen.getByText('指标排除', {selector:'summary'})).toHaveTextContent('已选 3 项 · 未保存');
+    expect(screen.getByText('算法条件', {selector:'summary'})).toHaveTextContent('已选 3 项 · 未保存');
     first.unmount();
     // A reload can hydrate the previous cloud settings before the retry.
     localStorage.setItem(getUserPrefix()+'fish-capture-exclusions.v1','[]');
     render(panel());
     fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
-    const exclusions = screen.getByText('指标排除', {selector:'summary'});
+    const exclusions = screen.getByText('算法条件', {selector:'summary'});
     expect(exclusions).toHaveTextContent('已选 3 项 · 未保存');
     fireEvent.click(exclusions);
     expect(await screen.findByLabelText('算法否决 2 阈值')).toHaveValue(25);
+    expect(screen.getByLabelText('算法否决 2 周期参数')).toHaveTextContent('12 根');
+    expect(screen.getByLabelText('算法否决 3 周期参数')).toHaveTextContent('均值 6h');
     expect(screen.getByLabelText('算法否决 2 ADX 周期（根）')).toHaveValue(12);
     expect(screen.getByLabelText('算法否决 3 均值窗口（小时）')).toHaveValue(6);
     online = true;
@@ -366,7 +370,7 @@ it('奥卡姆剃刀支持上下插针比，明确填写阈值后保存并恢复�
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
-    fireEvent.click(screen.getByText('指标排除',{selector:'summary'}));
+    fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
     return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   };
   const menu=await open();
@@ -406,7 +410,7 @@ it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值带入�
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
-    fireEvent.click(screen.getByText('指标排除',{selector:'summary'}));
+    fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
     return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   };
   const menu=await open(), key='sec_hawkes_pin_toxicity:bg_up_down_pin_difference';
@@ -439,7 +443,7 @@ it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数�
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
-    fireEvent.click(screen.getByText('指标排除',{selector:'summary'}));
+    fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
     return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   };
   const menu=await open(),prefix='sec_hawkes_pin_toxicity:';
@@ -474,7 +478,7 @@ it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数�
 
 async function showCaptureExclusions() {
   fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('指标排除',{selector:'summary'}));
+  fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
   return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
 }
 
@@ -482,7 +486,7 @@ it('奥卡姆剃刀无排除记录时只预勾四项，保存后五行完整恢�
   const key=getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY;
   let view=render(panel());
   await showCaptureExclusions();
-  expect(screen.getByText('指标排除',{selector:'summary'})).toHaveTextContent('默认勾选 4 项 · 保存后生效');
+  expect(screen.getByText('算法条件',{selector:'summary'})).toHaveTextContent('默认勾选 4 项 · 保存后生效');
   const flags=()=>screen.queryAllByLabelText<HTMLInputElement>(/^启用算法否决 /).map(el=>el.checked);
   expect(flags()).toEqual([true,true,true,true,false]);
   expect(screen.getAllByLabelText(/^算法否决 .* 调查说明$/)).toHaveLength(5);
@@ -546,7 +550,7 @@ it('奥卡姆剃刀手动套用只改完整窗口五项勾选、保留参数及�
   first.unmount();
   render(panel());
   await showCaptureExclusions();
-  const preset=screen.getByRole('button',{name:'套用四项默认勾选'});
+  const preset=screen.getByRole('button',{name:'默认勾选四项'});
   fireEvent.click(preset);
   fireEvent.click(preset);
   expect(readCaptureExclusions()).toEqual(saved);
@@ -555,7 +559,7 @@ it('奥卡姆剃刀手动套用只改完整窗口五项勾选、保留参数及�
   await waitFor(()=>expect(readCaptureExclusions()).toHaveLength(6));
   expect(readCaptureExclusions().slice(0,3)).toEqual([saved[0],{...saved[1],enabled:true},{...saved[2],enabled:false}]);
   const beforeB=readCaptureExclusions();
-  fireEvent.click(screen.getByRole('button',{name:'套用方案 B 数值'}));
+  fireEvent.click(screen.getByRole('button',{name:'套用 B 数值'}));
   expect(readCaptureExclusions()).toEqual(beforeB);
   expect(screen.getByLabelText('算法否决 2 本底窗口')).toHaveValue(576);
   expect(screen.getByLabelText('算法否决 2 比较方式')).toHaveValue('>=');

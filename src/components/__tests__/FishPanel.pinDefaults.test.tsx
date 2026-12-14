@@ -32,7 +32,7 @@ it.each([true,false])('waits for account hydration before seeding pin filters (s
   try {
     render(panel());
     fireEvent.click(screen.getByRole('button', { name: '奥卡姆剃刀' }));
-    fireEvent.click(screen.getByText('指标排除', { selector: 'summary' }));
+    fireEvent.click(screen.getByText('算法条件', { selector: 'summary' }));
     await waitFor(() => expect(check).toHaveBeenCalled());
     expect(screen.queryAllByLabelText(/^启用算法否决 /)).toHaveLength(0);
     await act(async () => {

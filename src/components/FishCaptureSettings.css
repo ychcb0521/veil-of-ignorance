@@ -140,3 +140,65 @@
   .fish-capture-settings__surface { padding: 8px; }
   .fish-capture-settings__channel { gap: 6px; padding-inline: 5px; }
 }
+
+/* All capture exclusions share one surface. Keep each editor mounted for draft and save handling. */
+.fish-razor.fish-capture-settings__surface {
+  padding-block: 0;
+  container-type: inline-size;
+}
+.fish-razor > h3 {
+  padding: 8px 0 6px;
+  font-size: 13px;
+}
+.fish-razor > details.fish-capture-settings__surface {
+  border: 0;
+  border-top: 1px solid hsl(var(--border) / .6);
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+.fish-razor > details > summary {
+  grid-template-columns: .75rem max-content minmax(0, 1fr);
+  min-height: 34px;
+  padding-block: 4px;
+}
+.fish-razor > details > summary > span {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.fish-razor > details > summary:hover,
+.fish-razor > details[open] > summary {
+  color: hsl(var(--primary));
+}
+.fish-razor > details.fish-capture-settings__surface[open] { padding-bottom: 9px; }
+.fish-razor > details > summary + div { margin-top: 2px; }
+.fish-razor fieldset { min-width: 0; }
+.fish-razor .fish-razor-turnover .grid:has(> label) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.fish-razor :is(input, select) { max-width: 100%; }
+.fish-razor :is(input[type=number], select) { padding-inline: 5px; }
+@container (max-width: 345px) {
+  .fish-razor .fish-razor-turnover .grid:has(> label) { grid-template-columns: 1fr; }
+  .fish-razor .fish-razor-turnover label.grid { grid-template-columns: 5rem minmax(0,1fr); align-items: center; }
+  .fish-razor fieldset > .grid.grid-cols-2 { grid-template-columns: 1fr; }
+}
+.fish-razor-rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  border-top: 1px solid hsl(var(--border) / .55);
+  padding-top: 7px;
+  font-size: 12px;
+  min-width: 0;
+}
+.fish-razor-rule > input[type=checkbox] { accent-color: hsl(var(--primary)); }
+.fish-razor-rule > button[aria-label^="移除"] { margin-left: auto; }
+.fish-razor-rule > select:first-of-type { flex: 0 1 16rem; }
+.fish-razor-rule > :is(input,select):not([type=checkbox]) { height: 28px; padding-block: 2px; }
+@container (max-width: 550px) {
+  .fish-razor-rule > select:first-of-type { flex-basis: calc(100% - 24px); }
+  .fish-razor-rule > details { order: 3; flex-basis: 100%; }
+}

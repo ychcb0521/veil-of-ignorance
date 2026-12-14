@@ -1,3 +1,4 @@
+import { FishCheck } from './FishAlgorithmCard';
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { memo, useImperativeHandle, type Ref, useCallback, useState, useSyncExternalStore } from 'react';
 import { readAccountCaptureBlacklist, persistFishAccountPreference } from '@/hooks/useFishAccountSettings';
@@ -78,10 +79,13 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
       setStatus('已保存 ' + next.length + ' 个币种。');
     };
   }}));
-  return <FishCaptureSettingsSection title="币种黑名单" hint={invalid ? '读取失败' : `${saved.length} 个`}>
+  const enabled = pendingEnabled ?? (mode !== 'off');
+  const hint = invalid ? '读取失败' : pendingEnabled !== null ? '保存中' : mode === 'loading' ? '读取中'
+    : `${enabled ? '已开启' : '已关闭'} · ${draft ? '未保存' : saved.length + ' 个'}`;
+  return <FishCaptureSettingsSection title="币种黑名单" hint={hint}>
     <div className="mt-2 flex items-center gap-1">
       <label className="flex items-center gap-2 text-muted-foreground">
-        <input type="checkbox" checked={pendingEnabled ?? (mode !== 'off')} disabled={pendingEnabled !== null || mode === 'loading'} onChange={async event => {
+        <FishCheck checked={enabled} disabled={pendingEnabled !== null || mode === 'loading'} onChange={async event => {
           const checked = event.currentTarget.checked;
           setPendingEnabled(checked);
           try {
@@ -97,11 +101,11 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
           finally { setPendingEnabled(null); }
         }}/>启用黑名单过滤
       </label>
-      <FishSettingsHelp label="币种黑名单说明"><p>捕捞、持续挖掘和即时交易接收新信号时，按币种跨交易所排除。可粘贴币名或 USDT 交易对，也可导入 TXT、CSV。多列 CSV 需含币种列。</p></FishSettingsHelp>
+      <FishSettingsHelp label="币种黑名单说明"><p>开关单独生效，名单编辑后需保存捕捞设置。</p><p>捕捞、持续挖掘和即时交易接收新信号时，按币种跨交易所排除。可粘贴币名或 USDT 交易对，也可导入 TXT、CSV。多列 CSV 需含币种列。</p></FishSettingsHelp>
     </div>
     <fieldset disabled={locked || busy} className="mt-2 space-y-2">
       <label className="block">黑名单币种
-        <textarea rows={5} value={text} onChange={event => edit(event.target.value)} placeholder={'BTCUSDT\n龙虾USDT'}
+        <textarea rows={3} value={text} onChange={event => edit(event.target.value)} placeholder={'BTCUSDT\n龙虾USDT'}
           className="mt-1 block w-full rounded-md border border-border bg-background p-2 font-mono" />
       </label>
       <div className="flex flex-wrap items-center justify-between gap-2">

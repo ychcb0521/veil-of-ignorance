@@ -58,7 +58,7 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
   const barPeriod = metricBarPeriod(base);
   const hourly = usesHourlyCda(base);
   const timeScale = hourly ? CDA_HOURLY_TIME_SCALE : 1;
-  return <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground ${className}`}>
+  const fields = <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground ${className}`}>
     <label className="inline-flex items-center gap-1">
       K 线周期
       <select aria-label={`${label} K 线周期`} className={field} disabled={disabled || periods.length < 2} value={interval}
@@ -123,4 +123,18 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
       </div>;
     })}
   </div>;
+  if (!compactVeto) return fields;
+  const summary = [
+    interval,
+    barPeriod && (time?.[barPeriod.key] || barPeriod.bars) + ' 根',
+    barPeriod?.returnWeight !== undefined && '权重 ' + (time?.returnWeight || barPeriod.returnWeight),
+    ...hours.map(key => time?.[key] &&
+      (key === 'window' ? '均值 ' : key === 'avgh' ? '回看 ' : '半衰期 ') + time[key] + 'h'),
+  ].filter(Boolean).join(' · ');
+  return <details className="min-w-0 open:order-3 open:basis-full">
+    <summary aria-label={label+' 周期参数'} className="cursor-pointer rounded px-1 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
+      {summary}
+    </summary>
+    {fields}
+  </details>;
 }

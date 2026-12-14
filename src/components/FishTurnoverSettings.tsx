@@ -4,7 +4,8 @@ import { type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 
 const inputClass = 'h-8 min-w-0 w-full rounded-md border border-border/70 bg-background px-2.5 font-mono tabular-nums text-foreground outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50';
 
-export function FishTurnoverSettingsFields({ value, onChange }: {
+export function FishTurnoverSettingsFields({ value, onChange, showUnit }: {
+  showUnit?: boolean;
   value: FishTurnoverSettings;
   onChange: (next: FishTurnoverSettings) => void;
 }) {
@@ -13,6 +14,7 @@ export function FishTurnoverSettingsFields({ value, onChange }: {
       <label className="flex items-center gap-2">
         <FishCheck checked={value.enabled} onChange={event => onChange({ ...value, enabled: event.target.checked })}/>启用成交额过滤
       </label>
+      {showUnit && <span className="text-muted-foreground">USDT</span>}
       <FishSettingsHelp label="成交额门槛说明"><p>扫描截止前和信号起点前各检查一次，每次三项均须达标。</p></FishSettingsHelp>
     </div>
     <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-2">

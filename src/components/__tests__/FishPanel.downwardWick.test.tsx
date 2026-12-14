@@ -17,7 +17,7 @@ it('persists only submitted capture exclusions and restores the frozen threshold
   const view = render(<FishPanel {...props}/>);
   const openExclusions = async () => {
     const settings = await openSettings();
-    const summary = settings.getByText('指标排除', {selector:'summary'});
+    const summary = settings.getByText('算法条件', {selector:'summary'});
     expect(summary).toHaveTextContent('已启用');
     fireEvent.click(summary);
     return settings.findByLabelText('添加算法否决');
@@ -77,7 +77,7 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   const compass = settings.getByRole('button', {name:'趋势指南针', pressed:true});
   const razor = settings.getByRole('button', {name:'奥卡姆剃刀', pressed:false});
   const algorithms = settings.getByTestId('fish-algorithms');
-  const filters = ['指标排除', '币种黑名单', '成交额门槛', '插针过滤'].map(title => settings.getByText(title, {selector:'summary'}));
+  const filters = ['算法条件', '币种黑名单', '成交额门槛', '向下插针'].map(title => settings.getByText(title, {selector:'summary'}));
   const other = settings.getByText('其他', {selector:'summary'});
   expect(compass).toHaveTextContent('领航员');
   expect(razor).toHaveTextContent('安检员');
@@ -87,7 +87,12 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   expect(settings.getByText('来源市场')).not.toBeVisible();
   fireEvent.click(razor);
   expect(algorithms).not.toBeVisible();
-  for (const filter of filters) expect(filter).toBeVisible();
+  const group = settings.getByRole('region', {name:'指标排除'});
+  expect(group.querySelectorAll(':scope > details')).toHaveLength(4);
+  for (const filter of filters) {
+    expect(filter).toBeVisible();
+    expect(group).toContainElement(filter);
+  }
   fireEvent.click(filters[3]);
   fireEvent.change(settings.getByLabelText('回看时长'), {target:{value:'17'}});
   fireEvent.click(other);
@@ -144,9 +149,9 @@ it('has one settings save and validates all edited sections before applying any 
   const opening = settings.getByLabelText('进入「渔」时默认展开捕捞') as HTMLInputElement;
   const expanded = !opening.checked;
   fireEvent.click(opening);
-  const wick = settings.getByText('插针过滤', {selector:'summary'});
+  const wick = settings.getByText('向下插针', {selector:'summary'});
   const turnover = settings.getByText('成交额门槛', {selector:'summary'});
-  expect(within(turnover).getByText('USDT')).toBeVisible();
+  expect(turnover).toHaveTextContent('1h 100 万 · 12h 800 万 · 24h 1000 万');
   expect(wick.closest('details')).not.toHaveAttribute('open');
   expect(turnover.closest('details')).not.toHaveAttribute('open');
   fireEvent.click(wick);
@@ -157,6 +162,8 @@ it('has one settings save and validates all edited sections before applying any 
   fireEvent.change(number, {target:{value:'2400000'}});
   fireEvent.change(settings.getByLabelText('插针幅度（ATR 倍数）'), {target:{value:'4.5'}});
   fireEvent.click(wick);
+  expect(turnover).toHaveTextContent('1h 240 万');
+  expect(wick).toHaveTextContent('4.5 × ATR · 未保存');
   expect(turnover.closest('details')).toHaveAttribute('open');
   fireEvent.click(turnover);
   expect(wick.closest('details')).not.toHaveAttribute('open');
