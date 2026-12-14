@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createInstantBalanceCalibration, freezeCalibratedLivePositionBudget } from '../instantBalanceCalibration';
 import { freezeAdmissionMargin } from '../instantMarginAdmission';
-import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, sizeInstantEntry } from '../instantPositionSettings';
+import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, INSTANT_MIRROR_WIN_V2, sizeInstantEntry } from '../instantPositionSettings';
 import { instantCostModel } from '../instantCosts';
 import { instantPositionInput } from '../instantCampaign';
 import type { PreEntryRecord, PreEntryRound } from '../preEntryMonitor';
@@ -77,4 +77,115 @@ it('uses allocated fill sizes on reversals, rejects missing fills and isolates l
   expect((await freezeAdmissionMargin('u', await linked('B'), before)).marginPct).toBe(5);
   campaign.fills.splice(2,1);
   await expect(freezeAdmissionMargin('u', await linked('C', campaign), before)).rejects.toThrow('净盈亏');
+});
+
+const mirrorBudget = { ...budget, adaptiveMargin: {...DEFAULT_ADAPTIVE_MARGIN, version:INSTANT_MIRROR_WIN_V2} } as const;
+const mirror = {at:before-4,price:102,fraction:.2,gainPct:2,atOpen:false};
+
+it('requires a paper fill, honors actual execution time and never changes a frozen decision', async () => {
+  const {sell, ...opened} = paper('pending',before+100,90);
+  const key='idb:instant-campaign-v1/u/pending';
+  const progress='veil.fish-cda-tracking.v1:u:'+encodeURIComponent(opened.recordId);
+  store.set(key,{input:opened,opened:{...opened,paperMirrorOrder:{trigger:102}}});
+  expect((await freezeAdmissionMargin('u',mirrorBudget,before)).marginPct).toBe(5);
+  store.set(progress,{monitorResult:{mirrorFill:{...mirror,executedAt:before}}});
+  expect((await freezeAdmissionMargin('u',mirrorBudget,before)).marginPct).toBe(5);
+  const frozen=await freezeAdmissionMargin('u',mirrorBudget,before+1);
+  expect(frozen).toMatchObject({marginPct:5.5,marginDecision:{book:'paper',mirror:{at:before,campaignId:'pending'}}});
+  expect(frozen.marginDecision?.previousNetUsdt).toBeUndefined();
+  expect((await freezeAdmissionMargin('u',budget,before+1)).marginPct).toBe(5);
+  expect((await freezeAdmissionMargin('other',mirrorBudget,before+1)).marginPct).toBe(5);
+  store.set(progress,{risk:{mirror:{...mirror,fraction:0}}});
+  expect((await freezeAdmissionMargin('u',mirrorBudget,before+1)).marginPct).toBe(5);
+  expect(await freezeAdmissionMargin('u',frozen,before+2)).toBe(frozen);
+  expect(()=>sizeInstantEntry({...frozen,marginPct:1})).toThrow('档位');
+  expect(()=>sizeInstantEntry({...frozen,adaptiveMargin:DEFAULT_ADAPTIVE_MARGIN})).toThrow('凭证');
+});
+
+it('keeps a losing mirrored close profitable for sizing but preserves its exact paper net',async()=>{
+  const snap=paper('loss',before-1,90);
+  Object.assign(snap.sell,{mirror});
+  const prior=await freezeAdmissionMargin('u',budget,before);
+  const now=await freezeAdmissionMargin('u',mirrorBudget,before);
+  expect(prior.marginPct).toBe(1);
+  expect(now.marginDecision?.previousNetUsdt).toBeLessThan(0);
+  expect(now.marginDecision?.previousNetUsdt).toBe(prior.marginDecision?.previousNetUsdt);
+  expect(now.marginPct).toBe(5.5);
+  const during=await freezeAdmissionMargin('u',mirrorBudget,before-1);
+  expect(during.marginPct).toBe(5.5);
+  expect(during.marginDecision?.previousNetUsdt).toBeUndefined();
+  paper('later',before+1,90);
+  expect((await freezeAdmissionMargin('u',mirrorBudget,before+2)).marginPct).toBe(1);
+});
+
+function actual():UsdtLiveCampaign {
+  return {symbol:'AAAUSDT',direction:'long',positionSide:'LONG',asset:'USDT',openedAt:before-6,quantity:'7',
+    fills:['10','1','2'].map((quantity,i)=>({id:String(i+11),orderId:i?'21':'20',at:before-6+i,
+      quantity,positionQuantity:quantity,price:'1',action:i?'reduce':'open',side:i?'SELL':'BUY',
+      realized:0,commission:0,commissionAsset:'USDT'}))};
+}
+it('requires an attributed sell, takes the first partial fill, keeps its loss and isolates bindings',async()=>{
+  const p=paper('paper',before-1,110);
+  Object.assign(p.sell,{mirror});
+  const row=actual();
+  const b={...await linked('bound',row),adaptiveMargin:mirrorBudget.adaptiveMargin};
+  const session=sessions.at(-1)!;
+  for(const actionByOrder of [{'21':'reduce'},{'22':'mirror'},{'21':'mirror-pending'}]){
+    session.campaigns([{...row,actionByOrder}]);
+    expect((await freezeAdmissionMargin('u',b,before)).marginPct).toBe(5);
+  }
+  row.actionByOrder={'21':'mirror:1'};
+  session.campaigns([row]);
+  expect((await freezeAdmissionMargin('u',b,before-5)).marginPct).toBe(5);
+  const open=await freezeAdmissionMargin('u',b,before-4);
+  expect(open).toMatchObject({marginPct:5.5,marginDecision:{book:'live',mirror:{orderId:'21',fillId:'12',at:before-5}}});
+  row.closedAt=before-1;row.quantity='0';
+  row.fills.push({...row.fills[1],at:before-1,id:'14',orderId:'23',quantity:'7',positionQuantity:'7',realized:-2});
+  session.campaigns([row]);
+  const closed=await freezeAdmissionMargin('u',b,before);
+  expect(closed.marginDecision?.previousNetUsdt).toBe(-2);
+  expect(closed.marginPct).toBe(5.5);
+  expect((await freezeAdmissionMargin('u',{...b,adaptiveMargin:DEFAULT_ADAPTIVE_MARGIN},before)).marginPct).toBe(1);
+  expect(await freezeAdmissionMargin('u',open,before)).toBe(open);
+  const fresh=await linked('other');
+  expect((await freezeAdmissionMargin('u',{...fresh,adaptiveMargin:mirrorBudget.adaptiveMargin},before)).marginPct).toBe(5);
+});
+
+it('uses a confirmed mirror execution before the archive poll, not a signal or empty order',async()=>{
+  const row=actual();
+  row.followId='link';
+  const b={...await linked('active'),adaptiveMargin:mirrorBudget.adaptiveMargin};
+  const session=sessions.at(-1)!;
+  const order={actionId:'mirror',side:'SELL' as const,orderId:'21',signalAt:before-60,
+    fills:[{id:'12',quantity:1,price:1,at:before-5,commission:0,commissionAsset:'USDT',realized:0}]};
+  const status={id:'link',symbol:row.symbol,state:'tracking'};
+  session.statuses([{...status,executions:[{...order,fills:[]}]}]);
+  expect((await freezeAdmissionMargin('u',b,before)).marginPct).toBe(5);
+  session.statuses([{...status,executions:[order]}]);
+  expect((await freezeAdmissionMargin('u',b,before-5)).marginPct).toBe(5);
+  expect((await freezeAdmissionMargin('u',b,before-4)).marginPct).toBe(5.5);
+  row.closedAt=before-1;row.quantity='0';
+  row.fills.push({...row.fills[1],at:before-1,id:'14',orderId:'23',quantity:'7',positionQuantity:'7',realized:-1});
+  session.campaigns([row]);
+  expect(await freezeAdmissionMargin('u',b,before)).toMatchObject({marginPct:5.5,marginDecision:{previousNetUsdt:-1}});
+});
+
+it('restores a mirror only within the same connection and keeps a later unmirrored loss authoritative',async()=>{
+  vi.stubGlobal('indexedDB',{open:vi.fn()});
+  try{
+    const row={...actual(),actionByOrder:{'21':'mirror'}};
+    const first=await linked('persisted',row);
+    expect((await freezeAdmissionMargin('u',{...first,adaptiveMargin:mirrorBudget.adaptiveMargin},before)).marginPct).toBe(5.5);
+    sessions.at(-1)!.dispose();
+    const again=await linked('persisted');
+    const b={...again,adaptiveMargin:mirrorBudget.adaptiveMargin};
+    expect((await freezeAdmissionMargin('u',b,before)).marginPct).toBe(5.5);
+    const newer=actual();
+    newer.symbol='NEWUSDT';newer.quantity='0';newer.closedAt=before-1;
+    newer.fills.push({...newer.fills[1],at:before-1,id:'14',orderId:'23',quantity:'7',positionQuantity:'7',realized:-2});
+    sessions.at(-1)!.campaigns([newer]);
+    expect((await freezeAdmissionMargin('u',b,before)).marginPct).toBe(1);
+    const other=await linked('other');
+    expect((await freezeAdmissionMargin('u',{...other,adaptiveMargin:mirrorBudget.adaptiveMargin},before)).marginPct).toBe(5);
+  }finally{vi.unstubAllGlobals();}
 });

@@ -2,7 +2,7 @@ import { FishSettingsHelp } from './FishSettingsHelp';
 import { useEffect, useRef, useState } from 'react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { useInstantPositionSettings } from '@/hooks/useInstantPositionSettings';
-import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, INSTANT_PRIOR_NET_V1, sizeInstantEntry, type InstantPositionSettings } from '@/lib/fish/instantPositionSettings';
+import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, INSTANT_MIRROR_WIN_V2, sizeInstantEntry, type InstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { formatUTC8 } from '@/lib/timeFormat';
 
 type PositionControl = ReturnType<typeof useInstantPositionSettings>;
@@ -57,7 +57,7 @@ function PositionEditor({ control, onApply }: { control: PositionControl; onAppl
   const [error, setError] = useState('');
   const draft: InstantPositionSettings = {
     version: 1, availableUsdt: Number(funds), marginPct: Number(pct), leverage: Number(leverage),
-    ...(adaptive ? { adaptiveMargin: { version: INSTANT_PRIOR_NET_V1, winPct: Number(winPct), lossPct: Number(lossPct) } } : {}),
+    ...(adaptive ? { adaptiveMargin: { version: INSTANT_MIRROR_WIN_V2, winPct: Number(winPct), lossPct: Number(lossPct) } } : {}),
   };
   let size: ReturnType<typeof sizeInstantEntry> | undefined;
   try { size = sizeInstantEntry(draft); } catch { /* Keep incomplete numeric inputs editable. */ }
@@ -88,9 +88,9 @@ function PositionEditor({ control, onApply }: { control: PositionControl; onAppl
         <label>盈利后保证金比例（%）<input className={inputStyle} type="number" min="0" max="100" step="any" value={winPct} onChange={e => { edit(); setWinPct(e.target.value); }}/></label>
         <label>亏损后保证金比例（%）<input className={inputStyle} type="number" min="0" max="100" step="any" value={lossPct} onChange={e => { edit(); setLossPct(e.target.value); }}/></label>
       </div>
-      <p className="text-xs text-muted-foreground">按入选前最近一笔已全部平仓的净盈亏选档。首笔或平手使用基础比例，连续盈亏不叠加。</p>
-      <p className="text-xs text-muted-foreground">首次启用会回查当前连接最近 24 小时的成交。没有可用的全平记录时使用基础比例。</p>
-      <p className="text-xs text-muted-foreground">使用币安校准资金时，实盘和模拟共用当前连接的实盘结果。纯模拟使用本机模拟结果。已打开的旧版页面仍使用原固定设置。</p>
+      <p className="text-xs text-muted-foreground">保存后，镜像减仓成交即按盈利档，后来全平亏损或打平仍算赢。未镜像按全平净额，首笔或未镜像平手用基础比例。</p>
+      <p className="text-xs text-muted-foreground">按入选前最近一次全平或首次镜像成交选档。挂单、普通减仓不算，连续盈亏不叠加。</p>
+      <p className="text-xs text-muted-foreground">使用币安校准资金时，实盘和模拟共用当前连接的实盘结果。纯模拟使用本机模拟结果。旧版页面继续使用原设置。</p>
     </div>}
     <div className="grid gap-3 sm:grid-cols-3">
       <label>模拟可用资金（USDT）<input className={inputStyle} type="number" min="0" step="any" value={funds} onChange={e => { edit(); setFunds(e.target.value); }}/></label>
@@ -127,7 +127,7 @@ export function FishInstantPositionSettings({ control, onApply }: { control?: Po
   return <section className="rounded-lg border p-3 text-sm">
     <label className="inline-flex items-center gap-2 font-medium"><input type="checkbox" checked={open} onChange={event => setOpen(event.target.checked)}/>仓位设置</label>
     <span className="ml-3 text-xs text-muted-foreground">{control.settings?.adaptiveMargin
-      ? <>盈利后 {control.settings.adaptiveMargin.winPct}% · 亏损后 {control.settings.adaptiveMargin.lossPct}% · 基础 {control.settings.marginPct}%</>
+      ? <>{control.settings.adaptiveMargin.version === INSTANT_MIRROR_WIN_V2 ? '含镜像成交' : '仅全平净额'} · 盈利后 {control.settings.adaptiveMargin.winPct}% · 亏损后 {control.settings.adaptiveMargin.lossPct}% · 基础 {control.settings.marginPct}%</>
       : <>币安可用余额 × {control.settings?.marginPct ?? '—'}%</>} · {control.settings?.leverage ?? '—'} 倍杠杆</span>
     {open && <PositionEditor key={control.owner} control={control} onApply={onApply}/>}
   </section>;

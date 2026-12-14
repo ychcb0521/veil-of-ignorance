@@ -2,7 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 import { hydrateSimState } from '@/lib/simStateSync';
-import { DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_V2_KEY, instantPositionPreference, instantPositionRaw, parseInstantPositionPreference,
+import { DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, INSTANT_MIRROR_WIN_V2, instantPositionPreference, instantPositionRaw, parseInstantPositionPreference,
   positionPreferenceKey, positionPreferenceKeys, type InstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { persistFishAccountPreference } from './useFishAccountSettings';
 
@@ -23,7 +23,9 @@ export function useInstantPositionSettings(owner?: string) {
   const save = async (settings: InstantPositionSettings | null) => {
     if (!owner) throw Error('请先登录后保存仓位设置');
     const value = instantPositionPreference(settings ?? DEFAULT_INSTANT_POSITION);
-    const preference = value.adaptiveMargin ? FISH_INSTANT_POSITION_V2_KEY : positionPreferenceKey(owner);
+    const current = positionPreferenceKey(owner);
+    const preference = value.adaptiveMargin?.version === INSTANT_MIRROR_WIN_V2 || current === FISH_INSTANT_POSITION_V3_KEY
+      ? FISH_INSTANT_POSITION_V3_KEY : value.adaptiveMargin ? FISH_INSTANT_POSITION_V2_KEY : current;
     await persistFishAccountPreference(owner, preference, value);
   };
   const refresh = useCallback(async () => {

@@ -1,6 +1,7 @@
+import type { UsdtFollowStatus } from './usdtFollow';
 import { readFishPreferences, updateFishPreference, writeFishPreference } from './fishPreferencesDb';
-import { sizeInstantEntry, type InstantPositionSettings } from './instantPositionSettings';
-import { usdtCampaignAmounts, usdtLiveCampaignId, type UsdtLiveCampaign } from './usdtLiveCampaign';
+import { sizeInstantEntry, type InstantPositionSettings, type MarginMirror } from './instantPositionSettings';
+import { isUsdtMirrorAction, usdtCampaignAmounts, usdtLiveCampaignId, type UsdtLiveCampaign } from './usdtLiveCampaign';
 
 export const INSTANT_SETTLED_BALANCE = 'instant-settled-balance-v1' as const;
 export interface InstantBalanceCalibrationState {
@@ -39,6 +40,46 @@ function closedNet(row: UsdtLiveCampaign) {
   return held === 0n && net != null && Number.isFinite(net) ? net : null;
 }
 
+// actionByOrder comes from withUsdtOrderActions after matching an execution order AND trade id.
+// Keep the first allocated SELL, never the plan, placed quantity, signal time or later partial fills.
+export function firstLiveMarginMirror(row: UsdtLiveCampaign): MarginMirror | undefined {
+  if (row.asset !== 'USDT' || row.direction !== 'long' || row.fills[0]?.action !== 'open' ||
+      row.fills[0].at !== row.openedAt || !row.actionByOrder) return;
+  let held = 0n, prior = row.openedAt;
+  const seen = new Set<string>();
+  for (const f of row.fills) {
+    const q = campaignUnits(f.positionQuantity);
+    const sell = f.action === 'reduce';
+    if (!f.id || !f.orderId || seen.has(f.id) || !Number.isSafeInteger(f.at) || f.at < prior ||
+        !['open','add','reduce'].includes(f.action) || f.side !== (sell ? 'SELL' : 'BUY') ||
+        !(Number(f.price)>0) || !Number.isFinite(Number(f.price)) || q<=0n || q>campaignUnits(f.quantity) ||
+        (row.closedAt != null && f.at>row.closedAt)) return;
+    prior = f.at;
+    seen.add(f.id);
+    held += sell ? -q : q;
+    if (held<0n) return;
+    if (sell && isUsdtMirrorAction(row.actionByOrder[f.orderId]))
+      return {at:f.at, campaignId:usdtLiveCampaignId(row), orderId:f.orderId, fillId:f.id};
+    if (!held) return;
+  }
+}
+
+type MarginStatus = Pick<UsdtFollowStatus,'id'> & {state:string} &
+  Partial<Pick<UsdtFollowStatus,'symbol'|'market'|'executions'>>;
+
+// Execution reports can precede the campaign archive poll. Only filled SELL executions qualify.
+function statusMirror(row:MarginStatus) {
+  const symbol = row.market ?? row.symbol?.replace(/\//g,'');
+  if (!symbol?.endsWith('USDT') || !row.id || (row.state !== 'tracking' && row.state !== 'closed')) return;
+  const fills = (row.executions ?? []).flatMap(order =>
+    order.side === 'SELL' && isUsdtMirrorAction(order.actionId) && order.orderId
+      ? order.fills.filter(f => f.id && Number.isSafeInteger(f.at) && f.at>0 &&
+          Number.isFinite(f.quantity) && f.quantity>0 && Number.isFinite(f.price) && f.price>0)
+        .map(f => ({at:f.at,campaignId:row.id,orderId:order.orderId,fillId:f.id})) : []);
+  const mirror = fills.sort((a,b)=>a.at-b.at)[0];
+  if (mirror) return {id:row.id,symbol,at:mirror.at,mirror};
+}
+
 const sessions = new Map<string, ReturnType<typeof createInstantBalanceCalibration>>();
 
 /** A connection owns its balance cache; calibration never runs in the admission path. */
@@ -54,13 +95,23 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
   type Outcome = { id: string; at: number; symbol: string; net: number | null };
   const outcomes = new Map<string, Outcome>();
   const outcomeKey = 'idb:instant-margin-outcome-v1/' + encodeURIComponent(owner) + '/' + encodeURIComponent(binding);
-  const compare = (a: Outcome, b: Outcome) => b.at - a.at || b.symbol.localeCompare(a.symbol) || b.id.localeCompare(a.id);
+  type MirrorFact = {id:string; symbol:string; at:number; mirror:MarginMirror};
+  const mirrors = new Map<string, MirrorFact>();
+  const reported = new Map<string,MirrorFact>();
+  const mirrorKey = 'idb:instant-margin-mirror-v2/' + encodeURIComponent(owner) + '/' + encodeURIComponent(binding);
+  let mirrorFailed = false;
+  const compare = (a: Omit<Outcome,'net'>, b: Omit<Outcome,'net'>) => b.at - a.at || b.symbol.localeCompare(a.symbol) || b.id.localeCompare(a.id);
   let receivedCampaigns = false, restoring = false, restoreFailed = false;
   // A resumed trade stream may contain only the last two minutes. Never seed from a different binding.
   if (typeof globalThis.indexedDB?.open === 'function') {
     restoring = true;
-    void readFishPreferences<Outcome[]>([outcomeKey]).then(([saved]) => {
-      for (const row of saved ?? []) {
+    void readFishPreferences<Outcome[] | MirrorFact[]>([outcomeKey,mirrorKey]).then(([saved,priorMirrors]) => {
+      for (const row of (priorMirrors as MirrorFact[] | undefined) ?? []) {
+        if (!row.mirror || row.at !== row.mirror.at || !Number.isSafeInteger(row.at) || row.id !== row.mirror.campaignId ||
+            !row.mirror.fillId || !row.mirror.orderId || typeof row.symbol !== 'string') { mirrorFailed=true; continue; }
+        if (row.at < (mirrors.get(row.id)?.at ?? Infinity)) mirrors.set(row.id,row);
+      }
+      for (const row of (saved as Outcome[] | undefined) ?? []) {
         if (typeof row.id !== 'string' || !Number.isSafeInteger(row.at) || typeof row.symbol !== 'string') throw Error();
         if (!outcomes.has(row.id)) outcomes.set(row.id, row);
       }
@@ -112,19 +163,27 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
   const session = {
     get state() { return state; },
     refresh,
-    previousNet(before: number) {
+    previousNet(before: number) { return session.previousOutcome(before,false).net; },
+    previousOutcome(before: number, includeMirrors: boolean): {net?:number; mirror?:MarginMirror} {
+      if (includeMirrors && mirrorFailed) throw Error('镜像成交记录读取失败，请重新连接核实');
       if (restoreFailed) throw Error('上一笔实盘结算读取失败，请重新连接后核实');
       if (restoring || !receivedCampaigns || awaitingSettlement.size)
         throw Error('正在核对币安已平仓战役，暂不能确定保证金比例');
       const last = [...outcomes.values()].filter(row => row.at < before)
         .sort(compare)[0];
-      if (!last) return;
+      const recent = includeMirrors ? [...mirrors.values(),...reported.values()].filter(row => row.at < before).sort(compare)[0] : undefined;
+      if (recent && (!last || compare(recent,last)<0)) return {mirror:recent.mirror};
+      if (!last) return {};
+      const mirror = includeMirrors ? mirrors.get(last.id)?.mirror : undefined;
+      if (mirror && mirror.at <= last.at) return {mirror,net:last.net ?? undefined};
       if (last.net === null || !Number.isFinite(last.net)) throw Error('上一笔币安净盈亏无法核验，暂不能确定保证金比例');
-      return last.net;
+      return {net:last.net};
     },
-    statuses(rows: readonly { id: string; state: string }[]) {
+    statuses(rows: readonly MarginStatus[]) {
       let changed = false;
       for (const row of rows) {
+        const fact = statusMirror(row);
+        if (fact && fact.at < (reported.get(row.id)?.at ?? Infinity)) reported.set(row.id,fact);
         if (row.state !== 'closed') continue;
         const identity = 'follow:' + row.id;
         if (!closed.has(identity)) {
@@ -139,8 +198,20 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
       if (lifetime.signal.aborted) return;
       receivedCampaigns = true;
       const updates: Outcome[] = [];
+      const newMirrors: MirrorFact[] = [];
       let changed = false;
       for (const row of rows) {
+        // Link the faster report to the durable campaign id only on the same allocated trade.
+        const report = reported.get(row.followId ?? (row.fills.length ? usdtLiveCampaignId(row) : ''));
+        const confirmed = report && report.symbol === row.symbol && row.fills.some(f =>
+          f.id === report.mirror.fillId && f.orderId === report.mirror.orderId && f.at === report.at);
+        const mirror = firstLiveMarginMirror(confirmed
+          ? {...row,actionByOrder:{...row.actionByOrder,[report.mirror.orderId!]:'mirror'}} : row);
+        if (mirror && mirror.at < (mirrors.get(mirror.campaignId)?.at ?? Infinity)) {
+          const fact = {id:mirror.campaignId,symbol:row.symbol,at:mirror.at,mirror};
+          mirrors.set(fact.id,fact);
+          newMirrors.push(fact);
+        }
         if (!Number.isSafeInteger(row.closedAt) || row.closedAt! < row.openedAt || row.quantity !== '0' || row.fills[0]?.action !== 'open') continue;
         const identity = usdtLiveCampaignId(row) + ':' + row.closedAt;
         const follow = 'follow:' + (row.followId ?? usdtLiveCampaignId(row));
@@ -159,6 +230,13 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
         if (!known) changed = true;
       }
       if (changed) void refresh();
+      if (newMirrors.length && typeof globalThis.indexedDB?.open === 'function') {
+        void updateFishPreference<MirrorFact[]>(mirrorKey, previous => {
+          const combined = new Map((previous ?? []).map(row => [row.id,row]));
+          for (const row of newMirrors) if (row.at < (combined.get(row.id)?.at ?? Infinity)) combined.set(row.id,row);
+          return [...combined.values()].sort(compare).slice(0,64);
+        }).catch(() => { mirrorFailed = true; });
+      }
       if (updates.length && typeof globalThis.indexedDB?.open === 'function') {
         // Keep a short ordered history for concurrent captures, without putting storage on the admission path.
         void updateFishPreference<Outcome[]>(outcomeKey, previous => {
@@ -195,4 +273,10 @@ export function previousLiveMarginNet(owner: string, before: number) {
   const session = sessions.get(owner);
   if (!session) throw Error('实盘连接已变更，请重新核对余额和已平仓战役');
   return session.previousNet(before);
+}
+
+export function previousLiveMarginOutcome(owner:string, before:number, includeMirrors:boolean) {
+  const session = sessions.get(owner);
+  if (!session) throw Error('实盘连接已变更，请重新核对余额和已平仓战役');
+  return session.previousOutcome(before,includeMirrors);
 }

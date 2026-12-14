@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { InstantPositionsContext } from '@/contexts/FishQualityContext';
-import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION } from '@/lib/fish/instantPositionSettings';
+import { DEFAULT_ADAPTIVE_MARGIN, INSTANT_MIRROR_WIN_V2, DEFAULT_INSTANT_POSITION } from '@/lib/fish/instantPositionSettings';
 import { FishInstantPositionSettings } from '../FishInstantPositionSettings';
 
 afterEach(cleanup);
@@ -32,7 +32,7 @@ it('shows both defaults with simulation and calibrated amounts without opting in
   expect(control.save).not.toHaveBeenCalled();
   save();
   await screen.findByRole('status');
-  expect(control.save).toHaveBeenCalledWith({ ...fixed, adaptiveMargin: DEFAULT_ADAPTIVE_MARGIN });
+  expect(control.save).toHaveBeenCalledWith({ ...fixed, adaptiveMargin: {...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_MIRROR_WIN_V2} });
   page.rerender(view({ ...fixed, adaptiveMargin: DEFAULT_ADAPTIVE_MARGIN }));
   open();
   expect(screen.getByText(/盈利后 5.5% · 亏损后 1% · 基础 5%/)).toBeVisible();
@@ -67,7 +67,7 @@ it('blocks an invalid rate, retains edits through a sync error and copies only t
   save();
   await screen.findByRole('status');
   expect(control.save).toHaveBeenLastCalledWith({ ...fixed, marginPct:2.75,
-    adaptiveMargin:{ ...DEFAULT_ADAPTIVE_MARGIN, winPct:6.125, lossPct:0.875 } });
+    adaptiveMargin:{ ...DEFAULT_ADAPTIVE_MARGIN, version:INSTANT_MIRROR_WIN_V2, winPct:6.125, lossPct:0.875 } });
   expect(apply).toHaveBeenCalledWith({ ...fixed, marginPct:2.75 });
 });
 

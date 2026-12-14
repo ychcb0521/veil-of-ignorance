@@ -1,3 +1,6 @@
+import { readInstantPositionProgress } from './instantPositionProgress';
+import type { QualityMirrorFill } from './qualityMirror';
+import type { MarginMirror } from './instantPositionSettings';
 import {liveOnlyRecords} from './instantLiveOnly';
 import { seatRequest } from './instantSeatCloud';
 import { instantCampaignPages } from './instantCampaignPages';
@@ -265,19 +268,47 @@ export function readIndexedInstantCampaignJobs(keys: string[]) {
   return readFishPreferences<Saved>(keys).then(jobs => jobs.filter((job): job is Saved => !!job));
 }
 
-// Resolve duplicate queues before ranking closes. Read just the winning snapshot, not all trade bodies.
-export async function readPreviousPaperClose(owner: string, before: number) {
-  const closed = await projectInstantJobs(owner, (job, prefix) => {
+// An order, a touched trigger or a manual reduction is not a simulated mirror fill.
+function paperMirror(id: string, buyAt: number, before: number, fill?: QualityMirrorFill, closedAt?: number): MarginMirror | undefined {
+  if (!fill || !Number.isFinite(fill.price) || !(fill.price > 0 && fill.fraction > 0 && fill.fraction <= 1)) return;
+  const at = fill.executedAt ?? (fill.estimate && 'observedAt' in fill.estimate ? fill.estimate.observedAt : fill.at);
+  if (!Number.isSafeInteger(at) || at < buyAt || at >= before || (closedAt != null && at > closedAt)) return;
+  return { at, campaignId: id };
+}
+
+// Resolve both queue generations before reading checkpoints. Never let a future settlement supply a prior net.
+export async function readPaperMarginOutcome(owner: string, before: number, includeMirrors: boolean) {
+  const rows = await projectInstantJobs(owner, (job, prefix) => {
     const sale = job.snapshot ?? ('sell' in job.input ? job.input : undefined);
-    if (!sale || sale.sell.at >= before || sale.sell.at <= sale.buyAt) return;
-    return { at: sale.sell.at, symbol: sale.source.symbol, key: prefix + sale.id };
+    const {id, recordId, buyAt, source} = job.input;
+    const close = sale && sale.sell.at < before && sale.sell.at > buyAt ? sale.sell.at : undefined;
+    if (!close && (!includeMirrors || buyAt >= before || (!sale && !job.opened))) return;
+    const mirror = includeMirrors && sale
+      ? paperMirror(id, buyAt, before, sale.monitorResult?.mirrorFill ?? sale.sell.mirror, sale.sell.at) : undefined;
+    return {id, symbol:source.symbol, key:prefix+id, buyAt, recordId, close, mirror, open:!sale};
   });
-  const last = closed.sort((a,b) => b.at - a.at || b.symbol.localeCompare(a.symbol) || b.key.localeCompare(a.key))[0];
-  if (!last) return;
+  const open = rows.filter(row => row.open);
+  if (open.length) {
+    const progress = await readInstantPositionProgress(owner,open.map(row => row.recordId));
+    open.forEach((row,i) => {
+      const saved = progress[i], result = saved?.monitorResult;
+      if (result?.entryTime != null && result.entryTime !== Math.floor(row.buyAt/60000)*60000 && result.entryTime !== row.buyAt) return;
+      row.mirror = paperMirror(row.id,row.buyAt,before,result?.mirrorFill ?? saved?.alert?.mirror ?? saved?.risk?.mirror,saved?.alert?.at);
+    });
+  }
+  const at = (row:typeof rows[number]) => row.close ?? row.mirror?.at ?? 0;
+  const last = rows.filter(row => at(row)>0).sort((a,b) => at(b)-at(a) || b.symbol.localeCompare(a.symbol) || b.key.localeCompare(a.key))[0];
+  if (!last?.close) return {mirror:last?.mirror};
   const [job] = await readFishPreferences<Saved>([last.key]);
-  if (!job?.snapshot || job.snapshot.sell.at !== last.at)
+  if (!job?.snapshot || job.snapshot.sell.at !== last.close) {
+    if (last.mirror) return {mirror:last.mirror};
     throw Error('上一笔模拟仓尚未完成结算，等待净盈亏确认');
-  return job.snapshot;
+  }
+  return {snapshot:job.snapshot, mirror:last.mirror};
+}
+
+export async function readPreviousPaperClose(owner: string, before: number) {
+  return (await readPaperMarginOutcome(owner,before,false)).snapshot;
 }
 
 export async function readLatestLocalInstantReplay(owner: string) {
