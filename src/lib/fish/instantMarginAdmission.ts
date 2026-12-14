@@ -23,7 +23,7 @@ export async function freezeAdmissionMargin(owner: string, position: InstantPosi
   const includeReport = position.adaptiveMargin.version === INSTANT_REPORT_FLAT_V4;
   if (book==='live') {
     const {net,mirror,reportExit} = previousLiveMarginOutcome(owner,before,includeMirrors,includeReport);
-    const flat = reportExit && ('flat' in reportExit ? reportExit.flat
+    const flat = !reportExit ? undefined : ('flat' in reportExit ? reportExit.flat
       : await linkedReportFlat(owner,reportExit.followId,reportExit.signalAt));
     return freezeInstantMargin(position,net,mirror,book,flat);
   }
