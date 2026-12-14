@@ -1,3 +1,4 @@
+import { reportFlatCause, type ReportFlatCause } from './instantReportFlat';
 import type { UsdtFollowStatus } from './usdtFollow';
 import { readFishPreferences, updateFishPreference, writeFishPreference } from './fishPreferencesDb';
 import { sizeInstantEntry, type InstantPositionSettings, type MarginMirror } from './instantPositionSettings';
@@ -64,6 +65,27 @@ export function firstLiveMarginMirror(row: UsdtLiveCampaign): MarginMirror | und
   }
 }
 
+type ReportExit = { flat:ReportFlatCause } | { followId:string; signalAt:number };
+type MarginOutcome = {net?:number; mirror?:MarginMirror; reportExit?:ReportExit};
+
+function liveReportExit(row:UsdtLiveCampaign, mirror?: MarginMirror): ReportExit | undefined {
+  const final = row.fills.at(-1);
+  // One opening order can have multiple exchange fills. Only a different buy order adds.
+  if (!mirror || !final || final.action !== 'reduce' || final.orderId === mirror.orderId ||
+      row.venueExitByOrder?.[final.orderId] || !row.fills.some(f=>f.orderId===mirror.orderId && f.id===mirror.fillId && f.at===mirror.at) ||
+      row.fills.some(f=>f.action !== 'reduce' && f.orderId !== row.fills[0].orderId)) return;
+  const action = row.actionByOrder?.[final.orderId];
+  if (action?.startsWith('managed-')) {
+    const cp=row.management?.checkpoint;
+    if (cp?.status !== 'closed' || cp.endTime == null || cp.endTime < row.openedAt || cp.endTime > final.at) return;
+    const flat = reportFlatCause({mirror:true,adds:0,cause:cp.exitSnapshot?.cause?.id,reason:cp.reason});
+    if (flat) return {flat};
+  }
+  const signalAt = row.signalAtByOrder?.[final.orderId];
+  if (action==='close' && row.followId && signalAt != null && Number.isSafeInteger(signalAt) &&
+      signalAt >= row.openedAt && signalAt <= final.at) return {followId:row.followId,signalAt};
+}
+
 type MarginStatus = Pick<UsdtFollowStatus,'id'> & {state:string} &
   Partial<Pick<UsdtFollowStatus,'symbol'|'market'|'executions'>>;
 
@@ -92,7 +114,7 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
   let revision = 0, covered = 0, busy: Promise<void> | undefined;
   let statusInitialized = false;
   // The campaign stream is incremental. Retain only compact settlement facts for this connection.
-  type Outcome = { id: string; at: number; symbol: string; net: number | null };
+  type Outcome = { id: string; at: number; symbol: string; net: number | null; reportExit?: ReportExit };
   const outcomes = new Map<string, Outcome>();
   const outcomeKey = 'idb:instant-margin-outcome-v1/' + encodeURIComponent(owner) + '/' + encodeURIComponent(binding);
   type MirrorFact = {id:string; symbol:string; at:number; mirror:MarginMirror};
@@ -164,7 +186,7 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
     get state() { return state; },
     refresh,
     previousNet(before: number) { return session.previousOutcome(before,false).net; },
-    previousOutcome(before: number, includeMirrors: boolean): {net?:number; mirror?:MarginMirror} {
+    previousOutcome(before: number, includeMirrors: boolean, includeReport = false): MarginOutcome {
       if (includeMirrors && mirrorFailed) throw Error('镜像成交记录读取失败，请重新连接核实');
       if (restoreFailed) throw Error('上一笔实盘结算读取失败，请重新连接后核实');
       if (restoring || !receivedCampaigns || awaitingSettlement.size)
@@ -177,7 +199,7 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
       const mirror = includeMirrors ? mirrors.get(last.id)?.mirror : undefined;
       if (mirror && mirror.at <= last.at) return {mirror,net:last.net ?? undefined};
       if (last.net === null || !Number.isFinite(last.net)) throw Error('上一笔币安净盈亏无法核验，暂不能确定保证金比例');
-      return {net:last.net};
+      return {net:last.net, ...(includeReport && last.reportExit ? {reportExit:last.reportExit} : {})};
     },
     statuses(rows: readonly MarginStatus[]) {
       let changed = false;
@@ -218,9 +240,10 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
         awaitingSettlement.delete(follow);
         if (row.asset === 'USDT') {
           const id = usdtLiveCampaignId(row);
-          const result = { id, at: row.closedAt!, symbol: row.symbol, net: closedNet(row) };
+          const reportExit = liveReportExit(row,mirror ?? mirrors.get(id)?.mirror);
+          const result = { id, at: row.closedAt!, symbol: row.symbol, net: closedNet(row), ...(reportExit ? {reportExit} : {}) };
           const prev = outcomes.get(id);
-          if (!prev || prev.at !== result.at || prev.net !== result.net) {
+          if (!prev || prev.at !== result.at || prev.net !== result.net || JSON.stringify(prev.reportExit)!==JSON.stringify(result.reportExit)) {
             outcomes.set(id, result);
             updates.push(result);
           }
@@ -275,8 +298,8 @@ export function previousLiveMarginNet(owner: string, before: number) {
   return session.previousNet(before);
 }
 
-export function previousLiveMarginOutcome(owner:string, before:number, includeMirrors:boolean) {
+export function previousLiveMarginOutcome(owner:string, before:number, includeMirrors:boolean, includeReport=false) {
   const session = sessions.get(owner);
   if (!session) throw Error('实盘连接已变更，请重新核对余额和已平仓战役');
-  return session.previousOutcome(before,includeMirrors);
+  return session.previousOutcome(before,includeMirrors,includeReport);
 }

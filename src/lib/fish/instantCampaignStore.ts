@@ -1,3 +1,4 @@
+import { reportFlatCause } from './instantReportFlat';
 import { readInstantPositionProgress } from './instantPositionProgress';
 import type { QualityMirrorFill } from './qualityMirror';
 import type { MarginMirror } from './instantPositionSettings';
@@ -274,6 +275,32 @@ function paperMirror(id: string, buyAt: number, before: number, fill?: QualityMi
   const at = fill.executedAt ?? (fill.estimate && 'observedAt' in fill.estimate ? fill.estimate.observedAt : fill.at);
   if (!Number.isSafeInteger(at) || at < buyAt || at >= before || (closedAt != null && at > closedAt)) return;
   return { at, campaignId: id };
+}
+
+export function paperReportFlat(snapshot: InstantCampaignSnapshot) {
+  const {monitorResult: result, sell, id, buyAt} = snapshot;
+  if (sell.manual?.fills.some(fill => fill.fraction === 1) ||
+      (sell.evidence && sell.evidence.reason !== 'template') ||
+      (result && (result.status !== 'closed' || result.endTime !== sell.at))) return;
+  const fill = result?.mirrorFill ?? sell.mirror;
+  const mirror = paperMirror(id, buyAt, sell.at + 1, fill, sell.at);
+  return reportFlatCause({
+    mirror: !!mirror && !!fill && fill.fraction < 1,
+    adds: result?.additionFills?.length || (result?.additionFill ? 1 : 0),
+    cause: result?.exitSnapshot?.cause?.id,
+    reason: result?.reason || sell.evidence?.detail,
+  });
+}
+
+// A linked order can supply the exit classification only. Size, P&L, mirror and additions
+// must all come from the settled exchange campaign, never from the simulation.
+export async function linkedReportFlat(owner:string, followId:string, signalAt:number) {
+  const [job] = await readFishPreferences<Saved>([templatePrefix(owner)+followId]);
+  const sale = job?.snapshot ?? (job && 'sell' in job.input ? job.input : undefined);
+  if (!sale || sale.id !== followId || sale.sell.at !== signalAt || sale.sell.evidence?.reason !== 'template') return;
+  const result = sale.monitorResult;
+  if (result && (result.status !== 'closed' || result.endTime !== signalAt || result.simulatedExitAudit)) return;
+  return reportFlatCause({mirror:true,adds:0,cause:result?.exitSnapshot?.cause?.id,reason:result?.reason || sale.sell.evidence.detail});
 }
 
 // Resolve both queue generations before reading checkpoints. Never let a future settlement supply a prior net.
