@@ -1,3 +1,4 @@
+import { FishTrendDConditions } from './FishTrendDConditions';
 import { FishThresholdFields } from './FishThresholdFields';
 import { captureLimitText, fishRangeFields } from '@/lib/fish/thresholdRange';
 import { algorithmMetricMenu } from '@/lib/fish/algorithmMetricMenu';
@@ -76,7 +77,8 @@ export function FishAlgorithmCard({card,defs,locked,index,onChange,onDelete,canD
  const update=(patch:Partial<FishPreference>)=>onChange({...card,pref:{...p,...patch,constraints:[]}});
  // A card added before a shared suggestion finishes must also consume that cached result.
  useEffect(()=>{if(locked||!card.enabled||!suggestion||!mayFillFishThreshold(p.threshold,p.lastSuggestion))return;const value=suggestedFishThreshold(suggestion,p.direction);if(value!==null&&String(value)!==p.threshold)update({threshold:String(value),lastSuggestion:String(value)});},[suggestion,p.threshold,p.lastSuggestion,p.direction,locked,card.enabled,onChange]);
- let stats:ReturnType<typeof fishStatistics>=[],error='';try{def=captureCardDefinition(card,currentDef);if(!def)throw Error('特征值已不存在');stats=fishStatistics(def);if(card.enabled){const plan=compileFishPreference(def,p);error=plan.unavailable??'';}}catch(e){error=e instanceof Error?e.message:String(e);}
+ let verifiedDef: DeepDigFeatureDef | undefined;
+ let stats:ReturnType<typeof fishStatistics>=[],error='';try{def=captureCardDefinition(card,currentDef);if(!def)throw Error('特征值已不存在');stats=fishStatistics(def);verifiedDef=def;if(card.enabled){const plan=compileFishPreference(def,p);error=plan.unavailable??'';}}catch(e){error=e instanceof Error?e.message:String(e);}
  const menuStats=def?algorithmMetricMenu(def,stats):[];
  // 【用户要求】2026-10-20「渔的界面要完全按照最高级别的审美标准来设计，既简洁又美观又具备功能性」：
  // 每行只保留操作字段；条件、单位、区间和计算状态统一收进淡色说明入口。
@@ -147,5 +149,6 @@ export function FishAlgorithmCard({card,defs,locked,index,onChange,onDelete,canD
  </div>
  <FishMetricTimeFields label={index===1?'捕捞算法':`算法 ${index}`} metric={p.statistic??'结果'} definition={def}
    time={p.time} onChange={time=>update({time,lastSuggestion:undefined})} disabled={locked} className="mt-1 pl-8"/>
+ {verifiedDef && p.statistic === 'SIGNAL' && <FishTrendDConditions definition={verifiedDef} pref={p}/>}
  {card.enabled&&error&&<p className="mt-1 break-words pl-[2.375rem] text-destructive" role="alert">{error}</p>}</fieldset>;
 }
