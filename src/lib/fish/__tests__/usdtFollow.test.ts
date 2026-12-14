@@ -76,6 +76,7 @@ it('rejects an old resume after a newer pause and validates the body before resu
   });
   try {
     const first = await (await send({ command: 'status' })).json();
+    expect(first.mirrorSeatRelease).toBe(1);
     expect(first.executionSafety).toBe(2);
     const resume = { command: 'resume', controlRevision: first.controlRevision };
     expect((await send(resume)).ok).toBe(true);
@@ -2787,4 +2788,54 @@ it('checks terminal evidence after signing and clears the unsent addition before
   expect(receivedAdds).toEqual([]);
   expect(row.orders[decision.action.id]).toBeUndefined();
   expect(row.status.issue).toContain('终态');
+});
+
+describe('mirror fills release capacity only',()=>{
+  const make=(id:string,at:number)=>({...campaign(at,{symbol:id+'USDT',exchange:'binance'}),id});
+  it.each(['partial','terminal','ordinary','pending','cancelled','unavailable','wrong order','historical'] as const)('checks %s mirror evidence under simultaneous admission',async(scenario)=>{
+    const at=Date.now()-100, store=makeStore(file()),venue=exchange();
+    const base=createUsdtFollower(store,venue,owner,'hedge',at-2);
+    base.ingest([...['a','b','c','d','e'].map(id=>make(id,at)),{...campaign(at),id:'held'}],at);
+    const held=store.readAll().find(row=>row.campaign.id==='held')!;
+    const fill={id:'11',at,quantity:1000,price:4,realized:0,commission:0,commissionAsset:'USDT'};
+    held.orders.open={id:'open',exchangeId:'21',terminal:true,side:'BUY',quantity:'1',fills:[fill]};
+    held.orders[scenario==='ordinary'?'stop':'mirror']={id:'reduce',exchangeId:'23',side:'SELL',quantity:'0.8',
+      terminal:scenario==='terminal'||scenario==='cancelled',...(scenario==='historical'?{historicalActionId:'past'}:{}),
+      fills:scenario==='terminal'?[{...fill,id:'12',at:at+1,quantity:500}]:[]};
+    held.status.state='tracking';held.status.quantity=1;store.save(held);
+    const read=vi.fn(async():Promise<UsdtLiveCampaign>=>{
+      if(scenario==='unavailable') throw Error('offline');
+      const pending=scenario==='pending'||scenario==='cancelled';
+      const buy:UsdtCampaignFill={...fill,side:'BUY',orderId:scenario==='wrong order'?'22':'21',price:'4',quantity:'1',positionQuantity:'1',action:'open'};
+      return {symbol,positionSide:'LONG',direction:'long',asset:'USDT',openedAt:at,
+        quantity:pending?'1':'0.5',fills:pending?[buy]:[buy,{...buy,id:'12',orderId:'23',
+          at:at+1,side:'SELL',action:'reduce',quantity:'0.5',positionQuantity:'0.5'}]};
+    });
+    const runner=createUsdtFollower(store,venue,owner,'hedge',at-2,read);
+    await Promise.all([runner.ingestCurrent([make('first',at)]),runner.ingestCurrent([make('second',at)])]);
+    const get=(id:string)=>runner.statuses().find(s=>s.id===id)!;
+    if(scenario==='partial'||scenario==='terminal') {
+      expect(get('first').state).toBe('waiting');expect(get('second').issue).toBe('持仓已满，跳过自动开仓');
+    } else {
+      expect(get('first').state).toBe('ignored');expect(get('second').state).toBe('ignored');
+    }
+    expect(read).toHaveBeenCalled();expect(venue.order).not.toHaveBeenCalled();
+    expect(store.readAll().find(r=>r.campaign.id==='held')!.orders).toEqual(held.orders);
+  });
+});
+it.each(['mirror','stop','unverified'] as const)('strict seat count after restart preserves ownership (%s)',async(kind)=>{
+  const at=Date.now()-100,db=makeStore(file()),venue=exchange();
+  createUsdtFollower(db,venue,owner,'hedge',at-1).ingest([campaign(at)],at);
+  const [row]=db.readAll();
+  const fill={id:'11',at,quantity:1000,price:4,realized:0,commission:0,commissionAsset:'USDT'};
+  row.orders.open={id:'open',exchangeId:'21',terminal:true,side:'BUY',quantity:'1',fills:[fill]};
+  row.orders.child={id:'child',exchangeId:'23',terminal:false,side:'SELL',quantity:'0.8',
+    ...(kind==='stop'?{}:{role:'mirror' as const}),fills:[{...fill,id:'12',at:at+1,quantity:500}]};
+  row.status.state='tracking';row.status.quantity=0.5;db.save(row);
+  const positions=async()=>({observedAt:Date.now(),positions:kind==='unverified'?[]:[
+    {symbol,positionSide:'LONG',direction:'long',quantity:'0.5',entryPrice:'4',updatedAt:at+1}]}) as never;
+  const f=createUsdtFollower(db,venue,owner,'hedge',at-1,undefined,undefined,undefined,positions,undefined,undefined,true);
+  expect((await f.inspectSeats()).used).toBe(kind==='mirror'?0:kind==='stop'?1:null);
+  expect(hasMergedSeat(db.readAll()[0])).toBe(true);
+  expect(venue.order).not.toHaveBeenCalled();
 });
