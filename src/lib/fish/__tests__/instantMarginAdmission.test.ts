@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createInstantBalanceCalibration, freezeCalibratedLivePositionBudget } from '../instantBalanceCalibration';
 import { freezeAdmissionMargin } from '../instantMarginAdmission';
-import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, INSTANT_MIRROR_WIN_V2, sizeInstantEntry } from '../instantPositionSettings';
+import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, INSTANT_MIRROR_WIN_V2, INSTANT_POSITIVE_NET_V3, freezeInstantMargin, sizeInstantEntry } from '../instantPositionSettings';
 import { instantCostModel } from '../instantCosts';
 import { instantPositionInput } from '../instantCampaign';
 import type { PreEntryRecord, PreEntryRound } from '../preEntryMonitor';
@@ -188,4 +188,40 @@ it('restores a mirror only within the same connection and keeps a later unmirror
     const other=await linked('other');
     expect((await freezeAdmissionMargin('u',{...other,adaptiveMargin:mirrorBudget.adaptiveMargin},before)).marginPct).toBe(5);
   }finally{vi.unstubAllGlobals();}
+});
+
+const netBudget = {...budget,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_POSITIVE_NET_V3,lossPct:0.5}} as const;
+it('uses the base only without a prior outcome, validates frozen decisions and preserves both older tie policies',()=>{
+  expect(freezeInstantMargin(netBudget).marginPct).toBe(5);
+  for (const net of [0,-0,-1,0.0001]) {
+    const frozen=freezeInstantMargin(netBudget,net);
+    expect(frozen.marginPct).toBe(net>0?5.5:0.5);
+    expect(freezeInstantMargin(frozen,10)).toBe(frozen);
+    expect(()=>sizeInstantEntry({...frozen,marginPct:5})).toThrow('已冻结');
+  }
+  for(const old of [budget,mirrorBudget]) expect(freezeInstantMargin(old,0).marginPct).toBe(5);
+  expect(()=>freezeInstantMargin(netBudget,NaN)).toThrow('净盈亏');
+});
+it('ignores a paper mirror and waits for the fully closed fee-adjusted net strictly before admission',async()=>{
+  paper('old',before-10,110);
+  const snap=paper('loss',before-1,90);
+  Object.assign(snap.sell,{mirror});
+  expect((await freezeAdmissionMargin('u',netBudget,before-1)).marginPct).toBe(5.5);
+  const loss=await freezeAdmissionMargin('u',netBudget,before);
+  expect(loss.marginPct).toBe(0.5);
+  expect(loss.marginDecision?.mirror).toBeUndefined();
+  expect(loss.marginDecision?.previousNetUsdt).toBeLessThan(0);
+});
+it('ignores an attributed live mirror and uses the loss rate on a verified zero close',async()=>{
+  const row=actual();
+  row.actionByOrder={'21':'mirror:1'};
+  const b={...await linked('zero',row),adaptiveMargin:netBudget.adaptiveMargin};
+  expect((await freezeAdmissionMargin('u',b,before)).marginPct).toBe(5);
+  row.closedAt=before-1;row.quantity='0';
+  row.fills.push({...row.fills[1],at:before-1,id:'14',orderId:'23',quantity:'7',positionQuantity:'7',realized:0});
+  sessions.at(-1)!.campaigns([row]);
+  expect((await freezeAdmissionMargin('u',b,before-1)).marginPct).toBe(5);
+  const frozen=await freezeAdmissionMargin('u',b,before);
+  expect(frozen).toMatchObject({marginPct:0.5,marginDecision:{previousNetUsdt:0,book:'live'}});
+  expect(frozen.marginDecision?.mirror).toBeUndefined();
 });

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { InstantPositionsContext } from '@/contexts/FishQualityContext';
-import { DEFAULT_ADAPTIVE_MARGIN, INSTANT_MIRROR_WIN_V2, DEFAULT_INSTANT_POSITION } from '@/lib/fish/instantPositionSettings';
+import { DEFAULT_ADAPTIVE_MARGIN, INSTANT_POSITIVE_NET_V3, DEFAULT_INSTANT_POSITION } from '@/lib/fish/instantPositionSettings';
 import { FishInstantPositionSettings } from '../FishInstantPositionSettings';
 
 afterEach(cleanup);
@@ -24,15 +24,17 @@ it('shows both defaults with simulation and calibrated amounts without opting in
   expect(screen.queryByLabelText('盈利后保证金比例（%）')).toBeNull();
   toggle();
   expect(screen.getByLabelText('盈利后保证金比例（%）')).toHaveValue(5.5);
-  expect(screen.getByLabelText('亏损后保证金比例（%）')).toHaveValue(1);
+  expect(screen.getByLabelText('亏损或平手后保证金比例（%）')).toHaveValue(1);
   expect(screen.getByText('币安盈利后首仓保证金 66 USDT · 首仓名义仓位 1320 USDT')).toBeVisible();
-  expect(screen.getByText('币安亏损后首仓保证金 12 USDT · 首仓名义仓位 240 USDT')).toBeVisible();
+  expect(screen.getByText('币安亏损或平手后首仓保证金 12 USDT · 首仓名义仓位 240 USDT')).toBeVisible();
   expect(screen.getByText('模拟盈利后首仓保证金 44 USDT · 首仓名义仓位 880 USDT')).toBeVisible();
-  expect(screen.getByText('模拟亏损后首仓保证金 8 USDT · 首仓名义仓位 160 USDT')).toBeVisible();
+  expect(screen.getByText('模拟亏损或平手后首仓保证金 8 USDT · 首仓名义仓位 160 USDT')).toBeVisible();
+  expect(screen.getByText(/净额大于零用盈利档/)).toBeVisible();
+  expect(screen.getByText(/镜像成交不单独算赢/)).toBeVisible();
   expect(control.save).not.toHaveBeenCalled();
   save();
   await screen.findByRole('status');
-  expect(control.save).toHaveBeenCalledWith({ ...fixed, adaptiveMargin: {...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_MIRROR_WIN_V2} });
+  expect(control.save).toHaveBeenCalledWith({ ...fixed, adaptiveMargin: {...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_POSITIVE_NET_V3} });
   page.rerender(view({ ...fixed, adaptiveMargin: DEFAULT_ADAPTIVE_MARGIN }));
   open();
   expect(screen.getByText(/盈利后 5.5% · 亏损后 1% · 基础 5%/)).toBeVisible();
@@ -52,11 +54,11 @@ it('blocks an invalid rate, retains edits through a sync error and copies only t
   open(); toggle();
   fireEvent.change(screen.getByLabelText('基础保证金比例（%）'), {target:{value:'2.75'}});
   fireEvent.change(screen.getByLabelText('盈利后保证金比例（%）'), {target:{value:'6.125'}});
-  fireEvent.change(screen.getByLabelText('亏损后保证金比例（%）'), {target:{value:'0'}});
+  fireEvent.change(screen.getByLabelText('亏损或平手后保证金比例（%）'), {target:{value:'0'}});
   save();
-  expect(screen.getByRole('alert')).toHaveTextContent('亏损后保证金比例须大于 0');
+  expect(screen.getByRole('alert')).toHaveTextContent('亏损或平手后保证金比例须大于 0');
   expect(control.save).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText('亏损后保证金比例（%）'), {target:{value:'0.875'}});
+  fireEvent.change(screen.getByLabelText('亏损或平手后保证金比例（%）'), {target:{value:'0.875'}});
   fireEvent.click(screen.getByLabelText(/同时填入当前模拟方案/));
   save();
   expect(await screen.findByRole('alert')).toHaveTextContent('未确认保存');
@@ -67,7 +69,7 @@ it('blocks an invalid rate, retains edits through a sync error and copies only t
   save();
   await screen.findByRole('status');
   expect(control.save).toHaveBeenLastCalledWith({ ...fixed, marginPct:2.75,
-    adaptiveMargin:{ ...DEFAULT_ADAPTIVE_MARGIN, version:INSTANT_MIRROR_WIN_V2, winPct:6.125, lossPct:0.875 } });
+    adaptiveMargin:{ ...DEFAULT_ADAPTIVE_MARGIN, version:INSTANT_POSITIVE_NET_V3, winPct:6.125, lossPct:0.875 } });
   expect(apply).toHaveBeenCalledWith({ ...fixed, marginPct:2.75 });
 });
 

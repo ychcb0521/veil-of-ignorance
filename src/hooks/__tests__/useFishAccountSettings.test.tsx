@@ -31,7 +31,7 @@ import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick } from '@/lib/fish/downwar
 import { ensureCaptureExclusionsReady } from '../useFishAccountSettings';
 import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
 import { FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_MONITOR_V2_KEY, readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
-import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, INSTANT_MIRROR_WIN_V2, readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
+import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V4_KEY, INSTANT_POSITIVE_NET_V3, INSTANT_MIRROR_WIN_V2, readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { useInstantPositionSettings } from '../useInstantPositionSettings';
 import { captureExclusionKey, readCaptureExclusions } from '@/lib/fish/captureExclusions';
 import { captureTemplateVersion, freezeFishCaptureTemplate, validateFishCaptureTemplate } from '@/lib/fish/captureTemplates';
@@ -80,7 +80,7 @@ it('keeps the fixed v1 position intact while syncing adaptive sizing, disabling 
   expect(cloud.rows.get('position-owner'+v1)?.value).toEqual(DEFAULT_INSTANT_POSITION);
   expect(readInstantPositionSettings('position-owner')).toEqual(fixed);
   await act(async () => restored.result.current.refresh());
-  expect(cloud.reads[cloud.reads.length - 1]).toEqual([FISH_INSTANT_POSITION_V3_KEY,v2,v1]);
+  expect(cloud.reads[cloud.reads.length - 1]).toEqual([FISH_INSTANT_POSITION_V4_KEY,FISH_INSTANT_POSITION_V3_KEY,v2,v1]);
   login('B');
   await expect(restored.result.current.save(adaptive)).rejects.toThrow('账号已切换');
   restored.unmount();
@@ -110,10 +110,10 @@ it('preserves the adaptive position upsert through the production retry gateway'
   expect(request).toMatchObject({ method:'POST', body, cache:'no-store' });
   expect(new Headers(request?.headers).has(gateway.INSTANT_CAMPAIGN_HEADER)).toBe(false);
 });
-it.each([FISH_CAPTURE_EXCLUSIONS_KEY,FISH_ACCOUNT_SETTINGS_KEY,FISH_INSTANT_POSITION_V2_KEY,FISH_INSTANT_POSITION_V3_KEY])('confirms %s in the write response and retries an unconfirmed save', async key => {
+it.each([FISH_CAPTURE_EXCLUSIONS_KEY,FISH_ACCOUNT_SETTINGS_KEY,FISH_INSTANT_POSITION_V2_KEY,FISH_INSTANT_POSITION_V3_KEY,FISH_INSTANT_POSITION_V4_KEY])('confirms %s in the write response and retries an unconfirmed save', async key => {
   const {label,metric,snapshot} = makeQualityBuyFilter('adx-v1:ADX','<',25,true,[ADX_DEF]);
   const rules = [{kind:'indicator',enabled:true,indicator:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'<=',threshold:25}}];
-  const submitted = key === FISH_ACCOUNT_SETTINGS_KEY ? value : key === FISH_INSTANT_POSITION_V3_KEY ? {...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_MIRROR_WIN_V2}} : key === FISH_INSTANT_POSITION_V2_KEY
+  const submitted = key === FISH_ACCOUNT_SETTINGS_KEY ? value : key === FISH_INSTANT_POSITION_V4_KEY ? {...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_POSITIVE_NET_V3}} : key === FISH_INSTANT_POSITION_V3_KEY ? {...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_MIRROR_WIN_V2}} : key === FISH_INSTANT_POSITION_V2_KEY
     ? { ...DEFAULT_INSTANT_POSITION, adaptiveMargin: DEFAULT_ADAPTIVE_MARGIN } : rules;
   const origin = vi.spyOn(gateway,'productionAuthOrigin').mockReturnValue('https://veil-of-ignorance-ten.vercel.app');
   cloud.setHeader.mockClear();
@@ -133,7 +133,7 @@ it.each([FISH_CAPTURE_EXCLUSIONS_KEY,FISH_ACCOUNT_SETTINGS_KEY,FISH_INSTANT_POSI
     if (key === FISH_ACCOUNT_SETTINGS_KEY) {
       await hydrateSimState('A',[key]);
       expect(readFishCards()).toEqual(value.cards);
-    } else if (key === FISH_INSTANT_POSITION_V2_KEY || key === FISH_INSTANT_POSITION_V3_KEY) {
+    } else if (key === FISH_INSTANT_POSITION_V2_KEY || key === FISH_INSTANT_POSITION_V3_KEY || key === FISH_INSTANT_POSITION_V4_KEY) {
       await hydrateSimState('A',[key]);
       expect(readInstantPositionSettings('A')).toEqual(submitted);
     } else {
@@ -397,6 +397,23 @@ it('stores mirror sizing separately and keeps new fixed preferences ahead of leg
   expect(cloud.rows.get(owner+FISH_INSTANT_POSITION_V2_KEY)?.value).toEqual(old);
   expect(cloud.rows.get(owner+FISH_INSTANT_POSITION_V3_KEY)?.value).toEqual(next);
   await act(async()=>persistFishAccountPreference(owner,FISH_INSTANT_POSITION_V2_KEY,old));
+  expect(readInstantPositionSettings(owner)).toEqual(next);
+  await act(async()=>result.current.save(DEFAULT_INSTANT_POSITION));
+  expect(readInstantPositionSettings(owner)).toEqual(DEFAULT_INSTANT_POSITION);
+  unmount();
+});
+
+it('keeps v4 ahead of v3 writes, including after adaptive sizing is switched off',async()=>{
+  const owner='positive-user';
+  login(owner);
+  const old={...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_MIRROR_WIN_V2}} as const;
+  const next={...old,adaptiveMargin:{...old.adaptiveMargin,version:INSTANT_POSITIVE_NET_V3,lossPct:0.5}} as const;
+  const {result,unmount}=renderHook(()=>useInstantPositionSettings(owner));
+  await act(async()=>result.current.save(old));
+  await act(async()=>result.current.save(next));
+  expect(cloud.rows.get(owner+FISH_INSTANT_POSITION_V3_KEY)?.value).toEqual(old);
+  expect(cloud.rows.get(owner+FISH_INSTANT_POSITION_V4_KEY)?.value).toEqual(next);
+  await act(async()=>persistFishAccountPreference(owner,FISH_INSTANT_POSITION_V3_KEY,old));
   expect(readInstantPositionSettings(owner)).toEqual(next);
   await act(async()=>result.current.save(DEFAULT_INSTANT_POSITION));
   expect(readInstantPositionSettings(owner)).toEqual(DEFAULT_INSTANT_POSITION);

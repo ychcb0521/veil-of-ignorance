@@ -1,3 +1,4 @@
+import { INSTANT_POSITIVE_NET_V3 } from '@/lib/fish/instantPositionSettings';
 import {useCampaignTemplateNames} from '@/contexts/QualityTemplateNamesContext';
 import { Activity, Filter, Wallet, Waves } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -54,7 +55,7 @@ export function InstantCampaignMetadataButtons({ campaign }: { campaign: TradeCa
               {instant.metadata.position.marginDecision.previousNetUsdt != null && <> · 实际全平净额 {instant.metadata.position.marginDecision.previousNetUsdt} USDT</>}</>
           : <>全平净额选档 · {instant.metadata.position.marginDecision.previousNetUsdt == null
             ? '无前笔，使用基础比例' : instant.metadata.position.marginDecision.previousNetUsdt + ' USDT'}</>}
-        {instant.metadata.position.adaptiveMargin && <> · 盈后 {instant.metadata.position.adaptiveMargin.winPct}% · 亏后 {instant.metadata.position.adaptiveMargin.lossPct}% · 基础 {instant.metadata.position.marginDecision.basePct}%</>}
+        {instant.metadata.position.adaptiveMargin && <> · 盈后 {instant.metadata.position.adaptiveMargin.winPct}% · {instant.metadata.position.adaptiveMargin.version === INSTANT_POSITIVE_NET_V3 ? '亏损或平手后' : '亏后'} {instant.metadata.position.adaptiveMargin.lossPct}% · 基础 {instant.metadata.position.marginDecision.basePct}%</>}
       </p>}
       <p>首仓保证金 {instant.marginUsdt} USDT · 杠杆 {campaign.initial_leverage} 倍 · 首仓名义仓位 {campaign.initial_main_size_usdt} USDT</p>
       {instant.metadata.position.liveBalanceIssue && <p>本次实盘未开仓 · {instant.metadata.position.liveBalanceIssue}</p>}

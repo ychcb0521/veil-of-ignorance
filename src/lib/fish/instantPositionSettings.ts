@@ -6,9 +6,12 @@ export const FISH_INSTANT_POSITION_KEY = 'fish-instant-position.v1';
 export const FISH_INSTANT_POSITION_V2_KEY = 'fish-instant-position.v2';
 // Separate key: an older tab must neither parse nor overwrite a mirror-aware preference.
 export const FISH_INSTANT_POSITION_V3_KEY = 'fish-instant-position.v3';
-export const positionPreferenceKeys = [FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_KEY] as const;
+// Keep net-only, nonpositive-loss preferences out of mirror-aware clients.
+export const FISH_INSTANT_POSITION_V4_KEY = 'fish-instant-position.v4';
+export const positionPreferenceKeys = [FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_KEY] as const;
 export const INSTANT_PRIOR_NET_V1 = 'instant-prior-net-v1';
 export const INSTANT_MIRROR_WIN_V2 = 'instant-mirror-win-v2';
+export const INSTANT_POSITIVE_NET_V3 = 'instant-positive-net-v3';
 export interface MarginMirror { at: number; campaignId: string; orderId?: string; fillId?: string }
 export const DEFAULT_ADAPTIVE_MARGIN = { version: INSTANT_PRIOR_NET_V1, winPct: 5.5, lossPct: 1 } as const;
 export interface InstantPositionSettings {
@@ -16,7 +19,7 @@ export interface InstantPositionSettings {
   availableUsdt: number;
   marginPct: number;
   leverage: number;
-  adaptiveMargin?: { version: typeof INSTANT_PRIOR_NET_V1 | typeof INSTANT_MIRROR_WIN_V2; winPct: number; lossPct: number };
+  adaptiveMargin?: { version: typeof INSTANT_PRIOR_NET_V1 | typeof INSTANT_MIRROR_WIN_V2 | typeof INSTANT_POSITIVE_NET_V3; winPct: number; lossPct: number };
   /** Admissions alone carry this decision. marginPct then holds the applied percentage. */
   marginDecision?: { basePct: number; previousNetUsdt?: number; mirror?: MarginMirror; book?: 'paper' | 'live' };
   /** The linked account balance snapshot frozen for this admission. */
@@ -64,7 +67,7 @@ function adaptivePct(rule: NonNullable<InstantPositionSettings['adaptiveMargin']
         (previousNetUsdt !== undefined && !Number.isFinite(previousNetUsdt))) throw Error('镜像取档凭证无效');
     return rule.winPct;
   }
-  if (previousNetUsdt === undefined || previousNetUsdt === 0) return basePct;
+  if (previousNetUsdt === undefined || (previousNetUsdt === 0 && rule.version !== INSTANT_POSITIVE_NET_V3)) return basePct;
   if (!Number.isFinite(previousNetUsdt)) throw Error('上一笔净盈亏无效');
   return previousNetUsdt > 0 ? rule.winPct : rule.lossPct;
 }
@@ -88,9 +91,9 @@ export function sizeInstantEntry(settings: InstantPositionSettings) {
   validatePct(marginPct, '保证金比例');
   const { adaptiveMargin, marginDecision } = settings;
   if (adaptiveMargin !== undefined) {
-    if (adaptiveMargin?.version !== INSTANT_PRIOR_NET_V1 && adaptiveMargin?.version !== INSTANT_MIRROR_WIN_V2) throw Error('无法识别按上一笔盈亏调整保证金的规则版本');
+    if (adaptiveMargin?.version !== INSTANT_PRIOR_NET_V1 && adaptiveMargin?.version !== INSTANT_MIRROR_WIN_V2 && adaptiveMargin?.version !== INSTANT_POSITIVE_NET_V3) throw Error('无法识别按上一笔盈亏调整保证金的规则版本');
     validatePct(adaptiveMargin.winPct, '盈利后保证金比例');
-    validatePct(adaptiveMargin.lossPct, '亏损后保证金比例');
+    validatePct(adaptiveMargin.lossPct, adaptiveMargin.version === INSTANT_POSITIVE_NET_V3 ? '亏损或平手后保证金比例' : '亏损后保证金比例');
   }
   if (marginDecision !== undefined) {
     if (!adaptiveMargin || !marginDecision) throw Error('保证金取档记录无效');
@@ -110,6 +113,7 @@ export function sizeInstantEntry(settings: InstantPositionSettings) {
 }
 
 export function positionPreferenceKey(owner: string) {
+  if (readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_POSITION_V4_KEY) !== null) return FISH_INSTANT_POSITION_V4_KEY;
   if (readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_POSITION_V3_KEY) !== null) return FISH_INSTANT_POSITION_V3_KEY;
   return readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_POSITION_V2_KEY) !== null
     ? FISH_INSTANT_POSITION_V2_KEY : FISH_INSTANT_POSITION_KEY;
@@ -131,7 +135,7 @@ export function parseInstantPositionPreference(raw: string | null): InstantPosit
 
 export function instantPositionRaw(owner: string) {
   const prefix = getUserPrefix(owner);
-  return readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_V3_KEY) ?? readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_V2_KEY) ?? readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_KEY);
+  return readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_V4_KEY) ?? readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_V3_KEY) ?? readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_V2_KEY) ?? readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_KEY);
 }
 
 export function readInstantPositionSettings(owner: string): InstantPositionSettings | undefined {
