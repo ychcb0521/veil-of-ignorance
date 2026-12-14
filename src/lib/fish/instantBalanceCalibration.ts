@@ -186,18 +186,21 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
     get state() { return state; },
     refresh,
     previousNet(before: number) { return session.previousOutcome(before,false).net; },
-    previousOutcome(before: number, includeMirrors: boolean, includeReport = false): MarginOutcome {
+    previousOutcome(before: number, includeMirrors: boolean | 'settled', includeReport = false): MarginOutcome {
       if (includeMirrors && mirrorFailed) throw Error('镜像成交记录读取失败，请重新连接核实');
       if (restoreFailed) throw Error('上一笔实盘结算读取失败，请重新连接后核实');
       if (restoring || !receivedCampaigns || awaitingSettlement.size)
         throw Error('正在核对币安已平仓战役，暂不能确定保证金比例');
       const last = [...outcomes.values()].filter(row => row.at < before)
         .sort(compare)[0];
-      const recent = includeMirrors ? [...mirrors.values(),...reported.values()].filter(row => row.at < before).sort(compare)[0] : undefined;
+      const recent = includeMirrors === true ? [...mirrors.values(),...reported.values()].filter(row => row.at < before).sort(compare)[0] : undefined;
       if (recent && (!last || compare(recent,last)<0)) return {mirror:recent.mirror};
       if (!last) return {};
       const mirror = includeMirrors ? mirrors.get(last.id)?.mirror : undefined;
-      if (mirror && mirror.at <= last.at) return {mirror,net:last.net ?? undefined};
+      if (mirror && mirror.at <= last.at) {
+        if (includeMirrors === true) return {mirror,net:last.net ?? undefined};
+        if (last.net != null && Number.isFinite(last.net)) return {mirror,net:last.net};
+      }
       if (last.net === null || !Number.isFinite(last.net)) throw Error('上一笔币安净盈亏无法核验，暂不能确定保证金比例');
       return {net:last.net, ...(includeReport && last.reportExit ? {reportExit:last.reportExit} : {})};
     },
@@ -298,7 +301,7 @@ export function previousLiveMarginNet(owner: string, before: number) {
   return session.previousNet(before);
 }
 
-export function previousLiveMarginOutcome(owner:string, before:number, includeMirrors:boolean, includeReport=false) {
+export function previousLiveMarginOutcome(owner:string, before:number, includeMirrors:boolean | 'settled', includeReport=false) {
   const session = sessions.get(owner);
   if (!session) throw Error('实盘连接已变更，请重新核对余额和已平仓战役');
   return session.previousOutcome(before,includeMirrors,includeReport);

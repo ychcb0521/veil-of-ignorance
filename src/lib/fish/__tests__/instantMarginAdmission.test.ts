@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createInstantBalanceCalibration, freezeCalibratedLivePositionBudget } from '../instantBalanceCalibration';
 import { freezeAdmissionMargin } from '../instantMarginAdmission';
-import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, INSTANT_MIRROR_WIN_V2, INSTANT_POSITIVE_NET_V3, INSTANT_REPORT_FLAT_V4, freezeInstantMargin, sizeInstantEntry } from '../instantPositionSettings';
+import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, INSTANT_MIRROR_WIN_V2, INSTANT_POSITIVE_NET_V3, INSTANT_REPORT_FLAT_V4, INSTANT_SETTLED_MIRROR_V5, freezeInstantMargin, sizeInstantEntry } from '../instantPositionSettings';
 import { instantCostModel } from '../instantCosts';
 import { instantPositionInput } from '../instantCampaign';
 import type { PreEntryRecord, PreEntryRound } from '../preEntryMonitor';
@@ -291,4 +291,52 @@ it('matches actual mirror fills and the managed final close, never assumes an un
   Object.assign(row.fills.at(-1)!,{quantity:'8',positionQuantity:'8'});
   session.campaigns([row]);
   expect(await pct()).toBe(5.5);
+});
+
+const dBudget={...reportBudget,adaptiveMargin:{...reportBudget.adaptiveMargin,version:INSTANT_SETTLED_MIRROR_V5}} as const;
+
+it('D combines settled net and actual mirror evidence, ignoring report categories',async()=>{
+  const evidence={at:before-4,campaignId:'flat'};
+  expect(freezeInstantMargin(dBudget).marginPct).toBe(5);
+  expect(()=>freezeInstantMargin(dBudget,undefined,evidence)).toThrow('缺少全平');
+  for(const net of [-1,0,1]){
+    expect(freezeInstantMargin(dBudget,net).marginPct).toBe(.5);
+    const frozen=freezeInstantMargin(dBudget,net,evidence,'paper');
+    expect(frozen.marginPct).toBe(net>0?5.5:.5);
+    expect(freezeInstantMargin(frozen,-1)).toBe(frozen);
+  }
+  const snap=paper('flat',before-1,108);
+  Object.assign(snap.sell,{mirror});
+  Object.assign(snap,{monitorResult:{status:'closed',endTime:snap.sell.at,reason:'止损',exitSnapshot:{cause:{id:ordinary}}}});
+  const pct=async()=>(await freezeAdmissionMargin('u',dBudget,before)).marginPct;
+  expect((await freezeAdmissionMargin('u',reportBudget,before)).marginPct).toBe(.5);
+  expect(await pct()).toBe(5.5);
+  Object.assign(snap,{additionFills:[{at:before-2,quantity:.01,price:102,notional:1.02}]});
+  expect(await pct()).toBe(5.5);
+  paper('later',before,108);
+  expect(await pct()).toBe(5.5);
+  expect((await freezeAdmissionMargin('u',dBudget,before+1)).marginPct).toBe(.5);
+});
+
+it('D waits for the entire linked campaign to close and requires a matched mirror fill',async()=>{
+  const row=actual();
+  row.actionByOrder={'21':'mirror:1'};
+  const b={...await linked('D',row),adaptiveMargin:dBudget.adaptiveMargin};
+  const pct=async()=>{
+    sessions.at(-1)!.campaigns([row]);
+    return (await freezeAdmissionMargin('u',b,before)).marginPct;
+  };
+  expect(await pct()).toBe(5);
+  row.closedAt=before-1;row.quantity='0';
+  row.fills.push({...row.fills[1],at:before-1,id:'14',orderId:'23',quantity:'7',positionQuantity:'7',realized:2});
+  expect((await freezeAdmissionMargin('u',b,before-1)).marginPct).toBe(5);
+  expect(await pct()).toBe(5.5);
+  for(const net of [-1,0]){
+    row.fills.at(-1)!.realized=net;
+    expect(await pct()).toBe(.5);
+  }
+  row.fills.at(-1)!.realized=2;
+  row.actionByOrder={'21':'mirror-pending'};
+  const pending={...await linked('pending-D',row),adaptiveMargin:dBudget.adaptiveMargin};
+  expect((await freezeAdmissionMargin('u',pending,before)).marginPct).toBe(.5);
 });

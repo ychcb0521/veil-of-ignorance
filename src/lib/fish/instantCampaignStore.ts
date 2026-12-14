@@ -277,6 +277,11 @@ function paperMirror(id: string, buyAt: number, before: number, fill?: QualityMi
   return { at, campaignId: id };
 }
 
+export function settledPaperMirror(snapshot: InstantCampaignSnapshot) {
+  const {id,buyAt,sell,monitorResult} = snapshot;
+  return paperMirror(id, buyAt, sell.at + 1, monitorResult?.mirrorFill ?? sell.mirror, sell.at);
+}
+
 export function paperReportFlat(snapshot: InstantCampaignSnapshot) {
   const {monitorResult: result, sell, id, buyAt} = snapshot;
   if (sell.manual?.fills.some(fill => fill.fraction === 1) ||
