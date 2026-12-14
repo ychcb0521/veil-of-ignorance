@@ -13,7 +13,7 @@ import { Check, ChevronDown, CircleHelp, Ellipsis, RotateCw, X } from 'lucide-re
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { FishMetricTimeFields } from './FishMetricTimeFields';
 import { compileFishPreference } from '@/lib/fish/scanPlan';
-import { captureCardDefinition, type FishCaptureDefinition } from '@/lib/fish/captureDefinition';
+import { captureCardDefinition, freezeCaptureDefinition, type FishCaptureDefinition } from '@/lib/fish/captureDefinition';
 // 用户于 2026-10-19 指定保留的截图区间；固定参考备注，不随新计算覆盖。
 export const RECORDED_RANGES:Record<string,{statistic:string;low:string;high:string;samples:number}>={
  bss:{statistic:'avg_BSS',low:'-0.0227936',high:'0.0827297',samples:745},
@@ -149,6 +149,7 @@ export function FishAlgorithmCard({card,defs,locked,index,onChange,onDelete,canD
  </div>
  <FishMetricTimeFields label={index===1?'捕捞算法':`算法 ${index}`} metric={p.statistic??'结果'} definition={def}
    time={p.time} onChange={time=>update({time,lastSuggestion:undefined})} disabled={locked} className="mt-1 pl-8"/>
- {verifiedDef && p.statistic === 'SIGNAL' && <FishTrendDConditions definition={verifiedDef} pref={p}/>}
+ {verifiedDef && p.statistic === 'SIGNAL' && <FishTrendDConditions definition={verifiedDef} pref={p} locked={locked}
+   onEdit={next => onChange({...card, featureId:next.id, frozen:freezeCaptureDefinition(next)})}/>}
  {card.enabled&&error&&<p className="mt-1 break-words pl-[2.375rem] text-destructive" role="alert">{error}</p>}</fieldset>;
 }

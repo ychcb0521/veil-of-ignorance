@@ -1,5 +1,9 @@
+import {FishPanel, FISH_DEFAULT_ALGORITHMS} from '../FishPanel';
+import * as sync from '@/lib/simStateSync';
+import {getUserPrefix} from '@/lib/userStoragePrefix';
+import {FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY} from '@/lib/fish/accountSettings';
 import { expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FishAlgorithmCard, type FishCard } from '../FishAlgorithmCard';
 import { freezeCaptureDefinition } from '@/lib/fish/captureDefinition';
 import { ADX_DEF } from '@/lib/deepDig/features';
@@ -30,9 +34,9 @@ it('shows the three AND conditions and the separate live SIGNAL threshold withou
   expect(details()).toBeVisible();
   expect(details()).toHaveTextContent('三项同时满足时 SIGNAL = 1，否则为 0');
   expect(details()).toHaveTextContent('外层门槛 SIGNAL > 0.5');
-  expect(details()).toHaveTextContent('ADX-自制 · 14 根 · 权重 10 上一根 ≤ 81，本根 > 81');
-  expect(details()).toHaveTextContent('ADX-自制 · 14 根 · 权重 5 本根 ≥ 63');
-  expect(details()).toHaveTextContent('方差比 VR · 36 根 本根 ≥ 0.78');
+  expect(details()).toHaveTextContent('上一根 ≤ 81，本根 > 81');
+  expect(screen.getByLabelText('收益D 权重5下限')).toHaveValue('63');
+  expect(screen.getByLabelText('收益D VR下限')).toHaveValue('0.78');
   view.rerender(panel({...card,pref:{...card.pref,direction:'<',threshold:'0.8'}}));
   expect(details()).toHaveTextContent('外层门槛 SIGNAL < 0.8');
   view.rerender(panel({...card,pref:{...card.pref,threshold:'[0.1,0.9]'}}));
@@ -57,3 +61,64 @@ it('does not label another formula, invalid freeze, selected score, or changed t
   expect(details()).toBeNull();
   view.unmount();
 });
+
+it('edits a separate executable snapshot, preserves both crossing comparisons and survives JSON reload',()=>{
+  const old={...card,frozen:freezeCaptureDefinition(definition)};
+  const before=JSON.stringify(old);
+  let current: FishCard=old;
+  const view=render(panel(current));
+  for (const [label,value] of [['突破阈值','80'],['权重5下限','62.5'],['VR下限','0.81']]) {
+    fireEvent.change(screen.getByLabelText('收益D '+label),{target:{value}});
+    current=JSON.parse(JSON.stringify(change.mock.calls.at(-1)![0]));
+    view.rerender(panel(current));
+    expect(screen.getByLabelText('收益D '+label)).toHaveValue(value);
+  }
+  expect(current.frozen!.definition.formula).toContain('SCORE > 80 and prev(SCORE, 1) <= 80 and Y >= 62.5 and VR >= 0.81');
+  expect(current.pref).toEqual(old.pref);
+  expect(current.frozen!.fingerprint).not.toBe(old.frozen.fingerprint);
+  expect(JSON.stringify(old)).toBe(before);
+  view.rerender(<FishAlgorithmCard card={old} defs={[]} locked index={1} onChange={change} onDelete={vi.fn()}/>);
+  expect(screen.getByLabelText('收益D 突破阈值')).toHaveValue('81');
+  expect(screen.getByLabelText('收益D 突破阈值')).toBeDisabled();
+  view.unmount();
+});
+
+it('saves and reloads independent thresholds in FishPanel and starts the edited formula',async()=>{
+  localStorage.clear();
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'compass-adx'}}));
+  sessionStorage.setItem('veil.fish.open', JSON.stringify({settings:true}));
+  const frozen=freezeCaptureDefinition(definition);
+  const profile={version:1,cards:[{id:'first',featureId:definition.id,enabled:true,frozen,pref:{statistic:'SIGNAL',direction:'>',threshold:'0.5',constraints:[]}}],
+    combination:'or',lookbackHours:1,downwardWick:{enabled:true,hours:48,atrMultiple:3},selection:{exchanges:['binance'],includeDuplicates:false}};
+  localStorage.setItem(getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY,JSON.stringify(profile));
+  const queue=vi.spyOn(sync,'queueSimStatePush').mockImplementation(()=>{});
+  const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
+  const start=vi.fn();
+  const panel=<FishPanel defaultAlgorithms={FISH_DEFAULT_ALGORITHMS} signals={[]} progress={null} inputs={{time:'',threshold:''}} onInputsChange={()=>{}} selection={{exchanges:['binance'],includeDuplicates:false}} onSelectionChange={()=>{}} onStart={start} onCancel={()=>{}} onJump={()=>{}} onDelete={()=>{}} onRate={()=>{}} jumpingSignalId={null} tradedDayIndex={new Set()} campaignDayIndex={new Set()}/>;
+  const change=(field:string|RegExp,value:string)=>fireEvent.change(screen.getByLabelText(field),{target:{value}});
+  try {
+    const view=render(panel);
+    change('收益D 突破阈值','79');
+    change('收益D 权重5下限','65');
+    change('收益D VR下限','0.85');
+    const click=(name:string)=>fireEvent.click(screen.getByRole('button',{name}));
+    click('捕捞模板');
+    click('保存当前设置为模板');
+    change('模板名称','收益D核验');
+    click('保存模板');
+    await waitFor(()=>expect(screen.getByRole('button',{name:'载入模板 收益D核验'})).toBeEnabled());
+    const key=getUserPrefix()+FISH_CAPTURE_TEMPLATES_KEY;
+    const raw=localStorage.getItem(key)!;
+    const card=JSON.parse(raw)[0].settings.cards[0];
+    expect(card.frozen.definition.formula).toContain('SCORE > 79 and prev(SCORE, 1) <= 79 and Y >= 65 and VR >= 0.85');
+    view.unmount();
+    render(panel);
+    click('捕捞模板');
+    click('载入模板 收益D核验');
+    await waitFor(()=>expect(screen.queryByRole('dialog',{name:'捕捞模板'})).toBeNull());
+    expect(screen.getByLabelText('收益D VR下限')).toHaveValue('0.85');
+    click('开始捕捞');
+    await waitFor(()=>expect(start).toHaveBeenCalled());
+    expect(start.mock.calls[0][0].algorithms[0].feature.formula).toBe(card.frozen.definition.formula);
+  } finally {push.mockRestore();queue.mockRestore();localStorage.clear();sessionStorage.clear();}
+},30000);
