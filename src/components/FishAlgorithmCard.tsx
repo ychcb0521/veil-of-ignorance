@@ -4,7 +4,7 @@ import { algorithmMetricMenu } from '@/lib/fish/algorithmMetricMenu';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import {compileFishProgram,fishStatistics,fishStateHold,FISH_STATE_HOLD_TEXT} from '@/lib/fish/algorithm';
 import {fishSourceLabel} from '@/lib/fish/records';
-import type {DeepDigFeatureDef} from '@/lib/deepDig/features';
+import {ADX_DEF, SIGNED_ADX_DEF, type DeepDigFeatureDef} from '@/lib/deepDig/features';
 import {readFishPreference,withFishDefaultThreshold,type FishPreference} from '@/lib/fish/preferences';
 import {Children,Fragment,isValidElement,useMemo,useEffect,type InputHTMLAttributes,type ReactNode} from 'react';
 import {fishSuggestionTitle,mayFillFishThreshold,suggestedFishThreshold,type FishSuggestion} from '@/lib/fish/suggestions';
@@ -35,6 +35,7 @@ interface FishAlgorithmOption {
 
 const isBtcFreeOption = (def: DeepDigFeatureDef) =>
   Boolean(def.btcFreeSourceId) || /-no-btc(?:-|$)/i.test(def.id) || /无\s*BTC/i.test(def.short + ' ' + def.name);
+const isAdx = (def: DeepDigFeatureDef) => def.id === ADX_DEF.id || def.id === SIGNED_ADX_DEF.id;
 const optionCache = new WeakMap<DeepDigFeatureDef[], FishAlgorithmOption[]>();
 function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] {
   const cached = optionCache.get(defs);
@@ -50,7 +51,14 @@ function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] 
     const base: FishAlgorithmOption = { value: def.id, def, label: def.short || def.name, reason: reason() };
     let statistics: ReturnType<typeof fishStatistics>;
     try { statistics = fishStatistics(def); } catch { return [base]; }
-    const averages = algorithmMetricMenu(def, statistics).filter(metric => metric.label === 'avg' || metric.label === 'avg_2');
+    const menu = algorithmMetricMenu(def, statistics);
+    // Direct selection of the raw ADX must not restore a remembered average or its bounds.
+    const core = isAdx(def) && menu.find(metric => metric.label === '原值');
+    if (core) {
+      base.statistic = core.name;
+      base.reason = reason(core.name);
+    }
+    const averages = menu.filter(metric => metric.label === 'avg' || metric.label === 'avg_2');
     return [base, ...averages.map(({ name }) => ({
       value: JSON.stringify([def.id, name]), def, statistic: name,
       label: fishSourceLabel({ featureId: def.id, featureShort: def.short, statistic: name }),
@@ -95,6 +103,15 @@ export function FishAlgorithmCard({card,defs,locked,index,onChange,onDelete,canD
  const hasReference=recorded||footerHasContent||suggestion||computing||(queued&&card.enabled&&librarySize>0)||(onRecalculate&&!recalculateDisabled);
  const selectedName=def?fishSourceLabel({featureId:def.id,featureShort:def.short,statistic:p.statistic??'结果',definitionKey:JSON.stringify([def.formula])}):undefined;
  const dim=`transition-opacity ${card.enabled?'':'opacity-40'}`;
+ const adxOptions = options.filter(option => isAdx(option.def));
+ const renderOption = (option: FishAlgorithmOption) => {
+   const {def: item, value, label: optionLabel, reason} = option;
+   const baseSelected = !selectedOption && value === item.id && item.id === card.featureId;
+   const savedAlias = baseSelected && options.some(choice => choice.def.id === item.id && choice.value !== item.id && choice.label === selectedName);
+   const display = baseSelected ? (selectedName ?? optionLabel) + (savedAlias ? ' · 已保存' : '') : optionLabel;
+   const fullLabel = `${optionLabel} · ${item.name}${reason ? `（${reason}）` : ''}`;
+   return <option key={value} value={value} label={display + (reason ? ' · 不可用' : '')} aria-label={fullLabel} data-feature-id={item.id} disabled={!!reason}>{fullLabel}</option>;
+ };
  return <fieldset disabled={locked} className="relative min-w-0 py-1 pl-2 pr-8 text-[11px] transition-colors hover:bg-muted/20" aria-label={`算法 ${index}`}>
  <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
  <label className="flex w-8 shrink-0 items-center gap-1.5 pl-0.5" title={`算法 ${index}`}><FishCheck aria-label={`启用算法 ${index}`} checked={card.enabled} onChange={e=>onChange({...card,enabled:e.target.checked})}/><span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">{index}</span></label>
@@ -103,14 +120,8 @@ export function FishAlgorithmCard({card,defs,locked,index,onChange,onDelete,canD
      {!card.frozen && !currentDef && <option disabled value={card.featureId} data-feature-id={card.featureId}>{card.featureId} · 等待算法定义</option>}
      {card.frozen && <option value="frozen" data-feature-id={card.featureId} label={`${selectedName ?? card.featureId} · 模板`}>{selectedName ?? card.featureId} · 模板公式</option>}
      {def && isBtcFreeOption(def) && <option hidden disabled value={def.id} label={selectedName} data-feature-id={def.id}>{selectedName}</option>}
-     {options.map(option => {
-       const {def: item, value, label: optionLabel, statistic, reason} = option;
-       const baseSelected = !selectedOption && statistic == null && item.id === card.featureId;
-       const savedAlias = baseSelected && options.some(choice => choice.def.id === item.id && choice.statistic && choice.label === selectedName);
-       const display = baseSelected ? (selectedName ?? optionLabel) + (savedAlias ? ' · 已保存' : '') : optionLabel;
-       const fullLabel = `${optionLabel} · ${item.name}${reason ? `（${reason}）` : ''}`;
-       return <option key={value} value={value} label={display + (reason ? ' · 不可用' : '')} aria-label={fullLabel} data-feature-id={item.id} disabled={!!reason}>{fullLabel}</option>;
-     })}
+     {adxOptions.length > 0 && <optgroup label="核心算法 · ADX">{adxOptions.map(renderOption)}</optgroup>}
+     {options.filter(option => !isAdx(option.def)).map(renderOption)}
    </select>{chevron}
  </span>
  <span className={`relative w-32 shrink-0 ${dim}`}><select aria-label={label('统计量')} title={stats.find(s=>s.name===(p.statistic??'结果'))?.label} className={cls} value={p.statistic??'结果'} onChange={e=>{const next=withFishDefaultThreshold(card.featureId,{...p,statistic:e.target.value,threshold:'',lastSuggestion:undefined});update({statistic:next.statistic,threshold:next.threshold,lastSuggestion:undefined,time:undefined});}}>{!menuStats.some(s=>s.name===(p.statistic??'结果'))&&<option hidden disabled value={p.statistic??'结果'}>已保存指标：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</option>}{menuStats.map(s=><option key={s.name} value={s.name}>{s.label}</option>)}</select>{chevron}</span>
