@@ -13,20 +13,19 @@ function VetoNumberInput(props:InputHTMLAttributes<HTMLInputElement>){
 }
 
 /** Shared parameter rows: holding additions and pre-entry filtering use the same controls. */
-export function FishQualityEntryVetoEditor({draft,setDraft,enabled=true,entry=false,allowDoubleDrop=false,definitions=[]}:{definitions?:readonly DeepDigFeatureDef[];draft:AdditionVetoDraft;setDraft:(draft:AdditionVetoDraft)=>void;enabled?:boolean;entry?:boolean;allowDoubleDrop?:boolean}){
+export function FishQualityEntryVetoEditor({draft,setDraft,enabled=true,inspection=false,entry=false,allowDoubleDrop=false,definitions=[]}:{definitions?:readonly DeepDigFeatureDef[];draft:AdditionVetoDraft;setDraft:(draft:AdditionVetoDraft)=>void;enabled?:boolean;inspection?:boolean;entry?:boolean;allowDoubleDrop?:boolean}){
  const labels={...ADDITION_VETO_LABELS,...(entry?{'fast-drop':'筛选期间急跌','box-break':'筛选期间箱体断裂'}:{})};
- return (
-   <div className="space-y-2"><p className="text-[10px] leading-relaxed text-muted-foreground">每项独立勾选，任一成立即否决。动态筛选与加仓共用；使用历史回看的新条件默认 6 小时。</p>
-   <FishIndicatorEntryVetoFields definitions={definitions} rows={draft?.indicators??[]} enabled={enabled} onChange={indicators=>setDraft({...draft,indicators})}/>
-   <div className={entry?"screening-veto-list":"grid grid-cols-1 items-start gap-x-4 gap-y-3 text-[12px] sm:grid-cols-[12rem_minmax(0,1fr)]"}>
-   {SHARED_VETO_DRAFT_KEYS.filter(kind=>!entry||allowDoubleDrop||kind!=='double-drop').map(key=>{
+ type Rule = typeof SHARED_VETO_DRAFT_KEYS[number];
+ const renderRule=(key:Rule)=>{
     const kind=key==='guard-distance-1h'?'guard-distance':key,hourly=key==='guard-distance-1h';
     const labelText=kind==='guard-distance'?(hourly?'距 DBL-5-1h 防守线过远':'距 DBL-5-5mins 防守线过远'):labels[kind];
     const f=draft?.[key]??vetoDraftOf()[key]!,shape=isFiveMinuteShapeVeto({kind}),off=!enabled||!f.enabled;
     const set=(next:Partial<VetoFieldDraft>)=>setDraft({...(draft??vetoDraftOf()),[key]:{...f,...next}});
     const num=(key:keyof Omit<VetoFieldDraft,'enabled'|'windows'|'join'|'sticky'|'historyHours'|'guardDistance'|'boxBreak'>,label:string,_w='')=><VetoNumberInput aria-label={`${labelText} ${label}`} type="number" step="any" disabled={off} value={f[key]??''} onChange={e=>set({[key]:e.target.value})}/>;
     const barInput=(key:'riseMinutes'|'stallMinutes'|'turnMinutes',label:string)=><label className="inline-flex flex-wrap items-center gap-1">{label}<VetoNumberInput aria-label={`${labelText} ${label}根数`} type="number" min={1} step={1} disabled={off} value={f[key]?.trim()?Number(f[key])/5:''} onChange={e=>set({[key]:e.target.value.trim()?String(Number(e.target.value)*5):''})}/>根<span>＝{f[key]||'—'}分钟</span></label>;
-    const content=<><label className="flex items-start gap-2 py-2"><input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[hsl(var(--primary))]" aria-label={`启用${entry ? '入选前' : '加仓'}否决 ${labelText}`} disabled={!enabled} checked={f.enabled} onChange={e=>set({enabled:e.target.checked})}/><span className={`font-medium ${f.enabled?'':'text-muted-foreground'}`}>{labelText}</span></label>
+    const toggle=<label className="flex items-start gap-2 py-2"><input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[hsl(var(--primary))]" aria-label={`启用${entry ? '入选前' : '加仓'}否决 ${labelText}`} disabled={!enabled} checked={f.enabled} onChange={e=>set({enabled:e.target.checked})}/><span className={`font-medium ${f.enabled?'':'text-muted-foreground'}`}>{labelText}</span></label>;
+    if(inspection && !f.enabled) return <Fragment key={key}>{toggle}</Fragment>;
+    const content=<>{toggle}
      <div className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 text-muted-foreground ${f.enabled?'':'opacity-55'}`} data-testid={`addition-veto-${key}`}>{kind==='box-break'?(f.enabled?<FishQualityBoxStopEditor rule={(f.boxBreak??defaultBoxBreakVeto()).rule} onChange={rule=>set({boxBreak:{...(f.boxBreak??defaultBoxBreakVeto()),rule}})} disabled={off} prefix={labelText+' '} definitions={[]} entry={entry} vetoOnly/>:<span className="text-[11px]">首次已确认红叉后持续否决；勾选后设置箱体周期和防守线参数。此条件本身不平仓。</span>):kind==='guard-distance'?<>
         <label className="inline-flex flex-wrap items-center gap-1">高出防守线 &gt; {num('atr','ATR倍数')} ATR</label>
         <label className="inline-flex flex-wrap items-center gap-1">防守线版本<select aria-label={labelText+" 防守线版本"} className={field} disabled={off} value={dbl5GuardVersion(f.guardDistance?.parameters)} onChange={e=>set({guardDistance:guardDistanceConfig(e.target.value as Dbl5GuardVersion,f.guardDistance?.parameters,hourly?'1h':'5m')})}><option value={DBL5_GUARD_VERSION}>防守线 v1</option><option value={DBL5_RETEST_GUARD_VERSION}>防守线-20261112</option></select></label>
@@ -41,7 +40,39 @@ export function FishQualityEntryVetoEditor({draft,setDraft,enabled=true,entry=fa
       :<>距{f.historyHours!=null?'历史窗口':entry ? '筛选期间' : '持仓'}最高点回落 ≥{num('atr','回落ATR倍数')}ATR<select aria-label="冲高回落组合方式" disabled={off} value={f.join??'and'} onChange={e=>set({join:e.target.value as 'and'|'or'})} className={field+' h-7 px-1.5'}><option value="and">且</option><option value="or">或</option></select>≥{num('pct','回落百分比')}%<label className="ml-1 inline-flex items-center gap-1 whitespace-nowrap text-[10px]"><input type="checkbox" className="h-3 w-3" aria-label={`${labels[kind]} 未收复最高点前不再加`} disabled={off} checked={!!f.sticky} onChange={e=>set({sticky:e.target.checked})}/>未收复最高点前{entry ? '不入选' : '不再加'}</label></>}{kind!=='guard-distance'&&kind!=='box-break'&&<span className="flex w-full flex-wrap items-center gap-1 pt-0.5 text-[10px]">
       <>{shape?<span>独立历史回看</span>:<select aria-label={`${labels[kind]} 扫描范围`} disabled={off} value={f.historyHours==null?'original':'history'} onChange={e=>set({historyHours:e.target.value==='history'?'6':undefined})} className={field+' h-7 px-1'}><option value="original">原有范围（兼容旧方案）</option><option value="history">独立历史回看</option></select>}</>
       {f.historyHours!=null&&<><VetoNumberInput aria-label={`${labels[kind]} 历史回看小时`} type="number" min={1/12} max={shape?72:720} step={shape?1/12:'any'} disabled={off} value={f.historyHours} onChange={e=>set({historyHours:e.target.value})}/>小时<span>包含起点之前 · 重筛不重置历史</span></>}
-      </span>}</div></>;return entry?<section key={key} className="screening-veto-card" data-enabled={f.enabled}>{content}</section>:<Fragment key={key}>{content}</Fragment>;})}
+      </span>}</div></>;return entry?<section key={key} className="screening-veto-card" data-enabled={f.enabled}>{content}</section>:<Fragment key={key}>{content}</Fragment>;
+ };
+ const indicators=<FishIndicatorEntryVetoFields inspection={inspection} definitions={definitions} rows={draft?.indicators??[]} enabled={enabled} onChange={indicators=>setDraft({...draft,indicators})}/>;
+ if(inspection){
+   // Group only the controls. The draft and the evaluation order stay untouched.
+   const active=SHARED_VETO_DRAFT_KEYS.filter(key=>draft?.[key]?.enabled);
+   const groups:Record<Rule,string>={
+     'upper-wick':'影线与波动','lower-wick':'影线与波动','lower-spike':'影线与波动',volatility:'影线与波动',
+     pullback:'回落与急跌','pullback-atr':'回落与急跌','fast-drop':'回落与急跌','double-drop':'回落与急跌',
+     'stall-turn':'趋势与结构','pullback-new-high':'趋势与结构','guard-distance':'趋势与结构',
+     'guard-distance-1h':'趋势与结构','box-break':'趋势与结构',
+   };
+   const unused=SHARED_VETO_DRAFT_KEYS.filter(key=>!draft?.[key]?.enabled);
+   return <div className="inspection-rules space-y-2 text-xs">
+     {!!active.length && <div className="grid grid-cols-1 items-start gap-x-3 gap-y-1 sm:grid-cols-[10rem_minmax(0,1fr)]">{active.map(renderRule)}</div>}
+     {indicators}
+     {!!unused.length && <details className="border-t border-border/60 pt-2">
+       <summary className="cursor-pointer font-medium">更多否决条件 · {unused.length} 项未启用</summary>
+       {[...new Set(Object.values(groups))].map(group=>{
+         const keys=unused.filter(key=>groups[key]===group);
+         return keys.length ? <fieldset className="mt-2 min-w-0" key={group}>
+           <legend className="text-[11px] text-muted-foreground">{group}</legend>
+           <div className="grid gap-x-2 sm:grid-cols-2 lg:grid-cols-3">{keys.map(renderRule)}</div>
+         </fieldset> : null;
+       })}
+     </details>}
+   </div>;
+ }
+ return (
+   <div className="space-y-2"><p className="text-[10px] leading-relaxed text-muted-foreground">每项独立勾选，任一成立即否决。动态筛选与加仓共用；使用历史回看的新条件默认 6 小时。</p>
+   {indicators}
+   <div className={entry?"screening-veto-list":"grid grid-cols-1 items-start gap-x-4 gap-y-3 text-[12px] sm:grid-cols-[12rem_minmax(0,1fr)]"}>
+   {SHARED_VETO_DRAFT_KEYS.filter(kind=>!entry||allowDoubleDrop||kind!=='double-drop').map(renderRule)}
    </div></div>
  );
 }

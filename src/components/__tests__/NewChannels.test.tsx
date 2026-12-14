@@ -214,3 +214,25 @@ it('shows frozen legacy sizing read-only in inspection only',()=>{
   expect(screen.getByLabelText('名义仓位（USDT）')).toHaveAttribute('readonly');
   expect(saveDraft).not.toHaveBeenCalled();
 },90000);
+
+it('keeps one toggle per inspection rule and restores the same round values after disabling',()=>{
+  render(<NewHoldingSettings plans={[sample()]} saveDraft={vi.fn()}/>);
+  click('安检通道');
+  const panel=within(screen.getByTestId('addition-vetoes'));
+  const toggle=()=>panel.getByLabelText('启用加仓否决 长上影线');
+  const param='长上影线 ATR倍数';
+  const more=panel.getByText(/更多否决条件/);
+  expect(toggle().closest('details')).toBe(more.parentElement);
+  expect(panel.queryByLabelText(param)).toBeNull();
+  fireEvent.click(more);
+  fireEvent.click(toggle());
+  change(param,'4.25');
+  expect(toggle().closest('details')).toBeNull();
+  fireEvent.click(toggle());
+  expect(panel.queryByLabelText(param)).toBeNull();
+  fireEvent.click(toggle());
+  expect(panel.getByLabelText(param)).toHaveValue(4.25);
+  fireEvent.click(within(screen.getByRole('tablist',{name:'选择加仓轮次'})).getByText('第 2 次'));
+  expect(toggle()).not.toBeChecked();
+  expect(panel.queryByLabelText(param)).toBeNull();
+},30000);

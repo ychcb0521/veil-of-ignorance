@@ -474,9 +474,9 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
     if(instant || !inspection || isLegacyQualityPlan(plan)) return null;
     const rows = entryDrafts[plan.id] ?? indicatorVetoDrafts(plan.firstEntryVetoes) ?? [];
     return <details className="space-y-2 border-t border-border/60 pt-2 text-xs">
-      <summary className="cursor-pointer font-medium">首仓一票否决 · 仅首仓，不参与加仓</summary>
+      <summary className="cursor-pointer font-medium">首仓一票否决 · {rows.filter(row=>row.enabled).length} 项启用 · 不参与加仓</summary>
       <p className="text-muted-foreground">只在首次开仓前检查。切换加仓轮次不改变此处设置。</p>
-      <FishIndicatorEntryVetoFields definitions={definitions} enabled rows={rows}
+      <FishIndicatorEntryVetoFields inspection definitions={definitions} enabled rows={rows}
         onChange={next=>setEntryDrafts(current=>({...current,[plan.id]:next}))}/>
     </details>;
   };
@@ -486,7 +486,6 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
         onClick={()=>setInspection(i===1)}
         className="border-b-2 border-transparent px-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary">{name}</button>)}
     </div>
-    {inspection && <BackgroundInvestigation/>}
   <div className="contents" onChangeCapture={() => setReceipt(undefined)}>
   <PlanFields plans={plans} ready singlePlan={!!instant} templateName={instant?.templateName} onSave={next=>{
     setReceipt(undefined);
@@ -545,5 +544,6 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
     </>;
   }}/>
   </div>
+    {inspection && <BackgroundInvestigation/>}
   </Inspection.Provider></InvestigationEnabled.Provider>;
 }

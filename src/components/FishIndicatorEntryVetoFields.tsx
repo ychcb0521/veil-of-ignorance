@@ -10,8 +10,8 @@ import { FishMetricTimeFields } from './FishMetricTimeFields';
 
 const field = 'min-w-0 rounded border border-border/60 bg-background p-1.5 text-xs';
 
-export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChange, help, pinPreset}:{
-  help?: ReactNode;
+export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChange, help, inspection=false, pinPreset}:{
+  help?: ReactNode; inspection?: boolean;
   pinPreset?: 'occamB';
   rows:IndicatorVetoDraft[]; definitions:readonly DeepDigFeatureDef[]; enabled:boolean; onChange:(rows:IndicatorVetoDraft[])=>void;
 }) {
@@ -26,17 +26,16 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
     const {label,metric,snapshot}=makeQualityBuyFilter(key,below?'<':'>',0,true,definitions);
     return {base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:below?'<':'>=',threshold:0},enabled:true,threshold:investigation ? (metric==='bg_decision'?'2':pinInitialThreshold(key,pinPreset)) : ''};
   };
-  return <div className="space-y-2">
-    <div className={razor ? "flex flex-wrap items-center gap-1.5" : "flex items-center gap-1"}><select className={razor ? field+' w-40' : field} aria-label="添加算法否决" disabled={!enabled} value="" onChange={e=>onChange([...rows,newRow(e.target.value)])}>
+  const add=<div className={razor ? "flex flex-wrap items-center gap-1.5" : "flex items-center gap-1"}><select className={razor ? field+' w-40' : field} aria-label="添加算法否决" disabled={!enabled} value="" onChange={e=>onChange([...rows,newRow(e.target.value)])}>
       <option value="" disabled>＋ 添加算法否决</option>{options}
-    </select>{help}</div>
-    {rows.map((row,i)=>{
+    </select>{help}</div>;
+  const renderRow=(row:IndicatorVetoDraft,i:number)=>{
       const label='算法否决 '+(i+1),key=qualityFilterChoiceKey(row.base),disabled=!enabled||!row.enabled;
       const compact = razor && BACKGROUND_ALGORITHMS.some(item=>item.id===row.base.snapshot.featureId);
       const patch=(change:Partial<IndicatorVetoDraft>)=>onChange(rows.map((v,n)=>n===i?{...v,...change}:v));
-      return <div key={i} className={razor ? "fish-razor-rule" : "flex flex-wrap items-center gap-2 rounded border border-border/50 p-2"}>
+      return <div key={i} className={inspection ? "flex flex-wrap items-center gap-1.5" : razor ? "fish-razor-rule" : "flex flex-wrap items-center gap-2 rounded border border-border/50 p-2"}>
         <input type="checkbox" aria-label={'启用'+label} checked={row.enabled} disabled={!enabled} onChange={e=>patch({enabled:e.target.checked})}/>
-        <select className={razor ? field+' w-[17rem] max-w-[calc(100%-2rem)]' : field} aria-label={label+' 指标'} value={key} disabled={disabled} onChange={e=>{
+        <select className={inspection || razor ? field+' w-[17rem] max-w-[calc(100%-2rem)]' : field} aria-label={label+' 指标'} value={key} disabled={disabled} onChange={e=>{
           const next=newRow(e.target.value);
           const switchSide=investigation && (defaultsToPinBelow(e.target.value)!==defaultsToPinBelow(key)
             || isFullWindowPinChoice(key) || isFullWindowPinChoice(e.target.value));
@@ -56,9 +55,18 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
           {isFullWindowPinChoice(key) ? '同一窗口分别统计上针和下针。' : '上插针为做多正向观察。'}
           这里设置的是否决条件。「&lt;」表示低于门槛时否决，「≥」表示达到或超过门槛时否决。
         </span>}
-        <FishMetricTimeFields compactVeto={razor} label={label} metric={row.base.metric} snapshot={row.base.snapshot} time={row.time}
+        <FishMetricTimeFields compactVeto={razor || inspection} label={label} metric={row.base.metric} snapshot={row.base.snapshot} time={row.time}
           disabled={disabled} onChange={time=>patch({time})}/>
       </div>;
-    })}
+  };
+  if(!inspection) return <div className="space-y-2">{add}{rows.map(renderRow)}</div>;
+  const inactive=rows.filter(row=>!row.enabled).length;
+  return <div className="space-y-2">
+    {rows.map((row,i)=>row.enabled && renderRow(row,i))}
+    {add}
+    {inactive>0 && <details className="space-y-2">
+      <summary className="cursor-pointer text-muted-foreground">未启用的算法 · {inactive}</summary>
+      {rows.map((row,i)=>!row.enabled && renderRow(row,i))}
+    </details>}
   </div>;
 }

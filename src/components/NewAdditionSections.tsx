@@ -56,7 +56,7 @@ function InfoBlock({title,children}:{title:string;children:ReactNode}){
 }
 function InspectionPanel({title,round,info,children}:{title:'否决'|'位置';round:number;info:ReactNode;children:ReactNode}) {
  const veto=title==='否决';
- return <section aria-label={title} className="min-w-0 space-y-3 rounded-lg border border-border bg-background p-3"
+ return <section aria-label={title} className="min-w-0 space-y-2 border-t border-border pt-2"
    data-testid={veto?'addition-vetoes':'addition-timing'}>
    <header className="flex flex-wrap items-center gap-2">
      <span aria-hidden="true" className="rounded bg-primary/10 px-2 py-1 text-[11px] tabular-nums text-primary">{veto?'01':'02'}</span>
@@ -187,13 +187,13 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
    nativeActive||d.impulse?'价格盘中碰到本次加仓的 K 即卖出全部持仓。':'',
   d.impulse1115?`${IMPULSE_1115_DISPLAY_NAME} 成交后，一根 5 分钟 K 线收盘严格低于本次 K 即确认卖出。`:'',
  ].join('');
- return <section className={inspection?"space-y-3 rounded-lg border border-primary/20 bg-primary/[0.03] p-3":"space-y-2 border-t border-border/50 pt-2 text-xs"} data-testid="quality-addition-editor">
+ return <section className={inspection?"holding-inspection space-y-2 text-xs":"space-y-2 border-t border-border/50 pt-2 text-xs"} data-testid="quality-addition-editor">
   {inspection ? <>
-   <div className="flex items-center justify-between gap-3"><span className="text-xs font-medium">加仓轮次</span><label className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"><input aria-label="启用条件加仓" type="checkbox" checked={d.enabled} onChange={e=>patch({enabled:e.target.checked})} className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"/>启用条件加仓</label></div>
+   <div className="flex flex-wrap items-center justify-between gap-2"><label className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"><input aria-label="启用条件加仓" type="checkbox" checked={d.enabled} onChange={e=>patch({enabled:e.target.checked})} className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"/>启用条件加仓</label>
   <div className="flex flex-wrap items-center gap-1">
     <label className="flex flex-wrap items-center gap-2 text-[11px]">加仓执行口径<select aria-label="加仓执行口径" className={field} value={all.positionVersion??'legacy-mirror'} onChange={e=>setDraft({...all,positionVersion:e.target.value==='legacy-mirror'?undefined:HOLDING_LEDGER_ADDITION_VERSION})}><option value={HOLDING_LEDGER_ADDITION_VERSION}>通用持仓账 · 镜像可选</option><option value="legacy-mirror">历史口径 · 镜像成交后</option></select></label>
     <FishSettingsHelp label="加仓执行口径说明"><p>{all.positionVersion===HOLDING_LEDGER_ADDITION_VERSION?'镜像不是加仓前提。未发生卖出时，按全部实际持仓、落袋盈亏 0 计算；发生镜像或减仓后，按当时余仓、剩余成本及已实现净盈亏计算。预算不足或已清仓时不加仓。':'此方案保留历史镜像前置规则。需要无镜像加仓时，选择通用持仓账并保存新方案或副本；旧模板和历史轮次不变。'}</p></FishSettingsHelp>
-  </div>
+  </div></div>
   </> : <>
 
   <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.atrRejectExit} onChange={e=>setDraft({...all,atrRejectExit:e.target.checked?'atr-price-reject-exit-v1':undefined})}/>真实波动率占现价（%）否决加仓时仍启用本轮卖出设置</label>
@@ -223,7 +223,7 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
   </div>}
 
   {inspection ? <>
-  <p className="text-[11px] text-muted-foreground" aria-live="polite">{all.enabled?'切换轮次时，否决和位置一起切换。每轮参数独立保存。':'启用条件加仓后，可按轮次设置否决和位置。'}</p>
+
   <InspectionPanel title="否决" round={index+1} info={<div className="space-y-2">
    <p>方向满足、新 C 出现之后再看这里：任一勾选的条件在加仓那一刻成立，这一次就不加仓，继续等下一个新 C。只用已收盘的 5 分钟 K 线，ATR 为 5 分钟 ATR(14)。</p>
    <ul className="list-disc space-y-0.5 pl-4"><li>持仓期间急跌：买入后任意 N 分钟内（窗口首根开盘 → 末根收盘）跌幅达到设定值，与硬性终止「N 分钟内跌幅」同口径；跌幅留空即不用这一组。</li><li>长上影线：冲高被砸，上方抛压重。</li><li>向下大插针：有人砸盘、扫止损，K 容易被打到。</li><li>高震荡：波动放大或来回多、净涨少，加仓后被扫几乎必然。</li><li>未收复最高点前不再加（冲高回落两行各自可勾）：某次加仓被冲高回落否决后锁住，之后只要还没有一根 5 分钟收盘价回到当时的持仓最高点，后面每一个新 C、每一次加仓都不加（不论那一次有没有勾否决）；收复后解锁。防止挡掉一次后在下一个新 C 又加进去（PENGU 04-23 的情况）。</li><li>冲高回落·仅ATR：只按 ATR 判断回落、不看百分比。回放里胜率明显更高，但会把 SAPIEN 这类大单也挡掉（+3936 → +533）；与「冲高回落（且 4%）」各自勾选，同时勾上时以先成立的为准，相当于只用这一条。</li><li>冲高回落：从持仓最高点已明显回落、还没收复。可按 ATR、按百分比，或两者「且 / 或」组合；两项都填默认「且」；哪一项留空就不用那一项（回放里 ATR 更能分出成败，百分比适合再要求回落的绝对幅度够大）。</li></ul>
@@ -236,10 +236,10 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
    </ul>
    <p>被否决的加仓会记在结果里（悬停卖出列可看时间与原因）。</p></div>}>
    {/* 【用户要求】2026-11-03 回放里的三组否决做成预设，点一下设好当前这一次加仓（之后仍可手改） */}
-   <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground" data-testid="addition-veto-presets"><span>回放预设</span>
+   <FishQualityEntryVetoEditor inspection key={index} definitions={defs} draft={d.entryVetoes??vetoDraftOf()} setDraft={entryVetoes=>patch({entryVetoes})} enabled={d.enabled}/>
+   <details className="text-xs"><summary className="cursor-pointer text-muted-foreground">回放预设</summary>   <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground" data-testid="addition-veto-presets">
     {VETO_PRESETS.map(p=><button key={p.name} type="button" disabled={!d.enabled} title={p.detail} aria-label={`否决预设 ${p.name}`} className="rounded border border-border/60 px-2 py-0.5 hover:bg-muted disabled:opacity-40" onClick={()=>{const base=d.entryVetoes??vetoDraftOf(),next={...base};for(const [kind,v] of Object.entries(p.set) as [Exclude<AdditionEntryVetoKind,'indicator'>,Partial<VetoFieldDraft>|false][])next[kind]={...base[kind],...(v===false?{enabled:false}:{enabled:true,...v})};patch({entryVetoes:next});}}>{p.name}</button>)}
-    <FishQualityInfo label="否决预设说明"><div className="space-y-1.5 text-[11px]"><p>「组合算法1」44 场回放（基准约 +5590；去掉最赚 2 笔后基准约 +230）：</p><ul className="list-disc space-y-0.5 pl-4">{VETO_PRESETS.map(p=><li key={p.name}><span className="font-medium">{p.name}</span>：{p.detail}</li>)}</ul><p className="text-muted-foreground">预设只改冲高回落、冲高回落·仅ATR、长上影线三项，其他否决保持原样；只作用于当前选中的这一次加仓。</p></div></FishQualityInfo></div>
-   <FishQualityEntryVetoEditor key={index} definitions={defs} draft={d.entryVetoes??vetoDraftOf()} setDraft={entryVetoes=>patch({entryVetoes})} enabled={d.enabled}/>
+    <FishQualityInfo label="否决预设说明"><div className="space-y-1.5 text-[11px]"><p>「组合算法1」44 场回放（基准约 +5590；去掉最赚 2 笔后基准约 +230）：</p><ul className="list-disc space-y-0.5 pl-4">{VETO_PRESETS.map(p=><li key={p.name}><span className="font-medium">{p.name}</span>：{p.detail}</li>)}</ul><p className="text-muted-foreground">预设只改冲高回落、冲高回落·仅ATR、长上影线三项，其他否决保持原样；只作用于当前选中的这一次加仓。</p></div></FishQualityInfo></div></details>
    {firstEntry}
   </InspectionPanel>
   <InspectionPanel title="位置" round={index+1} info={<div className="space-y-3">
@@ -247,7 +247,7 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
      ?`同分钟依次评估${[nativeActive?nativePositionName:null,IMPULSE_5M_DISPLAY_NAME,d.impulse1115?IMPULSE_1115_DISPLAY_NAME:null].filter(Boolean).join('、')}。`
      :nativeActive&&d.impulse1115
      ?`同分钟先评估「${nativePositionName}」，再评估「${IMPULSE_1115_DISPLAY_NAME}」。`
-     :'左侧两项可切换，独立急拉可单用或并选。'}</p>
+     :'基础位置与组合版可切换，独立急拉可单用或并选。'}</p>
    <InfoBlock title="指标 · S / T / K">
     <p>加仓条件（自选指标）在所选周期收盘达标、且加仓价 T 比最新成本线 S 至少高出 n 个 5 分钟 ATR(14) 时加仓（入场距离留空＝不检查）；K＝T − m × ATR，碰到 K 卖出全部持仓。S：首次加仓为首次买入价，之后为上一次实际加仓的定量线。「方向」里的其它指标条件须在同一时刻同时满足。</p>
     <p>这是 10-31 时的加仓方式（11-01 改成箱体位置后一度取消，11-04 应用户要求恢复）；涨幅门槛选「相对持仓均价」即与 10-31 版同一口径。</p>
@@ -262,46 +262,36 @@ export function NewAdditionSections({inspection,firstEntry,inspectionRound,draft
    </InfoBlock>
   </div>}>
    <div className="space-y-2 text-[11px]">
-    <div role="group" aria-label="本轮位置策略" className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" data-testid="addition-position-choices">
-     <fieldset className="min-w-0 rounded-lg border border-border/60 p-2" data-testid="addition-position-module-1115">
-      <legend className="px-1 font-medium text-muted-foreground">1115 系列</legend>
-      <div className="grid gap-2 sm:grid-cols-2">
-     <label className="flex min-w-0 items-center gap-1.5 rounded border border-border/60 p-2 font-medium has-[:checked]:border-primary/60">
+    <div role="group" aria-label="本轮位置策略" className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3" data-testid="addition-position-choices">
+     <label className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1.5 text-muted-foreground has-[:checked]:order-first has-[:checked]:bg-primary/10 has-[:checked]:font-medium has-[:checked]:text-primary">
       <input className="shrink-0" type="checkbox" checked={nativeActive&&combined} disabled={!d.enabled||!!d.impulse||nativeActive&&combined&&!d.impulse1115&&!d.classified?.length}
         onChange={e=>selectNativePosition(true,e.target.checked)}/>
       <span className="min-w-0 [overflow-wrap:anywhere]">{DBL5_GUARD_PLUS_DISPLAY_NAME}</span>
      </label>
-     <label className="flex min-w-0 items-center gap-1.5 rounded border border-border/60 p-2 font-medium has-[:checked]:border-primary/60">
+     <label className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1.5 text-muted-foreground has-[:checked]:order-first has-[:checked]:bg-primary/10 has-[:checked]:font-medium has-[:checked]:text-primary">
       <input className="shrink-0" type="checkbox" checked={!!d.impulse1115} disabled={!d.enabled}
         onChange={e=>patch(positions(d.impulse,e.target.checked?{bufferAtr:String(DBL5_GUARD_PLUS_PARAMS.bufferAtr),minDistancePct:''}:undefined,
           e.target.checked?nativeActive:nativeActive||!d.impulse&&!d.classified?.length))}/>
       <span className="min-w-0 [overflow-wrap:anywhere]">{IMPULSE_1115_DISPLAY_NAME}</span>
      </label>
-     {([1,2] as const).map(mainClass=><label key={mainClass} className="flex min-w-0 items-center gap-1.5 rounded border border-border/60 p-2 font-medium has-[:checked]:border-primary/60">
+     {([1,2] as const).map(mainClass=><label key={mainClass} className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1.5 text-muted-foreground has-[:checked]:order-first has-[:checked]:bg-primary/10 has-[:checked]:font-medium has-[:checked]:text-primary">
       <input className="shrink-0" type="checkbox" checked={!!d.classified?.some(p=>p.mainClass===mainClass)} disabled={!d.enabled} onChange={e=>{
        const next=e.target.checked?[...(d.classified??[]),{...defaultClassifiedImpulsePosition(mainClass,defs),bufferAtr:String(DBL5_GUARD_PLUS_PARAMS.bufferAtr),minDistancePct:''}].sort((a,b)=>a.mainClass-b.mainClass):d.classified?.filter(p=>p.mainClass!==mainClass);
        patch(positions(d.impulse,d.impulse1115,e.target.checked?nativeActive:nativeActive||!d.impulse&&!d.impulse1115&&!next?.length,next));
       }}/><span className="min-w-0 [overflow-wrap:anywhere]">{classifiedImpulsePositionLabel(mainClass)}</span>
      </label>)}
-      </div>
-     </fieldset>
-     <fieldset className="min-w-0 rounded-lg border border-border/60 p-2" data-testid="addition-position-module-basic">
-      <legend className="px-1 font-medium text-muted-foreground">基础位置</legend>
-      <div className="grid gap-2">
-     <label className="flex min-w-0 items-center gap-1.5 rounded border border-border/60 p-2 font-medium has-[:checked]:border-primary/60">
+     <label className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1.5 text-muted-foreground has-[:checked]:order-first has-[:checked]:bg-primary/10 has-[:checked]:font-medium has-[:checked]:text-primary">
       <input className="shrink-0" type="checkbox" checked={nativeActive&&!combined} disabled={!d.enabled||nativeActive&&!combined&&!d.impulse&&!d.impulse1115&&!d.classified?.length}
         onChange={e=>selectNativePosition(false,e.target.checked)}/>
       <span className="min-w-0 [overflow-wrap:anywhere]">{standardPositionName}</span>
      </label>
-     <label className="flex min-w-0 items-center gap-1.5 rounded border border-border/60 p-2 font-medium has-[:checked]:border-primary/60"
+     <label className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1.5 text-muted-foreground has-[:checked]:order-first has-[:checked]:bg-primary/10 has-[:checked]:font-medium has-[:checked]:text-primary"
        title={combined?`切换到防守线或先启用独立急拉，再取消组合版，即可选用「${IMPULSE_5M_DISPLAY_NAME}」。`:undefined}>
       <input className="shrink-0" type="checkbox" checked={!!d.impulse} disabled={!d.enabled||combined}
         onChange={e=>patch(positions(e.target.checked?{bufferAtr:'0',minDistancePct:''}:undefined,d.impulse1115,
           e.target.checked?nativeActive:nativeActive||!d.impulse1115&&!d.classified?.length))}/>
       <span className="min-w-0 [overflow-wrap:anywhere]">{IMPULSE_5M_DISPLAY_NAME}</span>
      </label>
-      </div>
-     </fieldset>
     </div>
     <div className={`grid items-start gap-2${nativeActive&&d.impulse1115&&!combined?' grid-cols-[minmax(0,3fr)_minmax(0,2fr)]':''}`}>
     {nativeActive&&

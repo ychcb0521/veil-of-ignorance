@@ -128,3 +128,13 @@ div.fish-condition-scroll {
   .fish-condition-settings .screening-settings .screening-header { margin-inline: -12px; }
   .fish-condition-settings .screening-settings .screening-footer { margin-inline: -12px; padding-inline: 12px; }
 }
+
+.holding-inspection [data-testid="addition-continuation"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: .375rem 1rem;
+}
+.holding-inspection [data-testid="addition-continuation"] > div { margin-top: 0; }
+.holding-inspection .inspection-rules input[type="checkbox"],
+.holding-inspection [data-testid="addition-position-choices"] input { accent-color: hsl(var(--primary)); }
+.holding-inspection .inspection-rules select { max-width: 100%; }
