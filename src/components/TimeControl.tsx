@@ -858,7 +858,7 @@ export function TimeControl({
         </DropdownMenu>
 
         <button type="button" aria-expanded={fishOpen} onClick={() => { collapseSignalLibrary(); if(!fishOpen)armQualityReturn(Date.now(),fishQuality.account); else setWorkspaceTuringOpen(false); setFishOpen(o => !o); }}
-          className={`flex items-center gap-1.5 px-2 py-1 rounded border text-[10px] font-medium transition-colors ${fishOpen ? 'border-primary/40 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:text-foreground hover:bg-accent'}`}>
+          className="fish-launch flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
           <Fish className="w-3 h-3" />渔
           <ChevronDown className={`w-3 h-3 transition-transform ${fishOpen ? 'rotate-180' : ''}`} />
         </button>

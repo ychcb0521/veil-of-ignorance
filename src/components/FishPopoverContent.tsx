@@ -8,7 +8,7 @@ export const FishPopoverContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof PopoverContent>
 >(({ className, collisionPadding = 12, ...props }, ref) => (
   <PopoverContent ref={ref} collisionPadding={collisionPadding} {...props} className={cn(
-    'max-w-[calc(100vw-1.5rem)] max-h-[min(85dvh,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain',
+    'fish-popover max-w-[calc(100vw-1.5rem)] max-h-[min(85dvh,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain',
     className,
   )}/>
 ));

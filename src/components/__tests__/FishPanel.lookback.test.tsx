@@ -61,6 +61,12 @@ it('shows the actual frozen Beijing window and keeps a four-day-old hydrated fre
  const original=JSON.stringify(signal);
  render(<FishPanel {...props} signals={[signal]} progress={{...initialFishProgress(),anchorMs:anchor,cutoffMs:anchor,lookbackHours:1,status:'complete'}}/>);
  const range = screen.getByTestId('fish-scan-window');
+ const details = screen.getByText('本轮详情', {selector:'summary'});
+ expect(range).not.toBeVisible();
+ expect(screen.getByTestId('fish-status')).toBeVisible();
+ fireEvent.click(details);
+ expect(range).toBeVisible();
+ expect(props.onStart).not.toHaveBeenCalled();
  expect(range).toHaveTextContent(/^2026-11-10 12:35:00 ～ 13:35:00$/);
  expect(range).toHaveAttribute('title','2026-11-10 12:35:00 ～ 2026-11-10 13:35:00（UTC+8）');
  expect(within(screen.getByTestId('fish-new')).queryByText('ICNTUSDT')).toBeNull();

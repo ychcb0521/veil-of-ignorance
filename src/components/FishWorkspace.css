@@ -1,0 +1,286 @@
+.fish-workspace, .fish-launch, .fish-popover, .fish-condition-dialog, .fish-condition-settings {
+  --primary: 173 79% 37%;
+  --primary-foreground: 215 40% 7%;
+  --ring: 173 65% 46%;
+  --accent-ink: 170 61% 65%;
+  --accent-wash: 172 45% 16%;
+  --surface: 220 17% 12%;
+  --quiet: 219 16% 16%;
+  --line: 219 13% 23%;
+  --subtle: 217 17% 72%;
+  --ink: 216 26% 94%;
+}
+/* Menus and dialogs are portalled outside the scrolling panel. */
+.fish-popover, .fish-condition-dialog {
+  border-color: hsl(var(--line));
+  border-radius: 12px;
+  box-shadow: 0 12px 36px hsl(218 40% 8% / .14), 0 2px 6px hsl(218 40% 8% / .04);
+}
+.fish-launch[aria-expanded=true] {
+  background: hsl(var(--accent-wash));
+  color: hsl(var(--accent-ink));
+  border-color: hsl(var(--accent-ink) / .22);
+}
+.fish-workspace {
+  --pad: 18px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 12px;
+  container: fish / inline-size;
+  padding-bottom: 20px;
+  color: hsl(var(--ink));
+  font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  isolation: isolate;
+}
+
+.light :is(.fish-workspace, .fish-launch, .fish-popover, .fish-condition-dialog, .fish-condition-settings) {
+  --primary: 174 79% 25%;
+  --primary-foreground: 0 0% 100%;
+  --ring: 174 78% 30%;
+  --accent-ink: 174 83% 23%;
+  --accent-wash: 169 45% 94%;
+  --surface: 0 0% 100%;
+  --quiet: 216 33% 97%;
+  --line: 215 23% 89%;
+  --subtle: 216 16% 39%;
+  --ink: 215 37% 17%;
+}
+.fish-workspace > *, .fish-stages__parts > * { min-width: 0; grid-column: 1/-1; }
+.fish-stages__parts { display: grid; gap: 12px; }
+.fish-workspace :is(.fish-stage, .fish-secondary) {
+  border: 1px solid hsl(var(--line));
+  border-radius: 14px;
+  background: hsl(var(--surface));
+  box-shadow: 0 2px 4px hsl(220 45% 12% / .025);
+}
+.fish-workspace .fish-secondary { padding: 11px var(--pad); }
+@container fish (min-width: 640px) {
+  .fish-workspace:has(> .fish-research):not(:has(> .fish-secondary button[aria-expanded="true"])) > .fish-secondary { grid-column: span 1; }
+}
+
+.fish-toolbar { border-radius: 14px; background: hsl(var(--surface)); }
+.fish-toolbar__main, .fish-heading, .fish-controls:not([hidden]), .fish-period, .fish-actions,
+.fish-run-summary, .fish-run-status, .fish-run-details summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 8px;
+}
+.fish-toolbar__main { gap: 10px 16px; padding: 14px var(--pad); }
+.fish-heading { gap: 2px; }
+.fish-workspace :is(.fish-heading > button, .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) {
+  height: 34px;
+  font-size: 15px;
+  font-weight: 650;
+  color: hsl(var(--ink));
+  gap: 9px;
+  margin-left: 0;
+  padding-left: 0;
+}
+.fish-workspace :is(.fish-heading > button, .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) > svg:first-child {
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border-radius: 10px;
+  stroke-width: 1.9;
+  color: hsl(var(--accent-ink));
+  background: hsl(var(--accent-wash));
+}
+.fish-workspace .fish-secondary :is(h3 > button,[aria-controls="fish-old-panel"]) > svg:first-child {
+  color: hsl(var(--subtle));
+  background: hsl(var(--quiet));
+}
+.fish-workspace :is(.fish-heading, .fish-library__header, .fish-module-heading, .fish-secondary) button[aria-label$="说明"],
+.fish-workspace .fish-library__header button[aria-label^="关于"] {
+  color: hsl(var(--subtle) / .76);
+}
+.fish-next, .fish-run-summary { color: hsl(var(--subtle)); font-size: 12px; }
+.fish-next, .fish-stage-status {
+  background: hsl(var(--quiet));
+  border-radius: 7px;
+  line-height: 24px;
+  padding-inline: 8px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fish-workspace :is(.fish-heading,.fish-module-heading,.fish-library__header,.fish-secondary > div:first-child):not(:hover):not(:focus-within)
+    :is(button[aria-label$="说明"],button[aria-label^="关于"]):not([aria-expanded="true"]) { opacity: 0; }
+}
+.fish-controls { margin-left: auto; }
+.fish-period { gap: 6px; }
+.fish-workspace :is(.fish-time, .fish-lookback) {
+  height: 34px;
+  font-size: 12px;
+  border: 1px solid transparent;
+  background: hsl(var(--quiet));
+  border-radius: 8px;
+  color: hsl(var(--subtle));
+}
+.fish-workspace :is(.fish-time, .fish-lookback):focus-within { border-color: hsl(var(--ring)); }
+.fish-time input::placeholder { color: hsl(var(--subtle)); }
+.fish-time input { width: 9rem; color: hsl(var(--ink)); font-size: 12px; }
+.fish-time span { font-size: 10px; color: hsl(var(--subtle) / .78); }
+.fish-lookback input { font-weight: 600; }
+.fish-workspace .fish-action {
+  flex-shrink: 0;
+  justify-content: center;
+  height: 34px;
+  width: auto;
+  font-size: 12px;
+  font-weight: 550;
+  padding-inline: 13px;
+  gap: 6px;
+  border: 1px solid hsl(var(--line));
+  border-radius: 8px;
+  color: hsl(var(--ink));
+  background: hsl(var(--surface));
+}
+.fish-workspace .fish-action:hover:not(:disabled), .fish-workspace .fish-action[aria-expanded=true] {
+  background: hsl(var(--quiet));
+  border-color: hsl(var(--subtle) / .45);
+}
+.fish-workspace .fish-action.fish-start,
+.fish-workspace .fish-action.fish-start:hover:not(:disabled) {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  border-color: transparent;
+  padding-inline: 17px;
+}
+.fish-workspace .fish-start:hover:not(:disabled) { filter: brightness(1.1); }
+.fish-run-line { margin-inline: var(--pad); }
+.fish-workspace summary:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+#fish-catching-content > :not(.fish-library) { margin: 0 var(--pad) 12px; }
+.fish-workspace .fish-capture-settings {
+  width: auto;
+  max-width: none;
+  border-color: hsl(var(--line));
+  background: hsl(var(--quiet));
+  box-shadow: none;
+}
+.fish-workspace .fish-capture-settings__header { padding: 10px 14px; }
+.fish-workspace .fish-capture-settings__surface { border-color: hsl(var(--line)); }
+.fish-workspace .fish-capture-settings__channel { font-size: 13px; }
+.fish-workspace .fish-library__header { flex-wrap: wrap; gap: 4px 10px; }
+.fish-workspace :is(#fish-catching-content,.fish-processing__body) > .fish-library,
+.fish-workspace .fish-positions {
+  padding: 9px var(--pad);
+  border-top: 1px solid hsl(var(--line) / .8);
+}
+.fish-workspace :is(.fish-positions h5, .fish-library__header) button[aria-controls] {
+  font-size: 13px;
+  color: hsl(var(--ink));
+  gap: 8px;
+}
+.fish-workspace .fish-library__header button[aria-controls] > span.font-mono {
+  border-radius: 6px;
+  min-width: 24px;
+  font-size: 11px;
+  line-height: 19px;
+}
+.fish-run-status { gap: 6px 10px; }
+.fish-run-status[data-state=complete] > span:first-child { color: hsl(var(--accent-ink)); }
+.fish-run-status[data-state=complete] > span:first-child > span { background: currentColor; }
+.fish-run-status[data-state=aborted] > span:first-child { color: hsl(var(--destructive)); }
+.fish-run-details summary { cursor: pointer; list-style: none; gap: 4px; padding: 4px; border-radius: 6px; }
+.fish-run-details summary::-webkit-details-marker { display: none; }
+.fish-run-details summary:hover { background: hsl(var(--quiet)); }
+.fish-run-details[open] summary svg { transform: rotate(180deg); }
+.fish-run-details[open] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fish-run-times { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; }
+
+.fish-processing > section { padding: 14px var(--pad) 0; gap: 0 12px; }
+.fish-processing .fish-module-heading { width: auto; height: 34px; margin-bottom: 14px; }
+.fish-processing .fish-module-tools { gap: 8px; margin-bottom: 14px; min-height: 34px; }
+.fish-processing .fish-module-tools > .fish-stage-status,
+.fish-processing .fish-module-tools > span[role=status] {
+  order: -1;
+  margin-right: auto;
+  font-size: 12px;
+}
+.fish-processing .fish-stage-status {
+  height: auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex-shrink: 1;
+  color: hsl(var(--subtle));
+}
+.fish-processing .fish-stage-status > svg { flex-shrink: 0; }
+.fish-processing .fish-module-tools > div:empty { display: none; }
+.fish-processing .fish-module-tools > div:not(:empty) { flex-basis: 100%; margin-left: 0; }
+.fish-processing .fish-processing__body { margin-inline: calc(-1 * var(--pad)); }
+.fish-positions__rows[data-empty] { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.fish-workspace .fish-positions__rows { color: hsl(var(--subtle)); }
+.fish-workspace .fish-positions__rows[data-empty] { border: none; padding: 0; background: transparent; font-size: 12px; }
+.fish-workspace .fish-positions__rows[data-empty] > p { order: -1; margin: 0 auto 0 0; }
+.fish-positions__rows[data-empty] button { color: hsl(var(--accent-ink)); }
+.fish-workspace .fish-positions:has(.fish-positions__rows[data-empty]) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 20px; }
+.fish-positions:has(.fish-positions__rows[data-empty]) > div { flex: 1 1 26rem; min-width: 0; }
+.fish-workspace .fish-research [aria-label="鱼质量工作模块"] {
+  border: solid hsl(var(--line));
+  border-width: 1px 0;
+  padding: 0;
+  margin: 12px 0;
+}
+.fish-workspace .fish-research [data-module-level=module] { padding-block: 9px; }
+.fish-workspace .fish-library__filters :is(input,select) { font-size: 12px; height: 32px; }
+.fish-workspace .fish-library__filters { gap: 8px; }
+.fish-workspace .fish-library__filters > label { background: hsl(var(--quiet)); border-radius: 7px; }
+.fish-workspace .fish-library__filters > label input { background: transparent; }
+.fish-workspace .fish-positions__rows > :is([role=alert],[role=status]) { font-size: 12px; }
+.fish-workspace .fish-positions__rows > [role=alert] { font-weight: 550; }
+.fish-workspace .fish-pause[data-paused=true] { background: hsl(var(--accent-wash)); color: hsl(var(--accent-ink)); }
+#fish-algorithms-content fieldset { padding-block: 9px; }
+#fish-algorithms-content fieldset > div:first-child > span:first-of-type { width: 9rem; }
+#fish-algorithms-content fieldset > div:first-child > span:nth-of-type(2) { width: 11rem; }
+#fish-algorithms-content fieldset > div:first-child { row-gap: 8px; }
+#fish-algorithms-content fieldset > div:nth-child(2) { margin-top: 7px; }
+.fish-workspace .fish-research .fish-module-heading button { font-size: 12px; }
+.fish-workspace .fish-research .fish-module-tools button { min-height: 28px; }
+@container fish (max-width: 960px) {
+  .fish-controls { flex: 1 1 100%; justify-content: space-between; }
+  .fish-next { margin-left: auto; }
+}
+@container fish (max-width: 690px) {
+  .fish-workspace :is(.fish-stage, .fish-secondary) { --pad: 12px; }
+  .fish-actions, .fish-period { flex: 1 1 100%; }
+  .fish-actions .fish-action { flex: 1; }
+  .fish-workspace .fish-time { flex: 1 1 160px; }
+  .fish-time input { width: 100%; }
+  .fish-lookback input { width: 4.25rem; padding: 0; }
+  .fish-lookback input::-webkit-inner-spin-button { appearance: none; }
+  .fish-workspace .fish-lookback { flex: 1 1 auto; justify-content: space-between; }
+  .fish-period { gap: 8px; }
+  .fish-workspace .fish-action { min-height: 38px; padding-inline: 9px; }
+  .fish-workspace :is(.fish-time, .fish-lookback) { height: 38px; }
+
+  .fish-run-summary { flex-basis: 100%; }
+  .fish-run-status { gap: 5px; }
+  .fish-run-details[open] { flex-basis: 100%; }
+  .fish-processing .fish-module-tools { justify-content: flex-end; }
+  .fish-positions__rows[data-empty] > div { gap: 4px; flex-wrap: wrap; font-size: 11px; }
+}
+
+
+@container fish (max-width: 530px) {
+  .fish-workspace .fish-capture-settings__body { padding: 4px 7px 8px; }
+  #fish-algorithms-content fieldset { padding: 9px 8px; }
+  #fish-algorithms-content fieldset > div:nth-child(2) { padding-left: 0; row-gap: 7px; }
+  #fish-algorithms-content fieldset > div:first-child > span:first-of-type { width: calc(100% - 72px); }
+  #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(2) { width: calc(100% - 32px); }
+  #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(3) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    order: 1;
+    width: 100%;
+    gap: 7px;
+  }
+  #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(3) > select { grid-column: span 2; width: 100%; }
+  #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(3) > label { min-width: 0; }
+  #fish-algorithms-content fieldset label > input[type=number] { min-width: 0; flex: 1; }
+  .fish-controls .fish-actions > button { padding-inline: 8px; }
+  .fish-workspace .fish-positions__rows[data-empty] > p { flex-basis: 100%; }
+}

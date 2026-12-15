@@ -45,14 +45,14 @@ export function FishQualityModule({ title, icon: Icon, summary, children, status
   const Heading = level==='module'?'h4':'h5';
   return <section aria-label={`${title}模块`} data-testid={testId} data-module-level={level} className="relative flex min-w-0 flex-wrap items-start gap-x-3 border-b border-border/40 py-1.5 last:border-b-0">
     {/* 顶层标题列补齐子模块的左缩进（ml-1.5 + border-l + pl-3 / sm:pl-4），让四行操作按钮对齐。 */}
-    <div className={`flex h-7 ${level==='submodule'?'w-28':'w-[calc(8.125rem+1px)] sm:w-[calc(8.375rem+1px)]'} shrink-0 items-center gap-0.5`}>
+    <div className={`fish-module-heading flex h-7 ${level==='submodule'?'w-28':'w-[calc(8.125rem+1px)] sm:w-[calc(8.375rem+1px)]'} shrink-0 items-center gap-0.5`}>
       <Heading className="min-w-0">
         <button type="button" aria-expanded={open} aria-controls={subsection ? contentId + ' ' + subsectionId : contentId} onClick={() => setOpen(!open)} className={level==='module'?fishSubHeading:submoduleHeading}><Icon aria-hidden className={`${level==='module'?'h-3.5 w-3.5':'h-3 w-3'} text-muted-foreground`}/><span data-testid={titleTestId}>{title}</span><ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open ? 'rotate-180' : ''}`}/></button>
       </Heading>
       <div className="flex min-w-0 items-center text-[10px] text-muted-foreground">{summary}</div>
     </div>
     <div id={contentId} hidden={!open} className="min-w-0 flex-1 basis-52">
-      <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-1.5 text-[11px]">{children}{status&&<div className="ml-1 inline-flex min-w-0 flex-wrap items-center gap-2 text-[10px] text-muted-foreground">{status}</div>}{trailing&&<div className="ml-auto inline-flex shrink-0 items-center">{trailing}</div>}</div>
+      <div className="fish-module-tools flex min-h-7 min-w-0 flex-wrap items-center gap-1.5 text-[11px]">{children}{status&&<div className="ml-1 inline-flex min-w-0 flex-wrap items-center gap-2 text-[10px] text-muted-foreground">{status}</div>}{trailing&&<div className="ml-auto inline-flex shrink-0 items-center">{trailing}</div>}</div>
       {progress}
     </div>
     {subsection && <div id={subsectionId} hidden={!open} className="min-w-0 basis-full">{subsection}</div>}

@@ -67,7 +67,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
   // 【用户要求】2026-12-07 默认按开仓时间排（新开的在上），点表头可改。
   const openChart = useContext(PositionChartOpenerContext);
   const [sort, setSort] = useState<PositionSort>({ key: 'openedAt', dir: 'desc' });
-  return <div className="w-full min-w-0 space-y-1 rounded-md border border-border/60 bg-card/60 p-1.5 text-left text-[10px]">
+  return <div data-empty={snapshot && !positions.length && !issue && !live.management?.issue && !selectionIssue || undefined} className="fish-positions__rows w-full min-w-0 space-y-1 rounded-md border border-border/60 bg-card/60 p-1.5 text-left text-[10px]">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
       <span>{snapshot ? '同步于 ' + formatUTC8(snapshot.observedAt) + '（北京）' : '北京时间'}</span>
       <button type="button" onClick={live.retryPositions}
@@ -286,7 +286,7 @@ export function FishUsdtPositions({follow,live,monitorTemplates}:{follow:Follow;
   const hasPosition=count>0;
   const [open, setOpen] = useState(true);
   const id = useId();
-  return <section aria-label="币安实盘持仓">
+  return <section className="fish-positions" aria-label="币安实盘持仓">
     <h5><button type="button" aria-controls={id} aria-expanded={open} onClick={()=>setOpen(value=>!value)} className={fishSubHeading}>
       <Wallet aria-hidden className="h-3.5 w-3.5 text-muted-foreground"/>币安实盘持仓{hasPosition&&<span className="rounded bg-muted px-1.5 font-mono text-[10px]" aria-label={count+' 笔实盘持仓'}>{count}</span>}<ChevronDown aria-hidden className={'h-3 w-3 text-muted-foreground/70 '+(open?'rotate-180':'')}/>
     </button></h5>

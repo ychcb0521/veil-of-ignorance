@@ -1160,7 +1160,7 @@ export function FishQuality({ state, mining, onJump, onRate,canJump,jumpingSigna
       {tableMaximized ? '还原' : '纵向最大化'}
     </button>}
   </>;
-  const body=<section ref={rootRef} className="min-w-0 border-t border-border/50 px-4 py-3" aria-labelledby={titleId} data-testid={archiveView?"quality-archive-board":"fish-quality"}>
+  const body=<section ref={rootRef} className={archiveView ? 'min-w-0 border-t border-border/50 px-4 py-3' : 'fish-secondary fish-research min-w-0 border-t border-border/50 px-4 py-3'} aria-labelledby={titleId} data-testid={archiveView?"quality-archive-board":"fish-quality"}>
     {!archiveKind&&<><div className="flex items-center justify-between gap-2">
       <div className="flex items-center gap-0.5"><h3><button id={titleId} type="button" className={fishSectionHeading} aria-expanded={open} aria-controls={contentId} onClick={() => setOpen(!open)}><Gauge aria-hidden className="h-3 w-3 text-muted-foreground"/><span>{archiveView?'归档运行结果':'鱼质量'}</span>{archiveView&&<FishCount n={countSignals(allRows)}/>}<ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open ? 'rotate-180' : ''}`}/></button></h3>
         <button type="button" aria-label="鱼质量说明" title="鱼质量说明" className={fishInfoTrigger} onClick={() => setManualOpen(true)}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button>

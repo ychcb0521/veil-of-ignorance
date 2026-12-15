@@ -209,8 +209,8 @@ export const FishLibrary = memo(function FishLibrary(p: Props) {
       </div>
     </div>
   );
-  return <div className={'min-w-0'} data-testid={testId}>
-    <div className="group/library-header flex items-center justify-between gap-2">
+  return <div className="fish-library min-w-0" data-testid={testId}>
+    <div className="fish-library__header group/library-header flex items-center justify-between gap-2">
     <span className="flex items-center gap-0.5">
     <button type="button" aria-expanded={open} aria-controls={`${testId}-panel`} onClick={() => setOpen(o => !o)} className={isSection ? fishSectionHeading : fishSubHeading}>
       {p.title === '新鱼' || p.showScreeningTime ? <Sparkles aria-hidden className="h-3 w-3 text-primary/80" /> : <Database aria-hidden className="h-3 w-3 text-muted-foreground" />}<span>{title}</span>
@@ -222,7 +222,7 @@ export const FishLibrary = memo(function FishLibrary(p: Props) {
     {p.headerAction}
     </div>
     {open && <div id={`${testId}-panel`} data-testid={`${testId}-panel`} className="mt-2">
-      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+      <div className="fish-library__filters mb-2 flex flex-wrap items-center gap-1.5">
         <span className="relative shrink-0"><select aria-label={`${title}的月份`} title="按月份定位信号（选中某个月会自动按时间旧→新排列）" className={`${filterCls} font-mono`} value={month} onChange={e => { setMonth(e.target.value); if (e.target.value) { setSortKey('time'); setSortDir('asc'); } }}>
           <option value="">全部月份（{displaySignals.length}）</option>
           {months.map(([key, count]) => <option key={key} value={key}>{key}（{count}）</option>)}

@@ -23,7 +23,6 @@ import { FishQualityMonitorSettingsView } from './FishQualityMonitorSettingsView
 import { SettingsImageButton } from './SettingsImageExport';
 import { FishPreEntrySettings } from './FishPreEntrySettings';
 import { FishQualityInfo, FishQualityModule, qualityPauseAction, qualityPrimaryAction, qualityRowItem, qualitySettingsAction } from './FishQualityModule';
-import { fishRail } from './FishSection';
 import { Popover, PopoverTrigger } from './ui/popover';
 import { Dialog } from './ui/dialog';
 import { Switch } from './ui/switch';
@@ -186,7 +185,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
     ? follow.handoff && !follow.handoff.authorized ? '未取得交易许可' : follow.paused ? '开仓已暂停' : verifiedExecutor ? '已连接' : '待更新'
     : follow?.manuallyDisconnected ? '已手动断开' : follow?.issue ? '后台重连中' : '连接中';
   const screeningIssue = pending > 0 && !automatic?.paused && state.preEntry?.automaticError;
-  return <FishQualityModule title="消化吸收" icon={Zap} testId="quality-instant-controls" defaultOpen subsection={<div className={fishRail + ' mt-2 space-y-1'}>
+  return <FishQualityModule title="消化吸收" icon={Zap} testId="quality-instant-controls" defaultOpen subsection={<div className="fish-processing__body">
     {children}{follow && <FishUsdtPositions key={follow.owner} follow={follow} live={live}
       monitorTemplates={activeQualityPlanTemplates({ planTemplates: mergeQualityPlanTemplates(state.study.planTemplates, state.templateCatalog) })}/>}
   </div>}
@@ -228,13 +227,13 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       {automatic.storageIssue && <span role="alert" className="text-destructive">本机队列暂未保存，正在重试，请保留页面</span>}
       </>}
     </>}>
-    <button type="button" className={automatic?.paused ? qualityPrimaryAction : qualityPauseAction} disabled={!automatic}
+    <button type="button" data-paused={automatic?.paused} className={'fish-action fish-pause ' + (automatic?.paused ? qualityPrimaryAction : qualityPauseAction)} disabled={!automatic}
       onClick={() => automatic?.setAutoPaused(!automatic.paused)}>
       {automatic?.paused ? <><Play className="h-3 w-3"/>{direct ? '继续处理' : '继续筛选'}</> : <><Pause className="h-3 w-3"/>{direct ? '暂停处理' : '暂停筛选'}</>}
     </button>
     <Popover open={settingsView === 'menu' || settingsView === 'live' || settingsView === 'missed'} onOpenChange={open => open ? setSettingsView('menu') : closeSettings()}>
       <PopoverTrigger asChild>
-        <button ref={settingsTrigger} type="button" aria-label="消化吸收条件设置" className={qualitySettingsAction}>
+        <button ref={settingsTrigger} type="button" aria-label="消化吸收条件设置" className={'fish-action fish-conditions ' + qualitySettingsAction}>
           <Settings2 aria-hidden className="h-3 w-3"/>条件设置
         </button>
       </PopoverTrigger>
@@ -367,7 +366,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       ? <span role="status" className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
         <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current"/><span>持仓中{following ? '（跟随中）' : ''}</span>
       </span>
-      : <span role="status" className={`${qualityRowItem} shrink-0 whitespace-nowrap`}>
+      : <span role="status" className={`fish-stage-status ${qualityRowItem} shrink-0 whitespace-nowrap`}>
         <StageIcon aria-hidden className="h-3 w-3"/><span>{stage}</span>
       </span>)}
   </FishQualityModule>;

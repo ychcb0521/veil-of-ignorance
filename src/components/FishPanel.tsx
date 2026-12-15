@@ -31,8 +31,8 @@ import {readFishPreference,saveFishPreference,withFishDefaultThreshold,type Fish
 import { fishRuleText } from '@/lib/fishRule';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUDITED_EXCHANGES, EXCHANGE_NAMES, type FishExchange } from '@/lib/fish/exchanges';
-import { Activity, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
-import { fishInfoTrigger, fishRail, fishSectionHeading, fishSubHeading } from './FishSection';
+import { Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
+import { fishInfoTrigger, fishSectionHeading, fishSubHeading } from './FishSection';
 import { FishQualityInfo } from './FishQualityModule';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { signalChartSymbol, type TradeSignal } from '@/lib/signalLibrary';
@@ -51,6 +51,7 @@ import { CaptureFlowFields } from './CaptureFlowFields';
 import { captureFlowFields, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
 import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
 import './FishCaptureSettings.css';
+import './FishWorkspace.css';
 import { FishCaptureExclusions, useCaptureExclusionState, readSubmittedExclusions, rememberSubmittedExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
 import { readCaptureExclusions, validateCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
 import { FishCaptureTemplates } from './FishCaptureTemplates';
@@ -524,13 +525,13 @@ export function FishPanel(p: FishPanelProps) {
     if (getUserPrefix() === owner) toast.success('捕捞模板已载入');
   };
 
-  // 【用户要求】2026-10-19「渔界面内的内容可以上下滑动，要切换自如」：面板自己限高、内部滚动；顶栏（时间 / 捕捞 / 状态）滚动时贴顶。
-  // 【用户要求】2026-10-20「渔的界面要完全按照最高级别的审美标准来设计，既简洁又美观又具备功能性」：
-  // 顶栏一行操作（时间 · 主按钮 · 淡色工具），下面一行状态，底边一根细线兼作进度条；算法是一张对齐的表，合并方式用分段按钮。
-  return <section className={`mt-2 ${p.fillHeight?'min-h-0 flex-1':'max-h-[65dvh]'} min-w-0 overflow-y-auto overscroll-y-contain rounded-xl border border-border/60 bg-background`} aria-label="渔" data-testid="fish-panel">
-    <section aria-labelledby="fish-catching-title" data-testid="fish-catching">
-      <div className="flex items-center px-4 pb-1 pt-3">
-        <div className="flex items-center gap-0.5 pr-1.5"><button id="fish-catching-title" type="button" aria-expanded={open.catching} aria-controls="fish-catching-content" onClick={()=>setOpen({catching:!open.catching})} className={fishSectionHeading}><Play aria-hidden className="h-3 w-3 text-muted-foreground"/><span>捕捞</span><ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open.catching?'rotate-180':''}`}/></button><Popover><PopoverTrigger asChild><button type="button" aria-label="捕捞说明" title="捕捞说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto space-y-2.5 p-3.5 text-[11px] leading-relaxed" aria-label="捕捞说明">
+  return <section className={`fish-workspace mt-2 ${p.fillHeight?'min-h-0 flex-1':'max-h-[65dvh]'} min-w-0 overflow-y-auto overscroll-y-contain`} aria-label="渔" data-testid="fish-panel">
+    <section className="fish-stages" aria-labelledby="fish-catching-title" data-testid="fish-catching">
+    <div className="fish-stages__parts" data-testid="fish-catching-parts">
+    <section aria-label="捕捞进程" className="fish-stage fish-capture">
+      <header className="fish-toolbar sticky top-0 z-10" data-testid="fish-toolbar">
+        <div className="fish-toolbar__main">
+        <div className="fish-heading"><button id="fish-catching-title" type="button" aria-expanded={open.catching} aria-controls={p.quality?.preEntry ? 'fish-catching-content fish-processing' : 'fish-catching-content'} onClick={()=>setOpen({catching:!open.catching})} className={fishSectionHeading}><Radar aria-hidden/><span>捕捞</span><ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open.catching?'rotate-180':''}`}/></button><Popover><PopoverTrigger asChild><button type="button" aria-label="捕捞说明" title="捕捞说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto space-y-2.5 p-3.5 text-[11px] leading-relaxed" aria-label="捕捞说明">
         <p><a href="/guide#fish-catching" target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">阅读完整说明 · 3.3.2 捕捞</a></p>
         {/* 【用户要求】2026-10-21「渔的使用说明点开之后，内容要改成目的、流程（以及伴随的功能介绍）。要精简、只呈现核心要义」 */}
         <section className="space-y-1"><h4 className="text-[11.5px] font-semibold text-foreground">目的</h4>
@@ -548,65 +549,42 @@ export function FishPanel(p: FishPanelProps) {
       {suggestion&&<><p className="whitespace-pre-wrap break-words">{fishSuggestionTitle(suggestion)}</p>{([['信号',suggestion.samples],['随机',suggestion.random]] as const).map(([label,stats])=>stats.failures.length>0&&<details key={label}><summary className="w-fit cursor-pointer">{label}跳过原因（前{stats.failures.length}项）</summary>{stats.failures.map((row,i)=><p key={i} className="break-words">{row.symbol} · {formatUTC8(row.timeMs)} · {row.reason}</p>)}</details>)}</>}
     </div>}
 </PopoverContent></Popover></div>
-      </div>
-      <div id="fish-catching-content" hidden={!open.catching} className="px-4 pb-4">
-    <div className={`${fishRail} space-y-3`} data-testid="fish-catching-parts">
-    <section aria-labelledby="fish-capture-progress-title" className="min-w-0 space-y-2">
-      <header className="sticky top-0 z-10 min-w-0 bg-background" data-testid="fish-toolbar">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 pb-2 pt-1 text-[11px]">
-        <h3 id="fish-capture-progress-title" className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap font-medium text-foreground/80">
-          <Activity aria-hidden className="h-3 w-3 text-muted-foreground"/>捕捞进程
-        </h3>
-
-        <label className="flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-muted/50 px-2 transition-colors focus-within:border-ring/60 focus-within:bg-background hover:bg-muted" title={p.auto?.mode==='auto'?'自动捕捞始终按当前时间；这里的时间只用于手动点「开始捕捞」':'格式 YYYY-MM-DD HH:mm:ss（UTC+8）；留空 = 币安服务器当前时间'}>
-          <Clock3 aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground/60"/>
-          <input aria-label="捕捞时间（UTC+8）" autoComplete="off" spellCheck={false} placeholder="留空 = 现在" className="w-[9.5rem] min-w-0 bg-transparent pt-0.5 font-mono tabular-nums text-foreground outline-none placeholder:text-muted-foreground/50 disabled:opacity-60" value={p.inputs.time} disabled={running} onChange={e=>{setError('');p.onInputsChange({...p.inputs,time:e.target.value});}}/>
-          <span className="shrink-0 text-[9px] text-muted-foreground/60">UTC+8</span>
-        </label>
-        <div className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-muted/50 px-2 text-muted-foreground" title="只收录起点在所选时长内、截止时仍满足条件的信号。自动捕捞默认随频率；手动修改后按回车或离开输入框保存。">扫描过去
-          <input aria-label={units === 60 ? '扫描覆盖时间（分钟）' : '扫描覆盖时间（小时）'} type="number" min="0" max={8784 * units} step="any"
-            value={lookbackDraft?.value ?? String(lookbackHours * units)}
-            onChange={event => setLookbackDraft({ value: event.target.value, units })}
-            onBlur={applyLookback} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
-            className="h-6 w-12 rounded bg-transparent px-1 text-center font-mono tabular-nums text-foreground outline-none focus:bg-background disabled:opacity-40"/>
-          <select aria-label="扫描覆盖时间单位" className="rounded bg-transparent text-muted-foreground hover:text-foreground" value={units}
-            onChange={event => setPreferredUnits(Number(event.target.value))}>
-            <option value={60}>分钟</option><option value={1}>小时</option>
-          </select>
+        {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="fish-next" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':!scanning&&p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'到点了，等当前任务结束':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,19)}`:'即将开始'}</span>}
+        <div className="fish-controls" hidden={!open.catching}>
+          <div className="fish-period">
+            <label className="fish-time flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-muted/50 px-2 transition-colors focus-within:border-ring/60 focus-within:bg-background hover:bg-muted" title={p.auto?.mode==='auto'?'自动捕捞始终按当前时间；这里的时间只用于手动点「开始捕捞」':'格式 YYYY-MM-DD HH:mm:ss（UTC+8）；留空 = 币安服务器当前时间'}>
+              <Clock3 aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground/60"/>
+              <input aria-label="捕捞时间（UTC+8）" autoComplete="off" spellCheck={false} placeholder="留空 = 现在" className="w-[9.5rem] min-w-0 bg-transparent pt-0.5 font-mono tabular-nums text-foreground outline-none placeholder:text-muted-foreground/50 disabled:opacity-60" value={p.inputs.time} disabled={running} onChange={e=>{setError('');p.onInputsChange({...p.inputs,time:e.target.value});}}/>
+              <span className="shrink-0 text-[9px] text-muted-foreground/60">UTC+8</span>
+            </label>
+            <div className="fish-lookback inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-muted/50 px-2 text-muted-foreground" title="只收录起点在所选时长内、截止时仍满足条件的信号。自动捕捞默认随频率；手动修改后按回车或离开输入框保存。">扫描过去
+              <input aria-label={units === 60 ? '扫描覆盖时间（分钟）' : '扫描覆盖时间（小时）'} type="number" min="0" max={8784 * units} step="any"
+                value={lookbackDraft?.value ?? String(lookbackHours * units)}
+                onChange={event => setLookbackDraft({ value: event.target.value, units })}
+                onBlur={applyLookback} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+                className="h-6 w-12 rounded bg-transparent px-1 text-center font-mono tabular-nums text-foreground outline-none focus:bg-background disabled:opacity-40"/>
+              <select aria-label="扫描覆盖时间单位" className="rounded bg-transparent text-muted-foreground hover:text-foreground" value={units}
+                onChange={event => setPreferredUnits(Number(event.target.value))}>
+                <option value={60}>分钟</option><option value={1}>小时</option>
+              </select>
+            </div>
+          </div>
+          <div className="fish-actions">
+            <button type="button" aria-expanded={open.settings} aria-controls="fish-capture-settings"
+              onClick={() => { setOpen({ settings: !open.settings }); }}
+              className="fish-action inline-flex items-center transition-colors">
+              <Settings aria-hidden className="h-3.5 w-3.5"/>捕捞设置
+              <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${open.settings ? 'rotate-180' : ''}`}/>
+            </button>
+            {running
+              ?<button type="button" disabled={!scanning&&!suggesting} className="fish-action inline-flex items-center transition-colors disabled:opacity-40" onClick={()=>suggesting?suggestionController.current?.abort():p.onCancel()}><Square aria-hidden className="h-2.5 w-2.5 fill-current"/>取消</button>
+              :<button type="button" className="fish-action fish-start inline-flex items-center transition-colors disabled:opacity-40" disabled={!captureDevice.enabled||running||!!multiple.error&&!(p.onRecombine&&multiple.error==='请启用至少一个算法')} onClick={()=>void start()}><Play aria-hidden className="h-2.5 w-2.5 fill-current"/>开始捕捞</button>}
+          </div>
         </div>
-        {running
-          ?<button type="button" disabled={!scanning&&!suggesting} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border/70 bg-background px-3 font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-40" onClick={()=>suggesting?suggestionController.current?.abort():p.onCancel()}><Square aria-hidden className="h-2.5 w-2.5 fill-current"/>取消</button>
-          :<button type="button" className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:opacity-40 disabled:shadow-none" disabled={!captureDevice.enabled||running||!!multiple.error&&!(p.onRecombine&&multiple.error==='请启用至少一个算法')} onClick={()=>void start()}><Play aria-hidden className="h-2.5 w-2.5 fill-current"/>开始捕捞</button>}
-        <button type="button" aria-expanded={open.settings} aria-controls="fish-capture-settings"
-          onClick={() => { setOpen({ settings: !open.settings }); }}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border/60 px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:border-primary/45 aria-expanded:bg-primary/10 aria-expanded:text-foreground">
-          <Settings aria-hidden className="h-3.5 w-3.5"/>捕捞设置
-          <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${open.settings ? 'rotate-180' : ''}`}/>
-        </button>
-        {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="text-[10.5px] text-muted-foreground" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':!scanning&&p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'到点了，等当前任务结束':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,19)}`:'即将开始'}</span>}
-        {x && <div className="inline-flex shrink-0 items-center gap-1.5">
-          <p role="status" aria-live="polite" className="inline-flex items-center gap-1.5 whitespace-nowrap" data-testid="fish-status" title={[
-            ...(x.lookbackHours !== undefined ? [`本轮覆盖过去 ${coverageText(x.lookbackHours)}${x.counts.outside ? `，${x.counts.outside} 个起点超出范围` : ''}`] : []),
-            ...(lookbackHours !== x.lookbackHours ? [`覆盖时间改为过去 ${coverageText(lookbackHours)}，下一轮生效`] : []),
-            ...(x.algorithmHits?.map((n, i) => `算法 ${enabledCardNumbers[i] ?? i+1} 命中 ${n}`) ?? []),
-          ].join('\n') || undefined}>
-            <span className="inline-flex items-center gap-1.5"><span aria-hidden className={`h-1.5 w-1.5 rounded-full ${scanning?'animate-pulse bg-primary':x.status==='complete'?'bg-primary/60':x.status==='aborted'?'bg-destructive':'bg-muted-foreground/50'}`}/>{scanning && x.cooldownUntil && x.cooldownUntil > Date.now() ? `币安限频 · ${formatUTC8(x.cooldownUntil).slice(11,19)} 后继续本轮` : STATUS[x.status]}</span>
-            <span aria-hidden className="text-muted-foreground/40">·</span>
-            <span className="text-muted-foreground">命中 <span className="font-mono font-semibold tabular-nums text-primary">{x.counts.hit}</span></span>
-            <span aria-hidden className="text-muted-foreground/40">·</span>
-            <span className="font-mono tabular-nums text-muted-foreground">{x.done} / {x.total}</span>
-            {x.elapsedMs != null && <span>耗时 {(x.elapsedMs/1000).toFixed(1)} 秒</span>}
-          </p>
-          {!!(x.wickSkipped || x.thin) && <FishWickDetails progress={x} onJump={p.onJumpQuality} jumpingSignalId={p.jumpingSignalId}/>}
-        </div>}
-        {scanWindow && <p className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1 font-mono text-[10.5px] tabular-nums text-muted-foreground"
-          data-testid="fish-scan-window" title={`${scanWindow.start} ～ ${scanWindow.end}（UTC+8）`}>
-          <span>{scanWindow.start}</span><span>{' ～ '}</span>
-          <span>{scanWindow.start.slice(0,10) === scanWindow.end.slice(0,10) ? scanWindow.end.slice(11) : scanWindow.end}</span>
-        </p>}
-      </div>
-      <div className="relative h-px bg-border/60">{scanning && x && x.total > 0 && <span role="progressbar" aria-label="捕捞进度" aria-valuemin={0} aria-valuemax={x.total} aria-valuenow={Math.min(x.done, x.total)} className="absolute bottom-0 left-0 h-[2px] rounded-r-full bg-primary transition-[width] duration-300" style={{ width: `${Math.min(100, (x.done / x.total) * 100)}%` }} />}</div>
+        </div>
+      <div className="fish-run-line relative">{scanning && x && x.total > 0 && <span role="progressbar" aria-label="捕捞进度" aria-valuemin={0} aria-valuemax={x.total} aria-valuenow={Math.min(x.done, x.total)} className="absolute bottom-0 left-0 h-[2px] rounded-r-full bg-primary transition-[width] duration-300" style={{ width: `${Math.min(100, (x.done / x.total) * 100)}%` }} />}</div>
       </header>
+      <div id="fish-catching-content" hidden={!open.catching}>
     <section id="fish-capture-settings" aria-label="捕捞设置" hidden={!open.settings}
       className="fish-capture-settings">
       <fieldset disabled={savingParameters} className="min-w-0">
@@ -762,14 +740,38 @@ export function FishPanel(p: FishPanelProps) {
     {x?.error && <p className="text-[11px] text-destructive">{x.error}</p>}
     {p.auto?.error && <p className="text-[11px] text-destructive/80" data-testid="fish-auto-error">{p.auto.error}</p>}
     {x?.notice && <p className="break-words text-[10.5px] text-muted-foreground" data-testid="fish-notice">{x.notice}</p>}
-    <div className={fishRail}>
-      {/* 【用户要求】2026-10-19 新鱼 = 最近一次捕捞捕到的；点开始捕捞时上一轮的新鱼归入「鱼舱」 */}
       <FishLibrary key={owner+'new'} rememberViewKey={owner+'new'} level="sub" title="新鱼" testId="fish-new" signals={visibleFresh} defaultOpen={FISH_PANEL_DEFAULTS.secondary && visibleFresh.length > 0} info={<p>最近一次捕捞捕到、尚未进入「筛选鱼」的鱼。进入筛选鱼后从这里移出；下次开始捕捞时，原始捕捞记录归入鱼舱。</p>} emptyText={scanning ? '捕捞中，捕到的会出现在这里。' : '还没有新鱼。'}
+        headerAction={x && <div className="fish-run-summary">
+          <p role="status" aria-live="polite" className="fish-run-status" data-state={x.status} data-testid="fish-status" title={[
+            ...(x.lookbackHours !== undefined ? [`本轮覆盖过去 ${coverageText(x.lookbackHours)}${x.counts.outside ? `，${x.counts.outside} 个起点超出范围` : ''}`] : []),
+            ...(lookbackHours !== x.lookbackHours ? [`覆盖时间改为过去 ${coverageText(lookbackHours)}，下一轮生效`] : []),
+            ...(x.algorithmHits?.map((n, i) => `算法 ${enabledCardNumbers[i] ?? i+1} 命中 ${n}`) ?? []),
+          ].join('\n') || undefined}>
+            <span className="inline-flex items-center gap-1.5"><span aria-hidden className={`h-1.5 w-1.5 rounded-full ${scanning?'animate-pulse bg-primary':x.status==='complete'?'bg-primary/60':x.status==='aborted'?'bg-destructive':'bg-muted-foreground/50'}`}/>{scanning && x.cooldownUntil && x.cooldownUntil > Date.now() ? `币安限频 · ${formatUTC8(x.cooldownUntil).slice(11,19)} 后继续本轮` : STATUS[x.status]}</span>
+            <span aria-hidden className="text-muted-foreground/40">·</span>
+            <span className="text-muted-foreground">命中 <span className="font-mono font-semibold tabular-nums text-primary">{x.counts.hit}</span></span>
+            <span aria-hidden className="text-muted-foreground/40">·</span>
+            <span className="font-mono tabular-nums text-muted-foreground">{x.done} / {x.total}</span>
+          </p>
+          {!!(x.wickSkipped || x.thin) && <FishWickDetails progress={x} onJump={p.onJumpQuality} jumpingSignalId={p.jumpingSignalId}/>}
+          {scanWindow && <details className="fish-run-details">
+            <summary>本轮详情<ChevronDown aria-hidden className="size-3"/></summary>
+            <div className="fish-run-times">
+              <p className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1 font-mono tabular-nums"
+                data-testid="fish-scan-window" title={`${scanWindow.start} ～ ${scanWindow.end}（UTC+8）`}>
+                <span>{scanWindow.start}</span><span>{' ～ '}</span>
+                <span>{scanWindow.start.slice(0,10) === scanWindow.end.slice(0,10) ? scanWindow.end.slice(11) : scanWindow.end}</span>
+              </p>
+              {x.elapsedMs != null && <span>耗时 {(x.elapsedMs/1000).toFixed(1)} 秒</span>}
+            </div>
+          </details>}
+          {!scanWindow && x.elapsedMs != null && <span>耗时 {(x.elapsedMs/1000).toFixed(1)} 秒</span>}
+        </div>}
         tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex} jumpingSignalId={p.jumpingSignalId} onJump={p.onJump} onDelete={p.onDelete} onRate={p.onRate} />
-    </div>
+      </div>
     </section>
     {p.quality?.preEntry && <ModuleErrorBoundary key={p.quality.account} label="消化吸收" backgroundTasks>
-      <section className="min-w-0 border-t border-border/50 pt-2" aria-label="消化吸收区域">
+      <section id="fish-processing" hidden={!open.catching} className="fish-stage fish-processing" aria-label="消化吸收区域">
         <FishInstantTrading state={p.quality} capturing={scanning}>
           <FishScreened state={p.quality} library={p.quality.preEntry.library} ratings={p.quality.study.sourceRatings}
             onJump={jumpQuality} canJump={canJumpQuality} onRate={p.onRateQuality}
@@ -779,9 +781,8 @@ export function FishPanel(p: FishPanelProps) {
       </section>
     </ModuleErrorBoundary>}
     </div>
-      </div>
     </section>
-    <section className="min-w-0 border-t border-border/50 px-4 py-3" aria-label="鱼舱模块" data-testid="fish-cabin">
+    <section className="fish-secondary fish-cabin" aria-label="鱼舱模块" data-testid="fish-cabin">
     <FishLibrary key={owner+'old'} rememberViewKey={owner+'old'} title="鱼舱" testId="fish-old" signals={old} defaultOpen={open.cabin}
       headerAction={<FishCabinTransfer records={old} onImport={p.onImportCabin} onExport={()=>{try{downloadFishCabin(old);toast.success(`已导出 ${groupFishCabin(old.filter(signal => !signal.freshCatch)).length} 条鱼舱记录`);}catch(error){toast.error(error instanceof Error?error.message:'导出失败');}}}/>}
       info={<><p><a href="/guide#fish-cabin" target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">阅读完整说明 · 3.3.3 鱼舱</a></p><p>每次开始捕捞时，上一轮的新鱼归入鱼舱；不手动删除就一直保留。</p><p className="text-muted-foreground">标题右侧「⋯」里的「导出 Excel」下载全部鱼舱记录。「完整下载 JSON」保留可重新导入的原始记录。</p></>} emptyText="鱼舱还是空的。"
