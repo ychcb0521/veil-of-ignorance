@@ -2352,7 +2352,7 @@ const Index = () => {
 
   // Desktop layout
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-gray-50 dark:bg-[#0b0e11]">
+    <div className="trading-desktop h-screen flex flex-col overflow-hidden bg-gray-50 dark:bg-[#0b0e11]">
       {/* 【用户要求】非全屏（窗口变窄）时顶栏不能被截掉：三组放不下一行就折到下一行，而不是溢出窗口右边。 */}
       <header className="border-b border-gray-200 dark:border-[#2b3139] px-4 py-1.5 flex flex-wrap items-center justify-between shrink-0 bg-white dark:bg-[#1e2329] gap-x-2 gap-y-1 min-h-[36px]">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 min-w-0">
