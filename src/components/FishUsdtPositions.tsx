@@ -1,5 +1,5 @@
 import { FishStatusLine } from './FishStatusLine';
-import { isUsdtTransientIssue, usdtIssueText } from '@/lib/fish/usdtIssueText';
+import { isUsdtTransientIssue, USDT_LIST_CACHED, usdtIssueText } from '@/lib/fish/usdtIssueText';
 import { paperLiveDiverged, paperLiveSummary } from '@/lib/fish/paperLiveConsistency';
 import { useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { PositionChartOpenerContext } from '@/contexts/PositionChartOpenerContext';
@@ -77,7 +77,11 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
       </div>
       <FishStatusLine label="查看持仓同步完整状态">
         {selectionIssue && <p role="alert" className="text-destructive">{selectionIssue}</p>}
-        {issue&&(isUsdtTransientIssue(issue)
+        {issue === USDT_LIST_CACHED && snapshot
+          ? <p role="status" className="text-muted-foreground" title={issue}>
+              {snapshot.positions.length ? '上次持仓 ' + snapshot.positions.length + ' 笔' : '上次同步为空仓'} · 后台核验中
+            </p>
+          : issue && (isUsdtTransientIssue(issue)
           ? <p role="status" className="text-amber-600/90 dark:text-amber-400/90">{issue}{snapshot?'。以下为 '+formatUTC8(snapshot.observedAt).slice(11)+' 同步的持仓。':''}</p>
           : <p role="alert" className="text-destructive">{issue}{snapshot?'。以下为上次成功同步的持仓。':''}</p>)}
         {live.management?.issue && <p role="status" className="text-muted-foreground">{live.management.issue}</p>}

@@ -1,5 +1,5 @@
 import { readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
-import { usdtIssueText, USDT_LIST_SUPERSEDED, USDT_LIST_RECHECK } from '@/lib/fish/usdtIssueText';
+import { usdtIssueText, USDT_LIST_CACHED, USDT_LIST_SUPERSEDED, USDT_LIST_RECHECK } from '@/lib/fish/usdtIssueText';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { useUsdtFollow } from './useUsdtFollow';
 import { usdtMirrorRevision, type UsdtMirrorHistory, type UsdtMirrorSnapshot } from '@/lib/fish/usdtPositionMirror';
@@ -8,6 +8,8 @@ import { readUsdtCampaigns, saveUsdtCampaignBatch, syncClosedUsdtCampaigns } fro
 import { withUsdtOrderActions, type UsdtLiveCampaign } from '@/lib/fish/usdtLiveCampaign';
 
 type Follow = ReturnType<typeof useUsdtFollow>;
+const positionPollMs = 8_000;
+const cachedDisplayMs = 4 * positionPollMs;
 const recentHistory = 86_400_000;
 const retryOverlap = 120_000;
 const EMPTY_HISTORIES: ReadonlyMap<string, UsdtMirrorHistory> = new Map();
@@ -69,9 +71,10 @@ export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follo
   onCampaigns?: (rows: readonly UsdtLiveCampaign[]) => void) {
   const statuses = useRef(follow.statuses);
   statuses.current = follow.statuses;
-  const { connected, positionMirror, campaignMirror, readPositions, readCampaigns, readPositionHistory } = follow;
+  const { connected, positionMirror, campaignMirror, readPositions, readCampaigns, readPositionHistory, startedAt } = follow;
   const [positionView, setPositionView] = useState<{
-    owner: string; snapshot?: UsdtMirrorSnapshot; receivedAt?: number; issue?: string;
+    owner: string; reader: Follow['readPositions']; startedAt?: number;
+    snapshot?: UsdtMirrorSnapshot; receivedAt?: number; issue?: string;
   }>();
   const [archiveView, setArchiveView] = useState<{ owner: string; issue?: string }>();
   const [openCampaigns, setOpenCampaigns] = useState<{ owner: string; rows: UsdtLiveCampaign[] }>();
@@ -79,7 +82,8 @@ export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follo
   const wakeCampaigns = useRef<() => void>();
   const campaignObserver = useRef(onCampaigns);
   campaignObserver.current = onCampaigns;
-  const current = connected && positionView?.owner === owner ? positionView : undefined;
+  const current = connected && positionMirror && positionView && positionView.owner === owner &&
+    positionView.reader === readPositions && positionView.startedAt === startedAt ? positionView : undefined;
   const snapshotClock = useRef(current);
   snapshotClock.current = current;
   const campaignRevision = current?.snapshot?.positions.map(usdtMirrorRevision).join('\n');
@@ -96,42 +100,74 @@ export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follo
       return;
     }
     const lifetime = new AbortController();
+    const session = { owner, reader: readPositions, startedAt };
+    let latest: {snapshot: UsdtMirrorSnapshot; receivedAt: number} | undefined;
+    let issue: string | undefined;
     let busy = false;
     let timer: number;
-    let rechecking = false;
+    let expiry: number;
+    let due = 0;
+    const report = (message: string) => {
+      issue = message;
+      setPositionView({ ...session, ...latest, issue });
+    };
     const refresh = () => {
       if (busy || lifetime.signal.aborted) return;
       window.clearTimeout(timer);
       busy = true;
       const started = performance.now();
-      const retry = rechecking;
-      rechecking = false;
+      let retry = false;
       void readPositions(lifetime.signal).then(snapshot => {
-        if (!lifetime.signal.aborted) setPositionView({ owner, snapshot, receivedAt: performance.now() });
-      }, error => {
         if (lifetime.signal.aborted) return;
-        const issue = error instanceof Error ? error.message : '币安持仓读取失败';
-        rechecking = !retry && issue === USDT_LIST_SUPERSEDED;
-        // Keep the issue truthy throughout revalidation. The old snapshot is for display only.
-        const message = rechecking ? USDT_LIST_RECHECK : issue;
-        setPositionView(prior => ({ owner,
-          snapshot: prior?.owner === owner ? prior.snapshot : undefined,
-          receivedAt: prior?.owner === owner ? prior.receivedAt : undefined,
-          issue: message }));
+        // A late list must never replace a newer one or clear a pending check.
+        if (latest && (snapshot.observedAt < latest.snapshot.observedAt ||
+            (issue && snapshot.observedAt === latest.snapshot.observedAt))) throw Error(USDT_LIST_SUPERSEDED);
+        window.clearTimeout(expiry);
+        const receivedAt = latest?.snapshot.observedAt === snapshot.observedAt ? latest.receivedAt : performance.now();
+        latest = { snapshot, receivedAt };
+        issue = undefined;
+        setPositionView({ ...session, ...latest });
+      }).catch(error => {
+        if (lifetime.signal.aborted) return;
+        const message = error instanceof Error && error.message ? error.message : '币安持仓读取失败';
+        if (message !== USDT_LIST_SUPERSEDED) {
+          window.clearTimeout(expiry);
+          report(message);
+          return;
+        }
+        // Never downgrade another error. Only one short retry per uninterrupted collision.
+        if (issue && issue !== USDT_LIST_RECHECK) return;
+        retry = !issue;
+        const remaining = latest ? cachedDisplayMs - (performance.now() - latest.receivedAt) : 0;
+        if (remaining > 0) {
+          // A truthy issue keeps real entry and adoption blocked, even for a cached empty list.
+          report(USDT_LIST_CACHED);
+          expiry = window.setTimeout(() => {
+            if (!lifetime.signal.aborted && issue === USDT_LIST_CACHED) report(USDT_LIST_SUPERSEDED);
+          }, remaining);
+        } else report(retry && !latest ? USDT_LIST_RECHECK : USDT_LIST_SUPERSEDED);
       }).finally(() => {
         busy = false;
         if (lifetime.signal.aborted) return;
-        // Shift the 8s poll away from competing reads. One short retry per normal cycle.
-        const elapsed = performance.now() - started;
-        const delay = rechecking ? 550 + Math.random() * 350 : Math.max(1000, 8000 - elapsed);
+        const delay = retry ? 550 + Math.random() * 350 : Math.max(1000, positionPollMs - (performance.now() - started));
+        due = performance.now() + delay;
         timer = window.setTimeout(refresh, delay);
       });
     };
+    const resume = () => {
+      if (!document.hidden && (!issue || performance.now() >= due)) refresh();
+    };
     wakePositions.current = refresh;
-    document.addEventListener('visibilitychange', refresh);
+    document.addEventListener('visibilitychange', resume);
     refresh();
-    return () => { lifetime.abort(); wakePositions.current = undefined; window.clearTimeout(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [owner, connected, positionMirror, readPositions]);
+    return () => {
+      lifetime.abort();
+      wakePositions.current = undefined;
+      window.clearTimeout(timer);
+      window.clearTimeout(expiry);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [owner, connected, positionMirror, readPositions, startedAt]);
 
   useEffect(() => {
     if (!owner || !connected || !campaignMirror || typeof indexedDB === 'undefined') {

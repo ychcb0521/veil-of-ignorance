@@ -22,4 +22,5 @@ export const USDT_RATE_LIMIT_TEXT = '币安限频：本机出口 IP 的请求暂
 // Only a superseded list is eligible. A conflicting stop receipt is a hard failure.
 export const USDT_LIST_SUPERSEDED = '币安较早的持仓或止损清单已过时，等待重新核验';
 export const USDT_LIST_RECHECK = '正在重新核验币安持仓和止损清单，旧数据暂不可用';
-export const isUsdtTransientIssue = (issue: string | undefined) => issue === USDT_RATE_LIMIT_TEXT || issue === USDT_LIST_RECHECK;
+export const USDT_LIST_CACHED = '持仓与止损核验中，仅显示上次结果';
+export const isUsdtTransientIssue = (issue: string | undefined) => issue === USDT_RATE_LIMIT_TEXT || issue === USDT_LIST_RECHECK || issue === USDT_LIST_CACHED;

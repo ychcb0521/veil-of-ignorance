@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { USDT_LIST_RECHECK, USDT_LIST_SUPERSEDED } from '@/lib/fish/usdtIssueText';
+import { USDT_LIST_CACHED, USDT_LIST_RECHECK, USDT_LIST_SUPERSEDED } from '@/lib/fish/usdtIssueText';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { InstantPositionsContext } from '@/contexts/FishQualityContext';
@@ -274,4 +274,14 @@ it('does not present the previous empty list as current while verifying or after
   view.rerender(rows());
   expect(screen.getByText('当前无实盘持仓')).toBeVisible();
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it.each([[], [position]].map(positions=>({positions})))('labels cached positions while rechecking without a repeated alert', ({positions})=>{
+  render(<UsdtPositionRows live={{ snapshot: {observedAt:at, positions}, histories:new Map(),
+    retryPositions:vi.fn(), issue:USDT_LIST_CACHED } as never}/>);
+  expect(screen.getByText(positions.length?'上次持仓 1 笔 · 后台核验中':'上次同步为空仓 · 后台核验中')).toBeVisible();
+  expect(screen.getByText(/同步于 .*19:28:42/)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByText('当前无实盘持仓')).toBeNull();
+  if(positions.length) expect(screen.getByText('BEATUSDT')).toBeVisible();
 });
