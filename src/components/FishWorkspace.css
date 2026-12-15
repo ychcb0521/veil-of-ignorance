@@ -1,76 +1,31 @@
-/* Shared by the inline workspace and the settings rendered in Radix portals. */
-:is(.fish-workspace, .fish-launch, .fish-popover, .fish-condition-dialog, .fish-condition-settings) {
-  --primary: 48.24 97.07% 59.8%;
-  --primary-foreground: 222 16% 13%;
-  --ring: 45.6 91% 49%;
-  color-scheme: dark;
-  --accent-ink: 47 98% 60%;
-  --accent-wash: 44 42% 17%;
-  --surface: 220 15% 13%;
-  --quiet: 220 13% 18%;
-  --line: 218 12% 23%;
-  --subtle: 216 13% 70%;
-  --ink: 218 25% 94%;
-  --foreground: var(--ink);
-  --muted-foreground: var(--subtle);
-  --popover: var(--surface);
-  --popover-foreground: var(--ink);
-  --muted: var(--quiet);
-  --background: var(--surface);
-  --border: var(--line);
-  --input: var(--line);
-  font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-  font-variant-numeric: tabular-nums;
-}
-.light :is(.fish-workspace, .fish-launch, .fish-popover, .fish-condition-dialog, .fish-condition-settings) {
-  color-scheme: light;
-  --accent-ink: 40 97% 28%;
-  --accent-wash: 47 100% 94%;
-  --surface: 0 0% 100%;
-  --quiet: 220 20% 96%;
-  --line: 220 16% 90%;
-  --subtle: 218 12% 39%;
-  --ink: 222 16% 13%;
-}
-:is(.fish-workspace,.fish-popover,.fish-condition-settings) .text-primary { color: hsl(var(--accent-ink)); }
-:is(.fish-workspace,.fish-popover,.fish-condition-settings) button.bg-primary {
-  color: hsl(var(--primary-foreground));
-  font-weight: 600;
-}
-:is(.fish-workspace,.fish-popover,.fish-condition-settings) button.bg-primary:enabled:hover { background: #f0b90b; }
 /* Menus and dialogs are portalled outside the scrolling panel. */
 .fish-popover, .fish-condition-dialog {
-  border-color: hsl(var(--line));
+  border-color: hsl(var(--border));
   border-radius: 5px;
   box-shadow: 0 12px 36px hsl(218 40% 8% / .14), 0 2px 6px hsl(218 40% 8% / .04);
 }
 .fish-launch[aria-expanded=true] {
-  background: hsl(var(--primary));
-  color: hsl(var(--primary-foreground));
-  border-color: transparent;
+  background: hsl(var(--primary) / .12);
+  color: hsl(var(--foreground));
+  border-color: hsl(var(--primary) / .35);
 }
 .fish-workspace {
-  --pad: 12px;
+  --pad: 8px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 6px;
   container: fish / inline-size;
-  padding-bottom: 8px;
-  color: hsl(var(--ink));
+  color: hsl(var(--foreground));
+  background: hsl(var(--card));
   font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
   isolation: isolate;
 }
-
-.fish-workspace > *, .fish-stages__parts > * { min-width: 0; grid-column: 1/-1; }
-.fish-stages__parts { display: grid; gap: 6px; }
-.fish-workspace :is(.fish-stage, .fish-secondary) {
-  border: 1px solid hsl(var(--line));
-  border-radius: 6px;
-  background: hsl(var(--surface));
-}
+.fish-workspace > *, .fish-stages__parts > * { min-width: 0; }
+.fish-workspace :is(.fish-stage, .fish-secondary) { border-top: 1px solid hsl(var(--border)); }
 .fish-workspace .fish-secondary { padding: 4px var(--pad); }
-.fish-toolbar { border-radius: 6px; background: hsl(var(--surface)); }
+.fish-toolbar { background: hsl(var(--card)); }
 .fish-toolbar__main, .fish-heading, .fish-controls:not([hidden]), .fish-period, .fish-actions,
 .fish-run-summary, .fish-run-status, .fish-run-details summary {
   display: flex;
@@ -79,34 +34,34 @@
   min-width: 0;
   gap: 8px;
 }
-.fish-toolbar__main { gap: 5px 10px; padding: 6px var(--pad); }
+.fish-toolbar__main { gap: 5px 10px; padding: 4px var(--pad); }
 .fish-heading { gap: 2px; }
+@container fish (min-width: 961px) {
+  .fish-heading, .fish-processing .fish-module-heading { min-width: 112px; }
+}
 .fish-workspace :is(.fish-heading > button, .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) {
   height: 28px;
-  font-size: 14px;
-  font-weight: 650;
-  color: hsl(var(--ink));
+  font-size: 12px;
+  font-weight: 500;
+  color: hsl(var(--foreground));
   gap: 6px;
   margin-left: 0;
   padding-left: 0;
 }
 .fish-workspace :is(.fish-heading > button, .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) > svg:first-child {
-  width: 17px;
-  height: 17px;
-  stroke-width: 2.2;
-  color: hsl(var(--ring));
-}
-.fish-workspace .fish-secondary :is(h3 > button,[aria-controls="fish-old-panel"]) > svg:first-child {
-  color: hsl(var(--subtle));
+  width: 14px;
+  height: 14px;
+  color: hsl(var(--muted-foreground));
 }
 .fish-workspace :is(.fish-heading, .fish-library__header, .fish-module-heading, .fish-secondary) button[aria-label$="说明"],
 .fish-workspace .fish-library__header button[aria-label^="关于"] {
-  color: hsl(var(--subtle) / .76);
+  color: hsl(var(--muted-foreground) / .76);
 }
-.fish-next, .fish-run-summary { color: hsl(var(--subtle)); font-size: 12px; }
+.fish-next, .fish-run-summary { color: hsl(var(--muted-foreground)); font-size: 11px; }
 .fish-next, .fish-stage-status {
   line-height: 20px;
-  padding-inline: 2px;
+  padding-inline: 0;
+  font-size: 11px;
 }
 @media (hover: hover) and (pointer: fine) {
   .fish-workspace :is(.fish-heading,.fish-module-heading,.fish-library__header,.fish-secondary > div:first-child):not(:hover):not(:focus-within)
@@ -115,35 +70,34 @@
 .fish-controls { margin-left: auto; }
 .fish-period { gap: 6px; }
 .fish-workspace :is(.fish-time, .fish-lookback) {
-  height: 28px;
-  font-size: 12px;
+  height: 26px;
+  font-size: 11px;
   border: 1px solid transparent;
-  background: hsl(var(--quiet));
   border-radius: 5px;
-  color: hsl(var(--subtle));
+  color: hsl(var(--muted-foreground));
 }
 .fish-workspace :is(.fish-time, .fish-lookback):focus-within { border-color: hsl(var(--ring)); }
-.fish-time input::placeholder { color: hsl(var(--subtle)); }
-.fish-time input { width: 9rem; color: hsl(var(--ink)); font-size: 12px; }
-.fish-time span { font-size: 10px; color: hsl(var(--subtle) / .78); }
-.fish-lookback input { font-weight: 600; }
+.fish-time input::placeholder { color: hsl(var(--muted-foreground)); }
+.fish-time input { width: 9rem; color: hsl(var(--foreground)); font-size: 11px; }
+.fish-time span { font-size: 10px; color: hsl(var(--muted-foreground) / .78); }
+.fish-lookback input { font-weight: 500; }
 .fish-workspace .fish-action {
   flex-shrink: 0;
   justify-content: center;
-  height: 28px;
+  height: 26px;
   width: auto;
-  font-size: 12px;
-  font-weight: 550;
+  font-size: 11px;
+  font-weight: 500;
   padding-inline: 10px;
   gap: 6px;
-  border: 1px solid hsl(var(--line));
+  border: 1px solid hsl(var(--border) / .7);
   border-radius: 5px;
-  color: hsl(var(--ink));
-  background: hsl(var(--surface));
+  color: hsl(var(--secondary-foreground));
+  background: hsl(var(--card));
 }
 .fish-workspace .fish-action:hover:not(:disabled), .fish-workspace .fish-action[aria-expanded=true] {
-  background: hsl(var(--quiet));
-  border-color: hsl(var(--subtle) / .45);
+  background: hsl(var(--accent));
+  color: hsl(var(--foreground));
 }
 .fish-workspace .fish-action.fish-start,
 .fish-workspace .fish-action.fish-start:hover:not(:disabled) {
@@ -159,34 +113,38 @@
 .fish-workspace .fish-library__header { flex-wrap: wrap; gap: 4px 10px; }
 .fish-workspace :is(#fish-catching-content,.fish-processing__body) > .fish-library,
 .fish-workspace .fish-positions {
-  padding: 3px var(--pad);
-  border-top: 1px solid hsl(var(--line) / .8);
+  padding: 2px var(--pad) 2px calc(var(--pad) + 20px);
+  border-top: 1px solid hsl(var(--border) / .5);
 }
-.fish-workspace :is(.fish-positions h5, .fish-library__header) button[aria-controls] {
-  font-size: 13px;
-  color: hsl(var(--ink));
-  gap: 8px;
+.fish-stages :is(.fish-positions h5, .fish-library__header) button[aria-controls] > svg:first-child {
+  color: hsl(var(--muted-foreground));
+}
+.fish-stages :is(.fish-positions h5, .fish-library__header) button[aria-controls] {
+  font-size: 11px;
+  font-weight: 400;
+  color: hsl(var(--foreground) / .85);
+  gap: 6px;
 }
 .fish-workspace .fish-library__header button[aria-controls] > span.font-mono {
-  border-radius: 6px;
-  min-width: 24px;
-  font-size: 11px;
-  line-height: 19px;
+  border-radius: 4px;
+  min-width: 20px;
+  font-size: 10px;
+  line-height: 16px;
 }
 .fish-run-status { gap: 6px 10px; }
-.fish-run-status[data-state=complete] > span:first-child { color: hsl(var(--ink)); }
-.fish-run-status[data-state=complete] > span:first-child > span { background: #0ecb81; }
+.fish-run-status[data-state=complete] > span:first-child { color: hsl(var(--foreground)); }
+.fish-run-status[data-state=complete] > span:first-child > span { background: var(--chart-profit); }
 .fish-run-status[data-state=aborted] > span:first-child { color: hsl(var(--destructive)); }
 .fish-run-details summary { cursor: pointer; list-style: none; gap: 4px; padding: 4px; border-radius: 6px; }
 .fish-run-details summary::-webkit-details-marker { display: none; }
-.fish-run-details summary:hover { background: hsl(var(--quiet)); }
+.fish-run-details summary:hover { background: hsl(var(--accent)); }
 .fish-run-details[open] summary svg { transform: rotate(180deg); }
 .fish-run-details[open] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .fish-run-times { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; }
 
-.fish-processing > section { padding: 6px var(--pad) 0; gap: 0 12px; }
-.fish-processing .fish-module-heading { width: auto; height: 28px; margin-bottom: 6px; }
-.fish-processing .fish-module-tools { gap: 8px; margin-bottom: 6px; min-height: 28px; flex-wrap: nowrap; }
+.fish-processing > section { padding: 4px var(--pad) 0; gap: 0 10px; }
+.fish-processing .fish-module-heading { width: auto; height: 28px; margin-bottom: 4px; }
+.fish-processing .fish-module-tools { gap: 8px; margin-bottom: 4px; min-height: 28px; flex-wrap: nowrap; }
 .fish-processing .fish-processing__body { margin-inline: calc(-1 * var(--pad)); }
 .fish-status-line, .fish-status-items, .fish-position-sync {
   display: flex;
@@ -197,31 +155,32 @@
 .fish-status-line {
   flex: 1 1 0;
   height: 26px;
-  color: hsl(var(--subtle));
-  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+  font-size: 11px;
 }
 .fish-status-items { width: max-content; white-space: nowrap; }
 .fish-status-items > [role=alert] { order: -1; font-weight: 600; }
 .fish-status-line:has([role=alert]) button { color: hsl(var(--destructive)); }
 .fish-status-detail > :is(span,p) { display: block; white-space: normal; height: auto; padding: 0; }
 .fish-status-detail > span > svg { display: inline; margin-right: 4px; }
-.fish-workspace .fish-positions__rows { color: hsl(var(--subtle)); }
-.fish-workspace .fish-positions__rows[data-compact] { border: none; padding: 0; background: transparent; font-size: 12px; }
+.fish-workspace .fish-positions__rows { color: hsl(var(--muted-foreground)); }
+.fish-workspace .fish-positions__rows[data-compact] { border: none; padding: 0; background: transparent; font-size: 11px; }
 .fish-position-sync .fish-status-line { order: -1; }
-.fish-position-sync button { color: hsl(var(--accent-ink)); }
+.fish-position-sync button { color: hsl(var(--muted-foreground)); }
+.fish-position-sync button:hover { color: hsl(var(--foreground)); }
 .fish-workspace .fish-positions:has(.fish-positions__rows[data-compact]) { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; }
 .fish-positions:has(.fish-positions__rows[data-compact]) > div { flex: 1 1 26rem; min-width: 0; }
 .fish-workspace .fish-research [aria-label="鱼质量工作模块"] {
-  border: solid hsl(var(--line));
+  border: solid hsl(var(--border));
   border-width: 1px 0;
   padding: 0;
   margin: 5px 0;
 }
 .fish-workspace .fish-research [data-module-level=module] { padding-block: 4px; }
 .fish-workspace .fish-library__filters :is(input,select) { font-size: 12px; height: 27px; }
-.fish-workspace .fish-library__filters > label { background: hsl(var(--quiet)); border-radius: 4px; }
+.fish-workspace .fish-library__filters > label { background: hsl(var(--accent)); border-radius: 4px; }
 .fish-workspace .fish-library__filters > label input { background: transparent; }
-.fish-workspace .fish-pause[data-paused=true] { background: hsl(var(--accent-wash)); color: hsl(var(--accent-ink)); }
+.fish-workspace .fish-pause[data-paused=true] { background: hsl(var(--primary) / .15); color: hsl(var(--foreground)); border-color: hsl(var(--primary) / .4); }
 #fish-algorithms-content fieldset { padding-block: 4px; }
 #fish-algorithms-content fieldset > div:first-child > span:first-of-type { width: 9rem; }
 #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(2) { width: 11rem; }
@@ -234,7 +193,7 @@
   .fish-next { margin-left: auto; }
 }
 @container fish (max-width: 690px) {
-  .fish-workspace :is(.fish-stage, .fish-secondary) { --pad: 8px; }
+  .fish-workspace :is(.fish-stage, .fish-secondary) { --pad: 4px; }
   .fish-actions, .fish-period { flex: 1 1 100%; }
   .fish-actions .fish-action { flex: 1; }
   .fish-workspace .fish-time { flex: 1 1 160px; }
@@ -279,21 +238,21 @@
 .fish-channel-tabs button[aria-pressed] {
   padding: 5px 1px;
   line-height: 18px;
-  font-size: 13px;
+  font-size: 12px;
   white-space: nowrap;
 }
 .fish-channel-tabs button[aria-pressed=true] {
-  color: hsl(var(--ink));
+  color: hsl(var(--foreground));
   border-color: hsl(var(--ring));
-  font-weight: 650;
+  font-weight: 500;
 }
-.fish-workspace .fish-library__header button[aria-controls] { height: 25px; }
+.fish-stages .fish-library__header button[aria-controls] { height: 25px; }
 .fish-workspace .fish-library__filters { padding-block: 4px; gap: 5px; }
 .fish-workspace .fish-secondary button[aria-controls] { text-decoration: none; }
 .fish-workspace .fish-research .fish-module-heading { margin-bottom: 0; }
 .fish-workspace .fish-research .fish-module-tools { gap: 6px; }
 .fish-workspace .fish-secondary table :is(th,td) { padding-block: 4px; }
-.fish-workspace .fish-secondary tbody tr:hover { background: hsl(var(--quiet)); }
+.fish-workspace .fish-secondary tbody tr:hover { background: hsl(var(--accent)); }
 .fish-workspace .fish-research .fish-module-tools button.bg-primary { padding-inline: 8px; }
 
 @container fish (min-width: 316px) and (max-width: 510px) {

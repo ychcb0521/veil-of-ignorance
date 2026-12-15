@@ -2,7 +2,7 @@
   min-width: 0;
   border: 1px solid hsl(var(--border));
   border-radius: 5px;
-  background: hsl(var(--surface));
+  background: hsl(var(--card));
   font-size: 12px;
   line-height: 1.6;
 }
@@ -15,7 +15,7 @@
   padding: 3px 10px;
   border-bottom: 1px solid hsl(var(--border));
   border-radius: 5px 5px 0 0;
-  background: hsl(var(--quiet));
+  background: hsl(var(--accent));
 }
 
 .fish-capture-settings__actions {
@@ -48,7 +48,7 @@
 }
 
 .fish-capture-settings__surface:has(> summary):not([open]):hover {
-  color: hsl(var(--accent-ink));
+  color: hsl(var(--primary));
 }
 
 .fish-capture-settings :is(.fish-capture-settings__channel, summary):focus-visible {
@@ -59,7 +59,7 @@
 
 .fish-capture-settings__header > label { font-size: 12px; min-height: 26px; }
 .fish-capture-settings__actions > button { height: 26px; min-height: 26px; border-radius: 4px; }
-.fish-capture-settings__body > details { border-top: 1px solid hsl(var(--line)); }
+.fish-capture-settings__body > details { border-top: 1px solid hsl(var(--border)); }
 #fish-algorithms-content fieldset :is(input:not([type=checkbox]),select) {
   height: 25px;
   border-radius: 4px;
@@ -81,7 +81,8 @@
 }
 .fish-razor > h3 {
   padding: 5px 0;
-  font-size: 13px;
+  font-size: 12px;
+  font-weight: 500;
 }
 .fish-razor > details.fish-capture-settings__surface {
   border: 0;
@@ -102,7 +103,7 @@
 }
 .fish-razor > details > summary:hover,
 .fish-razor > details[open] > summary {
-  color: hsl(var(--accent-ink));
+  color: hsl(var(--primary));
 }
 .fish-razor > details.fish-capture-settings__surface[open] { padding-bottom: 9px; }
 .fish-razor > details > summary + div { margin-top: 2px; }
@@ -141,14 +142,14 @@
   #fish-algorithms-content .divide-y:has(> fieldset + fieldset) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    background: hsl(var(--line) / .65);
+    background: hsl(var(--border) / .65);
     gap: 1px;
   }
   #fish-algorithms-content .divide-y:has(> fieldset + fieldset) fieldset > div:first-child > span:first-of-type { width: 7.25rem; }
   #fish-algorithms-content .divide-y:has(> fieldset + fieldset) fieldset > div:first-child > span:nth-of-type(2) { width: 8.25rem; }
   #fish-algorithms-content .divide-y:has(> fieldset + fieldset) fieldset > div:first-child > span:nth-of-type(3) select:not(:has(option[value=range]:checked)) { width: 4.5rem; }
   #fish-algorithms-content .divide-y > fieldset {
-    background: hsl(var(--surface));
+    background: hsl(var(--card));
     min-width: 0;
     border-top: none;
   }

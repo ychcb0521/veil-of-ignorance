@@ -9,7 +9,6 @@
   container: screening-form / inline-size;
   padding: 0 24px;
   color: hsl(var(--foreground));
-  font-family: Inter, "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   font-size: 13px;
   line-height: 1.65;
 }
