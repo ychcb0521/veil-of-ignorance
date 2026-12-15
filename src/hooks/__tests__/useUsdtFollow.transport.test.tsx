@@ -210,3 +210,54 @@ it('a matched live-only projection can open on the independent live book after a
   renderHook(()=>useUsdtFollow('fixture',tracking));
   await waitFor(()=>expect(sync().flatMap(c=>c.campaigns)).toContainEqual(expect.objectContaining({id,liveEntry:expect.objectContaining({capturedAt:T})})));
 });
+
+it('blocks stale state, then checks status before syncing after one transient outage', async () => {
+  const {tracking} = admission();
+  const view = renderHook(() => useUsdtFollow('fixture', tracking));
+  await waitFor(() => expect(sync().length).toBeGreaterThan(0));
+  const transport = vi.mocked(fetch);
+  const start = transport.mock.calls.length;
+  vi.useRealTimers();
+  vi.useFakeTimers({now:T, toFake:['Date','setTimeout','clearTimeout']});
+  transport.mockRejectedValueOnce(new DOMException('lost', 'TimeoutError')).mockRejectedValueOnce(TypeError('offline'));
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(view.result.current).toMatchObject({paired:true, connected:false});
+  expect(view.result.current.issue).toContain('重新核验本机连接');
+  await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+  const calls = transport.mock.calls.slice(start).map(([,init]) => JSON.parse(String(init?.body)));
+  expect(calls.map(c => c.command)).toEqual(['sync','status','status','sync']);
+  expect(calls[2].campaigns).toEqual([]);
+  expect(view.result.current).toMatchObject({paired:true, connected:true, issue:''});
+});
+
+it('does not queue repeated heartbeats behind a slow response or replay lost pause commands', async () => {
+  const {tracking} = admission();
+  const view = renderHook(() => useUsdtFollow('fixture', tracking));
+  await waitFor(() => expect(sync().length).toBeGreaterThan(0));
+  const transport = vi.mocked(fetch);
+  const start = transport.mock.calls.length;
+  let fail!: (error: Error) => void;
+  transport.mockImplementationOnce(() => new Promise<Response>((_,reject) => { fail = reject; }));
+  await act(async () => {
+    view.result.current.pause();
+    for (let i=0; i<8; i++) window.dispatchEvent(new Event('online'));
+    fail(TypeError('dropped'));
+  });
+  expect(transport.mock.calls.slice(start).map(([,init]) => JSON.parse(String(init?.body)).command)).toEqual(['pause','status']);
+  expect(view.result.current.issue).toContain('同步待核对');
+});
+
+it('cancels delayed connection checks when the paired view goes away', async () => {
+  const {tracking} = admission();
+  const view = renderHook(() => useUsdtFollow('fixture', tracking));
+  await waitFor(() => expect(sync().length).toBeGreaterThan(0));
+  vi.useRealTimers();
+  vi.useFakeTimers({now:T, toFake:['Date','setTimeout','clearTimeout']});
+  vi.mocked(fetch).mockRejectedValueOnce(TypeError('offline')).mockRejectedValueOnce(TypeError('offline'));
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(view.result.current.connected).toBe(false);
+  view.unmount();
+  const count = vi.mocked(fetch).mock.calls.length;
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(fetch).toHaveBeenCalledTimes(count);
+});

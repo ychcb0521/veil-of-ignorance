@@ -1,3 +1,4 @@
+import { USDT_LINK_RECHECK } from '@/lib/fish/usdtIssueText';
 import { FishStatusLine } from './FishStatusLine';
 import { useFishDeviceRole } from '@/lib/fish/deviceRoles';
 import { paperLiveDiverged } from '@/lib/fish/paperLiveConsistency';
@@ -313,11 +314,11 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
           {follow.connected && follow.handoff && !follow.handoff.authorized && <p role="status" data-testid="usdt-handoff-blocked" className="break-words px-2.5 py-2 leading-5 text-destructive">
             {usdtHandoffBlockedText(follow.handoff)}
           </p>}
-          {follow.paired && follow.issue && <p role="status" className="break-words px-2.5 py-2 leading-5 text-destructive">{follow.issue}</p>}
+          {follow.paired && follow.issue && <p role="status" className={`break-words px-2.5 py-2 leading-5 ${follow.issue === USDT_LINK_RECHECK ? "text-muted-foreground" : "text-destructive"}`}>{follow.issue}</p>}
           <button type="button" onClick={() => setSettingsView('missed')} className={settingsItem}>
             <Clock3 aria-hidden className="size-3.5 text-muted-foreground"/>最近未触发实盘<ChevronRight aria-hidden className={detailArrow}/>
           </button>
-          <details open={!follow.connected} className="group">
+          <details open={!follow.connected && !follow.paired} className="group">
             <summary className={liveSummary}><Plug aria-hidden className="size-3.5 text-muted-foreground"/>本机配对<ChevronRight aria-hidden className={detailArrow}/></summary>
             <div className="space-y-2 px-2.5 pb-2 pt-1">
               <p className="text-[11px] leading-4 text-muted-foreground">账号 ID <span className="block select-all break-all font-mono">{follow.owner}</span></p>

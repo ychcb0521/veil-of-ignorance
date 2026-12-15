@@ -5,6 +5,7 @@ import { captureBlacklistIsCurrent, ensureCaptureBlacklistReady } from './useFis
 import { accountCaptureAllows } from '@/lib/fish/captureBlacklist';
 import { recentMissedEntries } from '@/lib/fish/usdtMissedEntries';
 import { deviceRole } from '@/lib/fish/deviceRoles';
+import { USDT_LINK_RECHECK } from '@/lib/fish/usdtIssueText';
 import { watchExecutorHeartbeat } from '@/lib/fish/usdtHeartbeat';
 import { watchMinuteBoundary } from '@/lib/fish/instantMinuteStream';
 import { MANAGED_CLOSE_GRACE } from '@/lib/fish/binanceManualMonitor';
@@ -173,7 +174,12 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     let supportsHandoff = false;
     let known = new Set<string>();
     let awaitingFirstOrder = new Set<string>();
+    // The executor sends the complete journal on every heartbeat. Only reuse a
+    // decoded report after reading an identical response from this pairing.
     let lastResponse = '';
+    let lastReport: FollowState | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
     let connectedOnce = false;
     let legacyPaused = false;
     let legacyMirror: FollowState | undefined;
@@ -219,6 +225,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     const tick = async () => {
       if (lifetime.signal.aborted) return;
       if (running) { pending = true; return; }
+      clearTimeout(retry);
       running = true;
       const pendingCommand = commandPending.current;
       let command: 'status' | 'sync' | 'pause' | 'resume' = pendingCommand?.kind ?? (connectedOnce ? 'sync' : 'status');
@@ -226,6 +233,11 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       try {
         let response: Response;
         let payload;
+        let wire = '';
+        const readReport = async (res: Response) => {
+          wire = await res.text();
+          return lastReport && wire === lastResponse ? lastReport : JSON.parse(wire);
+        };
         let syncIssue = '';
         try {
           const current = command === 'sync' ? syncCampaigns(now) : [];
@@ -234,11 +246,11 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           const batches = command === 'sync' && supportsHandoff ? usdtFollowBatches(current.sort((a,b) => priority(a) - priority(b)))
             : [command === 'sync' ? current.slice(-250) : []];
           response = await request(command, batches[0], pendingCommand?.revision);
-          payload = await response.json();
+          payload = await readReport(response);
           for (const batch of batches.slice(1)) {
             if (!response.ok) break;
             response = await request(command, batch, pendingCommand?.revision);
-            payload = await response.json();
+            payload = await readReport(response);
           }
           if (command !== 'status' && ((!response.ok && !payload?.staleControl) || payload?.connected !== true || !Array.isArray(payload.statuses)))
             throw Error(payload?.error || '同步回报无效');
@@ -249,7 +261,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           // Confirm liveness separately. A lost write response must never be replayed as a heartbeat.
           command = 'status';
           response = await request('status', []);
-          payload = await response.json();
+          payload = await readReport(response);
         }
         if (command === 'status' && response.status === 400 && payload.error === '未知的实盘指令') {
           if (!legacyMirror || now - lastLegacyProbe >= 15_000) {
@@ -266,6 +278,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
                 ? { positionControls: 1 } : {}) };
           }
           payload = { ...legacyMirror, paused: legacyPaused };
+          wire = JSON.stringify(payload);
           response = new Response(null, { status: 200 });
         }
         const stale = response.status === 409 && payload.staleControl === true;
@@ -315,8 +328,9 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           && !row.executions?.some(execution => execution.side === 'BUY' && execution.fills.length)
         ).map((row: UsdtFollowStatus) => row.id));
         if (command !== 'status' && commandPending.current === pendingCommand) commandPending.current = undefined;
-        const wire = JSON.stringify(payload);
+        failures = 0;
         if (wire !== lastResponse) {
+          lastReport = payload;
           lastResponse = wire;
           setState({ owner, data: payload as FollowState });
         }
@@ -325,9 +339,20 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         if (lifetime.signal.aborted) return;
         connectedOnce = false;
         lastResponse = '';
+        lastReport = undefined;
         setState(previous => !previous.data.connected ? previous : { owner, data: { ...previous.data, connected: false } });
-        setIssue(error instanceof TypeError || error instanceof DOMException ? '执行端暂时无响应，正在后台重连' :
-          error instanceof Error ? error.message : '正在后台重连本机执行端');
+        // Fail closed immediately. One early status-only check bridges a missed
+        // heartbeat without reissuing a lost command or starting another loop.
+        if (error instanceof TypeError || error instanceof DOMException) {
+          if (++failures === 1) {
+            setIssue(USDT_LINK_RECHECK);
+            retry = setTimeout(() => { if (!running && !connectedOnce) void tick(); }, 450);
+          } else {
+            setIssue(error.name === 'TimeoutError' || error.name === 'AbortError'
+              ? '本机执行端响应超时，正在重连。实盘开仓暂缓'
+              : '无法连接本机执行端，正在重连。请检查执行器运行状态和浏览器的本地网络权限');
+          }
+        } else setIssue(error instanceof Error ? error.message : '正在后台重连本机执行端');
       } finally {
         running = false;
         if (pending && !lifetime.signal.aborted) { pending = false; void tick(); }
@@ -336,9 +361,11 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     };
     wake.current = tick;
     const releaseReloadGuard = guardPageReload(() => running || !!commandPending.current);
-    const stopHeartbeat = watchExecutorHeartbeat(tick);
+    // A slow poll already serves the heartbeat. Only new campaign work and
+    // explicit controls need another immediate pass when it finishes.
+    const stopHeartbeat = watchExecutorHeartbeat(() => { if (!running) void tick(); });
     tick();
-    return () => { releaseReloadGuard(); lifetime.abort(); stopHeartbeat(); wake.current = undefined; };
+    return () => { releaseReloadGuard(); lifetime.abort(); clearTimeout(retry); stopHeartbeat(); wake.current = undefined; };
   }, [owner, token]);
   useEffect(() => { wake.current?.(); }, [campaigns]);
 

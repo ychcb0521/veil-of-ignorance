@@ -170,3 +170,18 @@ it('keeps background checkpoint recovery quiet while retaining current storage a
   expect(screen.getByText(/AAA · 执行筛选中断/)).toHaveAttribute('role','status');
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('keeps pairing collapsed during an automatic reconnect and available for a new pairing', () => {
+  const state = setup({});
+  const panel = (paired: boolean) =>
+    <InstantPositionsContext.Provider value={{positions:[], usdtFollow:{
+      connected:false, paired, issue:paired ? '本机连接中断' : '', statuses:[], missedEntries:[],
+    }} as never}>{view(state)}</InstantPositionsContext.Provider>;
+  const page = render(panel(true));
+  fireEvent.click(screen.getByRole('button',{name:'消化吸收条件设置'}));
+  fireEvent.click(screen.getByRole('button',{name:/币安 U 本位/}));
+  expect(screen.getAllByText('本机连接中断').some(node => node.closest('p[role=status]'))).toBe(true);
+  expect(screen.getByText('本机配对').closest('details')).not.toHaveAttribute('open');
+  page.rerender(panel(false));
+  expect(screen.getByText('本机配对').closest('details')).toHaveAttribute('open');
+});
