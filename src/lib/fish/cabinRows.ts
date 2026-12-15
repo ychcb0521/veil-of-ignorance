@@ -28,6 +28,12 @@ export function groupFishCabin(signals: readonly TradeSignal[]): FishCabinRow[] 
     const signal = (rated && rated !== latest) || (caughtAt != null && caughtAt !== latest.caughtAt)
       ? { ...latest, quality: rated?.quality, caughtAt: caughtAt ?? undefined }
       : latest;
-    return { signal, captures, ratingId: rated?.id ?? latest.id, algorithms: captures.length === 1 ? fishCaughtBy(latest) : [...new Set(captures.flatMap(fishCaughtBy))] };
+    let algorithms = fishCaughtBy(latest);
+    if (captures.length > 1) {
+      const names = new Set(algorithms);
+      for (let i = 1; i < captures.length; i++) for (const label of fishCaughtBy(captures[i])) names.add(label);
+      algorithms = [...names];
+    }
+    return { signal, captures, ratingId: rated?.id ?? latest.id, algorithms };
   });
 }
