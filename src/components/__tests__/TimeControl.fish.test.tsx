@@ -126,6 +126,20 @@ it('keeps the open position ahead of a later archive and falls back to the archi
 });
 
 describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () => {
+  it('首页每次进入默认打开渔，手动收起后普通刷新数据不重新打开', () => {
+    const home = () => <TimeControl {...control().props} defaultFishOpen />;
+    const toggle = () => screen.getByRole('button', { name: '渔' });
+    const view = render(home());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle());
+    view.rerender(home());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    view.unmount();
+    render(home());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+    expect(mocks.scan).not.toHaveBeenCalled();
+  });
+
   it('捕捞频率和模式改动在重新打开后仍生效',()=>{
     saveFishAuto({mode:'manual',hours:64,lastRunAt:Date.now()});render(control());
     const toggle=screen.getByRole('button',{name:/^渔/});fireEvent.click(toggle);
