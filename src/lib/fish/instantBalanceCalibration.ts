@@ -123,6 +123,13 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
   const mirrorKey = 'idb:instant-margin-mirror-v2/' + encodeURIComponent(owner) + '/' + encodeURIComponent(binding);
   let mirrorFailed = false;
   const compare = (a: Omit<Outcome,'net'>, b: Omit<Outcome,'net'>) => b.at - a.at || b.symbol.localeCompare(a.symbol) || b.id.localeCompare(a.id);
+  // Preserve stable sort order, including equal report and ledger timestamps.
+  function latest<T extends Outcome | MirrorFact>(before: number, ...sources: Map<string, T>[]) {
+    let best: T | undefined;
+    for (const source of sources) for (const row of source.values())
+      if (row.at < before && (!best || compare(row, best) < 0)) best = row;
+    return best;
+  }
   let receivedCampaigns = false, restoring = false, restoreFailed = false;
   // A resumed trade stream may contain only the last two minutes. Never seed from a different binding.
   if (typeof globalThis.indexedDB?.open === 'function') {
@@ -191,9 +198,8 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
       if (restoreFailed) throw Error('上一笔实盘结算读取失败，请重新连接后核实');
       if (restoring || !receivedCampaigns || awaitingSettlement.size)
         throw Error('正在核对币安已平仓战役，暂不能确定保证金比例');
-      const last = [...outcomes.values()].filter(row => row.at < before)
-        .sort(compare)[0];
-      const recent = includeMirrors === true ? [...mirrors.values(),...reported.values()].filter(row => row.at < before).sort(compare)[0] : undefined;
+      const last = latest(before, outcomes);
+      const recent = includeMirrors === true ? latest(before, mirrors, reported) : undefined;
       if (recent && (!last || compare(recent,last)<0)) return {mirror:recent.mirror};
       if (!last) return {};
       const mirror = includeMirrors ? mirrors.get(last.id)?.mirror : undefined;

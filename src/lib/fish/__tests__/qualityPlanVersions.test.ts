@@ -1,4 +1,7 @@
 // 【用户要求】2026-11-02 「持仓监测」模板涉及的所有算法都做版本保护：保存时冻结版本清单，版本对不上就拒绝运行 / 新建
+import { LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, LIVE_ENTRY_V5 } from '../usdtLiveEntryV2';
+import { NATIVE_STOP_VERSIONS } from '../usdtNativeStop';
+import { LIVE_ADDITION_V2 } from '../usdtLiveAddition';
 import { describe, expect, it } from 'vitest';
 import { backfillPlanVersions, comparePlanVersions, freezeQualityPlan, freezeSavedPlans, planVersionChanges, qualityPlanVersions, refreezeSyncedFormulas, versionTags } from '../qualityPlanVersions';
 import { qualityPlanFromTemplate, saveQualityPlanTemplate } from '../qualityPlanTemplates';
@@ -127,4 +130,23 @@ it('freezes the independent intrabar floor separately and preserves saved v2 pla
  expect(qualityPlanVersions(next).find(v=>v.key==='addition-position-floor')?.version).toBe('breakeven-floor-v3');
  expect(planVersionChanges(old)).toEqual([]);expect(planVersionChanges(next)).toEqual([]);
  expect(JSON.stringify(old)).toBe(original);
+});
+
+it('001f31a6 / 8bb3317e / 9b0e2bc5 / 631a3d2f: frozen execution versions survive serialization and reject isolated substitutions', () => {
+  const entries = [undefined,LIVE_ENTRY_V2,LIVE_ENTRY_V3,LIVE_ENTRY_V4,LIVE_ENTRY_V5] as const;
+  const stops = [undefined,...NATIVE_STOP_VERSIONS];
+  for (const liveEntryVersion of entries) for (const nativeStopVersion of stops)
+    for (const liveAdditionVersion of [undefined,LIVE_ADDITION_V2] as const) {
+      const frozen = freezeQualityPlan({...plan,liveEntryVersion,nativeStopVersion,liveAdditionVersion});
+      const copy: QualityGroup = JSON.parse(JSON.stringify(frozen));
+      expect(planVersionChanges(copy)).toEqual([]);
+      const changes = [
+        ['live-entry',{liveEntryVersion:liveEntryVersion ? undefined : LIVE_ENTRY_V2}],
+        ['native-stop',{nativeStopVersion:nativeStopVersion ? undefined : NATIVE_STOP_VERSIONS[0]}],
+        ['live-addition',{liveAdditionVersion:liveAdditionVersion ? undefined : LIVE_ADDITION_V2}],
+      ] as const;
+      for (const [key, patch] of changes)
+        expect(planVersionChanges({...copy,...patch}).map(c=>c.key)).toEqual([key]);
+      expect(JSON.stringify(copy)).toBe(JSON.stringify(frozen));
+    }
 });

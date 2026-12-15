@@ -93,3 +93,22 @@ it('41f3663d: a full response consumes only a later independent callback, once a
   expect(q.take(rows,receipt,hit+age)).toBeUndefined();
  }
 });
+
+it('2ee47f86 / 41f3663d: grouping conserves capture identities, full-seat attempts and newest-first order', () => {
+  for (let seed=1; seed<=24; seed++) {
+    const rows: TradeSignal[] = Array.from({length:seed*3},(_,i)=>({
+      ...a, id:String(i), timeMs:1+(i%seed), caughtAt:1+(seed*i)%23,
+      ...(i%3 ? {} : {seatFull:['paper'] as 'paper'[],seatAttempt:i%4}),
+    }));
+    const copy=structuredClone(rows);
+    const grouped=groupFishCabin(rows);
+    expect(grouped.flatMap(g=>g.captures.map(c=>c.id)).sort()).toEqual(rows.map(c=>c.id).sort());
+    for (const g of grouped) {
+      const first=g.captures[0];
+      expect(g.captures).toEqual(rows.filter(c=>c.timeMs===first.timeMs && c.seatAttempt===first.seatAttempt)
+        .sort((x,y)=>y.caughtAt!-x.caughtAt!));
+      expect(g.algorithms).toEqual(['CBI-2']);
+    }
+    expect(rows).toEqual(copy);
+  }
+});

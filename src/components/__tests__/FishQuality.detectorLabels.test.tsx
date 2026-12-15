@@ -15,10 +15,10 @@ function state(){
  return {study,ready:true,running:false,progress:null,filterRunning:false,filterProgress:null,filterError:'',warning:'',error:'',start:vi.fn(),restart:vi.fn(),cancel:vi.fn(),startFilter:vi.fn(),cancelFilter:vi.fn(),setRule:vi.fn(),setCombo:vi.fn(),setObserveHours:vi.fn(),selectSell:vi.fn(),setSelectedRows:vi.fn(),setPriority:vi.fn(),setScope:vi.fn(),setFilters:vi.fn(),setHoldingVetoes:vi.fn(),setSellPlans:vi.fn()} satisfies FishQualityState;
 }
 // 【用户要求】2026-11-02 组合表「持仓监测」里的「探测标签」删除（买前过滤已有）；导出与单元格组件保留
-it('no longer shows a detector-label column under 持仓监测; the half mirror is followed by holding time',()=>{
+it('no longer shows a detector-label column under 持仓监测; mirror time precedes holding time',()=>{
  const s=state(),[a,b]=s.study.sellPlans!;render(<FishQuality state={s}/>);
  expect(screen.queryAllByTestId('quality-detector-label-header')).toHaveLength(0);expect(screen.queryByRole('button',{name:'展开'+a.label+'探测标签'})).toBeNull();
- for(const p of [a,b]){const mirror=screen.getByRole('button',{name:'按'+p.label+'镜像平衡减仓实际涨幅排序'}).closest('th')!;expect(mirror.nextElementSibling).toHaveTextContent(/^持仓时间/);}
+ for(const p of [a,b]){const mirror=screen.getByRole('button',{name:'按'+p.label+'镜像平衡减仓实际涨幅排序'}).closest('th')!;expect(mirror.nextElementSibling).toHaveTextContent(/^镜像时间/);expect(mirror.nextElementSibling?.nextElementSibling).toHaveTextContent(/^持仓时间/);}
 });
 it('exports the same classifications although the table no longer shows the column',()=>{
  const s=state(),plan=s.study.sellPlans![0];render(<FishQuality state={s}/>);const sheets=buildQualitySheets(s.study,qualityComparisonRows(s.study)),main=sheets[0],col=main.columns.findIndex(c=>c.header===plan.label+' · 探测标签');expect(main.rows.map(r=>r[col])).toEqual(['轻微误报','严重误报','准确击中']);expect(main.rows.every(r=>r.length===main.columns.length)).toBe(true);

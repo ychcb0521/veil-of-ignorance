@@ -92,11 +92,18 @@ export function findFishDownwardWick(bars: readonly ResearchBar[], cutoffMs: num
 export function describeFishWick(hit: FishWickHit, rule: FishDownwardWick): string {
   return `近 ${rule.hours}h 出现向下大插针（5m · ${formatUTC8(hit.openTime)}）：开盘至最低价跌幅 ${hit.drop.toPrecision(6)} > 此前 ATR(14) ${hit.atr.toPrecision(6)} × ${rule.atrMultiple}，已过滤，不入库`;
 }
+export type FishWickMemo = { bars: readonly ResearchBar[]; hours: number; multiple: number; cut: number; hit: FishWickHit | null };
 /** Use already fetched 5m history when sufficient; otherwise load only this price gate's fixed window. */
-export async function checkFishDownwardWick(adapter: FishDataAdapter, market: FishMarket, anchorMs: number, rule: FishDownwardWick | undefined, signal: AbortSignal, existing?: { bars: readonly ResearchBar[]; step: number }): Promise<FishWickHit | null> {
+export async function checkFishDownwardWick(adapter: FishDataAdapter, market: FishMarket, anchorMs: number, rule: FishDownwardWick | undefined, signal: AbortSignal, existing?: { bars: readonly ResearchBar[]; step: number; verified?: { wick?: FishWickMemo } }): Promise<FishWickHit | null> {
   if (!rule?.enabled) return null;
   const cut = Math.floor(anchorMs/FISH_STEP)*FISH_STEP, count = fishWickCount(rule);
   const bars = existing?.step === FISH_STEP && existing.bars[0]?.openTime <= cut-count*FISH_STEP && existing.bars.at(-1)!.openTime === cut-FISH_STEP
     ? existing.bars : await adapter.candles(market,cut,signal,{interval:'5m',count});
-  return findFishDownwardWick(bars,cut,rule);
+  const verified = bars === existing?.bars ? existing?.verified : undefined;
+  if (!verified) return findFishDownwardWick(bars,cut,rule);
+  const prev = verified.wick;
+  if (prev?.bars === bars && prev.cut === cut && prev.hours === rule.hours && prev.multiple === rule.atrMultiple) return prev.hit;
+  const hit = findFishDownwardWick(bars.slice(-count),cut,rule);
+  verified.wick = { bars, hours: rule.hours, multiple: rule.atrMultiple, cut, hit };
+  return hit;
 }

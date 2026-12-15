@@ -54,15 +54,27 @@ export function intersectFishResults(rows: readonly FishMemberResult[], plans: r
   return {outcome:'hit',signal:{...source,id:`fish-${identityOf(source)}-${start}-${encodeURIComponent(key)}`,timeMs:start,timeLabel:formatUTC8(start),fish:{...source.fish!,algorithmKey:key,intersectionStart:start,algorithms:rows.map(r=>r.signal!.fish!)}}};
 }
 /** Request once per venue/instrument/period, then give each program exactly its own trailing N. */
-export function sharedFishAdapters(adapters: Map<FishExchange,FishDataAdapter>, plans: readonly FishProgram[], anchorMs:number, eligible?: (exchange:FishExchange,p:FishProgram)=>boolean, fiveMinuteMinimum = 0): Partial<Record<FishExchange,FishDataAdapter>> {
+export function sharedFishAdapters(adapters: Map<FishExchange,FishDataAdapter>, plans: readonly FishProgram[], anchorMs:number, eligible?: (exchange:FishExchange,p:FishProgram)=>boolean, fiveMinuteMinimum = 0, reuseWindows = false): Partial<Record<FishExchange,FishDataAdapter>> {
+  const evidence = plans.some(p => p.compiled.usesDbl5 || p.compiled.usesSbs5m || p.compiled.usesPrs6h || p.compiled.usesAti6h);
   return Object.fromEntries([...adapters].map(([exchange,adapter])=>{
+    const windows = new Map<string, ResearchBar[]>();
     const candles=new Map<string,Promise<ResearchBar[]>>(),takers=new Map<string,Promise<ResearchBar[]>>();let universe:ReturnType<FishDataAdapter['list']>|undefined;
     const countFor=(interval:string,minimum:number)=>Math.max(minimum,interval==='5m'?fiveMinuteMinimum:0,...plans.filter(p=>intervalOf(p.def)===interval&&(!eligible||eligible(exchange,p))).map(p=>p.N));
     return [exchange,{exchange,btc:()=>adapter.btc(),list:(signal:AbortSignal)=>universe??=adapter.list(signal),
       candles:(market,cut,signal,query)=>{
         const count=countFor(query.interval,query.count),key=`${market.instrument}|${query.interval}|${cut}`;
-        if(!candles.has(key))candles.set(key,adapter.candles(market,cut,signal,{...query,count,allowPartial:true,...(plans.some(p=>p.compiled.usesDbl5||p.compiled.usesSbs5m||p.compiled.usesPrs6h||p.compiled.usesAti6h)?{marketEvidence:true}:{})}));
-        return candles.get(key)!.then(b=>b.slice(-query.count));
+        if(!candles.has(key))candles.set(key,adapter.candles(market,cut,signal,{...query,count,allowPartial:true,...(evidence?{marketEvidence:true}:{})}));
+        return candles.get(key)!.then(bars => {
+          if (!reuseWindows) return bars.slice(-query.count);
+          // Bounded, read-only, per venue and round. Injected evaluators get private copies.
+          const id = key + '|' + query.count;
+          const prior = windows.get(id);
+          if (prior) return prior;
+          const tail = bars.slice(-query.count);
+          if (windows.size >= 32) windows.delete(windows.keys().next().value!);
+          windows.set(id, tail);
+          return tail;
+        });
       },
       taker:async(market,bars,signal,query)=>{
         const count=countFor(query.interval,query.count),step=plans.find(p=>intervalOf(p.def)===query.interval)!.step,cut=Math.floor(anchorMs/step)*step,key=`${market.instrument}|${query.interval}|${cut}`;

@@ -42,5 +42,5 @@ it('identifies a drawdown veto using its own threshold, rather than the unrelate
 it('labels minute fall vetoes with their rolling price window instead of the ordinary indicator period',()=>{
  render(<QualitySellTiming evidence={{...evidence,reading:4,triggerCause:{id:'fall',label:'5分钟内跌幅',kind:'drop-5m',direction:'>=',threshold:3},barOpenAt:Date.parse('2026-04-02T17:30:00+08:00')}}/>);
  expect(screen.getByTestId('quality-sell-timing')).toHaveTextContent('5分钟内跌幅 · 分钟收盘确认');
- expect(screen.getByTestId('quality-sell-timing')).toHaveTextContent('普通指标副图不用于核对这一跌幅读数');
+ expect(screen.getByTestId('quality-sell-timing')).toHaveTextContent('图上整根 K 线可能含触发后的反弹，其实体跌幅不能代替滚动跌幅');
 });

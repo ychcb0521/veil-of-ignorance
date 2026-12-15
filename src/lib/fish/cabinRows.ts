@@ -20,7 +20,7 @@ export function groupFishCabin(signals: readonly TradeSignal[]): FishCabinRow[] 
     else groups.set(key, [signal]);
   }
   return [...groups.values()].map(captures => {
-    captures.sort((a, b) => (fishCaptureTime(b) ?? 0) - (fishCaptureTime(a) ?? 0)
+    if (captures.length > 1) captures.sort((a, b) => (fishCaptureTime(b) ?? 0) - (fishCaptureTime(a) ?? 0)
       || (b.fishArchive?.at ?? 0) - (a.fishArchive?.at ?? 0));
     const latest = captures[0];
     const rated = captures.find(signal => normalizeSignalQuality(signal.quality) !== undefined);
@@ -28,6 +28,6 @@ export function groupFishCabin(signals: readonly TradeSignal[]): FishCabinRow[] 
     const signal = (rated && rated !== latest) || (caughtAt != null && caughtAt !== latest.caughtAt)
       ? { ...latest, quality: rated?.quality, caughtAt: caughtAt ?? undefined }
       : latest;
-    return { signal, captures, ratingId: rated?.id ?? latest.id, algorithms: [...new Set(captures.flatMap(fishCaughtBy))] };
+    return { signal, captures, ratingId: rated?.id ?? latest.id, algorithms: captures.length === 1 ? fishCaughtBy(latest) : [...new Set(captures.flatMap(fishCaughtBy))] };
   });
 }

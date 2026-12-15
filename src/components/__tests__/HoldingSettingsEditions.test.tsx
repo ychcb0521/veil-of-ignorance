@@ -1,5 +1,6 @@
 import {afterEach, expect, it, vi} from 'vitest';
-import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {useMonitorDrafts, monitorBaseKey} from "../FishMonitorDraft";
+import {renderHook,act,cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {HoldingSettingsEditions} from '../HoldingSettingsEditions';
 import {newQualityStudy, type QualityGroup} from '@/lib/fish/quality';
 import {saveQualityPlanTemplate, type QualityPlanTemplate} from '@/lib/fish/qualityPlanTemplates';
@@ -353,3 +354,24 @@ it('keeps the new library usable with no starting plan and blocks stale or missi
   expect(screen.queryByTestId('plan-template-item')).toBeNull();
   expect(Object.keys(localStorage).some(k=>k.startsWith('veil:holding:new:'))).toBe(false);
 },60000);
+
+it('71012b9e / 0c683ede: an untouched draft preserves frozen versions and copies cannot mutate the source',()=>{
+  const plans=Array.from({length:12},(_,i)=>freezeQualityPlan(makeQualitySellPlan(
+    STATIC_DRAWDOWN_SELL_CHOICE,'>=',1+i/8,[],undefined,'frozen-'+i)));
+  const before=JSON.stringify(plans);
+  const {result}=renderHook(()=>useMonitorDrafts(plans,[]));
+  for(const original of plans){
+    const copy={...original,id:'copy-'+original.id};
+    act(()=>result.current.copyDrafts(original,copy));
+    expect(result.current.forPlan(copy)).toEqual(result.current.forPlan(original));
+    expect(result.current.forPlan(copy)).not.toBe(result.current.forPlan(original));
+    const draft=structuredClone(result.current.forPlan(copy));
+    draft.mirror.enabled=!draft.mirror.enabled;
+    act(()=>result.current.setDrafts(all=>({...all,[copy.id]:{base:monitorBaseKey(copy),draft}})));
+    expect(result.current.changed(copy)).toBe(true);
+    expect(result.current.changed(original)).toBe(false);
+  }
+  expect(result.current.merge(plans)).toEqual(plans);
+  expect(plans.flatMap(planVersionChanges)).toEqual([]);
+  expect(JSON.stringify(plans)).toBe(before);
+});

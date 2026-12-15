@@ -167,3 +167,18 @@ it('accepts a custom ATR multiple and checks only complete 5-minute candles in a
   expect(findFishDownwardWick(sample,cut,custom)).toBeNull();
   expect(findFishDownwardWick(sample,cut,{...custom,atrMultiple:3.9})).toMatchObject({openTime:cut-2*STEP,drop:8,atr:2});
 });
+
+it('b9e911e2 / fe77efdd / 7277da26: shared windows preserve closed-bar ATR, first hit and evidence across rule changes', async () => {
+  const adapter = fixture().adapter, verified = {};
+  for (const ago of [0, 1, 71, 72, 575, 576]) for (const drop of [5.999999, 6, 6.000001, 8]) {
+    const history = bars();
+    history[history.length-1-ago].low = 100-drop;
+    for (const hours of [6, 48, 48]) for (const atrMultiple of [3, 1.5, 1.5]) {
+      const config = {enabled:true,hours,atrMultiple};
+      const hit = await checkFishDownwardWick(adapter,coin('T'),cut+STEP-1,config,signal,{bars:history,step:STEP,verified});
+      expect(hit).toEqual(findFishDownwardWick(history,cut,config));
+      expect(hit !== null).toBe(ago < hours*12 && 100-(100-drop) > 2*atrMultiple);
+    }
+  }
+  expect(adapter.candles).not.toHaveBeenCalled();
+});

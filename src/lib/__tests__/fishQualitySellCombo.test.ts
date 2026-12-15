@@ -70,7 +70,7 @@ it('adds 卖出算法组合1 once to existing studies, copying the CDA and S thr
   const veto = makeQualityHoldingVeto('static-drawdown', '>=', 5);
   const legacy = { ...study, sellPlans: study.sellPlans!.map(p => ({ ...p, rule: { metric: p.metric, direction: '<' as const, threshold: p.metric === 'state' ? .5 : .3 }, holdingVetoes: p.metric === 'CDA' ? [veto] : [] })) };
   const added = ensureQualitySellCombo(legacy), c = added.sellPlans!.find(p => p.id === QUALITY_SELL_COMBO_ID)!;
-  expect(c).toMatchObject({ label: '卖出算法组合1', metric: 'CDA', rule: { direction: '<', threshold: .3 }, combo: { switchPct: 5.1, beforeLabel: 'CDA', after: { label: '状态 S', metric: 'state', rule: { threshold: .5 } } } });
+  expect(c).toMatchObject({ label: '卖出算法组合1', metric: 'CDA', rule: { direction: '<', threshold: .3 }, combo: { switchPct: 5.1, beforeLabel: 'CDA-5mins', after: { label: '状态 S', metric: 'state', rule: { threshold: .5 } } } });
   expect(c.holdingVetoes).toEqual([veto]);
   expect(c.snapshot.featureId).toBe('cda'); expect(c.combo!.after.snapshot.featureId).toBe('state');
   expect(ensureQualitySellCombo(added)).toBe(added);

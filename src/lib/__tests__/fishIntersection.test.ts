@@ -2,7 +2,7 @@ import {it,expect,vi} from 'vitest';
 import {FishAdapter} from '@/lib/fish/adapters';
 import {FishScanner} from '@/lib/fishScanner';
 import {compileFishProgram} from '@/lib/fish/algorithm';
-import {intersectFishResults,fishCombinationKey} from '@/lib/fish/intersection';
+import {sharedFishAdapters,intersectFishResults,fishCombinationKey} from '@/lib/fish/intersection';
 import {fishDedupKey,mergeFishSignals} from '@/lib/fish/records';
 import {CBI2_DEF} from '@/lib/deepDig/features';
 import {intervalMs} from '@/lib/deepRsa/marketData';
@@ -46,3 +46,23 @@ it('实际适配器的共享长窗口历史不足时，短算法仍与独扫一�
 });
 // 【用户要求】2026-10-22「交集之下能捕捉到的标的，应该意味着在每个算法之下都能被捕捉到」：算法 1 单扫 0 条（起点不明），交集也必须是 0
 it('算法起点不明（单扫不出鱼）时交集也不出：交集命中 ≤ 每个算法单独的命中',async()=>{const f=setup(),result=await scan(f,[{feature:def,algorithm:{...a,threshold:98}},{feature:def,algorithm:b}]);expect(result.progress.algorithmHits).toEqual([0,1]);expect(result.hits).toHaveLength(0);expect(result.progress.counts.hit).toBe(0);expect(result.progress.counts.unknown).toBe(1);});
+
+it('shared candle windows are round-, venue-, instrument-, interval-, cutoff- and count-specific',async()=>{
+  const {adapter}=setup();
+  const create=(enabled=true)=>sharedFishAdapters(new Map([['binance',adapter],['bitget',{...adapter,exchange:'bitget'}]]),[plan,compileFishProgram({...def,interval:'1m'},a)],cut,undefined,0,enabled);
+  for(const reuse of [true,false]){
+    const current=create(reuse);
+    const seen=new Set<unknown>();
+    for(const venue of ['binance','bitget'] as const) for(const instrument of ['A','B'])
+      for(const interval of ['5m','1m'] as const) for(const count of [1,3,8]) for(const at of [cut,cut-300000]){
+        const read=(map:ReturnType<typeof create>)=>map[venue]!.candles({...market,instrument},at,signal,{count,interval});
+        const [a,b]=await Promise.all([read(current),read(current)]);
+        expect(a===b).toBe(reuse);
+        expect(a).toEqual(b);
+        expect(a).toHaveLength(count);
+        expect(seen.has(a)).toBe(false);
+        seen.add(a);
+        expect(await read(create())).not.toBe(a);
+      }
+  }
+});

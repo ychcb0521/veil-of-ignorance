@@ -47,7 +47,7 @@ it('says which header filter emptied the table and clears it from the empty stat
   fireEvent.click(screen.getByLabelText('鱼质量的来源'));expect(screen.getByRole('option',{name:'信号库 2'})).toBeInTheDocument();fireEvent.click(screen.getByLabelText('鱼质量的来源'));
   expect(symbols()).toEqual([]);
   const hint = screen.getByTestId('quality-empty-detector-filter');
-  expect(hint).toHaveTextContent('表头「探测算法」筛选');expect(hint).toHaveTextContent('信号库自己的信号没有探测算法');
+  expect(hint).toHaveTextContent('探测算法筛选（');expect(hint).toHaveTextContent('信号库自己的信号没有探测算法');
   fireEvent.click(within(hint).getByRole('button', { name: '清除探测算法筛选' }));
   expect(symbols().filter(t => t.includes('LIB'))).toHaveLength(2);
   cleanup(); finishQualityReturn();

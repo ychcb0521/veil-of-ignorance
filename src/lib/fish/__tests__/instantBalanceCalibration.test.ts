@@ -98,3 +98,25 @@ it('retries a failed background calibration and blocks unfunded new entries with
   expect(freezeCalibratedLivePositionBudget('retrying', old)).toBe(old);
   expect(() => freezeCalibratedLivePositionBudget('retrying', DEFAULT_INSTANT_POSITION)).toThrow('0');
 });
+
+it('0c683ede / 7078543c: prior settlement uses strict admission time and stable tie breaks under reordered deliveries', () => {
+  const records = Array.from({length:37}, (_,i) => {
+    const row = closed(String(i));
+    row.closedAt=2000+i%6;
+    row.symbol=['AUSDT','BUSDT','CUSDT'][Math.floor(i/4)%3];
+    row.fills.push({...row.fills[0],id:'exit'+i,orderId:'sell'+i,action:'reduce',side:'SELL',at:row.closedAt,realized:i-18});
+    return row;
+  });
+  for (const offset of [0,1,7,18,36]) {
+    const {session}=setup('history-'+offset);
+    const rows=records.slice(offset).concat(records.slice(0,offset));
+    session.campaigns(rows);
+    session.campaigns([...rows].reverse());
+    for (let at=1999;at<=2007;at++) {
+      const expected=rows.filter(r=>r.closedAt!<at).sort((a,b)=>b.closedAt!-a.closedAt! ||
+        b.symbol.localeCompare(a.symbol) || b.fills[0].id.localeCompare(a.fills[0].id))[0];
+      for (const policy of [false,true,'settled'] as const)
+        expect(session.previousOutcome(at,policy).net).toBe(expected?.fills[1].realized);
+    }
+  }
+});

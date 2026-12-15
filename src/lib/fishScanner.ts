@@ -8,7 +8,7 @@ import { captureAdmission, candidateKey, type CaptureAdmissionOptions, type Cand
 import { createCaptureExclusionCheck } from './fish/captureExclusionCheck';
 import { CaptureBarCache } from '@/lib/fish/captureBarCache';
 import { fishProgramForLookback, limitFishLookback } from '@/lib/fish/lookback';
-import { checkFishDownwardWick, describeFishWick, fishWickCount, type FishDownwardWick, type FishWickRejection } from '@/lib/fish/downwardWick';
+import { type FishWickMemo, checkFishDownwardWick, describeFishWick, fishWickCount, type FishDownwardWick, type FishWickRejection } from '@/lib/fish/downwardWick';
 import { saveFishRound, summarizeFishRound, type FishRoundRow } from '@/lib/fish/roundSummary';
 import { fishCombinationKey, combineFishResults, sharedFishAdapters, type FishMemberResult, type FishAlgorithmInput, type FishCombination } from '@/lib/fish/intersection';
 import {collectFishSuggestion,type FishSuggestionOptions,type FishSampleRow} from '@/lib/fish/suggestions';
@@ -218,7 +218,12 @@ export function saveFishCombinationRound(round: FishCombinationRound, mode: Fish
 /** Completed per-market decisions for one background mining attempt; transient failures are retried. */
 export type FishScanCheckpoint = Map<string, Map<string, FishMemberResult>>;
 const checkpointAdmissions = new WeakMap<FishScanCheckpoint,Map<string,true | string>>();
-type ScanMarket = { adapters: Map<FishExchange, FishDataAdapter>; onlineClock: () => Promise<number> };
+type RoundWindow = {
+  cut: number; step: number; count: number;
+  wick?: FishWickMemo;
+  turnover?: ReturnType<typeof fishTurnoverCheck>;
+};
+type ScanMarket = { windows?: WeakMap<ResearchBar[], RoundWindow>; adapters: Map<FishExchange, FishDataAdapter>; onlineClock: () => Promise<number> };
 type ScanOptions = FishScanSettings & CaptureAdmissionOptions & {
   yieldScan?:()=>Promise<void>|undefined;
   admission?: ReturnType<typeof captureAdmission>;
@@ -748,7 +753,7 @@ export class FishScanner {
         progress.venues=Object.fromEntries(Object.entries(skips).map(([exchange,reason])=>[exchange,{...initialFishProgress(),status:'skipped',skippedReason:reason}]));
         return progress;
       }
-      const adapters=sharedFishAdapters(market.adapters,plans,anchorMs,options.retainMembers?(exchange,p)=>!unavailableAt(p,exchange,anchorMs,clock.serverTime):undefined,options.downwardWick?.enabled?fishWickCount(options.downwardWick):0);
+      const adapters=sharedFishAdapters(market.adapters,plans,anchorMs,options.retainMembers?(exchange,p)=>!unavailableAt(p,exchange,anchorMs,clock.serverTime):undefined,options.downwardWick?.enabled?fishWickCount(options.downwardWick):0,!this.calculate);
       const publish=()=>{
         syncMode();
         const base=states[0];if(!base)return;
@@ -817,7 +822,7 @@ export class FishScanner {
       };
       options.onLiveRound?.({plans,results,admissions,anchorMs,complete:false,memberHits:[],lookbackHours:options.lookbackHours},publish);
       const inputs = this.calculate ? undefined : roundBarInputs();
-      const shared: ScanMarket = { adapters:new Map(Object.values(adapters).map(a=>[a.exchange,a])),onlineClock:async()=>clock.serverTime };
+      const shared: ScanMarket = { windows: this.calculate ? undefined : new WeakMap(), adapters:new Map(Object.values(adapters).map(a=>[a.exchange,a])),onlineClock:async()=>clock.serverTime };
       await Promise.all(plans.map(async(plan,i)=>{
         states[i]=await this.scanSingle({...options,admission:undefined,algorithms:undefined,anchorMs,skipReasons:options.retainMembers||mode==='or'?undefined:skips,onRound:undefined,onSignal:()=>{},onProgress:p=>{states[i]=p;publish();},onResult:(key,r)=>{
           const members=results.get(key)??new Map<number,FishMemberResult>();members.set(i,r);results.set(key,members);
@@ -921,6 +926,7 @@ export class FishScanner {
     let plan:FishProgram;
     try {plan=prepared??fishProgramForLookback(compileFishProgram(options.feature??CBI2_DEF,options.algorithm??{direction:'>',threshold:options.threshold??FISH_THRESHOLD,constraints:[]}),options.lookbackHours,options.turnoverFloors);if(plan.unavailable)throw new Error(plan.unavailable);}
     catch(error){const p={...initialFishProgress(),status:'aborted' as const,error:error instanceof Error?error.message:String(error)};options.onProgress(p);return p;}
+    const roundWindows = market.windows;
     const threshold=plan.settings.threshold, query=planQuery(plan);
     const admission = options.admission;
     const admissions: CandidateAdmissions | undefined = admission ? {} : undefined;
@@ -1077,13 +1083,19 @@ export class FishScanner {
                   await finishMarket(p); continue;
                 }
                 const symbolTimeoutMs = options.symbolTimeoutMs ?? FISH_SCAN_SYMBOL_TIMEOUT_MS;
+                let window: RoundWindow | undefined;
                 const { raw, wick, source } = await withFishRequestDeadline(async symbolSignal => {
                   const candles = btc && market.instrument === adapter.btc().instrument ? btc : adapter.candles(market,cut,symbolSignal,query);
                   const fetchedRaw = await candles;
                   if (symbolSignal.aborted) throw new DOMException('已取消', 'AbortError');
-                  validateFishBars(fetchedRaw,cut,plan.N,plan.step);
+                  window = roundWindows?.get(fetchedRaw);
+                  if (!window || window.cut !== cut || window.step !== plan.step || window.count !== plan.N) {
+                    validateFishBars(fetchedRaw,cut,plan.N,plan.step);
+                    window = { cut, step:plan.step, count:plan.N };
+                    roundWindows?.set(fetchedRaw, window);
+                  }
                   stage='向下大插针检查';
-                  const fetchedWick=await checkFishDownwardWick(adapter,market,node,options.downwardWick,symbolSignal,{bars:fetchedRaw,step:plan.step});
+                  const fetchedWick = await checkFishDownwardWick(adapter,market,node,options.downwardWick,symbolSignal,{bars:fetchedRaw,step:plan.step,verified:roundWindows && window});
                   if (fetchedWick) return { raw: fetchedRaw, wick: fetchedWick, source: fetchedRaw };
                   stage='主动成交（trades / history-trades / fills-history）';
                   const fetchedSource=plan.usesTaker?await adapter.taker(market,fetchedRaw,symbolSignal,query):fetchedRaw;
@@ -1093,7 +1105,7 @@ export class FishScanner {
                 if(wick){
                   p.wickSkipped=(p.wickSkipped??0)+1;
                   summary('wick');
-                  const evidence:FishWickRejection={...wick,symbol:market.symbol,exchange,market:market.market,underlying:market.underlying,
+                  const evidence:FishWickRejection={...wick,candles:wick.candles.map(c=>({...c})),symbol:market.symbol,exchange,market:market.market,underlying:market.underlying,
                     binanceSymbol:exchange==='binance'?market.symbol:binanceByBase.get(fishBase(market.base))??null,
                     cutoffMs:Math.floor(node/FISH_STEP)*FISH_STEP,rule:{...options.downwardWick!}};
                   const member:FishMemberResult={outcome:'wick',wick:evidence};
@@ -1101,13 +1113,18 @@ export class FishScanner {
                   await finishMarket(p);continue;
                 }
                 const bars=plan.compiled.usesBtc?source.map(b=>({...b,refClose:btcClose.get(b.openTime)!})):source;
-                if(bars.length!==plan.N||bars.some(b=>(plan.compiled.usesAmounts&&(b.quoteVolume==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null)))||(plan.compiled.usesBtc&&!(b.refClose!>0))))throw new FishError('成交额或BTC读数不全','readings');
+                if(bars.length!==plan.N||(plan.compiled.usesAmounts||plan.compiled.usesBtc)&&bars.some(b=>(plan.compiled.usesAmounts&&(b.quoteVolume==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null)))||(plan.compiled.usesBtc&&!(b.refClose!>0))))throw new FishError('成交额或BTC读数不全','readings');
                 const thinAt = (at:number, readings?:ReturnType<typeof evaluateFishProgram>) => {
                   if(!options.turnoverFloors?.length)return false;
-                  const checks=fishTurnoverCheck(bars,at,plan.step,options.turnoverFloors,source===raw);
+                  const reusable = source === raw && at === cut && window;
+                  const prior = reusable && reusable.turnover;
+                  const floors = options.turnoverFloors;
+                  const checks = prior && prior.length === floors.length && prior.every((r,i) => r.hours === floors[i].hours && r.min === floors[i].min) ? prior
+                    : fishTurnoverCheck(bars,at,plan.step,options.turnoverFloors,source===raw);
+                  if (reusable) reusable.turnover = checks;
                   if(!checks)throw new FishError(readings?'K 线不够覆盖信号前 24 小时，无法判断成交额门槛':'成交额读数不全或 K 线不够覆盖 24 小时，无法判断成交额门槛','readings');
                   if(!checks.some(c=>!c.ok))return false;
-                  const member:FishMemberResult={outcome:'thin',turnover:{symbol:market.symbol,exchange,market:market.market,stage:readings?'signal-start':'cutoff',at,checks}};
+                  const member:FishMemberResult={outcome:'thin',turnover:{symbol:market.symbol,exchange,market:market.market,stage:readings?'signal-start':'cutoff',at,checks:checks.map(c=>({...c}))}};
                   if(readings){
                     member.reading=readings.average[bars.length-1];
                     const tail=fishTail(bars,readings,plan,cut,place,options.turnoverFloors);
