@@ -1,3 +1,4 @@
+import { WickProgress } from './fish/wickProgress';
 import { LiveAdditionVetoCache } from './fish/liveAdditionVeto';
 import { instantMinuteOpening, instantStreamClock } from './fish/instantMinuteStream';
 import { captureMarketOrder } from '@/lib/fish/captureMarketOrder';
@@ -128,13 +129,7 @@ export const fishSelectionKey = (p: FishProgram): string => JSON.stringify([p.al
 export function selectFishRound(round: FishCombinationRound, keys: readonly string[]): FishCombinationRound | null {
   const available = round.plans.map((_,i)=>i), indices:number[]=[];
   for(const key of keys){const at=available.findIndex(i=>fishSelectionKey(round.plans[i])===key||round.plans[i].algorithmKey===key);if(at<0)return null;indices.push(available.splice(at,1)[0]);}
-  const plans=indices.map(i=>round.plans[i]),memberHits=indices.map(()=>0),results=new Map<string,Map<number,FishMemberResult>>();
-  for(const [key,members]of round.results){
-    const selected=new Map<number,FishMemberResult>();
-    indices.forEach((i,j)=>{const raw=members.get(i);if(!raw)return;const bounded=limitFishLookback(raw,round.anchorMs,round.lookbackHours,Math.floor(round.anchorMs/plans[j].step)*plans[j].step);selected.set(j,bounded);if(bounded.outcome==='hit')memberHits[j]++;});
-    results.set(key,selected);
-  }
-  return {...round,plans,memberHits,results};
+  return projectRound(round,indices.map(index=>({index,plan:round.plans[index],exact:true})));
 }
 /**
  * 按当前卡片的算法取本轮结果：设置没变的直接用；只把阈值往严里调了的，用留下的读数当场重判（refilter.ts）。
@@ -151,6 +146,10 @@ export function deriveFishRound(round: FishCombinationRound, targets: readonly F
     if (index < 0) return null;
     used.add(index); picks.push({ index, plan: exact ? round.plans[index] : target, exact });
   }
+  return projectRound(round,picks);
+}
+
+function projectRound(round: FishCombinationRound, picks: {index:number; plan:FishProgram; exact:boolean}[]) {
   const results = new Map<string, Map<number, FishMemberResult>>(), hits = picks.map(() => 0);
   for (const [key, members] of round.results) {
     const next = new Map<number, FishMemberResult>();
@@ -740,6 +739,7 @@ export class FishScanner {
   private async scanIntersection(options: ScanOptions, market: ScanMarket): Promise<FishProgress> {
     if(this.running)throw new Error('扫描正在进行');
     this.running=true;
+    const wicks=new WickProgress();
     const progress={...initialFishProgress(),lookbackHours:options.lookbackHours,turnoverFloors:options.turnoverFloors}, states:FishProgress[]=[], results=new Map<string,Map<number,FishMemberResult>>();
     const turnoverRejections = new FishTurnoverRejections();
     const emitted=new Set<string>();
@@ -760,6 +760,7 @@ export class FishScanner {
       const selected=options.retainMembers?selectFishRound({plans,results,anchorMs,complete:false,memberHits:[],lookbackHours:options.lookbackHours},options.displayAlgorithmKeys??plans.map(fishSelectionKey))!:null;
       const displayPlans=selected?.plans??plans;
       const displayIndices=displayPlans.map(p=>plans.indexOf(p));
+      const displayRules=displayIndices.map(i=>algorithmRules[i]);
       const skips:Partial<Record<FishExchange,string>>={};
       for(const exchange of options.exchanges??['binance']) {
         const reasons=plans.flatMap((p,i)=>{const reason=p.unavailable??fishRetentionReason(exchange,Math.floor(anchorMs/p.step)*p.step,clock.serverTime,p.N,p.step,p.usesTaker,intervalOf(p.def));return reason?[`算法 ${i+1}：${reason}`]:[];});
@@ -775,7 +776,7 @@ export class FishScanner {
         syncMode();
         const base=states[0];if(!base)return;
         const previousExclusions = progress.exclusionDetails;
-        Object.assign(progress,base,{anchorMs,rule:displayPlans.map(p=>fishRuleText(p.def,p.settings.direction,p.settings.threshold,p.texts.length,p.settings.statistic,p.settings.range)).join(mode==='or'?' 或 ':' 且 '),algorithmHits:displayIndices.map(i=>states[i]?.counts.hit??0),counts:{...base.counts,hit:emitted.size},status:'running'});
+        Object.assign(progress,base,{anchorMs,rule:displayRules.join(mode==='or'?' 或 ':' 且 '),algorithmHits:displayIndices.map(i=>states[i]?.counts.hit??0),counts:{...base.counts,hit:emitted.size},status:'running'});
         // 各算法的币数可能不同（某家在某个算法里整家跳过）：扫完的算法按「已完成」计，进度才能走到头
         const total=Math.max(0,...states.map(p=>p?.total??0));
         progress.done=Math.min(...plans.map((_,i)=>{const st=states[i];return !st?0:st.status==='running'?st.done:total;}));
@@ -785,11 +786,8 @@ export class FishScanner {
         if (admission?.rules && !progress.exclusionPeriods) progress.exclusionPeriods = exclusionPeriods(admission.rules);
         if (admission) progress.exclusionDetails = previousExclusions?.length === exclusions.size ? previousExclusions : [...exclusions.values()];
         progress.turnoverDetails = turnoverRejections.details;
-        progress.wickSkipped=[...results.values()].filter(m=>[...m.values()].some(r=>r.outcome==='wick')).length;
-        progress.wickDetails=[...results.values()].flatMap(m=>{
-          const evidence=[...m.values()].find(r=>r.outcome==='wick'&&r.wick)?.wick;
-          return evidence?[evidence]:[];
-        });
+        progress.wickSkipped=wicks.count;
+        progress.wickDetails=wicks.details;
         options.onProgress({...progress,counts:{...progress.counts}});
       };
       // 【用户要求】2026-10-20「交集这里还是有问题…合并到一起却捕捉不到」：一个币的各算法结论到齐就当场合并、当场出信号，
@@ -847,6 +845,7 @@ export class FishScanner {
         const scanner=new FishScanner(this.request, undefined, this.calculate, adapters);
         states[i]=await scanner.scanSingle({...options,...a,admission:undefined,algorithms:undefined,anchorMs,skipReasons:options.retainMembers||mode==='or'?undefined:skips,onRound:undefined,onSignal:()=>{},onProgress:p=>{states[i]=p;publish();},onResult:(key,r)=>{
           const members=results.get(key)??new Map<number,FishMemberResult>();members.set(i,r);results.set(key,members);
+          wicks.update(key,members);
           if (r.outcome === 'thin') turnoverRejections.record(key, r.turnover, algorithmRules[i]);
           if(members.size===plans.length&&!decided.has(key)&&!options.signal.aborted){settle(key,members);publish();}
         }}, { adapters: scanner.adapters, onlineClock: async () => clock.serverTime });
@@ -941,7 +940,11 @@ export class FishScanner {
     const turnoverRejections = new FishTurnoverRejections();
     const rule = fishRuleText(plan.def, plan.settings.direction, threshold, plan.texts.length, plan.settings.statistic,plan.settings.range);
     let completed = new Map<string, FishMemberResult>();
+    const wicks=new WickProgress();
     const reportResult = (key: string, member: FishMemberResult, cache = true) => {
+      const members=new Map([[0,member]]);
+      memberResults.set(key,members);
+      wicks.update(key,members,true);
       if (cache && options.checkpoint && ['hit', 'below', 'unknown', 'blocked', 'wick', 'thin', 'history', 'outside'].includes(member.outcome)) completed.set(key, member);
       if (member.exclusion) {
         const [exchange, , symbol] = key.split('|');
@@ -973,7 +976,7 @@ export class FishScanner {
       if (exclusionDetails.length && progress.exclusionDetails?.length !== exclusionDetails.length) progress.exclusionDetails = exclusionDetails.slice();
       if (admission?.rules && !progress.exclusionPeriods) progress.exclusionPeriods = exclusionPeriods(admission.rules);
       progress.turnoverDetails = turnoverRejections.details;
-      progress.wickDetails=[...memberResults.values()].flatMap(m=>m.get(0)?.wick?[m.get(0)!.wick!]:[]);
+      progress.wickDetails=wicks.details;
       if(all.length) {
         progress.history=all.reduce((n,p)=>n+(p.history??0),0);
         progress.wickSkipped=all.reduce((n,p)=>n+(p.wickSkipped??0),0);
@@ -1049,10 +1052,13 @@ export class FishScanner {
           const worker=async()=>{
             while(!local.signal.aborted){
               const index=next++;if(index>=markets.length)return;const market=markets[index],p=venues[exchange]!.markets![market.market??'crypto']!;let stage='K线（candlesticks / history-candles）';p.current=market.symbol;progress.current=market.symbol;publish();
+              const memberKey = `${exchange}|${market.market??'crypto'}|${market.symbol}`;
+              const summary = (outcome: FishRoundRow['outcome'], reading = NaN) =>
+                roundRows.push({symbol:market.symbol,exchange,market:market.market,reading,outcome});
               try{
-                const cachedKey = `${exchange}|${market.market??'crypto'}|${market.symbol}`,rawCached=completed.get(cachedKey);
+                const rawCached=completed.get(memberKey);
                 const boundedCached=rawCached&&limitFishLookback(rawCached,node,options.lookbackHours,cut),cached=boundedCached?.outcome==='readings'?undefined:boundedCached;
-                if(rawCached&&!cached)completed.delete(cachedKey);
+                if(rawCached&&!cached)completed.delete(memberKey);
                 const place: FishPlace = {symbol:market.symbol, exchange, ...(market.market==='us_stock' ? {market:'us_stock', underlying:market.underlying??market.base} : {}),
                   ...(exchange!=='binance' && market.market!=='us_stock' ? {binanceSymbol:binanceByBase.get(fishBase(market.base))??null} : {})};
                 const rejectCandidate = async (bars?: ResearchBar[]) => {
@@ -1060,13 +1066,12 @@ export class FishScanner {
                   const reason = await admission.check({...place, base:market.base}, node, local.signal,
                     bars ? {bars, step:plan.step, cut, count:plan.N} : undefined);
                   if (local.signal.aborted) return true;
-                  admissions[cachedKey] = reason ?? true;
+                  admissions[memberKey] = reason ?? true;
                   if (!reason) return false;
                   const member: FishMemberResult = {outcome:'blocked', exclusion:reason};
                   p.blocked = (p.blocked ?? 0) + 1;
-                  roundRows.push({symbol:market.symbol, exchange, market:market.market, reading:NaN, outcome:'blocked'});
-                  memberResults.set(cachedKey, new Map([[0,member]]));
-                  reportResult(cachedKey, member, reason !== '币种黑名单' && !options.loadExclusions);
+                  summary('blocked');
+                  reportResult(memberKey, member, reason !== '币种黑名单' && !options.loadExclusions);
                   p.done++; publish();
                   return true;
                 };
@@ -1077,8 +1082,8 @@ export class FishScanner {
                   else if (cached.outcome === 'thin') p.thin = (p.thin ?? 0) + 1;
                   else if (cached.outcome === 'blocked') { p.blocked = (p.blocked ?? 0) + 1; cached.blockedBy?.forEach((v, i) => p.constraintBlocked![i] += v); }
                   else p.counts[cached.outcome]++;
-                  roundRows.push({ symbol: market.symbol, exchange, market: market.market, reading: cached.reading ?? NaN, outcome: cached.outcome });
-                  memberResults.set(cachedKey, new Map([[0, cached]])); reportResult(cachedKey, cached);
+                  summary(cached.outcome,cached.reading);
+                  reportResult(memberKey, cached);
                   if (cached.outcome==='hit'&&cached.signal) options.onSignal(placeFishSignal(cached.signal, place, plan.algorithmKey));
                   p.done++; publish(); await fishDelay(0, local.signal); continue;
                 }
@@ -1098,12 +1103,12 @@ export class FishScanner {
                 if (local.signal.aborted) return;
                 if(wick){
                   p.wickSkipped=(p.wickSkipped??0)+1;
-                  roundRows.push({symbol:market.symbol,exchange,market:market.market,reading:NaN,outcome:'wick'});
+                  summary('wick');
                   const evidence:FishWickRejection={...wick,symbol:market.symbol,exchange,market:market.market,underlying:market.underlying,
                     binanceSymbol:exchange==='binance'?market.symbol:binanceByBase.get(fishBase(market.base))??null,
                     cutoffMs:Math.floor(node/FISH_STEP)*FISH_STEP,rule:{...options.downwardWick!}};
-                  const memberKey=`${exchange}|${market.market??'crypto'}|${market.symbol}`,member:FishMemberResult={outcome:'wick',wick:evidence};
-                  memberResults.set(memberKey,new Map([[0,member]]));reportResult(memberKey,member);
+                  const member:FishMemberResult={outcome:'wick',wick:evidence};
+                  reportResult(memberKey,member);
                   p.done++;publish();await fishDelay(0,local.signal);continue;
                 }
                 const bars=source.map(b=>plan.compiled.usesBtc?({...b,refClose:btcClose.get(b.openTime)!}):b);
@@ -1114,10 +1119,9 @@ export class FishScanner {
                   if(checks===null)throw new FishError('成交额读数不全或 K 线不够覆盖 24 小时，无法判断成交额门槛','readings');
                   if(checks.some(c=>!c.ok)){
                     if(local.signal.aborted)return;
-                    p.thin=(p.thin??0)+1;roundRows.push({symbol:market.symbol,exchange,market:market.market,reading:NaN,outcome:'thin'});
-                    const memberKey=`${exchange}|${market.market??'crypto'}|${market.symbol}`;
+                    p.thin=(p.thin??0)+1;summary('thin');
                     const member: FishMemberResult = { outcome:'thin', turnover:{symbol:market.symbol,exchange,market:market.market,stage:'cutoff',at:cut,checks} };
-                    memberResults.set(memberKey,new Map([[0,member]]));reportResult(memberKey,member);
+                    reportResult(memberKey,member);
                     p.done++;publish();await fishDelay(0,local.signal);continue;
                   }
                 }
@@ -1134,15 +1138,14 @@ export class FishScanner {
                   if(checks===null)throw new FishError('K 线不够覆盖信号前 24 小时，无法判断成交额门槛','readings');
                   if(checks.some(check => !check.ok)){
                     const reading=readings.average[bars.length-1];
-                    p.thin=(p.thin??0)+1;roundRows.push({symbol:market.symbol,exchange,market:market.market,reading,outcome:'thin'});
-                    const place:FishPlace={symbol:market.symbol,exchange,...(market.market==='us_stock'?{market:'us_stock',underlying:market.underlying??market.base}:{}),...(exchange!=='binance'&&market.market!=='us_stock'?{binanceSymbol:binanceByBase.get(fishBase(market.base))??null}:{})};
+                    p.thin=(p.thin??0)+1;summary('thin',reading);
                     const member:FishMemberResult={outcome:'thin',reading,turnover:{symbol:market.symbol,exchange,market:market.market,stage:'signal-start',at,checks}},tail=fishTail(bars,readings,plan,cut,place,options.turnoverFloors);if(tail)member.tail=tail;
-                    const memberKey=`${exchange}|${market.market??'crypto'}|${market.symbol}`;memberResults.set(memberKey,new Map([[0,member]]));reportResult(memberKey,member);
+                    reportResult(memberKey,member);
                     p.done++;publish();await fishDelay(0,local.signal);continue;
                   }
                 }
                 if (admission && result.outcome === 'hit' && await rejectCandidate(raw)) continue;
-                roundRows.push({symbol:market.symbol,exchange,market:market.market,reading:readings.average[bars.length-1],outcome:result.outcome});
+                summary(result.outcome,readings.average[bars.length-1]);
                 if(result.outcome==='blocked'){p.blocked=(p.blocked??0)+1;result.blockedBy?.forEach((v,i)=>p.constraintBlocked![i]+=v);}else p.counts[result.outcome]++;
                 if(result.outcome==='readings'&&p.failures!.readings.length<10)p.failures!.readings.push({symbol:market.symbol,reason:`${plan.def.short}计算：截止处结果、均值或约束不是有限数`});
 
@@ -1150,7 +1153,6 @@ export class FishScanner {
                 // 留下截止读数；命中 / 起点不明的币再留可用区间的读数，扫完把阈值往严里调时当场重判（refilter.ts）
                 const member:FishMemberResult={...result,reading:readings.average[bars.length-1]};
                 if(result.outcome==='hit'||result.outcome==='unknown'||result.outcome==='outside'){const tail=fishTail(bars,readings,plan,cut,place,options.turnoverFloors);if(tail)member.tail=tail;}
-                const memberKey=`${exchange}|${market.market??'crypto'}|${market.symbol}`;
                 if (result.outcome === 'below' && options.windowPeakMarkets?.has(memberKey) && options.lookbackHours !== undefined) {
                   const from = node - options.lookbackHours * 3_600_000;
                   let maximum: { value: number; timeMs: number } | undefined;
@@ -1163,14 +1165,13 @@ export class FishScanner {
                   }
                   member.windowPeak = { cutoffMs: cut, maximum };
                 }
-                memberResults.set(memberKey,new Map([[0,member]]));
                 reportResult(memberKey,member);
               }catch(error){
                 if(error instanceof FishError && (error.kind==='banned'||error.detail?.status===429)){fatal=error.message;local.abort();}
                 else if(!local.signal.aborted){
                   const kind=error instanceof FishError?error.kind:'failed';
-                  roundRows.push({symbol:market.symbol,exchange,market:market.market,reading:NaN,outcome:kind});
-                  const memberKey=`${exchange}|${market.market??'crypto'}|${market.symbol}`,result={outcome:kind};memberResults.set(memberKey,new Map([[0,result]]));reportResult(memberKey,result);
+                  summary(kind);
+                  reportResult(memberKey,{outcome:kind});
                   if(kind==='history')p.history=(p.history??0)+1;
                   else if(kind!=='banned'){
                     p.counts[kind]++;
