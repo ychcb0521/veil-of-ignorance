@@ -375,3 +375,36 @@ it('71012b9e / 0c683ede: an untouched draft preserves frozen versions and copies
   expect(plans.flatMap(planVersionChanges)).toEqual([]);
   expect(JSON.stringify(plans)).toBe(before);
 });
+
+it('4B: only an explicit named copy reaches manual monitoring, never the live selection or original snapshot', async()=>{
+  const {props,plan,original,state}=setup(), sync=vi.fn().mockResolvedValue(undefined);
+  const container=render(<HoldingSettingsEditions {...props} confirmSaved={sync}/>);
+  await screen.findByText('另存为监测方案',{selector:'button'},{timeout:15000});
+  expect(screen.getByText(/兼容入口/)).toContainElement(screen.getByRole('button',{name:'旧版'}));
+  change('5.75');
+  click('另存为监测方案');
+  const name=screen.getByLabelText('方案名称');
+  fireEvent.change(name,{target:{value:plan.label}});
+  click('新增监测方案');
+  await screen.findByText(/已有同名监测方案/);
+  expect(state.setSellPlans).not.toHaveBeenCalled();
+  fireEvent.change(name,{target:{value:'测试独立副本'}});
+  container.rerender(<HoldingSettingsEditions {...props} state={{...state,running:true}} confirmSaved={sync}/>);
+  click('新增监测方案');
+  await screen.findByText(/本轮监测/);
+  expect(state.setSellPlans).not.toHaveBeenCalled();
+  container.rerender(<HoldingSettingsEditions {...props} confirmSaved={sync}/>);
+  click('新增监测方案');
+  await screen.findByText(/已新增监测方案/);
+  expect(state.setSellPlans).toHaveBeenCalledTimes(1);
+  const [kept,copy]=vi.mocked(state.setSellPlans).mock.calls[0][0];
+  expect(JSON.stringify(kept)).toBe(original);
+  expect(copy.id).not.toBe(plan.id);
+  expect(copy.label).toBe('测试独立副本');
+  expect(copy.rule?.threshold).toBe(5.75);
+  expect(planVersionChanges(copy)).toEqual([]);
+  expect(sync).toHaveBeenCalledOnce();
+  expect(state.start).not.toHaveBeenCalled();
+  expect(state.savePlanTemplate).not.toHaveBeenCalled();
+  expect(JSON.stringify(plan)).toBe(original);
+},30000);

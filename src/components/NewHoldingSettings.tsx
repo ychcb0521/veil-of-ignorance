@@ -173,10 +173,11 @@ function HoldingMonitorEditor({ firstEntry, plan, draft, setDraft, displayName }
 }
 
 /** The tab list and algorithm cards are projections of the same draft IDs and order. */
+type AddMonitor = (plan: QualityGroup, name: string) => Promise<string>;
 type SaveTemplate = (plan: QualityGroup, name: string) => Promise<QualityPlanTemplate>;
 
-function HoldingSaveActions({active, view, plans, saveTemplate, account, draftSaved, allDirty, receipt, setReceipt}: {
-  active:QualityGroup; view:SellPlansDraftView; plans:QualityGroup[]; saveTemplate?:SaveTemplate;
+function HoldingSaveActions({addMonitor, active, view, plans, saveTemplate, account, draftSaved, allDirty, receipt, setReceipt}: {
+  active:QualityGroup; view:SellPlansDraftView; plans:QualityGroup[]; addMonitor?:AddMonitor; saveTemplate?:SaveTemplate;
   account?:string; draftSaved?:boolean; allDirty:boolean;
   receipt?:QualityPlanTemplate; setReceipt:(template?:QualityPlanTemplate)=>void;
 }) {
@@ -185,18 +186,22 @@ function HoldingSaveActions({active, view, plans, saveTemplate, account, draftSa
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const saving = useRef(false);
+  const [monitor, setMonitor] = useState(false);
+  const [message, setMessage] = useState('');
   const editing = name !== null;
-  const open = () => {
+  const open = (copy = false) => {
+    setMonitor(copy);
+    setMessage("");
     const now = Date.now();
     const reserved = names?.numberedCount('monitor', beijingTemplateDay(now)!);
     view.clearError?.();
-    setName(nextQualityPlanName('monitor', view.plans.map(p => p.label), reserved, now));
+    setName(copy ? view.displayName(active)+' 副本' : nextQualityPlanName('monitor', view.plans.map(p => p.label), reserved, now));
     setReceipt(undefined);
     setError('');
   };
   const submit = async () => {
-    if (saving.current || !saveTemplate || name === null) return;
-    if (!name.trim()) { setError('请填写模板名称'); return; }
+    if (saving.current || name === null || (monitor ? !addMonitor : !saveTemplate)) return;
+    if (!name.trim()) { setError(monitor?'请填写方案名称':'请填写模板名称'); return; }
     saving.current = true;
     setPending(true);
     setError('');
@@ -207,8 +212,8 @@ function HoldingSaveActions({active, view, plans, saveTemplate, account, draftSa
       const [plan] = view.build(undefined, active.id);
       if (!plan || plan.id !== active.id) throw Error('所选方案已变更，请重新选择后保存模板');
       const [snapshot] = freezeSavedPlans(plans, [plan]);
-      const saved = await saveTemplate(snapshot, name.trim());
-      setReceipt(saved);
+      if (monitor) setMessage(await addMonitor!(snapshot, name.trim()));
+      else setReceipt(await saveTemplate!(snapshot, name.trim()));
       setName(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '模板未保存，请重试。当前输入已保留。');
@@ -227,16 +232,17 @@ function HoldingSaveActions({active, view, plans, saveTemplate, account, draftSa
     {problem && <p role="alert" className="w-full break-words text-destructive">{problem}</p>}
     {editing ? <>
       <label className="flex min-w-0 flex-1 items-center gap-1.5">
-        <span className="shrink-0">模板名称</span>
-        <input autoFocus aria-label="模板名称" className={field+' w-full'} value={name} disabled={pending}
+        <span className="shrink-0">{monitor?"方案名称":"模板名称"}</span>
+        <input autoFocus aria-label={monitor?"方案名称":"模板名称"} className={field+' w-full'} value={name} disabled={pending}
           onChange={e => { setName(e.target.value); setError(''); }}
           onKeyDown={e => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
           }}/>
       </label>
       <button type="button" className={button} disabled={pending} onClick={() => setName(null)}>取消</button>
-      <button type="button" className={primary} disabled={pending} onClick={() => void submit()}>{pending ? '正在保存…' : '保存模板'}</button>
+      <button type="button" className={primary} disabled={pending} onClick={() => void submit()}>{pending ? '正在保存…' : monitor ? '新增监测方案' : '保存模板'}</button>
     </> : <>
+      {message && !problem && <p role="status" className="w-full">{message}</p>}
       {receipt && !problem ? <p role="status" className="w-full break-words text-primary">
         「{receipt.name}」已保存到本机新版模板库{alias && alias !== receipt.name ? `（编号 ${alias}）` : ''}。{account && '已提交账号同步。'}买后设置未切换。
       </p> : draftSaved && !problem && <p role="status" className="mr-auto text-primary">新版草稿已保存到本机</p>}
@@ -245,12 +251,13 @@ function HoldingSaveActions({active, view, plans, saveTemplate, account, draftSa
         setReceipt(undefined);
         view.save();
       }}>{draftLabel}</button>
-      {saveTemplate && <button type="button" className={primary} onClick={open}>另存为模板</button>}
+      {addMonitor && !isLegacyQualityPlan(active) && <button type="button" className={button+' border'} onClick={()=>open(true)}>另存为监测方案</button>}
+      {saveTemplate && <button type="button" className={primary} onClick={()=>open()}>另存为模板</button>}
     </>}
   </div>;
 }
 
-export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account,draftSaved,library,instant}:{
+export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTemplate,account,draftSaved,library,instant}:{
   /** 买后只编辑选中的工作副本，仓位和保存由消化吸收管理。 */
   instant?: {
     templateName?: ComponentProps<typeof FishQualitySellPlansEditor>['templateName'];
@@ -258,6 +265,7 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
   };
   plans: QualityGroup[];
   saveDraft:(plans:QualityGroup[], copies?:QualityGroup[])=>void;
+  addMonitor?: AddMonitor;
   saveTemplate?: SaveTemplate;
   library?: ComponentProps<typeof TemplatePicker>['actions'];
   account?:string;
@@ -341,7 +349,7 @@ export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account
       </div>:active && !active.router ? <HoldingMonitorEditor firstEntry={firstEntry(active)} key={active.id} plan={active}
         draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}/>:null}
       {active ? <div className="contents" data-testid={active.router ? 'quality-monitor-router-settings' : undefined}>
-        {instant ? instant.renderActions(view) : <HoldingSaveActions key={active.id} view={view} active={active} plans={[...plans,...templateCopies.current.values()]} account={account}
+        {instant ? instant.renderActions(view) : <HoldingSaveActions addMonitor={addMonitor} key={active.id} view={view} active={active} plans={[...plans,...templateCopies.current.values()]} account={account}
           allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))}
           saveTemplate={saveTemplate} draftSaved={draftSaved && !view.algorithmsDirty} receipt={receipt} setReceipt={setReceipt}/>}
       </div> : <p className="pb-3 text-[11px] text-muted-foreground">请在消防通道新增方案，再设置条件。<SettingsImageButton className="ml-2"/></p>}

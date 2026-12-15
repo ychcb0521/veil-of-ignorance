@@ -1,4 +1,5 @@
 import { Component, lazy, Suspense, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { newQualitySellPlanId } from '@/lib/fish/qualitySellPlans';
 import type { QualityGroup } from '@/lib/fish/quality';
 import { freezeSavedPlans, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
 import { activeQualityPlanTemplates, mergeQualityPlanTemplates, qualityPlanFromTemplate, qualityTemplateKind } from '@/lib/fish/qualityPlanTemplates';
@@ -19,8 +20,9 @@ class DraftBoundary extends Component<{children: ReactNode}, {failed: boolean}> 
 }
 
 type DefaultTemplate = {id: string; name: string; plan: QualityGroup};
-function LocalDraft({storageKey, source, template, state, library}: {
+function LocalDraft({storageKey, source, template, state, library, addMonitor}: {
   storageKey: string; source: readonly QualityGroup[]; template?: DefaultTemplate; state: Props['state'];
+  addMonitor: AddMonitor;
   library: ComponentProps<typeof NewHoldingSettings>['library'];
 }) {
   const [initial] = useState(() => {
@@ -57,14 +59,15 @@ function LocalDraft({storageKey, source, template, state, library}: {
     <p className="mb-3 rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
       {template ? <>默认模板 · <strong>{template.name}</strong>。新版草稿仅保存在本机。</>
         : '新版草稿仅保存在本机，首次打开复制旧版已保存的方案。'}
-      从新版模板库新建可编辑副本，另存时保留原模板和消化吸收买后设置。旧版可保存监测方案，返回持仓监测后点「开始监测」运行。
+      从新版模板库新建可编辑副本，另存时保留原模板和消化吸收买后设置。选择「另存为监测方案」可新增独立方案，返回后点「开始监测」运行。
     </p>
     <NewHoldingSettings plans={plans} saveDraft={saveDraft} draftSaved={saved}
-      saveTemplate={state.saveHoldingTemplate} account={state.account} library={library}/>
+      addMonitor={addMonitor} saveTemplate={state.saveHoldingTemplate} account={state.account} library={library}/>
   </div>;
 }
 
-function DraftWorkspace({state, storageKey}: {state: Props['state']; storageKey: string}) {
+type AddMonitor = NonNullable<ComponentProps<typeof NewHoldingSettings>['addMonitor']>;
+function DraftWorkspace({state, storageKey, addMonitor}: {state: Props['state']; storageKey: string; addMonitor: AddMonitor}) {
   const study = state.monitorSettings?.study ?? state.study;
   const catalog = mergeQualityPlanTemplates(study.planTemplates, state.templateCatalog) ?? [];
   const library = state.deletePlanTemplate ? {
@@ -89,13 +92,13 @@ function DraftWorkspace({state, storageKey}: {state: Props['state']; storageKey:
     }}>{previous ? '返回默认模板草稿' : '查看原新版草稿'}</button>}
     {template && <div hidden={showPrevious} key={template.id}>
       <DraftBoundary>
-        <LocalDraft state={state} storageKey={storageKey + ':template:' + template.id} source={[]} template={template} library={library}/>
+        <LocalDraft addMonitor={addMonitor} state={state} storageKey={storageKey + ':template:' + template.id} source={[]} template={template} library={library}/>
       </DraftBoundary>
     </div>}
     {(showPrevious || visitedPrevious) && <div key="previous" hidden={!showPrevious}
       onChangeCapture={() => { setPrevious(true); setVisitedPrevious(true); }}>
       <DraftBoundary>
-        <LocalDraft state={state} storageKey={storageKey} source={study.sellPlans ?? []} library={library}/>
+        <LocalDraft addMonitor={addMonitor} state={state} storageKey={storageKey} source={study.sellPlans ?? []} library={library}/>
       </DraftBoundary>
     </div>}
   </>;
@@ -107,24 +110,35 @@ function Editions(props: Props) {
   // 切进旧版后只保留已交互的新版表单。没有输入时，回来可读取旧版刚保存的方案。
   const [keepNew, setKeepNew] = useState(false);
   const retainNew = () => setKeepNew(true);
-  const settings = props.state.monitorSettings ?? props.state;
+  const {state, confirmSaved} = props;
+  const settings = state.monitorSettings ?? state;
+  const addMonitor: AddMonitor = async (plan, name) => {
+    if (!state.ready || state.running || state.filterRunning) throw Error('请等方案加载及本轮监测、筛选结束后再新增。');
+    const current = settings.study.sellPlans ?? [];
+    if (current.some(p => p.label.trim() === name)) throw Error('已有同名监测方案，请更换名称。');
+    if (current.some(p => planVersionChanges(p).length)) throw Error('已有监测方案的冻结版本不兼容，请先核对。');
+    const copy = qualityPlanFromTemplate({id:plan.id,name,plan},newQualitySellPlanId());
+    state.setSellPlans([...current,copy]);
+    try { await confirmSaved?.(); }
+    catch { return '本机已新增「'+name+'」，账号同步未确认。请先核对同步状态，勿重复新增。'; }
+    return '已新增监测方案「'+name+'」，尚未启动监测。';
+  };
   const storageKey = 'veil:holding:new:draft:1:' + JSON.stringify(props.state.account ?? null);
   return <>
     <div role="group" aria-label="持仓监测版本" data-settings-image-skip=""
-      className="mb-3 grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-      {(['old', 'new'] as const).map(value => <button type="button" key={value}
-        aria-pressed={edition === value}
-        className="rounded-md px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-primary aria-pressed:shadow-sm"
-        onClick={() => { if (value === 'old') setVisitedOld(true); setEdition(value); }}>
-        {value === 'old' ? '旧版' : '新版'}
-      </button>)}
+      className="mb-3 flex items-center justify-between border-b pb-2 text-xs">
+      <button type="button" aria-pressed={edition==='new'} onClick={()=>setEdition('new')}
+        className="font-medium aria-pressed:text-primary">新版</button>
+      <span className="text-[11px] text-muted-foreground">兼容入口 · <button type="button" aria-pressed={edition==='old'}
+        className="underline underline-offset-2 aria-pressed:text-primary"
+        onClick={()=>{setVisitedOld(true);setEdition('old');}}>旧版</button></span>
     </div>
     {visitedOld && <div hidden={edition !== 'old'}><HoldingMonitorSettings {...props}/></div>}
     {(edition === 'new' || keepNew) && <div hidden={edition !== 'new'} onClickCapture={retainNew} onChangeCapture={retainNew}>
       <DraftBoundary>
         <Suspense fallback={<p role="status">正在打开新版…</p>}>
           {settings.ready
-            ? <DraftWorkspace state={props.state} storageKey={storageKey}/>
+            ? <DraftWorkspace addMonitor={addMonitor} state={props.state} storageKey={storageKey}/>
             : <p role="status">{props.state.error || '正在读取已保存的监测方案…'}</p>}
         </Suspense>
       </DraftBoundary>
