@@ -126,6 +126,30 @@ it('keeps the open position ahead of a later archive and falls back to the archi
 });
 
 describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () => {
+  it.each(['playing', 'paused', 'stopped'] as const)('渔收起信号库与回放操作，退出后恢复（%s）', status => {
+    const action = vi.fn();
+    const clockRef = { current: null as HTMLSpanElement | null };
+    render(<TimeControl {...control().props} status={status} clockRef={clockRef} onStart={action}
+      onStop={action} onResume={action} onPause={action} onSetSpeed={action} />);
+    const button = screen.getByRole('button', { name: '渔' });
+    const bar = within(button.parentElement!);
+    const clock = clockRef.current;
+    const controls = () => [
+      bar.queryByText('信号库'),
+      bar.queryByText(status === 'stopped' ? '启动' : status === 'paused' ? '继续' : '暂停'),
+      ...(status === 'stopped' ? [bar.queryByPlaceholderText('YYYY-MM-DD HH:mm:ss')]
+        : [bar.queryByText('停止'), bar.queryByTitle(/^未下单但全程观察/), bar.queryByText('倍速')]),
+    ];
+    expect(controls().every(Boolean)).toBe(true);
+    fireEvent.click(button);
+    expect(controls().every(item => item === null)).toBe(true);
+    if (status !== 'stopped') expect(clock).toBeVisible();
+    fireEvent.click(button);
+    expect(controls().every(Boolean)).toBe(true);
+    expect(clockRef.current).toBe(clock);
+    expect(action).not.toHaveBeenCalled();
+  });
+
   it('首页每次进入默认打开渔，手动收起后普通刷新数据不重新打开', () => {
     const home = () => <TimeControl {...control().props} defaultFishOpen />;
     const toggle = () => screen.getByRole('button', { name: '渔' });
@@ -186,6 +210,8 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     expect(mocks.push).toHaveBeenLastCalledWith('fish-owner','fish_signals_v1',expect.any(Array));
     expect(within(panel).queryByRole('button',{name:/加入信号库/})).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem(SIGNAL_LIBRARY_STORAGE_KEY)!)).toHaveLength(0);
+    expect(screen.queryByRole('button', {name: '信号库'})).not.toBeInTheDocument();
+    fireEvent.click(fishButton);
     openSignalLibrary();
     expect(screen.queryByTestId('fish-panel')).not.toBeInTheDocument();
     fireEvent.click(fishButton);

@@ -835,27 +835,29 @@ export function TimeControl({
           <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide whitespace-nowrap">Time Machine</span>
         </div>
 
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <button type="button" ref={signalMenuButtonRef}
-              onKeyDown={signalLibOpen ? closeSignalLibraryOnEscape : undefined}
-              className={`group flex items-center gap-1.5 px-2 py-1 rounded border text-[10px] font-medium transition-colors ${
-                signalLibOpen ? 'border-primary/40 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:text-foreground hover:bg-accent'
-              }`}>
-              <Database className="w-3 h-3" />信号库
-              <ChevronDown className="w-3 h-3 transition-transform group-data-[state=open]:rotate-180" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="min-w-36 !animate-none">
-            {libraryMenu.map(({ kind, count, title }) => (
-              <DropdownMenuCheckboxItem key={kind} checked={signalLibOpen && library === kind}
-                onSelect={() => toggleLibrary(kind)} title={title} className="cursor-pointer gap-3 text-xs">
-                {SIGNAL_LIBRARY_NAMES[kind]}
-                {count > 0 && <span aria-hidden="true" className="ml-auto rounded-full bg-primary/15 px-1.5 font-mono text-[10px] text-primary">{count}</span>}
-              </DropdownMenuCheckboxItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {!fishOpen && (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <button type="button" ref={signalMenuButtonRef}
+                onKeyDown={signalLibOpen ? closeSignalLibraryOnEscape : undefined}
+                className={`group flex items-center gap-1.5 px-2 py-1 rounded border text-[10px] font-medium transition-colors ${
+                  signalLibOpen ? 'border-primary/40 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:text-foreground hover:bg-accent'
+                }`}>
+                <Database className="w-3 h-3" />信号库
+                <ChevronDown className="w-3 h-3 transition-transform group-data-[state=open]:rotate-180" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="min-w-36 !animate-none">
+              {libraryMenu.map(({ kind, count, title }) => (
+                <DropdownMenuCheckboxItem key={kind} checked={signalLibOpen && library === kind}
+                  onSelect={() => toggleLibrary(kind)} title={title} className="cursor-pointer gap-3 text-xs">
+                  {SIGNAL_LIBRARY_NAMES[kind]}
+                  {count > 0 && <span aria-hidden="true" className="ml-auto rounded-full bg-primary/15 px-1.5 font-mono text-[10px] text-primary">{count}</span>}
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
 
         <button type="button" aria-expanded={fishOpen} onClick={() => { collapseSignalLibrary(); if(!fishOpen)armQualityReturn(Date.now(),fishQuality.account); else setWorkspaceTuringOpen(false); setFishOpen(o => !o); }}
           className="fish-launch flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
@@ -863,19 +865,25 @@ export function TimeControl({
           <ChevronDown className={`w-3 h-3 transition-transform ${fishOpen ? 'rotate-180' : ''}`} />
         </button>
 
-        {status === 'stopped' && (
+        {!fishOpen && status === 'stopped' && (
           <ReplayStartControls dateInput={dateInput} onStart={onStart} onChange={value => {
             replayDateEdited.current = true;
             setDateInput(value);
           }}/>
         )}
 
-        {status === 'playing' && (
+        {!fishOpen && status !== 'stopped' && (
           <>
             <div className="flex items-center gap-2">
-              <button onClick={onPause} className="flex h-7 items-center gap-1 text-xs px-2 rounded bg-yellow-500/20 whitespace-nowrap text-yellow-400 hover:bg-yellow-500/30 transition-all duration-100 ease-out active:scale-[0.97] font-medium">
-                <Pause className="w-3.5 h-3.5" /> 暂停
-              </button>
+              {paused ? (
+                <button onClick={onResume} className="btn-long flex h-7 items-center gap-1 !px-2 text-xs whitespace-nowrap active:scale-[0.97]">
+                  <Play className="w-3.5 h-3.5" /> 继续
+                </button>
+              ) : (
+                <button onClick={onPause} className="flex h-7 items-center gap-1 text-xs px-2 rounded bg-yellow-500/20 whitespace-nowrap text-yellow-400 hover:bg-yellow-500/30 transition-all duration-100 ease-out active:scale-[0.97] font-medium">
+                  <Pause className="w-3.5 h-3.5" /> 暂停
+                </button>
+              )}
               <button onClick={onStop} className="flex h-7 items-center gap-1 text-xs px-2 rounded bg-destructive/20 whitespace-nowrap text-destructive hover:bg-destructive/30 transition-all duration-100 ease-out active:scale-[0.97] font-medium">
                 <Square className="w-3.5 h-3.5" /> 停止
               </button>
@@ -888,31 +896,9 @@ export function TimeControl({
               </button>
             </div>
             {speedButtons}
-            {timeDisplay}
           </>
         )}
-
-        {status === 'paused' && (
-          <>
-            <div className="flex items-center gap-2">
-              <button onClick={onResume} className="btn-long flex h-7 items-center gap-1 !px-2 text-xs whitespace-nowrap active:scale-[0.97]">
-                <Play className="w-3.5 h-3.5" /> 继续
-              </button>
-              <button onClick={onStop} className="flex h-7 items-center gap-1 text-xs px-2 rounded bg-destructive/20 whitespace-nowrap text-destructive hover:bg-destructive/30 transition-all duration-100 ease-out active:scale-[0.97] font-medium">
-                <Square className="w-3.5 h-3.5" /> 停止
-              </button>
-              <button
-                onClick={openNoEntry}
-                title="未下单但全程观察：当场不下单，只记录此刻判断；复盘时再分该开没开 / 正确避开"
-                className="h-7 w-7 flex items-center justify-center rounded text-[#848E9C] hover:text-[#F0B90B] hover:bg-accent transition-colors"
-              >
-                <BookmarkX className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            {speedButtons}
-            {timeDisplay}
-          </>
-        )}
+        {status !== 'stopped' && timeDisplay}
       </div>
 
       <div ref={fishHostRef} data-testid="fish-viewport" className={fishOpen?'relative z-30 flex min-h-0 flex-col bg-card':undefined} style={{height:fishHeight}}>{fishOpen && <PositionChartOpenerContext.Provider value={openPositionChart}><ModuleErrorBoundary label="渔" backgroundTasks manualViewRepair><FishBulkDeletionProvider state={fishQuality} removeFish={fish.removeMany}><FishPanel fillHeight quality={panelQuality} mining={fishMining} defaultAlgorithms={FISH_DEFAULT_ALGORITHMS} hasRound={fish.hasRound} roundPlans={fish.roundPlans} onRecombine={fish.recombine} onLiveCombination={fish.switchLive} onCardsChange={onlineReconstruction.onCardsChange} reconstructionRunning={onlineReconstruction.running} librarySignals={onlineSignals} onSuggest={fish.suggest} signals={fish.signals} progress={fish.progress} inputs={fishInputs} onInputsChange={setFishInputs} selection={fishSelection} onSelectionChange={setFishSelection} onStart={settings => { fishAuto.noteManualRun(); void fish.start(settings, true); }} auto={fishAuto} notify={fishNotify} onCancel={fish.cancel}
