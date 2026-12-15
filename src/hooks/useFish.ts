@@ -9,8 +9,7 @@ import {loadFishSession,saveFishSession} from '@/lib/fish/session';
 import { archiveFishForNextRound, collapseVisibleFish, mergeFishSignals, fishCatchKey, fishDedupKey } from '@/lib/fish/records';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FishScanner, initialFishProgress, combineFishRound, selectFishRound, deriveFishRound, saveFishMemberRound, fishSelectionKey, saveFishCombinationRound, type FishCombinationRound, type FishProgress, type FishScanSettings } from '@/lib/fishScanner';
-import type { OnScreenedCdaRead, ScreenedCdaTask } from '@/lib/fish/screenedCda';
-import type { FishProgram, FishSnapshot } from '@/lib/fish/algorithm';
+import type { FishProgram } from '@/lib/fish/algorithm';
 import { runFishHitRate, type FishHitRateOptions } from '@/lib/fish/hitRate';
 import { fishDelay, FishTimeoutError, withFishRequestDeadline } from '@/lib/fish/shared';
 import { fishRuleText } from '@/lib/fishRule';
@@ -115,54 +114,19 @@ let pageScanner: FishScanner | null = null;
 export function pageMarketWorkActive() { return pageScanner?.blocksPageReload() ?? false; }
 /** Survive control remounts; keys include the account, anchor and frozen rules. */
 const pageMiningCheckpoint: { current: { key: string; results: import('@/lib/fishScanner').FishScanCheckpoint } | null } = { current: null };
-/** Independent of TimeControl's lifetime so a quality batch can finish on other routes. */
-export async function runPageFishQuality(options: import('@/lib/fish/quality').QualityRunOptions): Promise<void> {
-  pageScanner ??= new FishScanner();
-  await pageScanner.quality(options);
-}
-
-export async function readPageScreenedCda(tasks: readonly ScreenedCdaTask[], snapshot: FishSnapshot, target: number,
-  signal: AbortSignal, onRead: OnScreenedCdaRead): Promise<void> {
-  pageScanner ??= new FishScanner();
-  await pageScanner.trackScreenedCda(tasks, snapshot, target, signal, onRead);
-}
-
-export function whenPageTradingIdle<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
-  pageScanner ??= new FishScanner();
-  return pageScanner.whenLiveIdle(signal, run);
-}
-
+// Keep the page queue lazy and independent of the component lifetime.
+const sharedScanner = () => pageScanner ??= new FishScanner();
 export const paperAdmissionIdle = () => pageScanner?.paperAdmissionIdle() ?? true;
-
-export function readPaperAdmissionTrade(...args:Parameters<FishScanner['paperAdmissionTrade']>){
-  pageScanner ??= new FishScanner();
-  return pageScanner.paperAdmissionTrade(...args);
-}
-
-export async function readPageInstantMonitor(...args: Parameters<FishScanner['trackInstantMonitor']>) {
-  pageScanner ??= new FishScanner();
-  return pageScanner.trackInstantMonitor(...args);
-}
-
-export async function openPageInstantPosition(input: import('@/lib/fish/instantCampaign').InstantPositionInput, signal: AbortSignal) {
-  pageScanner ??= new FishScanner();
-  return pageScanner.openInstantPosition(input, signal);
-}
-
-export async function markPageInstantPosition(input: Pick<import('@/lib/fish/instantCampaign').InstantPositionInput, 'source' | 'buyAt'>, signal: AbortSignal) {
-  pageScanner ??= new FishScanner();
-  return pageScanner.markInstantPosition(input, signal);
-}
-
-export async function buildPageInstantCampaign(input: import('@/lib/fish/instantCampaign').InstantCampaignInput, signal: AbortSignal) {
-  pageScanner ??= new FishScanner();
-  return pageScanner.buildInstantCampaign(input, signal);
-}
-
-export async function readPageInstantCampaignCandles(source: import('@/lib/fish/instantCampaign').InstantCampaignInput['source'],
-  interval: import('@/lib/deepRsa/marketData').ResearchInterval, from: number, to: number, signal: AbortSignal) {
-  pageScanner ??= new FishScanner();
-  return pageScanner.readInstantCampaignCandles(source, interval, from, to, signal);
+export const runPageFishQuality = async (...args: Parameters<FishScanner['quality']>) => sharedScanner().quality(...args);
+export const readPageScreenedCda = async (...args: Parameters<FishScanner['trackScreenedCda']>) => sharedScanner().trackScreenedCda(...args);
+export const readPaperAdmissionTrade = (...args: Parameters<FishScanner['paperAdmissionTrade']>) => sharedScanner().paperAdmissionTrade(...args);
+export const readPageInstantMonitor = async (...args: Parameters<FishScanner['trackInstantMonitor']>) => sharedScanner().trackInstantMonitor(...args);
+export const openPageInstantPosition = async (...args: Parameters<FishScanner['openInstantPosition']>) => sharedScanner().openInstantPosition(...args);
+export const markPageInstantPosition = async (...args: Parameters<FishScanner['markInstantPosition']>) => sharedScanner().markInstantPosition(...args);
+export const buildPageInstantCampaign = async (...args: Parameters<FishScanner['buildInstantCampaign']>) => sharedScanner().buildInstantCampaign(...args);
+export const readPageInstantCampaignCandles = async (...args: Parameters<FishScanner['readInstantCampaignCandles']>) => sharedScanner().readInstantCampaignCandles(...args);
+export function whenPageTradingIdle<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
+  return sharedScanner().whenLiveIdle(signal, run);
 }
 
 export function useFish(userId: string | undefined, options: { onNewFish?: (fish: TradeSignal, liveCapturedAt?: number) => void } = {}) {
@@ -170,7 +134,6 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const [signals, setSignals] = useState(loadFishSignals);
   const signalsRef = useRef(signals); signalsRef.current = signals;
   const ownerRef = useRef(userId); ownerRef.current = userId;
-  const scanner = useRef<FishScanner | null>(null);
   const controller = useRef<AbortController | null>(null);
   const capture = useFishDeviceRole(userId,'capture');
   useEffect(() => { if (!capture.enabled) controller.current?.abort(); },[capture.enabled]);
@@ -227,7 +190,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const storage = (e: StorageEvent) => { if (e.key === FISH_STORAGE_KEY || e.key === FISH_DELETED_KEY || e.key === null) hydrated(); };
     const stopSync = userId ? watchAccountFish(userId) : undefined;
     window.addEventListener('storage', storage);
-    return () => { cancelled = true; stopSync?.(); ++generation.current; controller.current?.abort(); controller.current = null; mineController.current?.abort(); scanner.current = null; unsubscribe(); unsubscribeDeleted(); window.removeEventListener('storage', storage); };
+    return () => { cancelled = true; stopSync?.(); ++generation.current; controller.current?.abort(); controller.current = null; mineController.current?.abort(); unsubscribe(); unsubscribeDeleted(); window.removeEventListener('storage', storage); };
   }, [userId,reconcile]);
   const recombineRef=useRef<((mode:FishCombination,keys:readonly string[],plans?:readonly FishProgram[])=>boolean)|null>(null);
   const hitRateBusy = useRef(false);
@@ -279,9 +242,8 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       writesRef.current = emptyWrites(); roundRef.current = null;
       captureWindow.current={anchorMs:settings.anchorMs,lookbackHours:settings.lookbackHours};
       const starting={...initialFishProgress(),anchorMs:settings.anchorMs??null,lookbackHours:settings.lookbackHours};progressRef.current=starting;setProgress(starting);
-      scanner.current ??= pageScanner ??= new FishScanner();
       combinationRef.current = settings.combination ?? 'and'; liveRef.current = null;
-      return await scanner.current.scan({ ...settings,
+      return await sharedScanner().scan({ ...settings,
         loadExclusions: async () => {
           if (owner) await waitForCapturePreference(owner,mine.signal,signal => ensureCaptureExclusionsReady(owner,signal),showWaiting);
           return readCaptureExclusions(getUserPrefix(owner ?? null));
@@ -418,34 +380,21 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     await startWithProgress(settings, liveCapture);
   }, [startWithProgress]);
   const estimate=useCallback(async(settings:FishScanSettings,signal:AbortSignal)=>{
-    scanner.current??=pageScanner??=new FishScanner();
     const owner = ownerRef.current;
     if (signal.aborted || (owner ?? null) !== getUserId()) return null;
-    return typeof scanner.current.estimateMarkets==='function'?scanner.current.estimateMarkets(settings,signal):null;
+    return sharedScanner().estimateMarkets?.(settings,signal) ?? null;
   },[]);
-  const suggest=useCallback(async(options:import('@/lib/fish/suggestions').FishSuggestionOptions)=>{
+  const availableScanner = useCallback(() => {
     if (hitRateBusy.current) throw new Error('漏报测试进行中，请在测试结束后再试');
-    scanner.current??=pageScanner??=new FishScanner();
-    return scanner.current.suggest(options);
-  },[]);
-  /** 信号库成交额统计（不入库）：与建议区间同一个取数器，捕捞时不能同时跑。 */
-  const turnover=useCallback(async(options:import('@/lib/signalTurnover').SignalTurnoverOptions)=>{
-    if (hitRateBusy.current) throw new Error('漏报测试进行中，请在测试结束后再试');
-    scanner.current??=pageScanner??=new FishScanner();
-    return scanner.current.turnover(options);
-  },[]);
-  const reconstruct=useCallback(async(options:import('@/lib/fish/reconstruction').FishReconstructionOptions)=>{
-    if (hitRateBusy.current) throw new Error('漏报测试进行中，请在测试结束后再试');
-    scanner.current??=pageScanner??=new FishScanner();
-    return scanner.current.reconstruct(options);
-  },[]);
-  const quality=useCallback(async(options:import('@/lib/fish/quality').QualityRunOptions)=>{
-    scanner.current??=pageScanner??=new FishScanner();
-    return scanner.current.quality(options);
-  },[]);
+    return sharedScanner();
+  }, []);
+  const suggest = useCallback(async (...args: Parameters<FishScanner['suggest']>) => availableScanner().suggest(...args), [availableScanner]);
+  const turnover = useCallback(async (...args: Parameters<FishScanner['turnover']>) => availableScanner().turnover(...args), [availableScanner]);
+  const reconstruct = useCallback(async (...args: Parameters<FishScanner['reconstruct']>) => availableScanner().reconstruct(...args), [availableScanner]);
+  const quality = runPageFishQuality;
   const cancel = useCallback(() => controller.current?.abort(), []);
   /** 是否有捕捞 / 建议 / 复原等在用取数器（定时自动捕捞据此等待）。持续挖掘不算：捕捞一开始就会打断它。 */
-  const busy = useCallback(() => hitRateBusy.current || !!controller.current || (!mineController.current && !!(scanner.current ?? pageScanner)?.isBusy()), []);
+  const busy = useCallback(() => hitRateBusy.current || !!controller.current || (!mineController.current && !!pageScanner?.isBusy()), []);
   /**
    * 持续挖掘扫一档：不动「新鱼」、不发邮件、不留本轮摘要，只把命中的鱼交回去（由挖掘决定怎么入舱）。
    * 取数器正被别的任务占着时抛错；被捕捞打断时抛 AbortError。
@@ -453,7 +402,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const mineController = useRef<AbortController | null>(null), minePromise = useRef<Promise<unknown> | null>(null);
   const miningCheckpoint = pageMiningCheckpoint;
   const mine = useCallback(async (settings: FishScanSettings, onProgress?: (p: FishProgress) => void, roundId?: string): Promise<TradeSignal[]> => {
-    const sc = (scanner.current ??= pageScanner ??= new FishScanner());
+    const sc = sharedScanner();
     if (controller.current || mineController.current || hitRateBusy.current || sc.isBusy()) throw new Error('取数器正忙');
     const mine = new AbortController(); mineController.current = mine;
     const owner = ownerRef.current;
@@ -482,7 +431,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   }, []);
   const stopMining = useCallback(() => mineController.current?.abort(), []);
   const testHitRate = useCallback(async (options: FishHitRateOptions) => {
-    const sc = scanner.current ??= pageScanner ??= new FishScanner();
+    const sc = sharedScanner();
     if (hitRateBusy.current) throw new Error('已有一轮漏报测试进行中');
     if (options.signal.aborted) return;
     const owner = ownerRef.current;
@@ -515,8 +464,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
    */
   const confirmCandidates = useCallback(async (round:FishCombinationRound, pending:TradeSignal[], signal:AbortSignal) => {
     const owner = ownerRef.current;
-    scanner.current ??= pageScanner ??= new FishScanner();
-    await scanner.current.confirmRoundCandidates(round,pending,{
+    await sharedScanner().confirmRoundCandidates(round,pending,{
       allowHit:(source,cancel)=>allowCaptureHit(owner,source,cancel),
       loadExclusions:async()=>{
         if (owner) await waitForCapturePreference(owner,signal,cancel=>ensureCaptureExclusionsReady(owner,cancel));

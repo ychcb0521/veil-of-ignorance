@@ -73,12 +73,15 @@ export function findFishDownwardWick(bars: readonly ResearchBar[], cutoffMs: num
   const tr = new Float64Array(count);
   for (let i = 0; i < count; i++) {
     const b = sample[i];
-    if (![b.open,b.high,b.low,b.close].every(Number.isFinite) || b.low <= 0 || b.low > Math.min(b.open,b.close) || b.high < Math.max(b.open,b.close)) throw new FishError('向下大插针过滤：OHLC 读数无效', 'readings');
+    if (!Number.isFinite(b.open)||!Number.isFinite(b.high)||!Number.isFinite(b.low)||!Number.isFinite(b.close) || b.low <= 0 || b.low > Math.min(b.open,b.close) || b.high < Math.max(b.open,b.close)) throw new FishError('向下大插针过滤：OHLC 读数无效', 'readings');
     if (i) tr[i] = Math.max(b.high-b.low, Math.abs(b.high-sample[i-1].close), Math.abs(b.low-sample[i-1].close));
   }
   for (let i = 15; i < count; i++) {
     const b = sample[i], drop = b.open-b.low;
-    const atr = tr.subarray(i-14,i).reduce((sum,x)=>sum+x,0)/14;
+    // Keep chronological summation, including near the floating-point threshold.
+    let sum=0;
+    for(let j=i-14;j<i;j++) sum+=tr[j];
+    const atr=sum/14;
     if (drop > atr*rule.atrMultiple) return {
       openTime:b.openTime, open:b.open, high:b.high, low:b.low, close:b.close, drop, atr,
       candles:sample.slice(Math.max(0,i-15),i+16).map(({openTime,open,high,low,close})=>({openTime,open,high,low,close})),

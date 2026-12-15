@@ -88,6 +88,12 @@ import { isTuringCupSymbol } from '@/lib/turingCupSymbol';
 import { collectQualityRepair } from '@/lib/fish/qualityRepair';
 import { AUDITED_EXCHANGES, US_STOCK_EXCHANGES, EXCHANGE_PRIORITY, EXCHANGE_NAMES, fishBase, isFishStablecoin, selectFishMarkets, type FishExchange, type FishMarket } from '@/lib/fish/exchanges';
 
+function planQuery(plan:FishProgram) {
+  return {interval:intervalOf(plan.def),count:plan.N,...(plan.compiled.usesPrs6h||plan.compiled.usesAti6h?{marketEvidence:true}:{})};
+}
+const unavailableAt = (plan:FishProgram,exchange:FishExchange,anchor:number,now:number) =>
+  plan.unavailable??fishRetentionReason(exchange,Math.floor(anchor/plan.step)*plan.step,now,plan.N,plan.step,plan.usesTaker,intervalOf(plan.def));
+
 export interface FishDiagnosis { outcome: 'outside' | 'hit' | 'below' | 'blocked' | 'unknown' | 'readings' | 'history' | 'gap' | 'failed' | 'skipped' | 'not_found'; cutoffMs?: number; lines: string[]; member?: FishMemberResult }
 /**
  * 多重算法一轮的逐币结论：扫完后交给页面保存，切换「交集 / 并集」时直接用它重新合并，不用重扫。
@@ -158,8 +164,12 @@ export function saveFishMemberRound(round: FishCombinationRound, j: number): voi
     rows.push({ symbol, exchange, market: market === 'crypto' ? undefined : market, reading: r.reading ?? NaN, outcome: r.outcome });
   }
   if (!rows.length) return;
-  const cutoffMs = Math.floor(round.anchorMs / plan.step) * plan.step;
-  saveFishRound(summarizeFishRound(rows, { algorithmKey: plan.algorithmKey, cutoffMs, anchorMs: round.anchorMs, direction: plan.settings.direction, threshold: plan.settings.threshold, range:plan.settings.range, scale: plan.scale, unit: plan.unit, partial: !round.complete }));
+  saveMemberSummary(plan,rows,round.anchorMs,!round.complete);
+}
+
+function saveMemberSummary(plan:FishProgram,rows:FishRoundRow[],anchorMs:number,partial:boolean) {
+  const {algorithmKey,step,scale,unit,settings:{direction,threshold,range}}=plan;
+  saveFishRound(summarizeFishRound(rows,{algorithmKey,cutoffMs:Math.floor(anchorMs/step)*step,anchorMs,direction,threshold,range,scale,unit,partial}));
 }
 /** 按某种合并方式，把一轮的逐币结论合成鱼。并集里有算法没结论的币只在这一轮完整扫完时才合并。 */
 export function combineFishRound(round: FishCombinationRound, mode: FishCombination) {
@@ -447,11 +457,7 @@ export class FishScanner {
       candles:(...args)=>retry(()=>binance.candles(...args)),
       taker:(...args)=>retry(()=>binance.taker(...args)),
     });
-    const onlineClock = async () => {
-      const response = await retry(()=>this.requests.get('binance')!('time', 1, signal)) as { serverTime?: number };
-      if (!Number.isFinite(response.serverTime) || response.serverTime! <= 0) throw new FishError('币安服务器时间无效', 'failed');
-      return response.serverTime!;
-    };
+    const onlineClock = () => retry(() => this.serverTime(signal));
     return { adapters, onlineClock };
   }
 
@@ -498,7 +504,7 @@ export class FishScanner {
   readonly budget: FishWeightBudget;
   private adapters = new Map<FishExchange, FishDataAdapter>();
   private requests = new Map<FishExchange, ReturnType<typeof fishTransport>>();
-  constructor(private request: typeof fetch = fetch, budget = new FishWeightBudget(), private calculate?: typeof calculateFishReadings, provided: Partial<Record<FishExchange, FishDataAdapter>> = {}) {
+  constructor(request: typeof fetch = fetch, budget = new FishWeightBudget(), private calculate?: typeof calculateFishReadings, provided: Partial<Record<FishExchange, FishDataAdapter>> = {}) {
     this.budget = budget;
     for (const exchange of AUDITED_EXCHANGES) {
       const pool = exchange === 'binance' ? budget : new FishWeightBudget(Date.now, fishDelay, exchange === 'gate' ? 200 : exchange === 'bitget' ? 10 : 20, exchange === 'gate' ? 10000 : exchange === 'bitget' ? 1000 : 2000);
@@ -506,30 +512,43 @@ export class FishScanner {
       this.requests.set(exchange, transport); this.adapters.set(exchange, provided[exchange] ?? new FishAdapter(exchange, transport, signal => this.pool.isPrioritized(signal)));
     }
   }
-  /**
-   * 阈值建议的取数：与捕捞同一套适配器、K 线缓存、请求池与限速。
-   * 每条样本按它自己的交易所 / 市场取（币安加密币直接按名字取，下架的也能取到历史；其它家与美股按当前合约列表找到合约）；
-   * 超出该家保留期、或该家现在没有这个合约的，跳过并计数。
-   */
-  async suggest(options:FishSuggestionOptions) {
-    if(this.running)throw new Error('捕捞或建议计算正在进行');
-    this.running=true;
-    let clock:Promise<unknown>|undefined;
+  private async serverTime(signal: AbortSignal) {
+    const response = await this.requests.get('binance')!('time',1,signal) as {serverTime:number};
+    if (!Number.isFinite(response.serverTime) || response.serverTime<=0) throw new FishError('币安服务器时间无效','failed');
+    return response.serverTime;
+  }
+
+  /** One clock and one contract list per venue per batch. Suggestions require a closed interval. */
+  private sampleLoader() {
+    let clock:Promise<number>|undefined;
     const lists=new Map<FishExchange,Promise<FishMarket[]>>();
-    try{return await collectFishSuggestion(options,async(row,cut,plan,signal)=>{
-      if(cut>Math.floor(this.latestServerTime/plan.step)*plan.step||!this.latestServerTime){
-        clock??=this.requests.get('binance')!('time',1,signal);
-        const response=await clock as {serverTime?:number};
-        if(!Number.isFinite(response.serverTime)||response.serverTime!<=0)throw new FishError('币安服务器时间无效','failed');
-        this.latestServerTime=Math.max(this.latestServerTime,response.serverTime!);
-        if(cut>Math.floor(this.latestServerTime/plan.step)*plan.step)throw new FishError('该时间点尚未全部收盘（晚于币安服务器时间）','readings');
+    return async (row:FishSampleRow,cut:number,signal:AbortSignal,plan?:FishProgram) => {
+      const step=plan?.step??TURNOVER_STEP;
+      const tooLate=()=>cut>(plan ? Math.floor(this.latestServerTime/step)*step : this.latestServerTime);
+      if (!this.latestServerTime || tooLate()) {
+        const time=await (clock??=this.serverTime(signal));
+        this.latestServerTime=Math.max(this.latestServerTime,time);
+        if (tooLate()) throw new FishError(plan?'该时间点尚未全部收盘（晚于币安服务器时间）':'信号时间晚于币安服务器时间','readings');
       }
-      const exchange:FishExchange=row.exchange??'binance',adapter=this.adapters.get(exchange);
+      const exchange=row.exchange??'binance',adapter=this.adapters.get(exchange);
       if(!adapter)throw new FishError(`不支持的交易所 ${exchange}`,'skipped');
-      const query={interval:intervalOf(plan.def),count:plan.N,...((plan.compiled.usesPrs6h||plan.compiled.usesAti6h)?{marketEvidence:true}:{})};
-      const retention=fishRetentionReason(exchange,cut,this.latestServerTime,plan.N,plan.step,plan.usesTaker,query.interval);
+      const query=plan?planQuery(plan):{interval:'5m' as const,count:TURNOVER_BARS,allowPartial:true};
+      const retention=fishRetentionReason(exchange,cut,this.latestServerTime,query.count,step,plan?.usesTaker??false,query.interval);
       if(retention)throw new FishError(`${EXCHANGE_NAMES[exchange]}：${retention}`,'skipped');
-      const market=await sampleMarket(row,exchange,adapter,lists,signal);
+      return {adapter,query,exchange,market:await sampleMarket(row,exchange,adapter,lists,signal)};
+    };
+  }
+
+  private async exclusive<T>(run:()=>Promise<T>, message='捕捞或建议计算正在进行') {
+    if(this.running)throw new Error(message);
+    this.running=true;
+    try { return await run(); } finally { this.running=false; }
+  }
+
+  suggest(options:FishSuggestionOptions) {
+    const load=this.sampleLoader();
+    return this.exclusive(()=>collectFishSuggestion(options,async(row,cut,plan,signal)=>{
+      const {adapter,market,query,exchange}=await load(row,cut,signal,plan);
       const raw=await adapter.candles(market,cut,signal,query);validateFishBars(raw,cut,plan.N,plan.step);
       const bars=plan.usesTaker?await adapter.taker(market,raw,signal,query):raw;
       if(bars.some(b=>plan.compiled.usesAmounts&&(b.quoteVolume==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null))))throw new FishError('成交额读数不全','readings');
@@ -540,46 +559,22 @@ export class FishScanner {
       validateFishBars(btc,cut,plan.N,plan.step);const closes=new Map(btc.map(b=>[b.openTime,b.close]));
       if(btc.some(b=>!(b.close>0)))throw new FishError('BTC参考收盘价无效','readings');
       return bars.map(b=>({...b,refClose:closes.get(b.openTime)}));
-    });}finally{this.running=false;}
+    }));
   }
-  /**
-   * 信号库每个信号前 24 小时的成交额（USDT），与「建议区间」同一套按交易所取数（signalTurnover.ts）。
-   * 【用户要求】2026-10-20「检查历史信号库中所有信号在当时信号出现时的成交量，汇总看区间范围，用 USDT」。
-   */
-  async turnover(options:SignalTurnoverOptions) {
-    if(this.running)throw new Error('捕捞或建议计算正在进行');
-    this.running=true;
-    let clock:Promise<unknown>|undefined;
-    const lists=new Map<FishExchange,Promise<FishMarket[]>>();
-    try{return await collectSignalTurnover(options,async(row,cut,signal)=>{
-      if (isTuringCupSymbol(row.symbol)) return fetchResearchKlines(row.symbol, cut - TURNOVER_BARS * TURNOVER_STEP, cut, undefined, signal, '5m', true);
-      if(!this.latestServerTime||cut>this.latestServerTime){
-        clock??=this.requests.get('binance')!('time',1,signal);
-        const response=await clock as {serverTime?:number};
-        if(!Number.isFinite(response.serverTime)||response.serverTime!<=0)throw new FishError('币安服务器时间无效','failed');
-        this.latestServerTime=Math.max(this.latestServerTime,response.serverTime!);
-        if(cut>this.latestServerTime)throw new FishError('信号时间晚于币安服务器时间','readings');
-      }
-      const exchange:FishExchange=row.exchange??'binance',adapter=this.adapters.get(exchange);
-      if(!adapter)throw new FishError(`不支持的交易所 ${exchange}`,'skipped');
-      const retention=fishRetentionReason(exchange,cut,this.latestServerTime,TURNOVER_BARS,TURNOVER_STEP,false,'5m');
-      if(retention)throw new FishError(`${EXCHANGE_NAMES[exchange]}：${retention}`,'skipped');
-      const market=await sampleMarket(row,exchange,adapter,lists,signal);
-      return adapter.candles(market,cut,signal,{interval:'5m',count:TURNOVER_BARS,allowPartial:true});
-    });}finally{this.running=false;}
+  turnover(options:SignalTurnoverOptions) {
+    const load=this.sampleLoader();
+    return this.exclusive(()=>collectSignalTurnover(options,async(row,cut,signal)=>{
+      if (isTuringCupSymbol(row.symbol)) return fetchResearchKlines(row.symbol,cut-TURNOVER_BARS*TURNOVER_STEP,cut,undefined,signal,'5m',true);
+      const {adapter,market,query}=await load(row,cut,signal);
+      return adapter.candles(market,cut,signal,query);
+    }));
   }
-  /** Local historical reconstruction; no signal record is changed or saved by the scanner. */
-  async reconstruct(options: FishReconstructionOptions) {
-    if (this.running) throw new Error('捕捞、建议或复原计算正在进行');
-    this.running = true;
-    const load = createFishReconstructionLoader(this.adapters, async signal => {
-      const response = await this.requests.get('binance')!('time', 1, signal) as { serverTime?: number };
-      if (!Number.isFinite(response.serverTime) || response.serverTime! <= 0) throw new FishError('币安服务器时间无效', 'failed');
-      this.latestServerTime = Math.max(this.latestServerTime, response.serverTime!);
-      return response.serverTime!;
-    });
-    try { return await collectFishReconstruction(options, load); }
-    finally { this.running = false; }
+  reconstruct(options:FishReconstructionOptions) {
+    return this.exclusive(()=>collectFishReconstruction(options,createFishReconstructionLoader(this.adapters,async signal=>{
+      const now=await this.serverTime(signal);
+      this.latestServerTime=Math.max(this.latestServerTime,now);
+      return now;
+    })), '捕捞、建议或复原计算正在进行');
   }
   async estimateMarkets(settings:FishScanSettings,signal:AbortSignal):Promise<number> {
     const selected=EXCHANGE_PRIORITY.filter(e=>(settings.exchanges??['binance']).includes(e));
@@ -628,7 +623,7 @@ export class FishScanner {
       const scanner=new FishScanner(async()=>new Response(JSON.stringify(clock)),undefined,undefined,shared);
       const exchange=options.exchange??'binance';
       const mode:FishCombination=options.combination??'and';
-      const reasons=plans.map(p=>p.unavailable??fishRetentionReason(exchange,Math.floor(anchorMs/p.step)*p.step,clock.serverTime,p.N,p.step,p.usesTaker,intervalOf(p.def)));
+      const reasons=plans.map(p=>unavailableAt(p,exchange,anchorMs,clock.serverTime));
       if(mode==='and'&&reasons.some(Boolean))return {outcome:'skipped',lines:[...reasons.map((reason,i)=>`算法 ${i+1}：${reason??'预检通过；因其它算法不可用，该交易所本轮跳过'}`),`交集：${EXCHANGE_NAMES[exchange]}整家跳过，不入库`]};
       if(mode==='or'&&reasons.every(Boolean))return {outcome:'skipped',lines:[...reasons.map((reason,i)=>`算法 ${i+1}：${reason}`),`并集：每个算法在${EXCHANGE_NAMES[exchange]}都不可用，整家跳过`]};
       // 并集：在这家不可用的算法按没命中算，其余照常判定
@@ -644,7 +639,7 @@ export class FishScanner {
     const exchange = options.exchange ?? 'binance';
     const plan = fishProgramForLookback(compileFishProgram(options.feature ?? CBI2_DEF, options.algorithm ?? { direction: '>', threshold: FISH_THRESHOLD, constraints: [] }),options.lookbackHours,options.turnoverFloors);
     if (plan.unavailable) return { outcome: 'failed', lines: [plan.unavailable] };
-    const query = { interval: intervalOf(plan.def), count: plan.N,...((plan.compiled.usesPrs6h||plan.compiled.usesAti6h)?{marketEvidence:true}:{}) }, adapter = this.adapters.get(exchange)!;
+    const query = planQuery(plan), adapter = this.adapters.get(exchange)!;
     const clock = await this.requests.get('binance')!('time', 1, options.signal) as { serverTime?: number };
     if (!Number.isFinite(clock.serverTime)) return { outcome: 'failed', lines: ['币安服务器时间无效'] };
     if (options.anchorMs !== undefined && options.anchorMs > clock.serverTime!) return { outcome: 'failed', lines: ['捕捞时间不能晚于币安服务器当前时间'] };
@@ -745,7 +740,7 @@ export class FishScanner {
       const displayRules=displayIndices.map(i=>algorithmRules[i]);
       const skips:Partial<Record<FishExchange,string>>={};
       for(const exchange of options.exchanges??['binance']) {
-        const reasons=plans.flatMap((p,i)=>{const reason=p.unavailable??fishRetentionReason(exchange,Math.floor(anchorMs/p.step)*p.step,clock.serverTime,p.N,p.step,p.usesTaker,intervalOf(p.def));return reason?[`算法 ${i+1}：${reason}`]:[];});
+        const reasons=plans.flatMap((p,i)=>{const reason=unavailableAt(p,exchange,anchorMs,clock.serverTime);return reason?[`算法 ${i+1}：${reason}`]:[];});
         if(reasons.length)skips[exchange]=reasons.join('；');
       }
       if(!options.retainMembers&&plans.some(p=>p.unavailable)){
@@ -753,7 +748,7 @@ export class FishScanner {
         progress.venues=Object.fromEntries(Object.entries(skips).map(([exchange,reason])=>[exchange,{...initialFishProgress(),status:'skipped',skippedReason:reason}]));
         return progress;
       }
-      const adapters=sharedFishAdapters(market.adapters,plans,anchorMs,options.retainMembers?(exchange,p)=>!p.unavailable&&!fishRetentionReason(exchange,Math.floor(anchorMs/p.step)*p.step,clock.serverTime,p.N,p.step,p.usesTaker,intervalOf(p.def)):undefined,options.downwardWick?.enabled?fishWickCount(options.downwardWick):0);
+      const adapters=sharedFishAdapters(market.adapters,plans,anchorMs,options.retainMembers?(exchange,p)=>!unavailableAt(p,exchange,anchorMs,clock.serverTime):undefined,options.downwardWick?.enabled?fishWickCount(options.downwardWick):0);
       const publish=()=>{
         syncMode();
         const base=states[0];if(!base)return;
@@ -822,15 +817,14 @@ export class FishScanner {
       };
       options.onLiveRound?.({plans,results,admissions,anchorMs,complete:false,memberHits:[],lookbackHours:options.lookbackHours},publish);
       const inputs = this.calculate ? undefined : roundBarInputs();
+      const shared: ScanMarket = { adapters:new Map(Object.values(adapters).map(a=>[a.exchange,a])),onlineClock:async()=>clock.serverTime };
       await Promise.all(plans.map(async(plan,i)=>{
-        const a={feature:plan.def,algorithm:plan.settings};
-        const scanner=new FishScanner(this.request, undefined, this.calculate, adapters);
-        states[i]=await scanner.scanSingle({...options,...a,admission:undefined,algorithms:undefined,anchorMs,skipReasons:options.retainMembers||mode==='or'?undefined:skips,onRound:undefined,onSignal:()=>{},onProgress:p=>{states[i]=p;publish();},onResult:(key,r)=>{
+        states[i]=await this.scanSingle({...options,admission:undefined,algorithms:undefined,anchorMs,skipReasons:options.retainMembers||mode==='or'?undefined:skips,onRound:undefined,onSignal:()=>{},onProgress:p=>{states[i]=p;publish();},onResult:(key,r)=>{
           const members=results.get(key)??new Map<number,FishMemberResult>();members.set(i,r);results.set(key,members);
           wicks.update(key,members);
           if (r.outcome === 'thin') turnoverRejections.record(key, r.turnover, algorithmRules[i]);
           if(members.size===plans.length&&!decided.has(key)&&!options.signal.aborted){settle(key,members);publish();}
-        }}, { adapters: scanner.adapters, onlineClock: async () => clock.serverTime }, plan, inputs);
+        }}, shared, plan, inputs);
       }));
       syncMode();
       const intersectionCounts={...initialFishProgress().counts};
@@ -921,12 +915,13 @@ export class FishScanner {
   }
 
   private async scanSingle(options: ScanOptions, market: ScanMarket, prepared?: FishProgram, inputs?:ReturnType<typeof roundBarInputs>): Promise<FishProgress> {
-    if (this.running) throw new Error('扫描正在进行');
+    // The intersection owns the lock and its child plans share one preflight clock.
+    if (!prepared && this.running) throw new Error('扫描正在进行');
     const { anchorMs, includeDuplicates = false, includeUsStocks = false } = options;
     let plan:FishProgram;
     try {plan=prepared??fishProgramForLookback(compileFishProgram(options.feature??CBI2_DEF,options.algorithm??{direction:'>',threshold:options.threshold??FISH_THRESHOLD,constraints:[]}),options.lookbackHours,options.turnoverFloors);if(plan.unavailable)throw new Error(plan.unavailable);}
     catch(error){const p={...initialFishProgress(),status:'aborted' as const,error:error instanceof Error?error.message:String(error)};options.onProgress(p);return p;}
-    const threshold=plan.settings.threshold, query={interval: intervalOf(plan.def),count:plan.N,...((plan.compiled.usesPrs6h||plan.compiled.usesAti6h)?{marketEvidence:true}:{})};
+    const threshold=plan.settings.threshold, query=planQuery(plan);
     const admission = options.admission;
     const admissions: CandidateAdmissions | undefined = admission ? {} : undefined;
     const exclusionDetails: NonNullable<FishProgress['exclusionDetails']> = [];
@@ -936,7 +931,7 @@ export class FishScanner {
     const wicks=new WickProgress();
     const reportResult = (key: string, member: FishMemberResult, cache = true) => {
       const members=new Map([[0,member]]);
-      memberResults.set(key,members);
+      if(options.onRound)memberResults.set(key,members);
       wicks.update(key,members,true);
       if (cache && options.checkpoint && ['hit', 'below', 'unknown', 'blocked', 'wick', 'thin', 'history', 'outside'].includes(member.outcome)) completed.set(key, member);
       if (member.exclusion) {
@@ -947,7 +942,7 @@ export class FishScanner {
       options.onResult?.(key, member);
     };
     const requested = [...(options.exchanges ?? ['binance'])];
-    this.running = true;
+    if (!prepared) this.running = true;
     const controller = new AbortController(), cancel = () => controller.abort();
     options.signal.addEventListener('abort',cancel,{once:true}); if(options.signal.aborted) cancel();
     // 捕捞过程：逐币记下截止读数与结论，扫完存成本轮摘要（只存本机）
@@ -989,7 +984,7 @@ export class FishScanner {
 
       publish();
       const clock = { serverTime: await market.onlineClock() };
-      this.latestServerTime=Math.max(this.latestServerTime,clock.serverTime!);
+      if(!prepared)this.latestServerTime=Math.max(this.latestServerTime,clock.serverTime!);
       if(anchorMs!==undefined&&anchorMs>clock.serverTime!) throw new Error('捕捞时间不能晚于币安服务器当前时间');
       const node=anchorMs??clock.serverTime!,cut=Math.floor(node/plan.step)*plan.step;
       // A blank time means this run's sampled server time, not an undefined key
@@ -1048,7 +1043,7 @@ export class FishScanner {
               const index=next++;if(index>=markets.length)return;const market=markets[index],p=venues[exchange]!.markets![market.market??'crypto']!;let stage='K线（candlesticks / history-candles）';p.current=market.symbol;progress.current=market.symbol;publish();
               const memberKey = `${exchange}|${market.market??'crypto'}|${market.symbol}`;
               const summary = (outcome: FishRoundRow['outcome'], reading = NaN) =>
-                roundRows.push({symbol:market.symbol,exchange,market:market.market,reading,outcome});
+                options.saveSummary!==false && roundRows.push({symbol:market.symbol,exchange,market:market.market,reading,outcome});
               try{
                 const rawCached=completed.get(memberKey);
                 const boundedCached=rawCached&&limitFishLookback(rawCached,node,options.lookbackHours,cut),cached=boundedCached?.outcome==='readings'?undefined:boundedCached;
@@ -1107,37 +1102,31 @@ export class FishScanner {
                 }
                 const bars=plan.compiled.usesBtc?source.map(b=>({...b,refClose:btcClose.get(b.openTime)!})):source;
                 if(bars.length!==plan.N||bars.some(b=>(plan.compiled.usesAmounts&&(b.quoteVolume==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null)))||(plan.compiled.usesBtc&&!(b.refClose!>0))))throw new FishError('成交额或BTC读数不全','readings');
-                // 成交额门槛：截止前 1h / 12h / 24h USDT 成交额任一条不够的币跳过、不判定（成不了鱼）
-                if(options.turnoverFloors?.length){
-                  const checks=fishTurnoverCheck(bars,cut,plan.step,options.turnoverFloors,source===raw);
-                  if(checks===null)throw new FishError('成交额读数不全或 K 线不够覆盖 24 小时，无法判断成交额门槛','readings');
-                  if(checks.some(c=>!c.ok)){
-                    if(local.signal.aborted)return;
-                    p.thin=(p.thin??0)+1;summary('thin');
-                    const member: FishMemberResult = { outcome:'thin', turnover:{symbol:market.symbol,exchange,market:market.market,stage:'cutoff',at:cut,checks} };
-                    reportResult(memberKey,member);
-                    await finishMarket(p);continue;
+                const thinAt = (at:number, readings?:ReturnType<typeof evaluateFishProgram>) => {
+                  if(!options.turnoverFloors?.length)return false;
+                  const checks=fishTurnoverCheck(bars,at,plan.step,options.turnoverFloors,source===raw);
+                  if(!checks)throw new FishError(readings?'K 线不够覆盖信号前 24 小时，无法判断成交额门槛':'成交额读数不全或 K 线不够覆盖 24 小时，无法判断成交额门槛','readings');
+                  if(!checks.some(c=>!c.ok))return false;
+                  const member:FishMemberResult={outcome:'thin',turnover:{symbol:market.symbol,exchange,market:market.market,stage:readings?'signal-start':'cutoff',at,checks}};
+                  if(readings){
+                    member.reading=readings.average[bars.length-1];
+                    const tail=fishTail(bars,readings,plan,cut,place,options.turnoverFloors);
+                    if(tail)member.tail=tail;
                   }
-                }
+                  p.thin=(p.thin??0)+1;
+                  summary('thin',member.reading);
+                  reportResult(memberKey,member);
+                  return true;
+                };
+                if(thinAt(cut)){await finishMarket(p);continue;}
                 stage=`${plan.def.short}计算`;
                 let readings=evaluateFishProgram(bars,plan,inputs);
                 // Optional numerical fixture injection used by transport tests; production always evaluates the composed program.
                 if(this.calculate){const r=this.calculate(bars);const main=Float64Array.from(r.average,a=>!Number.isFinite(a)?NaN:withinCaptureLimit(a,plan.settings,plan.scale)?1:0);readings={...readings,value:r.cbi2,average:r.average,main,condition:main};}
                 const result=limitFishLookback(classifyFishProgram(market.symbol,bars,readings,cut,plan),node,options.lookbackHours,cut);
                 if(local.signal.aborted)return;
-                // 命中的币再查「信号前」成交额（截止前达标、起点前没达标 = 起点之后才放量，成不了鱼）；读数仍留着，调严阈值时起点后移可能达标
-                if(result.outcome==='hit' && options.turnoverFloors?.length){
-                  const at = result.signal!.timeMs;
-                  const checks = fishTurnoverCheck(bars, at, plan.step, options.turnoverFloors,source===raw);
-                  if(checks===null)throw new FishError('K 线不够覆盖信号前 24 小时，无法判断成交额门槛','readings');
-                  if(checks.some(check => !check.ok)){
-                    const reading=readings.average[bars.length-1];
-                    p.thin=(p.thin??0)+1;summary('thin',reading);
-                    const member:FishMemberResult={outcome:'thin',reading,turnover:{symbol:market.symbol,exchange,market:market.market,stage:'signal-start',at,checks}},tail=fishTail(bars,readings,plan,cut,place,options.turnoverFloors);if(tail)member.tail=tail;
-                    reportResult(memberKey,member);
-                    await finishMarket(p);continue;
-                  }
-                }
+                // A rejected start still needs its tail for a stricter threshold.
+                if(result.outcome==='hit' && thinAt(result.signal!.timeMs,readings)){await finishMarket(p);continue;}
                 if (admission && result.outcome === 'hit' && await rejectCandidate(raw)) continue;
                 summary(result.outcome,readings.average[bars.length-1]);
                 if(result.outcome==='blocked'){p.blocked=(p.blocked??0)+1;result.blockedBy?.forEach((v,i)=>p.constraintBlocked![i]+=v);}else p.counts[result.outcome]++;
@@ -1191,10 +1180,10 @@ export class FishScanner {
       if(progress.status==='aborted')progress.error??=Object.values(venues).map(p=>p.error).filter(Boolean).join('；');
     }catch(error){progress.status=options.signal.aborted?'cancelled':'aborted';if(!options.signal.aborted)progress.error=error instanceof Error?error.message:String(error);controller.abort();}
     finally{
-      options.signal.removeEventListener('abort',cancel);this.running=false;progress.current='';
+      options.signal.removeEventListener('abort',cancel);if(!prepared)this.running=false;progress.current='';
       for(const p of Object.values(venues))if(p.status==='running'){p.status=progress.status==='cancelled'?'cancelled':'aborted';p.error??=progress.error;}
       if(roundCut!==undefined)options.onRound?.({plans:[plan],results:memberResults,anchorMs:roundAnchor,complete:progress.status==='complete',exclusionKey:admission?.key,admissions,memberHits:[progress.counts.hit],lookbackHours:options.lookbackHours});
-      if(options.saveSummary!==false&&roundCut!==undefined&&roundRows.length&&progress.status!=='aborted')saveFishRound(summarizeFishRound(roundRows,{algorithmKey:plan.algorithmKey,cutoffMs:roundCut,anchorMs:roundAnchor,direction:plan.settings.direction,threshold:plan.settings.threshold,range:plan.settings.range,scale:plan.scale,unit:plan.unit,partial:progress.status!=='complete'}));
+      if(options.saveSummary!==false&&roundCut!==undefined&&roundRows.length&&progress.status!=='aborted')saveMemberSummary(plan,roundRows,roundAnchor,progress.status!=='complete');
       publish();
     }
     return {...progress,counts:{...progress.counts},venues};

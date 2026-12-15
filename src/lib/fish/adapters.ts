@@ -320,13 +320,10 @@ export function fishTransport(exchange:FishExchange,fetcher:typeof fetch,budget:
     catch(error){
       if(signal.aborted)throw error;
       // 浏览器可能隐藏代理连接失败或限频响应。仅对币安连接失败限次重试，仍使用同一出口与请求预算。
-      if (exchange === 'binance' && error instanceof TypeError) {
-        if(attempt>=FISH_TIMEOUT_RETRIES)throw context(path,'连接中断：币安未返回可读取的响应，已重试；恢复后可继续未完成记录');
-        await fishDelay(1000*(attempt+1),signal);
-        return read(url,path,weight,signal,attempt+1);
-      }
-      if(!(error instanceof FishTimeoutError))throw error;
+      const connection = exchange === 'binance' && error instanceof TypeError;
+      if(!connection && !(error instanceof FishTimeoutError))throw error;
       if(attempt>=FISH_TIMEOUT_RETRIES) {
+        if(connection)throw context(path,'连接中断：币安未返回可读取的响应，已重试；恢复后可继续未完成记录');
         if(live) throw context(path,'行情超时，已尝试 3 次，等待自动恢复');
         throw new FishError(`行情请求连续 ${attempt+1} 次超过 ${FISH_REQUEST_TIMEOUT_MS/1000} 秒未返回（网络不稳），请重试`,'failed',{path});
       }
