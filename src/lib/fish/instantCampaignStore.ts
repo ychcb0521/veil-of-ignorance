@@ -1,4 +1,4 @@
-import { A45_X3_VERSION, type A45Version } from './captureFlowSettings';
+import { A45_FULL_VERSION, A45_X3_VERSION, type A45Version } from './captureFlowSettings';
 import { reportFlatCause } from './instantReportFlat';
 import { readInstantPositionProgress } from './instantPositionProgress';
 import type { QualityMirrorFill } from './qualityMirror';
@@ -313,10 +313,14 @@ export async function linkedReportFlat(owner:string, followId:string, signalAt:n
 export async function readPaperMarginOutcome(owner: string, before: number, includeMirrors: boolean, a45Only?:A45Version) {
   const rows = await projectInstantJobs(owner, (job, prefix) => {
     const version = (job.snapshot ?? job.input).instantPosition?.marginDecision?.a45?.version;
-    if (a45Only ? version !== a45Only : version === A45_X3_VERSION) return;
+    if (a45Only ? version !== a45Only : version === A45_X3_VERSION || version === A45_FULL_VERSION) return;
     const sale = job.snapshot ?? ('sell' in job.input ? job.input : undefined);
     const {id, recordId, buyAt, source} = job.input;
-    const close = sale && sale.sell.at < before && sale.sell.at > buyAt ? sale.sell.at : undefined;
+    // Full V5 budgets also settle an entry-bar exit. A template's entry
+    // can be aligned to the minute just before its actual admission tick.
+    const entryExit = a45Only === A45_FULL_VERSION && sale && buyAt < before
+      && (sale.sell.at === buyAt || (sale.sell.at < buyAt && validInstantMonitorClose(sale)));
+    const close = sale && sale.sell.at < before && (sale.sell.at > buyAt || entryExit) ? sale.sell.at : undefined;
     if (!close && (!includeMirrors || buyAt >= before || (!sale && !job.opened))) return;
     const mirror = includeMirrors && sale
       ? paperMirror(id, buyAt, before, sale.monitorResult?.mirrorFill ?? sale.sell.mirror, sale.sell.at) : undefined;

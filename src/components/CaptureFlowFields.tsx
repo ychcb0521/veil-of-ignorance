@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { a45Tiers } from '@/lib/fish/instantA45';
-import { isA45Version, a45CaptureFlow, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
+import { A45_FULL_MARGIN_VERSION, isA45Version, a45CaptureFlow, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
 import { FishNumberField } from './FishScanSettingsFields';
 
 const a45Hint = '前 45 分钟内已收到的其他不同候选币 ≥ 3 个，才可半额入场。不含本币和同刻信号，其他排除条件仍生效。';
@@ -52,7 +52,9 @@ export function CaptureFlowFields({value=initialCaptureFlow, onChange, locked, c
     </label>
     {tiers ? <div className="space-y-1 rounded-md bg-muted/50 p-3 leading-relaxed">
       {!checksVisible && <p>方案 A 仅用于模拟盘。短窗 CBA、联合 CBA、CTBA 任一项命中时，{a45Hint}</p>}
-      <p>正常首仓按 V5 取档。模拟权益回撤达到 20% 时，高低档降为 {tiers.reducedWin}% 和 {tiers.reducedLoss.toFixed(2)}%，补充首仓再减半。恢复后回到原档。</p>
+      {tiers.sizing === A45_FULL_MARGIN_VERSION
+        ? <p>按 V5 取档，账户回撤不降档。补充首仓按当档的一半入场。</p>
+        : <p>正常首仓按 V5 取档。模拟权益回撤达到 20% 时，高低档降为 {tiers.reducedWin}% 和 {tiers.reducedLoss.toFixed(2)}%，补充首仓再减半。恢复后回到原档。</p>}
       <p className="text-muted-foreground">需要单仓、20 倍、V5 基础 {tiers.base}%、高档 {tiers.win}%、低档 {tiers.loss}%。</p>
     </div> : <>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { A45_X3_VERSION, A45_X3_MARGIN_VERSION, a45X3CaptureFlow, A45_MARGIN_VERSION, A45_VERSION, a45CaptureFlow, initialCaptureFlow, validateCaptureFlow } from '../captureFlowSettings';
+import { A45_FULL_VERSION, A45_FULL_MARGIN_VERSION, a45FullCaptureFlow, A45_X3_VERSION, A45_X3_MARGIN_VERSION, a45X3CaptureFlow, A45_MARGIN_VERSION, A45_VERSION, a45CaptureFlow, initialCaptureFlow, validateCaptureFlow } from '../captureFlowSettings';
 import { CandidateHistory } from '../captureFlowCheck';
 import { captureAdmission } from '../captureAdmission';
 import { FLOW_STEP, captureFlowReadings } from '../turingFlow';
@@ -112,6 +112,38 @@ it('freezes x3 separately at 15 / 16.5 / 3 before applying reduction and half en
   const stamp={...admission,version:A45_X3_VERSION} as const;
   expect(await check(0)).toEqual(stamp);
   expect(await check(6)).toEqual(stamp);
+  const source={id:'x',symbol:'XUSDT',timeMs:at,a45:stamp,seatBooks:['paper']} as TradeSignal;
+  expect(nextSeatCapture([{...source,seatBooks:undefined,seatFull:['paper','live']}],source)?.seatBooks).toEqual(['paper']);
+});
+
+it('keeps the original V5 percentages at any drawdown and only halves supplemental entries in v3',async()=>{
+  const x3={...position,marginPct:15,adaptiveMargin:{...position.adaptiveMargin!,winPct:16.5,lossPct:3}};
+  for(const peak of [800,999,1000,1100,8000]) for(const supplemental of [true,false]){
+    const stamp={...admission,version:A45_FULL_VERSION,sizing:A45_FULL_MARGIN_VERSION,peak,equity:800,supplemental} as const;
+    for(const [net,mirror,pct] of [[undefined,undefined,15],[1,{at:at-1,campaignId:'p'},16.5],[1,undefined,3],
+        [0,undefined,3],[-1,{at:at-1,campaignId:'p'},3]] as const){
+      const p=freezeInstantMargin(x3,net,mirror,'paper',undefined,stamp);
+      expect(p.marginPct).toBe(supplemental ? pct/2 : pct);
+      expect(sizeInstantEntry(p).notional).toBeCloseTo(p.marginPct*800*20/100,8);
+      expect(()=>freezeInstantMargin(x3,net,mirror,'live',undefined,stamp)).toThrow();
+      expect(()=>freezeInstantMargin(x3,net,mirror,'paper',undefined,{...stamp,sizing:A45_X3_MARGIN_VERSION})).toThrow();
+      expect(()=>sizeInstantEntry({...p,marginPct:p.marginPct/10})).toThrow();
+    }
+  }
+  expect(()=>validateCaptureFlow({...a45FullCaptureFlow,sizing:A45_X3_MARGIN_VERSION})).toThrow();
+  expect(()=>validateCaptureFlow({...a45X3CaptureFlow,sizing:A45_FULL_MARGIN_VERSION})).toThrow();
+  const h=new CandidateHistory();
+  const check=(offset:number)=>captureAdmission({flow:a45FullCaptureFlow,candidateHistory:h},async()=>sample(offset),signal).check(coin('X'),at,signal);
+  const trend=Array.from({length:95},(_,i)=>i).find(i=>{
+    const r=captureFlowReadings(sample(i),at,'protect',true);
+    return r?.trend?.weak && !r.short?.weak && !r.reject;
+  })!;
+  expect(await check(0)).toContain('短周期');
+  expect(await check(6)).toContain('多周期');
+  expect(await check(trend)).toContain('CTBA');
+  for(const id of ['B','C','D']) h.observe(coin(id),at-60000,45,at,24);
+  const stamp={...admission,version:A45_FULL_VERSION} as const;
+  for(const offset of [0,6,trend])expect(await check(offset)).toEqual(stamp);
   const source={id:'x',symbol:'XUSDT',timeMs:at,a45:stamp,seatBooks:['paper']} as TradeSignal;
   expect(nextSeatCapture([{...source,seatBooks:undefined,seatFull:['paper','live']}],source)?.seatBooks).toEqual(['paper']);
 });

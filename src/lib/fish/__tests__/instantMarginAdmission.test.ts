@@ -1,10 +1,10 @@
-import { A45_VERSION, A45_X3_VERSION } from '../captureFlowSettings';
+import { A45_FULL_MARGIN_VERSION, A45_FULL_VERSION, A45_VERSION, A45_X3_VERSION } from '../captureFlowSettings';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createInstantBalanceCalibration, freezeCalibratedLivePositionBudget } from '../instantBalanceCalibration';
 import { freezeAdmissionMargin } from '../instantMarginAdmission';
 import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, INSTANT_MIRROR_WIN_V2, INSTANT_POSITIVE_NET_V3, INSTANT_REPORT_FLAT_V4, INSTANT_SETTLED_MIRROR_V5, freezeInstantMargin, sizeInstantEntry } from '../instantPositionSettings';
 import { instantCostModel } from '../instantCosts';
-import { instantPositionInput } from '../instantCampaign';
+import { recordA45Peak, instantPositionInput, type InstantCampaignSnapshot } from '../instantCampaign';
 import type { PreEntryRecord, PreEntryRound } from '../preEntryMonitor';
 import type { UsdtLiveCampaign } from '../usdtLiveCampaign';
 
@@ -396,4 +396,73 @@ it('isolates the original and 15% paper equity, peaks, outcomes and admission re
   expect(newAgain.marginDecision?.a45?.peak).toBe(900);
   expect(newAgain.availableUsdt).toBeGreaterThan(x3.availableUsdt);
   expect(newAgain.marginPct).toBe(3);
+});
+
+it('keeps both 15% histories independent, with no minute-peak dependency for full V5',async()=>{
+  const x3={...budget,marginPct:15,adaptiveMargin:{version:INSTANT_SETTLED_MIRROR_V5 as typeof INSTANT_SETTLED_MIRROR_V5,winPct:16.5,lossPct:3}};
+  const old={version:A45_X3_VERSION,signalAt:before-1800000,otherCoins:3,supplemental:false} as const;
+  const full={...old,version:A45_FULL_VERSION} as const;
+  const original=await freezeAdmissionMargin('u',x3,before-1000000,old);
+  Object.assign(paper('x3',before-5000,100.05),{instantPosition:original,a45Peak:1500});
+  const first=await freezeAdmissionMargin('u',x3,before-4000,full);
+  expect(first.marginPct).toBe(15);
+  expect(first.availableUsdt).toBe(x3.availableUsdt);
+  await expect(freezeAdmissionMargin('u',first,before,old)).rejects.toThrow();
+  await expect(freezeAdmissionMargin('u',original,before,full)).rejects.toThrow();
+  const close=Object.assign(paper('full',before-2000,99),{instantPosition:first});
+  const load=vi.fn(async()=>{throw Error('minute bars unavailable')});
+  await recordA45Peak('u',close as InstantCampaignSnapshot,load);
+  expect(load).not.toHaveBeenCalled();
+  const next=await freezeAdmissionMargin('u',x3,before,{...full,supplemental:true});
+  expect(next.availableUsdt).toBeLessThan(first.availableUsdt);
+  expect(next.marginPct).toBe(1.5);
+  expect(await freezeAdmissionMargin('u',next,before,{...full,supplemental:true})).toBe(next);
+  expect((await freezeAdmissionMargin('u',x3,before,old)).marginPct).toBe(.3);
+  expect((await freezeAdmissionMargin('u',budget,before)).marginPct).toBe(5);
+});
+
+it('settles consecutive entry-bar exits once while preserving the last qualifying V5 result only in full V5',async()=>{
+  const x3={...budget,marginPct:15,adaptiveMargin:{version:INSTANT_SETTLED_MIRROR_V5 as typeof INSTANT_SETTLED_MIRROR_V5,winPct:16.5,lossPct:3}};
+  const full={version:A45_FULL_VERSION,signalAt:before-3600000,otherCoins:3,supplemental:false} as const;
+  const mirror={campaignId:'earlier',at:before-4200000};
+  const first=freezeInstantMargin(x3,1,mirror,'paper',undefined,
+    {...full,sizing:A45_FULL_MARGIN_VERSION,peak:1200,equity:x3.availableUsdt});
+  function atEntry(id:string,buyAt:number,price:number,instantPosition:typeof first){
+    const result=paper(id,buyAt+600000,price);
+    result.sell.at=buyAt;
+    return Object.assign(result,{instantPosition});
+  }
+  atEntry('one',before-2400000,100.05,first);
+  const second=await freezeAdmissionMargin('u',x3,before-1800000,{...full,supplemental:true});
+  expect(second.availableUsdt).toBeCloseTo(x3.availableUsdt-.10005,7);
+  expect(second.marginPct).toBe(8.25);
+  atEntry('two',before-1200000,99,second);
+  atEntry('future',before,140,first);
+  const third=await freezeAdmissionMargin('u',x3,before,full);
+  expect(third.availableUsdt).toBeCloseTo(x3.availableUsdt-.10005-2.199,7);
+  expect(third.marginDecision).toMatchObject({previousNetUsdt:1,mirror});
+  expect(third.marginPct).toBe(16.5);
+  expect(await freezeAdmissionMargin('u',third,before,full)).toBe(third);
+  Object.assign(paper('normal',before-1000,99),{instantPosition:third});
+  const next=await freezeAdmissionMargin('u',x3,before,full);
+  expect(next.marginPct).toBe(3);
+  expect(next.availableUsdt).toBeCloseTo(third.availableUsdt-2.199,7);
+  const old={...full,version:A45_X3_VERSION} as const;
+  atEntry('old',before-60000,105,await freezeAdmissionMargin('u',x3,before,old));
+  expect((await freezeAdmissionMargin('u',x3,before,old)).availableUsdt).toBe(x3.availableUsdt);
+});
+
+it('deducts an entry-bar loss from the first cash balance and blocks pending or exhausted cash',async()=>{
+  const x3={...budget,availableUsdt:1,marginPct:15,adaptiveMargin:{version:INSTANT_SETTLED_MIRROR_V5 as typeof INSTANT_SETTLED_MIRROR_V5,winPct:16.5,lossPct:3}};
+  const full={version:A45_FULL_VERSION,signalAt:before-1800000,otherCoins:3,supplemental:false} as const;
+  const first=await freezeAdmissionMargin('u',x3,before-1200000,full);
+  const snapshot=Object.assign(paper('one',before-1000,100.05),{instantPosition:first});
+  snapshot.sell.at=snapshot.buyAt;
+  const next=await freezeAdmissionMargin('u',x3,before,full);
+  expect(next.availableUsdt).toBeCloseTo(.89995,7);
+  expect(next.marginPct).toBe(15);
+  snapshot.exitPrice=97;
+  await expect(freezeAdmissionMargin('u',x3,before,full)).rejects.toThrow('可用资金');
+  store.set('idb:instant-campaign-v1/u/one',{input:snapshot});
+  await expect(freezeAdmissionMargin('u',x3,before,full)).rejects.toThrow('结算');
 });

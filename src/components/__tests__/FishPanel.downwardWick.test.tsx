@@ -10,7 +10,7 @@ import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
 import { readFishCards } from '@/lib/fish/cards';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
-import { a45X3CaptureFlow, a45CaptureFlow } from '@/lib/fish/captureFlowSettings';
+import { a45FullCaptureFlow, a45X3CaptureFlow, a45CaptureFlow } from '@/lib/fish/captureFlowSettings';
 import { readCaptureExclusions } from '@/lib/fish/captureExclusions';
 
 it('persists only submitted capture exclusions and restores the frozen threshold and comparison', async () => {
@@ -313,10 +313,14 @@ it('locks edits during scans and shows the rejection count inside filter details
   expect(screen.getByRole('dialog', { name: /插针过滤/ })).toHaveTextContent('本轮已过滤 3 个标的');
 });
 
-it.each([a45CaptureFlow,a45X3CaptureFlow])('keeps the selected A policy after unchecking and rechecking $version', async flow=>{
+it.each([a45CaptureFlow,a45X3CaptureFlow,a45FullCaptureFlow])('keeps the selected A policy after unchecking and rechecking $version', async flow=>{
   const { CaptureFlowFields } = await import('../CaptureFlowFields');
   const change=vi.fn();
   const view=render(<CaptureFlowFields value={flow} onChange={change}/>);
+  if (flow===a45FullCaptureFlow) {
+    expect(screen.getByText(/账户回撤不降档/)).toBeVisible();
+    expect(screen.queryByText(/回撤达到 20%/)).toBeNull();
+  } else expect(screen.getByText(/回撤达到 20%/)).toBeVisible();
   const toggle=()=>fireEvent.click(screen.getByLabelText('方案 A · 45 分钟补充首仓'));
   toggle();
   view.rerender(<CaptureFlowFields value={change.mock.calls[0][0]} onChange={change}/>);

@@ -1,4 +1,4 @@
-import type { A45Admission } from './captureFlowSettings';
+import { A45_FULL_VERSION, type A45Admission } from './captureFlowSettings';
 import { a45Tiers, assertA45Settings } from './instantA45';
 import { computeCampaignRealizedPnl } from '../campaignRealizedPnl';
 import { previousLiveMarginOutcome } from './instantBalanceCalibration';
@@ -30,15 +30,25 @@ export async function freezeAdmissionMargin(owner: string, position: InstantPosi
     }
     if (!before || !Number.isSafeInteger(before) || before<a45.signalAt) throw Error('方案 A 入选时间无效');
     const {snapshot,net,mirror}=await previousPaperNet(owner,before,'settled',false,a45.version);
-    const prior=snapshot?.instantPosition?.marginDecision?.a45;
+    const decision=snapshot?.instantPosition?.marginDecision;
+    const prior=decision?.a45;
     // A newly selected strategy starts its own paper equity series. Do not
     // count P&L from unrelated campaigns or a linked balance as equity.
-    if (prior && (prior.version!==a45.version || prior.sizing!==sizing || !Number.isFinite(snapshot?.a45Peak) || !Number.isFinite(net)))
+    // New no-drawdown admissions carry the settled ledger only. A minute peak
+    // is not needed for this version and must not block settlement or re-entry.
+    const minutePeak = a45.version === A45_FULL_VERSION ? 0 : snapshot?.a45Peak;
+    if (prior && (prior.version!==a45.version || prior.sizing!==sizing || !Number.isFinite(minutePeak) || !Number.isFinite(net)))
       throw Error('方案 A 上一笔分钟权益尚未核实');
     const equity=prior ? prior.equity+net! : position.availableUsdt;
-    const peak=prior ? Math.max(prior.peak,snapshot!.a45Peak!,equity) : equity;
-    return freezeInstantMargin({...position,availableUsdt:equity},prior?net:undefined,prior?mirror:undefined,'paper',undefined,
-      {...a45,sizing,peak,equity});
+    const peak=prior ? Math.max(prior.peak,minutePeak!,equity) : equity;
+    // Entry-bar exits settle cash but never qualify for V5. Inherit the
+    // frozen qualifying outcome through any chain of such exits.
+    const carry = a45.version === A45_FULL_VERSION && snapshot && snapshot.sell.at <= snapshot.buyAt;
+    if (carry) sizeInstantEntry(snapshot.instantPosition!);
+    return freezeInstantMargin({...position,availableUsdt:equity},
+      carry ? decision?.previousNetUsdt : prior ? net : undefined,
+      carry ? decision?.mirror : prior ? mirror : undefined,
+      'paper',undefined,{...a45,sizing,peak,equity});
   }
   if (!position.adaptiveMargin || position.marginDecision) return position;
   if (!before || !Number.isSafeInteger(before) || before <= 0) throw Error('动态保证金缺少有效的入选时间');

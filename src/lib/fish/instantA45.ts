@@ -1,10 +1,10 @@
-import { A45_MARGIN_VERSION, A45_VERSION, A45_X3_MARGIN_VERSION, A45_X3_VERSION, type A45Admission } from './captureFlowSettings';
+import { A45_FULL_MARGIN_VERSION, A45_FULL_VERSION, type A45Sizing, A45_MARGIN_VERSION, A45_VERSION, A45_X3_MARGIN_VERSION, A45_X3_VERSION, type A45Admission } from './captureFlowSettings';
 import type { InstantPositionSettings } from './instantPositionSettings';
 import type { InstantCostFill, InstantCostModel, InstantFundingRecord } from './instantCosts';
 import { instantCosts } from './instantCosts';
 
 export interface A45Budget extends A45Admission {
-  sizing: typeof A45_MARGIN_VERSION | typeof A45_X3_MARGIN_VERSION;
+  sizing: A45Sizing;
   peak: number;
   equity: number;
 }
@@ -12,7 +12,9 @@ export interface A45Budget extends A45Admission {
 // The budget is selected by the frozen admission, never by the current profile.
 const original = {sizing:A45_MARGIN_VERSION, base:5, win:5.5, loss:1, reducedWin:.55, reducedLoss:.10} as const;
 const triple = {sizing:A45_X3_MARGIN_VERSION, base:15, win:16.5, loss:3, reducedWin:1.65, reducedLoss:.30} as const;
+const full = {sizing:A45_FULL_MARGIN_VERSION, base:15, win:16.5, loss:3} as const;
 export function a45Tiers(version:A45Admission['version']) {
+  if (version === A45_FULL_VERSION) return full;
   if (version === A45_X3_VERSION) return triple;
   if (version === A45_VERSION) return original;
   throw Error('方案 A 的首仓版本无法识别');
@@ -26,6 +28,8 @@ export function a45Percent(ordinary: number, evidence: A45Budget, available: num
       typeof supplemental!=='boolean' || (supplemental && otherCoins<3) ||
       !Number.isFinite(peak) || !(peak>=equity && equity>0) || available!==equity)
     throw Error('方案 A 的首仓或回撤凭证无效');
+  // The full V5 policy still halves a supplemental admission exactly once.
+  if (tiers.sizing === A45_FULL_MARGIN_VERSION) return supplemental ? ordinary / 2 : ordinary;
   const reduced=equity<=peak*.8;
   const pct=reduced && ordinary===tiers.win ? tiers.reducedWin : reduced && ordinary===tiers.loss ? tiers.reducedLoss : ordinary;
   return supplemental ? pct/2 : pct;

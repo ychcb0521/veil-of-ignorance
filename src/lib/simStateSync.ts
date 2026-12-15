@@ -25,8 +25,8 @@ import { mergeReplayTimelineRegistries, pruneReplayTimelineRegistry, REPLAY_TIME
 import { mergeFishLists, mergeFishTombstones, normalizeFishTombstones } from '@/lib/fish/tombstones';
 import { mergeMiningStates, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY } from '@/lib/fish/miningState';
 import { ACCOUNT_BLOB_PREFIX } from '@/lib/accountBlobSync';
-import { FISH_ACCOUNT_X3_KEY, captureNextKeys, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_TEMPLATES_KEY } from '@/lib/fish/accountSettings';
-import { FISH_INSTANT_POSITION_V8_KEY, FISH_INSTANT_POSITION_V7_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V6_KEY, positionPreferenceKeys } from '@/lib/fish/instantPositionSettings';
+import { FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, captureNextKeys, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_TEMPLATES_KEY } from '@/lib/fish/accountSettings';
+import { FISH_INSTANT_POSITION_V9_KEY, FISH_INSTANT_POSITION_V8_KEY, FISH_INSTANT_POSITION_V7_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V6_KEY, positionPreferenceKeys } from '@/lib/fish/instantPositionSettings';
 import { monitorPreferenceKeys } from '@/lib/fish/instantMonitorSettings';
 import { FISH_LIVE_EXTRAS_KEY, mergeLiveExtrasStores } from '@/lib/fish/liveExtrasSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
@@ -357,7 +357,7 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
     // 「本地更新的操作不会被回滚」那道护栏就从来不会生效。
     const gk = genKey(userId, key);
     const previous = acknowledged.get(gk);
-    const confirmCaptureSettings = monitor || options.preference && [FISH_ACCOUNT_X3_KEY, ...Object.values(captureNextKeys), FISH_INSTANT_POSITION_V8_KEY, FISH_INSTANT_POSITION_V7_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, FISH_CAPTURE_OPEN_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V6_KEY].includes(key);
+    const confirmCaptureSettings = monitor || options.preference && [FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, ...Object.values(captureNextKeys), FISH_INSTANT_POSITION_V9_KEY, FISH_INSTANT_POSITION_V8_KEY, FISH_INSTANT_POSITION_V7_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, FISH_CAPTURE_OPEN_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V6_KEY].includes(key);
     const wireValue = monitor && value === null ? defaultMonitorSnapshot : value;
     if (!confirmCaptureSettings && !accountCatalogKeys.has(key) && previous && previous.raw === valueJson) {
       if (unsyncedGeneration.get(gk) === gen) {
@@ -369,7 +369,7 @@ async function pushNow(userId: string, key: string, value: unknown, gen: number,
     let updatedAt = '';
     const current = () => {
       if (tableMissing || generation.get(gk) !== gen) return false;
-      if (monitor || key === FISH_ACCOUNT_X3_KEY || key === FISH_INSTANT_POSITION_V8_KEY || key === FISH_INSTANT_POSITION_V7_KEY || key === FISH_INSTANT_POSITION_V2_KEY || key === FISH_INSTANT_POSITION_V3_KEY || key === FISH_INSTANT_POSITION_V4_KEY || key === FISH_INSTANT_POSITION_V5_KEY || key === FISH_INSTANT_POSITION_V6_KEY) {
+      if (monitor || key === FISH_ACCOUNT_FULL_KEY || key === FISH_ACCOUNT_X3_KEY || key === FISH_INSTANT_POSITION_V9_KEY || key === FISH_INSTANT_POSITION_V8_KEY || key === FISH_INSTANT_POSITION_V7_KEY || key === FISH_INSTANT_POSITION_V2_KEY || key === FISH_INSTANT_POSITION_V3_KEY || key === FISH_INSTANT_POSITION_V4_KEY || key === FISH_INSTANT_POSITION_V5_KEY || key === FISH_INSTANT_POSITION_V6_KEY) {
         const local = readPersistedStateRaw(storageKeyFor(key, userId));
         if (activeUserId !== userId || local !== null && !sameJsonContent(local, valueJson)) {
           // An intervening edit in this tab or another tab superseded this queued retry.
@@ -549,7 +549,7 @@ export async function hydrateSimState(userId: string, keys?: readonly string[], 
   for (const key of acknowledged.keys()) if (key.startsWith(`${userId}\u0000`) && (!keys || keys.includes(key.slice(userId.length + 1)))) acknowledged.delete(key);
   // Saved account preferences use the server row as authority, independent of device clock skew.
   const preferenceGenerations = new Map(
-    [FISH_ACCOUNT_X3_KEY, ...Object.values(captureNextKeys), FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_EXCLUSIONS_KEY].map(key => {
+    [FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, ...Object.values(captureNextKeys), FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY, FISH_CAPTURE_BLACKLIST_KEY, FISH_CAPTURE_EXCLUSIONS_KEY].map(key => {
       const id = genKey(userId, key);
       return [key, { generation:generation.get(id) ?? 0, pending:unsyncedGeneration.has(id) }] as const;
     }),

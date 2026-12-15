@@ -9,8 +9,8 @@ import { positionPreferenceKeys } from '@/lib/fish/instantPositionSettings';
 import { monitorPreferenceKeys } from '@/lib/fish/instantMonitorSettings';
 import { FISH_LIVE_EXTRAS_KEY } from '@/lib/fish/liveExtrasSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
-import { A45_VERSION, A45_X3_VERSION } from '@/lib/fish/captureFlowSettings';
-import { FISH_ACCOUNT_X3_KEY, captureNextKeys, currentCaptureKey, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { A45_FULL_VERSION, A45_VERSION, A45_X3_VERSION } from '@/lib/fish/captureFlowSettings';
+import { FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, captureNextKeys, currentCaptureKey, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, readFishLookbackPreference, saveFishLookback } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick, saveFishDownwardWick, validateFishDownwardWick, type FishDownwardWick } from '@/lib/fish/downwardWick';
 
@@ -22,7 +22,9 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   if (getUserId() !== userId) throw new Error('设置所属账号已切换，请重新打开设置');
   const version = key===FISH_ACCOUNT_SETTINGS_KEY ? (value as FishAccountSettings)?.flow?.version : undefined;
   const current = currentCaptureKey(getUserPrefix(userId),key);
-  key = version === A45_X3_VERSION ? FISH_ACCOUNT_X3_KEY :
+  // Once v4 is active, switching back to a saved policy must update v4 too.
+  key = version === A45_FULL_VERSION || current === FISH_ACCOUNT_FULL_KEY ? FISH_ACCOUNT_FULL_KEY :
+    version === A45_X3_VERSION ? FISH_ACCOUNT_X3_KEY :
     version === A45_VERSION && current === FISH_ACCOUNT_SETTINGS_KEY ? captureNextKeys[key] : current;
   const storageKey = getUserPrefix(userId) + key;
   let savedLocally = writePersistedStateRaw(storageKey, JSON.stringify(value));
@@ -42,7 +44,7 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   }
 }
 
-const fishPreferenceKeys = [FISH_ACCOUNT_X3_KEY, ...Object.values(captureNextKeys), FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
+const fishPreferenceKeys = [FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, ...Object.values(captureNextKeys), FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
 const exclusionsCheckedAt = new Map<string, number>();
 export class CapturePreferenceUnavailable extends Error {}
 export async function ensureCaptureExclusionsReady(owner: string, signal: AbortSignal) {
@@ -226,6 +228,8 @@ export function useFishAccountSettings(refreshOnFocus = false) {
       refreshWick();
       refreshLookback();
     };
+    const fullProfile=prefix+FISH_ACCOUNT_FULL_KEY;
+    const stopFull=subscribePersistedStateHydration(fullProfile,refreshSettings);
     const x3Profile=prefix+FISH_ACCOUNT_X3_KEY;
     const stopX3=subscribePersistedStateHydration(x3Profile,refreshSettings);
     const nextProfile=prefix+captureNextKeys[FISH_ACCOUNT_SETTINGS_KEY];
@@ -238,7 +242,7 @@ export function useFishAccountSettings(refreshOnFocus = false) {
     const unsubscribeWick = subscribePersistedStateHydration(wickKey, refreshWick);
     const unsubscribeTurnover = subscribePersistedStateHydration(turnoverKey, refreshTurnover);
     const onStorage = (event: StorageEvent) => {
-      if (event.key === fullKey || event.key === nextProfile || event.key === x3Profile) refreshSettings();
+      if (event.key === fullKey || event.key === nextProfile || event.key === x3Profile || event.key === fullProfile) refreshSettings();
       else if (event.key === lookbackKey || event.key === policyKey) refreshLookback();
       else if (event.key === wickKey) refreshWick();
       else if (event.key === turnoverKey || event.key === nextTurnover) refreshTurnover();
@@ -247,7 +251,7 @@ export function useFishAccountSettings(refreshOnFocus = false) {
     refreshSettings();
     refreshTurnover();
     return () => {
-      stopProfile(); stopFloors(); stopX3();
+      stopProfile(); stopFloors(); stopX3(); stopFull();
       unsubscribeSettings();
       unsubscribeLookback();
       unsubscribePolicy();

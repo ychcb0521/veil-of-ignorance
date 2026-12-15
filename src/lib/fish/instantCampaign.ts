@@ -1,3 +1,4 @@
+import { A45_FULL_VERSION } from './captureFlowSettings';
 import {campaignPeak} from './instantA45';
 import {prepareFixedPaperMirror,preparePaperMirror} from './paperRecoveryPolicy';
 import {nativeMirrorTakeProfitRule} from './usdtLiveCompatibility';
@@ -378,7 +379,7 @@ function withInstantCosts(data: QualityCampaignData, position: InstantPositionFi
 export async function recordA45Peak(owner:string, frozen:InstantCampaignSnapshot,
   load:(from:number,through:number)=>Promise<readonly {openTime:number;close:number}[]>) {
   const evidence=frozen.instantPosition?.marginDecision?.a45;
-  if (!evidence) return;
+  if (!evidence || evidence.version === A45_FULL_VERSION) return;
   const gross=buildGrossInstantCampaignData(owner,frozen);
   const entryAt=frozen.monitorResult?.entryTime ?? frozen.buyAt;
   const from=Math.floor(entryAt/MINUTE)*MINUTE;
