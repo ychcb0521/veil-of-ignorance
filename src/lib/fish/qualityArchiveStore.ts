@@ -1,3 +1,4 @@
+import { openFishStore } from './openFishStore';
 /**
  * 持仓监测「完整归档」的正文单独存放。
  *
@@ -22,17 +23,7 @@ const bodyKey = (owner: string | null | undefined, id: string) => `${ownerKey(ow
 
 const purgedKey = (owner: string | null | undefined, id: string) => 'purged:' + bodyKey(owner,id);
 
-function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') { reject(new Error('IndexedDB unavailable')); return; }
-    const request = indexedDB.open(DATABASE, 1);
-    let expired = false;
-    const timer = setTimeout(() => { expired = true; reject(new Error('监测归档存储超时')); }, 8_000);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    request.onsuccess = () => { clearTimeout(timer); if (expired) request.result.close(); else resolve(request.result); };
-    request.onerror = request.onblocked = () => { clearTimeout(timer); reject(new Error('监测归档存储不可用')); };
-  });
-}
+const open = () => openFishStore(DATABASE, STORE, '监测归档');
 const validBody = (value: unknown): value is QualityMonitorArchiveStudy => {
   const v = value as QualityMonitorArchiveStudy | null;
   return !!v && typeof v === 'object' && v.version === 1 && Array.isArray(v.samples) && Array.isArray(v.groups) && Array.isArray(v.results);

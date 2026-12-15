@@ -1,18 +1,10 @@
+import { openFishStore } from './openFishStore';
 import { newQualityStudy, type FishQualityStudy } from './quality';
 import { qualityWorkspaceData, preserveQualityWorkspace } from './qualitySignalReadingsStore';
 import { importQualityWorkspaceRows } from './qualityWorkspace';
 
 /** Only the small workspace sibling is accessed. Never read or write the historical study. */
-async function open() {
-  return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('veil-fish-quality-v1', 1);
-    let expired = false;
-    const timer = setTimeout(() => { expired = true; reject(Error('组合表存储超时，请重试')); }, 8000);
-    request.onupgradeneeded = () => request.result.createObjectStore('studies');
-    request.onerror = request.onblocked = () => { expired = true; clearTimeout(timer); reject(Error('组合表存储不可用，请重试')); };
-    request.onsuccess = () => { clearTimeout(timer); if (expired) request.result.close(); else resolve(request.result); };
-  });
-}
+const open = async () => openFishStore('veil-fish-quality-v1', 'studies', '组合表', true);
 const keyOf = (owner?: string) => `fish-quality:${owner ?? 'anonymous'}:workspace`;
 export async function readQualityWorkspace(owner?: string): Promise<FishQualityStudy | undefined> {
   const db = await open();

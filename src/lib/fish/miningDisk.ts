@@ -1,3 +1,4 @@
+import { openFishStore } from './openFishStore';
 import {pruneMiningDeletions,mergeSourceDeletions} from './libraryDeletion';
 import {emptyMiningLibrary,type FishMiningLibrary} from './miningLibrary';
 import {readMiningPages,writeMiningPages} from './miningDiskPages';
@@ -17,17 +18,7 @@ export function hasDeletions(value?: MiningDeletions) {
   return !!(value?.clearedAt || Object.keys(value?.deletedRecords ?? {}).length);
 }
 
-function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') { reject(new Error('IndexedDB unavailable')); return; }
-    const request = indexedDB.open(DATABASE, 1);
-    let expired = false;
-    const timer = setTimeout(() => { expired = true; reject(new Error('捕捞库存储超时')); }, 8_000);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    request.onsuccess = () => { clearTimeout(timer); if (expired) request.result.close(); else resolve(request.result); };
-    request.onerror = request.onblocked = () => { clearTimeout(timer); reject(new Error('捕捞库存储不可用')); };
-  });
-}
+const open = () => openFishStore(DATABASE, STORE, '捕捞库');
 /** Deletion marks have their own account blob; reconciling it never needs signal pages. */
 export async function localMiningMarks(key:string,incoming?:MiningDeletions):Promise<MiningDeletions|undefined>{
   const db=await open();

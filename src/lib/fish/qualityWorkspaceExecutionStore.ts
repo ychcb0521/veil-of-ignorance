@@ -1,3 +1,4 @@
+import { openFishStore } from './openFishStore';
 import {newQualityStudy,standaloneBuyFilters,type FishQualityStudy} from './quality';
 import {qualityWorkspaceData,preserveQualityWorkspace,preserveQualitySignalReadings,preserveQualityFilterDraft} from './qualitySignalReadingsStore';
 import {saveQualityStudy as saveHistoricalStudy} from './qualityStore';
@@ -9,12 +10,7 @@ export function independentWorkspaceFilters(study:FishQualityStudy):FishQualityS
 }
 const key=(owner?:string)=>'fish-quality:'+(owner??'anonymous');
 const executionKey=(owner?:string)=>key(owner)+':workspace-execution-v1';
-async function open(){return new Promise<IDBDatabase>((resolve,reject)=>{
- const request=indexedDB.open('veil-fish-quality-v1',1);
- let expired=false;const timer=setTimeout(()=>{expired=true;reject(Error('组合表运行存储超时，请重试'));},8000);
- request.onupgradeneeded=()=>request.result.createObjectStore('studies');
- request.onsuccess=()=>{clearTimeout(timer);if(expired)request.result.close();else resolve(request.result);};request.onerror=request.onblocked=()=>{expired=true;clearTimeout(timer);reject(Error('组合表运行存储不可用，请重试'));};
-});}
+const open = async () => openFishStore('veil-fish-quality-v1', 'studies', '组合表运行', true);
 /** Read the independent working table and settings siblings, never the old study row. */
 export async function loadQualityWorkspaceExecution(owner:string|undefined,information:FishQualityStudy,settings:FishQualityStudy){
  const db=await open();

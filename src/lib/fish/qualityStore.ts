@@ -1,3 +1,4 @@
+import { openFishStore } from './openFishStore';
 import {decodeQualityStudy} from './qualityRestore';
 import {showQualityRecovery,resetQualityRecovery} from './qualityRecoveryProgress';
 import { mergeQualityPlanTemplates } from './qualityPlanTemplates';
@@ -42,17 +43,7 @@ const preserveStudy = (saved: FishQualityStudy | undefined, incoming: FishQualit
     } : {}),
   };
 };
-function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') { reject(new Error('IndexedDB unavailable')); return; }
-    const request = indexedDB.open(DATABASE, 1);
-    let expired = false;
-    const timer = setTimeout(() => { expired = true; reject(new Error('鱼质量存储超时')); }, 8_000);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    request.onsuccess = () => { clearTimeout(timer); if (expired) request.result.close(); else resolve(request.result); };
-    request.onerror = request.onblocked = () => { clearTimeout(timer); reject(new Error('鱼质量存储不可用')); };
-  });
-}
+const open = () => openFishStore(DATABASE, STORE, '鱼质量');
 function valid(value: unknown): value is FishQualityStudy {
   const v = value as FishQualityStudy;
   return v?.version === 1 && Number.isFinite(v.startedAt) && ['capture', 'signal'].includes(v.entryMode)

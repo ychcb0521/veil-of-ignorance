@@ -1,0 +1,30 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { FishFileTransfer } from '../FishFileTransfer';
+import { LIBRARY_FILE_LIMIT } from '@/lib/fish/libraryTransfer';
+
+afterEach(cleanup);
+it.each(['鱼舱','捕捞库'] as const)('61539c31 cbd1623d: %s imports require confirmation, reject large files, allow retries',async name=>{
+  const parse=vi.fn(()=>[1,2]),save=vi.fn().mockRejectedValueOnce(Error('存储失败')).mockResolvedValueOnce('保存成功');
+  const props={name,action:'',canExport:true,onExport:vi.fn(),download:vi.fn(),parse,count:(rows:number[])=>rows.length,save};
+  const view=render(<FishFileTransfer {...props} key="first"/>);
+  const upload=(size=LIBRARY_FILE_LIMIT)=>fireEvent.change(screen.getByLabelText('上传'+name+' JSON'),{target:{files:[{size,text:async()=>'{}'}]}});
+  upload(LIBRARY_FILE_LIMIT+1);
+  expect(await screen.findByRole('alert')).toHaveTextContent('128 MB');
+  expect(parse).not.toHaveBeenCalled();
+  upload();
+  fireEvent.click(await screen.findByText('取消'));
+  expect(save).not.toHaveBeenCalled();
+  upload();
+  await screen.findByText('取消');
+  view.rerender(<FishFileTransfer {...props} key="second"/>);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  upload();
+  fireEvent.click(await screen.findByText('确认导入'+name));
+  expect(await screen.findByRole('alert')).toHaveTextContent('存储失败');
+  fireEvent.click(screen.getByText('确认导入'+name));
+  expect(await screen.findByRole('status')).toHaveTextContent('保存成功');
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenLastCalledWith([1,2]);
+});
