@@ -26,7 +26,7 @@ export function createVetoHistoryReader(o:VetoHistoryOptions){
  const shapes=o.rules.filter(v=>v.enabled&&isFiveMinuteShapeVeto(v));
  const distances=o.rules.filter(v=>v.enabled&&v.kind==='guard-distance');
  const breaks=o.rules.filter(v=>v.enabled&&v.kind==='box-break');
- const indicators=o.rules.filter(v=>v.enabled&&v.kind==='indicator');
+ const indicators=o.rules.filter(v=>v.enabled&&(v.kind==='indicator'||v.kind==='cba-weak'));
  const readIndicators=createIndicatorEntryVetoReader(indicators,o);
  if(!shapes.length&&!distances.length&&!breaks.length&&!indicators.length)return createLegacyVetoHistoryReader(o);
  validateAdditionVetoes(shapes);

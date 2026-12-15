@@ -47,6 +47,8 @@ import { FishTurnoverSettingsFields } from './FishTurnoverSettings';
 import { FishWickSettings, wickDraftFrom, parseWickDraft, type WickDraft } from '@/components/FishWickSettings';
 import { FishCaptureOpenSettings } from '@/components/FishCaptureSettings';
 import { FishCaptureBlacklist, type BlacklistEditor } from './FishCaptureBlacklist';
+import { CaptureFlowFields } from './CaptureFlowFields';
+import { captureFlowFields, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
 import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
 import './FishCaptureSettings.css';
 import { FishCaptureExclusions, useCaptureExclusionState, readSubmittedExclusions, rememberSubmittedExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
@@ -261,8 +263,8 @@ export function FishPanel(p: FishPanelProps) {
   },[selectionSignature,p.roundPlans]);
   const [captureCopyRevision, setCaptureCopyRevision] = useState(0);
   const draftScope = owner + ':' + captureCopyRevision;
-  type CaptureDraft = {wick?: WickDraft; turnover?: FishTurnoverSettings; exclusions?: IndicatorVetoDraft[]; fromPreset?: boolean};
-  const restored = useMemo<CaptureDraft>(() => ({exclusions:readSubmittedExclusions(owner)}), [owner, captureCopyRevision]);
+  type CaptureDraft = {flow?:CaptureFlowSettings; wick?: WickDraft; turnover?: FishTurnoverSettings; exclusions?: IndicatorVetoDraft[]; fromPreset?: boolean};
+  const restored = useMemo<CaptureDraft>(() => ({flow:readSubmittedFishAccountProfile(owner)?.flow, exclusions:readSubmittedExclusions(owner)}), [owner, captureCopyRevision]);
   const [edited, setEdited] = useState<{scope:string; fields:CaptureDraft}>();
   const fields = edited?.scope === draftScope ? edited.fields : restored;
   const editFields = (patch: CaptureDraft) => setEdited(current => ({
@@ -272,6 +274,9 @@ export function FishPanel(p: FishPanelProps) {
   // A saved account list arriving late takes precedence over an unsubmitted preset, including an explicit [].
   const superseded = fields.fromPreset && exclusionState.raw !== null && !readSubmittedExclusions(owner);
   const draftExclusions = superseded ? undefined : fields.exclusions;
+  const flowDraft = fields.flow ?? savedAccountSettings?.flow ?? initialCaptureFlow;
+  const flowHint = [flowDraft.cba && (flowDraft.mode==='protect'?'CBA 多周期':'CBA 短周期'),
+    flowDraft.ctba && 'CTBA', flowDraft.crowd && '拥挤度'].filter(Boolean).join(' · ') || '已关闭';
   const turnoverDraft = fields.turnover ?? turnover;
   const wickDraft = fields.wick ?? wickDraftFrom(downwardWick);
   const turnoverHint = !turnoverDraft.enabled ? '已关闭' : turnoverDraft.floors.every(f => Number.isFinite(f.min) && f.min > 0)
@@ -305,7 +310,7 @@ export function FishPanel(p: FishPanelProps) {
     return()=>clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[userId,pendingAlgorithmOwner,owner,savingParameters,autoRetry]);
-  const parameterDraft=():FishAccountSettings=>({version:1,cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),combination,lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
+  const parameterDraft=():FishAccountSettings=>({version:1,...captureFlowFields(flowDraft),cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),combination,lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
   const saveParameters = async () => {
     setSavingParameters(true);
     setSaveError('');
@@ -322,11 +327,11 @@ export function FishPanel(p: FishPanelProps) {
         if (otherSettings.current) otherSettings.current.open = true;
         throw new Error('请至少选择一家交易所');
       }
+      checkingFilters = true;
       const profile = parameterDraft();
       if (profile.auto) {
         profile.captureScheduleRevision = crypto.randomUUID();
       }
-      checkingFilters = true;
       const wick = fields.wick && parseWickDraft(fields.wick);
       const nextTurnover = fields.turnover && validateFishTurnoverSettings(fields.turnover);
       const exclusions = exclusionRows && validateCaptureExclusions(parseIndicatorVetoRows(exclusionRows));
@@ -453,7 +458,7 @@ export function FishPanel(p: FishPanelProps) {
     const currentTurnover = readCaptureTurnoverSettings(owner);
     const turnoverFloors = currentTurnover.enabled ? currentTurnover.floors : [];
     for(const plan of plans){const checked=fishProgramForLookback(plan,hours,turnoverFloors);if(checked.unavailable)throw new Error(checked.unavailable);}
-    p.onStart({...settings,lookbackHours:hours,downwardWick:readFishDownwardWick(owner),feature:plans[0].def,algorithm:plans[0].settings,algorithms:plans.map(p=>({feature:p.def,algorithm:p.settings})),retainMembers:!!p.onRecombine,displayAlgorithmKeys:p.onRecombine?selectionKeys:undefined,combination,exchanges:[...exchanges],includeDuplicates,includeUsStocks,turnoverFloors});}catch(e){setError(e instanceof Error?e.message:String(e));}};
+    p.onStart({...settings,...captureFlowFields(savedAccountSettings?.flow),lookbackHours:hours,downwardWick:readFishDownwardWick(owner),feature:plans[0].def,algorithm:plans[0].settings,algorithms:plans.map(p=>({feature:p.def,algorithm:p.settings})),retainMembers:!!p.onRecombine,displayAlgorithmKeys:p.onRecombine?selectionKeys:undefined,combination,exchanges:[...exchanges],includeDuplicates,includeUsStocks,turnoverFloors});}catch(e){setError(e instanceof Error?e.message:String(e));}};
   const windowAnchor=p.progress?.anchorMs,windowHours=p.progress?.lookbackHours;
   const scanWindow = windowAnchor != null && Number.isFinite(windowAnchor) && windowHours !== undefined
     ? { start: formatUTC8(windowAnchor - windowHours * 3_600_000), end: formatUTC8(windowAnchor) }
@@ -469,7 +474,7 @@ export function FishPanel(p: FishPanelProps) {
   const captureTemplate = () => {
     const draft = parameterDraft();
     return freezeFishCaptureTemplate({
-      cards: draft.cards, combination, selection: p.selection,
+      ...captureFlowFields(draft.flow), cards: draft.cards, combination, selection: p.selection,
       lookback: { hours: draft.lookbackHours, followsInterval: draft.lookbackFollowsInterval },
       ...(auto && { schedule: { mode: auto.mode, hours: auto.hours } }),
       exclusions: exclusionRows ? parseIndicatorVetoRows(exclusionRows) : readCaptureExclusions(owner),
@@ -510,7 +515,7 @@ export function FishPanel(p: FishPanelProps) {
     validateFishCaptureTemplate(settings);
     const { cards, combination, selection, lookback, schedule, wick, turnover } = structuredClone(settings);
     const profile: FishAccountSettings = {
-      version: 1, cards, combination, selection, lookbackHours: lookback.hours, lookbackFollowsInterval: lookback.followsInterval,
+      version: 1, ...captureFlowFields(structuredClone(settings.flow)), cards, combination, selection, lookbackHours: lookback.hours, lookbackFollowsInterval: lookback.followsInterval,
       downwardWick: readLegacyFishDownwardWick(owner),
       auto: schedule ? fishAutoAccountSchedule(schedule, savedAccountSettings?.auto) : savedAccountSettings?.auto,
       captureScheduleRevision: schedule ? crypto.randomUUID() : savedAccountSettings?.captureScheduleRevision,
@@ -674,6 +679,9 @@ export function FishPanel(p: FishPanelProps) {
       <section id="fish-capture-razor" hidden={channel !== 'razor'} aria-label="指标排除"
         className="fish-capture-settings__surface fish-razor">
         <h3 className="font-semibold">指标排除</h3>
+        <FishCaptureSettingsSection title="首仓过滤" hint={flowHint + (fields.flow ? ' · 未保存' : '')}>
+          <CaptureFlowFields value={flowDraft} onChange={flow=>editFields({flow})} locked={running || savingParameters}/>
+        </FishCaptureSettingsSection>
         <FishCaptureSettingsSection title="成交额门槛" hint={turnoverHint + (fields.turnover ? ' · 未保存' : '')}>
           <fieldset disabled={running} aria-label="成交额门槛（USDT）" className="fish-razor-turnover min-w-0">
             <FishTurnoverSettingsFields value={turnoverDraft} showUnit onChange={turnover => editFields({turnover})}/>

@@ -3,6 +3,8 @@ import { nextSeatCapture, markSeatFull, pendingSeatCatches } from '@/lib/fish/in
 import { readFullReceipts, SEAT_EVENT, type SeatNotice } from '@/lib/fish/instantSeatCloud';
 import { accountCaptureAllows, captureBlacklistAvailable, loadCaptureBlacklistMode, type CaptureSymbol } from '@/lib/fish/captureBlacklist';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
+import { readFishAccountSettings } from '@/lib/fish/accountSettings';
+import { CandidateHistory } from '@/lib/fish/captureFlowCheck';
 import { captureExclusionKey, readCaptureExclusions } from '@/lib/fish/captureExclusions';
 import { CapturePreferenceUnavailable, ensureCaptureBlacklistReady, ensureCaptureExclusionsReady } from './useFishAccountSettings';
 import {loadFishSession,saveFishSession} from '@/lib/fish/session';
@@ -198,6 +200,10 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   useEffect(()=>()=>pendingHits.clear(),[userId,pendingHits]);
   const refreshSeatReceipts=useRef<()=>Promise<void>>();
   const duringScanReceipt=useRef<(s:TradeSignal)=>void>();
+  // Live observations never mix with historical scans or another account.
+  const liveHistory = useRef<{owner:string; book:CandidateHistory}>();
+  const roundHistory = useRef<CandidateHistory>();
+  const miningHistory = useRef<{key:string; book:CandidateHistory}>();
   const startWithProgress = useCallback(async (settings: FishScanSettings = {}, liveCapture = false, reportProgress?: (value: FishProgress) => void) => {
     if (controller.current || hitRateBusy.current || deviceRole(ownerRef.current,'capture') < 0) return;
     // 持续挖掘让路：先打断这一档，等取数器空出来（这一档之后原地重扫）
@@ -243,7 +249,16 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       captureWindow.current={anchorMs:settings.anchorMs,lookbackHours:settings.lookbackHours};
       const starting={...initialFishProgress(),anchorMs:settings.anchorMs??null,lookbackHours:settings.lookbackHours};progressRef.current=starting;setProgress(starting);
       combinationRef.current = settings.combination ?? 'and'; liveRef.current = null;
-      return await sharedScanner().scan({ ...settings,
+      roundHistory.current = undefined;
+      if (settings.flow?.crowd) {
+        if (settings.anchorMs == null) {
+          const prefix=getUserPrefix(owner ?? null);
+          if (liveHistory.current?.owner !== prefix)
+            liveHistory.current={owner:prefix, book:new CandidateHistory(prefix+'capture-candidates.v1')};
+          roundHistory.current=liveHistory.current.book;
+        } else roundHistory.current=new CandidateHistory();
+      }
+      return await sharedScanner().scan({ ...settings, candidateHistory:roundHistory.current,
         loadExclusions: async () => {
           if (owner) await waitForCapturePreference(owner,mine.signal,signal => ensureCaptureExclusionsReady(owner,signal),showWaiting);
           return readCaptureExclusions(getUserPrefix(owner ?? null));
@@ -412,8 +427,11 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       if (miningCheckpoint.current?.key !== checkpointKey) miningCheckpoint.current = { key: checkpointKey, results: new Map() };
       const checkpoint = miningCheckpoint.current;
       const found: TradeSignal[] = [];
+      const scope=JSON.stringify([owner,roundId,settings.flow]);
+      if (settings.flow?.crowd && miningHistory.current?.key!==scope)
+        miningHistory.current={key:scope,book:new CandidateHistory()};
       const result = await sc.scan({
-        ...settings, allowHit: (source, signal) => allowCaptureHit(owner, source, signal), saveSummary: false, checkpoint: checkpoint.results, signal: mine.signal,
+        ...settings, candidateHistory:miningHistory.current?.book, allowHit: (source, signal) => allowCaptureHit(owner, source, signal), saveSummary: false, checkpoint: checkpoint.results, signal: mine.signal,
         onProgress: p => onProgress?.(p), onSignal: source => { found.push(source); },
       });
       if (mine.signal.aborted) throw new DOMException('已让路给捕捞', 'AbortError');
@@ -465,11 +483,12 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const confirmCandidates = useCallback(async (round:FishCombinationRound, pending:TradeSignal[], signal:AbortSignal) => {
     const owner = ownerRef.current;
     await sharedScanner().confirmRoundCandidates(round,pending,{
+      candidateHistory:roundHistory.current,
       allowHit:(source,cancel)=>allowCaptureHit(owner,source,cancel),
       loadExclusions:async()=>{
         if (owner) await waitForCapturePreference(owner,signal,cancel=>ensureCaptureExclusionsReady(owner,cancel));
         const rules = readCaptureExclusions(getUserPrefix(owner ?? null));
-        if ((round.exclusionKey || Object.values(round.admissions ?? {}).includes(true)) && captureExclusionKey(rules) !== round.exclusionKey)
+        if ((round.exclusionKey || Object.values(round.admissions ?? {}).includes(true)) && captureExclusionKey(rules,readFishAccountSettings()?.flow) !== round.exclusionKey)
           throw Error('捕捞排除条件已变更，请按当前设置重新捕捞');
         return rules;
       },
@@ -498,7 +517,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     selectionCheck.current?.abort();
     if (!round || controller.current) return false;
     try {
-      if ((!round.data.admissions || round.data.exclusionKey || Object.values(round.data.admissions).includes(true)) && round.data.exclusionKey !== captureExclusionKey(readCaptureExclusions(getUserPrefix(ownerRef.current ?? null)))) return false;
+      if ((!round.data.admissions || round.data.exclusionKey || Object.values(round.data.admissions).includes(true)) && round.data.exclusionKey !== captureExclusionKey(readCaptureExclusions(getUserPrefix(ownerRef.current ?? null)),readFishAccountSettings()?.flow)) return false;
     } catch { return false; }
     const selected=selectFishRound(round.data,algorithmKeys)??(plans?deriveFishRound(round.data,plans):null);if(!selected)return false;
     const same=(a:readonly string[],b:readonly string[])=>JSON.stringify([...a].sort())===JSON.stringify([...b].sort());

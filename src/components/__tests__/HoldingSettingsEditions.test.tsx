@@ -381,6 +381,9 @@ it('4B: only an explicit named copy reaches manual monitoring, never the live se
   const container=render(<HoldingSettingsEditions {...props} confirmSaved={sync}/>);
   await screen.findByText('另存为监测方案',{selector:'button'},{timeout:15000});
   expect(screen.getByText(/兼容入口/)).toContainElement(screen.getByRole('button',{name:'旧版'}));
+  expect(screen.getByLabelText('CBA 转弱卖出')).not.toBeChecked();
+  expect(screen.getByLabelText('CTBA 转弱卖出')).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText('CTBA 转弱卖出'));
   change('5.75');
   click('另存为监测方案');
   const name=screen.getByLabelText('方案名称');
@@ -402,6 +405,7 @@ it('4B: only an explicit named copy reaches manual monitoring, never the live se
   expect(copy.id).not.toBe(plan.id);
   expect(copy.label).toBe('测试独立副本');
   expect(copy.rule?.threshold).toBe(5.75);
+  expect(copy.flowExit).toEqual({version:'flow-turn-exit-5m-v1',ctba:true});
   expect(planVersionChanges(copy)).toEqual([]);
   expect(sync).toHaveBeenCalledOnce();
   expect(state.start).not.toHaveBeenCalled();

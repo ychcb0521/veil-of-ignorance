@@ -13,7 +13,14 @@ import { FISH_MAX_ALGORITHMS } from './shared';
 import { validateFishTurnoverSettings, type FishTurnoverSettings } from './turnoverSettings';
 import { validateCaptureExclusions, type CaptureExclusions } from './captureExclusions';
 
+import { stableEntryJson } from './preEntryThreeStage';
+import { shortFishHash } from './algorithm';
+import { FLOW_VERSION } from './turingFlow';
+import { validateCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
+
 export interface FishCaptureTemplateSettings {
+  flow?: CaptureFlowSettings;
+  flowFingerprint?: string;
   exclusions?: CaptureExclusions;
   cards: FishCard[];
   combination: 'or' | 'and';
@@ -27,10 +34,10 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
-export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => settings.exclusions?.length ? 2 : 1;
+export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => settings.flow !== undefined ? 3 : settings.exclusions?.length ? 2 : 1;
 
 export function readFishCaptureTemplates(owner: string): FishCaptureTemplate[] {
   try {
@@ -41,6 +48,8 @@ export function readFishCaptureTemplates(owner: string): FishCaptureTemplate[] {
     return [];
   }
 }
+
+const flowFingerprint = (flow:CaptureFlowSettings) => shortFishHash(stableEntryJson([FLOW_VERSION,flow]));
 
 export function validateFishCaptureTemplate(settings: FishCaptureTemplateSettings) {
   const { cards, selection, combination, schedule, lookback, wick, turnover } = settings;
@@ -56,6 +65,10 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
   validateFishLookback(lookback.hours);
   validateFishDownwardWick(wick);
   validateFishTurnoverSettings(turnover);
+  if (settings.flow !== undefined) {
+    validateCaptureFlow(settings.flow);
+    if (settings.flowFingerprint !== flowFingerprint(settings.flow)) throw Error('首仓过滤参数或算法已变更');
+  } else if (settings.flowFingerprint !== undefined) throw Error('首仓过滤参数缺失');
   if (settings.exclusions !== undefined) validateCaptureExclusions(settings.exclusions);
   const built = buildFishScanSettings({
     cards, defs: [], combination, selection, time: '',
@@ -67,6 +80,7 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
 
 export function freezeFishCaptureTemplate(settings: FishCaptureTemplateSettings, defs: readonly DeepDigFeatureDef[]): FishCaptureTemplateSettings {
   const draft = structuredClone(settings);
+  if (draft.flow && draft.flowFingerprint===undefined) draft.flowFingerprint=flowFingerprint(draft.flow);
   draft.cards = draft.cards.map((card, i) => {
     const definition = captureCardDefinition(card, defs.find(def => def.id === card.featureId));
     if (!definition) throw Error(`算法 ${i + 1} 的原公式找不到，无法保存模板`);

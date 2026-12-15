@@ -1,3 +1,4 @@
+import { cbaVetoReader } from './qualityFlow';
 import type { TradeSignal } from '../signalLibrary';
 import { intervalMs, type ResearchInterval } from '../deepRsa/marketData';
 import { isFullWindowPinMetric, readBackgroundConfig } from './backgroundRegistry';
@@ -11,7 +12,9 @@ export function createIndicatorEntryVetoReader(rules:readonly QualityAdditionEnt
   row:TradeSignal; load:FishReconstructionLoader; signal:AbortSignal;
 }) {
   const active = rules.filter(rule => rule.enabled && rule.kind === 'indicator');
-  validateAdditionVetoes(active);
+  const flow=rules.find(v=>v.enabled&&v.kind==='cba-weak');
+  validateAdditionVetoes(flow?[...active,flow]:active);
+  const weak=flow&&cbaVetoReader(o);
   // Existing cross-sectional red lines take priority. A new native rule can only
   // add a rejection, never suppress a hard veto or bypass its original threshold.
   const byType = active.map(rule=>({rule,native:!!readBackgroundConfig(rule.indicator!.snapshot)}));
@@ -43,12 +46,17 @@ export function createIndicatorEntryVetoReader(rules:readonly QualityAdditionEnt
       return result;
     };
   });
-  return async (at:number):Promise<HistoryVetoResult> => {
+  return async (at:number,firstFill=true):Promise<HistoryVetoResult> => {
     let pending:HistoryVetoResult = {};
     for (const read of readers) {
       const result = await read(at);
       if (result.hit) return result;
       if (result.pending) pending = result;
+    }
+    if(weak&&flow&&firstFill){
+      const state=await weak(at);
+      if(state===true)return {hit:{kind:flow.kind,label:additionVetoLabel(flow),reading:'5 分钟已收盘 CBA 弱势'}};
+      if(state==null)return {pending:'等待 CBA 的完整 5 分钟成交额及主动买入额',pendingKind:'indicator'};
     }
     return pending;
   };

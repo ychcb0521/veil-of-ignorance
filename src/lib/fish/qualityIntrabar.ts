@@ -25,6 +25,7 @@ import { ORIGINAL_STATIC_DRAWDOWN_SELL_LABEL, staticDrawdownThresholdAt, type St
 
 const MINUTE = 60_000;
 export interface QualityTrigger {
+  flowExit?: import('./qualityFlow').FlowEvidence;
   readings?: { id: string; at: number; value: number }[];
   advantage?: import('./qualityAdvantage').QualityAdvantageState;
   at: number; reading: number; cause?: QualityExitCause; atOpen?:boolean;
@@ -68,6 +69,7 @@ export interface QualityIntrabarCondition {
   closeOnly?: boolean;
 }
 export async function findQualityIntrabarExit(o: {
+  flowExitAt?:(at:number)=>Promise<QualityTrigger|undefined>;
   matchMode?: 'all';
   /** Opt-in entry v3 only. Holding and earlier entry engines keep their original behavior. */
   zeroTradePolicy?: 'wait';
@@ -430,7 +432,7 @@ export async function findQualityIntrabarExit(o: {
       if (holding && minute.openTime >= o.since && (o.staticSell || o.afterStaticSell)) {
         staticPrevious = { at, reading: holdingVetoReading(holding, 'static-drawdown') };
       }
-      const trigger=boxTrigger??await check(at,minute);
+      const trigger=boxTrigger??await check(at,minute)??(o.flowExitAt ? await o.flowExitAt(at) : undefined);
       if(trigger) {if(minutes[i+1])prices.push(minutes[i+1]);return {trigger,prices,mirrorFill,mirrorMissed,...boxState()};}
       for(const s of streams)if(s.partial&&at%s.plan.step===0) {s.history.push(s.partial);s.partial=undefined;}
       if(i%20===19)await fishDelay(0,signal);

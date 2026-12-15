@@ -1,3 +1,5 @@
+import {flowExitIdentity} from './qualityFlow';
+import {FLOW_VERSION} from './turingFlow';
 import { readBackgroundConfig } from './backgroundRegistry';
 import {isSelectedL0,L0_DBL5,LIMITED_STATIC_DRAWDOWN_VETO_VERSION,LIMITED_STATIC_DRAWDOWN_LABEL,isLimitedStaticDrawdownVeto} from './qualityVeto';
 import {MIRROR_DEADLINE_KIND,MIRROR_DEADLINE_VERSION} from './qualityMirrorDeadline';
@@ -119,6 +121,12 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   const stallTurn=plan.preEntryThreeStage?.stallTurn;
   if(stallTurn?.enabled)out.push({key:'entry-stall-turn',part:'动态筛选·一票否决',name:'上涨后滞涨转弱／猛烈回调未创新高',version:stallTurn.version+' · 参数 #'+shortFishHash(stableEntryJson(stallTurn)),summary:stallTurn.version===ENTRY_STALL_TURN_5M_VERSION?'仅用已收盘5分钟K线；三段时间为5分钟整数倍，涨不动且转弱时锁定；连续5分钟收盘递升并收复局部高点才解除。猛烈回调锁定须5分钟收盘严格突破冻结前高。盘中不更新触发或解除，独立历史重建；原1分钟模板继续按原版本执行。':'上涨、滞涨、转弱依次成立时锁定，连续收盘递升且收复局部收盘高点才解除；可同时启用猛烈回调锁定，须分钟收盘严格突破冻结前高才解除。两者任一成立即否决，仅用已收盘分钟，独立历史重建。研究初值，不改变旧模板。'});
   const sharedVetoes=[...(plan.preEntryThreeStage?.additionVetoes??[]),...(plan.preEntryConditions?.entryVetoes??[]),...(plan.addition?.enabled?[plan.addition,...(plan.addition.rounds??[]),...(plan.addition.alternativeRounds??[])].flatMap(r=>r.entryVetoes??[]):[])].filter(v=>v.enabled);
+  const cbaVetoes=sharedVetoes.filter(v=>v.kind==='cba-weak');
+  if(cbaVetoes.length){
+    validateAdditionVetoes(cbaVetoes);
+    out.push({key:'cba-weak',part:'共用一票否决',name:'CBA 弱势否决',version:cbaVetoes[0].flowVersion+' · '+FLOW_VERSION,summary:'动态筛选或首笔加仓前，已收盘 5 分钟 CBA ≤ 自身 avg₂ 时否决。主备独立，首笔实际成交后停用。'});
+  }
+  if(plan.flowExit)out.push({key:'flow-exit',part:'持仓监测',name:[plan.flowExit.cba&&'CBA',plan.flowExit.ctba&&'CTBA'].filter(Boolean).join('、')+' 转弱卖出',version:flowExitIdentity(plan.flowExit).join(' · '),summary:'连续两根有效 5 分钟收盘从高于自身 avg₂ 转到低于或等于自身 avg₂，按下一分钟开盘卖出全部余仓。'});
   const historicalVetoes=sharedVetoes.filter(v=>v.historyHours!=null&&!isFiveMinuteShapeVeto(v));
   if(historicalVetoes.length)out.push({key:'veto-history',part:'一票否决',name:'独立历史扫描范围',version:VETO_HISTORY_VERSION+' · 参数 #'+shortFishHash(JSON.stringify(historicalVetoes)),summary:'按每次判断时点向前回看，包含入选和持仓之前的行情；影线与插针扫描整个历史窗口，高震荡检查窗口内观测，急跌检查窗口内分钟线；未收复高点锁定不因重筛或窗口滑动清除。旧范围另行保留。'});
   const indicators=sharedVetoes.filter(v=>v.kind==='indicator');

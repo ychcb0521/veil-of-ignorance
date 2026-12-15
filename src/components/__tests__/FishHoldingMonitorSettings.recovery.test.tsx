@@ -45,3 +45,29 @@ it('keeps an explicit account save retryable until the cloud confirms it',async(
  expect(screen.queryByRole('alert')).toBeNull();
  expect(state.setSellPlans).toHaveBeenCalledOnce();
 });
+
+it('keeps CBA and CTBA sale toggles independent when saving and reopening a plan',()=>{
+ const original=freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'flow-plan'));
+ const before=JSON.stringify(original);
+ const save=vi.fn();
+ function edit(plan:typeof original){
+   const settings={...newQualityStudy(),sellPlansConfigured:true,sellPlans:[plan]};
+   const state={study:settings,ready:true,setSellPlans:save,selectSell:vi.fn(),start:vi.fn()} as unknown as FishQualityState;
+   return render(<HoldingMonitorSettings state={state} activeId={null} onSelect={()=>{}} done={()=>{}} selectedCount={0}/>);
+ }
+ const first=edit(original);
+ expect(screen.getByLabelText('CBA 转弱卖出')).not.toBeChecked();
+ expect(screen.getByLabelText('CTBA 转弱卖出')).not.toBeChecked();
+ fireEvent.click(screen.getByLabelText('CTBA 转弱卖出'));
+ fireEvent.click(screen.getByRole('button',{name:'保存全部方案'}));
+ const copy=save.mock.calls[0][0][0];
+ expect(copy.flowExit).toEqual({version:'flow-turn-exit-5m-v1',ctba:true});
+ first.unmount();
+ edit(copy);
+ expect(screen.getByLabelText('CBA 转弱卖出')).not.toBeChecked();
+ expect(screen.getByLabelText('CTBA 转弱卖出')).toBeChecked();
+ fireEvent.click(screen.getByLabelText('CTBA 转弱卖出'));
+ fireEvent.click(screen.getByRole('button',{name:'保存全部方案'}));
+ expect(save.mock.calls[1][0][0].flowExit).toBeUndefined();
+ expect(JSON.stringify(original)).toBe(before);
+},30000);

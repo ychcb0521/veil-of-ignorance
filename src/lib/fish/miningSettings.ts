@@ -16,6 +16,8 @@ import { MINING_COMBINATION } from './defaultRules';
 import { MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY, type FishMiningScanConfig, type FishMiningState } from './miningState';
 import { buildFishScanSettings, type FishScanSelection } from './scanPlan';
 import { FISH_MAX_ALGORITHMS, FISH_TURNOVER_FLOORS } from './shared';
+import { captureFlowFields, validateCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
+import { readFishAccountSettings } from './accountSettings';
 import { readCaptureExclusions, validateCaptureExclusions, type CaptureExclusions } from './captureExclusions';
 import { readCaptureTurnoverSettings, validateFishTurnoverSettings } from './turnoverSettings';
 
@@ -45,6 +47,9 @@ const schema = z.object({
     downwardWick: z.object({ enabled: z.boolean(), hours: z.number(), atrMultiple: z.number() }),
     turnover: z.object({ enabled: z.boolean(), floors: z.array(z.object({ hours: z.number(), min: z.number() })) }),
     lookbackHours: z.number().positive().max(8784).nullable().optional(),
+    flow: z.custom<CaptureFlowSettings>(value => {
+      try { validateCaptureFlow(value as CaptureFlowSettings); return true; } catch { return false; }
+    }).optional(),
     exclusions: z.custom<CaptureExclusions>(value => {
       try { validateCaptureExclusions(value); return true; } catch { return false; }
     }).optional(),
@@ -84,7 +89,7 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
 
 export function saveMiningSettings(settings: FishMiningSettings, userId = getUserId()) {
   const prefix = getUserPrefix(userId);
-  const key = settings.scan.exclusions?.length || readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) !== null
+  const key = settings.scan.flow || settings.scan.exclusions?.length || readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) !== null
     ? MINING_EXCLUSION_SETTINGS_KEY : MINING_SETTINGS_KEY;
   writePersistedStateRaw(prefix + key, JSON.stringify(settings));
   if (userId) queueSimStatePush(userId, key, settings);
@@ -115,7 +120,7 @@ export function copyCaptureToMining(settings: FishMiningSettings, selection: Fis
     ...settings, selection: structuredClone(selection), rules: rules.length ? rules : settings.rules,
     scan: {
       combination: readFishCombination(), downwardWick: readFishDownwardWick(),
-      exclusions: readCaptureExclusions(), turnover: readCaptureTurnoverSettings(), lookbackHours: readFishLookback(),
+      ...captureFlowFields(readFishAccountSettings()?.flow), exclusions: readCaptureExclusions(), turnover: readCaptureTurnoverSettings(), lookbackHours: readFishLookback(),
     },
   };
 }
@@ -162,7 +167,7 @@ export function buildConfiguredMiningScan(settings: FishMiningSettings, defs: re
   const missing = enabled.find(rule => !defs.some(def => def.id === rule.featureId));
   if (missing) throw new Error(`挖掘算法 ${missing.featureId} 已不可用`);
   const result = buildFishScanSettings({
-    cards: miningCards(enabled), defs, combination: settings.scan.combination, selection: settings.selection, time: '',
+    flow:settings.scan.flow, cards: miningCards(enabled), defs, combination: settings.scan.combination, selection: settings.selection, time: '',
     lookbackHours, downwardWick, turnoverFloors: turnover.enabled ? turnover.floors : [],
   });
   if (!result.settings) throw new Error(result.error);

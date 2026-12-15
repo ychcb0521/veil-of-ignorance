@@ -293,6 +293,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
         } else delete plan.combo;
         // 按加仓次数改用的卖出算法在「加仓细节 · 卖出」里逐次设置（monitor 草稿写入 sellStages），这里保持原值。
 
+        if(base?.flowExit)plan.flowExit=base.flowExit;
         if(base?.firstEntryVetoes)plan.firstEntryVetoes=base.firstEntryVetoes;
         return plan;
       });

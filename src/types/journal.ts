@@ -460,6 +460,7 @@ export interface TradeCampaign {
       additionVetoes?: {at:number;round:number;kind:string;label:string;reading:string}[];
       additionSkips?: {at:number;round:number;kind:string;label:string;reading:string;support?:number}[]; additionSkipsFrom?: number; impulseTimingAuditFrom?: number;
       mirrorFill?: import('@/lib/fish/qualityMirror').QualityMirrorFill;
+      flowExit?: import('@/lib/fish/qualityFlow').FlowEvidence;
       triggerCause?: QualityExitCause;
       holdingVetoes?: (Pick<QualityHoldingVeto,'id'|'label'|'kind'|'direction'|'threshold'|'geometricMultiple'>&{formula?:string})[];
     };

@@ -32,6 +32,8 @@ import { fishSourceLabel, fishMetricLabel } from './records';
 import { signalDedupKey, normalizeSignalQuality } from '@/lib/signalLibrary';
 import {isSignalLibraryOrigin,fishCaptureTime,miningCaptureTime,qualityOrigins,resolveLegacySourceMemberships,type QualityOrigin,type LegacySourceResolutions} from './qualitySources';
 import { isDelayedTuringReplaySample } from '@/lib/turingReplaySamples';
+import {flowExitReader,flowExitIdentity,type FlowExit} from './qualityFlow';
+import {FLOW_STEP} from './turingFlow';
 import type { FishReconstructionLoader } from './reconstruction';
 import { evaluateLegacyQualitySample, isLegacyQualityPlan, LEGACY_QUALITY_ENGINE } from './qualityLegacyEngine';
 import { fishDelay, validateFishBars } from './shared';
@@ -91,6 +93,7 @@ export interface QualityGroup {
    * 持仓中最高价首次比买入价高出 switchPct% 的那一分钟收盘起，改按 after（状态 S）判断。持仓否决两段都有效。
    */
   combo?: QualitySellCombo;
+  flowExit?:FlowExit;
   sellStages?:QualitySellStage[];
   vetoStages?:QualityVetoStage[];vetoStageMode?:'overlay'|'replace';vetoPeakBasis?:'holding'|'stage';
   /** 【用户要求】2026-11-02 保存时冻结的版本清单（所有算法的引擎版本号与公式指纹）；与当前代码不符时拒绝运行。 */
@@ -105,11 +108,13 @@ export const qualityComboIdentity = (g: Pick<QualityGroup, 'combo'>) => g.combo 
 /** 卖出条件的显示文字：普通方案「< 0.5」；组合方案「CDA < 0.5 → 涨 5.1% 后 状态 S < 0.5」。 */
 export function qualityRuleText(g: QualityGroup): string {
   const base = g.combo && g.rule ? `${qualityExitAlgorithmLabel(g.rule,g.combo.beforeLabel)} ${qualityExitThresholdText(g.rule)} → 涨 ${g.combo.switchPct}% 后 ${qualityExitAlgorithmLabel(g.combo.after.rule,g.combo.after.label)} ${qualityExitThresholdText(g.combo.after.rule)}` : g.rule ? qualityExitThresholdText(g.rule) : hasQualityExit(g) ? g.mirrorTakeProfit?.enabled ? '镜像止盈' : activeHoldingVetoes(g.holdingVetoes).length ? '仅一票否决' : '加仓与持仓估值' : '设置门槛';
-  const stages=qualitySellStagesLabel(g);return stages?`${base} · ${stages}`:base;
+  const stages=qualitySellStagesLabel(g);
+  const label=stages?`${base} · ${stages}`:base;
+  return g.flowExit ? [label,g.flowExit.cba&&'CBA 转弱卖出',g.flowExit.ctba&&'CTBA 转弱卖出'].filter(Boolean).join(' · ') : label;
 }
 /** Holding vetoes are independent exits, even without an ordinary sell threshold. */
 // An addition-only plan still needs a valued holding path, even without an exit threshold.
-export const hasQualityExit = (group: QualityGroup) => !!group.router || !!group.addition?.enabled || (group.combo ? !!group.rule : !!group.rule || !!group.mirrorTakeProfit?.enabled || activeHoldingVetoes(group.holdingVetoes).length > 0);
+export const hasQualityExit = (group: QualityGroup) => !!group.flowExit || !!group.router || !!group.addition?.enabled || (group.combo ? !!group.rule : !!group.rule || !!group.mirrorTakeProfit?.enabled || activeHoldingVetoes(group.holdingVetoes).length > 0);
 export interface QualitySample {
   /** Explicit calculation anchor on a frozen static-filter input or archived result. */
   staticTime?: {basis: QualityMonitorTimeBasis; at: number | null};
@@ -193,7 +198,7 @@ export interface QualityResult {
   activeSellStage?:QualitySellStageActivation; sellStageSwitches?:QualitySellStageActivation[];
   exitReading?: number;
   pendingExit?: QualityTrigger;
-  exitSnapshot?: { barOpenTime: number; observedAt: number; previous?: { at: number; reading: number }; cause?: QualityExitCause; atOpen?:boolean; stage?: 'before' | 'after'; advantage?:QualityAdvantageState };
+  exitSnapshot?: { flowExit?:QualityTrigger['flowExit']; barOpenTime: number; observedAt: number; previous?: { at: number; reading: number }; cause?: QualityExitCause; atOpen?:boolean; stage?: 'before' | 'after'; advantage?:QualityAdvantageState };
 }
 /** Drawdowns are nonnegative losses; an absent measurement is never a measured zero. */
 /** 持仓否决试验的版本号：同步过的方案为 v3（止损价成交），旧试验保持 v2。 */
@@ -511,6 +516,7 @@ export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: numbe
   if (isLegacyQualityPlan(g)) identity.push(LEGACY_QUALITY_ENGINE);
   if (g.execution === 'intrabar-1m') identity.push('intrabar-1m-v1');
   const vetoStages=qualityVetoStagesIdentity(g);if(vetoStages)identity.push(vetoStages);
+  if(g.flowExit)identity.push(flowExitIdentity(g.flowExit));
   const sellStages=qualitySellStagesIdentity(g);if(sellStages)identity.push(sellStages);
   const combo = qualityComboIdentity(g); if (combo) identity.push(combo);
   // v3：回撤止损改为盘中触及按止损价成交（2026-10-26），旧结果需要重算
@@ -846,7 +852,7 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
    }
    const active=selected?switches.filter(s=>s.afterAdditions===selected.afterAdditions).at(-1)??{...selected,at:qualityAdditionFills(result)[selected.afterAdditions-carried-1]?.at??result.entryTime!}:undefined;
    const activeVeto=selectedVeto?vetoSwitches.filter(s=>s.afterAdditions===selectedVeto.afterAdditions).at(-1):undefined;
-   const reason=result.status==='closed'&&!result.exitSnapshot?.cause&&active?`第 ${active.afterAdditions} 次加仓后，按 ${active.label} ${active.rule.direction} ${active.rule.threshold} 卖出；${result.reason}`:result.reason;
+   const reason=result.status==='closed'&&!result.exitSnapshot?.cause&&!result.exitSnapshot?.flowExit&&active?`第 ${active.afterAdditions} 次加仓后，按 ${active.label} ${active.rule.direction} ${active.rule.threshold} 卖出；${result.reason}`:result.reason;
    return {...result,key,evaluatedAt:now,reason:result.status==='closed'&&activeVeto&&result.exitSnapshot?.cause&&!['addition-support','mirror-take-profit','payoff-ratio','sell-static-drawdown'].includes(result.exitSnapshot.cause.kind)?`第 ${activeVeto.afterAdditions} 次加仓后一票条件：${reason}`:reason,...(activeVeto?{activeVetoStage:activeVeto,vetoStageSwitches:vetoSwitches}:{}),...(active?{activeSellStage:active}:{}),...(switches.length?{sellStageSwitches:switches}:{})};
   }
   throw Error('卖出算法阶段切换未完成');
@@ -944,7 +950,9 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       const { plan, scale } = indicatorRule ? qualityMetricPlan(group.snapshot, indicatorRule.metric) : { plan: pp, scale: 1 };
       const vetoes=activeHoldingVetoes(group.holdingVetoes);
       vetoes.forEach(validateHoldingVeto);
-      if (group.execution === 'intrabar-1m' || vetoes.length || group.mirrorTakeProfit?.enabled || combo || staticSell) {
+      const flowExitAt=group.flowExit?flowExitReader(group.flowExit,{row,since,load,signal}):undefined;
+      const intrabar=group.execution === 'intrabar-1m' || vetoes.length || group.mirrorTakeProfit?.enabled || combo || staticSell;
+      if (intrabar) {
         let holding;
         // 组合卖出要跟踪最高价（判断是否已过分水岭），与回撤否决、镜像止盈共用同一条持仓路径
         if(vetoes.some(v=>v.kind!=='indicator') || group.mirrorTakeProfit?.enabled || combo || staticSell) {
@@ -955,7 +963,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         }
         const conditions:QualityIntrabarCondition[]=vetoes.filter(v=>v.kind==='indicator').map(v=>({...qualityMetricPlan(v.snapshot!,v.metric),...(v.activation?{activation:v.activation}:{}),...(v.mirrorStage?{mirrorStage:v.mirrorStage}:{}),rule:{direction:v.direction,threshold:v.threshold},cause:{id:v.id,label:holdingVetoName(v),kind:v.kind,direction:v.direction,threshold:v.threshold}}));
         if (combo && !afterStaticSell && !afterBoxSell) conditions.push({ ...qualityMetricPlan(combo.after.snapshot, combo.after.rule.metric), rule: { direction: combo.after.rule.direction, threshold: combo.after.rule.threshold }, stage: 'after' as const });
-        const replay = await findQualityIntrabarExit({ row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
+        const replay = await findQualityIntrabarExit({ flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
         openingBlock = replay.openingBlock; openingBoxBreak = replay.openingBoxBreak;
         trigger = replay.trigger; boxStopStates = replay.boxStopStates; boxStopStateAt = replay.boxStopStateAt; replayedPrices = replay.prices; mirrorFill = replay.mirrorFill; mirrorMissed = replay.mirrorMissed;
@@ -977,6 +985,12 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
           }
           cursor = cut;
           await fishDelay(0, signal);
+        }
+      }
+      if(!intrabar&&flowExitAt){
+        for(let at=(Math.floor(since/FLOW_STEP)+1)*FLOW_STEP;at<=end&&(!trigger||at<trigger.at);at+=FLOW_STEP){
+          const candidate=await flowExitAt(at);
+          if(candidate){trigger=candidate;break;}
         }
       }
     }
@@ -1168,8 +1182,8 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       heldHours: (finalTime - entry) / 3_600_000, complete: !sellStageBoundary&&(closed || end >= limit && !trigger),
       exitReading: closed ? trigger!.reading : undefined,
       pendingExit: !closed ? trigger : undefined,
-      exitSnapshot: trigger?.barOpenTime != null ? {barOpenTime:trigger.barOpenTime,observedAt:trigger.at,previous:trigger.previous,cause:trigger.cause,atOpen:trigger.atOpen,...(trigger.stage ? { stage: trigger.stage } : {}),...(trigger.advantage?{advantage:trigger.advantage}:{})} : undefined,
-      reason: closed&&trigger?.advantage?`优势分级 ${trigger.advantage.observation.grade}：原软退出连续 ${trigger.advantage.count} 根已完成 1 分钟读数确认（要求 ${trigger.advantage.required} 根），下一分钟开盘卖出`:closed&&trigger?.cause?.geometricLock?`保住有效涨幅：几何仓位 ${trigger.cause.geometricLock.multiple.toFixed(2)} > ${trigger.cause.geometricLock.threshold}，止损从 Kₘ ${+trigger.cause.geometricLock.k.toPrecision(8)} 上移到 ${+trigger.cause.geometricLock.line.toPrecision(8)}（＋${trigger.cause.geometricLock.pct}% × 首次开仓价）；${trigger.atOpen?'开盘跳空越线，按开盘价卖出':'盘中触线，按该价卖出全部持仓'}`:closed&&trigger?.cause?.payoffBasis?`盈亏比止盈：整笔盈亏 ${trigger.cause.payoffBasis.pnl.toFixed(2)} ÷ L₀ ${+trigger.cause.payoffBasis.l0.toPrecision(8)}（初始仓位 × ${trigger.cause.payoffBasis.l0Pct}%）≥ ${trigger.cause.threshold}R；${trigger.atOpen?'开盘跳过目标价，按开盘价':`盘中触及 ${+trigger.cause.payoffBasis.targetPrice.toPrecision(8)}，按目标价`}卖出全部持仓`:closed&&trigger?.cause?.supportDrops?`K 连续下移 ${trigger.cause.supportDrops.count} 次全仓卖出：支撑下移到 ${trigger.cause.supportDrops.support}，K ${trigger.cause.supportDrops.previousK} → ${trigger.cause.supportDrops.newK}；下一分钟开盘价卖出全部持仓`:closed&&trigger?.cause?.kind==='addition-geometric-profit'?`加仓止盈：几何仓位 ${trigger.cause.additionBasis!.geometricMultiple.toPrecision(8)}× ≥ ${trigger.cause.geometricMultiple}×，价格 ${finalPrice.toPrecision(8)} ≥ 均衡价 K ${trigger.cause.additionBasis!.equilibriumPrice.toPrecision(8)} ×（1＋${trigger.cause.threshold}%）；${trigger.atOpen?'开盘达标，按开盘价':'盘中触价，按目标价'}卖出全部余仓与加仓`:closed&&trigger?.cause?.id==='addition-profit-floor'?`上移保本底线 F ${trigger.cause.threshold}，${trigger.atOpen?'开盘触线或越线，按开盘价':'盘中触及 F，按 F'}卖出全部持仓（按 K 定量）`:closed&&trigger?.cause?.id==='addition-floor'?`保本底线 F 止损：${trigger.cause.threshold}；${trigger.atOpen?'开盘跳空越过 F，按开盘价':'盘中触及 F，按 F'}卖出全部持仓（加仓量按 F 算，整笔保本）`:closed&&trigger?.cause?.kind==='addition-support'&&trigger.cause.confirmCloses?`防守线 K 止损：${trigger.cause.threshold}；${trigger.cause.guardTimeframe==='1h'?'1 小时':'5 分钟'}收盘连续 ${trigger.cause.confirmCloses} 根低于 K，下一分钟开盘卖出`:closed&&trigger?.cause?.kind==='addition-support'?`加仓支撑线 K 止损：${trigger.cause.threshold}；${trigger.atOpen?'开盘跳空越线，按开盘价卖出':'盘中触线，按支撑价卖出'}`:closed && trigger?.cause?.kind === 'mirror-take-profit' ? '镜像止盈：全部币数已按止盈价卖出' : closed && !trigger?.cause && trigger?.stage && group.combo ? (trigger.stage === 'after'
+      exitSnapshot: trigger?.barOpenTime != null ? {...(trigger.flowExit?{flowExit:trigger.flowExit}:{}),barOpenTime:trigger.barOpenTime,observedAt:trigger.at,previous:trigger.previous,cause:trigger.cause,atOpen:trigger.atOpen,...(trigger.stage ? { stage: trigger.stage } : {}),...(trigger.advantage?{advantage:trigger.advantage}:{})} : undefined,
+      reason: trigger?.flowExit ? trigger.flowExit.metric.toUpperCase()+' 5 分钟收盘由强转弱（> avg₂ → ≤ avg₂），'+(closed?'按下一分钟开盘价卖出全部余仓':'等待下一分钟开盘价') : closed&&trigger?.advantage?`优势分级 ${trigger.advantage.observation.grade}：原软退出连续 ${trigger.advantage.count} 根已完成 1 分钟读数确认（要求 ${trigger.advantage.required} 根），下一分钟开盘卖出`:closed&&trigger?.cause?.geometricLock?`保住有效涨幅：几何仓位 ${trigger.cause.geometricLock.multiple.toFixed(2)} > ${trigger.cause.geometricLock.threshold}，止损从 Kₘ ${+trigger.cause.geometricLock.k.toPrecision(8)} 上移到 ${+trigger.cause.geometricLock.line.toPrecision(8)}（＋${trigger.cause.geometricLock.pct}% × 首次开仓价）；${trigger.atOpen?'开盘跳空越线，按开盘价卖出':'盘中触线，按该价卖出全部持仓'}`:closed&&trigger?.cause?.payoffBasis?`盈亏比止盈：整笔盈亏 ${trigger.cause.payoffBasis.pnl.toFixed(2)} ÷ L₀ ${+trigger.cause.payoffBasis.l0.toPrecision(8)}（初始仓位 × ${trigger.cause.payoffBasis.l0Pct}%）≥ ${trigger.cause.threshold}R；${trigger.atOpen?'开盘跳过目标价，按开盘价':`盘中触及 ${+trigger.cause.payoffBasis.targetPrice.toPrecision(8)}，按目标价`}卖出全部持仓`:closed&&trigger?.cause?.supportDrops?`K 连续下移 ${trigger.cause.supportDrops.count} 次全仓卖出：支撑下移到 ${trigger.cause.supportDrops.support}，K ${trigger.cause.supportDrops.previousK} → ${trigger.cause.supportDrops.newK}；下一分钟开盘价卖出全部持仓`:closed&&trigger?.cause?.kind==='addition-geometric-profit'?`加仓止盈：几何仓位 ${trigger.cause.additionBasis!.geometricMultiple.toPrecision(8)}× ≥ ${trigger.cause.geometricMultiple}×，价格 ${finalPrice.toPrecision(8)} ≥ 均衡价 K ${trigger.cause.additionBasis!.equilibriumPrice.toPrecision(8)} ×（1＋${trigger.cause.threshold}%）；${trigger.atOpen?'开盘达标，按开盘价':'盘中触价，按目标价'}卖出全部余仓与加仓`:closed&&trigger?.cause?.id==='addition-profit-floor'?`上移保本底线 F ${trigger.cause.threshold}，${trigger.atOpen?'开盘触线或越线，按开盘价':'盘中触及 F，按 F'}卖出全部持仓（按 K 定量）`:closed&&trigger?.cause?.id==='addition-floor'?`保本底线 F 止损：${trigger.cause.threshold}；${trigger.atOpen?'开盘跳空越过 F，按开盘价':'盘中触及 F，按 F'}卖出全部持仓（加仓量按 F 算，整笔保本）`:closed&&trigger?.cause?.kind==='addition-support'&&trigger.cause.confirmCloses?`防守线 K 止损：${trigger.cause.threshold}；${trigger.cause.guardTimeframe==='1h'?'1 小时':'5 分钟'}收盘连续 ${trigger.cause.confirmCloses} 根低于 K，下一分钟开盘卖出`:closed&&trigger?.cause?.kind==='addition-support'?`加仓支撑线 K 止损：${trigger.cause.threshold}；${trigger.atOpen?'开盘跳空越线，按开盘价卖出':'盘中触线，按支撑价卖出'}`:closed && trigger?.cause?.kind === 'mirror-take-profit' ? '镜像止盈：全部币数已按止盈价卖出' : closed && !trigger?.cause && trigger?.stage && group.combo ? (trigger.stage === 'after'
         ? `组合卖出：涨幅已达 ${group.combo.switchPct}%，按 ${group.combo.after.label} ${group.combo.after.rule.direction} ${group.combo.after.rule.threshold} 盘中复原达标，下一分钟开盘卖出`
         : `组合卖出：涨幅未达 ${group.combo.switchPct}%，按 ${group.combo.beforeLabel} ${group.rule!.direction} ${group.rule!.threshold} 盘中复原达标，下一分钟开盘卖出`)
         : closed && trigger?.cause?.kind === 'sell-static-drawdown' ? `卖出算法${trigger.stage === 'before' ? '前段' : trigger.stage === 'after' ? '后段' : ''}：${trigger.cause.label} ≥ ${trigger.cause.threshold}%；${trigger.atOpen ? '开盘跳空越线，按开盘价' : '盘中触及止损价，按止损价'}卖出全部余仓`

@@ -1,3 +1,4 @@
+import { FishFlowExitEditor } from './FishFlowExitEditor';
 import { FishQualityHardStopStagesEditor } from './FishQualityHardStopStagesEditor';
 import { FishQualityStopOverview } from './FishQualityStopOverview';
 import {FishHoldingImpulse1115Settings} from './FishHoldingImpulse1115Settings';
@@ -37,6 +38,7 @@ export function FishQualityMonitorSettingsView({ plan, holdingOnly = false, show
   const legacy = isLegacyQualityPlan(plan) || hasPreBoxAdditionShape(plan);
   const plans = useMemo(() => [plan], [plan]);
   if(plan.router) return <>
+    {plan.flowExit&&<FishFlowExitEditor value={plan.flowExit}/>}
     {showSize && <FishQualityPositionManagement draft={positionManagementDraft(size)}/>}
     <FishQualityRouterView plan={plan} savedOnly={savedOnly}/>
   </>;

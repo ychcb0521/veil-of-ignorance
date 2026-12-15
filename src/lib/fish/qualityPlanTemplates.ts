@@ -123,9 +123,10 @@ export function qualityPlanTemplateSummary(plan: QualityGroup): string {
   const mirror = plan.mirrorTakeProfit?.enabled ? `镜像 ${plan.mirrorTakeProfit.gainPct}% 卖 ${plan.mirrorTakeProfit.sellPct}%` : '镜像关';
   const addition = plan.addition?.enabled ? `加仓最多 ${plan.addition.maxRounds ?? (plan.addition.repeat === false ? 1 : '多')} 次` : '加仓关';
   const stops = activeHoldingVetoes(plan.holdingVetoes).length;
-  return [sell, mirror, addition, `硬性终止 ${stops} 条`].join(' · ');
+  return [sell,...flowExitSummary(plan), mirror, addition, `硬性终止 ${stops} 条`].join(' · ');
 }
 
+const flowExitSummary=(plan:QualityGroup)=>[...(plan.flowExit?.cba?['CBA 转弱卖出']:[]),...(plan.flowExit?.ctba?['CTBA 转弱卖出']:[])];
 /** 正式模板在模板库里的分组摘要（逐项对齐显示）；条件分支、筛选、过滤模板沿用一行摘要。 */
 export function qualityPlanTemplateSummaryParts(plan: QualityGroup): {label: string; value: string}[] | undefined {
   if (plan.staticFilter || plan.preEntryThreeStage || plan.preEntryConditions || plan.router) return;
@@ -135,7 +136,7 @@ export function qualityPlanTemplateSummaryParts(plan: QualityGroup): {label: str
   const stages = plan.vetoStages?.length ?? 0;
   return [
     ...(plan.positionManagement ? [{label: '首仓', value: `名义 ${Number(plan.positionManagement.notional.toFixed(2))} USDT · ${plan.positionManagement.leverage} 倍${firstVetoes ? ` · 拒绝开仓 ${firstVetoes} 项` : ''}`}] : []),
-    {label: '卖出', value: sell},
+    {label: '卖出', value: [sell,...flowExitSummary(plan)].join(' · ')},
     {label: '镜像', value: plan.mirrorTakeProfit?.enabled ? `涨 ${plan.mirrorTakeProfit.gainPct}% 卖 ${plan.mirrorTakeProfit.sellPct}%` : '关'},
     {label: '加仓', value: plan.addition?.enabled ? `最多 ${plan.addition.maxRounds ?? (plan.addition.repeat === false ? 1 : '多')} 次${stages ? ` · 一票条件切换 ${stages} 段` : ''}` : '关'},
     {label: '硬性终止', value: `${activeHoldingVetoes(plan.holdingVetoes).length} 条`},

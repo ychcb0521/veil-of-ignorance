@@ -50,6 +50,7 @@ export function buildQualityCampaignData(
   const { notional, marginUsdt, leverage } = size;
   const { sample, plan: storedPlan, result: r } = run, plan=routedQualityPlan(storedPlan,r), id = campaignId ?? qualityCampaignId(r.key, section), closed = r.status === 'closed';
   const entry = r.entryTime!, price = r.entryPrice!, end = r.endTime ?? entry, pnl = closed ? r.pnl! : null;
+  const flow=r.exitSnapshot?.flowExit??r.pendingExit?.flowExit;
   const legId = `${id}-main`, recordId = r.mirrorFill?.fraction === 1 ? `${id}-mirror-close` : `${id}-close`, label = qualityRuleLabel(plan), recorded = iso(run.firstEvaluatedAt);
   const detectorSummary = savedDetectors ?? {
     detectors: run.detectors.map(d => ({ id: d.id, label: `${d.label} ${d.snapshot.direction ?? '>'} ${d.snapshot.threshold}` })),
@@ -93,12 +94,12 @@ export function buildQualityCampaignData(
       sellEvidence: { exitReason:closed?qualityStaticDrawdownReason(r):undefined,activeSellStage:r.activeSellStage,sellStageSwitches:r.sellStageSwitches,activeVetoStage:r.activeVetoStage,vetoStageSwitches:r.vetoStageSwitches,
         ...(r.selectedL0Pct!==undefined?{selectedL0Pct:r.selectedL0Pct}:{}),
         ...(r.dbl5SellerRiskPctV1!==undefined?{dbl5SellerRiskPctV1:r.dbl5SellerRiskPctV1}:{}),
-        ...(r.initialDbl5RiskPct!==undefined ? {initialStaticStopPct:r.initialDbl5RiskPct} : plan.vetoStages?.length?{initialStaticStopPct:activeHoldingVetoes(plan.holdingVetoes).filter(v=>v.kind==='static-drawdown').reduce<number|null>((n,v)=>n==null?v.threshold:Math.min(n,v.threshold),null)}:{}), formula: dbl5Sell ? '卖出线＝已确认 DBL-5 价线 − 冗余倍数 × ATR' : staticSell ? '静态最大回撤 =（首仓买入价 − 持仓最低价）÷ 首仓买入价 × 100%' : definition.formula,
-        definitionKey: active.snapshot.definitionKey!, featureId: active.snapshot.featureId!,
-        metric: dbl5Sell ? '冗余 ATR' : staticSell ? STATIC_DRAWDOWN_SELL_LABEL : active.rule?.metric ?? active.metric,
-        version: dbl5Sell ? active.rule!.version! : staticSell ? active.rule?.mirrorScopeVersion ?? active.rule?.version ?? '' : qualityFormulaVersion({ ...effective, snapshot: active.snapshot, rule: active.rule }), interval: active.snapshot.interval ?? '5m',
+        ...(r.initialDbl5RiskPct!==undefined ? {initialStaticStopPct:r.initialDbl5RiskPct} : plan.vetoStages?.length?{initialStaticStopPct:activeHoldingVetoes(plan.holdingVetoes).filter(v=>v.kind==='static-drawdown').reduce<number|null>((n,v)=>n==null?v.threshold:Math.min(n,v.threshold),null)}:{}), formula: flow ? flow.metric.toUpperCase()+' 由 > avg₂ 转为 ≤ avg₂' : dbl5Sell ? '卖出线＝已确认 DBL-5 价线 − 冗余倍数 × ATR' : staticSell ? '静态最大回撤 =（首仓买入价 − 持仓最低价）÷ 首仓买入价 × 100%' : definition.formula,
+        definitionKey: flow?.version??active.snapshot.definitionKey!, featureId: flow?.metric??active.snapshot.featureId!,
+        metric: flow ? flow.metric.toUpperCase() : dbl5Sell ? '冗余 ATR' : staticSell ? STATIC_DRAWDOWN_SELL_LABEL : active.rule?.metric ?? active.metric,
+        version: flow ? flow.version : dbl5Sell ? active.rule!.version! : staticSell ? active.rule?.mirrorScopeVersion ?? active.rule?.version ?? '' : qualityFormulaVersion({ ...effective, snapshot: active.snapshot, rule: active.rule }), interval: flow ? '5m' : active.snapshot.interval ?? '5m',
         halfLifeHours: definition.halfLifeHours!, avgHours: definition.avgHours!, source: effective.definitionSource === 'account' ? 'account' : 'historical',
-        direction: active.rule?.direction, threshold: active.rule?.threshold, reading: r.exitReading ?? r.pendingExit?.reading,
+        ...(flow?{flowExit:flow}:{}),direction: flow?undefined:active.rule?.direction, threshold: flow?.avg2??active.rule?.threshold, reading: r.exitReading ?? r.pendingExit?.reading,
         confirmedAt: closed ? r.endTime : r.pendingExit?.at,
         ...(r.boxMarketRepair ? { boxMarketRepair: r.boxMarketRepair } : {}),
         execution: effective.execution,barOpenAt:r.exitSnapshot?.barOpenTime,

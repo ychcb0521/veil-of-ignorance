@@ -41,7 +41,7 @@ export function readMiningState({ userId = getUserId(), persistPresetUpgrade = t
 export function saveMiningState(state: FishMiningState, now = Date.now()): void {
   const value = { ...state, savedAt: now };
   const logicalKey = state.scan && state.round ? (
-    state.scan.exclusions?.length || readPersistedStateRaw(miningKey(MINING_EXCLUSION_ROUND_KEY))!=null ? MINING_EXCLUSION_ROUND_KEY
+    state.scan.flow || state.scan.exclusions?.length || readPersistedStateRaw(miningKey(MINING_EXCLUSION_ROUND_KEY))!=null ? MINING_EXCLUSION_ROUND_KEY
     : state.scan.linkedLookback || readPersistedStateRaw(miningKey(MINING_LINKED_ROUND_KEY))!=null ? MINING_LINKED_ROUND_KEY
     : state.rules.some(r=>Object.keys(r.time??{}).length) || readPersistedStateRaw(miningKey(MINING_TIMED_ROUND_KEY))!=null ? MINING_TIMED_ROUND_KEY : MINING_CONFIGURED_ROUND_KEY)
     : state.endMs!=null&&state.round ? MINING_RANGE_LOGICAL_KEY : state.round ? MINING_ROUND_LOGICAL_KEY : MINING_LOGICAL_KEY;

@@ -93,7 +93,7 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   const compass = settings.getByRole('button', {name:'趋势指南针', pressed:true});
   const razor = settings.getByRole('button', {name:'奥卡姆剃刀', pressed:false});
   const algorithms = settings.getByTestId('fish-algorithms');
-  const filters = ['算法条件', '币种黑名单', '成交额门槛', '向下插针'].map(title => settings.getByText(title, {selector:'summary'}));
+  const filters = ['算法条件', '币种黑名单', '成交额门槛', '向下插针', '首仓过滤'].map(title => settings.getByText(title, {selector:'summary'}));
   const other = settings.getByText('其他', {selector:'summary'});
   expect(compass).toHaveAttribute('title', '领航员');
   expect(razor).toHaveAttribute('title', '安检员');
@@ -104,7 +104,7 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   fireEvent.click(razor);
   expect(algorithms).not.toBeVisible();
   const group = settings.getByRole('region', {name:'指标排除'});
-  expect(group.querySelectorAll(':scope > details')).toHaveLength(4);
+  expect(group.querySelectorAll(':scope > details')).toHaveLength(5);
   for (const filter of filters) {
     expect(filter).toBeVisible();
     expect(group).toContainElement(filter);
@@ -121,6 +121,31 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   expect(settings.getByLabelText('回看时长')).toBeVisible();
   expect(settings.getByLabelText('回看时长')).toHaveValue(17);
   expect(start).not.toHaveBeenCalled();
+});
+
+it('首仓过滤三项默认关，保存时独立记住方案和阈值，恢复后手动捕捞使用同一份设置',async()=>{
+  const view=render(<FishPanel {...props}/>);
+  let settings=await openSettings();
+  fireEvent.click(settings.getByText('首仓过滤',{selector:'summary'}));
+  for(const name of ['CBA 衰减否决','CTBA 偏弱否决','市场拥挤度否决']) expect(settings.getByLabelText(name)).not.toBeChecked();
+  expect(settings.getByLabelText('CBA 衰减方案')).toHaveValue('protect');
+  fireEvent.click(settings.getByLabelText('CBA 衰减否决'));
+  fireEvent.change(settings.getByLabelText('CBA 衰减方案'),{target:{value:'h6'}});
+  fireEvent.click(settings.getByLabelText('市场拥挤度否决'));
+  fireEvent.change(settings.getByLabelText('统计窗口（分钟）'),{target:{value:'45'}});
+  fireEvent.change(settings.getByLabelText('其他候选币种数 ≥'),{target:{value:'6'}});
+  const save=settings.getByRole('button',{name:'保存捕捞设置'});
+  fireEvent.click(save);
+  await waitFor(()=>expect(save).toBeEnabled());
+  view.unmount();
+  render(<FishPanel {...props}/>);
+  settings=await openSettings();
+  expect(settings.getByLabelText('CBA 衰减方案')).toHaveValue('h6');
+  expect(settings.getByLabelText('统计窗口（分钟）')).toHaveValue(45);
+  expect(settings.getByLabelText('CTBA 偏弱否决')).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  await waitFor(()=>expect(start).toHaveBeenCalled());
+  expect(start.mock.calls[0][0].flow).toMatchObject({mode:'h6',minutes:45,coins:6,crowd:true,ctba:false,cba:true});
 });
 
 it('saves only submitted settings and gives manual and automatic scans the same custom rule', async () => {

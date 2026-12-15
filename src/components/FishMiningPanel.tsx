@@ -1,3 +1,4 @@
+import { CaptureFlowFields } from './CaptureFlowFields';
 import { FishThresholdFields } from './FishThresholdFields';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
 import { captureLimit, captureLimitText } from '@/lib/fish/thresholdRange';
@@ -201,6 +202,10 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
         <p className="text-muted-foreground">按每档捕捞时刻的已收盘指标判断。任一启用条件命中或读数缺失，本档跳过该标的。</p>
         <CaptureExclusionFields rows={exclusionDraft ?? indicatorVetoDrafts(settings.scan.exclusions) ?? []}
           onChange={setExclusionDraft} enabled/>
+      </fieldset>
+      <fieldset className="space-y-2 rounded-md border border-border/60 px-3 pb-3">
+        <legend className="px-1 font-medium">首仓过滤</legend>
+        <CaptureFlowFields value={settings.scan.flow} onChange={flow=>setSettings({...settings,scan:{...settings.scan,flow}})}/>
       </fieldset>
       <fieldset className="space-y-2 rounded-md border border-border/60 px-3 pb-3">
         <legend className="px-1 font-medium">插针过滤</legend>

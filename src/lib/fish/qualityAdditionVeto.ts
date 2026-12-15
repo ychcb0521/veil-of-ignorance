@@ -19,7 +19,8 @@ export type EntryVetoMetric = Pick<QualityBuyFilter, 'label' | 'metric' | 'snaps
   direction: QualityOperator;
   threshold: number;
 };
-export type AdditionEntryVetoKind = 'indicator' | 'upper-wick' | 'lower-wick' | 'lower-spike' | 'volatility' | 'pullback' | 'pullback-atr' | 'fast-drop' | 'double-drop' | 'stall-turn' | 'pullback-new-high' | 'guard-distance' | 'box-break';
+export const CBA_WEAK_VETO_VERSION = 'cba-weak-first-fill-5m-v1' as const;
+export type AdditionEntryVetoKind = 'cba-weak' | 'indicator' | 'upper-wick' | 'lower-wick' | 'lower-spike' | 'volatility' | 'pullback' | 'pullback-atr' | 'fast-drop' | 'double-drop' | 'stall-turn' | 'pullback-new-high' | 'guard-distance' | 'box-break';
 export const BOX_BREAK_VETO_VERSION='addition-holding-box-break-v1' as const;
 export interface BoxBreakVetoConfig {version:typeof BOX_BREAK_VETO_VERSION;rule:BoxStopRule}
 export const defaultBoxBreakVeto=():BoxBreakVetoConfig=>({version:BOX_BREAK_VETO_VERSION,rule:defaultBoxBreak([],DBL5_RETEST_GUARD_VERSION)});
@@ -49,7 +50,7 @@ export const isFiveMinuteShapeVeto=(v:Pick<QualityAdditionEntryVeto,'kind'>)=>v.
 /** 持仓期间急跌：任意 minutes 分钟内跌幅 ≥ pct%（与硬性终止「N 分钟内跌幅」同口径：窗口首根开盘 → 末根收盘）。 */
 export interface FastDropWindow { minutes: number; pct: number }
 export interface QualityAdditionEntryVeto {
-  kind: AdditionEntryVetoKind; enabled: boolean;
+  kind: AdditionEntryVetoKind; enabled: boolean; flowVersion?: typeof CBA_WEAK_VETO_VERSION;
   /** Opt-in rolling history before each decision; independent of entry/retry origin. */
   historyHours?: number;
   /** 回看根数（5 分钟）：长上影线 / 长下影线 / 下插针。 */
@@ -89,16 +90,18 @@ export const ADDITION_VETO_DEFAULTS: Record<AdditionEntryVetoKind, QualityAdditi
   'pullback-new-high': {kind:'pullback-new-high',enabled:false,historyHours:6,pct:3},
   'guard-distance': {kind:'guard-distance', enabled:false, atr:3},
   'box-break': {kind:'box-break',enabled:false},
+  'cba-weak':{kind:'cba-weak',enabled:false},
   indicator: {kind:'indicator',enabled:false},
 };
 export const ADDITION_VETO_KINDS = Object.keys(ADDITION_VETO_DEFAULTS) as AdditionEntryVetoKind[];
-export const ADDITION_VETO_LABELS: Record<AdditionEntryVetoKind, string> = { indicator:'算法否决', 'upper-wick': '长上影线', 'lower-wick': '长下影线', 'lower-spike': '向下大插针', volatility: '高震荡', pullback: '冲高回落', 'pullback-atr': '冲高回落·仅ATR', 'fast-drop': '持仓期间急跌', 'double-drop':'二次急跌未收复', 'stall-turn':'滞涨转弱（5分钟）','pullback-new-high':'猛烈回调未创新高（5分钟）', 'guard-distance':'距 DBL-5 防守线过远', 'box-break':'持仓期间箱体断裂' };
+export const ADDITION_VETO_LABELS: Record<AdditionEntryVetoKind, string> = { 'cba-weak':'CBA 弱势否决', indicator:'算法否决', 'upper-wick': '长上影线', 'lower-wick': '长下影线', 'lower-spike': '向下大插针', volatility: '高震荡', pullback: '冲高回落', 'pullback-atr': '冲高回落·仅ATR', 'fast-drop': '持仓期间急跌', 'double-drop':'二次急跌未收复', 'stall-turn':'滞涨转弱（5分钟）','pullback-new-high':'猛烈回调未创新高（5分钟）', 'guard-distance':'距 DBL-5 防守线过远', 'box-break':'持仓期间箱体断裂' };
 export const activeAdditionVetoes = (vetoes?: readonly QualityAdditionEntryVeto[]) => (vetoes ?? []).filter(v => v.enabled);
 export function additionVetoLabel(v: QualityAdditionEntryVeto): string {
   const label=v.historyHours!=null?baseVetoLabel({...v,lookbackBars:Math.ceil(v.historyHours*12)}).replace(/持仓/g,'历史窗口'):baseVetoLabel(v);
   return label + ((v.kind === 'pullback' || v.kind === 'pullback-atr') && v.sticky ? '，未收复最高点前不再加仓' : '') + (v.historyHours!=null?` · 历史回看 ${v.historyHours} 小时`:'');
 }
 function baseVetoLabel(v: QualityAdditionEntryVeto): string {
+  if(v.kind==='cba-weak')return '5 分钟 CBA ≤ 自身 avg₂';
   if(v.kind==='indicator' && v.indicator) return `${v.indicator.label} ${v.indicator.direction} ${v.indicator.threshold}${v.indicator.snapshot.unit ?? ''}`;
   if(v.kind==='box-break')return `持仓期间箱体断裂（${v.boxBreak?boxStopAlgorithmLabel(v.boxBreak.rule):'DBL-5'} 原生红叉确认后不再加仓）`;
   if(v.kind==='guard-distance')return `${ADDITION_VETO_LABELS[v.kind]}（高出 > ${v.atr} ATR）`;
@@ -123,6 +126,10 @@ const pullbackText = (d: QualityAdditionEntryVeto) => [d.atr != null ? `≥ ${d.
 export function validateAdditionVetoes(vetoes?: readonly QualityAdditionEntryVeto[]) {
   for (const v of activeAdditionVetoes(vetoes)) {
     if (!ADDITION_VETO_KINDS.includes(v.kind)) throw new Error('加仓否决条件类型无效');
+    if (v.kind==='cba-weak') {
+      if(v.flowVersion!==CBA_WEAK_VETO_VERSION || v.historyHours!=null)throw Error('CBA 弱势否决版本或范围无效');
+      continue;
+    }
     if (v.kind === 'indicator') {
       const metric = v.indicator;
       if (metric?.version !== INDICATOR_ENTRY_VETO_VERSION || !metric.snapshot?.definitionKey || !metric.metric ||
@@ -179,7 +186,7 @@ export function validateAdditionVetoes(vetoes?: readonly QualityAdditionEntryVet
     if (v.kind === 'volatility' && (bad(d.ratio, 0, 50) || bad(d.er, 0, 1))) throw new Error('高震荡：ATR 倍数须为 0–50，效率比须为 0–1');
   }
 }
-export const additionVetoIdentity = (vetoes?: readonly QualityAdditionEntryVeto[]) => activeAdditionVetoes(vetoes).map(v => { if(v.kind==='indicator' && v.indicator) {
+export const additionVetoIdentity = (vetoes?: readonly QualityAdditionEntryVeto[]) => activeAdditionVetoes(vetoes).map(v => { if(v.kind==='cba-weak')return [v.kind,v.flowVersion]; if(v.kind==='indicator' && v.indicator) {
   const {version, metric, direction, threshold, snapshot} = v.indicator;
   return [v.kind, version, snapshot.featureId, snapshot.definitionKey, snapshot.interval, metric, direction, threshold];
 } if(v.kind==='box-break')return [v.kind,...(v.boxBreak?boxBreakVetoIdentity(v.boxBreak):[])]; if(v.kind==='guard-distance')return [v.kind,v.guardDistance?.version,v.guardDistance?.boxVersion,v.guardDistance?.guardVersion,DBL5_MARKET_RULE_VERSION,v.atr,v.guardDistance&&dbl5ConfigHash(v.guardDistance.parameters)]; if(v.kind==='stall-turn')return [v.kind,ENTRY_STALL_TURN_5M_VERSION,v.historyHours,v.riseMinutes,v.risePct,v.stallMinutes,v.maxProgressPct,v.turnMinutes]; if(v.kind==='pullback-new-high')return [v.kind,PULLBACK_NEW_HIGH_5M_VERSION,v.historyHours,v.pct]; if(v.historyHours!=null){const {historyHours,...original}=v;return [VETO_HISTORY_VERSION,historyHours,additionVetoIdentity([original])[0]];} if(v.kind==='lower-wick'){const d={...ADDITION_VETO_DEFAULTS['lower-wick'],...v};return [v.kind,LOWER_WICK_VETO_VERSION,d.lookbackBars,d.atr,d.ratio];} if(v.kind==='double-drop')return [v.kind,DOUBLE_DROP_VERSION,v.atr??null,v.pct??null,v.join??'and']; const d = v.kind === 'pullback' ? pullbackParams(v) : { ...ADDITION_VETO_DEFAULTS[v.kind], ...v }; return [d.kind, d.lookbackBars ?? null, d.atr ?? null, d.ratio ?? null, d.pct ?? null, d.er ?? null, ...(d.kind === 'fast-drop' ? [(d.windows ?? []).map(w => [w.minutes, w.pct])] : []), ...(d.kind === 'pullback' && d.pct != null ? ['pullback-pct-v1', d.join ?? null] : []), ...((d.kind === 'pullback' || d.kind === 'pullback-atr') && v.sticky ? ['pullback-sticky-v1'] : [])]; }).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
@@ -214,7 +221,7 @@ export function evaluateAdditionVetoes(vetoes: readonly QualityAdditionEntryVeto
   const A = atr[n - 1], last = bars[n - 1];
   const fmt = (x: number) => +x.toFixed(2);
   for (const raw of active) {
-    if (raw.kind === 'guard-distance'||raw.kind==='box-break'||raw.kind==='indicator') continue; // Evaluated by the shared native-line reader.
+    if (raw.kind==='cba-weak'||raw.kind === 'guard-distance'||raw.kind==='box-break'||raw.kind==='indicator') continue; // Evaluated by the shared native-line reader.
     const v = raw.kind==='double-drop'?raw:{ ...ADDITION_VETO_DEFAULTS[raw.kind], ...raw };
     if(v.kind!=='double-drop'&&(!(A>0)||!Number.isFinite(A)))continue;
     if(v.kind==='double-drop'){

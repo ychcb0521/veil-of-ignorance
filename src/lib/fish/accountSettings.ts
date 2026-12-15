@@ -12,6 +12,7 @@ export const FISH_CAPTURE_EXCLUSIONS_KEY = 'fish-capture-exclusions.v1';
 export const FISH_ACCOUNT_SETTINGS_KEY = 'fish-account-settings.v1';
 export interface FishAccountSettings {
   version: 1;
+  flow?: import('./captureFlowSettings').CaptureFlowSettings;
   cards: FishCard[];
   combination: 'and' | 'or';
   lookbackHours: number;

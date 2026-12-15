@@ -1,3 +1,4 @@
+import { FishFlowExitEditor } from './FishFlowExitEditor';
 import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import { beijingTemplateDay, nextQualityPlanName } from '@/lib/fish/qualityTemplateNames';
 import type { QualityPlanTemplate } from '@/lib/fish/qualityPlanTemplates';
@@ -80,6 +81,7 @@ function HoldingMonitorEditor({ firstEntry, plan, draft, setDraft, displayName }
         {limit>0 && <RoundPicker label="通用预案轮次" limit={limit} value={round} onChange={setSelected}/>}
       </div>
       {(round===0 || imageCapture) && <>
+        <FishFlowExitEditor value={draft.flowExit} onChange={flowExit=>setDraft({...draft,flowExit})}/>
         <PeriodRules scope="general" label="通用 " rows={draft.vetoes} update={update}/>
         <div>
           <div className={line}>

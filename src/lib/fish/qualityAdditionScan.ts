@@ -120,7 +120,7 @@ export async function findQualityAdditionTrigger(o:ScanOptions):Promise<Omit<Qua
  return {...best,price:bars[0].open};
 }
 export async function findQualityAddition(o:ScanOptions):Promise<QualityAdditionFill|undefined>{
- const read=o.entryVetoes?.some(v=>v.enabled&&v.kind==='indicator') ? createIndicatorEntryVetoReader(o.entryVetoes,o) : undefined;
+ const read=o.entryVetoes?.some(v=>v.enabled&&(v.kind==='indicator'||v.kind==='cba-weak')) ? createIndicatorEntryVetoReader(o.entryVetoes,o) : undefined;
  const rules=o.entryVetoes?.filter(v=>v.enabled&&v.kind==='box-break');
  const live=o.load.liveAdditionVeto;
  const boxKey=live && rules?.length ? JSON.stringify(['fixed-add-box',o.entry,rules,!!o.load.boxAdditionMarketLoad]) : '';

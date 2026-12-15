@@ -22,7 +22,8 @@ export function readCaptureExclusions(prefix = getUserPrefix()): CaptureExclusio
   return raw == null ? [] : validateCaptureExclusions(JSON.parse(raw));
 }
 
-export function captureExclusionKey(rules?: CaptureExclusions): string | undefined {
+export function captureExclusionKey(rules?: CaptureExclusions, flow?: import('./captureFlowSettings').CaptureFlowSettings): string | undefined {
   const active = rules?.filter(rule => rule.enabled);
+  if (flow && (flow.cba || flow.ctba || flow.crowd)) return stableEntryJson({rules:active ?? [],flow});
   return active?.length ? stableEntryJson(active) : undefined;
 }

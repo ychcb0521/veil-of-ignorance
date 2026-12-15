@@ -138,6 +138,23 @@ it('a coverage-only account update preserves the current manual mode and automat
  expect(view.result.current).toMatchObject({mode:'manual',hours:2});
 });
 
+it('reads the confirmed entry filters on the next automatic run, including disabling them again',async()=>{
+  const {initialCaptureFlow}=await import('@/lib/fish/captureFlowSettings');
+  const flow={...initialCaptureFlow,ctba:true,coins:7,minutes:120,crowd:true};
+  const profile={version:1,cards:[{id:'first',featureId:'cbi2',enabled:true,pref:{statistic:'结果',direction:'>',threshold:'0.04',constraints:[]}}],
+    combination:'and',lookbackHours:24,downwardWick:{enabled:false,hours:12,atrMultiple:2},selection};
+  const key=getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY;
+  const {start}=hook();
+  await flush();
+  expect(start.mock.calls[0][0]).not.toHaveProperty('flow');
+  writePersistedStateRaw(key,JSON.stringify({...profile,flow}));
+  await flush(HOUR);
+  expect(start.mock.calls[1][0]).toMatchObject({flow});
+  writePersistedStateRaw(key,JSON.stringify(profile));
+  await flush(HOUR);
+  expect(start.mock.calls[2][0]).not.toHaveProperty('flow');
+});
+
 it('reads the latest saved wick and turnover settings on the next automatic scan', async () => {
  const {start}=hook();
  await flush();

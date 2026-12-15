@@ -308,6 +308,8 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   if(scanEnd<=after)return done(stop);
   // 【用户要求】2026-11-02 支撑线下移减仓：先找下移事件；比它早的加仓照常处理，否则在下移那一刻按减仓计算器减仓
   const drop=await findSupportDrop(Math.max(after,supportAt??after),scanEnd);
+  // Margin/ATR rejection can consume a strategy round without buying anything.
+  const firstFill=carried===0&&executions().length===0;
   const completed=carried+fills.length,roundNo=completed+1;
   const roundEntry=o.roundRules?.[completed],alternative=roundNo>=(o.attackFromRound??1)?roundEntry?.alternative:undefined,primaryRule=roundEntry??o;
   const addsDone=completed>=(o.maxRounds??(o.repeat?Infinity:1))||!!primaryRule.unavailable&&(!alternative||!!alternative.unavailable),addEnd=Math.min(drop?Math.min(scanEnd,drop.at):scanEnd,o.additionsBlockedAt??Infinity);
@@ -344,11 +346,11 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   const checksByRule = new Map<RoundScan|Options, ReturnType<typeof makeChecks>>();
   function makeChecks(rule: RoundScan|Options) {
     const rules = rule.entryVetoes ?? [];
-    const ordinary = rules.filter(v => v.enabled && v.kind !== 'indicator' && v.kind !== 'guard-distance' && v.kind !== 'box-break');
+    const ordinary = rules.filter(v => v.enabled && v.kind !== 'cba-weak' && v.kind !== 'indicator' && v.kind !== 'guard-distance' && v.kind !== 'box-break');
     const legacyRules = ordinary.filter(v => v.historyHours == null);
     const hasHistory = rules.some(v => v.enabled && v.kind !== 'box-break' && v.kind !== 'indicator' && (v.historyHours != null || v.kind === 'guard-distance'));
     const boxRules = rules.filter(v => v.enabled && v.kind === 'box-break');
-    const historyRules = rules.filter(v => v.kind !== 'box-break' && v.kind !== 'indicator');
+    const historyRules = rules.filter(v => v.kind !== 'cba-weak' && v.kind !== 'box-break' && v.kind !== 'indicator');
     const scope = live ? JSON.stringify([o.entry, roundNo, rules, !!o.load.boxAdditionMarketLoad]) : '';
     type Result = import('./qualityVetoHistory').HistoryVetoResult;
     const closed = (kind:string, at:number, cut:number, cold:()=>Promise<Result>, isolated:()=>Promise<Result>) =>
@@ -411,10 +413,10 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
     skip({at,round:roundNo,kind:'indicator-increase',label:'指标读数未较上次成交增大',reading:reason,...(support==null?{}:{support})});
    }:undefined;
    const rules=rule.entryVetoes;
-   const allowCandidate=rules?.some(v=>v.enabled&&v.kind==='indicator') ? async(at:number)=>{
+   const allowCandidate=rules?.some(v=>v.enabled&&(v.kind==='indicator'||firstFill&&v.kind==='cba-weak')) ? async(at:number)=>{
     let read=indicatorReaders.get(rules);
     if(!read){read=createIndicatorEntryVetoReader(o.atrRejectExit?rules.filter(v=>!isAtrVeto(v)):rules,o);indicatorReaders.set(rules,read);}
-    const result=await read(at);
+    const result=await read(at,firstFill);
     if(!result.hit&&!result.pending){
      if(!o.atrRejectExit||!rules.some(v=>v.enabled&&isAtrVeto(v)))return true;
      let readAtrVeto=atrVetoReaders.get(rules);
@@ -493,7 +495,7 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
    }
   }
   // A rejected later lane is speculative once an earlier lane wins.
-  if(hit)for(let i=vetoed.length-1;i>=0;i--)if(vetoed[i].round===roundNo&&vetoed[i].at>hit.at&&['box-break','box-break-pending','indicator','indicator-pending'].includes(vetoed[i].kind))vetoed.splice(i,1);
+  if(hit)for(let i=vetoed.length-1;i>=0;i--)if(vetoed[i].round===roundNo&&vetoed[i].at>hit.at&&['box-break','box-break-pending','cba-weak','indicator','indicator-pending'].includes(vetoed[i].kind))vetoed.splice(i,1);
   if(hit?.structureEvidence&&Number.isNaN(hit.price)){
    const price=priceAt.get(hit.at);
    if(!(price!>0)||!Number.isFinite(price))throw Error('缺少位置加仓下一分钟开盘价');

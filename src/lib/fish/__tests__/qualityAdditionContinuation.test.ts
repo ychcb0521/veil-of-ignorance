@@ -258,3 +258,28 @@ it('keeps the original ATRP rejection stage ahead of the new conditions, without
   expect(open.additionFills ?? []).toHaveLength(0);
   expect(open.additionVetoes?.map(v => v.kind)).toEqual(['indicator']);
 });
+
+it('keeps first-fill CBA veto armed on the alternate lane after a rejected round, including resume',async()=>{
+  const g=group(),active={source:'custom' as const,stricterPct:0,condition};
+  const inactive={...active,condition:{...condition,threshold:10000}};
+  const metric=makeQualityBuyFilter('atr-price-pct-v1:ATRP','>',0,true,[ATR_PRICE_PCT_DEF]);
+  g.addition={...g.addition!,maxRounds:2,atrRejectExit:'atr-price-reject-exit-v1',continuation:split(),
+    rounds:[{...active,entryVetoes:[{kind:'indicator',enabled:true,indicator:{...metric,version:INDICATOR_ENTRY_VETO_VERSION,direction:'>='}}]},inactive],
+    alternativeRounds:[inactive,{...active,entryVetoes:[{kind:'cba-weak',enabled:true,flowVersion:'cba-weak-first-fill-5m-v1'}]}]};
+  const monitor={version:INSTANT_TEMPLATE_MONITOR,templateId:'t',name:'分轮',plan:freezeQualityPlan(g)};
+  const base=market(.1);
+  const path:FishReconstructionLoader=async(row,from,to,p,s)=>{
+    const bars=await base(row,from,to,p,s);
+    return p.def.id==='turing-flow-5m-v1'?bars.map(b=>{
+      const price=b.openTime===T?80:100+Math.sin(b.openTime/STEP);
+      return {...b,close:price,volume:1,quoteVolume:price,takerBuyQuoteVolume:price/2};
+    }):bars;
+  };
+  const before=await evaluateInstantMonitor(sample,monitor,T+3*M,path,signal);
+  for(const prior of [undefined,before]){
+    const result=await evaluateInstantMonitor(sample,monitor,T+6*M,path,signal,prior);
+    expect(result.atrRejectedAdditions).toMatchObject([{at:T+M,quantity:0}]);
+    expect(result.additionVetoes?.some(v=>v.at===T+5*M&&v.round===2&&v.kind==='cba-weak')).toBe(true);
+    expect(result.additionFills??[]).toEqual([]);
+  }
+});

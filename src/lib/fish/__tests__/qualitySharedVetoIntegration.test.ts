@@ -3,7 +3,7 @@ import { makeQualityBuyFilter } from '../qualityFilters';
 import { createIndicatorEntryVetoReader } from '../qualityIndicatorEntryVeto';
 import { findQualityAddition } from '../qualityAdditionScan';
 import { compileFishProgram } from '../algorithm';
-import { INDICATOR_ENTRY_VETO_VERSION } from '../qualityAdditionVeto';
+import { CBA_WEAK_VETO_VERSION, INDICATOR_ENTRY_VETO_VERSION } from '../qualityAdditionVeto';
 import {it,expect} from 'vitest';
 import {ADDITION_VETO_DEFAULTS,ADDITION_VETO_KINDS,guardDistanceConfig,type AdditionEntryVetoKind} from '@/lib/fish/qualityAdditionVeto';
 import {evaluateQualitySample,qualityResultKey,type QualityGroup,type QualitySample} from '@/lib/fish/quality';
@@ -27,6 +27,10 @@ const structureBars=structureAt(F),hourlyStructure=structureAt(60*M);
 function fixture(kind:AdditionEntryVetoKind):FishReconstructionLoader{return async(_r,from,to,p)=>Array.from({length:(to-from)/p.step},(_,i)=>{
  const at=from+i*p.step;let open=100,close=100,high=101,low=99;
  if(p.step===60*M&&kind==='guard-distance')return hourlyStructure.get(at)??{openTime:at,open,close,high,low,volume:1,takerBuyVolume:.5,DBL5_tick_size:1};
+ if(kind==='cba-weak'&&p.step===F){
+   const price=at===T-F?90:100+Math.sin(at/F);
+   return {openTime:at,open:price,close:price,high:price+1,low:price-1,volume:1,quoteVolume:price,takerBuyVolume:.5,takerBuyQuoteVolume:price/2};
+ }
  if(p.step===F){
   if(kind==='guard-distance')return structureBars.get(at)??{openTime:at,open,close,high,low,volume:1,takerBuyVolume:.5,DBL5_tick_size:1};
   if(kind==='volatility'){open=close=100+(Math.abs(at/F)%2);high=close+1;low=close-1;}
@@ -53,7 +57,7 @@ function fixture(kind:AdditionEntryVetoKind):FishReconstructionLoader{return asy
 const cases=[...ADDITION_VETO_KINDS.filter(kind=>kind!=='box-break').map(kind=>({kind,timeframe:'5m' as const})),{kind:'guard-distance' as const,timeframe:'1h' as const}];
 for(const lane of ['primary','attack'] as const)for(const {kind,timeframe} of cases)it(lane+' '+kind+' '+timeframe+' vetoes the real holding addition and screening gate while preserving the saved template',async()=>{
  const atr=makeQualityBuyFilter('atr-price-pct-v1:ATRP','>',2,true,[ATR_PRICE_PCT_DEF]);
- const rule={...ADDITION_VETO_DEFAULTS[kind],enabled:true,...(kind==='indicator'?{indicator:{...atr,version:INDICATOR_ENTRY_VETO_VERSION,direction:'>=' as const}}:kind==='guard-distance'?{atr:.5,guardDistance:guardDistanceConfig(undefined,undefined,timeframe)}:{historyHours:6})};
+ const rule={...ADDITION_VETO_DEFAULTS[kind],enabled:true,...(kind==='cba-weak'?{flowVersion:CBA_WEAK_VETO_VERSION}:kind==='indicator'?{indicator:{...atr,version:INDICATOR_ENTRY_VETO_VERSION,direction:'>=' as const}}:kind==='guard-distance'?{atr:.5,guardDistance:guardDistanceConfig(undefined,undefined,timeframe)}:{historyHours:6})};
  const base:QualityGroup={id:'g',label:'原始资产',metric:'raw',snapshot,execution:'intrabar-1m',mirrorTakeProfit:{enabled:true,gainPct:5,sellPct:50},rule:{metric:'raw',direction:'<',threshold:0},addition:{...defaultQualityAddition(),maxRounds:1,enabled:true,source:'custom',condition:{id:'add',label:'价格',metric:'raw',direction:'>',threshold:90,enabled:true,snapshot},entryVetoes:[rule]}};
  if(lane==='attack'){const attack={source:'custom' as const,stricterPct:10,condition:base.addition!.condition,entryVetoes:[rule]};base.addition={...base.addition!,entryVetoes:[],rounds:[{...attack,condition:{...attack.condition!,threshold:1000},entryVetoes:[]}],alternativeRounds:[attack],attackFromRound:1};}
  const plan=freezeQualityPlan(base),saved=saveQualityPlanTemplate(newQualityStudy(T),plan,'资产-'+kind,T),original=JSON.stringify(saved.planTemplates),copy=qualityPlanFromTemplate({...saved.planTemplates![0],plan:saved.planTemplates![0].plan!},'独立副本');
