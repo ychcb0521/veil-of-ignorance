@@ -196,15 +196,19 @@ export const fishVisibleCatchKey = (s: TradeSignal) => `${signalDedupKey(s)}|${f
 export const fishVisibleKey = (s: TradeSignal) => fishVisibleCatchKey(s)+(s.seatFull?.length ? '|full:'+ (s.seatAttempt ?? 0) : s.seatAttempt ? '|capture:'+s.seatAttempt : '')+(s.freshCatch ? '' : '|archive');
 /** 同一列表显示相同的只留最近捕到的一条，评分沿用；不因入舱编号不同而重复。 */
 export function collapseVisibleFish(list: readonly TradeSignal[]): TradeSignal[] {
-  const kept = new Map<string, TradeSignal>();
-  let duplicate = false;
+  const kept = new Map<string, TradeSignal>(), scores = new Map<string, TradeSignal>();
+  const at = (s:TradeSignal) => s.caughtAt ?? s.fishArchive?.at ?? 0;
   for (const s of list) {
-    const k = fishVisibleKey(s), prev = kept.get(k);
-    if (!prev) { kept.set(k, s); continue; }
-    duplicate = true;
-    const takeNew = (s.caughtAt ?? s.fishArchive?.at ?? 0) > (prev.caughtAt ?? prev.fishArchive?.at ?? 0);
-    const [win, lose] = takeNew ? [s, prev] : [prev, s];
-    kept.set(k, { ...win, quality: win.quality ?? lose.quality });
+    const key = fishVisibleKey(s), prev = kept.get(key);
+    if (!prev || at(s)>at(prev)) kept.set(key,s);
+    // An explicit clear also wins. Never attach a borrowed score to the newer clock during reduction.
+    if (s.quality === undefined && !s.fishRatingUpdatedAt) continue;
+    const old=scores.get(key), delta=(s.fishRatingUpdatedAt??0)-(old?.fishRatingUpdatedAt??0);
+    if (!old || delta>0 || (delta===0 && at(s)>at(old))) scores.set(key,s);
   }
-  return duplicate ? [...kept.values()] : list as TradeSignal[];
+  if (kept.size===list.length) return list as TradeSignal[];
+  return Array.from(kept,([key,row])=>{
+    const score=scores.get(key);
+    return !score || score===row ? row : {...row,quality:score.quality,fishRatingUpdatedAt:score.fishRatingUpdatedAt};
+  });
 }
