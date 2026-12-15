@@ -5,11 +5,11 @@ div.fish-condition-settings {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0;
-  border-radius: 12px;
+  border-radius: 7px;
   scrollbar-width: thin;
   box-shadow: 0 18px 60px hsl(220 30% 8% / .14), 0 2px 8px hsl(220 30% 8% / .05);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.45;
 }
 div.fish-condition-dialog {
   width: min(68rem, calc(100dvw - 1.5rem));
@@ -22,11 +22,11 @@ div.fish-condition-scroll {
   border-radius: inherit;
   box-shadow: none;
 }
-.fish-condition-scroll :is(.fish-settings-header,.screening-settings .screening-header) { padding-inline-end: 3.5rem; }
+
 .fish-condition-settings :is(div,label,span,summary,button,select),
 .fish-condition-settings .screening-settings :is(div,label,span,summary,button,select) { font-size: 12px; }
 .fish-condition-settings p,
-.fish-condition-settings .screening-settings p { font-size: 11px; line-height: 1.65; }
+.fish-condition-settings .screening-settings p { font-size: 11px; line-height: 1.5; }
 .fish-condition-settings .text-muted-foreground { color: hsl(var(--foreground) / .65); }
 .fish-condition-settings :is(h4,h5),
 .fish-condition-settings .screening-settings :is(h4,h5) { font-size: 13px; line-height: 1.5; font-weight: 600; }
@@ -38,32 +38,32 @@ div.fish-condition-scroll {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px;
+  padding: 10px 16px;
   border-bottom: 1px solid hsl(var(--border));
   background: hsl(var(--popover));
 }
 .fish-condition-settings .fish-settings-header h3,
-.fish-condition-settings .screening-settings .screening-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; letter-spacing: -.01em; }
+.fish-condition-settings .screening-settings .screening-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; letter-spacing: -.01em; }
 .fish-condition-settings .fish-settings-header p,
-.fish-condition-settings .screening-settings .screening-subtitle { margin-top: 4px; font-size: 11px; color: hsl(var(--foreground) / .6); }
-.fish-condition-settings .fish-settings-body { padding: 14px 16px 0; }
+.fish-condition-settings .screening-settings .screening-subtitle { margin-top: 0; font-size: 11px; color: hsl(var(--foreground) / .6); }
+.fish-condition-settings .fish-settings-body { padding: 8px 16px 0; }
 .fish-condition-settings .screening-settings { padding: 0 16px; font-size: 12px; }
 .fish-condition-settings .screening-settings .screening-header { margin-inline: -16px; }
 .fish-condition-settings :is(.fish-settings-body,.screening-settings) input:not([type="checkbox"]),
 .fish-condition-settings :is(.fish-settings-body,.screening-settings) select {
-  height: 30px;
-  min-height: 30px;
+  height: 26px;
+  min-height: 26px;
   border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border-radius: 4px;
   background: hsl(var(--popover));
-  padding-inline: 8px;
+  padding: 2px 6px;
   font-size: 12px;
   color: hsl(var(--foreground));
 }
 .fish-condition-settings :is(.fish-settings-body,.screening-settings) input[type="number"] {
   field-sizing: content;
   width: auto;
-  min-width: 7rem;
+  min-width: 5.5rem;
   max-width: 100%;
   flex-shrink: 0;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -73,43 +73,43 @@ div.fish-condition-scroll {
 .fish-condition-settings input[type="checkbox"] { width: 14px; height: 14px; flex-shrink: 0; accent-color: hsl(var(--primary)); }
 .fish-condition-settings :is(input,select):focus-visible { outline: 2px solid hsl(var(--primary) / .45); outline-offset: 2px; }
 .fish-condition-settings :is(input,select):disabled { opacity: .6; background: hsl(var(--muted) / .4); }
-.fish-condition-settings .screening-settings .screening-stage { margin-top: 12px; padding: 12px; border-radius: 8px; }
-.fish-condition-settings .screening-settings .screening-condition-row { padding: 9px; gap: 6px; }
-.fish-condition-settings .screening-settings .screening-veto-card { padding: 10px 12px; gap: 8px; }
-.fish-condition-settings .screening-settings .screening-footer { margin: 14px -16px 0; padding: 12px 16px; }
-.fish-condition-settings .screening-settings .screening-button { min-height: 30px; padding: 5px 10px; font-size: 12px; }
-.fish-condition-settings .screening-settings .screening-detail { padding: 10px 12px; }
+.fish-condition-settings .screening-settings .screening-stage { margin-top: 7px; padding: 7px 10px; border-radius: 5px; }
+.fish-condition-settings .screening-settings .screening-condition-row { padding: 6px; gap: 6px; }
+.fish-condition-settings .screening-settings .screening-veto-card { padding: 6px 8px; gap: 5px; }
+.fish-condition-settings .screening-settings .screening-footer { margin: 8px -16px 0; padding: 6px 16px; }
+.fish-condition-settings .screening-settings .screening-button { min-height: 26px; padding: 3px 10px; font-size: 12px; }
+.fish-condition-settings .screening-settings .screening-detail { padding: 6px 10px; }
 .fish-condition-settings .screening-settings .screening-stage-note,
 .fish-condition-settings .screening-settings .screening-footer-meta { font-size: 11px; }
-.fish-condition-settings .fish-settings-body > :first-child > .space-y-4 > :not([hidden]) ~ :not([hidden]) { margin-top: 12px; }
+.fish-condition-settings .fish-settings-body > :first-child > .space-y-4 > :not([hidden]) ~ :not([hidden]) { margin-top: 7px; }
 .fish-condition-settings .fish-plan-condition { grid-template-columns: minmax(0,1fr) 3rem minmax(7rem,max-content); }
 .fish-condition-settings .fish-plan-header { flex-wrap: wrap; }
 .fish-condition-settings .fish-plan-header > input { flex: 1 1 12rem; min-width: 0; }
-.fish-condition-settings .fish-static-condition { display: grid; grid-template-columns: 14px minmax(0,1fr) 3rem max-content auto; padding: 9px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--muted) / .18); }
+.fish-condition-settings .fish-static-condition { display: grid; grid-template-columns: 14px minmax(0,1fr) 3rem max-content auto; padding: 6px; border: 1px solid hsl(var(--border)); border-radius: 5px; background: hsl(var(--muted) / .18); }
 .fish-condition-settings .fish-settings-body :is(.flex,.inline-flex):has(>input[type="number"],>select) { flex-wrap: wrap; }
 .fish-condition-settings .fish-settings-body select { min-width: 0; max-width: 100%; }
 .fish-condition-settings .fish-settings-body label { min-width: 0; max-width: 100%; white-space: normal; }
 .fish-condition-settings [data-testid^="addition-veto-"] { opacity: 1; }
 .fish-condition-settings [data-testid="quality-monitor-editor"],
 .fish-condition-settings [data-testid="quality-monitor-legacy-settings"] { display: contents; }
-.fish-condition-settings [data-testid^="addition-"][data-testid$="-panel"] { border-radius: 8px; }
+.fish-condition-settings [data-testid^="addition-"][data-testid$="-panel"] { border-radius: 5px; }
 .fish-condition-settings .addition-round-picker {
   position: sticky;
   top: 0;
   z-index: 4;
   padding: 5px 7px;
   border-bottom: 1px solid hsl(var(--border) / .7);
-  border-radius: 6px;
+  border-radius: 4px;
   background: hsl(var(--popover));
 }
 .fish-condition-settings .addition-round-picker > .addition-round-select {
-  color: hsl(var(--primary));
+  color: hsl(var(--accent-ink));
   font-weight: 600;
 }
 .fish-condition-settings .addition-round-picker > .addition-round-select[data-compact-only] { display: none; }
 .fish-condition-settings .addition-round-picker ~ * :is(input,select,button,summary) { scroll-margin-block: 56px; }
-.fish-condition-settings .sticky.bottom-0 { z-index: 5; padding-block: 12px; background: hsl(var(--popover)); }
-.fish-condition-settings .sticky.bottom-0 button { min-height: 30px; border-radius: 6px; padding-inline: 10px; }
+.fish-condition-settings .sticky.bottom-0 { z-index: 5; padding-block: 6px; background: hsl(var(--popover)); }
+.fish-condition-settings .sticky.bottom-0 button { min-height: 26px; border-radius: 4px; padding-inline: 10px; }
 @media (max-width: 600px) {
   .fish-condition-settings .addition-round-picker > .addition-round-tabs { display: none; }
   .fish-condition-settings .addition-round-picker > .addition-round-select[data-compact-only] { display: block; }
@@ -121,8 +121,8 @@ div.fish-condition-scroll {
   .fish-condition-settings .fish-plan-condition { grid-template-columns: minmax(0,1fr) minmax(7rem,max-content); }
   .fish-condition-settings .fish-plan-condition > :first-child { grid-column: 1 / -1; }
   .fish-condition-settings .fish-settings-header,
-  .fish-condition-settings .screening-settings .screening-header { padding: 14px 12px; }
-  .fish-condition-settings .fish-settings-body { padding: 12px 12px 0; }
+  .fish-condition-settings .screening-settings .screening-header { padding: 9px 12px; }
+  .fish-condition-settings .fish-settings-body { padding: 8px 12px 0; }
   .fish-condition-settings .fish-settings-body .sticky.bottom-0 { margin-inline: -12px; padding-inline: 12px; }
   .fish-condition-settings .screening-settings { padding-inline: 12px; }
   .fish-condition-settings .screening-settings .screening-header { margin-inline: -12px; }
@@ -138,3 +138,92 @@ div.fish-condition-scroll {
 .holding-inspection .inspection-rules input[type="checkbox"],
 .holding-inspection [data-testid="addition-position-choices"] input { accent-color: hsl(var(--primary)); }
 .holding-inspection .inspection-rules select { max-width: 100%; }
+
+/* Align the two settings editors, keeping space for the dialog close button. */
+.fish-condition-dialog > button:last-child {
+  z-index: 8;
+  top: 7px;
+  right: 7px;
+  padding: 5px;
+  background: hsl(var(--popover));
+}
+.fish-condition-dialog .fish-condition-scroll :is(.fish-settings-header,.screening-settings .screening-header) {
+  padding-inline-end: 44px;
+  gap: 4px 12px;
+}
+.fish-condition-settings .screening-settings [data-testid="admission-event-modules"] { margin-top: 6px; }
+.fish-condition-settings .screening-settings [data-testid^="admission-"][data-testid$="-module"] {
+  padding: 7px 9px;
+  border-radius: 4px;
+  margin-top: 6px;
+}
+.fish-condition-settings .fish-settings-body .fish-size-settings input[type=number] { width: 100%; }
+.fish-condition-settings .fish-settings-body input[type=checkbox] { accent-color: hsl(var(--primary)); }
+.fish-condition-settings .fish-settings-body .holding-inspection label:has(> input:checked):not(.text-destructive) {
+  color: hsl(var(--ink));
+}
+.fish-condition-settings .fish-settings-body .fish-size-settings + label:has(input[type=checkbox]) { margin-block: 4px; }
+.fish-condition-dialog:has(.screening-settings):not(:has(.screening-stage,.screening-form-label)) { max-width: 44rem; }
+.fish-condition-settings :is(.fish-settings-header, .screening-header) > div:first-child {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+}
+.fish-condition-settings .fish-settings-body :is(h3,h4) {
+  font-size: 13px;
+  font-weight: 600;
+}
+.fish-condition-settings .fish-settings-body h3 > span[aria-hidden=true] {
+  font-size: 11px;
+  padding: 2px 5px;
+  color: hsl(var(--accent-ink));
+  background: hsl(var(--accent-wash));
+}
+.fish-condition-settings .fish-settings-body [aria-pressed=true]:not(.bg-primary) { color: hsl(var(--ink)); font-weight: 600; }
+.fish-condition-settings .fish-settings-body [aria-label="持仓监测版本"] { margin-bottom: 5px; padding-bottom: 5px; }
+.fish-condition-settings .fish-settings-body .fish-channel-tabs { padding-right: 28px; }
+.fish-condition-settings .fish-settings-body .fish-channel-tabs > button { font-size: 13px; }
+.fish-condition-settings .fish-settings-body :is(.space-y-3,.space-y-2) > :not([hidden]) ~ :not([hidden]) { margin-top: 6px; }
+.fish-condition-settings .fish-settings-body .sticky.bottom-0 { margin-top: 7px; }
+.fish-condition-settings .sticky.bottom-0 button { padding-block: 3px; }
+.fish-condition-settings .fish-settings-body .sticky.bottom-0 button.bg-primary { min-height: 28px; }
+.fish-condition-settings .fish-exit-panel,
+.fish-condition-settings [data-testid="live-extras-settings"] > section { padding: 6px 9px; border-radius: 5px; }
+.fish-condition-settings .fish-exit-panel .min-h-9 { min-height: 30px; padding-block: 2px; }
+.fish-condition-settings .fish-exit-panel .border-t { padding-top: 4px; }
+.fish-condition-settings .fish-after .fish-size-settings {
+  border: 0;
+  background: hsl(var(--quiet));
+  padding: 6px 8px;
+}
+.fish-condition-settings .fish-size-settings .grid { gap: 6px 12px; }
+.fish-condition-settings .fish-size-settings .p-3 { padding: 6px 8px; }
+.fish-condition-settings .fish-template-picker { display: flex; align-items: center; gap: 8px; }
+.fish-condition-settings .fish-template-picker select { flex: 1; }
+.fish-condition-settings .holding-inspection .addition-round-picker { padding: 3px 36px 3px 4px; }
+.fish-condition-settings .holding-inspection [data-testid="addition-continuation"] { gap: 4px 12px; padding-block: 6px; }
+.fish-condition-settings .holding-inspection [data-testid="addition-position-choices"] label:has(:checked) {
+  background: hsl(var(--accent-wash));
+  color: hsl(var(--accent-ink));
+}
+.fish-condition-settings .screening-settings > :is(.mt-4,.my-3) { margin-top: 7px; }
+.fish-condition-settings .screening-settings > .my-3 { margin-bottom: 6px; }
+.fish-condition-settings .screening-settings .screening-stage > :not([hidden]) ~ :not([hidden]) { margin-top: 6px; }
+.fish-condition-settings :is(input,select):not([type=checkbox]):enabled:hover { border-color: hsl(var(--subtle) / .5); }
+.fish-condition-settings :is(input,select):not([type=checkbox]):focus-visible { border-color: hsl(var(--ring)); }
+.light .fish-condition-settings [role=status] :is(.text-amber-300,.text-amber-200) { color: hsl(var(--accent-ink)); }
+@media (min-width: 860px) {
+  .fish-after { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; column-gap: 12px; }
+  .fish-after > * { grid-column: 1/-1; min-width: 0; }
+  .fish-after > .fish-size-settings:not(:has(fieldset)):has(+ label > input[type=checkbox]) { grid-column: 1; }
+  .fish-after > .fish-size-settings:not(:has(fieldset)) + label:has(input[type=checkbox]) { grid-column: 2; align-self: center; }
+  .fish-after > label:has(input[type=checkbox]) + .fish-template-picker { grid-column: 1; }
+  .fish-after > label:has(input[type=checkbox]) + .fish-template-picker + p { grid-column: 2; max-width: 29rem; }
+}
+
+.fish-condition-settings .fish-exit-panel > div:has(> [data-testid=quality-native-stop]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  column-gap: 18px;
+}

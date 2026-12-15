@@ -67,7 +67,7 @@ function HoldingMonitorEditor({ firstEntry, plan, draft, setDraft, displayName }
   const [selected,setSelected]=useState(0);
   const limit=draft.addition.enabled ? Math.min(100,Math.max(0,Math.floor(Number(draft.addition.maxRounds)||0))) : 0;
   const round=Math.min(selected,limit);
-  const panel='space-y-2 rounded-lg border border-border px-3 py-2.5 text-xs';
+  const panel='fish-exit-panel space-y-2 rounded-lg border border-border px-3 py-2.5 text-xs';
   const line='flex min-h-9 items-center gap-1.5 border-t border-border/50 py-1';
   const setting='grid min-w-0 flex-1 grid-cols-[7rem_minmax(0,1fr)] items-center gap-2 text-xs font-medium';
   return <div className="space-y-3" data-testid="quality-monitor-editor" data-plan-id={plan.id}>
@@ -299,7 +299,7 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
     </details>;
   };
   return <InvestigationEnabled.Provider value={inspection}><Inspection.Provider value={inspection}>
-    <div role="group" aria-label="新版持仓监测通道" className="mb-4 flex gap-5 border-b border-border">
+    <div role="group" aria-label="新版持仓监测通道" className="fish-channel-tabs mb-2 flex border-b border-border">
       {['消防通道','安检通道'].map((name,i)=><button type="button" key={name} aria-pressed={inspection===(i===1)}
         onClick={()=>setInspection(i===1)}
         className="border-b-2 border-transparent px-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary">{name}</button>)}

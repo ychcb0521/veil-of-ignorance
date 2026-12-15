@@ -3,6 +3,7 @@ import { newQualitySellPlanId } from '@/lib/fish/qualitySellPlans';
 import type { QualityGroup } from '@/lib/fish/quality';
 import { freezeSavedPlans, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
 import { activeQualityPlanTemplates, mergeQualityPlanTemplates, qualityPlanFromTemplate, qualityTemplateKind } from '@/lib/fish/qualityPlanTemplates';
+import { FishSettingsHelp } from './FishSettingsHelp';
 import { HoldingMonitorSettings } from './FishHoldingMonitorSettings';
 
 const NewHoldingSettings = lazy(() => import('./NewHoldingSettings'));
@@ -56,11 +57,13 @@ function LocalDraft({storageKey, source, template, state, library, addMonitor}: 
   }
 
   return <div onChangeCapture={() => setSaved(false)}>
-    <p className="mb-3 rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+    <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
+      <p>
       {template ? <>默认模板 · <strong>{template.name}</strong>。新版草稿仅保存在本机。</>
         : '新版草稿仅保存在本机，首次打开复制旧版已保存的方案。'}
-      从新版模板库新建可编辑副本，另存时保留原模板和消化吸收买后设置。选择「另存为监测方案」可新增独立方案，返回后点「开始监测」运行。
-    </p>
+      </p>
+      <FishSettingsHelp label="新版草稿使用说明"><p>从新版模板库新建可编辑副本，另存时保留原模板和消化吸收买后设置。选择「另存为监测方案」可新增独立方案，返回后点「开始监测」运行。</p></FishSettingsHelp>
+    </div>
     <NewHoldingSettings plans={plans} saveDraft={saveDraft} draftSaved={saved}
       addMonitor={addMonitor} saveTemplate={state.saveHoldingTemplate} account={state.account} library={library}/>
   </div>;

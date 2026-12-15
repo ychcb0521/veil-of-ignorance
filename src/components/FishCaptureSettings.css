@@ -1,12 +1,8 @@
-/* Inline settings frame uses the same surface, typography and section spacing as holding settings. */
 .fish-capture-settings {
-  width: 100%;
   min-width: 0;
-  max-width: 72rem;
   border: 1px solid hsl(var(--border));
-  border-radius: 12px;
-  background: hsl(var(--muted) / .28);
-  box-shadow: 0 5px 14px hsl(220 30% 8% / .08);
+  border-radius: 5px;
+  background: hsl(var(--surface));
   font-size: 12px;
   line-height: 1.6;
 }
@@ -15,11 +11,11 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 16px;
-  padding: 14px 16px;
+  gap: 4px 18px;
+  padding: 3px 10px;
   border-bottom: 1px solid hsl(var(--border));
-  border-radius: 11px 11px 0 0;
-  background: hsl(var(--popover));
+  border-radius: 5px 5px 0 0;
+  background: hsl(var(--quiet));
 }
 
 .fish-capture-settings__actions {
@@ -42,20 +38,17 @@
 .fish-capture-settings__body {
   display: grid;
   min-width: 0;
-  gap: 12px;
-  padding: 4px 16px 16px;
+  gap: 0;
+  padding: 0 10px;
 }
 
 .fish-capture-settings__surface {
   min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
-  background: hsl(var(--popover));
+  padding: 5px 0;
 }
 
 .fish-capture-settings__surface:has(> summary):not([open]):hover {
-  border-color: hsl(var(--foreground) / .28);
+  color: hsl(var(--accent-ink));
 }
 
 .fish-capture-settings :is(.fish-capture-settings__channel, summary):focus-visible {
@@ -63,10 +56,22 @@
   outline-offset: 2px;
 }
 
-@media (max-width: 600px) {
-  .fish-capture-settings__header { padding: 10px 12px; }
-  .fish-capture-settings__body { gap: 9px; padding: 4px 10px 12px; }
-  .fish-capture-settings__surface { padding: 8px; }
+
+.fish-capture-settings__header > label { font-size: 12px; min-height: 26px; }
+.fish-capture-settings__actions > button { height: 26px; min-height: 26px; border-radius: 4px; }
+.fish-capture-settings__body > details { border-top: 1px solid hsl(var(--line)); }
+#fish-algorithms-content fieldset :is(input:not([type=checkbox]),select) {
+  height: 25px;
+  border-radius: 4px;
+  padding-block: 1px;
+}
+#fish-algorithms-content fieldset { padding-left: 6px; }
+.fish-capture-settings [data-testid=fish-algorithm-section] > :not([hidden]) ~ :not([hidden]) { margin-top: 3px; }
+@container fish (max-width: 660px) {
+  .fish-capture-settings__header { padding: 4px 6px; gap: 5px; }
+  .fish-capture-settings__header .fish-channel-tabs { flex-basis: 100%; }
+  .fish-capture-settings__body { padding-inline: 6px; }
+  .fish-capture-settings__actions > button { padding-inline: 6px; }
 }
 
 /* All capture exclusions share one surface. Keep each editor mounted for draft and save handling. */
@@ -75,7 +80,7 @@
   container-type: inline-size;
 }
 .fish-razor > h3 {
-  padding: 8px 0 6px;
+  padding: 5px 0;
   font-size: 13px;
 }
 .fish-razor > details.fish-capture-settings__surface {
@@ -87,7 +92,7 @@
 }
 .fish-razor > details > summary {
   grid-template-columns: .75rem max-content minmax(0, 1fr);
-  min-height: 34px;
+  min-height: 28px;
   padding-block: 4px;
 }
 .fish-razor > details > summary > span {
@@ -97,7 +102,7 @@
 }
 .fish-razor > details > summary:hover,
 .fish-razor > details[open] > summary {
-  color: hsl(var(--primary));
+  color: hsl(var(--accent-ink));
 }
 .fish-razor > details.fish-capture-settings__surface[open] { padding-bottom: 9px; }
 .fish-razor > details > summary + div { margin-top: 2px; }
@@ -125,8 +130,27 @@
 .fish-razor-rule > input[type=checkbox] { accent-color: hsl(var(--primary)); }
 .fish-razor-rule > button[aria-label^="移除"] { margin-left: auto; }
 .fish-razor-rule > select:first-of-type { flex: 0 1 16rem; }
-.fish-razor-rule > :is(input,select):not([type=checkbox]) { height: 28px; padding-block: 2px; }
+.fish-razor-rule > :is(input,select):not([type=checkbox]) { height: 26px; padding-block: 1px; }
 @container (max-width: 550px) {
   .fish-razor-rule > select:first-of-type { flex-basis: calc(100% - 24px); }
   .fish-razor-rule > details { order: 3; flex-basis: 100%; }
+}
+
+/* Multi-rule templates use paired rows only when both editors fit side by side. */
+@container fish (min-width: 1350px) {
+  #fish-algorithms-content .divide-y:has(> fieldset + fieldset) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    background: hsl(var(--line) / .65);
+    gap: 1px;
+  }
+  #fish-algorithms-content .divide-y:has(> fieldset + fieldset) fieldset > div:first-child > span:first-of-type { width: 7.25rem; }
+  #fish-algorithms-content .divide-y:has(> fieldset + fieldset) fieldset > div:first-child > span:nth-of-type(2) { width: 8.25rem; }
+  #fish-algorithms-content .divide-y:has(> fieldset + fieldset) fieldset > div:first-child > span:nth-of-type(3) select:not(:has(option[value=range]:checked)) { width: 4.5rem; }
+  #fish-algorithms-content .divide-y > fieldset {
+    background: hsl(var(--surface));
+    min-width: 0;
+    border-top: none;
+  }
+  #fish-algorithms-content fieldset:last-child:nth-child(odd) { grid-column: 1/-1; }
 }

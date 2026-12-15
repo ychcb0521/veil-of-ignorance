@@ -100,11 +100,11 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
   const saveNotice = saving ? '正在确认保存…' : '';
   const editable = choice && !issue && !isLegacyQualityPlan(choice.plan) ? choice : undefined;
   return <FishConditionSettings dialog imageExport={!!editable} title="消化吸收 · 买后设置" description="选择监测模板，修改只应用于保存后新入选的持仓。">
-    <div className="space-y-3">
+    <div className="fish-after space-y-3">
     <FishInstantPositionSettings control={state.instantPosition}/>
     {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3（已有仓位和实盘保持原版本）</label>}
-    <label className="block space-y-1.5">
-      <span className="block font-medium">持仓监测模板</span>
+    <label className="fish-template-picker">
+      <span className="font-medium">持仓监测模板</span>
       <select className="w-full rounded-md border bg-background px-2 py-1.5" value={id} onChange={event => { setId(event.target.value); setError(''); }} disabled={saving}>
         <option value="">消化吸收默认规则</option>
         {selected && !templates.some(value => value.id === selected.templateId) &&
@@ -139,7 +139,7 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
   </FishConditionSettings>;
 }
 
-const settingsItem = 'flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:bg-muted disabled:opacity-40';
+const settingsItem = 'flex min-h-8 w-full items-center gap-2 rounded px-2.5 py-1 text-left text-xs outline-none hover:bg-muted focus-visible:bg-muted disabled:opacity-40';
 const liveSummary = settingsItem + ' cursor-pointer list-none [&::-webkit-details-marker]:hidden';
 const detailArrow = 'ml-auto size-3.5 shrink-0 text-muted-foreground group-open:rotate-90';
 const focusSettings = (panel: HTMLDivElement | null) => panel?.focus({ preventScroll: true });
@@ -242,12 +242,12 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         className={settingsView === 'missed' ? 'w-[36rem] max-w-[calc(100vw-24px)] p-3' : settingsView === 'live' ? 'w-80 rounded-xl p-1.5' : 'w-56 rounded-xl p-1.5'}
         onCloseAutoFocus={event => { if (settingsDialog) event.preventDefault(); }}>
         {settingsView === 'menu' && <>
-          {follow?.owner && <div className="mb-1 border-b px-2.5 pb-2.5 pt-2">
+          {follow?.owner && <div className="mb-1 border-b px-2.5 py-1.5">
             <label className="flex cursor-pointer items-center justify-between gap-3 text-sm font-medium">
               本机消化吸收
               <Switch checked={tradeRole.enabled} onCheckedChange={tradeRole.setEnabled} aria-label="本机消化吸收"/>
             </label>
-            <div role="status" className="mt-1.5 space-y-0.5 text-[11px] leading-4 text-muted-foreground">
+            <div role="status" className="mt-1.5 space-y-0.5 text-[11px] leading-4 text-muted-foreground empty:hidden">
               {automatic?.deviceStatus && <p>{automatic.deviceStatus}</p>}
               {!tradeRole.enabled && <p>已有仓位仍按原方案管理</p>}
             </div>

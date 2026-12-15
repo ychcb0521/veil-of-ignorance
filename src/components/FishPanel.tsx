@@ -589,6 +589,15 @@ export function FishPanel(p: FishPanelProps) {
       className="fish-capture-settings">
       <fieldset disabled={savingParameters} className="min-w-0">
       <header className="fish-capture-settings__header">
+        <div role="group" aria-label="捕捞设置通道" className="fish-channel-tabs flex">
+          {captureChannels.map(({ id, name, owner: role }) => (
+            <button key={id} type="button" title={role} aria-pressed={channel === id} aria-controls={`fish-capture-${id}`}
+              onClick={() => setChannel(id)}
+              className="fish-capture-settings__channel border-b-2 border-transparent px-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary">
+              {name}
+            </button>
+          ))}
+        </div>
         {userId && <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm font-medium">
           <input type="checkbox" className="peer sr-only" checked={captureDevice.enabled}
             onChange={e => captureDevice.setEnabled(e.target.checked)}/>
@@ -610,15 +619,6 @@ export function FishPanel(p: FishPanelProps) {
         </div>
       </header>
       <div className="fish-capture-settings__body">
-      <div role="group" aria-label="捕捞设置通道" className="flex gap-5 border-b border-border">
-        {captureChannels.map(({ id, name, owner: role }) => (
-          <button key={id} type="button" title={role} aria-pressed={channel === id} aria-controls={`fish-capture-${id}`}
-            onClick={() => setChannel(id)}
-            className="fish-capture-settings__channel border-b-2 border-transparent px-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary">
-            {name}
-          </button>
-        ))}
-      </div>
       {p.quality?.automaticScreening?.deviceStatus && <p role="status">{p.quality.automaticScreening.deviceStatus}</p>}
       {/* 两边共用一次保存，切换时保留输入草稿和黑名单编辑器。 */}
       <div id="fish-capture-compass" hidden={channel !== 'compass'}>

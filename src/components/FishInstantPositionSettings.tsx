@@ -125,7 +125,7 @@ export function FishInstantPositionSettings({ control, onApply }: { control?: Po
     void refresh?.();
   }, [refresh]);
   if (!control) return null;
-  return <section className="rounded-lg border p-3 text-sm">
+  return <section className="fish-size-settings rounded-md border p-2 text-sm">
     <label className="inline-flex items-center gap-2 font-medium"><input type="checkbox" checked={open} onChange={event => setOpen(event.target.checked)}/>仓位设置</label>
     <span className="ml-3 text-xs text-muted-foreground">{control.settings?.adaptiveMargin
       ? control.settings.adaptiveMargin.version === INSTANT_SETTLED_MIRROR_V5
