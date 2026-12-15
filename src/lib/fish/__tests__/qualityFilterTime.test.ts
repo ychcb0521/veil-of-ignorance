@@ -1,3 +1,5 @@
+import { qualityFilterDefinitions, qualityFilterMenuChoices } from '../qualityFilters';
+import { CBI2_DEF as seedDefinition } from '@/lib/deepDig/features';
 import {expect,it} from 'vitest';
 import {firstMatchFixture,SIGNAL_AT,MATCHED_AT} from './qualityFirstMatch.fixture';
 import {prepareFilterTime,staticTimeSample} from '../qualityFilterTime';
@@ -51,5 +53,27 @@ it('skips a missing or ambiguous optional time without falling back to the origi
     expect(result).toMatchObject({eligible:0,skipped:1});
     expect(result.study.samples).toEqual([]);
     expect(staticTimeSample(qualityRunSamples(study)[0],result.times).staticTime?.at).toBeNull();
+  }
+});
+
+it('isolates menu and formula snapshots across in-place edits, periods, invalid formulas and duplicate ids',()=>{
+  const def = {...seedDefinition,id:'catalog-check',interval:'15m' as const};
+  for(const n of [1,2,3,1]) for(const original of [false,true,false]){
+    def.formula='X = C + '+n+'\nX';
+    def.short='short-'+n;
+    const defs=[def], data=qualityFilterDefinitions(defs,original);
+    const menu=qualityFilterMenuChoices(defs,original);
+    const saved=structuredClone(menu);
+    expect(menu.length).toBeGreaterThan(0);
+    expect(data.get(def.id)!.interval).toBe(original?'15m':'5m');
+    expect(data.get(def.id)!.formula).toContain('C + '+n);
+    data.get(def.id)!.formula='corrupted';
+    menu[0].label='corrupted';
+    expect(qualityFilterMenuChoices(structuredClone(defs),original)).toEqual(saved);
+    const current=qualityFilterDefinitions(defs,original).get(def.id)!;
+    expect(current.formula).toContain('C + '+n);
+    const invalid={...def,short:'invalid',formula:'('};
+    expect(qualityFilterDefinitions([def,invalid],original).get(def.id)).toEqual(current);
+    expect(qualityFilterMenuChoices([invalid],original)).not.toContainEqual(expect.objectContaining({featureId:def.id}));
   }
 });

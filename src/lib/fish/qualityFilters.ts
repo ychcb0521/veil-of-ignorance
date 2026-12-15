@@ -37,9 +37,9 @@ function build(definitions: readonly DeepDigFeatureDef[], originalPeriod = false
   return {choices,defs};
 }
 export const qualityFilterChoices = (definitions: readonly DeepDigFeatureDef[] = accountFeatureDefs()): QualityFilterChoice[] => build(definitions).choices;
-export const qualityFilterDefinitions = (definitions: readonly DeepDigFeatureDef[], originalPeriod = false) => build(definitions, originalPeriod).defs;
-/** Only these three series can be newly selected; legacy builders above remain complete. */
-export function qualityFilterMenuChoices(definitions: readonly DeepDigFeatureDef[] = accountFeatureDefs(), originalPeriod = false): QualityFilterChoice[] {
+// UI only. Keep one catalog per period mode. Parsing and saving a rule still use build() directly.
+const catalogs = new Map<boolean, ReturnType<typeof compileCatalog>>();
+function compileCatalog(definitions: readonly DeepDigFeatureDef[], originalPeriod: boolean, key: string) {
   const {choices,defs}=build(definitions,originalPeriod);
   const menu = definitions.flatMap(def=>{
     const compiled=defs.get(def.id);if(!compiled)return [];
@@ -49,7 +49,31 @@ export function qualityFilterMenuChoices(definitions: readonly DeepDigFeatureDef
       return choice?[{...choice,label:`${choice.group} ${metric.label}`}]:[];
     });
   });
-  return originalPeriod ? [...menu, ...guardDistanceSignalChoices] : menu;
+  const rules = new Map([...defs].map(([id,{formula, interval}]) => [id, {formula, interval}]));
+  return {key, rules, menu:originalPeriod ? [...menu, ...guardDistanceSignalChoices] : menu};
+}
+function catalog(definitions: readonly DeepDigFeatureDef[], originalPeriod: boolean) {
+  const key = JSON.stringify(definitions);
+  const prior = catalogs.get(originalPeriod);
+  if (prior?.key === key) return prior;
+  const result = compileCatalog(definitions, originalPeriod, key);
+  catalogs.set(originalPeriod, result);
+  return result;
+}
+export function qualityFilterDefinitions(definitions: readonly DeepDigFeatureDef[], originalPeriod = false) {
+  const {rules} = catalog(definitions, originalPeriod);
+  const result = new Map<string,DeepDigFeatureDef>();
+  for (const def of definitions) {
+    // Legacy duplicate IDs may end in an invalid definition. Preserve build's last valid row.
+    if (result.has(def.id)) return build(definitions, originalPeriod).defs;
+    const rule = rules.get(def.id);
+    if (rule) result.set(def.id, {...def,...rule});
+  }
+  return result;
+}
+/** Only these three series can be newly selected; legacy builders above remain complete. */
+export function qualityFilterMenuChoices(definitions: readonly DeepDigFeatureDef[] = accountFeatureDefs(), originalPeriod = false): QualityFilterChoice[] {
+  return catalog(definitions, originalPeriod).menu.map(c => ({...c}));
 }
 /** 仅已接入原生 5m 执行器的安检入口可选择纵向调查。 */
 export const inspectionMetricChoices = (definitions:readonly DeepDigFeatureDef[]) =>
