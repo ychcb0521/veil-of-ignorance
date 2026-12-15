@@ -62,6 +62,7 @@ import { buildCampaignDayIndex, buildTradedDayIndex } from '@/lib/signalCampaign
 import { PreTradeSnapshotDialog } from '@/components/journal/PreTradeSnapshotDialog';
 
 interface Props {
+  defaultFishOpen?: boolean;
   status: TimeMachineStatus;
   currentSimulatedTime: number;
   speed: number;
@@ -152,6 +153,7 @@ function PositionPreviewClock({ live, at, replayLabel }: { live: boolean; at: nu
 }
 
 export function TimeControl({
+  defaultFishOpen = false,
   status, currentSimulatedTime, speed,
   onStart, onPause, onResume, onStop, onSetSpeed, clockRef,
   originTime, onSymbolChange, onSelectDefaultReplaySymbol, activeSymbol, onJumpToSignal,
@@ -204,7 +206,7 @@ export function TimeControl({
   const showBtcPhase = library === 'library' || entryPeriod;
   const entryLibraryOpen = signalLibOpen && entryPeriod;
   // 【用户要求】从鱼质量点进交易战役再返回：自动展开「渔」，鱼质量回到原来的位置（见 lib/fish/qualityReturn）
-  const [fishOpen, setFishOpen] = useState(() => armQualityReturn(Date.now(),user?.id));
+  const [fishOpen, setFishOpen] = useState(() => armQualityReturn(Date.now(), user?.id) || defaultFishOpen);
   // 【用户要求】2026-10-26 打开「渔」时不弹「刚平了一笔 — 要现在做平仓评价吗？」，只记进消息列表
   useEffect(() => fishOpen ? beginCloseReviewQuiet() : undefined, [fishOpen]);
   const fishHostRef = useRef<HTMLDivElement>(null);

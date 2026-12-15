@@ -2419,6 +2419,7 @@ const Index = () => {
 
       <div className="shrink-0 bg-white dark:bg-[#1e2329] border-b border-gray-200 dark:border-[#2b3139]">
         <TimeControl
+          defaultFishOpen
           status={activeCoinState.status}
           currentSimulatedTime={activeCoinState.time}
           speed={activeCoinState.speed}
