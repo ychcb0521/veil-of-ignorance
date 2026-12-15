@@ -31,7 +31,7 @@ import {readFishPreference,saveFishPreference,withFishDefaultThreshold,type Fish
 import { fishRuleText } from '@/lib/fishRule';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUDITED_EXCHANGES, EXCHANGE_NAMES, type FishExchange } from '@/lib/fish/exchanges';
-import { Activity, ChevronDown, ChevronRight, CircleHelp, Clock3, Compass, ListChecks, ListFilter, Play, Plus, Settings, Square } from 'lucide-react';
+import { Activity, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
 import { fishInfoTrigger, fishRail, fishSectionHeading, fishSubHeading } from './FishSection';
 import { FishQualityInfo } from './FishQualityModule';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
@@ -108,8 +108,8 @@ const cleanPreference=(p:FishPreference):FishPreference=>({...p,constraints:[]})
 const OPEN_KEY = 'veil.fish.open';
 const catchingDefaultKey = () => getUserPrefix() + FISH_CAPTURE_OPEN_KEY;
 const captureChannels = [
-  { id: 'compass', name: '趋势指南针', owner: '领航员', icon: Compass },
-  { id: 'razor', name: '奥卡姆剃刀', owner: '安检员', icon: ListFilter },
+  { id: 'compass', name: '趋势指南针', owner: '领航员' },
+  { id: 'razor', name: '奥卡姆剃刀', owner: '安检员' },
 ] as const;
 type CaptureChannel = typeof captureChannels[number]['id'];
 type FishOpen = { settings: boolean; catching: boolean; cabin: boolean; algorithms: boolean };
@@ -606,10 +606,18 @@ export function FishPanel(p: FishPanelProps) {
       className="fish-capture-settings">
       <fieldset disabled={savingParameters} className="min-w-0">
       <header className="fish-capture-settings__header">
-        <h3 id="fish-capture-settings-title" className="fish-capture-settings__title">
-          <span className="fish-capture-settings__title-icon"><Settings aria-hidden className="h-4 w-4"/></span>
-          捕捞设置
-        </h3>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <h3 id="fish-capture-settings-title" className="fish-capture-settings__title">
+            <span className="fish-capture-settings__title-icon"><Settings aria-hidden className="h-4 w-4"/></span>
+            捕捞设置
+          </h3>
+          {userId && <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm font-medium">
+            <input type="checkbox" className="peer sr-only" checked={captureDevice.enabled}
+              onChange={e => captureDevice.setEnabled(e.target.checked)}/>
+            <span aria-hidden className="relative h-5 w-9 shrink-0 rounded-full bg-muted-foreground/50 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:bg-primary peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2"/>
+            启用本机捕捞
+          </label>}
+        </div>
         <div className="fish-capture-settings__actions">
           {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
             snapshot={captureTemplate} apply={applyCaptureTemplate}/>}
@@ -625,15 +633,12 @@ export function FishPanel(p: FishPanelProps) {
         </div>
       </header>
       <div className="fish-capture-settings__body">
-      <div role="group" aria-label="捕捞设置通道" className="fish-capture-settings__channels">
-        {captureChannels.map(({ id, name, owner: role, icon: Icon }) => (
-          <button key={id} type="button" aria-pressed={channel === id} aria-controls={`fish-capture-${id}`}
-            onClick={() => setChannel(id)} className="fish-capture-settings__channel">
-            <Icon aria-hidden className="fish-capture-settings__channel-icon"/>
-            <span className="fish-capture-settings__channel-text">
-              <span className="fish-capture-settings__channel-name">{name}</span>
-              <span aria-hidden className="fish-capture-settings__channel-role">{role}</span>
-            </span>
+      <div role="group" aria-label="捕捞设置通道" className="flex gap-5 border-b border-border">
+        {captureChannels.map(({ id, name, owner: role }) => (
+          <button key={id} type="button" title={role} aria-pressed={channel === id} aria-controls={`fish-capture-${id}`}
+            onClick={() => setChannel(id)}
+            className="fish-capture-settings__channel border-b-2 border-transparent px-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary">
+            {name}
           </button>
         ))}
       </div>
@@ -687,10 +692,6 @@ export function FishPanel(p: FishPanelProps) {
           其他
         </summary>
         <div className="mt-3 space-y-3">
-          {userId && <label className="flex items-center gap-2 font-medium">
-            <input type="checkbox" checked={captureDevice.enabled} onChange={e=>captureDevice.setEnabled(e.target.checked)}/>
-            开启本机捕捞
-          </label>}
           <div className={`grid gap-3 ${auto ? 'sm:grid-cols-2' : ''}`}>
             <fieldset className="min-w-0 rounded-md border border-border/60 px-3 pb-3">
               <legend className="px-1 font-medium">来源市场</legend>

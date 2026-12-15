@@ -71,6 +71,22 @@ async function openSettings(razor = true) {
   return settings;
 }
 
+it('本机捕捞置于标题栏，默认开启，切换通道和重新进入都保留手动关闭', async () => {
+  localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:'capture-device'}}));
+  const view = render(<FishPanel {...props}/>);
+  const settings = await openSettings(false);
+  const device = settings.getByRole('checkbox', {name:'启用本机捕捞'});
+  expect(device.closest('header')).toContainElement(settings.getByRole('heading', {name:'捕捞设置'}));
+  expect(device).toBeChecked();
+  fireEvent.click(device);
+  fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
+  expect(device).not.toBeChecked();
+  view.unmount();
+  render(<FishPanel {...props}/>);
+  expect((await openSettings(false)).getByRole('checkbox', {name:'启用本机捕捞'})).not.toBeChecked();
+  expect(localStorage.getItem('veil.device-role.v1:capture-device:trade')).toBeNull();
+});
+
 it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他独立折叠', async () => {
   render(<FishPanel {...props}/>);
   const settings = await openSettings(false);
@@ -79,8 +95,8 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   const algorithms = settings.getByTestId('fish-algorithms');
   const filters = ['算法条件', '币种黑名单', '成交额门槛', '向下插针'].map(title => settings.getByText(title, {selector:'summary'}));
   const other = settings.getByText('其他', {selector:'summary'});
-  expect(compass).toHaveTextContent('领航员');
-  expect(razor).toHaveTextContent('安检员');
+  expect(compass).toHaveAttribute('title', '领航员');
+  expect(razor).toHaveAttribute('title', '安检员');
   expect(algorithms).toBeVisible();
   for (const filter of filters) expect(filter).not.toBeVisible();
   expect(other.closest('details')).not.toHaveAttribute('open');
