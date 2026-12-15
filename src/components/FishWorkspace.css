@@ -52,7 +52,7 @@
 .fish-workspace {
   --pad: 12px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 6px;
   container: fish / inline-size;
@@ -70,10 +70,6 @@
   background: hsl(var(--surface));
 }
 .fish-workspace .fish-secondary { padding: 4px var(--pad); }
-@container fish (min-width: 640px) {
-  .fish-workspace:has(> .fish-research):not(:has(> .fish-secondary button[aria-expanded="true"])) > .fish-secondary { grid-column: span 1; }
-}
-
 .fish-toolbar { border-radius: 6px; background: hsl(var(--surface)); }
 .fish-toolbar__main, .fish-heading, .fish-controls:not([hidden]), .fish-period, .fish-actions,
 .fish-run-summary, .fish-run-status, .fish-run-details summary {
@@ -190,32 +186,31 @@
 
 .fish-processing > section { padding: 6px var(--pad) 0; gap: 0 12px; }
 .fish-processing .fish-module-heading { width: auto; height: 28px; margin-bottom: 6px; }
-.fish-processing .fish-module-tools { gap: 8px; margin-bottom: 6px; min-height: 28px; }
-.fish-processing .fish-module-tools > .fish-stage-status,
-.fish-processing .fish-module-tools > span[role=status] {
-  order: -1;
-  margin-right: auto;
+.fish-processing .fish-module-tools { gap: 8px; margin-bottom: 6px; min-height: 28px; flex-wrap: nowrap; }
+.fish-processing .fish-processing__body { margin-inline: calc(-1 * var(--pad)); }
+.fish-status-line, .fish-status-items, .fish-position-sync {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.fish-status-line {
+  flex: 1 1 0;
+  height: 26px;
+  color: hsl(var(--subtle));
   font-size: 12px;
 }
-.fish-processing .fish-stage-status {
-  height: auto;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  flex-shrink: 1;
-  color: hsl(var(--subtle));
-}
-.fish-processing .fish-stage-status > svg { flex-shrink: 0; }
-.fish-processing .fish-module-tools > div:empty { display: none; }
-.fish-processing .fish-module-tools > div:not(:empty) { flex-basis: 100%; margin-left: 0; }
-.fish-processing .fish-processing__body { margin-inline: calc(-1 * var(--pad)); }
-.fish-positions__rows[data-empty] { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.fish-status-items { width: max-content; white-space: nowrap; }
+.fish-status-items > [role=alert] { order: -1; font-weight: 600; }
+.fish-status-line:has([role=alert]) button { color: hsl(var(--destructive)); }
+.fish-status-detail > :is(span,p) { display: block; white-space: normal; height: auto; padding: 0; }
+.fish-status-detail > span > svg { display: inline; margin-right: 4px; }
 .fish-workspace .fish-positions__rows { color: hsl(var(--subtle)); }
-.fish-workspace .fish-positions__rows[data-empty] { border: none; padding: 0; background: transparent; font-size: 12px; }
-.fish-workspace .fish-positions__rows[data-empty] > p { order: -1; margin: 0 auto 0 0; }
-.fish-positions__rows[data-empty] button { color: hsl(var(--accent-ink)); }
-.fish-workspace .fish-positions:has(.fish-positions__rows[data-empty]) { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; }
-.fish-positions:has(.fish-positions__rows[data-empty]) > div { flex: 1 1 26rem; min-width: 0; }
+.fish-workspace .fish-positions__rows[data-compact] { border: none; padding: 0; background: transparent; font-size: 12px; }
+.fish-position-sync .fish-status-line { order: -1; }
+.fish-position-sync button { color: hsl(var(--accent-ink)); }
+.fish-workspace .fish-positions:has(.fish-positions__rows[data-compact]) { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; }
+.fish-positions:has(.fish-positions__rows[data-compact]) > div { flex: 1 1 26rem; min-width: 0; }
 .fish-workspace .fish-research [aria-label="鱼质量工作模块"] {
   border: solid hsl(var(--line));
   border-width: 1px 0;
@@ -226,8 +221,6 @@
 .fish-workspace .fish-library__filters :is(input,select) { font-size: 12px; height: 27px; }
 .fish-workspace .fish-library__filters > label { background: hsl(var(--quiet)); border-radius: 4px; }
 .fish-workspace .fish-library__filters > label input { background: transparent; }
-.fish-workspace .fish-positions__rows > :is([role=alert],[role=status]) { font-size: 12px; }
-.fish-workspace .fish-positions__rows > [role=alert] { font-weight: 550; }
 .fish-workspace .fish-pause[data-paused=true] { background: hsl(var(--accent-wash)); color: hsl(var(--accent-ink)); }
 #fish-algorithms-content fieldset { padding-block: 4px; }
 #fish-algorithms-content fieldset > div:first-child > span:first-of-type { width: 9rem; }
@@ -256,8 +249,11 @@
   .fish-run-summary { flex-basis: 100%; }
   .fish-run-status { gap: 5px; }
   .fish-run-details[open] { flex-basis: 100%; }
-  .fish-processing .fish-module-tools { justify-content: flex-end; }
-  .fish-positions__rows[data-empty] > div { gap: 4px; flex-wrap: wrap; font-size: 11px; }
+  .fish-processing .fish-module-tools { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+  .fish-processing .fish-module-tools .fish-status-line { flex-basis: 100%; }
+  .fish-position-sync { flex-wrap: wrap; gap: 2px; font-size: 11px; }
+  .fish-position-sync .fish-status-line { flex-basis: 100%; }
+  .fish-position-sync > div:first-child { gap: 4px; }
 }
 
 
@@ -277,7 +273,6 @@
   #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(3) > label { min-width: 0; }
   #fish-algorithms-content fieldset label > input[type=number] { min-width: 0; flex: 1; }
   .fish-controls .fish-actions > button { padding-inline: 8px; }
-  .fish-workspace .fish-positions__rows[data-empty] > p { flex-basis: 100%; }
 }
 
 .fish-channel-tabs { align-items: center; gap: 16px; }
@@ -300,3 +295,13 @@
 .fish-workspace .fish-secondary table :is(th,td) { padding-block: 4px; }
 .fish-workspace .fish-secondary tbody tr:hover { background: hsl(var(--quiet)); }
 .fish-workspace .fish-research .fish-module-tools button.bg-primary { padding-inline: 8px; }
+
+@container fish (min-width: 316px) and (max-width: 510px) {
+  .fish-processing > section { display: grid; grid-template-columns: 1fr auto auto; gap: 0 4px; align-items: center; }
+  .fish-processing > section > div:not([hidden]):has(> .fish-module-tools),
+  .fish-processing .fish-module-tools { display: contents; }
+  .fish-processing .fish-module-heading { margin-bottom: 0; }
+  .fish-processing .fish-status-line { grid-row: 2; grid-column: 1/-1; margin-bottom: 3px; }
+  .fish-processing > section > div:has(> .fish-processing__body) { grid-column: 1/-1; }
+  .fish-processing .fish-action { padding-inline: 6px; }
+}

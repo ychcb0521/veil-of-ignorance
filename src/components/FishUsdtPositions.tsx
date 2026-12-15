@@ -1,3 +1,4 @@
+import { FishStatusLine } from './FishStatusLine';
 import { isUsdtTransientIssue, usdtIssueText } from '@/lib/fish/usdtIssueText';
 import { paperLiveDiverged, paperLiveSummary } from '@/lib/fish/paperLiveConsistency';
 import { useContext, useId, useMemo, useState, type ReactNode } from 'react';
@@ -67,19 +68,23 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
   // 【用户要求】2026-12-07 默认按开仓时间排（新开的在上），点表头可改。
   const openChart = useContext(PositionChartOpenerContext);
   const [sort, setSort] = useState<PositionSort>({ key: 'openedAt', dir: 'desc' });
-  return <div data-empty={snapshot && !positions.length && !issue && !live.management?.issue && !selectionIssue || undefined} className="fish-positions__rows w-full min-w-0 space-y-1 rounded-md border border-border/60 bg-card/60 p-1.5 text-left text-[10px]">
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-      <span>{snapshot ? '同步于 ' + formatUTC8(snapshot.observedAt) + '（北京）' : '北京时间'}</span>
-      <button type="button" onClick={live.retryPositions}
-        className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-muted focus-visible:outline focus-visible:outline-1"><RefreshCw aria-hidden className="h-3 w-3"/>重新同步</button>
+  return <div data-compact={!positions.length || undefined} className="fish-positions__rows w-full min-w-0 space-y-1 rounded-md border border-border/60 bg-card/60 p-1.5 text-left text-[10px]">
+    <div className="fish-position-sync">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+          <span>{snapshot ? '同步于 ' + formatUTC8(snapshot.observedAt) + '（北京）' : '北京时间'}</span>
+          <button type="button" onClick={live.retryPositions}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-muted focus-visible:outline focus-visible:outline-1"><RefreshCw aria-hidden className="h-3 w-3"/>重新同步</button>
+      </div>
+      <FishStatusLine label="查看持仓同步完整状态">
+        {selectionIssue && <p role="alert" className="text-destructive">{selectionIssue}</p>}
+        {issue&&(isUsdtTransientIssue(issue)
+          ? <p role="status" className="text-amber-600/90 dark:text-amber-400/90">{issue}{snapshot?'。以下为 '+formatUTC8(snapshot.observedAt).slice(11)+' 同步的持仓。':''}</p>
+          : <p role="alert" className="text-destructive">{issue}{snapshot?'。以下为上次成功同步的持仓。':''}</p>)}
+        {live.management?.issue && <p role="status" className="text-muted-foreground">{live.management.issue}</p>}
+        {!snapshot&&!issue&&<p role="status">正在读取币安持仓…</p>}
+        {snapshot&&!positions.length&&!issue&&<p role="status" className="py-1 text-muted-foreground">当前无实盘持仓</p>}
+      </FishStatusLine>
     </div>
-    {selectionIssue && <p role="alert" className="text-destructive">{selectionIssue}</p>}
-    {issue&&(isUsdtTransientIssue(issue)
-      ? <p role="status" className="text-amber-600/90 dark:text-amber-400/90">{issue}{snapshot?'。以下为 '+formatUTC8(snapshot.observedAt).slice(11)+' 同步的持仓。':''}</p>
-      : <p role="alert" className="text-destructive">{issue}{snapshot?'。以下为上次成功同步的持仓。':''}</p>)}
-    {live.management?.issue && <p role="status" className="text-muted-foreground">{live.management.issue}</p>}
-    {!snapshot&&!issue&&<p role="status">正在读取币安持仓…</p>}
-    {snapshot&&!positions.length&&!issue&&<p role="status" className="py-1 text-muted-foreground">当前无实盘持仓</p>}
     {positions.length > 0 && <div className="overflow-x-auto"><div className="w-min min-w-full space-y-0.5">
     <div role="row" className={POSITION_GRID + ' border-b border-border/50 px-[5px] pb-0.5 text-muted-foreground'}>
       {POSITION_COLUMNS.map(column => {

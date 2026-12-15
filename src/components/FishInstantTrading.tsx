@@ -1,3 +1,4 @@
+import { FishStatusLine } from './FishStatusLine';
 import { useFishDeviceRole } from '@/lib/fish/deviceRoles';
 import { paperLiveDiverged } from '@/lib/fish/paperLiveConsistency';
 import { FishUsdtPositions } from './FishUsdtPositions';
@@ -203,8 +204,15 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         return checks.length ? (bad ? bad + ' 笔有差异（展开持仓查看）' : checks.length + ' 笔持仓全部一致') : '暂无跟单持仓';
       })()} · 模拟盘退出时实盘立即平仓；加仓、镜像差异只提示不补单</p>
         : follow?.connected && <p>模拟盘与实盘一致性 · 执行端未更新，模拟盘退出后实盘仍按自己的监测退出</p>}
-    </FishQualityInfo>}
-    status={<>
+    </FishQualityInfo>}>
+    <FishStatusLine label="查看消化吸收完整状态">
+      {(automatic || liveHolding) && (liveHolding
+        ? <span role="status" className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current"/><span>持仓中{following ? '（跟随中）' : ''}</span>
+        </span>
+        : <span role="status" className={`fish-stage-status ${qualityRowItem} shrink-0 whitespace-nowrap`}>
+          <StageIcon aria-hidden className="h-3 w-3"/><span>{stage}</span>
+        </span>)}
       {instant?.positions.map(position => {
         const preview = cda?.monitorResults?.get(position.recordId)?.openingAdditionPreview;
         if (!preview || cda?.manualPositions?.has(position.recordId) || cda?.alerts.has(position.recordId)) return null;
@@ -226,7 +234,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       {live?.archiveIssue && <span role="status">实盘战役 · {live.archiveIssue}</span>}
       {automatic.storageIssue && <span role="alert" className="text-destructive">本机队列暂未保存，正在重试，请保留页面</span>}
       </>}
-    </>}>
+    </FishStatusLine>
     <button type="button" data-paused={automatic?.paused} className={'fish-action fish-pause ' + (automatic?.paused ? qualityPrimaryAction : qualityPauseAction)} disabled={!automatic}
       onClick={() => automatic?.setAutoPaused(!automatic.paused)}>
       {automatic?.paused ? <><Play className="h-3 w-3"/>{direct ? '继续处理' : '继续筛选'}</> : <><Pause className="h-3 w-3"/>{direct ? '暂停处理' : '暂停筛选'}</>}
@@ -362,12 +370,5 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         {settingsView === 'extras' && <LiveExtrasSettings state={state} follow={follow} done={closeSettings}/>}
       </FishConditionDialogContent>}
     </Dialog>
-    {(automatic || liveHolding) && (liveHolding
-      ? <span role="status" className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current"/><span>持仓中{following ? '（跟随中）' : ''}</span>
-      </span>
-      : <span role="status" className={`fish-stage-status ${qualityRowItem} shrink-0 whitespace-nowrap`}>
-        <StageIcon aria-hidden className="h-3 w-3"/><span>{stage}</span>
-      </span>)}
   </FishQualityModule>;
 }
