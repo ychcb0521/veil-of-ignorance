@@ -184,6 +184,7 @@ export class Dbl5Engine {
     if(!this.eventIds.has(e.id)){this.eventIds.add(e.id);this.events.push(e);}return e;
   }
   private end(at:number,reason:Dbl5End['reason']){const old=this.active;if(old)this.ended.push({box:structuredClone(old),ended_at:at,reason});this.active=null;return old;}
+  protected rememberRow(row: Dbl5Row) { this.last_row = structuredClone(row); }
   private publish(at:number,event:Dbl5EventType,events:Dbl5Event[],confirmed:Dbl5Box[],endedBox:Dbl5Active|null,endedEpisode:string|null,double:boolean,valid:boolean,continuous:boolean,reasons:string[],close:bigint|null):Dbl5Row {
     const candle=valid?this.current:null;
     const guard:{broken:boolean;retest?:Dbl5Event}=this.config.guard_version===DBL5_RETEST_GUARD_VERSION
@@ -200,7 +201,7 @@ export class Dbl5Engine {
       darvas_5m_guard:tickPrice(g.line),darvas_5m_guard_regime:g.line===null?null:g.regime,darvas_5m_guard_closes:g.line===null?null:this.guardCloses(g.regime),darvas_5m_guard_atr:g.atr===null||!this.tick_size?null:Number((g.atr*Number(this.tick_size)).toPrecision(12)),darvas_5m_guard_broken:guard.broken,darvas_5m_guard_segment:g.segment};
     if(this.guardRetestPending)row.darvas_5m_guard_waiting=true;
     if(guard.retest)row.darvas_5m_guard_retest=guard.retest;
-    this.last_row=structuredClone(row);return row;
+    this.rememberRow(row);return row;
   }
   private guardCloses(regime:'trend'|'range'|null){return regime==='trend'?DBL5_GUARD_DEFAULTS.guard_trend_closes:this.config.guard_range_closes??DBL5_GUARD_DEFAULTS.guard_range_closes;}
   private advanceRetestGuard(candle:Dbl5Candle|null,events:readonly Dbl5Event[]):{broken:boolean;retest?:Dbl5Event} {

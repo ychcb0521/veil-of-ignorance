@@ -86,13 +86,16 @@ async function readSignalGate(row: TradeSignal, signalAt: number, required: Entr
   if (!(at > 0) || at > availableEnd) return pending('缺少信号时点的已收盘分钟');
   const conditions = [...required, ...detectorGroups.flatMap(group => group.conditions)];
   if (!conditions.length) return { signalAt, at, ...decideNecessary(required, detectorGroups, new Map()), readings: [] };
+  const plans = new Map<EntryMarketCondition, ReturnType<typeof qualityMetricPlan>>();
   if (availableStart != null && !load.turingInitialization && conditions.some(condition => {
-    const { plan } = qualityMetricPlan(condition.snapshot, condition.metric);
+    const metric = qualityMetricPlan(condition.snapshot, condition.metric);
+    plans.set(condition, metric);
+    const {plan} = metric;
     return Math.floor(at / plan.step) * plan.step - plan.warm * plan.step < availableStart;
   })) return pending('信号时点行情不足以完成必要条件预热');
 
   const readers = await Promise.all(conditions.map(condition => createPreEntryMarketReader({
-    condition, row, since: at, origin: availableStart ?? 0, load, signal,
+    condition, metricPlan: plans.get(condition), row, since: at, origin: availableStart ?? 0, load, signal,
   })));
   const transport = entryMinuteTransport(readers.map(reader => reader.plan));
   const earliest = Math.min(at - M, ...readers.filter(reader => reader.condition.timing === 'intrabar').map(reader => reader.start));
@@ -274,6 +277,11 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
       const lead = intersection[0];
       const followers = intersection.slice(1);
       const followerIds = new Set(followers.flatMap(c => c ? [c.id] : []));
+      const deferred = readers.filter(reader => reader.prepare);
+      const sellerReaders = new Map(fixedMinute == null ? [] : sellers.map(seller => {
+        const ids = new Set(expressionConditions(seller.expression).map(c => c.id));
+        return [seller, readers.filter(reader => ids.has(reader.condition.id))] as const;
+      }));
       const regularReaders = readers.filter(r => !followerIds.has(r.condition.id));
       const readerById = new Map(readers.map(r => [r.condition.id, r]));
       let pastMarketExclusion: { at: number; reason: string } | undefined;
@@ -304,13 +312,12 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
           const pause=timeSlice();if(pause)await pause;
           if(signal.aborted)throw new DOMException('已暂停','AbortError');
           const at=minute.openTime+M;
-          if(retry)await Promise.all(readers.map(r=>r.prepare?.(at)));
+          if (deferred.length) await Promise.all(deferred.map(r => r.prepare!(at)));
           readers.forEach(r=>r.push(minute));
           if (fixedMinute != null && at < fixedMinute) {
             for (const seller of sellers) {
               if (at < sellerStarts.get(seller.id)! || at % (seller.confirmation.minutes * M) !== 0) continue;
-              const ids = new Set(expressionConditions(seller.expression).map(condition => condition.id));
-              const readings = new Map(readers.filter(reader => ids.has(reader.condition.id)).map(reader => [reader.condition.id, reader.read(at,minute)] as const));
+              const readings = new Map(sellerReaders.get(seller)!.map(r => [r.condition.id, r.read(at, minute)] as const));
               updateSellerConfirmation(seller, at, readings, confirmations);
             }
             continue;
@@ -381,7 +388,9 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
           const secondGateResult = candidate && secondGate ? await secondGate(at,minute) : {};
           const longResult = candidate ? await longDrawdown?.(at,minute) : undefined;
           const stallResult = candidate ? await stallTurn?.(at,minute) : undefined;
-          const observations=[...readings,...(longResult?.reading?[longResult.reading]:[]),...(stallResult?.readings??[])];
+          const observations: EntryConditionReading[] = readings;
+          if (longResult?.reading) observations.push(longResult.reading);
+          if (stallResult?.readings) observations.push(...stallResult.readings);
           const necessary:EntryStageResult=signalGate?qualification:decideNecessary(required,detectorGroups,map);
           const first:EntryStageResult=firstGateResult.blocked?{status:'blocked',reason:firstGateResult.blocked}:necessary.status==='blocked'?necessary:firstGateResult.pending?{status:'pending',reason:firstGateResult.pending}:necessary;
           // v6 的 ⓪ 只留指标与探测门槛：加仓共用否决已挪进 ② 排除段，不能在这里提前判 block。

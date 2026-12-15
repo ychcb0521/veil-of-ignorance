@@ -1423,6 +1423,61 @@ export function roundBarInputs() {
     return input;
   };
 }
+function prepareDbl5(bars: readonly ResearchBar[], compiled: CompiledFeature,
+  params: ParamDef & { DBL5P_checkpoint?: Dbl5GuardPlusCheckpoint }) {
+  const timeframe=dbl5ProfileForFeature(featureTemplateId(params))?.timeframe??'5m';
+  const step=dbl5Step(timeframe);
+  if(intervalOf(params)!==timeframe||(params.DBL5_config?.timeframe??'5m')!==timeframe||timeframe!=='5m'&&compiled.usesDbl5GuardPlus){
+    throw Error(timeframe==='5m'?'DBL-5 只接受5m已收盘数据':`${DBL5_PROFILES[timeframe].label} 只接受原生已收盘数据与对应配置`);
+  }
+  const checkpoint=compiled.usesDbl5GuardPlus?params.DBL5P_checkpoint?.base:params.DBL5_checkpoint;
+  const first=bars[0],start=params.DBL5_initialization_start??checkpoint?.initialization_start??first?.openTime;
+  const symbol=params.DBL5_symbol??first?.PRS6H_symbol??'UNSPECIFIED',source=params.DBL5_data_source??first?.PRS6H_data_source??'binance-usdm';
+  const prepared=bars.map(bar=>({...bar,DBL5_tick_size:dbl5TickAt(symbol,bar.openTime,bar.DBL5_tick_size??params.DBL5_tick_size??bar.PRS6H_tick_size??bar.ATI6H_tick_size??null,source)}));
+  const firstInput=prepared.find(b=>start===undefined||b.openTime>=start);
+  const options:Dbl5Options={
+    symbol,market:params.DBL5_market,config:params.DBL5_config,tickSize:checkpoint?.tick_size??firstInput?.DBL5_tick_size??params.DBL5_tick_size,dataSource:source,dataVersion:params.DBL5_data_version??'ohlc-v1',
+    initializationStart:start,initializationId:params.DBL5_initialization_id??`start:${start??'empty'}:v1`,
+  };
+  return { step, prepared, options, checkpoint };
+}
+
+// Private forward-only streams cannot be resumed from a checkpoint. The reader
+// already owns the previous row. Never use this subclass for persisted calculations.
+class GuardStreamEngine extends Dbl5Engine {
+  protected override rememberRow() { /* No checkpoint is exported. */ }
+}
+
+function pushDbl5Stream(prepared: ReturnType<typeof prepareDbl5>['prepared'], options: Dbl5Options, stream: {engine?: Dbl5Engine}, Engine = Dbl5Engine) {
+  // Sequential readers discard checkpoints. Match the constructor's identity checks
+  // while retaining the engine's own tick rule and full history across consecutive chunks.
+  const prior = stream.engine;
+  const next = new Engine({...options, tickSize: prior?.tick_size ?? options.tickSize});
+  if (prior && (prior.config_hash !== next.config_hash || prior.config.timeframe !== next.config.timeframe ||
+      prior.symbol !== next.symbol || prior.market !== next.market || prior.data_source !== next.data_source ||
+      prior.data_version !== next.data_version || prior.initialization_id !== next.initialization_id ||
+      prior.initialization_start !== next.initialization_start || prior.tick_size !== next.tick_size)) {
+    throw Error('DBL-5 检查点身份、精度、版本或配置不一致');
+  }
+  const engine = stream.engine ??= next;
+  return prepared.flatMap(bar => engine.push(bar) ?? []);
+}
+
+// The built-in definitions only rename native output columns. Guard readers need rows,
+// not chart columns. Custom formulas and composite indicators still run in full.
+const hourlyDbl5Formula = dbl5VariantDefinition('1h').formula;
+export function evaluateGuardBatch(bars: readonly ResearchBar[], compiled: CompiledFeature,
+  params: DeepDigFeatureDef & ParamDef, stream: {engine?: Dbl5Engine}):
+  { DBL5_details?: Dbl5Row[]; DBL5_checkpoint?: Dbl5Checkpoint } {
+  if (compiled.usesDbl5 && !compiled.usesDbl5GuardPlus && !params.DBL5_checkpoint &&
+      (params.formula === DBL5_DEF.formula || params.formula === hourlyDbl5Formula) &&
+      params.id !== 'mbi' && params.id !== 'mbi2') {
+    const {prepared, options} = prepareDbl5(bars, compiled, params);
+    return { DBL5_details: pushDbl5Stream(prepared, options, stream, GuardStreamEngine) };
+  }
+  return evaluateOnBars(bars, compiled, params, undefined, undefined, stream);
+}
+
 export function evaluateOnBars(bars: readonly ResearchBar[], compiled: CompiledFeature, params: ParamDef & {
   DBL5P_checkpoint?: Dbl5GuardPlusCheckpoint;
   DBL5C_checkpoint?: Impulse1115ClassificationCheckpoint;
@@ -1469,20 +1524,7 @@ export function evaluateOnBars(bars: readonly ResearchBar[], compiled: CompiledF
     atiInputs={...atiInputs,...Object.fromEntries(SBS5M_FIELDS.map(name=>[name==='SBS5M'?'SBS5M_raw_value':'SBS5M_raw_'+name.slice(6),Float64Array.from(bars,bar=>{const row=byTime.get(bar.openTime+300000);return row?sbsNumeric(row,name)??NaN:NaN;})]))};
   }
   if(compiled.usesDbl5){
-    const timeframe=dbl5ProfileForFeature(featureTemplateId(params))?.timeframe??'5m';
-    const step=dbl5Step(timeframe);
-    if(intervalOf(params)!==timeframe||(params.DBL5_config?.timeframe??'5m')!==timeframe||timeframe!=='5m'&&compiled.usesDbl5GuardPlus){
-      throw Error(timeframe==='5m'?'DBL-5 只接受5m已收盘数据':`${DBL5_PROFILES[timeframe].label} 只接受原生已收盘数据与对应配置`);
-    }
-    const checkpoint=compiled.usesDbl5GuardPlus?params.DBL5P_checkpoint?.base:params.DBL5_checkpoint;
-    const first=bars[0],start=params.DBL5_initialization_start??checkpoint?.initialization_start??first?.openTime;
-    const symbol=params.DBL5_symbol??first?.PRS6H_symbol??'UNSPECIFIED',source=params.DBL5_data_source??first?.PRS6H_data_source??'binance-usdm';
-    const prepared=bars.map(bar=>({...bar,DBL5_tick_size:dbl5TickAt(symbol,bar.openTime,bar.DBL5_tick_size??params.DBL5_tick_size??bar.PRS6H_tick_size??bar.ATI6H_tick_size??null,source)}));
-    const firstInput=prepared.find(b=>start===undefined||b.openTime>=start);
-    const options:Dbl5Options={
-      symbol,market:params.DBL5_market,config:params.DBL5_config,tickSize:checkpoint?.tick_size??firstInput?.DBL5_tick_size??params.DBL5_tick_size,dataSource:source,dataVersion:params.DBL5_data_version??'ohlc-v1',
-      initializationStart:start,initializationId:params.DBL5_initialization_id??`start:${start??'empty'}:v1`,
-    };
+    const {step, prepared, options, checkpoint} = prepareDbl5(bars, compiled, params);
     if(compiled.usesDbl5GuardPlus){
       if(params.DBL5_checkpoint&&!params.DBL5P_checkpoint)throw Error('急拉-1115 需要自己的检查点或完整顺序回放');
       const engine=new Dbl5GuardPlusEngine({...options,checkpoint:params.DBL5P_checkpoint,impulseBufferAtr:params.DBL5P_impulseBufferAtr});
@@ -1506,18 +1548,7 @@ export function evaluateOnBars(bars: readonly ResearchBar[], compiled: CompiledF
       DBL5P_checkpoint=engine.checkpoint();
       DBL5_checkpoint=DBL5P_checkpoint.base;
     } else if (stream && !checkpoint) {
-      // Sequential readers discard checkpoints. Match the constructor's identity checks
-      // while retaining the engine's own tick rule and full history across consecutive chunks.
-      const prior = stream.engine;
-      const next = new Dbl5Engine({...options, tickSize: prior?.tick_size ?? options.tickSize});
-      if (prior && (prior.config_hash !== next.config_hash || prior.config.timeframe !== next.config.timeframe ||
-          prior.symbol !== next.symbol || prior.market !== next.market || prior.data_source !== next.data_source ||
-          prior.data_version !== next.data_version || prior.initialization_id !== next.initialization_id ||
-          prior.initialization_start !== next.initialization_start || prior.tick_size !== next.tick_size)) {
-        throw Error('DBL-5 检查点身份、精度、版本或配置不一致');
-      }
-      const engine = stream.engine ??= next;
-      DBL5_details = prepared.flatMap(bar => engine.push(bar) ?? []);
+      DBL5_details = pushDbl5Stream(prepared, options, stream);
     }else{
       const result=computeDbl5(prepared,{...options,checkpoint});
       DBL5_details=result.rows;

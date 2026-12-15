@@ -1,3 +1,4 @@
+import {LIVE_ENTRY_V2_MAX_CONFIRM_MS} from '../usdtLiveEntry';
 import {markSeatExpired} from '../instantSeat';
 import {expect,it} from 'vitest';
 import type {TradeSignal} from '../../signalLibrary';
@@ -62,4 +63,33 @@ it('an unknown-seat expiry annotates only its original capture without granting 
  const list=markSeatExpired([a,next],a);
  expect(list[0].liveSeatExpired).toBe(true);expect(list[0].seatFull).toBeUndefined();expect(list[1]).toBe(next);
  expect(markSeatExpired(list,a)).toBe(list);expect(nextSeatCapture(list,a)).toBeUndefined();expect(markSeatExpired([],a)).toEqual([]);
+});
+
+const signal:TradeSignal={id:'k',symbol:'TSTUSDT',timeMs:1,timeLabel:'',fallbackZone:''};
+it('1986a034 ac2271ef 623d07b3: expiry, pause and cooldown annotate only the exact attempt and capture',()=>{
+ for (const flag of ['liveSeatExpired','liveLossPaused','liveCooldownSkipped'] as const) {
+  for(let attempt=0;attempt<12;attempt++) for(const field of ['instantCapture','fishLiveCaughtAt','caughtAt'] as const){
+   const at = 200 + attempt;
+   const row = (at:number,seatAttempt=attempt):TradeSignal => ({...signal,seatAttempt,
+     ...(field==='instantCapture'?{instantCapture:{at,page:'p'}}:{[field]:at})});
+   const before = [row(at),row(at-1),row(at,attempt+1),row(at+1)];
+   const after = markSeatExpired(before,before[0],flag);
+   expect(after[0][flag]).toBe(true);
+   expect(before[0][flag]).toBeUndefined();
+   expect(after.slice(1)).toEqual(before.slice(1));
+   expect(markSeatExpired(after,before[0],flag)).toBe(after);
+   expect(nextSeatCapture(after,signal)).toBeUndefined();
+  }
+ }
+});
+it('41f3663d: a full response consumes only a later independent callback, once and only within its deadline',()=>{
+ for(const book of ['paper','live'] as const) for(const dt of [-1,0,1,50]) for(const age of [0,LIVE_ENTRY_V2_MAX_CONFIRM_MS,LIVE_ENTRY_V2_MAX_CONFIRM_MS+1]){
+  const at=100, hit=at+dt, q=pendingSeatCatches(), receipt={...signal,instantCapture:{at,page:'old'}};
+  const rows=markSeatFull([receipt],receipt,book);
+  q.observe(signal,hit,'new',hit); q.observe(signal,hit,'copy',hit);
+  const next=q.take(rows,receipt,hit+age);
+  if(dt>0 && age<=LIVE_ENTRY_V2_MAX_CONFIRM_MS)expect(next).toMatchObject({seatBooks:[book],instantCapture:{at:hit,page:'new'}});
+  else expect(next).toBeUndefined();
+  expect(q.take(rows,receipt,hit+age)).toBeUndefined();
+ }
 });

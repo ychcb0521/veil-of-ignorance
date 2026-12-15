@@ -1032,40 +1032,28 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
   const shouldPoll = counts.watching || (counts.awaitingMail > 0 && notify.config.enabled && !fishNotifyMissing(notify.config));
   useEffect(() => { setPoll.current?.(shouldPoll); }, [shouldPoll, configKey, activeSettings, autoPositions]);
 
-  const alerts = useMemo(() => {
-    const result = new Map<string, ScreenedCdaTrigger>();
+  const { alerts, monitorResults } = useMemo(() => {
+    const alerts = new Map<string, ScreenedCdaTrigger>(), monitorResults = new Map<string, QualityResult>();
     for (const { record } of [...(localSales ?? []), ...admitted]) {
       const key = jobPrefix + encodeURIComponent(record.id);
-      const alert = (checkpoints.current.get(key) ?? readLocal<Checkpoint>(key))?.alert;
-      if (validScreenedSale(alert)) result.set(record.id, alert);
+      const saved = checkpoints.current.get(key);
+      const alert = (saved ?? readLocal<Checkpoint>(key))?.alert;
+      if (validScreenedSale(alert)) alerts.set(record.id, alert);
+      if (saved?.monitorResult) monitorResults.set(record.id, saved.monitorResult);
     }
-    return result;
+    return { alerts, monitorResults };
   }, [admitted, localSales, jobPrefix, revision]);
   const mailIssue = settings && counts.awaitingMail ? !notify.config.enabled ? '邮件提醒已关闭' : fishNotifyMissing(notify.config) : '';
-  const mirrorFills = useMemo(() => {
-    const fills = new Map<string, NonNullable<ScreenedPriceProgress['mirror']>>();
+  const { mirrorFills, manualPositions } = useMemo(() => {
+    const mirrorFills = new Map<string, NonNullable<ScreenedPriceProgress['mirror']>>();
+    const manualPositions = new Map<string, InstantManualExecution>();
     for (const { record } of admitted) {
       const saved = checkpoints.current.get(jobPrefix + encodeURIComponent(record.id));
       const fill = saved?.alert?.mirror ?? saved?.risk?.mirror;
-      if (fill) fills.set(record.id, fill);
+      if (fill) mirrorFills.set(record.id, fill);
+      if (saved?.manual) manualPositions.set(record.id, saved.manual);
     }
-    return fills;
-  }, [admitted, jobPrefix, revision]);
-  const monitorResults = useMemo(() => {
-    const results = new Map<string, QualityResult>();
-    for (const { record } of [...(localSales ?? []), ...admitted]) {
-      const value = checkpoints.current.get(jobPrefix + encodeURIComponent(record.id))?.monitorResult;
-      if (value) results.set(record.id, value);
-    }
-    return results;
-  }, [admitted, localSales, jobPrefix, revision]);
-  const manualPositions = useMemo(() => {
-    const results = new Map<string, InstantManualExecution>();
-    for (const { record } of admitted) {
-      const value = checkpoints.current.get(jobPrefix + encodeURIComponent(record.id))?.manual;
-      if (value) results.set(record.id, value);
-    }
-    return results;
+    return { mirrorFills, manualPositions };
   }, [admitted, jobPrefix, revision]);
   const watchdogRows = useMemo<PaperWatchdogRow[]>(() => {
     const byId = new Map<string, PaperWatchdogRow>();

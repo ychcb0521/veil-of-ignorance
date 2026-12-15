@@ -1,5 +1,5 @@
 import { compileFishProgram, shortFishHash } from './algorithm';
-import { evaluateOnBars, featureWindowMs, type DeepDigFeatureDef } from '../deepDig/features';
+import { evaluateGuardBatch, featureWindowMs, type DeepDigFeatureDef } from '../deepDig/features';
 import { dbl5GuardVersion, type Dbl5Engine, type Dbl5Checkpoint, type Dbl5Row } from '../dbl5m';
 import type { TradeSignal } from '../signalLibrary';
 import type { FishReconstructionLoader } from './reconstruction';
@@ -45,9 +45,9 @@ export function createNativeGuardReader(o:NativeGuardOptions,def:DeepDigFeatureD
       if(o.signal.aborted)throw new DOMException('已暂停','AbortError');
       const to=Math.min(cut,cursor+500*step),bars=await o.load(o.row,cursor,to,plan,o.signal);
       validateFishBars(bars,to,(to-cursor)/step,step);
-      let out: ReturnType<typeof evaluateOnBars>;
+      let out: ReturnType<typeof evaluateGuardBatch>;
       try {
-        out=evaluateOnBars(bars,plan.compiled,{...def,DBL5_symbol:o.row.symbol,DBL5_initialization_start:from,DBL5_initialization_id:'entry-guard:'+from,DBL5_checkpoint:checkpoint}, undefined, undefined, stream);
+        out=evaluateGuardBatch(bars,plan.compiled,{...def,DBL5_symbol:o.row.symbol,DBL5_initialization_start:from,DBL5_initialization_id:'entry-guard:'+from,DBL5_checkpoint:checkpoint}, stream);
       } catch (error) {
         // A failing batch may already have pushed bars. Rebuild from the frozen start on retry.
         if (stream.engine) { stream.engine=undefined; cursor=from; previous=undefined; checkpoint=undefined; }

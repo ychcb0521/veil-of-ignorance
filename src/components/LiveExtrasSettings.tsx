@@ -52,6 +52,15 @@ const timeoutSignal = (ms: number) =>
 const fmtTime = (at?: number | string | null) =>
   at ? formatUTC8(typeof at === 'string' ? Date.parse(at) : at).slice(5, 19) : '无';
 
+function StatusBadge({active, tone, testId, children}: {
+  active?: boolean; tone?: 'warning' | 'danger'; testId?: string; children: React.ReactNode;
+}) {
+  const color = tone === 'danger' ? 'bg-destructive text-destructive-foreground'
+    : tone === 'warning' ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+    : active ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground';
+  return <span data-testid={testId} className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${color}`}>{children}</span>;
+}
+
 function BuiltInRules({ label, rules }: { label: string; rules: [string, string][] }) {
   return (
     <FishSettingsHelp label={label}>
@@ -258,52 +267,32 @@ export function LiveExtrasSettings({
     setNotice(`已载入模板「${tpl.name}」，点击底部「应用到当前实盘」后生效。`);
   };
 
-  const saveTemplate = async (overwrite: boolean) => {
-    if (!owner) {
-      setError('请先登录账号');
-      return;
-    }
+  const editTemplate = async (action: 'save' | 'overwrite' | 'delete') => {
+    const deleting = action === 'delete', overwrite = action === 'overwrite';
+    if (deleting && (!owner || !selectedId)) return;
+    if (!owner) return setError('请先登录账号');
     if (busy || applying.current) return;
     applying.current = true;
     setBusy(true);
-    setProgress(overwrite ? '正在保存当前模板…' : '正在另存模板…');
+    setProgress(deleting ? '正在确认模板删除…' : overwrite ? '正在保存当前模板…' : '正在另存模板…');
     setError('');
     setNotice('');
     try {
-      const { store: next, template } = upsertLiveExtrasTemplate(
-        store,
-        templateName || (overwrite ? visibleTemplates.find(t => t.id === selectedId)?.name ?? '' : ''),
-        draft,
-        overwrite ? selectedId : undefined,
-      );
+      const selected = visibleTemplates.find(t => t.id === selectedId);
+      const { store: next, template } = deleting
+        ? { store: deleteLiveExtrasTemplate(store, selectedId), template: undefined }
+        : upsertLiveExtrasTemplate(store, templateName || (overwrite ? selected?.name ?? '' : ''), draft, overwrite ? selectedId : undefined);
       const { synced } = await saveLiveExtrasStore(owner, next);
       setStore(next);
-      setSelectedId(template.id);
-      setTemplateName(template.name);
+      setSelectedId(template?.id ?? '');
+      setTemplateName(template?.name ?? '');
       const syncHint = synced ? '（已同步云端）' : '（已存本机，云端尚未确认）';
-      setNotice((overwrite ? `已更新模板「${template.name}」` : `已保存为新模板「${template.name}」`) + syncHint);
+      const message = template ? (overwrite ? `已更新模板「${template.name}」` : `已保存为新模板「${template.name}」`)
+        : selected ? `已删除模板「${selected.name}」` : '已删除模板';
+      setNotice(message + syncHint + (deleting ? '。' : ''));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '模板保存失败');
+      setError(cause instanceof Error ? cause.message : deleting ? '删除未确认' : '模板保存失败');
     } finally { applying.current = false; setBusy(false); setProgress(''); }
-  };
-
-  const removeTemplate = async () => {
-    if (!owner || !selectedId) return;
-    if (busy || applying.current) return;
-    applying.current = true;
-    setBusy(true);
-    setProgress('正在确认模板删除…');
-    setNotice(''); setError('');
-    try {
-      const removed = visibleTemplates.find(t => t.id === selectedId);
-      const next = deleteLiveExtrasTemplate(store, selectedId);
-      const { synced } = await saveLiveExtrasStore(owner, next);
-      setStore(next);
-      setSelectedId('');
-      setTemplateName('');
-      setNotice((removed ? `已删除模板「${removed.name}」` : '已删除模板') + (synced ? '（已同步云端）。' : '（已存本机，云端尚未确认）。'));
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '删除未确认'); }
-    finally { applying.current = false; setBusy(false); setProgress(''); }
   };
 
   const resetBreaker = async () => {
@@ -489,6 +478,7 @@ export function LiveExtrasSettings({
   };
 
   const breaker = follow?.accountBreaker;
+  const tripped = breaker && isAccountBreakerTriggered(breaker);
   const takeover = follow?.exitTakeover;
   const execOn = !!follow?.connected && !!execCloud?.enabled && !!follow.watchdog?.configured &&
     !follow.watchdog.lastError && !!execCloud.last_beat_at && Date.now()-Date.parse(execCloud.last_beat_at)<180_000;
@@ -498,6 +488,43 @@ export function LiveExtrasSettings({
     !execCloud?.enabled?'云端已停用，执行器仍已配置':!follow.watchdog.configured?'云端已登记，执行器未配对':
     follow.watchdog.lastError?'心跳失败':execOn?'已开启':'等待云端心跳';
   const paperOn = !!paperDog?.cloud?.enabled;
+
+  function templateButton(label: string, action: Parameters<typeof editTemplate>[0], style: string, disabled = false) {
+    return (
+      <button type="button" className={`h-7 rounded-md border px-2.5 text-[11px] disabled:opacity-40 ${style}`}
+        disabled={busy || disabled} onClick={() => void editTemplate(action)}>{label}</button>
+    );
+  }
+
+  function versionField(label: string, current: string | undefined, change: (value: string) => void,
+    options: [value: string, name: string, legacy?: boolean][], hint: string, text: string) {
+    const selected = current ?? '';
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 font-medium">
+          {label}
+          <select aria-label={label} className={fieldClass} value={selected} disabled={busy}
+            onChange={event => change(event.target.value)}>
+            {options.map(([value, name, legacy]) => !legacy || value === selected
+              ? <option key={value} value={value} disabled={legacy}>{name}</option> : null)}
+          </select>
+        </label>
+        <FishSettingsHelp label={hint}><p>{text}</p></FishSettingsHelp>
+      </div>
+    );
+  }
+
+  function toggle(label: string, checked: boolean, change: (value: boolean) => void, hint: string, text: string) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 font-medium">
+          <input type="checkbox" checked={checked} onChange={event => change(event.target.checked)} disabled={busy} />
+          {label}
+        </label>
+        <FishSettingsHelp label={hint}><p>{text}</p></FishSettingsHelp>
+      </div>
+    );
+  }
 
   function updateDraft(patch: Partial<LiveExtrasConfig>) {
     setDraft(prev => ({ ...prev, ...patch }));
@@ -533,9 +560,7 @@ export function LiveExtrasSettings({
                 : '网页每分钟报一次模拟盘心跳。有模拟持仓且超 5 分钟失联（执行端已报失联时自动合并去重）、判定落后超 3 分钟、或退出/卖出邮件超 2 分钟未完成时发邮件。'}</p>
             </FishSettingsHelp>
           </div>
-          <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${active ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
-            {live ? execState : paperOn ? '已开启' : '未开启'}
-          </span>
+          <StatusBadge active={!!active}>{live ? execState : paperOn ? '已开启' : '未开启'}</StatusBadge>
         </div>
         <div className="flex items-center gap-2">
           <input type="email" aria-label={label + '看门狗收件邮箱'} placeholder={label + '报警收件邮箱'}
@@ -588,34 +613,11 @@ export function LiveExtrasSettings({
               className={fieldClass + ' w-44'}
               disabled={busy}
             />
-            <button
-              type="button"
-              className="h-7 rounded-md border px-2.5 text-[11px] font-medium hover:bg-muted disabled:opacity-40"
-              disabled={busy || !templateName.trim()}
-              onClick={() => void saveTemplate(false)}
-            >
-              另存为模板
-            </button>
-            {selectedId && (
-              <>
-                <button
-                  type="button"
-                  className="h-7 rounded-md border px-2.5 text-[11px] hover:bg-muted disabled:opacity-40"
-                  disabled={busy}
-                  onClick={() => void saveTemplate(true)}
-                >
-                  覆盖当前模板
-                </button>
-                <button
-                  type="button"
-                  className="h-7 rounded-md border px-2.5 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-40"
-                  disabled={busy}
-                  onClick={() => void removeTemplate()}
-                >
-                  删除
-                </button>
-              </>
-            )}
+            {templateButton('另存为模板', 'save', 'font-medium hover:bg-muted', !templateName.trim())}
+            {selectedId && <>
+              {templateButton('覆盖当前模板', 'overwrite', 'hover:bg-muted')}
+              {templateButton('删除', 'delete', 'text-destructive hover:bg-destructive/10')}
+            </>}
           </div>
           {!follow?.connected && (
             <p className="text-[10.5px] text-muted-foreground">
@@ -634,23 +636,11 @@ export function LiveExtrasSettings({
                 ['实盘资金自动校准', '首次连接初始化币安可用余额，此后每次实盘战役全部平仓后自动重新校准，新开仓直接按校准金额计算。'],
               ]} />
             </div>
-            {breaker && (() => {
-              const triggered = isAccountBreakerTriggered(breaker);
-              return (
-                <span
-                  data-testid="live-extras-breaker-badge"
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                    triggered
-                      ? 'bg-destructive text-destructive-foreground'
-                      : breaker.enabled
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-muted text-muted-foreground'
-                  }`}
-                >
-                  {triggered ? '已触发熔断 · 暂停开仓' : breaker.enabled ? '熔断监控中' : '熔断未开启'}
-                </span>
-              );
-            })()}
+            {breaker && (
+              <StatusBadge active={breaker.enabled} tone={tripped ? 'danger' : undefined} testId="live-extras-breaker-badge">
+                {tripped ? '已触发熔断 · 暂停开仓' : breaker.enabled ? '熔断监控中' : '熔断未开启'}
+              </StatusBadge>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -729,35 +719,14 @@ export function LiveExtrasSettings({
             ]} />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 font-medium">
-              币安实盘首仓有效期
-              <select
-                aria-label="币安实盘首仓有效期"
-                className={fieldClass}
-                value={draft.liveEntryVersion ?? ''}
-                onChange={event => updateDraft({ liveEntryVersion: isLiveEntryVersion(event.target.value) ? event.target.value : undefined })}
-                disabled={busy}
-              >
-                {!draft.liveEntryVersion && (
-                  <option value="" disabled>捕到起 120 秒（原口径 · 已保存旧配置）</option>
-                )}
-                <option value={LIVE_ENTRY_V2}>入选起 120 秒（v2，超时限价 +1%）</option>
-                {draft.liveEntryVersion === LIVE_ENTRY_V3 && (
-                  <option value={LIVE_ENTRY_V3} disabled>捕到起 300 秒（v3 · 已保存旧配置）</option>
-                )}
-                {draft.liveEntryVersion === LIVE_ENTRY_V4 && (
-                  <option value={LIVE_ENTRY_V4} disabled>入选起 300 秒（v4，满 300s 限价 +3% · 已保存旧配置）</option>
-                )}
-                <option value={LIVE_ENTRY_V5}>捕到起 300 秒（v5，限价上限 +2.5%）</option>
-              </select>
-            </label>
-            <FishSettingsHelp label="实盘首仓说明">
-              <p>
-                控制信号从捕到/入选到实盘下首仓的等待窗口及晚价保护。应用时会同步写入当前「买后设置」的持仓监测工作副本（不改历史已存模板）。
-              </p>
-            </FishSettingsHelp>
-          </div>
+          {versionField('币安实盘首仓有效期', draft.liveEntryVersion, value =>
+            updateDraft({ liveEntryVersion: isLiveEntryVersion(value) ? value : undefined }), [
+            ['', '捕到起 120 秒（原口径 · 已保存旧配置）', true],
+            [LIVE_ENTRY_V2, '入选起 120 秒（v2，超时限价 +1%）'],
+            [LIVE_ENTRY_V3, '捕到起 300 秒（v3 · 已保存旧配置）', true],
+            [LIVE_ENTRY_V4, '入选起 300 秒（v4，满 300s 限价 +3% · 已保存旧配置）', true],
+            [LIVE_ENTRY_V5, '捕到起 300 秒（v5，限价上限 +2.5%）'],
+          ], '实盘首仓说明', '控制信号从捕到/入选到实盘下首仓的等待窗口及晚价保护。应用时会同步写入当前「买后设置」的持仓监测工作副本（不改历史已存模板）。')}
 
         </section>
 
@@ -772,31 +741,12 @@ export function LiveExtrasSettings({
             ]} />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 font-medium">
-              币安实盘止损口径
-              <select
-                aria-label="币安实盘止损口径"
-                className={fieldClass}
-                value={draft.nativeStopVersion ?? ''}
-                onChange={event => updateDraft({ nativeStopVersion: (event.target.value || undefined) as LiveExtrasConfig['nativeStopVersion'] })}
-                disabled={busy}
-              >
-                {!draft.nativeStopVersion && (
-                  <option value="" disabled>原口径（按阶段单一参照 · 已保存旧配置）</option>
-                )}
-                {draft.nativeStopVersion === NATIVE_STOP_TIGHTEST_VERSION && (
-                  <option value={NATIVE_STOP_TIGHTEST_VERSION} disabled>取最小损失参照（v2，含加仓保本底线 · 已保存旧配置）</option>
-                )}
-                <option value={NATIVE_STOP_TEMPLATE_LINES_VERSION}>取模板卖出线（v3，保本线不作止损）</option>
-              </select>
-            </label>
-            <FishSettingsHelp label="交易所止损说明">
-              <p>
-                v3 仅取当下阶段生效的模板触碰型卖出线（含 DBL-5 扣冗余、静态回撤线、镜像后自由静态回撤线）中最高一条挂交易所止损，保本线只用于加仓定量、不挂止损；同一阶段只上移不下调。
-              </p>
-            </FishSettingsHelp>
-          </div>
+          {versionField('币安实盘止损口径', draft.nativeStopVersion, value =>
+            updateDraft({ nativeStopVersion: (value || undefined) as LiveExtrasConfig['nativeStopVersion'] }), [
+            ['', '原口径（按阶段单一参照 · 已保存旧配置）', true],
+            [NATIVE_STOP_TIGHTEST_VERSION, '取最小损失参照（v2，含加仓保本底线 · 已保存旧配置）', true],
+            [NATIVE_STOP_TEMPLATE_LINES_VERSION, '取模板卖出线（v3，保本线不作止损）'],
+          ], '交易所止损说明', 'v3 仅取当下阶段生效的模板触碰型卖出线（含 DBL-5 扣冗余、静态回撤线、镜像后自由静态回撤线）中最高一条挂交易所止损，保本线只用于加仓定量、不挂止损；同一阶段只上移不下调。')}
 
         </section>
 
@@ -810,22 +760,9 @@ export function LiveExtrasSettings({
             ]} />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 font-medium">
-              <input
-                type="checkbox"
-                checked={draft.liveAdditionVersion === LIVE_ADDITION_V2}
-                onChange={event => updateDraft({ liveAdditionVersion: event.target.checked ? LIVE_ADDITION_V2 : undefined })}
-                disabled={busy}
-              />
-              币安实盘加仓：完整执行（v2）
-            </label>
-            <FishSettingsHelp label="实盘加仓说明">
-              <p>
-                加仓补单有效期延长到信号后 5 分钟：超过 120 秒后卖一价须不高于信号价 1% 且高于支撑线；未见镜像成交时等待镜像成交；实盘风险预算小于方案金额时按缩小后的额度加仓。
-              </p>
-            </FishSettingsHelp>
-          </div>
+          {toggle('币安实盘加仓：完整执行（v2）', draft.liveAdditionVersion === LIVE_ADDITION_V2,
+            checked => updateDraft({ liveAdditionVersion: checked ? LIVE_ADDITION_V2 : undefined }), '实盘加仓说明',
+            '加仓补单有效期延长到信号后 5 分钟：超过 120 秒后卖一价须不高于信号价 1% 且高于支撑线；未见镜像成交时等待镜像成交；实盘风险预算小于方案金额时按缩小后的额度加仓。')}
 
         </section>
 
@@ -841,36 +778,15 @@ export function LiveExtrasSettings({
               ]} />
             </div>
             {takeover && (
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                  takeover.active
-                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                    : takeover.enabled
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-muted text-muted-foreground'
-                }`}
-              >
+              <StatusBadge active={takeover.enabled} tone={takeover.active ? 'warning' : undefined}>
                 {takeover.active ? '正在接管' : takeover.enabled ? '接管已开启' : '接管已关闭'}
-              </span>
+              </StatusBadge>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 font-medium">
-              <input
-                type="checkbox"
-                checked={draft.exitTakeoverEnabled}
-                onChange={event => updateDraft({ exitTakeoverEnabled: event.target.checked })}
-                disabled={busy}
-              />
-              网页断开 2 分钟后由执行端接管退出
-            </label>
-            <FishSettingsHelp label="执行端接管说明">
-              <p>
-                网页断开 2 分钟后，执行端按冻结模板每分钟续算持仓监测。已在币安同时挂好止盈止损的交给交易所；其余仓位策略触发任意卖出即全平。不加仓、不开新仓，网页回来自动交还。
-              </p>
-            </FishSettingsHelp>
-          </div>
+          {toggle('网页断开 2 分钟后由执行端接管退出', draft.exitTakeoverEnabled,
+            checked => updateDraft({ exitTakeoverEnabled: checked }), '执行端接管说明',
+            '网页断开 2 分钟后，执行端按冻结模板每分钟续算持仓监测。已在币安同时挂好止盈止损的交给交易所；其余仓位策略触发任意卖出即全平。不加仓、不开新仓，网页回来自动交还。')}
 
           {takeover?.active && (
             <p className="text-[10.5px] text-amber-600 dark:text-amber-400">

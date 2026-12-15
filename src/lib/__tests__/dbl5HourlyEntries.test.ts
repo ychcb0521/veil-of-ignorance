@@ -77,6 +77,13 @@ it.each(['5m', '1h'] as const)('%s guard is independent of query partition and r
   const step = timeframe === '1h' ? H : FIVE, data = timeframe === '1h' ? hourly : sample();
   const row = {id:'stream',symbol,timeMs:T,timeLabel:'',fallbackZone:''};
   const {definition} = selectStructureTimeframe(defaultStructureAddition(), timeframe);
+  const baseline = computeDbl5(data, {symbol, config:definition.DBL5_config, tickSize:1,
+    initializationStart:T, initializationId:'entry-guard:'+T});
+  const last = structuredClone(baseline.rows.at(-1)!);
+  expect(baseline.checkpoint.last_row).toEqual(last);
+  baseline.rows.at(-1)!.reason_codes.push('test mutation');
+  expect(baseline.checkpoint.last_row).toEqual(last);
+  baseline.rows[baseline.rows.length - 1] = last;
   let source = 'binance-usdm';
   const load: FishReconstructionLoader = async (_row, from, to) =>
     data.filter(b => b.openTime >= from && b.openTime < to).map(b => ({...b, PRS6H_data_source:source}));
@@ -85,6 +92,7 @@ it.each(['5m', '1h'] as const)('%s guard is independent of query partition and r
     const read = reader();
     for (let i = stride; i <= data.length; i += stride) {
       const at = T + step * i, actual = await read(at);
+      expect(actual.row).toEqual(baseline.rows[i - 1]);
       expect(actual).toEqual(await reader()(at));
       expect(await read(at + M)).toEqual({row:actual.row,event:undefined,broken:false});
     }
