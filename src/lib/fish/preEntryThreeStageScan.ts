@@ -253,15 +253,15 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
         publish({status:'matched',cursor:signalAt,matchedAt:signalAt,entryTimeBasis:'signal',threeStage:evidence,detail:'已入选 · 跳过事件准入，采用'+anchorLabel});
         continue;
       }
-      const readers=await Promise.all(conditions.map(async condition=>{
-        const plan=warmPlans.find(p=>p.c===condition)!.plan;
+      const readers=await Promise.all(warmPlans.map(async metricPlan=>{
+        const {c:condition,plan}=metricPlan;
         const available=retry&&(tracking||admissionIds.has(condition.id))&&start!=null&&!selected.initialization?Math.max(readyAt,Math.ceil(start/plan.step)*plan.step+plan.warm*plan.step):readyAt;
         const since = fixedMinute == null ? readyAt : conditionStarts.get(condition.id) ?? fixedMinute;
-        if(available<=readyAt)return {...await createPreEntryMarketReader({condition,row,since,origin:record.startTime,load,signal}),prepare:undefined};
+        if(available<=readyAt)return {...await createPreEntryMarketReader({condition,metricPlan,row,since,origin:record.startTime,load,signal}),prepare:undefined};
         // One slow OR branch must not postpone a ready guard/other algorithm.
         // Construct its reader only when the required history is in the past.
         let active:Awaited<ReturnType<typeof createPreEntryMarketReader>>|undefined,origin=record.startTime;
-        return {condition,plan,start:available,async prepare(at:number){if(!active&&at>=available)active=await createPreEntryMarketReader({condition,row,since:available,origin,load,signal});},push(minute:Parameters<NonNullable<typeof active>['push']>[0]){active?.push(minute);},read(at:number,minute:Parameters<NonNullable<typeof active>['read']>[1]):EntryConditionReading{return active?.read(at,minute)??{id:condition.id,at,pending:'等待准入算法预热'};},trim(){active?.trim();},resetObservationOrigin(at:number){origin=at;active?.resetObservationOrigin(at);}};
+        return {condition,plan,start:available,async prepare(at:number){if(!active&&at>=available)active=await createPreEntryMarketReader({condition,metricPlan,row,since:available,origin,load,signal});},push(minute:Parameters<NonNullable<typeof active>['push']>[0]){active?.push(minute);},read(at:number,minute:Parameters<NonNullable<typeof active>['read']>[1]):EntryConditionReading{return active?.read(at,minute)??{id:condition.id,at,pending:'等待准入算法预热'};},trim(){active?.trim();},resetObservationOrigin(at:number){origin=at;active?.resetObservationOrigin(at);}};
       }));
       const firstGate=exclusionEnabled ? createPreEntryGate({conditions:firstConfig,start:record.startTime,row,load,signal,availableStart:start,allowEmptyObservation:fixedMinute!=null}) : undefined;
       const secondGate=exclusionEnabled ? createPreEntryGate({conditions:secondConfig,start:record.startTime,row,load,signal,latchHardStops:signalGate,allowEmptyObservation:fixedMinute!=null}) : undefined;

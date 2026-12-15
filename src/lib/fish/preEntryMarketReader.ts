@@ -23,8 +23,8 @@ export function expressionResult(e:EntryMarketExpression,readings:ReadonlyMap<st
   if(e.join==='all')return values.includes(false)?false:values.includes(undefined)?undefined:true;
   return values.includes(true)?true:values.includes(undefined)?undefined:false;
 }
-export async function createPreEntryMarketReader(o:{condition:EntryMarketCondition;row:TradeSignal;since:number;origin?:number;load:FishReconstructionLoader;signal:AbortSignal}) {
-  const c=o.condition,base=qualityMetricPlan(c.snapshot,c.metric),scale=base.scale;
+export async function createPreEntryMarketReader(o:{condition:EntryMarketCondition;metricPlan?:ReturnType<typeof qualityMetricPlan>;row:TradeSignal;since:number;origin?:number;load:FishReconstructionLoader;signal:AbortSignal}) {
+  const c=o.condition,base=o.metricPlan ?? qualityMetricPlan(c.snapshot,c.metric),scale=base.scale;
   const plan=c.originalDetector?compileFishProgram(base.plan.def,{...base.plan.settings,direction:c.direction as '<'|'>',constraints:c.originalDetector.constraints.filter(text=>text!==FISH_STATE_HOLD_TEXT).map((text,i)=>({id:'entry-detector-'+i,text,enabled:true}))}):base.plan;
   if(plan.unavailable)throw Error(plan.unavailable);
   const start=Math.floor(o.since/plan.step)*plan.step,from=qualityHistoryFrom(o.load,start-plan.warm*plan.step,plan.step);
@@ -41,6 +41,9 @@ export async function createPreEntryMarketReader(o:{condition:EntryMarketConditi
     let value = closedValue;
     if (value === undefined) {
       const out=evaluateOnBars(bars,plan.compiled,plan.def,cache).vars.get(plan.averageName),index=bars.length-1;
+      // Only closed candles are immutable. partial is rebuilt on each push,
+      // and trimming discards this cache together with the old time origin.
+      cache.closedPrefix = history.length;
       const values=typeof out==='number'?[out]:out??[];
       value=(typeof out==='number'?out:out?.[index]??NaN)*scale;
       if(!Number.isFinite(value)){

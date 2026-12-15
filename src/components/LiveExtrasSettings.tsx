@@ -52,8 +52,14 @@ const timeoutSignal = (ms: number) =>
 const fmtTime = (at?: number | string | null) =>
   at ? formatUTC8(typeof at === 'string' ? Date.parse(at) : at).slice(5, 19) : '无';
 
-function BuiltInRule({ label, help }: { label: string; help: string }) {
-  return <div className="mb-3 last:mb-0"><strong>{label}</strong><p>{help}</p></div>;
+function BuiltInRules({ label, rules }: { label: string; rules: [string, string][] }) {
+  return (
+    <FishSettingsHelp label={label}>
+      {rules.map(([name, help]) => (
+        <div key={name} className="mb-3 last:mb-0"><strong>{name}</strong><p>{help}</p></div>
+      ))}
+    </FishSettingsHelp>
+  );
 }
 
 function MailDetails({ lines }: { lines: string[] }) {
@@ -493,6 +499,58 @@ export function LiveExtrasSettings({
     follow.watchdog.lastError?'心跳失败':execOn?'已开启':'等待云端心跳';
   const paperOn = !!paperDog?.cloud?.enabled;
 
+  function updateDraft(patch: Partial<LiveExtrasConfig>) {
+    setDraft(prev => ({ ...prev, ...patch }));
+  }
+
+  function updateBreaker(patch: Partial<LiveExtrasConfig['accountBreaker']>) {
+    setDraft(prev => ({ ...prev, accountBreaker: { ...prev.accountBreaker, ...patch } }));
+  }
+
+  function renderWatchdog(book: 'live' | 'paper', diagnostics: React.ReactNode) {
+    const live = book === 'live';
+    const label = live ? '实盘' : '模拟盘';
+    const version = live ? 'executor-watchdog-v1' : 'paper-watchdog-v1';
+    const key = live ? 'executorWatchdog' : 'paperWatchdog';
+    const cloud = live ? execCloud : paperDog?.cloud;
+    const active = live ? execOn && !cloudError : paperOn;
+    const update = (patch: Partial<LiveExtrasConfig[typeof key]>) =>
+      setDraft(prev => ({ ...prev, [key]: { ...prev[key], ...patch } }));
+    return (
+      <div onChangeCapture={() => { watchdogEdited.current[book] = true; }} className="space-y-1.5 rounded-md border border-border/50 bg-muted/15 p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <label className="flex items-center gap-1.5 font-medium">
+              <input type="checkbox" checked={draft[key].enabled} disabled={busy}
+                onChange={event => update({ enabled: event.target.checked })} />
+              {label}云端看门狗<span className="sr-only">（{version}）</span>
+            </label>
+            <FishSettingsHelp label={label + '云端看门狗说明'}>
+              <p>{live ? '执行端' : '网页'}上报 {fmtTime(live ? follow?.watchdog?.lastBeatAt : paperDog?.lastBeatAt)}</p>
+              <p>Supabase 每分钟巡检 · Resend 邮件 · {version}</p>
+              <p>{live
+                ? '执行端每分钟报一次心跳。超过 3 分钟失联、止损未确认超 2 分钟、等人工超 5 分钟、有持仓且网页断开超 3 分钟或币安拒签时发邮件；恢复后再发一封。'
+                : '网页每分钟报一次模拟盘心跳。有模拟持仓且超 5 分钟失联（执行端已报失联时自动合并去重）、判定落后超 3 分钟、或退出/卖出邮件超 2 分钟未完成时发邮件。'}</p>
+            </FishSettingsHelp>
+          </div>
+          <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${active ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
+            {live ? execState : paperOn ? '已开启' : '未开启'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <input type="email" aria-label={label + '看门狗收件邮箱'} placeholder={label + '报警收件邮箱'}
+            value={draft[key].recipient} onChange={event => update({ recipient: event.target.value })}
+            className={fieldClass + ' flex-1'} disabled={busy} />
+        </div>
+        {diagnostics}
+        {cloud?.enabled && renderMailStatus(book)}
+        {!mailStatus?.[book] && cloud?.last_mail_error && (
+          <p className="text-[10.5px] text-amber-600 dark:text-amber-400">最近报警邮件未获确认 · {cloud.last_mail_error}</p>
+        )}
+      </div>
+    );
+  }
+
   return (
     <FishConditionSettings
       dialog
@@ -571,16 +629,10 @@ export function LiveExtrasSettings({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <h4 className="font-medium">① 账户与全局风控</h4>
-              <FishSettingsHelp label="账户风控内置规则">
-                <BuiltInRule
-                  label="强平保护 (liquidation-guard-v1)"
-                  help="开仓前自动测算强平价；若强平价落在止损线之内，自动降低杠杆直至强平价安全位于止损线之外，否则拒开。"
-                />
-                <BuiltInRule
-                  label="实盘资金自动校准"
-                  help="首次连接初始化币安可用余额，此后每次实盘战役全部平仓后自动重新校准，新开仓直接按校准金额计算。"
-                />
-              </FishSettingsHelp>
+              <BuiltInRules label="账户风控内置规则" rules={[
+                ['强平保护 (liquidation-guard-v1)', '开仓前自动测算强平价；若强平价落在止损线之内，自动降低杠杆直至强平价安全位于止损线之外，否则拒开。'],
+                ['实盘资金自动校准', '首次连接初始化币安可用余额，此后每次实盘战役全部平仓后自动重新校准，新开仓直接按校准金额计算。'],
+              ]} />
             </div>
             {breaker && (() => {
               const triggered = isAccountBreakerTriggered(breaker);
@@ -606,12 +658,7 @@ export function LiveExtrasSettings({
               <input
                 type="checkbox"
                 checked={draft.accountBreaker.enabled}
-                onChange={event =>
-                  setDraft(prev => ({
-                    ...prev,
-                    accountBreaker: { ...prev.accountBreaker, enabled: event.target.checked },
-                  }))
-                }
+                onChange={event => updateBreaker({ enabled: event.target.checked })}
                 disabled={busy}
               />
               账户熔断
@@ -622,42 +669,24 @@ export function LiveExtrasSettings({
                 自动暂停新开仓和加仓并发报警邮件；已有仓位的止盈止损和退出照常。只能手动解除。
               </p>
             </FishSettingsHelp>
-            <label className="flex items-center gap-1 text-muted-foreground">
-              当日亏损 ≥
-              <input
-                aria-label="当日亏损上限（USDT）"
-                inputMode="decimal"
-                placeholder="不用"
-                className={fieldClass + ' w-20'}
-                value={draft.accountBreaker.maxLossUsdt}
-                onChange={event =>
-                  setDraft(prev => ({
-                    ...prev,
-                    accountBreaker: { ...prev.accountBreaker, maxLossUsdt: event.target.value },
-                  }))
-                }
-                disabled={busy}
-              />
-              USDT
-            </label>
-            <label className="flex items-center gap-1 text-muted-foreground">
-              权益回撤 ≥
-              <input
-                aria-label="权益回撤上限（%）"
-                inputMode="decimal"
-                placeholder="不用"
-                className={fieldClass + ' w-16'}
-                value={draft.accountBreaker.maxDrawdownPct}
-                onChange={event =>
-                  setDraft(prev => ({
-                    ...prev,
-                    accountBreaker: { ...prev.accountBreaker, maxDrawdownPct: event.target.value },
-                  }))
-                }
-                disabled={busy}
-              />
-              %
-            </label>
+            {([
+              ['maxLossUsdt', '当日亏损', 'USDT', 'w-20'],
+              ['maxDrawdownPct', '权益回撤', '%', 'w-16'],
+            ] as const).map(([key, label, unit, width]) => (
+              <label key={key} className="flex items-center gap-1 text-muted-foreground">
+                {label} ≥
+                <input
+                  aria-label={`${label}上限（${unit}）`}
+                  inputMode="decimal"
+                  placeholder="不用"
+                  className={fieldClass + ' ' + width}
+                  value={draft.accountBreaker[key]}
+                  onChange={event => updateBreaker({ [key]: event.target.value })}
+                  disabled={busy}
+                />
+                {unit}
+              </label>
+            ))}
           </div>
 
           {breaker?.enabled && breaker.checkedAt !== undefined && (
@@ -692,24 +721,12 @@ export function LiveExtrasSettings({
         <section className={sectionClass} data-testid="live-extras-stage-2">
           <div className="flex items-center gap-1.5">
             <h4 className="font-medium">② 首仓开仓</h4>
-            <FishSettingsHelp label="首仓内置规则">
-              <BuiltInRule
-                label="市价开仓 (market-v1)"
-                help="首仓与加仓采用市价单提交，避免限价挂单踏空。"
-              />
-              <BuiltInRule
-                label="首仓预热 (entry-prewarm-v1)"
-                help="等待首仓止损检查点期间提前预热逐仓模式、杠杆与旧挂单清理，缩短成交延迟。"
-              />
-              <BuiltInRule
-                label="静态百分比止损兜底 (entry-pct-fallback-v1)"
-                help="首仓箱体止损线尚未确认时，先按模板静态百分比止损线开仓并挂保护单，待箱体线确认后再上移。"
-              />
-              <BuiltInRule
-                label="未成交首仓 20 分钟作废"
-                help="超过 20 分钟仍未成交的空仓首单自动退役，不再阻塞同合约后续信号。"
-              />
-            </FishSettingsHelp>
+            <BuiltInRules label="首仓内置规则" rules={[
+              ['市价开仓 (market-v1)', '首仓与加仓采用市价单提交，避免限价挂单踏空。'],
+              ['首仓预热 (entry-prewarm-v1)', '等待首仓止损检查点期间提前预热逐仓模式、杠杆与旧挂单清理，缩短成交延迟。'],
+              ['静态百分比止损兜底 (entry-pct-fallback-v1)', '首仓箱体止损线尚未确认时，先按模板静态百分比止损线开仓并挂保护单，待箱体线确认后再上移。'],
+              ['未成交首仓 20 分钟作废', '超过 20 分钟仍未成交的空仓首单自动退役，不再阻塞同合约后续信号。'],
+            ]} />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -719,12 +736,7 @@ export function LiveExtrasSettings({
                 aria-label="币安实盘首仓有效期"
                 className={fieldClass}
                 value={draft.liveEntryVersion ?? ''}
-                onChange={event =>
-                  setDraft(prev => ({
-                    ...prev,
-                    liveEntryVersion: isLiveEntryVersion(event.target.value) ? event.target.value : undefined,
-                  }))
-                }
+                onChange={event => updateDraft({ liveEntryVersion: isLiveEntryVersion(event.target.value) ? event.target.value : undefined })}
                 disabled={busy}
               >
                 {!draft.liveEntryVersion && (
@@ -753,20 +765,11 @@ export function LiveExtrasSettings({
         <section className={sectionClass} data-testid="live-extras-stage-3">
           <div className="flex items-center gap-1.5">
             <h4 className="font-medium">③ 持仓中 · 止损与镜像减仓</h4>
-            <FishSettingsHelp label="止损与镜像内置规则">
-              <BuiltInRule
-                label="买前预挂止损 (long-stop-before-buy-v1)"
-                help="实盘买入前先核对/准备止损保护，降低裸奔风险。"
-              />
-              <BuiltInRule
-                label="成交即时挂镜像止盈单 (exchange-mirror-fill-v1)"
-                help="首仓成交后直接按实盘成交价与手续费口径挂币安原生镜像止盈单。"
-              />
-              <BuiltInRule
-                label="低价科学计数法解析"
-                help="极低价合约止损/止盈触发价自动兼容科学计数法，防止精度拒单。"
-              />
-            </FishSettingsHelp>
+            <BuiltInRules label="止损与镜像内置规则" rules={[
+              ['买前预挂止损 (long-stop-before-buy-v1)', '实盘买入前先核对/准备止损保护，降低裸奔风险。'],
+              ['成交即时挂镜像止盈单 (exchange-mirror-fill-v1)', '首仓成交后直接按实盘成交价与手续费口径挂币安原生镜像止盈单。'],
+              ['低价科学计数法解析', '极低价合约止损/止盈触发价自动兼容科学计数法，防止精度拒单。'],
+            ]} />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -776,12 +779,7 @@ export function LiveExtrasSettings({
                 aria-label="币安实盘止损口径"
                 className={fieldClass}
                 value={draft.nativeStopVersion ?? ''}
-                onChange={event =>
-                  setDraft(prev => ({
-                    ...prev,
-                    nativeStopVersion: (event.target.value || undefined) as LiveExtrasConfig['nativeStopVersion'],
-                  }))
-                }
+                onChange={event => updateDraft({ nativeStopVersion: (event.target.value || undefined) as LiveExtrasConfig['nativeStopVersion'] })}
                 disabled={busy}
               >
                 {!draft.nativeStopVersion && (
@@ -806,16 +804,10 @@ export function LiveExtrasSettings({
         <section className={sectionClass} data-testid="live-extras-stage-4">
           <div className="flex items-center gap-1.5">
             <h4 className="font-medium">④ 持仓中 · 加仓执行</h4>
-            <FishSettingsHelp label="加仓内置规则">
-              <BuiltInRule
-                label="加仓快车道 (live-addition-fastlane-v1)"
-                help="加仓优先于新开仓执行；成交只核对一次，预挂止损后仅核对余仓数量。"
-              />
-              <BuiltInRule
-                label="错过加仓不补"
-                help="因超时、离线或强平保护错过的加仓不事后追补，避免在错误价位放大风险。"
-              />
-            </FishSettingsHelp>
+            <BuiltInRules label="加仓内置规则" rules={[
+              ['加仓快车道 (live-addition-fastlane-v1)', '加仓优先于新开仓执行；成交只核对一次，预挂止损后仅核对余仓数量。'],
+              ['错过加仓不补', '因超时、离线或强平保护错过的加仓不事后追补，避免在错误价位放大风险。'],
+            ]} />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -823,12 +815,7 @@ export function LiveExtrasSettings({
               <input
                 type="checkbox"
                 checked={draft.liveAdditionVersion === LIVE_ADDITION_V2}
-                onChange={event =>
-                  setDraft(prev => ({
-                    ...prev,
-                    liveAdditionVersion: event.target.checked ? LIVE_ADDITION_V2 : undefined,
-                  }))
-                }
+                onChange={event => updateDraft({ liveAdditionVersion: event.target.checked ? LIVE_ADDITION_V2 : undefined })}
                 disabled={busy}
               />
               币安实盘加仓：完整执行（v2）
@@ -847,20 +834,11 @@ export function LiveExtrasSettings({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <h4 className="font-medium">⑤ 退出与接管</h4>
-              <FishSettingsHelp label="退出与接管内置规则">
-                <BuiltInRule
-                  label="平仓快车道 + 退避重试 (live-close-fastlane-v1)"
-                  help="平仓拥有最高优先级，成交核对一次；失败时自动退避重试并确认全部平清。"
-                />
-                <BuiltInRule
-                  label="模拟盘退出即令实盘退出 (paper-exit-follow-v1)"
-                  help="模拟盘出现全部退出而实盘仍持有时，执行端约 1 秒内以市价全平实盘（已手动切接续方案的除外）。"
-                />
-                <BuiltInRule
-                  label="模拟/实盘一致性核对 (paper-live-consistency-v1)"
-                  help="逐笔比对开仓、加仓、镜像、退出；退出立即补救，加仓/镜像超 5 分钟差异标红提示不自动补单。"
-                />
-              </FishSettingsHelp>
+              <BuiltInRules label="退出与接管内置规则" rules={[
+                ['平仓快车道 + 退避重试 (live-close-fastlane-v1)', '平仓拥有最高优先级，成交核对一次；失败时自动退避重试并确认全部平清。'],
+                ['模拟盘退出即令实盘退出 (paper-exit-follow-v1)', '模拟盘出现全部退出而实盘仍持有时，执行端约 1 秒内以市价全平实盘（已手动切接续方案的除外）。'],
+                ['模拟/实盘一致性核对 (paper-live-consistency-v1)', '逐笔比对开仓、加仓、镜像、退出；退出立即补救，加仓/镜像超 5 分钟差异标红提示不自动补单。'],
+              ]} />
             </div>
             {takeover && (
               <span
@@ -882,7 +860,7 @@ export function LiveExtrasSettings({
               <input
                 type="checkbox"
                 checked={draft.exitTakeoverEnabled}
-                onChange={event => setDraft(prev => ({ ...prev, exitTakeoverEnabled: event.target.checked }))}
+                onChange={event => updateDraft({ exitTakeoverEnabled: event.target.checked })}
                 disabled={busy}
               />
               网页断开 2 分钟后由执行端接管退出
@@ -914,50 +892,7 @@ export function LiveExtrasSettings({
             <h4 className="font-medium">⑥ 离线看门狗与报警</h4>
           </div>
 
-          {/* 实盘云端看门狗 */}
-          <div onChangeCapture={() => { watchdogEdited.current.live = true; }} className="space-y-1.5 rounded-md border border-border/50 bg-muted/15 p-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <label className="flex items-center gap-1.5 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={draft.executorWatchdog.enabled}
-                    onChange={event =>
-                      setDraft(prev => ({
-                        ...prev,
-                        executorWatchdog: { ...prev.executorWatchdog, enabled: event.target.checked },
-                      }))
-                    }
-                    disabled={busy}
-                  />
-                  实盘云端看门狗<span className="sr-only">（executor-watchdog-v1）</span>
-                </label>
-                <FishSettingsHelp label="实盘云端看门狗说明">
-                  <p>执行端上报 {fmtTime(follow?.watchdog?.lastBeatAt)}</p>
-                  <p>Supabase 每分钟巡检 · Resend 邮件 · executor-watchdog-v1</p>
-                  <p>执行端每分钟报一次心跳。超过 3 分钟失联、止损未确认超 2 分钟、等人工超 5 分钟、有持仓且网页断开超 3 分钟或币安拒签时发邮件；恢复后再发一封。</p>
-                </FishSettingsHelp>
-              </div>
-              <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${execOn && !cloudError ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
-                {execState}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="email"
-                aria-label="实盘看门狗收件邮箱"
-                placeholder="实盘报警收件邮箱"
-                value={draft.executorWatchdog.recipient}
-                onChange={event =>
-                  setDraft(prev => ({
-                    ...prev,
-                    executorWatchdog: { ...prev.executorWatchdog, recipient: event.target.value },
-                  }))
-                }
-                className={fieldClass + ' flex-1'}
-                disabled={busy}
-              />
-            </div>
+          {renderWatchdog('live', <>
             {cloudError && (
               <div className="flex flex-wrap items-center gap-2">
                 <p role="status">云端读取失败 · {cloudError}{execCloud !== undefined ? ' 页面保留上次读取结果。' : ''}</p>
@@ -979,56 +914,8 @@ export function LiveExtrasSettings({
             )}
             {(() => { const warning = mirrorPhaseLimitedStopExecutorWarning(executorBuildNumber(execCloud?.beat?.build));
               return warning && <p role="alert" data-testid="executor-build-warning" className="text-[10.5px] text-amber-500">{warning}</p>; })()}
-            {execCloud?.enabled && renderMailStatus('live')}
-            {!mailStatus?.live && execCloud?.last_mail_error && (
-              <p className="text-[10.5px] text-amber-600 dark:text-amber-400">最近报警邮件未获确认 · {execCloud.last_mail_error}</p>
-            )}
-          </div>
-
-          {/* 模拟盘云端看门狗 */}
-          <div onChangeCapture={() => { watchdogEdited.current.paper = true; }} className="space-y-1.5 rounded-md border border-border/50 bg-muted/15 p-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <label className="flex items-center gap-1.5 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={draft.paperWatchdog.enabled}
-                    onChange={event =>
-                      setDraft(prev => ({
-                        ...prev,
-                        paperWatchdog: { ...prev.paperWatchdog, enabled: event.target.checked },
-                      }))
-                    }
-                    disabled={busy}
-                  />
-                  模拟盘云端看门狗<span className="sr-only">（paper-watchdog-v1）</span>
-                </label>
-                <FishSettingsHelp label="模拟盘云端看门狗说明">
-                  <p>网页上报 {fmtTime(paperDog?.lastBeatAt)}</p>
-                  <p>Supabase 每分钟巡检 · Resend 邮件 · paper-watchdog-v1</p>
-                  <p>网页每分钟报一次模拟盘心跳。有模拟持仓且超 5 分钟失联（执行端已报失联时自动合并去重）、判定落后超 3 分钟、或退出/卖出邮件超 2 分钟未完成时发邮件。</p>
-                </FishSettingsHelp>
-              </div>
-              <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${paperOn ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
-                {paperOn ? '已开启' : '未开启'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="email"
-                aria-label="模拟盘看门狗收件邮箱"
-                placeholder="模拟盘报警收件邮箱"
-                value={draft.paperWatchdog.recipient}
-                onChange={event =>
-                  setDraft(prev => ({
-                    ...prev,
-                    paperWatchdog: { ...prev.paperWatchdog, recipient: event.target.value },
-                  }))
-                }
-                className={fieldClass + ' flex-1'}
-                disabled={busy}
-              />
-            </div>
+          </>)}
+          {renderWatchdog('paper', <>
             {paperOn && (
               <p className="text-[10.5px] text-muted-foreground">
                 云端收到 {fmtTime(paperDog?.cloud?.last_beat_at)} · {stateText[paperDog!.cloud!.notified_state]}
@@ -1037,11 +924,7 @@ export function LiveExtrasSettings({
             {paperDog?.lastError && (
               <p className="text-[10.5px] text-amber-600 dark:text-amber-400">{paperDog.lastError}</p>
             )}
-            {paperDog?.cloud?.enabled && renderMailStatus('paper')}
-            {!mailStatus?.paper && paperDog?.cloud?.last_mail_error && (
-              <p className="text-[10.5px] text-amber-600 dark:text-amber-400">最近报警邮件未获确认 · {paperDog.cloud.last_mail_error}</p>
-            )}
-          </div>
+          </>)}
         </section>
 
         {/* 底部操作栏：与持仓监测一致（设置图导出 + 保存应用） */}

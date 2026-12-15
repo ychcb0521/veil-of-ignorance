@@ -895,6 +895,8 @@ function call(name: string, args: Value[], line: number, barMinutes: number, res
 export interface FormulaEvaluationCache {
   inputs?: Record<string, Value>;
   buffers?: Record<string, Float64Array>;
+  /** Only a private append-only reader can certify an unchanged prefix of its own OHLC buffers. */
+  closedPrefix?: number;
   nodes: WeakMap<Node, Float64Array>;
   states: WeakMap<Node, Map<string, Float64Array>>;
 }
@@ -948,7 +950,8 @@ export function evaluateProgramVars(program: Program, inputs: Readonly<Record<st
       if (isSeries(value)) {
         if (prior === undefined || !isSeries(prior) || value.length < prior.length) { from = 0; break; }
         from = Math.min(from, prior.length);
-        for (let i = 0; i < from; i++) if (!Object.is(prior[i], value[i])) { from = i; break; }
+        const start = cache.buffers?.[key] === value ? cache.closedPrefix ?? 0 : 0;
+        for (let i = start; i < from; i++) if (!Object.is(prior[i], value[i])) { from = i; break; }
       } else if (!Object.is(prior, value)) { from = 0; break; }
     }
     if (!Number.isFinite(from)) from = 0;

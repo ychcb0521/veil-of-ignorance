@@ -20,6 +20,7 @@ describe('研究用 K 线解析：保留主动买入量，非法即丢弃', () =
 
   it('取第 10 列（下标 9）作主动买入量；第 8 / 11 列作成交额 / 主动买入额（USDT，动态谢林点用）', () => {
     expect(parseBinanceKlineRow(row)).toEqual({
+      DBL5_prices: { open: '100', high: '102', low: '99', close: '101' },
       openTime: T0, open: 100, high: 102, low: 99, close: 101, volume: 10, takerBuyVolume: 6, quoteVolume: 1000, takerBuyQuoteVolume: 600,
     });
   });

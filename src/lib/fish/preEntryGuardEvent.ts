@@ -1,6 +1,6 @@
 import { compileFishProgram, shortFishHash } from './algorithm';
 import { evaluateOnBars, featureWindowMs, type DeepDigFeatureDef } from '../deepDig/features';
-import { dbl5GuardVersion, type Dbl5Checkpoint, type Dbl5Row } from '../dbl5m';
+import { dbl5GuardVersion, type Dbl5Engine, type Dbl5Checkpoint, type Dbl5Row } from '../dbl5m';
 import type { TradeSignal } from '../signalLibrary';
 import type { FishReconstructionLoader } from './reconstruction';
 import { qualityHistoryFrom } from './qualityInitialization';
@@ -35,6 +35,8 @@ export function createNativeGuardReader(o:NativeGuardOptions,def:DeepDigFeatureD
   const warmStart=Math.floor(o.start/step)*step-Math.ceil(featureWindowMs(def)/step)*step;
   const from=qualityHistoryFrom(o.load,Math.max(warmStart,Number.isFinite(availableStart)?Math.ceil(availableStart!/step)*step:-Infinity),step);
   if(from<0)throw Error('三阶防守线初始化历史不足');
+  // This stream belongs to one reader only. Never publish a mutable engine as a checkpoint.
+  const stream: {engine?: Dbl5Engine} = {};
   let cursor=from,checkpoint:Dbl5Checkpoint|undefined,previous:Dbl5Row|undefined;
   return async(at:number):Promise<{event?:EntryGuardEvent;row?:Dbl5Row;broken:boolean}>=>{
     let event:EntryGuardEvent|undefined,broken=false;
@@ -43,7 +45,14 @@ export function createNativeGuardReader(o:NativeGuardOptions,def:DeepDigFeatureD
       if(o.signal.aborted)throw new DOMException('已暂停','AbortError');
       const to=Math.min(cut,cursor+500*step),bars=await o.load(o.row,cursor,to,plan,o.signal);
       validateFishBars(bars,to,(to-cursor)/step,step);
-      const out=evaluateOnBars(bars,plan.compiled,{...def,DBL5_symbol:o.row.symbol,DBL5_initialization_start:from,DBL5_initialization_id:'entry-guard:'+from,DBL5_checkpoint:checkpoint});
+      let out: ReturnType<typeof evaluateOnBars>;
+      try {
+        out=evaluateOnBars(bars,plan.compiled,{...def,DBL5_symbol:o.row.symbol,DBL5_initialization_start:from,DBL5_initialization_id:'entry-guard:'+from,DBL5_checkpoint:checkpoint}, undefined, undefined, stream);
+      } catch (error) {
+        // A failing batch may already have pushed bars. Rebuild from the frozen start on retry.
+        if (stream.engine) { stream.engine=undefined; cursor=from; previous=undefined; checkpoint=undefined; }
+        throw error;
+      }
       const rows=out.DBL5_details;
       if(!rows||rows.length!==bars.length)throw Error('三阶防守线缺少原生结构读数');
       checkpoint=out.DBL5_checkpoint;

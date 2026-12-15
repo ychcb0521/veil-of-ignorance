@@ -71,3 +71,28 @@ it('stores both distance vetoes independently and round-trips the frozen paramet
   expect(parseAdditionVetoDraft(draft)).toEqual(saved);
   expect(parseAdditionVetoDraft({...draft,'guard-distance-1h':{...draft['guard-distance-1h']!,enabled:false}})).toEqual([legacy]);
 });
+
+// 547ca185 4dd35706: compare every emitted field, including native identity, checksum and event id.
+it.each(['5m', '1h'] as const)('%s guard is independent of query partition and rejects a changed feed', async timeframe => {
+  const step = timeframe === '1h' ? H : FIVE, data = timeframe === '1h' ? hourly : sample();
+  const row = {id:'stream',symbol,timeMs:T,timeLabel:'',fallbackZone:''};
+  const {definition} = selectStructureTimeframe(defaultStructureAddition(), timeframe);
+  let source = 'binance-usdm';
+  const load: FishReconstructionLoader = async (_row, from, to) =>
+    data.filter(b => b.openTime >= from && b.openTime < to).map(b => ({...b, PRS6H_data_source:source}));
+  const reader = () => createNativeGuardReader({row,start:T,load,signal:new AbortController().signal},definition,T);
+  for (const stride of [1, 2, 5, 7]) {
+    const read = reader();
+    for (let i = stride; i <= data.length; i += stride) {
+      const at = T + step * i, actual = await read(at);
+      expect(actual).toEqual(await reader()(at));
+      expect(await read(at + M)).toEqual({row:actual.row,event:undefined,broken:false});
+    }
+  }
+  const read = reader();
+  await read(T + step);
+  source = 'changed';
+  await expect(read(T + 2 * step)).rejects.toThrow(/检查点身份/);
+  source = 'binance-usdm';
+  expect(await read(T + 2 * step)).toEqual(await reader()(T + 2 * step));
+});

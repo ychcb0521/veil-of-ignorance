@@ -53,6 +53,19 @@ function makeFrozenMonitorPlan(overrides?: {
 }
 
 describe('LiveExtrasSettings 5 fixes', () => {
+  it('59ebbaa2: 任意交错编辑只改变对应账本和熔断字段', () => {
+    const state={account:'test',study:newQualityStudy(),ready:true} as FishQualityState;
+    const view=render(<Dialog open><DialogContent><LiveExtrasSettings state={state} done={()=>{}}/></DialogContent></Dialog>);
+    const fields = ['实盘看门狗收件邮箱', '模拟盘看门狗收件邮箱', '当日亏损上限（USDT）', '权益回撤上限（%）']
+      .map(name => screen.getByLabelText(name) as HTMLInputElement);
+    const expected = fields.map(input => input.value);
+    for (const [n, i] of [0, 2, 1, 3, 1, 0, 3, 2].entries()) {
+      expected[i] = i < 2 ? 'ops' + n + '@example.test' : String(n + 1);
+      fireEvent.change(fields[i], {target:{value:expected[i]}});
+      expect(fields.map(input => input.value)).toEqual(expected);
+    }
+    view.unmount();
+  });
   it('实盘心跳正常时仍单独显示报警邮件缺少密钥',async()=>{
     const read=vi.mocked(readWatchdogCloud), readMail=vi.mocked(readWatchdogMailReceipts);
     read.mockResolvedValue({enabled:true,recipient:'ops@example.test',last_beat_at:new Date().toISOString(),

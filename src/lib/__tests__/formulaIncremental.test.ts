@@ -10,6 +10,21 @@ describe('exact reuse of historical formula prefixes',()=>{
   const check=()=>equal(evaluateOnBars(data,compiled,{},cache),evaluateOnBars(data,compiled));
   check();data.at(-1)!.close+=.13;data.at(-1)!.quoteVolume!+=30;check();data.push(bars(901)[900]);check();data[610].high+=.2;check();data.splice(800);check();
  });
+ it.each(['cbi2', 'state', 'bss', 'cda'])('%s: only closed bars survive edits, gaps and capacity growth', id => {
+  const compiled = compileFeatureFormula(BUILTIN_FEATURES.find(d => d.id === id)!.formula);
+  const cache = createFormulaEvaluationCache(), data = bars(130);
+  for (const n of [1, 2, 3, 8, 9, 32, 33, 64, 65, 128, 129]) {
+    const tail = data[n - 1], window = data.slice(0, n);
+    for (const q of [null, 0, 167 + n]) {
+      tail.close += 0.2;
+      tail.quoteVolume = q;
+      tail.takerBuyQuoteVolume = q === null ? null : q / 2;
+      equal(evaluateOnBars(window, compiled, {}, cache), evaluateOnBars(window, compiled));
+      cache.closedPrefix = n - 1;
+    }
+    cache.closedPrefix = n;
+  }
+ });
  it('handles in-place inputs, missing values, growing windows and changed scalar parameters',()=>{
   const p=parseFormula('a = median(C, h)\nb = rscale(C, h)\nc = wsum(C, 8, 12)\nd = retain(C, C, C, h, 4)\ne = highest(C, 17)\nf = lowest(C, 17)', new Set(['C','h'])),cache=createFormulaEvaluationCache();
   let C=Float64Array.from({length:80},(_,i)=>i%7?100+i/10:NaN),h=1;

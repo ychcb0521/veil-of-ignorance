@@ -12,7 +12,7 @@ import {
   type Impulse1115ClassificationRow,
 } from '@/lib/impulse1115Classification';
 import {DBL5_GUARD_VERSION,dbl5GuardVersion,type Dbl5Options} from '@/lib/dbl5m';
-import {dbl5AsOf,computeDbl5,dbl5Numeric,dbl5ConfigHash,dbl5Parameters,dbl5Step,DBL5_ID,DBL5_VERSION,DBL5_PROFILES,dbl5Defaults,dbl5ProfileForFeature,type Dbl5VariantTimeframe,DBL5_FIELDS,DBL5_RENDER_FIELDS,type Dbl5Config,type Dbl5Row,type Dbl5Checkpoint} from '@/lib/dbl5m';
+import {dbl5AsOf,Dbl5Engine,computeDbl5,dbl5Numeric,dbl5ConfigHash,dbl5Parameters,dbl5Step,DBL5_ID,DBL5_VERSION,DBL5_PROFILES,dbl5Defaults,dbl5ProfileForFeature,type Dbl5VariantTimeframe,DBL5_FIELDS,DBL5_RENDER_FIELDS,type Dbl5Config,type Dbl5Row,type Dbl5Checkpoint} from '@/lib/dbl5m';
 import {computeSbs5m,sbsHistoryBars,sbsNumeric,sbsConfigHash,sbsParameters,SBS5M_ID,SBS5M_VERSION,SBS5M_FIELDS,type SbsConfig,type SbsRow,type SbsCheckpoint} from '@/lib/sbs5m';
 import {computePrs6h,prsNumeric,prsParameters,PRS6H_ID,PRS6H_VERSION,PRS6H_FIELDS,type PrsConfig,type PrsRow,type PrsCheckpoint} from '@/lib/prs6h';
 import {readPersistedStateRaw} from '@/lib/persistedStateStorage';
@@ -1387,15 +1387,20 @@ function nativeAmountBar(bar:ResearchBar):ResearchBar{return {...bar,...(bar.ATI
 function barInputs(bars: readonly ResearchBar[], cache?: FormulaEvaluationCache) {
   const keys = ['T','C','O','H','L','Q','B','S','E','CB'] as const;
   const input = (cache?.buffers ?? {}) as Record<typeof keys[number], Float64Array>;
+  const stable = cache?.closedPrefix ?? 0;
   for (const key of keys) {
     const old = input[key];
     if (old?.length === bars.length) continue;
     if (old && old.byteOffset + bars.length * 8 <= old.buffer.byteLength) input[key] = new Float64Array(old.buffer, old.byteOffset, bars.length);
-    else { const capacity = cache && bars.length ? 2 ** Math.ceil(Math.log2(bars.length)) : bars.length; input[key] = new Float64Array(capacity).subarray(0, bars.length); }
+    else {
+      const capacity = cache && bars.length ? 2 ** Math.ceil(Math.log2(bars.length)) : bars.length;
+      input[key] = new Float64Array(capacity).subarray(0, bars.length);
+      if (old && stable) input[key].set(old.subarray(0, stable));
+    }
   }
   if (cache) cache.buffers = input;
   const finite = (v: number | null | undefined) => v != null && Number.isFinite(v) ? v : NaN;
-  for (let i = 0; i < bars.length; i++) {
+  for (let i = stable; i < bars.length; i++) {
     const b = bars[i], q = finite(b.quoteVolume), buy = finite(b.takerBuyQuoteVolume);
     input.T[i] = finite(b.openTime); input.C[i] = finite(b.close); input.O[i] = finite(b.open);
     input.H[i] = finite(b.high); input.L[i] = finite(b.low); input.Q[i] = q; input.B[i] = buy; input.S[i] = q - buy;
@@ -1422,7 +1427,7 @@ export function evaluateOnBars(bars: readonly ResearchBar[], compiled: CompiledF
   DBL5P_checkpoint?: Dbl5GuardPlusCheckpoint;
   DBL5C_checkpoint?: Impulse1115ClassificationCheckpoint;
   DBL5P_impulseBufferAtr?: number;
-} = {}, cache?: FormulaEvaluationCache, round?: ReturnType<typeof roundBarInputs>) {
+} = {}, cache?: FormulaEvaluationCache, round?: ReturnType<typeof roundBarInputs>, stream?: {engine?: Dbl5Engine}) {
   if (compiled.usesMbi || params.id === 'mbi') validateMbiParams(mbiNOf(params), mbiZ0Of(params));
   if(compiled.usesMbi2||featureUsesMbi2(params))validateMbi2Params(params,intervalMs(intervalOf(params))/60000);
   const input = cache || !round ? barInputs(bars,cache) : round(bars);
@@ -1500,6 +1505,19 @@ export function evaluateOnBars(bars: readonly ResearchBar[], compiled: CompiledF
       DBL5P_details=points.map(point=>point.plus);
       DBL5P_checkpoint=engine.checkpoint();
       DBL5_checkpoint=DBL5P_checkpoint.base;
+    } else if (stream && !checkpoint) {
+      // Sequential readers discard checkpoints. Match the constructor's identity checks
+      // while retaining the engine's own tick rule and full history across consecutive chunks.
+      const prior = stream.engine;
+      const next = new Dbl5Engine({...options, tickSize: prior?.tick_size ?? options.tickSize});
+      if (prior && (prior.config_hash !== next.config_hash || prior.config.timeframe !== next.config.timeframe ||
+          prior.symbol !== next.symbol || prior.market !== next.market || prior.data_source !== next.data_source ||
+          prior.data_version !== next.data_version || prior.initialization_id !== next.initialization_id ||
+          prior.initialization_start !== next.initialization_start || prior.tick_size !== next.tick_size)) {
+        throw Error('DBL-5 检查点身份、精度、版本或配置不一致');
+      }
+      const engine = stream.engine ??= next;
+      DBL5_details = prepared.flatMap(bar => engine.push(bar) ?? []);
     }else{
       const result=computeDbl5(prepared,{...options,checkpoint});
       DBL5_details=result.rows;
