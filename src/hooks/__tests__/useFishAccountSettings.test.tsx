@@ -33,7 +33,7 @@ import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick } from '@/lib/fish/downwar
 import { ensureCaptureExclusionsReady } from '../useFishAccountSettings';
 import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
 import { FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_MONITOR_V2_KEY, readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
-import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V7_KEY, FISH_INSTANT_POSITION_V6_KEY, INSTANT_SETTLED_MIRROR_V5, INSTANT_REPORT_FLAT_V4, INSTANT_POSITIVE_NET_V3, INSTANT_MIRROR_WIN_V2, readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
+import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V8_KEY, FISH_INSTANT_POSITION_V7_KEY, FISH_INSTANT_POSITION_V6_KEY, INSTANT_SETTLED_MIRROR_V5, INSTANT_REPORT_FLAT_V4, INSTANT_POSITIVE_NET_V3, INSTANT_MIRROR_WIN_V2, readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { useInstantPositionSettings } from '../useInstantPositionSettings';
 import { captureExclusionKey, readCaptureExclusions } from '@/lib/fish/captureExclusions';
 import { captureTemplateVersion, freezeFishCaptureTemplate, validateFishCaptureTemplate } from '@/lib/fish/captureTemplates';
@@ -82,7 +82,7 @@ it('keeps the fixed v1 position intact while syncing adaptive sizing, disabling 
   expect(cloud.rows.get('position-owner'+v1)?.value).toEqual(DEFAULT_INSTANT_POSITION);
   expect(readInstantPositionSettings('position-owner')).toEqual(fixed);
   await act(async () => restored.result.current.refresh());
-  expect(cloud.reads[cloud.reads.length - 1]).toEqual([FISH_INSTANT_POSITION_V7_KEY,FISH_INSTANT_POSITION_V6_KEY,FISH_INSTANT_POSITION_V5_KEY,FISH_INSTANT_POSITION_V4_KEY,FISH_INSTANT_POSITION_V3_KEY,v2,v1]);
+  expect(cloud.reads[cloud.reads.length - 1]).toEqual([FISH_INSTANT_POSITION_V8_KEY,FISH_INSTANT_POSITION_V7_KEY,FISH_INSTANT_POSITION_V6_KEY,FISH_INSTANT_POSITION_V5_KEY,FISH_INSTANT_POSITION_V4_KEY,FISH_INSTANT_POSITION_V3_KEY,v2,v1]);
   login('B');
   await expect(restored.result.current.save(adaptive)).rejects.toThrow('账号已切换');
   restored.unmount();
@@ -496,4 +496,30 @@ it('restores the A45 profile and V5 sizing ahead of edits from an older page',as
   await persistFishAccountPreference('a45',FISH_ACCOUNT_SETTINGS_KEY,{...value,lookbackHours:3});
   expect(readFishAccountSettings()?.lookbackHours).toBe(3);
   expect(cloud.rows.get('a45'+FISH_ACCOUNT_SETTINGS_KEY)?.value).toEqual(value);
+});
+
+it('switches paper sizing with the selected A template, keeping older keys and signals independent',async()=>{
+  const {a45X3CaptureFlow}=await import('@/lib/fish/captureFlowSettings');
+  const {FISH_ACCOUNT_X3_KEY}=await import('@/lib/fish/accountSettings');
+  const a={...value,flow:a45CaptureFlow}, triple={...value,flow:a45X3CaptureFlow};
+  const settings=(scale:number)=>({...DEFAULT_INSTANT_POSITION, leverage:20,marginPct:5*scale,
+    adaptiveMargin:{version:INSTANT_SETTLED_MIRROR_V5 as typeof INSTANT_SETTLED_MIRROR_V5,winPct:5.5*scale,lossPct:scale}});
+  await persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,a);
+  await persistFishAccountPreference('A',FISH_INSTANT_POSITION_V7_KEY,settings(1));
+  await persistFishAccountPreference('A',FISH_INSTANT_POSITION_V8_KEY,settings(3));
+  await persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,triple);
+  localStorage.clear();__resetSimStateSyncForTests();login('A');
+  await loadFishAccountPreferences('A');
+  const view=renderHook(()=>useInstantPositionSettings('A'));
+  for(const profile of [triple,a,triple]){
+    await act(async()=>{await persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,profile);});
+    expect(readFishAccountSettings()).toEqual(profile);
+    expect(view.result.current.settings).toEqual(settings(profile===a?1:3));
+    expect(readInstantPositionSettings('A',false)).toEqual(settings(1));
+    expect(readInstantPositionSettings('A',true)).toEqual(settings(3));
+    expect(cloud.rows.get('A'+FISH_ACCOUNT_X3_KEY)?.value).toEqual(profile);
+    expect(cloud.rows.get('A'+captureNextKeys[FISH_ACCOUNT_SETTINGS_KEY])?.value).toEqual(a);
+  }
+  await expect(view.result.current.save(settings(1))).rejects.toThrow();
+  view.unmount();
 });

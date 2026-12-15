@@ -1,7 +1,7 @@
 import { fishBase, type FishExchange } from './exchanges';
 import type { Candidate } from './captureAdmission';
 import type { FishReconstructionLoader } from './reconstruction';
-import { A45_VERSION, type CaptureFlowSettings } from './captureFlowSettings';
+import { isA45Version, type CaptureFlowSettings } from './captureFlowSettings';
 import { FLOW_BARS, FLOW_STEP, captureFlowReadings, flowPlan } from './turingFlow';
 import { FishError } from './shared';
 
@@ -56,7 +56,7 @@ export class CandidateHistory {
 
 export async function checkCaptureFlow(flow:CaptureFlowSettings, source:Candidate, at:number, otherCoins:number,
   load:FishReconstructionLoader, signal:AbortSignal) {
-  if (flow.version!==A45_VERSION && flow.crowd && otherCoins>=flow.coins)
+  if (!isA45Version(flow.version) && flow.crowd && otherCoins>=flow.coins)
     return `市场拥挤度 · 前 ${flow.minutes} 分钟其他候选 ${otherCoins} 币 ≥ ${flow.coins}`;
   if (!flow.cba && !flow.ctba) return;
   const cut=Math.floor(at/FLOW_STEP)*FLOW_STEP;
@@ -66,7 +66,7 @@ export async function checkCaptureFlow(flow:CaptureFlowSettings, source:Candidat
     const bars=await load(row,cut-FLOW_BARS*FLOW_STEP,cut,flowPlan(),signal);
     if (signal.aborted) throw new DOMException('捕捞已取消','AbortError');
     const r=captureFlowReadings(bars,cut,flow.cba ? flow.mode : undefined,flow.ctba);
-    if (flow.version===A45_VERSION && r?.short?.weak) return 'CBA 短周期衰减 · 6 根偏弱';
+    if (isA45Version(flow.version) && r?.short?.weak) return 'CBA 短周期衰减 · 6 根偏弱';
     if (r?.reject) return flow.mode==='protect' ? 'CBA 多周期衰减 · 12 根及短窗或长窗偏弱' : 'CBA 短周期衰减 · 6 根偏弱';
     if (r?.trend?.weak) return 'CTBA 偏弱 · 5 分钟原值 ≤ avg₂';
   } catch (error) {

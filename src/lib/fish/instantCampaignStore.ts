@@ -1,3 +1,4 @@
+import { A45_X3_VERSION, type A45Version } from './captureFlowSettings';
 import { reportFlatCause } from './instantReportFlat';
 import { readInstantPositionProgress } from './instantPositionProgress';
 import type { QualityMirrorFill } from './qualityMirror';
@@ -309,9 +310,10 @@ export async function linkedReportFlat(owner:string, followId:string, signalAt:n
 }
 
 // Resolve both queue generations before reading checkpoints. Never let a future settlement supply a prior net.
-export async function readPaperMarginOutcome(owner: string, before: number, includeMirrors: boolean, a45Only=false) {
+export async function readPaperMarginOutcome(owner: string, before: number, includeMirrors: boolean, a45Only?:A45Version) {
   const rows = await projectInstantJobs(owner, (job, prefix) => {
-    if (a45Only && !(job.snapshot ?? job.input).instantPosition?.marginDecision?.a45) return;
+    const version = (job.snapshot ?? job.input).instantPosition?.marginDecision?.a45?.version;
+    if (a45Only ? version !== a45Only : version === A45_X3_VERSION) return;
     const sale = job.snapshot ?? ('sell' in job.input ? job.input : undefined);
     const {id, recordId, buyAt, source} = job.input;
     const close = sale && sale.sell.at < before && sale.sell.at > buyAt ? sale.sell.at : undefined;

@@ -1,31 +1,42 @@
-import { A45_MARGIN_VERSION, A45_VERSION, type A45Admission } from './captureFlowSettings';
+import { A45_MARGIN_VERSION, A45_VERSION, A45_X3_MARGIN_VERSION, A45_X3_VERSION, type A45Admission } from './captureFlowSettings';
 import type { InstantPositionSettings } from './instantPositionSettings';
 import type { InstantCostFill, InstantCostModel, InstantFundingRecord } from './instantCosts';
 import { instantCosts } from './instantCosts';
 
 export interface A45Budget extends A45Admission {
-  sizing: typeof A45_MARGIN_VERSION;
+  sizing: typeof A45_MARGIN_VERSION | typeof A45_X3_MARGIN_VERSION;
   peak: number;
   equity: number;
 }
 
+// The budget is selected by the frozen admission, never by the current profile.
+const original = {sizing:A45_MARGIN_VERSION, base:5, win:5.5, loss:1, reducedWin:.55, reducedLoss:.10} as const;
+const triple = {sizing:A45_X3_MARGIN_VERSION, base:15, win:16.5, loss:3, reducedWin:1.65, reducedLoss:.30} as const;
+export function a45Tiers(version:A45Admission['version']) {
+  if (version === A45_X3_VERSION) return triple;
+  if (version === A45_VERSION) return original;
+  throw Error('方案 A 的首仓版本无法识别');
+}
+
 export function a45Percent(ordinary: number, evidence: A45Budget, available: number) {
   const { peak, equity, otherCoins, supplemental, signalAt } = evidence;
-  if (evidence.version!==A45_VERSION || evidence.sizing!==A45_MARGIN_VERSION ||
+  const tiers = a45Tiers(evidence.version);
+  if (evidence.sizing!==tiers.sizing || ![tiers.base,tiers.win,tiers.loss].some(pct=>pct===ordinary) ||
       !Number.isSafeInteger(signalAt) || signalAt<=0 || !Number.isSafeInteger(otherCoins) || otherCoins<0 ||
       typeof supplemental!=='boolean' || (supplemental && otherCoins<3) ||
       !Number.isFinite(peak) || !(peak>=equity && equity>0) || available!==equity)
     throw Error('方案 A 的首仓或回撤凭证无效');
   const reduced=equity<=peak*.8;
-  const pct=reduced && ordinary===5.5 ? .55 : reduced && ordinary===1 ? .10 : ordinary;
+  const pct=reduced && ordinary===tiers.win ? tiers.reducedWin : reduced && ordinary===tiers.loss ? tiers.reducedLoss : ordinary;
   return supplemental ? pct/2 : pct;
 }
 
-export function assertA45Settings(p:InstantPositionSettings) {
+export function assertA45Settings(p:InstantPositionSettings, version:A45Admission['version'] = p.marginDecision?.a45?.version ?? A45_VERSION) {
+  const tiers = a45Tiers(version);
   const m=p.adaptiveMargin;
-  if (p.balanceObservedAt || m?.version!=='instant-settled-mirror-v5' || m.winPct!==5.5 ||
-      m.lossPct!==1 || (p.marginDecision?.basePct ?? p.marginPct)!==5 || p.leverage!==20)
-    throw Error('方案 A 需要独立模拟账本和 20 倍 V5 仓位（5% / 5.5% / 1%）');
+  if (p.balanceObservedAt || m?.version!=='instant-settled-mirror-v5' || m.winPct!==tiers.win ||
+      m.lossPct!==tiers.loss || (p.marginDecision?.basePct ?? p.marginPct)!==tiers.base || p.leverage!==20)
+    throw Error(`方案 A 需要独立模拟账本和 20 倍 V5 仓位（${tiers.base}% / ${tiers.win}% / ${tiers.loss}%）`);
 }
 
 // Use only complete minute closes and actual fill prices. Funding at a boundary

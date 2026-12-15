@@ -1,11 +1,13 @@
-import { A45_VERSION, a45CaptureFlow, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
+import { useRef } from 'react';
+import { a45Tiers } from '@/lib/fish/instantA45';
+import { isA45Version, a45CaptureFlow, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
 import { FishNumberField } from './FishScanSettingsFields';
 
 const a45Hint = '前 45 分钟内已收到的其他不同候选币 ≥ 3 个，才可半额入场。不含本币和同刻信号，其他排除条件仍生效。';
 
 /** 只展示首仓规则，不向普通指标排除列表追加否决项。 */
 export function CapturePreEntryChecks({value}: {value: CaptureFlowSettings}) {
-  const fixed = value.version === A45_VERSION;
+  const fixed = isA45Version(value.version);
   const checks = [
     ['短窗 CBA', '6 根偏弱', fixed || (value.cba && value.mode === 'h6')],
     ['联合 CBA', '12 根偏弱，且（6 根或 18 根偏弱）', fixed || (value.cba && value.mode === 'protect')],
@@ -32,6 +34,8 @@ export function CapturePreEntryChecks({value}: {value: CaptureFlowSettings}) {
 export function CaptureFlowFields({value=initialCaptureFlow, onChange, locked, checksVisible}: {
   value?: CaptureFlowSettings; onChange: (next:CaptureFlowSettings)=>void; locked?:boolean; checksVisible?:boolean;
 }) {
+  const lastEnabled = useRef(a45CaptureFlow);
+  const tiers = isA45Version(value.version) ? a45Tiers(value.version) : undefined;
   const toggle = (key:'cba'|'ctba'|'crowd', label:string) =>
     <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
       <input type="checkbox" className="accent-primary" checked={value[key]}
@@ -39,14 +43,17 @@ export function CaptureFlowFields({value=initialCaptureFlow, onChange, locked, c
     </label>;
   return <fieldset disabled={locked} className="min-w-0 space-y-3 text-xs">
     <label className="inline-flex items-center gap-2 font-medium">
-      <input type="checkbox" className="accent-primary" checked={value.version===A45_VERSION}
-        onChange={e=>onChange({...e.target.checked ? a45CaptureFlow : initialCaptureFlow})}/>
+      <input type="checkbox" className="accent-primary" checked={!!tiers}
+        onChange={e=>{
+          if (!e.target.checked) lastEnabled.current=value;
+          onChange({...e.target.checked ? lastEnabled.current : initialCaptureFlow});
+        }}/>
       方案 A · 45 分钟补充首仓
     </label>
-    {value.version===A45_VERSION ? <div className="space-y-1 rounded-md bg-muted/50 p-3 leading-relaxed">
+    {tiers ? <div className="space-y-1 rounded-md bg-muted/50 p-3 leading-relaxed">
       {!checksVisible && <p>方案 A 仅用于模拟盘。短窗 CBA、联合 CBA、CTBA 任一项命中时，{a45Hint}</p>}
-      <p>正常首仓按 V5 取档。模拟权益回撤达到 20% 时，高低档降为 0.55% 和 0.10%，补充首仓再减半。恢复后回到原档。</p>
-      <p className="text-muted-foreground">需要单仓、20 倍、V5 基础 5%、高档 5.5%、低档 1%。</p>
+      <p>正常首仓按 V5 取档。模拟权益回撤达到 20% 时，高低档降为 {tiers.reducedWin}% 和 {tiers.reducedLoss.toFixed(2)}%，补充首仓再减半。恢复后回到原档。</p>
+      <p className="text-muted-foreground">需要单仓、20 倍、V5 基础 {tiers.base}%、高档 {tiers.win}%、低档 {tiers.loss}%。</p>
     </div> : <>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       {toggle('cba','CBA 衰减否决')}

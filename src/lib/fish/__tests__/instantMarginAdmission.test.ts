@@ -1,4 +1,4 @@
-import { A45_VERSION } from '../captureFlowSettings';
+import { A45_VERSION, A45_X3_VERSION } from '../captureFlowSettings';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createInstantBalanceCalibration, freezeCalibratedLivePositionBudget } from '../instantBalanceCalibration';
 import { freezeAdmissionMargin } from '../instantMarginAdmission';
@@ -373,4 +373,27 @@ it('compounds only the selected paper history and carries minute peak through a 
   expect(next.marginPct).toBe(.05);
   expect(next.marginDecision?.a45?.peak).toBe(1000);
   expect(sizeInstantEntry(next).notional).toBeCloseTo(next.availableUsdt*.01,8);
+});
+
+it('isolates the original and 15% paper equity, peaks, outcomes and admission retries',async()=>{
+  const a={...budget,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_SETTLED_MIRROR_V5 as typeof INSTANT_SETTLED_MIRROR_V5}};
+  const x3={...a,marginPct:15,adaptiveMargin:{...a.adaptiveMargin,winPct:16.5,lossPct:3}};
+  const old={version:A45_VERSION,signalAt:before-1800000,otherCoins:3,supplemental:false} as const;
+  const next={...old,version:A45_X3_VERSION} as const;
+  const p=await freezeAdmissionMargin('u',a,before-1200000,old);
+  Object.assign(paper('old',before-6000,100.05),{instantPosition:p,a45Peak:1200});
+  const first=await freezeAdmissionMargin('u',x3,before-5000,next);
+  expect(first.marginPct).toBe(15);
+  expect(first.marginDecision?.a45?.peak).toBe(x3.availableUsdt);
+  expect(await freezeAdmissionMargin('u',first,before,next)).toBe(first);
+  await expect(freezeAdmissionMargin('u',first,before,old)).rejects.toThrow();
+  await expect(freezeAdmissionMargin('u',p,before,next)).rejects.toThrow();
+  Object.assign(paper('x3',before-2000,110),{instantPosition:first,a45Peak:900});
+  const oldAgain=await freezeAdmissionMargin('u',a,before,old);
+  const newAgain=await freezeAdmissionMargin('u',x3,before,next);
+  expect(oldAgain.marginDecision?.a45?.peak).toBe(1200);
+  expect(oldAgain.marginPct).toBe(.1);
+  expect(newAgain.marginDecision?.a45?.peak).toBe(900);
+  expect(newAgain.availableUsdt).toBeGreaterThan(x3.availableUsdt);
+  expect(newAgain.marginPct).toBe(3);
 });

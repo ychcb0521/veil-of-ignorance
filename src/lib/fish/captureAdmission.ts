@@ -1,4 +1,4 @@
-import { A45_VERSION, type A45Admission, activeCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
+import { isA45Version, type A45Admission, activeCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
 import { CandidateHistory, checkCaptureFlow } from './captureFlowCheck';
 import { captureSymbolAllowed } from './captureBlacklist';
 import { captureExclusionKey, validateCaptureExclusions, type CaptureExclusions } from './captureExclusions';
@@ -11,7 +11,7 @@ export type Candidate = FishPlace & { base: string };
 export type Accepted = true | A45Admission;
 export type CandidateAdmissions = Record<string, Accepted | string | {error:string}>;
 export const admitted = (v?:CandidateAdmissions[string]): v is Accepted =>
-  v===true || (!!v && typeof v==='object' && 'version' in v && v.version===A45_VERSION);
+  v===true || (!!v && typeof v==='object' && 'version' in v && isA45Version(v.version));
 export interface CaptureAdmissionOptions {
   flow?: CaptureFlowSettings;
   candidateHistory?: CandidateHistory;
@@ -48,8 +48,8 @@ export function captureAdmission(options: CaptureAdmissionOptions, load: FishRec
     }, at, window);
     if (!reason && flow) {
       reason = await checkCaptureFlow(flow,source,signalTime,otherCoins,load,cancel);
-      if (flow.version===A45_VERSION && (!reason || otherCoins>=flow.coins)) {
-        const stamp:A45Admission = {version:A45_VERSION,signalAt:signalTime,otherCoins,supplemental:!!reason};
+      if (isA45Version(flow.version) && (!reason || otherCoins>=flow.coins)) {
+        const stamp:A45Admission = {version:flow.version,signalAt:signalTime,otherCoins,supplemental:!!reason};
         if (checkpointKey) checkpoint!.set(checkpointKey,stamp);
         return stamp;
       }

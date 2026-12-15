@@ -1,3 +1,5 @@
+import { FISH_ACCOUNT_X3_KEY, readFishAccountSettings } from './accountSettings';
+import { A45_X3_VERSION } from './captureFlowSettings';
 import { a45Percent, assertA45Settings, type A45Budget } from './instantA45';
 import type { ReportFlatCause } from './instantReportFlat';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
@@ -13,7 +15,9 @@ export const FISH_INSTANT_POSITION_V4_KEY = 'fish-instant-position.v4';
 export const FISH_INSTANT_POSITION_V5_KEY = 'fish-instant-position.v5';
 export const FISH_INSTANT_POSITION_V6_KEY = 'fish-instant-position.v6';
 export const FISH_INSTANT_POSITION_V7_KEY = 'fish-instant-position.v7';
-export const positionPreferenceKeys = [FISH_INSTANT_POSITION_V7_KEY, FISH_INSTANT_POSITION_V6_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_KEY] as const;
+// Only the 15% paper admission may read this key. Other signals keep their own budget.
+export const FISH_INSTANT_POSITION_V8_KEY = 'fish-instant-position.v8';
+export const positionPreferenceKeys = [FISH_INSTANT_POSITION_V8_KEY, FISH_INSTANT_POSITION_V7_KEY, FISH_INSTANT_POSITION_V6_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_KEY] as const;
 export const INSTANT_PRIOR_NET_V1 = 'instant-prior-net-v1';
 export const INSTANT_MIRROR_WIN_V2 = 'instant-mirror-win-v2';
 export const INSTANT_POSITIVE_NET_V3 = 'instant-positive-net-v3';
@@ -137,9 +141,14 @@ export function sizeInstantEntry(settings: InstantPositionSettings) {
   return { marginUsdt, notional, leverage };
 }
 
-function storedPosition(owner: string, keyOnly = false) {
+function storedPosition(owner: string, keyOnly = false, x3?: boolean) {
   const prefix = getUserPrefix(owner);
+  if (x3 ?? (readFishAccountSettings(prefix + FISH_ACCOUNT_X3_KEY)?.flow?.version === A45_X3_VERSION)) {
+    const key = FISH_INSTANT_POSITION_V8_KEY;
+    return { key, raw: readPersistedStateRaw(prefix + key) };
+  }
   for (const key of positionPreferenceKeys) {
+    if (key === FISH_INSTANT_POSITION_V8_KEY) continue;
     if (keyOnly && key === FISH_INSTANT_POSITION_KEY) break;
     const raw = readPersistedStateRaw(prefix + key);
     if (raw !== null) return { key, raw };
@@ -169,6 +178,8 @@ export function instantPositionRaw(owner: string) {
   return storedPosition(owner).raw;
 }
 
-export function readInstantPositionSettings(owner: string): InstantPositionSettings | undefined {
-  return parseInstantPositionPreference(instantPositionRaw(owner));
+export function readInstantPositionSettings(owner: string, x3?: boolean): InstantPositionSettings | undefined {
+  const {key,raw} = storedPosition(owner, false, x3);
+  if (key === FISH_INSTANT_POSITION_V8_KEY && raw===null) return;
+  return parseInstantPositionPreference(raw);
 }

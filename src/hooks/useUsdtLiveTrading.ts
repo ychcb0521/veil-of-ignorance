@@ -196,7 +196,7 @@ export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follo
       // The old archive cursor can skip a previous close. Recheck the normal 24-hour window on first opt-in.
       let refreshMargin = false;
       if (!checkedMarginHistory && follow.startedAt) {
-        try { refreshMargin = !!readInstantPositionSettings(owner)?.adaptiveMargin; }
+        try { refreshMargin = !!readInstantPositionSettings(owner, false)?.adaptiveMargin; }
         catch { /* A bad sizing preference must never interrupt the ordinary fill stream. */ }
       }
       const marginStart = Math.max(1, (exchangeTime ?? Date.now()) - recentHistory - retryOverlap);

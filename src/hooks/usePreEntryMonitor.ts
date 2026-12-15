@@ -10,6 +10,7 @@ import { accountCaptureAllows } from '@/lib/fish/captureBlacklist';
 import {rememberLiveOnly} from '@/lib/fish/instantLiveOnly';
 import {instantPositionInput} from '@/lib/fish/instantCampaign';
 import { PaperSeatReleaseUnconfirmed, reserveInstantAdmission } from '@/lib/fish/instantAdmission';
+import { A45_X3_VERSION } from '@/lib/fish/captureFlowSettings';
 import { readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { freezeAdmissionMargin } from '@/lib/fish/instantMarginAdmission';
 import { freezeCalibratedLivePositionBudget } from '@/lib/fish/instantBalanceCalibration';
@@ -460,7 +461,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
       if (!live()) return;
       let instantPosition = round.instantPosition;
       if (round.instantTrading && owner && record.status === 'matched' && !matchCheckpoint) {
-        try { instantPosition ??= readInstantPositionSettings(owner); } catch { /* Invalid settings cannot size a new trade. */ }
+        try { instantPosition ??= readInstantPositionSettings(owner, record.sample.source.a45?.version === A45_X3_VERSION); } catch { /* Invalid settings cannot size a new trade. */ }
         if (!instantPosition) record = { ...record, status: 'unmatched', matchedAt: undefined, detail: '入选时仓位设置不可用，本次未开仓' };
       }
       const previous = automatic ? current.current.records.find(r => r.id === record.id) : undefined;
@@ -574,7 +575,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
             let completed: PreEntryRound = { ...frozen,
               state: 'complete', updatedAt: Math.max(existing.updatedAt, record.updatedAt) };
             if (pendingAdmission && owner && completed.instantTrading) {
-              const position = completed.instantPosition ?? readInstantPositionSettings(owner);
+              const position = completed.instantPosition ?? readInstantPositionSettings(owner, record.sample.source.a45?.version === A45_X3_VERSION);
               if (!position) throw Error('仓位设置不可用，等待恢复后核对入选');
               let instantPosition = completed.liveCapturedAt && !record.sample.source.a45
                 ? freezeCalibratedLivePositionBudget(owner, position) : position;

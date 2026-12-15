@@ -2,16 +2,22 @@ export const CAPTURE_FLOW_VERSION = 'capture-flow-5m-v1' as const;
 
 export const A45_VERSION = 'capture-a45-dual-ctba-v1' as const;
 export const A45_MARGIN_VERSION = 'instant-a45-v5-drawdown-v1' as const;
+export const A45_X3_VERSION = 'capture-a45-dual-ctba-x3-v2' as const;
+export const A45_X3_MARGIN_VERSION = 'instant-a45-v5-drawdown-x3-v2' as const;
+export type A45Version = typeof A45_VERSION | typeof A45_X3_VERSION;
+export function isA45Version(version: unknown): version is A45Version {
+  return version === A45_VERSION || version === A45_X3_VERSION;
+}
 export interface A45Admission {
-  version: typeof A45_VERSION;
+  version: A45Version;
   signalAt: number;
   otherCoins: number;
   supplemental: boolean;
 }
 
 export interface CaptureFlowSettings {
-  version: typeof CAPTURE_FLOW_VERSION | typeof A45_VERSION;
-  sizing?: typeof A45_MARGIN_VERSION;
+  version: typeof CAPTURE_FLOW_VERSION | A45Version;
+  sizing?: typeof A45_MARGIN_VERSION | typeof A45_X3_MARGIN_VERSION;
   cba: boolean;
   mode: 'protect' | 'h6';
   ctba: boolean;
@@ -29,10 +35,14 @@ export const initialCaptureFlow: Readonly<CaptureFlowSettings> = Object.freeze({
 export const a45CaptureFlow: Readonly<CaptureFlowSettings> = Object.freeze({
   version:A45_VERSION, sizing:A45_MARGIN_VERSION, cba:true, mode:'protect', ctba:true, crowd:true, minutes:45, coins:3,
 });
+export const a45X3CaptureFlow: Readonly<CaptureFlowSettings> = Object.freeze({
+  ...a45CaptureFlow, version:A45_X3_VERSION, sizing:A45_X3_MARGIN_VERSION,
+});
 export function validateCaptureFlow(v: CaptureFlowSettings) {
-  if (v?.version === A45_VERSION) {
-    if (Object.keys(v).length !== Object.keys(a45CaptureFlow).length ||
-        Object.entries(a45CaptureFlow).some(([k,value]) => v[k as keyof CaptureFlowSettings] !== value))
+  if (isA45Version(v?.version)) {
+    const expected = v.version === A45_X3_VERSION ? a45X3CaptureFlow : a45CaptureFlow;
+    if (Object.keys(v).length !== Object.keys(expected).length ||
+        Object.entries(expected).some(([k,value]) => v[k as keyof CaptureFlowSettings] !== value))
       throw Error('方案 A 的首仓条件或仓位版本不匹配');
     return v;
   }
