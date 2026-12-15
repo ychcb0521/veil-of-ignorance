@@ -122,3 +122,21 @@ it('saves and reloads independent thresholds in FishPanel and starts the edited 
     expect(start.mock.calls[0][0].algorithms[0].feature.formula).toBe(card.frozen.definition.formula);
   } finally {push.mockRestore();queue.mockRestore();localStorage.clear();sessionStorage.clear();}
 },30000);
+
+it('switches D trigger modes explicitly and keeps every configured threshold on reload',()=>{
+  const old={...card,frozen:freezeCaptureDefinition(definition)};
+  const view=render(panel(old));
+  fireEvent.click(screen.getByRole('button',{name:'逐根复查'}));
+  const read=():FishCard=>JSON.parse(JSON.stringify(change.mock.calls.at(-1)![0]));
+  const next=read();
+  view.rerender(panel(next));
+  expect(screen.getByRole('button',{name:'逐根复查'})).toHaveAttribute('aria-pressed','true');
+  expect(next.frozen!.definition.formula).toContain('SCORE > 81 and Y >= 63 and VR >= 0.78');
+  expect(next.frozen!.definition.formula).not.toContain('prev(SCORE');
+  fireEvent.change(screen.getByLabelText('收益D 逐根阈值'),{target:{value:'82'}});
+  view.rerender(panel(read()));
+  fireEvent.click(screen.getByRole('button',{name:'仅新突破'}));
+  expect(read().frozen!.definition.formula).toContain('SCORE > 82 and prev(SCORE, 1) <= 82 and Y >= 63 and VR >= 0.78');
+  expect(old.frozen.definition.formula).toContain('prev(SCORE, 1) <= 81');
+  view.unmount();
+});

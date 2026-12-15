@@ -1,3 +1,4 @@
+import { isTrendDBarSignal } from './fish/trendD';
 import { roundBarInputs } from '@/lib/deepDig/features';
 import { WickProgress } from './fish/wickProgress';
 import { LiveAdditionVetoCache } from './fish/liveAdditionVeto';
@@ -124,7 +125,7 @@ function approvedSignal(signal:TradeSignal, decision?:CandidateAdmissions[string
   return clean;
 }
 function admissionId(key:string, flow:CaptureFlowSettings|undefined, source?:TradeSignal) {
-  return flow && source ? key+'@'+source.timeMs : key;
+  return source && (flow || isTrendDBarSignal(source)) ? key+'@'+source.timeMs : key;
 }
 export interface FishCombinationRound { flow?: CaptureFlowSettings; admissions?: CandidateAdmissions; exclusionKey?: string; lookbackHours?:number; plans: FishProgram[]; results: Map<string, Map<number, FishMemberResult>>; anchorMs: number; complete: boolean; memberHits: number[] }
 /** Definition changes must not reuse readings from an older formula. */
@@ -277,7 +278,7 @@ export class FishScanner {
       if (signal.aborted || !round.admissions) return;
       const key = admissionId(candidateKey(source),round.flow,source);
       if (round.admissions[key] !== undefined) continue;
-      const reason = await admission.check(candidateFromSignal(source),round.anchorMs,signal,undefined,source.timeMs);
+      const reason = await admission.check(candidateFromSignal(source),round.anchorMs,signal,undefined,source.timeMs,isTrendDBarSignal(source));
       if (signal.aborted) return;
       round.admissions[key] = reason ?? true;
       if (reason !== '币种黑名单') round.exclusionKey = admission.key;
@@ -828,10 +829,10 @@ export class FishScanner {
         }
         if (reason || checking.has(id)) return;
         const source = candidateFromSignal(signal);
-        const task = admission.check(source,anchorMs,options.signal,undefined,signal.timeMs).then(reason => {
+        const task = admission.check(source,anchorMs,options.signal,undefined,signal.timeMs,isTrendDBarSignal(signal)).then(reason => {
           if (options.signal.aborted) return;
           admissions[id] = reason ?? true;
-          if (admission.flow && combined(members).signal?.timeMs !== signal.timeMs) return;
+          if ((admission.flow || isTrendDBarSignal(signal)) && combined(members).signal?.timeMs !== signal.timeMs) return;
           if (typeof reason==='string' && combined(members).signal) exclusions.set(key,{symbol:source.symbol,exchange:source.exchange as FishExchange,reason});
           else if (currentMode() === mode) {
             const next=combined(members).signal;
@@ -942,7 +943,7 @@ export class FishScanner {
       cached.list = async s => captureMarketOrder(await binance.list(s),this.filteredBinanceMarkets);
       market.adapters.set('binance',cached);
     }
-    if (activeCaptureFlow(run.flow) || run.exclusions?.length || run.loadExclusions || run.allowHit || run.blockedBases?.length) {
+    if (activeCaptureFlow(run.flow) || run.exclusions?.length || run.loadExclusions || run.heldSymbol || run.allowHit || run.blockedBases?.length) {
       let checks: Map<string,Accepted | string> | undefined;
       if (run.checkpoint && !run.loadExclusions) {
         checks = checkpointAdmissions.get(run.checkpoint) ?? new Map();
@@ -1104,7 +1105,7 @@ export class FishScanner {
                 const rejectCandidate = async (hit: TradeSignal, bars?: ResearchBar[]) => {
                   if (!admission || !admissions) return false;
                   const reason = await admission.check({...place, base:market.base}, node, local.signal,
-                    bars ? {bars, step:plan.step, cut, count:plan.N} : undefined, hit.timeMs);
+                    bars ? {bars, step:plan.step, cut, count:plan.N} : undefined, hit.timeMs, isTrendDBarSignal(hit));
                   if (local.signal.aborted) return true;
                   admissions[admissionId(memberKey,admission.flow,hit)] = reason ?? true;
                   if (typeof reason!=='string') {

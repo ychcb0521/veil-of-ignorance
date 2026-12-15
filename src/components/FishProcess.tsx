@@ -1,3 +1,4 @@
+import { isTrendDBarReading } from '@/lib/fish/trendD';
 import { captureLimitText, rangeLabel } from '@/lib/fish/thresholdRange';
 /**
  * 「捕捞过程」：点开一条鱼，看它凭什么被击中、这一轮其它币为什么没进来。
@@ -60,8 +61,10 @@ function HitEvidence({ fish, signalTime }: { fish: FishSnapshot; signalTime?: nu
   if ((fish as { outcome?: string }).outcome === 'unknown') return <p className="text-muted-foreground">这一算法在截止时满足（{captureLimitText(dir,thr,fish.range)}），但从可用区间开头起就一直满足，找不到这一轮的起点。</p>;
   return <div className="space-y-1">
     <ol className="list-decimal space-y-0.5 pl-4">
+      {isTrendDBarReading(fish) ? <li>逐根复查按这根 5 分钟线的收盘时间判定，上一根达标时也可再次入选。</li> : <>
       <li>越线：{start != null ? <>前一根（{t(start - step)}）读数 <b>{num(fish.previousAverage * scale)}</b>，{fish.stateHold?'尚未同时满足当前门槛与持续时间条件':fish.range?'在区间外':`还${dir === '>' ? '不到' : '不低于'}门槛`}；{t(start)} 这一根读数 <b>{num(fish.startAverage * scale)}</b>，{fish.stateHold?'开始同时满足两项条件':<>{fish.range?'进入区间':'越过门槛'} {captureLimitText(dir,thr,fish.range)}</>}。</> : '—'}</li>
       <li>保持：{bars != null ? <>此后连续 {bars} 根（约 {((bars * step) / 3600000).toFixed(1)} 小时）一直满足，这一轮里{dir === '>' ? '最低' : '最高'} {num((fish.runExtreme ?? NaN) * scale)}，没有回落到门槛另一侧。</> : '—'}</li>
+      </>}
       <li>截止：{t(fish.cutoffMs)} 读数 <b>{num(fish.average * scale)}</b>{Number.isFinite(margin) && <>，比门槛{dir === '>' ? '高' : '低'} {num(margin)}</>}。</li>
       {fish.stateHold&&<li>持续核验：{t(fish.stateHold.fromMs)} 至截止，S 连续高于 <b>{num(fish.stateHold.threshold)}</b> 已覆盖 <b>{num(fish.stateHold.verifiedHours)} 小时</b>，期间最低 <b>{num(fish.stateHold.minimum)}</b>；要求至少 {num(fish.stateHold.requiredHours)} 小时。</li>}
       {!!fish.constraints?.length && <li>附加约束：{fish.constraints.map((c, i) => `${c}（起点 ${fish.startConstraints?.[i] ? '满足' : '—'} / 截止 ${fish.cutoffConstraints?.[i] ? '满足' : '—'}）`).join('；')}</li>}
@@ -73,7 +76,7 @@ function HitEvidence({ fish, signalTime }: { fish: FishSnapshot; signalTime?: nu
 /** 本轮为什么只进来这几个：其余币卡在哪一步、本币排第几、本币此前越线次数。 */
 function NoiseEvidence({ fish, round, identity, label }: { fish: FishSnapshot; round: FishRoundSummary | null; identity: string; label?: string }) {
   const scale = fish.scale ?? 1;
-  const crossings = fish.crossings;
+  const crossings = isTrendDBarReading(fish) ? undefined : fish.crossings;
   return <div className="space-y-1">
     {round ? <>
       <p>{label ?? '本轮'}共判定 <b>{round.total}</b> 个币，只有 <b>{round.counts.hit ?? 0}</b> 个命中（{pct(round.counts.hit ?? 0, round.total)}）{round.partial && '（这一轮中途取消，只覆盖了一部分币）'}。其余：</p>
@@ -82,7 +85,8 @@ function NoiseEvidence({ fish, round, identity, label }: { fish: FishSnapshot; r
       {round.ranks[identity] != null && <p>本币截止读数在 {round.valid} 个可读的币里排第 <b>{round.ranks[identity]}</b>（前 {pct(round.ranks[identity], round.valid)}）。</p>}
       {!!round.top.length && Number.isFinite(round.threshold) && <details><summary className="cursor-pointer text-muted-foreground">本轮读数最靠前的 {round.top.length} 个币</summary>
         <table className="mt-1 w-full text-left font-mono text-[10px] tabular-nums"><tbody>{round.top.map(r => <tr key={fishRoundIdentity(r)} className={fishRoundIdentity(r) === identity ? 'text-primary' : ''}><td className="pr-2">{r.symbol}{r.exchange && r.exchange !== 'binance' ? ` · ${r.exchange}` : ''}</td><td className="pr-2">{num(r.reading * scale)}</td><td className="font-sans">{OUTCOME[r.outcome] ?? r.outcome}</td></tr>)}</tbody></table>
-        <p className="mt-1 text-muted-foreground">读数更靠前却没进来的币，多半是「早已在门槛之上、找不到起点」——它们不是这一轮刚越线的。</p>
+        {isTrendDBarReading(fish) ? <p className="mt-1 text-muted-foreground">读数达标后还要通过本轮排除检查。</p> :
+        <p className="mt-1 text-muted-foreground">读数更靠前却没进来的币，多半是「早已在门槛之上、找不到起点」——它们不是这一轮刚越线的。</p>}
       </details>}
     </> : <p className="text-muted-foreground">没有找到这一轮的记录（本机只保存最近 40 轮；更早的捕捞或换了浏览器时看不到）。</p>}
     {crossings != null && <p>本币在可用区间里越线 {crossings} 次：{crossings <= 1 ? '只有这一次，不是在门槛附近来回穿越。' : `此前还越线过 ${crossings - 1} 次又回落，记的是最近、并且一直保持到截止的这一次。`}</p>}
@@ -103,7 +107,7 @@ export function FishProcessDetail({ signal, hideTitle = false }: { signal: Trade
     {old && <p className="text-muted-foreground">这条是较早捕到的，当时没有记下过程数据；下面只列快照里有的读数。重新捕捞后会有完整过程。</p>}
     {!multi ? <>
       <section className="space-y-1.5 border-t border-border/50 pt-3 first:border-t-0 first:pt-0"><h4 className="text-xs font-medium">凭什么击中</h4>
-        <p className="text-muted-foreground">规则：{fishSourceLabel({ ...fish, featureShort: fish.featureShort ?? 'CBI-2' })} 的「{fishMetricLabel(fish)}」{captureLimitText(fish.direction??'>',fish.threshold,fish.range)}{fish.unit ? ` ${fish.unit}` : ''}；截止时满足，并且是在可用区间里刚越线、一直保持到截止的这一轮。</p>
+        <p className="text-muted-foreground">规则：{fishSourceLabel({ ...fish, featureShort: fish.featureShort ?? 'CBI-2' })} 的「{fishMetricLabel(fish)}」{captureLimitText(fish.direction??'>',fish.threshold,fish.range)}{fish.unit ? ` ${fish.unit}` : ''}{isTrendDBarReading(fish) ? '。每根收盘重新判定，已持仓跳过。' : '；截止时满足，并且是在可用区间里刚越线、一直保持到截止的这一轮。'}</p>
         <HitEvidence fish={fish} signalTime={signal.timeMs} />
       </section>
       <section className="space-y-1.5 border-t border-border/50 pt-3 first:border-t-0 first:pt-0"><h4 className="text-xs font-medium">为什么避开了其他噪音</h4><NoiseEvidence fish={fish} round={round} identity={identity} /></section>

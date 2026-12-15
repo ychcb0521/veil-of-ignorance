@@ -559,3 +559,23 @@ it('persists v4 independently of older tabs, routing pending budgets by frozen a
   expect(view.result.current.settings).toEqual(newer);
   view.unmount();
 });
+
+it('isolates per-close D from older tabs and supports loading a legacy card into the new profile',async()=>{
+  const {a45FullCaptureFlow}=await import('@/lib/fish/captureFlowSettings');
+  const {FISH_ACCOUNT_LEVEL_KEY,FISH_ACCOUNT_FULL_KEY}=await import('@/lib/fish/accountSettings');
+  const {TREND_D_EACH_BAR_ID}=await import('@/lib/fish/trendD');
+  const legacy={...value,flow:a45FullCaptureFlow};
+  const level={...legacy,cards:[{...value.cards[0],featureId:TREND_D_EACH_BAR_ID,pref:{...value.cards[0].pref,statistic:'SIGNAL'}}]};
+  await persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,legacy);
+  await persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,level);
+  expect(cloud.rows.get('A'+FISH_ACCOUNT_FULL_KEY)?.value).toEqual(legacy);
+  expect(cloud.rows.get('A'+FISH_ACCOUNT_LEVEL_KEY)?.value).toEqual(level);
+  await persistFishAccountPreference('A',FISH_ACCOUNT_FULL_KEY,value);
+  localStorage.clear();__resetSimStateSyncForTests();login('A');
+  await loadFishAccountPreferences('A');
+  expect(readFishAccountSettings()).toEqual(level);
+  await persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,legacy);
+  expect(readFishAccountSettings()).toEqual(legacy);
+  expect(cloud.rows.get('A'+FISH_ACCOUNT_FULL_KEY)?.value).toEqual(value);
+  expect(cloud.rows.get('A'+FISH_ACCOUNT_LEVEL_KEY)?.value).toEqual(legacy);
+});

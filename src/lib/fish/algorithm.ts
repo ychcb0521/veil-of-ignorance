@@ -1,3 +1,4 @@
+import { TREND_D_EACH_BAR_ID, trendDThresholds } from './trendD';
 import { dbl5ProfileForFeature } from '@/lib/dbl5m';
 import {dbl5FieldUnit} from '@/lib/dbl5m';
 import {guardPlusFieldUnit,type Dbl5GuardPlusRow} from '@/lib/dbl5GuardPlus';
@@ -109,6 +110,8 @@ export interface FishProgram {
   stateHoldAlternatives?: { threshold: number; hours: number; samples: number }[];
 }
 export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorithmSettings): FishProgram {
+  if (def.id === TREND_D_EACH_BAR_ID && (intervalOf(def) !== '5m' || !trendDThresholds(def)))
+    throw new Error('收益D 逐根复查需要原版 5 分钟公式');
   if(!Number.isFinite(settings.threshold))throw new Error('请填写有限数字阈值');
   if(!['>','<'].includes(settings.direction))throw new Error('方向只能选择 > 或 <');
   if(!(Number.isFinite(def.scale)&&def.scale>0))throw new Error('特征值显示倍率必须是有限正数');
@@ -224,8 +227,11 @@ export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:
   if(!r.condition[end])return {outcome:'blocked',blockedBy:r.constraints.map(c=>c[end]===0?1:0)};
   let k=end;
   let unknown=false;
-  while(k>first){const previous=r.condition[k-1];if(!Number.isFinite(previous)){unknown=true;break;}if(!previous)break;k--;}
-  unknown ||= k===first;
+  // Only v2 SIGNAL is a per-close event. A run's first crossing is immaterial here.
+  if (plan.def.id !== TREND_D_EACH_BAR_ID || plan.settings.statistic !== 'SIGNAL') {
+    while(k>first){const previous=r.condition[k-1];if(!Number.isFinite(previous)){unknown=true;break;}if(!previous)break;k--;}
+    unknown ||= k===first;
+  }
   const {def,settings}=plan,timeMs=bars[k].openTime+plan.step;
   // 捕捞过程：起点前 36 根到截止的轨迹（最多约 60 个点，必含截止那根），这一轮的极值、越线次数
   const traceFrom=Math.max(first,k-36),every=Math.max(1,Math.ceil((end-traceFrom+1)/60)),idx:number[]=[];

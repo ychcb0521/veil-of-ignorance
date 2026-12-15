@@ -14,12 +14,14 @@ export const FISH_ACCOUNT_SETTINGS_KEY = 'fish-account-settings.v1';
 // and editing their existing profile without changing the active A45 settings.
 export const FISH_ACCOUNT_X3_KEY = 'fish-account-settings.v3';
 export const FISH_ACCOUNT_FULL_KEY = 'fish-account-settings.v4';
+export const FISH_ACCOUNT_LEVEL_KEY = 'fish-account-settings.v5';
 export const captureNextKeys: Record<string,string> = {
   [FISH_ACCOUNT_SETTINGS_KEY]: 'fish-account-settings.v2',
   [FISH_CAPTURE_EXCLUSIONS_KEY]: 'fish-capture-exclusions.v2',
   'fish-capture-turnover.v1': 'fish-capture-turnover.v2',
 };
 export function currentCaptureKey(prefix:string, key:string) {
+  if (key === FISH_ACCOUNT_SETTINGS_KEY && readPersistedStateRaw(prefix+FISH_ACCOUNT_LEVEL_KEY)!==null) return FISH_ACCOUNT_LEVEL_KEY;
   if (key === FISH_ACCOUNT_SETTINGS_KEY && readPersistedStateRaw(prefix+FISH_ACCOUNT_FULL_KEY)!==null) return FISH_ACCOUNT_FULL_KEY;
   if (key === FISH_ACCOUNT_SETTINGS_KEY && readPersistedStateRaw(prefix+FISH_ACCOUNT_X3_KEY)!==null) return FISH_ACCOUNT_X3_KEY;
   const next=captureNextKeys[key];

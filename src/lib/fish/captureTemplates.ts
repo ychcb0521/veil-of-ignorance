@@ -1,3 +1,4 @@
+import { TREND_D_EACH_BAR_ID } from './trendD';
 import type { FishCard } from '@/components/FishAlgorithmCard';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
@@ -34,10 +35,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.cards?.some(card => card.featureId === TREND_D_EACH_BAR_ID)) return 7;
   if (settings.flow?.version === A45_FULL_VERSION) return 6;
   if (settings.flow?.version === A45_X3_VERSION) return 5;
   if (settings.flow?.version === A45_VERSION) return 4;

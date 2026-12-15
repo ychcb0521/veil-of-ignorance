@@ -1,5 +1,6 @@
 import { definitionKey, intervalOf, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { type FishAlgorithmSettings, type FishProgram, type FishSnapshot } from './algorithm';
+import { isTrendDBarReading } from './trendD';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { formatUTC8 } from '@/lib/timeFormat';
 import type { FishDataAdapter } from './adapters';
@@ -33,7 +34,10 @@ export function unionFishResults(rows: readonly (FishMemberResult|undefined)[], 
     // 都没命中：报一个最说明问题的结论（有起点不明的算报起点不明，否则取第一个算法的结论）
     return {outcome:present.some(r=>r.outcome==='unknown')?'unknown':present[0]?.outcome??'unknown'};
   }
-  const hits=hitIndex.map(i=>rows[i]!.signal!),start=Math.min(...hits.map(s=>s.timeMs));
+  const hits=hitIndex.map(i=>rows[i]!.signal!);
+  // A continuous legacy hit must not backdate an independent per-close observation.
+  const barHit=hits.find(s=>isTrendDBarReading(s.fish));
+  const start=barHit?.timeMs ?? Math.min(...hits.map(s=>s.timeMs));
   const source=hits.find(s=>s.timeMs===start)!,key=fishCombinationKey(plans,'or');
   return {outcome:'hit',signal:{...source,id:`fish-${identityOf(source)}-${start}-${encodeURIComponent(key)}`,timeMs:start,timeLabel:formatUTC8(start),
     fish:{...source.fish!,algorithmKey:key,combination:'or',unionStart:start,hitAlgorithms:hitIndex.map(i=>i+1),algorithms:rows.map((r,i)=>r?.signal?.fish??r?.snapshot??({featureId:plans[i].def.id,featureName:plans[i].def.name,featureShort:plans[i].def.short,algorithmKey:plans[i].algorithmKey,statistic:plans[i].settings.statistic??'结果',definitionKey:definitionKey(plans[i].def),direction:plans[i].settings.direction,threshold:plans[i].settings.threshold,...(plans[i].settings.range?{range:plans[i].settings.range}:{}),interval:intervalOf(plans[i].def),scale:plans[i].scale,unit:plans[i].unit,constraintKey:plans[i].constraintKey,constraints:plans[i].texts,outcome:r?.outcome??'missing'} as FishSnapshot))}}};

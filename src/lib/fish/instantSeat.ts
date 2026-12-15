@@ -1,3 +1,4 @@
+import { isTrendDBarSignal } from './trendD';
 import type { TradeSignal } from '../signalLibrary';
 import { LIVE_ENTRY_V2_MAX_CONFIRM_MS } from './usdtLiveEntry';
 import { signalDedupKey } from '../signalLibrary';
@@ -12,6 +13,7 @@ export const cabinGroupKey = (s: TradeSignal) => signalDedupKey(s) + (s.seatFull
 export function nextSeatCapture(prior: readonly TradeSignal[], signal: TradeSignal) {
   const key=signalDedupKey(signal),rows=prior.filter(s=>signalDedupKey(s)===key);
   if (!rows.length) return signal;
+  if (isTrendDBarSignal(signal)) return;
   const last = rows.reduce((max,s)=>Math.max(max,s.seatAttempt ?? 0),0);
   // Each book keeps its own last evaluated occurrence. A paper-only retry cannot consume the live book's eligibility.
   const books = (['paper','live'] as const).filter(book=>{

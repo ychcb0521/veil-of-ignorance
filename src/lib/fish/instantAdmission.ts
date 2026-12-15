@@ -21,6 +21,13 @@ export async function paperSeatSeed(owner:string) {
   // Manual trades use the regular journal. Only jobs from automatic screening enter this store.
   return inputs.map(r=>({id:r.id,symbol:seatSymbol(r.source.binanceSymbol || r.source.symbol),at:r.buyAt}));
 }
+// A scan may observe a position or a pending buy before the cloud seat is reserved.
+// Keep the order-time seat and live checks as a second guard against races.
+export async function trendDSymbolHeld(owner: string, symbol: string) {
+  const code = seatSymbol(symbol);
+  return (await paperSeatSeed(owner)).some(row => row.symbol === code) || !!liveChecks.get(owner)?.(code);
+}
+
 export async function reserveInstantAdmission(owner: string, record: PreEntryRecord, round: PreEntryRound, beforePaperReserve?: () => void, waitForPaperIdle?: () => Promise<void>):Promise<boolean|'paper-full'|'live-only'> {
   const input = instantPositionInput(record, round);
   if (!input) throw Error('消化吸收入场记录无法核验');

@@ -1,4 +1,5 @@
 import {markSeatExpired} from '@/lib/fish/instantSeat';
+import { isTrendDBarSignal } from '@/lib/fish/trendD';
 import { nextSeatCapture, markSeatFull, pendingSeatCatches } from '@/lib/fish/instantSeat';
 import { readFullReceipts, SEAT_EVENT, type SeatNotice } from '@/lib/fish/instantSeatCloud';
 import { accountCaptureAllows, captureBlacklistAvailable, loadCaptureBlacklistMode, type CaptureSymbol } from '@/lib/fish/captureBlacklist';
@@ -201,6 +202,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const refreshSeatReceipts=useRef<()=>Promise<void>>();
   const duringScanReceipt=useRef<(s:TradeSignal)=>void>();
   // Live observations never mix with historical scans or another account.
+  const skippedHoldings = useRef(new Map<string, number>());
   const liveHistory = useRef<{owner:string; book:CandidateHistory}>();
   const roundHistory = useRef<CandidateHistory>();
   const miningHistory = useRef<{key:string; book:CandidateHistory}>();
@@ -259,6 +261,16 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         } else roundHistory.current=new CandidateHistory();
       }
       return await sharedScanner().scan({ ...settings, candidateHistory:roundHistory.current,
+        // A historical replay must never read today's positions. A sale during
+        // a skipped bar only makes the symbol eligible at the next close.
+        heldSymbol: owner && settings.anchorMs == null ? async (symbol, closeMs) => {
+          const key = owner + '|' + symbol;
+          if (skippedHoldings.current.get(key) === closeMs) return true;
+          const { trendDSymbolHeld } = await import('@/lib/fish/instantAdmission');
+          if (!await trendDSymbolHeld(owner, symbol)) return false;
+          skippedHoldings.current.set(key, closeMs);
+          return true;
+        } : undefined,
         loadExclusions: async () => {
           if (owner) await waitForCapturePreference(owner,mine.signal,signal => ensureCaptureExclusionsReady(owner,signal),showWaiting);
           return readCaptureExclusions(getUserPrefix(owner ?? null));
@@ -292,6 +304,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
             const detectedAt = liveCapture && settings.anchorMs == null ? delayedHitTimes.get((signal.exchange ?? 'binance') + ':' + signal.symbol) ?? Date.now() : undefined;
             const prior=priorBySignal.get(signalDedupKey(signal)) ?? [];
             const fresh = nextSeatCapture(prior,signal);
+            if (!fresh && settings.anchorMs == null && isTrendDBarSignal(signal)) return;
             const baseKey=signalDedupKey(signal);
             if (!fresh && detectedAt!==undefined && !observed.has(baseKey) && prior.some(s=>s.instantCapture || s.fishLiveCaughtAt)) {
               observed.add(baseKey);
