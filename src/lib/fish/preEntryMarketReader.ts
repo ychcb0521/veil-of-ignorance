@@ -32,15 +32,23 @@ export async function createPreEntryMarketReader(o:{condition:EntryMarketConditi
   let history=from<start?[...await o.load(o.row,from,start,plan,o.signal)]:[];
   if(from<start)validateFishBars(history,start,(start-from)/plan.step,plan.step);
   let partial:ResearchBar|undefined,cache=createFormulaEvaluationCache(),hadValue=false,observationOrigin=o.origin??o.since;
+  // Reuse only the finite scalar until history changes. The current minute,
+  // zero-volume rule and origin-dependent constraints are evaluated on every read.
+  let closedValue: number | undefined;
   const read=(at:number,minute:ResearchBar):EntryConditionReading=>{
     const bars=c.timing==='closed'?history:partial?[...history,partial]:history;
     if(!bars.length)return {id:c.id,at,pending:'等待指标首根已收盘数据'};
-    const out=evaluateOnBars(bars,plan.compiled,plan.def,cache).vars.get(plan.averageName),index=bars.length-1;
-    const values=typeof out==='number'?[out]:out??[],value=(typeof out==='number'?out:out?.[index]??NaN)*scale;
-    if(!Number.isFinite(value)){
-      if(isTuringCupSymbol(o.row.symbol)&&plan.compiled.usesAmounts&&zeroTradeReadingPending(bars,values,typeof out==='number'?0:index))return {id:c.id,at,pending:'等待零成交后的有效读数',zeroTrade:true};
-      if(!hadValue&&qualityInitializationPending(o.load,values,typeof out==='number'?0:index))return {id:c.id,at,pending:'等待指标初始化'};
-      throw Error(c.label+'：指标存在缺失读数，不能越过缺口筛选');
+    let value = closedValue;
+    if (value === undefined) {
+      const out=evaluateOnBars(bars,plan.compiled,plan.def,cache).vars.get(plan.averageName),index=bars.length-1;
+      const values=typeof out==='number'?[out]:out??[];
+      value=(typeof out==='number'?out:out?.[index]??NaN)*scale;
+      if(!Number.isFinite(value)){
+        if(isTuringCupSymbol(o.row.symbol)&&plan.compiled.usesAmounts&&zeroTradeReadingPending(bars,values,typeof out==='number'?0:index))return {id:c.id,at,pending:'等待零成交后的有效读数',zeroTrade:true};
+        if(!hadValue&&qualityInitializationPending(o.load,values,typeof out==='number'?0:index))return {id:c.id,at,pending:'等待指标初始化'};
+        throw Error(c.label+'：指标存在缺失读数，不能越过缺口筛选');
+      }
+      if (c.timing === 'closed') closedValue = value;
     }
     hadValue=true;
     if(isTuringCupSymbol(o.row.symbol)&&completeZeroTradeBar(minute))return {id:c.id,at,value,pending:'零成交分钟暂不准入',zeroTrade:true};
@@ -65,8 +73,8 @@ export async function createPreEntryMarketReader(o:{condition:EntryMarketConditi
     partial=aggregateQualityMinute(partial,minute,plan.step);
     const at=minute.openTime+60000;
     // Closed-only conditions observe the just-closed candle at its boundary.
-    if(at%plan.step===0){history.push(partial);partial=undefined;}
+    if(at%plan.step===0){history.push(partial);partial=undefined;closedValue=undefined;}
   },read,trim(){
-    if(!o.load.turingInitialization&&history.length>plan.warm+500){history=history.slice(-Math.max(1,plan.warm));cache=createFormulaEvaluationCache();}
+    if(!o.load.turingInitialization&&history.length>plan.warm+500){history=history.slice(-Math.max(1,plan.warm));cache=createFormulaEvaluationCache();closedValue=undefined;}
   }};
 }

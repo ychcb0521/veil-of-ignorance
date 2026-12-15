@@ -14,7 +14,11 @@ import type { FishQualityState } from '@/hooks/useFishQuality';
 import {DBL5_RETEST_GUARD_VERSION} from '@/lib/dbl5m';
 import {defaultEntryStallTurn} from '@/lib/fish/preEntryStallTurn';
 
-afterEach(()=>{cleanup();vi.restoreAllMocks();localStorage.clear();});
+afterEach(async () => {
+  cleanup(); vi.restoreAllMocks(); localStorage.clear();
+  // Give Vitest a turn to receive worker acknowledgements between large DOM renders.
+  await new Promise(resolve => setTimeout(resolve, 0));
+});
 it('offers independent shared 5m vetoes and saves only the selected rule without touching the original',()=>{
  const f=setup(),before=structuredClone(f.plan),stall='启用入选前否决 滞涨转弱（5分钟）',pullback='启用入选前否决 猛烈回调未创新高（5分钟）';
  expect(screen.queryByLabelText('启用上涨后滞涨转弱否决')).toBeNull();expect(screen.getByLabelText(stall)).not.toBeChecked();expect(screen.getByLabelText(pullback)).not.toBeChecked();

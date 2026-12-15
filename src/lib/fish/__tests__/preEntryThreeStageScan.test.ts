@@ -663,3 +663,24 @@ it('blocks signal-anchored admission with the frozen hourly CDA and only uses av
   config.hardVetoes = [{...veto, enabled:false}];
   expect(await run(p,{ load, hours:2/60, end:T+3*M })).toMatchObject({status:'matched',matchedAt:T});
 });
+
+it('334a58af 547ca185: closed readings survive partial minutes, never suppress a zero-trade wait and refresh at boundaries', async () => {
+  const {createPreEntryMarketReader}=await import('../preEntryMarketReader');
+  const row=sample.source, signal=new AbortController().signal;
+  for(const timing of ['closed','intrabar'] as const) {
+    const rule={...condition('close',100),timing,snapshot:snapshot('raw=C','5m')};
+    const reader=await createPreEntryMarketReader({condition:rule,row,since:T,load:loader(),signal});
+    for(let i=1;i<=75;i++){
+      const close=80+(i*7)%48, volume=i%7===0?0:1, at=T+i*M;
+      const bar={openTime:at-M,open:close,high:close,low:close,close,volume,
+        quoteVolume:volume*close,takerBuyVolume:volume,takerBuyQuoteVolume:volume*close};
+      reader.push(bar);
+      if(i<5)continue;
+      const value=timing==='closed'?80+(Math.floor(i/5)*5*7)%48:close;
+      const got=reader.read(at,bar);
+      expect(got).toMatchObject({value,at});
+      if(!volume) {expect(got.zeroTrade).toBe(true);expect(got.met).toBeUndefined();}
+      else expect(got.met).toBe(value>100);
+    }
+  }
+});

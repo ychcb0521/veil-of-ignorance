@@ -329,7 +329,11 @@ export async function readPaperMarginOutcome(owner: string, before: number, incl
     });
   }
   const at = (row:typeof rows[number]) => row.close ?? row.mirror?.at ?? 0;
-  const last = rows.filter(row => at(row)>0).sort((a,b) => at(b)-at(a) || b.symbol.localeCompare(a.symbol) || b.key.localeCompare(a.key))[0];
+  let last: typeof rows[number] | undefined;
+  for (const row of rows) {
+    if (at(row) > 0 && (!last || (at(row) - at(last)
+      || row.symbol.localeCompare(last.symbol) || row.key.localeCompare(last.key)) > 0)) last = row;
+  }
   if (!last?.close) return {mirror:last?.mirror};
   const [job] = await readFishPreferences<Saved>([last.key]);
   if (!job?.snapshot || job.snapshot.sell.at !== last.close) {

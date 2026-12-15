@@ -340,3 +340,21 @@ it('D waits for the entire linked campaign to close and requires a matched mirro
   const pending={...await linked('pending-D',row),adaptiveMargin:dBudget.adaptiveMargin};
   expect((await freezeAdmissionMargin('u',pending,before)).marginPct).toBe(.5);
 });
+
+// 0c683ede, 2b6a968c: strict precedence, including same-millisecond closes.
+it('chooses the same prior paper settlement as a stable full sort for arbitrary delivery orders', async () => {
+  const {readPaperMarginOutcome}=await import('../instantCampaignStore');
+  let seed=1138;
+  for(let trial=0;trial<80;trial++) {
+    store.clear();
+    const rows=Array.from({length:trial%24},(_,i)=>{
+      seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+      const s=paper('row-'+i,before+(seed%7)-3,100);
+      s.source.symbol=['AUSDT','ZUSDT','BUSDT'][seed%3];
+      return s;
+    });
+    const expected=rows.filter(r=>r.sell.at<before).sort((a,b)=>b.sell.at-a.sell.at
+      || b.source.symbol.localeCompare(a.source.symbol) || b.id.localeCompare(a.id))[0];
+    expect((await readPaperMarginOutcome('u',before,false)).snapshot?.id).toBe(expected?.id);
+  }
+});

@@ -4,14 +4,12 @@ import type { PreEntryLibrary } from './preEntryMonitor';
  * store still merges into the complete, backwards-compatible v6 library. */
 export function preEntryCheckpointDelta(previous: PreEntryLibrary | undefined, next: PreEntryLibrary, displayMarksSavedSeparately=false): PreEntryLibrary {
   if (!previous) return next;
-  const changed = <T extends { id: string }>(before: T[], after: T[]) => {
-    const old = new Map(before.map(item => [item.id, item]));
-    return after.filter(item => old.get(item.id) !== item);
-  };
-  const oldRecords=new Map(previous.records.map(record=>[record.id,record]));
-  const records=changed(previous.records,next.records).filter(record=>{
-    if(!displayMarksSavedSeparately)return true;
-    const old=oldRecords.get(record.id);if(!old)return true;
+  const oldRecords = new Map(previous.records.map(record => [record.id, record]));
+  const oldRounds = new Map(previous.rounds.map(round => [round.id, round]));
+  const records = next.records.filter(record => {
+    const old = oldRecords.get(record.id);
+    if (old === record) return false;
+    if (!displayMarksSavedSeparately || !old) return true;
     // A successful metadata-only erase wraps records but does not modify their
     // histories. Starting afterwards must not clone those histories again.
     const keys=Object.keys(record).filter(key=>key!=='tableClearedAt');
@@ -19,7 +17,7 @@ export function preEntryCheckpointDelta(previous: PreEntryLibrary | undefined, n
   });
   return {
     version: 1,
-    rounds: changed(previous.rounds, next.rounds),
+    rounds: next.rounds.filter(round => oldRounds.get(round.id) !== round),
     records,
     ...(previous.settings !== next.settings ? { settings: next.settings } : {}),
     ...(previous.settingsHistory !== next.settingsHistory ? { settingsHistory: next.settingsHistory } : {}),

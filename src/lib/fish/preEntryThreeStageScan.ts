@@ -1,5 +1,5 @@
 import { orderedAdmissionEvents } from './preEntryThreeStage';
-import {recordEntryEvidence,recordEntryStop,recordEntryRestart,type EntryProcessReading} from './preEntryExclusionProcess';
+import {createEntryEvidenceWriter,recordEntryStop,recordEntryRestart,type EntryProcessReading} from './preEntryExclusionProcess';
 import {createEntryLongDrawdownReader} from './preEntryLongDrawdown';
 import {createVersionedEntryStallTurnReader} from './preEntryStallTurnRule';
 import {preEntryWindowLoader} from './preEntryWindowLoader';
@@ -153,7 +153,9 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
     if(signal.aborted)throw new DOMException('已暂停','AbortError');
     if(['matched','unmatched','warming'].includes(original.status)){onProgress({done:++done,total:task.records.length,current:original.sample.source.symbol});continue;}
     let record={...original,exclusionProcess:original.exclusionProcess??{version:1 as const,startedAt:original.cursor,...(original.cursor>original.startTime?{partialBefore:original.cursor}:{}),entries:[]}};
+    const writer = createEntryEvidenceWriter();
     const publish=(patch:Partial<PreEntryRecord>)=>{
+      writer.release();
       record={...record,...patch,updatedAt:Date.now()};
       if(patch.status&&patch.status!=='scanning'&&patch.status!=='queued')record={...record,exclusionProcess:recordEntryStop(record.exclusionProcess!,patch.status,patch.entryTimeBasis === 'signal' ? record.cursor : patch.matchedAt??record.cursor,patch.detail??'筛选状态变化')};
       task.onRecord(record);
@@ -216,6 +218,8 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
       }
       const admissionAlgorithms=retry&&admissionEnabled?config.admission!.algorithms.filter(c=>c.enabled):[],admissionIds=new Set(admissionAlgorithms.map(c=>c.id));
       const conditions=[...(signalGate&&!tracking?[]:necessaryConditions),...sellers.flatMap(r=>expressionConditions(r.expression).filter(c=>c.enabled)),...hardIndicators,...admissionAlgorithms];
+      // Equivalent to find(): even a legacy duplicate ID resolves to its first condition.
+      const conditionById = new Map(conditions.slice().reverse().map(c => [c.id, c]));
       const warmPlans=conditions.map(c=>({c,...qualityMetricPlan(c.snapshot,c.metric)}));
       const firstConfig={...emptyPreEntryConditions(),entryVetoes:exclusionEnabled ? config.additionVetoes : []};
       const secondConfig={...emptyPreEntryConditions(),hardVetoes:hardVetoes.filter(v=>v.kind!=='indicator')};
@@ -413,7 +417,7 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
           // Replaying up to the persisted cursor restores locks and confirmation
           // counts; it cannot admit or duplicate a previously observed event.
           if(fixedMinute==null&&at<=resumeAt)continue;
-          record={...record,cursor:decisionAt,threeStage:evidence,exclusionProcess:recordEntryEvidence(record.exclusionProcess!,{...evidence,readings:observations.map(r=>{const condition=conditions.find(c=>c.id===r.id);return {...r,...(admissionIds.has(r.id)?{role:'admission' as const}:{}),...(condition?{threshold:condition.threshold,direction:condition.direction,...(condition.range?{range:condition.range}:{})}:{})};})}, admissionIndicatorIds),readings:observations.filter(r=>r.value!=null).map(r=>({key:r.id,at:r.at,value:r.value!}))};
+          record={...record,cursor:decisionAt,threeStage:evidence,exclusionProcess:writer.append(record.exclusionProcess!,{...evidence,readings:observations.map(r=>{const condition=conditionById.get(r.id);return {...r,...(admissionIds.has(r.id)?{role:'admission' as const}:{}),...(condition?{threshold:condition.threshold,direction:condition.direction,...(condition.range?{range:condition.range}:{})}:{})};})}, admissionIndicatorIds),readings:observations.filter(r=>r.value!=null).map(r=>({key:r.id,at:r.at,value:r.value!}))};
           if(waiting&&at>(record.zeroTradeWait?.lastAt??-Infinity))record.zeroTradeWait={count:(record.zeroTradeWait?.count??0)+1,firstAt:record.zeroTradeWait?.firstAt??at,lastAt:at};
           if(v6){if(evidence.state==='zero-blocked'||evidence.state==='first-blocked'||evidence.state==='second-blocked')record.lastVeto={at:decisionAt,reason:evidence.state==='zero-blocked'?evidence.zero!.reason!:evidence.state==='first-blocked'?evidence.first.reason!:evidence.second.reason!,count:(record.lastVeto?.count??0)+1};}
           else if(first.status==='blocked'||second.status==='blocked')record.lastVeto={at,reason:first.status==='blocked'?first.reason!:second.reason!,count:(record.lastVeto?.count??0)+1};

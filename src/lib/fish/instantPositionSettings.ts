@@ -129,13 +129,18 @@ export function sizeInstantEntry(settings: InstantPositionSettings) {
   return { marginUsdt, notional, leverage };
 }
 
+function storedPosition(owner: string, keyOnly = false) {
+  const prefix = getUserPrefix(owner);
+  for (const key of positionPreferenceKeys) {
+    if (keyOnly && key === FISH_INSTANT_POSITION_KEY) break;
+    const raw = readPersistedStateRaw(prefix + key);
+    if (raw !== null) return { key, raw };
+  }
+  return { key: FISH_INSTANT_POSITION_KEY, raw: null };
+}
+
 export function positionPreferenceKey(owner: string) {
-  if (readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_POSITION_V6_KEY) !== null) return FISH_INSTANT_POSITION_V6_KEY;
-  if (readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_POSITION_V5_KEY) !== null) return FISH_INSTANT_POSITION_V5_KEY;
-  if (readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_POSITION_V4_KEY) !== null) return FISH_INSTANT_POSITION_V4_KEY;
-  if (readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_POSITION_V3_KEY) !== null) return FISH_INSTANT_POSITION_V3_KEY;
-  return readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_POSITION_V2_KEY) !== null
-    ? FISH_INSTANT_POSITION_V2_KEY : FISH_INSTANT_POSITION_KEY;
+  return storedPosition(owner, true).key;
 }
 
 /** An account preference cannot carry a prior admission's percentage, balance or decision. */
@@ -153,8 +158,7 @@ export function parseInstantPositionPreference(raw: string | null): InstantPosit
 }
 
 export function instantPositionRaw(owner: string) {
-  const prefix = getUserPrefix(owner);
-  return readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_V6_KEY) ?? readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_V5_KEY) ?? readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_V4_KEY) ?? readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_V3_KEY) ?? readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_V2_KEY) ?? readPersistedStateRaw(prefix + FISH_INSTANT_POSITION_KEY);
+  return storedPosition(owner).raw;
 }
 
 export function readInstantPositionSettings(owner: string): InstantPositionSettings | undefined {
