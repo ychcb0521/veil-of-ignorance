@@ -14,7 +14,6 @@
 .fish-capture-settings__header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px 16px;
   padding: 14px 16px;
@@ -23,30 +22,8 @@
   background: hsl(var(--popover));
 }
 
-.fish-capture-settings__title {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 9px;
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.fish-capture-settings__title-icon {
-  display: grid;
-  width: 2rem;
-  height: 2rem;
-  flex: none;
-  place-items: center;
-  border: 1px solid hsl(var(--primary) / .23);
-  border-radius: 8px;
-  background: hsl(var(--primary) / .12);
-  color: hsl(var(--foreground));
-}
-
 .fish-capture-settings__actions {
+  margin-inline-start: auto;
   display: flex;
   min-width: 0;
   flex-wrap: wrap;

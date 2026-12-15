@@ -607,22 +607,16 @@ export function FishPanel(p: FishPanelProps) {
       </div>
       <div className="relative h-px bg-border/60">{scanning && x && x.total > 0 && <span role="progressbar" aria-label="捕捞进度" aria-valuemin={0} aria-valuemax={x.total} aria-valuenow={Math.min(x.done, x.total)} className="absolute bottom-0 left-0 h-[2px] rounded-r-full bg-primary transition-[width] duration-300" style={{ width: `${Math.min(100, (x.done / x.total) * 100)}%` }} />}</div>
       </header>
-    <section id="fish-capture-settings" aria-labelledby="fish-capture-settings-title" hidden={!open.settings}
+    <section id="fish-capture-settings" aria-label="捕捞设置" hidden={!open.settings}
       className="fish-capture-settings">
       <fieldset disabled={savingParameters} className="min-w-0">
       <header className="fish-capture-settings__header">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <h3 id="fish-capture-settings-title" className="fish-capture-settings__title">
-            <span className="fish-capture-settings__title-icon"><Settings aria-hidden className="h-4 w-4"/></span>
-            捕捞设置
-          </h3>
-          {userId && <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm font-medium">
-            <input type="checkbox" className="peer sr-only" checked={captureDevice.enabled}
-              onChange={e => captureDevice.setEnabled(e.target.checked)}/>
-            <span aria-hidden className="relative h-5 w-9 shrink-0 rounded-full bg-muted-foreground/50 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:bg-primary peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2"/>
-            启用本机捕捞
-          </label>}
-        </div>
+        {userId && <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm font-medium">
+          <input type="checkbox" className="peer sr-only" checked={captureDevice.enabled}
+            onChange={e => captureDevice.setEnabled(e.target.checked)}/>
+          <span aria-hidden className="relative h-5 w-9 shrink-0 rounded-full bg-muted-foreground/50 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:bg-primary peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2"/>
+          启用本机捕捞
+        </label>}
         <div className="fish-capture-settings__actions">
           {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
             snapshot={captureTemplate} apply={applyCaptureTemplate}/>}

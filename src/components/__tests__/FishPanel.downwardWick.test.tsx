@@ -71,12 +71,13 @@ async function openSettings(razor = true) {
   return settings;
 }
 
-it('本机捕捞置于标题栏，默认开启，切换通道和重新进入都保留手动关闭', async () => {
+it('本机捕捞置于操作栏且不重复显示设置标题，默认开启，切换通道和重新进入都保留手动关闭', async () => {
   localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:'capture-device'}}));
   const view = render(<FishPanel {...props}/>);
   const settings = await openSettings(false);
   const device = settings.getByRole('checkbox', {name:'启用本机捕捞'});
-  expect(device.closest('header')).toContainElement(settings.getByRole('heading', {name:'捕捞设置'}));
+  expect(settings.queryByText('捕捞设置')).not.toBeInTheDocument();
+  expect(device.closest('header')).toContainElement(settings.getByRole('button', {name:'保存捕捞设置'}));
   expect(device).toBeChecked();
   fireEvent.click(device);
   fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
