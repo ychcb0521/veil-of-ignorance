@@ -277,7 +277,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       if (row.campaign.notional !== incoming.notional || row.campaign.leverage !== incoming.leverage ||
           row.campaign.source.symbol !== incoming.source.symbol || row.campaign.admittedAt !== incoming.admittedAt ||
           row.campaign.source.exchange !== incoming.source.exchange || row.campaign.source.market !== incoming.source.market) {
-        throw Error('同一即时交易战役的冻结参数不一致');
+        throw Error('同一消化吸收战役的冻结参数不一致');
       }
       if (row.status.state === 'closed' || row.status.state === 'ignored') continue;
       if (row.campaign.frozenMonitor && incoming.frozenMonitor &&
@@ -300,7 +300,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
         const saved = prior.get(action.id);
         if (saved && JSON.stringify(saved) !== JSON.stringify(action)) {
           // executor-exit-takeover-v1: the executor already acted on this id while the page was away; keep its record.
-          if (!takenOver.has(action.id)) throw Error('同一即时交易动作的已记载条件不一致');
+          if (!takenOver.has(action.id)) throw Error('同一消化吸收动作的已记载条件不一致');
           continue;
         }
         if (!saved) { prior.set(action.id, action); changed = true; }
@@ -503,7 +503,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const id = binanceManualId(anchor);
     if ([...rows.values()].some(row => row.campaign.id !== id && row.status.market === anchor.symbol &&
         row.orders.open?.exchangeId === anchor.openingOrderId && row.orders.open.fills?.some(fill => fill.id === anchor.openingTradeId)))
-      throw Error('该笔首仓已由即时交易跟单');
+      throw Error('该笔首仓已由消化吸收跟单');
     const detached = mappingOnly.get(id);
     if (detached && (!selection || detached.managed!.selectionRevision !== selection.detachedRevision))
       throw Error('本仓位已解除监测，请使用添加监测重新启用');

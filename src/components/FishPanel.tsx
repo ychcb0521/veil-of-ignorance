@@ -765,8 +765,8 @@ export function FishPanel(p: FishPanelProps) {
         tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex} jumpingSignalId={p.jumpingSignalId} onJump={p.onJump} onDelete={p.onDelete} onRate={p.onRate} />
     </div>
     </section>
-    {p.quality?.preEntry && <ModuleErrorBoundary key={p.quality.account} label="即时交易" backgroundTasks>
-      <section className="min-w-0 border-t border-border/50 pt-2" aria-label="即时交易区域">
+    {p.quality?.preEntry && <ModuleErrorBoundary key={p.quality.account} label="消化吸收" backgroundTasks>
+      <section className="min-w-0 border-t border-border/50 pt-2" aria-label="消化吸收区域">
         <FishInstantTrading state={p.quality} capturing={scanning}>
           <FishScreened state={p.quality} library={p.quality.preEntry.library} ratings={p.quality.study.sourceRatings}
             onJump={jumpQuality} canJump={canJumpQuality} onRate={p.onRateQuality}

@@ -421,7 +421,7 @@ it('defaults to real fills and switches to the linked simulation with separate p
     expect(within(card).getByText('币安实盘', { exact: true })).toBeVisible();
     expect(within(card).getByTestId('campaign-capture-rate-value')).toHaveTextContent('2.00');
     expect(within(card).getByTestId('campaign-add-count-value')).toHaveTextContent('0');
-    const settings = screen.getByRole('button', { name: '即时交易筛选与说明' });
+    const settings = screen.getByRole('button', { name: '消化吸收筛选与说明' });
     fireEvent.click(settings);
     expect(screen.getByRole('radio', { name: '实盘' })).toBeChecked();
     expect(screen.queryByRole('option', { name: '模拟方案' })).toBeNull();
@@ -430,7 +430,7 @@ it('defaults to real fills and switches to the linked simulation with separate p
     expect(screen.getByLabelText('战役卖出方案')).toHaveValue('');
     expect(screen.getByRole('option', { name: '模拟方案' })).toBeVisible();
     expect(screen.queryByRole('option', { name: '币安实盘' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '展开即时交易统计' }));
+    fireEvent.click(screen.getByRole('button', { name: '展开消化吸收统计' }));
     expect(screen.getByTestId('comparison-campaign-results')).toHaveTextContent('已卖出 1 / 1');
     expect(within(screen.getByTestId('campaign-card')).getByText('模拟', { exact: true })).toBeVisible();
     fireEvent.click(settings);

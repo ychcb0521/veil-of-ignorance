@@ -65,8 +65,8 @@ export function CampaignSectionControls({ section, onSectionChange, instantMode,
               <p className="text-muted-foreground">未设价格保护线或未加仓的风险指标，沿用原战役口径显示「—」。完整算法条件可从战役标题旁的备注图标查看。</p>
             </PopoverContent>
           </Popover>
-          <button type="button" aria-label={monitoring.statsOpen ? (section === 'instant' ? '收起即时交易统计' : '收起监测统计') : (section === 'instant' ? '展开即时交易统计' : '展开监测统计')} aria-expanded={monitoring.statsOpen} aria-controls="comparison-campaign-overview"
-            onClick={() => { monitoring.onStatsToggle(); setOpen(false); }} className="inline-flex h-7 items-center gap-1.5 rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"><Table2 aria-hidden className="h-3.5 w-3.5" />{section === 'instant' ? '即时交易统计' : '监测统计'}</button>
+          <button type="button" aria-label={monitoring.statsOpen ? (section === 'instant' ? '收起消化吸收统计' : '收起监测统计') : (section === 'instant' ? '展开消化吸收统计' : '展开监测统计')} aria-expanded={monitoring.statsOpen} aria-controls="comparison-campaign-overview"
+            onClick={() => { monitoring.onStatsToggle(); setOpen(false); }} className="inline-flex h-7 items-center gap-1.5 rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"><Table2 aria-hidden className="h-3.5 w-3.5" />{section === 'instant' ? '消化吸收统计' : '监测统计'}</button>
         </div>
       </PopoverContent>
     </Popover>}

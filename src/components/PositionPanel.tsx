@@ -1392,7 +1392,7 @@ export function PositionPanel({
                     if ('paper' in row) {
                       const p = row.paper;
                       return <tr key={p.id} className="border-b border-gray-100 dark:border-[#2b3139]/50">
-                        <td className="px-3 py-2">{p.symbol}</td><td className="px-3 py-2">即时·模拟 多</td>
+                        <td className="px-3 py-2">{p.symbol}</td><td className="px-3 py-2">消化吸收·模拟 多</td>
                         <td colSpan={3} className="px-3 py-2">首仓 {p.entryPrice ? formatPrice(p.entryPrice, p.symbol) : '—'} · 平仓 {p.exitPrice ? formatPrice(p.exitPrice, p.symbol) : '—'}</td>
                         <td className="px-3 py-2">{formatBeijingTime(p.buyAt)}</td>
                         <td className="px-3 py-2">{formatBeijingTime(p.sellAt)}</td>

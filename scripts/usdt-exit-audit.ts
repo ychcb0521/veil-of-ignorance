@@ -38,7 +38,7 @@ export function createNativeExitAudit(store: Pick<ReturnType<typeof openUsdtFoll
             throw Error('巡检仅可申请退出或错过镜像后的补卖');
           const expected = structuredClone(follower.statuses().find(row => row.id === id));
           while (stillIdle() && follower.processing) await delay(25,undefined,{signal});
-          if (!stillIdle()) throw new DOMException('即时交易优先','AbortError');
+          if (!stillIdle()) throw new DOMException('消化吸收优先','AbortError');
           const latest = follower.statuses().find(row => row.id === id);
           if (!expected || latest?.quantity !== expected.quantity || latest?.state !== expected.state || latest?.issue !== expected.issue)
             throw Error('币安仓位已更新，等待重新核对');
@@ -53,7 +53,7 @@ export function createNativeExitAudit(store: Pick<ReturnType<typeof openUsdtFoll
       store.setLocal(key,schedule);
       issue='';
     } catch (error) {
-      issue = signal.aborted ? '即时交易优先，空闲后继续检查' : error instanceof Error ? error.message : '等待下次核验';
+      issue = signal.aborted ? '消化吸收优先，空闲后继续检查' : error instanceof Error ? error.message : '等待下次核验';
       retryAt = clock() + (signal.aborted ? 1000 : 15000);
     } finally { running=undefined; }
   }

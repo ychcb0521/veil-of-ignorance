@@ -31,7 +31,7 @@ export function instantMonitorSample(sample: QualitySample, buyAt: number): Qual
 export async function evaluateInstantMonitor(sample: QualitySample, monitor: InstantMonitorSettings, end: number,
   load: FishReconstructionLoader, signal: AbortSignal, previous?: QualityResult, marketStart?: number, liveAt?:number, position?: InstantPositionSettings) {
   const { plan } = monitor;
-  if (!plan.frozenVersions?.length || planVersionChanges(plan).length) throw new Error('即时交易的持仓模板执行版本无法核验');
+  if (!plan.frozenVersions?.length || planVersionChanges(plan).length) throw new Error('消化吸收的持仓模板执行版本无法核验');
   const tradeLoad = preEntryWindowLoader(load, end);
   if (isLegacyQualityPlan(plan)) {
     if (sample.binanceEntry) throw Error('该历史引擎无法以真实首仓执行');

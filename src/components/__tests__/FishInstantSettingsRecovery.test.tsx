@@ -28,7 +28,7 @@ it('shows the opening calculation for the matching open simulated position', () 
 });
 
 function openAfter() {
-  fireEvent.click(screen.getByRole('button',{name:'即时交易条件设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'消化吸收条件设置'}));
   fireEvent.click(screen.getByRole('button',{name:'买后设置'}));
 }
 it('shows screening while the archive is loading and identifies the specific prerequisite when blocked', () => {
@@ -67,7 +67,7 @@ it('exposes a retry without an editable default when instant settings could not 
   const retry=vi.fn();
   render(view(setup({instantPreferenceStatus:'error',retryInstantPreferences:retry})));
   openAfter();
-  expect(screen.getByRole('alert')).toHaveTextContent('即时交易设置读取失败');
+  expect(screen.getByRole('alert')).toHaveTextContent('消化吸收设置读取失败');
   expect(screen.queryByRole('button',{name:'保存设置'})).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'重试读取'}));
   expect(retry).toHaveBeenCalledOnce();
@@ -109,7 +109,7 @@ it('keeps the dialog and restores the save button when persistence fails', async
   expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
 });
 
-it.each([true, false])('巡检明细只在即时交易说明中显示（执行器托管 %s）', async native => {
+it.each([true, false])('巡检明细只在消化吸收说明中显示（执行器托管 %s）', async native => {
   const reason = '拒绝开仓：ADX 12 根 <= 25（已收盘读数 18.175264735556265）';
   const instant = {
     positions: [],
@@ -119,11 +119,11 @@ it.each([true, false])('巡检明细只在即时交易说明中显示（执行�
   };
   render(<InstantPositionsContext.Provider value={instant as never}>{view(setup({}))}</InstantPositionsContext.Provider>);
   expect(screen.queryByText(/已收盘读数/)).toBeNull();
-  fireEvent.click(screen.getByRole('button',{name:'即时交易说明'}));
+  fireEvent.click(screen.getByRole('button',{name:'消化吸收说明'}));
   expect(await screen.findByText(/已收盘读数/)).toBeVisible();
   expect(screen.getByText(/实盘巡检 · 到期/)).toBeVisible();
   fireEvent.keyDown(document.activeElement!, {key:'Escape', code:'Escape'});
-  fireEvent.click(screen.getByRole('button',{name:'即时交易条件设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'消化吸收条件设置'}));
   fireEvent.click(screen.getByRole('button',{name:/币安 U 本位/}));
   expect(screen.queryByText(/到期，等待交易空闲/)).toBeNull();
   expect(screen.getByRole('button',{name:'最近未触发实盘'})).toBeVisible();
@@ -136,7 +136,7 @@ it('从实盘面板右上角打开未触发表，面板打开时也更新', () =
       {view(state)}
     </InstantPositionsContext.Provider>;
   const page = render(renderPanel([]));
-  fireEvent.click(screen.getByRole('button',{name:'即时交易条件设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'消化吸收条件设置'}));
   fireEvent.click(screen.getByRole('button',{name:/币安 U 本位/}));
   fireEvent.click(screen.getByRole('button',{name:'最近未触发实盘'}));
   expect(screen.getByRole('table',{name:'最近未触发实盘的标的'})).toBeVisible();
@@ -148,7 +148,7 @@ it('从实盘面板右上角打开未触发表，面板打开时也更新', () =
   expect(screen.getByRole('button',{name:'最近未触发实盘'})).toBeVisible();
 });
 
-it('研究区未载完时，即时交易的持仓监测条件仍可编辑保存，且不显示执行端版本黄色提示', () => {
+it('研究区未载完时，消化吸收的持仓监测条件仍可编辑保存，且不显示执行端版本黄色提示', () => {
   const plan = freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'saved-plan'));
   const instantMonitor = {restoreStatus:'ready', settings:{templateId:'t1', name:'监测', plan}, save:vi.fn(), pendingCloud:false} as never;
   render(view(setup({ready:false, instantPreferenceStatus:'ready', instantMonitor})));

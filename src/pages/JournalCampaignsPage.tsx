@@ -6107,7 +6107,7 @@ export default function JournalCampaignsPage() {
             ) : (
               <>
                 <div className="text-[13px] font-medium">尚无战役</div>
-                <div className="text-[12px] text-muted-foreground">{section === 'instant' ? (instantMode === 'live' ? '这里显示按币安实际成交生成的战役' : '这里显示即时交易的模拟战役') : comparing ? '在鱼质量中勾选信号并运行，交易会出现在这里' : '你下次开主力单时会自动创建第一个战役'}</div>
+                <div className="text-[12px] text-muted-foreground">{section === 'instant' ? (instantMode === 'live' ? '这里显示按币安实际成交生成的战役' : '这里显示消化吸收的模拟战役') : comparing ? '在鱼质量中勾选信号并运行，交易会出现在这里' : '你下次开主力单时会自动创建第一个战役'}</div>
               </>
             )}
           </div>

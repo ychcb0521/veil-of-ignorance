@@ -1,8 +1,8 @@
 /**
- * 交易战役按亲自交易、持仓监测、即时交易分板块。
+ * 交易战役按亲自交易、持仓监测、消化吸收分板块。
  * 持仓监测沿用 quality 标识；旧链接 section=sell / section=detect 继续打开同一板块。
  */
-export const CAMPAIGN_SECTIONS = [{ id: 'personal', label: '亲自交易' }, { id: 'quality', label: '持仓监测' }, { id: 'instant', label: '即时交易' }] as const;
+export const CAMPAIGN_SECTIONS = [{ id: 'personal', label: '亲自交易' }, { id: 'quality', label: '持仓监测' }, { id: 'instant', label: '消化吸收' }] as const;
 export type CampaignSection = typeof CAMPAIGN_SECTIONS[number]['id'];
 export type InstantCampaignMode = 'live' | 'sim';
 export function instantCampaignMode(campaign: Pick<import('@/types/journal').TradeCampaign, 'comparison'>): InstantCampaignMode {

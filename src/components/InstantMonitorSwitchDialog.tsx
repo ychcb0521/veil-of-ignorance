@@ -43,7 +43,7 @@ export function InstantMonitorSwitchDialog({ target, templates, close }: {
     <DialogContent className="max-w-md">
       <DialogHeader>
         <DialogTitle>切换持仓监测方案</DialogTitle>
-        <DialogDescription>{target.symbol} · {target.followed ? '币安实盘 · 系统跟单' : target.live ? '币安实盘托管' : '即时交易模拟'}</DialogDescription>
+        <DialogDescription>{target.symbol} · {target.followed ? '币安实盘 · 系统跟单' : target.live ? '币安实盘托管' : '消化吸收模拟'}</DialogDescription>
       </DialogHeader>
       <div className="space-y-3 text-sm">
         <p>当前方案 <span className="font-medium">{currentName}</span></p>

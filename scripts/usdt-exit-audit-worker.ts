@@ -48,7 +48,7 @@ export const evaluateNativeExit: Evaluate = async (sample, monitor, buyAt, end, 
   const worker = new Worker(new URL(import.meta.url), {workerData:{task, input:{sample,monitor,buyAt,end,previous,liveAt,position}}});
   try {
     return await new Promise<Awaited<ReturnType<Evaluate>>>((resolve,reject) => {
-      const abort = () => reject(new DOMException('即时交易优先','AbortError'));
+      const abort = () => reject(new DOMException('消化吸收优先','AbortError'));
       signal.addEventListener('abort',abort,{once:true});
       worker.once('exit', () => { signal.removeEventListener('abort',abort); reject(Error('巡检计算线程已退出')); });
       worker.once('error',reject);

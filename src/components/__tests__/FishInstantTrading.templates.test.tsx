@@ -60,8 +60,8 @@ describe('FishInstantTrading holding template selector', () => {
       </QualityTemplateNamesContext.Provider>,
     );
 
-    // 先点「即时交易条件设置」，再点「买后设置」
-    fireEvent.click(screen.getByRole('button', { name: '即时交易条件设置' }));
+    // 先点「消化吸收条件设置」，再点「买后设置」
+    fireEvent.click(screen.getByRole('button', { name: '消化吸收条件设置' }));
     fireEvent.click(screen.getByRole('button', { name: /买后设置/ }));
 
     const select = screen.getByLabelText('持仓监测模板') as HTMLSelectElement;

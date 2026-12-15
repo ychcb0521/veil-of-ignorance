@@ -11,7 +11,7 @@ export async function seatRequest(owner:string,id:string,symbol:string,at:number
   const {data,error} = await supabase.rpc('instant_paper_seat' as never, {
     p_owner:owner,p_campaign:id,p_symbol:seatSymbol(symbol),p_at:at,p_action:action,p_seed:seed,p_agent:agent,p_source:source ?? null,p_key:source ? attemptKey(source) : null,
   } as never).abortSignal(AbortSignal.timeout(12000));
-  if (error) throw Error('即时名额未核实：'+error.message);
+  if (error) throw Error('消化吸收名额未核实：'+error.message);
   return String(data);
 }
 export function notifyFull(owner:string,source:TradeSignal,book:SeatBook) {

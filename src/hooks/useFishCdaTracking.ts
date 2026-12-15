@@ -170,11 +170,11 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
   const manual = useRef<(input: InstantPositionFill, action: InstantManualAction) => Promise<void>>();
   const switchCurrent = useRef<NonNullable<FishCdaTracking['switchMonitor']>>();
   const switchMonitor = useCallback<NonNullable<FishCdaTracking['switchMonitor']>>(async (...args) => {
-    if (!switchCurrent.current) throw Error('即时交易正在初始化，请稍后再试');
+    if (!switchCurrent.current) throw Error('消化吸收正在初始化，请稍后再试');
     await switchCurrent.current(...args);
   }, []);
   const managePosition = useCallback(async (input: InstantPositionFill, action: InstantManualAction) => {
-    if (!manual.current) throw Error('即时交易正在初始化，请稍后再试');
+    if (!manual.current) throw Error('消化吸收正在初始化，请稍后再试');
     await manual.current(input, action);
   }, []);
 
@@ -933,7 +933,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         const next = applyInstantManualFill({ ...state, through, ordersAt: at }, { at, priceAt: mark.at, price: mark.price, fraction, reason: 'manual' });
         await saveManual(input, saved, next);
         toast.success(`市价平仓成功，已结算盈亏：${formatSignedUSDT((held.pnl ?? 0) * fraction)} USDT`, {
-          description: `${input.source.symbol} · 即时交易模拟 · ${+(fraction * 100).toPrecision(8)}% 仓位`,
+          description: `${input.source.symbol} · 消化吸收模拟 · ${+(fraction * 100).toPrecision(8)}% 仓位`,
         });
       };
       try {

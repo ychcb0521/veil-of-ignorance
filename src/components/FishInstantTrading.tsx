@@ -100,14 +100,14 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
   };
   const saveNotice = saving ? '正在确认保存…' : '';
   const editable = choice && !issue && !isLegacyQualityPlan(choice.plan) ? choice : undefined;
-  return <FishConditionSettings dialog imageExport={!!editable} title="即时交易 · 买后设置" description="选择监测模板，修改只应用于保存后新入选的持仓。">
+  return <FishConditionSettings dialog imageExport={!!editable} title="消化吸收 · 买后设置" description="选择监测模板，修改只应用于保存后新入选的持仓。">
     <div className="space-y-3">
     <FishInstantPositionSettings control={state.instantPosition}/>
     {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3（已有仓位和实盘保持原版本）</label>}
     <label className="block space-y-1.5">
       <span className="block font-medium">持仓监测模板</span>
       <select className="w-full rounded-md border bg-background px-2 py-1.5" value={id} onChange={event => { setId(event.target.value); setError(''); }} disabled={saving}>
-        <option value="">即时交易默认规则</option>
+        <option value="">消化吸收默认规则</option>
         {selected && !templates.some(value => value.id === selected.templateId) &&
           <option value={selected.templateId} disabled>{names?.forMonitor(selected.plan,selected.templateId)?.name??selected.name}（已选快照）</option>}
         {templates.map(value => <option key={value.id} value={value.id}>{names?.names.get(value.id)?.name??value.name}</option>)}
@@ -160,7 +160,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
   const beforeReady = instantReady;
   const settingsReady = settingsView === 'before' ? beforeReady : instantReady;
   const settingsIssue = !instantReady && state.instantPreferenceStatus === 'error'
-    ? '即时交易设置读取失败' : instantReady && settingsView === 'before' ? state.preEntry?.error : undefined;
+    ? '消化吸收设置读取失败' : instantReady && settingsView === 'before' ? state.preEntry?.error : undefined;
   const retrySettings = !instantReady ? state.retryInstantPreferences : state.preEntry?.retry;
   const settingsDialog = settingsView === 'before' || settingsView === 'after' || settingsView === 'extras';
   const closeSettings = () => setSettingsView(null);
@@ -186,12 +186,12 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
     ? follow.handoff && !follow.handoff.authorized ? '未取得交易许可' : follow.paused ? '开仓已暂停' : verifiedExecutor ? '已连接' : '待更新'
     : follow?.manuallyDisconnected ? '已手动断开' : follow?.issue ? '后台重连中' : '连接中';
   const screeningIssue = pending > 0 && !automatic?.paused && state.preEntry?.automaticError;
-  return <FishQualityModule title="即时交易" icon={Zap} testId="quality-instant-controls" defaultOpen subsection={<div className={fishRail + ' mt-2 space-y-1'}>
+  return <FishQualityModule title="消化吸收" icon={Zap} testId="quality-instant-controls" defaultOpen subsection={<div className={fishRail + ' mt-2 space-y-1'}>
     {children}{follow && <FishUsdtPositions key={follow.owner} follow={follow} live={live}
       monitorTemplates={activeQualityPlanTemplates({ planTemplates: mergeQualityPlanTemplates(state.study.planTemplates, state.templateCatalog) })}/>}
   </div>}
-    summary={<FishQualityInfo label="即时交易说明">
-      <p>捕捞信号按买前设置入选，入选后建立模拟持仓，最终平仓后归入交易战役的「即时交易」。</p>
+    summary={<FishQualityInfo label="消化吸收说明">
+      <p>捕捞信号按买前设置入选，入选后建立模拟持仓，最终平仓后归入交易战役的「消化吸收」。</p>
       <p>模拟单和币安实盘每 10 分钟核对退出条件，到期后等交易空闲再检查。确认漏退后处理余仓，错过的加仓不补。</p>
       <p>2026-12-07 起新开的模拟仓按币安 U 本位口径扣费：手续费按成交金额计，市价成交 0.05%、镜像止盈与止盈单 0.02%（开仓时冻结）；资金费按币安该合约的历史资金费率，在结算时刻仍持仓才收付。战役盈亏、盈亏比与统计都按扣费后的净值；之前开的模拟仓保持原来的毛盈亏，未计滑点。</p>
       {follow?.simulatedExitAudit ? <p>模拟单执行器巡检 · {follow.handoff?.authorized
@@ -234,19 +234,19 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
     </button>
     <Popover open={settingsView === 'menu' || settingsView === 'live' || settingsView === 'missed'} onOpenChange={open => open ? setSettingsView('menu') : closeSettings()}>
       <PopoverTrigger asChild>
-        <button ref={settingsTrigger} type="button" aria-label="即时交易条件设置" className={qualitySettingsAction}>
+        <button ref={settingsTrigger} type="button" aria-label="消化吸收条件设置" className={qualitySettingsAction}>
           <Settings2 aria-hidden className="h-3 w-3"/>条件设置
         </button>
       </PopoverTrigger>
       <FishPopoverContent align="start" collisionPadding={12}
-        aria-label={settingsView === 'missed' ? '最近未触发实盘' : settingsView === 'live' ? '币安 U 本位实盘' : '即时交易条件设置'}
+        aria-label={settingsView === 'missed' ? '最近未触发实盘' : settingsView === 'live' ? '币安 U 本位实盘' : '消化吸收条件设置'}
         className={settingsView === 'missed' ? 'w-[36rem] max-w-[calc(100vw-24px)] p-3' : settingsView === 'live' ? 'w-80 rounded-xl p-1.5' : 'w-56 rounded-xl p-1.5'}
         onCloseAutoFocus={event => { if (settingsDialog) event.preventDefault(); }}>
         {settingsView === 'menu' && <>
           {follow?.owner && <div className="mb-1 border-b px-2.5 pb-2.5 pt-2">
             <label className="flex cursor-pointer items-center justify-between gap-3 text-sm font-medium">
-              本机即时交易
-              <Switch checked={tradeRole.enabled} onCheckedChange={tradeRole.setEnabled} aria-label="本机即时交易"/>
+              本机消化吸收
+              <Switch checked={tradeRole.enabled} onCheckedChange={tradeRole.setEnabled} aria-label="本机消化吸收"/>
             </label>
             <div role="status" className="mt-1.5 space-y-0.5 text-[11px] leading-4 text-muted-foreground">
               {automatic?.deviceStatus && <p>{automatic.deviceStatus}</p>}
@@ -259,7 +259,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
             <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
           </button>
           <button type="button" className={settingsItem} disabled={!state.instantMonitor}
-            title={state.instantMonitor?.settings?.name ?? '即时交易默认规则'} onClick={() => setSettingsView('after')}>
+            title={state.instantMonitor?.settings?.name ?? '消化吸收默认规则'} onClick={() => setSettingsView('after')}>
             <SlidersHorizontal aria-hidden className="size-3.5 text-muted-foreground"/>买后设置
             <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
           </button>
@@ -353,8 +353,8 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         event.preventDefault();
         settingsTrigger.current?.focus({ preventScroll: true });
       }}>
-        {settingsView !== 'extras' && !settingsReady && <FishConditionSettings dialog description="核对账号保存的设置" title={settingsView === 'before' ? '即时交易 · 买前设置' : '即时交易 · 买后设置'}>
-          <p role={settingsIssue ? 'alert' : 'status'}>{settingsIssue || (instantReady ? '正在读取原买前方案…' : '正在读取即时交易设置…')}</p>
+        {settingsView !== 'extras' && !settingsReady && <FishConditionSettings dialog description="核对账号保存的设置" title={settingsView === 'before' ? '消化吸收 · 买前设置' : '消化吸收 · 买后设置'}>
+          <p role={settingsIssue ? 'alert' : 'status'}>{settingsIssue || (instantReady ? '正在读取原买前方案…' : '正在读取消化吸收设置…')}</p>
           {settingsIssue && retrySettings && <button type="button" onClick={retrySettings}>重试读取</button>}
         </FishConditionSettings>}
         {settingsReady && settingsView === 'before' && automatic?.saveSettings && <FishPreEntrySettings dialog state={state} selectedCount={0}

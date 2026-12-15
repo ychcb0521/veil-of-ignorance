@@ -352,7 +352,7 @@ export function useReplayKlines(
       }
       const { RESEARCH_INTERVALS } = await import('@/lib/deepRsa/marketData');
       const native = RESEARCH_INTERVALS.find(item => item === interval);
-      if (!native) throw Error('此市场的即时交易盘面暂不支持该周期');
+      if (!native) throw Error('此市场的消化吸收盘面暂不支持该周期');
       const { readPageInstantCampaignCandles } = await import('./useFish');
       const bars = await readPageInstantCampaignCandles(source, native, fromTime, toTime, controller.signal);
       return bars.map(bar => ({ time: bar.openTime, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume,

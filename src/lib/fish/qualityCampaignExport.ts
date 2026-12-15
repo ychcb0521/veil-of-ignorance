@@ -113,7 +113,7 @@ export function qualityCampaignSheets(campaign: TradeCampaign): XlsxSheet[] {
 
 export function qualityCampaignExportName(campaign: TradeCampaign, at = Date.now()) {
   const label = (campaign.comparison?.monitorPlan?.label ?? campaign.comparison?.planLabel ?? '持仓监测').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
-  return `${campaign.comparison?.instant ? '即时交易' : '持仓监测'}-${campaign.symbol}-${label}-${time(ms(campaign.opened_at)).replace(/\D/g, '').slice(0, 12)}-导出${time(at).replace(/\D/g, '').slice(0, 12)}.xlsx`;
+  return `${campaign.comparison?.instant ? '消化吸收' : '持仓监测'}-${campaign.symbol}-${label}-${time(ms(campaign.opened_at)).replace(/\D/g, '').slice(0, 12)}-导出${time(at).replace(/\D/g, '').slice(0, 12)}.xlsx`;
 }
 export function downloadQualityCampaignDetail(campaign: TradeCampaign, at = Date.now()): string {
   const filename = qualityCampaignExportName(campaign, at);

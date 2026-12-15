@@ -141,7 +141,7 @@ export async function listQualityCampaignData(owner: string, section: 'sell' | '
     throwIfReadAborted(signal);
     let warning = cloudWarning;
     const local = await listLocalInstantCampaignData(owner, undefined, signal, new Set(closedRows.keys())).catch(() => {
-      warning ??= '即时交易的本机存档暂时无法读取。';
+      warning ??= '消化吸收的本机存档暂时无法读取。';
       return [];
     });
     throwIfReadAborted(signal);

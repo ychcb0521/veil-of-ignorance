@@ -183,7 +183,7 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
         if (!signal.aborted) {
           needsRetry = true;
           const detail = campaignIssueDetail(error);
-          setIssue(detail ? '即时交易 · ' + detail : '即时交易等待重试');
+          setIssue(detail ? '消化吸收 · ' + detail : '消化吸收等待重试');
         }
       }).finally(() => {
         running = false;

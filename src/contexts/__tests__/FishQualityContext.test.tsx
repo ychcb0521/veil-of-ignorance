@@ -61,7 +61,7 @@ it('screens from the normal capture entry point before the history opens and wai
     await flush();
     fireEvent.click(screen.getByText('收到新信号')); await flush();
     expect(run).not.toHaveBeenCalled();
-    expect(screen.getByText('正在读取即时交易设置')).toBeVisible();
+    expect(screen.getByText('正在读取消化吸收设置')).toBeVisible();
     expect(storage.screening).not.toHaveBeenCalled();
     await act(async () => confirm(true)); await flush();
     expect(run).toHaveBeenCalledOnce();

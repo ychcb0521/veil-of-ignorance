@@ -40,7 +40,7 @@ try {
         $config = Get-Content -Encoding utf8 -Raw -LiteralPath $configPath | ConvertFrom-Json
         if ($Owner -and $Owner -ne $config.owner) { throw '当前账号与本机配对配置不符。' }
     }
-    Write-Host '复制配对码到「渔 → 即时交易 → ⋯ → 币安 U 本位」。'
+    Write-Host '复制配对码到「渔 → 消化吸收 → ⋯ → 币安 U 本位」。'
     Write-Host $config.token
     & node $entry $directory --live
     exit $LASTEXITCODE

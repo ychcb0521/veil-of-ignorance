@@ -146,7 +146,7 @@ export async function readOpenAdmissionCheckpoints(owner: string, recordIds: rea
           resolve();
         };
       };
-      tx.onerror = tx.onabort = () => reject(tx.error ?? Error('即时持仓记录读取失败'));
+      tx.onerror = tx.onabort = () => reject(tx.error ?? Error('消化吸收持仓记录读取失败'));
     });
     return result;
   } finally { db.close(); }

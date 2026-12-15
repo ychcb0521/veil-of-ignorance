@@ -160,7 +160,7 @@ export async function saveInstantPosition(owner: string, input: InstantPositionI
     return { ...previous, input: previous?.input ?? input, ...(opened ? { opened } : {}) };
   });
   if (blocked) throw blocked.cause;
-  if (!saved) throw Error('即时交易首仓任务未写入');
+  if (!saved) throw Error('消化吸收首仓任务未写入');
   publishInstantCampaigns(owner);
   return saved;
 }
@@ -178,7 +178,7 @@ export async function syncInstantCampaign(owner: string, snapshot: InstantCampai
   if (signal.aborted) return;
   const validateWinner = (row: unknown) => {
     const saved = decodeSnapshot(row);
-    if (!saved || saved.id !== snapshot.id || saved.recordId !== snapshot.recordId) throw Error('即时交易云端记录无法核验');
+    if (!saved || saved.id !== snapshot.id || saved.recordId !== snapshot.recordId) throw Error('消化吸收云端记录无法核验');
     return saved;
   };
   const readWinner = async () => {
@@ -200,7 +200,7 @@ export async function syncInstantCampaign(owner: string, snapshot: InstantCampai
     if (result.error) throw Error(result.error.message);
     // A concurrent insert wins on the unique account/key constraint and returns no rows.
     saved = result.data?.length ? validateWinner(result.data[0]) : await readWinner();
-    if (!saved) throw Error('即时交易云端记录无法核验');
+    if (!saved) throw Error('消化吸收云端记录无法核验');
   }
   if (!signal.aborted) await cacheRemote(owner, saved);
 }
@@ -375,7 +375,7 @@ export async function readCloudInstantCampaignPages(owner: string, signal: Abort
       for (const row of page) {
         const snapshot = decodeSnapshot(row);
         if (!snapshot) {
-          warning = '有即时交易云端记录无法读取，已显示其余存档。';
+          warning = '有消化吸收云端记录无法读取，已显示其余存档。';
           continue;
         }
         batch.push(snapshot);
@@ -389,7 +389,7 @@ export async function readCloudInstantCampaignPages(owner: string, signal: Abort
     }
   } catch (error) {
     if (signal?.aborted) throw error;
-    warning = '即时交易云端暂未读完，可重试；已读取的战役仍可查看。';
+    warning = '消化吸收云端暂未读完，可重试；已读取的战役仍可查看。';
   } finally {
     if (cacheChanged) publishInstantCampaigns(owner);
   }
@@ -410,5 +410,5 @@ export async function loadInstantCampaignSnapshot(owner: string, id: string, sig
   const remote = decodeSnapshot(data);
   if (remote) { await cacheRemote(owner, remote); return remote; }
   if (saved?.snapshot?.id === id) return saved.snapshot;
-  throw Error(error ? '即时交易云端记录暂时无法读取' : '这场即时交易记录不存在');
+  throw Error(error ? '消化吸收云端记录暂时无法读取' : '这场消化吸收记录不存在');
 }

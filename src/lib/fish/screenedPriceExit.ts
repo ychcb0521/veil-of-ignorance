@@ -26,7 +26,7 @@ async function readPriceExit(source: TradeSignal, buyAt: number, entry: number, 
     for (const bar of bars) {
       // A partial entry minute may contain a move that happened before the signal.
       if (bar.openTime < buyAt) continue;
-      if (![bar.open, bar.high, bar.low].every(price => Number.isFinite(price) && price > 0)) throw Error('即时交易缺少有效分钟行情');
+      if (![bar.open, bar.high, bar.low].every(price => Number.isFinite(price) && price > 0)) throw Error('消化吸收缺少有效分钟行情');
       const stopAtOpen = bar.open <= level * (1 + 1e-12);
       const mirrorAtOpen = bar.open >= target;
       const mirrorAt = Math.max(bar.openTime, buyAt + 1);

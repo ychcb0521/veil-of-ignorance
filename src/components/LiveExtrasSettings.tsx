@@ -67,7 +67,7 @@ function MailDetails({ lines }: { lines: string[] }) {
 }
 
 /**
- * 即时交易 · 实盘附加（live-extras-v1）
+ * 消化吸收 · 实盘附加（live-extras-v1）
  * 与「持仓监测」并列，按时间顺序集中管理所有超出持仓监测范围的实盘执行、风控与看门狗规则，
  * 并保持与持仓监测一致的弹窗样式、分模块结构、模板保存与设置图导出。
  */
@@ -497,7 +497,7 @@ export function LiveExtrasSettings({
     <FishConditionSettings
       dialog
       imageExport
-      title="即时交易 · 实盘附加"
+      title="消化吸收 · 实盘附加"
       description="实盘执行、风控与报警"
     >
       <div className="space-y-2" data-testid="live-extras-settings">

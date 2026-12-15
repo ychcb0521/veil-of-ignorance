@@ -110,7 +110,7 @@ export function InstantPositionRow({ position, mirror, monitor, manual, live, ma
 
   return <PositionTableRow pnl={held.pnl} ratio={ratio} long testId="instant-position" cells={{
     symbol: <PositionContract symbol={symbol} leverage={leverage} long onOpen={onOpenChart}
-      badge={<span className="text-muted-foreground" title={EXCHANGE_NAMES[source.exchange??'binance']}>即时·模拟{monitor?.status === 'open' && monitor.pendingExit && !manual ? ' · 待平仓成交' : ''}</span>}/>,
+      badge={<span className="text-muted-foreground" title={EXCHANGE_NAMES[source.exchange??'binance']}>消化吸收·模拟{monitor?.status === 'open' && monitor.pendingExit && !manual ? ' · 待平仓成交' : ''}</span>}/>,
     quantity: <PositionNumber value={formatAmount(held.remainingQuantity)+' '+symbol.replace(/USDT$/,'')} tone="text-trading-green"/>,
     entry: <PositionNumber value={formatPrice(held.averageEntryPrice,symbol)}/>,
     breakeven: <PositionNumber value={breakeven==null||breakeven<=0?'—':formatPrice(breakeven,symbol)} title="余仓成本扣除已落袋的净盈亏"/>,
@@ -133,7 +133,7 @@ export function InstantPositionRow({ position, mirror, monitor, manual, live, ma
         <Popover>
           <PopoverTrigger asChild><button type="button" className={linkClass}>明细</button></PopoverTrigger>
           <PopoverContent align="end" className="w-72 space-y-1 text-xs">
-            <p>{EXCHANGE_NAMES[source.exchange??'binance']} · 即时交易模拟</p>
+            <p>{EXCHANGE_NAMES[source.exchange??'binance']} · 消化吸收模拟</p>
             {live&&<div data-testid="instant-usdt-follow" className="space-y-1 text-muted-foreground">
               <p>币安 U 本位 · {live.state==='tracking'?'实盘持仓':live.state==='closed'?'实盘已平':
                 live.state==='ignored'?'未跟单':live.state==='waiting'?'等待成交回报':'待核对'}</p>

@@ -3065,7 +3065,7 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
                 >
                   {campaignDisplayCode}
                 </span>
-                <span>{campaign.symbol}</span>{campaign.comparison && <span className="rounded border border-border/60 bg-muted/30 px-1.5 py-0.5 text-[10px] text-muted-foreground" data-testid="comparison-campaign-badge">{campaign.comparison.section === 'instant' ? '即时交易' : '持仓监测'}</span>}
+                <span>{campaign.symbol}</span>{campaign.comparison && <span className="rounded border border-border/60 bg-muted/30 px-1.5 py-0.5 text-[10px] text-muted-foreground" data-testid="comparison-campaign-badge">{campaign.comparison.section === 'instant' ? '消化吸收' : '持仓监测'}</span>}
                 {campaign.comparison?.section === 'instant' && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{liveUsdt ? '币安实盘' : '模拟'}</span>}
                 <span className={`px-2 py-0.5 rounded ${campaign.direction === 'main_long' ? 'bg-[#0ECB81]/10 text-[#0ECB81]' : 'bg-[#F6465D]/10 text-[#F6465D]'}`}>
                   {campaign.direction === 'main_long' ? '主多' : '主空'}

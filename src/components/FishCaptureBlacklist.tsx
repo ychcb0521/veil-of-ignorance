@@ -101,7 +101,7 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
           finally { setPendingEnabled(null); }
         }}/>启用黑名单过滤
       </label>
-      <FishSettingsHelp label="币种黑名单说明"><p>开关单独生效，名单编辑后需保存捕捞设置。</p><p>捕捞、持续挖掘和即时交易接收新信号时，按币种跨交易所排除。可粘贴币名或 USDT 交易对，也可导入 TXT、CSV。多列 CSV 需含币种列。</p></FishSettingsHelp>
+      <FishSettingsHelp label="币种黑名单说明"><p>开关单独生效，名单编辑后需保存捕捞设置。</p><p>捕捞、持续挖掘和消化吸收接收新信号时，按币种跨交易所排除。可粘贴币名或 USDT 交易对，也可导入 TXT、CSV。多列 CSV 需含币种列。</p></FishSettingsHelp>
     </div>
     <fieldset disabled={locked || busy} className="mt-2 space-y-2">
       <label className="block">黑名单币种

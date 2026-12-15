@@ -98,7 +98,7 @@ export function validateFishBars(bars: readonly ResearchBar[], cutoffMs: number,
 
 export class FishIdlePreempted extends DOMException {
   constructor(readonly phase: 'waiting' | 'reading') {
-    super('即时交易优先', 'AbortError');
+    super('消化吸收优先', 'AbortError');
   }
 }
 

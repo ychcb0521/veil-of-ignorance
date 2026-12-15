@@ -91,7 +91,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         instantReadyRef.current = true; setInstantReady(true); setInstantLoadError('');
       } catch (cause) {
         if (epoch.current === generation && !readyRef.current) {
-          setInstantLoadError(cause instanceof Error ? cause.message : '即时持仓记录读取失败');
+          setInstantLoadError(cause instanceof Error ? cause.message : '消化吸收持仓记录读取失败');
           retryPositions = setTimeout(restorePositions, 30_000);
         }
       } finally { reading = false; }
@@ -302,7 +302,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
             : error instanceof DOMException && error.name === 'AbortError' ? 'cancelled'
             : error instanceof DOMException && error.name === 'TimeoutError' ? 'expired' : 'unavailable';
           const message = error === expired && !resuming ? expired.message
-            : trace.outcome === 'expired' ? '即时交易抢占后，模拟首仓续核已逾期'
+            : trace.outcome === 'expired' ? '消化吸收抢占后，模拟首仓续核已逾期'
             : error instanceof DOMException || error instanceof Error ? error.message : '模拟入场证据不可核验';
           return skipped(message);
         }
@@ -312,7 +312,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         const verification: PaperAdmissionVerification = finished ? {...trace, finishedAt:Date.now(),
           outcome:trace.outcome ?? (evidence?.state === 'unavailable' ? 'unavailable' : 'verified')} : {...trace,retryUntil};
         const receipt = {...(evidence ?? (reason ? skipped(reason) : {...times,state:'unverified' as const})), verification};
-        const detail = receipt.state==='eligible' ? '模拟盘已准入' : receipt.state==='unverified' ? '即时交易优先，模拟首仓等待续核'
+        const detail = receipt.state==='eligible' ? '模拟盘已准入' : receipt.state==='unverified' ? '消化吸收优先，模拟首仓等待续核'
           : '跳过自动模拟首仓 · '+(receipt.reason??'迟准入');
         const final:PreEntryRecord = {...parent,paperAdmission:receipt,detail,updatedAt:Math.max(Date.now(),parent.updatedAt+1)};
         if (active()) await savePreEntryLibrary(owner,{version:1,rounds:[completed],records:[final]},true);
@@ -342,7 +342,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
             if (!active()) return;
             if (!result) trace.outcome = signal.aborted && signal.reason !== timeout ? 'cancelled' : 'expired';
             const final = await saveResult(result, result ? undefined : trace.outcome === 'cancelled'
-              ? '模拟准入已取消' : '即时交易抢占后，模拟首仓续核已逾期');
+              ? '模拟准入已取消' : '消化吸收抢占后，模拟首仓续核已逾期');
             if (!active()) return;
             replace(final);
             if (final.paperAdmission?.state==='eligible') onDeferredMatch?.({record:paperRecord(final,final.paperAdmission),round:completed});

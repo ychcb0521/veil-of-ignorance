@@ -59,10 +59,10 @@ export async function* instantCampaignPages(owner: string, start: string, end: s
         signal?.removeEventListener('abort', onParentAbort);
       }
     }
-    if (lastError !== undefined || !rows) throw (lastError instanceof Error ? lastError : Error('即时交易分页读取失败'));
+    if (lastError !== undefined || !rows) throw (lastError instanceof Error ? lastError : Error('消化吸收分页读取失败'));
     if (!rows.length) return;
     const last = rows[rows.length - 1];
-    if (!last.key || last.key === cursor?.key) throw Error('即时交易战役分页游标无效');
+    if (!last.key || last.key === cursor?.key) throw Error('消化吸收战役分页游标无效');
     yield rows;
     if (rows.length < limit) return;
     cursor = last;

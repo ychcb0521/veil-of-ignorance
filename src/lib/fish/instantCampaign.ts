@@ -138,7 +138,7 @@ export async function freezeInstantPosition(input: InstantPositionInput, load: F
     validateFishBars(bars, end, 1, MINUTE);
     entryPrice = bars[0].open;
   }
-  if (!(entryPrice > 0 && Number.isFinite(entryPrice))) throw Error('即时交易缺少有效买入价');
+  if (!(entryPrice > 0 && Number.isFinite(entryPrice))) throw Error('消化吸收缺少有效买入价');
   const opened={...input,...instantMonitorSize(input.monitor,input.instantPosition),entryPrice};
   if(input.paperAdmission?.version==='paper-recovery-v3' && (input.source.exchange??'binance')==='binance'){
     const rule=nativeMirrorTakeProfitRule(input.monitor?.plan), symbol=input.source.binanceSymbol??input.source.symbol;
@@ -176,9 +176,9 @@ export async function readInstantMark(input: Pick<InstantPositionInput, 'source'
 export async function freezeInstantCampaign(input: InstantCampaignInput, load: FishReconstructionLoader, signal: AbortSignal): Promise<SizedInstantCampaignSnapshot> {
   const { buyAt, sell } = input;
   if (sell.evidence?.version === INSTANT_MANUAL_EXECUTION && (!validScreenedSale(sell) || sell.manual!.startedAt < buyAt || sell.at <= buyAt
-    || input.monitor && !validInstantMonitorClose(input))) throw Error('即时交易缺少手动成交快照');
+    || input.monitor && !validInstantMonitorClose(input))) throw Error('消化吸收缺少手动成交快照');
   if (input.monitor && !sell.manual) {
-    if (!validScreenedSale(input.sell) || !validInstantMonitorClose(input)) throw Error('即时交易缺少持仓监测成交快照');
+    if (!validScreenedSale(input.sell) || !validInstantMonitorClose(input)) throw Error('消化吸收缺少持仓监测成交快照');
     const result = input.monitorResult!;
     return { ...input, version: 2, ...instantMonitorSize(input.monitor, input.instantPosition), entryPrice: result.entryPrice!, exitPrice: result.endPrice!,
       peakPct: result.peakPct ?? 0, drawdown: qualityDrawdownPct(result, 'dynamic'),
@@ -193,13 +193,13 @@ export async function freezeInstantCampaign(input: InstantCampaignInput, load: F
   const read = async (start: number, end: number) => {
     const bars = await load(source, start, end, plan, signal);
     validateFishBars(bars, end, (end - start) / MINUTE, MINUTE);
-    if (bars.some(bar => !(bar.high > 0 && bar.low > 0 && Number.isFinite(bar.high) && Number.isFinite(bar.low)))) throw Error('即时交易分钟行情价格无效');
+    if (bars.some(bar => !(bar.high > 0 && bar.low > 0 && Number.isFinite(bar.high) && Number.isFinite(bar.low)))) throw Error('消化吸收分钟行情价格无效');
     return bars;
   };
   const first = cut > from ? await read(from, Math.min(cut, from + PRICE_WINDOW_MINUTES * MINUTE)) : [];
   const entryPrice = input.monitorResult?.entryPrice ?? sell.manual?.entryPrice ?? input.opened?.entryPrice ?? first[0]?.open ??
     (await freezeInstantPosition(input, load, signal)).entryPrice;
-  if (!(entryPrice > 0 && Number.isFinite(entryPrice))) throw Error('即时交易缺少有效买入价');
+  if (!(entryPrice > 0 && Number.isFinite(entryPrice))) throw Error('消化吸收缺少有效买入价');
   let lowest = entryPrice, dynamic = 0, peakPrice = entryPrice;
 
   const capture = (bars: typeof first) => {
@@ -222,7 +222,7 @@ export async function freezeInstantCampaign(input: InstantCampaignInput, load: F
     validateFishBars(bars, sell.at, 1, SCREENED_CDA_STEP);
     exitPrice = bars[0].close;
   }
-  if (!(exitPrice > 0 && Number.isFinite(exitPrice))) throw Error('即时交易缺少有效 CDA 卖出价');
+  if (!(exitPrice > 0 && Number.isFinite(exitPrice))) throw Error('消化吸收缺少有效 CDA 卖出价');
   const sizing = input.opened ?? instantMonitorSize(input.monitor, input.instantPosition);
   // Keep the simulation's observed execution prices even when a quote, and
   // not the minute's close, was used for a manual fill.
@@ -477,13 +477,13 @@ function buildDefaultInstantCampaignData(owner: string, position: InstantPositio
   const campaign: TradeCampaign = {
     id, user_id: owner, campaign_code: 'IT-' + id.slice('fish-instant-'.length), symbol,
     direction: 'main_long', status: closed ? campaignStatusFromRealizedPnl({ settled: true, total: pnl }, closed) : 'active',
-    strategy_template: 'main_only', title: `${symbol} · ${planLabel ?? 'CDA 即时交易'}`,
+    strategy_template: 'main_only', title: `${symbol} · ${planLabel ?? 'CDA 消化吸收'}`,
     opened_at: opened, closed_at: closed, initial_main_size_usdt: notional, initial_leverage: leverage,
     final_realized_pnl: pnl, final_r_multiple: null, peak_unrealized_pnl: frozen.peakPct == null ? null : notional * frozen.peakPct / 100,
     peak_drawdown: frozen.drawdown, importance_weight: 0, notes, actual_evolution: [opening, ...(partial ? [partial] : []), ...(exit ? [exit] : [])],
     deviation_notes: {}, deleted_at: null, created_at: recorded, updated_at: recorded,
     comparison: {
-      section: 'instant', runKey, sellKey: sell?.evidence?.version ?? (sell ? PRICE_VERSION : SCREENED_PRICE_EXIT_RULE), planLabel: planLabel ?? 'CDA 即时交易',
+      section: 'instant', runKey, sellKey: sell?.evidence?.version ?? (sell ? PRICE_VERSION : SCREENED_PRICE_EXIT_RULE), planLabel: planLabel ?? 'CDA 消化吸收',
       sellLabel: sellRule, ...instantCampaignDetectorSummary(position), valuedAt,
       holdingMetrics: { status: sell ? 'closed' : 'open', entryPrice, initialNotional: notional, totalInvested: marginUsdt, returnPct: pnl == null ? null : pnl / marginUsdt * 100, peakPct: frozen.peakPct,
         ...(mirror ? { mirrorRealizedPnl: breakdown.mirrorPnl, remainingPnl: sell ? breakdown.remainingPnl : undefined } : {}) },

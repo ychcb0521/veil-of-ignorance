@@ -18,7 +18,7 @@ async function question(label: string, hidden = false) {
 }
 async function main() {
   if (process.platform !== 'darwin' || !process.stdin.isTTY) throw Error('请在 Mac 的终端中运行配置。');
-  const owner = await question('无知之幕 → 即时交易 → 条件设置 → 币安实盘中显示的账号 ID：');
+  const owner = await question('无知之幕 → 消化吸收 → 条件设置 → 币安实盘中显示的账号 ID：');
   if (!/^[a-f0-9-]{36}$/i.test(owner)) throw Error('网站账号 ID 格式无效，请复制该入口显示的完整账号 ID。');
   if (existsSync(join(directory, 'usdt-follow.json'))) throw Error('Mac 已配置过。为保留配对和账本，本入口不会覆盖现有设置。');
   const proxy = await question('代理 HTTP 地址（例如 http://127.0.0.1:7890；直连则留空）：');

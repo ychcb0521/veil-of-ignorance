@@ -79,7 +79,7 @@ it('renders seven independent settings in the actual screening panel and preserv
   const subject=(label:string)=>label===selectedLabel?"已入选通知":label;
   const ui=render(<Panel/>);
   await act(async()=>{});
-  const controls=()=>within(screen.getByRole('group',{name:'即时交易邮件通知'}));
+  const controls=()=>within(screen.getByRole('group',{name:'消化吸收邮件通知'}));
   const check=(label:string)=>controls().getByRole('checkbox',{name:label});
   expect(controls().getAllByRole('checkbox')).toEqual(labels.map(check));
   expect(screen.getAllByRole('checkbox',{name:selectedLabel})).toHaveLength(1);

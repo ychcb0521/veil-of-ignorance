@@ -121,9 +121,9 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   const relay = useFishDeviceRelay(owner,automatic.enqueueSaved,!!(usdtFollow.connected && usdtFollow.handoff?.authorized && !usdtFollow.paused && balanceCalibration.ready && preferenceStatus === 'ready' && !automatic.paused && (automaticReady || fastReady)), notify.sendNewFish);
   let waitingReason = automatic.waitingReason;
   if (!automaticReady && automatic.pending && !automatic.paused) {
-    if (preferenceStatus !== 'ready') waitingReason = preferenceStatus === 'error' ? '账号设置读取失败，正在自动重试' : '正在读取即时交易设置';
+    if (preferenceStatus !== 'ready') waitingReason = preferenceStatus === 'error' ? '账号设置读取失败，正在自动重试' : '正在读取消化吸收设置';
     else if (instantMonitor.restoreStatus !== 'ready') waitingReason = instantMonitor.restoreStatus === 'error' ? '买后设置读取失败，正在重试' : '正在核对买后设置';
-    else if (!preEntry.instantReady) waitingReason = preEntry.instantLoadError || '正在核对即时持仓记录';
+    else if (!preEntry.instantReady) waitingReason = preEntry.instantLoadError || '正在核对消化吸收持仓记录';
     else if (!holdingsReady) waitingReason = '正在核对实盘连接与持仓';
   }
   if (automatic.pending && !automatic.paused && usdtFollow.paired && !balanceCalibration.ready) {

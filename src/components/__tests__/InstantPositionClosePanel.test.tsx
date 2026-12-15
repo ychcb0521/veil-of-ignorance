@@ -61,7 +61,7 @@ it('closes the selected instant position on the right without placing a BTC repl
   const manage = vi.fn(), onPlaceOrder = vi.fn();
   render(<Desk onPlaceOrder={onPlaceOrder} manage={manage}/>);
   fireEvent.click(within(screen.getByTestId('right-panel')).getByRole('button', { name: '平仓' }));
-  const panel = within(screen.getByRole('region', { name: '即时模拟仓位平仓' }));
+  const panel = within(screen.getByRole('region', { name: '消化吸收模拟仓位平仓' }));
   expect(panel.getByText('请选择要平的仓位。')).toBeVisible();
   expect(screen.queryByTestId('order-qty-input')).not.toBeInTheDocument();
   fireEvent.change(panel.getByRole('combobox'), { target: { value: second.id } });
@@ -82,7 +82,7 @@ it('opens right-side closure for the exact row even when two positions share a s
   render(<Desk onPlaceOrder={vi.fn()} manage={manage}/>);
   const row = within(screen.getAllByTestId('instant-position')[1]);
   fireEvent.click(row.getByRole('button', { name: '右侧管理' }));
-  const panel = within(screen.getByRole('region', { name: '即时模拟仓位平仓' }));
+  const panel = within(screen.getByRole('region', { name: '消化吸收模拟仓位平仓' }));
   expect(panel.getByRole('combobox')).toHaveValue(second.id);
   fireEvent.change(panel.getByRole('combobox'), { target: { value: first.id } });
   fireEvent.click(row.getByRole('button', { name: '右侧管理' }));

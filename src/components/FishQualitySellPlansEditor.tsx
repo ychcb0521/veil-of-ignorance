@@ -101,7 +101,7 @@ export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allow
   const names=useQualityTemplateNames();
   const isNewLibrary = purpose === 'sell' && holdingEdition === 'new';
   const assigned = useNewHoldingTemplateIds(purpose === 'sell' ? actions.owner : undefined);
-  // 归属只作用于编辑器。编号、即时交易、冻结参数和原模板目录均保持共享。
+  // 归属只作用于编辑器。编号、消化吸收、冻结参数和原模板目录均保持共享。
   // 原始导入件原样传入，归属只在生成新目录项时写入。
   const restore = actions.restore;
   const displayName=(template:PlanTemplateActions['templates'][number])=>template.formal?template.name:names?.names.get(template.id)?.name??template.name;

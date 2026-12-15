@@ -47,7 +47,7 @@ const dashPort = 47321;
 const bodyLimit = 8_000_000;
 
 function parseCampaigns(value: unknown, now: number): UsdtFollowCampaign[] {
-  if (!Array.isArray(value) || value.length > 250) throw Error('即时交易请求格式无效');
+  if (!Array.isArray(value) || value.length > 250) throw Error('消化吸收请求格式无效');
   const campaigns = new Set<string>();
   const safeTime = (at: number) => Number.isSafeInteger(at) && at > 0 && at <= now + 10_000;
   const validPositive = (n: number) => Number.isFinite(n) && n > 0;
@@ -59,12 +59,12 @@ function parseCampaigns(value: unknown, now: number): UsdtFollowCampaign[] {
       || !safeTime(row.admittedAt) || !validPositive(row.notional) || !Number.isInteger(row.leverage) || row.leverage < 1 || row.leverage > 125
       || row.liveEntry !== undefined && !validUsdtLiveEntry(row)
       || !Array.isArray(row.actions) || row.actions.length < 1 || row.actions.length > 250
-      || row.actions[0]?.id !== 'open' || row.actions[0].action !== 'open') throw Error('即时交易战役格式无效');
+      || row.actions[0]?.id !== 'open' || row.actions[0].action !== 'open') throw Error('消化吸收战役格式无效');
     if (row.liveEntry?.confirmedAt !== undefined && row.actions[0].at !== row.liveEntry.confirmedAt)
       throw Error('实盘首仓动作与首次入选确认时间不一致');
     const ids = new Set<string>();
     for (const [index, action] of row.actions.entries()) {
-      if (!action || ids.has(action.id) || !safeTime(action.at) || (index > 0 && row.actions[index - 1].at > action.at)) throw Error('即时交易动作顺序无效');
+      if (!action || ids.has(action.id) || !safeTime(action.at) || (index > 0 && row.actions[index - 1].at > action.at)) throw Error('消化吸收动作顺序无效');
       const actionValid = action.action === 'open' ? index === 0 && action.id === 'open'
         : action.action === 'close' ? /^(close|mirror|manual-[1-9]\d*)$/.test(action.id)
         : action.action === 'add' ? validPositive(action.notional) && (action.impulseFreshUntil===undefined
@@ -74,7 +74,7 @@ function parseCampaigns(value: unknown, now: number): UsdtFollowCampaign[] {
         : action.action === 'mirror' ? action.id === 'mirror' && validPositive(action.fraction) && action.fraction < 1
         : action.action === 'support-reduction' ? /^support-[1-9]\d*$/.test(action.id) && validPositive(action.fraction) && action.fraction < 1
         : action.action === 'manual-reduction' && /^manual-[1-9]\d*$/.test(action.id) && validPositive(action.fraction) && action.fraction < 1;
-      if (!actionValid) throw Error('即时交易动作参数无效');
+      if (!actionValid) throw Error('消化吸收动作参数无效');
       ids.add(action.id);
     }
     campaigns.add(row.id);
@@ -86,11 +86,11 @@ async function jsonBody(req: IncomingMessage) {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
-    if ((size += chunk.length) > bodyLimit) throw Error('即时交易请求超过大小限制');
+    if ((size += chunk.length) > bodyLimit) throw Error('消化吸收请求超过大小限制');
     chunks.push(chunk);
   }
   const request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  if (!request || typeof request !== 'object' || Array.isArray(request)) throw Error('即时交易请求格式无效');
+  if (!request || typeof request !== 'object' || Array.isArray(request)) throw Error('消化吸收请求格式无效');
   return request;
 }
 

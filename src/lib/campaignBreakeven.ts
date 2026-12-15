@@ -8,7 +8,7 @@
  * - 已平仓；
  * - 持仓过程已有镜像成交（mirrorFill）；
  * - 最终退出原因是自由静态最大回撤（持仓一票否决 kind='static-drawdown'，且不是限制静态最大回撤）。
- * 证据来源：模拟/即时战役的 comparison.sellEvidence（及 instant.mirrorFill），
+ * 证据来源：模拟/消化吸收战役的 comparison.sellEvidence（及 instant.mirrorFill），
  * 实盘战役的 comparison.liveUsdt.management.checkpoint（持仓监测冻结的结果）。
  * 盈亏为 0 的战役本来就不计胜负，这里不改变它。
  */

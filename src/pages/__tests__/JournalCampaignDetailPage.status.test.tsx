@@ -204,7 +204,7 @@ function renderDetail(id: string) {
   );
 }
 
-describe('即时交易沿用完整战役详情', () => {
+describe('消化吸收沿用完整战役详情', () => {
   it('实盘显示操作日日记、实盘盈亏、原盘面与逐笔成交', async () => {
     renderDetail('fish-instant-live-BEATUSDT-LONG-long-101-501');
 

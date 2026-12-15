@@ -410,7 +410,7 @@ function HoldingSaveActions({active, view, plans, saveTemplate, account, draftSa
 }
 
 export default function NewHoldingSettings({plans,saveDraft,saveTemplate,account,draftSaved,library,instant}:{
-  /** 买后只编辑选中的工作副本，仓位和保存由即时交易管理。 */
+  /** 买后只编辑选中的工作副本，仓位和保存由消化吸收管理。 */
   instant?: {
     templateName?: ComponentProps<typeof FishQualitySellPlansEditor>['templateName'];
     renderActions: (view: SellPlansDraftView) => ReactNode;

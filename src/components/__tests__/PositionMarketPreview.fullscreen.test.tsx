@@ -36,7 +36,7 @@ it.each([true, false])('放大、还原和 Esc 保留当前仓位图表与周期
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-it('即时模拟仓和币安实盘仓用点击时的行情，历史预览沿用回放时钟', () => {
+it('消化吸收模拟仓和币安实盘仓用点击时的行情，历史预览沿用回放时钟', () => {
   const symbol = 'STRKUSDT';
   const replayTime = Date.parse('2026-04-30T06:20:00+08:00');
   const source = { id: 'strk-signal', symbol, timeMs: Date.parse('2026-12-03T14:35:00+08:00') };

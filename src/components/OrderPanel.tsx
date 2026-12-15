@@ -387,7 +387,7 @@ export function OrderPanel({
    * 现在把这一张究竟是多少币算出来，直接说给用户听。
    */
   const minCoinPerContract = effectivePrice > 0 ? contractSizeUsd / effectivePrice : 0;
-  // 此处校验开仓表单。桌面即时持仓的平仓由独立视图提交给持仓管理。
+  // 此处校验开仓表单。桌面消化吸收持仓的平仓由独立视图提交给持仓管理。
   const belowMinContract = isCoinMargined && quantity.trim() !== '' && effectiveQty < 1;
   /** 取整后真正会下出去的币量——与输入不一致时必须显式告诉用户。 */
   const effectiveCoinAmount = effectivePrice > 0

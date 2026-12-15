@@ -251,7 +251,7 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
   return <fieldset disabled={readOnly} className={'screening-settings min-w-0 '+(readOnly?'screening-settings-readonly':'')} data-testid="pre-entry-three-stage-settings">
     {!readOnly&&state&&monitor&&<div className="screening-header"><div>
       {dialog ? <>
-        <DialogTitle asChild><h3 className="screening-title">{automatic ? '即时交易 · 买前设置' : '动态筛选条件'}</h3></DialogTitle>
+        <DialogTitle asChild><h3 className="screening-title">{automatic ? '消化吸收 · 买前设置' : '动态筛选条件'}</h3></DialogTitle>
         <DialogDescription asChild><p className="screening-subtitle">{automatic ? '保存后用于后续捕到的新鱼' : '三阶准入 · 按首次满足时间入选'}</p></DialogDescription>
       </> : <>
         <h3 className="screening-title">{automatic ? '筛选鱼条件' : '动态筛选条件'}</h3>

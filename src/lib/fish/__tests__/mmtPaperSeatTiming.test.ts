@@ -69,7 +69,7 @@ it('回执晚到也沿用同一已持久任务，不释放或再创建',async ()
   expect(ledger.calls).toEqual(['reserve']);
 });
 
-it('占位后即时交易抢占，等系统空闲后才幂等写入',async () => {
+it('占位后消化吸收抢占，等系统空闲后才幂等写入',async () => {
   let busy = false;
   ledger.reserve=async()=>{ busy=true; return 'held'; };
   const check=()=>{ if(busy) throw new FishIdlePreempted('waiting'); };

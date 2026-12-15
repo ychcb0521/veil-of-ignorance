@@ -23,7 +23,7 @@ export async function paperSeatSeed(owner:string) {
 }
 export async function reserveInstantAdmission(owner: string, record: PreEntryRecord, round: PreEntryRound, beforePaperReserve?: () => void, waitForPaperIdle?: () => Promise<void>):Promise<boolean|'paper-full'|'live-only'> {
   const input = instantPositionInput(record, round);
-  if (!input) throw Error('即时交易入场记录无法核验');
+  if (!input) throw Error('消化吸收入场记录无法核验');
   const reserve = async ():Promise<boolean|'paper-full'|'live-only'> => {
     const source=record.sample.source, symbol=input.source.binanceSymbol || input.source.symbol;
     const held=()=>liveChecks.get(owner)?.(input.source.symbol);

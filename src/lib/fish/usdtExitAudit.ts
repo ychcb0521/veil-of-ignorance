@@ -30,7 +30,7 @@ function matchedQuantity(snapshot: UsdtMirrorSnapshot, {position, status}: Manag
 export async function auditUsdtExits(follow: Follow, snapshot: UsdtMirrorSnapshot, evaluate: typeof readPageInstantMonitor,
   signal: AbortSignal, idle: () => boolean, completed = new Map<string, string>()) {
   const assertIdle = () => {
-    if (signal.aborted || !idle()) throw new DOMException('即时交易优先', 'AbortError');
+    if (signal.aborted || !idle()) throw new DOMException('消化吸收优先', 'AbortError');
   };
   assertIdle();
   const state = await follow.readManualMonitor(signal);

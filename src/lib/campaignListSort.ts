@@ -918,7 +918,7 @@ export function sortCampaignRows<T extends CampaignSortRow>(rows: readonly T[], 
     ? binnedCompare(firstKey, binning, first.direction)
     : primaryKey.compare;
   return included.sort((a, b) => {
-    // 即时交易的旧记录可能没有初始风险，分档排序时也留在有读数的记录之后。
+    // 消化吸收的旧记录可能没有初始风险，分档排序时也留在有读数的记录之后。
     if (first.mode === 'captureRate' && binning) {
       const aMissing = firstKey.missing(a), bMissing = firstKey.missing(b);
       if (aMissing !== bMissing) return aMissing ? 1 : -1;
