@@ -754,6 +754,7 @@ export class FishScanner {
       const displayPlans=selected?.plans??plans;
       const displayIndices=displayPlans.map(p=>plans.indexOf(p));
       const displayRules=displayIndices.map(i=>algorithmRules[i]);
+      const rules = { or: displayRules.join(' 或 '), and: displayRules.join(' 且 ') };
       const skips:Partial<Record<FishExchange,string>>={};
       for(const exchange of options.exchanges??['binance']) {
         const reasons=plans.flatMap((p,i)=>{const reason=unavailableAt(p,exchange,anchorMs,clock.serverTime);return reason?[`算法 ${i+1}：${reason}`]:[];});
@@ -769,11 +770,19 @@ export class FishScanner {
         syncMode();
         const base=states[0];if(!base)return;
         const previousExclusions = progress.exclusionDetails;
-        Object.assign(progress,base,{anchorMs,rule:displayRules.join(mode==='or'?' 或 ':' 且 '),algorithmHits:displayIndices.map(i=>states[i]?.counts.hit??0),counts:{...base.counts,hit:emitted.size},status:'running'});
+        Object.assign(progress,base,{anchorMs,rule:rules[mode],algorithmHits:displayIndices.map(i=>states[i]?.counts.hit??0),counts:{...base.counts,hit:emitted.size},status:'running'});
         // 各算法的币数可能不同（某家在某个算法里整家跳过）：扫完的算法按「已完成」计，进度才能走到头
-        const total=Math.max(0,...states.map(p=>p?.total??0));
-        progress.done=Math.min(...plans.map((_,i)=>{const st=states[i];return !st?0:st.status==='running'?st.done:total;}));
-        progress.notice=[...new Set(states.flatMap(p=>p?.notice?p.notice.split('；'):[]))].join('；')||undefined;
+        let total=0, done=Infinity;
+        let notices: Set<string> | undefined;
+        for (let i=0;i<plans.length;i++) {
+          const st=states[i];
+          if (!st) { done=0; continue; }
+          total=Math.max(total,st.total);
+          if (st.status==='running') done=Math.min(done,st.done);
+          if (st.notice) for (const part of st.notice.split('；')) (notices??=new Set()).add(part);
+        }
+        progress.done=Math.min(total,done);
+        progress.notice=notices ? [...notices].join('；') || undefined : undefined;
         progress.total=total;
         progress.thin = turnoverRejections.count;
         if (admission?.rules && !progress.exclusionPeriods) progress.exclusionPeriods = exclusionPeriods(admission.rules);
@@ -990,7 +999,7 @@ export class FishScanner {
         const parts=Object.values(venue.markets??{});
         if(parts.length){
           aggregate(venue,parts);
-          venue.constraintBlocked=plan.texts.map((_,i)=>parts.reduce((n,x)=>n+(x.constraintBlocked?.[i]??0),0));venue.failures={failed:parts.flatMap(x=>x.failures?.failed??[]).slice(0,10),readings:parts.flatMap(x=>x.failures?.readings??[]).slice(0,10)};
+          venue.constraintBlocked=plan.texts.map((_,i)=>parts.reduce((n,x)=>n+(x.constraintBlocked?.[i]??0),0));venue.failures=parts.length===1 ? {failed:parts[0].failures?.failed.slice(0,10)??[],readings:parts[0].failures?.readings.slice(0,10)??[]} : {failed:parts.flatMap(x=>x.failures?.failed??[]).slice(0,10),readings:parts.flatMap(x=>x.failures?.readings??[]).slice(0,10)};
           if(venue.status!=='running')for(const part of parts){part.status=venue.status;part.skippedReason=venue.skippedReason;part.error??=venue.error;part.current='';}
         }
       }
@@ -1118,7 +1127,7 @@ export class FishScanner {
                     roundWindows?.set(fetchedRaw, window);
                   }
                   stage='向下大插针检查';
-                  const fetchedWick = await checkFishDownwardWick(adapter,market,node,options.downwardWick,symbolSignal,{bars:fetchedRaw,step:plan.step,verified:roundWindows && window});
+                  const fetchedWick = await checkFishDownwardWick(adapter,market,node,options.downwardWick,symbolSignal,{bars:fetchedRaw,step:plan.step,verified:this.calculate ? undefined : window});
                   if (fetchedWick) return { raw: fetchedRaw, wick: fetchedWick, source: fetchedRaw };
                   stage='主动成交（trades / history-trades / fills-history）';
                   const fetchedSource=plan.usesTaker?await adapter.taker(market,fetchedRaw,symbolSignal,query):fetchedRaw;

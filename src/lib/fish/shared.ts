@@ -92,7 +92,12 @@ export function validateFishBars(bars: readonly ResearchBar[], cutoffMs: number,
   // Missing only the beginning is different from holes inside an existing price history.
   const first=bars[0].openTime;
   if(first>from&&bars.every((b,i)=>b.openTime===first+i*step)&&bars.at(-1)!.openTime===cutoffMs-step)throw new FishError(`最早K线晚于所需起点：当时未上市 / 历史不足${count}根`,'history');
-  if(bars.length!==count||bars.some((b,i)=>b.openTime!==from+i*step))throw new FishError('K线中间缺根、末尾缺根或时间点重复','gap');
+  if (bars.length === count) {
+    let i = 0;
+    while (i < count && bars[i].openTime === from+i*step) i++;
+    if (i === count) return;
+  }
+  throw new FishError('K线中间缺根、末尾缺根或时间点重复','gap');
 
 }
 
@@ -209,15 +214,23 @@ export function fishTurnoverWithin(bars: readonly ResearchBar[], cutoffMs: numbe
 export interface FishTurnoverCheck extends FishTurnoverFloor { value: number; ok: boolean }
 /** 逐条检查成交额门槛；读数不全或 K 线不够覆盖返回 null，否则返回各条的读数与是否达标。 */
 export function fishTurnoverCheck(bars: readonly ResearchBar[], cutoffMs: number, step: number, floors: readonly FishTurnoverFloor[], verifiedGrid = false): FishTurnoverCheck[] | null {
-  // Only callers that validated the uninterrupted grid may locate the window by offset.
-  // Keep the original chronological summation order, including partial boundary bars.
-  if (verifiedGrid && bars.length && floors.length) {
-    const from = cutoffMs - Math.max(...floors.map(f=>f.hours))*3_600_000;
-    const start = bars[0].openTime;
-    bars = bars.slice(Math.max(0,Math.floor((from-start)/step)),Math.ceil((cutoffMs-start)/step));
-  }
+  const start = bars[0]?.openTime, end = (cutoffMs-start)/step;
+  const aligned = verifiedGrid && step > 0 && Number.isSafeInteger(step) && Number.isSafeInteger(start)
+    && Number.isSafeInteger(cutoffMs) && Number.isInteger(end) && end <= bars.length;
   const out = [];
-  for (const f of floors) { const value = fishTurnoverWithin(bars, cutoffMs, f.hours, step); if (value === null) return null; out.push({ ...f, value, ok: value >= f.min }); }
+  for (const f of floors) {
+    const from = cutoffMs-f.hours*3_600_000, i = (from-start)/step;
+    let value: number | null = 0;
+    if (aligned && Number.isSafeInteger(from) && Number.isInteger(i) && i >= 0 && i < end) {
+      for (let k = i; k < end; k++) {
+        const v = bars[k].quoteVolume;
+        if (v == null || !Number.isFinite(v)) return null;
+        value += v;
+      }
+    } else value = fishTurnoverWithin(bars,cutoffMs,f.hours,step);
+    if (value === null) return null;
+    out.push({ ...f, value, ok: value >= f.min });
+  }
   return out;
 }
 export const formatTurnoverWan = (v: number) => `${Number((v / 1e4).toPrecision(4))} 万`;

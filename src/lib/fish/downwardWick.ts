@@ -1,3 +1,4 @@
+import { accelerateWick } from './wickKernel';
 import { FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettings } from './accountSettings';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { FishDataAdapter } from './adapters';
@@ -82,12 +83,14 @@ export function findFishDownwardWick(bars: readonly ResearchBar[], cutoffMs: num
     let sum=0;
     for(let j=i-14;j<i;j++) sum+=tr[j];
     const atr=sum/14;
-    if (drop > atr*rule.atrMultiple) return {
-      openTime:b.openTime, open:b.open, high:b.high, low:b.low, close:b.close, drop, atr,
-      candles:sample.slice(Math.max(0,i-15),i+16).map(({openTime,open,high,low,close})=>({openTime,open,high,low,close})),
-    };
+    if (drop > atr*rule.atrMultiple) return wickHit(sample,i,atr);
   }
   return null;
+}
+function wickHit(sample: readonly ResearchBar[], i: number, atr: number): FishWickHit {
+  const { openTime,open,high,low,close } = sample[i];
+  return { openTime,open,high,low,close,drop:open-low,atr,
+    candles:sample.slice(i-15,i+16).map(({openTime,open,high,low,close})=>({openTime,open,high,low,close})) };
 }
 export function describeFishWick(hit: FishWickHit, rule: FishDownwardWick): string {
   return `近 ${rule.hours}h 出现向下大插针（5m · ${formatUTC8(hit.openTime)}）：开盘至最低价跌幅 ${hit.drop.toPrecision(6)} > 此前 ATR(14) ${hit.atr.toPrecision(6)} × ${rule.atrMultiple}，已过滤，不入库`;
@@ -100,10 +103,17 @@ export async function checkFishDownwardWick(adapter: FishDataAdapter, market: Fi
   const bars = existing?.step === FISH_STEP && existing.bars[0]?.openTime <= cut-count*FISH_STEP && existing.bars.at(-1)!.openTime === cut-FISH_STEP
     ? existing.bars : await adapter.candles(market,cut,signal,{interval:'5m',count});
   const verified = bars === existing?.bars ? existing?.verified : undefined;
-  if (!verified) return findFishDownwardWick(bars,cut,rule);
-  const prev = verified.wick;
+  const prev = verified?.wick;
   if (prev?.bars === bars && prev.cut === cut && prev.hours === rule.hours && prev.multiple === rule.atrMultiple) return prev.hit;
-  const hit = findFishDownwardWick(bars.slice(-count),cut,rule);
-  verified.wick = { bars, hours: rule.hours, multiple: rule.atrMultiple, cut, hit };
+  // Fetched windows may contain extra or unclosed candles. Never infer continuity from endpoints.
+  if (!verified && (bars.length !== count || bars.some((b,i)=>b.openTime !== cut-(count-i)*FISH_STEP))) {
+    return findFishDownwardWick(bars,cut,rule);
+  }
+  const sample = bars.length === count ? bars : bars.slice(-count);
+  const key = [adapter.exchange,market.instrument,rule.hours,rule.atrMultiple].join('/');
+  const result = accelerateWick(sample,key,rule.atrMultiple,FISH_STEP);
+  const hit = result === undefined ? findFishDownwardWick(sample,cut,rule)
+    : result && wickHit(sample,result.index,result.atr);
+  if (verified) verified.wick = { bars, hours: rule.hours, multiple: rule.atrMultiple, cut, hit };
   return hit;
 }

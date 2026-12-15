@@ -59,7 +59,13 @@ export function sharedFishAdapters(adapters: Map<FishExchange,FishDataAdapter>, 
   return Object.fromEntries([...adapters].map(([exchange,adapter])=>{
     const windows = new Map<string, ResearchBar[]>();
     const candles=new Map<string,Promise<ResearchBar[]>>(),takers=new Map<string,Promise<ResearchBar[]>>();let universe:ReturnType<FishDataAdapter['list']>|undefined;
-    const countFor=(interval:string,minimum:number)=>Math.max(minimum,interval==='5m'?fiveMinuteMinimum:0,...plans.filter(p=>intervalOf(p.def)===interval&&(!eligible||eligible(exchange,p))).map(p=>p.N));
+    const sizes = new Map<string,number>();
+    if (fiveMinuteMinimum) sizes.set('5m',fiveMinuteMinimum);
+    for (const plan of plans) {
+      const interval=intervalOf(plan.def);
+      if (!eligible || eligible(exchange,plan)) sizes.set(interval,Math.max(sizes.get(interval)??0,plan.N));
+    }
+    const countFor=(interval:string,minimum:number)=>Math.max(minimum,sizes.get(interval)??0);
     return [exchange,{exchange,btc:()=>adapter.btc(),list:(signal:AbortSignal)=>universe??=adapter.list(signal),
       candles:(market,cut,signal,query)=>{
         const count=countFor(query.interval,query.count),key=`${market.instrument}|${query.interval}|${cut}`;
