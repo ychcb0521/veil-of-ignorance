@@ -1,3 +1,4 @@
+import { a45Percent, assertA45Settings, type A45Budget } from './instantA45';
 import type { ReportFlatCause } from './instantReportFlat';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
@@ -11,7 +12,8 @@ export const FISH_INSTANT_POSITION_V3_KEY = 'fish-instant-position.v3';
 export const FISH_INSTANT_POSITION_V4_KEY = 'fish-instant-position.v4';
 export const FISH_INSTANT_POSITION_V5_KEY = 'fish-instant-position.v5';
 export const FISH_INSTANT_POSITION_V6_KEY = 'fish-instant-position.v6';
-export const positionPreferenceKeys = [FISH_INSTANT_POSITION_V6_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_KEY] as const;
+export const FISH_INSTANT_POSITION_V7_KEY = 'fish-instant-position.v7';
+export const positionPreferenceKeys = [FISH_INSTANT_POSITION_V7_KEY, FISH_INSTANT_POSITION_V6_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_KEY] as const;
 export const INSTANT_PRIOR_NET_V1 = 'instant-prior-net-v1';
 export const INSTANT_MIRROR_WIN_V2 = 'instant-mirror-win-v2';
 export const INSTANT_POSITIVE_NET_V3 = 'instant-positive-net-v3';
@@ -26,7 +28,7 @@ export interface InstantPositionSettings {
   leverage: number;
   adaptiveMargin?: { version: typeof INSTANT_PRIOR_NET_V1 | typeof INSTANT_MIRROR_WIN_V2 | typeof INSTANT_POSITIVE_NET_V3 | typeof INSTANT_REPORT_FLAT_V4 | typeof INSTANT_SETTLED_MIRROR_V5; winPct: number; lossPct: number };
   /** Admissions alone carry this decision. marginPct then holds the applied percentage. */
-  marginDecision?: { basePct: number; reportFlat?: ReportFlatCause; previousNetUsdt?: number; mirror?: MarginMirror; book?: 'paper' | 'live' };
+  marginDecision?: { basePct: number; a45?: A45Budget; reportFlat?: ReportFlatCause; previousNetUsdt?: number; mirror?: MarginMirror; book?: 'paper' | 'live' };
   /** The linked account balance snapshot frozen for this admission. */
   balanceObservedAt?: number;
   /** New budgets use the completed post-campaign calibration; old snapshots retain their policy. */
@@ -90,13 +92,14 @@ function adaptivePct(rule: NonNullable<InstantPositionSettings['adaptiveMargin']
 }
 
 /** Resolve once at admission. Retries, later balance calibration and replay reuse the frozen percentage. */
-export function freezeInstantMargin(settings: InstantPositionSettings, previousNetUsdt?: number, mirror?: MarginMirror, book?: 'live' | 'paper', reportFlat?: ReportFlatCause): InstantPositionSettings {
+export function freezeInstantMargin(settings: InstantPositionSettings, previousNetUsdt?: number, mirror?: MarginMirror, book?: 'live' | 'paper', reportFlat?: ReportFlatCause, a45?:A45Budget): InstantPositionSettings {
   sizeInstantEntry(settings);
   if (!settings.adaptiveMargin || settings.marginDecision) return settings;
   const basePct = settings.marginPct;
-  const marginPct = adaptivePct(settings.adaptiveMargin, basePct, previousNetUsdt, mirror, reportFlat);
+  const ordinary = adaptivePct(settings.adaptiveMargin, basePct, previousNetUsdt, mirror, reportFlat);
+  const marginPct = a45 ? a45Percent(ordinary,a45,settings.availableUsdt) : ordinary;
   const frozen = { ...settings, adaptiveMargin: { ...settings.adaptiveMargin }, marginPct,
-    marginDecision: { basePct, ...(reportFlat ? {reportFlat} : {}), ...(book ? {book} : {}), ...(previousNetUsdt === undefined ? {} : {previousNetUsdt}), ...(mirror ? {mirror:{...mirror}} : {}) } };
+    marginDecision: { basePct, ...(a45 ? {a45:{...a45}} : {}), ...(reportFlat ? {reportFlat} : {}), ...(book ? {book} : {}), ...(previousNetUsdt === undefined ? {} : {previousNetUsdt}), ...(mirror ? {mirror:{...mirror}} : {}) } };
   sizeInstantEntry(frozen);
   return frozen;
 }
@@ -119,7 +122,12 @@ export function sizeInstantEntry(settings: InstantPositionSettings) {
       ? !marginDecision.mirror.orderId || !marginDecision.mirror.fillId
       : marginDecision.book !== 'paper' || marginDecision.mirror.orderId || marginDecision.mirror.fillId))
       throw Error('镜像取档账本不匹配');
-    if (marginPct !== adaptivePct(adaptiveMargin, marginDecision.basePct, marginDecision.previousNetUsdt, marginDecision.mirror, marginDecision.reportFlat))
+    const ordinary=adaptivePct(adaptiveMargin,marginDecision.basePct,marginDecision.previousNetUsdt,marginDecision.mirror,marginDecision.reportFlat);
+    if (marginDecision.a45) {
+      assertA45Settings(settings);
+      if (marginDecision.book!=='paper') throw Error('方案 A 模拟账本与当前取档不符');
+    }
+    if (marginPct !== (marginDecision.a45 ? a45Percent(ordinary,marginDecision.a45,availableUsdt) : ordinary))
       throw Error('保证金比例与已冻结的盈亏档位不符');
   }
   if (!Number.isInteger(leverage) || leverage < 1 || leverage > 125) throw Error('杠杆须为 1 至 125 的整数');

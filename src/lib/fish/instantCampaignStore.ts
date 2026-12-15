@@ -309,8 +309,9 @@ export async function linkedReportFlat(owner:string, followId:string, signalAt:n
 }
 
 // Resolve both queue generations before reading checkpoints. Never let a future settlement supply a prior net.
-export async function readPaperMarginOutcome(owner: string, before: number, includeMirrors: boolean) {
+export async function readPaperMarginOutcome(owner: string, before: number, includeMirrors: boolean, a45Only=false) {
   const rows = await projectInstantJobs(owner, (job, prefix) => {
+    if (a45Only && !(job.snapshot ?? job.input).instantPosition?.marginDecision?.a45) return;
     const sale = job.snapshot ?? ('sell' in job.input ? job.input : undefined);
     const {id, recordId, buyAt, source} = job.input;
     const close = sale && sale.sell.at < before && sale.sell.at > buyAt ? sale.sell.at : undefined;

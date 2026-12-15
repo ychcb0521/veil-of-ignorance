@@ -10,6 +10,17 @@ export const FISH_CAPTURE_TEMPLATES_KEY = 'fish-capture-templates.v1';
 export const FISH_CAPTURE_EXCLUSIONS_KEY = 'fish-capture-exclusions.v1';
 // One atomic account value: an old page writing legacy local keys cannot erase it.
 export const FISH_ACCOUNT_SETTINGS_KEY = 'fish-account-settings.v1';
+// Newer account profiles live in separate keys. Older tabs can continue reading
+// and editing their existing profile without changing the active A45 settings.
+export const captureNextKeys: Record<string,string> = {
+  [FISH_ACCOUNT_SETTINGS_KEY]: 'fish-account-settings.v2',
+  [FISH_CAPTURE_EXCLUSIONS_KEY]: 'fish-capture-exclusions.v2',
+  'fish-capture-turnover.v1': 'fish-capture-turnover.v2',
+};
+export function currentCaptureKey(prefix:string, key:string) {
+  const next=captureNextKeys[key];
+  return next && readPersistedStateRaw(prefix+next)!==null ? next : key;
+}
 export interface FishAccountSettings {
   version: 1;
   flow?: import('./captureFlowSettings').CaptureFlowSettings;
@@ -24,6 +35,10 @@ export interface FishAccountSettings {
   captureScheduleRevision?: string;
 }
 export function readFishAccountSettings(fullKey = getUserPrefix() + FISH_ACCOUNT_SETTINGS_KEY): FishAccountSettings | null {
+  if (fullKey.endsWith(FISH_ACCOUNT_SETTINGS_KEY)) {
+    const prefix=fullKey.slice(0,-FISH_ACCOUNT_SETTINGS_KEY.length);
+    fullKey=prefix+currentCaptureKey(prefix,FISH_ACCOUNT_SETTINGS_KEY);
+  }
   return parseFishAccountSettings(readPersistedStateRaw(fullKey));
 }
 

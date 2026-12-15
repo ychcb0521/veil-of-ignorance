@@ -3,7 +3,7 @@ import { RESEARCH_INTERVALS } from '@/lib/deepRsa/marketData';
 import { stableEntryJson } from './preEntryThreeStage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { validateAdditionVetoes, type QualityAdditionEntryVeto } from './qualityAdditionVeto';
-import { FISH_CAPTURE_EXCLUSIONS_KEY } from './accountSettings';
+import { FISH_CAPTURE_EXCLUSIONS_KEY, currentCaptureKey } from './accountSettings';
 
 export type CaptureExclusions = QualityAdditionEntryVeto[];
 
@@ -18,7 +18,7 @@ export function validateCaptureExclusions(value: unknown): CaptureExclusions {
 }
 
 export function readCaptureExclusions(prefix = getUserPrefix()): CaptureExclusions {
-  const raw = readPersistedStateRaw(prefix + FISH_CAPTURE_EXCLUSIONS_KEY);
+  const raw = readPersistedStateRaw(prefix + currentCaptureKey(prefix,FISH_CAPTURE_EXCLUSIONS_KEY));
   return raw == null ? [] : validateCaptureExclusions(JSON.parse(raw));
 }
 

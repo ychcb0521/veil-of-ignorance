@@ -9,7 +9,8 @@ import { positionPreferenceKeys } from '@/lib/fish/instantPositionSettings';
 import { monitorPreferenceKeys } from '@/lib/fish/instantMonitorSettings';
 import { FISH_LIVE_EXTRAS_KEY } from '@/lib/fish/liveExtrasSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
-import { FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { A45_VERSION } from '@/lib/fish/captureFlowSettings';
+import { captureNextKeys, currentCaptureKey, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, readFishLookbackPreference, saveFishLookback } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick, saveFishDownwardWick, validateFishDownwardWick, type FishDownwardWick } from '@/lib/fish/downwardWick';
 
@@ -19,6 +20,8 @@ import { FISH_CAPTURE_TURNOVER_KEY, readCaptureTurnoverSettings, validateFishTur
 
 export async function persistFishAccountPreference(userId: string, key: string, value: unknown) {
   if (getUserId() !== userId) throw new Error('设置所属账号已切换，请重新打开设置');
+  const next = key===FISH_ACCOUNT_SETTINGS_KEY && (value as FishAccountSettings)?.flow?.version===A45_VERSION;
+  key = next ? captureNextKeys[key] : currentCaptureKey(getUserPrefix(userId),key);
   const storageKey = getUserPrefix(userId) + key;
   let savedLocally = writePersistedStateRaw(storageKey, JSON.stringify(value));
   notifyPersistedStateHydrated(storageKey);
@@ -37,14 +40,14 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   }
 }
 
-const fishPreferenceKeys = [FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
+const fishPreferenceKeys = [...Object.values(captureNextKeys), FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
 const exclusionsCheckedAt = new Map<string, number>();
 export class CapturePreferenceUnavailable extends Error {}
 export async function ensureCaptureExclusionsReady(owner: string, signal: AbortSignal) {
   if (getUserId() !== owner) throw Error('捕捞账号已切换');
   const age = Date.now() - (exclusionsCheckedAt.get(owner) ?? -Infinity);
   if (age >= 0 && age < 30_000) return;
-  const result = await withFishRequestDeadline(cancel => hydrateSimState(owner, [FISH_CAPTURE_EXCLUSIONS_KEY], cancel), signal, 15_000)
+  const result = await withFishRequestDeadline(cancel => hydrateSimState(owner, [FISH_CAPTURE_EXCLUSIONS_KEY,captureNextKeys[FISH_CAPTURE_EXCLUSIONS_KEY]], cancel), signal, 15_000)
     .catch(error => {
       if (error instanceof FishTimeoutError) throw new CapturePreferenceUnavailable('账号捕捞排除条件读取超时');
       throw error;
@@ -221,21 +224,26 @@ export function useFishAccountSettings(refreshOnFocus = false) {
       refreshWick();
       refreshLookback();
     };
+    const nextProfile=prefix+captureNextKeys[FISH_ACCOUNT_SETTINGS_KEY];
+    const nextTurnover=prefix+captureNextKeys[FISH_CAPTURE_TURNOVER_KEY];
+    const stopProfile=subscribePersistedStateHydration(nextProfile,refreshSettings);
+    const stopFloors=subscribePersistedStateHydration(nextTurnover,refreshTurnover);
     const unsubscribeSettings = subscribePersistedStateHydration(fullKey, refreshSettings);
     const unsubscribeLookback = subscribePersistedStateHydration(lookbackKey, refreshLookback);
     const unsubscribePolicy = subscribePersistedStateHydration(policyKey, refreshLookback);
     const unsubscribeWick = subscribePersistedStateHydration(wickKey, refreshWick);
     const unsubscribeTurnover = subscribePersistedStateHydration(turnoverKey, refreshTurnover);
     const onStorage = (event: StorageEvent) => {
-      if (event.key === fullKey) refreshSettings();
+      if (event.key === fullKey || event.key === nextProfile) refreshSettings();
       else if (event.key === lookbackKey || event.key === policyKey) refreshLookback();
       else if (event.key === wickKey) refreshWick();
-      else if (event.key === turnoverKey) refreshTurnover();
+      else if (event.key === turnoverKey || event.key === nextTurnover) refreshTurnover();
     };
     window.addEventListener('storage', onStorage);
     refreshSettings();
     refreshTurnover();
     return () => {
+      stopProfile(); stopFloors();
       unsubscribeSettings();
       unsubscribeLookback();
       unsubscribePolicy();

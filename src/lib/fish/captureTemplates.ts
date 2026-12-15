@@ -16,7 +16,7 @@ import { validateCaptureExclusions, type CaptureExclusions } from './captureExcl
 import { stableEntryJson } from './preEntryThreeStage';
 import { shortFishHash } from './algorithm';
 import { FLOW_VERSION } from './turingFlow';
-import { validateCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
+import { A45_VERSION, validateCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
 
 export interface FishCaptureTemplateSettings {
   flow?: CaptureFlowSettings;
@@ -34,10 +34,10 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
-export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => settings.flow !== undefined ? 3 : settings.exclusions?.length ? 2 : 1;
+export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => settings.flow?.version === A45_VERSION ? 4 : settings.flow !== undefined ? 3 : settings.exclusions?.length ? 2 : 1;
 
 export function readFishCaptureTemplates(owner: string): FishCaptureTemplate[] {
   try {

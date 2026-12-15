@@ -15,6 +15,7 @@ export function nextSeatCapture(prior: readonly TradeSignal[], signal: TradeSign
   const last = rows.reduce((max,s)=>Math.max(max,s.seatAttempt ?? 0),0);
   // Each book keeps its own last evaluated occurrence. A paper-only retry cannot consume the live book's eligibility.
   const books = (['paper','live'] as const).filter(book=>{
+    if (signal.a45 && book!=='paper') return false;
     const relevant=rows.filter(s=>!s.seatBooks || s.seatBooks.includes(book));
     const latest=relevant.reduce((n,s)=>Math.max(n,s.seatAttempt ?? 0),-1);
     return relevant.some(s=>(s.seatAttempt ?? 0)===latest && s.seatFull?.includes(book));

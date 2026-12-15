@@ -4,7 +4,7 @@ import { LiveAdditionVetoCache } from './fish/liveAdditionVeto';
 import { instantMinuteOpening, instantStreamClock } from './fish/instantMinuteStream';
 import { captureMarketOrder } from '@/lib/fish/captureMarketOrder';
 import { validateCaptureExclusions, type CaptureExclusions } from './fish/captureExclusions';
-import { captureAdmission, candidateKey, type CaptureAdmissionOptions, type CandidateAdmissions, type Candidate } from './fish/captureAdmission';
+import { admitted, type Accepted, captureAdmission, candidateKey, type CaptureAdmissionOptions, type CandidateAdmissions, type Candidate } from './fish/captureAdmission';
 import { createCaptureExclusionCheck } from './fish/captureExclusionCheck';
 import { CaptureBarCache } from '@/lib/fish/captureBarCache';
 import { fishProgramForLookback, limitFishLookback } from '@/lib/fish/lookback';
@@ -113,6 +113,16 @@ async function sampleMarket(row:FishSampleRow,exchange:FishExchange,adapter:Fish
   return market;
 }
 // A changed combination can shift a signal's start. Never reuse another close's flow verdict.
+function approvedSignal(signal:TradeSignal, decision?:CandidateAdmissions[string]):TradeSignal {
+  if (admitted(decision) && decision!==true) {
+    if (decision.signalAt!==signal.timeMs) throw Error('首仓信号时刻不匹配');
+    return {...signal,a45:decision,seatBooks:['paper']};
+  }
+  if (!signal.a45) return signal;
+  const clean={...signal};
+  delete clean.a45;
+  return clean;
+}
 function admissionId(key:string, flow:CaptureFlowSettings|undefined, source?:TradeSignal) {
   return flow && source ? key+'@'+source.timeMs : key;
 }
@@ -196,7 +206,7 @@ export function combineFishRound(round: FishCombinationRound, mode: FishCombinat
       const [exchange, , symbol] = key.split('|');
       exclusions.push({exchange:exchange as FishExchange,symbol,reason});
     }
-    if (r.signal && round.admissions && decision !== true) {
+    if (r.signal && round.admissions && !admitted(decision)) {
       if (decision === undefined) pending.push(r.signal);
       else {
         const outcome = typeof decision === 'string' ? 'blocked' : 'readings';
@@ -205,7 +215,7 @@ export function combineFishRound(round: FishCombinationRound, mode: FishCombinat
       continue;
     }
     counts[r.outcome] = (counts[r.outcome] ?? 0) + 1;
-    if (r.outcome==='hit'&&r.signal) signals.push(r.signal);
+    if (r.outcome==='hit'&&r.signal) signals.push(approvedSignal(r.signal,decision));
   }
   return { signals, counts, pending, exclusions };
 }
@@ -217,7 +227,7 @@ export function saveFishCombinationRound(round: FishCombinationRound, mode: Fish
     const [exchange, market, symbol] = key.split('|');
     const r = combineFishResults(plans.map((_, i) => members.get(i)), plans, mode);
     const decision = round.admissions?.[admissionId(key,round.flow,r.signal)];
-    if (r.signal && round.admissions && decision !== true) return {symbol, exchange, market, reading:NaN, outcome:typeof decision === 'string' ? 'blocked' : 'readings'};
+    if (r.signal && round.admissions && !admitted(decision)) return {symbol, exchange, market, reading:NaN, outcome:typeof decision === 'string' ? 'blocked' : 'readings'};
     return { symbol, exchange, market: market === 'crypto' ? undefined : market, reading: NaN, outcome: mode === 'and' && members.size !== plans.length ? 'readings' : r.outcome };
   });
   const summary = summarizeFishRound(rows, { algorithmKey: fishCombinationKey(plans, mode), cutoffMs: Math.floor(anchorMs / plans[0].step) * plans[0].step, anchorMs, direction: '>', threshold: NaN, scale: 1, unit: '', partial: !round.complete });
@@ -225,7 +235,7 @@ export function saveFishCombinationRound(round: FishCombinationRound, mode: Fish
 }
 /** Completed per-market decisions for one background mining attempt; transient failures are retried. */
 export type FishScanCheckpoint = Map<string, Map<string, FishMemberResult>>;
-const checkpointAdmissions = new WeakMap<FishScanCheckpoint,Map<string,true | string>>();
+const checkpointAdmissions = new WeakMap<FishScanCheckpoint,Map<string,Accepted | string>>();
 type RoundWindow = {
   cut: number; step: number; count: number;
   wick?: FishWickMemo;
@@ -810,7 +820,7 @@ export class FishScanner {
         const signal = combined(members).signal;
         if (!signal || options.signal.aborted) return;
         const id = admissionId(key,admission?.flow,signal);
-        if (!admission || !admissions || admissions[id] === true) { emit(key,signal); return; }
+        if (!admission || !admissions || admitted(admissions[id])) { emit(key,approvedSignal(signal,admissions?.[id])); return; }
         const reason = admissions[id];
         if (typeof reason === 'string') {
           exclusions.set(key,{symbol:signal.symbol,exchange:signal.exchange ?? 'binance',reason});
@@ -822,8 +832,11 @@ export class FishScanner {
           if (options.signal.aborted) return;
           admissions[id] = reason ?? true;
           if (admission.flow && combined(members).signal?.timeMs !== signal.timeMs) return;
-          if (reason && combined(members).signal) exclusions.set(key,{symbol:source.symbol,exchange:source.exchange as FishExchange,reason});
-          else if (currentMode() === mode) emit(key,combined(members).signal);
+          if (typeof reason==='string' && combined(members).signal) exclusions.set(key,{symbol:source.symbol,exchange:source.exchange as FishExchange,reason});
+          else if (currentMode() === mode) {
+            const next=combined(members).signal;
+            if (next) emit(key,approvedSignal(next,admissions[id]));
+          }
         }).catch(error => {
           if (options.signal.aborted) return;
           const reason = error instanceof Error ? error.message : String(error);
@@ -930,7 +943,7 @@ export class FishScanner {
       market.adapters.set('binance',cached);
     }
     if (activeCaptureFlow(run.flow) || run.exclusions?.length || run.loadExclusions || run.allowHit || run.blockedBases?.length) {
-      let checks: Map<string,true | string> | undefined;
+      let checks: Map<string,Accepted | string> | undefined;
       if (run.checkpoint && !run.loadExclusions) {
         checks = checkpointAdmissions.get(run.checkpoint) ?? new Map();
         checkpointAdmissions.set(run.checkpoint,checks);
@@ -1094,7 +1107,11 @@ export class FishScanner {
                     bars ? {bars, step:plan.step, cut, count:plan.N} : undefined, hit.timeMs);
                   if (local.signal.aborted) return true;
                   admissions[admissionId(memberKey,admission.flow,hit)] = reason ?? true;
-                  if (!reason) return false;
+                  if (typeof reason!=='string') {
+                    if (reason) { hit.a45=reason; hit.seatBooks=['paper']; }
+                    else if (hit.a45) delete hit.a45;
+                    return false;
+                  }
                   const member: FishMemberResult = {outcome:'blocked', exclusion:reason};
                   p.blocked = (p.blocked ?? 0) + 1;
                   summary('blocked');

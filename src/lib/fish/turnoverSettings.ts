@@ -1,3 +1,4 @@
+import { currentCaptureKey } from './accountSettings';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 import { FISH_TURNOVER_FLOORS, type FishTurnoverFloor } from './shared';
@@ -20,7 +21,7 @@ export function validateFishTurnoverSettings(value: FishTurnoverSettings): FishT
 
 export function readCaptureTurnoverSettings(prefix = getUserPrefix()): FishTurnoverSettings {
   try {
-    const raw = readPersistedStateRaw(prefix + FISH_CAPTURE_TURNOVER_KEY);
+    const raw = readPersistedStateRaw(prefix + currentCaptureKey(prefix,FISH_CAPTURE_TURNOVER_KEY));
     if (raw) return validateFishTurnoverSettings(JSON.parse(raw));
   } catch { /* Fall back to the established capture thresholds if stored data is invalid. */ }
   return { enabled: true, floors: FISH_TURNOVER_FLOORS.map(floor => ({ ...floor })) };

@@ -1,9 +1,9 @@
 import {paperSeatSeed} from '@/lib/fish/instantAdmission';
 import {seatRequest} from '@/lib/fish/instantSeatCloud';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { instantCampaignInput, instantCostModelOf, instantPositionInput, type InstantPositionFill, type InstantPositionInput, type InstantCampaignInput, type InstantCampaignSnapshot } from '@/lib/fish/instantCampaign';
+import { recordA45Peak, instantCampaignInput, instantCostModelOf, instantPositionInput, type InstantPositionFill, type InstantPositionInput, type InstantCampaignInput, type InstantCampaignSnapshot } from '@/lib/fish/instantCampaign';
 import { readInstantPositionLedger, reconcileOpenInstantPositions, type InstantPositionClose, readPendingInstantCampaignJobs, saveInstantCampaignInput, saveInstantPosition, saveInstantCampaignSnapshot, subscribeInstantCampaigns, syncInstantCampaign } from '@/lib/fish/instantCampaignStore';
-import { buildPageInstantCampaign, openPageInstantPosition } from './useFish';
+import { readPageInstantCampaignCandles, buildPageInstantCampaign, openPageInstantPosition } from './useFish';
 import type { FishCdaTracking } from './useFishCdaTracking';
 import { instantCostModel, readInstantFeeRates } from '@/lib/fish/instantCosts';
 import { loadInstantFunding, refreshInstantFunding } from '@/lib/fish/instantFunding';
@@ -156,6 +156,10 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
             if (instantCostModelOf(frozen) && !frozen.funding)
               frozen.funding = await loadInstantFunding(frozen.source, frozen.buyAt, frozen.sell.at, signal);
             if (signal.aborted) return;
+            if (frozen.instantPosition?.marginDecision?.a45) {
+              await recordA45Peak(owner,frozen,(from,to)=>readPageInstantCampaignCandles(frozen.source,'1m',from,to,signal));
+              if (signal.aborted) return;
+            }
             snapshot = await saveInstantCampaignSnapshot(owner, frozen);
           }
           if (!signal.aborted) startUpload(snapshot);

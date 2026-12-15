@@ -31,6 +31,10 @@ export async function reserveInstantAdmission(owner: string, record: PreEntryRec
     if (source.seatBooks && !source.seatBooks.includes('paper')) return liveHeld ? false : 'live-only';
     const paperBlockedByHolding=executorChecks.has(owner)?held():liveHeld;
     const seed=await paperSeatSeed(owner);
+    if (source.a45 && seed.some(row=>row.id!==input.id)) {
+      notifyFull(owner,source,'paper');
+      return 'paper-full';
+    }
     beforePaperReserve?.();
     const decision=await seatRequest(owner,input.id,symbol,source.instantCapture?.at ?? source.caughtAt ?? Date.now(),'reserve',seed,source);
     if(decision==='full') { notifyFull(owner,source,'paper');return liveHeld ? false : 'paper-full'; }

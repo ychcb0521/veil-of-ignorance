@@ -1,4 +1,4 @@
-import { activeCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
+import { A45_VERSION, type A45Admission, activeCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
 import { CandidateHistory, checkCaptureFlow } from './captureFlowCheck';
 import { captureSymbolAllowed } from './captureBlacklist';
 import { captureExclusionKey, validateCaptureExclusions, type CaptureExclusions } from './captureExclusions';
@@ -8,7 +8,10 @@ import type { FishPlace } from './refilter';
 import type { FishExchange } from './exchanges';
 
 export type Candidate = FishPlace & { base: string };
-export type CandidateAdmissions = Record<string, true | string | {error:string}>;
+export type Accepted = true | A45Admission;
+export type CandidateAdmissions = Record<string, Accepted | string | {error:string}>;
+export const admitted = (v?:CandidateAdmissions[string]): v is Accepted =>
+  v===true || (!!v && typeof v==='object' && 'version' in v && v.version===A45_VERSION);
 export interface CaptureAdmissionOptions {
   flow?: CaptureFlowSettings;
   candidateHistory?: CandidateHistory;
@@ -20,7 +23,7 @@ export interface CaptureAdmissionOptions {
 }
 
 // Each run shares one confirmed rule set. Only a candidate can trigger its first read.
-export function captureAdmission(options: CaptureAdmissionOptions, load: FishReconstructionLoader, signal: AbortSignal, checkpoint?: Map<string, true | string>) {
+export function captureAdmission(options: CaptureAdmissionOptions, load: FishReconstructionLoader, signal: AbortSignal, checkpoint?: Map<string, Accepted | string>) {
   const flow = activeCaptureFlow(options.flow);
   const history = flow?.crowd ? options.candidateHistory ?? new CandidateHistory() : undefined;
   let rules = options.exclusions;
@@ -43,7 +46,14 @@ export function captureAdmission(options: CaptureAdmissionOptions, load: FishRec
     let reason = await reader?.(source.exchange as FishExchange, {
       symbol: source.symbol, underlying: source.underlying, market: source.market === 'us_stock' ? 'us_stock' : undefined,
     }, at, window);
-    if (!reason && flow) reason = await checkCaptureFlow(flow,source,signalTime,otherCoins,load,cancel);
+    if (!reason && flow) {
+      reason = await checkCaptureFlow(flow,source,signalTime,otherCoins,load,cancel);
+      if (flow.version===A45_VERSION && (!reason || otherCoins>=flow.coins)) {
+        const stamp:A45Admission = {version:A45_VERSION,signalAt:signalTime,otherCoins,supplemental:!!reason};
+        if (checkpointKey) checkpoint!.set(checkpointKey,stamp);
+        return stamp;
+      }
+    }
     if (checkpointKey) checkpoint!.set(checkpointKey,reason ?? true);
     return reason;
   }

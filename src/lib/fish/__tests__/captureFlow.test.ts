@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { CBI2_DEF } from '@/lib/deepDig/features';
 import { captureFlowReadings, FLOW_STEP, flowPlan, flowTurnedWeak } from '../turingFlow';
-import { activeCaptureFlow, initialCaptureFlow, captureFlowFields, type CaptureFlowSettings } from '../captureFlowSettings';
+import { a45CaptureFlow, activeCaptureFlow, initialCaptureFlow, captureFlowFields, type CaptureFlowSettings } from '../captureFlowSettings';
 import { CandidateHistory } from '../captureFlowCheck';
 import { captureAdmission } from '../captureAdmission';
 import { captureTemplateVersion, validateFishCaptureTemplate, freezeFishCaptureTemplate } from '../captureTemplates';
@@ -128,6 +128,14 @@ it.each([1,2])('real scanner checks signal start before publishing (%i algorithm
   expect(progress.exclusionDetails?.[0].reason).toContain('CBA');
   expect(onSignal).not.toHaveBeenCalled();
   expect(combineFishRound(round!,'and').signals).toHaveLength(0);
+  const candidateHistory=new CandidateHistory();
+  for(const base of ['B','C','D']) candidateHistory.observe({...source,base},cut-5*step,45,cut,24);
+  await scanner.scan({...options,flow:a45CaptureFlow,candidateHistory});
+  expect(onSignal).toHaveBeenCalledOnce();
+  for(const hit of [onSignal.mock.calls[0][0],combineFishRound(round!,'and').signals[0]]) {
+    expect(hit.a45).toMatchObject({otherCoins:3,supplemental:true,signalAt:cut-4*step});
+    expect(hit.seatBooks).toEqual(['paper']);
+  }
 });
 
 it('historical crowd is evaluated in signal order even if later signals load first',async()=>{

@@ -5,7 +5,7 @@ import { InvestigationEnabled } from './InvestigationEnabled';
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
-import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
+import { FISH_CAPTURE_EXCLUSIONS_KEY, currentCaptureKey, captureNextKeys } from '@/lib/fish/accountSettings';
 import { validateCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
 import { indicatorVetoDrafts, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { notifyPersistedStateHydrated, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
@@ -69,14 +69,17 @@ function pinPreset(rows: IndicatorVetoDraft[], applyValues = false): IndicatorVe
 }
 
 export function useCaptureExclusionState(owner: string | null, visible: boolean) {
-  const key = getUserPrefix(owner) + FISH_CAPTURE_EXCLUSIONS_KEY;
+  const prefix = getUserPrefix(owner);
+  const key = prefix + currentCaptureKey(prefix,FISH_CAPTURE_EXCLUSIONS_KEY);
+  const nextKey = prefix + captureNextKeys[FISH_CAPTURE_EXCLUSIONS_KEY];
   const subscribe = useCallback((refresh: () => void) => {
     const stop = subscribePersistedStateHydration(key, refresh);
-    const storage = (event: StorageEvent) => { if (event.key === key || event.key === null) refresh(); };
+    const stopNext = subscribePersistedStateHydration(nextKey, refresh);
+    const storage = (event: StorageEvent) => { if (event.key === key || event.key === nextKey || event.key === null) refresh(); };
     window.addEventListener('storage', storage);
-    return () => { stop(); window.removeEventListener('storage', storage); };
-  }, [key]);
-  const raw = useSyncExternalStore(subscribe, () => readPersistedStateRaw(key));
+    return () => { stop(); stopNext(); window.removeEventListener('storage', storage); };
+  }, [key,nextKey]);
+  const raw = useSyncExternalStore(subscribe, () => readPersistedStateRaw(prefix+currentCaptureKey(prefix,FISH_CAPTURE_EXCLUSIONS_KEY)));
   const [confirmedEmpty, setConfirmedEmpty] = useState<string>();
   useEffect(() => {
     if (!visible || !owner || raw !== null || confirmedEmpty === key) return;

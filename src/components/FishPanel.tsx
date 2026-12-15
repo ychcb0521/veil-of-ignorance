@@ -48,7 +48,7 @@ import { FishWickSettings, wickDraftFrom, parseWickDraft, type WickDraft } from 
 import { FishCaptureOpenSettings } from '@/components/FishCaptureSettings';
 import { FishCaptureBlacklist, type BlacklistEditor } from './FishCaptureBlacklist';
 import { CaptureFlowFields } from './CaptureFlowFields';
-import { captureFlowFields, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
+import { A45_VERSION, captureFlowFields, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
 import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
 import './FishCaptureSettings.css';
 import './FishWorkspace.css';
@@ -276,7 +276,7 @@ export function FishPanel(p: FishPanelProps) {
   const superseded = fields.fromPreset && exclusionState.raw !== null && !readSubmittedExclusions(owner);
   const draftExclusions = superseded ? undefined : fields.exclusions;
   const flowDraft = fields.flow ?? savedAccountSettings?.flow ?? initialCaptureFlow;
-  const flowHint = [flowDraft.cba && (flowDraft.mode==='protect'?'CBA 多周期':'CBA 短周期'),
+  const flowHint = flowDraft.version===A45_VERSION ? '方案 A · 双 CBA + CTBA · 45 分钟 ≥ 3 币补半仓' : [flowDraft.cba && (flowDraft.mode==='protect'?'CBA 多周期':'CBA 短周期'),
     flowDraft.ctba && 'CTBA', flowDraft.crowd && '拥挤度'].filter(Boolean).join(' · ') || '已关闭';
   const turnoverDraft = fields.turnover ?? turnover;
   const wickDraft = fields.wick ?? wickDraftFrom(downwardWick);

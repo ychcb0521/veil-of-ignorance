@@ -1,3 +1,4 @@
+import {campaignPeak} from './instantA45';
 import {prepareFixedPaperMirror,preparePaperMirror} from './paperRecoveryPolicy';
 import {nativeMirrorTakeProfitRule} from './usdtLiveCompatibility';
 import {binanceSymbolFilters} from '../marketLotSize';
@@ -67,6 +68,7 @@ interface InstantCampaignExecution extends InstantCampaignInput {
   recordedAt: number;
   /** 平仓时冻结的资金费结算记录（仅 instant-cost-v1 仓位）。 */
   funding?: InstantFundingRecord;
+  a45Peak?: number;
 }
 
 type SizedInstantCampaignSnapshot = InstantCampaignExecution & { version: 2; marginUsdt: number; leverage: number };
@@ -74,6 +76,7 @@ type SizedInstantCampaignSnapshot = InstantCampaignExecution & { version: 2; mar
 export type InstantCampaignSnapshot = (InstantCampaignExecution & { version: 1 }) | SizedInstantCampaignSnapshot;
 
 export function instantPositionInput(record: PreEntryRecord, round: PreEntryRound, book: 'paper'|'live' = 'paper'): InstantPositionInput | undefined {
+  if (book==='live' && (record.sample.source.a45 || round.instantPosition?.marginDecision?.a45)) return;
   if (record.liveOnlyMatchedAt && book === 'paper') return;
   const buyAt = record.matchedAt;
   if (record.roundId !== round.id || record.status !== 'matched' || !isAutomaticPreEntryRound(round) || round.state !== 'complete' || !Number.isSafeInteger(buyAt)
@@ -370,6 +373,22 @@ function withInstantCosts(data: QualityCampaignData, position: InstantPositionFi
   const fills = instantCostFills({ notional, entryPrice, entryAt, monitor: args.monitor, mirror: args.mirror, manual: args.manual, exit: args.exit });
   const costs = instantCosts(model, fills, args.funding, args.through);
   return applyInstantCosts(data, costs, (total, closedAt) => campaignStatusFromRealizedPnl({ settled: true, total }, closedAt));
+}
+
+export async function recordA45Peak(owner:string, frozen:InstantCampaignSnapshot,
+  load:(from:number,through:number)=>Promise<readonly {openTime:number;close:number}[]>) {
+  const evidence=frozen.instantPosition?.marginDecision?.a45;
+  if (!evidence) return;
+  const gross=buildGrossInstantCampaignData(owner,frozen);
+  const entryAt=frozen.monitorResult?.entryTime ?? frozen.buyAt;
+  const from=Math.floor(entryAt/MINUTE)*MINUTE;
+  const through=Math.floor(frozen.sell.at/MINUTE)*MINUTE;
+  const notional=gross.campaign.initial_main_size_usdt ?? instantOpeningNotional(sizedInstantPosition(frozen));
+  const fills=instantCostFills({notional,entryAt,entryPrice:frozen.monitorResult?.entryPrice ?? frozen.entryPrice,
+    monitor:frozen.monitorResult,mirror:frozen.sell.mirror,manual:frozen.sell.manual,
+    exit:frozen.sell.manual ? undefined : {at:frozen.sell.at,price:frozen.exitPrice}});
+  const bars=through>from ? await load(from,through) : [];
+  frozen.a45Peak=campaignPeak(evidence,fills,bars,instantCostModelOf(frozen),frozen.funding,frozen.sell.at);
 }
 
 export function buildInstantCampaignData(owner: string, frozen: InstantCampaignSnapshot): QualityCampaignData {

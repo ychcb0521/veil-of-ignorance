@@ -1,3 +1,4 @@
+import { A45_VERSION } from '../captureFlowSettings';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createInstantBalanceCalibration, freezeCalibratedLivePositionBudget } from '../instantBalanceCalibration';
 import { freezeAdmissionMargin } from '../instantMarginAdmission';
@@ -357,4 +358,19 @@ it('chooses the same prior paper settlement as a stable full sort for arbitrary 
       || b.source.symbol.localeCompare(a.source.symbol) || b.id.localeCompare(a.id))[0];
     expect((await readPaperMarginOutcome('u',before,false)).snapshot?.id).toBe(expected?.id);
   }
+});
+
+it('compounds only the selected paper history and carries minute peak through a later unrelated close',async()=>{
+  const v5 = {...budget,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_SETTLED_MIRROR_V5 as typeof INSTANT_SETTLED_MIRROR_V5}};
+  const stamp={version:A45_VERSION,signalAt:before-1800000,otherCoins:3,supplemental:false} as const;
+  const first=await freezeAdmissionMargin('u',v5,before-1200000,stamp);
+  expect(first.marginPct).toBe(5);
+  const close=paper('a45',before-5000,100.05);
+  Object.assign(close,{instantPosition:first,a45Peak:1000});
+  paper('ordinary',before-2000,140);
+  const next=await freezeAdmissionMargin('u',v5,before,{...stamp,signalAt:before-1000,supplemental:true});
+  expect(next.availableUsdt).toBeLessThan(800);
+  expect(next.marginPct).toBe(.05);
+  expect(next.marginDecision?.a45?.peak).toBe(1000);
+  expect(sizeInstantEntry(next).notional).toBeCloseTo(next.availableUsdt*.01,8);
 });
