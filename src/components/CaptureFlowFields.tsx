@@ -1,8 +1,36 @@
 import { A45_VERSION, a45CaptureFlow, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
 import { FishNumberField } from './FishScanSettingsFields';
 
-export function CaptureFlowFields({value=initialCaptureFlow, onChange, locked}: {
-  value?: CaptureFlowSettings; onChange: (next:CaptureFlowSettings)=>void; locked?:boolean;
+const a45Hint = '前 45 分钟内已收到的其他不同候选币 ≥ 3 个，才可半额入场。不含本币和同刻信号，其他排除条件仍生效。';
+
+/** 只展示首仓规则，不向普通指标排除列表追加否决项。 */
+export function CapturePreEntryChecks({value}: {value: CaptureFlowSettings}) {
+  const fixed = value.version === A45_VERSION;
+  const checks = [
+    ['短窗 CBA', '6 根偏弱', fixed || (value.cba && value.mode === 'h6')],
+    ['联合 CBA', '12 根偏弱，且（6 根或 18 根偏弱）', fixed || (value.cba && value.mode === 'protect')],
+    ['CTBA', '5 分钟原始值 ≤ avg₂', fixed || value.ctba],
+  ] as const;
+  return <>
+    <table aria-label="买前检查" className="w-full text-left text-[11px]">
+      <tbody>{checks.map(([name, condition, enabled]) =>
+        <tr key={name} className="border-t border-border/50">
+          <th scope="row" className="w-24 whitespace-nowrap py-1 pr-3 font-medium">{name}</th>
+          <td className="py-1 text-muted-foreground">{condition}</td>
+          <td className="w-16 whitespace-nowrap pl-2 text-right">
+            <span className={enabled ? 'text-foreground' : 'text-muted-foreground'}>{enabled ? '已启用' : '已关闭'}</span>
+          </td>
+        </tr>
+      )}</tbody>
+    </table>
+    {fixed && <p className="pb-1 text-[11px] leading-relaxed text-muted-foreground">
+      方案 A 仅用于模拟盘。任一项命中时，{a45Hint}
+    </p>}
+  </>;
+}
+
+export function CaptureFlowFields({value=initialCaptureFlow, onChange, locked, checksVisible}: {
+  value?: CaptureFlowSettings; onChange: (next:CaptureFlowSettings)=>void; locked?:boolean; checksVisible?:boolean;
 }) {
   const toggle = (key:'cba'|'ctba'|'crowd', label:string) =>
     <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
@@ -16,9 +44,9 @@ export function CaptureFlowFields({value=initialCaptureFlow, onChange, locked}: 
       方案 A · 45 分钟补充首仓
     </label>
     {value.version===A45_VERSION ? <div className="space-y-1 rounded-md bg-muted/50 p-3 leading-relaxed">
-      <p>短窗 CBA、联合 CBA、CTBA 任何一项偏弱时，过去 45 分钟至少出现 3 个其他候选币才可半额入场。原排除条件仍生效。</p>
+      {!checksVisible && <p>方案 A 仅用于模拟盘。短窗 CBA、联合 CBA、CTBA 任一项命中时，{a45Hint}</p>}
       <p>正常首仓按 V5 取档。模拟权益回撤达到 20% 时，高低档降为 0.55% 和 0.10%，补充首仓再减半。恢复后回到原档。</p>
-      <p className="text-muted-foreground">仅统计此前已收到的候选，排除本币和同刻信号。仅用于模拟盘。需要单仓、20 倍、V5 基础 5%、高档 5.5%、低档 1%。</p>
+      <p className="text-muted-foreground">需要单仓、20 倍、V5 基础 5%、高档 5.5%、低档 1%。</p>
     </div> : <>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       {toggle('cba','CBA 衰减否决')}
@@ -27,13 +55,13 @@ export function CaptureFlowFields({value=initialCaptureFlow, onChange, locked}: 
         <option value="protect">多周期联合 · protect</option>
         <option value="h6">仅短周期 · h6</option>
       </select>
-      <span className="text-muted-foreground">{value.mode==='protect'
+      {!checksVisible && <span className="text-muted-foreground">{value.mode==='protect'
         ? '12 根偏弱，且 6 根或 18 根至少一个偏弱（30 / 60 / 90 分钟）'
-        : '6 根偏弱（30 分钟）'}</span>
+        : '6 根偏弱（30 分钟）'}</span>}
     </div>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
       {toggle('ctba','CTBA 偏弱否决')}
-      <span className="text-muted-foreground">5 分钟趋势买方优势 ≤ 自身 avg₂</span>
+      {!checksVisible && <span className="text-muted-foreground">5 分钟趋势买方优势 ≤ 自身 avg₂</span>}
     </div>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       {toggle('crowd','市场拥挤度否决')}

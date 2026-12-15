@@ -48,6 +48,19 @@ describe('A45 capture and paper entry',()=>{
     }
     expect(()=>validateCaptureFlow({...a45CaptureFlow,coins:2})).toThrow();
   });
+  it('keeps CTBA-only vetoes eligible for half entry at three distinct prior coins', async () => {
+    const offset = Array.from({length:95}, (_,i)=>i).find(i=>{
+      const r = captureFlowReadings(sample(i), at, 'protect', true);
+      return r?.trend?.weak && !r.short?.weak && !r.reject;
+    });
+    expect(offset).toBeDefined();
+    const history = new CandidateHistory();
+    const policy = captureAdmission({flow:a45CaptureFlow, candidateHistory:history}, async()=>sample(offset), signal);
+    for (const id of ['B','C','C']) history.observe(coin(id),at-60000,45,at,24);
+    expect(await policy.check(coin('X'),at,signal)).toContain('CTBA');
+    history.observe(coin('D'),at-45000,45,at,24);
+    expect(await policy.check(coin('X'),at,signal)).toEqual(admission);
+  });
   it('freezes the tier before halving, including the exact 20% boundary and retries',()=>{
     for(const [peak,high,low] of [[999,5.5,1],[1000,.55,.10],[1100,.55,.10]])for(const supplemental of [false,true]){
       const stamp={...admission,supplemental,peak,equity:800,sizing:A45_MARGIN_VERSION} as const;

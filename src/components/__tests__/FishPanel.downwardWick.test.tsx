@@ -10,6 +10,7 @@ import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
 import { readFishCards } from '@/lib/fish/cards';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
+import { a45CaptureFlow } from '@/lib/fish/captureFlowSettings';
 import { readCaptureExclusions } from '@/lib/fish/captureExclusions';
 
 it('persists only submitted capture exclusions and restores the frozen threshold and comparison', async () => {
@@ -122,6 +123,48 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   expect(settings.getByLabelText('回看时长')).toBeVisible();
   expect(settings.getByLabelText('回看时长')).toHaveValue(17);
   expect(start).not.toHaveBeenCalled();
+});
+
+it('奥卡姆剃刀直接展示三项买前检查，方案 A 保存和重载后仍只走原首仓规则', async () => {
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY, '[]');
+  const view = render(<FishPanel {...props}/>);
+  const settings = await openSettings(false);
+  expect(settings.queryByRole('table', {name:'买前检查'})).toBeNull();
+  fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
+  const razor = within(settings.getByRole('region', {name:'指标排除'}));
+  const table = razor.getByRole('table', {name:'买前检查'});
+  const rows = within(table).getAllByRole('row');
+  expect(rows.map(row => row.textContent)).toEqual([
+    '短窗 CBA6 根偏弱已关闭', '联合 CBA12 根偏弱，且（6 根或 18 根偏弱）已关闭', 'CTBA5 分钟原始值 ≤ avg₂已关闭',
+  ]);
+  fireEvent.click(razor.getByText(/买前检查设置/));
+  fireEvent.click(razor.getByLabelText('CBA 衰减否决'));
+  expect(rows[0]).toHaveTextContent('已关闭');
+  expect(rows[1]).toHaveTextContent('已启用');
+  fireEvent.change(razor.getByLabelText('CBA 衰减方案'), {target:{value:'h6'}});
+  expect(rows[0]).toHaveTextContent('已启用');
+  expect(rows[1]).toHaveTextContent('已关闭');
+  expect(rows[2]).toHaveTextContent('已关闭');
+  fireEvent.click(razor.getByLabelText('方案 A · 45 分钟补充首仓'));
+  expect(within(table).getAllByText('已启用')).toHaveLength(3);
+  expect(razor.getByText(/其他不同候选币 ≥ 3 个/)).toBeVisible();
+  expect(razor.getByText(/买前检查设置/)).toHaveTextContent('未保存');
+  fireEvent.click(settings.getByRole('button', {name:'趋势指南针'}));
+  expect(table).not.toBeVisible();
+  fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
+  const save = settings.getByRole('button', {name:'保存捕捞设置'});
+  fireEvent.click(save);
+  await waitFor(() => expect(save).toBeEnabled());
+  view.unmount();
+  render(<FishPanel {...props}/>);
+  const restored = await openSettings();
+  expect(within(restored.getByRole('table', {name:'买前检查'})).getAllByText('已启用')).toHaveLength(3);
+  expect(restored.getByLabelText('方案 A · 45 分钟补充首仓')).toBeChecked();
+  expect(readCaptureExclusions()).toEqual([]);
+  fireEvent.click(screen.getByRole('button', {name:'开始捕捞'}));
+  await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+  expect(start.mock.calls[0][0].flow).toEqual(a45CaptureFlow);
+  expect(start.mock.calls[0][0].exclusions).toBeUndefined();
 });
 
 it('首仓过滤三项默认关，保存时独立记住方案和阈值，恢复后手动捕捞使用同一份设置',async()=>{
