@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as gateway from '@/lib/authGateway';
 import { createAuthFetch } from '@/lib/authTransport';
-const cloud = vi.hoisted(() => ({ rows: new Map<string, {key:string;value:unknown;updated_at:string}>(), reads: [] as string[][], fail: false, mismatch:false, writes: 0, setHeader:vi.fn() }));
+const cloud = vi.hoisted(() => ({ rows: new Map<string, {key:string;value:unknown;updated_at:string}>(), reads: [] as string[][], stallKey: "", fail: false, mismatch:false, writes: 0, setHeader:vi.fn() }));
 vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
   upsert:(row:{user_id:string;key:string;value:unknown;updated_at:string})=>{
     cloud.writes++;
@@ -15,6 +15,7 @@ vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
     const result={data:[...cloud.rows.entries()].filter(([id])=>id.startsWith(uid)).map(([,row])=>row),error:null};
     return {then:(resolve:(r:unknown)=>void)=>Promise.resolve(result).then(resolve),in:(_key:string,keys:string[])=>{
       cloud.reads.push(keys);
+      if (keys.includes(cloud.stallKey)) return {abortSignal:() => new Promise(()=>{})};
       const response=Promise.resolve({...result,error:cloud.fail ? {message:'offline'} : null,data:result.data.filter(row=>keys.includes(row.key))});
       return Object.assign(response,{abortSignal:(signal:AbortSignal)=>signal.aborted?Promise.reject(signal.reason):response});
     }};
@@ -23,7 +24,7 @@ vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
 import { ensureCaptureBlacklistReady, loadFishAccountPreferences, onFishAccountPreferencesConfirmed, persistFishAccountPreference, useFishAccountSettings } from '../useFishAccountSettings';
 import { accountCaptureAllows, captureBlacklistMode, FISH_CAPTURE_BLACKLIST_MODE_KEY, setCaptureBlacklistEnabled, FISH_CAPTURE_BLACKLIST_KEY, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
 import { __resetSimStateSyncForTests, hydrateSimState } from '@/lib/simStateSync';
-import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_SETTINGS_KEY, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_ACCOUNT_SETTINGS_KEY, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { readFishCards, readFishCombination } from '@/lib/fish/cards';
 import { readFishLookback, resolveFishCaptureLookback } from '@/lib/fish/lookback';
 import { resetFishAuto } from '@/lib/fish/autoScan';
@@ -435,4 +436,45 @@ it('keeps v5 separate from legacy positive-net tabs and preserves an explicit di
   await act(async()=>result.current.save(DEFAULT_INSTANT_POSITION));
   expect(readInstantPositionSettings(owner)).toEqual(DEFAULT_INSTANT_POSITION);
   unmount();
+});
+
+it('shares a bounded account read, ignores a stuck template catalog and preserves active settings',async()=>{
+  vi.useFakeTimers();
+  const confirm=vi.fn(), off=onFishAccountPreferencesConfirmed(confirm);
+  try {
+    const owner='catalog-delay';
+    login(owner);
+    cloud.rows.set(owner+FISH_ACCOUNT_SETTINGS_KEY,{key:FISH_ACCOUNT_SETTINGS_KEY,value,updated_at:new Date().toISOString()});
+    cloud.stallKey=FISH_CAPTURE_TEMPLATES_KEY;
+    const read=loadFishAccountPreferences(owner);
+    expect(loadFishAccountPreferences(owner)).toBe(read);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(confirm).toHaveBeenCalledWith(owner);
+    expect(await read).toBe(true);
+    expect(readFishCards()).toEqual(value.cards);
+    expect(cloud.reads.find(keys=>keys.includes(FISH_ACCOUNT_SETTINGS_KEY))).not.toContain(FISH_CAPTURE_TEMPLATES_KEY);
+    expect(cloud.reads).toContainEqual([FISH_CAPTURE_TEMPLATES_KEY]);
+    await vi.advanceTimersByTimeAsync(16000);
+    expect(confirm).toHaveBeenCalledTimes(1);
+  } finally { cloud.stallKey='';off();vi.useRealTimers(); }
+});
+
+it.each(['success','switch','failure'] as const)('recovers a timed out active read only for the same confirmed owner (%s)',async outcome=>{
+  vi.useFakeTimers();
+  const confirm=vi.fn(), off=onFishAccountPreferencesConfirmed(confirm);
+  try {
+    const owner='timeout-'+outcome;
+    login(owner);
+    cloud.stallKey=FISH_ACCOUNT_SETTINGS_KEY;
+    const pending=loadFishAccountPreferences(owner);
+    await vi.advanceTimersByTimeAsync(15100);
+    expect(confirm).not.toHaveBeenCalled();
+    cloud.stallKey='';
+    if(outcome==='switch') login('changed');
+    cloud.fail=outcome==='failure';
+    await vi.advanceTimersByTimeAsync(600);
+    expect(await pending).toBe(outcome==='success');
+    expect(confirm).toHaveBeenCalledTimes(outcome==='success'?1:0);
+    expect(cloud.reads.filter(keys=>keys.includes(FISH_ACCOUNT_SETTINGS_KEY))).toHaveLength(outcome==='switch'?1:2);
+  } finally { cloud.stallKey='';cloud.fail=false;off();vi.useRealTimers(); }
 });

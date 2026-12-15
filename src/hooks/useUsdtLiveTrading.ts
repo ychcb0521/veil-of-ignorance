@@ -1,5 +1,5 @@
 import { readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
-import { usdtIssueText } from '@/lib/fish/usdtIssueText';
+import { usdtIssueText, USDT_LIST_SUPERSEDED, USDT_LIST_RECHECK } from '@/lib/fish/usdtIssueText';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { useUsdtFollow } from './useUsdtFollow';
 import { usdtMirrorRevision, type UsdtMirrorHistory, type UsdtMirrorSnapshot } from '@/lib/fish/usdtPositionMirror';
@@ -97,23 +97,40 @@ export function useUsdtLiveTrading(owner: string | undefined, follow: Pick<Follo
     }
     const lifetime = new AbortController();
     let busy = false;
+    let timer: number;
+    let rechecking = false;
     const refresh = () => {
       if (busy || lifetime.signal.aborted) return;
+      window.clearTimeout(timer);
       busy = true;
+      const started = performance.now();
+      const retry = rechecking;
+      rechecking = false;
       void readPositions(lifetime.signal).then(snapshot => {
         if (!lifetime.signal.aborted) setPositionView({ owner, snapshot, receivedAt: performance.now() });
       }, error => {
-        if (!lifetime.signal.aborted) setPositionView(prior => ({ owner,
+        if (lifetime.signal.aborted) return;
+        const issue = error instanceof Error ? error.message : '币安持仓读取失败';
+        rechecking = !retry && issue === USDT_LIST_SUPERSEDED;
+        // Keep the issue truthy throughout revalidation. The old snapshot is for display only.
+        const message = rechecking ? USDT_LIST_RECHECK : issue;
+        setPositionView(prior => ({ owner,
           snapshot: prior?.owner === owner ? prior.snapshot : undefined,
           receivedAt: prior?.owner === owner ? prior.receivedAt : undefined,
-          issue: error instanceof Error ? error.message : '币安持仓读取失败' }));
-      }).finally(() => { busy = false; });
+          issue: message }));
+      }).finally(() => {
+        busy = false;
+        if (lifetime.signal.aborted) return;
+        // Shift the 8s poll away from competing reads. One short retry per normal cycle.
+        const elapsed = performance.now() - started;
+        const delay = rechecking ? 550 + Math.random() * 350 : Math.max(1000, 8000 - elapsed);
+        timer = window.setTimeout(refresh, delay);
+      });
     };
     wakePositions.current = refresh;
-    const interval = window.setInterval(refresh, 8000);
     document.addEventListener('visibilitychange', refresh);
     refresh();
-    return () => { lifetime.abort(); wakePositions.current = undefined; window.clearInterval(interval); document.removeEventListener('visibilitychange', refresh); };
+    return () => { lifetime.abort(); wakePositions.current = undefined; window.clearTimeout(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [owner, connected, positionMirror, readPositions]);
 
   useEffect(() => {

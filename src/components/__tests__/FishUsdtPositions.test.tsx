@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { USDT_LIST_RECHECK, USDT_LIST_SUPERSEDED } from '@/lib/fish/usdtIssueText';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { InstantPositionsContext } from '@/contexts/FishQualityContext';
@@ -259,4 +260,18 @@ it.each(['managed','follow-only','linked-only'])('shows the target deficit and a
   expect(screen.getByText(text)).toHaveClass('text-destructive');
   view.rerender(renderRow());
   expect(screen.queryByText(text)).not.toBeInTheDocument();
+});
+
+it('does not present the previous empty list as current while verifying or after a second superseded read', () => {
+  const rows = (issue?: string) => <UsdtPositionRows live={{ snapshot: {observedAt:123,positions:[]},
+    histories:new Map(), retryPositions:vi.fn(), issue } as never}/>;
+  const view = render(rows(USDT_LIST_RECHECK));
+  expect(screen.getByRole('status')).toHaveTextContent(USDT_LIST_RECHECK);
+  expect(screen.queryByText('当前无实盘持仓')).toBeNull();
+  view.rerender(rows(USDT_LIST_SUPERSEDED));
+  expect(screen.getByRole('alert')).toHaveTextContent(USDT_LIST_SUPERSEDED);
+  expect(screen.queryByText('当前无实盘持仓')).toBeNull();
+  view.rerender(rows());
+  expect(screen.getByText('当前无实盘持仓')).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
 });

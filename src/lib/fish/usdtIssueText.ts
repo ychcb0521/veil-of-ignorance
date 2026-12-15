@@ -19,5 +19,7 @@ export function usdtIssueText(issue: string | undefined): string | undefined {
 }
 
 export const USDT_RATE_LIMIT_TEXT = '币安限频：本机出口 IP 的请求暂时过多（捕捞扫描和执行端共用币安的请求额度），执行端会稍后自动重试；止损、止盈单不受影响';
-/** 限频是暂时状态：页面以提示色显示，不作为报错。 */
-export const isUsdtTransientIssue = (issue: string | undefined) => issue === USDT_RATE_LIMIT_TEXT;
+// Only a superseded list is eligible. A conflicting stop receipt is a hard failure.
+export const USDT_LIST_SUPERSEDED = '币安较早的持仓或止损清单已过时，等待重新核验';
+export const USDT_LIST_RECHECK = '正在重新核验币安持仓和止损清单，旧数据暂不可用';
+export const isUsdtTransientIssue = (issue: string | undefined) => issue === USDT_RATE_LIMIT_TEXT || issue === USDT_LIST_RECHECK;

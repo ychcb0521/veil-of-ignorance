@@ -37,7 +37,7 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   }
 }
 
-const fishPreferenceKeys = [FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
+const fishPreferenceKeys = [FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
 const exclusionsCheckedAt = new Map<string, number>();
 export class CapturePreferenceUnavailable extends Error {}
 export async function ensureCaptureExclusionsReady(owner: string, signal: AbortSignal) {
@@ -81,23 +81,44 @@ async function seedLegacyBlacklistMode(owner: string) {
   } finally { seedingModes.delete(owner); }
 }
 
+// The saved catalog can be large. Its cache and cloud read must not gate the active rules.
+function readPreferences(owner: string, keys: string[]) {
+  return withFishRequestDeadline(signal => {
+    if (getUserId() !== owner) throw Error('设置所属账号已切换');
+    return hydrateSimState(owner, keys, signal);
+  }, new AbortController().signal, 15_000);
+}
+
+const catalogReads = new Set<string>();
+async function refreshCaptureCatalog(owner: string) {
+  if (getUserId() !== owner || catalogReads.has(owner)) return;
+  catalogReads.add(owner);
+  try {
+    await readPreferences(owner, [FISH_CAPTURE_TEMPLATES_KEY]);
+  } finally { catalogReads.delete(owner); }
+}
+
 async function hydrateFishPreferences(owner: string) {
   if (getUserId() !== owner) return false;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
-  try {
-    // A large template read must not hold up the blacklist used for new signals.
-    const [result] = await Promise.all([
-      hydrateSimState(owner, fishPreferenceKeys, controller.signal),
-      ensureCaptureBlacklistReady(owner).catch(() => undefined),
-    ]);
-    if (getUserId() !== owner || (result.status !== 'hydrated' && result.status !== 'empty')) return false;
+  const blacklist = ensureCaptureBlacklistReady(owner).catch(() => undefined);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 600));
+    if (getUserId() !== owner) return false;
+    const result = await readPreferences(owner, fishPreferenceKeys).catch(() => undefined);
+    if (getUserId() !== owner || result?.status === 'table-missing') return false;
+    if (result?.status !== 'hydrated' && result?.status !== 'empty') {
+      if (navigator.onLine === false) return false;
+      continue;
+    }
+    await blacklist;
+    if (getUserId() !== owner) return false;
     exclusionsCheckedAt.set(owner, Date.now());
     void seedLegacyBlacklistMode(owner).catch(() => undefined);
+    void refreshCaptureCatalog(owner).catch(() => undefined);
     for (const listener of confirmedReads) listener(owner);
     return true;
   }
-  finally { clearTimeout(timer); }
+  return false;
 }
 
 const initialReads = new Map<string, Promise<boolean>>();
