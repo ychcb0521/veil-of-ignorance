@@ -8,7 +8,7 @@ it('b9e911e2 / 7cddb975: all 864 legal windows use precisely the prior 14 TRs, c
   const cut=900*FISH_STEP;
   for(let n=1;n<=864;n++){
     const bars=Array.from({length:n+15},(_,i)=>({
-      openTime:cut-(n+15-i)*FISH_STEP,open:1024,close:1024,low:1024,
+      openTime:cut-(n+15-i)*FISH_STEP,open:1024,close:1024,low:1024,volume:1,takerBuyVolume:null,
       high:1024+((i*73+n)%101+1)/128,
     }));
     const at=15+((n*137+19)%n);
@@ -20,7 +20,7 @@ it('b9e911e2 / 7cddb975: all 864 legal windows use precisely the prior 14 TRs, c
       if(1>atr*m){
         expect(hit?.openTime).toBe(bars[at].openTime);
         expect(hit?.atr).toBe(atr);
-        expect(hit?.candles).toEqual(bars.slice(at-15,at+16));
+        expect(hit?.candles).toEqual(bars.slice(at-15,at+16).map(({openTime,open,high,low,close})=>({openTime,open,high,low,close})));
       }else expect(hit).toBeNull();
     }
   }
