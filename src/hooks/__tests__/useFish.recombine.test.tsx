@@ -133,13 +133,16 @@ it('扫完把阈值调严：新鱼当场过滤（不取数）；调回原阈值�
 });
 
 // 【用户要求】2026-10-20「渔部分的鱼只要没删除，就一直保留」
-it('手动删除记删除记号；其他写入不记',async()=>{
+it.each(['单条','批量含重复 ID'])('%s 手动删除记删除记号；其他写入不记',async mode=>{
  const {result}=renderHook(()=>useFish(undefined));
  const {loadFishTombstones}=await import('@/lib/fishSignals');
  act(()=>{result.current.commit(result.current.signals.map(s=>({...s,quality:2})));});
  expect(Object.keys(loadFishTombstones())).toEqual([]);
  const id=result.current.signals.find(s=>s.symbol==='OLDUSDT')!.id;
- act(()=>{result.current.remove(id);});
+ act(()=>{if(mode==='单条')result.current.remove(id);else result.current.removeMany([id,id,'missing']);});
+ const deleted=loadFishTombstones();
+ act(()=>result.current.remove(id));
+ expect(loadFishTombstones()).toEqual(deleted);
  expect(result.current.signals.find(s=>s.symbol==='OLDUSDT')).toBeUndefined();expect(Object.keys(loadFishTombstones())).toHaveLength(2); // 算法键 + 整行显示内容（v|）各一笔
 });
 

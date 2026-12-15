@@ -475,6 +475,22 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       },
     },signal);
   },[]);
+  // Reclassifying a catch may archive it, never delete it. Only completed rounds restore edited ratings.
+  const applySelection = useCallback((signals: TradeSignal[], completed?: NonNullable<typeof roundRef.current>) => {
+    let list = signalsRef.current.map(s => undoRoundCatch(s, writesRef.current));
+    const writes = emptyWrites(), combined = signals.filter(s => accountCaptureAllows(ownerRef.current, s));
+    for (const raw of combined) {
+      const edit = edits.current.get(fishDedupKey(raw));
+      if (edit?.deleted) continue;
+      const signal = completed && edit?.signal ? {...raw,quality:edit.signal.quality} : raw;
+      list = applyCatch(list, signal, writes) ?? list;
+    }
+    writesRef.current = writes;
+    if (completed) roundRef.current = completed;
+    list = collapseVisibleFish(reconcile(list));
+    signalsRef.current = list; setSignals(list); saveFishSignals(list,ownerRef.current ?? null);
+    return combined.length;
+  }, [reconcile]);
   const selectionCheck = useRef<AbortController | null>(null);
   useEffect(() => () => selectionCheck.current?.abort(),[userId]);
   const recombine = useCallback((mode: FishCombination, algorithmKeys: readonly string[], plans?: readonly FishProgram[]): boolean => {
@@ -502,23 +518,14 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       });
       return true;
     }
-    const undo = writesRef.current;
-    // 【用户要求】2026-10-21「鱼那里的数据只要没删除，就一直要保存，不能轻易删除」：换口径时这一轮捕到、新口径不要的鱼不再丢掉，
-    // 移进「鱼」留着（以前是直接从列表拿掉）；只有用户手动删除才会删
-    let list = signalsRef.current.map(s => undoRoundCatch(s, undo));
-    const writes = emptyWrites();
-    const combined = signals.filter(s => accountCaptureAllows(ownerRef.current, s));
-    for (const raw of combined) { const edit=edits.current.get(fishDedupKey(raw));if(edit?.deleted)continue;const signal=edit?.signal?{...raw,quality:edit.signal.quality}:raw; const next = applyCatch(list, signal, writes); if (next) list = next; }
-    writesRef.current = writes; roundRef.current = { ...round, mode,keys:[...algorithmKeys] };
-    list=collapseVisibleFish(reconcile(list));
-    signalsRef.current=list;setSignals(list);saveFishSignals(list,ownerRef.current??null);
+    const hit = applySelection(signals,{...round, mode, keys:[...algorithmKeys]});
     saveFishCombinationRound(selected, mode);
     selected.plans.forEach((p,j)=>{if(!round.data.plans.includes(p))saveFishMemberRound(selected,j);});
     const rule = selected.plans.map(p => fishRuleText(p.def, p.settings.direction, p.settings.threshold, p.texts.length, p.settings.statistic,p.settings.range)).join(mode === 'or' ? ' 或 ' : ' 且 ');
     const previous=progressRef.current;
-    if(previous){const next={...previous,...(selected.admissions ? {exclusionDetails:exclusions} : {}),anchorMs:selected.anchorMs,lookbackHours:selected.lookbackHours,rule,algorithmHits:selected.memberHits,cutoffMs:selected.plans[0]?Math.floor(selected.anchorMs/selected.plans[0].step)*selected.plans[0].step:previous.cutoffMs,counts:{...previous.counts,hit:combined.length,unknown:counts.unknown??0,outside:counts.outside??0}};progressRef.current=next;setProgress(next);}
+    if(previous){const next={...previous,...(selected.admissions ? {exclusionDetails:exclusions} : {}),anchorMs:selected.anchorMs,lookbackHours:selected.lookbackHours,rule,algorithmHits:selected.memberHits,cutoffMs:selected.plans[0]?Math.floor(selected.anchorMs/selected.plans[0].step)*selected.plans[0].step:previous.cutoffMs,counts:{...previous.counts,hit,unknown:counts.unknown??0,outside:counts.outside??0}};progressRef.current=next;setProgress(next);}
     persist();return true;
-  }, [persist,reconcile,confirmCandidates]);
+  }, [persist,applySelection,confirmCandidates]);
   recombineRef.current=recombine;
   /**
    * 捕捞中切换交集 / 并集：之后判完的币按新组合出；已判完的当场按新组合重排「新鱼」（本轮刚进来、新组合不要的移进「鱼」，不丢）。
@@ -530,20 +537,13 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const live = liveRef.current;
     if (!live) return true;
     const picked = (live.keys && selectFishRound(live.round, live.keys)) || live.round;
-    const undo = writesRef.current;
-    let list = signalsRef.current.map(s => undoRoundCatch(s, undo));
-    const writes = emptyWrites();
-    const combined = combineFishRound(picked, mode).signals.filter(s => accountCaptureAllows(ownerRef.current, s));
-    for (const raw of combined) { if (edits.current.get(fishDedupKey(raw))?.deleted) continue; const next = applyCatch(list, raw, writes); if (next) list = next; }
-    writesRef.current = writes;
-    list = collapseVisibleFish(reconcile(list));
-    signalsRef.current = list; setSignals(list); saveFishSignals(list, ownerRef.current ?? null);
+    const hit = applySelection(combineFishRound(picked, mode).signals);
     // 规则文字与命中数当场换过来（扫描下一次报进度时也会按新组合算）
     const prev = progressRef.current;
-    if (prev) { const next = { ...prev, rule: prev.rule?.split(mode === 'or' ? ' 且 ' : ' 或 ').join(mode === 'or' ? ' 或 ' : ' 且 '), counts: { ...prev.counts, hit: combined.length } }; progressRef.current = next; setProgress(next); }
+    if (prev) { const next = { ...prev, rule: prev.rule?.split(mode === 'or' ? ' 且 ' : ' 或 ').join(mode === 'or' ? ' 或 ' : ' 且 '), counts: { ...prev.counts, hit } }; progressRef.current = next; setProgress(next); }
     live.refreshMode?.();
     return true;
-  }, [reconcile]);
+  }, [applySelection]);
   /**
    * 邮件用的鱼：本轮所选算法的并集（任一算法命中就算），不管面板上选的是交集还是并集；没有本轮结果时用「新鱼」列表。
    * 【用户要求】2026-10-21「我希望发邮件时，默认为并集里的鱼」。用户删过的不发；整行显示相同的只留一条。
@@ -553,27 +553,23 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     if (!r) return signalsRef.current.filter(s => s.freshCatch && accountCaptureAllows(ownerRef.current, s));
     const pool = (r.keys[0] !== 'pending' && selectFishRound(r.data, r.keys)) || r.data;
     const picked = pool.admissions ? {...pool,admissions:{...pool.admissions}} : pool;
-    const {pending} = combineFishRound(picked,'or');
-    if (pending.length) {
+    let result = combineFishRound(picked,'or');
+    if (result.pending.length) {
       const owner = ownerRef.current, check = new AbortController();
       const generationAtStart = generation.current;
-      await confirmCandidates(picked,pending,check.signal);
+      await confirmCandidates(picked,result.pending,check.signal);
       if (ownerRef.current !== owner || generation.current !== generationAtStart || roundRef.current !== r) return [];
+      result = combineFishRound(picked,'or');
     }
-    const list = combineFishRound(picked, 'or').signals.filter(s => !edits.current.get(fishDedupKey(s))?.deleted && accountCaptureAllows(ownerRef.current, s));
+    const list = result.signals.filter(s => !edits.current.get(fishDedupKey(s))?.deleted && accountCaptureAllows(ownerRef.current, s));
     return collapseVisibleFish(applyFishTombstones(list, loadFishTombstones()));
   }, [confirmCandidates]);
   /**
    * 用户手动删除一条鱼：记删除记号（跨设备同步，别处的旧副本带不回来），再从列表里去掉。
    * 【用户要求】2026-10-20「渔部分的鱼只要没删除，就一直保留」——只有这里算删除。
    */
-  const remove = useCallback((id: string) => {
-    const gone = signalsRef.current.filter(s => s.id === id);
-    if (!gone.length) return;
-    recordFishDeletion(gone, ownerRef.current ?? null);
-    commit(signalsRef.current.filter(s => s.id !== id));
-  }, [commit]);
   const removeMany=useCallback((ids:readonly string[])=>{const selected=new Set(ids),gone=signalsRef.current.filter(s=>selected.has(s.id));if(!gone.length)return;recordFishDeletion(gone,ownerRef.current??null);commit(signalsRef.current.filter(s=>!selected.has(s.id)));},[commit]);
+  const remove = useCallback((id:string) => removeMany([id]),[removeMany]);
   const importCabin = useCallback(async (records: readonly TradeSignal[]) => {
     const result = mergeCabinImport(signalsRef.current, records, loadFishTombstones());
     let backup: Promise<boolean> | undefined;
