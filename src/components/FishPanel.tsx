@@ -549,15 +549,15 @@ export function FishPanel(p: FishPanelProps) {
       {suggestion&&<><p className="whitespace-pre-wrap break-words">{fishSuggestionTitle(suggestion)}</p>{([['信号',suggestion.samples],['随机',suggestion.random]] as const).map(([label,stats])=>stats.failures.length>0&&<details key={label}><summary className="w-fit cursor-pointer">{label}跳过原因（前{stats.failures.length}项）</summary>{stats.failures.map((row,i)=><p key={i} className="break-words">{row.symbol} · {formatUTC8(row.timeMs)} · {row.reason}</p>)}</details>)}</>}
     </div>}
 </PopoverContent></Popover></div>
-        {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="fish-next" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':!scanning&&p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'到点了，等当前任务结束':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,19)}`:'即将开始'}</span>}
+        {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="fish-next" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':!scanning&&p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'排队中':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,19)}`:'即将开始'}</span>}
         <div className="fish-controls" hidden={!open.catching}>
           <div className="fish-period">
             <label className="fish-time flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-muted/50 px-2 transition-colors focus-within:border-ring/60 focus-within:bg-background hover:bg-muted" title={p.auto?.mode==='auto'?'自动捕捞始终按当前时间；这里的时间只用于手动点「开始捕捞」':'格式 YYYY-MM-DD HH:mm:ss（UTC+8）；留空 = 币安服务器当前时间'}>
               <Clock3 aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground/60"/>
-              <input aria-label="捕捞时间（UTC+8）" autoComplete="off" spellCheck={false} placeholder="留空 = 现在" className="w-[9.5rem] min-w-0 bg-transparent pt-0.5 font-mono tabular-nums text-foreground outline-none placeholder:text-muted-foreground/50 disabled:opacity-60" value={p.inputs.time} disabled={running} onChange={e=>{setError('');p.onInputsChange({...p.inputs,time:e.target.value});}}/>
+              <input aria-label="捕捞时间（UTC+8）" autoComplete="off" spellCheck={false} placeholder="现在" className="w-[9.5rem] min-w-0 bg-transparent pt-0.5 font-mono tabular-nums text-foreground outline-none placeholder:text-muted-foreground/50 disabled:opacity-60" value={p.inputs.time} disabled={running} onChange={e=>{setError('');p.onInputsChange({...p.inputs,time:e.target.value});}}/>
               <span className="shrink-0 text-[9px] text-muted-foreground/60">UTC+8</span>
             </label>
-            <div className="fish-lookback inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-muted/50 px-2 text-muted-foreground" title="只收录起点在所选时长内、截止时仍满足条件的信号。自动捕捞默认随频率；手动修改后按回车或离开输入框保存。">扫描过去
+            <div className="fish-lookback inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-muted/50 px-2 text-muted-foreground" title="只收录起点在所选时长内、截止时仍满足条件的信号。自动捕捞默认随频率；手动修改后按回车或离开输入框保存。">最近
               <input aria-label={units === 60 ? '扫描覆盖时间（分钟）' : '扫描覆盖时间（小时）'} type="number" min="0" max={8784 * units} step="any"
                 value={lookbackDraft?.value ?? String(lookbackHours * units)}
                 onChange={event => setLookbackDraft({ value: event.target.value, units })}

@@ -1,5 +1,6 @@
 import {afterEach, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {USDT_LIST_SUPERSEDED} from '@/lib/fish/usdtIssueText';
 import {FishInstantTrading} from '../FishInstantTrading';
 import type {FishQualityState} from '@/hooks/useFishQuality';
 import {newQualityStudy} from '@/lib/fish/quality';
@@ -27,6 +28,19 @@ it('shows the opening calculation for the matching open simulated position', () 
   expect(screen.getByText(/SEIUSDT · 23:35:00 急拉线已确认/)).toHaveTextContent('第 2 轮开盘预判 · 首次急拉 · 开盘价 0.03791 · 预计加仓 307.567 张');
 });
 
+it('keeps the archive warning short while processing and reveals the exact reason on request', () => {
+  const automatic = {paused:false,pending:1,screeningPending:true,directPending:true,setAutoPaused:vi.fn()};
+  const instant = {positions:[],usdtLive:{archiveIssue:USDT_LIST_SUPERSEDED}} as never;
+  render(<InstantPositionsContext.Provider value={instant}>
+    {view(setup({automaticScreening:automatic as never}))}
+  </InstantPositionsContext.Provider>);
+  expect(screen.getByText('处理中')).toBeVisible();
+  expect(screen.getByText('实盘战役待核验')).toBeVisible();
+  expect(screen.queryByText(/止损清单已过时/)).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'查看消化吸收完整状态'}));
+  expect(screen.getByText('实盘战役 · '+USDT_LIST_SUPERSEDED)).toBeVisible();
+});
+
 function openAfter() {
   fireEvent.click(screen.getByRole('button',{name:'消化吸收条件设置'}));
   fireEvent.click(screen.getByRole('button',{name:'买后设置'}));
@@ -37,7 +51,11 @@ it('shows screening while the archive is loading and identifies the specific pre
   expect(screen.getByText('筛选中')).toBeVisible();
   expect(screen.queryByText('等待筛选库')).toBeNull();
   page.rerender(view(setup({automaticScreening:{...automatic,waitingReason:'正在核对实盘连接与持仓'}})));
+  expect(screen.getByText('实盘核验中')).toBeVisible();
+  const details = screen.getByRole('button',{name:'查看消化吸收完整状态'});
+  fireEvent.click(details);
   expect(screen.getByText('正在核对实盘连接与持仓')).toBeVisible();
+  fireEvent.click(details);
   expect(screen.queryByText('筛选中')).toBeNull();
   page.rerender(view(setup({automaticScreening:{...automatic,paused:true}})));
   expect(screen.getByText('筛选已暂停')).toBeVisible();

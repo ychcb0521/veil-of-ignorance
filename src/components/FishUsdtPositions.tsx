@@ -1,5 +1,5 @@
 import { FishStatusLine } from './FishStatusLine';
-import { isUsdtTransientIssue, USDT_LIST_CACHED, usdtIssueText } from '@/lib/fish/usdtIssueText';
+import { isUsdtTransientIssue, USDT_LIST_CACHED, USDT_LIST_RECHECK, USDT_RATE_LIMIT_TEXT, usdtIssueText } from '@/lib/fish/usdtIssueText';
 import { paperLiveDiverged, paperLiveSummary } from '@/lib/fish/paperLiveConsistency';
 import { useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { PositionChartOpenerContext } from '@/contexts/PositionChartOpenerContext';
@@ -61,6 +61,9 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
   followStatuses?: readonly UsdtFollowStatus[];
 }) {
   const { snapshot, issue, histories } = live;
+  const synced = snapshot && formatUTC8(snapshot.observedAt);
+  const syncLabel = synced && '同步于 ' + synced + '（北京）';
+  const transient = isUsdtTransientIssue(issue);
   const names=useQualityTemplateNames();
   const [selectionBusy, setSelectionBusy] = useState(false);
   const [selectionIssue, setSelectionIssue] = useState('');
@@ -71,22 +74,27 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
   return <div data-compact={!positions.length || undefined} className="fish-positions__rows w-full min-w-0 space-y-1 rounded-md border border-border/60 bg-card/60 p-1.5 text-left text-[10px]">
     <div className="fish-position-sync">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-          <span>{snapshot ? '同步于 ' + formatUTC8(snapshot.observedAt) + '（北京）' : '北京时间'}</span>
-          <button type="button" onClick={live.retryPositions}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-muted focus-visible:outline focus-visible:outline-1"><RefreshCw aria-hidden className="h-3 w-3"/>重新同步</button>
+          {synced && <time title={syncLabel} aria-label={syncLabel} className="tabular-nums">
+            {synced.slice(0, 10) === formatUTC8(Date.now()).slice(0, 10) ? synced.slice(11) : synced}
+          </time>}
+          <button type="button" onClick={live.retryPositions} aria-label="重新同步" title="重新同步币安持仓"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-muted focus-visible:outline focus-visible:outline-1"><RefreshCw aria-hidden className="h-3 w-3"/>同步</button>
       </div>
-      <FishStatusLine label="查看持仓同步完整状态">
+      <FishStatusLine label="查看持仓同步完整状态" details={transient && <p>{issue}</p>}>
         {selectionIssue && <p role="alert" className="text-destructive">{selectionIssue}</p>}
         {issue === USDT_LIST_CACHED && snapshot
           ? <p role="status" className="text-muted-foreground" title={issue}>
-              {snapshot.positions.length ? '上次持仓 ' + snapshot.positions.length + ' 笔' : '上次同步为空仓'} · 后台核验中
+              {snapshot.positions.length ? '上次 ' + snapshot.positions.length + ' 笔' : '上次空仓'} · 核验中
             </p>
-          : issue && (isUsdtTransientIssue(issue)
-          ? <p role="status" className="text-amber-600/90 dark:text-amber-400/90">{issue}{snapshot?'。以下为 '+formatUTC8(snapshot.observedAt).slice(11)+' 同步的持仓。':''}</p>
+          : issue && (transient
+          ? <p role="status" className="text-amber-700 dark:text-amber-400">
+              {issue === USDT_RATE_LIMIT_TEXT ? '币安限频' : issue === USDT_LIST_RECHECK ? '持仓与止损核验中' : '核验中'}
+              {snapshot && ' · 上次快照'}
+            </p>
           : <p role="alert" className="text-destructive">{issue}{snapshot?'。以下为上次成功同步的持仓。':''}</p>)}
         {live.management?.issue && <p role="status" className="text-muted-foreground">{live.management.issue}</p>}
-        {!snapshot&&!issue&&<p role="status">正在读取币安持仓…</p>}
-        {snapshot&&!positions.length&&!issue&&<p role="status" className="py-1 text-muted-foreground">当前无实盘持仓</p>}
+        {!snapshot&&!issue&&<p role="status">读取中</p>}
+        {snapshot&&!positions.length&&!issue&&<p role="status" className="py-1 text-muted-foreground">空仓</p>}
       </FishStatusLine>
     </div>
     {positions.length > 0 && <div className="overflow-x-auto"><div className="w-min min-w-full space-y-0.5">

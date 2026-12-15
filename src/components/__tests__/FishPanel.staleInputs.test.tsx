@@ -29,5 +29,5 @@ it('跨日扫描显示两端日期，进度行省去单独的截止时刻',()=>{
  render(<Harness progress={{...initialFishProgress(),status:'complete',cutoffMs:Date.UTC(2026,3,9,16),anchorMs:Date.UTC(2026,3,9,16,3),lookbackHours:1}}/>);
  expect(screen.getByTestId('fish-scan-window')).toHaveTextContent(/^2026-04-09 23:03:00 ～ 2026-04-10 00:03:00$/);
  expect(screen.getByTestId('fish-status')).not.toHaveTextContent('截止');
- expect(screen.getByLabelText('捕捞时间（UTC+8）')).toHaveAttribute('placeholder','留空 = 现在');
+ expect(screen.getByLabelText('捕捞时间（UTC+8）')).toHaveAttribute('placeholder','现在');
 });

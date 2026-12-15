@@ -266,22 +266,26 @@ it('does not present the previous empty list as current while verifying or after
   const rows = (issue?: string) => <UsdtPositionRows live={{ snapshot: {observedAt:123,positions:[]},
     histories:new Map(), retryPositions:vi.fn(), issue } as never}/>;
   const view = render(rows(USDT_LIST_RECHECK));
-  expect(screen.getByRole('status')).toHaveTextContent(USDT_LIST_RECHECK);
-  expect(screen.queryByText('当前无实盘持仓')).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('持仓与止损核验中 · 上次快照');
+  const details = screen.getByRole('button',{name:'查看持仓同步完整状态'});
+  fireEvent.click(details);
+  expect(screen.getByText(USDT_LIST_RECHECK)).toBeVisible();
+  fireEvent.click(details);
+  expect(screen.queryByText('空仓')).toBeNull();
   view.rerender(rows(USDT_LIST_SUPERSEDED));
   expect(screen.getByRole('alert')).toHaveTextContent(USDT_LIST_SUPERSEDED);
-  expect(screen.queryByText('当前无实盘持仓')).toBeNull();
+  expect(screen.queryByText('空仓')).toBeNull();
   view.rerender(rows());
-  expect(screen.getByText('当前无实盘持仓')).toBeVisible();
+  expect(screen.getByText('空仓')).toBeVisible();
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it.each([[], [position]].map(positions=>({positions})))('labels cached positions while rechecking without a repeated alert', ({positions})=>{
   render(<UsdtPositionRows live={{ snapshot: {observedAt:at, positions}, histories:new Map(),
     retryPositions:vi.fn(), issue:USDT_LIST_CACHED } as never}/>);
-  expect(screen.getByText(positions.length?'上次持仓 1 笔 · 后台核验中':'上次同步为空仓 · 后台核验中')).toBeVisible();
-  expect(screen.getByText(/同步于 .*19:28:42/)).toBeVisible();
+  expect(screen.getByText(positions.length?'上次 1 笔 · 核验中':'上次空仓 · 核验中')).toBeVisible();
+  expect(screen.getByLabelText(/同步于 .*19:28:42/)).toHaveTextContent(/\d{4}-\d{2}-\d{2} 19:28:42/);
   expect(screen.queryByRole('alert')).toBeNull();
-  expect(screen.queryByText('当前无实盘持仓')).toBeNull();
+  expect(screen.queryByText('空仓')).toBeNull();
   if(positions.length) expect(screen.getByText('BEATUSDT')).toBeVisible();
 });

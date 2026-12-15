@@ -1,4 +1,4 @@
-import { USDT_LINK_RECHECK } from '@/lib/fish/usdtIssueText';
+import { USDT_LINK_RECHECK, USDT_LIST_SUPERSEDED } from '@/lib/fish/usdtIssueText';
 import { FishStatusLine } from './FishStatusLine';
 import { useFishDeviceRole } from '@/lib/fish/deviceRoles';
 import { paperLiveDiverged } from '@/lib/fish/paperLiveConsistency';
@@ -146,6 +146,19 @@ const liveSummary = settingsItem + ' cursor-pointer list-none [&::-webkit-detail
 const detailArrow = 'ml-auto size-3.5 shrink-0 text-muted-foreground group-open:rotate-90';
 const focusSettings = (panel: HTMLDivElement | null) => panel?.focus({ preventScroll: true });
 
+const briefStage = new Map([
+  ['正在核对实盘连接与持仓', '实盘核验中'],
+  ['正在后台校准实盘金额', '金额校准中'],
+  ['正在核对消化吸收持仓记录', '持仓核验中'],
+  ['账号设置读取失败，正在自动重试', '账号设置重试中'],
+  ['买后设置读取失败，正在重试', '买后设置重试中'],
+  ['正在读取消化吸收设置', '读取设置中'],
+  ['正在核对买后设置', '核对设置中'],
+  ['正在恢复该信号的原始筛选进度', '恢复进度中'],
+  ['正在恢复待处理信号的原始条件', '恢复条件中'],
+  ['待筛队列读取失败，正在重试', '队列重试中'],
+]);
+
 export function FishInstantTrading({ state, capturing, children }: { state: FishQualityState; capturing?: boolean; children: ReactNode }) {
   const [settingsView, setSettingsView] = useState<'menu' | 'before' | 'after' | 'extras' | 'live' | 'missed' | null>(null);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
@@ -180,9 +193,11 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
   const verifiedExecutor = follow?.executionSafety === USDT_EXECUTION_SAFETY;
   const { label: stage, icon: StageIcon } = holding ? { label: '持仓中', icon: BriefcaseBusiness }
     : !automatic?.backgroundRecoveryOnly && !automatic?.paused && automatic?.waitingReason ? { label: automatic.waitingReason, icon: Clock3 }
-    : screening ? { label: directProcessing ? '处理信号中' : '筛选中', icon: Filter }
-    : automatic?.paused && pending > 0 ? { label: directProcessing ? '信号处理已暂停' : '筛选已暂停', icon: Pause }
+    : screening ? { label: directProcessing ? '处理中' : '筛选中', icon: Filter }
+    : automatic?.paused && pending > 0 ? { label: directProcessing ? '处理已暂停' : '筛选已暂停', icon: Pause }
     : capturing ? { label: '捕捞中', icon: Pickaxe } : { label: '等待中', icon: Clock3 };
+  const shortStage = briefStage.get(stage);
+  const archiveIssue = automatic && live?.archiveIssue;
   const followStatus = follow?.connected
     ? follow.handoff && !follow.handoff.authorized ? '未取得交易许可' : follow.paused ? '开仓已暂停' : verifiedExecutor ? '已连接' : '待更新'
     : follow?.manuallyDisconnected ? '已手动断开' : follow?.issue ? '后台重连中' : '连接中';
@@ -206,13 +221,16 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       })()} · 模拟盘退出时实盘立即平仓；加仓、镜像差异只提示不补单</p>
         : follow?.connected && <p>模拟盘与实盘一致性 · 执行端未更新，模拟盘退出后实盘仍按自己的监测退出</p>}
     </FishQualityInfo>}>
-    <FishStatusLine label="查看消化吸收完整状态">
+    <FishStatusLine label="查看消化吸收完整状态" details={(shortStage || archiveIssue) && <>
+      {shortStage && <p>{stage}</p>}
+      {archiveIssue && <p>实盘战役 · {archiveIssue}</p>}
+    </>}>
       {(automatic || liveHolding) && (liveHolding
         ? <span role="status" className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
           <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current"/><span>持仓中{following ? '（跟随中）' : ''}</span>
         </span>
         : <span role="status" className={`fish-stage-status ${qualityRowItem} shrink-0 whitespace-nowrap`}>
-          <StageIcon aria-hidden className="h-3 w-3"/><span>{stage}</span>
+          <StageIcon aria-hidden className="h-3 w-3"/><span>{shortStage ?? stage}</span>
         </span>)}
       {instant?.positions.map(position => {
         const preview = cda?.monitorResults?.get(position.recordId)?.openingAdditionPreview;
@@ -227,12 +245,14 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       {state.instantMonitor?.pendingCloud && <span role="status">买后设置 · 云端同步中</span>}
       {automatic && <>
       {needsSettings && <span>请先保存买前设置</span>}
-      {screening && holding && <span role="status" className={qualityRowItem}><Filter aria-hidden className="h-3 w-3"/>{directProcessing ? '处理信号中' : '筛选中'}</span>}
+      {screening && holding && <span role="status" className={qualityRowItem}><Filter aria-hidden className="h-3 w-3"/>{directProcessing ? '处理中' : '筛选中'}</span>}
       {state.preEntry?.automaticRunning && screening && <progress aria-label="筛选鱼进度" className="h-1 w-16 accent-primary"/>}
       {(cda?.error || cda?.campaignIssue) && <span role="alert" className="text-destructive">{cda.error || cda.campaignIssue}</span>}
       {screeningIssue && <span role="alert" className="text-destructive">{screeningIssue}</span>}
       {!screeningIssue && automatic.attemptIssue && <span role="status" className={qualityRowItem}>{automatic.attemptIssue}</span>}
-      {live?.archiveIssue && <span role="status">实盘战役 · {live.archiveIssue}</span>}
+      {archiveIssue && <span role="status" className="text-amber-700 dark:text-amber-400">
+        {archiveIssue === USDT_LIST_SUPERSEDED ? '实盘战役待核验' : '实盘战役同步异常'}
+      </span>}
       {automatic.storageIssue && <span role="alert" className="text-destructive">本机队列暂未保存，正在重试，请保留页面</span>}
       </>}
     </FishStatusLine>
