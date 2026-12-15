@@ -1384,13 +1384,7 @@ export function computeFeatureValues(
 /** 在一串 K 线上逐根算公式：带回最后一句与每个起了名的变量的整条序列（会抛 FormulaError）。 */
 /** Only the two native engines read strict amounts; shared legacy formula inputs remain unchanged. */
 function nativeAmountBar(bar:ResearchBar):ResearchBar{return {...bar,...(bar.ATI6H_quoteVolume!==undefined?{quoteVolume:bar.ATI6H_quoteVolume}:{}),...(bar.ATI6H_takerBuyQuoteVolume!==undefined?{takerBuyQuoteVolume:bar.ATI6H_takerBuyQuoteVolume}:{})};}
-export function evaluateOnBars(bars: readonly ResearchBar[], compiled: CompiledFeature, params: ParamDef & {
-  DBL5P_checkpoint?: Dbl5GuardPlusCheckpoint;
-  DBL5C_checkpoint?: Impulse1115ClassificationCheckpoint;
-  DBL5P_impulseBufferAtr?: number;
-} = {}, cache?: FormulaEvaluationCache) {
-  if (compiled.usesMbi || params.id === 'mbi') validateMbiParams(mbiNOf(params), mbiZ0Of(params));
-  if(compiled.usesMbi2||featureUsesMbi2(params))validateMbi2Params(params,intervalMs(intervalOf(params))/60000);
+function barInputs(bars: readonly ResearchBar[], cache?: FormulaEvaluationCache) {
   const keys = ['T','C','O','H','L','Q','B','S','E','CB'] as const;
   const input = (cache?.buffers ?? {}) as Record<typeof keys[number], Float64Array>;
   for (const key of keys) {
@@ -1408,6 +1402,30 @@ export function evaluateOnBars(bars: readonly ResearchBar[], compiled: CompiledF
     input.E[i] = finite(b.quoteVolume != null && b.volume != null && b.volume > 0 ? b.quoteVolume / b.volume : null);
     input.CB[i] = finite(b.refClose);
   }
+  return input;
+}
+
+/** Only for the read-only slices of a single shared market request. No formula state is shared. */
+export function roundBarInputs() {
+  const recent = new Map<ResearchBar, {bars:readonly ResearchBar[]; input:ReturnType<typeof barInputs>}>();
+  return (bars:readonly ResearchBar[]) => {
+    if (!bars.length) return barInputs(bars);
+    const key = bars[0], hit = recent.get(key);
+    if (hit && bars.length===hit.bars.length && bars.every((b,i)=>b===hit.bars[i])) return hit.input;
+    const input = barInputs(bars);
+    if (recent.size>=12) recent.delete(recent.keys().next().value!);
+    recent.set(key,{bars,input});
+    return input;
+  };
+}
+export function evaluateOnBars(bars: readonly ResearchBar[], compiled: CompiledFeature, params: ParamDef & {
+  DBL5P_checkpoint?: Dbl5GuardPlusCheckpoint;
+  DBL5C_checkpoint?: Impulse1115ClassificationCheckpoint;
+  DBL5P_impulseBufferAtr?: number;
+} = {}, cache?: FormulaEvaluationCache, round?: ReturnType<typeof roundBarInputs>) {
+  if (compiled.usesMbi || params.id === 'mbi') validateMbiParams(mbiNOf(params), mbiZ0Of(params));
+  if(compiled.usesMbi2||featureUsesMbi2(params))validateMbi2Params(params,intervalMs(intervalOf(params))/60000);
+  const input = cache || !round ? barInputs(bars,cache) : round(bars);
   let DBL5_details:Dbl5Row[]|undefined,DBL5_checkpoint:Dbl5Checkpoint|undefined;
   let DBL5P_details:Dbl5GuardPlusRow[]|undefined, DBL5P_checkpoint:Dbl5GuardPlusCheckpoint|undefined;
   let DBL5C_details:Impulse1115ClassificationRow[]|undefined, DBL5C_checkpoint:Impulse1115ClassificationCheckpoint|undefined;

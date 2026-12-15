@@ -47,7 +47,7 @@ it('取消不保存未完成结果，进度可见；最多3个并发样本',asyn
 it('建议和捕捞共用币安K线缓存及权重预算，不用CB不取BTC；所有请求排除样本之后数据',async()=>{
  const budget=new FishWeightBudget(),reserve=vi.spyOn(budget,'tryTake');const requests:string[]=[];
  const fetcher=vi.fn(async(url:RequestInfo|URL)=>{const u=new URL(String(url));if(u.pathname.endsWith('/time'))return new Response(JSON.stringify({serverTime:anchor+12*86400000}));requests.push(u.toString());const from=Number(u.searchParams.get('startTime')),end=Number(u.searchParams.get('endTime'));const rows=[];for(let t=from;t<=end;t+=step)rows.push([t,'2','3','1','2','50',t+step-1,'100',1,'5','10']);return new Response(JSON.stringify(rows));});
- const scanner=new FishScanner(fetcher as typeof fetch,budget);await scanner.suggest({plan,signals:[row('AAAUSDT')],signal,onProgress:()=>{}});expect(requests.every(u=>!u.includes('BTCUSDT'))).toBe(true);expect(reserve).toHaveBeenCalledWith(5);
+ const scanner=new FishScanner(fetcher as typeof fetch,budget);await scanner.suggest({plan,signals:[row('AAAUSDT')],signal,onProgress:()=>{}});expect(requests.every(u=>!u.includes('BTCUSDT'))).toBe(true);expect(reserve).toHaveBeenCalledWith(5,5);
  localStorage.clear();requests.length=0;await scanner.suggest({plan,signals:[row('AAAUSDT')],signal,onProgress:()=>{}});expect(requests).toHaveLength(0);
 });
 it('引用CB时用相同区间BTC，BTC缺根使样本跳过，不能拿不完整参考计算',async()=>{

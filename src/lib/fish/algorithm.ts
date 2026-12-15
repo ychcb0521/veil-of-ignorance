@@ -176,12 +176,23 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   return {usesTaker:inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
 }
 export interface FishValues { DBL5C_details?:import('../impulse1115Classification').Impulse1115ClassificationRow[]; DBL5_details?:import('../dbl5m').Dbl5Row[]; DBL5P_details?:Dbl5GuardPlusRow[]; SBS5M_details?:import('../sbs5m').SbsRow[]; PRS6H_details?:import('../prs6h').PrsRow[]; value: Float64Array; average: Float64Array; main: Float64Array; constraints: Float64Array[]; condition: Float64Array }
-export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgram): FishValues {
+export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgram, inputs?: Parameters<typeof evaluateOnBars>[4]): FishValues {
   if (plan.background) throw new Error('背景调查只可用已收盘的专用 5 分钟读数');
-  const out=evaluateOnBars(bars,plan.compiled,plan.def),n=bars.length;
+  const out=evaluateOnBars(bars,plan.compiled,plan.def,undefined,inputs),n=bars.length;
   const series=(name:string)=>{const x=out.vars.get(name)??NaN;return typeof x==='number'?new Float64Array(n).fill(x):x;};
   const value=series(plan.statisticName),average=series(plan.averageName),main=series(plan.mainName),constraints=plan.constraintNames.map(series);
-  const condition=Float64Array.from(main,(m,i)=>plan.stateHold&&m===0&&Number.isFinite(average[i])?0:!Number.isFinite(m)||!Number.isFinite(average[i])||constraints.some(c=>!Number.isFinite(c[i]))?NaN:m!==0&&constraints.every(c=>c[i]!==0)?1:0);
+  const condition=new Float64Array(main.length);
+  for(let i=0;i<main.length;i++){
+    const m=main[i];
+    if(!Number.isFinite(m)||!Number.isFinite(average[i])) { condition[i]=NaN; continue; }
+    if(plan.stateHold && m===0) continue;
+    condition[i]=m===0?0:1;
+    // Missing data dominates a false constraint, even when it comes later.
+    for(const c of constraints){
+      if(!Number.isFinite(c[i])) { condition[i]=NaN; break; }
+      if(c[i]===0) condition[i]=0;
+    }
+  }
   return {value,average,main,constraints,condition,...(out.DBL5C_details?{DBL5C_details:out.DBL5C_details}:{}),...(out.DBL5_details?{DBL5_details:out.DBL5_details}:{}),...(out.DBL5P_details?{DBL5P_details:out.DBL5P_details}:{}),...(out.SBS5M_details?{SBS5M_details:out.SBS5M_details}:{}),...(out.PRS6H_details?{PRS6H_details:out.PRS6H_details}:{})};
 }
 export interface FishSnapshot {

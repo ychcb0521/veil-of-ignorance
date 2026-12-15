@@ -10,7 +10,7 @@ import { saveFishPreference } from '@/lib/fish/preferences';
 
 const mocks = vi.hoisted(() => ({ scan: vi.fn(), enqueue: vi.fn(), schedules: vi.fn() }));
 vi.mock('@/lib/fishScanner', async original => ({ ...await original<typeof import('@/lib/fishScanner')>(),
-  FishScanner: class { scan = mocks.scan; isBusy = () => false; } }));
+  FishScanner: class { scan = mocks.scan; isBusy = () => false; blocksPageReload = () => true; } }));
 vi.mock('@/contexts/FishQualityContext', async original => {
   const actual = await original<typeof import('@/contexts/FishQualityContext')>();
   return { ...actual, useFishCaptureAutomation: () => ({ ...actual.useFishCaptureAutomation(), enqueue: mocks.enqueue }) };
@@ -35,6 +35,7 @@ const T = Date.UTC(2026,10,22,12,30);
 beforeEach(() => {
   vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear();
   localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:'capture-isolation'}}));
+  localStorage.setItem('sim_capture-isolation_fish-capture-blacklist.v1','[]');
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(T);
   saveFishAuto({ mode:'manual', hours:1, lastRunAt:T });
   localStorage.setItem(SIGNAL_LIBRARY_STORAGE_KEY,'[]');

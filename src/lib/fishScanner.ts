@@ -1,3 +1,4 @@
+import { roundBarInputs } from '@/lib/deepDig/features';
 import { WickProgress } from './fish/wickProgress';
 import { LiveAdditionVetoCache } from './fish/liveAdditionVeto';
 import { instantMinuteOpening, instantStreamClock } from './fish/instantMinuteStream';
@@ -33,11 +34,12 @@ import {captureLimitText,withinCaptureLimit,type FishRange} from './fish/thresho
 import { fishStatisticName, fishRuleText } from '@/lib/fishRule';
 
 /** Legacy CBI-2 helpers remain for saved-record and transport compatibility. */
-import { CBI2_FORMULA, compileFeatureFormula, evaluateOnBars } from '@/lib/deepDig/features';
+import type { calculateFishReadings } from './fish/legacyCbi2';
+export { calculateFishReadings, classifyFishReadings } from './fish/legacyCbi2';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { formatUTC8 } from '@/lib/timeFormat';
-import { FISH_STEP, FISH_FIRST_USABLE, FISH_THRESHOLD, FISH_SCAN_SYMBOL_TIMEOUT_MS, FishWeightBudget, FishError, FishRequestPool, fishDelay, withFishRequestDeadline } from '@/lib/fish/shared';
+import { FISH_STEP, FISH_THRESHOLD, FISH_SCAN_SYMBOL_TIMEOUT_MS, FishWeightBudget, FishError, FishRequestPool, fishDelay, withFishRequestDeadline } from '@/lib/fish/shared';
 export { FISH_STEP, FISH_BARS, FISH_FIRST_USABLE, FISH_THRESHOLD, FishWeightBudget, FishError, fishDelay, validateFishBars } from '@/lib/fish/shared';
 export interface FishScanSettings {
   exclusions?: CaptureExclusions;
@@ -57,7 +59,6 @@ export function parseFishSettings(time: string, value: string): FishScanSettings
   if (!Number.isFinite(anchorMs) || anchorMs <= 0 || formatUTC8(anchorMs) !== normalized) throw new Error('捕捞时间无效，请检查日期和时间');
   return { anchorMs, threshold };
 }
-const formula = compileFeatureFormula(`${CBI2_FORMULA}\nfishAvg = avg(CBI2, 24)`);
 export type FishReading = FishSnapshot;
 export type FishOutcome = 'hit' | 'below' | 'unknown' | 'gap' | 'readings' | 'failed' | 'outside';
 export interface FishProgress {
@@ -79,27 +80,6 @@ export interface FishProgress {
 
 }
 export const initialFishProgress = (): FishProgress => ({ cutoffMs: null, anchorMs: null, threshold: FISH_THRESHOLD, total: 0, done: 0, current: '', counts: { hit: 0, below: 0, unknown: 0, gap: 0, readings: 0, failed: 0, outside: 0 }, status: 'running' });
-export function calculateFishReadings(bars: readonly ResearchBar[]): { cbi2: Float64Array; average: Float64Array } {
-  const result = evaluateOnBars(bars, formula, { interval: '5m', avgHours: 24 });
-  return { cbi2: result.vars.get('CBI2') as Float64Array, average: result.last as Float64Array };
-}
-/** Detect the start of the CURRENT uninterrupted > threshold episode, strictly after warm-up. */
-export function classifyFishReadings(symbol: string, bars: readonly ResearchBar[], cbi2: ArrayLike<number>, average: ArrayLike<number>, cutoffMs: number, threshold = FISH_THRESHOLD): { outcome: FishOutcome; signal?: TradeSignal } {
-  const last = bars.length - 1;
-  if (last < FISH_FIRST_USABLE || average.length !== bars.length || cbi2.length !== bars.length) return { outcome: 'readings' };
-  for (let i = FISH_FIRST_USABLE - 287; i <= last; i++) if (!Number.isFinite(cbi2[i])) return { outcome: 'readings' };
-  for (let i = FISH_FIRST_USABLE; i <= last; i++) if (!Number.isFinite(average[i])) return { outcome: 'readings' };
-  if (!(average[last] > threshold)) return { outcome: 'below' };
-  let k = last;
-  while (k > FISH_FIRST_USABLE && average[k - 1] > threshold) k--;
-  if (k <= FISH_FIRST_USABLE) return { outcome: 'unknown' };
-  const timeMs = bars[k].openTime + FISH_STEP;
-  return { outcome: 'hit', signal: {
-    id: `fish-${symbol}-${timeMs}`, symbol, timeMs, timeLabel: formatUTC8(timeMs), fallbackZone: '',
-    fish: { average: average[last], cbi2: cbi2[last], startAverage: average[k], previousAverage: average[k - 1], cutoffMs, threshold },
-  } };
-}
-
 import { FishAdapter, fishTransport, type FishDataAdapter } from '@/lib/fish/adapters';
 import { collectFishQuality, qualityMonitorRunSamples, qualityRunSamples, type QualityRunOptions } from '@/lib/fish/quality';
 import { fetchResearchKlines, intervalMs, type ResearchInterval } from '@/lib/deepRsa/marketData';
@@ -230,8 +210,10 @@ export type FishScanCheckpoint = Map<string, Map<string, FishMemberResult>>;
 const checkpointAdmissions = new WeakMap<FishScanCheckpoint,Map<string,true | string>>();
 type ScanMarket = { adapters: Map<FishExchange, FishDataAdapter>; onlineClock: () => Promise<number> };
 type ScanOptions = FishScanSettings & CaptureAdmissionOptions & {
+  yieldScan?:()=>Promise<void>|undefined;
   admission?: ReturnType<typeof captureAdmission>;
   resumeOnRateLimit?: boolean;
+  binancePausedMs?: () => number;
   checkpoint?: FishScanCheckpoint;
   targetMarkets?: ReadonlySet<string>;
   windowPeakMarkets?: ReadonlySet<string>;
@@ -797,8 +779,7 @@ export class FishScanner {
       // 捕捞中改了交集 / 并集：已判完的币按新组合重算「已出信号」的集合（命中数随之更新），之后的币直接按新组合出
       const combined = (members:Map<number,FishMemberResult>) =>
         limitFishLookback(combineFishResults(displayIndices.map(i=>members.get(i)),displayPlans,mode),anchorMs,options.lookbackHours);
-      const emit = (key:string, members:Map<number,FishMemberResult>) => {
-        const signal = combined(members).signal;
+      const emit = (key:string, signal:TradeSignal | undefined) => {
         if (!signal || emitted.has(key) || options.signal.aborted) return;
         emitted.add(key);
         if (reselected.has(key)) options.onRecombinedSignal?.(signal);
@@ -808,7 +789,7 @@ export class FishScanner {
         decided.add(key);
         const signal = combined(members).signal;
         if (!signal || options.signal.aborted) return;
-        if (!admission || !admissions || admissions[key] === true) { emit(key,members); return; }
+        if (!admission || !admissions || admissions[key] === true) { emit(key,signal); return; }
         const reason = admissions[key];
         if (typeof reason === 'string') {
           exclusions.set(key,{symbol:signal.symbol,exchange:signal.exchange ?? 'binance',reason});
@@ -820,7 +801,7 @@ export class FishScanner {
           if (options.signal.aborted) return;
           admissions[key] = reason ?? true;
           if (reason && combined(members).signal) exclusions.set(key,{symbol:source.symbol,exchange:source.exchange as FishExchange,reason});
-          else if (currentMode() === mode) emit(key,members);
+          else if (currentMode() === mode) emit(key,combined(members).signal);
         }).catch(error => {
           if (options.signal.aborted) return;
           const reason = error instanceof Error ? error.message : String(error);
@@ -840,6 +821,7 @@ export class FishScanner {
         for (const key of decided) { reselected.add(key); settle(key,results.get(key)!); }
       };
       options.onLiveRound?.({plans,results,admissions,anchorMs,complete:false,memberHits:[],lookbackHours:options.lookbackHours},publish);
+      const inputs = this.calculate ? undefined : roundBarInputs();
       await Promise.all(plans.map(async(plan,i)=>{
         const a={feature:plan.def,algorithm:plan.settings};
         const scanner=new FishScanner(this.request, undefined, this.calculate, adapters);
@@ -848,7 +830,7 @@ export class FishScanner {
           wicks.update(key,members);
           if (r.outcome === 'thin') turnoverRejections.record(key, r.turnover, algorithmRules[i]);
           if(members.size===plans.length&&!decided.has(key)&&!options.signal.aborted){settle(key,members);publish();}
-        }}, { adapters: scanner.adapters, onlineClock: async () => clock.serverTime });
+        }}, { adapters: scanner.adapters, onlineClock: async () => clock.serverTime }, plan, inputs);
       }));
       syncMode();
       const intersectionCounts={...initialFishProgress().counts};
@@ -881,9 +863,12 @@ export class FishScanner {
 
   async scan(options: ScanOptions): Promise<FishProgress> {
     let progress = initialFishProgress();
-    let cooldownUntil: number | undefined;
+    let cooldownUntil: number | undefined, waitingSince: number | undefined, paused = 0;
+    const pausedMs = () => paused + (waitingSince === undefined ? 0 : Date.now() - waitingSince);
     const publish = () => options.onProgress({ ...progress, cooldownUntil });
     const market = this.marketForTask(options.signal, options.resumeOnRateLimit ? until => {
+      if (until !== undefined) waitingSince ??= Date.now();
+      else { paused = pausedMs(); waitingSince = undefined; }
       cooldownUntil = until;
       publish();
     } : undefined);
@@ -900,8 +885,16 @@ export class FishScanner {
       }
       options.onRound?.(round);
     };
+    // A single time slice across all venues and plans. Always publish each result before yielding.
+    let until=performance.now()+4, pending:Promise<void>|undefined;
     const run: ScanOptions = {
       ...options,
+      yieldScan: () => {
+        if(performance.now()>=until) return pending ??= fishDelay(0,options.signal).finally(()=>{
+          until=performance.now()+4; pending=undefined;
+        });
+      },
+      binancePausedMs: options.resumeOnRateLimit ? pausedMs : undefined,
       onRound: live ? onRound : options.onRound,
       onProgress: options.resumeOnRateLimit ? (next: FishProgress) => { progress = next; publish(); } : options.onProgress,
     };
@@ -927,11 +920,11 @@ export class FishScanner {
     return result;
   }
 
-  private async scanSingle(options: ScanOptions, market: ScanMarket): Promise<FishProgress> {
+  private async scanSingle(options: ScanOptions, market: ScanMarket, prepared?: FishProgram, inputs?:ReturnType<typeof roundBarInputs>): Promise<FishProgress> {
     if (this.running) throw new Error('扫描正在进行');
     const { anchorMs, includeDuplicates = false, includeUsStocks = false } = options;
     let plan:FishProgram;
-    try {plan=fishProgramForLookback(compileFishProgram(options.feature??CBI2_DEF,options.algorithm??{direction:'>',threshold:options.threshold??FISH_THRESHOLD,constraints:[]}),options.lookbackHours,options.turnoverFloors);if(plan.unavailable)throw new Error(plan.unavailable);}
+    try {plan=prepared??fishProgramForLookback(compileFishProgram(options.feature??CBI2_DEF,options.algorithm??{direction:'>',threshold:options.threshold??FISH_THRESHOLD,constraints:[]}),options.lookbackHours,options.turnoverFloors);if(plan.unavailable)throw new Error(plan.unavailable);}
     catch(error){const p={...initialFishProgress(),status:'aborted' as const,error:error instanceof Error?error.message:String(error)};options.onProgress(p);return p;}
     const threshold=plan.settings.threshold, query={interval: intervalOf(plan.def),count:plan.N,...((plan.compiled.usesPrs6h||plan.compiled.usesAti6h)?{marketEvidence:true}:{})};
     const admission = options.admission;
@@ -962,13 +955,18 @@ export class FishScanner {
     const roundRows:FishRoundRow[]=[];let roundCut:number|undefined,roundAnchor=0;
     const progress = initialFishProgress(); progress.turnoverFloors = options.turnoverFloors; progress.threshold = threshold; progress.direction=plan.settings.direction; progress.range=plan.settings.range; progress.bars=plan.N;progress.constraintTexts=plan.texts; progress.rule=rule;
     const venues: Partial<Record<FishExchange,FishProgress>> = {};
+    const outcomes = Object.keys(progress.counts) as FishOutcome[];
+    const aggregate = (target:FishProgress, parts:FishProgress[]) => {
+      for(const key of ['total','done','history','wickSkipped','thin','blocked'] as const)
+        target[key] = parts.length===1 ? parts[0][key]??0 : parts.reduce((n,x)=>n+(x[key]??0),0);
+      for(const key of outcomes) target.counts[key] = parts.length===1 ? parts[0].counts[key] : parts.reduce((n,x)=>n+x.counts[key],0);
+    };
     const publish = () => {
       for(const venue of Object.values(venues)) {
         const parts=Object.values(venue.markets??{});
         if(parts.length){
-          venue.total=parts.reduce((n,x)=>n+x.total,0);venue.done=parts.reduce((n,x)=>n+x.done,0);venue.history=parts.reduce((n,x)=>n+(x.history??0),0);venue.wickSkipped=parts.reduce((n,x)=>n+(x.wickSkipped??0),0);venue.thin=parts.reduce((n,x)=>n+(x.thin??0),0);venue.blocked=parts.reduce((n,x)=>n+(x.blocked??0),0);
+          aggregate(venue,parts);
           venue.constraintBlocked=plan.texts.map((_,i)=>parts.reduce((n,x)=>n+(x.constraintBlocked?.[i]??0),0));venue.failures={failed:parts.flatMap(x=>x.failures?.failed??[]).slice(0,10),readings:parts.flatMap(x=>x.failures?.readings??[]).slice(0,10)};
-          for(const key of Object.keys(venue.counts) as FishOutcome[])venue.counts[key]=parts.reduce((n,x)=>n+x.counts[key],0);
           if(venue.status!=='running')for(const part of parts){part.status=venue.status;part.skippedReason=venue.skippedReason;part.error??=venue.error;part.current='';}
         }
       }
@@ -977,14 +975,7 @@ export class FishScanner {
       if (admission?.rules && !progress.exclusionPeriods) progress.exclusionPeriods = exclusionPeriods(admission.rules);
       progress.turnoverDetails = turnoverRejections.details;
       progress.wickDetails=wicks.details;
-      if(all.length) {
-        progress.history=all.reduce((n,p)=>n+(p.history??0),0);
-        progress.wickSkipped=all.reduce((n,p)=>n+(p.wickSkipped??0),0);
-        progress.thin=all.reduce((n,p)=>n+(p.thin??0),0);
-        progress.total=all.reduce((n,p)=>n+p.total,0);progress.done=all.reduce((n,p)=>n+p.done,0);
-        progress.blocked=all.reduce((n,p)=>n+(p.blocked??0),0);
-        for(const key of Object.keys(progress.counts) as FishOutcome[]) progress.counts[key]=all.reduce((n,p)=>n+p.counts[key],0);
-      }
+      if(all.length) aggregate(progress,all);
       const clone=(p:FishProgress):FishProgress=>({...p,counts:{...p.counts},constraintBlocked:p.constraintBlocked?[...p.constraintBlocked]:undefined,failures:p.failures?{failed:[...p.failures.failed],readings:[...p.failures.readings]}:undefined,markets:p.markets?Object.fromEntries(Object.entries(p.markets).map(([k,v])=>[k,clone(v)])):undefined});
       const snapshots = Object.fromEntries(Object.entries(venues).map(([e,p])=>[e,clone(p)]));
       options.onProgress({...progress,counts:{...progress.counts},venues:snapshots});
@@ -1003,9 +994,11 @@ export class FishScanner {
       const node=anchorMs??clock.serverTime!,cut=Math.floor(node/plan.step)*plan.step;
       // A blank time means this run's sampled server time, not an undefined key
       // that could reuse an earlier run's conclusions with a new timestamp.
-      const cacheKey=JSON.stringify([node,definitionKey(plan.def),plan.algorithmKey,options.exchanges,options.includeDuplicates,options.includeUsStocks,options.downwardWick,options.turnoverFloors,options.lookbackHours,options.blockedBases,admission?.key]);
-      completed=options.checkpoint?.get(cacheKey)??new Map<string,FishMemberResult>();
-      options.checkpoint?.set(cacheKey,completed);
+      if(options.checkpoint){
+        const cacheKey=JSON.stringify([node,definitionKey(plan.def),plan.algorithmKey,options.exchanges,options.includeDuplicates,options.includeUsStocks,options.downwardWick,options.turnoverFloors,options.lookbackHours,options.blockedBases,admission?.key]);
+        completed=options.checkpoint.get(cacheKey)??completed;
+        options.checkpoint.set(cacheKey,completed);
+      }
       progress.lookbackHours=options.lookbackHours;progress.anchorMs=node;progress.cutoffMs=cut;roundCut=cut;roundAnchor=node;
       for(const exchange of selected){const reason=options.skipReasons?.[exchange]??fishRetentionReason(exchange,cut,clock.serverTime!,plan.N,plan.step,plan.usesTaker,query.interval);if(reason){venues[exchange]!.status='skipped';venues[exchange]!.skippedReason=reason;}}
       for(const p of Object.values(venues)){p.anchorMs=node;p.cutoffMs=cut;}
@@ -1049,6 +1042,7 @@ export class FishScanner {
           const btc=references.get(exchange);
           const btcClose=new Map((btc??[]).map(b=>[b.openTime,b.close]));
           let next=0,fatal:string|undefined;
+          const finishMarket = (part:FishProgress) => { part.done++; publish(); return options.yieldScan?.(); };
           const worker=async()=>{
             while(!local.signal.aborted){
               const index=next++;if(index>=markets.length)return;const market=markets[index],p=venues[exchange]!.markets![market.market??'crypto']!;let stage='K线（candlesticks / history-candles）';p.current=market.symbol;progress.current=market.symbol;publish();
@@ -1085,7 +1079,7 @@ export class FishScanner {
                   summary(cached.outcome,cached.reading);
                   reportResult(memberKey, cached);
                   if (cached.outcome==='hit'&&cached.signal) options.onSignal(placeFishSignal(cached.signal, place, plan.algorithmKey));
-                  p.done++; publish(); await fishDelay(0, local.signal); continue;
+                  await finishMarket(p); continue;
                 }
                 const symbolTimeoutMs = options.symbolTimeoutMs ?? FISH_SCAN_SYMBOL_TIMEOUT_MS;
                 const { raw, wick, source } = await withFishRequestDeadline(async symbolSignal => {
@@ -1099,7 +1093,7 @@ export class FishScanner {
                   stage='主动成交（trades / history-trades / fills-history）';
                   const fetchedSource=plan.usesTaker?await adapter.taker(market,fetchedRaw,symbolSignal,query):fetchedRaw;
                   return { raw: fetchedRaw, wick: null, source: fetchedSource };
-                }, local.signal, symbolTimeoutMs);
+                }, local.signal, symbolTimeoutMs, exchange === 'binance' ? options.binancePausedMs : undefined);
                 if (local.signal.aborted) return;
                 if(wick){
                   p.wickSkipped=(p.wickSkipped??0)+1;
@@ -1109,24 +1103,24 @@ export class FishScanner {
                     cutoffMs:Math.floor(node/FISH_STEP)*FISH_STEP,rule:{...options.downwardWick!}};
                   const member:FishMemberResult={outcome:'wick',wick:evidence};
                   reportResult(memberKey,member);
-                  p.done++;publish();await fishDelay(0,local.signal);continue;
+                  await finishMarket(p);continue;
                 }
-                const bars=source.map(b=>plan.compiled.usesBtc?({...b,refClose:btcClose.get(b.openTime)!}):b);
+                const bars=plan.compiled.usesBtc?source.map(b=>({...b,refClose:btcClose.get(b.openTime)!})):source;
                 if(bars.length!==plan.N||bars.some(b=>(plan.compiled.usesAmounts&&(b.quoteVolume==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null)))||(plan.compiled.usesBtc&&!(b.refClose!>0))))throw new FishError('成交额或BTC读数不全','readings');
                 // 成交额门槛：截止前 1h / 12h / 24h USDT 成交额任一条不够的币跳过、不判定（成不了鱼）
                 if(options.turnoverFloors?.length){
-                  const checks=fishTurnoverCheck(bars,cut,plan.step,options.turnoverFloors);
+                  const checks=fishTurnoverCheck(bars,cut,plan.step,options.turnoverFloors,source===raw);
                   if(checks===null)throw new FishError('成交额读数不全或 K 线不够覆盖 24 小时，无法判断成交额门槛','readings');
                   if(checks.some(c=>!c.ok)){
                     if(local.signal.aborted)return;
                     p.thin=(p.thin??0)+1;summary('thin');
                     const member: FishMemberResult = { outcome:'thin', turnover:{symbol:market.symbol,exchange,market:market.market,stage:'cutoff',at:cut,checks} };
                     reportResult(memberKey,member);
-                    p.done++;publish();await fishDelay(0,local.signal);continue;
+                    await finishMarket(p);continue;
                   }
                 }
                 stage=`${plan.def.short}计算`;
-                let readings=evaluateFishProgram(bars,plan);
+                let readings=evaluateFishProgram(bars,plan,inputs);
                 // Optional numerical fixture injection used by transport tests; production always evaluates the composed program.
                 if(this.calculate){const r=this.calculate(bars);const main=Float64Array.from(r.average,a=>!Number.isFinite(a)?NaN:withinCaptureLimit(a,plan.settings,plan.scale)?1:0);readings={...readings,value:r.cbi2,average:r.average,main,condition:main};}
                 const result=limitFishLookback(classifyFishProgram(market.symbol,bars,readings,cut,plan),node,options.lookbackHours,cut);
@@ -1134,14 +1128,14 @@ export class FishScanner {
                 // 命中的币再查「信号前」成交额（截止前达标、起点前没达标 = 起点之后才放量，成不了鱼）；读数仍留着，调严阈值时起点后移可能达标
                 if(result.outcome==='hit' && options.turnoverFloors?.length){
                   const at = result.signal!.timeMs;
-                  const checks = fishTurnoverCheck(bars, at, plan.step, options.turnoverFloors);
+                  const checks = fishTurnoverCheck(bars, at, plan.step, options.turnoverFloors,source===raw);
                   if(checks===null)throw new FishError('K 线不够覆盖信号前 24 小时，无法判断成交额门槛','readings');
                   if(checks.some(check => !check.ok)){
                     const reading=readings.average[bars.length-1];
                     p.thin=(p.thin??0)+1;summary('thin',reading);
                     const member:FishMemberResult={outcome:'thin',reading,turnover:{symbol:market.symbol,exchange,market:market.market,stage:'signal-start',at,checks}},tail=fishTail(bars,readings,plan,cut,place,options.turnoverFloors);if(tail)member.tail=tail;
                     reportResult(memberKey,member);
-                    p.done++;publish();await fishDelay(0,local.signal);continue;
+                    await finishMarket(p);continue;
                   }
                 }
                 if (admission && result.outcome === 'hit' && await rejectCandidate(raw)) continue;
@@ -1183,7 +1177,7 @@ export class FishScanner {
                 }
 
               }
-              if(local.signal.aborted)return;p.done++;publish();await fishDelay(0,local.signal);
+              if(local.signal.aborted)return;await finishMarket(p);
             }
           };
           await Promise.allSettled(Array.from({length:Math.min(6,markets.length)},worker));

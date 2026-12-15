@@ -11,6 +11,8 @@ interface Props {
   page?: boolean;
   /** Only use when the task hooks live above this boundary. */
   backgroundTasks?: boolean;
+  /** Only the local view remounts. Automatic recovery and document reload still honor all guards. */
+  manualViewRepair?: boolean;
 }
 interface State { failure: RenderFailure | null; record: RenderFailureRecord | null; verification: boolean }
 
@@ -64,7 +66,7 @@ export class ModuleErrorBoundary extends Component<Props, State> {
         {verification && <div className="space-y-2"><p>请在新标签页完成验证，再回到这里重试。</p>
           <a href="/site-access.html" target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline">打开站点验证</a>
         </div>}
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-foreground hover:bg-accent" onClick={resource && !page ? () => window.location.reload() : () => this.watch?.request()}>
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-foreground hover:bg-accent" onClick={resource && !page ? () => window.location.reload() : this.props.manualViewRepair && backgroundTasks && !page && !resource ? this.repair : () => this.watch?.request()}>
           <RotateCcw aria-hidden className="h-3 w-3"/>{resource ? (page ? '重试页面资源' : '重新加载页面') : page ? '恢复页面显示' : `恢复${label}显示`}
         </button>
         {resource && page && this.recoveringVerification && !verification && <button type="button" className="ml-3 underline" onClick={() => window.location.reload()}>手动刷新页面</button>}

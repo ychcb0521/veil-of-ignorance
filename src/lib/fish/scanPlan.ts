@@ -20,13 +20,20 @@ export const compileFishPreference = (def: DeepDigFeatureDef, pref: FishPreferen
 
 /** 勾选的卡（参与显示的组合）与全部能用的卡（都扫，扫完可任意切换组合）。 */
 export function fishCardPlans(cards: readonly FishCard[], defs: readonly DeepDigFeatureDef[]): { plans: FishProgram[]; pool: FishProgram[]; error: string } {
-  const plans: FishProgram[] = []; let error = '';
-  const defOf = (c: FishCard) => captureCardDefinition(c, isRetiredFeature(c.featureId) ? undefined : defs.find(d => d.id === c.featureId));
-  for (const [i, c] of cards.entries()) if (c.enabled) try {
-    const d = defOf(c); if (!d) throw Error(`尚未找到特征值 ${c.featureId}`);
-    const plan = compileFishPreference(d, c.pref); if (plan.unavailable) throw Error(plan.unavailable); plans.push(plan);
-  } catch (e) { error = `算法 ${i + 1}：${e instanceof Error ? e.message : String(e)}`; }
-  const pool = cards.flatMap(c => { try { const d = defOf(c); if (!d) return []; const plan = compileFishPreference(d, c.pref); return plan.unavailable ? [] : [plan]; } catch { return []; } });
+  const plans: FishProgram[] = [], pool: FishProgram[] = [];
+  let error = '';
+  for (const [i, card] of cards.entries()) {
+    try {
+      const def = captureCardDefinition(card, isRetiredFeature(card.featureId) ? undefined : defs.find(d=>d.id===card.featureId));
+      if (!def) throw Error(`尚未找到特征值 ${card.featureId}`);
+      const plan = compileFishPreference(def,card.pref);
+      if (plan.unavailable) throw Error(plan.unavailable);
+      pool.push(plan);
+      if (card.enabled) plans.push(plan);
+    } catch (e) {
+      if (card.enabled) error = `算法 ${i+1}：${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
   return { plans, pool, error: error || (!plans.length ? '请启用至少一个算法' : '') };
 }
 

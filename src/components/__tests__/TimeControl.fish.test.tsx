@@ -417,6 +417,8 @@ it.each(['新鱼','鱼舱'])('从 %s 跳转到币种后返回，恢复外层位�
  fireEvent.click(within(section).getByTestId('signal-sort-标的'));
  const list=within(section).getByTestId('signal-library-scroller');list.scrollTop=505;fireEvent.scroll(list);
  const panel=screen.getByTestId('fish-panel');panel.scrollTop=320;
+ // The virtual list publishes its new visible rows in the next animation frame.
+ await act(async()=>{await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));});
  await waitFor(()=>expect(within(list).getByText('C059USDT')).toBeInTheDocument());
  const visible=within(list).getByText('C059USDT');fireEvent.click(visible);
  await waitFor(()=>expect(screen.queryByTestId('fish-panel')).toBeNull());

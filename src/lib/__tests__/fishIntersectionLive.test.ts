@@ -21,6 +21,6 @@ it('一个币的各算法结论到齐就当场出交集信号（不等全部扫�
 });
 it('中途取消：已经到齐的币照样保留（以前取消就一条都没有）',async()=>{
  const c=new AbortController();const seen:string[]=[];
- const out=await new FishScanner(clock,undefined,undefined,{binance:adapter(async s=>{if(s==='DDDUSDT'){c.abort();await new Promise(r=>setTimeout(r,5));}})}).scan({algorithms:inputs,anchorMs:cut,includeDuplicates:true,signal:c.signal,onProgress:()=>{},onSignal:s=>seen.push(s.symbol)});
- expect(out.status).toBe('cancelled');expect(seen.length).toBeGreaterThan(0);expect(seen).not.toContain('DDDUSDT');
+ const out=await new FishScanner(clock,undefined,undefined,{binance:adapter(async s=>{if(s==='DDDUSDT'){await vi.waitFor(()=>expect(seen.length).toBe(3));c.abort();}})}).scan({algorithms:inputs,anchorMs:cut,includeDuplicates:true,signal:c.signal,onProgress:()=>{},onSignal:s=>seen.push(s.symbol)});
+ expect(out.status).toBe('cancelled');expect(seen.sort()).toEqual(coins.slice(0,3));expect(seen).not.toContain('DDDUSDT');
 });

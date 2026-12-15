@@ -70,7 +70,7 @@ export function fishTail(bars: readonly ResearchBar[], r: FishValues, plan: Fish
 /** 两套算法只差阈值、且 target 不比 base 宽：target 的结果能由 base 这一轮直接算出。 */
 export function fishTightenable(base: FishProgram, target: FishProgram): boolean {
   if (!sameFamily(base, target)) return false;
-  return captureLimitSubset(base.settings,target.settings);
+  return captureLimitSubset(base.settings,target.settings,base.scale);
 }
 /** 只差阈值（同一特征值定义、统计量、方向、约束、倍率）。 */
 export function sameFamily(base: FishProgram, target: FishProgram): boolean {

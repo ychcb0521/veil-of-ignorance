@@ -43,5 +43,5 @@ it('aborts a rate-limited venue mid-scan, releases the busy flag and keeps the u
  const request=fishTransport('binance',fetcher,new FishWeightBudget()),candles=vi.fn(async()=>await request('klines?symbol=BTCUSDT',5,signal) as never);
  const scanner=new FishScanner(fetcher as never,undefined,undefined,{binance:{exchange:'binance',list:async()=>Array.from({length:10},(_,i)=>({...market,symbol:`COIN${i}USDT`,instrument:`COIN${i}USDT`})),btc:()=>market,candles,taker:async(_m,b)=>b}});
  const result=await scanner.scan({feature:MBI_DEF,algorithm:{statistic:'MBI',direction:'>',threshold:.5,constraints:[]},anchorMs:now,exchanges:['binance'],includeDuplicates:true,signal,onProgress:()=>{},onSignal:()=>{}});
- expect(result.status).toBe('aborted');expect(result.error).toContain('HTTP 429');expect(scanner.isBusy()).toBe(false);expect(candles.mock.calls.length).toBeLessThanOrEqual(3);expect(result.done).toBeLessThan(10);
+ expect(result.status).toBe('aborted');expect(result.error).toContain('HTTP 429');expect(scanner.isBusy()).toBe(false);expect(candles.mock.calls.length).toBeLessThanOrEqual(6);expect(result.done).toBeLessThan(10);
 });

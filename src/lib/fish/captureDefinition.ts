@@ -18,7 +18,8 @@ function captureFingerprint(def: DeepDigFeatureDef) {
     plan.compiled.usesBtc, plan.usesTaker, plan.step, plan.warm, plan.N, plan.stateHoldAlternatives]));
 }
 
-const verified = new WeakSet<FishCaptureDefinition>();
+// Object identity alone cannot certify an editable snapshot. Cache only unchanged serialized input.
+const verified = new WeakMap<FishCaptureDefinition, string>();
 
 export function freezeCaptureDefinition(definition: DeepDigFeatureDef): FishCaptureDefinition {
   return { version: VERSION, definition: structuredClone(definition), fingerprint: captureFingerprint(definition) };
@@ -31,9 +32,10 @@ export function captureCardDefinition(card: { featureId: string; frozen?: FishCa
   if (frozen.version !== VERSION || frozen.definition?.id !== card.featureId) {
     throw Error('捕捞模板的原公式或算法版本无法核验');
   }
-  if (!verified.has(frozen)) {
+  const content = JSON.stringify([frozen.definition, frozen.fingerprint]);
+  if (verified.get(frozen) !== content) {
     if (captureFingerprint(frozen.definition) !== frozen.fingerprint) throw Error('捕捞模板的原公式或算法版本无法核验');
-    verified.add(frozen);
+    verified.set(frozen, content);
   }
   return frozen.definition;
 }

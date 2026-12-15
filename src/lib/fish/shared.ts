@@ -19,7 +19,7 @@ export class FishTimeoutError extends FishError {}
  */
 export const FISH_TIMEOUT_RETRIES = 2;
 /** Bound both fetch and response-body reads, and release the shared slot even if a request ignores abort. */
-export function withFishRequestDeadline<T>(task: (signal: AbortSignal) => Promise<T>, signal: AbortSignal, timeoutMs = FISH_REQUEST_TIMEOUT_MS): Promise<T> {
+export function withFishRequestDeadline<T>(task: (signal: AbortSignal) => Promise<T>, signal: AbortSignal, timeoutMs = FISH_REQUEST_TIMEOUT_MS, pausedMs?: () => number): Promise<T> {
   check(signal);
   return new Promise((resolve, reject) => {
     const controller = new AbortController(); let settled = false;
@@ -29,7 +29,18 @@ export function withFishRequestDeadline<T>(task: (signal: AbortSignal) => Promis
       if (success) resolve(value as T); else reject(value);
     };
     const cancel = () => { finish(false, new DOMException('已取消', 'AbortError')); controller.abort(); };
-    const timer = setTimeout(() => { finish(false, new FishTimeoutError(`行情请求超过 ${timeoutMs / 1000} 秒未返回，请重试`, 'failed')); controller.abort(); }, timeoutMs);
+    const started = Date.now(), initialPause = pausedMs?.() ?? 0;
+    const expire = () => {
+      if (settled) return;
+      // A venue cooldown consumes no active request time, including shared reads.
+      if (pausedMs) {
+        const remaining = timeoutMs - (Date.now() - started) + pausedMs() - initialPause;
+        if (remaining > 0) { timer = setTimeout(expire, remaining); return; }
+      }
+      finish(false, new FishTimeoutError(`行情请求超过 ${timeoutMs / 1000} 秒未返回，请重试`, 'failed'));
+      controller.abort();
+    };
+    let timer = setTimeout(expire, timeoutMs);
     signal.addEventListener('abort', cancel, { once: true });
     if (signal.aborted) { cancel(); return; }
     Promise.resolve().then(() => { check(controller.signal); return task(controller.signal); }).then(value => finish(true, value), error => finish(false, error));
@@ -181,19 +192,30 @@ export const FISH_TURNOVER_FLOORS: readonly FishTurnoverFloor[] = [{ hours: 1, m
  */
 export function fishTurnoverWithin(bars: readonly ResearchBar[], cutoffMs: number, hours: number, step: number): number | null {
   const from = cutoffMs - hours * 3_600_000;
-  if (!bars.length || bars[0].openTime > from) return null;
+  if (!bars.length || bars[0].openTime > from || !Number.isFinite(from) ||
+      !Number.isFinite(step) || step <= 0 || !(hours > 0)) return null;
+  let through = from;
   let sum = 0;
   for (const b of bars) {
     const overlap = Math.min(b.openTime + step, cutoffMs) - Math.max(b.openTime, from);
     if (overlap <= 0) continue;
+    if (Math.max(b.openTime, from) !== through) return null;
+    through = Math.min(b.openTime + step, cutoffMs);
     if (b.quoteVolume == null || !Number.isFinite(b.quoteVolume)) return null;
     sum += overlap >= step ? b.quoteVolume : b.quoteVolume * overlap / step;
   }
-  return sum;
+  return through === cutoffMs ? sum : null;
 }
 export interface FishTurnoverCheck extends FishTurnoverFloor { value: number; ok: boolean }
 /** 逐条检查成交额门槛；读数不全或 K 线不够覆盖返回 null，否则返回各条的读数与是否达标。 */
-export function fishTurnoverCheck(bars: readonly ResearchBar[], cutoffMs: number, step: number, floors: readonly FishTurnoverFloor[]): FishTurnoverCheck[] | null {
+export function fishTurnoverCheck(bars: readonly ResearchBar[], cutoffMs: number, step: number, floors: readonly FishTurnoverFloor[], verifiedGrid = false): FishTurnoverCheck[] | null {
+  // Only callers that validated the uninterrupted grid may locate the window by offset.
+  // Keep the original chronological summation order, including partial boundary bars.
+  if (verifiedGrid && bars.length && floors.length) {
+    const from = cutoffMs - Math.max(...floors.map(f=>f.hours))*3_600_000;
+    const start = bars[0].openTime;
+    bars = bars.slice(Math.max(0,Math.floor((from-start)/step)),Math.ceil((cutoffMs-start)/step));
+  }
   const out = [];
   for (const f of floors) { const value = fishTurnoverWithin(bars, cutoffMs, f.hours, step); if (value === null) return null; out.push({ ...f, value, ok: value >= f.min }); }
   return out;

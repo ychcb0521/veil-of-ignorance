@@ -75,11 +75,12 @@ export function withinCaptureLimit(raw: number, limit: CaptureLimit, scale: numb
   return (min === undefined || raw >= min / scale) && (max === undefined || raw <= max / scale);
 }
 
-export function captureLimitSubset(base: CaptureLimit, target: CaptureLimit) {
+export function captureLimitSubset(base: CaptureLimit, target: CaptureLimit, scale = 1) {
+  if (!Number.isFinite(scale) || scale <= 0) return false;
   const lower = (limit: CaptureLimit) => limit.range ? (limit.range.min ?? -Infinity) : limit.direction === '>' ? limit.threshold : -Infinity;
   const upper = (limit: CaptureLimit) => limit.range ? (limit.range.max ?? Infinity) : limit.direction === '<' ? limit.threshold : Infinity;
   if (lower(target) < lower(base) || upper(target) > upper(base)) return false;
   // A closed endpoint equal to a legacy strict cutoff includes previously unscanned readings.
-  if (target.range && !base.range) return base.direction === '>' ? lower(target) > lower(base) : upper(target) < upper(base);
+  if (target.range && !base.range) return base.direction === '>' ? lower(target) / scale > lower(base) / scale : upper(target) / scale < upper(base) / scale;
   return true;
 }

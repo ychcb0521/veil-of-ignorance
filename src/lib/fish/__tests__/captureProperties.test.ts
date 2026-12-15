@@ -10,7 +10,7 @@ import { combineFishResults, fishCombinationKey, type FishMemberResult } from '.
 import { captureSymbolAllowed } from '../captureBlacklist';
 import { limitFishLookback } from '../lookback';
 import { captureMarketOrder } from '../captureMarketOrder';
-import { fishTurnoverWithin, validateFishBars } from '../shared';
+import { fishTurnoverCheck, fishTurnoverWithin, validateFishBars } from '../shared';
 import type { FishProgram } from '../algorithm';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 
@@ -88,7 +88,8 @@ it('43fffb9d: coverage requires validation before turnover, including interior g
   for(let i=0;i<12;i++){
     const gap=bars.filter((_,index)=>index!==i);
     expect(()=>validateFishBars(gap,3600000,12,step)).toThrow();
-    if(i>0)expect(fishTurnoverWithin(gap,3600000,1,step)).toBe(11);
+    expect(fishTurnoverWithin(gap,3600000,1,step)).toBeNull();
+    expect(fishTurnoverWithin([...bars,bars[i]],3600000,1,step)).toBeNull();
   }
 });
 
@@ -146,6 +147,7 @@ it('numerical counterexample: dividing distinct cutoffs can collapse a strict bo
   const base:CaptureLimit={direction:'>',threshold:0};
   const target:CaptureLimit={direction:'>',threshold:Number.MIN_VALUE,range:{min:Number.MIN_VALUE}};
   expect(captureLimitSubset(base,target)).toBe(true);
+  expect(captureLimitSubset(base,target,10)).toBe(false);
   expect(withinCaptureLimit(0,target,10)).toBe(true);
   expect(withinCaptureLimit(0,base,10)).toBe(false);
 });
@@ -172,6 +174,49 @@ it('1a7b3f0a: subsetting consumes repeated keys once and preserves the chosen or
     expect([...actual!.results.get('key')!.values()]).toEqual(picked.map(i=>results.get('key')!.get(i)));
   }
 });
+
+it('14537409 / 6faf4144: overlapping cooldown time is excluded only once from active deadlines',async()=>{
+  vi.useFakeTimers();
+  try {
+    for(const elapsed of [0,1,400,999]){
+      const task=new AbortController(),begin=Date.now();
+      const work=withFishRequestDeadline(()=>new Promise(()=>{}),task.signal,1000,
+        ()=>Math.min(64000,Math.max(0,Date.now()-begin-elapsed)));
+      let finished=false;
+      const settled=work.catch(error=>{finished=true;expect(error.kind).toBe('failed');});
+      await vi.advanceTimersByTimeAsync(64999);
+      expect(finished).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await settled;
+      expect(finished).toBe(true);
+    }
+  } finally {vi.useRealTimers();}
+});
+it('71395e17: validated and full turnover windows agree with partial bars and cutoffs',()=>{
+  const next=random(412);
+  for(const step of [60000,300000,3600000,14400000]){
+    const bars=Array.from({length:2000},(_,i)=>({openTime:i*step,quoteVolume:next(100000)/7})) as ResearchBar[];
+    for(let n=0;n<100;n++){
+      const at=1+next(2000*step);
+      const floors=[1,12,24].map(hours=>({hours,min:next(10000000)}));
+      expect(fishTurnoverCheck(bars,at,step,floors,true)).toEqual(fishTurnoverCheck(bars,at,step,floors));
+    }
+  }
+});
+it('stress: 5000 markets × 50 algorithms, retry replacement and snapshot isolation',()=>{
+  const progress=new WickProgress(),results:Results=new Map();
+  for(let j=0;j<50;j++)for(let i=0;i<5000;i++){
+    const key=String((i*37+j)%5000),members=results.get(key)??new Map<number,FishMemberResult>();
+    members.set(j,(i+j)%103===0?{outcome:'wick',wick:{symbol:key} as never}:{outcome:'below'});
+    results.set(key,members);progress.update(key,members);
+  }
+  const before=progress.details;
+  expect({count:progress.count,details:before}).toEqual(baseline(results,false));
+  for(const [key,members] of results){
+    members.clear();members.set(0,{outcome:'below'});progress.update(key,members);
+  }
+  expect(progress.count).toBe(0);expect(progress.details).toEqual([]);expect(before.length).toBeGreaterThan(0);
+},30000);
 
 it.skipIf(!process.env.FISH_BENCH)('paired progress cost, includes writes and publishing',()=>{
   for(const rate of [0,20,1]){
