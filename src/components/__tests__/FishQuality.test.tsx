@@ -1863,3 +1863,23 @@ it('configures an independent ATRP first-entry veto inside its own plan card',()
  const saved=vi.mocked(s.setSellPlans).mock.calls.at(-1)![0];
  expect(saved.filter(p=>p.firstEntryVetoes?.length).map(p=>p.id)).toEqual([s.study.sellPlans![0].id]);
 }, 30000);
+
+it('鱼质量首次进入默认折叠，可手动展开和收起', async () => {
+  const { FISH_PANEL_DEFAULTS } = await import('@/components/fishPanelDefaults');
+  const previous = FISH_PANEL_DEFAULTS.quality;
+  // setup.ts expands sections for other tests. Read the original production default.
+  vi.resetModules();
+  const defaults = await import('@/components/fishPanelDefaults');
+  try {
+    FISH_PANEL_DEFAULTS.quality = defaults.FISH_PANEL_DEFAULTS.quality;
+    render(<FishQuality state={state()} />);
+    const button = screen.getByRole('button', { name: '鱼质量' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+  } finally {
+    FISH_PANEL_DEFAULTS.quality = previous;
+  }
+});
