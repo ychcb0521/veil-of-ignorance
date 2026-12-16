@@ -211,15 +211,13 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   useEffect(()=>()=>pendingHits.clear(),[userId,pendingHits]);
   const refreshSeatReceipts=useRef<()=>Promise<void>>();
   const duringScanReceipt=useRef<(s:TradeSignal)=>void>();
-  // Live observations never mix with historical scans or another account.
-  const skippedHoldings = useRef(new Map<string, number>());
-  const checkHolding = (owner:string) => async (symbol:string, closeMs:number) => {
-    const key = owner + '|' + symbol;
-    if (skippedHoldings.current.get(key) === closeMs) return true;
-    const { trendDSymbolHeld } = await import('@/lib/fish/instantAdmission');
-    if (!await trendDSymbolHeld(owner, symbol)) return false;
-    skippedHoldings.current.set(key, closeMs);
-    return true;
+  // Position status can change between scans of the very same close.
+  const checkHolding = (owner:string) => {
+    const scan: import('@/lib/fish/instantAdmission').CaptureHoldingRead = {};
+    return async (symbol:string) => {
+      const { trendDSymbolHeld } = await import('@/lib/fish/instantAdmission');
+      return trendDSymbolHeld(owner, symbol, scan);
+    };
   };
   const liveHistory = useRef<{owner:string; book:CandidateHistory}>();
   const roundHistory = useRef<CandidateHistory>();
@@ -235,7 +233,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const scanStarted = performance.now();
     const storageKey=captureStorageKey(owner, settings.anchorMs!=null && !settings.automaticRetry);
     const last=readTargets(storageKey) ?? lastTargets.current.get(storageKey);
-    const previous=new Set(last), hits=new Set<string>();
+    const previous=new Set(last), hits=new Set<string>(), held=new Set<string>();
     const view: CaptureView={previous:last ?? [], recaptured:[], token:crypto.randomUUID(),
       historical:settings.anchorMs!=null && !settings.automaticRetry};
     const priorBySignal=new Map<string,TradeSignal[]>();
@@ -300,9 +298,10 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         } else roundHistory.current=new CandidateHistory();
       }
       const result = await sharedScanner().scan({ ...settings, candidateHistory:roundHistory.current,
-        // A historical replay must never read today's positions. A sale during
-        // a skipped bar only makes the symbol eligible at the next close.
-        heldSymbol: owner && settings.anchorMs == null ? checkHolding(owner) : undefined,
+        // A rate-limit retry still belongs to the live sequence. Manual history
+        // and batch replays must never use today's positions.
+        heldSymbol: owner && !view.historical ? checkHolding(owner) : undefined,
+        onHeld: key => held.add(key),
         loadExclusions: async () => {
           if (owner) await waitForCapturePreference(owner,mine.signal,signal => ensureCaptureExclusionsReady(owner,signal),showWaiting);
           return readCaptureExclusions(getUserPrefix(owner ?? null));
@@ -371,7 +370,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
             commit(next);
           }
         },
-        onRound: round => { if (valid()) {roundRef.current = { data: {...round,captureView:view,checkHoldings:settings.anchorMs==null}, mode: combinationRef.current,keys:settings.retainMembers?['pending']:round.plans.map(fishSelectionKey) };setHasRound(true);setRoundPlans(round.plans);} },
+        onRound: round => { if (valid()) {roundRef.current = { data: {...round,captureView:view,checkHoldings:!view.historical}, mode: combinationRef.current,keys:settings.retainMembers?['pending']:round.plans.map(fishSelectionKey) };setHasRound(true);setRoundPlans(round.plans);} },
       });
       // Already delivered hits remain real if cancellation occurs later. An
       // unfinished scan must not mark any unvisited instruments as misses.
@@ -380,8 +379,11 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         for (const key of hits) if (!selected.has(key)) hits.delete(key);
       }
       const hasSelection = !settings.retainMembers || settings.displayAlgorithmKeys?.length !== 0;
-      if (valid() && hasSelection && (hits.size || (!mine.signal.aborted && result.status==='complete'))) {
-        const next=nextCaptureTargets(view.previous,hits,mine.signal.aborted ? {...result,status:'cancelled'} : result);
+      if (valid() && hasSelection && (hits.size || held.size || (!mine.signal.aborted && result.status==='complete'))) {
+        // A confirmed holding breaks the streak even if another instrument
+        // later fails or the rest of this scan is cancelled.
+        const next=nextCaptureTargets(view.previous,hits,mine.signal.aborted ? {...result,status:'cancelled'} : result)
+          .filter(key=>!held.has(key));
         view.current=next;
         lastTargets.current.set(storageKey,next);
         if (!saveTargets(storageKey,next)) {

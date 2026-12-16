@@ -20,6 +20,7 @@ export interface CaptureAdmissionOptions {
   lookbackHours?: number;
   blockedBases?: readonly string[];
   heldSymbol?: (symbol: string, closeMs: number) => Promise<boolean>;
+  onHeld?: (marketKey: string) => void;
   allowHit?: (source: Candidate, signal: AbortSignal) => Promise<boolean>;
   exclusions?: CaptureExclusions;
   loadExclusions?: () => Promise<CaptureExclusions>;
@@ -34,8 +35,13 @@ export function captureAdmission(options: CaptureAdmissionOptions, load: FishRec
   let reader: ReturnType<typeof createCaptureExclusionCheck> | undefined;
   async function check(source: Candidate, at: number, cancel: AbortSignal, window?: CaptureWindow, signalTime = at, eachBar = false, b8?: {route:number; unique:boolean}) {
     if (cancel.aborted || signal.aborted) throw new DOMException('捕捞已取消', 'AbortError');
-    if (eachBar && options.heldSymbol && await options.heldSymbol(source.binanceSymbol || source.symbol, signalTime))
+    // Position eligibility belongs to the final candidate, not to a particular
+    // detector. A skipped holding must not enter crowd history or exclusions.
+    if (options.heldSymbol && await options.heldSymbol(source.binanceSymbol || source.symbol, signalTime)) {
+      if (cancel.aborted || signal.aborted) throw new DOMException('捕捞已取消', 'AbortError');
+      options.onHeld?.(candidateKey(source));
       return '已有持仓，跳过';
+    }
     const otherCoins = history && flow ? history.observe(source,signalTime,flow.minutes,at,options.lookbackHours ?? 24) : 0;
     if ((options.blockedBases && !captureSymbolAllowed(source, options.blockedBases)) ||
         (options.allowHit && !await options.allowHit(source, cancel))) return '币种黑名单';

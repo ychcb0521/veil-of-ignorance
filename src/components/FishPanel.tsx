@@ -538,7 +538,7 @@ export function FishPanel(p: FishPanelProps) {
         <section className="space-y-1"><h4 className="text-[11.5px] font-semibold text-foreground">流程</h4>
           <ol className="list-decimal space-y-1 pl-4 text-muted-foreground marker:text-muted-foreground/60">
             <li><b className="font-medium text-foreground">设算法</b>：每张卡选一个 Deep dig 特征值、方向与阈值（下方有信号库建议区间）；多张卡选交集（全部命中）或并集（任一命中）。</li>
-            <li><b className="font-medium text-foreground">捕捞</b>：手动点「开始捕捞」（时间留空 = 现在），或切到自动、每隔所选时长捕一次。自动模式下，覆盖时间默认跟随频率，手动改过后使用所填时长；只收录在该范围内出现、截止时仍满足条件的信号，每个算法分别核验。同一标的连续命中只记首次，并集换路也算连续。有一轮有效扫描未命中，再次命中就重新记录。指标预热与成交额回看不受此设置缩短。排除稳定币。{turnover.enabled ? `成交额门槛 ${turnover.floors.map(floor => `${floor.hours}h ≥ ${formatTurnoverWan(floor.min)}`).join('、')} USDT，截止前与信号起点前都要满足。` : '成交额过滤已关闭。'}</li>
+            <li><b className="font-medium text-foreground">捕捞</b>：手动点「开始捕捞」（时间留空 = 现在），或切到自动、每隔所选时长捕一次。自动模式下，覆盖时间默认跟随频率，手动改过后使用所填时长；只收录在该范围内出现、截止时仍满足条件的信号，每个算法分别核验。同一标的连续命中只记首次，并集换路也算连续。有一轮有效扫描未命中，再次命中就重新记录。实时捕捞遇到持仓会跳过并中断连续，平仓后下次达标重新记录。指标预热与成交额回看不受此设置缩短。排除稳定币。{turnover.enabled ? `成交额门槛 ${turnover.floors.map(floor => `${floor.hours}h ≥ ${formatTurnoverWan(floor.min)}`).join('、')} USDT，截止前与信号起点前都要满足。` : '成交额过滤已关闭。'}</li>
             <li><b className="font-medium text-foreground">看结果</b>：本轮捕到的进「新鱼」，上一轮的归入「鱼舱」；不手动删除就一直保留。交集 / 并集捕捞中也能随时切换；捕完调严阈值当场重算，不用重扫。</li>
             <li><b className="font-medium text-foreground">跟进</b>：点 → 跳到盘面，打星评分。「捕捞设置」可调整算法、市场、时间、频率、过滤和提醒。</li>
           </ol></section>

@@ -123,3 +123,80 @@ it('实时逐根复查：请求失败不当作空轮，真实空轮让同一根�
   expect(new Set(records.map(s=>s.timeMs)).size).toBe(1);
   h.unmount();
 });
+
+// All four ordinary cards cross on this close. A position is an account
+// decision on the final instrument, independent of how many routes hit.
+const ordinary=[1,2,3,4].map(i=>({
+  feature:{...ADX_DEF,id:'ordinary-'+i,formula:'VALUE = C',scale:1,unit:''},
+  algorithm:{...algorithm,statistic:'VALUE',threshold:99.5}
+}));
+const four={...options,combination:'or' as const,algorithms:ordinary,displayAlgorithmKeys:ordinary.map(key)};
+
+it.each([['收益 D',options],['普通四路并集',four],['普通单路',{...four,algorithms:ordinary.slice(0,1),displayAlgorithmKeys:ordinary.slice(0,1).map(key)}]] as const)(
+  '%s：已持仓跳过，同根平仓后重新命中一次，跨轮和重开不重复',async (_name,settings)=>{
+    const onNewFish=vi.fn();
+    let h=renderHook(()=>useFish(owner,{onNewFish}));
+    const scan=async (occupied:boolean)=>{
+      held.mockResolvedValue(occupied);
+      await act(async()=>{await h.result.current.startWithProgress({...settings,combination:'or'},true);});
+      const progress=h.result.current.progress!;
+      expect(progress.status).toBe('complete');
+      expect(progress.counts.hit).toBe(occupied?0:1);
+      if(occupied){
+        expect(progress.exclusionDetails).toContainEqual({symbol:m.symbol,exchange:'binance',reason:'已有持仓，跳过'});
+        expect(h.result.current.signals.filter(s=>s.freshCatch)).toHaveLength(0);
+      }
+    };
+    await scan(false);
+    await scan(false);
+    expect(onNewFish).toHaveBeenCalledTimes(1);
+    await scan(true);
+    await scan(true);
+    expect(onNewFish).toHaveBeenCalledTimes(1);
+    expect(await h.result.current.unionFish()).toHaveLength(0);
+    h.unmount();h=renderHook(()=>useFish(owner,{onNewFish}));
+    await scan(false);
+    await scan(false);
+    expect(onNewFish).toHaveBeenCalledTimes(2);
+    await scan(true);
+    await scan(false);
+    expect(onNewFish).toHaveBeenCalledTimes(3);
+    const records=h.result.current.signals.filter(s=>s.symbol===m.symbol);
+    expect(records).toHaveLength(3);
+    expect(new Set(records.map(s=>s.timeMs)).size).toBe(1);
+    expect(new Set(records.map(s=>s.id)).size).toBe(3);
+    expect(held).toHaveBeenCalledTimes(8);
+    h.unmount();
+  }
+);
+it('自动重试仍查持仓，手动历史锚点和批量回放不读取今天持仓',async()=>{
+  const onNewFish=vi.fn(),h=renderHook(()=>useFish(owner,{onNewFish}));
+  const fixed={...four,anchorMs:cut};
+  await act(async()=>{await h.result.current.startWithProgress({...fixed,automaticRetry:true},true);});
+  expect(held).toHaveBeenCalledTimes(1);
+  expect(h.result.current.progress?.counts.hit).toBe(0);
+  expect(onNewFish).not.toHaveBeenCalled();
+  await act(async()=>{await h.result.current.startWithProgress(fixed,true);});
+  expect(h.result.current.progress?.counts.hit).toBe(1);
+  await act(async()=>{expect(await h.result.current.mine(fixed)).toHaveLength(1);});
+  expect(held).toHaveBeenCalledTimes(1);
+  h.unmount();
+});
+
+it('持仓读取失败不放行，也不冒充持仓中断，确认持仓再平仓才重新计数',async()=>{
+  const onNewFish=vi.fn(),h=renderHook(()=>useFish(owner,{onNewFish}));
+  const scan=async()=>{await act(async()=>{await h.result.current.startWithProgress(four,true);});};
+  held.mockResolvedValue(false);
+  await scan();
+  held.mockRejectedValueOnce(Error('持仓未同步'));
+  await scan();
+  expect(h.result.current.progress?.counts.hit).toBe(0);
+  expect(h.result.current.progress?.failedRequests).toBe(1);
+  await scan();
+  expect(onNewFish).toHaveBeenCalledTimes(1);
+  held.mockResolvedValueOnce(true);
+  await scan();
+  await scan();
+  expect(onNewFish).toHaveBeenCalledTimes(2);
+  h.unmount();
+});

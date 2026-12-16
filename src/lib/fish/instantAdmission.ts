@@ -23,9 +23,19 @@ export async function paperSeatSeed(owner:string) {
 }
 // A scan may observe a position or a pending buy before the cloud seat is reserved.
 // Keep the order-time seat and live checks as a second guard against races.
-export async function trendDSymbolHeld(owner: string, symbol: string) {
+// Parallel candidates can share the same in-flight IndexedDB traversal. Never
+// retain a resolved position snapshot or share one across account scans.
+export interface CaptureHoldingRead {
+  pending?: { owner: string; rows: ReturnType<typeof paperSeatSeed> };
+}
+export async function trendDSymbolHeld(owner: string, symbol: string, scan: CaptureHoldingRead = {}) {
   const code = seatSymbol(symbol);
-  return (await paperSeatSeed(owner)).some(row => row.symbol === code) || !!liveChecks.get(owner)?.(code);
+  const pending = scan.pending?.owner === owner ? scan.pending : (scan.pending = {owner,rows:paperSeatSeed(owner)});
+  try {
+    return (await pending.rows).some(row => row.symbol === code) || !!liveChecks.get(owner)?.(code);
+  } finally {
+    if (scan.pending === pending) scan.pending = undefined;
+  }
 }
 
 export async function reserveInstantAdmission(owner: string, record: PreEntryRecord, round: PreEntryRound, beforePaperReserve?: () => void, waitForPaperIdle?: () => Promise<void>):Promise<boolean|'paper-full'|'live-only'> {

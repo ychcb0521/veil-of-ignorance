@@ -79,3 +79,16 @@ it('skips an open paper position, a pending buy or a confirmed live holding, wit
     expect(await trendDSymbolHeld('U','DDDUSDT')).toBe(false);
   } finally { stop(); open.mockRestore(); pending.mockRestore(); }
 });
+
+it('并行核验只合用尚未完成的持仓读取，下一次读取重新查持仓',async()=>{
+  const open=vi.spyOn(store,'readOpenInstantPositions').mockResolvedValueOnce([{source:{symbol:'AAAUSDT'}}] as never).mockResolvedValue([]);
+  const pending=vi.spyOn(store,'readPendingInstantCampaignJobs').mockResolvedValue([]);
+  try {
+    const scan={};
+    expect(await Promise.all(['AAAUSDT','BBBUSDT'].map(s=>trendDSymbolHeld('U',s,scan)))).toEqual([true,false]);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(pending).toHaveBeenCalledTimes(1);
+    expect(await trendDSymbolHeld('U','AAAUSDT',scan)).toBe(false);
+    expect(open).toHaveBeenCalledTimes(2);
+  } finally {open.mockRestore();pending.mockRestore();}
+});
