@@ -4,6 +4,7 @@ import { readFishDownwardWick, type FishDownwardWick } from './downwardWick';
 /**
  * 由卡片、合并方式、交易所范围拼出一次捕捞的设置。「开始捕捞」按钮与定时自动捕捞用同一个函数，两边拿到的设置逐项一致。
  */
+import { B8_ID } from './b8Capture';
 import type { FishCard } from '@/components/FishAlgorithmCard';
 import { isRetiredFeature, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import type { FishExchange } from './exchanges';
@@ -60,6 +61,11 @@ export function buildFishScanSettings(o: { flow?: CaptureFlowSettings; cards: re
     const parsed = parseFishSettings(o.time, String(plans[0]?.settings.threshold ?? 0));
     if (!o.selection.exchanges.length) throw new Error('请至少选择一家交易所');
     if (error && error !== '请启用至少一个算法') throw new Error(error);
+    if (pool.some(p => p.def.id === B8_ID) && (o.cards.length !== 1 || o.selection.exchanges.length !== 1 ||
+        o.selection.exchanges[0] !== 'binance' || o.selection.includeUsStocks ||
+        pool[0].settings.statistic !== 'SIGNAL' || pool[0].settings.direction !== '>' || pool[0].settings.threshold !== .5 ||
+        pool[0].settings.range || pool[0].settings.constraints.some(c => c.enabled)))
+      throw Error('B8 自带三路并集，请单独使用币安 5 分钟 SIGNAL > 0.5');
     if (!pool.length) throw new Error('没有有效算法');
     const usable=availableCapturePlans(pool,plans,lookbackHours,turnoverFloors);
     return { settings: { ...parsed, ...captureFlowFields(o.flow), lookbackHours, feature: usable[0].def, algorithm: usable[0].settings, algorithms: usable.map(p => ({ feature: p.def, algorithm: p.settings })), retainMembers: true, displayAlgorithmKeys: plans.map(fishSelectionKey), combination: o.combination, exchanges: [...o.selection.exchanges], includeDuplicates: o.selection.includeDuplicates, includeUsStocks: o.selection.includeUsStocks ?? false, downwardWick: o.downwardWick ?? readFishDownwardWick(), turnoverFloors } };

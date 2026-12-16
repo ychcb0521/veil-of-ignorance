@@ -1,3 +1,5 @@
+import { b8Rejection } from './b8Capture';
+import { readQualityMetricAt } from './qualityEntry';
 import { isA45Version, type A45Admission, activeCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
 import { CandidateHistory, checkCaptureFlow } from './captureFlowCheck';
 import { captureSymbolAllowed } from './captureBlacklist';
@@ -30,7 +32,7 @@ export function captureAdmission(options: CaptureAdmissionOptions, load: FishRec
   let rules = options.exclusions;
   let confirmed: Promise<CaptureExclusions | undefined> | undefined;
   let reader: ReturnType<typeof createCaptureExclusionCheck> | undefined;
-  async function check(source: Candidate, at: number, cancel: AbortSignal, window?: CaptureWindow, signalTime = at, eachBar = false) {
+  async function check(source: Candidate, at: number, cancel: AbortSignal, window?: CaptureWindow, signalTime = at, eachBar = false, b8?: {route:number; unique:boolean}) {
     if (cancel.aborted || signal.aborted) throw new DOMException('捕捞已取消', 'AbortError');
     if (eachBar && options.heldSymbol && await options.heldSymbol(source.binanceSymbol || source.symbol, signalTime))
       return '已有持仓，跳过';
@@ -41,6 +43,20 @@ export function captureAdmission(options: CaptureAdmissionOptions, load: FishRec
     rules = await confirmed;
     if (cancel.aborted || signal.aborted) throw new DOMException('捕捞已取消', 'AbortError');
     const indicator = rules?.some(rule => rule.enabled);
+    if (b8) {
+      if (!rules?.some(r => r.enabled && r.indicator?.metric === 'bg_down_pin_count') ||
+          !rules.some(r => r.enabled && r.indicator?.metric === 'bg_up_down_pin_difference'))
+        return 'B8 · 缺少下针和插针差值筛选，请重新载入完整模板';
+      let diff: number | undefined;
+      if (b8.route === 2 || b8.route === 3) {
+        const part = rules.find(r => r.enabled && r.indicator?.metric === 'bg_up_down_pin_difference')!.indicator!;
+        const row = {symbol:source.symbol, exchange:source.exchange as FishExchange, id:candidateKey(source), timeMs:signalTime, timeLabel:'', fallbackZone:''};
+        const reading = await readQualityMetricAt(row,part.snapshot,part.metric,signalTime,'closed',load,at,cancel,'捕捞');
+        if ('value' in reading) diff = reading.value;
+      }
+      const rejection = b8Rejection(b8.route,b8.unique,diff);
+      if (rejection) return rejection;
+    }
     if (!indicator && !flow) return;
     if (indicator) reader ??= createCaptureExclusionCheck(validateCaptureExclusions(rules), load, signal);
     const checkpointKey = checkpoint && JSON.stringify([at,candidateKey(source),captureExclusionKey(rules,flow),signalTime]);

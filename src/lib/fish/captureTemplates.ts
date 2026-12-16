@@ -1,3 +1,4 @@
+import { B8_ID } from './b8Capture';
 import { TREND_D_EACH_BAR_ID } from './trendD';
 import type { FishCard } from '@/components/FishAlgorithmCard';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
@@ -35,10 +36,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.cards?.some(card => card.featureId === B8_ID)) return 8;
   if (settings.cards?.some(card => card.featureId === TREND_D_EACH_BAR_ID)) return 7;
   if (settings.flow?.version === A45_FULL_VERSION) return 6;
   if (settings.flow?.version === A45_X3_VERSION) return 5;
@@ -69,6 +71,13 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
     throw Error('捕捞模板设置无效');
   }
   cards.forEach(card => captureCardDefinition(card));
+  if (cards.some(card => card.featureId === B8_ID)) {
+    const pref = cards[0].pref;
+    if (cards.length !== 1 || pref.statistic !== 'SIGNAL' || Number(pref.threshold) !== .5 ||
+        pref.direction !== '>' || pref.constraints.some(c => c.enabled) ||
+        selection.exchanges.length !== 1 || selection.exchanges[0] !== 'binance' || selection.includeUsStocks)
+      throw Error('B8 自带三路并集，请单独使用币安 5 分钟 SIGNAL > 0.5');
+  }
   validateFishLookback(lookback.hours);
   validateFishDownwardWick(wick);
   validateFishTurnoverSettings(turnover);

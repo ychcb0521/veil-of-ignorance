@@ -1,3 +1,4 @@
+import { B8_ID, B8_FORMULA } from './b8Capture';
 import { TREND_D_EACH_BAR_ID, trendDThresholds } from './trendD';
 import { dbl5ProfileForFeature } from '@/lib/dbl5m';
 import {dbl5FieldUnit} from '@/lib/dbl5m';
@@ -110,6 +111,8 @@ export interface FishProgram {
   stateHoldAlternatives?: { threshold: number; hours: number; samples: number }[];
 }
 export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorithmSettings): FishProgram {
+  if (def.id === B8_ID && (intervalOf(def) !== '5m' || def.formula !== B8_FORMULA))
+    throw new Error('B8 三路互补须使用原版 5 分钟公式');
   if (def.id === TREND_D_EACH_BAR_ID && (intervalOf(def) !== '5m' || !trendDThresholds(def)))
     throw new Error('收益D 逐根复查需要原版 5 分钟公式');
   if(!Number.isFinite(settings.threshold))throw new Error('请填写有限数字阈值');
@@ -227,8 +230,8 @@ export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:
   if(!r.condition[end])return {outcome:'blocked',blockedBy:r.constraints.map(c=>c[end]===0?1:0)};
   let k=end;
   let unknown=false;
-  // Only v2 SIGNAL is a per-close event. A run's first crossing is immaterial here.
-  if (plan.def.id !== TREND_D_EACH_BAR_ID || plan.settings.statistic !== 'SIGNAL') {
+  // The frozen D v2 and B8 SIGNAL is a per-close event. A run's first crossing is immaterial here.
+  if ((plan.def.id !== TREND_D_EACH_BAR_ID && plan.def.id !== B8_ID) || plan.settings.statistic !== 'SIGNAL') {
     while(k>first){const previous=r.condition[k-1];if(!Number.isFinite(previous)){unknown=true;break;}if(!previous)break;k--;}
     unknown ||= k===first;
   }

@@ -1,3 +1,4 @@
+import { B8_ID, b8PoolMember } from './fish/b8Capture';
 import { isTrendDBarSignal } from './fish/trendD';
 import { roundBarInputs } from '@/lib/deepDig/features';
 import { WickProgress } from './fish/wickProgress';
@@ -286,6 +287,11 @@ export class FishScanner {
       if (signal.aborted || !round.admissions) return;
       const key = admissionId(candidateKey(source),round.flow,source);
       if (round.admissions[key] !== undefined) continue;
+      if (source.fish?.featureId === B8_ID) {
+        // A cached partial pool cannot establish uniqueness or the original crowd.
+        round.admissions[key] = 'B8 · 请完整重新捕捞以核对同收盘候选';
+        continue;
+      }
       const reason = await admission.check(candidateFromSignal(source),round.anchorMs,signal,undefined,source.timeMs,isTrendDBarSignal(source));
       if (signal.aborted) return;
       round.admissions[key] = reason ?? true;
@@ -636,8 +642,16 @@ export class FishScanner {
       const market = markets.find(m => m.symbol === wanted) ?? markets.find(m => m.symbol === wanted + 'USDT')
         ?? markets.find(m => (m.underlying ?? m.base).toUpperCase() === wanted);
       if (!market) return {outcome:'not_found', lines:['未找到该市场的合约']};
-      const check = createCaptureExclusionCheck(options.exclusions, createFishReconstructionLoader(adapters, async () => now), options.signal);
+      const load = createFishReconstructionLoader(adapters, async () => now);
+      const check = createCaptureExclusionCheck(options.exclusions, load, options.signal);
       try {
+        const hit = candidate.member?.signal;
+        if (hit?.fish?.featureId === B8_ID) {
+          const reason = await captureAdmission({exclusions:options.exclusions},load,options.signal)
+            .check({...candidateFromSignal(hit),exchange},at,options.signal,undefined,hit.timeMs,true,
+              {route:hit.fish.average,unique:false});
+          return typeof reason === 'string' ? {outcome:'blocked',lines:['B8 · ' + reason]} : candidate;
+        }
         const reason = await check(exchange, market, at);
         if (reason) return {outcome:'blocked', lines:['捕捞排除 · ' + reason]};
       } catch (cause) {
@@ -722,6 +736,12 @@ export class FishScanner {
     const atCut = `${avgName} 截止时 = ${fmt(r.average[end])}（要求 ${rule}${plan.stateHold?`，且（${FISH_STATE_HOLD_TEXT}）`:''}）`;
     if(result.outcome==='outside')return {outcome:'outside',member:result,cutoffMs:cut,lines:[head,`${name}：信号起点 ${t(result.snapshot!.cutoffMs-(result.snapshot!.cutoffIndex!-result.snapshot!.startIndex!)*plan.step)} 不在过去 ${options.lookbackHours} 小时内，本轮不收录`]};
     if (result.outcome === 'hit') {
+      if (plan.def.id === B8_ID) {
+        const route = r.average[end];
+        if (route === 6 || route === 8) return {outcome:'blocked',cutoffMs:cut,lines:[head,'B8 · 未通过该通道的奥卡姆筛选']};
+        if (route === 5) return {outcome:'readings',cutoffMs:cut,lines:[head,'B8 · 独立线须在完整捕捞中核对同收盘候选唯一性']};
+        return {outcome:'hit',member:result,cutoffMs:cut,lines:[head,route < 4 ? 'B8 · 趋势主线候选' : 'B8 · BSS 补充候选']};
+      }
       const k = result.signal!.fish!.startIndex!, signalMs = result.signal!.timeMs;
       if (options.turnoverFloors?.length) {
         const checks = fishTurnoverCheck(bars, signalMs, plan.step, options.turnoverFloors);
@@ -762,7 +782,14 @@ export class FishScanner {
       let mode:FishCombination=currentMode();
       // Historical requests finish in arbitrary network order. Defer only their
       // crowd checks so earlier raw signals count even when they loaded later.
-      const orderedCrowd = options.flow?.crowd && options.anchorMs != null && !options.resumeOnRateLimit;
+      const b8 = plans.some(plan => plan.def.id === B8_ID);
+      if (b8 && (plans.length !== 1 || !options.admission || plans[0].settings.statistic !== 'SIGNAL' ||
+          plans[0].settings.threshold !== .5 || plans[0].settings.direction !== '>' || plans[0].settings.range ||
+          plans[0].settings.constraints.some(r => r.enabled)))
+        throw Error('B8 需要完整的三路互补模板');
+      const independent = new Map<number, number>();
+      let poolComplete = false;
+      const orderedCrowd = b8 || options.flow?.crowd && options.anchorMs != null && !options.resumeOnRateLimit;
       const admission = options.admission;
       const admissions: CandidateAdmissions | undefined = admission ? {} : undefined;
       const checking = new Map<string, Promise<void>>();
@@ -837,7 +864,15 @@ export class FishScanner {
         }
         if (reason || checking.has(id)) return;
         const source = candidateFromSignal(signal);
-        const task = admission.check(source,anchorMs,options.signal,undefined,signal.timeMs,isTrendDBarSignal(signal)).then(reason => {
+        const route = signal.fish?.average ?? NaN;
+        if (b8 && (route === 6 || (route === 5 && (!poolComplete || independent.get(signal.timeMs) !== 1)))) {
+          const reason = route === 6 ? 'B8 · 未通过独立线筛选' : 'B8 · 同收盘独立 BSS 候选不唯一或扫描未完成';
+          exclusions.set(key,{symbol:source.symbol,exchange:source.exchange as FishExchange,reason});
+          admissions[id] = reason;
+          return;
+        }
+        const gate = b8 ? {route, unique:poolComplete && independent.get(signal.timeMs) === 1} : undefined;
+        const task = admission.check(source,anchorMs,options.signal,undefined,signal.timeMs,isTrendDBarSignal(signal),gate).then(reason => {
           if (options.signal.aborted) return;
           admissions[id] = reason ?? true;
           if ((admission.flow || isTrendDBarSignal(signal)) && combined(members).signal?.timeMs !== signal.timeMs) return;
@@ -876,6 +911,15 @@ export class FishScanner {
         }}, shared, plan, inputs);
       }));
       syncMode();
+      if (b8) {
+        poolComplete = !options.signal.aborted && states[0]?.status === 'complete' &&
+          !states[0].counts.failed && !states[0].counts.readings;
+        for (const members of results.values()) {
+          const m = members.get(0);
+          const at = m?.b8PoolClose ?? (b8PoolMember(m?.reading) ? m?.signal?.timeMs : undefined);
+          if (at !== undefined) independent.set(at, (independent.get(at) ?? 0) + 1);
+        }
+      }
       const pendingResults = orderedCrowd
         ? [...results].map(([key,members])=>({key,members,at:combined(members).signal?.timeMs ?? Infinity}))
           .sort((a,b)=>a.at-b.at).map(({key,members})=>[key,members] as const)
@@ -971,7 +1015,8 @@ export class FishScanner {
       }
       run.admission = captureAdmission(run, createFishReconstructionLoader(market.adapters, market.onlineClock), run.signal,checks);
     }
-    if (run.flow?.crowd && run.anchorMs != null && !run.resumeOnRateLimit) {
+    const b8 = run.algorithms?.some(a => a.feature.id === B8_ID) || run.feature?.id === B8_ID;
+    if (b8 || run.flow?.crowd && run.anchorMs != null && !run.resumeOnRateLimit) {
       const algorithms = run.algorithms?.length ? run.algorithms : [{
         feature:run.feature ?? CBI2_DEF, algorithm:run.algorithm ?? {direction:'>' as const,threshold:run.threshold ?? FISH_THRESHOLD,constraints:[]},
       }];
@@ -1166,10 +1211,10 @@ export class FishScanner {
                   }
                   stage='向下大插针检查';
                   const fetchedWick = await checkFishDownwardWick(adapter,market,node,options.downwardWick,symbolSignal,{bars:fetchedRaw,step:plan.step,verified:this.calculate ? undefined : window});
-                  if (fetchedWick) return { raw: fetchedRaw, wick: fetchedWick, source: fetchedRaw };
+                  if (fetchedWick && plan.def.id !== B8_ID) return { raw: fetchedRaw, wick: fetchedWick, source: fetchedRaw };
                   stage='主动成交（trades / history-trades / fills-history）';
                   const fetchedSource=plan.usesTaker?await adapter.taker(market,fetchedRaw,symbolSignal,query):fetchedRaw;
-                  return { raw: fetchedRaw, wick: null, source: fetchedSource };
+                  return { raw: fetchedRaw, wick: fetchedWick ?? null, source: fetchedSource };
                 }, local.signal, symbolTimeoutMs, exchange === 'binance' ? options.binancePausedMs : undefined);
                 if (local.signal.aborted) return;
                 if(wick){
@@ -1179,6 +1224,11 @@ export class FishScanner {
                     binanceSymbol:exchange==='binance'?market.symbol:binanceByBase.get(fishBase(market.base))??null,
                     cutoffMs:Math.floor(node/FISH_STEP)*FISH_STEP,rule:{...options.downwardWick!}};
                   const member:FishMemberResult={outcome:'wick',wick:evidence};
+                  // The independent pool is counted before the downward-wick veto.
+                  if (plan.def.id === B8_ID && fishTurnoverCheck(source,cut,plan.step,options.turnoverFloors ?? [])?.every(r=>r.ok)) {
+                    const value = evaluateFishProgram(source,plan,inputs).average.at(-1);
+                    if (b8PoolMember(value)) member.b8PoolClose = cut;
+                  }
                   reportResult(memberKey,member);
                   await finishMarket(p);continue;
                 }

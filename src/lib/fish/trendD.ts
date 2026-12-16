@@ -1,10 +1,11 @@
+import { B8_ID } from './b8Capture';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import type { TradeSignal } from '@/lib/signalLibrary';
 
 export const TREND_D_EACH_BAR_ID = 'd-trend-closed-bar-v2';
 
 export const isTrendDBarReading = (row?: TradeSignal['fish']) =>
-  row?.featureId === TREND_D_EACH_BAR_ID && row.statistic === 'SIGNAL';
+  (row?.featureId === TREND_D_EACH_BAR_ID || row?.featureId === B8_ID) && row.statistic === 'SIGNAL';
 
 export function isTrendDBarSignal(source: TradeSignal) {
   const fish = source.fish;

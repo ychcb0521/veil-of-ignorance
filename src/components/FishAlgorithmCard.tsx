@@ -1,3 +1,4 @@
+import { B8_ID } from '@/lib/fish/b8Capture';
 import { FishTrendDConditions } from './FishTrendDConditions';
 import { FishThresholdFields } from './FishThresholdFields';
 import { captureLimitText, fishRangeFields } from '@/lib/fish/thresholdRange';
@@ -149,6 +150,15 @@ export function FishAlgorithmCard({card,defs,locked,index,onChange,onDelete,canD
  </div>
  <FishMetricTimeFields label={index===1?'捕捞算法':`算法 ${index}`} metric={p.statistic??'结果'} definition={def}
    time={p.time} onChange={time=>update({time,lastSuggestion:undefined})} disabled={locked} className="mt-1 pl-8"/>
+ {verifiedDef?.id === B8_ID && <details className="ml-8 mt-1 max-w-prose text-[11px] leading-relaxed">
+   <summary className="cursor-pointer font-medium">B8 三路互补 · 查看各路筛选条件</summary>
+   <div className="mt-1 space-y-1.5 break-words text-muted-foreground">
+     <p><strong>趋势主线</strong>　SCORE &gt; 81，Y ≥ 63，VR ≥ 0.78。只取连续满足的首根。结合 BSS、成交额和插针差值筛选。</p>
+     <p><strong>BSS 补充</strong>　SCORE &gt; 80，Y ≥ 55，VR ≥ 0.70。放量分支要求 BSS &gt; 0.65，增强分支要求 BSS &gt; 0.60 且比上一根提高超过 0.10。</p>
+     <p><strong>独立 BSS</strong>　不设 SCORE、Y、VR 下限。本根 BSS &gt; 0.70，前一根 &gt; 0.60，收盘上涨。5 分钟成交额占 1 小时 &gt; 15%，1 小时占全天 &gt; 20%。再查波动、趋势和同收盘候选唯一性。</p>
+     <p>主线原始门槛达标时只走主线。其余标的可由补充线或独立线放行，重合只收一次。各路通过后仍须通过下方共用排除条件。</p>
+   </div>
+ </details>}
  {verifiedDef && p.statistic === 'SIGNAL' && <FishTrendDConditions definition={verifiedDef} pref={p} locked={locked}
    onEdit={next => onChange({...card, featureId:next.id, frozen:freezeCaptureDefinition(next)})}/>}
  {card.enabled&&error&&<p className="mt-1 break-words pl-[2.375rem] text-destructive" role="alert">{error}</p>}</fieldset>;
