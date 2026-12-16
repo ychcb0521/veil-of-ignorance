@@ -132,14 +132,18 @@ export function useFishMining(o: {
       const stalled=new Promise<never>((_,reject)=>{watchdog=setInterval(()=>{
         if(active()&&Date.now()-lastActivity>=MINING_STALL_MS){reject(new Error('本档连续 5 分钟没有进度更新，已停止并保留进度；将原地重试'));latest.current.stop();}
       },TICK_MS);});
+      let completed: FishProgress | undefined;
       const found = await Promise.race([latest.current.mine({ ...built.settings, anchorMs: anchor }, p => {
-        if(!active())return;lastActivity=Date.now();setProgress({done:p.done,total:p.total});
+        if(!active())return;
+        if(p.status && p.status!=='running')completed=p;
+        lastActivity=Date.now();setProgress({done:p.done,total:p.total});
       }, s.round?.id),stalled,cancelled]);
       if (!active()) return;
       const fresh = readMiningState();
       // 暂停、换轮或其他标签页已经扫完这一档时，丢弃迟到的结果。
       if (!ownsAnchor(fresh)) return;
-      const { state: next, added } = acceptMinedAnchor(fresh, found, anchor, Date.now());
+      if (completed && completed.status !== 'complete') throw Error('本档尚未完成，保留进度并重试');
+      const { state: next, added } = acceptMinedAnchor(fresh, found, anchor, Date.now(), completed);
       if (added.length) latest.current.commit(mergeFishSignals(latest.current.signalsRef.current, added));
       setState(next); advanced = true;
       // 挖掘库：记下这一档扫到几条、新增哪些（独立于鱼舱，删了鱼也还在）

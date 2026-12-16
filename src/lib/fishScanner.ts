@@ -46,6 +46,8 @@ export { FISH_STEP, FISH_BARS, FISH_FIRST_USABLE, FISH_THRESHOLD, FishWeightBudg
 import { activeCaptureFlow, type CaptureFlowSettings } from './fish/captureFlowSettings';
 
 export interface FishScanSettings {
+  /** A cooldown retry uses a fixed anchor but belongs to the live scan sequence. */
+  automaticRetry?: boolean;
   flow?: CaptureFlowSettings;
   exclusions?: CaptureExclusions;
   /** Canonical base coins excluded from this capture across selected venues. */
@@ -67,6 +69,10 @@ export function parseFishSettings(time: string, value: string): FishScanSettings
 export type FishReading = FishSnapshot;
 export type FishOutcome = 'hit' | 'below' | 'unknown' | 'gap' | 'readings' | 'failed' | 'outside';
 export interface FishProgress {
+  /** Missing data cannot prove a break in consecutive catches. */
+  unresolvedMarkets?: string[];
+  /** When a running round switches AND/OR, only the final selection counts. */
+  finalSelection?: string[];
   /** Failed requests, including a missing OR member even when another member hit. */
   failedRequests?: number;
   exclusionDetails?: { symbol: string; exchange: FishExchange; reason: string }[];
@@ -130,7 +136,7 @@ function approvedSignal(signal:TradeSignal, decision?:CandidateAdmissions[string
 function admissionId(key:string, flow:CaptureFlowSettings|undefined, source?:TradeSignal) {
   return source && (flow || isTrendDBarSignal(source)) ? key+'@'+source.timeMs : key;
 }
-export interface FishCombinationRound { checkHoldings?: boolean; flow?: CaptureFlowSettings; admissions?: CandidateAdmissions; exclusionKey?: string; lookbackHours?:number; plans: FishProgram[]; results: Map<string, Map<number, FishMemberResult>>; anchorMs: number; complete: boolean; memberHits: number[] }
+export interface FishCombinationRound { captureView?: import('./fish/captureContinuity').CaptureView; checkHoldings?: boolean; flow?: CaptureFlowSettings; admissions?: CandidateAdmissions; exclusionKey?: string; lookbackHours?:number; plans: FishProgram[]; results: Map<string, Map<number, FishMemberResult>>; anchorMs: number; complete: boolean; memberHits: number[] }
 /** Definition changes must not reuse readings from an older formula. */
 export const fishSelectionKey = (p: FishProgram): string => JSON.stringify([p.algorithmKey,definitionKey(p.def),p.scale,p.unit]);
 export function selectFishRound(round: FishCombinationRound, keys: readonly string[]): FishCombinationRound | null {
@@ -939,17 +945,21 @@ export class FishScanner {
       // member, tracked independently for retry rather than as a second result.
       const counts=initialFishProgress().counts;
       let blocked=0, history=0;
+      const unresolvedMarkets:string[]=[];
       for(const [key,members] of results){
         const rows=displayIndices.map(i=>members.get(i));
         if(!rows.some(Boolean)) continue;
         if(emitted.has(key)){counts.hit++;continue;}
         if(exclusions.has(key)){blocked++;continue;}
-        if(failedChecks.has(key)){counts.readings++;continue;}
+        if(failedChecks.has(key)){unresolvedMarkets.push(key);counts.readings++;continue;}
         const outcome=combinedOutcome(rows,combined(members));
+        if (['gap','readings','failed','missing'].includes(outcome)) unresolvedMarkets.push(key);
         if(outcome==='blocked')blocked++;
         else if(outcome==='history')history++;
         else if(outcome!=='hit' && outcome in counts)counts[outcome as FishOutcome]++;
       }
+      if (reselected.size) progress.finalSelection=[...emitted];
+      progress.unresolvedMarkets=unresolvedMarkets;
       progress.counts=counts; progress.blocked=blocked; progress.history=history;
       progress.failedRequests = displayIndices.reduce((n,i)=>n+(states[i]?.counts.failed ?? 0),0) + failedChecks.size;
       if (failedChecks.size) progress.notice = [...failedChecks.values()][0];
@@ -1046,7 +1056,10 @@ export class FishScanner {
     const rule = fishRuleText(plan.def, plan.settings.direction, threshold, plan.texts.length, plan.settings.statistic,plan.settings.range);
     let completed = new Map<string, FishMemberResult>();
     const wicks=new WickProgress();
+    const unresolvedMarkets=new Set<string>();
     const reportResult = (key: string, member: FishMemberResult, cache = true) => {
+      if (['gap','readings','failed','missing'].includes(member.outcome)) unresolvedMarkets.add(key);
+      else unresolvedMarkets.delete(key);
       const members=new Map([[0,member]]);
       if(options.onRound)memberResults.set(key,members);
       wicks.update(key,members,true);
@@ -1319,6 +1332,7 @@ export class FishScanner {
     finally{
       options.signal.removeEventListener('abort',cancel);if(!prepared)this.running=false;progress.current='';
       for(const p of Object.values(venues))if(p.status==='running'){p.status=progress.status==='cancelled'?'cancelled':'aborted';p.error??=progress.error;}
+      progress.unresolvedMarkets=[...unresolvedMarkets];
       if(roundCut!==undefined)options.onRound?.({plans:[plan],flow:admission?.flow,results:memberResults,anchorMs:roundAnchor,complete:progress.status==='complete',exclusionKey:admission?.key,admissions,memberHits:[progress.counts.hit],lookbackHours:options.lookbackHours});
       if(options.saveSummary!==false&&roundCut!==undefined&&roundRows.length&&progress.status!=='aborted')saveMemberSummary(plan,roundRows,roundAnchor,progress.status!=='complete');
       publish();

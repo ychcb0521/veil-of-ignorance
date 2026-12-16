@@ -17,6 +17,9 @@ import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { queueSimStatePush } from '@/lib/simStateSync';
 import { readPersistedStateRaw, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { FISH_DEFAULT_RULES } from './defaultRules';
+import { captureTarget, newOccurrence, nextCaptureTargets } from './captureContinuity';
+import { signalTimeKey } from '@/lib/signalLibrary';
+import type { FishProgress } from '@/lib/fishScanner';
 import { fishCatchKey } from './records';
 import { MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LEASE_LOGICAL_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, normalizeMiningState, newMiningState, nextMiningAnchor, type FishMiningRule, type FishMiningState } from './miningState';
 export * from './miningState';
@@ -58,7 +61,7 @@ export function reconcileMiningWithFish(state: FishMiningState, signals: readonl
   const lastAnchor = Math.max(...mined.map(s => s.mined!.anchorMs));
   const seen = new Set(state.minedKeys), fresh = mined.map(fishCatchKey).filter(k => !seen.has(k) && (seen.add(k), true));
   const next = nextMiningAnchor(state, lastAnchor);
-  if (next <= state.cursorMs && !fresh.length) return state;
+  if (next <= state.cursorMs && !fresh.length && (state.lastTargets || lastAnchor !== state.lastAnchorMs)) return state;
   const cursorMs = Math.max(state.cursorMs, next);
   const recoveredAnchors = state.scan?.continuous
     ? Math.ceil((lastAnchor - state.startMs) / state.stepMs) + 1
@@ -66,6 +69,8 @@ export function reconcileMiningWithFish(state: FishMiningState, signals: readonl
   const minedKeys = [...state.minedKeys, ...fresh];
   return { ...state, cursorMs, minedKeys, mined: Math.max(state.mined, minedKeys.length),
     anchorsDone: Math.max(state.anchorsDone, recoveredAnchors),
+    lastTargets: lastAnchor > (state.lastAnchorMs ?? -Infinity) || (lastAnchor === state.lastAnchorMs && !state.lastTargets)
+      ? [...new Set(mined.filter(s=>s.mined!.anchorMs===lastAnchor).map(captureTarget))] : state.lastTargets,
     lastAnchorMs: Math.max(state.lastAnchorMs ?? -Infinity, lastAnchor) };
 }
 /** 现在该扫的锚点：开着、没到目标、锚点已经过去；否则 null。 */
@@ -77,22 +82,31 @@ export function miningCards(rules: readonly FishMiningRule[]): FishCard[] {
   return rules.map(r => ({ id: r.id, featureId: r.featureId, enabled: r.enabled !== false, pref: { statistic: r.statistic, direction: r.direction ?? '>', threshold: r.threshold, constraints: [], ...(r.time?{time:r.time}:{}) } }));
 }
 /**
- * 一档扫完：去掉挖过的信号，其余作为鱼舱记录（不是新鱼、不发邮件），标上锚点；游标前进一档。
+ * 一档扫完：对已合并的标的只记录连续命中的首档，其余作为鱼舱记录（不是新鱼、不发邮件），标上锚点；游标前进一档。
  * 超过目标的部分也收下（同一档的结果不拆开）。
  */
-export function acceptMinedAnchor(state: FishMiningState, found: readonly TradeSignal[], anchorMs: number, now: number): { state: FishMiningState; added: TradeSignal[] } {
-  const seen = new Set(state.minedKeys), added: TradeSignal[] = [];
+export function acceptMinedAnchor(state: FishMiningState, found: readonly TradeSignal[], anchorMs: number, now: number, progress?: FishProgress): { state: FishMiningState; added: TradeSignal[] } {
+  if ((state.lastAnchorMs != null && anchorMs <= state.lastAnchorMs) || (progress && progress.status !== 'complete'))
+    return { state, added: [] };
+  const previous = new Set(state.lastTargets), hits = new Set<string>(), added: TradeSignal[] = [];
+  const history = new Set(state.minedKeys.map(k=>k.split('|',1)[0]));
   for (const raw of found) {
-    const key = fishCatchKey(raw);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const { freshCatch: _fresh, ...signal } = raw;
+    const key = captureTarget(raw);
+    if (hits.has(key)) continue;
+    hits.add(key);
+    if (previous.has(key)) continue;
+    // A legacy cursor has no previous set. Do not manufacture a repeated catch
+    // at the upgrade boundary. After the first observation only adjacency counts.
+    const repeated = history.has(signalTimeKey(raw));
+    if (repeated && !state.lastTargets) continue;
+    const { freshCatch: _fresh, ...signal } = repeated ? newOccurrence(raw,'mine-'+anchorMs) : raw;
     const occurrence = state.round ? `${state.round.id}-${anchorMs}` : String(anchorMs);
     const mined = state.round ? { anchorMs, roundId: state.round.id } : { anchorMs };
     added.push({ ...signal, id: `${raw.id}|mine:${occurrence}`, fishArchive: { id: `mine-${occurrence}`, at: now }, caughtAt: now, mined });
   }
   const cursorMs = nextMiningAnchor(state, anchorMs);
   return { added, state: { ...state, ...(state.endMs != null && cursorMs > state.endMs ? { enabled: false } : {}), cursorMs, mined: state.mined + added.length, anchorsDone: state.anchorsDone + 1,
+    lastTargets: nextCaptureTargets(state.lastTargets ?? [], hits, progress),
     minedKeys: [...state.minedKeys, ...added.map(fishCatchKey)], lastAnchorMs: anchorMs, lastRunAt: now, lastError: '', retryAt:null,retryCount:0,lastErrorAt:null,errorKind:undefined } };
 }
 /** 同一台电脑开着多个标签页时只让一个去挖。 */

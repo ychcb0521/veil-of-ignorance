@@ -195,7 +195,7 @@ it('捕捞中切换交集 / 并集：已判完的当场重排，之后的按新�
  expect(result.current.switchLive('and')).toBe(false);
 });
 
-it('每轮开始先把全部新鱼入舱；鱼舱相同行跨轮只留最近一次，刷新后仍保留',async()=>{
+it('每轮开始先把新鱼入舱；相邻命中只留首次，评级与记录刷新后仍保留',async()=>{
  const {loadFishSignals}=await import('@/lib/fishSignals');
  const view=renderHook(()=>useFish(undefined));
  const opts={feature:def,algorithm:a,anchorMs:cut,includeDuplicates:true};
@@ -205,14 +205,14 @@ it('每轮开始先把全部新鱼入舱；鱼舱相同行跨轮只留最近一�
  act(()=>{view.result.current.commit(view.result.current.signals.map(s=>s.symbol==='AAAUSDT'?{...s,quality:5}:s));});
  await act(async()=>{await view.result.current.start(opts);});
  for(const symbol of ['AAAUSDT','EEEUSDT']){
-   expect(view.result.current.signals.filter(s=>s.symbol===symbol)).toHaveLength(2);
+   expect(view.result.current.signals.filter(s=>s.symbol===symbol)).toHaveLength(1);
    expect(view.result.current.signals.filter(s=>s.symbol===symbol&&!s.freshCatch)).toHaveLength(1);
  }
  await act(async()=>{await view.result.current.start(opts);});
  for(const symbol of ['AAAUSDT','EEEUSDT']){
    const rows=view.result.current.signals.filter(s=>s.symbol===symbol);
-   expect(rows).toHaveLength(2);expect(rows.filter(s=>s.fishArchive)).toHaveLength(1);
-   expect(new Set(rows.map(s=>s.id)).size).toBe(2);
+   expect(rows).toHaveLength(1);expect(rows.filter(s=>s.fishArchive)).toHaveLength(1);
+   expect(rows[0].id).toContain(first.find(f=>f.symbol===symbol)!.id);
    expect(rows.every(s=>s.fish?.average===first.find(f=>f.symbol===symbol)?.fish?.average)).toBe(true);
  }
  expect(view.result.current.signals.filter(s=>s.symbol==='AAAUSDT').every(s=>s.quality===5)).toBe(true);
@@ -254,7 +254,8 @@ it('localStorage 写满时立即入舱，仍然发起并完成新一轮捕捞',a
   expect(result.current.progress?.status).toBe('running');expect(result.current.progress?.error).toBeFalsy();
   await act(async()=>{release();await run;});
   expect(result.current.progress?.status).toBe('complete');
-  expect(result.current.signals.filter(s=>s.freshCatch)).toHaveLength(previous.length);
+  expect(result.current.signals.filter(s=>s.freshCatch)).toHaveLength(0);
+  expect(result.current.progress?.counts.hit).toBe(previous.length);
   for(const fish of previous)expect(result.current.signals.some(s=>s.fishArchive&&s.symbol===fish.symbol)).toBe(true);
   expect(storage.loadFishSignals()).toEqual(result.current.signals);
  } finally {write.mockRestore();persisted.clearPersistedStateMemoryForTests();}
@@ -290,4 +291,80 @@ it('切换账号后忽略上个账号迟到的鱼舱恢复',async()=>{
   expect(view.result.current.signals.some(s=>s.symbol==='ALICEUSDT')).toBe(false);
   expect(JSON.parse(localStorage.getItem(FISH_STORAGE_KEY)??'[]').some((s:any)=>s.symbol==='ALICEUSDT')).toBe(false);
  } finally {load.mockRestore();}
+});
+
+it.each([true,false])('先并集后按标的去重，换路、多路同中、空轮和重开均按有效轮次计算，实时 %s',async live=>{
+  const {fishSelectionKey}=await import('@/lib/fishScanner');
+  const {attemptKey}=await import('@/lib/fish/instantSeat');
+  const {newFishCatchKey}=await import('@/lib/fish/newFishMail');
+  const onNewFish=vi.fn();
+  let view=renderHook(()=>useFish(undefined,{onNewFish}));
+  async function scan(first:boolean,second:boolean) {
+    const algorithms=[{feature:def,algorithm:{...a,threshold:first?100.8:200}},
+      {feature:def,algorithm:{...b,threshold:second?100.5:200}}];
+    const displayAlgorithmKeys=algorithms.map(x=>fishSelectionKey(compileFishProgram(x.feature,x.algorithm)));
+    const options={algorithms,displayAlgorithmKeys,retainMembers:true,combination:'or' as const,includeDuplicates:true,...(live?{}:{anchorMs:cut})};
+    await act(async()=>{await view.result.current.start(options,live);});
+    expect(view.result.current.progress?.status).toBe('complete');
+    expect(view.result.current.progress?.counts.hit).toBe(first||second?1:0);
+    return displayAlgorithmKeys;
+  }
+  await scan(true,false);
+  expect(onNewFish).toHaveBeenCalledOnce();
+  const first=onNewFish.mock.calls[0][0];
+  expect(first.fish.hitAlgorithms).toEqual([1]);
+  await scan(false,true);
+  const both=await scan(true,true);
+  await act(async()=>{view.result.current.recombine('and',both);view.result.current.recombine('or',both);});
+  expect(await view.result.current.unionFish()).toHaveLength(0);
+  expect(view.result.current.signals.filter(s=>s.symbol==='AAAUSDT')).toHaveLength(1);
+  expect(onNewFish).toHaveBeenCalledOnce();
+  view.unmount();view=renderHook(()=>useFish(undefined,{onNewFish}));
+  await scan(true,false);
+  expect(onNewFish).toHaveBeenCalledOnce();
+  await scan(false,false);
+  view.unmount();view=renderHook(()=>useFish(undefined,{onNewFish}));
+  await scan(true,false);
+  expect(onNewFish).toHaveBeenCalledTimes(2);
+  const second=onNewFish.mock.calls[1][0];
+  expect(second.timeMs).toBe(first.timeMs);
+  expect(second.id).not.toBe(first.id);
+  expect(attemptKey(second)).not.toBe(attemptKey(first));
+  expect(newFishCatchKey(second)).not.toBe(newFishCatchKey(first));
+  expect(!!second.instantCapture).toBe(live);
+  expect((await view.result.current.unionFish()).map(attemptKey)).toEqual([attemptKey(second)]);
+  await scan(false,true);
+  const stored=view.result.current.signals.filter(s=>s.symbol==='AAAUSDT');
+  expect(stored).toHaveLength(2);
+  expect(stored.every(s=>s.fishArchive)).toBe(true);
+  expect(onNewFish).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it('中间一轮只漏掉部分标的，只有漏过的那一只重新入舱',async()=>{
+  const onNewFish=vi.fn(),v=renderHook(()=>useFish(undefined,{onNewFish}));
+  for(const threshold of [100,100.8,100]){
+    await act(async()=>{await v.result.current.start({feature:def,algorithm:{...a,threshold},includeDuplicates:true},true);});
+  }
+  expect(onNewFish.mock.calls.map(([s])=>s.symbol).sort()).toEqual(['AAAUSDT','EEEUSDT','EEEUSDT']);
+  expect(v.result.current.signals.filter(s=>s.freshCatch).map(s=>s.symbol)).toEqual(['EEEUSDT']);
+  v.unmount();
+});
+
+it('运行中并集切回交集只按最终结果衔接，未勾选任何算法不计入有效轮次',async()=>{
+  const onNewFish=vi.fn(), v=renderHook(()=>useFish(undefined,{onNewFish}));
+  const options={algorithms:[{feature:def,algorithm:a},{feature:def,algorithm:b}],combination:'or' as const,anchorMs:cut,includeDuplicates:true,retainMembers:true,displayAlgorithmKeys:keys};
+  await act(async()=>{await v.result.current.start(options);});
+  await act(async()=>{await v.result.current.start({...options,displayAlgorithmKeys:[]});});
+  await act(async()=>{await v.result.current.start(options);});
+  expect(onNewFish).toHaveBeenCalledTimes(2);
+  let release!:()=>void;gate=new Promise<void>(r=>{release=r;});
+  let run!:Promise<void>;
+  act(()=>{run=v.result.current.start(options);});
+  await waitFor(()=>expect(v.result.current.progress?.counts.hit).toBe(2));
+  await act(async()=>{expect(v.result.current.switchLive('and')).toBe(true);release();await run;});
+  expect(v.result.current.progress?.counts.hit).toBe(1);
+  await act(async()=>{await v.result.current.start(options);});
+  expect(onNewFish.mock.calls.map(([s])=>s.symbol).sort()).toEqual(['AAAUSDT','EEEUSDT','EEEUSDT']);
+  v.unmount();
 });

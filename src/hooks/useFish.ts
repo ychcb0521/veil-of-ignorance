@@ -23,7 +23,8 @@ import { applyFishTombstones } from '@/lib/fish/tombstones';
 import {mergeFishLists} from '@/lib/fish/tombstones';
 import { mergeCabinImport } from '@/lib/fish/cabinTransfer';
 import {freshFishExpiresAt,fishSignalInRoundWindow,reconcileFreshFish,type FishRoundWindow} from '@/lib/fish/roundWindow';
-import { signalDedupKey, type TradeSignal } from '@/lib/signalLibrary';
+import { captureStorageKey, captureTarget, newOccurrence, nextCaptureTargets, projectCaptures, readTargets, saveTargets, type CaptureView } from '@/lib/fish/captureContinuity';
+import { signalDedupKey, signalTimeKey, type TradeSignal } from '@/lib/signalLibrary';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 
 import { watchAccountFish } from '@/lib/fish/accountFishSync';
@@ -146,6 +147,8 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const [hasRound,setHasRound]=useState(false);
   /** 本轮实际扫过的算法（含当时的阈值）：面板据此说明哪些改动能当场重判、哪些要重新捕捞。 */
   const [roundPlans,setRoundPlans]=useState<FishProgram[]|null>(null);
+  const activeView = useRef<CaptureView>();
+  const lastTargets = useRef(new Map<string,string[]>());
   const generation=useRef(0);
   const recoveryArchiveBefore=useRef<number>();
   const edits=useRef(new Map<string,{signal?:TradeSignal;deleted?:boolean}>());
@@ -185,6 +188,13 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       const recovered=reconcile(next);signalsRef.current = recovered; setSignals(recovered);
       return loadFishSession(userId);
     }).then(saved=>{if(!saved||cancelled||version!==generation.current)return;
+      const snapshot = saved.data?.captureView;
+      if (snapshot?.current && !saved.needsRescan) {
+        const storageKey=captureStorageKey(userId,snapshot.historical);
+        // A session restored from account storage is only a fallback. Never
+        // replace a newer local empty result with an older positive list.
+        if (!lastTargets.current.has(storageKey)) lastTargets.current.set(storageKey,snapshot.current);
+      }
       const restoreProgress = (value: FishProgress | null) => {
         if (!controller.current && !progressRef.current) { progressRef.current = value; setProgress(value); }
       };
@@ -223,8 +233,15 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const mine = new AbortController(); controller.current = mine;
     const owner = ownerRef.current;
     const scanStarted = performance.now();
+    const storageKey=captureStorageKey(owner, settings.anchorMs!=null && !settings.automaticRetry);
+    const last=readTargets(storageKey) ?? lastTargets.current.get(storageKey);
+    const previous=new Set(last), hits=new Set<string>();
+    const view: CaptureView={previous:last ?? [], recaptured:[], token:crypto.randomUUID(),
+      historical:settings.anchorMs!=null && !settings.automaticRetry};
     const priorBySignal=new Map<string,TradeSignal[]>();
+    const history=new Set<string>();
     for(const s of signalsRef.current){
+      if (!s.mined || s.instantCapture || s.fishLiveCaughtAt) history.add(signalTimeKey(s));
       const key=signalDedupKey(s),rows=priorBySignal.get(key);
       if(rows)rows.push(s);else priorBySignal.set(key,[s]);
     }
@@ -246,6 +263,20 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         progressRef.current = value; setProgress(value); reportProgress?.(value);
       };
       scanStartedThisRound = true;
+      activeView.current=view;
+      // Only final candidates from the scanner (after OR/AND and admissions)
+      // count. Keep the first hit and its detection time even if a route changes.
+      const observe = (raw: TradeSignal) => {
+        const key=captureTarget(raw);
+        if (hits.has(key)) return;
+        hits.add(key);
+        if (previous.has(key)) return;
+        if (last && history.has(signalTimeKey(raw))) {
+          view.recaptured.push(key);
+          return newOccurrence(raw,view.token);
+        }
+        return raw;
+      };
       // Move the previous round immediately. Background persistence must never gate market scanning.
       const at = Date.now();
       recoveryArchiveBefore.current ??= at;
@@ -268,7 +299,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
           roundHistory.current=liveHistory.current.book;
         } else roundHistory.current=new CandidateHistory();
       }
-      return await sharedScanner().scan({ ...settings, candidateHistory:roundHistory.current,
+      const result = await sharedScanner().scan({ ...settings, candidateHistory:roundHistory.current,
         // A historical replay must never read today's positions. A sale during
         // a skipped bar only makes the symbol eligible at the next close.
         heldSymbol: owner && settings.anchorMs == null ? checkHolding(owner) : undefined,
@@ -293,8 +324,10 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
           setProgress(value);
           reportProgress?.(value);
         },
-        onRecombinedSignal: signal => {
-          if (!valid() || mine.signal.aborted || !accountCaptureAllows(owner,signal)) return;
+        onRecombinedSignal: raw => {
+          if (!valid() || mine.signal.aborted || !accountCaptureAllows(owner,raw)) return;
+          const signal=observe(raw);
+          if (!signal) return;
           const edit = edits.current.get(fishDedupKey(signal));
           if (edit?.deleted) return;
           const next = applyCatch(signalsRef.current,edit?.signal ? {...signal,quality:edit.signal.quality} : signal,writesRef.current);
@@ -302,6 +335,9 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         },
         onSignal: signal => {
           if (valid() && !mine.signal.aborted && accountCaptureAllows(owner, signal) && fishSignalInRoundWindow(signal, captureWindow.current ?? undefined)) {
+            const occurrence=observe(signal);
+            if (!occurrence) return;
+            signal=occurrence;
             const detectedAt = liveCapture && settings.anchorMs == null ? delayedHitTimes.get((signal.exchange ?? 'binance') + ':' + signal.symbol) ?? Date.now() : undefined;
             const existing=priorBySignal.get(signalDedupKey(signal)) ?? [];
             // Mining never dispatches a real-time catch. Genuine seat receipts still count.
@@ -335,8 +371,25 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
             commit(next);
           }
         },
-        onRound: round => { if (valid()) {roundRef.current = { data: {...round,checkHoldings:settings.anchorMs==null}, mode: combinationRef.current,keys:settings.retainMembers?['pending']:round.plans.map(fishSelectionKey) };setHasRound(true);setRoundPlans(round.plans);} },
+        onRound: round => { if (valid()) {roundRef.current = { data: {...round,captureView:view,checkHoldings:settings.anchorMs==null}, mode: combinationRef.current,keys:settings.retainMembers?['pending']:round.plans.map(fishSelectionKey) };setHasRound(true);setRoundPlans(round.plans);} },
       });
+      // Already delivered hits remain real if cancellation occurs later. An
+      // unfinished scan must not mark any unvisited instruments as misses.
+      if (result.status==='complete' && result.finalSelection) {
+        const selected = new Set(result.finalSelection);
+        for (const key of hits) if (!selected.has(key)) hits.delete(key);
+      }
+      const hasSelection = !settings.retainMembers || settings.displayAlgorithmKeys?.length !== 0;
+      if (valid() && hasSelection && (hits.size || (!mine.signal.aborted && result.status==='complete'))) {
+        const next=nextCaptureTargets(view.previous,hits,mine.signal.aborted ? {...result,status:'cancelled'} : result);
+        view.current=next;
+        lastTargets.current.set(storageKey,next);
+        if (!saveTargets(storageKey,next)) {
+          const notice='本轮连续捕捞记录只保存在当前页面，刷新后可能重复';
+          setProgress(p=>p && {...p,notice});
+        }
+      }
+      return result;
     } catch (error) {
       if (valid()) {
         const next = mine.signal.aborted ? { ...initialFishProgress(), status: 'cancelled' as const }
@@ -347,6 +400,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     } finally {
       if (controller.current === mine) {
         controller.current = null;
+        activeView.current=undefined;
         duringScanReceipt.current=undefined;
         liveRef.current = null;
         if (scanStartedThisRound) {
@@ -454,7 +508,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       });
       if (mine.signal.aborted) throw new DOMException('已让路给捕捞', 'AbortError');
       const venues = Object.values(result.venues ?? {});
-      if (result.status === 'aborted' || venues.some(v => v.status === 'aborted')) {
+      if (result.status !== 'complete' || venues.some(v => v.status === 'aborted')) {
         throw new Error(result.error || venues.map(v => v.error).filter(Boolean).join('；') || '这一档没扫完');
       }
       const failures = result.failedRequests ?? result.counts.failed;
@@ -524,7 +578,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const delivered = completed?.data.checkHoldings
       ? new Set(list.filter(s=>s.fishArchive && (s.fishLiveCaughtAt || s.instantCapture)).map(s=>signalDedupKey(s)))
       : undefined;
-    for (const raw of combined) {
+    for (const raw of projectCaptures(combined,completed?.data.captureView ?? activeView.current)) {
       if (delivered?.has(signalDedupKey(raw)) && isTrendDBarSignal(raw)) continue;
       const edit = edits.current.get(fishDedupKey(raw));
       if (edit?.deleted) continue;
@@ -608,7 +662,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       if (ownerRef.current !== owner || generation.current !== generationAtStart || roundRef.current !== r) return [];
       result = combineFishRound(picked,'or');
     }
-    const list = result.signals.filter(s => !edits.current.get(fishDedupKey(s))?.deleted && accountCaptureAllows(ownerRef.current, s));
+    const list = projectCaptures(result.signals,r.data.captureView).filter(s => !edits.current.get(fishDedupKey(s))?.deleted && accountCaptureAllows(ownerRef.current, s));
     return collapseVisibleFish(applyFishTombstones(list, loadFishTombstones()));
   }, [confirmCandidates]);
   /**

@@ -291,7 +291,7 @@ it('漏报测试让批量捕捞结束当前档，等取数器释放后只启动�
   expect(result.current.busy()).toBe(false);
 });
 
-it.each(['paper','live'] as const)('a delayed %s receipt releases exactly one independent scanner callback, never a redelivery',async book=>{
+it.each(['paper','live'] as const)('a delayed %s receipt cannot turn consecutive catches into a second occurrence',async book=>{
   vi.useFakeTimers();
   const owner='late-full-'+book,onNewFish=vi.fn();
   localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:owner}}));
@@ -309,11 +309,9 @@ it.each(['paper','live'] as const)('a delayed %s receipt releases exactly one in
   const {SEAT_EVENT}=await import('@/lib/fish/instantSeatCloud');
   const receipt=()=>window.dispatchEvent(new CustomEvent(SEAT_EVENT,{detail:{owner,source:first,book}}));
   act(()=>{receipt();receipt();});
-  expect(onNewFish).toHaveBeenCalledTimes(2);
-  const [second,at]=onNewFish.mock.calls[1];
-  expect(second.seatBooks).toEqual([book]);
-  expect(second.seatAttempt).toBe(1);
-  expect(at).toBeGreaterThan(first.instantCapture.at);
-  expect(second.instantCapture.at).toBe(at);
+  expect(onNewFish).toHaveBeenCalledTimes(1);
+  expect(result.current.signals.filter(s=>s.symbol===first.symbol)).toHaveLength(1);
+  await scan();
+  expect(onNewFish).toHaveBeenCalledTimes(1);
   expect(result.current.signals.some(s=>s.seatFull?.includes(book))).toBe(true);
 });

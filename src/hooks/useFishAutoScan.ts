@@ -86,7 +86,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     let observedAt: number | undefined;
     const renew = setInterval(() => { if (generation.current === epoch) takeFishAutoLease(owner.current, Date.now()); }, TICK_MS);
     try {
-      const result = (await latest.current.start(anchorMs ? { ...built.settings, anchorMs } : built.settings, progress => {
+      const result = (await latest.current.start(anchorMs ? { ...built.settings, anchorMs, automaticRetry: true } : built.settings, progress => {
         if (progress.anchorMs) observedAt ??= Date.now();
         const current = stateRef.current;
         if (!progress.cooldownUntil || current.retry?.until === progress.cooldownUntil || !ownsRun()) return;

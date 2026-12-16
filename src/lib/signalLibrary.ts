@@ -25,6 +25,8 @@ import { readPersistedStateRaw, writePersistedStateRaw } from './persistedStateS
 import type { SignalJumpIssue } from './signalJumpDiagnostics';
 
 export interface TradeSignal {
+  /** A new catch after an observed miss, including a repeated original timestamp. */
+  fishOccurrence?: string;
   /** Independent entry-period history preserves the workbook name and classification. */
   entryPeriod?: EntryPeriodMetadata;
   /** Missing market keeps the existing crypto identity. */
@@ -305,7 +307,11 @@ export function parseSignalText(text: string, normalize = normalizeSymbol): { si
 }
 
 /** Binance keeps its legacy key; other venues have independent keys. */
-export function signalDedupKey(s: Pick<TradeSignal, 'exchange' | 'symbol' | 'timeMs' | 'market' | 'underlying'>): string {
+export function signalDedupKey(s: Pick<TradeSignal, 'exchange' | 'symbol' | 'timeMs' | 'market' | 'underlying' | 'fishOccurrence'>): string {
+  const base = signalTimeKey(s);
+  return s.fishOccurrence ? base+'|run:'+s.fishOccurrence : base;
+}
+export function signalTimeKey(s: Pick<TradeSignal, 'exchange' | 'symbol' | 'timeMs' | 'market' | 'underlying'>): string {
   if (isTuringCupSymbol(s.symbol)) return `${s.symbol}@${s.timeMs}`;
   if (s.market === 'us_stock') return `us:${s.exchange ?? 'binance'}:${stockCode(s)}@${s.timeMs}`;
   return `${s.exchange && s.exchange !== 'binance' ? `${s.exchange}:` : ''}${s.symbol}@${s.timeMs}`;

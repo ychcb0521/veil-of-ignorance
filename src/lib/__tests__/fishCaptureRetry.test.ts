@@ -94,3 +94,32 @@ it('live recombination checks positions just like a direct OR scan',async()=>{
  expect(held).toHaveBeenCalled();expect(result.counts.hit).toBe(0);expect(h.result.current.signals.filter(s=>s.freshCatch)).toHaveLength(0);
  h.unmount();
 });
+
+it('实时逐根复查：请求失败不当作空轮，真实空轮让同一根重新入舱且只回调一次',async()=>{
+  held.mockResolvedValue(false);
+  const onNewFish=vi.fn();
+  const h=renderHook(()=>useFish(owner,{onNewFish}));
+  const scan=async (hit=true,offline=false)=>{
+    const opts={...options,algorithms:[a,b],combination:'or' as const,displayAlgorithmKeys:hit?[key(a),key(b)]:[key(b)]};
+    networkDown=offline;
+    try {await act(async()=>{await h.result.current.startWithProgress(opts,true);});}
+    finally {networkDown=false;}
+  };
+  await scan();
+  expect(onNewFish).toHaveBeenCalledOnce();
+  await scan(true,true);
+  expect(h.result.current.progress?.counts.failed).toBe(1);
+  await scan();
+  expect(onNewFish).toHaveBeenCalledOnce();
+  await scan(false);
+  expect(h.result.current.progress?.counts.hit).toBe(0);
+  await scan();
+  await scan();
+  expect(onNewFish).toHaveBeenCalledTimes(2);
+  const records=h.result.current.signals.filter(s=>s.symbol===m.symbol);
+  expect(records).toHaveLength(2);
+  expect(records.every(s=>s.fishLiveCaughtAt)).toBe(true);
+  expect(new Set(records.map(s=>s.id)).size).toBe(2);
+  expect(new Set(records.map(s=>s.timeMs)).size).toBe(1);
+  h.unmount();
+});

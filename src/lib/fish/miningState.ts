@@ -32,8 +32,10 @@ export interface FishMiningState {
   /** 下一档要扫的锚点（扫完才前进；被打断或出错就原地重试）。 */
   cursorMs: number;
   target: number; mined: number; anchorsDone: number;
-  /** 挖过的信号（同一段持续的信号只记第一次能发现的那档）；删掉的鱼不会被后面的档位再挖回来。 */
+  /** 历史入舱键用于恢复与计数。连续性只比较上一有效档，不以全部历史排重。 */
   minedKeys: string[];
+  /** Absence means a legacy checkpoint. An empty array is a completed empty round. */
+  lastTargets?: string[];
   /** 开始挖掘时冻结的默认算法与阈值；之后改默认不影响这一轮实验。 */
   rules: FishMiningRule[];
   /** 开始时冻结的捕捞范围（交易所等）；没冻结过就用当前的。 */
@@ -74,6 +76,7 @@ export function normalizeMiningState(x: unknown): FishMiningState | null {
   const upgrade = (v.presetRevision ?? 0) < MINING_PRESET_REVISION;
   const normalized = { ...base, ...v, version: 1, enabled: !!v.enabled && v.stopped !== true, stopped: v.stopped === true ? true : undefined, target: Number.isInteger(v.target) && v.target! > 0 ? v.target! : base.target,
     round: typeof v.round?.id === 'string' && v.round.id && Number.isFinite(v.round.startedAt) ? v.round : undefined,
+    lastTargets: Array.isArray(v.lastTargets) && v.lastTargets.every(k=>typeof k==='string') ? v.lastTargets : undefined,
     minedKeys: v.minedKeys.filter((k): k is string => typeof k === 'string'),
     rules: Array.isArray(v.rules) ? v.rules : [], lastError: typeof v.lastError === 'string' ? v.lastError : '',
     retryAt: v.stopped !== true && Number.isFinite(v.retryAt) && v.retryAt! > 0 ? v.retryAt : null,
@@ -100,11 +103,13 @@ export function mergeMiningStates(localRaw: unknown, remoteRaw: unknown): FishMi
     return a.round.id > b.round.id ? a : b;
   }
   const settings = (b.savedAt ?? 0) > (a.savedAt ?? 0) ? b : a;
-  const far = b.cursorMs > a.cursorMs ? b : a;
+  const far = a.cursorMs === b.cursorMs
+    ? (a.lastTargets && !b.lastTargets ? a : b.lastTargets && !a.lastTargets ? b : settings)
+    : b.cursorMs > a.cursorMs ? b : a;
   const failure = a.cursorMs === b.cursorMs ? settings : far;
   const minedKeys = [...new Set([...a.minedKeys, ...b.minedKeys])];
   const stopped = a.stopped || b.stopped;
-  return { ...settings, ...(stopped ? {stopped, enabled: false} : {}), cursorMs: far.cursorMs, anchorsDone: Math.max(a.anchorsDone, b.anchorsDone), lastAnchorMs: far.lastAnchorMs,
+  return { ...settings, ...(stopped ? {stopped, enabled: false} : {}), cursorMs: far.cursorMs, anchorsDone: Math.max(a.anchorsDone, b.anchorsDone), lastAnchorMs: far.lastAnchorMs, lastTargets: far.lastTargets,
     lastRunAt: Math.max(a.lastRunAt ?? 0, b.lastRunAt ?? 0) || null, lastError: failure.lastError, retryAt: stopped ? null : failure.retryAt, retryCount: failure.retryCount, lastErrorAt: failure.lastErrorAt, errorKind: failure.errorKind,
     rules: settings.rules.length ? settings.rules : far.rules, selection: settings.selection ?? far.selection,
     minedKeys, mined: Math.max(a.mined, b.mined, minedKeys.length), savedAt: Math.max(a.savedAt ?? 0, b.savedAt ?? 0) || undefined };
