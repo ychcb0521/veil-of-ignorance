@@ -43,6 +43,8 @@ function directory(scope:DirectoryScope,ready=true,account=owner){
 async function click(name:string|RegExp){fireEvent.click(await screen.findByRole('button',{name}));}
 it.each(['mining','filter','screen','monitor'] as const)('%s deletes and restores from its cold directory and purges only a confirmed item',async scope=>{
   render(directory(scope));await click('打开'+names[scope]);
+  const original=async()=>{if(scope==='mining')await click('查看原始库目录及导入操作');};
+  await original();
   const entry=await screen.findByRole('button',{name:'已删除目录（0）'});
   expect(entry).toHaveAttribute('title','已删除目录（0）');
   expect(entry).toHaveTextContent(/^$/);
@@ -51,17 +53,18 @@ it.each(['mining','filter','screen','monitor'] as const)('%s deletes and restore
   await click('删除目录 一轮');await click('确认删除目录');
   await click('已删除目录（1）');await click('恢复目录');await screen.findByText('没有已删除的目录。');
   expect(readDirectoryMarks).toHaveBeenCalledOnce();
-  await click('返回目录');await click('删除目录 一轮');await click('确认删除目录');
+  await click('返回目录');await original();await click('删除目录 一轮');await click('确认删除目录');
   await click('已删除目录（1）');await click('彻底删除');await click('取消');
   expect(remove).not.toHaveBeenCalled();await click('彻底删除');await click('确认彻底删除');
-  await screen.findByText('没有已删除的目录。');await click('返回目录');await screen.findByRole('button',{name:'删除目录 二轮'});
+  await screen.findByText('没有已删除的目录。');await click('返回目录');await original();await screen.findByRole('button',{name:'删除目录 二轮'});
   expect(screen.queryByRole('button',{name:'删除目录 一轮'})).toBeNull();
   expect(vi.mocked(changeDirectory).mock.calls.map(v=>[v[1],v[2].id,v[3]])).toEqual(['trash','restore','trash','begin','finish'].map(action=>[scope,'one',action]));
   expect(body).not.toHaveBeenCalled();expect(readBrowsePage).not.toHaveBeenCalled();expect(load).not.toHaveBeenCalled();
   if(scope==='monitor'||scope==='filter')expect(remove).toHaveBeenCalledWith(owner,'one');
   else expect(remove).not.toHaveBeenCalled();
   if(scope!=='monitor'){
-    await click(/二轮.*43 条/);await screen.findByText('合成信号');
+    await click(/二轮.*43 条/);await screen.findByText(scope==='filter'?'TEST':'合成信号');
+    if(scope==='filter')expect(screen.getAllByText('未记录')).toHaveLength(3);
     expect(vi.mocked(readBrowsePage).mock.calls.map(call=>call[1])).toEqual(['b']);
   }
 });
@@ -102,7 +105,7 @@ it('reopens the filter catalog from cache and ignores an earlier read after a de
   first.unmount();
   vi.mocked(readDirectoryMarks).mockImplementationOnce(()=>new Promise(()=>{}));
   render(directory('filter'));await click('打开过滤库');
-  await click(/二轮.*43 条/);await screen.findByText('合成信号');
+  await click(/二轮.*43 条/);await screen.findByText('TEST');
   expect(screen.queryByRole('button',{name:'删除目录 一轮'})).toBeNull();
   expect(readBrowsePage).toHaveBeenCalledWith(expect.anything(),'b',expect.anything());
 });

@@ -1,5 +1,5 @@
 import {preparePreEntryTables} from './preEntryArchiveClient';
-import {newQualityStudy,qualityComparisonRows,qualityFilterReadingKey,qualityEntryIdentity,qualityMembers,qualityGroupId,type FishQualityStudy,type QualitySample} from './quality';
+import {newQualityStudy,qualityComparisonRows,qualityFilterReadingKey,comparisonIdentity,qualityMembers,qualityGroupId,type FishQualityStudy,type QualitySample} from './quality';
 import {createLibraryRoundReader} from './libraryRounds';
 import type {QualityFilterLibrary,QualityFilterRound} from './qualityFilterLibrary';
 import {preEntrySignal,type PreEntryLibrary,type PreEntryRecord,type PreEntryRound} from './preEntryMonitor';
@@ -58,8 +58,9 @@ export function filterDirectoryStudy(library:QualityFilterLibrary,round?:Quality
     }
     for(const filter of settings.get(r.settingId)!.filters)if(!out.buyFilters!.some(f=>f.id===r.settingId+'/'+filter.id))out.buyFilters!.push({...structuredClone(filter),id:r.settingId+'/'+filter.id});
   }
-  const rows=new Map(qualityComparisonRows(out).map(r=>[qualityEntryIdentity(r.source,r.enteredAt),r]));
-  for(const r of data.records){const row=rows.get(qualityEntryIdentity(r.source,r.enteredAt)),setting=settings.get(r.settingId);if(!row||!setting)continue;
+  const identify=comparisonIdentity(out);
+  const rows=new Map(qualityComparisonRows(out).map(r=>[identify(r.source,r.enteredAt),r]));
+  for(const r of data.records){const row=rows.get(identify(r.sample?.source??r.source,r.enteredAt)),setting=settings.get(r.settingId);if(!row||!setting)continue;
     setting.filters.forEach((f,i)=>{const reading=r.readings[i];if(reading)out.filterReadings!.push({...structuredClone(reading),key:qualityFilterReadingKey(row,{...f,id:r.settingId+'/'+f.id})});});
   }
   out.selectedRowIds=qualityComparisonRows(out).map(r=>r.id);return out;

@@ -5,7 +5,7 @@ import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettin
 import { stableEntryJson } from '@/lib/fish/preEntryThreeStage';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
-import { FISH_DEFAULT_LOOKBACK_HOURS, resolveFishCaptureLookback, validateFishLookback, fishProgramForLookback } from '@/lib/fish/lookback';
+import { FISH_DEFAULT_LOOKBACK_HOURS, resolveFishCaptureLookback, validateFishLookback } from '@/lib/fish/lookback';
 import { useVisibleFreshFish } from '@/hooks/useVisibleFreshFish';
 import {fishSignalInRoundWindow} from '@/lib/fish/roundWindow';
 import { downloadFishCabin } from '@/lib/fish/export';
@@ -41,7 +41,7 @@ import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { formatUTC8 } from '@/lib/timeFormat';
 import { FishLibrary } from '@/components/FishLibrary';
 import { FishCabinTransfer } from './FishCabinTransfer';
-import { buildFishScanSettings, compileFishPreference } from '@/lib/fish/scanPlan';
+import { availableCapturePlans, buildFishScanSettings, compileFishPreference } from '@/lib/fish/scanPlan';
 import { FishWickDetails } from '@/components/FishWickDetails';
 import { FishTurnoverSettingsFields } from './FishTurnoverSettings';
 import { FishWickSettings, wickDraftFrom, parseWickDraft, type WickDraft } from '@/components/FishWickSettings';
@@ -455,10 +455,9 @@ export function FishPanel(p: FishPanelProps) {
   const start=async()=>{try{const hours=draftHours();if(lookbackDraft)void updateLookback(hours);const settings=parseFishSettings(p.inputs.time,String(multiple.plans[0]?.settings.threshold??0));if(!exchanges.length)throw new Error('请至少选择一家交易所');if(multiple.error&&!(p.onRecombine&&multiple.error==='请启用至少一个算法'))throw new Error(multiple.error);if(p.onRecombine&&!pool.length)throw new Error('没有有效算法');setError('');
     // 后台的建议计算给捕捞让路：先停掉、等它收尾（共用同一个取数器），再开始
     const pending=suggestionRun.current;if(pending){suggestionController.current?.abort();await pending.done;}
-    const plans=p.onRecombine?pool:multiple.plans;
     const currentTurnover = readCaptureTurnoverSettings(owner);
     const turnoverFloors = currentTurnover.enabled ? currentTurnover.floors : [];
-    for(const plan of plans){const checked=fishProgramForLookback(plan,hours,turnoverFloors);if(checked.unavailable)throw new Error(checked.unavailable);}
+    const plans=availableCapturePlans(p.onRecombine?pool:multiple.plans,multiple.plans,hours,turnoverFloors);
     p.onStart({...settings,...captureFlowFields(savedAccountSettings?.flow),lookbackHours:hours,downwardWick:readFishDownwardWick(owner),feature:plans[0].def,algorithm:plans[0].settings,algorithms:plans.map(p=>({feature:p.def,algorithm:p.settings})),retainMembers:!!p.onRecombine,displayAlgorithmKeys:p.onRecombine?selectionKeys:undefined,combination,exchanges:[...exchanges],includeDuplicates,includeUsStocks,turnoverFloors});}catch(e){setError(e instanceof Error?e.message:String(e));}};
   const windowAnchor=p.progress?.anchorMs,windowHours=p.progress?.lookbackHours;
   const scanWindow = windowAnchor != null && Number.isFinite(windowAnchor) && windowHours !== undefined

@@ -76,7 +76,8 @@ describe('plan version manifest', () => {
   });
   it('lists every algorithm with engine versions and formula fingerprints', () => {
     const v = qualityPlanVersions(plan), by = Object.fromEntries(v.map(e => [e.key, e]));
-    expect(v.map(e => e.key)).toEqual(['sell', 'execution', 'mirror', 'hard-stop', 'addition', 'box-1', 'box-2', 'veto-stages', 'hard-stop-params']);
+    expect(by['holding-boundaries'].version).toBe('holding-boundaries-v2');
+    expect(v.map(e => e.key)).toEqual(['holding-boundaries', 'sell', 'execution', 'mirror', 'hard-stop', 'addition', 'box-1', 'box-2', 'veto-stages', 'hard-stop-params']);
     expect(by.sell.version).toMatch(/^公式 #/); expect(by.execution.version).toBe('intrabar-1m-v1'); expect(by.mirror.version).toBe('mirror-limit-v1');
     expect(by['hard-stop'].version).toBe('holding-veto-v3');
     expect(by.addition.version).toContain('holding-add-after-half-2atr-balance-v3');

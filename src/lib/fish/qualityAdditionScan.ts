@@ -11,7 +11,7 @@ import type { TradeSignal } from '@/lib/signalLibrary';
 import { fishDelay, validateFishBars } from './shared';
 import type { AdditionIncreaseObservation, QualityAdditionFill,QualityAdditionObservation } from './qualityAddition';
 import type {ResearchBar} from '@/lib/deepRsa/window';
-export interface AdditionCandidate { captureRange?: FishRange; plan: FishProgram; scale: number; threshold: number; direction: '<' | '>'; metric: string; label: string; featureId?: string; definitionKey?: string }
+export interface AdditionCandidate { inclusive?:boolean; captureRange?: FishRange; plan: FishProgram; scale: number; threshold: number; direction: '<' | '>'; metric: string; label: string; featureId?: string; definitionKey?: string }
 const MINUTE=60000;
 interface ScanOptions {
  candidates:AdditionCandidate[];required?:AdditionCandidate[];checkIncrease?:(at:number)=>Promise<AdditionIncreaseObservation[]|undefined>;row:TradeSignal;entry:number;end:number;notional?:number;quantity?:number;after?:number;
@@ -20,6 +20,11 @@ interface ScanOptions {
  priceAt?:ReadonlyMap<number,number>;priceGate?:{referencePrice:number;thresholdPct:number;basis:'real-average'|'cost-line'};
  load:FishReconstructionLoader;signal:AbortSignal;
 }
+function satisfiesCandidate(candidate:AdditionCandidate, reading:number) {
+ const {direction,threshold,inclusive}=candidate;
+ return direction==='>' ? (inclusive ? reading>=threshold : reading>threshold)
+   : (inclusive ? reading<=threshold : reading<threshold);
+}
 function observation(candidate:AdditionCandidate,bars:readonly ResearchBar[],values:ReturnType<typeof evaluateFishProgram>,i:number,entry:number,load:FishReconstructionLoader):QualityAdditionObservation|undefined{
  const {plan}=candidate,at=bars[i].openTime+plan.step,first=Math.floor(entry/plan.step)*plan.step+plan.step,reading=values.average[i]*candidate.scale;
  const missing=[...(!Number.isFinite(reading)?[values.average]:[]),...values.constraints.filter(c=>!Number.isFinite(c[i]))];
@@ -27,7 +32,7 @@ function observation(candidate:AdditionCandidate,bars:readonly ResearchBar[],val
  const prsEvidence=values.PRS6H_details?.find(r=>r.PRS6H_at===at);
  if(plan.compiled.usesPrs6h&&!prsEvidence?.PRS6H_event)return;
  if(candidate.captureRange&&!withinCaptureLimit(reading,{range:candidate.captureRange,threshold:candidate.threshold,direction:candidate.direction},1))return;
- if(!(candidate.direction==='>'?reading>candidate.threshold:reading<candidate.threshold)||values.constraints.some(c=>!c[i]))return;
+ if(!satisfiesCandidate(candidate,reading)||values.constraints.some(c=>!c[i]))return;
  if(plan.stateHold&&!(plan.stateHoldAlternatives??[plan.stateHold]).some(route=>at>=first+(route.samples-1)*plan.step&&i>=route.samples-1&&values.average.subarray(i-route.samples+1,i+1).every(v=>Number.isFinite(v)&&v>route.threshold)))return;
  return {...(prsEvidence?{prsEvidence}:{}),at,reading,threshold:candidate.threshold,direction:candidate.direction,metric:candidate.metric,label:candidate.label,featureId:candidate.featureId,definitionKey:candidate.definitionKey,barOpenTime:bars[i].openTime};
 }
@@ -37,7 +42,7 @@ async function backgroundObservation(candidate:AdditionCandidate, o:ScanOptions,
  if(value.initializing)return;
  const reading=value.value;
  if(candidate.captureRange&&!withinCaptureLimit(reading,{range:candidate.captureRange,threshold,direction},1))return;
- if(!(direction==='>'?reading>threshold:reading<threshold))return;
+ if(!satisfiesCandidate(candidate,reading))return;
  return {at,reading,threshold,direction,metric,label,featureId,definitionKey,barOpenTime:value.barOpenTime,background:value.background};
 }
 /** At t use only the most recent fully closed bar, never the forming/future bar. */

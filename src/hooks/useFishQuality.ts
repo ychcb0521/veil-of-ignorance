@@ -52,7 +52,7 @@ import { beginHistoryOnlyNotifications } from '@/lib/notificationCenter';
 import { resumeLibraryRound } from '@/lib/fish/libraryRounds';
 import { beginQualityFilterRound, finishQualityFilterRound, preserveQualityFilterLibrary, recoverQualityFilterRounds, type QualityFilterCapture } from '@/lib/fish/qualityFilterLibrary';
 import { archiveQualityMonitorStudy, adoptQualityMonitorHistory, beginQualityMonitorRound, captureQualityMonitorResult, finishQualityMonitorRound, recoverQualityMonitorRounds, type QualityMonitorCapture } from '@/lib/fish/qualityMonitorLibrary';
-import {migrateQualitySourceRows,type QualityRunTiming} from '@/lib/fish/quality';
+import {qualitySourceIdentity,migrateQualitySourceRows,type QualityRunTiming} from '@/lib/fish/quality';
 
 const monitorFoldKey = (owner?: string) => 'veil:collapsed-monitor-plans:' + (owner ?? 'anonymous');
 function readCollapsedMonitorPlans(owner?: string): string[] {
@@ -711,7 +711,7 @@ export function useFishQuality(owner: string | undefined, signals: readonly Trad
         return;
       }
     } else if (snapshot.staticTimeByEntry) {
-      times=Object.fromEntries(qualityRunSamples(snapshot).map(r=>[qualityEntryIdentity(r.source,r.enteredAt),null]));
+      times=Object.fromEntries(qualityRunSamples(snapshot).map(r=>[qualitySourceIdentity(r.source,r.enteredAt),null]));
     }
     const rowIds = snapshot.selectedRowIds ?? [];
     const metrics = activeSignalMetrics(snapshot);

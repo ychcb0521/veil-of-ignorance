@@ -33,7 +33,7 @@ import { qualitySignalTime, type QualityMonitorTimeBasis } from '@/lib/fish/qual
 import { freezeQualityPlan, freezeSavedPlans, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
 import { preEntryPlanFilters } from '@/lib/fish/preEntryIntrabar';
 import { PRE_ENTRY_CONDITIONS_VERSION, validatePreEntryConditions } from '@/lib/fish/preEntryConditions';
-import { qualityEntryIdentity, activeStandaloneBuyFilters, newQualityStudy, qualityRunSamples, type FishQualityStudy, type QualityRunOptions, type QualityProgress, type QualityGroup } from '@/lib/fish/quality';
+import { qualityEntryIdentity, qualitySourceIdentity, activeStandaloneBuyFilters, newQualityStudy, qualityRunSamples, type FishQualityStudy, type QualityRunOptions, type QualityProgress, type QualityGroup } from '@/lib/fish/quality';
 
 export type AutomaticScreeningMatch = { record: PreEntryRecord; round: PreEntryRound };
 type ScreeningLane = { controller?: AbortController; execution?: Promise<void>; timer?: ReturnType<typeof setTimeout> };
@@ -635,7 +635,8 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
     const at = Date.now(), id = automaticId ?? `pre-entry-${crypto.randomUUID()}`;
     const round: PreEntryRound = { id, ...(study.screeningTime?{timeBasis:study.screeningTime.basis,skippedTimeRows:study.screeningTime.skipped}:{}), startedAt: at, updatedAt: at, filters: structuredClone(filters), hours, state: 'running', engine: threeStage?(plans.some(p=>p.preEntryThreeStage?.version===PRE_ENTRY_THREE_STAGE_VERSION)?PRE_ENTRY_THREE_STAGE_VERSION:plans[0].preEntryThreeStage!.version):PRE_ENTRY_CONDITIONS_VERSION, plans: structuredClone(plans.map(freezeQualityPlan)), ...(automaticId ? instantTrading ? { instantTrading, instantSeatVersion:1 as const, liveCapturedAt, liveClaimedAt } : { automatic: true } : workspaceMode ? {workspaceDraft:true as const} : {}) };
     const records: PreEntryRecord[] = samples.flatMap((sample, i) => plans.map(plan => {
-      const startTime = study.screeningTime ? study.screeningTime.times[qualityEntryIdentity(sample.source,sample.enteredAt)]!.at!
+      const startTime = study.screeningTime ? (study.screeningTime.times[qualitySourceIdentity(sample.source,sample.enteredAt)]
+        ?? study.screeningTime.times[qualityEntryIdentity(sample.source,sample.enteredAt)])!.at!
         : usesSignalTimeGate(round.engine) ? qualitySignalTime(sample.source) : sample.enteredAt ?? sample.source.timeMs;
       return { id: `${id}:${i}:${plan.id}`, roundId: id, planId: plan.id, sample: structuredClone(sample),
         status: 'queued' as const, ...(study.screeningTime?{timeBasis:study.screeningTime.basis}:{}), startTime, cursor: startTime, readings: [], updatedAt: at };

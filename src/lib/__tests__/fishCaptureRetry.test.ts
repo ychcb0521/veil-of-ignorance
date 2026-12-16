@@ -1,0 +1,96 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { ADX_DEF } from '@/lib/deepDig/features';
+import { trendDDefinition } from '@/lib/fish/trendD';
+import { compileFishProgram } from '@/lib/fish/algorithm';
+import { fishSelectionKey } from '@/lib/fishScanner';
+import { acceptMinedAnchor,newMiningState } from '@/lib/fish/mining';
+
+let networkDown=false;
+const held=vi.hoisted(()=>vi.fn(async()=>true));
+vi.mock('@/lib/fish/instantAdmission',()=>({trendDSymbolHeld:held}));
+vi.mock('@/lib/fish/accountFishSync',()=>({watchAccountFish:()=>()=>{}}));
+vi.mock('@/lib/fish/instantSeatCloud',()=>({SEAT_EVENT:'test-seat',readFullReceipts:async()=>[]}));
+vi.mock('@/hooks/useFishAccountSettings',async original=>({...await original<any>(),ensureCaptureExclusionsReady:async()=>{},ensureCaptureBlacklistReady:async()=>{}}));
+vi.mock('@/lib/simStateSync',()=>({queueSimStatePush:vi.fn(),hydrateSimState:async()=>({status:'empty',applied:0})}));
+vi.mock('@/lib/fish/session',()=>({saveFishSession:vi.fn(async()=>{}),loadFishSession:vi.fn(async()=>null)}));
+vi.mock('@/lib/fishScanner',async original=>{
+ const real=await original<any>();
+ return {...real,FishScanner:class extends real.FishScanner{
+  constructor(){super(async()=>new Response(JSON.stringify({serverTime:cut+1000})),undefined,undefined,{binance:{exchange:'binance',list:async()=>[m],btc:()=>({...m,symbol:'BTCUSDT'}),taker:async(_m:any,b:any)=>b,candles:async(_m:any,end:number,_s:any,q:any)=>{if(networkDown)throw Error('controlled disconnect');return series(q.count,end)}}})}
+ }};
+});
+const {useFish}=await import('@/hooks/useFish');
+const feature=trendDDefinition({...ADX_DEF,chartCore:'SCORE'},['81','63','0.78'],true);
+const algorithm={statistic:'SIGNAL',direction:'>' as const,threshold:0.5,constraints:[]};
+const owner='audit-only';
+const cut = Date.UTC(2026,9,19,3), step=300000, m={symbol:'AAAUSDT',base:'AAA',instrument:'AAAUSDT',multiplier:1};
+const series = (n:number,end:number) => Array.from({length:n},(_,i) => {
+  const openTime = end - (n-i)*step, j = (openTime-cut)/step;
+  const close = 100*Math.exp(j*.003 + .004*Math.sin(j*.18));
+  return {openTime,open:close*.999,high:close*1.001,low:close*.998,close,volume:10,quoteVolume:10*close,
+    takerBuyQuoteVolume:5*close,takerBuyVolume:null};
+});
+
+const a={feature,algorithm},b={feature,algorithm:{...algorithm,threshold:1.5}};
+const key=({feature,algorithm}:any)=>fishSelectionKey(compileFishProgram(feature,algorithm));
+const options={algorithms:[a,b],retainMembers:true,displayAlgorithmKeys:[key(a),key(b)],combination:'and' as const,lookbackHours:2/60,exchanges:['binance' as const]};
+beforeEach(()=>{localStorage.clear();sessionStorage.clear();held.mockReset();held.mockResolvedValue(true);
+ vi.stubGlobal('fetch',vi.fn(async()=>{throw Error('audit fixture: external requests disabled')}));
+ localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:owner}}));
+ localStorage.setItem('sim_'+owner+'_fish-capture-blacklist.v1','[]');
+});
+afterEach(()=>{vi.unstubAllGlobals()});
+it('a mined archive cannot consume a real catch for the same close',async()=>{
+ held.mockResolvedValue(false);
+ const results:unknown[]=[];
+ for(const prior of [false,true]){
+  const user='audit-hist-'+prior;localStorage.clear();localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:user}}));localStorage.setItem('sim_'+user+'_fish-capture-blacklist.v1','[]');
+  const onNewFish=vi.fn(), h=renderHook(()=>useFish(user,{onNewFish}));
+  const opts={...options,algorithms:[a],displayAlgorithmKeys:[key(a)]};
+  if(prior){
+   await act(async()=>{
+    const signals=await h.result.current.mine({...opts,anchorMs:cut});
+    const mined=acceptMinedAnchor(newMiningState(),signals,cut,cut+100).added;
+    expect(mined.length).toBe(1);expect(mined[0].fishLiveCaughtAt).toBeUndefined();
+    h.result.current.commit(mined);
+   });
+  }
+  let r:any;
+  await act(async()=>{r=await h.result.current.startWithProgress(opts,true)});
+  await act(async()=>{await h.result.current.startWithProgress(opts,true)});
+  results.push([prior,r.counts.hit,onNewFish.mock.calls.length,h.result.current.signals.filter(s=>s.fishLiveCaughtAt).length]);
+  h.unmount();
+ }
+
+ expect(results).toEqual([[false,1,1,1],[true,1,1,1]]);
+});
+
+it('mining rejects incomplete network results and can retry the same anchor',async()=>{
+ const h=renderHook(()=>useFish(owner));
+ const opts={...options,algorithms:[a],displayAlgorithmKeys:[key(a)],anchorMs:cut};
+ const progress:any[]=[];
+ let ok:any;
+ await act(async()=>{
+   networkDown=true;try{await expect(h.result.current.mine(opts,p=>progress.push(p))).rejects.toThrow('取数失败')}finally{networkDown=false}
+   ok=await h.result.current.mine(opts);
+ });
+ const end=progress.at(-1);
+ expect(end.counts.failed).toBe(1);expect(ok).toHaveLength(1);
+ h.unmount();
+});
+
+it('live recombination checks positions just like a direct OR scan',async()=>{
+ const onNewFish=vi.fn();
+ const h=renderHook(()=>useFish(owner,{onNewFish}));
+ let result:any;
+ await act(async()=>{result=await h.result.current.startWithProgress(options,true)});
+ expect(result.status).toBe('complete');expect(h.result.current.signals.length).toBe(0);
+ await act(async()=>{expect(h.result.current.recombine('or',options.displayAlgorithmKeys)).toBe(true)});
+ await waitFor(()=>expect(held).toHaveBeenCalled());
+ expect(h.result.current.signals.some(s=>s.freshCatch)).toBe(false);
+ expect(held).toHaveBeenCalledTimes(1);expect(onNewFish).not.toHaveBeenCalled();
+ await act(async()=>{result=await h.result.current.startWithProgress({...options,combination:'or'},true)});
+ expect(held).toHaveBeenCalled();expect(result.counts.hit).toBe(0);expect(h.result.current.signals.filter(s=>s.freshCatch)).toHaveLength(0);
+ h.unmount();
+});

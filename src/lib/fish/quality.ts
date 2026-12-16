@@ -1,3 +1,4 @@
+import { BOUNDARY_VERSION, hasBoundaryRules, revisedBoundaries } from './qualityBoundaries';
 import { readBackgroundConfig } from './backgroundRegistry';
 import { backgroundTransport } from './backgroundRuntime';
 import {stableEntryJson} from './preEntryThreeStage';
@@ -375,6 +376,12 @@ const qualityMiningEntryAt = (source: TradeSignal): number | null => {
   return typeof anchor === 'number' && Number.isFinite(anchor) && anchor > 0 ? anchor : null;
 };
 export const qualityEntryIdentity = (source: TradeSignal, enteredAt: number | null) => `${signalDedupKey(source)}|${enteredAt}`;
+// Two signals can share a screening close. Keep their original times until the
+// user chooses a time basis, including across workspace imports and cache keys.
+export function qualitySourceIdentity(source: TradeSignal, enteredAt: number | null) {
+  const entry=qualityEntryIdentity(source,enteredAt), original=qualitySignalTime(source);
+  return source.preEntryMonitor ? entry+'|source:'+original : entry;
+}
 export const qualityMiningEntryKey = (source: TradeSignal) => qualityEntryIdentity(source, qualityMiningEntryAt(source));
 
 /** Every mined capture can join its own historical entry. Repeated captures at that entry still share one paper trade. */
@@ -508,6 +515,7 @@ export function importQualityLibrary(study: FishQualityStudy, signals: readonly 
 export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: number, timeBasis?: QualityMonitorTimeBasis) => {
   const identity: unknown[] = [s.signalId ?? s.id, qualityMonitorEntryAt(s, timeBasis), g.id, g.rule ?? null, hours, g.snapshot.definitionKey, g.snapshot.statistic, g.snapshot.interval, g.snapshot.scale, g.snapshot.H];
   if (g.firstEntryVetoes?.length) identity.push(['holding-first-entry-veto-v1',stableEntryJson(g.firstEntryVetoes)]);
+  if (hasBoundaryRules(g) && revisedBoundaries(g)) identity.push(BOUNDARY_VERSION);
   if (s.binanceEntry) identity.push(s.binanceEntry);
   if (g.initialization) identity.push(g.initialization);
   if (g.positionManagement) identity.push(qualityPositionIdentity(g.positionManagement));
@@ -541,10 +549,27 @@ export function qualityComparisonRows(study: Pick<FishQualityStudy, 'samples'>):
   comparisonCache.set(study.samples, built);
   return built;
 }
+export function comparisonIdentity(study:Pick<FishQualityStudy,'samples'>) {
+  const admitted = new Map<string,number>();
+  const collisions = new Set<string>();
+  for (const sample of study.samples) {
+    if (!sample.source.preEntryMonitor) continue;
+    const entry=qualityEntryIdentity(sample.source,sample.enteredAt), time=qualitySignalTime(sample.source);
+    if(admitted.has(entry) && admitted.get(entry)!==time) collisions.add(entry);
+    admitted.set(entry,time);
+  }
+  if(!collisions.size)return qualityEntryIdentity;
+  return (source:TradeSignal,at:number|null)=>{
+    const entry=qualityEntryIdentity(source,at);
+    return collisions.has(entry) ? qualitySourceIdentity(source,at) : entry;
+  };
+}
+
 function buildComparisonRows(study: Pick<FishQualityStudy, 'samples'>): QualitySample[] {
   const rows = new Map<string, QualitySample>();
+  const identify=comparisonIdentity(study);
   for (const sample of study.samples) {
-    const identity = qualityEntryIdentity(sample.source, sample.enteredAt);
+    const identity=identify(sample.source,sample.enteredAt);
     const prior = rows.get(identity);
     const readings = Object.fromEntries(qualityMembers(sample.source).filter(f => sample.groups.includes(qualityGroupId(f))).map(f => [qualityGroupId(f), f]));
     const origins=[...new Set([...(prior?qualityOrigins(prior):[]),...qualityOrigins(sample)])];
@@ -568,12 +593,22 @@ export function expandQualityRows(rows: readonly QualitySample[]): QualitySample
 /** Preserve existing library-only results/selection when adopting the shared row identity. */
 export function migrateQualitySourceRows(study:FishQualityStudy):FishQualityStudy{
  const aliases=new Map<string,QualitySample>();
+ const previousEntries=new Map<string,QualitySample[]>();
  for(const row of qualityComparisonRows(study)){
-  const old=`row-${shortFishHash(`lib|${signalDedupKey(row.source)}|${row.enteredAt}`)}`;aliases.set(old,row);
+  if(row.source.preEntryMonitor){
+   const key='row-'+shortFishHash(qualityEntryIdentity(row.source,row.enteredAt));
+   if(key!==row.id)previousEntries.set(key,[...(previousEntries.get(key)??[]),row]);
+  }
+  const old=`row-${shortFishHash(`lib|${signalDedupKey(row.source)}|${row.enteredAt}`)}`;
+  if(!previousEntries.has('row-'+shortFishHash(qualityEntryIdentity(row.source,row.enteredAt))))aliases.set(old,row);
  }
+ // Ambiguous cached readings must not migrate to either of the new rows.
  let changed=false;const plans=new Map([...study.groups,...(study.sellPlans??[])].map(p=>[p.id,p]));
  const results=study.results.map(r=>{const row=aliases.get(r.sampleId),plan=plans.get(r.groupId);if(!row||!plan)return r;changed=true;const priorKey=qualityResultKey({...row,id:r.sampleId,signalId:undefined,groups:[],readings:{}},plan,study.observeHours),detectorAddition=plan.addition?.enabled&&plan.addition.source==='detector'&&row.groups.length>0;return {...r,sampleId:row.id,key:r.key===priorKey&&!detectorAddition?qualityResultKey(row,plan,study.observeHours):r.key};});
- const selectedRowIds=study.selectedRowIds?.map(id=>{const [base,...tail]=id.split('/detector/'),row=aliases.get(base);if(!row)return id;changed=true;return row.id+(tail.length?`/detector/${tail.join('/detector/')}`:'');});
+ const selectedRowIds=study.selectedRowIds?.flatMap(id=>{const [base,...tail]=id.split('/detector/'),row=aliases.get(base);
+ const matches=previousEntries.get(base);
+ if(matches){changed=true;return matches.map(r=>r.id+id.slice(base.length));}
+ if(!row)return id;changed=true;return row.id+(tail.length?`/detector/${tail.join('/detector/')}`:'');});
  if(!changed)return study;
  const newest=new Map<string,QualityResult>();for(const r of results)if(!newest.has(r.key)||newest.get(r.key)!.evaluatedAt<=r.evaluatedAt)newest.set(r.key,r);
  return {...study,results:[...newest.values()],selectedRowIds:[...new Set(selectedRowIds)]};
@@ -600,7 +635,14 @@ export function selectMinedRows(study: FishQualityStudy): FishQualityStudy {
 }
 /** 参与运行的卖出方案；还没设前段门槛的组合方案不跑（否则只是重复登记 CDA 那套的买入）。 */
 export function qualityMonitorRunSamples(study: FishQualityStudy): QualitySample[] {
+  const seen=new Set<string>();
   return qualityRunSamples(study)
+    .filter(row=>{
+      if(study.monitorTimeBasis!=='screening' || !row.source.preEntryMonitor)return true;
+      const key=qualityEntryIdentity(row.source,row.enteredAt);
+      if(seen.has(key))return false;
+      seen.add(key);return true;
+    })
     .filter(row => !study.monitorTimeBasis || qualityMonitorEntryAt(row, study.monitorTimeBasis) != null)
     .map(row => qualityMonitoringSample(row, study.monitorTimeBasis));
 }
@@ -963,7 +1005,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         }
         const conditions:QualityIntrabarCondition[]=vetoes.filter(v=>v.kind==='indicator').map(v=>({...qualityMetricPlan(v.snapshot!,v.metric),...(v.activation?{activation:v.activation}:{}),...(v.mirrorStage?{mirrorStage:v.mirrorStage}:{}),rule:{direction:v.direction,threshold:v.threshold},cause:{id:v.id,label:holdingVetoName(v),kind:v.kind,direction:v.direction,threshold:v.threshold}}));
         if (combo && !afterStaticSell && !afterBoxSell) conditions.push({ ...qualityMetricPlan(combo.after.snapshot, combo.after.rule.metric), rule: { direction: combo.after.rule.direction, threshold: combo.after.rule.threshold }, stage: 'after' as const });
-        const replay = await findQualityIntrabarExit({ flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
+        const replay = await findQualityIntrabarExit({ revisedBoundaries:revisedBoundaries(group), flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
         openingBlock = replay.openingBlock; openingBoxBreak = replay.openingBoxBreak;
         trigger = replay.trigger; boxStopStates = replay.boxStopStates; boxStopStateAt = replay.boxStopStateAt; replayedPrices = replay.prices; mirrorFill = replay.mirrorFill; mirrorMissed = replay.mirrorMissed;
@@ -1033,10 +1075,10 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       }else{
         const buildAdditionCandidates=(condition:QualityAdditionRoundRule)=>{
         const candidates: AdditionCandidate[]=[];let unavailable:string|undefined;
-        const addCandidate=(snapshot:FishSnapshot,metric:string,direction:'<'|'>',threshold:number,label:string, constraints:string[] = [],preserveCaptureRange=false)=>{
+        const addCandidate=(snapshot:FishSnapshot,metric:string,direction:'<'|'>',threshold:number,label:string, constraints:string[] = [],preserveCaptureRange=false,inclusive=false)=>{
           const base=qualityMetricPlan(snapshot,metric);
           const plan=base.plan.background ? base.plan : compileFishProgram(base.plan.def,{...base.plan.settings,direction,constraints:constraints.filter(text=>text!==FISH_STATE_HOLD_TEXT).map((text,i)=>({id:'add-'+i,text,enabled:true}))});
-          candidates.push({...(preserveCaptureRange&&snapshot.range?{captureRange:snapshot.range}:{}),plan,scale:base.scale,metric,label,direction,threshold,featureId:snapshot.featureId,definitionKey:snapshot.definitionKey});
+          candidates.push({...(inclusive?{inclusive}:{}),...(preserveCaptureRange&&snapshot.range?{captureRange:snapshot.range}:{}),plan,scale:base.scale,metric,label,direction,threshold,featureId:snapshot.featureId,definitionKey:snapshot.definitionKey});
         };
         if(condition.source==='custom') {
           for(const f of qualityAdditionConditions(condition))addCandidate(f.snapshot,f.metric,f.direction,f.threshold,f.label);
@@ -1055,7 +1097,13 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
           const dp=activeDetectorPrerequisite(condition);
           if(dp){const all=Object.values(sample.readings ?? Object.fromEntries(qualityMembers(sample.source).map(f=>[qualityGroupId(f),f]))),pick=all.filter(f=>!dp.featureId||f.featureId===dp.featureId);
             if(!pick.length)unavailable=dp.featureId?`这条信号没有所选的探测算法，方向条件无法满足，不加仓`:'这条信号没有原探测算法，方向条件无法满足，不加仓';
-            for(const f of pick){const direction=f.direction??'>';addCandidate(f,'capture',direction,stricterAdditionThreshold(f.threshold,direction,dp.stricterPct),`${f.featureShort??f.featureName??'原探测算法'} 探测值`,f.constraints,true);}}
+            const inclusive=revisedBoundaries(group);
+            for(const f of pick){
+              const direction=f.direction??'>';
+              const threshold=inclusive && dp.stricterPct===0 ? f.threshold : stricterAdditionThreshold(f.threshold,direction,dp.stricterPct);
+              addCandidate(f,'capture',direction,threshold,`${f.featureShort??f.featureName??'原探测算法'} 探测值`,f.constraints,true,inclusive);
+            }
+          }
           if(candidates.length>timing)required=candidates.splice(timing);}
         return {candidates,required,...(unavailable?{unavailable}:{}),structure:condition.source==='structure'?condition.structure:undefined,impulsePosition:condition.impulsePosition,impulse1115Position:condition.impulse1115Position,classifiedImpulsePositions:condition.classifiedImpulsePositions,minGainPct:condition.minGainPct,entryBufferAtr:condition.entryBufferAtr,supportOffsetAtr:condition.supportOffsetAtr,entryDistanceAtr:condition.entryDistanceAtr,gainBasis:condition.gainBasis,entryVetoes:condition.entryVetoes,indicatorIncrease:condition.indicatorIncrease};};
         const {candidates,required,unavailable}=buildAdditionCandidates(config),roundRules=config.rounds?.map((r,i)=>({...buildAdditionCandidates(r),...(config.alternativeRounds?.[i]?{alternative:buildAdditionCandidates(config.alternativeRounds[i])}:{})}));

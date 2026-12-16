@@ -100,7 +100,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
         if (limited && cooldown) {
           setState({ ...current, retry: { anchorMs: anchorMs ?? result?.anchorMs ?? now, until: cooldown.until } });
         } else if (!anchorMs && result?.status === 'complete' && result.anchorMs && result.total && current.hours === fresh.hours && fresh.hours <= 5/60 &&
-          !result.counts.failed && !Object.values(result.venues ?? {}).some(v=>v.status !== 'complete')) {
+          !result.failedRequests && !result.counts.failed && !result.counts.gap && !result.counts.readings && !Object.values(result.venues ?? {}).some(v=>v.status !== 'complete')) {
           const periods = (built.settings.algorithms ?? []).map(a=>intervalMs(intervalOf(a.feature)));
           if (built.settings.downwardWick?.enabled) periods.push(300000);
           periods.push(...(result.exclusionPeriods ?? []));

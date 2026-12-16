@@ -38,6 +38,19 @@ export function fishCardPlans(cards: readonly FishCard[], defs: readonly DeepDig
   return { plans, pool, error: error || (!plans.length ? '请启用至少一个算法' : '') };
 }
 
+// An unselected card is an optional cache for later recombination. A window
+// too large for that cache must only reject the scan when the card is selected.
+export function availableCapturePlans(pool:FishProgram[], selected:FishProgram[], hours?:number, floors?:readonly FishTurnoverFloor[]) {
+  const keys=new Set(selected.map(fishSelectionKey));
+  const available=pool.filter(plan=>{
+    const reason=fishProgramForLookback(plan,hours,floors).unavailable;
+    if (reason && keys.has(fishSelectionKey(plan))) throw Error(reason);
+    return !reason;
+  });
+  if(!available.length) throw Error('没有可在本次覆盖时间内运行的算法');
+  return available;
+}
+
 /** 一次捕捞的完整设置；拼不出来时返回原因（与「开始捕捞」按钮的报错相同）。time 留空 = 现在。 */
 export function buildFishScanSettings(o: { flow?: CaptureFlowSettings; cards: readonly FishCard[]; defs: readonly DeepDigFeatureDef[]; combination: 'and' | 'or'; selection: FishScanSelection; time: string; lookbackHours?:number|null; turnoverFloors?: readonly FishTurnoverFloor[]; downwardWick?: FishDownwardWick }): { settings: FishScanSettings; error?: undefined } | { settings?: undefined; error: string } {
   try {
@@ -48,7 +61,7 @@ export function buildFishScanSettings(o: { flow?: CaptureFlowSettings; cards: re
     if (!o.selection.exchanges.length) throw new Error('请至少选择一家交易所');
     if (error && error !== '请启用至少一个算法') throw new Error(error);
     if (!pool.length) throw new Error('没有有效算法');
-    for(const plan of pool){const checked=fishProgramForLookback(plan,lookbackHours,turnoverFloors);if(checked.unavailable)throw new Error(checked.unavailable);}
-    return { settings: { ...parsed, ...captureFlowFields(o.flow), lookbackHours, feature: pool[0].def, algorithm: pool[0].settings, algorithms: pool.map(p => ({ feature: p.def, algorithm: p.settings })), retainMembers: true, displayAlgorithmKeys: plans.map(fishSelectionKey), combination: o.combination, exchanges: [...o.selection.exchanges], includeDuplicates: o.selection.includeDuplicates, includeUsStocks: o.selection.includeUsStocks ?? false, downwardWick: o.downwardWick ?? readFishDownwardWick(), turnoverFloors } };
+    const usable=availableCapturePlans(pool,plans,lookbackHours,turnoverFloors);
+    return { settings: { ...parsed, ...captureFlowFields(o.flow), lookbackHours, feature: usable[0].def, algorithm: usable[0].settings, algorithms: usable.map(p => ({ feature: p.def, algorithm: p.settings })), retainMembers: true, displayAlgorithmKeys: plans.map(fishSelectionKey), combination: o.combination, exchanges: [...o.selection.exchanges], includeDuplicates: o.selection.includeDuplicates, includeUsStocks: o.selection.includeUsStocks ?? false, downwardWick: o.downwardWick ?? readFishDownwardWick(), turnoverFloors } };
   } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
 }

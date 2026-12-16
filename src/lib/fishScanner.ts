@@ -66,6 +66,8 @@ export function parseFishSettings(time: string, value: string): FishScanSettings
 export type FishReading = FishSnapshot;
 export type FishOutcome = 'hit' | 'below' | 'unknown' | 'gap' | 'readings' | 'failed' | 'outside';
 export interface FishProgress {
+  /** Failed requests, including a missing OR member even when another member hit. */
+  failedRequests?: number;
   exclusionDetails?: { symbol: string; exchange: FishExchange; reason: string }[];
   exclusionPeriods?: number[];
   elapsedMs?: number;
@@ -127,7 +129,7 @@ function approvedSignal(signal:TradeSignal, decision?:CandidateAdmissions[string
 function admissionId(key:string, flow:CaptureFlowSettings|undefined, source?:TradeSignal) {
   return source && (flow || isTrendDBarSignal(source)) ? key+'@'+source.timeMs : key;
 }
-export interface FishCombinationRound { flow?: CaptureFlowSettings; admissions?: CandidateAdmissions; exclusionKey?: string; lookbackHours?:number; plans: FishProgram[]; results: Map<string, Map<number, FishMemberResult>>; anchorMs: number; complete: boolean; memberHits: number[] }
+export interface FishCombinationRound { checkHoldings?: boolean; flow?: CaptureFlowSettings; admissions?: CandidateAdmissions; exclusionKey?: string; lookbackHours?:number; plans: FishProgram[]; results: Map<string, Map<number, FishMemberResult>>; anchorMs: number; complete: boolean; memberHits: number[] }
 /** Definition changes must not reuse readings from an older formula. */
 export const fishSelectionKey = (p: FishProgram): string => JSON.stringify([p.algorithmKey,definitionKey(p.def),p.scale,p.unit]);
 export function selectFishRound(round: FishCombinationRound, keys: readonly string[]): FishCombinationRound | null {
@@ -190,6 +192,10 @@ function saveMemberSummary(plan:FishProgram,rows:FishRoundRow[],anchorMs:number,
   saveFishRound(summarizeFishRound(rows,{algorithmKey,cutoffMs:Math.floor(anchorMs/step)*step,anchorMs,direction,threshold,range,scale,unit,partial}));
 }
 /** 按某种合并方式，把一轮的逐币结论合成鱼。并集里有算法没结论的币只在这一轮完整扫完时才合并。 */
+function combinedOutcome(rows:readonly (FishMemberResult|undefined)[],result:FishMemberResult) {
+  if (result.signal) return result.outcome;
+  return ['failed','gap','readings'].find(k=>rows.some(r=>r?.outcome===k)) ?? result.outcome;
+}
 export function combineFishRound(round: FishCombinationRound, mode: FishCombination) {
   const signals: TradeSignal[] = [], pending: TradeSignal[] = [], counts: Record<string, number> = {};
   const exclusions: NonNullable<FishProgress["exclusionDetails"]> = [];
@@ -215,7 +221,8 @@ export function combineFishRound(round: FishCombinationRound, mode: FishCombinat
       }
       continue;
     }
-    counts[r.outcome] = (counts[r.outcome] ?? 0) + 1;
+    const outcome=combinedOutcome(bounded,r);
+    counts[outcome] = (counts[outcome] ?? 0) + 1;
     if (r.outcome==='hit'&&r.signal) signals.push(approvedSignal(r.signal,decision));
   }
   return { signals, counts, pending, exclusions };
@@ -226,10 +233,11 @@ export function saveFishCombinationRound(round: FishCombinationRound, mode: Fish
   if(plans.length<2)return;
   const rows: FishRoundRow[] = [...results].map(([key, members]) => {
     const [exchange, market, symbol] = key.split('|');
-    const r = combineFishResults(plans.map((_, i) => members.get(i)), plans, mode);
+    const inputs=plans.map((_, i) => members.get(i));
+    const r = combineFishResults(inputs, plans, mode);
     const decision = round.admissions?.[admissionId(key,round.flow,r.signal)];
     if (r.signal && round.admissions && !admitted(decision)) return {symbol, exchange, market, reading:NaN, outcome:typeof decision === 'string' ? 'blocked' : 'readings'};
-    return { symbol, exchange, market: market === 'crypto' ? undefined : market, reading: NaN, outcome: mode === 'and' && members.size !== plans.length ? 'readings' : r.outcome };
+    return { symbol, exchange, market: market === 'crypto' ? undefined : market, reading: NaN, outcome: mode === 'and' && members.size !== plans.length ? 'readings' : combinedOutcome(inputs,r) };
   });
   const summary = summarizeFishRound(rows, { algorithmKey: fishCombinationKey(plans, mode), cutoffMs: Math.floor(anchorMs / plans[0].step) * plans[0].step, anchorMs, direction: '>', threshold: NaN, scale: 1, unit: '', partial: !round.complete });
   saveFishRound({ ...summary, combination: mode, cutoffs: plans.map(p => Math.floor(anchorMs / p.step) * p.step), members: plans.map((p, i) => ({ algorithmKey: p.algorithmKey, hits: round.memberHits[i] ?? 0 })) });
@@ -779,7 +787,7 @@ export class FishScanner {
       const adapters=sharedFishAdapters(market.adapters,plans,anchorMs,options.retainMembers?(exchange,p)=>!unavailableAt(p,exchange,anchorMs,clock.serverTime):undefined,options.downwardWick?.enabled?fishWickCount(options.downwardWick):0,!this.calculate);
       const publish=()=>{
         syncMode();
-        const base=states[0];if(!base)return;
+        const base=states[displayIndices[0]??0];if(!base)return;
         const previousExclusions = progress.exclusionDetails;
         Object.assign(progress,base,{anchorMs,rule:rules[mode],algorithmHits:displayIndices.map(i=>states[i]?.counts.hit??0),counts:{...base.counts,hit:emitted.size},status:'running'});
         // 各算法的币数可能不同（某家在某个算法里整家跳过）：扫完的算法按「已完成」计，进度才能走到头
@@ -864,11 +872,10 @@ export class FishScanner {
           const members=results.get(key)??new Map<number,FishMemberResult>();members.set(i,r);results.set(key,members);
           wicks.update(key,members);
           if (r.outcome === 'thin') turnoverRejections.record(key, r.turnover, algorithmRules[i]);
-          if(!orderedCrowd&&members.size===plans.length&&!decided.has(key)&&!options.signal.aborted){settle(key,members);publish();}
+          if(!orderedCrowd&&displayIndices.every(j=>members.has(j))&&!decided.has(key)&&!options.signal.aborted){settle(key,members);publish();}
         }}, shared, plan, inputs);
       }));
       syncMode();
-      const intersectionCounts={...initialFishProgress().counts};
       const pendingResults = orderedCrowd
         ? [...results].map(([key,members])=>({key,members,at:combined(members).signal?.timeMs ?? Infinity}))
           .sort((a,b)=>a.at-b.at).map(({key,members})=>[key,members] as const)
@@ -877,24 +884,37 @@ export class FishScanner {
         // 交集要每个算法都有结论（缺了就是那个算法这个币没取到数，不进交集）；
         // 并集里有算法没结论的币，只在正常扫完时按「缺的算没命中」合并——取消时它可能还没扫到，不下结论
         if(!decided.has(key)){
-          if(mode==='and'&&members.size!==plans.length)continue;
+          if(mode==='and'&&!displayIndices.every(j=>members.has(j)))continue;
           if(mode==='or'&&options.signal.aborted)continue;
           settle(key,members);
         }
-        const result=combineFishResults(displayIndices.map(i=>members.get(i)),displayPlans,mode);
-        if(result.outcome in intersectionCounts)intersectionCounts[result.outcome as FishOutcome]++;
       }
       while (checking.size) await Promise.all(checking.values());
       publish();
-      progress.blocked = (progress.blocked ?? 0) + exclusions.size;
-      progress.counts={...progress.counts,hit:emitted.size,readings:progress.counts.readings+failedChecks.size,unknown:intersectionCounts.unknown,outside:intersectionCounts.outside};
+      // Count each instrument once. A successful OR can still have a failed
+      // member, tracked independently for retry rather than as a second result.
+      const counts=initialFishProgress().counts;
+      let blocked=0, history=0;
+      for(const [key,members] of results){
+        const rows=displayIndices.map(i=>members.get(i));
+        if(!rows.some(Boolean)) continue;
+        if(emitted.has(key)){counts.hit++;continue;}
+        if(exclusions.has(key)){blocked++;continue;}
+        if(failedChecks.has(key)){counts.readings++;continue;}
+        const outcome=combinedOutcome(rows,combined(members));
+        if(outcome==='blocked')blocked++;
+        else if(outcome==='history')history++;
+        else if(outcome!=='hit' && outcome in counts)counts[outcome as FishOutcome]++;
+      }
+      progress.counts=counts; progress.blocked=blocked; progress.history=history;
+      progress.failedRequests = displayIndices.reduce((n,i)=>n+(states[i]?.counts.failed ?? 0),0) + failedChecks.size;
       if (failedChecks.size) progress.notice = [...failedChecks.values()][0];
       // 捕捞过程（多重算法）：组合摘要；逐币结论交给页面，切换交集 / 并集时直接重算
-      const round:FishCombinationRound={plans,results,flow:admission?.flow,anchorMs,complete:!options.signal.aborted&&!admissionError&&!states.some(p=>p.status!=='complete'),admissions,exclusionKey:admission?.key,memberHits:plans.map((_,i)=>states[i]?.counts.hit??0),lookbackHours:options.lookbackHours};
+      const round:FishCombinationRound={plans,results,flow:admission?.flow,anchorMs,complete:!options.signal.aborted&&!admissionError&&!displayIndices.some(i=>states[i].status!=='complete'),admissions,exclusionKey:admission?.key,memberHits:plans.map((_,i)=>states[i]?.counts.hit??0),lookbackHours:options.lookbackHours};
       if(!options.signal.aborted&&options.saveSummary!==false)saveFishCombinationRound(options.retainMembers?selectFishRound(round,options.displayAlgorithmKeys??plans.map(fishSelectionKey))!:round,mode);
       options.onRound?.(round);
-      progress.status=options.signal.aborted?'cancelled':admissionError||states.some(p=>p.status==='aborted')?'aborted':'complete';
-      progress.error=admissionError||states.map(p=>p.error).filter(Boolean).join('；')||undefined;
+      progress.status=options.signal.aborted?'cancelled':admissionError||displayIndices.some(i=>states[i].status==='aborted')?'aborted':'complete';
+      progress.error=admissionError||displayIndices.map(i=>states[i].error).filter(Boolean).join('；')||undefined;
     }catch(error){progress.status=options.signal.aborted?'cancelled':'aborted';progress.error=error instanceof Error?error.message:String(error);}
     finally{this.running=false;options.onProgress({...progress,counts:{...progress.counts}});}
     return progress;

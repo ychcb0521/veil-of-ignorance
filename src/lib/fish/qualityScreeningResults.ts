@@ -1,5 +1,5 @@
 import {entryProcessText} from './preEntryExclusionProcess';
-import {qualityEntryIdentity,type FishQualityStudy} from './quality';
+import {qualitySourceIdentity,qualityEntryIdentity,type FishQualityStudy} from './quality';
 import {preEntrySignal,type PreEntryLibrary,type PreEntryRecord,type PreEntryRound} from './preEntryMonitor';
 import {qualityTableMembers,qualityTableRange,type QualityTableRow} from './qualityTableRows';
 import {formatUTC8} from '@/lib/timeFormat';
@@ -29,14 +29,15 @@ export function qualityScreeningResults(study:Pick<FishQualityStudy,'screeningRe
 }
 export function screeningResultIndex(results:readonly QualityScreeningResult[]){
  const index=new Map<string,QualityScreeningResult[]>();
- for(const result of results){const r=result.record,keys=new Set([qualityEntryIdentity(r.sample.source,r.sample.enteredAt)]),signal=preEntrySignal(r);if(signal){keys.add(qualityEntryIdentity(signal,signal.timeMs));keys.add(qualityEntryIdentity(r.sample.source,signal.timeMs));}
+ for(const result of results){const r=result.record,keys=new Set([qualityEntryIdentity(r.sample.source,r.sample.enteredAt)]),signal=preEntrySignal(r);if(signal){keys.add(qualitySourceIdentity(signal,signal.timeMs));keys.add(qualityEntryIdentity(signal,signal.timeMs));keys.add(qualityEntryIdentity(r.sample.source,signal.timeMs));}
   for(const key of keys){const entries=index.get(key)??[];entries.push(result);index.set(key,entries);}
  }
  return index;
 }
 export function screeningRowResults(row:QualityTableRow,index:ReturnType<typeof screeningResultIndex>,roundId?:string,workingRoundId?:string):QualityScreeningResult[]{
  const entries=new Map<string,QualityScreeningResult>();
- for(const member of qualityTableMembers(row)){const entry=qualityEntryIdentity(member.source,member.enteredAt),matches=index.get(entry)??[];
+ for(const member of qualityTableMembers(row)){const entry=qualitySourceIdentity(member.source,member.enteredAt);
+ const matches=index.get(entry)??index.get(qualityEntryIdentity(member.source,member.enteredAt))??[];
  const scope=workingRoundId&&matches.some(r=>r.round.id===workingRoundId)?workingRoundId:roundId??member.source.preEntryMonitor?.roundId;
  for(const result of matches){
   if(scope&&result.round.id!==scope)continue;

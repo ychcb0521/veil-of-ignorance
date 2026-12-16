@@ -1,4 +1,4 @@
-import { qualityDisplayRows, qualityEntryIdentity, type FishQualityStudy } from './quality';
+import { comparisonIdentity, qualityDisplayRows, qualityEntryIdentity, type FishQualityStudy } from './quality';
 import { qualityOrigins } from './qualitySources';
 import { libraryRoundRecordIds } from './libraryRounds';
 import { preserveQualityFilterLibrary, type QualityFilterLibrary } from './qualityFilterLibrary';
@@ -7,11 +7,12 @@ import { preserveQualityMonitorLibrary, qualityMonitorRoundRecordIds, type Quali
 /** Resolve the selected detector rows back to their independent underlying samples. */
 export function pickQualityWorkspaceRows(study: FishQualityStudy, ids: readonly string[], remove = false): FishQualityStudy['samples'] {
   const selected = new Set(ids);
+  const identify=comparisonIdentity(study);
   const rows = new Map<string, Set<string | undefined>>();
   const entries = new Set<string>();
   const counts = new Map<string,number>();
   for (const row of qualityDisplayRows(study)) {
-    const key = qualityEntryIdentity(row.source, row.enteredAt);
+    const key = identify(row.source, row.enteredAt);
     counts.set(key,(counts.get(key)??0)+1);
     if (!selected.has(row.id) && !selected.has(row.signalId!)) continue;
     if (selected.has(row.signalId!)) entries.add(key);
@@ -20,7 +21,7 @@ export function pickQualityWorkspaceRows(study: FishQualityStudy, ids: readonly 
     rows.set(key,groups);
   }
   return study.samples.flatMap(sample => {
-    const key = qualityEntryIdentity(sample.source,sample.enteredAt);
+    const key = identify(sample.source,sample.enteredAt);
     const selectedGroups = rows.get(key);
     if (!selectedGroups) return remove ? [sample] : [];
     if (entries.has(key) || selectedGroups.size === counts.get(key)) return remove ? [] : [sample];
@@ -52,7 +53,24 @@ export function importQualityWorkspaceRows(study: FishQualityStudy, snapshot: Fi
   const selected = new Set(study.selectedRowIds);
   const next = {...study,samples:[...samples.values()],groups:[...study.groups,...structuredClone(snapshot.groups.filter(group => pickedGroups.has(group.id) && !activeGroups.has(group.id)))]};
   const affected = next.samples.filter(row => pickedEntries.has(qualityEntryIdentity(row.source,row.enteredAt)));
-  for (const row of qualityDisplayRows({samples:affected})) selected.add(row.id);
+  const identify=comparisonIdentity(next);
+  const incoming=new Set(picked.map(row=>identify(row.source,row.enteredAt)));
+  // A previously unique admission may split on the second import. Rebind
+  // just the selected detector rows, never an unselected sibling.
+  if (identify!==qualityEntryIdentity) {
+    const prior=study.samples.filter(row=>pickedEntries.has(qualityEntryIdentity(row.source,row.enteredAt)));
+    const previousRows=qualityDisplayRows({samples:prior});
+    const currentIds=new Map(qualityDisplayRows({samples:affected}).map(row=>[JSON.stringify([identify(row.source,row.enteredAt),row.detectorId]),row]));
+    for (const row of previousRows) {
+      const current=currentIds.get(JSON.stringify([identify(row.source,row.enteredAt),row.detectorId]));
+      if (!current) continue;
+      if (selected.delete(row.id)) selected.add(current.id);
+      if (selected.delete(row.signalId!)) selected.add(current.signalId!);
+    }
+  }
+  for (const row of qualityDisplayRows({samples:affected})) {
+    if(incoming.has(identify(row.source,row.enteredAt)))selected.add(row.id);
+  }
   return {...next,selectedRowIds:[...selected]};
 }
 

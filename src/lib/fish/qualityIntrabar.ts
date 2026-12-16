@@ -69,6 +69,7 @@ export interface QualityIntrabarCondition {
   closeOnly?: boolean;
 }
 export async function findQualityIntrabarExit(o: {
+  revisedBoundaries?: boolean;
   flowExitAt?:(at:number)=>Promise<QualityTrigger|undefined>;
   matchMode?: 'all';
   /** Opt-in entry v3 only. Holding and earlier entry engines keep their original behavior. */
@@ -207,7 +208,10 @@ export async function findQualityIntrabarExit(o: {
       const value=minuteDropReading(dropMinutes,minuteDropWindow(v.kind),phaseEntry,at);
       if(!value)continue;
       const {reading,start}=value;
-      if(!markOnly(v)&&at>=checkFrom&&(reading>=v.threshold||Math.abs(reading-v.threshold)<=Number.EPSILON*32*Math.max(1,reading,v.threshold)))return {at,reading,barOpenTime:start,previous:dropPrevious.get(v.id),cause:phaseCause(v)};
+      // Subtraction error scales with the original prices, not the small percentage.
+      const tolerance = o.revisedBoundaries!==false && reading>0
+        ? Number.EPSILON*4*100 : Number.EPSILON*32*Math.max(1,reading,v.threshold);
+      if(!markOnly(v)&&at>=checkFrom&&(reading>=v.threshold||Math.abs(reading-v.threshold)<=tolerance))return {at,reading,barOpenTime:start,previous:dropPrevious.get(v.id),cause:phaseCause(v)};
       dropPrevious.set(v.id,{at,reading});
     }
   };
@@ -350,7 +354,7 @@ export async function findQualityIntrabarExit(o: {
       }
     }
     if(observed<target && Math.abs(observed-target)>target*1e-12)return;
-    const atOpen=minute.open>=target,price=atOpen?minute.open:target;
+    const atOpen=minute.open>=target || (o.revisedBoundaries!==false && Math.abs(minute.open-target)<=target*1e-12),price=atOpen?minute.open:target;
     mirrorFill={at:minute.openTime,price,fraction:o.mirror.sellPct/100,gainPct,atOpen};
     mirrorMissed=undefined;
     if(enabled.some(v=>v.mirrorStage?.stage==='before'))boxReader.deactivateBefore(postMirrorProtectionAt(mirrorFill)!);

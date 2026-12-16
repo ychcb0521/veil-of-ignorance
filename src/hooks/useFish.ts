@@ -203,6 +203,14 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const duringScanReceipt=useRef<(s:TradeSignal)=>void>();
   // Live observations never mix with historical scans or another account.
   const skippedHoldings = useRef(new Map<string, number>());
+  const checkHolding = (owner:string) => async (symbol:string, closeMs:number) => {
+    const key = owner + '|' + symbol;
+    if (skippedHoldings.current.get(key) === closeMs) return true;
+    const { trendDSymbolHeld } = await import('@/lib/fish/instantAdmission');
+    if (!await trendDSymbolHeld(owner, symbol)) return false;
+    skippedHoldings.current.set(key, closeMs);
+    return true;
+  };
   const liveHistory = useRef<{owner:string; book:CandidateHistory}>();
   const roundHistory = useRef<CandidateHistory>();
   const miningHistory = useRef<{key:string; book:CandidateHistory}>();
@@ -263,14 +271,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       return await sharedScanner().scan({ ...settings, candidateHistory:roundHistory.current,
         // A historical replay must never read today's positions. A sale during
         // a skipped bar only makes the symbol eligible at the next close.
-        heldSymbol: owner && settings.anchorMs == null ? async (symbol, closeMs) => {
-          const key = owner + '|' + symbol;
-          if (skippedHoldings.current.get(key) === closeMs) return true;
-          const { trendDSymbolHeld } = await import('@/lib/fish/instantAdmission');
-          if (!await trendDSymbolHeld(owner, symbol)) return false;
-          skippedHoldings.current.set(key, closeMs);
-          return true;
-        } : undefined,
+        heldSymbol: owner && settings.anchorMs == null ? checkHolding(owner) : undefined,
         loadExclusions: async () => {
           if (owner) await waitForCapturePreference(owner,mine.signal,signal => ensureCaptureExclusionsReady(owner,signal),showWaiting);
           return readCaptureExclusions(getUserPrefix(owner ?? null));
@@ -302,7 +303,11 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         onSignal: signal => {
           if (valid() && !mine.signal.aborted && accountCaptureAllows(owner, signal) && fishSignalInRoundWindow(signal, captureWindow.current ?? undefined)) {
             const detectedAt = liveCapture && settings.anchorMs == null ? delayedHitTimes.get((signal.exchange ?? 'binance') + ':' + signal.symbol) ?? Date.now() : undefined;
-            const prior=priorBySignal.get(signalDedupKey(signal)) ?? [];
+            const existing=priorBySignal.get(signalDedupKey(signal)) ?? [];
+            // Mining never dispatches a real-time catch. Genuine seat receipts still count.
+            const prior=detectedAt!==undefined && isTrendDBarSignal(signal)
+              ? existing.filter(s=>!s.mined || s.instantCapture || s.fishLiveCaughtAt || s.seatFull?.length)
+              : existing;
             const fresh = nextSeatCapture(prior,signal);
             if (!fresh && settings.anchorMs == null && isTrendDBarSignal(signal)) return;
             const baseKey=signalDedupKey(signal);
@@ -330,7 +335,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
             commit(next);
           }
         },
-        onRound: round => { if (valid()) {roundRef.current = { data: round, mode: combinationRef.current,keys:settings.retainMembers?['pending']:round.plans.map(fishSelectionKey) };setHasRound(true);setRoundPlans(round.plans);} },
+        onRound: round => { if (valid()) {roundRef.current = { data: {...round,checkHoldings:settings.anchorMs==null}, mode: combinationRef.current,keys:settings.retainMembers?['pending']:round.plans.map(fishSelectionKey) };setHasRound(true);setRoundPlans(round.plans);} },
       });
     } catch (error) {
       if (valid()) {
@@ -452,6 +457,8 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       if (result.status === 'aborted' || venues.some(v => v.status === 'aborted')) {
         throw new Error(result.error || venues.map(v => v.error).filter(Boolean).join('；') || '这一档没扫完');
       }
+      const failures = result.failedRequests ?? result.counts.failed;
+      if (failures) throw Error(`本档 ${failures} 项取数失败，保留进度并重试`);
       if (miningCheckpoint.current === checkpoint) miningCheckpoint.current = null;
       return found.filter(source => owner === ownerRef.current && accountCaptureAllows(owner, source));
     };
@@ -497,6 +504,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const owner = ownerRef.current;
     await sharedScanner().confirmRoundCandidates(round,pending,{
       candidateHistory:roundHistory.current,
+      heldSymbol:owner && round.checkHoldings ? checkHolding(owner) : undefined,
       allowHit:(source,cancel)=>allowCaptureHit(owner,source,cancel),
       loadExclusions:async()=>{
         if (owner) await waitForCapturePreference(owner,signal,cancel=>ensureCaptureExclusionsReady(owner,cancel));
@@ -511,7 +519,13 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const applySelection = useCallback((signals: TradeSignal[], completed?: NonNullable<typeof roundRef.current>) => {
     let list = signalsRef.current.map(s => undoRoundCatch(s, writesRef.current));
     const writes = emptyWrites(), combined = signals.filter(s => accountCaptureAllows(ownerRef.current, s));
+    // Retained members are recombined even after a normal scan. Do not
+    // resurrect an already delivered bar archived by the preceding round.
+    const delivered = completed?.data.checkHoldings
+      ? new Set(list.filter(s=>s.fishArchive && (s.fishLiveCaughtAt || s.instantCapture)).map(s=>signalDedupKey(s)))
+      : undefined;
     for (const raw of combined) {
+      if (delivered?.has(signalDedupKey(raw)) && isTrendDBarSignal(raw)) continue;
       const edit = edits.current.get(fishDedupKey(raw));
       if (edit?.deleted) continue;
       const signal = completed && edit?.signal ? {...raw,quality:edit.signal.quality} : raw;
@@ -555,7 +569,8 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     selected.plans.forEach((p,j)=>{if(!round.data.plans.includes(p))saveFishMemberRound(selected,j);});
     const rule = selected.plans.map(p => fishRuleText(p.def, p.settings.direction, p.settings.threshold, p.texts.length, p.settings.statistic,p.settings.range)).join(mode === 'or' ? ' 或 ' : ' 且 ');
     const previous=progressRef.current;
-    if(previous){const next={...previous,...(selected.admissions ? {exclusionDetails:exclusions} : {}),anchorMs:selected.anchorMs,lookbackHours:selected.lookbackHours,rule,algorithmHits:selected.memberHits,cutoffMs:selected.plans[0]?Math.floor(selected.anchorMs/selected.plans[0].step)*selected.plans[0].step:previous.cutoffMs,counts:{...previous.counts,hit,unknown:counts.unknown??0,outside:counts.outside??0}};progressRef.current=next;setProgress(next);}
+    if(previous){const next={...previous,...(selected.admissions ? {exclusionDetails:exclusions} : {}),anchorMs:selected.anchorMs,lookbackHours:selected.lookbackHours,rule,algorithmHits:selected.memberHits,cutoffMs:selected.plans[0]?Math.floor(selected.anchorMs/selected.plans[0].step)*selected.plans[0].step:previous.cutoffMs,blocked:counts.blocked??0,history:counts.history??0,
+      counts:{...initialFishProgress().counts,hit,below:counts.below??0,failed:counts.failed??0,gap:counts.gap??0,readings:counts.readings??0,unknown:counts.unknown??0,outside:counts.outside??0}};progressRef.current=next;setProgress(next);}
     persist();return true;
   }, [persist,applySelection,confirmCandidates]);
   recombineRef.current=recombine;

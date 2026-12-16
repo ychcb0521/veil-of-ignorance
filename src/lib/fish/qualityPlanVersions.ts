@@ -1,3 +1,4 @@
+import { BOUNDARY_VERSION, hasBoundaryRules, revisedBoundaries } from './qualityBoundaries';
 import {flowExitIdentity} from './qualityFlow';
 import {FLOW_VERSION} from './turingFlow';
 import { readBackgroundConfig } from './backgroundRegistry';
@@ -105,6 +106,10 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   // 【用户要求】2026-11-03 旧引擎方案：整套交给冻结的 10-31 引擎，版本＝引擎＋全部参数指纹
   if (isLegacyQualityPlan(plan)) return legacyPlanVersions(plan);
   const out: PlanVersionEntry[] = [...initialization];
+  if (hasBoundaryRules(plan) && revisedBoundaries(plan)) out.push({
+    key:'holding-boundaries',part:'持仓监测',name:'阈值边界',version:BOUNDARY_VERSION,
+    summary:'短时跌幅含等号，镜像开盘触价与成交使用相同精度，加仓方向条件包含等号和零增幅。'
+  });
   if (plan.nativeStopVersion) {
     if (!NATIVE_STOP_VERSIONS.includes(plan.nativeStopVersion)) throw Error('交易所止损口径版本无法识别');
     out.push({key:'native-stop',part:'币安实盘',name:nativeStopVersionLabel(plan.nativeStopVersion),version:plan.nativeStopVersion,summary:nativeStopVersionSummary(plan.nativeStopVersion)});
@@ -370,7 +375,12 @@ export function withFrozenStructures(plan: QualityGroup): QualityGroup {
 }
 const body = (plan: QualityGroup) => { const { frozenVersions: _, ...rest } = withFrozenStructures(plan); return rest as QualityGroup; };
 /** 按当前代码给方案冻结一份版本清单。 */
-export const freezeQualityPlan = (plan: QualityGroup): QualityGroup => { const b = body(plan); return { ...b, frozenVersions: qualityPlanVersions(b) }; };
+export const freezeQualityPlan = (plan: QualityGroup): QualityGroup => {
+  const b = body(plan);
+  if (!revisedBoundaries(plan) && hasBoundaryRules(plan) && !planVersionChanges(plan).length)
+    return { ...b, frozenVersions: plan.frozenVersions };
+  return { ...b, frozenVersions: qualityPlanVersions(b) };
+};
 /**
  * 保存方案时：内容（除版本清单外）与已存的一样 → 沿用已存的清单（代码后来变了也照样能查出来）；
  * 新方案或改过 → 按保存这一刻的代码重新冻结（用户保存＝认可当前版本）。
@@ -381,6 +391,7 @@ export function freezeSavedPlans(previous: readonly QualityGroup[] | undefined, 
     const b = body(p), prev = prior.get(p.id);
     // 旧引擎方案只读：始终沿用已冻结的清单（来自模板或上次保存），参数若被改动，运行时按版本不符拦下，不因「保存」而认可
     if (isLegacyQualityPlan(p)) return { ...b, frozenVersions: prev?.frozenVersions ?? p.frozenVersions ?? qualityPlanVersions(b) };
+    if (!prev && p.frozenVersions && !revisedBoundaries(p) && hasBoundaryRules(p)) return freezeQualityPlan(p);
     if (prev?.frozenVersions && JSON.stringify(body(prev)) === JSON.stringify(b)) return { ...b, frozenVersions: prev.frozenVersions };
     return { ...b, frozenVersions: qualityPlanVersions(b) };
   });
@@ -389,7 +400,7 @@ export function freezeSavedPlans(previous: readonly QualityGroup[] | undefined, 
 export function planVersionChanges(plan: QualityGroup): PlanVersionChange[] {
   if (!plan.frozenVersions) return [];
   const current = body(plan);
-  return comparePlanVersions(plan.frozenVersions, qualityPlanVersions(current)).filter(change => {
+  return comparePlanVersions(plan.frozenVersions, qualityPlanVersions({...current,frozenVersions:plan.frozenVersions})).filter(change => {
     const path = change.key.split(':'), key = path.pop();
     if (!key || !['hard-stop-params','lower-wick-veto','veto-history','addition-support-quality','pre-entry-conditions'].includes(key) || !change.from || !change.to) return true;
     let branch = current;
