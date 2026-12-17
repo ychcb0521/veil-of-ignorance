@@ -2,7 +2,7 @@ import { loadRazorBook } from '@/lib/fish/captureRazors';
 import { FishRazorPlans, useRazorEditor, RazorBinding, InactiveRazorBindings, parseRazors, type RazorDraft } from './FishRazorPlans';
 import { parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
-import { persistFishAccountPreference, useFishAccountSettings } from '@/hooks/useFishAccountSettings';
+import { useFishAccountSettings } from '@/hooks/useFishAccountSettings';
 import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettings, readSubmittedFishAccountProfile, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { stableEntryJson } from '@/lib/fish/preEntryThreeStage';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
@@ -47,7 +47,6 @@ import { availableCapturePlans, buildFishScanSettings, compileFishPreference } f
 import { FishWickDetails } from '@/components/FishWickDetails';
 import { FishTurnoverSettingsFields } from './FishTurnoverSettings';
 import { FishWickSettings, wickDraftFrom, parseWickDraft, type WickDraft } from '@/components/FishWickSettings';
-import { FishCaptureOpenSettings } from '@/components/FishCaptureSettings';
 import { FishCaptureBlacklist, type BlacklistEditor } from './FishCaptureBlacklist';
 import { CaptureFlowFields, CapturePreEntryChecks } from './CaptureFlowFields';
 import { A45_FULL_VERSION, A45_VERSION, A45_X3_VERSION, captureFlowFields, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
@@ -290,7 +289,6 @@ export function FishPanel(p: FishPanelProps) {
     ? `${wickDraft.duration} ${wickDraft.unit === 'hour' ? '小时' : '分钟'} · ${wickDraft.multiple} × ATR` : '待填写';
   const exclusionRows = draftExclusions ?? exclusionState.defaults;
   const blacklistEditor = useRef<BlacklistEditor>(null);
-  const [opening, setOpening] = useState<{owner:string; value:boolean}>();
   const [saveError, setSaveError] = useState('');
   const prepareAccountSave = (profile: FishAccountSettings) => {
     const acknowledge = rememberFishAlgorithmSubmission(owner, profile);
@@ -358,7 +356,6 @@ export function FishPanel(p: FishPanelProps) {
           rememberSubmittedExclusions(owner, exclusions);
           writes.push(saveCaptureExclusions(userId, exclusions));
         }
-        if (opening?.owner === owner && userId) writes.push(persistFishAccountPreference(userId, FISH_CAPTURE_OPEN_KEY, opening.value));
         if (saveProfile) writes.push(saveProfile());
         const results = await Promise.allSettled(writes);
         const failure = results.find(result => result.status === 'rejected');
@@ -375,10 +372,6 @@ export function FishPanel(p: FishPanelProps) {
         const key = owner + FISH_ACCOUNT_SETTINGS_KEY;
         if (!writePersistedStateRaw(key, JSON.stringify(profile))) throw new Error('本机未能保存捕捞参数');
         notifyPersistedStateHydrated(key);
-      }
-      if (opening?.owner === owner) {
-        if (!userId && !writePersistedStateRaw(openDefaultKey, String(opening.value))) throw Error('本机未能保存默认展开设置');
-        setOpening(undefined);
       }
       if (exclusions) rememberSubmittedExclusions(owner);
       setEdited(current => current === edited ? {scope:draftScope, fields:{}} : current);
@@ -730,9 +723,6 @@ export function FishPanel(p: FishPanelProps) {
               </div>
             </fieldset>}
           </div>
-          <FishCaptureSettingsSection title="默认展开">
-            <div className="pt-2"><FishCaptureOpenSettings value={opening?.owner === owner ? opening.value : readCatchingDefault()} onChange={value => setOpening({owner,value})}/></div>
-          </FishCaptureSettingsSection>
           {p.notify && <FishCaptureSettingsSection title="邮件提醒">
             <div className="pt-2"><FishNotifySettings notify={p.notify} algorithms={emailAlgorithms}/></div>
           </FishCaptureSettingsSection>}

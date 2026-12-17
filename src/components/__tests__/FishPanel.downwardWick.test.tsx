@@ -235,10 +235,8 @@ it('has one settings save and validates all edited sections before applying any 
   const settings = await openSettings();
   fireEvent.click(settings.getByText('币种黑名单'));
   fireEvent.click(settings.getByText('其他', {selector:'summary'}));
-  fireEvent.click(settings.getByText('默认展开'));
-  const opening = settings.getByLabelText('进入「渔」时默认展开捕捞') as HTMLInputElement;
-  const expanded = !opening.checked;
-  fireEvent.click(opening);
+  expect(settings.queryByText('默认展开')).not.toBeInTheDocument();
+  expect(settings.queryByLabelText('进入「渔」时默认展开捕捞')).not.toBeInTheDocument();
   const wick = settings.getByText('向下插针', {selector:'summary'});
   const turnover = settings.getByText('成交额门槛', {selector:'summary'});
   expect(turnover).toHaveTextContent('1h 100 万 · 12h 800 万 · 24h 1000 万');
@@ -277,8 +275,7 @@ it('has one settings save and validates all edited sections before applying any 
   const restored = await openSettings();
   fireEvent.click(restored.getByText('币种黑名单'));
   fireEvent.click(restored.getByText('其他', {selector:'summary'}));
-  fireEvent.click(restored.getByText('默认展开'));
-  expect((restored.getByLabelText('进入「渔」时默认展开捕捞') as HTMLInputElement).checked).toBe(expanded);
+  expect(restored.queryByText('默认展开')).not.toBeInTheDocument();
   expect(restored.getByLabelText('黑名单币种')).toHaveValue('ETH');
   expect(restored.getByLabelText('1 小时成交额（USDT）')).toHaveValue(2400000);
   expect(restored.getByLabelText('插针幅度（ATR 倍数）')).toHaveValue(4.5);
