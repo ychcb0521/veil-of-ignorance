@@ -132,10 +132,9 @@ export function qualityPlanTemplateSummaryParts(plan: QualityGroup): {label: str
   if (plan.staticFilter || plan.preEntryThreeStage || plan.preEntryConditions || plan.router) return;
   const sell = plan.combo && plan.rule ? `${qualityExitAlgorithmLabel(plan.rule,plan.combo.beforeLabel)} ${qualityExitThresholdText(plan.rule)} → 涨 ${plan.combo.switchPct}% 后 ${qualityExitAlgorithmLabel(plan.combo.after.rule,plan.combo.after.label)} ${qualityExitThresholdText(plan.combo.after.rule)}`
     : plan.rule ? `${qualityExitAlgorithmLabel(plan.rule,plan.snapshot.featureShort ?? plan.label)} ${qualityExitThresholdText(plan.rule)}` : '无普通卖出门槛';
-  const firstVetoes = (plan.firstEntryVetoes ?? []).filter(v => v.enabled).length;
   const stages = plan.vetoStages?.length ?? 0;
   return [
-    ...(plan.positionManagement ? [{label: '首仓', value: `名义 ${Number(plan.positionManagement.notional.toFixed(2))} USDT · ${plan.positionManagement.leverage} 倍${firstVetoes ? ` · 拒绝开仓 ${firstVetoes} 项` : ''}`}] : []),
+    ...(plan.positionManagement ? [{label: '首仓', value: `名义 ${Number(plan.positionManagement.notional.toFixed(2))} USDT · ${plan.positionManagement.leverage} 倍`}] : []),
     {label: '卖出', value: [sell,...flowExitSummary(plan)].join(' · ')},
     {label: '镜像', value: plan.mirrorTakeProfit?.enabled ? `涨 ${plan.mirrorTakeProfit.gainPct}% 卖 ${plan.mirrorTakeProfit.sellPct}%` : '关'},
     {label: '加仓', value: plan.addition?.enabled ? `最多 ${plan.addition.maxRounds ?? (plan.addition.repeat === false ? 1 : '多')} 次${stages ? ` · 一票条件切换 ${stages} 段` : ''}` : '关'},

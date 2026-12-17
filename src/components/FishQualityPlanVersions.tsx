@@ -11,6 +11,8 @@ export function PlanVersionList({ plan,draft=false }: { plan: QualityGroup;draft
   let entries:readonly PlanVersionEntry[]=plan.frozenVersions??[],changes:PlanVersionChange[]=[],draftError='';
   try{entries=plan.frozenVersions??qualityPlanVersions(plan);changes=planVersionChanges(plan);}
   catch(error){if(!draft)throw error;draftError=error instanceof Error?error.message:'参数尚未填写完整';}
+  // Only the read-only historical record retains the original opening gate.
+  entries = entries.filter(entry => entry.key.split(':').at(-1) !== 'first-entry-veto');
   const changed = new Set(changes.map(c => c.key));
   return <div className="space-y-1.5 text-[11px]" data-testid="plan-version-list">
     {draftError?<p role="status" className="rounded bg-muted/50 px-2 py-1 text-[10.5px] text-muted-foreground" data-testid="plan-version-draft-pending">参数尚未填写完整：{draftError}。完成输入后再保存；已保存版本保持不变。</p>:changes.length > 0

@@ -59,6 +59,7 @@ export const QUALITY_MINUTE = 60_000;
 export type QualityEntryMode = 'capture' | 'signal';
 export interface QualityExitRule { metric: string; direction: '<' | '>' | '>='; threshold: number; version?: typeof import('./qualityStaticDrawdownSell').STATIC_DRAWDOWN_SELL_VERSION | typeof import('./qualityStaticDrawdownSell').TIMED_STATIC_DRAWDOWN_VERSION | typeof DBL5_SELL_VERSION | typeof import("./qualityDbl5Sell").DBL5_SELL_OR_VERSION; boxSell?: import('./qualityBoxStop').BoxStopRule; bandThresholds?: number[]; mirrorScopeVersion?: typeof import('./qualityStaticDrawdownSell').PRE_MIRROR_STATIC_SELL_VERSION }
 export interface QualityGroup {
+  /** Historical snapshot only. Never bind a saved rule to a current opening. */
   firstEntryVetoes?: import('./qualityAdditionVeto').QualityAdditionEntryVeto[];
   impulse1115Classification?:HoldingImpulse1115Rule;
   preEntryThreeStage?: import('./preEntryThreeStage').PreEntryThreeStage;
@@ -512,9 +513,19 @@ export function importQualityLibrary(study: FishQualityStudy, signals: readonly 
   }
   return added.length ? { ...study, samples: [...study.samples, ...added] } : study;
 }
-export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: number, timeBasis?: QualityMonitorTimeBasis) => {
+export const HOLDING_DIRECT_ENTRY_V2 = 'holding-direct-entry-v2';
+export const HISTORICAL_FIRST_ENTRY_V1 = 'holding-first-entry-veto-v1';
+type HoldingEntryVersion = typeof HOLDING_DIRECT_ENTRY_V2 | typeof HISTORICAL_FIRST_ENTRY_V1;
+export const hasArchivedEntryRules = (g: QualityGroup): boolean =>
+  !!g.firstEntryVetoes?.length || !!g.router && (hasArchivedEntryRules(g.router.structure) || hasArchivedEntryRules(g.router.attack));
+
+export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: number, timeBasis?: QualityMonitorTimeBasis,
+  entryVersion: HoldingEntryVersion = HOLDING_DIRECT_ENTRY_V2) => {
   const identity: unknown[] = [s.signalId ?? s.id, qualityMonitorEntryAt(s, timeBasis), g.id, g.rule ?? null, hours, g.snapshot.definitionKey, g.snapshot.statistic, g.snapshot.interval, g.snapshot.scale, g.snapshot.H];
-  if (g.firstEntryVetoes?.length) identity.push(['holding-first-entry-veto-v1',stableEntryJson(g.firstEntryVetoes)]);
+  if (g.firstEntryVetoes?.length) identity.push([HISTORICAL_FIRST_ENTRY_V1,stableEntryJson(g.firstEntryVetoes)]);
+  // Separate new runs from completed v1 rejections, including rules saved on a router branch.
+  // Actual exchange fills already bypassed the legacy gate. Their checkpoint keys must not change.
+  if (entryVersion === HOLDING_DIRECT_ENTRY_V2 && !s.binanceEntry && hasArchivedEntryRules(g)) identity.push(entryVersion);
   if (hasBoundaryRules(g) && revisedBoundaries(g)) identity.push(BOUNDARY_VERSION);
   if (s.binanceEntry) identity.push(s.binanceEntry);
   if (g.initialization) identity.push(g.initialization);
@@ -763,8 +774,20 @@ const pricePlan = () => compileFishProgram({ id: 'quality-price', short: '价格
 const abort = (signal: AbortSignal) => { if (signal.aborted) throw new DOMException('已取消', 'AbortError'); };
 /** Observe the saved timing policy causally; only the execution minute open contributes to a fill. */
 /** Replay each selected seller only until the next actual addition boundary. */
-export async function evaluateQualitySample(sample:QualitySample,group:QualityGroup,observeHours:number,now:number,load:FishReconstructionLoader,signal:AbortSignal,previous?:QualityResult, initialNotional=qualityPositionSize(group).notional,liveAt?:number,continueAfterMirrorMarker=false):Promise<QualityResult>{
- let result=await evaluateQualitySampleCore(sample,group,observeHours,now,load,signal,previous,initialNotional,liveAt,continueAfterMirrorMarker);
+export async function evaluateQualitySample(sample:QualitySample,group:QualityGroup,observeHours:number,now:number,load:FishReconstructionLoader,signal:AbortSignal,previous?:QualityResult, initialNotional=qualityPositionSize(group).notional,liveAt?:number,continueAfterMirrorMarker=false,
+ entryVersion: HoldingEntryVersion = HOLDING_DIRECT_ENTRY_V2):Promise<QualityResult>{
+ if (entryVersion === HISTORICAL_FIRST_ENTRY_V1 && liveAt != null) throw Error('历史首仓规则仅供离线复现');
+ // An already filled position has identical post-entry rules. Reuse only its exact open checkpoint
+ // in memory, never a rejection, pending result, or checkpoint from a different template.
+ if (entryVersion === HOLDING_DIRECT_ENTRY_V2 && !sample.binanceEntry && previous?.status === 'open' &&
+     !previous.entryRejected && previous.sampleId === sample.id && previous.groupId === group.id &&
+     previous.entryPrice! > 0 && hasArchivedEntryRules(group)) {
+  const row = qualityMonitoringSample(sample);
+  if (previous.key === qualityResultKey(row,group,observeHours,undefined,HISTORICAL_FIRST_ENTRY_V1)) {
+   previous = {...previous,key:qualityResultKey(row,group,observeHours)};
+  }
+ }
+ let result=await evaluateQualitySampleCore(sample,group,observeHours,now,load,signal,previous,initialNotional,liveAt,continueAfterMirrorMarker,entryVersion);
  // Forward execution must publish trade decisions without waiting for display-only market reads.
  // The holding-monitor/replay path reads this observer independently with no live execution clock.
  if(liveAt!=null)return result;
@@ -800,40 +823,25 @@ export async function evaluateQualitySample(sample:QualitySample,group:QualityGr
    requestedAt:observationAt,status:'waiting',message:error instanceof Error?error.message:'等待持仓分类证据'}};
  }
 }
-async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup,observeHours:number,now:number,load:FishReconstructionLoader,signal:AbortSignal,previous?:QualityResult, initialNotional=qualityPositionSize(group).notional,liveAt?:number,continueAfterMirrorMarker=false):Promise<QualityResult>{
+async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup,observeHours:number,now:number,load:FishReconstructionLoader,signal:AbortSignal,previous?:QualityResult, initialNotional=qualityPositionSize(group).notional,liveAt?:number,continueAfterMirrorMarker=false,
+ entryVersion: HoldingEntryVersion = HOLDING_DIRECT_ENTRY_V2):Promise<QualityResult>{
  sample=qualityMonitoringSample(sample);
- if(sample.monitorEntry?.error)return {key:qualityResultKey(sample,group,observeHours),sampleId:sample.id,groupId:group.id,evaluatedAt:now,status:'error',reason:sample.monitorEntry.error};
- if (!sample.binanceEntry && sample.enteredAt && group.firstEntryVetoes?.some(rule=>rule.enabled)) {
-  const at=Math.ceil(sample.enteredAt/QUALITY_MINUTE)*QUALITY_MINUTE;
-  const base={key:qualityResultKey(sample,group,observeHours),sampleId:sample.id,groupId:group.id,evaluatedAt:now};
-  // Exit-only replay resumes a recorded paper fill. Its admission was decided before this checkpoint.
-  const resumePaper = (!!sample.paperRecovery || sample.exitAudit || previous?.simulatedSkippedThrough != null) &&
-    previous?.status === 'open' && previous.key === base.key && previous.sampleId === sample.id &&
-    previous.entryTime === at && Number.isFinite(previous.entryPrice) && previous.entryPrice! > 0 &&
-    previous.endTime! >= at && previous.endTime! <= now;
-  if (!resumePaper) {
-   if(at>now)return {...base,status:'waiting',reason:'等待首仓判断时点'};
-   try {
-    const {createIndicatorEntryVetoReader}=await import('./qualityIndicatorEntryVeto');
-    const read=createIndicatorEntryVetoReader(group.firstEntryVetoes,{row:sample.source,load,signal});
-    const {hit,pending}=await read(at);
-    if(hit)return {...base,status:'waiting',complete:true,entryRejected:true,reason:'拒绝开仓：'+hit.label+'（'+hit.reading+'）'};
-    if(pending)return {...base,status:'waiting',reason:pending};
-   } catch(error){
-    abort(signal);
-    return {...base,status:'error',reason:'首仓否决读数不可用：'+(error instanceof Error?error.message:String(error))};
-   }
-  }
+ const keyFor=(plan:QualityGroup)=>qualityResultKey(sample,plan,observeHours,undefined,entryVersion);
+ if(sample.monitorEntry?.error)return {key:keyFor(group),sampleId:sample.id,groupId:group.id,evaluatedAt:now,status:'error',reason:sample.monitorEntry.error};
+ if (entryVersion === HISTORICAL_FIRST_ENTRY_V1) {
+  const { historicalFirstEntryDecision } = await import('./legacy/holdingFirstEntryVetoV1');
+  const decision = await historicalFirstEntryDecision(sample,group,keyFor(group),now,load,signal,previous);
+  if (decision) return decision;
  }
  if(group.router){
-  const key=qualityResultKey(sample,group,observeHours);
-  try{return {...await evaluateQualityRouter(group.router,(p,prior)=>evaluateQualitySample(sample,p,observeHours,now,load,signal,prior,initialNotional,liveAt,continueAfterMirrorMarker),p=>qualityResultKey(sample,p,observeHours),previous?.key===key?previous:undefined,!!sample.binanceEntry),key,groupId:group.id,...(group.positionManagement ? { initialNotional } : {})};}
+  const key=keyFor(group);
+  try{return {...await evaluateQualityRouter(group.router,(p,prior)=>evaluateQualitySample(sample,p,observeHours,now,load,signal,prior,initialNotional,liveAt,continueAfterMirrorMarker,entryVersion),p=>keyFor(p),previous?.key===key?previous:undefined,!!sample.binanceEntry),key,groupId:group.id,...(group.positionManagement ? { initialNotional } : {})};}
   catch(error){abort(signal);return {key,sampleId:sample.id,groupId:group.id,evaluatedAt:now,status:'error',reason:error instanceof Error?error.message:'条件分支计算失败'};}
  }
 
  let initialPayoffRiskPct: number | null | undefined = group.payoffRiskVersion===L0_DRAWDOWN ? initialLimitedDrawdownPct(group) ?? null : group.payoffRiskVersion===LIMITED_PAYOFF_RISK_VERSION ? initialPayoffRiskThreshold(group) : undefined;
  if ((group.payoffRiskVersion===DBL5_PAYOFF_RISK_VERSION || group.payoffRiskVersion===L0_DBL5) && sample.enteredAt) {
-  const key=qualityResultKey(sample,group,observeHours);
+  const key=keyFor(group);
   const savedRisk = group.payoffRiskVersion===L0_DBL5 ? previous?.selectedL0Pct : previous?.initialDbl5RiskPct;
   if (previous?.key===key && savedRisk!==undefined) initialPayoffRiskPct=savedRisk;
   else {
@@ -854,8 +862,8 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
    }
   }
  }
- if(!group.sellStages?.length&&!group.vetoStages?.length&&!group.advantage)return evaluateQualityPhase(sample,group,observeHours,now,load,signal,previous,{initialNotional,initialPayoffRiskPct,liveAt,continueAfterMirrorMarker});
- const key=qualityResultKey(sample,group,observeHours),base={key,sampleId:sample.id,groupId:group.id,evaluatedAt:now};
+ if(!group.sellStages?.length&&!group.vetoStages?.length&&!group.advantage)return evaluateQualityPhase(sample,group,observeHours,now,load,signal,previous,{initialNotional,initialPayoffRiskPct,liveAt,continueAfterMirrorMarker,entryVersion});
+ const key=keyFor(group),base={key,sampleId:sample.id,groupId:group.id,evaluatedAt:now};
  try{
   validateQualitySellStages(group);validateQualityVetoStages(group);validateQualityAdvantage(group);
   const stages=orderedSellStages(group),vetoStages=orderedVetoStages(group),boundaries=[...new Set([...stages,...vetoStages].map(s=>s.afterAdditions))].sort((a,b)=>a-b),trackVetoPath=!!vetoStages.length,entry=sample.enteredAt==null?NaN:Math.ceil(sample.enteredAt/QUALITY_MINUTE)*QUALITY_MINUTE,end=Math.min(Math.floor(now/QUALITY_MINUTE)*QUALITY_MINUTE,observeHours===0?Infinity:entry+Math.ceil(observeHours*60)*QUALITY_MINUTE);
@@ -868,14 +876,14 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
    const count=carried+(state?.marginRejectedAdditions?.length??0)+(state?.atrRejectedAdditions?.length??0)+qualityAdditionFills(state??{}).length;
    if(group.advantage){const next=count+1;if(next<=qualityAdditionRoundLimit(group.addition!)&&!boundaries.includes(next)){boundaries.push(next);boundaries.sort((a,b)=>a-b);}}
    const selected=stages.filter(s=>s.afterAdditions<=count).at(-1),selectedVeto=vetoStages.filter(s=>s.afterAdditions<=count).at(-1),nextCount=boundaries.find(n=>n>count),phase={...qualityStagePlan(group,selected),holdingVetoes:stagedHoldingVetoes(group,count)};
-   const prior=state?{...state,key:qualityResultKey(sample,phase,observeHours)}:undefined;
-   let replay=await evaluateQualityPhase(sample,phase,observeHours,now,load,signal,prior,{initialNotional,initialPayoffRiskPct,pauseAfterAdditionCount:nextCount,trackVetoPath,liveAt,continueAfterMirrorMarker});
+   const prior=state?{...state,key:keyFor(phase)}:undefined;
+   let replay=await evaluateQualityPhase(sample,phase,observeHours,now,load,signal,prior,{initialNotional,initialPayoffRiskPct,pauseAfterAdditionCount:nextCount,trackVetoPath,liveAt,continueAfterMirrorMarker,entryVersion});
    // A discarded seller's later data cannot invalidate an earlier successful switch.
    if(replay.status==='error'&&nextCount!=null&&phase.addition?.enabled&&phase.addition.quantityMode==='calculator'){
     const probePlan={...phase,rule:undefined,combo:undefined,holdingVetoes:[]};
-    const probePrior=state?{...state,key:qualityResultKey(sample,probePlan,observeHours),pendingExit:undefined,exitSnapshot:undefined}:undefined;
-    const probe=await evaluateQualityPhase(sample,probePlan,observeHours,now,load,signal,probePrior,{initialNotional,pauseAfterAdditionCount:nextCount,trackVetoPath,liveAt,continueAfterMirrorMarker});
-    if(probe.sellStageBoundary)replay=await evaluateQualityPhase(sample,phase,observeHours,Math.min(now,probe.endTime!+QUALITY_MINUTE),load,signal,prior,{initialNotional,initialPayoffRiskPct,pauseAfterAdditionCount:nextCount,ordinaryUntil:probe.endTime,conditionsUntil:probe.endTime,trackVetoPath,liveAt,continueAfterMirrorMarker});
+    const probePrior=state?{...state,key:keyFor(probePlan),pendingExit:undefined,exitSnapshot:undefined}:undefined;
+    const probe=await evaluateQualityPhase(sample,probePlan,observeHours,now,load,signal,probePrior,{initialNotional,pauseAfterAdditionCount:nextCount,trackVetoPath,liveAt,continueAfterMirrorMarker,entryVersion});
+    if(probe.sellStageBoundary)replay=await evaluateQualityPhase(sample,phase,observeHours,Math.min(now,probe.endTime!+QUALITY_MINUTE),load,signal,prior,{initialNotional,initialPayoffRiskPct,pauseAfterAdditionCount:nextCount,ordinaryUntil:probe.endTime,conditionsUntil:probe.endTime,trackVetoPath,liveAt,continueAfterMirrorMarker,entryVersion});
    }
    const {sellStageBoundary,...result}=replay;
    if(sellStageBoundary&&nextCount!=null){
@@ -900,9 +908,9 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
   throw Error('卖出算法阶段切换未完成');
  }catch(error){abort(signal);return {...base,status:'error',reason:error instanceof Error?error.message:'卖出阶段计算失败'};}
 }
-async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, observeHours: number, now: number, load: FishReconstructionLoader, signal: AbortSignal, previous?: QualityResult,runtime:{initialNotional?:number;pauseAfterAdditionCount?:number;ordinaryUntil?:number;conditionsUntil?:number;trackVetoPath?:boolean;initialPayoffRiskPct?:number|null;liveAt?:number;continueAfterMirrorMarker?:boolean}={}): Promise<QualityResult&{sellStageBoundary?:boolean}> {
+async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, observeHours: number, now: number, load: FishReconstructionLoader, signal: AbortSignal, previous?: QualityResult,runtime:{entryVersion?:HoldingEntryVersion;initialNotional?:number;pauseAfterAdditionCount?:number;ordinaryUntil?:number;conditionsUntil?:number;trackVetoPath?:boolean;initialPayoffRiskPct?:number|null;liveAt?:number;continueAfterMirrorMarker?:boolean}={}): Promise<QualityResult&{sellStageBoundary?:boolean}> {
   const {initialNotional=QUALITY_NOTIONAL,pauseAfterAdditionCount,ordinaryUntil,conditionsUntil,trackVetoPath,initialPayoffRiskPct,liveAt,continueAfterMirrorMarker}=runtime;
-  const key = qualityResultKey(sample, group, observeHours), base = { key, sampleId: sample.id, groupId: group.id, evaluatedAt: now };
+  const key = qualityResultKey(sample, group, observeHours, undefined, runtime.entryVersion), base = { key, sampleId: sample.id, groupId: group.id, evaluatedAt: now };
   const actualPrice = sample.binanceEntry?.price ?? sample.paperRecovery?.trade?.price;
   if (sample.binanceEntry && (!(actualPrice! > 0) || !Number.isFinite(actualPrice) ||
     !(sample.binanceEntry.quantity > 0) || !Number.isFinite(sample.binanceEntry.quantity) ||
@@ -1315,7 +1323,7 @@ export function qualityFilterNeedsData(study: FishQualityStudy, mode: 'filter' |
   }
   const filtersOnly = onlyQualityFilters(study);
   const readings = new Map((study.filterReadings ?? []).map(r => [r.key, r]));
-  const results = new Set(study.results.map(r => r.key));
+  const results = new Set(study.results.filter(r => !r.entryRejected).map(r => r.key));
   for (const row of qualityMonitorRunSamples(study)) for (const plan of study.sellPlans ?? []) {
     if (activeBuyFilters(study, plan).some(f => !readings.has(qualityFilterReadingKey(row, f)))) return true;
     const state = qualityFilterStatus(study, row, plan, readings).state;
@@ -1363,7 +1371,8 @@ export async function collectFishQuality(options: QualityRunOptions, load: FishR
     }
     options.onProgress({done,total,matched,current:''}); return;
   }
-  const { study, signal } = options, previous = new Map<string, QualityResult>(options.mode === 'restart' ? [] : study.results.map(r => [r.key, r]));
+  // A directory copy can re-key a historical result. A rejection is never a reusable fill.
+  const { study, signal } = options, previous = new Map<string, QualityResult>(options.mode === 'restart' ? [] : study.results.filter(r => !r.entryRejected).map(r => [r.key, r]));
   const filtersOnly = options.task === 'filter' || options.task !== 'monitor' && onlyQualityFilters(study);
   // 【用户要求】2026-11-02 版本保护：方案冻结的算法版本与当前代码不符时不运行，免得悄悄换成另一版逻辑
   if (study.sellPlans && !filtersOnly) {

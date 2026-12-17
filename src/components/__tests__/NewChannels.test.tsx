@@ -111,7 +111,7 @@ it('keeps the two inspection panels on one round and restores both sets of param
   };
   const [vetoPanel,positionPanel]=panels();
   expect(Array.from(screen.getByTestId('quality-addition-editor').querySelectorAll(':scope > section'))).toEqual(panels());
-  expect(within(vetoPanel).getByText(/首仓一票否决/)).toBeInTheDocument();
+  expect(within(vetoPanel).queryByText(/首仓一票否决/)).not.toBeInTheDocument();
   expect(within(positionPanel).getByTestId('addition-prerequisites')).toBeInTheDocument();
   fireEvent.click(screen.getByLabelText('否决预设 高胜率'));
   change(veto,'3.25');

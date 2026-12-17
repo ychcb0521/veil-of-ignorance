@@ -6,7 +6,7 @@ import { compileFishProgram } from '../algorithm';
 import { CBA_WEAK_VETO_VERSION, INDICATOR_ENTRY_VETO_VERSION } from '../qualityAdditionVeto';
 import {it,expect} from 'vitest';
 import {ADDITION_VETO_DEFAULTS,ADDITION_VETO_KINDS,guardDistanceConfig,type AdditionEntryVetoKind} from '@/lib/fish/qualityAdditionVeto';
-import {evaluateQualitySample,qualityResultKey,type QualityGroup,type QualitySample} from '@/lib/fish/quality';
+import {collectFishQuality,evaluateQualitySample,qualityResultKey,HISTORICAL_FIRST_ENTRY_V1,type QualityGroup,type QualitySample,type QualityResult} from '@/lib/fish/quality';
 import {defaultQualityAddition} from '@/lib/fish/qualityAddition';
 import {definitionKey} from '@/lib/deepDig/features';
 import {sample as dblBars} from '@/lib/__tests__/fixtures/dblBars';
@@ -16,6 +16,7 @@ import {emptyPreEntryConditions} from '@/lib/fish/preEntryConditions';
 import {freezeQualityPlan,planVersionChanges} from '@/lib/fish/qualityPlanVersions';
 import {saveQualityPlanTemplate,qualityPlanFromTemplate} from '@/lib/fish/qualityPlanTemplates';
 import {newQualityStudy} from '@/lib/fish/quality';
+import {beginQualityMonitorRound} from '../qualityMonitorLibrary';
 import type {FishReconstructionLoader} from '@/lib/fish/reconstruction';
 const M=60000,F=5*M,T=Date.UTC(2026,10,9,12);
 const def={id:'shared-audit',name:'审计价格',short:'价格',definition:'',formula:'raw = C',scale:1,unit:'',positive:'1',control:'0',interval:'1m' as const};
@@ -125,7 +126,7 @@ it('uses the native closed guard and ATR with a strict one-sided threshold', asy
  expect(await unformed(T+M,minute(T+M,200))).toMatchObject({pending:expect.stringContaining('等待有效防守线')});
 });
 
-it('freezes the first-entry gate and rejects a matching closed reading before creating any position', async()=>{
+it('keeps v1 rejections reproducible but never applies or reuses them in a new holding run', async()=>{
  const indicator={version:INDICATOR_ENTRY_VETO_VERSION,label:'价格',metric:'raw',snapshot,direction:'>=' as const,threshold:100};
  const rule={kind:'indicator' as const,enabled:true,indicator};
  const plain:QualityGroup={id:'first',label:'首仓',metric:'raw',snapshot,rule:{metric:'raw',direction:'<',threshold:0}};
@@ -135,18 +136,41 @@ it('freezes the first-entry gate and rejects a matching closed reading before cr
  expect(planVersionChanges(copy)).toEqual([]);
  expect(planVersionChanges({...copy,firstEntryVetoes:[{...rule,indicator:{...indicator,threshold:101}}]})).not.toEqual([]);
  const run=(g:QualityGroup)=>evaluateQualitySample(row,g,0,T+4*M,fixture('indicator'),new AbortController().signal);
- const rejected=await run(copy);
+ const original=JSON.stringify(copy);
+ const replayV1=(g:QualityGroup,prior?:QualityResult,exitAudit=false)=>evaluateQualitySample(
+   {...row,exitAudit},g,0,T+4*M,fixture('indicator'),new AbortController().signal,prior,undefined,undefined,false,HISTORICAL_FIRST_ENTRY_V1);
+ const rejected=await replayV1(copy);
  expect(rejected).toMatchObject({entryRejected:true,complete:true,reason:expect.stringContaining('已收盘读数 100')});
  expect(rejected.entryPrice).toBeUndefined();
  const baseline=await run(plain);
  expect(baseline.entryPrice).toBe(100);
- const checkpoint={...baseline,status:'open' as const,key:qualityResultKey(row,copy,0),groupId:copy.id,entryTime:T,endTime:T,entryPrice:100,endPrice:100};
- const audit=(prior?:typeof checkpoint)=>evaluateQualitySample({...row,exitAudit:true},copy,0,T+4*M,fixture('indicator'),new AbortController().signal,prior);
+ expect(rejected.key).toBe(qualityResultKey(row,copy,0,undefined,HISTORICAL_FIRST_ENTRY_V1));
+ const current=await run(copy);
+ expect(current.key).not.toBe(rejected.key);
+ expect(current.entryPrice).toBe(baseline.entryPrice);
+ expect(current.entryRejected).toBeUndefined();
+ const results:QualityResult[]=[];
+ const study={...newQualityStudy(T),groups:[copy],samples:[{...row,groups:[copy.id]}],results:[rejected]};
+ await collectFishQuality({
+   study,
+   task:'monitor',signal:new AbortController().signal,onProgress:()=>{},onResult:r=>results.push(r),
+ },fixture('indicator'),T+4*M);
+ expect(results).toHaveLength(1);
+ expect(results[0]).toMatchObject({key:current.key,entryPrice:100});
+ const rekeyed={...study,results:[{...rejected,key:current.key}]};
+ const {capture}=beginQualityMonitorRound(rekeyed,rekeyed,T);
+ expect(capture.results.has(current.key)).toBe(false);
+ await collectFishQuality({study:rekeyed,task:'monitor',signal:new AbortController().signal,onProgress:()=>{},onResult:r=>results.push(r)},fixture('indicator'),T+4*M);
+ expect(results).toHaveLength(2);
+ expect(results[1]).toEqual(current);
+ expect(JSON.stringify(copy)).toBe(original);
+ const checkpoint={...baseline,status:'open' as const,key:rejected.key,groupId:copy.id,entryTime:T,endTime:T,entryPrice:100,endPrice:100};
+ const audit=(prior?:typeof checkpoint)=>replayV1(copy,prior,true);
  expect((await audit(checkpoint)).status).toBe('open');
  expect((await audit()).entryRejected).toBe(true);
  expect((await audit({...checkpoint,key:'other-template'})).entryRejected).toBe(true);
  expect((await audit({...checkpoint,entryTime:T-M})).entryRejected).toBe(true);
  for(const firstEntryVetoes of [[{...rule,enabled:false}],[{...rule,indicator:{...indicator,threshold:101}}]]){
-   expect((await run({...plain,firstEntryVetoes})).entryPrice).toBe(baseline.entryPrice);
+   expect((await replayV1({...plain,firstEntryVetoes})).entryPrice).toBe(baseline.entryPrice);
  }
 });

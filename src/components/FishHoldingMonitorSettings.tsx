@@ -27,8 +27,6 @@ import { FishQualityMirrorEditor } from './FishQualityMirrorEditor';
 import { FishQualityInfo } from './FishQualityModule';
 import type { FishQualityState } from '@/hooks/useFishQuality';
 import { hasQualityExit, type QualityGroup } from '@/lib/fish/quality';
-import { FishIndicatorEntryVetoFields } from './FishIndicatorEntryVetoFields';
-import { indicatorVetoDrafts } from '@/lib/fish/qualityEntryVetoDraft';
 import { FishInstantPositionSettings } from './FishInstantPositionSettings';
 import { sizeInstantEntry } from '@/lib/fish/instantPositionSettings';
 import { FishQualityPositionManagement, positionManagementDraft } from './FishQualityPositionManagement';
@@ -186,7 +184,7 @@ export function HoldingMonitorSettings({state,activeId,onSelect,done,selectedCou
   };
   const newSimulationSize = state.instantPosition?.settings ? sizeInstantEntry(state.instantPosition.settings) : undefined;
   const { positions, setPositions, setDrafts, forPlan, changed, controllers, setRouterDirtyFlag,
-    entryDrafts, setEntryDrafts, extraDirty, merge, copyDrafts } = useMonitorDrafts(plans, definitions, newSimulationSize);
+    extraDirty, merge, copyDrafts } = useMonitorDrafts(plans, definitions, newSimulationSize);
   const recoverablePlans=useMemo(()=>instant?undefined:recoverableQualityPlans(settingsStudy,readSavedQualityPlans(state.account)),
     [instant,state.account,settingsStudy.sellPlans,settingsStudy.monitorLibrary,settingsStudy.campaignRuns]);
   const templateStudy=templateSource??settingsStudy;
@@ -207,26 +205,16 @@ export function HoldingMonitorSettings({state,activeId,onSelect,done,selectedCou
   {confirming && <p role="status" className="text-xs text-muted-foreground">正在同步持仓监测方案…</p>}
   {syncError && <p role="alert" className="text-xs text-destructive">{syncError} <button type="button" className="underline" onClick={()=>void syncSaved()}>重试同步</button></p>}
   {!instant&&!state.ready&&<p role="status" className="mb-2 text-[10.5px] text-muted-foreground">已保存方案可先编辑；历史记录仍在恢复，完成后可开始监测。</p>}
-  <FishQualitySellPlansEditor plans={plans} ready={settingsReady} singlePlan={instant} templateName={templateName} onSave={next => { state.setSellPlans(next); if (confirmSaved) confirmation.current = syncSaved(); setEntryDrafts({}); if (!instant) setPositions({}); }} onSelectPlan={choosePlan} recoverablePlans={recoverablePlans} templates={templates} onCopyPlan={(source,copy)=>{
+  <FishQualitySellPlansEditor plans={plans} ready={settingsReady} singlePlan={instant} templateName={templateName} onSave={next => { state.setSellPlans(next); if (confirmSaved) confirmation.current = syncSaved(); if (!instant) setPositions({}); }} onSelectPlan={choosePlan} recoverablePlans={recoverablePlans} templates={templates} onCopyPlan={(source,copy)=>{
     copyDrafts(source, copy);
-  }} extraDirty={extraDirty} prepare={merge} renderPlanEntry={plan=>{
-    if(instant||isLegacyQualityPlan(plan))return null;
-    return <section aria-label="拒绝开仓" className="mb-3 space-y-2 rounded-md border border-border/60 p-3">
-      <div className="flex items-center gap-1"><h4 className="text-xs font-medium">拒绝开仓 · 首仓一票否决</h4>
-        <FishSettingsHelp label="首仓一票否决说明"><p>首仓前检查最近已收盘的指标值，任一启用条件命中即跳过该信号。</p></FishSettingsHelp>
-      </div>
-      <FishIndicatorEntryVetoFields definitions={definitions} enabled={settingsReady}
-        rows={entryDrafts[plan.id]??indicatorVetoDrafts(plan.firstEntryVetoes)??[]}
-        onChange={rows=>setEntryDrafts(current=>({...current,[plan.id]:rows}))}/>
-    </section>;
-  }} renderHolding={view=>{
+  }} extraDirty={extraDirty} prepare={merge} renderHolding={view=>{
     const planName=view.displayName;
     const active=view.plans.find(p=>p.id===activeId)??view.plans[0];
     const savedPlan=plans.find(p=>p.id===active?.id);
     return <>
       <p className="mb-2 text-[10.5px] text-muted-foreground" data-testid="monitor-plan-draft-count">监测方案 {view.plans.length} 套 · 与上方按编号一一对应{view.dirty?' · 有待保存设置':''}</p>
       {view.plans.length>0&&<div role="tablist" aria-label="选择要设置持仓监测的卖出方案" className="mb-3 flex flex-wrap gap-1 rounded-md bg-muted/60 p-1 text-[10.5px]">{view.plans.map((p,i)=>{
-        const d=forPlan(p),n=(entryDrafts[p.id]??p.firstEntryVetoes??[]).filter(v=>v.enabled).length+d.vetoes.filter(v=>v.enabled).length+Number(!!d.flowExit?.cba)+Number(!!d.flowExit?.ctba)+(d.mirror.enabled?1:0)+(d.addition.enabled?1:0)+[d.addition,...d.addition.otherRounds].slice(0,Math.max(1,Number(d.addition.maxRounds)||1)).filter(r=>r.sellSwitch?.enabled).length+(d.vetoStages.enabled?d.vetoStages.stages.length:0);
+        const d=forPlan(p),n=d.vetoes.filter(v=>v.enabled).length+Number(!!d.flowExit?.cba)+Number(!!d.flowExit?.ctba)+(d.mirror.enabled?1:0)+(d.addition.enabled?1:0)+[d.addition,...d.addition.otherRounds].slice(0,Math.max(1,Number(d.addition.maxRounds)||1)).filter(r=>r.sellSwitch?.enabled).length+(d.vetoStages.enabled?d.vetoStages.stages.length:0);
         return <button type="button" role="tab" key={p.id} data-plan-id={p.id} aria-selected={active?.id===p.id} onClick={()=>choosePlan(p.id)} className={`inline-flex min-h-6 items-center gap-1 rounded px-2 py-1 ${active?.id===p.id?'bg-background font-medium shadow-sm':'text-muted-foreground hover:text-foreground'}`}><span className="text-muted-foreground">{i+1}.</span>{planName(p)}<span title="当前填写中已启用的监测条件数" className="rounded bg-primary/15 px-1 text-[9px] tabular-nums text-primary">{n} 项条件</span></button>;
       })}</div>}
       {!instant&&savedPlan&&hasQualityExit(savedPlan)&&<button type="button" className={button+' mb-2'} disabled={!state.ready} aria-pressed={state.study.selectedSellId===savedPlan.id} onClick={()=>state.selectSell(savedPlan.id)}>固定此方案，比较探测算法</button>}

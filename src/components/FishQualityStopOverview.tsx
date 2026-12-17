@@ -136,7 +136,7 @@ function draftVetoesToOverview(rows: readonly HoldingVetoDraft[], prefix: string
 
 /** 从编辑页草稿实时构建只读总览输入（纯预览，不修改草稿、不抛校验异常）。 */
 export function stopOverviewInputFromDraft(
-  plan: Pick<QualityGroup, 'rule' | 'addition' | 'firstEntryVetoes'>,
+  plan: Pick<QualityGroup, 'rule' | 'addition'>,
   draft: {
     vetoes: readonly HoldingVetoDraft[];
     vetoStages: VetoStagesDraft;
@@ -160,7 +160,6 @@ export function stopOverviewInputFromDraft(
   const mirrorSell = draft.mirror?.sellPct.trim() ? Number(draft.mirror.sellPct) : 50;
   return {
     rule: plan.rule,
-    firstEntryVetoes: plan.firstEntryVetoes,
     holdingVetoes: draftVetoesToOverview(draft.vetoes, 'initial'),
     vetoStages,
     vetoStageMode: draft.vetoStages.mode,

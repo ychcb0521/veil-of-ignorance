@@ -82,7 +82,6 @@ export type StopOverviewWarningKind =
   | 'overlay-coexist'
   | 'mirror-pnl-progress'
   | 'mirror-review-overlap'
-  | 'entry-exit-overlap'
   | 'payoff-placeholder'
   | 'peak-basis'
   | 'redundant-stage-rules'
@@ -119,7 +118,7 @@ export interface StopOverviewSummary {
 
 export type StopOverviewPlanInput = Pick<
   QualityGroup,
-  'rule' | 'holdingVetoes' | 'vetoStages' | 'vetoStageMode' | 'vetoPeakBasis' | 'addition' | 'mirrorTakeProfit' | 'firstEntryVetoes'
+  'rule' | 'holdingVetoes' | 'vetoStages' | 'vetoStageMode' | 'vetoPeakBasis' | 'addition' | 'mirrorTakeProfit'
 >;
 
 const originalSlot = (v: QualityHoldingVeto) =>
@@ -486,36 +485,6 @@ function analyzeMirrorLossReviews(plan: StopOverviewPlanInput, warnings: StopOve
   }
 }
 
-/** [问题 3] 开仓拦截与持仓清仓「同指标同阈值」边界抖动提醒 */
-function analyzeEntryExitOverlap(plan: StopOverviewPlanInput, warnings: StopOverviewWarning[]) {
-  const entryIndicators = (plan.firstEntryVetoes ?? []).filter(v => v.enabled && v.kind === 'indicator' && !!v.indicator);
-  const holdingIndicators = (plan.holdingVetoes ?? []).filter(
-    v => v.enabled && v.kind === 'indicator' && !v.activation && v.mirrorStage?.stage !== 'after' && !!v.snapshot,
-  );
-  if (!entryIndicators.length || !holdingIndicators.length) return;
-
-  const dirSign = (d: string) => (d.startsWith('<') ? '<' : '>');
-  for (const entry of entryIndicators) {
-    const ind = entry.indicator!;
-    for (const hold of holdingIndicators) {
-      const snap = hold.snapshot!;
-      if (
-        ind.snapshot.featureId === snap.featureId &&
-        ind.metric === hold.metric &&
-        dirSign(ind.direction) === dirSign(hold.direction) &&
-        Math.abs(ind.threshold - hold.threshold) <= 1e-12
-      ) {
-        const scope = hold.mirrorStage?.stage === 'before' ? '镜像前硬性终止' : '全程硬性终止';
-        warnings.push({
-          kind: 'entry-exit-overlap',
-          severity: 'medium',
-          message: `【开仓与持仓阈值重合】开仓拦截「${ind.label} ${ind.direction} ${ind.threshold}」与${scope}「${hold.label} ${hold.direction} ${hold.threshold}」阈值完全重合，无滞后缓冲带，边界微幅回落可能触发开仓后立即平仓。`,
-        });
-      }
-    }
-  }
-}
-
 /** [问题 4] 盈亏比止盈极大值（>= 100R）占位说明 */
 function analyzePayoffPlaceholders(plan: StopOverviewPlanInput, warnings: StopOverviewWarning[]) {
   const payoffs = (plan.holdingVetoes ?? []).filter(v => v.enabled && v.kind === PAYOFF_STOP_KIND && Number.isFinite(v.threshold) && v.threshold >= 100);
@@ -799,7 +768,6 @@ export function analyzePlanStopOverview(plan: StopOverviewPlanInput): StopOvervi
   detectStageLoosening(resultStages, warnings);
   analyzeGuardRegimeConflicts(resultStages, warnings);
   analyzeMirrorLossReviews(plan, warnings);
-  analyzeEntryExitOverlap(plan, warnings);
   analyzePayoffPlaceholders(plan, warnings);
   analyzeVetoStageMeta(plan, stages, mode, peakBasis, warnings);
 

@@ -1852,17 +1852,12 @@ it('configures a same-signal percentage threshold from the legacy combination-ta
   expect(s.study.signalReadings![0]).toEqual(raw);
 });
 
-it('configures an independent ATRP first-entry veto inside its own plan card',()=>{
+it('keeps sell controls but removes the first-entry gate from holding settings',()=>{
  const s=state();render(<FishQuality state={s}/>);openOriginalMonitor();
  const card=screen.getByTestId('sell-plan-draft-0');
- const section=within(card).getByRole('region',{name:'拒绝开仓'});
- expect(section.compareDocumentPosition(within(card).getByLabelText('卖出算法 1 门槛')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
- fireEvent.change(within(section).getByLabelText('添加算法否决'),{target:{value:'atr-price-pct-v1:ATRP'}});
- fireEvent.change(within(section).getByLabelText('算法否决 1 阈值'),{target:{value:'3.25'}});
- fireEvent.click(screen.getByText('保存到「状态 S 原始值」'));
- expect(s.setSellPlans).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({firstEntryVetoes:[expect.objectContaining({enabled:true,indicator:expect.objectContaining({metric:'ATRP',threshold:3.25,direction:'>='})})]})]));
- const saved=vi.mocked(s.setSellPlans).mock.calls.at(-1)![0];
- expect(saved.filter(p=>p.firstEntryVetoes?.length).map(p=>p.id)).toEqual([s.study.sellPlans![0].id]);
+ expect(within(card).getByLabelText('卖出算法 1 门槛')).toBeInTheDocument();
+ expect(screen.queryByRole('region',{name:'拒绝开仓'})).not.toBeInTheDocument();
+ expect(screen.queryByText(/首仓一票否决/)).not.toBeInTheDocument();
 }, 30000);
 
 it('鱼质量首次进入默认折叠，可手动展开和收起', async () => {

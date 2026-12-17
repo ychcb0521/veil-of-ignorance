@@ -16,7 +16,6 @@ import { mirrorDraft, parseMirrorDraft } from './FishQualityMirrorEditor';
 import { defaultQualityMirror, validateQualityMirror } from '@/lib/fish/qualityMirror';
 import { type QualityGroup } from '@/lib/fish/quality';
 import { holdingVetoDraft, planHoldingVetoDraft, parseHoldingVetoDraft } from '@/lib/fish/qualityFilters';
-import { parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { positionManagementDraft, parsePositionManagement, type PositionManagementDraft } from './FishQualityPositionManagement';
 
 /**
@@ -127,8 +126,7 @@ export function useMonitorDrafts(plans: readonly QualityGroup[], definitions: Pa
   const controllers=useRef<Record<string,{current:RouterDraftHandle|null}>>({});
   const [routerDirty,setRouterDirty]=useState<Record<string,boolean>>({});
   const setRouterDirtyFlag=useCallback((id:string,dirty:boolean)=>setRouterDirty(old=>old[id]===dirty?old:{...old,[id]:dirty}),[]);
-  const [entryDrafts,setEntryDrafts]=useState<Record<string,IndicatorVetoDraft[]>>({});
-  const extraDirty=Object.keys(entryDrafts).length>0||Object.keys(positions).length>0||plans.some(changed)||Object.values(routerDirty).some(Boolean);
+  const extraDirty=Object.keys(positions).length>0||plans.some(changed)||Object.values(routerDirty).some(Boolean);
   const merge=(next:QualityGroup[])=>next.map(original=>{
     const draft = positions[original.id];
     const isNewPlan = !original.frozenVersions && !plans.some(p => p.id === original.id);
@@ -142,21 +140,15 @@ export function useMonitorDrafts(plans: readonly QualityGroup[], definitions: Pa
     }
     if(!changed(p)||isLegacyQualityPlan(p))return p;
     try { return {...p,...parseChangedMonitorDraft(p,forPlan(p),definitions)}; } catch(cause) { throw new Error(`${p.label}：${cause instanceof Error?cause.message:'监测条件无效'}`); }
-  }).map(plan=>{
-    const draft=entryDrafts[plan.id];
-    if(!draft)return plan;
-    const firstEntryVetoes=parseIndicatorVetoRows(draft);
-    return {...plan,firstEntryVetoes:firstEntryVetoes.length?firstEntryVetoes:undefined};
   });
   const copyDrafts = (source: QualityGroup, copy: QualityGroup) => {
-    if(entryDrafts[source.id])setEntryDrafts(current=>({...current,[copy.id]:structuredClone(entryDrafts[source.id])}));
     const position = positions[source.id];
     if (position) setPositions(current => ({ ...current, [copy.id]: { ...position } }));
     if(copy.router){copy.router=structuredClone(controllers.current[source.id]?.current?.build()??copy.router);return;}
     setDrafts(current=>({...current,[copy.id]:{base:monitorBaseKey(copy),draft:structuredClone(forPlan(source))}}));
   };
   return { positions, setPositions, setDrafts, forPlan, changed, controllers, setRouterDirtyFlag,
-    entryDrafts, setEntryDrafts, extraDirty, merge, copyDrafts };
+    extraDirty, merge, copyDrafts };
 }
 
 const field = 'h-7 min-w-0 rounded-md border border-transparent bg-muted/50 px-2 text-[11px] outline-none hover:bg-muted focus-visible:border-ring/60';

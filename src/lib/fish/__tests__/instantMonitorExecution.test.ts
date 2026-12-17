@@ -2,7 +2,8 @@ import { expect, it, vi } from 'vitest';
 import { CDA_DEF } from '@/lib/deepDig/features';
 import { makeQualityBuyFilter } from '../qualityFilters';
 import { freezeQualityPlan } from '../qualityPlanVersions';
-import { type QualityGroup, type QualityResult } from '../quality';
+import { HISTORICAL_FIRST_ENTRY_V1, qualityResultKey, type QualityGroup, type QualityResult } from '../quality';
+import { INDICATOR_ENTRY_VETO_VERSION } from '../qualityAdditionVeto';
 import { emptyPreEntryThreeStage, signalAnchoredPreEntryThreeStage } from '../preEntryThreeStage';
 import { instantMonitorSale, evaluateInstantMonitor, manualInstantMonitorClose } from '../instantMonitorExecution';
 import { INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue } from '../instantMonitorSettings';
@@ -175,4 +176,34 @@ it.each([5, 15, 30, 60])('applies the new drawdown threshold exactly at minute %
   const result = await evaluateInstantMonitor(sample, timed, entry + (minute+1)*m, prices, signal);
   expect(result).toMatchObject({status:'closed', endTime:entry+minute*m, endPrice:95,
     exitSnapshot:{cause:{id:TIMED_STATIC_DRAWDOWN_VERSION, threshold:2}}});
+});
+
+it('ignores archived first-entry indicators even in a live-clock run, preserving the mirror and resuming the original paper fill',async()=>{
+  const rule = {kind:'indicator' as const,enabled:true,indicator:{
+    version:INDICATOR_ENTRY_VETO_VERSION,label:'旧首仓',metric:'CDA',snapshot,direction:'<=' as const,threshold:100,
+  }};
+  const plan=freezeQualityPlan({...template,firstEntryVetoes:[rule]});
+  const original=structuredClone(plan);
+  const settings={...monitor,plan};
+  const calls:number[]=[];
+  const prices:FishReconstructionLoader=async(source,from,end,p,abort)=>{
+    calls.push(p.step);
+    if (p.step!==m) throw Error('首仓不应请求额外指标');
+    return load(source,from,end,p,abort);
+  };
+  const current=await evaluateInstantMonitor(sample,settings,entry+2*m,prices,signal,undefined,undefined,entry+2*m);
+  expect(current).toMatchObject({status:'open',entryPrice:100,mirrorFill:{price:102,fraction:.5}});
+  expect(calls.every(step=>step===m)).toBe(true);
+  const oldKey=qualityResultKey(sample,plan,0,undefined,HISTORICAL_FIRST_ENTRY_V1);
+  expect(current.key).not.toBe(oldKey);
+  const prior={...current,key:oldKey};
+  const continued=await evaluateInstantMonitor(sample,settings,entry+3*m,async(source,from,end,p,abort)=>{
+    if(from<prior.endTime!) throw Error('已开仓只应接续，不重算首仓');
+    return prices(source,from,end,p,abort);
+  },signal,prior);
+  expect(continued).toMatchObject({status:'closed',endPrice:95,entryPrice:100,mirrorFill:current.mirrorFill,key:current.key});
+  expect(prior.key).toBe(oldKey);
+  expect(plan).toEqual(original);
+  await expect(evaluateInstantMonitor(sample,{...settings,plan:{...plan,firstEntryVetoes:[]}},entry+m,prices,signal))
+    .rejects.toThrow('执行版本无法核验');
 });

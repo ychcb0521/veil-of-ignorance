@@ -211,13 +211,13 @@ describe('analyzePlanStopOverview', () => {
     const summary = analyzePlanStopOverview({
       rule: mainTrend.rule,
       mirrorTakeProfit: { enabled: true, gainPct: 2.5, sellPct: 50 },
-      firstEntryVetoes: [
+      ...{firstEntryVetoes: [
         {
           kind: 'indicator',
           enabled: true,
           indicator: { version: INDICATOR_ENTRY_VETO_VERSION, label: 'ADX(12)', metric: 'ADX', direction: '<=', threshold: 25, snapshot: adxSnapshot },
         },
-      ],
+      ]},
       holdingVetoes: [
         {
           id: 'full-both',
@@ -290,8 +290,8 @@ describe('analyzePlanStopOverview', () => {
     expect(summary.warnings.some(w => w.kind === 'mirror-pnl-progress' && w.message.includes('+2.5%'))).toBe(true);
     expect(summary.warnings.some(w => w.kind === 'mirror-review-overlap' && w.message.includes('镜像止盈线'))).toBe(true);
     expect(summary.warnings.some(w => w.kind === 'mirror-review-overlap' && w.message.includes('时间点重叠'))).toBe(true);
-    // 问题 3：开仓拦截与持仓清仓阈值重合
-    expect(summary.warnings.some(w => w.kind === 'entry-exit-overlap' && w.message.includes('ADX(12)'))).toBe(true);
+    // Archived first-entry rules cannot conflict with active exit thresholds.
+    expect(summary.warnings.some(w => w.message.includes('开仓与持仓阈值重合'))).toBe(false);
     // 问题 4：1000R × 9% = +9000%
     expect(summary.warnings.some(w => w.kind === 'payoff-placeholder' && w.message.includes('+9000%') && w.message.includes('不封顶'))).toBe(true);
     // 问题 5：vetoPeakBasis = stage 高亮警告 + overlay 冗余重复提示

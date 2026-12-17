@@ -12,7 +12,7 @@ import { additionIdentity, additionMirrorIdentity } from './qualityAddition';
 import { mirrorIdentity, mirrorExecutionIdentity } from './qualityMirror';
 import { shortFishHash } from './algorithm';
 import { qualityPositionIdentity, qualityPositionSize } from './qualityPositionManagement';
-import { activeBuyFilters, qualityComparisonRows, qualityFilterReadingKey, qualityFilterStatus, qualityResultKey, qualityRunGroups, qualityMonitorRunSamples, qualityVetoVersion, type FishQualityStudy, type QualityFilterReading, type QualityFilterStatus, type QualityGroup, type QualityResult, type QualitySample, qualityComboIdentity } from './quality';
+import { hasArchivedEntryRules, HOLDING_DIRECT_ENTRY_V2, HISTORICAL_FIRST_ENTRY_V1, activeBuyFilters, qualityComparisonRows, qualityFilterReadingKey, qualityFilterStatus, qualityResultKey, qualityRunGroups, qualityMonitorRunSamples, qualityVetoVersion, type FishQualityStudy, type QualityFilterReading, type QualityFilterStatus, type QualityGroup, type QualityResult, type QualitySample, qualityComboIdentity } from './quality';
 import { activeHoldingVetoes, holdingVetoIdentity } from './qualityVeto';
 import type { TradeSignal } from '@/lib/signalLibrary';
 
@@ -102,12 +102,14 @@ export interface QualityMonitorCapture {
 const empty = (): QualityMonitorLibrary => ({ version: 1, importedLegacy: false, settings: [], records: [], rounds: [] });
 const ordered = (values: unknown[]) => values.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 const algorithm = (g: QualityGroup) => [g.snapshot.featureId, g.metric, g.snapshot.definitionKey, g.snapshot.statistic, g.snapshot.interval, g.snapshot.scale, g.snapshot.H ?? null];
-function settingFor(study: FishQualityStudy, sample: QualitySample, plan: QualityGroup, catalog: Map<string, QualityMonitorSetting>, filtersKnown = true, detectorsKnown = true): QualityMonitorSetting {
+function settingFor(study: FishQualityStudy, sample: QualitySample, plan: QualityGroup, catalog: Map<string, QualityMonitorSetting>, filtersKnown = true, detectorsKnown = true, historical = false): QualityMonitorSetting {
   const selected = new Set(study.selectedRowIds ?? []);
   const detectors = study.groups.filter(g => sample.groups.includes(g.id) && (!study.selectedRowIds || selected.has(sample.id) || selected.has(`${sample.id}/detector/${g.id}`)));
   const filters = activeBuyFilters(study, plan);
   const { notional, leverage } = qualityPositionSize(plan);
-  const signature = JSON.stringify([...(plan.impulse1115Classification?[holdingImpulse1115Identity(plan.impulse1115Classification)]:[]),...(qualityAdvantageIdentity(plan)?[qualityAdvantageIdentity(plan)]:[]),...(isLegacyQualityPlan(plan)?[LEGACY_QUALITY_ENGINE]:[]),...(plan.payoffRiskVersion ? [plan.payoffRiskVersion] : []),...(qualityVetoStagesIdentity(plan)?[qualityVetoStagesIdentity(plan)]:[]),...(qualitySellStagesIdentity(plan)?[qualitySellStagesIdentity(plan)]:[]),...(additionIdentity(plan.addition).length ? [additionIdentity(plan.addition)] : []),...additionMirrorIdentity(plan.addition,plan.mirrorTakeProfit),algorithm(plan), plan.rule ?? null, ...(plan.combo ? [qualityComboIdentity(plan)] : []), plan.execution ?? 'close', qualityVetoVersion(plan), holdingVetoIdentity(plan.holdingVetoes),
+  // A new run must not replace a v1 refusal in an older directory sharing the same exit rules.
+  const entryVersion = !historical && hasArchivedEntryRules(plan) ? [HOLDING_DIRECT_ENTRY_V2] : [];
+  const signature = JSON.stringify([...entryVersion,...(plan.impulse1115Classification?[holdingImpulse1115Identity(plan.impulse1115Classification)]:[]),...(qualityAdvantageIdentity(plan)?[qualityAdvantageIdentity(plan)]:[]),...(isLegacyQualityPlan(plan)?[LEGACY_QUALITY_ENGINE]:[]),...(plan.payoffRiskVersion ? [plan.payoffRiskVersion] : []),...(qualityVetoStagesIdentity(plan)?[qualityVetoStagesIdentity(plan)]:[]),...(qualitySellStagesIdentity(plan)?[qualitySellStagesIdentity(plan)]:[]),...(additionIdentity(plan.addition).length ? [additionIdentity(plan.addition)] : []),...additionMirrorIdentity(plan.addition,plan.mirrorTakeProfit),algorithm(plan), plan.rule ?? null, ...(plan.combo ? [qualityComboIdentity(plan)] : []), plan.execution ?? 'close', qualityVetoVersion(plan), holdingVetoIdentity(plan.holdingVetoes),
     ordered(activeHoldingVetoes(plan.holdingVetoes).map(v => [v.kind, v.direction, v.threshold, v.metric, v.snapshot?.scale, v.snapshot?.H])),
     ordered(filters.map(f => [f.snapshot.featureId, f.metric, f.snapshot.definitionKey, f.snapshot.interval, f.snapshot.scale, f.snapshot.H, f.direction, f.threshold])),
     ordered(detectors.map(g => [algorithm(g), g.snapshot.direction, g.snapshot.threshold])), study.observeHours, study.entryMode, filtersKnown, detectorsKnown, notional, leverage, ...(plan.positionManagement ? [qualityPositionIdentity(plan.positionManagement)] : []), ...(mirrorExecutionIdentity(plan).length ? [mirrorExecutionIdentity(plan)] : []), ...(mirrorIdentity(plan.mirrorTakeProfit).length ? [mirrorIdentity(plan.mirrorTakeProfit)] : [])]);
@@ -117,8 +119,8 @@ function settingFor(study: FishQualityStudy, sample: QualitySample, plan: Qualit
     observeHours: study.observeHours, entryMode: study.entryMode, filtersKnown, detectorsKnown, notional, leverage };
   catalog.set(signature, value); return value;
 }
-function taskFor(study: FishQualityStudy, sample: QualitySample, plan: QualityGroup, catalog: Map<string, QualityMonitorSetting>, filtersKnown = true, detectorsKnown = true): MonitorTask {
-  const setting = settingFor(study, sample, plan, catalog, filtersKnown, detectorsKnown), s = sample.source;
+function taskFor(study: FishQualityStudy, sample: QualitySample, plan: QualityGroup, catalog: Map<string, QualityMonitorSetting>, filtersKnown = true, detectorsKnown = true, historical = false): MonitorTask {
+  const setting = settingFor(study, sample, plan, catalog, filtersKnown, detectorsKnown, historical), s = sample.source;
   // Source IDs and display labels do not split identical trials; exchange and actual entry time must.
   const id = JSON.stringify([setting.id, s.exchange ?? 'binance', s.market ?? 'crypto', s.underlying ?? '', s.symbol.toUpperCase(), s.timeMs, sample.enteredAt]);
   return { id, setting, sample, plan, resultKey: qualityResultKey(sample, plan, study.observeHours) };
@@ -137,7 +139,7 @@ export function beginQualityMonitorRound(study: FishQualityStudy, frozen: FishQu
   const library = study.monitorLibrary ?? empty(), catalog = new Map(library.settings.map(s => [s.signature, s]));
   const roundId = `monitor-${at}-${++sequence}-${Math.random().toString(36).slice(2, 10)}`;
   const tasks = new Map<string, MonitorTask>(), readings = new Map((frozen.filterReadings ?? []).map(r => [r.key, r]));
-  const results = new Map((restart ? [] : frozen.results).map(r => [r.key, r]));
+  const results = new Map((restart ? [] : frozen.results).filter(r => !r.entryRejected).map(r => [r.key, r]));
   const records = new Map(library.records.map(r => [r.id, r]));
   for (const sample of qualityMonitorRunSamples(frozen)) for (const plan of qualityRunGroups(frozen).filter(g => frozen.sellPlans || sample.groups.includes(g.id))) {
     const task = taskFor(frozen, sample, plan, catalog);
@@ -169,7 +171,8 @@ export function adoptQualityMonitorHistory(study: FishQualityStudy): FishQuality
   const ids = new Set<string>(); let earliest = Infinity, latest = 0;
   const add = (sample: QualitySample, plan: QualityGroup, detectors: QualityGroup[], result: QualityResult, hours: number, known: boolean, detectorsKnown = true) => {
     const frozen = { ...study, samples: [sample], groups: detectors, sellPlans: [plan], selectedRowIds: undefined, observeHours: hours, buyFilters: undefined, independentFilters: undefined };
-    const task = taskFor(frozen, sample, plan, catalog, known, detectorsKnown), at = result.evaluatedAt;
+    const historical = hasArchivedEntryRules(plan) && result.key === qualityResultKey(sample, plan, hours, undefined, HISTORICAL_FIRST_ENTRY_V1);
+    const task = taskFor(frozen, sample, plan, catalog, known, detectorsKnown, historical), at = result.evaluatedAt;
     const prior = records.get(task.id); if (!prior || prior.updatedAt < at) records.set(task.id, recordFor(task, new Map(), result, at, prior));
     ids.add(task.id); earliest = Math.min(earliest, at); latest = Math.max(latest, at);
   };
@@ -180,7 +183,8 @@ export function adoptQualityMonitorHistory(study: FishQualityStudy): FishQuality
     const sample = samples.get(result.sampleId), plan = qualityRunGroups(study).find(p => p.id === result.groupId);
     if (!sample || !plan) continue;
     const timeBasis = qualityRowMonitorTimeBasis(study, sample);
-    if (qualityResultKey(sample, plan, study.observeHours, timeBasis) === result.key) add(qualityMonitoringSample(sample, timeBasis), { ...plan, buyFilters: undefined }, [], result, study.observeHours, false, false);
+    if (qualityResultKey(sample, plan, study.observeHours, timeBasis) === result.key ||
+        hasArchivedEntryRules(plan) && qualityResultKey(sample, plan, study.observeHours, timeBasis, HISTORICAL_FIRST_ENTRY_V1) === result.key) add(qualityMonitoringSample(sample, timeBasis), { ...plan, buyFilters: undefined }, [], result, study.observeHours, false, false);
   }
   const round: QualityMonitorRound | undefined = ids.size ? { id: 'monitor-legacy-history', startedAt: earliest, updatedAt: latest, finishedAt: latest, state: 'complete', recordIds: [...ids], legacy: true } : undefined;
   return { ...study, monitorLibrary: { ...library, importedLegacy: true, settings: [...catalog.values()], records: [...records.values()], rounds: round ? [...library.rounds, round] : library.rounds } };
