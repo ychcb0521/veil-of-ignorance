@@ -149,7 +149,7 @@ export function FishAlgorithmCard({card,defs,locked,index,onChange,onDelete,canD
  </PopoverContent></Popover>}
  </div>
  <FishMetricTimeFields label={index===1?'捕捞算法':`算法 ${index}`} metric={p.statistic??'结果'} definition={def}
-   time={p.time} onChange={time=>update({time,lastSuggestion:undefined})} disabled={locked} className="mt-1 pl-8"/>
+   time={p.time} onChange={time=>update({time,lastSuggestion:undefined})} disabled={locked} className="fish-algorithm-time mt-1 pl-8"/>
  {verifiedDef?.id === B8_ID && <details className="ml-8 mt-1 max-w-prose text-[11px] leading-relaxed">
    <summary className="cursor-pointer font-medium">B8 三路互补 · 查看各路筛选条件</summary>
    <div className="mt-1 space-y-1.5 break-words text-muted-foreground">
