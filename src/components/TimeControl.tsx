@@ -136,6 +136,35 @@ function ReplayStartControls({ dateInput, onChange, onStart }: {
   </div>;
 }
 
+// 仅更新渔的时钟，回放循环仍写入独立的 clockRef。
+function FishBeijingClock() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    let timer: number;
+    const sync = () => {
+      window.clearTimeout(timer);
+      const current = Date.now();
+      setNow(current);
+      timer = window.setTimeout(sync, 1000 - current % 1000);
+    };
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('pageshow', sync);
+    window.addEventListener('focus', sync);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('pageshow', sync);
+      window.removeEventListener('focus', sync);
+    };
+  }, []);
+  return <span className="ml-auto inline-flex items-center gap-2 whitespace-nowrap" data-testid="fish-beijing-clock"
+    title="当前北京时间（UTC+8） · 扫描区间见本轮详情">
+    <span className="text-[11px] text-muted-foreground">北京时间</span>
+    <time className="font-mono text-sm font-medium text-primary" dateTime={new Date(now).toISOString()}>{formatUTC8(now)}</time>
+  </span>;
+}
+
 function PositionPreviewClock({ live, at, replayLabel }: { live: boolean; at: number; replayLabel: string }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -146,7 +175,7 @@ function PositionPreviewClock({ live, at, replayLabel }: { live: boolean; at: nu
   return (
     <span className="flex items-center gap-1.5 font-mono text-sm font-medium text-primary" data-testid="position-preview-clock"
       title={`持仓行情预览时间；时光机 ${replayLabel}，关闭行情预览后恢复显示`}>
-      <span className="text-[9px] px-1.5 py-0.5 rounded bg-muted font-medium tracking-wide text-muted-foreground">{live ? '实时' : '预览'}</span>
+      <span className="text-[9px] px-1.5 py-0.5 rounded bg-muted font-medium tracking-wide text-muted-foreground">{live ? '实时' : '历史预览'}</span>
       {formatUTC8(live ? now : at)}
     </span>
   );
@@ -808,7 +837,7 @@ export function TimeControl({
     ? (...args) => { setFishOpen(false); onOpenPositionChart(...args); } : null, [onOpenPositionChart]);
   const paused = status === 'paused';
   const timeDisplay = (
-    <div className="ml-auto flex items-center gap-3 whitespace-nowrap">
+    <div hidden={fishOpen} className={fishOpen ? undefined : "ml-auto flex items-center gap-3 whitespace-nowrap"}>
       {previewClock && <PositionPreviewClock {...previewClock} replayLabel={formatUTC8(currentSimulatedTime)} />}
       {originTime != null && !previewClock && (
         // 【用户要求】2026-10-19 这一行要放得下：启始只写「月-日 时:分」，悬停看完整时间
@@ -820,6 +849,7 @@ export function TimeControl({
       )}
       {/* 预览期间只隐藏不卸载：回放循环仍通过 clockRef 写入时光机时间，关掉预览立即是最新值 */}
       <span hidden={!!previewClock} className={`font-mono text-sm font-medium ${paused ? 'text-yellow-400 animate-pulse' : 'text-primary'}`} title={originTime != null ? `启始 ${formatUTC8(originTime)}` : undefined}>
+        <span className="mr-1.5 text-[11px] text-muted-foreground">回放</span>
         {paused && '⏸ '}
         <span ref={clockRef}>{formatUTC8(currentSimulatedTime)}</span>
       </span>
@@ -899,6 +929,7 @@ export function TimeControl({
           </>
         )}
         {status !== 'stopped' && timeDisplay}
+        {fishOpen && <FishBeijingClock/>}
       </div>
 
       <div ref={fishHostRef} data-testid="fish-viewport" className={fishOpen?'relative z-30 flex min-h-0 flex-col bg-card':undefined} style={{height:fishHeight}}>{fishOpen && <PositionChartOpenerContext.Provider value={openPositionChart}><ModuleErrorBoundary label="渔" backgroundTasks manualViewRepair><FishBulkDeletionProvider state={fishQuality} removeFish={fish.removeMany}><FishPanel fillHeight quality={panelQuality} mining={fishMining} defaultAlgorithms={FISH_DEFAULT_ALGORITHMS} hasRound={fish.hasRound} roundPlans={fish.roundPlans} onRecombine={fish.recombine} onLiveCombination={fish.switchLive} onCardsChange={onlineReconstruction.onCardsChange} reconstructionRunning={onlineReconstruction.running} librarySignals={onlineSignals} onSuggest={fish.suggest} signals={fish.signals} progress={fish.progress} inputs={fishInputs} onInputsChange={setFishInputs} selection={fishSelection} onSelectionChange={setFishSelection} onStart={settings => { fishAuto.noteManualRun(); void fish.start(settings, true); }} auto={fishAuto} notify={fishNotify} onCancel={fish.cancel}

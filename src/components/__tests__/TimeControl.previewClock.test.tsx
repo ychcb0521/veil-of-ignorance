@@ -1,4 +1,4 @@
-import { cleanup, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderFishQuality as render } from '@/test/renderFishQuality';
 import { TimeControl } from '@/components/TimeControl';
@@ -36,4 +36,25 @@ it('shows the historical preview time for a replay holding', () => {
   render(<TimeControl {...props} previewClock={{ live: false, at }} />);
   expect(screen.getByTestId('position-preview-clock')).toHaveTextContent('预览');
   expect(screen.getByTestId('position-preview-clock')).toHaveTextContent(formatUTC8(at));
+});
+
+it('渔恢复旧回放时按北京时间跨日，切回立即校时，退出恢复回放循环的最新写入', () => {
+  vi.useFakeTimers({now: Date.UTC(2026,11,17,15,59,59,800), toFake:['Date','setTimeout','clearTimeout']});
+  const clockRef = { current: null as HTMLSpanElement | null };
+  render(<TimeControl {...props} defaultFishOpen currentSimulatedTime={Date.UTC(2026,3,20,9,41,49)} clockRef={clockRef}/>);
+  const clock = screen.getByTestId('fish-beijing-clock');
+  expect(clock).toHaveTextContent('2026-12-17 23:59:59');
+  expect(clockRef.current).not.toBeVisible();
+  clockRef.current!.textContent = '2026-04-20 17:42:00';
+  act(() => vi.advanceTimersByTime(200));
+  expect(clock).toHaveTextContent('2026-12-18 00:00:00');
+  for (const [i, event] of ['visibilitychange','pageshow','focus'].entries()) {
+    vi.setSystemTime(Date.UTC(2026,11,18,i,0,1));
+    fireEvent(i === 0 ? document : window, new Event(event));
+    expect(clock).toHaveTextContent(formatUTC8(Date.now()));
+  }
+  fireEvent.click(screen.getByRole('button',{name:'渔'}));
+  expect(screen.getByText('回放')).toBeVisible();
+  expect(clockRef.current).toBeVisible();
+  expect(clockRef.current).toHaveTextContent('2026-04-20 17:42:00');
 });

@@ -143,9 +143,12 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     expect(controls().every(Boolean)).toBe(true);
     fireEvent.click(button);
     expect(controls().every(item => item === null)).toBe(true);
-    if (status !== 'stopped') expect(clock).toBeVisible();
+    expect(bar.getByTestId('fish-beijing-clock')).toBeVisible();
+    if (status !== 'stopped') expect(clock).not.toBeVisible();
     fireEvent.click(button);
     expect(controls().every(Boolean)).toBe(true);
+    expect(bar.queryByTestId('fish-beijing-clock')).toBeNull();
+    if (status !== 'stopped') expect(clock).toBeVisible();
     expect(clockRef.current).toBe(clock);
     expect(action).not.toHaveBeenCalled();
   });

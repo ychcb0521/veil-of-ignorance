@@ -138,7 +138,7 @@ it('keeps v1 rejections reproducible but never applies or reuses them in a new h
  const run=(g:QualityGroup)=>evaluateQualitySample(row,g,0,T+4*M,fixture('indicator'),new AbortController().signal);
  const original=JSON.stringify(copy);
  const replayV1=(g:QualityGroup,prior?:QualityResult,exitAudit=false)=>evaluateQualitySample(
-   {...row,exitAudit},g,0,T+4*M,fixture('indicator'),new AbortController().signal,prior,undefined,undefined,false,HISTORICAL_FIRST_ENTRY_V1);
+   {...row,exitAudit:exitAudit || undefined},g,0,T+4*M,fixture('indicator'),new AbortController().signal,prior,undefined,undefined,false,HISTORICAL_FIRST_ENTRY_V1);
  const rejected=await replayV1(copy);
  expect(rejected).toMatchObject({entryRejected:true,complete:true,reason:expect.stringContaining('已收盘读数 100')});
  expect(rejected.entryPrice).toBeUndefined();
