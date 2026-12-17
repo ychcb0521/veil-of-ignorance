@@ -37,7 +37,7 @@ function control(jump: React.ComponentProps<typeof TimeControl>['onJumpToSignal'
   return <TimeControl status="paused" currentSimulatedTime={123} speed={1} onStart={() => {}} onPause={() => {}} onResume={() => {}} onStop={() => {}} onSetSpeed={() => {}} onJumpToSignal={jump} />;
 }
 beforeEach(() => {
-  vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear();
+  vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear();sessionStorage.setItem('veil.fish.open',JSON.stringify({showDetails:true}));
   localStorage.setItem('sb-fixture-auth-token',JSON.stringify({user:{id:'fish-owner'}}));
   localStorage.setItem('sim_fish-owner_fish-capture-blacklist.v1','[]');
   mocks.recentArchive.mockReturnValue(undefined);
@@ -335,7 +335,6 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     mocks.scan.mockImplementation(async o => { o.onSignal(b); const p = { ...initialFishProgress(), status: 'complete' as const }; o.onProgress(p); return p; });
     render(control());
     fireEvent.click(screen.getByRole('button',{name:/^渔/}));
-    fireEvent.click(screen.getByRole('button',{name:'新鱼和筛选鱼列表'}));
     expect(within(screen.getByTestId('fish-new')).getByRole('button',{name:/^新鱼/})).toHaveTextContent('0');
     fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
     const newFish = within(screen.getByTestId('fish-new')).getByRole('button',{name:/^新鱼/});
@@ -453,7 +452,6 @@ it.each(['新鱼','鱼舱'])('从 %s 跳转到币种后返回，恢复外层位�
  localStorage.setItem(FISH_STORAGE_KEY,JSON.stringify(rows));
  const jump=vi.fn(async()=>({ok:true as const}));render(control(jump));
  const toggle=screen.getByRole('button',{name:/^渔/});fireEvent.click(toggle);
- if(title==='新鱼') fireEvent.click(screen.getByRole('button',{name:'新鱼和筛选鱼列表'}));
  const section=screen.getByTestId(title==='新鱼'?'fish-new-panel':'fish-old-panel');
  fireEvent.click(within(section).getByTestId('signal-sort-标的'));
  fireEvent.click(within(section).getByTestId('signal-sort-标的'));

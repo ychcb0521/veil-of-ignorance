@@ -8,7 +8,7 @@ vi.mock('@/hooks/useFishFeatures',()=>({useFishFeatures:()=>[CBI2_DEF]}));
 vi.mock('@/lib/fish/export',()=>({downloadFishCabin:vi.fn()}));
 const a:TradeSignal={id:'a',symbol:'AAAUSDT',timeMs:1,timeLabel:'',fallbackZone:''},b={...a,id:'b',symbol:'BBBUSDT'},fresh={...a,id:'fresh',symbol:'NEWUSDT',freshCatch:true};
 const panel=(signals:TradeSignal[]) => <FishPanel signals={signals} progress={null} inputs={{time:'',threshold:''}} onInputsChange={()=>{}} selection={{exchanges:['binance'],includeDuplicates:false}} onSelectionChange={()=>{}} onStart={()=>{}} onCancel={()=>{}} onJump={()=>{}} onDelete={()=>{}} onRate={()=>{}} jumpingSignalId={null} tradedDayIndex={new Set()} campaignDayIndex={new Set()}/>;
-beforeEach(()=>{vi.clearAllMocks();sessionStorage.clear();localStorage.clear();});
+beforeEach(()=>{vi.clearAllMocks();sessionStorage.clear();sessionStorage.setItem('veil.fish.open',JSON.stringify({showDetails:true}));localStorage.clear();});
 it('opens a single cabin data menu and exports all stored fish despite filters',()=>{
  const view=render(panel([a,b,fresh]));
  const cabin=screen.getByTestId('fish-cabin');

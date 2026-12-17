@@ -302,6 +302,7 @@ it('keeps static and dynamic modules separate and opens the new three-stage sett
  render(<FishPanel quality={s} signals={[]} progress={null} inputs={{time:'',threshold:''}} onInputsChange={()=>{}}
    selection={{exchanges:['binance'],includeDuplicates:false}} onSelectionChange={()=>{}} onStart={()=>{}} onCancel={()=>{}}
    onJump={()=>{}} onDelete={()=>{}} onRate={()=>{}} jumpingSignalId={null} tradedDayIndex={new Set()} campaignDayIndex={new Set()}/>);
+  fireEvent.click(screen.getByRole('button',{name:'新鱼、筛选鱼、鱼舱和鱼质量'}));
   openBuyFilters();
  const fixed=within(screen.getByTestId('quality-static-controls')),dynamic=within(screen.getByTestId('quality-dynamic-controls')),holding=within(screen.getByTestId('quality-run-controls'));
  expect(fixed.getByRole('button',{name:'开始过滤'})).toBeInTheDocument();
@@ -310,7 +311,6 @@ it('keeps static and dynamic modules separate and opens the new three-stage sett
  expect(dynamic.getByRole('button',{name:'打开筛选库'})).toBeInTheDocument();
  const toggle = dynamic.getByRole('button',{name:/^动态监测$/});
  const instant = within(screen.getByTestId('quality-instant-controls'));
- fireEvent.click(screen.getByRole('button',{name:'新鱼和筛选鱼列表'}));
  const screened = within(instant.getByTestId('fish-screened')).getByRole('button',{name:/^筛选鱼\s*0$/});
  expect(screened).toHaveAttribute('aria-expanded','false');
  fireEvent.click(screened);
