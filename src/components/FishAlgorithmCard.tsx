@@ -71,7 +71,7 @@ function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] 
   return options;
 }
 
-export function FishAlgorithmCard({card,defs,locked,index,onChange,onDelete,canDelete=true,suggestion=null,computing='',queued=false,librarySize=0,footer,onRecalculate,recalculateDisabled=false,recalculating=false,initialPreference=readFishPreference}:{card:FishCard;defs:DeepDigFeatureDef[];locked:boolean;index:number;onChange:(card:FishCard)=>void;onDelete:()=>void;canDelete?:boolean;suggestion?:FishSuggestion|null;computing?:string;queued?:boolean;librarySize?:number;footer?:ReactNode;onRecalculate?:()=>void;recalculateDisabled?:boolean;recalculating?:boolean;initialPreference?:(featureId:string)=>FishPreference}) {
+export function FishAlgorithmCard({card,binding,defs,locked,index,onChange,onDelete,canDelete=true,suggestion=null,computing='',queued=false,librarySize=0,footer,onRecalculate,recalculateDisabled=false,recalculating=false,initialPreference=readFishPreference}:{card:FishCard;binding?:ReactNode;defs:DeepDigFeatureDef[];locked:boolean;index:number;onChange:(card:FishCard)=>void;onDelete:()=>void;canDelete?:boolean;suggestion?:FishSuggestion|null;computing?:string;queued?:boolean;librarySize?:number;footer?:ReactNode;onRecalculate?:()=>void;recalculateDisabled?:boolean;recalculating?:boolean;initialPreference?:(featureId:string)=>FishPreference}) {
  const p=card.pref,recorded=RECORDED_RANGES[card.featureId];
  const currentDef=defs.find(d=>d.id===card.featureId);
  let def=card.frozen?.definition??currentDef;
@@ -147,6 +147,7 @@ export function FishAlgorithmCard({card,defs,locked,index,onChange,onDelete,canD
  {canDelete&&<Popover><PopoverTrigger asChild><button type="button" aria-label={`算法 ${index} 的更多操作`} title="更多操作" className="absolute right-1 top-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/30 transition-colors hover:bg-muted hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"><Ellipsis className="h-3.5 w-3.5"/></button></PopoverTrigger><PopoverContent align="end" className="w-auto max-w-[calc(100vw-2rem)] p-2 text-[10px] leading-5">
  <button type="button" aria-label={`删除算法 ${index}`} className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left text-muted-foreground hover:bg-accent hover:text-destructive" onClick={onDelete}><X className="h-3 w-3"/>删除这个算法</button>
  </PopoverContent></Popover>}
+ {binding}
  </div>
  <FishMetricTimeFields label={index===1?'捕捞算法':`算法 ${index}`} metric={p.statistic??'结果'} definition={def}
    time={p.time} onChange={time=>update({time,lastSuggestion:undefined})} disabled={locked} className="fish-algorithm-time mt-1 pl-8"/>

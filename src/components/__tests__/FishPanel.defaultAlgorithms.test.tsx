@@ -592,7 +592,14 @@ it('分路剃刀独立编辑，绑定后保存并重开，只给选定的成员�
     const add=await open();
     fireEvent.click(add);
     const id=(screen.getByLabelText('编辑剃刀方案') as HTMLSelectElement).value;
-    fireEvent.change(screen.getAllByLabelText(/^绑定剃刀 /)[0],{target:{value:id}});
+    expect(within(screen.getByRole('region',{name:'指标排除'})).queryByLabelText(/^绑定剃刀 /)).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'趋势指南针'}));
+    const bindings=within(screen.getByTestId('fish-algorithms')).getAllByLabelText(/^绑定剃刀 /);
+    expect(bindings[0]).toBeVisible();
+    fireEvent.change(bindings[0],{target:{value:id}});
+    expect(bindings[0]).toHaveValue(id);
+    expect(bindings[1]).toHaveValue('');
+    fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
     fireEvent.change(screen.getByLabelText('添加算法否决'),{target:{value:'adx-v1:ADX'}});
     fireEvent.change(screen.getByLabelText('算法否决 1 阈值'),{target:{value:'30'}});
     fireEvent.click(add);
@@ -605,9 +612,9 @@ it('分路剃刀独立编辑，绑定后保存并重开，只给选定的成员�
     first.unmount();
     render(panel());
     await open();
-    expect(screen.getAllByLabelText(/^绑定剃刀 /)[0]).toHaveValue(id);
     expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(30);
     fireEvent.click(screen.getByRole('button',{name:'趋势指南针'}));
+    expect(screen.getAllByLabelText(/^绑定剃刀 /)[0]).toHaveValue(id);
     fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
     await waitFor(()=>expect(start).toHaveBeenCalled());
     expect(start.mock.calls[0][0].algorithms[0].algorithm.razor?.id).toBe(id);
