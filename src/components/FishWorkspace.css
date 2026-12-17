@@ -27,9 +27,23 @@
   isolation: isolate;
 }
 .fish-workspace > *, .fish-stages__parts > * { min-width: 0; }
-.fish-workspace :is(.fish-stage, .fish-secondary) { border-top: 1px solid hsl(var(--border)); }
+.fish-stages__parts {
+  --pad: 16px;
+  --stage-height: 30px;
+  --stage-space: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 20px;
+  padding-block: 4px 12px;
+}
+.fish-stage {
+  border: 1px solid hsl(var(--border) / .85);
+  border-radius: 10px;
+  background: hsl(var(--card));
+}
+.fish-workspace .fish-secondary { border-top: 1px solid hsl(var(--border)); }
 .fish-workspace .fish-secondary { padding: 4px var(--pad); }
-.fish-toolbar { background: hsl(var(--card)); }
+.fish-toolbar { background: hsl(var(--card)); border-radius: inherit; }
 .fish-toolbar__main, .fish-heading, .fish-controls:not([hidden]), .fish-period, .fish-actions,
 .fish-run-summary, .fish-run-status, .fish-run-details summary {
   display: flex;
@@ -38,7 +52,7 @@
   min-width: 0;
   gap: 8px;
 }
-.fish-toolbar__main { gap: 5px 10px; padding: 4px var(--pad); }
+.fish-toolbar__main { gap: 10px; padding: var(--stage-space) var(--pad); }
 .fish-heading { gap: 2px; }
 @container fish (min-width: 961px) {
   .fish-heading, .fish-processing .fish-module-heading { min-width: 112px; }
@@ -74,7 +88,7 @@
 .fish-controls { margin-left: auto; }
 .fish-period { gap: 6px; }
 .fish-workspace :is(.fish-time, .fish-lookback) {
-  height: 26px;
+  height: var(--stage-height, 26px);
   font-size: 11px;
   border: 1px solid transparent;
   border-radius: 5px;
@@ -88,7 +102,7 @@
 .fish-workspace .fish-action {
   flex-shrink: 0;
   justify-content: center;
-  height: 26px;
+  height: var(--stage-height, 26px);
   width: auto;
   font-size: 11px;
   font-weight: 500;
@@ -112,8 +126,21 @@
 }
 .fish-workspace .fish-start:hover:not(:disabled) { filter: brightness(.96); }
 .fish-run-line { margin-inline: var(--pad); }
+.fish-stage .fish-action { min-width: 104px; border-radius: 6px; }
+.fish-stage :is(.fish-heading, .fish-module-heading) button[aria-controls] { font-weight: 600; }
+#fish-catching-content > .fish-run-summary {
+  margin: 0 var(--pad);
+  border-top: 1px solid hsl(var(--border) / .55);
+  padding-block: 7px;
+  min-height: 42px;
+}
+.fish-workspace .fish-processing .fish-positions {
+  margin-inline: var(--pad);
+  padding: 5px 0;
+  min-height: 42px;
+}
 .fish-workspace summary:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
-#fish-catching-content > :not(.fish-library) { margin: 0 var(--pad) 5px; }
+#fish-catching-content > :not(.fish-library, .fish-run-summary) { margin: 0 var(--pad) 5px; }
 .fish-workspace .fish-library__header { flex-wrap: wrap; gap: 4px 10px; }
 .fish-workspace :is(#fish-catching-content,.fish-processing__body) > .fish-library,
 .fish-workspace .fish-positions {
@@ -146,10 +173,10 @@
 .fish-run-details[open] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .fish-run-times { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; }
 
-.fish-processing { margin-top: 4px; }
-.fish-processing > section { padding: 8px var(--pad) 0; gap: 0 10px; }
-.fish-processing .fish-module-heading { width: auto; height: 28px; margin-bottom: 4px; }
-.fish-processing .fish-module-tools { gap: 8px; margin-bottom: 4px; min-height: 28px; flex-wrap: nowrap; }
+
+.fish-processing > section { padding: var(--stage-space) var(--pad) 0; gap: 0 10px; }
+.fish-processing .fish-module-heading { width: auto; height: var(--stage-height); margin-bottom: var(--stage-space); }
+.fish-processing .fish-module-tools { gap: 8px; margin-bottom: var(--stage-space); min-height: var(--stage-height); flex-wrap: nowrap; }
 .fish-processing .fish-processing__body { margin-inline: calc(-1 * var(--pad)); }
 .fish-status-line, .fish-status-items, .fish-position-sync {
   display: flex;
@@ -159,7 +186,7 @@
 }
 .fish-status-line {
   flex: 1 1 0;
-  height: 26px;
+  height: var(--stage-height, 26px);
   color: hsl(var(--muted-foreground));
   font-size: 11px;
 }
@@ -198,7 +225,9 @@
   .fish-next { margin-left: auto; }
 }
 @container fish (max-width: 690px) {
-  .fish-workspace :is(.fish-stage, .fish-secondary) { --pad: 4px; }
+  .fish-workspace .fish-secondary { --pad: 4px; }
+  .fish-stages__parts { --pad: 10px; --stage-space: 10px; --stage-height: 34px; row-gap: 14px; }
+  .fish-stage .fish-action { min-width: 0; }
   .fish-actions, .fish-period { flex: 1 1 100%; }
   .fish-actions .fish-action { flex: 1; }
   .fish-workspace .fish-time { flex: 1 1 160px; }
@@ -216,7 +245,8 @@
   .fish-processing .fish-module-tools { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
   .fish-processing .fish-module-tools .fish-status-line { flex-basis: 100%; }
   .fish-position-sync { flex-wrap: wrap; gap: 2px; font-size: 11px; }
-  .fish-position-sync .fish-status-line { flex-basis: 100%; }
+  .fish-position-sync:has([role=alert]) .fish-status-line { flex-basis: 100%; }
+  .fish-positions:has(.fish-positions__rows[data-compact]):not(:has([role=alert])) > div { flex-basis: 155px; }
   .fish-position-sync > div:first-child { gap: 4px; }
 }
 
@@ -260,12 +290,12 @@
 .fish-workspace .fish-secondary tbody tr:hover { background: hsl(var(--accent)); }
 .fish-workspace .fish-research .fish-module-tools button.bg-primary { padding-inline: 8px; }
 
-@container fish (min-width: 316px) and (max-width: 510px) {
-  .fish-processing > section { display: grid; grid-template-columns: 1fr auto auto; gap: 0 4px; align-items: center; }
+@container fish (max-width: 510px) {
+  .fish-processing > section { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-bottom: var(--stage-space); align-items: center; }
   .fish-processing > section > div:not([hidden]):has(> .fish-module-tools),
   .fish-processing .fish-module-tools { display: contents; }
-  .fish-processing .fish-module-heading { margin-bottom: 0; }
-  .fish-processing .fish-status-line { grid-row: 2; grid-column: 1/-1; margin-bottom: 3px; }
-  .fish-processing > section > div:has(> .fish-processing__body) { grid-column: 1/-1; }
-  .fish-processing .fish-action { padding-inline: 6px; }
+  .fish-processing .fish-module-heading { margin-bottom: 0; grid-column: 1/-1; height: 28px; }
+  .fish-processing .fish-status-line { grid-row: 2; grid-column: 1/-1; height: 22px; }
+  .fish-processing > section > div:has(> .fish-processing__body) { grid-column: 1/-1; margin-bottom: calc(-1 * var(--stage-space)); }
+  .fish-processing .fish-action { padding-inline: 6px; width: 100%; }
 }
