@@ -159,3 +159,49 @@
   #fish-algorithms-content .fish-algorithm-time > div input { width: 5rem; }
   #fish-algorithms-content fieldset > :not(div:first-child, .fish-algorithm-time) { flex-basis: 100%; }
 }
+
+.razor-list .fish-razor-rule {
+  margin-top: 3px;
+  padding-top: 3px;
+  font-size: 11px;
+  gap: 4px 7px;
+}
+.razor-list .fish-razor-rule > :is(select,input:not([type=checkbox])) {
+  height: 26px;
+  padding: 2px 6px;
+  border: 1px solid hsl(var(--border) / .6);
+  border-radius: 4px;
+  background: hsl(var(--background));
+  font-size: 11px;
+}
+.razor-list .fish-razor-rule > :is(.razor-label,select:nth-child(2)) { flex: 0 1 14rem; }
+.razor-list .fish-razor-rule > select:not(:nth-child(2)) { flex: 0 0 auto; }
+.razor-list .fish-razor-rule > select:nth-child(3) { width: 7rem; }
+.razor-list .fish-razor-rule > input[type=number] { width: 7rem; font-variant-numeric: tabular-nums; }
+.razor-list .fish-razor-rule > :disabled { opacity: .55; }
+@container (max-width: 550px) {
+  .razor-list .fish-razor-rule > :is(.razor-label,select:nth-child(2)) { flex-basis: calc(100% - 25px); }
+  .razor-list .fish-razor-rule > input[type=number] { flex: 1 1 5rem; min-width: 0; }
+}
+
+.razor-window { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.razor-window :is(input,select) {
+  width: 4.5rem;
+  height: 26px;
+  border: 1px solid hsl(var(--border) / .6);
+  border-radius: 4px;
+  background: hsl(var(--background));
+  padding: 2px 6px;
+}
+@container (min-width: 900px) {
+  .razor-list .razor-unit { width: 4rem; }
+  .razor-list input:nth-child(4) + .razor-unit { margin-left: calc(7rem + 25px); }
+}
+@container (max-width: 550px) {
+  .razor-list .fish-razor-rule { position: relative; padding-right: 28px; }
+  .razor-list .fish-razor-rule > button[aria-label^="移除"] { position: absolute; right: 0; top: 2px; }
+  .razor-list .fish-razor-rule > select:nth-child(3) { width: 6.25rem; }
+  .razor-list .fish-razor-rule > .razor-label { flex-basis: auto; min-width: 6rem; }
+  .razor-list .fish-razor-rule:has(.razor-window) > .razor-label { flex-basis: calc(100% - 25px); }
+  .razor-list .razor-window { margin-left: auto; }
+}

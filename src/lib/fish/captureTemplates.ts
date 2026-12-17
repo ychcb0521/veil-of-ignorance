@@ -37,10 +37,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.razors?.version==='capture-razors-v2') return 10;
   if (settings.razors !== undefined) return 9;
   if (settings.cards?.some(card => card.featureId === B8_ID)) return 8;
   if (settings.cards?.some(card => card.featureId === TREND_D_EACH_BAR_ID)) return 7;

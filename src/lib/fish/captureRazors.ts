@@ -1,10 +1,11 @@
+import { type RazorBand,type RazorGate,checkLimit,validateGate } from './razorLimits';
 import { validateCaptureExclusions, type CaptureExclusions } from './captureExclusions';
 import { stableEntryJson } from './preEntryThreeStage';
 import { shortFishHash } from './algorithm';
 
-export type RazorPlan = {id:string; name:string; rules:CaptureExclusions};
+export type RazorPlan = {id:string; name:string; rules:CaptureExclusions; gates?:RazorGate[]; bands?:(RazorBand|null)[]};
 export type RazorBook = {
-  version: 'capture-razors-v1';
+  version: 'capture-razors-v1'|'capture-razors-v2';
   plans: RazorPlan[];
   bindings: Record<string,string>;
   fingerprint: string;
@@ -16,7 +17,7 @@ const fingerprint = ({version,plans,bindings}: Omit<RazorBook,'fingerprint'>) =>
   shortFishHash(stableEntryJson([version,plans,bindings]));
 
 export function validateRazors(book:RazorBook) {
-  if(book?.version !== 'capture-razors-v1' || !Array.isArray(book.plans) ||
+  if(!['capture-razors-v1','capture-razors-v2'].includes(book?.version) || !Array.isArray(book.plans) ||
     !book.bindings || typeof book.bindings !== 'object' || Array.isArray(book.bindings) ||
     book.fingerprint !== fingerprint(book)) throw Error('剃刀方案版本或指纹不匹配');
   const ids=new Set<string>(), names=new Set<string>();
@@ -26,6 +27,17 @@ export function validateRazors(book:RazorBook) {
     ids.add(plan.id);
     names.add(plan.name.trim());
     validateCaptureExclusions(plan.rules);
+    if(plan.gates!==undefined || plan.bands!==undefined) {
+      if(book.version!=='capture-razors-v2') throw Error('剃刀版本不支持组合条件');
+      if(plan.gates!==undefined){
+        if(!Array.isArray(plan.gates))throw Error('剃刀条件列表无效');
+        plan.gates.forEach(validateGate);
+      }
+      if(plan.bands!==undefined){
+        if(!Array.isArray(plan.bands)||plan.bands.length!==plan.rules.length)throw Error('剃刀区间与指标不匹配');
+        plan.bands.forEach(b=>{if(b!==null)checkLimit(b,true);});
+      }
+    }
   }
   for(const [key,id] of Object.entries(book.bindings)) {
     const route=JSON.parse(key);
@@ -36,7 +48,8 @@ export function validateRazors(book:RazorBook) {
 }
 
 export function makeRazors(plans:RazorPlan[], bindings:RazorBook['bindings']):RazorBook {
-  const value={version:'capture-razors-v1' as const,plans,bindings};
+  const version=plans.some(p=>p.gates||p.bands)?'capture-razors-v2':'capture-razors-v1';
+  const value={version,plans,bindings} as const;
   return validateRazors({...value,fingerprint:fingerprint(value)});
 }
 
@@ -56,7 +69,7 @@ export function loadRazorBook(current?:RazorBook, incoming?:RazorBook) {
   for(const old of validateRazors(current).plans) {
     const sameId=plans.find(p=>p.id===old.id);
     if(sameId && stableEntryJson(sameId)===stableEntryJson(old)) continue;
-    if(plans.some(p=>stableEntryJson(p.rules)===stableEntryJson(old.rules) && p.name===old.name)) continue;
+    if(plans.some(p=>stableEntryJson({...p,id:old.id})===stableEntryJson(old))) continue;
     let name=old.name, i=1;
     while(plans.some(p=>p.name===name)) name=old.name.slice(0,38)+'（保留 '+(i++)+'）';
     plans.push({...structuredClone(old),name,id:sameId?crypto.randomUUID():old.id});

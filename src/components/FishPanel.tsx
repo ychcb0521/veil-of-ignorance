@@ -654,7 +654,8 @@ export function FishPanel(p: FishPanelProps) {
         className="fish-capture-settings__surface fish-razor">
         <FishRazorPlans key={draftScope} cards={currentCards} book={savedRazors} draft={fields.razors}
           locked={running||savingParameters} onChange={razors=>editFields({razors})}/>
-        <p className="text-[11px] text-muted-foreground">旧版全局剃刀 · 以下条件勾选后对所有算法生效。</p>
+        <details className="fish-capture-settings__surface fish-razor">
+        <summary className="cursor-pointer py-1 text-[11px] text-muted-foreground">旧版全局剃刀 · 勾选后对所有算法生效</summary>
         <h3>买前检查</h3>
         <CapturePreEntryChecks value={flowDraft}/>
         <FishCaptureSettingsSection title="首仓过滤" hint={'买前检查设置 · ' + flowHint + (fields.flow ? ' · 未保存' : '')}>
@@ -672,6 +673,7 @@ export function FishPanel(p: FishPanelProps) {
         <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
         <FishCaptureExclusions key={draftScope} state={exclusionState} draft={draftExclusions} locked={savingParameters}
           onDraft={exclusions => editFields({exclusions, fromPreset:!!exclusionState.defaults})}/>
+        </details>
       </section>
       <details ref={otherSettings} className="fish-capture-settings__surface group/other">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium [&::-webkit-details-marker]:hidden">

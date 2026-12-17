@@ -1,3 +1,5 @@
+import { gateNames,gateLabels,bandMode,type RazorGate } from '@/lib/fish/razorLimits';
+import { RazorLimitFields } from './FishRazorRows';
 import { BACKGROUND_ALGORITHMS, pinInitialThreshold, defaultsToPinBelow, PIN_DIFFERENCE_CHOICE, isFullWindowPinChoice, pinThresholdDraft } from '@/lib/fish/backgroundRegistry';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { useContext, useMemo, type ReactNode } from 'react';
@@ -10,7 +12,8 @@ import { FishMetricTimeFields } from './FishMetricTimeFields';
 
 const field = 'min-w-0 rounded border border-border/60 bg-background p-1.5 text-xs';
 
-export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChange, help, inspection=false, pinPreset}:{
+export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChange, help, inspection=false, pinPreset,unified}:{
+  unified?:{add:(kind:RazorGate['kind'])=>void; rows:ReactNode};
   help?: ReactNode; inspection?: boolean;
   pinPreset?: 'occamB';
   rows:IndicatorVetoDraft[]; definitions:readonly DeepDigFeatureDef[]; enabled:boolean; onChange:(rows:IndicatorVetoDraft[])=>void;
@@ -26,8 +29,13 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
     const {label,metric,snapshot}=makeQualityBuyFilter(key,below?'<':'>',0,true,definitions);
     return {base:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:below?'<':'>=',threshold:0},enabled:true,threshold:investigation ? (metric==='bg_decision'?'2':pinInitialThreshold(key,pinPreset)) : ''};
   };
-  const add=<div className={razor ? "flex flex-wrap items-center gap-1.5" : "flex items-center gap-1"}><select className={razor ? field+' w-40' : field} aria-label="添加算法否决" disabled={!enabled} value="" onChange={e=>onChange([...rows,newRow(e.target.value)])}>
-      <option value="" disabled>＋ 添加算法否决</option>{options}
+  const add=<div className={razor ? "flex flex-wrap items-center gap-1.5" : "flex items-center gap-1"}><select className={razor ? field+' w-40' : field} aria-label="添加算法否决" disabled={!enabled} value="" onChange={e=>{
+      const kind=gateNames.find(k=>e.target.value==='gate:'+k);
+      if(unified&&kind)unified.add(kind);
+      else onChange([...rows,newRow(e.target.value)]);
+    }}>
+      <option value="" disabled>{unified?'＋ 添加剃刀':'＋ 添加算法否决'}</option>
+      {unified && gateNames.map(k=><option key={k} value={'gate:'+k}>{gateLabels[k]}</option>)}{options}
     </select>{help}</div>;
   const renderRow=(row:IndicatorVetoDraft,i:number)=>{
       const label='算法否决 '+(i+1),key=qualityFilterChoiceKey(row.base),disabled=!enabled||!row.enabled;
@@ -42,13 +50,17 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
           patch({base:{...next.base,direction:switchSide?next.base.direction:row.base.direction},time:investigation && row.time?.background && next.base.snapshot.featureId===row.base.snapshot.featureId ? row.time : undefined,
             ...(switchSide ? {threshold:next.threshold} : investigation && next.base.metric==='bg_decision' && !row.threshold ? {threshold:'2'} : {})});
         }}>{!choices.some(c=>c.key===key)&&<option value={key}>{row.base.label}</option>}{options}</select>
+        {unified?<RazorLimitFields disabled={disabled} label={label}
+          value={{mode:row.band?.mode??row.base.direction,lower:row.threshold,upper:row.band?.upper??''}}
+          onChange={v=>patch({threshold:v.lower,band:bandMode(v.mode)?{mode:v.mode,upper:v.upper}:undefined,
+            base:bandMode(v.mode)?row.base:{...row.base,direction:v.mode}})}/>:<>
         <select className={field} aria-label={label+' 比较方式'} value={row.base.direction} disabled={disabled}
           onChange={e=>patch({base:{...row.base,direction:e.target.value as QualityOperator}})}>
           {['>','>=','<','<='].map(op=><option value={op} key={op}>{op.replace('>=','≥').replace('<=','≤')}</option>)}
         </select>
         <input className={field+' font-mono text-right'} style={{width:`calc(${Math.max(5,row.threshold.length)}ch + 3rem)`}}
           {...(investigation && key===PIN_DIFFERENCE_CHOICE ? {type:'text'} : {type:'number',step:'any'})}
-          aria-label={label+' 阈值'} placeholder="阈值" value={row.threshold} disabled={disabled} onChange={e=>patch({threshold:pinThresholdDraft(key,e.target.value)})}/>
+          aria-label={label+' 阈值'} placeholder="阈值" value={row.threshold} disabled={disabled} onChange={e=>patch({threshold:pinThresholdDraft(key,e.target.value)})}/></>}
         {compact ? <span className="min-w-4 text-muted-foreground">{row.base.snapshot.unit}</span> : row.base.snapshot.unit}
         <button type="button" className={razor ? 'order-2 grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-destructive' : undefined} aria-label={'移除'+label} disabled={!enabled} onClick={()=>onChange(rows.filter((_,n)=>n!==i))}>×</button>
         {!compact && investigation && (isFullWindowPinChoice(key) || defaultsToPinBelow(key)) && <span className="basis-full text-xs text-muted-foreground">
@@ -59,7 +71,7 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
           disabled={disabled} onChange={time=>patch({time})}/>
       </div>;
   };
-  if(!inspection) return <div className="space-y-2">{add}{rows.map(renderRow)}</div>;
+  if(!inspection) return <div className="space-y-2">{add}{unified?.rows}{rows.map(renderRow)}</div>;
   const inactive=rows.filter(row=>!row.enabled).length;
   return <div className="space-y-2">
     {rows.map((row,i)=>row.enabled && renderRow(row,i))}

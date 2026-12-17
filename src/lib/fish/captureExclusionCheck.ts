@@ -8,7 +8,9 @@ import { FishError, validateFishBars } from './shared';
 export type CaptureWindow = { bars: ResearchBar[] | Promise<ResearchBar[]>; step: number; cut: number; count: number };
 
 /** One decision per market and frozen capture time, shared by all positive algorithms in this scan. */
-export function createCaptureExclusionCheck(rules: CaptureExclusions, load: FishReconstructionLoader, signal: AbortSignal) {
+export function createCaptureExclusionCheck(rules: CaptureExclusions, load: FishReconstructionLoader, signal: AbortSignal,
+  bands?:readonly (import('./razorLimits').RazorBand|null)[]) {
+  const captureBands=bands && new Map(rules.flatMap((r,i)=>bands[i]?[[r,bands[i]!] as const]:[]));
   const decisions = new Map<string, Promise<string | undefined>>();
   return (exchange: FishExchange, market: Pick<FishMarket, 'market' | 'symbol' | 'underlying'>, at: number, capture?: CaptureWindow) => {
     const key = JSON.stringify([exchange, market.market, market.symbol, at]);
@@ -30,7 +32,7 @@ export function createCaptureExclusionCheck(rules: CaptureExclusions, load: Fish
       return load(source, from, cut, plan, cancel);
     };
     read.backgroundScope = load.backgroundScope ?? load;
-    const decision = createIndicatorEntryVetoReader(rules, { row, load: read, signal })(at).then(result => {
+    const decision = createIndicatorEntryVetoReader(rules, { row, load: read, signal, captureBands })(at).then(result => {
       if (result.pending) throw new FishError(result.pending, 'readings');
       if (result.hit) return result.hit.label + ' · ' + result.hit.reading;
     }).catch((cause: unknown) => {

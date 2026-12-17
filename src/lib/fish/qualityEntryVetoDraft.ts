@@ -1,7 +1,7 @@
 import { CBA_WEAK_VETO_VERSION } from './qualityAdditionVeto';
 import { INDICATOR_ENTRY_VETO_VERSION, type EntryVetoMetric, ADDITION_VETO_DEFAULTS, ADDITION_VETO_KINDS, guardDistanceConfig, defaultBoxBreakVeto, freezeBoxBreakVeto, type BoxBreakVetoConfig, pullbackParams, type GuardDistanceConfig, type AdditionEntryVetoKind, type QualityAdditionEntryVeto } from './qualityAdditionVeto';
 import { additionMetricTime, withMetricSnapshotTime, type AdditionMetricTime } from './qualityAdditionMetric';
-export type IndicatorVetoDraft = {base: EntryVetoMetric; enabled: boolean; threshold: string; time?: AdditionMetricTime};
+export type IndicatorVetoDraft = {band?:{mode:'inside'|'outside';upper:string};base: EntryVetoMetric; enabled: boolean; threshold: string; time?: AdditionMetricTime};
 export type VetoFieldDraft={boxBreak?:BoxBreakVetoConfig;guardDistance?:GuardDistanceConfig;historyHours?:string;riseMinutes?:string;risePct?:string;stallMinutes?:string;maxProgressPct?:string;turnMinutes?:string;enabled:boolean;lookbackBars:string;atr:string;ratio:string;pct:string;er:string;join?:'and'|'or';sticky?:boolean;windows:{minutes:string;pct:string}[]};
 export const SHARED_VETO_DRAFT_KEYS=[...ADDITION_VETO_KINDS.filter(k=>k!=='indicator'),'guard-distance-1h'] as const;
 export type AdditionVetoDraft=Record<Exclude<AdditionEntryVetoKind,'indicator'>,VetoFieldDraft> & {indicators?:IndicatorVetoDraft[];'guard-distance-1h'?:VetoFieldDraft};

@@ -1,3 +1,4 @@
+import {routeCrowd} from '@/lib/fish/razorCheck';
 import {markSeatExpired} from '@/lib/fish/instantSeat';
 import { isTrendDBarSignal } from '@/lib/fish/trendD';
 import { nextSeatCapture, markSeatFull, pendingSeatCatches } from '@/lib/fish/instantSeat';
@@ -289,7 +290,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       const starting={...initialFishProgress(),anchorMs:settings.anchorMs??null,lookbackHours:settings.lookbackHours};progressRef.current=starting;setProgress(starting);
       combinationRef.current = settings.combination ?? 'and'; liveRef.current = null;
       roundHistory.current = undefined;
-      if (settings.flow?.crowd) {
+      if (settings.flow?.crowd || routeCrowd(settings)) {
         if (settings.anchorMs == null) {
           const prefix=getUserPrefix(owner ?? null);
           if (liveHistory.current?.owner !== prefix)
@@ -502,7 +503,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       const checkpoint = miningCheckpoint.current;
       const found: TradeSignal[] = [];
       const scope=JSON.stringify([owner,roundId,settings.flow]);
-      if (settings.flow?.crowd && miningHistory.current?.key!==scope)
+      if ((settings.flow?.crowd || routeCrowd(settings)) && miningHistory.current?.key!==scope)
         miningHistory.current={key:scope,book:new CandidateHistory()};
       const result = await sc.scan({
         ...settings, candidateHistory:miningHistory.current?.book, allowHit: (source, signal) => allowCaptureHit(owner, source, signal), saveSummary: false, checkpoint: checkpoint.results, signal: mine.signal,

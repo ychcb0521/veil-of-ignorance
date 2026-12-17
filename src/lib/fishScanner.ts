@@ -1,3 +1,4 @@
+import {createRazorCheck} from './fish/razorCheck';
 import { B8_ID, b8PoolMember } from './fish/b8Capture';
 import { isTrendDBarSignal } from './fish/trendD';
 import { roundBarInputs } from '@/lib/deepDig/features';
@@ -638,7 +639,19 @@ export class FishScanner {
     if(stableBase&&isFishStablecoin(stableBase))return {outcome:'skipped',lines:[`${stableBase} 是稳定币，价格几乎不动、没有短线交易价值，捕捞时整体排除，不参与判定`]};
     if (!options.algorithms?.length && options.algorithm?.razor) {
       const {razor,...algorithm}=options.algorithm;
-      return this.diagnose({...options,algorithm,exclusions:[...razor.rules,...(options.exclusions ?? [])]});
+      const {adapters,onlineClock}=this.marketForTask(options.signal);
+      const now=await onlineClock(), anchorMs=options.anchorMs??now;
+      const result=await this.diagnose({...options,anchorMs,algorithm});
+      const hit=result.member?.signal;
+      if(result.outcome!=='hit'||!hit)return result;
+      if(razor.gates?.some(g=>g.enabled&&g.kind==='crowd'))return {outcome:'readings',lines:['市场拥挤度需要完整捕捞轮次']};
+      const exchange=options.exchange??'binance';
+      const market=(await adapters.get(exchange)!.list(options.signal)).find(m=>m.symbol===hit.symbol);
+      if(!market)return {outcome:'not_found',lines:['未找到该市场的合约']};
+      const check=createRazorCheck(compileFishProgram(options.feature??CBI2_DEF,options.algorithm),
+        createFishReconstructionLoader(adapters,async()=>now),options.signal);
+      const reason=await check?.(exchange,market,anchorMs,hit.timeMs,isTrendDBarSignal(hit)?hit.timeMs:anchorMs);
+      return reason?{outcome:'blocked',lines:[razor.name+' · '+reason]}:result;
     }
     if (options.exclusions?.length && validateCaptureExclusions(options.exclusions).some(rule => rule.enabled)) {
       const { adapters, onlineClock } = this.marketForTask(options.signal);
@@ -1064,10 +1077,8 @@ export class FishScanner {
     const turnoverRejections = new FishTurnoverRejections();
     // This reader is private to the member. Never memoize a rejection across routes.
     const razor=plan.settings.razor;
-    const routeCheck=razor?.rules.some(rule=>rule.enabled)
-      ? createCaptureExclusionCheck(validateCaptureExclusions(razor.rules),
-          createFishReconstructionLoader(market.adapters,market.onlineClock),options.signal)
-      : undefined;
+    const routeCheck=razor && createRazorCheck(plan,createFishReconstructionLoader(market.adapters,market.onlineClock),
+      options.signal,options.candidateHistory,options.lookbackHours);
     const rule = fishRuleText(plan.def, plan.settings.direction, threshold, plan.texts.length, plan.settings.statistic,plan.settings.range);
     let completed = new Map<string, FishMemberResult>();
     const wicks=new WickProgress();
@@ -1197,7 +1208,7 @@ export class FishScanner {
                   ...(exchange!=='binance' && market.market!=='us_stock' ? {binanceSymbol:binanceByBase.get(fishBase(market.base))??null} : {})};
                 const rejectCandidate = async (hit: TradeSignal, bars?: ResearchBar[]) => {
                   if (routeCheck) {
-                    const rejected=await routeCheck(exchange,market,isTrendDBarSignal(hit)?hit.timeMs:node,
+                    const rejected=await routeCheck(exchange,market,node,hit.timeMs,isTrendDBarSignal(hit)?hit.timeMs:node,
                       bars ? {bars,step:plan.step,cut,count:plan.N} : undefined);
                     if(local.signal.aborted) return true;
                     if(rejected) {

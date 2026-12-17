@@ -69,6 +69,7 @@ async function openSettings(razor = true) {
   if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
   const settings = within(await screen.findByRole('region', { name: '捕捞设置' }));
   if (razor) fireEvent.click(settings.getByRole('button', { name: '奥卡姆剃刀' }));
+  if (razor) fireEvent.click(screen.getByText(/^旧版全局剃刀/));
   return settings;
 }
 
@@ -82,6 +83,7 @@ it('本机捕捞置于操作栏且不重复显示设置标题，默认开启，�
   expect(device).toBeChecked();
   fireEvent.click(device);
   fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
+  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
   expect(device).not.toBeChecked();
   view.unmount();
   render(<FishPanel {...props}/>);
@@ -104,9 +106,10 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   expect(other.closest('details')).not.toHaveAttribute('open');
   expect(settings.getByText('来源市场')).not.toBeVisible();
   fireEvent.click(razor);
+  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
   expect(algorithms).not.toBeVisible();
   const group = settings.getByRole('region', {name:'指标排除'});
-  expect(group.querySelectorAll(':scope > details')).toHaveLength(filters.length);
+  expect(group.querySelectorAll(':scope > details')).toHaveLength(2);
   for (const filter of filters) {
     expect(filter).toBeVisible();
     expect(group).toContainElement(filter);
@@ -131,6 +134,7 @@ it('奥卡姆剃刀直接展示三项买前检查，方案 A 保存和重载后�
   const settings = await openSettings(false);
   expect(settings.queryByRole('table', {name:'买前检查'})).toBeNull();
   fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
+  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
   const razor = within(settings.getByRole('region', {name:'指标排除'}));
   const table = razor.getByRole('table', {name:'买前检查'});
   const rows = within(table).getAllByRole('row');
@@ -152,6 +156,7 @@ it('奥卡姆剃刀直接展示三项买前检查，方案 A 保存和重载后�
   fireEvent.click(settings.getByRole('button', {name:'趋势指南针'}));
   expect(table).not.toBeVisible();
   fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
+  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
   const save = settings.getByRole('button', {name:'保存捕捞设置'});
   fireEvent.click(save);
   await waitFor(() => expect(save).toBeEnabled());

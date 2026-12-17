@@ -68,7 +68,7 @@ export interface FishWickRejection extends FishWickHit {
 export const fishWickCount = (rule: FishDownwardWick) => fishWickWindowBars(validateFishDownwardWick(rule).hours) + 15;
 /** Fixed closed 5m bars. Downward excursion includes the body: open - low.
  * ATR is the mean TR of the preceding 14 bars, excluding the candidate and all later bars. */
-export function findFishDownwardWick(bars: readonly ResearchBar[], cutoffMs: number, rule: FishDownwardWick): FishWickHit | null {
+export function findFishDownwardWick(bars: readonly ResearchBar[], cutoffMs: number, rule: FishDownwardWick, match?: (drop:number,atr:number)=>boolean): FishWickHit | null {
   const count = fishWickCount(rule), sample = bars.filter(b => b.openTime >= cutoffMs - count * FISH_STEP && b.openTime < cutoffMs);
   validateFishBars(sample, cutoffMs, count, FISH_STEP);
   const tr = new Float64Array(count);
@@ -83,7 +83,7 @@ export function findFishDownwardWick(bars: readonly ResearchBar[], cutoffMs: num
     let sum=0;
     for(let j=i-14;j<i;j++) sum+=tr[j];
     const atr=sum/14;
-    if (drop > atr*rule.atrMultiple) return wickHit(sample,i,atr);
+    if (match ? match(drop,atr) : drop > atr*rule.atrMultiple) return wickHit(sample,i,atr);
   }
   return null;
 }

@@ -1,3 +1,4 @@
+import {checkLimit,rejects} from '../razorLimits';
 import {expect,it} from 'vitest';
 import {loadRazorBook,makeRazors,boundRazor,razorRoute,validateRazors} from '../captureRazors';
 import {captureTemplateVersion,freezeFishCaptureTemplate,validateFishCaptureTemplate} from '../captureTemplates';
@@ -38,4 +39,16 @@ it('切回原模板解除绑定，重载不丢已有方案，也不重复增加'
   expect(old?.plans).toEqual(plans);
   expect(loadRazorBook(old,razors)).toEqual(razors);
   expect(razors.bindings[key]).toBe('B');
+});
+
+it('双门槛含边界，允许负数和相等端点，拒绝倒置和非有限值',()=>{
+  for(const [lower,upper] of [[-5,0],[2,2],[0.1,0.2]]){
+    for(const value of [lower-1,lower,upper,upper+1]){
+      expect(rejects({mode:'inside',lower,upper},value)).toBe(value>=lower&&value<=upper);
+      expect(rejects({mode:'outside',lower,upper},value)).toBe(value<lower||value>upper);
+    }
+  }
+  expect(()=>checkLimit({mode:'inside',lower:1,upper:0})).toThrow();
+  expect(()=>checkLimit({mode:'outside',lower:1,upper:Infinity})).toThrow();
+  expect(()=>makeRazors([{...plans[0],bands:[{mode:'inside',lower:0,upper:1}]}],{})).toThrow();
 });

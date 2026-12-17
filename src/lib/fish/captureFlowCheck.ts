@@ -9,6 +9,15 @@ import { FishError } from './shared';
 // for the horizon is signal close, not the later end of the scan. A rejection
 // is still a raw candidate. Never count the same asset twice across venues.
 export class CandidateHistory {
+  private readonly branches=new Map<string,CandidateHistory>();
+  branch(key:string):CandidateHistory {
+    let history=this.branches.get(key);
+    if(!history){
+      history=new CandidateHistory(this.storageKey && this.storageKey+':route:'+key);
+      this.branches.set(key,history);
+    }
+    return history;
+  }
   private readonly events = new Map<string, Set<number>>();
   private high = 0;
   constructor(private readonly storageKey?:string) {

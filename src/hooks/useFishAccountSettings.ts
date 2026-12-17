@@ -12,7 +12,7 @@ import { monitorPreferenceKeys } from '@/lib/fish/instantMonitorSettings';
 import { FISH_LIVE_EXTRAS_KEY } from '@/lib/fish/liveExtrasSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
 import { A45_FULL_VERSION, A45_VERSION, A45_X3_VERSION } from '@/lib/fish/captureFlowSettings';
-import { FISH_ACCOUNT_RAZOR_KEY, FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, captureNextKeys, currentCaptureKey, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY, FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, captureNextKeys, currentCaptureKey, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, readFishLookbackPreference, saveFishLookback } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick, saveFishDownwardWick, validateFishDownwardWick, type FishDownwardWick } from '@/lib/fish/downwardWick';
 
@@ -28,7 +28,9 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   const isLevel = key === FISH_ACCOUNT_SETTINGS_KEY && (value as FishAccountSettings)?.cards?.some(c => c.featureId === TREND_D_EACH_BAR_ID);
   const isB8 = key === FISH_ACCOUNT_SETTINGS_KEY && (value as FishAccountSettings)?.cards?.some(c => c.featureId === B8_ID);
   const routed = key === FISH_ACCOUNT_SETTINGS_KEY && !!(value as FishAccountSettings)?.razors;
-  key = routed || current === FISH_ACCOUNT_RAZOR_KEY ? FISH_ACCOUNT_RAZOR_KEY : isB8 || current === FISH_ACCOUNT_B8_KEY ? FISH_ACCOUNT_B8_KEY :
+  const bands=routed && (value as FishAccountSettings).razors?.version==='capture-razors-v2';
+  key = bands || current === FISH_ACCOUNT_BAND_KEY ? FISH_ACCOUNT_BAND_KEY :
+    routed || current === FISH_ACCOUNT_RAZOR_KEY ? FISH_ACCOUNT_RAZOR_KEY : isB8 || current === FISH_ACCOUNT_B8_KEY ? FISH_ACCOUNT_B8_KEY :
     isLevel || current === FISH_ACCOUNT_LEVEL_KEY ? FISH_ACCOUNT_LEVEL_KEY :
     version === A45_FULL_VERSION || current === FISH_ACCOUNT_FULL_KEY ? FISH_ACCOUNT_FULL_KEY :
     version === A45_X3_VERSION ? FISH_ACCOUNT_X3_KEY :
@@ -51,7 +53,7 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   }
 }
 
-const fishPreferenceKeys = [FISH_ACCOUNT_RAZOR_KEY, FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, ...Object.values(captureNextKeys), FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
+const fishPreferenceKeys = [FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY, FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, ...Object.values(captureNextKeys), FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
 const exclusionsCheckedAt = new Map<string, number>();
 export class CapturePreferenceUnavailable extends Error {}
 export async function ensureCaptureExclusionsReady(owner: string, signal: AbortSignal) {
@@ -235,6 +237,8 @@ export function useFishAccountSettings(refreshOnFocus = false) {
       refreshWick();
       refreshLookback();
     };
+    const bandProfile=prefix+FISH_ACCOUNT_BAND_KEY;
+    const stopBand=subscribePersistedStateHydration(bandProfile,refreshSettings);
     const razorProfile=prefix+FISH_ACCOUNT_RAZOR_KEY;
     const stopRazor=subscribePersistedStateHydration(razorProfile,refreshSettings);
     const b8Profile=prefix+FISH_ACCOUNT_B8_KEY;
@@ -255,7 +259,7 @@ export function useFishAccountSettings(refreshOnFocus = false) {
     const unsubscribeWick = subscribePersistedStateHydration(wickKey, refreshWick);
     const unsubscribeTurnover = subscribePersistedStateHydration(turnoverKey, refreshTurnover);
     const onStorage = (event: StorageEvent) => {
-      if (event.key === fullKey || event.key === nextProfile || event.key === x3Profile || event.key === fullProfile || event.key === levelProfile || event.key === razorProfile || event.key === b8Profile) refreshSettings();
+      if (event.key === fullKey || event.key === nextProfile || event.key === x3Profile || event.key === fullProfile || event.key === levelProfile || event.key === bandProfile || event.key === razorProfile || event.key === b8Profile) refreshSettings();
       else if (event.key === lookbackKey || event.key === policyKey) refreshLookback();
       else if (event.key === wickKey) refreshWick();
       else if (event.key === turnoverKey || event.key === nextTurnover) refreshTurnover();
@@ -264,7 +268,7 @@ export function useFishAccountSettings(refreshOnFocus = false) {
     refreshSettings();
     refreshTurnover();
     return () => {
-      stopProfile(); stopFloors(); stopX3(); stopFull(); stopLevel(); stopB8(); stopRazor();
+      stopProfile(); stopFloors(); stopX3(); stopFull(); stopLevel(); stopB8(); stopRazor(); stopBand();
       unsubscribeSettings();
       unsubscribeLookback();
       unsubscribePolicy();

@@ -225,3 +225,22 @@ it('分路剃刀先分别判定再合并，被剃掉的成员不能通过切换�
   expect(await run(1,'or')).toHaveLength(0);
   h.unmount();
 });
+
+it('区间内和区间外互补，黑名单只淘汰绑定成员，未绑定成员不受影响',async()=>{
+  held.mockResolvedValue(false);
+  const entries=ordinary.map(({feature},i)=>[razorRoute(feature.id,'VALUE'),String(i)]);
+  const rules=[{kind:'indicator' as const,enabled:true,indicator:{
+    ...makeQualityBuyFilter('adx-v1:ADX','>',0,true,[ADX_DEF]),version:INDICATOR_ENTRY_VETO_VERSION}}];
+  const book=makeRazors([
+    {id:'0',name:'内',rules,bands:[{mode:'inside',lower:0,upper:100}]},
+    {id:'1',name:'外',rules,bands:[{mode:'outside',lower:0,upper:100}]},
+    {id:'2',name:'名单',rules:[],gates:[{kind:'blacklist',enabled:true,bases:['AAA']}]},
+  ],Object.fromEntries(entries.slice(0,3)));
+  const algorithms=ordinary.map(({feature,algorithm})=>({feature,algorithm:{...algorithm,razor:boundRazor(book,feature.id,'VALUE')}}));
+  const h=renderHook(()=>useFish(owner));
+  await act(async()=>{
+    const signals=await h.result.current.mine({...four,algorithms,displayAlgorithmKeys:algorithms.map(key),anchorMs:cut});
+    expect(signals[0]?.fish?.hitAlgorithms).toEqual([2,4]);
+  });
+  h.unmount();
+});

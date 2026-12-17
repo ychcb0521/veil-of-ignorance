@@ -22,6 +22,7 @@ const features=()=>[1,2,3,4,5,6].flatMap(i=>{const el=screen.queryByLabelText(i=
 beforeEach(()=>{localStorage.clear();sessionStorage.setItem('veil.fish.open', JSON.stringify({ settings: true }));start.mockClear();defs.list=fishFeatureDefinitions([CBI2_DEF,CBI_DEF,CBA_DEF,DRIFT_SPEED_Z_DEF,CDA_DEF,BSS_DEF,STATE_DEF]);});
 async function editCaptureExclusion() {
   fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
+  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
   fireEvent.click(screen.getByText('算法条件', {selector:'summary'}));
   const add = await screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   const adx = Array.from(add.options).find(option => option.value.startsWith('adx-v1:'))!;
@@ -301,6 +302,7 @@ it('keeps edited exclusion values available to retry when the account has not ac
   try {
     const first = render(panel());
     fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
+  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
     fireEvent.click(screen.getByText('算法条件', {selector:'summary'}));
     const add = await screen.findByLabelText('添加算法否决');
     for (const [i, [choice, direction, threshold]] of [
@@ -323,6 +325,7 @@ it('keeps edited exclusion values available to retry when the account has not ac
     localStorage.setItem(getUserPrefix()+'fish-capture-exclusions.v1','[]');
     render(panel());
     fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
+  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
     const exclusions = screen.getByText('算法条件', {selector:'summary'});
     expect(exclusions).toHaveTextContent('已选 3 项 · 未保存');
     fireEvent.click(exclusions);
@@ -370,6 +373,7 @@ it('奥卡姆剃刀支持上下插针比，明确填写阈值后保存并恢复�
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
     fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
     return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   };
@@ -410,6 +414,7 @@ it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值带入�
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
     fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
     return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   };
@@ -443,6 +448,7 @@ it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数�
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
     fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
     return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   };
@@ -478,6 +484,7 @@ it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数�
 
 async function showCaptureExclusions() {
   fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
   fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
   return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
 }
@@ -606,4 +613,37 @@ it('分路剃刀独立编辑，绑定后保存并重开，只给选定的成员�
     expect(start.mock.calls[0][0].algorithms[0].algorithm.razor?.id).toBe(id);
     expect(start.mock.calls[0][0].algorithms.slice(1).every((a:any)=>!a.algorithm.razor)).toBe(true);
   } finally {push.mockRestore();}
+});
+
+it('分路方案同一列表加入短窗、成交额和指标区间，保存后重新载入',async()=>{
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'band-profile'}}));
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
+  const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
+  const open=async()=>{
+    fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+    expect(screen.getByText(/^旧版全局剃刀/).closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(screen.getByText('分路剃刀',{selector:'summary'}));
+    return screen.findByText('＋ 新建方案');
+  };
+  try{
+    const v=render(panel());
+    fireEvent.click(await open());
+    const change=(key:string,value:string)=>fireEvent.change(screen.getByLabelText(key),{target:{value}});
+    for(const choice of ['gate:short','gate:turnover','adx-v1:ADX'])change('添加算法否决',choice);
+    change('成交额 2 比较方式','outside');
+    change('成交额 2 上限','1200000');
+    change('算法否决 1 比较方式','inside');
+    change('算法否决 1 下限','20');
+    change('算法否决 1 上限','60');
+    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    await waitFor(()=>expect(readFishAccountSettings()?.razors?.version).toBe('capture-razors-v2'));
+    expect(readFishAccountSettings()?.razors?.plans[0]).toMatchObject({
+      bands:[{mode:'inside',lower:20,upper:60}],
+      gates:[{kind:'short'},{kind:'turnover',window:1,limit:{mode:'outside',lower:600000,upper:1200000}}],
+    });
+    v.unmount();render(panel());await open();
+    expect(screen.getByLabelText('算法否决 1 上限')).toHaveValue(60);
+    expect(screen.getByLabelText('成交额 2 上限')).toHaveValue(1200000);
+    expect(readCaptureExclusions()).toEqual([]);
+  }finally{push.mockRestore();}
 });

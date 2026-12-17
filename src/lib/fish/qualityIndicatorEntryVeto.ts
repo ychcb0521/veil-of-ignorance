@@ -1,3 +1,4 @@
+import { rejects } from './razorLimits';
 import { cbaVetoReader } from './qualityFlow';
 import type { TradeSignal } from '../signalLibrary';
 import { intervalMs, type ResearchInterval } from '../deepRsa/marketData';
@@ -10,6 +11,7 @@ import type { HistoryVetoResult } from './qualityVetoHistory';
 
 export function createIndicatorEntryVetoReader(rules:readonly QualityAdditionEntryVeto[], o:{
   row:TradeSignal; load:FishReconstructionLoader; signal:AbortSignal;
+  captureBands?:ReadonlyMap<QualityAdditionEntryVeto,import('./razorLimits').RazorBand>;
 }) {
   const active = rules.filter(rule => rule.enabled && rule.kind === 'indicator');
   const flow=rules.find(v=>v.enabled&&v.kind==='cba-weak');
@@ -20,8 +22,9 @@ export function createIndicatorEntryVetoReader(rules:readonly QualityAdditionEnt
   const byType = active.map(rule=>({rule,native:!!readBackgroundConfig(rule.indicator!.snapshot)}));
   const readers = byType.sort((a,b)=>Number(a.native)-Number(b.native)).map(({rule,native}) => {
     const metric = rule.indicator!;
+    const band=o.captureBands?.get(rule);
     const step = intervalMs(metric.snapshot.interval as ResearchInterval);
-    const live = o.load.liveAdditionVeto;
+    const live = band ? undefined : o.load.liveAdditionVeto;
     const key = live ? JSON.stringify(native ? ['indicator',o.row.exchange,o.row.market,o.row.symbol,rule] : ['indicator',rule]) : '';
     let cached: {cut:number; result:HistoryVetoResult} | undefined;
     return async (at:number):Promise<HistoryVetoResult> => {
@@ -35,8 +38,8 @@ export function createIndicatorEntryVetoReader(rules:readonly QualityAdditionEnt
         // skips a zero denominator. Other rules and loader errors still apply.
         if (native && reading.initializing && isFullWindowPinMetric(metric.metric)) return result;
         if (reading.initializing) result = {pending:metric.label + '：等待指标预热', pendingKind:'indicator'};
-        else if (qualityConditionMet(reading.value, metric.direction, metric.threshold)) {
-          result = {hit:{...evidence, kind:'indicator', label:additionVetoLabel(rule), reading:`已收盘读数 ${reading.value}${metric.snapshot.unit ?? ''}`}};
+        else if (band ? rejects(band,reading.value) : qualityConditionMet(reading.value, metric.direction, metric.threshold)) {
+          result = {hit:{...evidence, kind:'indicator', label:band ? metric.label+' ['+band.lower+', '+band.upper+'] 区间'+(band.mode==='inside'?'内':'外') : additionVetoLabel(rule), reading:`已收盘读数 ${reading.value}${metric.snapshot.unit ?? ''}`}};
         }
         return result;
       };

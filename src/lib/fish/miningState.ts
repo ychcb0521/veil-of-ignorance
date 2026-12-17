@@ -65,6 +65,7 @@ export const MINING_TIMED_ROUND_KEY = 'fish-mining.v5';
 // Older clients cannot honor the shortened final window of a linked round.
 export const MINING_LINKED_ROUND_KEY = 'fish-mining.v6';
 // Older clients cannot resume these rounds using only the positive cards.
+export const MINING_BAND_ROUND_KEY = 'fish-mining.v9';
 export const MINING_RAZOR_ROUND_KEY = 'fish-mining.v8';
 export const MINING_EXCLUSION_ROUND_KEY = 'fish-mining.v7';
 export const MINING_LEASE_LOGICAL_KEY = 'fish-mining-lease.v1';

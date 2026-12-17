@@ -1,0 +1,48 @@
+export type BandMode='inside'|'outside';
+export type RazorBand={mode:BandMode; lower:number; upper:number};
+export type RazorLimit=RazorBand|{mode:'>'|'>='|'<'|'<='; lower:number};
+export type RazorGate={enabled:boolean} & (
+  {kind:'short'|'joint'|'ctba'} |
+  {kind:'blacklist'; bases:string[]} |
+  {kind:'turnover'|'wick'|'crowd'; window:number; limit:RazorLimit}
+);
+export const gateLabels={
+  short:'短窗 CBA', joint:'联合 CBA', ctba:'CTBA', crowd:'市场拥挤度',
+  turnover:'成交额',wick:'向下插针',blacklist:'币种黑名单',
+};
+export const gateNames=Object.keys(gateLabels) as (keyof typeof gateLabels)[];
+export const bandMode=(mode:string):mode is BandMode=>mode==='inside'||mode==='outside';
+
+export function checkLimit(limit:RazorLimit, intervalOnly=false) {
+  if(!Number.isFinite(limit?.lower)) throw Error('请填写有效的剃刀门槛');
+  if('upper' in limit && bandMode(limit.mode)) {
+    if(!Number.isFinite(limit.upper)||limit.lower>limit.upper) throw Error('剃刀下限不能大于上限，请填写完整区间');
+  } else if(intervalOnly||!['<','<=','>','>='].includes(limit.mode)) throw Error('剃刀比较方式无效');
+}
+export function rejects(limit:RazorLimit,value:number) {
+  if(!Number.isFinite(value)) throw Error('剃刀读数无效');
+  switch(limit.mode){
+    case 'inside': return value>=limit.lower && value<=limit.upper;
+    case 'outside': return value<limit.lower || value>limit.upper;
+    case '>':return value>limit.lower;
+    case '>=':return value>=limit.lower;
+    case '<':return value<limit.lower;
+    case '<=':return value<=limit.lower;
+  }
+}
+export function validateGate(gate:RazorGate) {
+  if(typeof gate?.enabled!=='boolean'||!gateNames.includes(gate.kind)) throw Error('无法识别剃刀条件');
+  if(gate.kind==='blacklist'){
+    if(!Array.isArray(gate.bases)||gate.bases.some(v=>typeof v!=='string'||!v.trim()) ||
+      (gate.enabled&&!gate.bases.length)) throw Error('请填写剃刀黑名单');
+  } else if(gate.kind==='turnover'||gate.kind==='wick'||gate.kind==='crowd'){
+    checkLimit(gate.limit);
+    const n=gate.window;
+    if(!Number.isFinite(n)||n<=0||
+      (gate.kind==='crowd' && (!Number.isSafeInteger(n)||!Number.isSafeInteger(n*60000)))||
+      (gate.kind==='wick' && (n>72||n*12<1-1e-9))||
+      (gate.kind==='turnover' && ![1,12,24].includes(n))) throw Error(gateLabels[gate.kind]+'统计窗口无效');
+    for(const x of 'upper' in gate.limit?[gate.limit.lower,gate.limit.upper]:[gate.limit.lower])
+      if(x<0 || (gate.kind==='crowd'&&!Number.isSafeInteger(x))) throw Error(gateLabels[gate.kind]+'门槛须为非负数，币种数须为整数');
+  }
+}
