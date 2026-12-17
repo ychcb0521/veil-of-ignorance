@@ -6,6 +6,7 @@ import type { FishDownwardWick } from './downwardWick';
 import type { FishTurnoverSettings } from './turnoverSettings';
 import type { AdditionMetricTime } from './qualityAdditionMetric';
 import { FISH_DEFAULT_RULES, MINING_PRESET_REVISION } from './defaultRules';
+import { normalizeCaptureSeen, type CaptureSeen } from './captureContinuity';
 export const MINING_START_MS = Date.parse('2026-04-01T00:00:00+08:00');
 export const MINING_STEP_MS = 12 * 3_600_000;
 export const MINING_DEFAULT_TARGET = 1000;
@@ -37,6 +38,8 @@ export interface FishMiningState {
   minedKeys: string[];
   /** Absence means a legacy checkpoint. An empty array is a completed empty round. */
   lastTargets?: string[];
+  /** capture-continuity-12h-v1：标的 → 最近命中的锚点时间；旧页面不认识此项，原样带回。 */
+  lastSeen?: CaptureSeen;
   /** 开始挖掘时冻结的默认算法与阈值；之后改默认不影响这一轮实验。 */
   rules: FishMiningRule[];
   /** 开始时冻结的捕捞范围（交易所等）；没冻结过就用当前的。 */
@@ -80,6 +83,7 @@ export function normalizeMiningState(x: unknown): FishMiningState | null {
   const normalized = { ...base, ...v, version: 1, enabled: !!v.enabled && v.stopped !== true, stopped: v.stopped === true ? true : undefined, target: Number.isInteger(v.target) && v.target! > 0 ? v.target! : base.target,
     round: typeof v.round?.id === 'string' && v.round.id && Number.isFinite(v.round.startedAt) ? v.round : undefined,
     lastTargets: Array.isArray(v.lastTargets) && v.lastTargets.every(k=>typeof k==='string') ? v.lastTargets : undefined,
+    lastSeen: normalizeCaptureSeen(v.lastSeen),
     minedKeys: v.minedKeys.filter((k): k is string => typeof k === 'string'),
     rules: Array.isArray(v.rules) ? v.rules : [], lastError: typeof v.lastError === 'string' ? v.lastError : '',
     retryAt: v.stopped !== true && Number.isFinite(v.retryAt) && v.retryAt! > 0 ? v.retryAt : null,
@@ -112,7 +116,7 @@ export function mergeMiningStates(localRaw: unknown, remoteRaw: unknown): FishMi
   const failure = a.cursorMs === b.cursorMs ? settings : far;
   const minedKeys = [...new Set([...a.minedKeys, ...b.minedKeys])];
   const stopped = a.stopped || b.stopped;
-  return { ...settings, ...(stopped ? {stopped, enabled: false} : {}), cursorMs: far.cursorMs, anchorsDone: Math.max(a.anchorsDone, b.anchorsDone), lastAnchorMs: far.lastAnchorMs, lastTargets: far.lastTargets,
+  return { ...settings, ...(stopped ? {stopped, enabled: false} : {}), cursorMs: far.cursorMs, anchorsDone: Math.max(a.anchorsDone, b.anchorsDone), lastAnchorMs: far.lastAnchorMs, lastTargets: far.lastTargets, lastSeen: far.lastSeen ?? (far === a ? b : a).lastSeen,
     lastRunAt: Math.max(a.lastRunAt ?? 0, b.lastRunAt ?? 0) || null, lastError: failure.lastError, retryAt: stopped ? null : failure.retryAt, retryCount: failure.retryCount, lastErrorAt: failure.lastErrorAt, errorKind: failure.errorKind,
     rules: settings.rules.length ? settings.rules : far.rules, selection: settings.selection ?? far.selection,
     minedKeys, mined: Math.max(a.mined, b.mined, minedKeys.length), savedAt: Math.max(a.savedAt ?? 0, b.savedAt ?? 0) || undefined };

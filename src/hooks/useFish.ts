@@ -24,7 +24,7 @@ import { applyFishTombstones } from '@/lib/fish/tombstones';
 import {mergeFishLists} from '@/lib/fish/tombstones';
 import { mergeCabinImport } from '@/lib/fish/cabinTransfer';
 import {freshFishExpiresAt,fishSignalInRoundWindow,reconcileFreshFish,type FishRoundWindow} from '@/lib/fish/roundWindow';
-import { captureStorageKey, captureTarget, newOccurrence, nextCaptureTargets, projectCaptures, readTargets, saveTargets, type CaptureView } from '@/lib/fish/captureContinuity';
+import { captureSeenStorageKey, captureStorageKey, captureTarget, continuousCaptureTargets, newOccurrence, nextCaptureSeen, nextCaptureTargets, projectCaptures, readCaptureSeen, readTargets, saveCaptureSeen, saveTargets, type CaptureSeen, type CaptureView } from '@/lib/fish/captureContinuity';
 import { signalDedupKey, signalTimeKey, type TradeSignal } from '@/lib/signalLibrary';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 
@@ -150,6 +150,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const [roundPlans,setRoundPlans]=useState<FishProgram[]|null>(null);
   const activeView = useRef<CaptureView>();
   const lastTargets = useRef(new Map<string,string[]>());
+  const lastSeen = useRef(new Map<string,CaptureSeen>());
   const generation=useRef(0);
   const recoveryArchiveBefore=useRef<number>();
   const edits=useRef(new Map<string,{signal?:TradeSignal;deleted?:boolean}>());
@@ -234,8 +235,13 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const scanStarted = performance.now();
     const storageKey=captureStorageKey(owner, settings.anchorMs!=null && !settings.automaticRetry);
     const last=readTargets(storageKey) ?? lastTargets.current.get(storageKey);
-    const previous=new Set(last), hits=new Set<string>(), held=new Set<string>();
-    const view: CaptureView={previous:last ?? [], recaptured:[], token:crypto.randomUUID(),
+    // capture-continuity-12h-v1：距上次命中不超过 12 小时都算同一段，只记首次（按本轮时间计）。
+    const roundAt=settings.anchorMs ?? Date.now();
+    const seenKey=captureSeenStorageKey(owner, settings.anchorMs!=null && !settings.automaticRetry);
+    const seen=readCaptureSeen(seenKey) ?? lastSeen.current.get(seenKey);
+    const continuous=continuousCaptureTargets(seen,last,roundAt);
+    const previous=new Set(continuous), hits=new Set<string>(), held=new Set<string>();
+    const view: CaptureView={previous:continuous, recaptured:[], token:crypto.randomUUID(),
       historical:settings.anchorMs!=null && !settings.automaticRetry};
     const priorBySignal=new Map<string,TradeSignal[]>();
     const history=new Set<string>();
@@ -270,7 +276,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         if (hits.has(key)) return;
         hits.add(key);
         if (previous.has(key)) return;
-        if (last && history.has(signalTimeKey(raw))) {
+        if ((last || seen) && history.has(signalTimeKey(raw))) {
           view.recaptured.push(key);
           return newOccurrence(raw,view.token);
         }
@@ -383,11 +389,15 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       if (valid() && hasSelection && (hits.size || held.size || (!mine.signal.aborted && result.status==='complete'))) {
         // A confirmed holding breaks the streak even if another instrument
         // later fails or the rest of this scan is cancelled.
-        const next=nextCaptureTargets(view.previous,hits,mine.signal.aborted ? {...result,status:'cancelled'} : result)
+        // Missing data or a cancelled scan is not a gap: unhit targets keep their last hit time until 12 hours pass.
+        const nextSeen=nextCaptureSeen(seen,last,hits,roundAt,held);
+        // Old pages read only the plain list of the previous round, kept exactly as before.
+        const next=nextCaptureTargets(last ?? [],hits,mine.signal.aborted ? {...result,status:'cancelled'} : result)
           .filter(key=>!held.has(key));
         view.current=next;
         lastTargets.current.set(storageKey,next);
-        if (!saveTargets(storageKey,next)) {
+        lastSeen.current.set(seenKey,nextSeen);
+        if (!saveCaptureSeen(seenKey,nextSeen) || !saveTargets(storageKey,next)) {
           const notice='本轮连续捕捞记录只保存在当前页面，刷新后可能重复';
           setProgress(p=>p && {...p,notice});
         }

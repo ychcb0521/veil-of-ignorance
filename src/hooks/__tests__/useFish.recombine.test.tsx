@@ -293,6 +293,15 @@ it('切换账号后忽略上个账号迟到的鱼舱恢复',async()=>{
  } finally {load.mockRestore();}
 });
 
+// capture-continuity-12h-v1：把已记录的命中时间往前推，模拟距上次命中已过若干小时（不改系统时钟，扫描取数照常）。
+async function ageCaptureSeen(owner:string|undefined,hours:number,symbol?:string){
+  const {captureSeenStorageKey,readCaptureSeen,saveCaptureSeen}=await import('@/lib/fish/captureContinuity');
+  for(const historical of [true,false]){
+    const k=captureSeenStorageKey(owner,historical),seen=readCaptureSeen(k);
+    if(seen) saveCaptureSeen(k,Object.fromEntries(Object.entries(seen).map(([key,at])=>[key,!symbol||key.endsWith('|'+symbol)?at-hours*60*60_000:at])));
+  }
+}
+
 it.each([true,false])('先并集后按标的去重，换路、多路同中、空轮和重开均按有效轮次计算，实时 %s',async live=>{
   const {fishSelectionKey}=await import('@/lib/fishScanner');
   const {attemptKey}=await import('@/lib/fish/instantSeat');
@@ -324,6 +333,11 @@ it.each([true,false])('先并集后按标的去重，换路、多路同中、空
   expect(onNewFish).toHaveBeenCalledOnce();
   await scan(false,false);
   view.unmount();view=renderHook(()=>useFish(undefined,{onNewFish}));
+  // 空轮之后 12 小时内再命中，仍属同一段。
+  await scan(true,false);
+  expect(onNewFish).toHaveBeenCalledOnce();
+  await scan(false,false);
+  await ageCaptureSeen(undefined,13);
   await scan(true,false);
   expect(onNewFish).toHaveBeenCalledTimes(2);
   const second=onNewFish.mock.calls[1][0];
@@ -341,11 +355,14 @@ it.each([true,false])('先并集后按标的去重，换路、多路同中、空
   view.unmount();
 });
 
-it('中间一轮只漏掉部分标的，只有漏过的那一只重新入舱',async()=>{
+it('中间一轮只漏掉部分标的：12 小时内不重捕，漏过超过 12 小时的那一只才重新入舱',async()=>{
   const onNewFish=vi.fn(),v=renderHook(()=>useFish(undefined,{onNewFish}));
-  for(const threshold of [100,100.8,100]){
+  for(const threshold of [100,100.8,100,100.8]){
     await act(async()=>{await v.result.current.start({feature:def,algorithm:{...a,threshold},includeDuplicates:true},true);});
   }
+  expect(onNewFish.mock.calls.map(([s])=>s.symbol).sort()).toEqual(['AAAUSDT','EEEUSDT']);
+  await ageCaptureSeen(undefined,13,'EEEUSDT');
+  await act(async()=>{await v.result.current.start({feature:def,algorithm:{...a,threshold:100},includeDuplicates:true},true);});
   expect(onNewFish.mock.calls.map(([s])=>s.symbol).sort()).toEqual(['AAAUSDT','EEEUSDT','EEEUSDT']);
   expect(v.result.current.signals.filter(s=>s.freshCatch).map(s=>s.symbol)).toEqual(['EEEUSDT']);
   v.unmount();
@@ -364,6 +381,8 @@ it('运行中并集切回交集只按最终结果衔接，未勾选任何算法�
   await waitFor(()=>expect(v.result.current.progress?.counts.hit).toBe(2));
   await act(async()=>{expect(v.result.current.switchLive('and')).toBe(true);release();await run;});
   expect(v.result.current.progress?.counts.hit).toBe(1);
+  // 交集那轮漏掉 EEE；距 EEE 上次命中超过 12 小时后再命中才重新入舱。
+  await ageCaptureSeen(undefined,13,'EEEUSDT');
   await act(async()=>{await v.result.current.start(options);});
   expect(onNewFish.mock.calls.map(([s])=>s.symbol).sort()).toEqual(['AAAUSDT','EEEUSDT','EEEUSDT']);
   v.unmount();

@@ -98,6 +98,15 @@ it('live recombination checks positions just like a direct OR scan',async()=>{
  h.unmount();
 });
 
+// capture-continuity-12h-v1：把已记录的命中时间往前推，模拟距上次命中已过若干小时（不改系统时钟，扫描取数照常）。
+async function ageCaptureSeen(owner:string|undefined,hours:number,symbol?:string){
+  const {captureSeenStorageKey,readCaptureSeen,saveCaptureSeen}=await import('@/lib/fish/captureContinuity');
+  for(const historical of [true,false]){
+    const k=captureSeenStorageKey(owner,historical),seen=readCaptureSeen(k);
+    if(seen) saveCaptureSeen(k,Object.fromEntries(Object.entries(seen).map(([key,at])=>[key,!symbol||key.endsWith('|'+symbol)?at-hours*60*60_000:at])));
+  }
+}
+
 it('实时逐根复查：请求失败不当作空轮，真实空轮让同一根重新入舱且只回调一次',async()=>{
   held.mockResolvedValue(false);
   const onNewFish=vi.fn();
@@ -116,6 +125,10 @@ it('实时逐根复查：请求失败不当作空轮，真实空轮让同一根�
   expect(onNewFish).toHaveBeenCalledOnce();
   await scan(false);
   expect(h.result.current.progress?.counts.hit).toBe(0);
+  await scan();
+  expect(onNewFish).toHaveBeenCalledOnce();
+  await scan(false);
+  await ageCaptureSeen(owner,13);
   await scan();
   await scan();
   expect(onNewFish).toHaveBeenCalledTimes(2);
