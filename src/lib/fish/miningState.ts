@@ -11,6 +11,7 @@ export const MINING_STEP_MS = 12 * 3_600_000;
 export const MINING_DEFAULT_TARGET = 1000;
 export interface FishMiningRule { id: string; featureId: string; statistic: string; threshold: string; direction?: '>' | '<'; enabled?: boolean; time?:AdditionMetricTime }
 export interface FishMiningScanConfig {
+  razors?: import('./captureRazors').RazorBook;
   flow?: import('./captureFlowSettings').CaptureFlowSettings;
   exclusions?: import('./captureExclusions').CaptureExclusions;
   combination: 'and' | 'or';
@@ -64,6 +65,7 @@ export const MINING_TIMED_ROUND_KEY = 'fish-mining.v5';
 // Older clients cannot honor the shortened final window of a linked round.
 export const MINING_LINKED_ROUND_KEY = 'fish-mining.v6';
 // Older clients cannot resume these rounds using only the positive cards.
+export const MINING_RAZOR_ROUND_KEY = 'fish-mining.v8';
 export const MINING_EXCLUSION_ROUND_KEY = 'fish-mining.v7';
 export const MINING_LEASE_LOGICAL_KEY = 'fish-mining-lease.v1';
 export const newMiningState = (): FishMiningState => ({ version: 1, enabled: false, startMs: MINING_START_MS, stepMs: MINING_STEP_MS, cursorMs: MINING_START_MS,

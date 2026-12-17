@@ -570,3 +570,40 @@ it('奥卡姆剃刀手动套用只改完整窗口五项勾选、保留参数及�
   expect(readCaptureExclusions()[2]).toEqual({...saved[2],enabled:false});
   expect(readCaptureExclusions().map(r=>r.indicator?.threshold)).toEqual([30,16,0.82,8,19,-5]);
 },60000);
+
+it('分路剃刀独立编辑，绑定后保存并重开，只给选定的成员传入剃刀',async()=>{
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'razor-profile'}}));
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
+  const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
+  const open=async()=>{
+    fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+    fireEvent.click(screen.getByText('分路剃刀',{selector:'summary'}));
+    return screen.findByText('＋ 新建方案');
+  };
+  try {
+    const first=render(panel());
+    const add=await open();
+    fireEvent.click(add);
+    const id=(screen.getByLabelText('编辑剃刀方案') as HTMLSelectElement).value;
+    fireEvent.change(screen.getAllByLabelText(/^绑定剃刀 /)[0],{target:{value:id}});
+    fireEvent.change(screen.getByLabelText('添加算法否决'),{target:{value:'adx-v1:ADX'}});
+    fireEvent.change(screen.getByLabelText('算法否决 1 阈值'),{target:{value:'30'}});
+    fireEvent.click(add);
+    expect(screen.queryByLabelText('算法否决 1 阈值')).toBeNull();
+    fireEvent.change(screen.getByLabelText('剃刀方案名称'),{target:{value:'独立方案'}});
+    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    await waitFor(()=>expect(readFishAccountSettings()?.razors?.plans).toHaveLength(2));
+    expect(readFishAccountSettings()?.razors?.plans[0].rules).toMatchObject([expectedExclusion]);
+    expect(readCaptureExclusions()).toEqual([]);
+    first.unmount();
+    render(panel());
+    await open();
+    expect(screen.getAllByLabelText(/^绑定剃刀 /)[0]).toHaveValue(id);
+    expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(30);
+    fireEvent.click(screen.getByRole('button',{name:'趋势指南针'}));
+    fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    await waitFor(()=>expect(start).toHaveBeenCalled());
+    expect(start.mock.calls[0][0].algorithms[0].algorithm.razor?.id).toBe(id);
+    expect(start.mock.calls[0][0].algorithms.slice(1).every((a:any)=>!a.algorithm.razor)).toBe(true);
+  } finally {push.mockRestore();}
+});

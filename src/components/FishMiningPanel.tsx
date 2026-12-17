@@ -200,6 +200,7 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
       <fieldset className="space-y-2 rounded-md border border-border/60 px-3 pb-3">
         <legend className="px-1 font-medium">排除模块</legend>
         <p className="text-muted-foreground">按每档捕捞时刻的已收盘指标判断。任一启用条件命中或读数缺失，本档跳过该标的。</p>
+        {settings.scan.razors && <p className="text-[11px] text-muted-foreground">已复制分路剃刀 · {Object.keys(settings.scan.razors.bindings).length} 项绑定。修改后需重新从捕捞复制。</p>}
         <CaptureExclusionFields rows={exclusionDraft ?? indicatorVetoDrafts(settings.scan.exclusions) ?? []}
           onChange={setExclusionDraft} enabled/>
       </fieldset>

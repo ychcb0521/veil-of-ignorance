@@ -1,0 +1,41 @@
+import {expect,it} from 'vitest';
+import {loadRazorBook,makeRazors,boundRazor,razorRoute,validateRazors} from '../captureRazors';
+import {captureTemplateVersion,freezeFishCaptureTemplate,validateFishCaptureTemplate} from '../captureTemplates';
+import {SIGNED_ADX_DEF} from '@/lib/deepDig/features';
+import {buildFishScanSettings} from '../scanPlan';
+
+const defs=[SIGNED_ADX_DEF];
+const metrics=['avg_ADX_SIGNED_RETURN','avg_ADX_SIGNED_RETURN_2'];
+const key=razorRoute(defs[0].id,metrics[1]);
+const plans=['A','B'].map(id=>({id,name:'方案 '+id,rules:[]}));
+const razors=makeRazors(plans,{[key]:'B'});
+it('版本 9 保留绑定和方案快照，重排、改门槛不串路，改绑定须重新冻结',()=>{
+  const cards=metrics.map((statistic,i)=>({id:String(i),enabled:true,featureId:defs[0].id,
+    pref:{statistic,threshold:i?'81':'60',constraints:[],direction:'>' as const}}));
+  const settings=freezeFishCaptureTemplate({razors,cards,combination:'or',selection:{exchanges:['binance'],includeDuplicates:false},
+    wick:{enabled:false,hours:12,atrMultiple:5},turnover:{enabled:false,floors:[{hours:1,min:600000},{hours:12,min:4000000},{hours:24,min:7000000}]},
+    lookback:{hours:120/3600,followsInterval:false}},defs);
+  expect(captureTemplateVersion(settings)).toBe(9);
+  const restored=JSON.parse(JSON.stringify(settings));
+  validateFishCaptureTemplate(restored);
+  const built=buildFishScanSettings({...settings,cards:cards.reverse(),defs,time:''});
+  expect(built.error).toBeUndefined();
+  expect(built.settings!.algorithms!.map(a=>a.algorithm.razor?.id)).toEqual(['B',undefined]);
+  restored.razors.bindings[key]='A';
+  expect(()=>validateFishCaptureTemplate(restored)).toThrow(/指纹/);
+  expect(boundRazor(razors,defs[0].id,metrics[1])?.id).toBe('B');
+  expect(boundRazor(razors,'bss',metrics[1])).toBeUndefined();
+});
+it('拒绝悬空绑定、损坏规则和重名方案',()=>{
+  expect(()=>makeRazors(plans,{[key]:'C'})).toThrow();
+  expect(()=>makeRazors([...plans,{...plans[0],id:'X'}],{})).toThrow();
+  expect(()=>validateRazors({...razors,plans:[]})).toThrow();
+});
+
+it('切回原模板解除绑定，重载不丢已有方案，也不重复增加',()=>{
+  const old=loadRazorBook(razors);
+  expect(old?.bindings).toEqual({});
+  expect(old?.plans).toEqual(plans);
+  expect(loadRazorBook(old,razors)).toEqual(razors);
+  expect(razors.bindings[key]).toBe('B');
+});

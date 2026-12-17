@@ -1,3 +1,5 @@
+import { loadRazorBook } from '@/lib/fish/captureRazors';
+import { FishRazorPlans, parseRazors, type RazorDraft } from './FishRazorPlans';
 import { parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
 import { persistFishAccountPreference, useFishAccountSettings } from '@/hooks/useFishAccountSettings';
@@ -232,13 +234,14 @@ export function FishPanel(p: FishPanelProps) {
   const update=(next:FishPreference)=>{if(!def)return;setPref(next);if(!firstFrozen)saveFishPreference(def.id,next);setError('');};
   const [autoSuggesting,setAutoSuggesting]=useState(false);
   const {exchanges,includeDuplicates,includeUsStocks=false}=p.selection,suggesting=suggestionProgress?.status==='running'&&!autoSuggesting,running=savingParameters||p.progress?.status==='running'||suggesting||!!p.reconstructionRunning;
-  const compiled=useMemo(()=>{try{const definition=captureCardDefinition(firstCard,listedDef);if(!definition)throw new Error('Deep dig 里没有可用特征值');const plan=compileFishPreference(definition,pref);return {plan,error:plan.unavailable??''};}catch(e){return {plan:null,error:e instanceof Error?e.message:String(e)};}},[firstCard,listedDef,pref]);
+  const savedRazors=savedAccountSettings?.razors;
+  const compiled=useMemo(()=>{try{const definition=captureCardDefinition(firstCard,listedDef);if(!definition)throw new Error('Deep dig 里没有可用特征值');const plan=compileFishPreference(definition,pref,undefined,savedRazors);return {plan,error:plan.unavailable??''};}catch(e){return {plan:null,error:e instanceof Error?e.message:String(e)};}},[firstCard,listedDef,pref,savedRazors]);
   const multiple=useMemo(()=>{
     const plans=[];let error='';
-    for(const [i,c] of currentCards.entries())if(c.enabled)try{if(i===0){if(!compiled.plan||compiled.error)throw Error(compiled.error);plans.push(compiled.plan);continue;}const d=captureCardDefinition(c,defs.find(d=>d.id===c.featureId));if(!d)throw Error('特征值已不存在');const plan=compileFishPreference(d,c.pref);if(plan.unavailable)throw Error(plan.unavailable);plans.push(plan);}catch(e){error=`算法 ${i+1}：${e instanceof Error?e.message:String(e)}`;}
+    for(const [i,c] of currentCards.entries())if(c.enabled)try{if(i===0){if(!compiled.plan||compiled.error)throw Error(compiled.error);plans.push(compiled.plan);continue;}const d=captureCardDefinition(c,defs.find(d=>d.id===c.featureId));if(!d)throw Error('特征值已不存在');const plan=compileFishPreference(d,c.pref,undefined,savedRazors);if(plan.unavailable)throw Error(plan.unavailable);plans.push(plan);}catch(e){error=`算法 ${i+1}：${e instanceof Error?e.message:String(e)}`;}
     return {plans,error:error||(!plans.length?'请启用至少一个算法':'')};
   },[currentCards,defs,compiled]);
-  const pool=useMemo(()=>currentCards.flatMap(c=>{try{const d=captureCardDefinition(c,defs.find(d=>d.id===c.featureId));if(!d)return [];const plan=compileFishPreference(d,c.pref);return plan.unavailable?[]:[plan];}catch{return [];}}),[currentCards,defs]);
+  const pool=useMemo(()=>currentCards.flatMap(c=>{try{const d=captureCardDefinition(c,defs.find(d=>d.id===c.featureId));if(!d)return [];const plan=compileFishPreference(d,c.pref,undefined,savedRazors);return plan.unavailable?[]:[plan];}catch{return [];}}),[currentCards,defs,savedRazors]);
   const emailAlgorithms = useMemo(() => pool.flatMap(plan => fishEmailAlgorithm({
     featureId:plan.def.id, featureShort:plan.def.short, statistic:plan.statisticName,
   }) ?? []), [pool]);
@@ -264,7 +267,7 @@ export function FishPanel(p: FishPanelProps) {
   },[selectionSignature,p.roundPlans]);
   const [captureCopyRevision, setCaptureCopyRevision] = useState(0);
   const draftScope = owner + ':' + captureCopyRevision;
-  type CaptureDraft = {flow?:CaptureFlowSettings; wick?: WickDraft; turnover?: FishTurnoverSettings; exclusions?: IndicatorVetoDraft[]; fromPreset?: boolean};
+  type CaptureDraft = {razors?:RazorDraft;flow?:CaptureFlowSettings; wick?: WickDraft; turnover?: FishTurnoverSettings; exclusions?: IndicatorVetoDraft[]; fromPreset?: boolean};
   const restored = useMemo<CaptureDraft>(() => ({flow:readSubmittedFishAccountProfile(owner)?.flow, exclusions:readSubmittedExclusions(owner)}), [owner, captureCopyRevision]);
   const [edited, setEdited] = useState<{scope:string; fields:CaptureDraft}>();
   const fields = edited?.scope === draftScope ? edited.fields : restored;
@@ -311,7 +314,7 @@ export function FishPanel(p: FishPanelProps) {
     return()=>clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[userId,pendingAlgorithmOwner,owner,savingParameters,autoRetry]);
-  const parameterDraft=():FishAccountSettings=>({version:1,...captureFlowFields(flowDraft),cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),combination,lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
+  const parameterDraft=():FishAccountSettings=>({version:1,...captureFlowFields(flowDraft),...((fields.razors||savedRazors)?{razors:fields.razors?parseRazors(fields.razors):savedRazors}:{}),cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),combination,lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
   const saveParameters = async () => {
     setSavingParameters(true);
     setSaveError('');
@@ -387,7 +390,7 @@ export function FishPanel(p: FishPanelProps) {
     } finally { clearTimeout(saveTimer); setSavingParameters(false); }
   };
 
-  const suggestionCompiled=useMemo(()=>{try{const definition=captureCardDefinition(firstCard,listedDef);if(!definition)return null;return compileFishPreference(definition,pref,pref.threshold.trim()?Number(pref.threshold):0);}catch{return null;}},[firstCard,listedDef,pref]);
+  const suggestionCompiled=useMemo(()=>{try{const definition=captureCardDefinition(firstCard,listedDef);if(!definition)return null;return compileFishPreference(definition,pref,pref.threshold.trim()?Number(pref.threshold):0);}catch{return null;}},[firstCard,listedDef,pref,savedRazors]);
   const library=p.librarySignals??[],suggestionKey=suggestionCompiled?fishSuggestionKey(suggestionCompiled,library):'';
   useEffect(()=>{const cached=readFishSuggestion(suggestionKey);setSuggestion(previous=>previous?.key===suggestionKey?previous:cached?{...cached,cacheHit:true}:previous?.featureId===def?.id?previous:def?latestFishSuggestion(def.id):null);},[suggestionKey,def?.id,owner]);
   const plan=compiled.plan??suggestionCompiled;
@@ -474,7 +477,7 @@ export function FishPanel(p: FishPanelProps) {
   const captureTemplate = () => {
     const draft = parameterDraft();
     return freezeFishCaptureTemplate({
-      ...captureFlowFields(draft.flow), cards: draft.cards, combination, selection: p.selection,
+      ...captureFlowFields(draft.flow), ...(draft.razors?{razors:draft.razors}:{}), cards: draft.cards, combination, selection: p.selection,
       lookback: { hours: draft.lookbackHours, followsInterval: draft.lookbackFollowsInterval },
       ...(auto && { schedule: { mode: auto.mode, hours: auto.hours } }),
       exclusions: exclusionRows ? parseIndicatorVetoRows(exclusionRows) : readCaptureExclusions(owner),
@@ -515,7 +518,7 @@ export function FishPanel(p: FishPanelProps) {
     validateFishCaptureTemplate(settings);
     const { cards, combination, selection, lookback, schedule, wick, turnover } = structuredClone(settings);
     const profile: FishAccountSettings = {
-      version: 1, ...captureFlowFields(structuredClone(settings.flow)), cards, combination, selection, lookbackHours: lookback.hours, lookbackFollowsInterval: lookback.followsInterval,
+      version: 1, ...((settings.razors||savedRazors)?{razors:loadRazorBook(savedRazors,settings.razors)}:{}), ...captureFlowFields(structuredClone(settings.flow)), cards, combination, selection, lookbackHours: lookback.hours, lookbackFollowsInterval: lookback.followsInterval,
       downwardWick: readLegacyFishDownwardWick(owner),
       auto: schedule ? fishAutoAccountSchedule(schedule, savedAccountSettings?.auto) : savedAccountSettings?.auto,
       captureScheduleRevision: schedule ? crypto.randomUUID() : savedAccountSettings?.captureScheduleRevision,
@@ -649,6 +652,9 @@ export function FishPanel(p: FishPanelProps) {
       </div>
       <section id="fish-capture-razor" hidden={channel !== 'razor'} aria-label="指标排除"
         className="fish-capture-settings__surface fish-razor">
+        <FishRazorPlans key={draftScope} cards={currentCards} book={savedRazors} draft={fields.razors}
+          locked={running||savingParameters} onChange={razors=>editFields({razors})}/>
+        <p className="text-[11px] text-muted-foreground">旧版全局剃刀 · 以下条件勾选后对所有算法生效。</p>
         <h3>买前检查</h3>
         <CapturePreEntryChecks value={flowDraft}/>
         <FishCaptureSettingsSection title="首仓过滤" hint={'买前检查设置 · ' + flowHint + (fields.flow ? ' · 未保存' : '')}>

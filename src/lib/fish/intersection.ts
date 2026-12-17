@@ -31,6 +31,9 @@ export function unionFishResults(rows: readonly (FishMemberResult|undefined)[], 
   if(plans.length===1)return present[0]??{outcome:'unknown'};
   const hitIndex=rows.flatMap((r,i)=>r?.outcome==='hit'&&r.signal?[i]:[]);
   if(!hitIndex.length){
+    const exclusion=present.find(r=>r.exclusion)?.exclusion;
+    if(exclusion && present.every(r=>!['unknown','readings','failed','gap','missing'].includes(r.outcome)))
+      return {outcome:'blocked',exclusion};
     // 都没命中：报一个最说明问题的结论（有起点不明的算报起点不明，否则取第一个算法的结论）
     return {outcome:present.some(r=>r.outcome==='unknown')?'unknown':present[0]?.outcome??'unknown'};
   }
@@ -52,6 +55,8 @@ export const combineFishResults=(rows: readonly (FishMemberResult|undefined)[],p
 export function intersectFishResults(rows: readonly FishMemberResult[], plans: readonly FishProgram[]): FishMemberResult {
   if(rows.length===1)return rows[0];
   const miss=rows.find(r=>r.outcome!=='hit'||!r.signal);
+  const rejected=rows.find(r=>r.exclusion);
+  if(rejected) return {outcome:'blocked',exclusion:rejected.exclusion};
   if(!rows.length||miss)return {outcome:rows.find(r=>r.outcome!=='hit'&&r.outcome!=='unknown')?.outcome??'unknown'};
   const hits=rows.map(r=>r.signal!),start=Math.max(...hits.map(s=>s.timeMs));
   const source=hits.find(s=>s.timeMs===start)!,key=fishCombinationKey(plans);

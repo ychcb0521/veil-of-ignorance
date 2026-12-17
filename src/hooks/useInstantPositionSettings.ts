@@ -2,7 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 import { hydrateSimState } from '@/lib/simStateSync';
-import { FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY } from '@/lib/fish/accountSettings';
+import { FISH_ACCOUNT_RAZOR_KEY, FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY } from '@/lib/fish/accountSettings';
 import { assertA45Settings } from '@/lib/fish/instantA45';
 import { A45_FULL_VERSION, A45_X3_VERSION } from '@/lib/fish/captureFlowSettings';
 import { FISH_INSTANT_POSITION_V9_KEY, FISH_INSTANT_POSITION_V8_KEY, FISH_INSTANT_POSITION_V7_KEY, DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V6_KEY, INSTANT_SETTLED_MIRROR_V5, INSTANT_REPORT_FLAT_V4, INSTANT_POSITIVE_NET_V3, INSTANT_MIRROR_WIN_V2, instantPositionPreference, instantPositionRaw, parseInstantPositionPreference,
@@ -10,7 +10,7 @@ import { FISH_INSTANT_POSITION_V9_KEY, FISH_INSTANT_POSITION_V8_KEY, FISH_INSTAN
 import { persistFishAccountPreference } from './useFishAccountSettings';
 
 export function useInstantPositionSettings(owner?: string) {
-  const keys = useMemo(() => owner ? [FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY,FISH_ACCOUNT_FULL_KEY,FISH_ACCOUNT_X3_KEY,...positionPreferenceKeys].map(key => getUserPrefix(owner) + key) : [], [owner]);
+  const keys = useMemo(() => owner ? [FISH_ACCOUNT_RAZOR_KEY, FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY,FISH_ACCOUNT_FULL_KEY,FISH_ACCOUNT_X3_KEY,...positionPreferenceKeys].map(key => getUserPrefix(owner) + key) : [], [owner]);
   const subscribe = useCallback((notify: () => void) => {
     if (!keys.length) return () => {};
     const unsubscribe = keys.map(key => subscribePersistedStateHydration(key, notify));

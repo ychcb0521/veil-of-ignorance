@@ -95,7 +95,7 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   const compass = settings.getByRole('button', {name:'趋势指南针', pressed:true});
   const razor = settings.getByRole('button', {name:'奥卡姆剃刀', pressed:false});
   const algorithms = settings.getByTestId('fish-algorithms');
-  const filters = ['算法条件', '币种黑名单', '成交额门槛', '向下插针', '首仓过滤'].map(title => settings.getByText(title, {selector:'summary'}));
+  const filters = ['算法条件', '币种黑名单', '成交额门槛', '向下插针', '首仓过滤', '分路剃刀'].map(title => settings.getByText(title, {selector:'summary'}));
   const other = settings.getByText('其他', {selector:'summary'});
   expect(compass).toHaveAttribute('title', '领航员');
   expect(razor).toHaveAttribute('title', '安检员');
@@ -106,7 +106,7 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   fireEvent.click(razor);
   expect(algorithms).not.toBeVisible();
   const group = settings.getByRole('region', {name:'指标排除'});
-  expect(group.querySelectorAll(':scope > details')).toHaveLength(5);
+  expect(group.querySelectorAll(':scope > details')).toHaveLength(filters.length);
   for (const filter of filters) {
     expect(filter).toBeVisible();
     expect(group).toContainElement(filter);

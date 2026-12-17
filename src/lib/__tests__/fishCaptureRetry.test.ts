@@ -1,3 +1,6 @@
+import { makeQualityBuyFilter } from '@/lib/fish/qualityFilters';
+import { INDICATOR_ENTRY_VETO_VERSION } from '@/lib/fish/qualityAdditionVeto';
+import { makeRazors,boundRazor,razorRoute } from '@/lib/fish/captureRazors';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { ADX_DEF } from '@/lib/deepDig/features';
@@ -198,5 +201,27 @@ it('持仓读取失败不放行，也不冒充持仓中断，确认持仓再平�
   await scan();
   await scan();
   expect(onNewFish).toHaveBeenCalledTimes(2);
+  h.unmount();
+});
+
+it('分路剃刀先分别判定再合并，被剃掉的成员不能通过切换模式恢复',async()=>{
+  held.mockResolvedValue(false);
+  const plans=[-1,101].map((threshold,i)=>({
+    id:String(i),name:'方案'+i,rules:[{kind:'indicator' as const,enabled:true,
+      indicator:{...makeQualityBuyFilter('adx-v1:ADX','>',threshold,true,[ADX_DEF]),version:INDICATOR_ENTRY_VETO_VERSION}}]
+  }));
+  const book=makeRazors(plans,Object.fromEntries(ordinary.slice(0,2).map((r,i)=>[razorRoute(r.feature.id,'VALUE'),String(i)])));
+  const routes=ordinary.slice(0,3).map(({feature,algorithm})=>({feature,algorithm:{...algorithm,razor:boundRazor(book,feature.id,'VALUE')}}));
+  const h=renderHook(()=>useFish(owner));
+  const run=async(n:number,combination:'and'|'or')=>{
+    const algorithms=routes.slice(0,n);
+    let result:Awaited<ReturnType<typeof h.result.current.mine>>;
+    await act(async()=>{result=await h.result.current.mine({...four,algorithms,combination,displayAlgorithmKeys:algorithms.map(key),anchorMs:cut});});
+    return result!;
+  };
+  expect((await run(3,'or'))[0]?.fish?.hitAlgorithms).toEqual([2,3]);
+  expect((await run(2,'or'))[0]?.fish?.hitAlgorithms).toEqual([2]);
+  expect(await run(2,'and')).toHaveLength(0);
+  expect(await run(1,'or')).toHaveLength(0);
   h.unmount();
 });

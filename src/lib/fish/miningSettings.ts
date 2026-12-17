@@ -1,3 +1,4 @@
+import { validateRazors,type RazorBook } from './captureRazors';
 import { z } from 'zod';
 import type { FishCard } from '@/components/FishAlgorithmCard';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
@@ -13,7 +14,7 @@ import { readSavedFishHitRateSettings } from './hitRateSettings';
 import { FISH_DEFAULT_LOOKBACK_HOURS, readFishLookback, validateFishLookback } from './lookback';
 import { currentDefaultRules, miningCards, readMiningState } from './mining';
 import { MINING_COMBINATION } from './defaultRules';
-import { MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY, type FishMiningScanConfig, type FishMiningState } from './miningState';
+import { MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY, type FishMiningScanConfig, type FishMiningState } from './miningState';
 import { buildFishScanSettings, type FishScanSelection } from './scanPlan';
 import { FISH_MAX_ALGORITHMS, FISH_TURNOVER_FLOORS } from './shared';
 import { captureFlowFields, validateCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
@@ -24,6 +25,7 @@ import { readCaptureTurnoverSettings, validateFishTurnoverSettings } from './tur
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const MINING_SETTINGS_KEY = 'fish-mining-settings.v1';
+const MINING_RAZOR_SETTINGS_KEY = 'fish-mining-settings.v3';
 const MINING_EXCLUSION_SETTINGS_KEY = 'fish-mining-settings.v2';
 export type FishMiningSettings = Pick<FishMiningState, 'rules' | 'target' | 'stepMs'> & {
   selection: FishScanSelection;
@@ -47,6 +49,9 @@ const schema = z.object({
     downwardWick: z.object({ enabled: z.boolean(), hours: z.number(), atrMultiple: z.number() }),
     turnover: z.object({ enabled: z.boolean(), floors: z.array(z.object({ hours: z.number(), min: z.number() })) }),
     lookbackHours: z.number().positive().max(8784).nullable().optional(),
+    razors: z.custom<RazorBook>(value=>{
+      try { validateRazors(value as RazorBook); return true; } catch { return false; }
+    }).optional(),
     flow: z.custom<CaptureFlowSettings>(value => {
       try { validateCaptureFlow(value as CaptureFlowSettings); return true; } catch { return false; }
     }).optional(),
@@ -60,7 +65,7 @@ const schema = z.object({
 
 export function readMiningSettings(userId = getUserId(), strict = false): FishMiningSettings | null {
   const prefix = getUserPrefix(userId);
-  const raw = readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_SETTINGS_KEY);
+  const raw = readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_SETTINGS_KEY);
   if (raw == null) return null;
   try {
     const result = schema.parse(JSON.parse(raw));
@@ -80,16 +85,17 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
     if (result.status !== 'hydrated' && result.status !== 'empty') throw new Error('无法读取账号的批量捕捞设置');
   };
 
-  await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY]);
+  await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY, MINING_RAZOR_SETTINGS_KEY]);
   const saved = readMiningSettings(userId, true);
   if (saved) return saved;
-  await hydrate([MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY]);
+  await hydrate([MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY]);
   return readMiningSettings(userId, true) ?? initialMiningSettings(readMiningState({ userId, persistPresetUpgrade: false }), capture);
 }
 
 export function saveMiningSettings(settings: FishMiningSettings, userId = getUserId()) {
   const prefix = getUserPrefix(userId);
-  const key = settings.scan.flow || settings.scan.exclusions?.length || readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) !== null
+  const key = settings.scan.razors || readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) !== null
+    ? MINING_RAZOR_SETTINGS_KEY : settings.scan.flow || settings.scan.exclusions?.length || readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) !== null
     ? MINING_EXCLUSION_SETTINGS_KEY : MINING_SETTINGS_KEY;
   writePersistedStateRaw(prefix + key, JSON.stringify(settings));
   if (userId) queueSimStatePush(userId, key, settings);
@@ -116,10 +122,12 @@ function miningRulesFromCards(cards: readonly FishCard[]): FishMiningSettings['r
 
 export function copyCaptureToMining(settings: FishMiningSettings, selection: FishScanSelection): FishMiningSettings {
   const rules = miningRulesFromCards(readFishCards());
+  const razors=readFishAccountSettings()?.razors;
   return {
     ...settings, selection: structuredClone(selection), rules: rules.length ? rules : settings.rules,
     scan: {
       combination: readFishCombination(), downwardWick: readFishDownwardWick(),
+      ...(razors?{razors:structuredClone(razors)}:{}),
       ...captureFlowFields(readFishAccountSettings()?.flow), exclusions: readCaptureExclusions(), turnover: readCaptureTurnoverSettings(), lookbackHours: readFishLookback(),
     },
   };
@@ -167,7 +175,7 @@ export function buildConfiguredMiningScan(settings: FishMiningSettings, defs: re
   const missing = enabled.find(rule => !defs.some(def => def.id === rule.featureId));
   if (missing) throw new Error(`挖掘算法 ${missing.featureId} 已不可用`);
   const result = buildFishScanSettings({
-    flow:settings.scan.flow, cards: miningCards(enabled), defs, combination: settings.scan.combination, selection: settings.selection, time: '',
+    razors:settings.scan.razors, flow:settings.scan.flow, cards: miningCards(enabled), defs, combination: settings.scan.combination, selection: settings.selection, time: '',
     lookbackHours, downwardWick, turnoverFloors: turnover.enabled ? turnover.floors : [],
   });
   if (!result.settings) throw new Error(result.error);

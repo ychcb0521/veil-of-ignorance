@@ -21,7 +21,7 @@ import { captureTarget, newOccurrence, nextCaptureTargets } from './captureConti
 import { signalTimeKey } from '@/lib/signalLibrary';
 import type { FishProgress } from '@/lib/fishScanner';
 import { fishCatchKey } from './records';
-import { MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LEASE_LOGICAL_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, normalizeMiningState, newMiningState, nextMiningAnchor, type FishMiningRule, type FishMiningState } from './miningState';
+import { MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LEASE_LOGICAL_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, normalizeMiningState, newMiningState, nextMiningAnchor, type FishMiningRule, type FishMiningState } from './miningState';
 export * from './miningState';
 
 export const miningKey = (logicalKey = MINING_LOGICAL_KEY) => `${getUserPrefix()}${logicalKey}`;
@@ -29,11 +29,11 @@ const leaseKey = () => `${getUserPrefix()}${MINING_LEASE_LOGICAL_KEY}`;
 export const currentDefaultRules = (): FishMiningRule[] => FISH_DEFAULT_RULES.map(r => ({ ...r }));
 
 export function readMiningState({ userId = getUserId(), persistPresetUpgrade = true } = {}): FishMiningState {
-  for (const logicalKey of [MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY]) {
+  for (const logicalKey of [MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY]) {
     try {
       const raw = JSON.parse(readPersistedStateRaw(getUserPrefix(userId) + logicalKey) ?? 'null');
       const state = normalizeMiningState(raw);
-      if (!state || (logicalKey !== MINING_LOGICAL_KEY && !state.round) || ([MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY,MINING_TIMED_ROUND_KEY,MINING_CONFIGURED_ROUND_KEY].includes(logicalKey) && !state.scan)) continue;
+      if (!state || (logicalKey !== MINING_LOGICAL_KEY && !state.round) || ([MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY,MINING_TIMED_ROUND_KEY,MINING_CONFIGURED_ROUND_KEY].includes(logicalKey) && !state.scan)) continue;
       // Persist and sync the one-time replacement; otherwise old saved configuration errors return on refresh.
       if (persistPresetUpgrade && raw.presetRevision !== state.presetRevision) saveMiningState(state);
       return state;
@@ -44,7 +44,8 @@ export function readMiningState({ userId = getUserId(), persistPresetUpgrade = t
 export function saveMiningState(state: FishMiningState, now = Date.now()): void {
   const value = { ...state, savedAt: now };
   const logicalKey = state.scan && state.round ? (
-    state.scan.flow || state.scan.exclusions?.length || readPersistedStateRaw(miningKey(MINING_EXCLUSION_ROUND_KEY))!=null ? MINING_EXCLUSION_ROUND_KEY
+    state.scan.razors || readPersistedStateRaw(miningKey(MINING_RAZOR_ROUND_KEY))!=null ? MINING_RAZOR_ROUND_KEY
+    : state.scan.flow || state.scan.exclusions?.length || readPersistedStateRaw(miningKey(MINING_EXCLUSION_ROUND_KEY))!=null ? MINING_EXCLUSION_ROUND_KEY
     : state.scan.linkedLookback || readPersistedStateRaw(miningKey(MINING_LINKED_ROUND_KEY))!=null ? MINING_LINKED_ROUND_KEY
     : state.rules.some(r=>Object.keys(r.time??{}).length) || readPersistedStateRaw(miningKey(MINING_TIMED_ROUND_KEY))!=null ? MINING_TIMED_ROUND_KEY : MINING_CONFIGURED_ROUND_KEY)
     : state.endMs!=null&&state.round ? MINING_RANGE_LOGICAL_KEY : state.round ? MINING_ROUND_LOGICAL_KEY : MINING_LOGICAL_KEY;

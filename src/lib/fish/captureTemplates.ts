@@ -21,6 +21,7 @@ import { FLOW_VERSION } from './turingFlow';
 import { A45_FULL_VERSION, A45_VERSION, A45_X3_VERSION, validateCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
 
 export interface FishCaptureTemplateSettings {
+  razors?: import('./captureRazors').RazorBook;
   flow?: CaptureFlowSettings;
   flowFingerprint?: string;
   exclusions?: CaptureExclusions;
@@ -36,10 +37,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.razors !== undefined) return 9;
   if (settings.cards?.some(card => card.featureId === B8_ID)) return 8;
   if (settings.cards?.some(card => card.featureId === TREND_D_EACH_BAR_ID)) return 7;
   if (settings.flow?.version === A45_FULL_VERSION) return 6;
@@ -87,7 +89,7 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
   } else if (settings.flowFingerprint !== undefined) throw Error('首仓过滤参数缺失');
   if (settings.exclusions !== undefined) validateCaptureExclusions(settings.exclusions);
   const built = buildFishScanSettings({
-    cards, defs: [], combination, selection, time: '',
+    razors:settings.razors, cards, defs: [], combination, selection, time: '',
     lookbackHours: resolveFishCaptureLookback(lookback, schedule),
     downwardWick: wick, turnoverFloors: turnover.enabled ? turnover.floors : [],
   });

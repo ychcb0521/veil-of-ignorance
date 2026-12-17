@@ -636,6 +636,10 @@ export class FishScanner {
     // 稳定币捕捞时整体排除（selectFishMarkets），查单个币也直接说明，不再取数
     const stableBase=options.symbol.trim().toUpperCase().replace(/[-_/]?USDT$/,'');
     if(stableBase&&isFishStablecoin(stableBase))return {outcome:'skipped',lines:[`${stableBase} 是稳定币，价格几乎不动、没有短线交易价值，捕捞时整体排除，不参与判定`]};
+    if (!options.algorithms?.length && options.algorithm?.razor) {
+      const {razor,...algorithm}=options.algorithm;
+      return this.diagnose({...options,algorithm,exclusions:[...razor.rules,...(options.exclusions ?? [])]});
+    }
     if (options.exclusions?.length && validateCaptureExclusions(options.exclusions).some(rule => rule.enabled)) {
       const { adapters, onlineClock } = this.marketForTask(options.signal);
       const now = await onlineClock(), at = options.anchorMs ?? now;
@@ -838,7 +842,7 @@ export class FishScanner {
         progress.total=total;
         progress.thin = turnoverRejections.count;
         if (admission?.rules && !progress.exclusionPeriods) progress.exclusionPeriods = exclusionPeriods(admission.rules);
-        if (admission) progress.exclusionDetails = previousExclusions?.length === exclusions.size ? previousExclusions : [...exclusions.values()];
+        if (admission || exclusions.size) progress.exclusionDetails = previousExclusions?.length === exclusions.size ? previousExclusions : [...exclusions.values()];
         progress.turnoverDetails = turnoverRejections.details;
         progress.wickSkipped=wicks.count;
         progress.wickDetails=wicks.details;
@@ -859,7 +863,12 @@ export class FishScanner {
       };
       const settle = (key:string, members:Map<number,FishMemberResult>) => {
         decided.add(key);
-        const signal = combined(members).signal;
+        const result = combined(members);
+        const signal = result.signal;
+        if (!signal && result.exclusion) {
+          const [exchange,,symbol]=key.split('|');
+          exclusions.set(key,{symbol,exchange:exchange as FishExchange,reason:result.exclusion});
+        }
         if (!signal || options.signal.aborted) return;
         const id = admissionId(key,admission?.flow,signal);
         if (!admission || !admissions || admitted(admissions[id])) { emit(key,approvedSignal(signal,admissions?.[id])); return; }
@@ -1053,6 +1062,12 @@ export class FishScanner {
     const admissions: CandidateAdmissions | undefined = admission ? {} : undefined;
     const exclusionDetails: NonNullable<FishProgress['exclusionDetails']> = [];
     const turnoverRejections = new FishTurnoverRejections();
+    // This reader is private to the member. Never memoize a rejection across routes.
+    const razor=plan.settings.razor;
+    const routeCheck=razor?.rules.some(rule=>rule.enabled)
+      ? createCaptureExclusionCheck(validateCaptureExclusions(razor.rules),
+          createFishReconstructionLoader(market.adapters,market.onlineClock),options.signal)
+      : undefined;
     const rule = fishRuleText(plan.def, plan.settings.direction, threshold, plan.texts.length, plan.settings.statistic,plan.settings.range);
     let completed = new Map<string, FishMemberResult>();
     const wicks=new WickProgress();
@@ -1181,6 +1196,18 @@ export class FishScanner {
                 const place: FishPlace = {symbol:market.symbol, exchange, ...(market.market==='us_stock' ? {market:'us_stock', underlying:market.underlying??market.base} : {}),
                   ...(exchange!=='binance' && market.market!=='us_stock' ? {binanceSymbol:binanceByBase.get(fishBase(market.base))??null} : {})};
                 const rejectCandidate = async (hit: TradeSignal, bars?: ResearchBar[]) => {
+                  if (routeCheck) {
+                    const rejected=await routeCheck(exchange,market,isTrendDBarSignal(hit)?hit.timeMs:node,
+                      bars ? {bars,step:plan.step,cut,count:plan.N} : undefined);
+                    if(local.signal.aborted) return true;
+                    if(rejected) {
+                      p.blocked=(p.blocked??0)+1;
+                      summary('blocked');
+                      reportResult(memberKey,{outcome:'blocked',exclusion:razor!.name+' · '+rejected},false);
+                      p.done++; publish();
+                      return true;
+                    }
+                  }
                   if (!admission || !admissions) return false;
                   const reason = await admission.check({...place, base:market.base}, node, local.signal,
                     bars ? {bars, step:plan.step, cut, count:plan.N} : undefined, hit.timeMs, isTrendDBarSignal(hit));
@@ -1199,7 +1226,7 @@ export class FishScanner {
                   return true;
                 };
                 if (cached) {
-                  if (admission && cached.outcome === 'hit' && cached.signal && await rejectCandidate(cached.signal)) continue;
+                  if ((routeCheck || admission) && cached.outcome === 'hit' && cached.signal && await rejectCandidate(cached.signal)) continue;
                   if (cached.outcome === 'history') p.history = (p.history ?? 0) + 1;
                   else if (cached.outcome === 'wick') p.wickSkipped = (p.wickSkipped ?? 0) + 1;
                   else if (cached.outcome === 'thin') p.thin = (p.thin ?? 0) + 1;
@@ -1277,7 +1304,7 @@ export class FishScanner {
                 if(local.signal.aborted)return;
                 // A rejected start still needs its tail for a stricter threshold.
                 if(result.outcome==='hit' && thinAt(result.signal!.timeMs,readings)){await finishMarket(p);continue;}
-                if (admission && result.outcome === 'hit' && await rejectCandidate(result.signal!,raw)) continue;
+                if ((routeCheck || admission) && result.outcome === 'hit' && await rejectCandidate(result.signal!,raw)) continue;
                 summary(result.outcome,readings.average[bars.length-1]);
                 if(result.outcome==='blocked'){p.blocked=(p.blocked??0)+1;result.blockedBy?.forEach((v,i)=>p.constraintBlocked![i]+=v);}else p.counts[result.outcome]++;
                 if(result.outcome==='readings'&&p.failures!.readings.length<10)p.failures!.readings.push({symbol:market.symbol,reason:`${plan.def.short}计算：截止处结果、均值或约束不是有限数`});
