@@ -23,7 +23,6 @@ import { FishConditionDialogContent, FishConditionSettings } from './FishConditi
 import NewHoldingSettings from './NewHoldingSettings';
 import { FishQualityMonitorSettingsView } from './FishQualityMonitorSettingsView';
 import { SettingsImageButton } from './SettingsImageExport';
-import { FishPreEntrySettings } from './FishPreEntrySettings';
 import { FishQualityInfo, FishQualityModule, qualityPauseAction, qualityPrimaryAction, qualityRowItem, qualitySettingsAction } from './FishQualityModule';
 import { Popover, PopoverTrigger } from './ui/popover';
 import { Dialog } from './ui/dialog';
@@ -160,7 +159,7 @@ const briefStage = new Map([
 ]);
 
 export function FishInstantTrading({ state, capturing, children }: { state: FishQualityState; capturing?: boolean; children: ReactNode }) {
-  const [settingsView, setSettingsView] = useState<'menu' | 'before' | 'after' | 'extras' | 'live' | 'missed' | null>(null);
+  const [settingsView, setSettingsView] = useState<'menu' | 'after' | 'extras' | 'live' | 'missed' | null>(null);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   const instant = useScreenedInstantPositions();
   const follow = instant?.usdtFollow;
@@ -171,18 +170,16 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
   const [pairSaving, setPairSaving] = useState(false);
   const automatic = state.automaticScreening, cda = state.cdaTracking;
   const instantReady = state.instantPreferenceStatus ? state.instantPreferenceStatus === 'ready' : state.ready;
-  const beforeReady = instantReady;
-  const settingsReady = settingsView === 'before' ? beforeReady : instantReady;
   const settingsIssue = !instantReady && state.instantPreferenceStatus === 'error'
-    ? '消化吸收设置读取失败' : instantReady && settingsView === 'before' ? state.preEntry?.error : undefined;
-  const retrySettings = !instantReady ? state.retryInstantPreferences : state.preEntry?.retry;
-  const settingsDialog = settingsView === 'before' || settingsView === 'after' || settingsView === 'extras';
+    ? '消化吸收设置读取失败' : undefined;
+  const retrySettings = state.retryInstantPreferences;
+  const settingsDialog = settingsView === 'after' || settingsView === 'extras';
   const closeSettings = () => setSettingsView(null);
   const pending = automatic?.backgroundRecoveryOnly ? 0 : automatic?.pending ?? 0;
   const screeningPending = automatic?.screeningPending ?? (pending > 0 && !!(automatic?.settings ?? state.preEntry?.library.settings)?.plans.length);
   const direct = instantReady && (!automatic?.settings || automatic.settings.screeningEnabled === false);
   const directProcessing = pending ? automatic?.directPending : direct;
-  const needsSettings = pending > 0 && beforeReady && !screeningPending;
+  const needsSettings = pending > 0 && instantReady && !screeningPending;
   const screening = !automatic?.backgroundRecoveryOnly && !automatic?.paused && (!!state.preEntry?.automaticRunning || screeningPending && !automatic?.waitingReason);
   const realPositions = follow?.connected && !live?.issue ? live?.snapshot?.positions : undefined;
   const liveHolding = !!realPositions?.length;
@@ -207,7 +204,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       monitorTemplates={activeQualityPlanTemplates({ planTemplates: mergeQualityPlanTemplates(state.study.planTemplates, state.templateCatalog) })}/>}
   </div>}
     summary={<FishQualityInfo label="消化吸收说明">
-      <p>捕捞信号按买前设置入选，入选后建立模拟持仓，最终平仓后归入交易战役的「消化吸收」。</p>
+      <p>捕捞信号按当前规则入选，入选后建立模拟持仓，最终平仓后归入交易战役的「消化吸收」。</p>
       <p>模拟单和币安实盘每 10 分钟核对退出条件，到期后等交易空闲再检查。确认漏退后处理余仓，错过的加仓不补。</p>
       <p>2026-12-07 起新开的模拟仓按币安 U 本位口径扣费：手续费按成交金额计，市价成交 0.05%、镜像止盈与止盈单 0.02%（开仓时冻结）；资金费按币安该合约的历史资金费率，在结算时刻仍持仓才收付。战役盈亏、盈亏比与统计都按扣费后的净值；之前开的模拟仓保持原来的毛盈亏，未计滑点。</p>
       {follow?.simulatedExitAudit ? <p>模拟单执行器巡检 · {follow.handoff?.authorized
@@ -244,7 +241,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       })}
       {state.instantMonitor?.pendingCloud && <span role="status">买后设置 · 云端同步中</span>}
       {automatic && <>
-      {needsSettings && <span>请先保存买前设置</span>}
+      {needsSettings && <span>待处理信号缺少筛选配置</span>}
       {screening && holding && <span role="status" className={qualityRowItem}><Filter aria-hidden className="h-3 w-3"/>{directProcessing ? '处理中' : '筛选中'}</span>}
       {state.preEntry?.automaticRunning && screening && <progress aria-label="筛选鱼进度" className="h-1 w-16 accent-primary"/>}
       {(cda?.error || cda?.campaignIssue) && <span role="alert" className="text-destructive">{cda.error || cda.campaignIssue}</span>}
@@ -281,11 +278,6 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
               {!tradeRole.enabled && <p>已有仓位仍按原方案管理</p>}
             </div>
           </div>}
-          <button type="button" className={settingsItem} disabled={!state.preEntry || !automatic?.saveSettings}
-            title={automatic?.settings?.screeningEnabled === false ? '未启用买前筛选' : automatic?.settings?.plans[0]?.label ?? '未启用买前筛选'} onClick={() => setSettingsView('before')}>
-            <Filter aria-hidden className="size-3.5 text-muted-foreground"/>买前设置
-            <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
-          </button>
           <button type="button" className={settingsItem} disabled={!state.instantMonitor}
             title={state.instantMonitor?.settings?.name ?? '消化吸收默认规则'} onClick={() => setSettingsView('after')}>
             <SlidersHorizontal aria-hidden className="size-3.5 text-muted-foreground"/>买后设置
@@ -381,13 +373,11 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         event.preventDefault();
         settingsTrigger.current?.focus({ preventScroll: true });
       }}>
-        {settingsView !== 'extras' && !settingsReady && <FishConditionSettings dialog description="核对账号保存的设置" title={settingsView === 'before' ? '消化吸收 · 买前设置' : '消化吸收 · 买后设置'}>
-          <p role={settingsIssue ? 'alert' : 'status'}>{settingsIssue || (instantReady ? '正在读取原买前方案…' : '正在读取消化吸收设置…')}</p>
+        {settingsView === "after" && !instantReady && <FishConditionSettings dialog description="核对账号保存的设置" title="消化吸收 · 买后设置">
+          <p role={settingsIssue ? 'alert' : 'status'}>{settingsIssue || '正在读取消化吸收设置…'}</p>
           {settingsIssue && retrySettings && <button type="button" onClick={retrySettings}>重试读取</button>}
         </FishConditionSettings>}
-        {settingsReady && settingsView === 'before' && automatic?.saveSettings && <FishPreEntrySettings dialog state={state} selectedCount={0}
-          done={closeSettings} automatic={{ settings: automatic.settings, save: automatic.saveSettings }}/>}
-        {settingsReady && settingsView === 'after' && <HoldingTemplateSettings state={state} done={closeSettings}/>}
+        {instantReady && settingsView === 'after' && <HoldingTemplateSettings state={state} done={closeSettings}/>}
         {settingsView === 'extras' && <LiveExtrasSettings state={state} follow={follow} done={closeSettings}/>}
       </FishConditionDialogContent>}
     </Dialog>

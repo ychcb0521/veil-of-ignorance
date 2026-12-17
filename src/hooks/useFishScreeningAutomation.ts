@@ -443,7 +443,7 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
   const needsHistory = !monitor?.ready && (pendingJobs.some(needsArchive) || !!monitor?.instantLoadError);
   let waitingReason: string | undefined;
   if (pending && !monitor?.automaticRunning && !paused) {
-    if (preferencesReady && pendingJobs.some(job => job.optionalScreening && !job.settings) && owner && !newInstantScreeningSettings(owner)) waitingReason = '买前设置无效，请重新保存';
+    if (preferencesReady && pendingJobs.some(job => job.optionalScreening && !job.settings) && owner && !newInstantScreeningSettings(owner)) waitingReason = '筛选配置无效，信号暂未处理';
     else if (!queue.ready) waitingReason = '正在读取待筛队列';
     else if (!monitor?.ready && queue.readFailed) waitingReason = '待筛队列读取失败，正在重试';
     else if (!positionReady && pendingJobs.every(job => job.instantTrading)) waitingReason = '等待仓位设置';
