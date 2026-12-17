@@ -239,6 +239,7 @@ it('捕捞、鱼舱、鱼质量是三个同级模块，独立折叠', async () =
  for(const id of ['fish-catching','fish-cabin','fish-quality'])expect(screen.getByTestId(id).parentElement).toBe(host);
  const captureProcess = screen.getByRole('region', { name: '捕捞进程' });
  expect(screen.queryByRole('region', { name: '捕捞质量' })).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'新鱼和筛选鱼列表'}));
  expect(within(captureProcess).getByTestId('fish-new')).toBeVisible();
  fireEvent.click(screen.getByRole('button',{name:'捕捞'}));
  expect(screen.getByRole('button',{name:/^鱼质量/,expanded:true})).toBeVisible();

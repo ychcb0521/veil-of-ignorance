@@ -33,7 +33,7 @@ import {readFishPreference,saveFishPreference,withFishDefaultThreshold,type Fish
 import { fishRuleText } from '@/lib/fishRule';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUDITED_EXCHANGES, EXCHANGE_NAMES, type FishExchange } from '@/lib/fish/exchanges';
-import { Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
+import { Radar, Eye, EyeOff, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
 import { fishInfoTrigger, fishSectionHeading, fishSubHeading } from './FishSection';
 import { FishQualityInfo } from './FishQualityModule';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
@@ -116,7 +116,7 @@ const captureChannels = [
   { id: 'razor', name: '奥卡姆剃刀', owner: '安检员' },
 ] as const;
 type CaptureChannel = typeof captureChannels[number]['id'];
-type FishOpen = { settings: boolean; catching: boolean; cabin: boolean; algorithms: boolean };
+type FishOpen = { lists: boolean; settings: boolean; catching: boolean; cabin: boolean; algorithms: boolean };
 function readCatchingDefault() {
   try {
     const saved = readPersistedStateRaw(catchingDefaultKey());
@@ -127,8 +127,8 @@ function readCatchingDefault() {
 function readOpen(): FishOpen {
   const pick = (v: unknown, fallback: boolean) => typeof v === 'boolean' ? v : fallback;
   const catching = readCatchingDefault();
-  try { const v = JSON.parse(sessionStorage.getItem(OPEN_KEY) ?? '{}'); return { settings: v.settings === true, catching: pick(v.catching, catching), cabin: pick(v.cabin, FISH_PANEL_DEFAULTS.cabin), algorithms: pick(v.algorithms, true) }; }
-  catch { return { settings: false, catching, cabin: FISH_PANEL_DEFAULTS.cabin, algorithms: true }; }
+  try { const v = JSON.parse(sessionStorage.getItem(OPEN_KEY) ?? '{}'); return { lists: v.lists === true, settings: v.settings === true, catching: pick(v.catching, catching), cabin: pick(v.cabin, FISH_PANEL_DEFAULTS.cabin), algorithms: pick(v.algorithms, true) }; }
+  catch { return { lists: false, settings: false, catching, cabin: FISH_PANEL_DEFAULTS.cabin, algorithms: true }; }
 }
 const coverageUnits = (hours: number) => hours < 1 ? 60 : 1;
 const coverageText = (hours: number) => coverageUnits(hours) === 60 ? fishIntervalMinutes(hours) + ' 分钟' : hours + ' 小时';
@@ -544,7 +544,13 @@ export function FishPanel(p: FishPanelProps) {
       {suggestionProgress&&<p role="status">建议{suggestionProgress.status==='running'?'计算中':suggestionProgress.status==='cancelled'?'已取消':suggestionProgress.status==='aborted'?'已中止':'已完成'} · {suggestionProgress.phase==='signals'?'信号样本':'随机对照'} · {suggestionProgress.done} / {suggestionProgress.total} {suggestionProgress.current}</p>}
       {suggestion&&<><p className="whitespace-pre-wrap break-words">{fishSuggestionTitle(suggestion)}</p>{([['信号',suggestion.samples],['随机',suggestion.random]] as const).map(([label,stats])=>stats.failures.length>0&&<details key={label}><summary className="w-fit cursor-pointer">{label}跳过原因（前{stats.failures.length}项）</summary>{stats.failures.map((row,i)=><p key={i} className="break-words">{row.symbol} · {formatUTC8(row.timeMs)} · {row.reason}</p>)}</details>)}</>}
     </div>}
-</PopoverContent></Popover></div>
+</PopoverContent></Popover>
+          {open.catching && <button type="button" aria-pressed={open.lists} aria-label="新鱼和筛选鱼列表"
+            title={open.lists ? '隐藏新鱼和筛选鱼' : '显示新鱼和筛选鱼'} onClick={() => setOpen({lists: !open.lists})}
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-muted hover:text-foreground aria-pressed:text-primary">
+            {open.lists ? <Eye aria-hidden className="size-3.5"/> : <EyeOff aria-hidden className="size-3.5"/>}
+          </button>}
+        </div>
         {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="fish-next" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':!scanning&&p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'排队中':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,19)}`:'即将开始'}</span>}
         <div className="fish-controls" hidden={!open.catching}>
           <div className="fish-period">
@@ -740,8 +746,7 @@ export function FishPanel(p: FishPanelProps) {
     {x?.error && <p className="text-[11px] text-destructive">{x.error}</p>}
     {p.auto?.error && <p className="text-[11px] text-destructive/80" data-testid="fish-auto-error">{p.auto.error}</p>}
     {x?.notice && <p className="break-words text-[10.5px] text-muted-foreground" data-testid="fish-notice">{x.notice}</p>}
-      <FishLibrary key={owner+'new'} rememberViewKey={owner+'new'} level="sub" title="新鱼" testId="fish-new" signals={visibleFresh} defaultOpen={FISH_PANEL_DEFAULTS.secondary && visibleFresh.length > 0} info={<p>最近一次捕捞捕到、尚未进入「筛选鱼」的鱼。进入筛选鱼后从这里移出；下次开始捕捞时，原始捕捞记录归入鱼舱。</p>} emptyText={scanning ? '捕捞中，捕到的会出现在这里。' : '还没有新鱼。'}
-        headerAction={x && <div className="fish-run-summary">
+        {x && <div className="fish-run-summary">
           <p role="status" aria-live="polite" className="fish-run-status" data-state={x.status} data-testid="fish-status" title={[
             ...(x.lookbackHours !== undefined ? [`本轮覆盖过去 ${coverageText(x.lookbackHours)}${x.counts.outside ? `，${x.counts.outside} 个起点超出范围` : ''}`] : []),
             ...(lookbackHours !== x.lookbackHours ? [`覆盖时间改为过去 ${coverageText(lookbackHours)}，下一轮生效`] : []),
@@ -767,16 +772,17 @@ export function FishPanel(p: FishPanelProps) {
           </details>}
           {!scanWindow && x.elapsedMs != null && <span>耗时 {(x.elapsedMs/1000).toFixed(1)} 秒</span>}
         </div>}
-        tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex} jumpingSignalId={p.jumpingSignalId} onJump={p.onJump} onDelete={p.onDelete} onRate={p.onRate} />
+      {open.lists && <FishLibrary key={owner+'new'} rememberViewKey={owner+'new'} level="sub" title="新鱼" testId="fish-new" signals={visibleFresh} defaultOpen={FISH_PANEL_DEFAULTS.secondary && visibleFresh.length > 0} info={<p>最近一次捕捞捕到、尚未进入「筛选鱼」的鱼。进入筛选鱼后从这里移出；下次开始捕捞时，原始捕捞记录归入鱼舱。</p>} emptyText={scanning ? '捕捞中，捕到的会出现在这里。' : '还没有新鱼。'}
+        tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex} jumpingSignalId={p.jumpingSignalId} onJump={p.onJump} onDelete={p.onDelete} onRate={p.onRate} />}
       </div>
     </section>
     {p.quality?.preEntry && <ModuleErrorBoundary key={p.quality.account} label="消化吸收" backgroundTasks>
       <section id="fish-processing" hidden={!open.catching} className="fish-stage fish-processing" aria-label="消化吸收区域">
         <FishInstantTrading state={p.quality} capturing={scanning}>
-          <FishScreened state={p.quality} library={p.quality.preEntry.library} ratings={p.quality.study.sourceRatings}
+          {open.lists && <FishScreened state={p.quality} library={p.quality.preEntry.library} ratings={p.quality.study.sourceRatings}
             onJump={jumpQuality} canJump={canJumpQuality} onRate={p.onRateQuality}
             jumpingSignalId={p.qualityJumpPending ? p.jumpingSignalId : null}
-            tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex}/>
+            tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex}/>}
         </FishInstantTrading>
       </section>
     </ModuleErrorBoundary>}

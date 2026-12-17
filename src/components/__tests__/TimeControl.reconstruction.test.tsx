@@ -48,6 +48,7 @@ it('复原的评估与噪音标签只接收 Time Machine 旁的信号库，匹�
 
   const cabinToggle = screen.getByTestId('fish-cabin').querySelector<HTMLButtonElement>('button[aria-controls="fish-old-panel"]')!;
   if (cabinToggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(cabinToggle);
+  fireEvent.click(screen.getByRole('button',{name:'新鱼和筛选鱼列表'}));
   for (const id of ['fish-new-panel', 'fish-old-panel']) {
     const panel = screen.getByTestId(id);
     expect(within(panel).queryByText('匹配')).toBeNull();

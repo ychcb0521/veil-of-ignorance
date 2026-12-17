@@ -43,7 +43,7 @@
 @container fish (min-width: 961px) {
   .fish-heading, .fish-processing .fish-module-heading { min-width: 112px; }
 }
-.fish-workspace :is(.fish-heading > button, .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) {
+.fish-workspace :is(.fish-heading > button[aria-controls], .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) {
   height: 28px;
   font-size: 12px;
   font-weight: 500;
@@ -52,7 +52,7 @@
   margin-left: 0;
   padding-left: 0;
 }
-.fish-workspace :is(.fish-heading > button, .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) > svg:first-child {
+.fish-workspace :is(.fish-heading > button[aria-controls], .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) > svg:first-child {
   width: 14px;
   height: 14px;
   color: hsl(var(--muted-foreground));

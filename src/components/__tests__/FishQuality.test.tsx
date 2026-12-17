@@ -310,6 +310,7 @@ it('keeps static and dynamic modules separate and opens the new three-stage sett
  expect(dynamic.getByRole('button',{name:'打开筛选库'})).toBeInTheDocument();
  const toggle = dynamic.getByRole('button',{name:/^动态监测$/});
  const instant = within(screen.getByTestId('quality-instant-controls'));
+ fireEvent.click(screen.getByRole('button',{name:'新鱼和筛选鱼列表'}));
  const screened = within(instant.getByTestId('fish-screened')).getByRole('button',{name:/^筛选鱼\s*0$/});
  expect(screened).toHaveAttribute('aria-expanded','false');
  fireEvent.click(screened);
