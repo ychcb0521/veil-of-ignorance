@@ -109,7 +109,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   const fastReady = preferenceStatus === 'ready' && instantMonitor.restoreStatus === 'ready' && preEntry.instantReady && holdingsReady;
   const tradingDevice = useFishDeviceRole(owner,'trade');
   const automatic = useFishScreeningAutomation(owner, tradingDevice.enabled && (automaticReady || fastReady), executionMonitor, notify,
-    preferenceStatus === 'ready' && !!instantPosition.settings && (!usdtFollow.paired || balanceCalibration.ready), preferenceStatus === 'ready');
+    preferenceStatus === 'ready' && !!instantPosition.settings, preferenceStatus === 'ready');
   simAudit.current = {
     liveSeatIds:usdtFollow.connected ? new Set(usdtFollow.statuses.filter(s=>s.state!=='ignored' && s.state!=='closed').map(s=>s.id)) : undefined,
     enabled:tradingDevice.enabled && usdtFollow.pairingReady && (!usdtFollow.paired || usdtFollow.connected && !!usdtFollow.handoff?.authorized),
@@ -118,16 +118,13 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   };
   useEffect(() => guardPageReload(() => simAudit.current.busy || pageMarketWorkActive()), []);
   const exitAudit = useUsdtExitAudit(usdtFollow, automatic.pending > 0 && !automatic.paused, tradingDevice.enabled);
-  const relay = useFishDeviceRelay(owner,automatic.enqueueSaved,!!(usdtFollow.connected && usdtFollow.handoff?.authorized && !usdtFollow.paused && balanceCalibration.ready && preferenceStatus === 'ready' && !automatic.paused && (automaticReady || fastReady)), notify.sendNewFish);
+  const relay = useFishDeviceRelay(owner,automatic.enqueueSaved,!!(usdtFollow.connected && usdtFollow.handoff?.authorized && !usdtFollow.paused && preferenceStatus === 'ready' && !automatic.paused && (automaticReady || fastReady)), notify.sendNewFish);
   let waitingReason = automatic.waitingReason;
   if (!automaticReady && automatic.pending && !automatic.paused) {
     if (preferenceStatus !== 'ready') waitingReason = preferenceStatus === 'error' ? '账号设置读取失败，正在自动重试' : '正在读取消化吸收设置';
     else if (instantMonitor.restoreStatus !== 'ready') waitingReason = instantMonitor.restoreStatus === 'error' ? '烹小鲜读取失败，正在重试' : '正在核对烹小鲜';
     else if (!preEntry.instantReady) waitingReason = preEntry.instantLoadError || '正在核对消化吸收持仓记录';
     else if (!holdingsReady) waitingReason = '正在核对实盘连接与持仓';
-  }
-  if (automatic.pending && !automatic.paused && usdtFollow.paired && !balanceCalibration.ready) {
-    waitingReason = balanceCalibration.issue ?? (usdtFollow.connected ? '正在后台校准实盘金额' : '正在核对实盘连接与持仓');
   }
   const automaticScreening = { ...automatic, enqueue:relay.onCatch, deviceStatus:relay.status, waitingReason };
   useEffect(() => owner ? registerInstantHoldingCheck(owner, symbol => {

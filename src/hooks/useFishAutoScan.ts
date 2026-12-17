@@ -16,7 +16,7 @@ import { useFishFeatures } from './useFishFeatures';
 import { loadFishCardsForScan, readFishCombination } from '@/lib/fish/cards';
 import { buildFishScanSettings, type FishScanSelection } from '@/lib/fish/scanPlan';
 import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
-import { validFishInterval, fishAutoNextAt, fishAutoScheduleKey, readFishAuto, resetFishAuto, releaseFishAutoLease, saveFishAuto, saveFishAutoSchedule, takeFishAutoLease, type FishAutoMode, type FishAutoSchedule, type FishAutoState } from '@/lib/fish/autoScan';
+import { validFishInterval, fishAutoNextAt, fishAutoKey, fishAutoScheduleKey, readFishAuto, resetFishAuto, releaseFishAutoLease, saveFishAuto, saveFishAutoSchedule, takeFishAutoLease, type FishAutoMode, type FishAutoSchedule, type FishAutoState } from '@/lib/fish/autoScan';
 import type { FishProgress, FishScanSettings } from '@/lib/fishScanner';
 import { intervalOf } from '@/lib/deepDig/features';
 import { intervalMs } from '@/lib/deepRsa/marketData';
@@ -24,9 +24,14 @@ import { readBinanceCooldown } from '@/lib/binanceRateLimit';
 
 const HOUR_MS = 3_600_000;
 const TICK_MS = 30_000, RETRY_MS = 5 * 60_000;
+// A separate lookback is a sliding window. Waiting for the next candle can skip an entire window.
+function deadline(state: FishAutoState) {
+  return fishAutoNextAt(state.nextCandle && !readFishLookbackPreference().followsInterval
+    ? {...state, nextCandle:undefined} : state);
+}
 const online = () => typeof navigator === 'undefined' || navigator.onLine !== false;
 export interface FishAutoScan {
-  mode: FishAutoMode; hours: number; nextAt: number | null; cooldownUntil?: number; lastRunAt: number | null; error: string; online: boolean; waiting: boolean;
+  mode: FishAutoMode; hours: number; nextAt: number | null; cooldownUntil?: number; lastRunAt: number | null; error: string; online: boolean; waiting: boolean; waitReason?: string;
   setMode: (mode: FishAutoMode) => void; setHours: (hours: number) => void; noteManualRun: () => void; resetDefaults: () => void;
   setSchedule: (schedule: FishAutoSchedule) => boolean;
 }
@@ -37,7 +42,8 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
   const [state, setStateRaw] = useState<FishAutoState>(readFishAuto);
   const [error, setError] = useState('');
   const [isOnline, setOnline] = useState(online);
-  const [waiting, setWaiting] = useState(false);
+  const [waitReason, wait] = useState('');
+  const waiting = !!waitReason;
   const stateRef = useRef(state); stateRef.current = state;
   const latest = useRef(o); latest.current = o;
   const defsRef = useRef(defs); defsRef.current = defs;
@@ -45,7 +51,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
   const owner = useRef(`tab-${Math.random().toString(36).slice(2)}-${Date.now()}`);
   const runningRef = useRef(false), retryAt = useRef(0);
   const setState = useCallback((next: FishAutoState) => { stateRef.current = next; setStateRaw(next); saveFishAuto(next); }, []);
-  const resetDefaults = useCallback(() => { const s = resetFishAuto(); stateRef.current = s; setStateRaw(s); setError(''); setWaiting(false); retryAt.current = 0; }, []);
+  const resetDefaults = useCallback(() => { const s = resetFishAuto(); stateRef.current = s; setStateRaw(s); setError(''); wait(''); retryAt.current = 0; }, []);
   const savedAutoKey = JSON.stringify([accountSettings?.auto, accountSettings?.captureScheduleRevision]);
   useEffect(resetDefaults, [o.account, resetDefaults, savedAutoKey]);
   useEffect(() => {
@@ -58,15 +64,15 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     const s = stateRef.current, now = Date.now();
     setOnline(online());
     if (s.mode !== 'auto' || runningRef.current || deviceRole(latest.current.account,'capture') < 0) return;
-    const nextAt = fishAutoNextAt(s)!;
-    if (now < nextAt || now < retryAt.current) { setWaiting(false); return; }
-    if (!online()) { setWaiting(true); return; }
-    if (latest.current.busy()) { setWaiting(true); return; }
-    if (!takeFishAutoLease(owner.current, now)) { setWaiting(true); return; }
+    const nextAt = deadline(s)!;
+    if (now < nextAt || now < retryAt.current) { wait(''); return; }
+    if (!online()) { wait('等待联网'); return; }
+    if (latest.current.busy()) { wait('等待取数器空闲'); return; }
+    if (!takeFishAutoLease(owner.current, now)) { wait('等待其他页面释放捕捞权'); return; }
     // 另一个标签页刚捕过（租约交接期间）：以本机保存的最新时刻为准
     const saved = readFishAuto();
     const fresh = { ...s, lastRunAt: Math.max(s.lastRunAt ?? 0, saved.lastRunAt ?? 0) || null, nextCandle:saved.lastRunAt !== null && saved.lastRunAt >= (s.lastRunAt ?? 0) ? saved.nextCandle : s.nextCandle, retry: saved.retry };
-    if ((fishAutoNextAt(fresh) ?? Infinity) > now) { stateRef.current = fresh; setStateRaw(fresh); releaseFishAutoLease(owner.current); return; }
+    if ((deadline(fresh) ?? Infinity) > now) { wait(''); stateRef.current = fresh; setStateRaw(fresh); releaseFishAutoLease(owner.current); return; }
     const cooldown = readBinanceCooldown(now);
     if (cooldown) {
       setState({ ...fresh, retry: { anchorMs: fresh.retry?.anchorMs ?? now, until: cooldown.until } });
@@ -77,11 +83,26 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     const turnover = readCaptureTurnoverSettings();
     const built = buildFishScanSettings({ razors:readFishAccountSettings()?.razors, flow:readFishAccountSettings()?.flow, cards, defs: defsRef.current, combination: readFishCombination(), selection: latest.current.selection, time: '', lookbackHours: resolveFishCaptureLookback(readFishLookbackPreference(), fresh), turnoverFloors: turnover.enabled ? turnover.floors : [] });
     if (built.error !== undefined) { setError(`自动捕捞没开始：${built.error}`); retryAt.current = now + RETRY_MS; releaseFishAutoLease(owner.current); return; }
-    setError(''); setWaiting(false); runningRef.current = true;
+    setError(''); wait(''); runningRef.current = true;
     const account = latest.current.account, epoch = generation.current;
     const ownsRun = () => epoch === generation.current && latest.current.account === account &&
       stateRef.current.mode === 'auto' && stateRef.current.lastRunAt === now;
     const anchorMs = fresh.retry?.anchorMs;
+    const logKey = fishAutoKey()+'.audit';
+    const planned = deadline(fresh) || now;
+    const log = (result?: FishProgress, ended = false) => {
+      try {
+        const history = JSON.parse(localStorage.getItem(logKey) || '[]');
+        const entry = {planned,started:now,finished:ended ? Date.now() : undefined,waitReason,hidden:document.hidden,
+          interval:Math.round(fresh.hours*HOUR_MS),lookback:built.settings.lookbackHours,retry:anchorMs,
+          status:result?.status ?? (ended?'未完成':'扫描中'),anchor:result?.anchorMs,cutoff:result?.cutoffMs,
+          total:result?.total,done:result?.done,counts:result?.counts,perRoute:result?.algorithmHits,
+          blocked:result?.blocked,wick:result?.wickSkipped,thin:result?.thin,delivery:result?.delivery,
+          excluded:result?.exclusionDetails?.slice(0,3),cooldownUntil:result?.cooldownUntil,error:result?.error};
+        localStorage.setItem(logKey,JSON.stringify([entry,...history.filter((row:{started:number})=>row.started!==now)].slice(0,64)));
+      } catch { /* Local diagnostics cannot block capture. */ }
+    };
+    log();
     setState({ ...fresh, lastRunAt: now, nextCandle: undefined });
     let observedAt: number | undefined;
     const renew = setInterval(() => { if (generation.current === epoch) takeFishAutoLease(owner.current, Date.now()); }, TICK_MS);
@@ -93,13 +114,14 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
         setState({ ...current, retry: { anchorMs: anchorMs ?? progress.anchorMs ?? now, until: progress.cooldownUntil } });
       })) || undefined;
       const cooldown = readBinanceCooldown();
+      log(result,true);
       const errors = [result?.error, ...Object.values(result?.venues ?? {}).flatMap(venue => [venue.error, venue.skippedReason])];
       const limited = result?.status !== 'cancelled' && errors.some(message => /币安.*HTTP (?:429|418)\b/.test(message ?? ''));
       const current = stateRef.current;
       if (ownsRun()) {
         if (limited && cooldown) {
           setState({ ...current, retry: { anchorMs: anchorMs ?? result?.anchorMs ?? now, until: cooldown.until } });
-        } else if (!anchorMs && result?.status === 'complete' && result.anchorMs && result.total && current.hours === fresh.hours && fresh.hours <= 5/60 &&
+        } else if (readFishLookbackPreference().followsInterval && !anchorMs && result?.status === 'complete' && result.anchorMs && result.total && current.hours === fresh.hours && fresh.hours <= 5/60 &&
           !result.failedRequests && !result.counts.failed && !result.counts.gap && !result.counts.readings && !Object.values(result.venues ?? {}).some(v=>v.status !== 'complete')) {
           const periods = (built.settings.algorithms ?? []).map(a=>intervalMs(intervalOf(a.feature)));
           if (built.settings.downwardWick?.enabled) periods.push(300000);
@@ -117,9 +139,9 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
         }
       }
     }
-    catch (e) { setError(`自动捕捞出错：${e instanceof Error ? e.message : String(e)}`); }
+    catch (e) { log(undefined,true); setError(`自动捕捞出错：${e instanceof Error ? e.message : String(e)}`); }
     finally { clearInterval(renew); runningRef.current = false; releaseFishAutoLease(owner.current); }
-  }, [setState]);
+  }, [setState, waitReason]);
   const tickRef = useRef(tick); tickRef.current = tick;
 
   useEffect(() => {
@@ -130,7 +152,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     run();
     return () => { generation.current++; clearInterval(timer); window.removeEventListener('online', run); window.removeEventListener('offline', run); window.removeEventListener('focus', run); document.removeEventListener('visibilitychange', onVisible); releaseFishAutoLease(owner.current); };
   }, [o.account]);
-  const nextAt = fishAutoNextAt(state);
+  const nextAt = deadline(state);
   // Wake at the actual deadline and promptly claim an overdue scan once the scanner is free.
   useEffect(() => {
     if (state.mode !== 'auto' || !capture.enabled || !isOnline) return;
@@ -139,7 +161,10 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
       return () => clearInterval(timer);
     }
     if (!nextAt || nextAt <= Date.now()) return;
-    const timer = setTimeout(() => void tickRef.current(), nextAt - Date.now());
+    const timer = setTimeout(() => {
+      if (runningRef.current) wait('等待本轮结束');
+      else void tickRef.current();
+    }, Math.max(0, nextAt - Date.now()));
     return () => clearTimeout(timer);
   }, [state.mode, nextAt, capture.enabled, isOnline, waiting]);
   // 打开自动模式 / 改间隔后马上看一眼（刚打开自动就会立刻捕第一次）
@@ -157,5 +182,5 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     return saved;
   }, [setState]);
   const noteManualRun = useCallback(() => { if (stateRef.current.mode === 'auto') setState({ ...stateRef.current, lastRunAt: Date.now(), nextCandle:undefined, retry: undefined }); }, [setState]);
-  return { mode: state.mode, hours: state.hours, nextAt, cooldownUntil: state.mode === 'auto' ? state.retry?.until : undefined, lastRunAt: state.lastRunAt, error, online: isOnline, waiting, setMode, setHours, setSchedule, noteManualRun, resetDefaults };
+  return { mode: state.mode, hours: state.hours, nextAt, cooldownUntil: state.mode === 'auto' ? state.retry?.until : undefined, lastRunAt: state.lastRunAt, error, online: isOnline, waiting, waitReason, setMode, setHours, setSchedule, noteManualRun, resetDefaults };
 }

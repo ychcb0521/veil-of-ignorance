@@ -131,7 +131,7 @@ function followCampaign({ record, round }: ScreenedFishAdmission, tracking: Fish
   const mayOpen = !capture || capture.at === round.liveCapturedAt && typeof capture.page === 'string' && capture.page.length > 0
     && confirmedAt !== undefined && input.buyAt <= confirmedAt && liveEntryConfirmationValidFor(capture.at, confirmedAt, entryVersion);
   let liveEntry: UsdtLiveEntry | undefined;
-  if (mayOpen && (!input.instantPosition || input.instantPosition.balanceObservedAt) && round.instantTrading && round.liveCapturedAt !== undefined && frozen?.version === INSTANT_TEMPLATE_MONITOR &&
+  if (mayOpen && !capture?.liveBalanceIssue && !input.instantPosition?.liveBalanceIssue && (!input.instantPosition || input.instantPosition.balanceObservedAt) && round.instantTrading && round.liveCapturedAt !== undefined && frozen?.version === INSTANT_TEMPLATE_MONITOR &&
     sizing && !isLegacyQualityPlan(frozen.plan)) {
     try {
       if (!instantMonitorTemplateIssue({ id: frozen.templateId, name: frozen.name, plan: frozen.plan })) {

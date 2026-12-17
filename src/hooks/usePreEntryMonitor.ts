@@ -12,7 +12,7 @@ import {instantPositionInput} from '@/lib/fish/instantCampaign';
 import { PaperSeatReleaseUnconfirmed, reserveInstantAdmission } from '@/lib/fish/instantAdmission';
 import { readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { freezeAdmissionMargin } from '@/lib/fish/instantMarginAdmission';
-import { freezeCalibratedLivePositionBudget } from '@/lib/fish/instantBalanceCalibration';
+import { freezeAdmissionBudget } from '@/lib/fish/instantBalanceCalibration';
 import { readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { createPreEntryCheckpoint } from '@/lib/fish/preEntryCheckpoint';
 import {newPreEntryHours, selectedPreEntryPlan} from '@/lib/fish/preEntryActivePlan';
@@ -410,7 +410,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
       completed = unconfirmedAdmissions.current.get(completed.id) ?? completed;
       if (completed.instantPosition && (completed.liveCapturedAt || completed.instantPosition.adaptiveMargin || record.sample.source.a45) && owner) {
         let instantPosition = completed.liveCapturedAt && !record.sample.source.a45
-          ? freezeCalibratedLivePositionBudget(owner, completed.instantPosition) : completed.instantPosition;
+          ? freezeAdmissionBudget(owner, completed.instantPosition, record.sample.source.instantCapture?.liveBalanceIssue) : completed.instantPosition;
         if (record.sample.source.a45 || instantPosition.adaptiveMargin && !instantPosition.marginDecision)
           instantPosition = await freezeAdmissionMargin(owner, instantPosition, record.matchedAt, record.sample.source.a45);
         if (!live() || aborter.signal.aborted) return false;
@@ -577,7 +577,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
               const position = completed.instantPosition ?? readInstantPositionSettings(owner, record.sample.source.a45?.version ?? false);
               if (!position) throw Error('仓位设置不可用，等待恢复后核对入选');
               let instantPosition = completed.liveCapturedAt && !record.sample.source.a45
-                ? freezeCalibratedLivePositionBudget(owner, position) : position;
+                ? freezeAdmissionBudget(owner, position, record.sample.source.instantCapture?.liveBalanceIssue) : position;
               if (record.sample.source.a45 || instantPosition.adaptiveMargin && !instantPosition.marginDecision)
                 instantPosition = await freezeAdmissionMargin(owner, instantPosition, record.matchedAt, record.sample.source.a45);
               if (generation !== epoch.current) return;

@@ -239,6 +239,9 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
           {preview.quantity != null && <> · 预计加仓 {+preview.quantity.toPrecision(8)} 张</>}
         </span>;
       })}
+      {follow?.paired && instant?.balanceCalibration?.issue && <span role="status" className="text-amber-700 dark:text-amber-400">
+        {instant.balanceCalibration.availableUsdt === 0 ? '实盘可用金额为 0，仅暂停实盘新开仓' : '仅实盘暂停新开仓 · ' + instant.balanceCalibration.issue}
+      </span>}
       {state.instantMonitor?.pendingCloud && <span role="status">烹小鲜 · 云端同步中</span>}
       {automatic && <>
       {needsSettings && <span>待处理信号缺少筛选配置</span>}

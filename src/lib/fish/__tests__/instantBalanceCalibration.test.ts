@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createInstantBalanceCalibration, freezeCalibratedLivePositionBudget, INSTANT_SETTLED_BALANCE } from '../instantBalanceCalibration';
+import { freezeAdmissionBudget, liveCaptureBalanceIssue, createInstantBalanceCalibration, freezeCalibratedLivePositionBudget, INSTANT_SETTLED_BALANCE } from '../instantBalanceCalibration';
 import { DEFAULT_INSTANT_POSITION, sizeInstantEntry } from '../instantPositionSettings';
 import type { UsdtLiveCampaign } from '../usdtLiveCampaign';
 
@@ -88,6 +88,7 @@ it('retries a failed background calibration and blocks unfunded new entries with
   await session.refresh();
   expect(session.state).toMatchObject({ ready: false, refreshing: false, issue: '余额读取失败' });
   expect(() => freezeCalibratedLivePositionBudget('retrying', DEFAULT_INSTANT_POSITION)).toThrow('余额读取失败');
+  expect(freezeAdmissionBudget('retrying',DEFAULT_INSTANT_POSITION)).toMatchObject({availableUsdt:800,liveBalanceIssue:'余额读取失败'});
   await vi.advanceTimersByTimeAsync(5000);
   expect(session.state.ready).toBe(true);
   const old = freezeCalibratedLivePositionBudget('retrying', DEFAULT_INSTANT_POSITION);
@@ -97,6 +98,14 @@ it('retries a failed background calibration and blocks unfunded new entries with
   expect(session.state).toMatchObject({ ready: false, availableUsdt: 0 });
   expect(freezeCalibratedLivePositionBudget('retrying', old)).toBe(old);
   expect(() => freezeCalibratedLivePositionBudget('retrying', DEFAULT_INSTANT_POSITION)).toThrow('0');
+  const blocked = liveCaptureBalanceIssue('retrying');
+  const paper = freezeAdmissionBudget('retrying',DEFAULT_INSTANT_POSITION);
+  expect(sizeInstantEntry(paper).marginUsdt).toBe(40);
+  expect(() => freezeAdmissionBudget('retrying',{...DEFAULT_INSTANT_POSITION,availableUsdt:0})).toThrow();
+  read.mockResolvedValue('1200'); await session.refresh();
+  expect(freezeAdmissionBudget('retrying',JSON.parse(JSON.stringify(paper)))).toEqual(paper);
+  expect(freezeAdmissionBudget('retrying',DEFAULT_INSTANT_POSITION,blocked)).toEqual(paper);
+  expect(freezeAdmissionBudget('retrying',DEFAULT_INSTANT_POSITION).availableUsdt).toBe(1200);
 });
 
 it('0c683ede / 7078543c: prior settlement uses strict admission time and stable tie breaks under reordered deliveries', () => {

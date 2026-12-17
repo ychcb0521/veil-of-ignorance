@@ -59,7 +59,7 @@ export interface TradeSignal {
   liveCooldownSkipped?:true;
   liveLossPaused?:true;
   seatFull?: ('paper' | 'live')[];
-  instantCapture?: { at: number; page: string; relayed?: true };
+  instantCapture?: { at: number; page: string; relayed?: true; liveBalanceIssue?: string };
   /** Explicit cabin import time for deletion checks. The original capture time is preserved. */
   cabinImportedAt?: number;
   /** Immutable fishing-round snapshot retained in 鱼舱; separate from the next round’s fresh catch. */

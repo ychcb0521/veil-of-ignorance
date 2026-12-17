@@ -70,6 +70,7 @@ export function parseFishSettings(time: string, value: string): FishScanSettings
 export type FishReading = FishSnapshot;
 export type FishOutcome = 'hit' | 'below' | 'unknown' | 'gap' | 'readings' | 'failed' | 'outside';
 export interface FishProgress {
+  delivery?: { held: number; consecutive: number; dispatched: number };
   /** Missing data cannot prove a break in consecutive catches. */
   unresolvedMarkets?: string[];
   /** When a running round switches AND/OR, only the final selection counts. */

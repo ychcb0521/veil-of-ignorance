@@ -136,9 +136,13 @@ it('freezes the independently saved settings per catch, including queued work re
   writePersistedStateRaw(key, JSON.stringify(savedA));
   const mount = () => renderHook(() => useFishScreeningAutomation(owner,true,monitor as never,notify as never));
   const first = mount();
+  const {createInstantBalanceCalibration} = await import('@/lib/fish/instantBalanceCalibration');
+  const calibration = createInstantBalanceCalibration(owner,'test',async()=> '0',()=>{},async()=>{});
+  await calibration.refresh();
   act(() => {
     first.result.current.setAutoPaused(true);
-    first.result.current.enqueue(signal('EARLYUSDT'));
+    first.result.current.enqueue({...signal('EARLYUSDT'),instantCapture:{at:T,page:'test'}},T);
+    calibration.dispose();
     library.settings = config('手动 B', 72);
     writePersistedStateRaw(key, JSON.stringify(savedB));
     notifyPersistedStateHydrated(key);
@@ -154,6 +158,7 @@ it('freezes the independently saved settings per catch, including queued work re
   expect(startAutomatic.mock.calls.map(([,source,,,settings])=>[source.symbol,settings])).toEqual([
     ['EARLYUSDT',savedA],['LATEUSDT',savedB],
   ]);
+  expect(startAutomatic.mock.calls[0][1].instantCapture?.liveBalanceIssue).toContain('实盘');
   expect(library.settings?.plans[0].label).toBe('手动 B');
 });
 

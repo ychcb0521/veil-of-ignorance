@@ -168,7 +168,7 @@ export function createInstantBalanceCalibration(owner: string, binding: string,
           if (request !== revision) continue;
           covered = request;
           emit({ availableUsdt, balanceObservedAt, ready: availableUsdt > 0, refreshing: false,
-            ...(availableUsdt === 0 ? { issue: '已校准可用金额为 0，暂不能新开仓' } : {}) });
+            ...(availableUsdt === 0 ? { issue: '实盘可用金额为 0，仅暂停实盘新开仓' } : {}) });
         } catch (error) {
           if (lifetime.signal.aborted) return;
           emit({ ...state, ready: false, refreshing: false,
@@ -298,6 +298,21 @@ export function freezeCalibratedLivePositionBudget(owner: string, settings: Inst
     balancePolicy: INSTANT_SETTLED_BALANCE };
   sizeInstantEntry(frozen);
   return frozen;
+}
+
+// Pin a live-only refusal before an asynchronous queue or a paper recovery can outlive the balance state.
+export function liveCaptureBalanceIssue(owner: string) {
+  const state = sessions.get(owner)?.state;
+  if (!state || state.ready) return undefined;
+  return state.issue || '实盘金额尚未校准，本次不跟随';
+}
+
+export function freezeAdmissionBudget(owner: string, settings: InstantPositionSettings, capturedIssue?: string) {
+  if (settings.balanceObservedAt || settings.liveBalanceIssue) return settings;
+  const issue = capturedIssue || liveCaptureBalanceIssue(owner);
+  if (!issue) return freezeCalibratedLivePositionBudget(owner,settings);
+  sizeInstantEntry(settings);
+  return {...settings, liveBalanceIssue:issue};
 }
 
 /** Resolve from the same connection that supplied the calibrated budget, before any seat or order. */

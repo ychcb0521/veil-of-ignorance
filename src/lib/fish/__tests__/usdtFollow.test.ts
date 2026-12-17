@@ -177,6 +177,7 @@ it('requires both realtime capture provenance and a sized, valid frozen template
   const paper = { ...round, instantPosition, liveCapturedAt: at, instantMonitor };
   expect(rows(paper)[0]).toMatchObject({ notional: 800, leverage: 8 });
   expect(rows(paper)[0].liveEntry).toBeUndefined();
+  expect(rows({...paper,instantPosition:{...instantPosition,liveBalanceIssue:'实盘可用金额为 0'}})[0].liveEntry).toBeUndefined();
   const live = { ...paper, instantPosition: { ...instantPosition, availableUsdt: 1234, balanceObservedAt: at } };
   expect(rows(live)[0].liveEntry).toMatchObject({ notional: 1234 * 0.05 * 8, leverage: 8 });
   expect(rows({ ...live, liveCapturedAt: undefined })[0].liveEntry).toBeUndefined();

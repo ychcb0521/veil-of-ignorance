@@ -392,7 +392,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
           setProgress(p=>p && {...p,notice});
         }
       }
-      return result;
+      return {...result, delivery:{held:held.size,consecutive:[...hits].filter(key=>previous.has(key)).length,dispatched:delivered.size}};
     } catch (error) {
       if (valid()) {
         const next = mine.signal.aborted ? { ...initialFishProgress(), status: 'cancelled' as const }

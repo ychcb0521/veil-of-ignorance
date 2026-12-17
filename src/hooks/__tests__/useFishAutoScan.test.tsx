@@ -265,3 +265,26 @@ it('remembers an in-flight cooldown across reopening and ignores the old page ca
   expect(reopened.start.mock.calls[0][0]).toMatchObject({anchorMs:anchor});
   expect(readFishAuto().retry).toBeUndefined();
 });
+it('固定两分钟窗口每114秒扫描，忽略旧收盘闹钟，阻塞后只补当前轮且记录时间',async()=>{
+ const profile={version:1,cards:[{id:'first',featureId:'cbi2',enabled:true,pref:{statistic:'结果',direction:'>',threshold:'0.04',constraints:[]}}],
+  combination:'or',lookbackHours:2/60,lookbackFollowsInterval:false,downwardWick:{enabled:false,hours:12,atrMultiple:2},selection,auto:{mode:'auto',hours:1,intervalMinutes:1.9}};
+ writePersistedStateRaw(getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY,JSON.stringify(profile));
+ const now=Date.now();
+ saveFishAuto({mode:'auto',hours:1.9/60,lastRunAt:now-114000,nextCandle:{at:now+300000,intervalHours:1.9/60}});
+ let busy=false;
+ const start=vi.fn(async(_settings:FishScanSettings)=>({...initialFishProgress(),status:'complete' as const,total:515,done:515,anchorMs:Date.now()}));
+ const h=renderHook(()=>useFishAutoScan({account:'a',selection,start,busy:()=>busy}));
+ await flush();expect(start).toHaveBeenCalledOnce();
+ for(let i=1;i<=4;i++){
+  await flush(113999);expect(start).toHaveBeenCalledTimes(i);
+  await flush(1);expect(start).toHaveBeenCalledTimes(i+1);
+ }
+ busy=true;await flush(410000);expect(h.result.current.waitReason).toContain('取数器');
+ busy=false;await flush(1000);
+ expect(start).toHaveBeenCalledTimes(6);
+ expect(start.mock.calls.at(-1)?.[0]).toMatchObject({lookbackHours:2/60});
+ expect(start.mock.calls.at(-1)?.[0].anchorMs).toBeUndefined();
+ const log=JSON.parse(localStorage.getItem(fishAutoKey()+'.audit')!);
+ expect(log[0]).toMatchObject({done:515,interval:114000,status:'complete'});
+ expect(log[0].started-log[0].planned).toBeGreaterThan(120000);
+});

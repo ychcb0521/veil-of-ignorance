@@ -436,19 +436,28 @@ it.each(['open','closed'] as const)('isolates a delayed v3 paper admission from 
  const reserve=vi.spyOn(admissions,'reserveInstantAdmission').mockResolvedValue(true);
  const evaluate=vi.spyOn(data,'readPageInstantMonitor').mockImplementation(async(_s,_m,_a,through)=>({status,endTime:status==='open'?through:t+60000,key:'p',sampleId:'s',groupId:'p',evaluatedAt:through}));
  const quote=vi.spyOn(data,'readPaperAdmissionTrade').mockImplementation(async(source,after)=>({symbol:source.symbol,at:after,price:12.34,tradeId:'123'}));
- const owner='v3-'+status;localStorage.setItem('sim_'+owner+'_fish-capture-blacklist.v1','[]');
+ const owner='v3-'+status;
+ const read=vi.fn().mockResolvedValue('0');
+ const zero=createInstantBalanceCalibration(owner,'fixture',read,()=>{},async()=>{});
+ await zero.refresh();
+ localStorage.setItem('sim_'+owner+'_fish-capture-blacklist.v1','[]');
  const match=vi.fn(), h=renderHook(()=>usePreEntryMonitor(owner,true,vi.fn()));
  try{
   await waitFor(()=>expect(h.result.current.ready).toBe(true));
   const captured=Date.now(), input=study();input.samples[0].source.instantCapture={at:captured,page:'fixture'};
   await act(()=>h.result.current.startAutomatic('capture',input,false,match,{screeningEnabled:false,plans:[],hours:48,updatedAt:t},true,captured));
   const parent=h.result.current.library.records[0];expect(parent.status).toBe('unmatched');
+  expect(parent.liveOnlyMatchedAt).toBeUndefined();
+  const persisted=storage.save.mock.calls.flatMap(([,lib])=>lib.rounds).find(r=>r.id==='capture' && r.instantPosition?.liveBalanceIssue);
+  expect(persisted?.instantPosition).toMatchObject({availableUsdt:800,liveBalanceIssue:expect.stringContaining('实盘')});
+  expect(persisted?.instantPosition?.balanceObservedAt).toBeUndefined();
+  read.mockResolvedValue('900');await zero.refresh();
   expect(parent.paperAdmission?.state).toBe(status==='open'?'eligible':'strategy-exited');
   if(status==='open'){
    expect(reserve.mock.calls[0][1]).toMatchObject({id:parent.id+'~paper-v3',sample:{source:{seatBooks:['paper']}},paperAdmission:{trade:{price:12.34,tradeId:'123'}}});
    expect(match).toHaveBeenCalledOnce();
   }else{expect(reserve).not.toHaveBeenCalled();expect(quote).not.toHaveBeenCalled();}
- }finally{h.unmount();[plan,durable,lookup,reserve,evaluate,quote].forEach(m=>m.mockRestore());}
+ }finally{zero.dispose();h.unmount();[plan,durable,lookup,reserve,evaluate,quote].forEach(m=>m.mockRestore());}
 });
 
 it.each(['resume', 'expired', 'existing', 'paused', 'invalid', 'full', 'timeout'] as const)(

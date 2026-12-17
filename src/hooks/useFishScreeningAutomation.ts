@@ -1,5 +1,6 @@
 import {attemptKey} from '@/lib/fish/instantSeat';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { liveCaptureBalanceIssue } from '@/lib/fish/instantBalanceCalibration';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
@@ -151,6 +152,8 @@ export function useFishScreeningAutomation(owner: string | undefined, ready: boo
 
   const enqueueSaved = useCallback((source: TradeSignal, liveCapturedAt?: number) => {
     if (!owner) return;
+    const issue = liveCapturedAt && source.instantCapture && liveCaptureBalanceIssue(owner);
+    if (issue && source.instantCapture) source = {...source, instantCapture:{...source.instantCapture,liveBalanceIssue:issue}};
     const identity = encodeURIComponent(attemptKey(source));
     const legacyKey = prefix + 'job:' + identity;
     const instantKey = prefix + 'instant-job:' + identity;
