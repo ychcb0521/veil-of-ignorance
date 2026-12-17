@@ -365,7 +365,7 @@ export function LiveExtrasSettings({
           || draft.liveAdditionVersion !== currentPlan.liveAdditionVersion;
         if (planChanged) {
           if (currentPlan.frozenVersions?.length && planVersionChanges(currentPlan).length) {
-            throw Error('当前持仓监测工作副本的算法版本已与代码不一致，请先在「买后设置」重新选择模板');
+            throw Error('当前持仓监测工作副本的算法版本已与代码不一致，请先在「烹小鲜」重新选择模板');
           }
           const {
             frozenVersions: _previousVersions,
@@ -726,7 +726,7 @@ export function LiveExtrasSettings({
             [LIVE_ENTRY_V3, '捕到起 300 秒（v3 · 已保存旧配置）', true],
             [LIVE_ENTRY_V4, '入选起 300 秒（v4，满 300s 限价 +3% · 已保存旧配置）', true],
             [LIVE_ENTRY_V5, '捕到起 300 秒（v5，限价上限 +2.5%）'],
-          ], '实盘首仓说明', '控制信号从捕到/入选到实盘下首仓的等待窗口及晚价保护。应用时会同步写入当前「买后设置」的持仓监测工作副本（不改历史已存模板）。')}
+          ], '实盘首仓说明', '控制信号从捕到/入选到实盘下首仓的等待窗口及晚价保护。应用时会同步写入当前「烹小鲜」的持仓监测工作副本（不改历史已存模板）。')}
 
         </section>
 

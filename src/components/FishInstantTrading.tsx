@@ -100,7 +100,7 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
   };
   const saveNotice = saving ? '正在确认保存…' : '';
   const editable = choice && !issue && !isLegacyQualityPlan(choice.plan) ? choice : undefined;
-  return <FishConditionSettings dialog imageExport={!!editable} title="消化吸收 · 买后设置" description="选择监测模板，修改只应用于保存后新入选的持仓。">
+  return <FishConditionSettings dialog imageExport={!!editable} title="消化吸收 · 烹小鲜" description="选择监测模板，修改只应用于保存后新入选的持仓。">
     <div className="fish-after space-y-3">
     <FishInstantPositionSettings control={state.instantPosition}/>
     {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3（已有仓位和实盘保持原版本）</label>}
@@ -150,9 +150,9 @@ const briefStage = new Map([
   ['正在后台校准实盘金额', '金额校准中'],
   ['正在核对消化吸收持仓记录', '持仓核验中'],
   ['账号设置读取失败，正在自动重试', '账号设置重试中'],
-  ['买后设置读取失败，正在重试', '买后设置重试中'],
+  ['烹小鲜读取失败，正在重试', '烹小鲜重试中'],
   ['正在读取消化吸收设置', '读取设置中'],
-  ['正在核对买后设置', '核对设置中'],
+  ['正在核对烹小鲜', '核对设置中'],
   ['正在恢复该信号的原始筛选进度', '恢复进度中'],
   ['正在恢复待处理信号的原始条件', '恢复条件中'],
   ['待筛队列读取失败，正在重试', '队列重试中'],
@@ -239,7 +239,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
           {preview.quantity != null && <> · 预计加仓 {+preview.quantity.toPrecision(8)} 张</>}
         </span>;
       })}
-      {state.instantMonitor?.pendingCloud && <span role="status">买后设置 · 云端同步中</span>}
+      {state.instantMonitor?.pendingCloud && <span role="status">烹小鲜 · 云端同步中</span>}
       {automatic && <>
       {needsSettings && <span>待处理信号缺少筛选配置</span>}
       {screening && holding && <span role="status" className={qualityRowItem}><Filter aria-hidden className="h-3 w-3"/>{directProcessing ? '处理中' : '筛选中'}</span>}
@@ -280,7 +280,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
           </div>}
           <button type="button" className={settingsItem} disabled={!state.instantMonitor}
             title={state.instantMonitor?.settings?.name ?? '消化吸收默认规则'} onClick={() => setSettingsView('after')}>
-            <SlidersHorizontal aria-hidden className="size-3.5 text-muted-foreground"/>买后设置
+            <SlidersHorizontal aria-hidden className="size-3.5 text-muted-foreground"/>烹小鲜
             <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
           </button>
           <button type="button" className={settingsItem} onClick={() => setSettingsView('extras')}>
@@ -373,7 +373,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         event.preventDefault();
         settingsTrigger.current?.focus({ preventScroll: true });
       }}>
-        {settingsView === "after" && !instantReady && <FishConditionSettings dialog description="核对账号保存的设置" title="消化吸收 · 买后设置">
+        {settingsView === "after" && !instantReady && <FishConditionSettings dialog description="核对账号保存的设置" title="消化吸收 · 烹小鲜">
           <p role={settingsIssue ? 'alert' : 'status'}>{settingsIssue || '正在读取消化吸收设置…'}</p>
           {settingsIssue && retrySettings && <button type="button" onClick={retrySettings}>重试读取</button>}
         </FishConditionSettings>}

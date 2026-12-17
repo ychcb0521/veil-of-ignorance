@@ -273,7 +273,7 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
       <input type="checkbox" checked={screeningEnabled} disabled={savingAutomatic} onChange={event=>{setScreeningEnabled(event.target.checked);setError('');}}/>
       启用买前筛选
     </label>}
-    {automatic && !screeningEnabled && <p>新捕到的信号按原信号时间直接入选，随后应用仓位和买后设置。</p>}
+    {automatic && !screeningEnabled && <p>新捕到的信号按原信号时间直接入选，随后应用仓位和「烹小鲜」中的设置。</p>}
     {screeningEnabled && <>
     {!readOnly&&!active&&!!initialSettings?.plans.some(plan=>!automatic || plan.initialization !== TURING_SCREENING_INITIALIZATION_VERSION)&&<label className="block text-[11px]">{automatic ? '复制已保存的筛选方案' : '选择唯一保留的筛选方案'}<select aria-label={automatic ? '复制已保存的筛选方案' : '选择唯一保留的筛选方案'} className={field+' mt-1 w-full'} value="" onChange={e=>{
       const saved=initialSettings.plans.find(p=>p.id===e.target.value);

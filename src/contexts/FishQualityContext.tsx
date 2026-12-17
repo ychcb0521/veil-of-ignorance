@@ -122,7 +122,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   let waitingReason = automatic.waitingReason;
   if (!automaticReady && automatic.pending && !automatic.paused) {
     if (preferenceStatus !== 'ready') waitingReason = preferenceStatus === 'error' ? '账号设置读取失败，正在自动重试' : '正在读取消化吸收设置';
-    else if (instantMonitor.restoreStatus !== 'ready') waitingReason = instantMonitor.restoreStatus === 'error' ? '买后设置读取失败，正在重试' : '正在核对买后设置';
+    else if (instantMonitor.restoreStatus !== 'ready') waitingReason = instantMonitor.restoreStatus === 'error' ? '烹小鲜读取失败，正在重试' : '正在核对烹小鲜';
     else if (!preEntry.instantReady) waitingReason = preEntry.instantLoadError || '正在核对消化吸收持仓记录';
     else if (!holdingsReady) waitingReason = '正在核对实盘连接与持仓';
   }

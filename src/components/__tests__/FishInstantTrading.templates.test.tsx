@@ -60,10 +60,11 @@ describe('FishInstantTrading holding template selector', () => {
       </QualityTemplateNamesContext.Provider>,
     );
 
-    // 先点「消化吸收条件设置」，再点「买后设置」
+    // 先点「消化吸收条件设置」，再点「烹小鲜」
     fireEvent.click(screen.getByRole('button', { name: '消化吸收条件设置' }));
-    fireEvent.click(screen.getByRole('button', { name: /买后设置/ }));
+    fireEvent.click(screen.getByRole('button', { name: /烹小鲜/ }));
 
+    expect(screen.getByText('消化吸收 · 烹小鲜')).toBeVisible();
     const select = screen.getByLabelText('持仓监测模板') as HTMLSelectElement;
     const optionValues = Array.from(select.options).map(o => o.value);
     expect(optionValues).toContain('tpl-1123-p');

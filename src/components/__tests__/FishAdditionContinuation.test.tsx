@@ -205,7 +205,7 @@ it.each([false,true])('edits a selected instant post-buy copy, preserving the te
   } as unknown as FishQualityState;
   render(<FishInstantTrading state={state}>{null}</FishInstantTrading>);
   fireEvent.click(screen.getByRole('button',{name:'消化吸收条件设置'}));
-  fireEvent.click(screen.getByRole('button',{name:/买后设置/}));
+  fireEvent.click(screen.getByRole('button',{name:/烹小鲜/}));
   fireEvent.change(screen.getByLabelText('持仓监测模板'),{target:{value:template.id}});
   expect(screen.getByRole('button',{name:'消防通道'})).toHaveAttribute('aria-pressed','true');
   expect(saveChoice).not.toHaveBeenCalled();

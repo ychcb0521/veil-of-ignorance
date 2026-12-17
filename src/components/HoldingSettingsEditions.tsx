@@ -62,7 +62,7 @@ function LocalDraft({storageKey, source, template, state, library, addMonitor}: 
       {template ? <>默认模板 · <strong>{template.name}</strong>。新版草稿仅保存在本机。</>
         : '新版草稿仅保存在本机，首次打开复制旧版已保存的方案。'}
       </p>
-      <FishSettingsHelp label="新版草稿使用说明"><p>从新版模板库新建可编辑副本，另存时保留原模板和消化吸收买后设置。选择「另存为监测方案」可新增独立方案，返回后点「开始监测」运行。</p></FishSettingsHelp>
+      <FishSettingsHelp label="新版草稿使用说明"><p>从新版模板库新建可编辑副本，另存时保留原模板和消化吸收中的「烹小鲜」设置。选择「另存为监测方案」可新增独立方案，返回后点「开始监测」运行。</p></FishSettingsHelp>
     </div>
     <NewHoldingSettings plans={plans} saveDraft={saveDraft} draftSaved={saved}
       addMonitor={addMonitor} saveTemplate={state.saveHoldingTemplate} account={state.account} library={library}/>

@@ -246,7 +246,7 @@ function HoldingSaveActions({addMonitor, active, view, plans, saveTemplate, acco
     </> : <>
       {message && !problem && <p role="status" className="w-full">{message}</p>}
       {receipt && !problem ? <p role="status" className="w-full break-words text-primary">
-        「{receipt.name}」已保存到本机新版模板库{alias && alias !== receipt.name ? `（编号 ${alias}）` : ''}。{account && '已提交账号同步。'}买后设置未切换。
+        「{receipt.name}」已保存到本机新版模板库{alias && alias !== receipt.name ? `（编号 ${alias}）` : ''}。{account && '已提交账号同步。'}「烹小鲜」中的模板未切换。
       </p> : draftSaved && !problem && <p role="status" className="mr-auto text-primary">新版草稿已保存到本机</p>}
       <SettingsImageButton/>
       <button type="button" className={button+' border border-primary/30 text-primary'} onClick={() => {

@@ -45,7 +45,7 @@ function openAfter() {
   fireEvent.click(screen.getByRole('button',{name:'消化吸收条件设置'}));
   expect(screen.queryByRole('button',{name:'买前设置'})).toBeNull();
   expect(screen.getByRole('button',{name:/实盘附加/})).toBeVisible();
-  fireEvent.click(screen.getByRole('button',{name:'买后设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'烹小鲜'}));
 }
 it('shows screening while the archive is loading and identifies the specific prerequisite when blocked', () => {
   const automatic = {paused:false,pending:1,awaitingMail:0,screeningPending:true,storageIssue:false,setAutoPaused:vi.fn()};
@@ -115,7 +115,7 @@ it('closes after a confirmed save while background synchronization is still pend
   fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(save).toHaveBeenCalledOnce();
-  expect(screen.getByText('买后设置 · 云端同步中')).toBeVisible();
+  expect(screen.getByText('烹小鲜 · 云端同步中')).toBeVisible();
 });
 
 it('keeps the dialog and restores the save button when persistence fails', async () => {
