@@ -302,7 +302,7 @@ it('keeps static and dynamic modules separate and opens the new three-stage sett
  render(<FishPanel quality={s} signals={[]} progress={null} inputs={{time:'',threshold:''}} onInputsChange={()=>{}}
    selection={{exchanges:['binance'],includeDuplicates:false}} onSelectionChange={()=>{}} onStart={()=>{}} onCancel={()=>{}}
    onJump={()=>{}} onDelete={()=>{}} onRate={()=>{}} jumpingSignalId={null} tradedDayIndex={new Set()} campaignDayIndex={new Set()}/>);
-  fireEvent.click(screen.getByRole('button',{name:'新鱼、筛选鱼、鱼舱和鱼质量'}));
+  fireEvent.click(screen.getByLabelText('显示新鱼、筛选鱼、鱼舱和鱼质量'));
   openBuyFilters();
  const fixed=within(screen.getByTestId('quality-static-controls')),dynamic=within(screen.getByTestId('quality-dynamic-controls')),holding=within(screen.getByTestId('quality-run-controls'));
  expect(fixed.getByRole('button',{name:'开始过滤'})).toBeInTheDocument();

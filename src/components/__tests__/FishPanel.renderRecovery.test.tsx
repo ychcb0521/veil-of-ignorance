@@ -30,7 +30,7 @@ it('keeps the real monitor running, saving and completing when its display fails
   const run = vi.fn(async (options: QualityRunOptions) => { task = options; await new Promise<void>(resolve => { finish = resolve; }); });
   function Owner() { const q = useFishQuality('render-recovery', fish, run); return <><output data-testid="saved-results">{q.study.results.length}</output><FishPanel {...props} quality={q}/></>; }
   render(<Owner/>); await flush();
-  fireEvent.click(screen.getByRole('button',{name:'新鱼、筛选鱼、鱼舱和鱼质量'}));
+  fireEvent.click(screen.getByLabelText('显示新鱼、筛选鱼、鱼舱和鱼质量'));
   fireEvent.click(screen.getByRole('button', { name: '开始监测' })); await flush();
   expect(screen.getByRole('alert')).toHaveTextContent('鱼质量显示暂时异常');
   expect(screen.getByRole('button', { name: '开始捕捞' })).toBeVisible(); expect(task.signal.aborted).toBe(false);

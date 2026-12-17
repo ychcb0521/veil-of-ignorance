@@ -27,7 +27,11 @@ it('moves an admitted fish out of new fish rows and count without hiding later s
   expect(screen.getByTestId('fish-quality')).not.toBeVisible();
   expect(screen.queryByTestId('fish-new')).toBeNull();
   expect(screen.queryByTestId('fish-screened')).toBeNull();
-  fireEvent.click(screen.getByRole('button',{name:'新鱼、筛选鱼、鱼舱和鱼质量'}));
+  expect(screen.queryByRole('button',{name:'新鱼、筛选鱼、鱼舱和鱼质量'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'捕捞设置'}));
+  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  expect(screen.getByRole('checkbox',{name:'显示新鱼、筛选鱼、鱼舱和鱼质量'})).toBeVisible();
+  fireEvent.click(screen.getByLabelText('显示新鱼、筛选鱼、鱼舱和鱼质量'));
   expect(screen.getByTestId('fish-cabin')).toBeVisible();
   expect(screen.getByTestId('fish-quality')).toBeVisible();
   expect(within(screen.getByTestId('fish-screened')).getByRole('button', { name: /^筛选鱼\s*0$/ })).toHaveAttribute('aria-expanded', 'false'); // 2026-12-07 用户要求筛选鱼默认折叠
@@ -35,7 +39,7 @@ it('moves an admitted fish out of new fish rows and count without hiding later s
   view.rerender(<FishPanel {...props} quality={quality({ ...library, records: [{ ...record, status: 'matched', matchedAt: 120000 }] })} />);
   expect(within(screen.getByTestId('fish-new')).getByRole('button', { name: /^新鱼\s*1$/ })).toBeInTheDocument();
   expect(props.signals).toEqual([source, next]);
-  fireEvent.click(screen.getByRole('button',{name:'新鱼、筛选鱼、鱼舱和鱼质量'}));
+  fireEvent.click(screen.getByLabelText('显示新鱼、筛选鱼、鱼舱和鱼质量'));
   expect(screen.getByTestId('fish-cabin')).not.toBeVisible();
   expect(screen.getByTestId('fish-quality')).not.toBeVisible();
   expect(screen.queryByTestId('fish-new')).toBeNull();

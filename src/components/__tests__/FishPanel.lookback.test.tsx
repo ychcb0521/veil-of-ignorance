@@ -69,7 +69,7 @@ it('shows the actual frozen Beijing window and keeps a four-day-old hydrated fre
  expect(props.onStart).not.toHaveBeenCalled();
  expect(range).toHaveTextContent(/^2026-11-10 12:35:00 ～ 13:35:00$/);
  expect(range).toHaveAttribute('title','2026-11-10 12:35:00 ～ 2026-11-10 13:35:00（UTC+8）');
- fireEvent.click(screen.getByRole('button',{name:'新鱼、筛选鱼、鱼舱和鱼质量'}));
+ fireEvent.click(screen.getByLabelText('显示新鱼、筛选鱼、鱼舱和鱼质量'));
  expect(within(screen.getByTestId('fish-new')).queryByText('ICNTUSDT')).toBeNull();
  expect(screen.getByTestId('fish-old')).toHaveTextContent('1');expect(JSON.stringify(signal)).toBe(original);
 });

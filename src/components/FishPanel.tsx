@@ -33,7 +33,7 @@ import {readFishPreference,saveFishPreference,withFishDefaultThreshold,type Fish
 import { fishRuleText } from '@/lib/fishRule';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUDITED_EXCHANGES, EXCHANGE_NAMES, type FishExchange } from '@/lib/fish/exchanges';
-import { Radar, Eye, EyeOff, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
+import { Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
 import { fishInfoTrigger, fishSectionHeading, fishSubHeading } from './FishSection';
 import { FishQualityInfo } from './FishQualityModule';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
@@ -545,11 +545,6 @@ export function FishPanel(p: FishPanelProps) {
       {suggestion&&<><p className="whitespace-pre-wrap break-words">{fishSuggestionTitle(suggestion)}</p>{([['信号',suggestion.samples],['随机',suggestion.random]] as const).map(([label,stats])=>stats.failures.length>0&&<details key={label}><summary className="w-fit cursor-pointer">{label}跳过原因（前{stats.failures.length}项）</summary>{stats.failures.map((row,i)=><p key={i} className="break-words">{row.symbol} · {formatUTC8(row.timeMs)} · {row.reason}</p>)}</details>)}</>}
     </div>}
 </PopoverContent></Popover>
-          <button type="button" aria-pressed={open.showDetails} aria-label="新鱼、筛选鱼、鱼舱和鱼质量"
-            title={open.showDetails ? '隐藏新鱼、筛选鱼、鱼舱和鱼质量' : '显示新鱼、筛选鱼、鱼舱和鱼质量'} onClick={() => setOpen({showDetails: !open.showDetails})}
-            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground/45 hover:bg-muted hover:text-foreground focus-visible:text-foreground aria-pressed:text-primary">
-            {open.showDetails ? <Eye aria-hidden className="size-3"/> : <EyeOff aria-hidden className="size-3"/>}
-          </button>
         </div>
         {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="fish-next" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':!scanning&&p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?'排队中':p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,19)}`:'即将开始'}</span>}
         <div className="fish-controls" hidden={!open.catching}>
@@ -729,6 +724,10 @@ export function FishPanel(p: FishPanelProps) {
               </div>
             </fieldset>}
           </div>
+          <label className="flex w-fit cursor-pointer items-center gap-2 text-muted-foreground hover:text-foreground">
+            <FishCheck checked={open.showDetails} onChange={event => setOpen({showDetails: event.target.checked})}/>
+            显示新鱼、筛选鱼、鱼舱和鱼质量
+          </label>
           {p.notify && <FishCaptureSettingsSection title="邮件提醒">
             <div className="pt-2"><FishNotifySettings notify={p.notify} algorithms={emailAlgorithms}/></div>
           </FishCaptureSettingsSection>}
