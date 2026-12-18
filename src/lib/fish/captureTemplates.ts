@@ -27,6 +27,8 @@ export interface FishCaptureTemplateSettings {
   exclusions?: CaptureExclusions;
   cards: FishCard[];
   combination: 'or' | 'and';
+  /** 同时满足（simultaneous-v1），见 accountSettings.combinationFields。 */
+  intersection?: 'simultaneous-v1';
   selection: FishScanSelection;
   lookback: FishLookbackPreference;
   schedule?: FishAutoSchedule;

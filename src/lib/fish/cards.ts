@@ -1,4 +1,4 @@
-import { readFishAccountSettings } from './accountSettings';
+import { readFishAccountSettings, storedCombination } from './accountSettings';
 /**
  * 「渔」的算法卡片：面板与定时自动捕捞共用同一份默认配置。
  */
@@ -24,6 +24,13 @@ export const FISH_DEFAULT_ALGORITHMS:readonly string[]=FISH_DEFAULT_RULES.map(ru
 export const fishDefaultsKey = () => `${getUserPrefix()}fish-default-preset.v5`;
 export const fishCombinationKey = () => `${getUserPrefix()}fish-combination.v1`;
 export const readFishCombination = (): 'and' | 'or' => readFishAccountSettings()?.combination ?? (readPersistedStateRaw(fishCombinationKey()) === 'or' ? 'or' : 'and');
+/** 实时捕捞用：含「同时满足」。批量挖掘、命中率等仍用 readFishCombination（交集 / 并集）。 */
+export const readFishCaptureCombination = (): 'and' | 'or' | 'all' => {
+  const saved = storedCombination(readFishAccountSettings());
+  if (saved) return saved;
+  const local = readPersistedStateRaw(fishCombinationKey());
+  return local === 'or' || local === 'all' ? local : 'and';
+};
 
 /** Initialize a new account only; never replace saved algorithms with a newer preset. */
 function initializeFishDefaults(available: readonly string[]): void {

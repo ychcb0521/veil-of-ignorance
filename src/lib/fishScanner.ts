@@ -210,7 +210,7 @@ export function combineFishRound(round: FishCombinationRound, mode: FishCombinat
   const exclusions: NonNullable<FishProgress["exclusionDetails"]> = [];
   if (!round.plans.length) return {signals,counts,pending,exclusions};
   for (const [key,members] of round.results) {
-    if (mode === 'and' && members.size !== round.plans.length) continue;
+    if (mode !== 'or' && members.size !== round.plans.length) continue;
     if (mode === 'or' && members.size !== round.plans.length && !round.complete) continue;
     // Persisted pools, live combinations and threshold refinement must obey
     // the same frozen window as a fresh scan, independently for every member.
@@ -246,7 +246,7 @@ export function saveFishCombinationRound(round: FishCombinationRound, mode: Fish
     const r = combineFishResults(inputs, plans, mode);
     const decision = round.admissions?.[admissionId(key,round.flow,r.signal)];
     if (r.signal && round.admissions && !admitted(decision)) return {symbol, exchange, market, reading:NaN, outcome:typeof decision === 'string' ? 'blocked' : 'readings'};
-    return { symbol, exchange, market: market === 'crypto' ? undefined : market, reading: NaN, outcome: mode === 'and' && members.size !== plans.length ? 'readings' : combinedOutcome(inputs,r) };
+    return { symbol, exchange, market: market === 'crypto' ? undefined : market, reading: NaN, outcome: mode !== 'or' && members.size !== plans.length ? 'readings' : combinedOutcome(inputs,r) };
   });
   const summary = summarizeFishRound(rows, { algorithmKey: fishCombinationKey(plans, mode), cutoffMs: Math.floor(anchorMs / plans[0].step) * plans[0].step, anchorMs, direction: '>', threshold: NaN, scale: 1, unit: '', partial: !round.complete });
   saveFishRound({ ...summary, combination: mode, cutoffs: plans.map(p => Math.floor(anchorMs / p.step) * p.step), members: plans.map((p, i) => ({ algorithmKey: p.algorithmKey, hits: round.memberHits[i] ?? 0 })) });
@@ -694,7 +694,7 @@ export class FishScanner {
       const exchange=options.exchange??'binance';
       const mode:FishCombination=options.combination??'and';
       const reasons=plans.map(p=>unavailableAt(p,exchange,anchorMs,clock.serverTime));
-      if(mode==='and'&&reasons.some(Boolean))return {outcome:'skipped',lines:[...reasons.map((reason,i)=>`算法 ${i+1}：${reason??'预检通过；因其它算法不可用，该交易所本轮跳过'}`),`交集：${EXCHANGE_NAMES[exchange]}整家跳过，不入库`]};
+      if(mode!=='or'&&reasons.some(Boolean))return {outcome:'skipped',lines:[...reasons.map((reason,i)=>`算法 ${i+1}：${reason??'预检通过；因其它算法不可用，该交易所本轮跳过'}`),`${mode==='all'?'同时满足':'交集'}：${EXCHANGE_NAMES[exchange]}整家跳过，不入库`]};
       if(mode==='or'&&reasons.every(Boolean))return {outcome:'skipped',lines:[...reasons.map((reason,i)=>`算法 ${i+1}：${reason}`),`并集：每个算法在${EXCHANGE_NAMES[exchange]}都不可用，整家跳过`]};
       // 并集：在这家不可用的算法按没命中算，其余照常判定
       const rows=await Promise.all(plans.map((p,i)=>reasons[i]?Promise.resolve({outcome:'skipped' as const,lines:[reasons[i]!],member:undefined}):scanner.diagnose({...options,feature:p.def,algorithm:p.settings,anchorMs,algorithms:undefined})));
@@ -702,6 +702,10 @@ export class FishScanner {
       if(mode==='or'){
         const hit=result.signal?.fish?.hitAlgorithms??[];
         return {outcome:result.outcome as FishDiagnosis['outcome'],lines:[...rows.flatMap((r,i)=>r.lines.map(line=>`算法 ${i+1}：${line}`)),result.signal?`并集命中（算法 ${hit.join('、')}）· 起点 ${formatUTC8(result.signal.timeMs)}（命中算法里最早的起点）`:`并集：没有一个算法命中（${rows.map((r,i)=>`算法 ${i+1} ${r.outcome}`).join('；')}），不入库`]};
+      }
+      if(mode==='all'){
+        const last=result.signal?.fish?.lastAlgorithms??[];
+        return {outcome:result.outcome as FishDiagnosis['outcome'],lines:[...rows.flatMap((r,i)=>r.lines.map(line=>`算法 ${i+1}：${line}`)),result.signal?`同时满足 · 成立于 ${formatUTC8(result.signal.timeMs)}（最后补齐：算法 ${last.join('、')}）`:`同时满足：${result.outcome==='outside'?'各算法此刻都满足，但同时满足始于回看之前，本轮不收录':result.outcome==='unknown'?'成立时刻不明，不入库':`未同时满足（${rows.map((r,i)=>`算法 ${i+1} ${r.outcome}`).join('；')}）`}`]};
       }
       return {outcome:result.outcome as FishDiagnosis['outcome'],lines:[...rows.flatMap((r,i)=>r.lines.map(line=>`算法 ${i+1}：${line}`)),result.signal?`交集命中 · 起点 ${formatUTC8(result.signal.timeMs)}`:`交集：${result.outcome==='unknown'?'起点不明，不入库':`不在交集（${rows.map((r,i)=>`算法 ${i+1} ${r.outcome}`).join('；')}）`}`]};
     }
@@ -957,7 +961,7 @@ export class FishScanner {
         // 交集要每个算法都有结论（缺了就是那个算法这个币没取到数，不进交集）；
         // 并集里有算法没结论的币，只在正常扫完时按「缺的算没命中」合并——取消时它可能还没扫到，不下结论
         if(!decided.has(key)){
-          if(mode==='and'&&!displayIndices.every(j=>members.has(j)))continue;
+          if(mode!=='or'&&!displayIndices.every(j=>members.has(j)))continue;
           if(mode==='or'&&options.signal.aborted)continue;
           settle(key,members);
         }

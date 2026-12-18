@@ -702,3 +702,26 @@ it('方案 0 汇总旧版全局剃刀：数值照旧，全部不勾选，保存�
     expect(screen.getByText('已勾选 0 项')).toBeInTheDocument();
   }finally{push.mockRestore();}
 });
+
+// 【用户要求】2026-12-18「我需要的是三卡同时满足」
+it('同时满足：开始捕捞按 all 合并；账号存 and + intersection，旧页面读到交集，本页重开仍是同时满足',async()=>{
+ localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'simultaneous-user'}}));
+ localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
+ const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
+ try{
+  const view=render(panel());
+  fireEvent.click(screen.getByRole('radio',{name:'同时满足'}));
+  expect(screen.getByRole('radio',{name:'同时满足'})).toHaveAttribute('aria-checked','true');
+  expect(screen.getByRole('radio',{name:'交集'})).toHaveAttribute('aria-checked','false');
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readFishAccountSettings()?.intersection).toBe('simultaneous-v1'));
+  expect(readFishAccountSettings()?.combination).toBe('and');
+  await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+  view.unmount();render(panel());
+  expect(screen.getByRole('radio',{name:'同时满足'})).toHaveAttribute('aria-checked','true');
+  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  await vi.waitFor(()=>expect(start).toHaveBeenCalled());
+  expect(start.mock.calls.at(-1)![0].combination).toBe('all');
+ }finally{push.mockRestore();}
+});
+

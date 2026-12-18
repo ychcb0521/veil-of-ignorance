@@ -4,7 +4,7 @@ import { savedBlacklist } from './FishRazorRows';
 import { indicatorVetoDrafts, parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
 import { useFishAccountSettings } from '@/hooks/useFishAccountSettings';
-import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettings, readSubmittedFishAccountProfile, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_SETTINGS_KEY, combinationFields, storedCombination, readFishAccountSettings, readSubmittedFishAccountProfile, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { stableEntryJson } from '@/lib/fish/preEntryThreeStage';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
@@ -22,7 +22,7 @@ import {useFishDeviceRole} from '@/lib/fish/deviceRoles';
 import { useFishFeatures } from '@/hooks/useFishFeatures';
 import {type FishProgram} from '@/lib/fish/algorithm';
 import {fishTightenable,sameFamily} from '@/lib/fish/refilter';
-import {FISH_DEFAULT_ALGORITHMS,fishCardsKey as cardsKey,readFishCards as readCards,fishDefaultCards as defaultCards,fishCombinationKey as combinationKey,readFishCombination as readCombination} from '@/lib/fish/cards';
+import {FISH_DEFAULT_ALGORITHMS,fishCardsKey as cardsKey,readFishCards as readCards,fishDefaultCards as defaultCards,fishCombinationKey as combinationKey,readFishCaptureCombination} from '@/lib/fish/cards';
 import { FISH_MAX_ALGORITHMS, formatTurnoverWan } from '@/lib/fish/shared';
 import { readCaptureTurnoverSettings, validateFishTurnoverSettings, type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 import { fishAutoAccountSchedule, fishIntervalMinutes, parseFishIntervalMinutes } from '@/lib/fish/autoScan';
@@ -79,9 +79,9 @@ export interface FishPanelProps {
   reconstructionRunning?: boolean;
   hasRound?: boolean;
   /** 扫完后切换交集 / 并集：用上一轮的逐币结论直接重新合并（算法设置没变时）。 */
-  onRecombine?: (mode: 'and' | 'or', algorithmKeys: readonly string[], plans?: readonly FishProgram[]) => boolean;
+  onRecombine?: (mode: 'and' | 'or' | 'all', algorithmKeys: readonly string[], plans?: readonly FishProgram[]) => boolean;
   /** 捕捞中切换交集 / 并集（2026-10-21「捕捞运行的过程中，我也可以灵活切换到并集」）。 */
-  onLiveCombination?: (mode: 'and' | 'or') => boolean;
+  onLiveCombination?: (mode: 'and' | 'or' | 'all') => boolean;
   /** 新鱼邮件提醒（收件邮箱可添加多个）；不给就不显示邮件入口。 */
   notify?: FishNotify;
   /** 定时自动捕捞（手动 / 自动 + 间隔）；不给就只有手动。 */
@@ -187,8 +187,9 @@ export function FishPanel(p: FishPanelProps) {
   const [initialCards]=useState(()=>initialSubmission?.cards ?? loadCards());
   const [extraCards,setExtraCards]=useState<FishCard[]>(()=>initialCards.slice(1));
   // 【用户要求】2026-10-19「多重选择除了交集，再增加一种并集（只要符合其中一个算法的，都留下）」：合并方式跟账号记在本机
-  const [combination,setCombinationState]=useState<'and'|'or'>(()=>initialSubmission?.combination ?? readCombination());
-  const setCombination=(v:'and'|'or')=>{setCombinationState(v);try{writePersistedStateRaw(combinationKey(),v);}catch{/* 记不住只是下次要再选 */}};
+  // 【用户要求】2026-12-18「我需要的是三卡同时满足」：第三种合并方式「同时满足」（simultaneous-v1）。
+  const [combination,setCombinationState]=useState<'and'|'or'|'all'>(()=>storedCombination(initialSubmission) ?? readFishCaptureCombination());
+  const setCombination=(v:'and'|'or'|'all')=>{setCombinationState(v);try{writePersistedStateRaw(combinationKey(),v);}catch{/* 记不住只是下次要再选 */}};
   const [firstEnabled,setFirstEnabled]=useState(()=>initialCards[0]?.enabled??true);
   const [selected,setSelected]=useState(()=>initialCards[0]?.featureId??'cbi2'),[pref,setPref]=useState<FishPreference>(()=>initialCards[0]?.pref??cleanPreference(readFishPreference('cbi2')));
   const [firstFrozen, setFirstFrozen] = useState<FishCaptureDefinition>(() => initialCards[0]?.frozen);
@@ -212,7 +213,7 @@ export function FishPanel(p: FishPanelProps) {
   const suggestionRun=useRef<{mode:'auto'|'manual';key:string;done:Promise<void>;target?:string}|null>(null);
   const autoTried=useRef(new Set<string>());
   // Saving the coverage alone must preserve edits in the algorithm cards and other controls.
-  const accountAlgorithmKey=useMemo(()=>stableEntryJson([savedAccountSettings?.cards,savedAccountSettings?.combination]),[savedAccountSettings]);
+  const accountAlgorithmKey=useMemo(()=>stableEntryJson([savedAccountSettings?.cards,storedCombination(savedAccountSettings)]),[savedAccountSettings]);
   const accountSelectionKey=JSON.stringify(savedAccountSettings?.selection);
   useEffect(()=>()=>{suggestionController.current?.abort();suggestionController.current=null;},[owner]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -220,7 +221,7 @@ export function FishPanel(p: FishPanelProps) {
     cardsOwner.current=owner;
     const pending = readSubmittedFishAlgorithms(owner);
     setPendingAlgorithmOwner(pending ? owner : undefined);
-    setCombinationState(pending?.combination ?? readCombination());
+    setCombinationState(storedCombination(pending) ?? readFishCaptureCombination());
     replaceCards(pending?.cards ?? loadCards());
     setSuggestion(latestFishSuggestion(selected));setSuggestionProgress(null);
   },[owner,accountAlgorithmKey]);
@@ -320,7 +321,7 @@ export function FishPanel(p: FishPanelProps) {
     return()=>clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[userId,pendingAlgorithmOwner,owner,savingParameters,autoRetry]);
-  const parameterDraft=():FishAccountSettings=>({version:1,...captureFlowFields(flowDraft),...((fields.razors||savedRazors)?{razors:fields.razors?parseRazors(fields.razors):savedRazors}:{}),cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),combination,lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
+  const parameterDraft=():FishAccountSettings=>({version:1,...captureFlowFields(flowDraft),...((fields.razors||savedRazors)?{razors:fields.razors?parseRazors(fields.razors):savedRazors}:{}),cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),...combinationFields(combination),lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
   const saveParameters = async () => {
     setSavingParameters(true);
     setSaveError('');
@@ -478,7 +479,7 @@ export function FishPanel(p: FishPanelProps) {
   const captureTemplate = () => {
     const draft = parameterDraft();
     return freezeFishCaptureTemplate({
-      ...captureFlowFields(draft.flow), ...(draft.razors?{razors:draft.razors}:{}), cards: draft.cards, combination, selection: p.selection,
+      ...captureFlowFields(draft.flow), ...(draft.razors?{razors:draft.razors}:{}), cards: draft.cards, ...combinationFields(combination), selection: p.selection,
       lookback: { hours: draft.lookbackHours, followsInterval: draft.lookbackFollowsInterval },
       ...(auto && { schedule: { mode: auto.mode, hours: auto.hours } }),
       exclusions: exclusionRows ? parseIndicatorVetoRows(exclusionRows) : readCaptureExclusions(owner),
@@ -517,9 +518,10 @@ export function FishPanel(p: FishPanelProps) {
   const applyCaptureTemplate = async (settings: FishCaptureTemplateSettings) => {
     if (running || getUserPrefix() !== owner) throw Error('当前任务结束后可以载入模板');
     validateFishCaptureTemplate(settings);
-    const { cards, combination, selection, lookback, schedule, wick, turnover } = structuredClone(settings);
+    const { cards, selection, lookback, schedule, wick, turnover } = structuredClone(settings);
+    const combination = storedCombination(settings)!;
     const profile: FishAccountSettings = {
-      version: 1, ...((settings.razors||savedRazors)?{razors:loadRazorBook(savedRazors,settings.razors)}:{}), ...captureFlowFields(structuredClone(settings.flow)), cards, combination, selection, lookbackHours: lookback.hours, lookbackFollowsInterval: lookback.followsInterval,
+      version: 1, ...((settings.razors||savedRazors)?{razors:loadRazorBook(savedRazors,settings.razors)}:{}), ...captureFlowFields(structuredClone(settings.flow)), cards, ...combinationFields(combination), selection, lookbackHours: lookback.hours, lookbackFollowsInterval: lookback.followsInterval,
       downwardWick: readLegacyFishDownwardWick(owner),
       auto: schedule ? fishAutoAccountSchedule(schedule, savedAccountSettings?.auto) : savedAccountSettings?.auto,
       captureScheduleRevision: schedule ? crypto.randomUUID() : savedAccountSettings?.captureScheduleRevision,
@@ -628,7 +630,7 @@ export function FishPanel(p: FishPanelProps) {
       <div id="fish-capture-compass" hidden={channel !== 'compass'}>
         <section className="fish-capture-settings__surface space-y-2" data-testid="fish-algorithm-section">
         <div className="flex min-w-0 items-center gap-2"><button type="button" aria-expanded={open.algorithms} aria-controls="fish-algorithms-content" onClick={()=>setOpen({algorithms:!open.algorithms})} className={fishSubHeading}><ListChecks aria-hidden className="h-3 w-3 text-muted-foreground"/><span>算法</span><ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open.algorithms?'rotate-180':''}`}/></button>
-        {!open.algorithms&&<span className="min-w-0 truncate text-[10.5px] text-muted-foreground" title={ruleText}>{enabledCardNumbers.length} 个启用{enabledCardNumbers.length>1?` · ${combination==='or'?'并集':'交集'}`:''}</span>}</div>
+        {!open.algorithms&&<span className="min-w-0 truncate text-[10.5px] text-muted-foreground" title={ruleText}>{enabledCardNumbers.length} 个启用{enabledCardNumbers.length>1?` · ${combination==='or'?'并集':combination==='all'?'同时满足':'交集'}`:''}</span>}</div>
         <div id="fish-algorithms-content" hidden={!open.algorithms} className="space-y-1.5">
         <div className="min-w-0 overflow-hidden rounded-lg border border-border/60" data-testid="fish-algorithms">
         <div className="divide-y divide-border/50">
@@ -644,9 +646,9 @@ export function FishPanel(p: FishPanelProps) {
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 bg-muted/20 px-2 py-1.5">
         <button type="button" aria-label="+ 算法" title={`添加一个算法（最多 ${FISH_MAX_ALGORITHMS} 个）`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={running||extraCards.length>=FISH_MAX_ALGORITHMS-1} onClick={()=>setExtraCards(cs=>cs.length>=FISH_MAX_ALGORITHMS-1?cs:[...cs,{...structuredClone(firstCard),id:crypto.randomUUID(),enabled:true}])}><Plus aria-hidden className="h-3 w-3"/>算法</button>
         {extraCards.length>0&&<div role="radiogroup" aria-label="多重算法合并方式" className="inline-flex h-6 shrink-0 items-center rounded-md bg-muted/70 p-0.5 text-[10.5px]">
-        {([['and','交集','每个算法都命中才留下'],['or','并集','任一算法命中即留下']] as const).map(([value,text,hint])=><button key={value} type="button" role="radio" aria-checked={combination===value} title={hint} disabled={running&&!(scanning&&p.onLiveCombination)} onClick={()=>{if(value===combination)return;setCombination(value);if(scanning)p.onLiveCombination?.(value);}} className={`h-5 rounded px-2 transition-colors disabled:opacity-50 ${combination===value?'bg-background font-medium text-foreground shadow-sm':'text-muted-foreground hover:text-foreground'}`}>{text}</button>)}
+        {([['and','交集','每个算法在回看内各自新上穿才留下'],['all','同时满足','各算法此刻都满足、且同时满足在回看内新成立就留下（哪个算法最后补齐都算）'],['or','并集','任一算法命中即留下']] as const).map(([value,text,hint])=><button key={value} type="button" role="radio" aria-checked={combination===value} title={hint} disabled={running&&!(scanning&&p.onLiveCombination)} onClick={()=>{if(value===combination)return;setCombination(value);if(scanning)p.onLiveCombination?.(value);}} className={`h-5 rounded px-2 transition-colors disabled:opacity-50 ${combination===value?'bg-background font-medium text-foreground shadow-sm':'text-muted-foreground hover:text-foreground'}`}>{text}</button>)}
         </div>}
-        <Popover><PopoverTrigger asChild><button type="button" aria-label="组合说明" title="组合说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-[11px] leading-relaxed" aria-label="组合说明"><p className="font-medium">{combination==='or'?'并集：任一算法命中即留下':'交集：每个算法都命中才留下'}</p><p className="break-words text-muted-foreground" data-testid="fish-rule">{ruleText}</p></PopoverContent></Popover>
+        <Popover><PopoverTrigger asChild><button type="button" aria-label="组合说明" title="组合说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-[11px] leading-relaxed" aria-label="组合说明"><p className="font-medium">{combination==='or'?'并集：任一算法命中即留下':combination==='all'?'同时满足：各算法此刻都满足，且同时满足在回看内新成立就留下；信号时间取最后补齐的那一刻':'交集：每个算法都命中才留下'}</p><p className="break-words text-muted-foreground" data-testid="fish-rule">{ruleText}</p></PopoverContent></Popover>
         </div>
         </div>
         {staleRound&&!running&&<p className="text-[10.5px] text-muted-foreground" data-testid="fish-stale-round">{staleText}</p>}

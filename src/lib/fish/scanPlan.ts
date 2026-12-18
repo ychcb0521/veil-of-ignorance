@@ -56,7 +56,7 @@ export function availableCapturePlans(pool:FishProgram[], selected:FishProgram[]
 }
 
 /** 一次捕捞的完整设置；拼不出来时返回原因（与「开始捕捞」按钮的报错相同）。time 留空 = 现在。 */
-export function buildFishScanSettings(o: { razors?:RazorBook; flow?: CaptureFlowSettings; cards: readonly FishCard[]; defs: readonly DeepDigFeatureDef[]; combination: 'and' | 'or'; selection: FishScanSelection; time: string; lookbackHours?:number|null; turnoverFloors?: readonly FishTurnoverFloor[]; downwardWick?: FishDownwardWick }): { settings: FishScanSettings; error?: undefined } | { settings?: undefined; error: string } {
+export function buildFishScanSettings(o: { razors?:RazorBook; flow?: CaptureFlowSettings; cards: readonly FishCard[]; defs: readonly DeepDigFeatureDef[]; combination: 'and' | 'or' | 'all'; selection: FishScanSelection; time: string; lookbackHours?:number|null; turnoverFloors?: readonly FishTurnoverFloor[]; downwardWick?: FishDownwardWick }): { settings: FishScanSettings; error?: undefined } | { settings?: undefined; error: string } {
   try {
     const lookbackHours=o.lookbackHours===null?undefined:o.lookbackHours??readFishLookback();
     const turnoverFloors = o.turnoverFloors ?? FISH_TURNOVER_FLOORS;

@@ -112,8 +112,8 @@ export function FishProcessDetail({ signal, hideTitle = false }: { signal: Trade
       </section>
       <section className="space-y-1.5 border-t border-border/50 pt-3 first:border-t-0 first:pt-0"><h4 className="text-xs font-medium">为什么避开了其他噪音</h4><NoiseEvidence fish={fish} round={round} identity={identity} /></section>
     </> : <>
-      <section className="space-y-1.5 border-t border-border/50 pt-3 first:border-t-0 first:pt-0"><h4 className="text-xs font-medium">凭什么击中（{fish.combination === 'or' ? '并集：满足任一' : '交集：同时满足'}）</h4>
-        <p className="text-muted-foreground">{fish.combination === 'or' ? `命中的是算法 ${(fish.hitAlgorithms ?? []).join('、')}；信号时间取命中算法里最早的起点。` : '每个算法都在截止时满足；信号时间取各算法起点里最晚的那个（从那一刻起全部同时成立）。'}</p>
+      <section className="space-y-1.5 border-t border-border/50 pt-3 first:border-t-0 first:pt-0"><h4 className="text-xs font-medium">凭什么击中（{fish.combination === 'or' ? '并集：满足任一' : fish.combination === 'all' ? '同时满足：哪个算法最后补齐都算' : '交集：同时满足'}）</h4>
+        <p className="text-muted-foreground">{fish.combination === 'or' ? `命中的是算法 ${(fish.hitAlgorithms ?? []).join('、')}；信号时间取命中算法里最早的起点。` : fish.combination === 'all' ? `各算法在截止时都满足；信号时间是同时满足开始的那一刻，由算法 ${(fish.lastAlgorithms ?? []).join('、')} 最后补齐。其余算法在此之前已连续满足，起点可早于回看。` : '每个算法都在截止时满足；信号时间取各算法起点里最晚的那个（从那一刻起全部同时成立）。'}</p>
         {members.map((m, i) => <div key={i} className="space-y-1 border-l border-border/60 pl-2">
           <p className="font-medium">算法 {i + 1} · {fishSourceLabel(m)} · {fishMetricLabel(m)} {captureLimitText(m.direction??'>',num(m.threshold),m.range)}{fish.combination === 'or' && !(fish.hitAlgorithms ?? []).includes(i + 1) ? <span className="ml-1 font-normal text-muted-foreground">（这一算法没命中：{OUTCOME[(m as { outcome?: string }).outcome ?? ''] ?? '—'}）</span> : null}</p>
           {(fish.combination !== 'or' || (fish.hitAlgorithms ?? []).includes(i + 1)) && <HitEvidence fish={m} />}

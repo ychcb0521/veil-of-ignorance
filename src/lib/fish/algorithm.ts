@@ -210,7 +210,7 @@ export interface FishSnapshot {
   PRS6H_evidence?:import('../prs6h').PrsRow;
   lookbackHours?:number; lookbackAnchorMs?:number;
   stateHold?: { threshold: number; requiredHours: number; fromMs: number; verifiedHours: number; minimum: number };
-  algorithms?: FishSnapshot[]; intersectionStart?: number; /** 多重算法的合并方式：and 交集（缺省）/ or 并集 */ combination?: 'and'|'or'; unionStart?: number; /** 并集里命中的算法序号（1 起） */ hitAlgorithms?: number[];
+  algorithms?: FishSnapshot[]; intersectionStart?: number; /** 多重算法的合并方式：and 交集（缺省）/ or 并集 */ combination?: 'and'|'or'|'all'; /** 同时满足：组合成立那一根补齐条件的算法序号（从 1 起） */ lastAlgorithms?: number[]; unionStart?: number; /** 并集里命中的算法序号（1 起） */ hitAlgorithms?: number[];
   /** 捕捞过程：起点前后到截止的读数轨迹（原值；t = t0 + i × dt，最后一点是截止那根）。 */
   trace?: { t0: number; dt: number; values: number[] };
   /** 起点到截止这一轮里的最低（> 方向）/ 最高（< 方向）读数，原值。 */

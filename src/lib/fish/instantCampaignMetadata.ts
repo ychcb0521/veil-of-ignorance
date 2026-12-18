@@ -6,7 +6,7 @@ import type { EntryStageEvidence } from './preEntryThreeStageScan';
 
 export interface InstantCampaignMetadata {
   position?: PreEntryRound['instantPosition'];
-  fishing?: { algorithms: { label: string; reading?: number; unit?: string; interval?: string }[]; combination?: 'and' | 'or' };
+  fishing?: { algorithms: { label: string; reading?: number; unit?: string; interval?: string }[]; combination?: 'and' | 'or' | 'all' };
   screening?: { directAdmission?: true; plan?: QualityGroup; hours: number; engine?: PreEntryRound['engine']; matchedAt?: number;
     evidence?: Pick<EntryStageEvidence, 'admission' | 'readings'> };
 }

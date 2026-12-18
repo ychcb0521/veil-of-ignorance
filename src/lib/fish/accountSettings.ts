@@ -39,6 +39,8 @@ export interface FishAccountSettings {
   flow?: import('./captureFlowSettings').CaptureFlowSettings;
   cards: FishCard[];
   combination: 'and' | 'or';
+  /** 'simultaneous-v1' = 同时满足（只在 combination 为 and 时有效）。旧页面不认识这个字段，照旧按交集。 */
+  intersection?: 'simultaneous-v1';
   lookbackHours: number;
   lookbackFollowsInterval?: boolean;
   downwardWick: FishDownwardWick;
@@ -46,6 +48,15 @@ export interface FishAccountSettings {
   auto?: FishAccountAutoSchedule;
   /** Per-application revision lets tabs ignore older per-device schedule overrides. */
   captureScheduleRevision?: string;
+}
+/** 账号 / 模板里存的合并方式 → 捕捞用的合并方式。 */
+export function storedCombination(s:{combination:'and'|'or';intersection?:string}|null|undefined):'and'|'or'|'all'|undefined {
+  if(!s)return undefined;
+  return s.combination==='and'&&s.intersection==='simultaneous-v1'?'all':s.combination;
+}
+/** 捕捞用的合并方式 → 存储字段：同时满足写成 and + intersection，旧页面读到仍是合法的交集。 */
+export function combinationFields(c:'and'|'or'|'all'):{combination:'and'|'or';intersection?:'simultaneous-v1'} {
+  return c==='all'?{combination:'and',intersection:'simultaneous-v1'}:{combination:c};
 }
 export function readFishAccountSettings(fullKey = getUserPrefix() + FISH_ACCOUNT_SETTINGS_KEY): FishAccountSettings | null {
   if (fullKey.endsWith(FISH_ACCOUNT_SETTINGS_KEY)) {
@@ -73,7 +84,7 @@ function parseFishAccountSettings(raw: string | null): FishAccountSettings | nul
 }
 
 // Only a submitted form is kept in the tab. Automatic scans still read the account configuration.
-export function readSubmittedFishAlgorithms(prefix: string): Pick<FishAccountSettings,'cards'|'combination'> | null {
+export function readSubmittedFishAlgorithms(prefix: string): Pick<FishAccountSettings,'cards'|'combination'|'intersection'> | null {
   try { return parseFishAccountSettings(sessionStorage.getItem(prefix + FISH_ACCOUNT_SETTINGS_KEY)); }
   catch { return null; }
 }

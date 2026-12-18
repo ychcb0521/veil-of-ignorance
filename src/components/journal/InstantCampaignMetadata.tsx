@@ -27,7 +27,7 @@ function FishingInfo({ fishing, detectors }: { fishing?: InstantCampaignMetadata
   const algorithms = fishing?.algorithms ?? detectors.map(({ label }) => ({ label, reading: undefined, unit: undefined, interval: undefined }));
   if (!algorithms.length) return <p className="text-muted-foreground">当前没有可读取的原始捕捞记录。</p>;
   return <>
-    <p>命中 {algorithms.length} 个算法{fishing?.combination ? ' · ' + (fishing.combination === 'and' ? '交集' : '并集') : ''}</p>
+    <p>命中 {algorithms.length} 个算法{fishing?.combination ? ' · ' + (fishing.combination === 'and' ? '交集' : fishing.combination === 'all' ? '同时满足' : '并集') : ''}</p>
     <ul className="space-y-1 font-mono tabular-nums">{algorithms.map((value, index) => <li key={index} className="break-words">
       {value.label}（{value.reading == null ? '读数未保存' : String(value.reading) + (value.unit ?? '')}）{value.interval && <span className="ml-2 text-muted-foreground">{value.interval}</span>}
     </li>)}</ul>
