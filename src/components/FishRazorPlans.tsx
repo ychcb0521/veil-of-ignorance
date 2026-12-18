@@ -56,6 +56,15 @@ export function legacyPlanZero(src:LegacyRazorSource):{gates:GateDraft[];rows:In
     rows:src.rows.map(row=>({...structuredClone(row),enabled:false})),
   };
 }
+const rowKey=(r:IndicatorVetoDraft)=>JSON.stringify([r.base.snapshot?.featureId,r.base.metric,r.base.direction,r.threshold.trim(),r.band??null]);
+const gateKey=(g:GateDraft)=>JSON.stringify([g.kind,g.mode,g.window.trim(),g.lower.trim(),g.upper.trim(),g.text.trim()]);
+/** 已有方案 0 时把旧版各项补进去：方案里已有的同一项（同指标、方向、数值）不重复，原有各项和勾选不动，补入的一律不勾选。 */
+export function mergeLegacyIntoPlan<P extends {rows:IndicatorVetoDraft[];gates:GateDraft[]}>(plan:P,src:LegacyRazorSource):{plan:P;added:number} {
+  const zero=legacyPlanZero(src);
+  const rows=new Set(plan.rows.map(rowKey)),gates=new Set(plan.gates.map(gateKey));
+  const newRows=zero.rows.filter(r=>!rows.has(rowKey(r))),newGates=zero.gates.filter(g=>!gates.has(gateKey(g)));
+  return {plan:{...plan,rows:[...plan.rows,...newRows],gates:[...plan.gates,...newGates]},added:newRows.length+newGates.length};
+}
 
 const control='h-6 min-w-0 rounded border bg-background px-2 disabled:opacity-50';
 export function useRazorEditor(book:RazorBook|undefined,draft:RazorDraft|undefined,locked:boolean,onChange:(value:RazorDraft)=>void) {
@@ -131,6 +140,15 @@ export function FishRazorPlans({cards,editor,legacy}:{cards:FishCard[];editor:Ed
     onChange({...value,plans:[{id,name:LEGACY_PLAN_NAME,...legacyPlanZero(legacy())},...plans]});
     select(id);
   };
+  const [merged,setMerged]=useState('');
+  const mergeZero=()=>{
+    const zero=plans.find(p=>p.name.trim()===LEGACY_PLAN_NAME);
+    if(!legacy||!zero)return;
+    const {plan,added}=mergeLegacyIntoPlan(zero,legacy());
+    if(added)onChange({...value,plans:plans.map(p=>p===zero?plan:p)});
+    select(zero.id);
+    setMerged(added?`已补入 ${added} 项（未勾选），保存后生效`:'方案 0 已包含旧版全部条目');
+  };
   return <FishCaptureSettingsSection title="分路剃刀" hint={plans.length+' 个方案 · 已绑定 '+count+' / '+routes.size+(dirty?' · 未保存':'')}
     onToggle={e=>setOpen(e.currentTarget.open)}>
     {open && <div className="space-y-2 py-2 text-[11px]">
@@ -139,6 +157,9 @@ export function FishRazorPlans({cards,editor,legacy}:{cards:FishCard[];editor:Ed
         <button type="button" disabled={locked} className={control+' text-primary'} onClick={add}>＋ 新建方案</button>
         {legacy && !hasZero && <button type="button" disabled={locked} className={control+' text-primary'} onClick={addZero}
           title="把旧版全局剃刀的各项按现有数值汇总成方案 0，全部不勾选">＋ 方案 0 · 汇总旧版</button>}
+        {legacy && hasZero && <button type="button" disabled={locked} className={control+' text-primary'} onClick={mergeZero}
+          title="把旧版全局剃刀和算法条件里方案 0 还没有的条目补进去，全部不勾选；已有条目不动">＋ 补入旧版到方案 0</button>}
+        {merged && <span role="status" className="text-muted-foreground">{merged}</span>}
         {active && <>
           <select aria-label="编辑剃刀方案" className={control} value={active.id} onChange={e=>select(e.target.value)}>
             {plans.map(p=><option key={p.id} value={p.id}>{p.name||'未命名'}</option>)}

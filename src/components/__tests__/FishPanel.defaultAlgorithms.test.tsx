@@ -725,3 +725,37 @@ it('同时满足：开始捕捞按 all 合并；账号存 and + intersection，�
  }finally{push.mockRestore();}
 });
 
+it('已有方案 0 时补入旧版：算法条件里后加的插针各项补进方案 0，不勾选，已有项和勾选不动，不重复',async()=>{
+  const {BUILTIN_FEATURES}=await import('@/lib/deepDig/features');
+  const {makeQualityBuyFilter}=await import('@/lib/fish/qualityFilters');
+  const {INDICATOR_ENTRY_VETO_VERSION}=await import('@/lib/fish/qualityAdditionVeto');
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'plan-zero-merge'}}));
+  const {label,metric,snapshot}=makeQualityBuyFilter('adx-v1:ADX','<',30,true,BUILTIN_FEATURES);
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,JSON.stringify([{kind:'indicator',enabled:true,indicator:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'<=',threshold:30}}]));
+  const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
+  try{
+    render(panel());
+    fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+    fireEvent.click(screen.getByText('分路剃刀',{selector:'summary'}));
+    fireEvent.click(await screen.findByRole('button',{name:'＋ 方案 0 · 汇总旧版'}));
+    const list=()=>screen.getByText(/^方案 0 · 任一条件命中即剔除/).closest('.razor-list') as HTMLElement;
+    const before=within(list()).getAllByRole('checkbox').length;
+    fireEvent.click(within(list()).getAllByRole('checkbox')[0]);
+    expect(screen.getByText('已勾选 1 项')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
+    fireEvent.click(await screen.findByRole('button',{name:'套用 B 数值'}));
+    fireEvent.click(screen.getByRole('button',{name:'＋ 补入旧版到方案 0'}));
+    expect(screen.getByRole('status')).toHaveTextContent(/已补入 [1-9]\d* 项/);
+    const after=within(list()).getAllByRole('checkbox');
+    expect(after.length).toBeGreaterThan(before);
+    expect(screen.getByText('已勾选 1 项')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'＋ 补入旧版到方案 0'}));
+    expect(screen.getByRole('status')).toHaveTextContent('方案 0 已包含旧版全部条目');
+    expect(within(list()).getAllByRole('checkbox')).toHaveLength(after.length);
+    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    await waitFor(()=>expect(readFishAccountSettings()?.razors?.plans).toHaveLength(1));
+    const saved=readFishAccountSettings()!.razors!.plans[0];
+    expect(saved.rules.filter(r=>r.enabled)).toHaveLength(0);
+    expect(saved.rules.length).toBeGreaterThan(1);
+  }finally{push.mockRestore();}
+});
