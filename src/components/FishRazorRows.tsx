@@ -23,6 +23,11 @@ export function parseGate(d:GateDraft):RazorGate {
   if(kind==='crowd'||kind==='wick'||kind==='turnover')return {kind,enabled,window:number(d.window),limit:parseLimit(d)};
   return {kind,enabled};
 }
+/** 本账号已保存的旧版币种黑名单；读不到时为空。 */
+export function savedBlacklist():string[] {
+  try{return decodeCaptureBlacklist(readPersistedStateRaw(getUserPrefix()+FISH_CAPTURE_BLACKLIST_KEY));}
+  catch{return [];}
+}
 export function newGate(kind:RazorGate['kind']):GateDraft {
   const base={kind,enabled:true,mode:'>' as const,lower:'',upper:'',window:'',text:''};
   if(kind==='turnover')return {...base,mode:'<',window:'1',lower:'600000'};
@@ -49,10 +54,7 @@ export function RazorLimitFields({label,value,disabled,onChange}:{
 }
 
 export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:boolean;change:(rows:GateDraft[])=>void}) {
-  const savedList=()=>{
-    try{return decodeCaptureBlacklist(readPersistedStateRaw(getUserPrefix()+FISH_CAPTURE_BLACKLIST_KEY));}
-    catch{return [];}
-  };
+  const savedList=savedBlacklist;
   return <>{gates.map((g,i)=>{
     const label=gateLabels[g.kind]+' '+(i+1);
     const disabled=locked||!g.enabled;

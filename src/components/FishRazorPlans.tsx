@@ -1,5 +1,4 @@
-import {RazorGateRows,newGate,gateDraft,parseGate,type GateDraft} from './FishRazorRows';
-import type {RazorBand} from '@/lib/fish/razorLimits';
+import {RazorGateRows,newGate,gateDraft,parseGate,type GateDraft} from './FishRazorRows';import type {RazorBand} from '@/lib/fish/razorLimits';
 import { useMemo,useState } from 'react';
 import { type RazorBook, makeRazors, razorRoute, validateRazors } from '@/lib/fish/captureRazors';
 import { indicatorVetoDrafts, parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
@@ -32,6 +31,30 @@ export function parseRazors(draft:RazorDraft) {
     return {id,name:name.trim(),rules:parseIndicatorVetoRows(kept),
       ...(bands.some(Boolean)?{bands}:{}),...(gates.length?{gates:gates.map(parseGate)}:{})};
   }),draft.bindings);
+}
+
+export const LEGACY_PLAN_NAME='方案 0';
+export type LegacyRazorSource={
+  flow:{minutes:number;coins:number};
+  turnover:{floors:readonly {hours:number;min:number}[]};
+  wick:{duration:string;unit:'hour'|'minute';multiple:string};
+  blacklist:readonly string[];
+  rows:readonly IndicatorVetoDraft[];
+};
+/** 旧版全局剃刀逐项搬进一个方案：数值照旧版填好，全部不勾选，等手动勾选后才生效。 */
+export function legacyPlanZero(src:LegacyRazorSource):{gates:GateDraft[];rows:IndicatorVetoDraft[]} {
+  const off=(g:GateDraft):GateDraft=>({...g,enabled:false});
+  const wickHours=src.wick.unit==='hour'?src.wick.duration:String(Number(src.wick.duration)/60);
+  return {
+    gates:[
+      off(newGate('short')),off(newGate('joint')),off(newGate('ctba')),
+      off({...newGate('crowd'),mode:'>=',window:String(src.flow.minutes),lower:String(src.flow.coins)}),
+      ...src.turnover.floors.map(f=>off({...newGate('turnover'),mode:'<',window:String(f.hours),lower:String(f.min)})),
+      off({...newGate('wick'),mode:'>',window:wickHours,lower:src.wick.multiple}),
+      off({...newGate('blacklist'),text:src.blacklist.join(' ')}),
+    ],
+    rows:src.rows.map(row=>({...structuredClone(row),enabled:false})),
+  };
 }
 
 const control='h-6 min-w-0 rounded border bg-background px-2 disabled:opacity-50';
@@ -84,7 +107,7 @@ export function InactiveRazorBindings({cards,editor}:{cards:FishCard[];editor:Ed
   </details>:null;
 }
 
-export function FishRazorPlans({cards,editor}:{cards:FishCard[];editor:Editor}) {
+export function FishRazorPlans({cards,editor,legacy}:{cards:FishCard[];editor:Editor;legacy?:()=>LegacyRazorSource}) {
   const {value,selected,select,locked,onChange,dirty}=editor;
   const [open,setOpen]=useState(false);
   if(!value) return <p role="alert">剃刀方案校验失败，请重新载入完整模板。</p>;
@@ -101,12 +124,21 @@ export function FishRazorPlans({cards,editor}:{cards:FishCard[];editor:Editor}) 
     onChange({...value,plans:[...plans,{id,name,rows:[],gates:[]}]});
     select(id);
   };
+  const hasZero=plans.some(p=>p.name.trim()===LEGACY_PLAN_NAME);
+  const addZero=()=>{
+    if(!legacy||hasZero)return;
+    const id=crypto.randomUUID();
+    onChange({...value,plans:[{id,name:LEGACY_PLAN_NAME,...legacyPlanZero(legacy())},...plans]});
+    select(id);
+  };
   return <FishCaptureSettingsSection title="分路剃刀" hint={plans.length+' 个方案 · 已绑定 '+count+' / '+routes.size+(dirty?' · 未保存':'')}
     onToggle={e=>setOpen(e.currentTarget.open)}>
     {open && <div className="space-y-2 py-2 text-[11px]">
       <p className="text-muted-foreground">在「趋势指南针」的算法行绑定方案。未绑定则跳过分路筛选。共用方案的算法会一起更新。保存捕捞设置后生效。</p>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={locked} className={control+' text-primary'} onClick={add}>＋ 新建方案</button>
+        {legacy && !hasZero && <button type="button" disabled={locked} className={control+' text-primary'} onClick={addZero}
+          title="把旧版全局剃刀的各项按现有数值汇总成方案 0，全部不勾选">＋ 方案 0 · 汇总旧版</button>}
         {active && <>
           <select aria-label="编辑剃刀方案" className={control} value={active.id} onChange={e=>select(e.target.value)}>
             {plans.map(p=><option key={p.id} value={p.id}>{p.name||'未命名'}</option>)}

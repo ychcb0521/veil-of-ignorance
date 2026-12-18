@@ -1,6 +1,7 @@
 import { loadRazorBook } from '@/lib/fish/captureRazors';
-import { FishRazorPlans, useRazorEditor, RazorBinding, InactiveRazorBindings, parseRazors, type RazorDraft } from './FishRazorPlans';
-import { parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
+import { FishRazorPlans, useRazorEditor, RazorBinding, InactiveRazorBindings, parseRazors, type RazorDraft, type LegacyRazorSource } from './FishRazorPlans';
+import { savedBlacklist } from './FishRazorRows';
+import { indicatorVetoDrafts, parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
 import { useFishAccountSettings } from '@/hooks/useFishAccountSettings';
 import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_SETTINGS_KEY, readFishAccountSettings, readSubmittedFishAccountProfile, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
@@ -289,6 +290,12 @@ export function FishPanel(p: FishPanelProps) {
     ? `${wickDraft.duration} ${wickDraft.unit === 'hour' ? '小时' : '分钟'} · ${wickDraft.multiple} × ATR` : '待填写';
   const exclusionRows = draftExclusions ?? exclusionState.defaults;
   const blacklistEditor = useRef<BlacklistEditor>(null);
+  // 方案 0：按旧版全局剃刀当前显示的数值汇总；读不到的排除条件按空处理。
+  const legacyRazors=():LegacyRazorSource=>{
+    let saved:IndicatorVetoDraft[]=[];
+    try{saved=indicatorVetoDrafts(validateCaptureExclusions(JSON.parse(exclusionState.raw??'[]')))??[];}catch{/* 显示为空，由用户手动补 */}
+    return {flow:flowDraft,turnover:turnoverDraft,wick:wickDraft,blacklist:savedBlacklist(),rows:exclusionRows??saved};
+  };
   const [saveError, setSaveError] = useState('');
   const prepareAccountSave = (profile: FishAccountSettings) => {
     const acknowledge = rememberFishAlgorithmSubmission(owner, profile);
@@ -648,7 +655,7 @@ export function FishPanel(p: FishPanelProps) {
       </div>
       <section id="fish-capture-razor" hidden={channel !== 'razor'} aria-label="指标排除"
         className="fish-capture-settings__surface fish-razor">
-        <FishRazorPlans key={draftScope} cards={currentCards} editor={razorEditor}/>
+        <FishRazorPlans key={draftScope} cards={currentCards} editor={razorEditor} legacy={legacyRazors}/>
         <details className="fish-capture-settings__surface fish-razor">
         <summary className="cursor-pointer py-1 text-[11px] text-muted-foreground">旧版全局剃刀 · 勾选后对所有算法生效</summary>
         <h3>买前检查</h3>

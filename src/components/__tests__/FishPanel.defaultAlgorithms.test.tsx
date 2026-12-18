@@ -656,3 +656,49 @@ it('分路方案同一列表加入短窗、成交额和指标区间，保存后�
     expect(readCaptureExclusions()).toEqual([]);
   }finally{push.mockRestore();}
 });
+
+it('方案 0 汇总旧版全局剃刀：数值照旧，全部不勾选，保存重开后仍未勾选',async()=>{
+  const {BUILTIN_FEATURES}=await import('@/lib/deepDig/features');
+  const {makeQualityBuyFilter}=await import('@/lib/fish/qualityFilters');
+  const {INDICATOR_ENTRY_VETO_VERSION}=await import('@/lib/fish/qualityAdditionVeto');
+  const {FISH_CAPTURE_BLACKLIST_KEY}=await import('@/lib/fish/captureBlacklist');
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'plan-zero'}}));
+  const {label,metric,snapshot}=makeQualityBuyFilter('adx-v1:ADX','<',30,true,BUILTIN_FEATURES);
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,JSON.stringify([{kind:'indicator',enabled:true,indicator:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'<=',threshold:30}}]));
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_BLACKLIST_KEY,JSON.stringify(['RAVE','ORDI']));
+  localStorage.setItem(getUserPrefix()+FISH_WICK_SETTINGS_KEY,JSON.stringify({enabled:true,hours:48,atrMultiple:3}));
+  const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
+  const open=async()=>{
+    fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
+    fireEvent.click(screen.getByText('分路剃刀',{selector:'summary'}));
+    return screen.findByText('＋ 新建方案');
+  };
+  try{
+    const v=render(panel());
+    await open();
+    fireEvent.click(screen.getByRole('button',{name:'＋ 方案 0 · 汇总旧版'}));
+    expect(screen.queryByRole('button',{name:'＋ 方案 0 · 汇总旧版'})).toBeNull();
+    expect(screen.getByLabelText('剃刀方案名称')).toHaveValue('方案 0');
+    expect(screen.getByText('已勾选 0 项')).toBeInTheDocument();
+    const list=screen.getByText(/^方案 0 · 任一条件命中即剔除/).closest('.razor-list') as HTMLElement;
+    const boxes=within(list).getAllByRole('checkbox');
+    expect(boxes.length).toBeGreaterThanOrEqual(10);
+    boxes.forEach(b=>expect(b).not.toBeChecked());
+    for(const name of ['短窗 CBA','联合 CBA','CTBA','市场拥挤度','向下插针','币种黑名单'])expect(within(list).getAllByText(name).length).toBeGreaterThan(0);
+    expect(within(list).getAllByText('成交额',{selector:'.razor-label'})).toHaveLength(3);
+    expect(within(list).getByDisplayValue('RAVE ORDI')).toBeInTheDocument();
+    expect(within(list).getByDisplayValue('10000000')).toBeInTheDocument();
+    expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(30);
+    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    await waitFor(()=>expect(readFishAccountSettings()?.razors?.plans).toHaveLength(1));
+    const saved=readFishAccountSettings()!.razors!.plans[0];
+    expect(saved.name).toBe('方案 0');
+    expect(saved.gates!.map(g=>g.kind)).toEqual(['short','joint','ctba','crowd','turnover','turnover','turnover','wick','blacklist']);
+    expect(saved.gates!.every(g=>!g.enabled)).toBe(true);
+    expect(saved.gates![7]).toMatchObject({kind:'wick',window:48,limit:{mode:'>',lower:3}});
+    expect(saved.rules).toMatchObject([{enabled:false,indicator:{threshold:30}}]);
+    v.unmount();render(panel());await open();
+    expect(screen.queryByRole('button',{name:'＋ 方案 0 · 汇总旧版'})).toBeNull();
+    expect(screen.getByText('已勾选 0 项')).toBeInTheDocument();
+  }finally{push.mockRestore();}
+});
