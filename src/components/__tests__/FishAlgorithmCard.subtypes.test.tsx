@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { FishAlgorithmCard, type FishCard } from '@/components/FishAlgorithmCard';
 afterEach(cleanup);
-import { BTC_FREE_FEATURES, CBI2_DEF, ADX_DEF, SIGNED_ADX_DEF } from '@/lib/deepDig/features';
+import { BTC_FREE_FEATURES, CBI2_DEF, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF } from '@/lib/deepDig/features';
 
 it('changes the visible indicator tag with the selected subtype and resolves the result alias', () => {
   const def={...CBI2_DEF,formula:'CBI2=C\navg_CBI2=avg(CBI2,24)\navg_CBI2_2=avg(CBI2,12)\navg_CBI2_3=avg(CBI2,6)'};
@@ -63,7 +63,7 @@ it('hides no-BTC choices but keeps the exact selection and threshold on a saved 
 it('selects signed ADX with its own period, weight and average in the fishing dropdown', () => {
   function Harness() {
     const [card,setCard]=useState<FishCard>({id:'first',featureId:ADX_DEF.id,enabled:true,pref:{statistic:'ADX',direction:'>',threshold:'0',constraints:[]}});
-    return <FishAlgorithmCard card={card} defs={[ADX_DEF, SIGNED_ADX_DEF]} locked={false} index={1} onChange={setCard} onDelete={vi.fn()}/>;
+    return <FishAlgorithmCard card={card} defs={[ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF]} locked={false} index={1} onChange={setCard} onDelete={vi.fn()}/>;
   }
   render(<Harness/>);
   const select = screen.getByLabelText('捕捞算法') as HTMLSelectElement;
@@ -74,4 +74,10 @@ it('selects signed ADX with its own period, weight and average in the fishing dr
   expect(screen.getByLabelText('捕捞统计量')).toHaveValue('avg_ADX_SIGNED_RETURN_2');
   expect(screen.getByLabelText(/ADX-自制 周期（根）/)).toHaveAttribute('placeholder','14');
   expect(screen.getByLabelText(/涨跌幅权重/)).toHaveAttribute('placeholder','10');
+  const directional = Array.from(select.options).filter(o=>o.dataset.featureId===DIRECTIONAL_ADX_DEF.id);
+  expect(directional.map(o=>o.label)).toEqual(['带方向的 ADX','带方向的 ADX·avg','带方向的 ADX·avg₂']);
+  fireEvent.change(select,{target:{value:directional[2].value}});
+  expect(screen.getByLabelText('捕捞统计量')).toHaveValue('avg_DIRECTIONAL_ADX_2');
+  expect(screen.getByLabelText(/带方向的 ADX 周期/)).toHaveAttribute('placeholder','14');
+  expect(screen.queryByLabelText(/涨跌幅权重/)).toBeNull();
 });

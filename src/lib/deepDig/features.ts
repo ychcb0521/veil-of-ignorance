@@ -1145,6 +1145,13 @@ export const SIGNED_ADX_DEF: DeepDigFeatureDef = {
     { core: 'ADX_SIGNED_RETURN', avg: 'avg_ADX_SIGNED_RETURN', avg2: 'avg_ADX_SIGNED_RETURN_2' }) + '\nADX_SIGNED_RETURN = ADX_SIGNED_RETURN',
 };
 
+export const DIRECTIONAL_ADX_DEF: DeepDigFeatureDef = {
+  ...ADX_DEF, id: 'directional-adx-v1', name: '带方向的 ADX', short: '带方向的 ADX', chartCore: 'DIRECTIONAL_ADX',
+  definition: 'Wilder 平滑的带符号方向分，范围 −100 至 +100，正值向上、负值向下。默认 5 分钟 K 线、14 根周期，涨跌幅权重固定为 0。',
+  formula: appendResearchAverages('DIRECTIONAL_ADX = signed_adx(H, L, C, 14, 0)', new Set(['DIRECTIONAL_ADX']),
+    { core: 'DIRECTIONAL_ADX', avg: 'avg_DIRECTIONAL_ADX', avg2: 'avg_DIRECTIONAL_ADX_2' }) + '\nDIRECTIONAL_ADX = DIRECTIONAL_ADX',
+};
+
 export const ATR_PRICE_PCT_DEF: DeepDigFeatureDef = {
   id: 'atr-price-pct-v1', name: '真实波动率占现价（%）', short: '真实波动率占现价（%）',
   definition: '所选 K 线周期的 Wilder ATR 除以计算时点的价格，乘以 100。默认取 14 根 K 线。',
@@ -1153,7 +1160,7 @@ export const ATR_PRICE_PCT_DEF: DeepDigFeatureDef = {
   positive: DEFAULT_POSITIVE, control: DEFAULT_CONTROL, builtin: true,
 };
 
-export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF];
+export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF];
 
 /** 新增特征值的模板。 */
 export function newFeatureTemplate(now: number): DeepDigFeatureDef {

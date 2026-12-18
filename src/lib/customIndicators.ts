@@ -301,7 +301,7 @@ export function bssPoints(dataList: KLineData[], recentHours: number | undefined
  */
 export const AVG_DEFAULT_HOURS = 24;
 /** 均线副图（第二个参数 = 均线时长 N）。 */
-export const AVG_PARAM_INDICATORS = new Set(['ADX_AVG_CUSTOM', 'ADX_AVG2_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
+export const AVG_PARAM_INDICATORS = new Set(['DIRECTIONAL_ADX_AVG', 'DIRECTIONAL_ADX_AVG2', 'ADX_AVG_CUSTOM', 'ADX_AVG2_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
 
 const validHours = (h: unknown, fallback: number) => {
   const n = Number(h);
@@ -339,6 +339,10 @@ export const INDICATOR_COMPANIONS: Record<string, { key: string; kcName: string 
     { key: 'DSP_Z#AVG2', kcName: 'DSP_Z_V_AVG2_CUSTOM' },
   ],
   // 【用户要求】avg_BSS 独立一个副图，紧挨在 BSS 副图下面
+  DIRECTIONAL_ADX: [
+    { key: 'DIRECTIONAL_ADX#AVG', kcName: 'DIRECTIONAL_ADX_AVG' },
+    { key: 'DIRECTIONAL_ADX#AVG2', kcName: 'DIRECTIONAL_ADX_AVG2' },
+  ],
   ADX_SIGNED_RETURN: [
     { key: 'ADX_SIGNED_RETURN#AVG', kcName: 'ADX_SIGNED_RETURN_AVG' },
     { key: 'ADX_SIGNED_RETURN#AVG2', kcName: 'ADX_SIGNED_RETURN_AVG2' },
@@ -402,6 +406,9 @@ const adxPanes: Readonly<Record<string, { type: string; visibility: CustomPaneVi
   ADX_CUSTOM: { type: 'ADX', visibility: 'showRaw' },
   ADX_AVG_CUSTOM: { type: 'ADX', visibility: 'showAverage' },
   ADX_AVG2_CUSTOM: { type: 'ADX', visibility: 'showAverage2' },
+  DIRECTIONAL_ADX: { type: 'DIRECTIONAL_ADX', visibility: 'showRaw' },
+  DIRECTIONAL_ADX_AVG: { type: 'DIRECTIONAL_ADX', visibility: 'showAverage' },
+  DIRECTIONAL_ADX_AVG2: { type: 'DIRECTIONAL_ADX', visibility: 'showAverage2' },
   ADX_SIGNED_RETURN: { type: 'ADX_SIGNED_RETURN', visibility: 'showRaw' },
   ADX_SIGNED_RETURN_AVG: { type: 'ADX_SIGNED_RETURN', visibility: 'showAverage' },
   ADX_SIGNED_RETURN_AVG2: { type: 'ADX_SIGNED_RETURN', visibility: 'showAverage2' },
@@ -722,13 +729,18 @@ export function registerCustomIndicators() {
   const signedScale = { center: 0, lower: -100, upper: 100 };
   const drawSignedZero = zeroLine(ORANGE_DASH_LINE, 0, '0');
   for (const [kind, name, label] of [
+    ['raw', 'DIRECTIONAL_ADX', '带方向的 ADX'],
+    ['avg', 'DIRECTIONAL_ADX_AVG', '带方向的 ADX avg'],
+    ['avg2', 'DIRECTIONAL_ADX_AVG2', '带方向的 ADX avg₂'],
     ['raw', 'ADX_SIGNED_RETURN', 'ADX-自制'],
     ['avg', 'ADX_SIGNED_RETURN_AVG', 'ADX-自制 avg'],
     ['avg2', 'ADX_SIGNED_RETURN_AVG2', 'ADX-自制 avg₂'],
   ] as const) {
+    const directional = adxPanes[name].type === 'DIRECTIONAL_ADX';
+    const defaults = directional ? [14] : [14, 10];
     registerIndicator({
       name, shortName: label, minValue: 0, maxValue: 0,
-      calcParams: kind === 'raw' ? [14, 10] : [14, 10, AVG_DEFAULT_HOURS],
+      calcParams: kind === 'raw' ? defaults : [...defaults, AVG_DEFAULT_HOURS],
       figures: [{ key: 'value', title: label + ': ', type: 'line',
         styles: data => ({ color: averageAreaColor(data.current.indicatorData?.value ?? NaN, signedScale), size: 2 }) }],
       draw: args => {
@@ -737,7 +749,9 @@ export function registerCustomIndicators() {
         return drawn;
       },
       calc: (bars, indicator) => {
-        const [period = 14, weight = 10, hours = AVG_DEFAULT_HOURS] = indicator.calcParams;
+        const [period = 14] = indicator.calcParams;
+        const weight = directional ? 0 : (indicator.calcParams[1] ?? 10);
+        const hours = indicator.calcParams[directional ? 1 : 2] ?? AVG_DEFAULT_HOURS;
         const raw = signedAdx(highs(bars), lows(bars), closes(bars), period, weight);
         let values: Float64Array = raw;
         if (kind !== 'raw') {
@@ -1649,6 +1663,7 @@ export const CUSTOM_INDICATOR_MAP: Record<string, string> = {
   ATR: 'ATR_CUSTOM',
   MFI: 'MFI_CUSTOM',
   ADX: 'ADX_CUSTOM',
+  DIRECTIONAL_ADX: 'DIRECTIONAL_ADX',
   ADX_SIGNED_RETURN: 'ADX_SIGNED_RETURN',
   VWAP: 'VWAP_CUSTOM',
   ICH: 'ICH_CUSTOM',

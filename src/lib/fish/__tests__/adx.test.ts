@@ -2,7 +2,7 @@ import { signedAdx } from '@/lib/signedAdx';
 import { displayAverage } from '@/lib/avgHighlight';
 import { expect, it } from 'vitest';
 import { ADX } from 'technicalindicators';
-import { ADX_DEF, SIGNED_ADX_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
+import { ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
 import { compileFishProgram, evaluateFishProgram } from '../algorithm';
 import { qualityMetricPlan } from '../quality';
 import { additionMetricTime, withMetricSnapshotTime } from '../qualityAdditionMetric';
@@ -44,13 +44,16 @@ it.each([['5m', 14, 300000], ['1h', 7, 3600000]] as const)('restores and execute
   }
 });
 
-it('offers all three signed ADX series and restores their executable settings across algorithm selectors', () => {
-  const defs = mergeFeatureDefs([]).filter(d => d.id === ADX_DEF.id || d.id === SIGNED_ADX_DEF.id);
-  const core = 'ADX_SIGNED_RETURN';
+it.each([
+  {feature: SIGNED_ADX_DEF, weight: 2.5},
+  {feature: DIRECTIONAL_ADX_DEF, weight: 0},
+])('restores all three $feature.short series across algorithm selectors', ({feature, weight}) => {
+  const defs = mergeFeatureDefs([]).filter(d => d.id === ADX_DEF.id || d.id === feature.id);
+  const core = feature.chartCore!;
   const metrics = [core, 'avg_' + core, 'avg_' + core + '_2'];
-  expect(defs.map(d => d.id)).toEqual([ADX_DEF.id, SIGNED_ADX_DEF.id]);
+  expect(defs.map(d => d.id)).toEqual([ADX_DEF.id, feature.id]);
   for (const original of [true,false]) {
-    const choices = qualityFilterMenuChoices(defs, original).filter(c => c.featureId === SIGNED_ADX_DEF.id);
+    const choices = qualityFilterMenuChoices(defs, original).filter(c => c.featureId === feature.id);
     expect(choices.map(c => c.metric)).toEqual(metrics);
   }
   const bars = Array.from({length:100}, (_, i) => {
@@ -58,10 +61,10 @@ it('offers all three signed ADX series and restores their executable settings ac
     return {openTime:i * 3600000, open:close, high:close+1, low:close-1, close, volume:1, quoteVolume:close,
       takerBuyVolume:null, takerBuyQuoteVolume:null, refClose:null};
   });
-  const raw = signedAdx(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, 2.5);
+  const raw = signedAdx(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, weight);
   for (const [i, metric] of metrics.entries()) {
-    const key = SIGNED_ADX_DEF.id + ':' + metric;
-    const time = {interval:'1h' as const, adxBars:'3', returnWeight:'2.5', ...(i ? {window:'8'} : {})};
+    const key = feature.id + ':' + metric;
+    const time = {interval:'1h' as const, adxBars:'3', ...(weight ? {returnWeight:String(weight)} : {}), ...(i ? {window:'8'} : {})};
     const buy = makeQualityBuyFilter(key,'>',0,true,defs);
     const frozenBase = JSON.stringify(buy.snapshot);
     const snapshots = [buy, makeQualitySellPlan(key,'<',0,defs), makeQualitySignalMetrics([key],defs)[0]]
@@ -77,6 +80,10 @@ it('offers all three signed ADX series and restores their executable settings ac
       expect(Array.from(values)).toEqual(Array.from(expected));
     }
     expect(JSON.stringify(buy.snapshot)).toBe(frozenBase);
+    if (!weight) {
+      expect(withMetricSnapshotTime(buy, {returnWeight:'10'}).snapshot.definitionKey).toBe(buy.snapshot.definitionKey);
+      continue;
+    }
     const zero = withMetricSnapshotTime(buy, {returnWeight:'0'});
     expect(additionMetricTime(zero.snapshot)).toEqual({returnWeight:'0'});
     expect(withMetricSnapshotTime(zero, {}).snapshot.definitionKey).toBe(buy.snapshot.definitionKey);

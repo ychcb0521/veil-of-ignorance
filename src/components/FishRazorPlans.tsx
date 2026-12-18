@@ -78,9 +78,9 @@ type Editor=ReturnType<typeof useRazorEditor>;
 
 function routeTitle(key:string,card?:FishCard) {
   const [feature,stat]=JSON.parse(key);
-  const label=feature==='adx-signed-return-v1'?'ADX-自制':feature==='bss'?'BSS':card?.frozen?.definition.short || feature;
-  const metric=stat==='avg_ADX_SIGNED_RETURN'||stat==='avg_BSS'?'avg':
-    stat==='avg_ADX_SIGNED_RETURN_2'||stat==='avg_BSS_2'?'avg₂':stat;
+  const label=feature==='directional-adx-v1'?'带方向的 ADX':feature==='adx-signed-return-v1'?'ADX-自制':feature==='bss'?'BSS':card?.frozen?.definition.short || feature;
+  const metric=stat==='avg_DIRECTIONAL_ADX'||stat==='avg_ADX_SIGNED_RETURN'||stat==='avg_BSS'?'avg':
+    stat==='avg_DIRECTIONAL_ADX_2'||stat==='avg_ADX_SIGNED_RETURN_2'||stat==='avg_BSS_2'?'avg₂':stat;
   return label+' · '+metric;
 }
 
