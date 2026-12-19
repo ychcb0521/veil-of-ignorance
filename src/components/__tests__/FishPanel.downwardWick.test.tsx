@@ -69,7 +69,7 @@ async function openSettings(razor = true) {
   if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
   const settings = within(await screen.findByRole('region', { name: '捕捞设置' }));
   if (razor) fireEvent.click(settings.getByRole('button', { name: '奥卡姆剃刀' }));
-  if (razor) fireEvent.click(screen.getByText(/^旧版全局剃刀/));
+  if (razor) fireEvent.click(screen.getByText('其他',{selector:'summary'}));
   return settings;
 }
 
@@ -83,7 +83,7 @@ it('本机捕捞置于操作栏且不重复显示设置标题，默认开启，�
   expect(device).toBeChecked();
   fireEvent.click(device);
   fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
+  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
   expect(device).not.toBeChecked();
   view.unmount();
   render(<FishPanel {...props}/>);
@@ -106,17 +106,16 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   expect(other.closest('details')).not.toHaveAttribute('open');
   expect(settings.getByText('来源市场')).not.toBeVisible();
   fireEvent.click(razor);
-  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
+  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
   expect(algorithms).not.toBeVisible();
   const group = settings.getByRole('region', {name:'指标排除'});
-  expect(group.querySelectorAll(':scope > details')).toHaveLength(2);
+  expect(group.querySelectorAll(':scope > details')).toHaveLength(1);
   for (const filter of filters) {
     expect(filter).toBeVisible();
-    expect(group).toContainElement(filter);
+    expect(filter===filters[5]?group:other.closest('details')).toContainElement(filter);
   }
   fireEvent.click(filters[3]);
   fireEvent.change(settings.getByLabelText('回看时长'), {target:{value:'17'}});
-  fireEvent.click(other);
   expect(settings.getByText('来源市场')).toBeVisible();
   fireEvent.click(compass);
   expect(settings.getByText('来源市场')).toBeVisible();
@@ -134,8 +133,8 @@ it('奥卡姆剃刀直接展示三项买前检查，方案 A 保存和重载后�
   const settings = await openSettings(false);
   expect(settings.queryByRole('table', {name:'买前检查'})).toBeNull();
   fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
-  const razor = within(settings.getByRole('region', {name:'指标排除'}));
+  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  const razor = within(settings.getByRole('region', {name:'全局过滤设置'}));
   const table = razor.getByRole('table', {name:'买前检查'});
   const rows = within(table).getAllByRole('row');
   expect(rows.map(row => row.textContent)).toEqual([
@@ -156,7 +155,7 @@ it('奥卡姆剃刀直接展示三项买前检查，方案 A 保存和重载后�
   fireEvent.click(settings.getByRole('button', {name:'趋势指南针'}));
   expect(table).not.toBeVisible();
   fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText(/^旧版全局剃刀/));
+  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
   const save = settings.getByRole('button', {name:'保存捕捞设置'});
   fireEvent.click(save);
   await waitFor(() => expect(save).toBeEnabled());
@@ -234,7 +233,6 @@ it('has one settings save and validates all edited sections before applying any 
   const view = render(<FishPanel {...props}/>);
   const settings = await openSettings();
   fireEvent.click(settings.getByText('币种黑名单'));
-  fireEvent.click(settings.getByText('其他', {selector:'summary'}));
   expect(settings.queryByText('默认展开')).not.toBeInTheDocument();
   expect(settings.queryByLabelText('进入「渔」时默认展开捕捞')).not.toBeInTheDocument();
   const wick = settings.getByText('向下插针', {selector:'summary'});
@@ -274,7 +272,6 @@ it('has one settings save and validates all edited sections before applying any 
   render(<FishPanel {...props}/>);
   const restored = await openSettings();
   fireEvent.click(restored.getByText('币种黑名单'));
-  fireEvent.click(restored.getByText('其他', {selector:'summary'}));
   expect(restored.queryByText('默认展开')).not.toBeInTheDocument();
   expect(restored.getByLabelText('黑名单币种')).toHaveValue('ETH');
   expect(restored.getByLabelText('1 小时成交额（USDT）')).toHaveValue(2400000);

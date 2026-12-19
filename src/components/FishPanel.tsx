@@ -1,5 +1,5 @@
 import { loadRazorBook } from '@/lib/fish/captureRazors';
-import { FishRazorPlans, useRazorEditor, RazorBinding, InactiveRazorBindings, parseRazors, type RazorDraft, type LegacyRazorSource } from './FishRazorPlans';
+import { FishRazorPlans, useRazorEditor, parseRazors, type RazorDraft, type LegacyRazorSource } from './FishRazorPlans';
 import { savedBlacklist } from './FishRazorRows';
 import { indicatorVetoDrafts, parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
@@ -706,7 +706,6 @@ export function FishPanel(p: FishPanelProps) {
             {idx.map(i=>nodes[i])}
           </div>;});})()}
         </div>
-        <InactiveRazorBindings cards={currentCards} editor={razorEditor}/>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 bg-muted/20 px-2 py-1.5">
         <button type="button" aria-label="+ 算法" title={addBlocked ?? (roles.length>1 ? `在${roles[roles.length-1].name}末尾增加算法` : `添加一个算法（最多 ${FISH_MAX_ALGORITHMS} 个）`)} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={!!addBlocked} onClick={()=>addAlgorithm(roles[roles.length-1].id)}><Plus aria-hidden className="h-3 w-3"/>算法</button>
         <button type="button" aria-label="+ 嗅探角色" title={`新建一个嗅探角色（最多 ${FISH_MAX_SNIFF_ROLES} 个）；默认并集，可切换交集`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={running||roles.length>=FISH_MAX_SNIFF_ROLES} onClick={()=>setRoles([...roles,newSniffRole(roles)])}><Plus aria-hidden className="h-3 w-3"/>嗅探角色</button>
@@ -720,32 +719,31 @@ export function FishPanel(p: FishPanelProps) {
       <section id="fish-capture-razor" hidden={channel !== 'razor'} aria-label="指标排除"
         className="fish-capture-settings__surface fish-razor">
         <FishRazorPlans roles={roles} key={draftScope} cards={currentCards} editor={razorEditor} legacy={exclusionState.pending?undefined:legacyRazors}/>
-        <details className="fish-capture-settings__surface fish-razor">
-        <summary className="cursor-pointer py-1 text-[11px] text-muted-foreground">旧版全局剃刀 · 勾选后对所有算法生效</summary>
-        <h3>买前检查</h3>
-        <CapturePreEntryChecks value={flowDraft}/>
-        <FishCaptureSettingsSection title="首仓过滤" hint={'买前检查设置 · ' + flowHint + (fields.flow ? ' · 未保存' : '')}>
-          <CaptureFlowFields checksVisible value={flowDraft} onChange={flow=>editFields({flow})} locked={running || savingParameters}/>
-        </FishCaptureSettingsSection>
-        <h3>指标排除</h3>
-        <FishCaptureSettingsSection title="成交额门槛" hint={turnoverHint + (fields.turnover ? ' · 未保存' : '')}>
-          <fieldset disabled={running} aria-label="成交额门槛（USDT）" className="fish-razor-turnover min-w-0">
-            <FishTurnoverSettingsFields value={turnoverDraft} showUnit onChange={turnover => editFields({turnover})}/>
-          </fieldset>
-        </FishCaptureSettingsSection>
-        <FishCaptureSettingsSection title="向下插针" hint={wickHint + (fields.wick ? ' · 未保存' : '')}>
-          <FishWickSettings draft={wickDraft} locked={running} onChange={wick => editFields({wick})}/>
-        </FishCaptureSettingsSection>
-        <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
-        <FishCaptureExclusions key={draftScope} state={exclusionState} draft={draftExclusions} locked={savingParameters}
-          onDraft={exclusions => editFields({exclusions, fromPreset:!!exclusionState.defaults})}/>
-        </details>
       </section>
       <details ref={otherSettings} className="fish-capture-settings__surface group/other">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium [&::-webkit-details-marker]:hidden">
           <ChevronRight aria-hidden className="h-3 w-3 text-muted-foreground group-open/other:rotate-90"/>
           其他
         </summary>
+        <section className="fish-razor" hidden={channel !== 'razor'} aria-label="全局过滤设置">
+          <h3>买前检查</h3>
+          <CapturePreEntryChecks value={flowDraft}/>
+          <FishCaptureSettingsSection title="首仓过滤" hint={'买前检查设置 · ' + flowHint + (fields.flow ? ' · 未保存' : '')}>
+            <CaptureFlowFields checksVisible value={flowDraft} onChange={flow=>editFields({flow})} locked={running || savingParameters}/>
+          </FishCaptureSettingsSection>
+          <h3>指标排除</h3>
+          <FishCaptureSettingsSection title="成交额门槛" hint={turnoverHint + (fields.turnover ? ' · 未保存' : '')}>
+            <fieldset disabled={running} aria-label="成交额门槛（USDT）" className="fish-razor-turnover min-w-0">
+              <FishTurnoverSettingsFields value={turnoverDraft} showUnit onChange={turnover => editFields({turnover})}/>
+            </fieldset>
+          </FishCaptureSettingsSection>
+          <FishCaptureSettingsSection title="向下插针" hint={wickHint + (fields.wick ? ' · 未保存' : '')}>
+            <FishWickSettings draft={wickDraft} locked={running} onChange={wick => editFields({wick})}/>
+          </FishCaptureSettingsSection>
+          <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
+          <FishCaptureExclusions key={draftScope} state={exclusionState} draft={draftExclusions} locked={savingParameters}
+            onDraft={exclusions => editFields({exclusions, fromPreset:!!exclusionState.defaults})}/>
+        </section>
         <div className="mt-3 space-y-3">
           <div className={`grid gap-3 ${auto ? 'sm:grid-cols-2' : ''}`}>
             <fieldset className="min-w-0 rounded-md border border-border/60 px-3 pb-3">

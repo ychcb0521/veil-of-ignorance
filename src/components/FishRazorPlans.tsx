@@ -77,37 +77,6 @@ export function useRazorEditor(book:RazorBook|undefined,draft:RazorDraft|undefin
 type Editor=ReturnType<typeof useRazorEditor>;
 export type RazorEditor=Editor;
 
-function routeTitle(key:string,card?:FishCard) {
-  const [feature,stat]=JSON.parse(key);
-  const label=feature==='directional-adx-v1'?'带方向的 ADX':feature==='adx-signed-return-v1'?'ADX-自制':feature==='bss'?'BSS':card?.frozen?.definition.short || feature;
-  const metric=stat==='avg_DIRECTIONAL_ADX'||stat==='avg_ADX_SIGNED_RETURN'||stat==='avg_BSS'?'avg':
-    stat==='avg_DIRECTIONAL_ADX_2'||stat==='avg_ADX_SIGNED_RETURN_2'||stat==='avg_BSS_2'?'avg₂':stat;
-  return label+' · '+metric;
-}
-
-export function RazorBinding({editor,card,route}:{editor:Editor;card:FishCard;route?:never}|{editor:Editor;route:string;card?:never}) {
-  const {value,locked,onChange,select}=editor;
-  if(!value)return <span role="alert">剃刀读取失败</span>;
-  const key=route??razorRoute(card!.featureId,card!.pref.statistic);
-  const title=routeTitle(key,card);
-  const id=value.bindings[key]??'';
-  const hint=value.plans.length?value.plans.find(p=>p.id===id)?.name??'不绑定':'请先在奥卡姆剃刀中新建方案';
-  return <label className="fish-razor-binding inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground" title={hint}>
-    {card?'剃刀':title}
-    <select className={control+' w-20 truncate px-1 '+(id?'text-primary':'text-muted-foreground')}
-      aria-label={'绑定剃刀 '+title} disabled={locked||!value.plans.length} value={id}
-      onChange={e=>{
-        const next={...value.bindings};
-        if(e.target.value){next[key]=e.target.value;select(e.target.value);}
-        else delete next[key];
-        onChange({...value,bindings:next});
-      }}>
-      <option value="">不绑定</option>
-      {value.plans.map(p=><option key={p.id} value={p.id}>{p.name||'未命名'}</option>)}
-    </select>
-  </label>;
-}
-
 /** 嗅探角色的剃刀：以角色为准，未指定时保留旧逐卡绑定。各卡不同时显示「各卡不同」。 */
 export function RoleRazorBinding({editor,cards,label,rolePlan,onBind}:{rolePlan?:string;onBind:(id:string)=>void;editor:Editor;cards:FishCard[];label:string}) {
   const {value,locked,onChange,select}=editor;
@@ -131,22 +100,12 @@ export function RoleRazorBinding({editor,cards,label,rolePlan,onBind}:{rolePlan?
   </label>;
 }
 
-export function InactiveRazorBindings({cards,editor}:{cards:FishCard[];editor:Editor}) {
-  const routes=new Set(cards.map(c=>razorRoute(c.featureId,c.pref.statistic)));
-  const extra=Object.keys(editor.value?.bindings??{}).filter(key=>!routes.has(key));
-  return extra.length?<details className="border-t px-2 py-1 text-[11px] text-muted-foreground">
-    <summary className="cursor-pointer">未在本轮的剃刀绑定 · {extra.length}</summary>
-    <div className="mt-1 flex flex-wrap gap-3">{extra.map(key=><RazorBinding key={key} route={key} editor={editor}/>)}</div>
-  </details>:null;
-}
-
 export function FishRazorPlans({cards,editor,legacy,roles=[]}:{roles?:readonly import('@/lib/fish/sniffRoles').FishSniffRole[];cards:FishCard[];editor:Editor;legacy?:()=>LegacyRazorSource}) {
   const {value,selected,select,locked,onChange,dirty}=editor;
   const [open,setOpen]=useState(false);
   if(!value) return <p role="alert">剃刀方案校验失败，请重新载入完整模板。</p>;
   const {plans,bindings}=value;
   const active=plans.find(p=>p.id===selected)??plans[0];
-  const routes=new Map(cards.map(card=>[razorRoute(card.featureId,card.pref.statistic),card]));
   const count=cards.filter(c=>roles.find(r=>r.id===c.role)?.razorId??bindings[razorRoute(c.featureId,c.pref.statistic)]).length;
   const update=(patch:Partial<typeof active>)=>onChange({...value,plans:plans.map(p=>p===active?{...p,...patch}:p)});
   const add=()=>{
@@ -176,7 +135,7 @@ export function FishRazorPlans({cards,editor,legacy,roles=[]}:{roles?:readonly i
   return <FishCaptureSettingsSection title="分路剃刀" hint={plans.length+' 个方案 · 已绑定 '+count+' / '+cards.length+(dirty?' · 未保存':'')}
     onToggle={e=>setOpen(e.currentTarget.open)}>
     {open && <div className="space-y-2 py-2 text-[11px]">
-      <p className="text-muted-foreground">在「趋势指南针」的算法行绑定方案。未绑定则跳过分路筛选。共用方案的算法会一起更新。保存捕捞设置后生效。</p>
+      <p className="text-muted-foreground">在「趋势指南针」的嗅探角色详细参数中绑定方案。未绑定则跳过分路筛选。共用方案的算法会一起更新。保存捕捞设置后生效。</p>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={locked} className={control+' text-primary'} onClick={add}>＋ 新建方案</button>
         {legacy && !hasZero && <button type="button" disabled={locked} className={control+' text-primary'} onClick={addZero}
