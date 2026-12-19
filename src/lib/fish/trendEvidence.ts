@@ -1,3 +1,6 @@
+import { isStarGate } from './razorLimits';
+import { STAR_VOLUME_ID } from './starEvidence';
+import type { CaptureWindow } from './captureExclusionCheck';
 import { isDbl5CaptureLine } from './dbl5Capture';
 import { requiredCount } from './triggerCount';
 import type { TradeSignal } from '@/lib/signalLibrary';
@@ -18,7 +21,7 @@ type Item = TrendEvidenceResult['items'][number];
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 function validate(spec:TrendEvidenceSettings){
   const {fingerprint,...rest}=spec;
-  if(spec.version!=='trend-evidence-v1'||!spec.algorithms.length||spec.algorithms.length>FISH_MAX_ALGORITHMS||
+  if(spec.version!=='trend-evidence-v1'||spec.algorithms.length>FISH_MAX_ALGORITHMS||
     spec.required!==evidenceRequired(spec.mode,spec.algorithms.length,spec.required)||
     fingerprint!==shortFishHash(stableEntryJson(rest)))throw Error('趋势证据+ 版本或参数不一致，请重新捕捞');
   return spec.algorithms.map(({feature,algorithm})=>{
@@ -31,6 +34,7 @@ function validate(spec:TrendEvidenceSettings){
 // 取角色触发时各证据周期已收盘的末根。这里不寻找上穿，不套用主算法的持续时间或剃刀。
 async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstructionLoader,signal:AbortSignal,from:number) {
   const items:Item[]=[];
+  let minuteWindow:CaptureWindow|undefined;
   const windows=new Map<string,ReturnType<FishReconstructionLoader>>();
   for(const p of plans){
     if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
@@ -44,6 +48,8 @@ async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstruct
         !!(p.compiled.usesDbl5||p.compiled.usesSbs5m||p.compiled.usesPrs6h||p.compiled.usesAti6h)].join('|');
       if(!windows.has(key))windows.set(key,load(hit,cut-size*p.step,cut,p,signal));
       const bars=await windows.get(key)!;
+      // 复用本角色本次取得的完整分钟线，不能跨币或跨触发时间。
+      if(p.def.id===STAR_VOLUME_ID)minuteWindow={step:p.step,count:bars.length,cut,bars:[...bars]};
       const readings=evaluateFishProgram(bars,p);
       const event=isDbl5CaptureLine(p.def.id);
       if(event&&!readings.DBL5_details?.at(-1)?.data_valid)throw Error('DBL-5 行情或价格精度不可验证');
@@ -65,7 +71,7 @@ async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstruct
       item.error=message(error);
     }
   }
-  return items;
+  return {items,minuteWindow};
 }
 
 // 同一轮已核实的读数只可用于原角色、原起点。重新组合若换了主信号时间，必须重新取证。
@@ -91,6 +97,8 @@ export function createTrendEvidenceCheck(plans:readonly FishProgram[],load:FishR
   const checks=plans.map(p=>{
     const spec=p.settings.trendEvidence;
     if(!spec)return;
+    if(!spec.algorithms.length && !p.settings.razor?.gates?.some(g=>g.enabled&&isStarGate(g)))
+      throw Error('缺少角色的趋势证据或星标剃刀');
     if(!compiled.has(spec.fingerprint))compiled.set(spec.fingerprint,validate(spec));
     return createRazorCheck(p,load,signal,history,hours);
   });
@@ -100,7 +108,8 @@ export function createTrendEvidenceCheck(plans:readonly FishProgram[],load:FishR
     return Promise.all(pending.map(async({routes,spec,hit,member})=>{
       const record:TrendEvidenceResult={at:hit.timeMs,routes:routes.key,fingerprint:spec.fingerprint,required:spec.required,passed:0,items:[]};
       try {
-        record.items=await observe(hit,compiled.get(spec.fingerprint)!,load,signal,anchor-(hours??1)*3600000);
+        const {items,minuteWindow}=await observe(hit,compiled.get(spec.fingerprint)!,load,signal,anchor-(hours??1)*3600000);
+        record.items=items;
         record.passed=record.items.filter(item=>item.ok).length;
         if(record.passed<spec.required)return;
         // 同角色共用的剃刀只执行一次。旧版逐卡绑定仍逐个核对实际命中的卡。
@@ -112,7 +121,7 @@ export function createTrendEvidenceCheck(plans:readonly FishProgram[],load:FishR
           if(diagnosis && razor.gates?.some(g=>g.enabled&&g.kind==='crowd'))throw Error('市场拥挤度需要完整捕捞轮次');
           const {symbol,market,underlying}=hit;
           const reason=await check(hit.exchange??'binance',{symbol,market,underlying,instrument:symbol,
-            base:underlying??symbol.replace(/[-_/]?USDT(?:-SWAP)?$/i,''),multiplier:1},anchor,hit.timeMs,isTrendDBarSignal(hit)?hit.timeMs:anchor);
+            base:underlying??symbol.replace(/[-_/]?USDT(?:-SWAP)?$/i,''),multiplier:1},anchor,hit.timeMs,isTrendDBarSignal(hit)?hit.timeMs:anchor,minuteWindow);
           if(reason){record.exclusion=razor.name+' · '+reason;break;}
         }
       }catch(error){

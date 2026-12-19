@@ -10,6 +10,8 @@ import {readFishAuto,saveFishAuto,saveFishAutoSchedule,FISH_AUTO_INTERVALS,fishA
 import {writePersistedStateRaw,notifyPersistedStateHydrated} from '@/lib/persistedStateStorage';
 import {FISH_ACCOUNT_CONTINUITY_KEY,FISH_ACCOUNT_EVIDENCE_KEY,FISH_ACCOUNT_SETTINGS_KEY} from '@/lib/fish/accountSettings';
 import {buildFishScanSettings} from '@/lib/fish/scanPlan';
+import {captureTemplateVersion,freezeFishCaptureTemplate,validateFishCaptureTemplate} from '@/lib/fish/captureTemplates';
+import {makeRazors} from '@/lib/fish/captureRazors';
 import {readFishCards} from '@/lib/fish/cards';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {FISH_CAPTURE_TURNOVER_KEY,readCaptureTurnoverSettings} from '@/lib/fish/turnoverSettings';
@@ -387,4 +389,48 @@ it('旧账号未显式保存间隔，有正在连续的命中时仍按两分钟�
   expect(h.result.current.nextAt).toBe(now+120000);
   await flush(120000);
   expect(start).toHaveBeenCalledTimes(2);
+});
+
+it('星标配置损坏时，定时捕捞不得回退到默认算法',async()=>{
+ writePersistedStateRaw(getUserPrefix()+'fish-account-settings.v12','{}');
+ const {start,view}=hook();
+ await flush();
+ expect(start).not.toHaveBeenCalled();
+ expect(view.result.current.error).toContain('自动捕捞没开始');
+});
+
+it('星标模板 v18 从主算法目录另存、导入，再以账号 v12 定时执行保留同一组证据和剃刀',async()=>{
+ const pref={statistic:'结果',direction:'>' as const,threshold:'0.04',constraints:[]};
+ const evidence={mode:'and' as const,cards:[
+  {id:'s',enabled:true,featureId:'state',pref:{...pref,statistic:'state',threshold:'0.60'}},
+  {id:'v',enabled:true,featureId:'star-volume-1h-1m-v1',pref:{...pref,threshold:'1'}},
+  {id:'r',enabled:false,featureId:'star-rise-6h-1m-v1',pref:{...pref,threshold:'0'}},
+ ]};
+ const frozen=freezeFishCaptureTemplate({
+  cards:[{id:'first',role:'a',featureId:'cbi2',enabled:true,pref}],
+  roles:[{name:'A',id:'a',combination:'and',evidence,razorId:'rs'}],
+  razors:makeRazors([{id:'rs',name:'R',rules:[],gates:[
+   {kind:'day-mdd-1m-v1',enabled:true,limit:{mode:'>',lower:12}},
+   {kind:'day-gap-1m-v1',enabled:true,limit:{mode:'>',lower:5}},
+  ]}],{}),
+  selection,combination:'and',lookback:{hours:1,followsInterval:true},wick:{enabled:false,hours:12,atrMultiple:2},turnover:readCaptureTurnoverSettings(),
+ },DEFS);
+ const restored=JSON.parse(JSON.stringify(frozen));
+ expect(captureTemplateVersion(restored)).toBe(18);
+ validateFishCaptureTemplate(restored);
+ expect(freezeFishCaptureTemplate(restored,[])).toEqual(frozen);
+ const {cards,roles,razors,wick}=restored;
+ const manual=buildFishScanSettings({cards,roles,razors,defs:[],combination:'and',selection,time:'',lookbackHours:1});
+ expect(manual.error).toBeUndefined();
+ writePersistedStateRaw(getUserPrefix()+'fish-account-settings.v12',JSON.stringify({
+   version:1,cards,roles,razors,combination:'and',lookbackHours:1,lookbackFollowsInterval:true,downwardWick:wick,selection,auto:{mode:'auto',hours:1}
+ }));
+ const {start}=hook();await flush();
+ expect(start).toHaveBeenCalledOnce();
+ const actual=start.mock.calls[0][0] as FishScanSettings;
+ expect(actual.algorithm).toEqual(manual.settings!.algorithm);
+ expect(actual.algorithm?.trendEvidence).toMatchObject({mode:'and',required:2,algorithms:[{algorithm:{threshold:.6}},{algorithm:{threshold:1}}]});
+ expect(actual.algorithm?.razor?.gates).toEqual(razors.plans[0].gates);
+ roles[0].evidence.cards[2].pref.threshold='4';
+ expect(()=>validateFishCaptureTemplate(restored)).toThrow(/指纹/);
 });

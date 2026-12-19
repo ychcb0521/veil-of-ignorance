@@ -1,14 +1,30 @@
 export type BandMode='inside'|'outside';
 export type RazorBand={mode:BandMode; lower:number; upper:number};
 export type RazorLimit=RazorBand|{mode:'>'|'>='|'<'|'<='; lower:number};
+export const starGateDefaults={
+  'day-mdd-1m-v1':{lower:12,enabled:true},
+  'day-gap-1m-v1':{lower:5,enabled:true},
+  'day-rise-1m-v1':{lower:40,enabled:false},
+  'day-vol-1m-v1':{lower:20,enabled:false},
+} as const;
+export type StarGateKind=keyof typeof starGateDefaults;
+export function isStarGateKind(kind:string):kind is StarGateKind {
+  return Object.prototype.hasOwnProperty.call(starGateDefaults,kind);
+}
 export type RazorGate={enabled:boolean} & (
   {kind:'short'|'joint'|'ctba'} |
   {kind:'blacklist'; bases:string[]} |
+  {kind:StarGateKind; limit:RazorLimit} |
   {kind:'turnover'|'wick'|'crowd'; window:number; limit:RazorLimit}
 );
+export function isStarGate(gate:RazorGate):gate is Extract<RazorGate,{kind:StarGateKind}> {
+  return isStarGateKind(gate.kind);
+}
 export const gateLabels={
   short:'短窗 CBA', joint:'联合 CBA', ctba:'CTBA', crowd:'市场拥挤度',
   turnover:'成交额',wick:'向下插针',blacklist:'币种黑名单',
+  'day-mdd-1m-v1':'24 小时最大回撤','day-gap-1m-v1':'距 24 小时最高价',
+  'day-rise-1m-v1':'24 小时涨幅','day-vol-1m-v1':'24 小时实现波动率',
 };
 export const gateNames=Object.keys(gateLabels) as (keyof typeof gateLabels)[];
 export const bandMode=(mode:string):mode is BandMode=>mode==='inside'||mode==='outside';
@@ -32,7 +48,11 @@ export function rejects(limit:RazorLimit,value:number) {
 }
 export function validateGate(gate:RazorGate) {
   if(typeof gate?.enabled!=='boolean'||!gateNames.includes(gate.kind)) throw Error('无法识别剃刀条件');
-  if(gate.kind==='blacklist'){
+  if(isStarGate(gate)){
+    if('window' in gate)throw Error('星标剃刀固定回看 24 小时');
+    checkLimit(gate.limit);
+    if(gate.kind!=='day-rise-1m-v1' && gate.limit.lower<0)throw Error(gateLabels[gate.kind]+'门槛须为非负数');
+  } else if(gate.kind==='blacklist'){
     if(!Array.isArray(gate.bases)||gate.bases.some(v=>typeof v!=='string'||!v.trim()) ||
       (gate.enabled&&!gate.bases.length)) throw Error('请填写剃刀黑名单');
   } else if(gate.kind==='turnover'||gate.kind==='wick'||gate.kind==='crowd'){

@@ -1,4 +1,5 @@
 import { DBL5_CAPTURE_LINES, isDbl5CaptureLine } from './dbl5Capture';
+import { STAR_EVIDENCE_DEFS, refineStarReadings, isStarEvidence } from './starEvidence';
 import { requiredCount } from './triggerCount';
 import { B8_ID, B8_FORMULA } from './b8Capture';
 import { TREND_D_EACH_BAR_ID, trendDThresholds } from './trendD';
@@ -130,6 +131,10 @@ export interface FishProgram {
   stateHoldAlternatives?: { threshold: number; hours: number; samples: number }[];
 }
 export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorithmSettings, usage:'primary'|'evidence'='primary'): FishProgram {
+  const star=STAR_EVIDENCE_DEFS.find(candidate=>candidate.id===def.id);
+  if(star && (def.formula!==star.formula || intervalOf(def)!=='1m' || def.scale!==1 ||
+      def.unit!==star.unit || (settings.statistic??'结果')!=='结果' || settings.constraints.some(c=>c.enabled)))
+    throw Error('星标趋势证据须使用原版 1 分钟公式和结果');
   const event=DBL5_CAPTURE_LINES.find(line=>line.id===def.id);
   if(event && (def.formula!==event.formula || intervalOf(def)!=='5m' || def.scale!==1 ||
       settings.range || settings.direction!=='>' || settings.threshold!==0 ||
@@ -202,7 +207,8 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   evaluateOnBars([],compiled,frozen);
   const params=featureParams(frozen);
   const windowDef=end<full.program.statements.length?{...frozen,formula:frozen.formula.split(/\r?\n/).slice(0,full.program.statements[end-1].line).join('\n')}:frozen;
-  const warm=Math.max(programHistoryBars(program,params,step/60000)+1,Math.ceil(featureWindowMs(windowDef)/step),convergenceHistory(program,params,step/60000)+1);
+  // 两项分钟证据只需公式指明的整段历史，不附加研究默认的 48 小时预热。
+  const warm=Math.max(programHistoryBars(program,params,step/60000)+1,star?0:Math.ceil(featureWindowMs(windowDef)/step),convergenceHistory(program,params,step/60000)+1);
   const N=warm+546, constraintKey=constraintFingerprint(texts);
   return {usesTaker:inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (settings.triggerCount ? ':'+settings.triggerCount.version+':'+settings.triggerCount.n : '') + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
 }
@@ -212,6 +218,7 @@ export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgr
   const out=evaluateOnBars(bars,plan.compiled,plan.def,undefined,inputs),n=bars.length;
   const series=(name:string)=>{const x=out.vars.get(name)??NaN;return typeof x==='number'?new Float64Array(n).fill(x):x;};
   const value=series(plan.statisticName),average=series(plan.averageName),main=series(plan.mainName),constraints=plan.constraintNames.map(series);
+  if(isStarEvidence(plan.def.id))refineStarReadings(bars,plan,value,average,main);
   const condition=new Float64Array(main.length);
   for(let i=0;i<main.length;i++){
     const m=main[i];

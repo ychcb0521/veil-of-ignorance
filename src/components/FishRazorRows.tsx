@@ -1,4 +1,4 @@
-import {bandMode,gateLabels,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
+import {bandMode,gateLabels,isStarGateKind,starGateDefaults,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
 import {readPersistedStateRaw} from '@/lib/persistedStateStorage';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {parseBlacklistText,decodeCaptureBlacklist,FISH_CAPTURE_BLACKLIST_KEY} from '@/lib/fish/captureBlacklist';
@@ -19,6 +19,7 @@ export function gateDraft(g:RazorGate):GateDraft {
 }
 export function parseGate(d:GateDraft):RazorGate {
   const {kind,enabled}=d;
+  if(isStarGateKind(kind))return {kind,enabled,limit:parseLimit(d)};
   if(kind==='blacklist')return {kind,enabled,bases:parseBlacklistText(d.text)};
   if(kind==='crowd'||kind==='wick'||kind==='turnover')return {kind,enabled,window:number(d.window),limit:parseLimit(d)};
   return {kind,enabled};
@@ -30,6 +31,10 @@ export function savedBlacklist():string[] {
 }
 export function newGate(kind:RazorGate['kind']):GateDraft {
   const base={kind,enabled:true,mode:'>' as const,lower:'',upper:'',window:'',text:''};
+  if(isStarGateKind(kind)){
+    const {lower,enabled}=starGateDefaults[kind];
+    return {...base,lower:String(lower),enabled};
+  }
   if(kind==='turnover')return {...base,mode:'<',window:'1',lower:'600000'};
   if(kind==='crowd')return {...base,mode:'>=',window:'60',lower:'3'};
   if(kind==='wick')return {...base,window:'12',lower:'5'};
@@ -67,7 +72,10 @@ export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:bo
           placeholder="币名或交易对，用空格或逗号分隔" value={g.text} onChange={e=>patch({text:e.target.value})}/>
           {!g.text.trim()&&<button type="button" className="shrink-0 text-primary disabled:opacity-40"
             disabled={disabled||!savedList().length} onClick={()=>patch({text:savedList().join(' ')})}>复制旧名单</button>}</>:
-        <>
+        isStarGateKind(g.kind)?<>
+          <RazorLimitFields value={g} disabled={disabled} label={label} onChange={patch}/>
+          <span className="razor-unit text-muted-foreground">%</span>
+        </>:<>
           <RazorLimitFields value={g} disabled={disabled} label={label} onChange={patch}/>
           <span className="razor-unit text-muted-foreground">{g.kind==='crowd'?'币':g.kind==='wick'?'× ATR(14)':'USDT'}</span>
           <label className="razor-window">回看

@@ -11,6 +11,38 @@ const metrics=['avg_ADX_SIGNED_RETURN','avg_ADX_SIGNED_RETURN_2'];
 const key=razorRoute(defs[0].id,metrics[1]);
 const plans=['A','B'].map(id=>({id,name:'方案 '+id,rules:[]}));
 const razors=makeRazors(plans,{[key]:'B'});
+it('v18 识别主卡、停用证据及未启用的分钟剃刀，优先于 DBL-5 事件和触发次数',()=>{
+  const dbl={featureId:'fish-dbl5-support-confirmed-v1'};
+  for(const featureId of ['star-volume-1h-1m-v1','star-rise-6h-1m-v1']){
+    const extra={featureId,enabled:false};
+    expect(captureTemplateVersion({cards:[extra]} as never)).toBe(18);
+    expect(captureTemplateVersion({cards:[dbl],roles:[{evidence:{cards:[extra]}}]} as never)).toBe(18);
+  }
+  for(const kind of ['day-gap-1m-v1','day-mdd-1m-v1','day-rise-1m-v1','day-vol-1m-v1']){
+    expect(captureTemplateVersion({countFingerprint:'x',razors:{plans:[{gates:[{kind,enabled:false}]}]}} as never)).toBe(18);
+  }
+});
+it('v18 保留旧逐卡绑定和未启用剃刀，导入后仍核验分钟条件的冻结指纹',()=>{
+  const cards=[{id:'first',enabled:true,featureId:defs[0].id,
+    pref:{statistic:metrics[1],threshold:'81',constraints:[],direction:'>' as const}}];
+  const legacy=freezeFishCaptureTemplate({razors,cards,combination:'or',selection:{exchanges:['binance'],includeDuplicates:false},
+    wick:{enabled:false,hours:12,atrMultiple:2},turnover:{enabled:false,floors:[{hours:1,min:600000},{hours:12,min:4000000},{hours:24,min:7000000}]},
+    lookback:{hours:120/3600,followsInterval:false}},defs);
+  const added=makeRazors([plans[0],{...plans[1],gates:[
+    {kind:'day-gap-1m-v1',enabled:true,limit:{mode:'>',lower:5}},
+    {kind:'day-rise-1m-v1',enabled:false,limit:{mode:'>',lower:40}}
+  ]}],{[key]:'B'});
+  const frozen=freezeFishCaptureTemplate({...legacy,razors:added},[]);
+  expect(captureTemplateVersion(frozen)).toBe(18);
+  expect(captureTemplateVersion(legacy)).toBe(9);
+  const imported=JSON.parse(JSON.stringify(frozen));
+  validateFishCaptureTemplate(imported);
+  expect(freezeFishCaptureTemplate(imported,[])).toEqual(frozen);
+  expect(buildFishScanSettings({...imported,defs:[],time:''}).settings?.algorithm?.razor?.gates).toEqual(added.plans[1].gates);
+  imported.razors.plans[1].gates[1].limit.lower=41;
+  expect(()=>validateFishCaptureTemplate(imported)).toThrow(/指纹/);
+  expect(freezeFishCaptureTemplate(legacy,[])).toEqual(legacy);
+});
 it('版本 9 保留绑定和方案快照，重排、改门槛不串路，改绑定须重新冻结',()=>{
   const cards=metrics.map((statistic,i)=>({id:String(i),enabled:true,featureId:defs[0].id,
     pref:{statistic,threshold:i?'81':'60',constraints:[],direction:'>' as const}}));

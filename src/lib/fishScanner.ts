@@ -735,7 +735,8 @@ export class FishScanner {
         const lines=rows.flatMap((r,i)=>r.lines.map(line=>'主算法 '+(i+1)+' · '+line));
         for(const member of members){
           const e=member.trendEvidence;
-          if(e)lines.push('趋势证据+ · '+formatUTC8(e.at)+' · 达标 '+e.passed+'/'+e.items.length+' 项，需 '+e.required+' 项'+
+          if(e && !e.items.length)lines.push('奥卡姆剃刀 · '+formatUTC8(e.at)+' · '+(e.error||e.exclusion||'通过'));
+          else if(e)lines.push('趋势证据+ · '+formatUTC8(e.at)+' · 达标 '+e.passed+'/'+e.items.length+' 项，需 '+e.required+' 项'+
             (e.error?' · '+e.error:e.exclusion?' · '+e.exclusion:''));
         }
         lines.push(result.signal?'捕捞命中 · '+formatUTC8(result.signal.timeMs):result.exclusion??'未通过（'+result.outcome+'）');

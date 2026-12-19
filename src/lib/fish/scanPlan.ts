@@ -1,3 +1,5 @@
+import { isStarEvidence, STAR_EVIDENCE_DEFS } from './starEvidence';
+import { isStarGate } from './razorLimits';
 import { triggerFields } from './triggerCount';
 import { boundRazor,validateRazors,type RazorBook } from './captureRazors';
 import { evidenceRequired, normalizeSniffRoles, sniffRoleCombination, type FishSniffRole } from './sniffRoles';
@@ -23,6 +25,7 @@ import { captureCardDefinition } from './captureDefinition';
 
 export interface FishScanSelection { exchanges: FishExchange[]; includeDuplicates: boolean; includeUsStocks?: boolean }
 export const compileFishPreference = (def: DeepDigFeatureDef, pref: FishPreference, fallback?:number, razors?:RazorBook, rolePlan?:string, trendEvidence?:TrendEvidenceSettings) => {
+  if(isStarEvidence(def.id))throw Error('分钟量比和区间涨幅仅用于趋势证据+');
   const razor=boundRazor(razors,def.id,pref.statistic,rolePlan);
   return compileFishProgram(withFishDefinitionTime(def, pref.statistic ?? '结果', pref.time), { statistic:pref.statistic ?? '结果', ...triggerFields(pref.count),...captureLimit(pref.threshold.trim()||String(fallback??''),pref.direction), constraints:[], ...(trendEvidence?{trendEvidence}:{}), ...(razor ? {razor} : {}) });
 };
@@ -33,15 +36,20 @@ export function compileEvidencePreference(def:DeepDigFeatureDef,pref:FishPrefere
     {statistic,...triggerFields(pref.count),...captureLimit(threshold,direction),constraints:[]},'evidence');
 }
 
-function compileEvidence(role:FishSniffRole, defs:readonly DeepDigFeatureDef[]):TrendEvidenceSettings|undefined {
-  const e=role.evidence;
-  if(!e)return;
+function usesStarGates(role:FishSniffRole, razors?:RazorBook) {
+  const plan=role.razorId && razors?.plans.find(p=>p.id===role.razorId);
+  return !!(plan && plan.gates?.some(g=>g.enabled && isStarGate(g)));
+}
+
+function compileEvidence(role:FishSniffRole, defs:readonly DeepDigFeatureDef[], razors?:RazorBook):TrendEvidenceSettings|undefined {
+  // 单独使用星标剃刀时也只检查角色补齐的时刻，不能退回对每张主卡分别取数。
+  const e=role.evidence ?? {mode:'and' as const,cards:[]};
   const cards=e.cards.filter(c=>c.enabled);
-  if(!cards.length)return;
+  if(!cards.length&&!usesStarGates(role,razors))return;
   const required=evidenceRequired(e.mode,cards.length,e.minimum);
   const algorithms=cards.map(card=>{
     try {
-      const def=captureCardDefinition(card,isRetiredFeature(card.featureId)?undefined:defs.find(d=>d.id===card.featureId));
+      const def=captureCardDefinition(card,STAR_EVIDENCE_DEFS.find(d=>d.id===card.featureId) ?? (isRetiredFeature(card.featureId)?undefined:defs.find(d=>d.id===card.featureId)));
       if(!def)throw Error('尚未找到特征值 '+card.featureId);
       const plan=compileEvidencePreference(def,card.pref);
       if(plan.unavailable)throw Error(plan.unavailable);
@@ -57,11 +65,11 @@ export function fishCardPlans(cards: readonly FishCard[], defs: readonly DeepDig
   const plans: FishProgram[] = [], pool: FishProgram[] = [];
   let error = '';
   const evidence=new Map<string,TrendEvidenceSettings>();
-  if(roles?.some(r=>r.evidence!==undefined)){
+  if(roles?.some(r=>r.evidence!==undefined || usesStarGates(r,razors))){
     if(!normalizeSniffRoles(roles))return {plans,pool,error:'趋势证据+ 配置无效，请检查算法和数量'};
     for(const role of roles){
       try {
-        const spec=compileEvidence(role,defs);
+        const spec=compileEvidence(role,defs,razors);
         if(spec)evidence.set(role.id,spec);
       } catch(err){return {plans,pool,error:role.name+' · 趋势证据+ '+(err instanceof Error?err.message:String(err))};}
     }

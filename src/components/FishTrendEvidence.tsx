@@ -1,4 +1,6 @@
-import {useId} from 'react';
+import {useId, useMemo} from 'react';
+import {isStarEvidence, STAR_EVIDENCE_DEFS, STAR_VOLUME_ID} from '@/lib/fish/starEvidence';
+import {freezeCaptureDefinition} from '@/lib/fish/captureDefinition';
 import {CircleHelp, Plus} from 'lucide-react';
 import {Popover, PopoverTrigger} from './ui/popover';
 import {FishPopoverContent} from './FishPopoverContent';
@@ -11,6 +13,7 @@ import {sniffRoleName, type FishSniffRole, type FishTrendEvidence as Evidence} f
 const modes = [['or','并集'], ['and','交集'], ['at-least','满足任意 N 项']] as const;
 
 function initialPreference(id: string): FishPreference {
+  if (isStarEvidence(id)) return {statistic:'结果', threshold:id===STAR_VOLUME_ID?'1':'0', direction:'>', constraints:[]};
   if (id === 'state') return {statistic:'state', threshold:'', direction:'>', constraints:[]};
   return {...readFishPreference(id), constraints:[], lastSuggestion:undefined};
 }
@@ -36,9 +39,10 @@ function EvidenceGroup({role, name, defs, locked, full, onChange}: Omit<Props,'r
   };
   const replace = (next: FishCard[]) => change({mode, ...(mode==='at-least' ? {minimum} : {}), cards:next});
   const add = () => {
-    const featureId = defs.find(def=>def.id==='state')?.id ?? defs[0]?.id;
-    if (!featureId || full) return;
-    replace([...cards, {id:crypto.randomUUID(), featureId, enabled:true, pref:initialPreference(featureId)}]);
+    const def = defs.find(d=>d.id==='state') ?? defs.find(d=>!isStarEvidence(d.id)) ?? defs[0];
+    if (!def || full) return;
+    replace([...cards, {id:crypto.randomUUID(), featureId:def.id, enabled:true, pref:initialPreference(def.id),
+      ...(isStarEvidence(def.id)?{frozen:freezeCaptureDefinition(def)}:{})}]);
   };
   return <div role="group" aria-label={name+' 趋势证据'} className="divide-y divide-border/50">
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-muted/30 px-2 py-1.5 text-[11px]">
@@ -86,9 +90,10 @@ function EvidenceGroup({role, name, defs, locked, full, onChange}: Omit<Props,'r
   </div>;
 }
 
-export function FishTrendEvidence({roles,...props}: Props) {
+export function FishTrendEvidence({roles,defs,...props}: Props) {
+  const choices=useMemo(()=>[...STAR_EVIDENCE_DEFS,...defs.filter(d=>!isStarEvidence(d.id))],[defs]);
   const full = roles.reduce((n,r)=>n+(r.evidence?.cards.length ?? 0),0) >= FISH_MAX_ALGORITHMS;
   return <div className="min-w-0 divide-y divide-border/50 overflow-hidden rounded-lg border border-border/60">
-    {roles.map((role,i)=><EvidenceGroup key={role.id} role={role} name={role.name || sniffRoleName(i)} full={full} {...props}/>)}
+    {roles.map((role,i)=><EvidenceGroup key={role.id} role={role} name={role.name || sniffRoleName(i)} full={full} defs={choices} {...props}/>)}
   </div>;
 }

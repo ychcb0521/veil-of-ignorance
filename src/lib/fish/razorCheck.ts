@@ -7,7 +7,8 @@ import { captureSymbolAllowed } from './captureBlacklist';
 import { CandidateHistory } from './captureFlowCheck';
 import { FLOW_BARS,FLOW_STEP,flowPlan,captureFlowReadings } from './turingFlow';
 import { findFishDownwardWick,fishWickWindowBars } from './downwardWick';
-import { gateLabels,rejects } from './razorLimits';
+import { gateLabels,isStarGate,rejects } from './razorLimits';
+import { STAR_BARS, STAR_MINUTE, starReadings, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck } from './shared';
 
 export function routeCrowd(settings:{algorithm?:FishProgram['settings'];algorithms?:{algorithm:FishProgram['settings']}[]}) {
@@ -29,6 +30,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     // Count raw observations once per route, independently of the order of the vetoes.
     const counts=gates.map((g,i)=>g.kind==='crowd'?crowds[i]?.observe(source,hit,g.window,anchor,lookback):undefined);
     let flow:ReturnType<typeof captureFlowReadings>;
+    let star:ReturnType<typeof starReadings>|undefined;
     const five=Math.floor(anchor/FLOW_STEP)*FLOW_STEP;
     // Reuse the exact closed core window for turnover. Wick uses fixed 5m bars.
     const price=flowPlan();
@@ -43,7 +45,21 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     };
     for(const [i,g] of gates.entries()){
       if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-      if(g.kind==='blacklist'){
+      if(isStarGate(g)){
+        if(!star){
+          const cut=Math.floor(hit/STAR_MINUTE)*STAR_MINUTE;
+          const bars=window?.step===STAR_MINUTE&&window.cut===cut&&window.count>=STAR_BARS
+            ?(await window.bars).slice(-STAR_BARS)
+            :await load({...row,timeMs:hit},cut-STAR_BARS*STAR_MINUTE,cut,{
+              ...price,step:STAR_MINUTE,N:STAR_BARS,def:{...price.def,interval:'1m'},
+              usesTaker:false,compiled:{...price.compiled,usesAmounts:false},
+            },signal);
+          if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
+          star=starReadings(bars,cut);
+        }
+        const value=star[g.kind];
+        if(rejectsStar(g.limit,value))return gateLabels[g.kind]+' · '+value+'%';
+      } else if(g.kind==='blacklist'){
         if(!captureSymbolAllowed(source,g.bases))return '币种黑名单';
       } else if(g.kind==='crowd'){
         if(rejects(g.limit,counts[i]!))return '市场拥挤度 · 其他候选 '+counts[i]+' 币';

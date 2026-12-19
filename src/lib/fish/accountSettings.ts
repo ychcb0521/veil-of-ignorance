@@ -1,4 +1,6 @@
 import { requiredCount, triggerFields } from './triggerCount';
+import { isStarGateKind } from './razorLimits';
+import { isStarEvidence } from './starEvidence';
 import { validateContinuityGapHours } from './captureContinuity';
 import { evidenceRequired, normalizeSniffRoles, type FishSniffRole } from './sniffRoles';
 import type { FishCard } from '@/components/FishAlgorithmCard';
@@ -17,6 +19,7 @@ export const FISH_ACCOUNT_SETTINGS_KEY = 'fish-account-settings.v1';
 // and editing their existing profile without changing the active A45 settings.
 export const FISH_ACCOUNT_X3_KEY = 'fish-account-settings.v3';
 export const FISH_ACCOUNT_FULL_KEY = 'fish-account-settings.v4';
+export const FISH_ACCOUNT_STAR_KEY = 'fish-account-settings.v12';
 export const FISH_ACCOUNT_COUNT_KEY = 'fish-account-settings.v11';
 export const FISH_ACCOUNT_EVIDENCE_KEY = 'fish-account-settings.v10';
 export const FISH_ACCOUNT_CONTINUITY_KEY = 'fish-account-settings.v9';
@@ -25,8 +28,11 @@ export const FISH_ACCOUNT_RAZOR_KEY = 'fish-account-settings.v7';
 export const FISH_ACCOUNT_B8_KEY = 'fish-account-settings.v6';
 export const FISH_ACCOUNT_LEVEL_KEY = 'fish-account-settings.v5';
 // Highest priority first. Use the same generations for reads, subscriptions and cloud sync.
+export const protectedCaptureProfileKeys: readonly string[] = [
+  FISH_ACCOUNT_STAR_KEY, FISH_ACCOUNT_COUNT_KEY, FISH_ACCOUNT_EVIDENCE_KEY,
+];
 export const versionedCaptureProfileKeys: readonly string[] = [
-  FISH_ACCOUNT_COUNT_KEY, FISH_ACCOUNT_EVIDENCE_KEY, FISH_ACCOUNT_CONTINUITY_KEY, FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY,
+  ...protectedCaptureProfileKeys, FISH_ACCOUNT_CONTINUITY_KEY, FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY,
   FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY,
 ];
 export const captureNextKeys: Record<string,string> = {
@@ -66,6 +72,16 @@ export interface FishAccountSettings {
 export const hasCaptureEvidence = (roles?: readonly FishSniffRole[]) =>
   Array.isArray(roles) && roles.some(role => role?.evidence !== undefined);
 
+// 未启用的卡和未绑定的方案也会被保存，旧版不可改写其快照。
+const isStarCard = (card: FishCard) => isStarEvidence(card?.featureId);
+export function hasStarCapture(settings: Pick<FishAccountSettings, 'cards'|'roles'|'razors'>): boolean {
+  return !!(settings.cards?.some(isStarCard) ||
+    settings.roles?.some(role => role?.evidence?.cards?.some(isStarCard)) ||
+    settings.razors?.plans?.some(plan => plan?.gates?.some(gate => isStarGateKind(gate?.kind))));
+}
+
+const strictRoleKey = (key: string) => key.endsWith(FISH_ACCOUNT_EVIDENCE_KEY) || key.endsWith(FISH_ACCOUNT_STAR_KEY);
+
 /** 证据按角色绑定。损坏的关联不能降级成无证据的旧版捕捞。 */
 export function validateCaptureEvidence(profile: Pick<FishAccountSettings, 'cards'|'roles'|'roleJoin'>, evidenceProfile = false) {
   if (!hasCaptureEvidence(profile.roles)) {
@@ -101,8 +117,11 @@ export function captureCounts(profile:Pick<FishAccountSettings,'cards'|'roles'|'
 }
 export function captureProfileKey(prefix: string, profile: FishAccountSettings, key = FISH_ACCOUNT_SETTINGS_KEY) {
   const current = currentCaptureKey(prefix, key);
-  validateCaptureEvidence(profile, current === FISH_ACCOUNT_EVIDENCE_KEY);
-  if (captureCounts(profile).length || current===FISH_ACCOUNT_COUNT_KEY) return FISH_ACCOUNT_COUNT_KEY;
+  const star = current === FISH_ACCOUNT_STAR_KEY || hasStarCapture(profile);
+  validateCaptureEvidence(profile, star || strictRoleKey(current));
+  const hasCounts = captureCounts(profile).length > 0;
+  if (star) return FISH_ACCOUNT_STAR_KEY;
+  if (hasCounts || current===FISH_ACCOUNT_COUNT_KEY) return FISH_ACCOUNT_COUNT_KEY;
   if (hasCaptureEvidence(profile.roles) || current === FISH_ACCOUNT_EVIDENCE_KEY) return FISH_ACCOUNT_EVIDENCE_KEY;
   return profile.continuityGapHours !== undefined ? FISH_ACCOUNT_CONTINUITY_KEY : current;
 }
@@ -121,7 +140,7 @@ export function readFishAccountSettings(fullKey = getUserPrefix() + FISH_ACCOUNT
     const prefix=fullKey.slice(0,-FISH_ACCOUNT_SETTINGS_KEY.length);
     fullKey=prefix+currentCaptureKey(prefix,FISH_ACCOUNT_SETTINGS_KEY);
   }
-  return parseFishAccountSettings(readPersistedStateRaw(fullKey), fullKey.endsWith(FISH_ACCOUNT_EVIDENCE_KEY));
+  return parseFishAccountSettings(readPersistedStateRaw(fullKey), strictRoleKey(fullKey));
 }
 
 function parseFishAccountSettings(raw: string | null, evidenceProfile = false): FishAccountSettings | null {
@@ -152,20 +171,20 @@ export function readSubmittedFishAlgorithms(prefix: string): Pick<FishAccountSet
 /** 本标签页里尚未得到账号确认的完整捕捞设置（用于后台自动重试保存）。 */
 export function readSubmittedFishAccountProfile(prefix: string): FishAccountSettings | null {
   try {
-    // 旧页面未确认的提交不能在恢复时覆盖已有的证据设置。
-    const counted=sessionStorage.getItem(prefix+FISH_ACCOUNT_COUNT_KEY);
-    if(counted!==null)return parseFishAccountSettings(counted);
-    if(currentCaptureKey(prefix,FISH_ACCOUNT_SETTINGS_KEY)===FISH_ACCOUNT_COUNT_KEY)return null;
-    const pending = sessionStorage.getItem(prefix + FISH_ACCOUNT_EVIDENCE_KEY);
-    if (pending !== null) return parseFishAccountSettings(pending, true);
-    if (currentCaptureKey(prefix, FISH_ACCOUNT_SETTINGS_KEY) === FISH_ACCOUNT_EVIDENCE_KEY) return null;
+    // 已有高版本设置时，旧页面未确认的草稿不能覆盖它。
+    const current = currentCaptureKey(prefix, FISH_ACCOUNT_SETTINGS_KEY);
+    for (const key of protectedCaptureProfileKeys) {
+      const pending = sessionStorage.getItem(prefix + key);
+      if (pending !== null) return parseFishAccountSettings(pending, strictRoleKey(key));
+      if (current === key) return null;
+    }
     return parseFishAccountSettings(sessionStorage.getItem(prefix + FISH_ACCOUNT_SETTINGS_KEY));
   } catch { return null; }
 }
 
 export function rememberFishAlgorithmSubmission(prefix: string, settings: FishAccountSettings) {
   const active=captureProfileKey(prefix,settings);
-  const key=prefix+([FISH_ACCOUNT_COUNT_KEY,FISH_ACCOUNT_EVIDENCE_KEY].includes(active)?active:FISH_ACCOUNT_SETTINGS_KEY);
+  const key = prefix + (protectedCaptureProfileKeys.includes(active) ? active : FISH_ACCOUNT_SETTINGS_KEY);
   const raw = JSON.stringify(settings);
   try { sessionStorage.setItem(key, raw); } catch { /* The account write still proceeds. */ }
   return () => {

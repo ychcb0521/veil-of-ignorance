@@ -1,5 +1,5 @@
 import { isDbl5CaptureLine } from './dbl5Capture';
-import {captureCounts} from './accountSettings';
+import { STAR_EVIDENCE_DEFS } from './starEvidence';
 import { normalizeSniffRoles, type FishSniffRole } from './sniffRoles';
 import { LEGACY_CONTINUITY_GAP_HOURS, validateContinuityGapHours } from './captureContinuity';
 import { B8_ID } from './b8Capture';
@@ -9,7 +9,7 @@ import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { validFishInterval, type FishAutoSchedule } from './autoScan';
-import { FISH_CAPTURE_TEMPLATES_KEY, hasCaptureEvidence, validateCaptureEvidence } from './accountSettings';
+import { captureCounts, FISH_CAPTURE_TEMPLATES_KEY, hasCaptureEvidence, hasStarCapture, validateCaptureEvidence } from './accountSettings';
 import { captureCardDefinition, freezeCaptureDefinition } from './captureDefinition';
 import { validateFishDownwardWick, type FishDownwardWick } from './downwardWick';
 import { AUDITED_EXCHANGES } from './exchanges';
@@ -50,10 +50,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (hasStarCapture(settings)) return 18;
   if(settings.cards?.some(card=>isDbl5CaptureLine(card?.featureId)) ||
     settings.roles?.some(role=>role?.evidence?.cards?.some(card=>isDbl5CaptureLine(card?.featureId))))return 17;
   if(settings.countFingerprint!==undefined||captureCounts(settings).length)return 16;
@@ -158,7 +159,9 @@ export function freezeFishCaptureTemplate(settings: FishCaptureTemplateSettings,
   if (draft.roleFingerprint !== undefined && hasCaptureEvidence(draft.roles) && roleFingerprint(draft) !== draft.roleFingerprint)
     throw Error('嗅探角色设置或指纹不匹配');
   const freezeCard = (card: FishCard, label: string): FishCard => {
-    const definition = captureCardDefinition(card, defs.find(def => def.id === card.featureId));
+    // 星标证据的定义只存在于证据菜单。已冻结的卡始终优先核验其原始快照。
+    const current = STAR_EVIDENCE_DEFS.find(def => def.id === card.featureId) ?? defs.find(def => def.id === card.featureId);
+    const definition = captureCardDefinition(card, current);
     if (!definition) throw Error(`${label} 的原公式找不到，无法保存模板`);
     return {
       ...card, frozen: card.frozen ?? freezeCaptureDefinition(definition),

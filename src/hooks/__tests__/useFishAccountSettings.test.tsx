@@ -27,6 +27,7 @@ import { __resetSimStateSyncForTests, hydrateSimState } from '@/lib/simStateSync
 import {a45CaptureFlow} from '@/lib/fish/captureFlowSettings';
 import {readFishAccountSettings, readSubmittedFishAccountProfile, rememberFishAlgorithmSubmission, captureNextKeys, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_ACCOUNT_SETTINGS_KEY, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { loadFishCardsForScan, readFishCards, readFishCombination } from '@/lib/fish/cards';
+import { makeRazors } from '@/lib/fish/captureRazors';
 import { readFishLookback, resolveFishCaptureLookback } from '@/lib/fish/lookback';
 import { resetFishAuto } from '@/lib/fish/autoScan';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick } from '@/lib/fish/downwardWick';
@@ -742,4 +743,51 @@ it('趋势证据+ 重试仅保留当前提交，旧页面未确认的草稿不�
     expect(readSubmittedFishAccountProfile(prefix)).toBeNull();
     expect(readFishAccountSettings()).toEqual(edited);
   } finally {clearOld();clearFirst();clearLatest();}
+});
+
+it('星标证据和剃刀用独立 v12，停用卡也保护，恢复时不受旧版草稿、回写或切换模板影响',async()=>{
+  const owner='stars-owner',v11='fish-account-settings.v11',v12='fish-account-settings.v12';
+  login(owner);
+  const older=structuredClone(evidenceProfile);
+  older.cards[0].pref.count='2';
+  await persistFishAccountPreference(owner,FISH_ACCOUNT_SETTINGS_KEY,older);
+  expect(cloud.rows.get(owner+v11)?.value).toEqual(older);
+  const next=structuredClone(older);
+  next.roles![0].evidence!.cards.push({id:'ratio',enabled:false,featureId:'star-volume-1h-1m-v1',
+    pref:{threshold:'1',direction:'>',statistic:'结果',constraints:[]}});
+  const prefix=getUserPrefix(), stale=rememberFishAlgorithmSubmission(prefix,older);
+  const clear=rememberFishAlgorithmSubmission(prefix,next);
+  try {
+    expect(sessionStorage.getItem(prefix+v12)).toBe(JSON.stringify(next));
+    expect(readSubmittedFishAccountProfile(prefix)).toEqual(next);
+    const view=renderHook(()=>useFishAccountSettings());
+    await act(async()=>view.result.current.save(next));
+    expect(cloud.rows.get(owner+v12)?.value).toEqual(next);
+    expect(cloud.rows.get(owner+v11)?.value).toEqual(older);
+    clear();
+    expect(readSubmittedFishAccountProfile(prefix)).toBeNull();
+    await act(async()=>persistFishAccountPreference(owner,v11,{...older,lookbackHours:6}));
+    expect(view.result.current.settings).toEqual(next);
+    view.unmount();
+    localStorage.clear();__resetSimStateSyncForTests();login(owner);
+    expect(await loadFishAccountPreferences(owner)).toBe(true);
+    expect(readFishAccountSettings()).toEqual(next);
+    await persistFishAccountPreference(owner,FISH_ACCOUNT_SETTINGS_KEY,evidenceProfile);
+    expect(cloud.rows.get(owner+v12)?.value).toEqual(evidenceProfile);
+    expect(readFishAccountSettings()).toEqual(evidenceProfile);
+    login('B');
+    expect(readFishAccountSettings()).toBeNull();
+  } finally {clear();stale();}
+});
+it('仅含星标剃刀时也保护 v12，不允许角色关联损坏后忽略剃刀',async()=>{
+  const star:FishAccountSettings={...value,cards:[{...value.cards[0],role:'a'}],
+    roles:[{id:'a',name:'A',combination:'and',razorId:'r'}],razors:makeRazors([{
+      id:'r',name:'R',rules:[],gates:[{kind:'day-mdd-1m-v1',enabled:true,limit:{mode:'>',lower:12}}]
+    }],{})};
+  await persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,star);
+  expect(cloud.rows.get('Afish-account-settings.v12')?.value).toEqual(star);
+  expect(readFishAccountSettings()).toEqual(star);
+  const broken={...star,roles:undefined};
+  await expect(persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,broken)).rejects.toThrow();
+  expect(readFishAccountSettings()).toEqual(star);
 });

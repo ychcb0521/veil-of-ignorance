@@ -1,4 +1,5 @@
 import { isDbl5CaptureLine } from '@/lib/fish/dbl5Capture';
+import { isStarEvidence } from '@/lib/fish/starEvidence';
 import { TriggerCountField } from './TriggerCountField';
 import { FishDetailsToggle } from './FishDetailsToggle';
 import { B8_ID } from '@/lib/fish/b8Capture';
@@ -76,7 +77,8 @@ function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] 
 
 export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,index,onChange,onDelete,canDelete=true,suggestion=null,computing='',queued=false,librarySize=0,footer,onRecalculate,recalculateDisabled=false,recalculating=false,initialPreference=readFishPreference}:{card:FishCard;binding?:ReactNode;order?:ReactNode;evidenceLabel?:string;defs:DeepDigFeatureDef[];locked:boolean;index:number;onChange:(card:FishCard)=>void;onDelete:()=>void;canDelete?:boolean;suggestion?:FishSuggestion|null;computing?:string;queued?:boolean;librarySize?:number;footer?:ReactNode;onRecalculate?:()=>void;recalculateDisabled?:boolean;recalculating?:boolean;initialPreference?:(featureId:string)=>FishPreference}) {
  const [expanded,setExpanded]=useState(false);
- const details=!!binding || !!evidenceLabel;
+ const fixedEvidence=!!evidenceLabel && isStarEvidence(card.featureId);
+ const details=!!binding || (!!evidenceLabel && !fixedEvidence);
  const collapsed=details && !expanded;
  const cardLabel=evidenceLabel ?? `算法 ${index}`;
  const lineEvent=isDbl5CaptureLine(card.featureId);
@@ -98,6 +100,11 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  const selectAlgorithm = (value: string) => {
    const option = options.find(choice => choice.value === value);
    if (!option || option.reason) return;
+   if(evidenceLabel && isStarEvidence(option.def.id)){
+     // 专属证据不在主算法目录，随证据卡保存原版公式，供手动、定时及模板恢复。
+     onChange({...card,featureId:option.def.id,pref:initialPreference(option.def.id),frozen:freezeCaptureDefinition(option.def)});
+     return;
+   }
    if(isDbl5CaptureLine(option.def.id)){
      onChange({...card,featureId:option.def.id,frozen:undefined,pref:{statistic:'结果',direction:'>',threshold:'0',constraints:[],...(p.count?{count:p.count}:{})}});
      return;
@@ -116,7 +123,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  const stateHold=!evidenceLabel && fishStateHold(card.featureId,p.statistic,p.direction);
  const footerHasContent=isValidElement<{children?:ReactNode}>(footer)&&footer.type===Fragment?Children.toArray(footer.props.children).length>0:!!footer;
  const hasReference=!lineEvent&&(recorded||footerHasContent||suggestion||computing||(queued&&card.enabled&&librarySize>0)||(onRecalculate&&!recalculateDisabled));
- const selectedName=def?fishSourceLabel({featureId:def.id,featureShort:def.short,statistic:p.statistic??'结果',definitionKey:JSON.stringify([def.formula])}):undefined;
+ const selectedName=fixedEvidence?def?.name:def?fishSourceLabel({featureId:def.id,featureShort:def.short,statistic:p.statistic??'结果',definitionKey:JSON.stringify([def.formula])}):undefined;
  const dim=`transition-opacity ${card.enabled?'':'opacity-40'}`;
  const lineOptions=options.filter(option=>isDbl5CaptureLine(option.def.id));
  const adxOptions = options.filter(option => isAdx(option.def));
@@ -132,10 +139,10 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  <fieldset disabled={locked} className={`relative min-w-0 py-1 pl-2 ${details?'pr-16':'pr-8'} text-[11px] transition-colors hover:bg-muted/20`} aria-label={cardLabel}>
  <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
  <label className="flex w-8 shrink-0 items-center gap-1.5 pl-0.5" title={cardLabel}><FishCheck aria-label={`启用${cardLabel}`} checked={card.enabled} onChange={e=>onChange({...card,enabled:e.target.checked})}/><span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">{index}</span></label>
- <span className={`relative ${lineEvent?'w-40':'w-24'} shrink-0 ${dim}`}>
-   <select aria-label={label('特征值')} title={def?.name} className={`${cls} font-medium`} value={card.frozen ? 'frozen' : selectedOption?.value ?? card.featureId} onChange={e => selectAlgorithm(e.target.value)}>
+ <span className={`relative ${lineEvent?'w-40':fixedEvidence?'w-32':'w-24'} shrink-0 ${dim}`}>
+   <select aria-label={label('特征值')} title={def?.name} className={`${cls} font-medium`} value={card.frozen && !fixedEvidence ? 'frozen' : selectedOption?.value ?? card.featureId} onChange={e => selectAlgorithm(e.target.value)}>
      {!card.frozen && !currentDef && <option disabled value={card.featureId} data-feature-id={card.featureId}>{card.featureId} · 等待算法定义</option>}
-     {card.frozen && <option value="frozen" data-feature-id={card.featureId} label={`${selectedName ?? card.featureId} · 模板`}>{selectedName ?? card.featureId} · 模板公式</option>}
+     {card.frozen && !fixedEvidence && <option value="frozen" data-feature-id={card.featureId} label={`${selectedName ?? card.featureId} · 模板`}>{selectedName ?? card.featureId} · 模板公式</option>}
      {def && isBtcFreeOption(def) && <option hidden disabled value={def.id} label={selectedName} data-feature-id={def.id}>{selectedName}</option>}
      {adxOptions.length > 0 && <optgroup label="核心算法 · ADX">{adxOptions.map(renderOption)}</optgroup>}
      {lineOptions.length>0&&<optgroup label="DBL-5 · 出现信号">{lineOptions.map(renderOption)}</optgroup>}
@@ -143,7 +150,9 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
    </select>{chevron}
  </span>
  {lineEvent?<span className="inline-flex h-7 items-center rounded-md bg-muted/50 px-2 text-xs text-foreground">5m 收盘 · 新线出现</span>:<>
+ {fixedEvidence?<span className="text-muted-foreground">1m 收盘 · {unit}</span>:
  <span className={`relative w-32 shrink-0 ${dim}`}><select aria-label={label('统计量')} title={stats.find(s=>s.name===(p.statistic??'结果'))?.label} className={cls} value={p.statistic??'结果'} onChange={e=>{const next=withFishDefaultThreshold(card.featureId,{...p,statistic:e.target.value,threshold:'',lastSuggestion:undefined});update({statistic:next.statistic,threshold:next.threshold,lastSuggestion:undefined,time:undefined});}}>{!menuStats.some(s=>s.name===(p.statistic??'结果'))&&<option hidden disabled value={p.statistic??'结果'}>已保存指标：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</option>}{menuStats.map(s=><option key={s.name} value={s.name}>{s.label}</option>)}</select>{chevron}</span>
+ }
  <FishThresholdFields direction={p.direction} value={p.threshold} label={label} unit={unit} onChange={(direction,threshold)=>{
    const fill=direction!==p.direction&&!fishRangeFields(p.threshold)&&!fishRangeFields(threshold)&&suggestion?suggestedFishThreshold(suggestion,direction):null;
    if(fill!==null&&p.lastSuggestion!==undefined&&mayFillFishThreshold(p.threshold,p.lastSuggestion))update({direction,threshold:String(fill),lastSuggestion:String(fill)});
@@ -169,7 +178,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  {binding && <span hidden={collapsed} className={expanded?'contents':undefined}>{binding}</span>}
  </div>
  <div hidden={collapsed} className={collapsed?undefined:'contents'}>
- {!lineEvent&&<FishMetricTimeFields label={evidenceLabel ?? (index===1?'捕捞算法':cardLabel)} metric={p.statistic??'结果'} definition={def}
+ {!lineEvent&&!fixedEvidence&&<FishMetricTimeFields label={evidenceLabel ?? (index===1?'捕捞算法':cardLabel)} metric={p.statistic??'结果'} definition={def}
    time={p.time} onChange={time=>update({time,lastSuggestion:undefined})} disabled={locked} className="fish-algorithm-time mt-1 pl-8"/>}
  </div>
  {verifiedDef?.id === B8_ID && <details className="ml-8 mt-1 max-w-prose text-[11px] leading-relaxed">

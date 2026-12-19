@@ -103,6 +103,7 @@ function checkedCandidate(r:FishMemberResult,rows:MemberRows,plans:readonly Fish
     if(evidence.passed+evidence.items.filter(i=>i.error).length>=spec.required)return {outcome:'readings',trendEvidence:evidence};
     return {outcome:'blocked',exclusion:role.name+' · 趋势证据+ 达标 '+evidence.passed+' 项，需 '+spec.required+' 项',trendEvidence:evidence};
   }
+  if(!spec.algorithms.length)return r;
   return {...r,trendEvidence:evidence,signal:{...r.signal,fish:{...r.signal.fish!,trendEvidence:evidence}}};
 }
 export function effectiveRoleSet(plans:readonly FishProgram[],mode:FishCombination):FishRoleSet|undefined{
