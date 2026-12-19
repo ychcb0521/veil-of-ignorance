@@ -4,7 +4,8 @@
  * 同时按图上的时间段、周期去取一次；取到后版本号 +1、通知图表重算（CandlestickChart 订阅）。
  * 同一时间段只取一次；回放往后推时多取一截（往后 500 根，不超过现在），不必每推一根就取一次。
  */
-import { fetchResearchKlines, intervalMs as intervalMsOf, RESEARCH_INTERVALS, type ResearchInterval } from '@/lib/deepRsa/marketData';
+import { chartHistoryInterval } from './chartHistoryInterval';
+import { fetchResearchKlines } from '@/lib/deepRsa/marketData';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import { isTuringCupSymbol, turingCupSymbol } from '@/lib/turingCupSymbol';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
@@ -50,7 +51,7 @@ const isCovered = (key: SeriesKey, from: number, to: number) => (covered.get(key
 /** 图上这段时间（[from, to)，这个周期）的 BTC 还没取过就去取；不支持的周期、取过失败的段不再取。 */
 export function requestBtcReference(from: number, to: number, intervalMs: number, fetchFn?: Parameters<typeof fetchResearchKlines>[3], chartSymbol = ''): void {
   const series = seriesKey(intervalMs, chartSymbol);
-  const interval = RESEARCH_INTERVALS.find(i => intervalMsOf(i) === intervalMs) as ResearchInterval | undefined;
+  const interval = chartHistoryInterval(intervalMs);
   if (!interval || !(to > from) || isCovered(series, from, to)) return;
   // 往后多取 500 根（回放往后推时不用每根都取），但不超过现在
   const end = Math.min(to + 500 * intervalMs, Math.ceil(Date.now() / intervalMs) * intervalMs + intervalMs);

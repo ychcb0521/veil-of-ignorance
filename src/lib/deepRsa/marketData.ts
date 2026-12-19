@@ -91,11 +91,13 @@ export function intervalMs(interval: ResearchInterval): number {
 export async function fetchResearchKlines(
   symbol: string, fromMs: number, toMs: number, fetchFn: FetchFn = fetch as unknown as FetchFn, signal?: AbortSignal,
   /** Deep dig 可选别的周期；默认 5m（Deep RSA 各步与 24h 客观结果都用 5m）。 */
-  interval: ResearchInterval = '5m',
+  interval: ResearchInterval | '8h' | '3d' | '1w' | '1M' = '5m',
   strictAmounts = false,
 ): Promise<ResearchBar[]> {
-  const barMs = intervalMs(interval);
-  const from = Math.floor(fromMs / barMs) * barMs;
+  // Additional chart intervals do not expand the research/strategy interval menu.
+  const barMs = interval === '1w' ? 604800000 : interval === '1M' ? 28*86400000
+    : interval === '8h' ? 28800000 : interval === '3d' ? 259200000 : intervalMs(interval);
+  const from = interval === '1w' || interval === '1M' ? fromMs : Math.floor(fromMs / barMs) * barMs;
   const offline = isTuringCupSymbol(symbol);
   const key = `${symbol}|${interval}|${from}|${toMs}${strictAmounts?'|strict':''}`;
   const hit = offline ? undefined : klineCache.get(key);

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { intervalToMs, type KlineData } from './useBinanceData';
+import { chartAmountFields, type KlineData } from './useBinanceData';
 import { useReplayKlines } from './useReplayKlines';
-import { CAMPAIGN_CHART_INTERVALS } from '@/lib/campaignChartContentSpan';
+import { chartHistoryInterval, historyStart, usesCampaignReader } from '@/lib/chartHistoryInterval';
 import { readPersistedStateRaw, subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { normalizeReplayKlines } from '@/lib/replayKlineWindow';
@@ -38,20 +38,28 @@ function indicatorBars(settings: IndicatorConfig[], step: number) {
 }
 
 // Keep the seed outside the chart timeline, including after loading older candles.
-export function useAdxHistory(symbol: string, before: number, step: number,
+export function useTechnicalHistory(symbol: string, before: number, step: number,
   settings: IndicatorConfig[], source?: AccelerationMarketSource) {
-  const count = Math.min(12000, indicatorBars(settings.filter(isChartAdx), step));
-  const interval = count && symbol ? CAMPAIGN_CHART_INTERVALS.find(i=>intervalToMs(i)===step) : undefined;
-  const from = Math.max(0, before-count*step);
+  const count = useMemo(()=>Math.min(12000,settings.reduce((max,item)=>{
+    if (isChartAdx(item)) return Math.max(max,indicatorBars([item],step));
+    const period = Number.isFinite(item.period) && item.period > 0 ? item.period : 14;
+    // DSP and CBA-2 express their decay in 5m-based hours. CBI also uses
+    // a 24h baseline. Standard rolling indicators express periods in bars.
+    const unit = ['DSP','CBA-2'].includes(item.type) ? 12 : 1;
+    return Math.max(max, item.type==='CBI' ? 576 : 128, Math.ceil(24*period*unit));
+  },0)),[settings,step]);
+  const interval = count && symbol ? chartHistoryInterval(step) : undefined;
+  const from = historyStart(before,count,step);
   const need = !!interval && from < before;
-  const prefix = useReplayKlines(need ? symbol : '', from, before-1, interval, source);
+  const prefix = useReplayKlines(need ? symbol : '', from, usesCampaignReader(source) ? before : before-1, interval, source);
   const history = useMemo(()=>{
     if (!need || prefix.loading || prefix.error) return null;
     const bars = normalizeReplayKlines(prefix.klines.filter(b=>b.time>=from && b.time<before))
-      .map(({time,open,high,low,close})=>({timestamp:time,open,high,low,close}));
+      .map(b=>({timestamp:b.time,open:b.open,high:b.high,low:b.low,close:b.close,
+        volume:b.volume,...chartAmountFields(b)}));
     return {symbol, step, bars};
   },[need,prefix.loading,prefix.error,prefix.klines,from,before,symbol,step]);
-  return {history, error:need && prefix.error, retry:prefix.reload};
+  return {history, loading:need && prefix.loading, error:need && prefix.error, retry:prefix.reload};
 }
 
 export function useReplayIndicatorHistory(
@@ -62,16 +70,16 @@ export function useReplayIndicatorHistory(
   const subscribe = useCallback((refresh:()=>void)=>subscribePersistedStateHydration(key, refresh),[key]);
   const read = useCallback(()=>readPersistedStateRaw(key),[key]);
   const raw = useSyncExternalStore(subscribe, read);
-  const interval = CAMPAIGN_CHART_INTERVALS.find(i=>intervalToMs(i)===step);
+  const interval = chartHistoryInterval(step);
   const requested = useMemo(()=>symbol && interval && active.length ? replayIndicatorBars(raw,step) : 0,
     [raw,step,symbol,interval,active.length]);
   // Bound corrupted or extreme preferences to eight additional public pages.
   const count = Math.min(requested,12000);
   const index = useMemo(()=>count ? full.indexOf(active[0]) : 0,[count,full,active]);
   const before = full[0]?.time ?? 0;
-  const from = Math.max(0,before-Math.max(0,count-index)*step);
+  const from = historyStart(before,Math.max(0,count-index),step);
   const need = index >= 0 && from < before;
-  const prefix = useReplayKlines(need ? symbol : '',from,before-1,interval,source);
+  const prefix = useReplayKlines(need ? symbol : '',from,usesCampaignReader(source) ? before : before-1,interval,source);
   const loading = need && prefix.loading;
   const error = need ? prefix.error : null;
   const data = useMemo(()=>{

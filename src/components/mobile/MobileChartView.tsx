@@ -29,6 +29,7 @@ interface Props {
   onSetSpeed: (s: number) => void;
   // Chart
   visibleData: KlineData[];
+  displayTimestampTransform?: ((ts:number)=>number) | null;
   onLoadOlder: () => void;
   loadingOlder: boolean;
   // Account
@@ -211,6 +212,8 @@ export function MobileChartView(props: Props) {
         ) : (
           <CandlestickChart
             data={props.visibleData}
+            displayTimestampTransform={props.displayTimestampTransform}
+            rawSymbol={props.symbol}
             symbol={`${baseCoin}/${quoteUnitLabel}`}
             onLoadOlder={props.onLoadOlder}
             loadingOlder={props.loadingOlder}

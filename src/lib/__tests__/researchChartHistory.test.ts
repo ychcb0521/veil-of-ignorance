@@ -3,6 +3,8 @@ import { CUSTOM_RESEARCH_INDICATORS, researchChartSeries } from '@/lib/researchI
 import { resetResearchHistory, subscribeResearchHistory, chartPrehistory } from '@/lib/researchChartHistory';
 import { ingestBtcBars, resetBtcReference } from '@/lib/btcReference';
 import { fetchResearchKlines } from '@/lib/deepRsa/marketData';
+const readVenue = vi.hoisted(()=>vi.fn());
+vi.mock('@/hooks/useFish',()=>({readPageInstantCampaignCandles:readVenue}));
 vi.mock('@/lib/deepRsa/marketData', async importOriginal => ({ ...await importOriginal<object>(), fetchResearchKlines: vi.fn() }));
 const step = 300_000;
 const full = Array.from({ length: 9000 }, (_, i) => {
@@ -19,6 +21,25 @@ beforeEach(() => {
   })));
 });
 describe('自制指标隐藏历史预热', () => {
+  it('isolates matching symbol and time on different venues and includes the last closed bar', async()=>{
+    const source = {exchange:'okx',symbol:'STARUSDT'};
+    const data = [{...full[500],researchSymbol:source.symbol,researchMarketSource:source}];
+    const end = data[0].timestamp;
+    readVenue.mockResolvedValue([{...full[499],openTime:end-step}]);
+    chartPrehistory(data,1,step);
+    await vi.waitFor(()=>expect(chartPrehistory(data,1,step)[0]?.timestamp).toBe(end-step));
+    expect(readVenue).toHaveBeenCalledWith(source,'5m',end-step,end,expect.any(AbortSignal));
+    expect(fetchResearchKlines).not.toHaveBeenCalled();
+    expect(chartPrehistory([{...full[500],researchSymbol:source.symbol}],1,step)).toEqual([]);
+  });
+  it.each([8,72,168])('fetches hidden research history on %ih charts', async hours => {
+    const interval = hours*3600000, end=Date.UTC(2025,0,1);
+    const data = [{...full[0],timestamp:end,researchSymbol:'AAAUSDT'}];
+    chartPrehistory(data, 10, interval);
+    await Promise.resolve();
+    expect(fetchResearchKlines).toHaveBeenCalledWith('AAAUSDT',end-interval*10,end,undefined,undefined,
+      hours===8?'8h':hours===72?'3d':'1w',false);
+  });
   it('namespaced history slices keep identity across redraws and change only after a real history update',async()=>{
     const data=full.slice(-10).map(b=>({...b,researchSymbol:'AUSDT'}));
     chartPrehistory(data,100,step,'mbi2');await vi.waitFor(()=>expect(chartPrehistory(data,100,step,'mbi2')).toHaveLength(100));
@@ -27,17 +48,29 @@ describe('自制指标隐藏历史预热', () => {
     const second=chartPrehistory(data,100,step,'mbi2');expect(second).not.toBe(first);expect(second).toEqual(first);expect(chartPrehistory(data,100,step,'mbi2')).toBe(second);
   });
   it.each(CUSTOM_RESEARCH_INDICATORS)('$id 左边第一根原值和两种均值与完整历史计算一致', async item => {
-    const visible = full.slice(-240).map(b => ({ ...b, researchSymbol: 'TESTUSDT' }));
+    const hourly = item.id.startsWith('DBL5_1H') || item.id === 'CDA_1H';
+    const bars = full.map((b,i)=>({...b, timestamp:hourly ? Date.UTC(2020,0,1)+i*3600000 : b.timestamp,
+      PRS6H_tick_size:.001, ATI6H_tick_size:.001, researchSymbol:'TESTUSDT'}));
+    if (hourly) vi.mocked(fetchResearchKlines).mockImplementation(async (_,from,to)=>bars
+      .filter(b=>b.timestamp>=from && b.timestamp<to).map(b=>({...b,openTime:b.timestamp,
+        quoteVolume:b.turnover,takerBuyQuoteVolume:b.takerBuyTurnover,takerBuyVolume:null,refClose:null})));
+    const visible = bars.slice(-240);
     const period = item.id === 'BSS' || item.id === 'DSS' ? 12 : item.period;
     const changed = vi.fn(), stop = subscribeResearchHistory(changed);
     researchChartSeries(visible, item, period);
     await vi.waitFor(() => expect(changed).toHaveBeenCalled()); stop();
     const actual = researchChartSeries(visible, item, period);
-    const expected = researchChartSeries(full, item, period, { fetchReference: false });
+    const expected = researchChartSeries(bars, item, period, { fetchReference: false });
     for (const key of ['core', 'avg', 'avg2'] as const) {
       expect(actual[key]).toHaveLength(240);
-      expect(actual[key][0]).not.toBeNull();
-      for (let i = 0; i < 240; i++) expect(actual[key][i]).toBeCloseTo(expected[key][full.length - 240 + i]!, 6);
+      // Signal-only panes have no averages and can legitimately be inactive.
+      const rawOnly = 'rawOnly' in item && item.rawOnly;
+      if (!rawOnly) expect(actual[key][0]).not.toBeNull();
+      for (let i = 0; i < 240; i++) {
+        const value = expected[key][bars.length - 240 + i];
+        if (rawOnly && value == null) expect(actual[key][i]).toBeNull();
+        else expect(actual[key][i]).toBeCloseTo(value!, 6);
+      }
     }
     expect(visible).toHaveLength(240);
   });

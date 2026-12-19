@@ -2332,6 +2332,7 @@ const Index = () => {
         onStop={handleStop}
         onSetSpeed={handleSetSpeed}
         visibleData={displayData}
+        displayTimestampTransform={reverseAxisTransform}
         onLoadOlder={loadOlder}
         loadingOlder={loadingOlder}
         currentPrice={displayCurrentPrice}

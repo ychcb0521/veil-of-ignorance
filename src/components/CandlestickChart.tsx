@@ -43,7 +43,9 @@ import { registerCustomIndicators, CUSTOM_INDICATOR_MAP, INDICATOR_COMPANIONS, v
 import { researchIndicatorForKc, migrateResearchIndicators, invalidateResearchChartData, inheritForwardResearchChartData } from "@/lib/researchIndicators";
 import { configureResearchPaneAxis } from "@/lib/researchIndicatorAxes";
 import { fitCandleAxisToPrice } from "@/lib/candleAxisFit";
-import { isChartAdx, useAdxHistory } from '@/hooks/useReplayIndicatorHistory';
+import { usesCampaignReader } from '@/lib/chartHistoryInterval';
+import { applyTechnicalHistory } from '@/lib/technicalHistory';
+import { isChartAdx, useTechnicalHistory } from '@/hooks/useReplayIndicatorHistory';
 import { subscribeResearchHistory } from "@/lib/researchChartHistory";
 import { subscribeBtcReference } from "@/lib/btcReference";
 import { cacheChartDateFormatter } from "@/lib/chartDateCache";
@@ -607,8 +609,13 @@ function CandlestickChartComponent({
   const featureDefinitions = useFeatureDefinitions();
   const mbi2ChartMinutes=mbi2MinutesOf(data.slice(-65).map(b=>b.time));
   const indicators = useMemo(() => syncMbi2ChartHours(syncResearchIndicatorConfigs(migrateResearchIndicators(savedIndicators), featureDefinitions),featureDefinitions,mbi2ChartMinutes), [savedIndicators, featureDefinitions,mbi2ChartMinutes]);
-  const adxHistory = useAdxHistory(displayTimestampTransform || data.length < 2 ? '' : rawSymbol ?? symbol,
-    data[0]?.time ?? 0, mbi2ChartMinutes*60000, indicators, accelerationSource);
+  const technicalIndicators = useMemo(() => {
+    const independent = new Set(accountResearchIndicators(featureDefinitions).map(item=>item.id));
+    independent.add(CLEAN_ACCELERATION_1116_ID);
+    return indicators.filter(item=>item.enabled && !independent.has(item.type));
+  }, [indicators, featureDefinitions]);
+  const technicalHistory = useTechnicalHistory(displayTimestampTransform || data.length < 2 ? '' : rawSymbol ?? symbol,
+    data[0]?.time ?? 0, mbi2ChartMinutes*60000, technicalIndicators, accelerationSource);
   const fiveMinuteAcceleration = mbi2ChartMinutes===5 && !displayTimestampTransform
     && indicators.some(item=>item.type===CLEAN_ACCELERATION_1116_ID && item.enabled);
   const lastSampleCandle = data.at(-1);
@@ -1279,7 +1286,8 @@ function CandlestickChartComponent({
 
     const dblTimeline=!displayTimestampTransform?dbl5TimelineRef.current.update(data,`${rawSymbol??symbol}|${mbi2ChartMinutes}`,Date.now(),mbi2ChartMinutes===60?3_600_000:300_000):null;
     const explicitStart=data.find(d=>d.DBL5_initialization_start!==undefined)?.DBL5_initialization_start;
-    const klineData = data.map(d => ({ ...toKLineData(d), ...(!displayTimestampTransform ? { researchSymbol: rawSymbol ?? symbol,DBL5_initialization_start:explicitStart??dblTimeline?.initializationStart,DBL5_data_version:d.DBL5_data_version??dblTimeline?.dataVersion } : {}) }));
+    const venue = usesCampaignReader(accelerationSource) ? {researchMarketSource:accelerationSource} : {};
+    const klineData = data.map(d => ({ ...toKLineData(d), ...(!displayTimestampTransform ? { researchSymbol: rawSymbol ?? symbol,...venue,DBL5_initialization_start:explicitStart??dblTimeline?.initializationStart,DBL5_data_version:d.DBL5_data_version??dblTimeline?.dataVersion } : {}) }));
 
     const currentOldest = data[0].time;
     const lastCandle = klineData[klineData.length - 1];
@@ -1969,7 +1977,7 @@ function CandlestickChartComponent({
   }, [analysisAnnotations, data, pricePrecision, analysisDataReadyRevision, theme, propTimeAxisSignature]);
 
   useEffect(() => {
-    if (!analysisMode || !onAnalysisRenderReady || !analysisDataReadyRevision || !data.length) return;
+    if (!analysisMode || !onAnalysisRenderReady || technicalHistory.loading || !analysisDataReadyRevision || !data.length) return;
     let secondFrame = 0;
     const firstFrame = window.requestAnimationFrame(() => {
       secondFrame = window.requestAnimationFrame(() => {
@@ -1985,7 +1993,7 @@ function CandlestickChartComponent({
       window.cancelAnimationFrame(firstFrame);
       if (secondFrame) window.cancelAnimationFrame(secondFrame);
     };
-  }, [analysisMode, onAnalysisRenderReady, analysisDataReadyRevision, analysisAnnotations, data, propTimeAxisSignature, theme]);
+  }, [analysisMode, onAnalysisRenderReady, technicalHistory.loading, analysisDataReadyRevision, analysisAnnotations, data, propTimeAxisSignature, theme]);
 
   // Campaign What-if: draggable horizontal price lines and vertical timing lines.
   // Drag a price line up/down or a time line left/right, then report the new value on release.
@@ -2248,13 +2256,18 @@ function CandlestickChartComponent({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    for (const ind of indicators) {
-      if (!ind.enabled || !isChartAdx(ind)) continue;
-      const names = visibleIndicatorCompanions(ind).map(c => c.kcName);
-      if (ind.showRaw !== false) names.push(KLINE_INDICATOR_MAP[ind.type]);
-      for (const name of names) chart.overrideIndicator({name, extendData:adxHistory.history});
+    for (const ind of technicalIndicators) {
+      const name = KLINE_INDICATOR_MAP[ind.type];
+      if (isChartAdx(ind)) {
+        const names = visibleIndicatorCompanions(ind).map(c => c.kcName);
+        if (ind.showRaw !== false) names.push(name);
+        for (const kcName of names) chart.overrideIndicator({name:kcName, extendData:technicalHistory.history});
+      } else {
+        applyTechnicalHistory(chart,activeIndicatorPanes.current.get(ind.type),name,technicalHistory.history);
+        if (ind.type === 'DSP') applyTechnicalHistory(chart,activeIndicatorPanes.current.get('DSP#A'),'DSP_A_CUSTOM',technicalHistory.history);
+      }
     }
-  }, [indicators, adxHistory.history]);
+  }, [technicalIndicators, technicalHistory.history]);
 
   // Pane colors sampled from the supplied Binance light/dark references.
   // Neutral surfaces and clear gutters carry the hierarchy; charts keep their colors.
@@ -2286,7 +2299,7 @@ function CandlestickChartComponent({
         if (!ind.enabled) continue;
         const names = [...(ind.showRaw === false || COMPANION_ONLY.has(ind.type) ? [] : [KLINE_INDICATOR_MAP[ind.type]]), ...visibleIndicatorCompanions(ind).map(c => c.kcName)];
         for (const name of names) {
-          if (name !== "CBI2_CUSTOM" && !researchIndicatorForKc(name)) continue;
+          if (name !== "CBI2_CUSTOM" && name !== "DSP_OVERLAY_AVG_CUSTOM" && !researchIndicatorForKc(name)) continue;
           try { chart.overrideIndicator({ name, calcParams: indicatorCalcParams(name, ind) }); } catch {}
         }
       }
@@ -2416,9 +2429,9 @@ function CandlestickChartComponent({
 
   return (
     <div data-chart-indicator-host className="relative flex h-full min-h-0 min-w-0 flex-col bg-card">
-      {adxHistory.error && !loadingOlder && (
+      {technicalHistory.error && !loadingOlder && (
         <button type="button" className="absolute top-1 left-1/2 -translate-x-1/2 z-30 rounded bg-card px-2 text-xs text-primary"
-          title={adxHistory.error} onClick={adxHistory.retry}>ADX 历史加载失败，点击重试</button>
+          title={technicalHistory.error} onClick={technicalHistory.retry}>指标历史加载失败，点击重试</button>
       )}
       {loadingOlder && (
         <div className="absolute top-1 left-1/2 -translate-x-1/2 z-30 text-[10px] text-primary animate-pulse font-mono px-2 py-0.5 rounded bg-card/80 border border-border/50">

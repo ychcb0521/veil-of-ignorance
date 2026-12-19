@@ -25,6 +25,7 @@ import { computeCba2, CBA2_DEFAULTS } from '@/lib/cba2';
  * Bridges indicators not built into klinecharts by registering them via registerIndicator().
  */
 
+import { historyStart, isMonthStep } from './chartHistoryInterval';
 import { registerIndicator as registerKcIndicator, type IndicatorTemplate, type IndicatorCreateTooltipDataSourceParams, type IndicatorSeries, type IndicatorTooltipData, type KLineData } from 'klinecharts';
 import { computeDsp, DSP_BASE_INTERVAL_MS, DSP_DEFAULTS, DSP_V_DISPLAY_SCALE, DSP_VZ_DISPLAY_SCALE, DSP_Z_WINDOW_HOURS, dspHalfLifeForInterval, inferIntervalMs } from '@/lib/dynamicSchellingPoint';
 import { BSS_DEFAULTS, BSS_STRONG, BSS_WEAK, computeBss } from '@/lib/bss';
@@ -51,14 +52,15 @@ import {
 
 // Helper: extract arrays from KLineData
 // Chart-only pre-roll. Reject stale symbol/interval data and stop at a gap.
-function withAdxHistory(visible: KLineData[], input: unknown): KLineData[] {
+export function withChartHistory(visible: KLineData[], input: unknown): KLineData[] {
   const history = input as {symbol:string; step:number; bars:KLineData[]} | null;
   const first = visible[0];
   if (!history?.bars?.length || !first || first.researchSymbol !== history.symbol) return visible;
   const { bars, step } = history;
   if (visible.length > 1 && inferIntervalMs(visible.slice(-65).map(b=>({time:b.timestamp}))) !== step) return visible;
   let start = bars.length, next = first.timestamp;
-  while (start && next - bars[start-1].timestamp === step) next = bars[--start].timestamp;
+  while (start && (isMonthStep(step) ? historyStart(next,1,step) : next-step) === bars[start-1].timestamp)
+    next = bars[--start].timestamp;
   return start === bars.length ? visible : bars.slice(start).concat(visible);
 }
 
@@ -445,7 +447,15 @@ export function visibleIndicatorCompanions(ind: { type: string; showRaw?: boolea
  * 菜单里的一项 → 某个 klinecharts 指标的 calcParams：带均线的副图多一个均线时长；
  * 【用户要求】DSP 的 a / avg_a 副图最后多一个 Z 开关（1 = Z 分数版，0 = 原始），图例里不显示这一位。
  */
+// klinecharts replaces the whole parameter vector. Preserve the library's
+// required secondary periods when only the first one is editable in the menu.
+const nativeSmoothing: Record<string, number[]> = {
+  SMA:[2], BOLL:[2], SAR:[2,20], MACD:[26,9], KDJ:[3,3], ROC:[6],
+  DMI:[6], TRIX:[9], EMV:[9], AO:[34], COPP_CUSTOM:[11,10],
+};
+
 export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
+  if (nativeSmoothing[kcName]) return [ind.period, ...nativeSmoothing[kcName]];
   if (adxPanes[kcName]?.type === 'ADX_SIGNED_RETURN') {
     const params = [ind.period, ind.returnWeight ?? 10];
     if (kcName !== 'ADX_SIGNED_RETURN') params.push(validHours(ind.avgHours, AVG_DEFAULT_HOURS));
@@ -761,7 +771,7 @@ export function registerCustomIndicators() {
         return drawn;
       },
       calc: (visible, indicator) => {
-        const bars = withAdxHistory(visible, indicator.extendData);
+        const bars = withChartHistory(visible, indicator.extendData);
         const [period = 14] = indicator.calcParams;
         const weight = directional ? 0 : (indicator.calcParams[1] ?? 10);
         const hours = indicator.calcParams[directional ? 1 : 2] ?? AVG_DEFAULT_HOURS;
@@ -792,7 +802,7 @@ export function registerCustomIndicators() {
         return drawn;
       },
       calc: (visible, indicator) => {
-        const dataList = withAdxHistory(visible, indicator.extendData);
+        const dataList = withChartHistory(visible, indicator.extendData);
         const period = indicator.calcParams[0] ?? 14;
         try {
           const result = ADX.calculate({ close: closes(dataList), high: highs(dataList), low: lows(dataList), period });

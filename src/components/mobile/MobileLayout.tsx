@@ -28,6 +28,7 @@ interface Props {
   onSetSpeed: (s: number) => void;
   // Chart
   visibleData: KlineData[];
+  displayTimestampTransform?: ((ts:number)=>number) | null;
   onLoadOlder: () => void;
   loadingOlder: boolean;
   // Trading
@@ -81,6 +82,7 @@ export function MobileLayout(props: Props) {
           onStop={props.onStop}
           onSetSpeed={props.onSetSpeed}
           visibleData={props.visibleData}
+          displayTimestampTransform={props.displayTimestampTransform}
           onLoadOlder={props.onLoadOlder}
           loadingOlder={props.loadingOlder}
           balance={props.balance}

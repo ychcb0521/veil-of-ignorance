@@ -32,6 +32,12 @@ describe('自制区的十个特征值', () => {
       }
     }
   });
+  it('keeps all required native chart smoothing parameters when editing the main period', () => {
+    expect(indicatorCalcParams('MACD',{period:15})).toEqual([15,26,9]);
+    expect(indicatorCalcParams('BOLL',{period:17})).toEqual([17,2]);
+    expect(indicatorCalcParams('COPP_CUSTOM',{period:14})).toEqual([14,11,10]);
+    expect(indicatorCalcParams('KDJ',{period:11})).toEqual([11,3,3]);
+  });
   it('uses hidden ADX history from the first candle without shifting the visible rows', () => {
     const step = 300000;
     const all = Array.from({length: 1350}, (_, i) => {
