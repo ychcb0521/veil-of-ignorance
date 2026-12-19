@@ -50,6 +50,18 @@ import {
 } from 'technicalindicators';
 
 // Helper: extract arrays from KLineData
+// Chart-only pre-roll. Reject stale symbol/interval data and stop at a gap.
+function withAdxHistory(visible: KLineData[], input: unknown): KLineData[] {
+  const history = input as {symbol:string; step:number; bars:KLineData[]} | null;
+  const first = visible[0];
+  if (!history?.bars?.length || !first || first.researchSymbol !== history.symbol) return visible;
+  const { bars, step } = history;
+  if (visible.length > 1 && inferIntervalMs(visible.slice(-65).map(b=>({time:b.timestamp}))) !== step) return visible;
+  let start = bars.length, next = first.timestamp;
+  while (start && next - bars[start-1].timestamp === step) next = bars[--start].timestamp;
+  return start === bars.length ? visible : bars.slice(start).concat(visible);
+}
+
 function closes(data: KLineData[]) { return data.map(d => d.close); }
 function highs(data: KLineData[]) { return data.map(d => d.high); }
 function lows(data: KLineData[]) { return data.map(d => d.low); }
@@ -748,7 +760,8 @@ export function registerCustomIndicators() {
         drawSignedZero(args);
         return drawn;
       },
-      calc: (bars, indicator) => {
+      calc: (visible, indicator) => {
+        const bars = withAdxHistory(visible, indicator.extendData);
         const [period = 14] = indicator.calcParams;
         const weight = directional ? 0 : (indicator.calcParams[1] ?? 10);
         const hours = indicator.calcParams[directional ? 1 : 2] ?? AVG_DEFAULT_HOURS;
@@ -758,7 +771,7 @@ export function registerCustomIndicators() {
           const intervalMs = inferIntervalMs(bars.map(bar => ({ time: bar.timestamp }))) ?? DSP_BASE_INTERVAL_MS;
           values = displayAverage(raw, hours, kind, intervalMs / 60000);
         }
-        return Array.from(values, value => Number.isFinite(value) ? { value } : {});
+        return Array.from(values.subarray(bars.length - visible.length), value => Number.isFinite(value) ? { value } : {});
       },
     });
   }
@@ -778,7 +791,8 @@ export function registerCustomIndicators() {
         drawAdxThreshold(args);
         return drawn;
       },
-      calc: (dataList, indicator) => {
+      calc: (visible, indicator) => {
+        const dataList = withAdxHistory(visible, indicator.extendData);
         const period = indicator.calcParams[0] ?? 14;
         try {
           const result = ADX.calculate({ close: closes(dataList), high: highs(dataList), low: lows(dataList), period });
@@ -787,8 +801,8 @@ export function registerCustomIndicators() {
           const hours = validHours(indicator.calcParams[1], AVG_DEFAULT_HOURS);
           const barMinutes = kind === 'raw' ? 5 : (inferIntervalMs(dataList.map(d => ({time:d.timestamp}))) ?? DSP_BASE_INTERVAL_MS) / 60000;
           const values = kind === 'raw' ? raw : displayAverage(raw, hours, kind, barMinutes);
-          return Array.from(values, value => Number.isFinite(value) ? { adx: value } : {});
-        } catch { return dataList.map(() => ({})); }
+          return Array.from(values.subarray(dataList.length - visible.length), value => Number.isFinite(value) ? { adx: value } : {});
+        } catch { return visible.map(() => ({})); }
       },
     });
   }

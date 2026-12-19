@@ -32,6 +32,29 @@ describe('自制区的十个特征值', () => {
       }
     }
   });
+  it('uses hidden ADX history from the first candle without shifting the visible rows', () => {
+    const step = 300000;
+    const all = Array.from({length: 1350}, (_, i) => {
+      const close = 100 + Math.sin(i / 10);
+      return {timestamp: i * step, researchSymbol:'STARUSDT', high:close+1, low:close-1, close};
+    });
+    for (const type of ['DIRECTIONAL_ADX','ADX_SIGNED_RETURN','ADX']) {
+      for (const name of [CUSTOM_INDICATOR_MAP[type], ...INDICATOR_COMPANIONS[type].map(c=>c.kcName)]) {
+        const chart = registered.get(name);
+        const calcParams = chart.calcParams;
+        for (const start of [1000,700]) {
+          const visible = all.slice(start);
+          const history = {symbol:'STARUSDT',step,bars:all.slice(0,start)};
+          const calc = (extendData:unknown) => chart.calc(visible,{calcParams,extendData});
+          const rows = calc(history);
+          expect(Object.values(rows[0]).some(Number.isFinite), name).toBe(true);
+          expect(rows).toEqual(chart.calc(all,{calcParams}).slice(start));
+          for (const invalid of [{symbol:'OTHER'}, {step:60000}, {bars:history.bars.slice(0,-1)}])
+            expect(calc({...history,...invalid})[0]).toEqual({});
+        }
+      }
+    }
+  });
   it('toggles ADX panes independently and applies the configured hours to both areas', () => {
     const onChange=vi.fn(), initial={type:'ADX',period:14,enabled:true};
     render(<IndicatorMenu open indicators={[initial]} onClose={()=>{}} onIndicatorsChange={onChange}/>);

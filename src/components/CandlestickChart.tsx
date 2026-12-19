@@ -43,6 +43,7 @@ import { registerCustomIndicators, CUSTOM_INDICATOR_MAP, INDICATOR_COMPANIONS, v
 import { researchIndicatorForKc, migrateResearchIndicators, invalidateResearchChartData, inheritForwardResearchChartData } from "@/lib/researchIndicators";
 import { configureResearchPaneAxis } from "@/lib/researchIndicatorAxes";
 import { fitCandleAxisToPrice } from "@/lib/candleAxisFit";
+import { isChartAdx, useAdxHistory } from '@/hooks/useReplayIndicatorHistory';
 import { subscribeResearchHistory } from "@/lib/researchChartHistory";
 import { subscribeBtcReference } from "@/lib/btcReference";
 import { cacheChartDateFormatter } from "@/lib/chartDateCache";
@@ -606,6 +607,8 @@ function CandlestickChartComponent({
   const featureDefinitions = useFeatureDefinitions();
   const mbi2ChartMinutes=mbi2MinutesOf(data.slice(-65).map(b=>b.time));
   const indicators = useMemo(() => syncMbi2ChartHours(syncResearchIndicatorConfigs(migrateResearchIndicators(savedIndicators), featureDefinitions),featureDefinitions,mbi2ChartMinutes), [savedIndicators, featureDefinitions,mbi2ChartMinutes]);
+  const adxHistory = useAdxHistory(displayTimestampTransform || data.length < 2 ? '' : rawSymbol ?? symbol,
+    data[0]?.time ?? 0, mbi2ChartMinutes*60000, indicators, accelerationSource);
   const fiveMinuteAcceleration = mbi2ChartMinutes===5 && !displayTimestampTransform
     && indicators.some(item=>item.type===CLEAN_ACCELERATION_1116_ID && item.enabled);
   const lastSampleCandle = data.at(-1);
@@ -2242,6 +2245,17 @@ function CandlestickChartComponent({
     chartRef.current?.overrideIndicator({name:CLEAN_ACCELERATION_1116_INDICATOR,extendData:accelerationInput});
   },[accelerationInput]);
 
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    for (const ind of indicators) {
+      if (!ind.enabled || !isChartAdx(ind)) continue;
+      const names = visibleIndicatorCompanions(ind).map(c => c.kcName);
+      if (ind.showRaw !== false) names.push(KLINE_INDICATOR_MAP[ind.type]);
+      for (const name of names) chart.overrideIndicator({name, extendData:adxHistory.history});
+    }
+  }, [indicators, adxHistory.history]);
+
   // Pane colors sampled from the supplied Binance light/dark references.
   // Neutral surfaces and clear gutters carry the hierarchy; charts keep their colors.
   // Read DOM order because restoring a hidden pane appends it in the native chart.
@@ -2402,6 +2416,10 @@ function CandlestickChartComponent({
 
   return (
     <div data-chart-indicator-host className="relative flex h-full min-h-0 min-w-0 flex-col bg-card">
+      {adxHistory.error && !loadingOlder && (
+        <button type="button" className="absolute top-1 left-1/2 -translate-x-1/2 z-30 rounded bg-card px-2 text-xs text-primary"
+          title={adxHistory.error} onClick={adxHistory.retry}>ADX 历史加载失败，点击重试</button>
+      )}
       {loadingOlder && (
         <div className="absolute top-1 left-1/2 -translate-x-1/2 z-30 text-[10px] text-primary animate-pulse font-mono px-2 py-0.5 rounded bg-card/80 border border-border/50">
           加载更早数据...
