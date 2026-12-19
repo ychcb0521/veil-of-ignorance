@@ -23,6 +23,7 @@ import { INSTANT_CAMPAIGN_HEADER, productionAuthOrigin } from './authGateway';
 import { runAccountSyncRequest, __resetAccountSyncTransportForTests } from './accountSyncTransport';
 import { mergeReplayTimelineRegistries, pruneReplayTimelineRegistry, REPLAY_TIMELINES_STORAGE_KEY } from '@/lib/replayTimeline';
 import { mergeFishLists, mergeFishTombstones, normalizeFishTombstones } from '@/lib/fish/tombstones';
+import { CAPTURE_CHAIN_LIVE_LOGICAL_KEY, mergeCaptureChainStores } from '@/lib/fish/captureContinuity';
 import { mergeMiningStates, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY } from '@/lib/fish/miningState';
 import { ACCOUNT_BLOB_PREFIX } from '@/lib/accountBlobSync';
 import { FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY, FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, captureNextKeys, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_TEMPLATES_KEY } from '@/lib/fish/accountSettings';
@@ -90,6 +91,8 @@ const UNION_MERGE_KEYS: Record<string, (local: unknown, remote: unknown, adoptLe
   [MINING_BAND_ROUND_KEY]: mergeMiningStates,
   [MINING_RAZOR_ROUND_KEY]: mergeMiningStates,
   [MINING_EXCLUSION_ROUND_KEY]: mergeMiningStates,
+  // capture-continuity-192h-v1 实时链：同一标的取较晚命中与较晚打断，换设备不重复出鱼。
+  [CAPTURE_CHAIN_LIVE_LOGICAL_KEY]: mergeCaptureChainStores,
 };
 
 /**

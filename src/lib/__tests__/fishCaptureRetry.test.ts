@@ -100,10 +100,14 @@ it('live recombination checks positions just like a direct OR scan',async()=>{
 
 // capture-continuity-12h-v1：把已记录的命中时间往前推，模拟距上次命中已过若干小时（不改系统时钟，扫描取数照常）。
 async function ageCaptureSeen(owner:string|undefined,hours:number,symbol?:string){
-  const {captureSeenStorageKey,readCaptureSeen,saveCaptureSeen}=await import('@/lib/fish/captureContinuity');
+  const {captureSeenStorageKey,captureChainStorageKey,readCaptureChainStore,readCaptureSeen,saveCaptureChainStore,saveCaptureSeen}=await import('@/lib/fish/captureContinuity');
+  const age=(seen:Record<string,number>)=>Object.fromEntries(Object.entries(seen).map(([key,at])=>[key,!symbol||key.endsWith('|'+symbol)?at-hours*60*60_000:at]));
   for(const historical of [true,false]){
     const k=captureSeenStorageKey(owner,historical),seen=readCaptureSeen(k);
-    if(seen) saveCaptureSeen(k,Object.fromEntries(Object.entries(seen).map(([key,at])=>[key,!symbol||key.endsWith('|'+symbol)?at-hours*60*60_000:at])));
+    if(seen) saveCaptureSeen(k,age(seen));
+    // capture-continuity-192h-v1 的实时链（v3 键）同样往前推。
+    const c=captureChainStorageKey(owner,historical),store=readCaptureChainStore(c);
+    if(store) saveCaptureChainStore(c,{...store,seen:age(store.seen)});
   }
 }
 
@@ -128,7 +132,12 @@ it('实时逐根复查：请求失败不当作空轮，真实空轮让同一根�
   await scan();
   expect(onNewFish).toHaveBeenCalledOnce();
   await scan(false);
-  await ageCaptureSeen(owner,13);
+  // 192h-v1：间断超过 192 小时才重新入舱（12h-v1 时为 13 小时）。
+  await ageCaptureSeen(owner,191);
+  await scan();
+  expect(onNewFish).toHaveBeenCalledOnce();
+  await scan(false);
+  await ageCaptureSeen(owner,193);
   await scan();
   await scan();
   expect(onNewFish).toHaveBeenCalledTimes(2);

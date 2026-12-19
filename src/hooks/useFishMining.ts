@@ -1,3 +1,4 @@
+import { CURRENT_CAPTURE_CONTINUITY } from '@/lib/fish/captureContinuity';
 import { algorithmMetricMenu } from '@/lib/fish/algorithmMetricMenu';
 import { readBinanceCooldown } from '@/lib/binanceRateLimit';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
@@ -225,7 +226,8 @@ export function useFishMining(o: {
     if (saved) {
       try {
         const settings = continuousMiningSettings(saved);
-        setState({ ...s, ...structuredClone(settings), enabled: true, round: { id: crypto.randomUUID(), startedAt: Date.now() } });
+        // 空白状态开新一轮：冻结当前连续性口径（1195 及更早页面存下的空白状态没有标记，否则会沿用 12h）。
+        setState({ ...s, ...structuredClone(settings), enabled: true, continuity: CURRENT_CAPTURE_CONTINUITY, round: { id: crypto.randomUUID(), startedAt: Date.now() } });
         setTimeout(() => void tickRef.current(), 0);
       } catch (error) {
         setWaiting(error instanceof Error ? error.message : String(error));

@@ -12,7 +12,8 @@ const raw=(timeMs:number,route='a',exchange='binance')=>({
 }) as TradeSignal;
 const H=60*60_000;
 // 每档 7 小时：相邻两档算连续，隔一档空档（14 小时）才算间断。
-const start=()=>({...newMiningState(),round:{id:'test-run',startedAt:10},cursorMs:100,startMs:100,stepMs:7*H});
+// 1194 起的轮次没有口径标记＝12h-v1；这里显式冻结，锁住 12 小时口径的原输出。
+const start=()=>({...newMiningState(),continuity:'capture-continuity-12h-v1' as const,round:{id:'test-run',startedAt:10},cursorMs:100,startMs:100,stepMs:7*H});
 it('批量按 12 小时连续性判断，换路、跨起点、多路只记一次，间断超过 12 小时后原信号可重新入库',()=>{
   let state=normalizeMiningState(start())!, library=emptyMiningLibrary();
   const a=raw(1), b=raw(2,'b');

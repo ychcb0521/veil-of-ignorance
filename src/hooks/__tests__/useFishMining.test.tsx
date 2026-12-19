@@ -379,3 +379,19 @@ it('does not poll when unused and stops an in-flight anchor when another tab pau
  expect(mine).toHaveBeenCalledTimes(2);
  expect(mine.mock.calls[1][0].anchorMs).toBe(MINING_START_MS);
 });
+
+// 1 号复验缺口①：1195 及更早页面存下的空白挖掘状态没有连续性标记，第一次「开始」须冻结为当前口径，不能沿用 12h。
+it('空白挖掘状态（无连续性标记）第一次开始冻结为 capture-continuity-192h-v1', async () => {
+  const { h } = setup();
+  saveMiningState({ ...newMiningState(), continuity: undefined });
+  expect(readMiningState().continuity).toBeUndefined();
+  const settings = initialMiningSettings(newMiningState(), selection);
+  settings.target = 1;
+  saveMiningSettings(settings);
+  await flush();
+  act(() => h.result.current.start());
+  await flush(20);
+  expect(readMiningState()).toMatchObject({ continuity: 'capture-continuity-192h-v1', enabled: expect.any(Boolean) });
+  expect(readMiningState().round).toBeDefined();
+});
+

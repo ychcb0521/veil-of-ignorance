@@ -6,7 +6,7 @@ import type { FishDownwardWick } from './downwardWick';
 import type { FishTurnoverSettings } from './turnoverSettings';
 import type { AdditionMetricTime } from './qualityAdditionMetric';
 import { FISH_DEFAULT_RULES, MINING_PRESET_REVISION } from './defaultRules';
-import { normalizeCaptureSeen, type CaptureSeen } from './captureContinuity';
+import { CAPTURE_CONTINUITY_192H_VERSION, CAPTURE_CONTINUITY_VERSION, CURRENT_CAPTURE_CONTINUITY, mergeCaptureSeen, normalizeCaptureSeen, type CaptureContinuityVersion, type CaptureSeen } from './captureContinuity';
 export const MINING_START_MS = Date.parse('2026-04-01T00:00:00+08:00');
 export const MINING_STEP_MS = 12 * 3_600_000;
 export const MINING_DEFAULT_TARGET = 1000;
@@ -40,6 +40,10 @@ export interface FishMiningState {
   lastTargets?: string[];
   /** capture-continuity-12h-v1：标的 → 最近命中的锚点时间；旧页面不认识此项，原样带回。 */
   lastSeen?: CaptureSeen;
+  /** 本轮冻结的连续性口径；没有＝1194 起的 capture-continuity-12h-v1。新开的轮次为 capture-continuity-192h-v1。 */
+  continuity?: CaptureContinuityVersion;
+  /** capture-continuity-192h-v1：标的 → 最近命中的锚点时间。单独存放，旧页面按 12 小时修剪 lastSeen 时碰不到它。 */
+  chainSeen?: CaptureSeen;
   /** 开始挖掘时冻结的默认算法与阈值；之后改默认不影响这一轮实验。 */
   rules: FishMiningRule[];
   /** 开始时冻结的捕捞范围（交易所等）；没冻结过就用当前的。 */
@@ -73,7 +77,7 @@ export const MINING_RAZOR_ROUND_KEY = 'fish-mining.v8';
 export const MINING_EXCLUSION_ROUND_KEY = 'fish-mining.v7';
 export const MINING_LEASE_LOGICAL_KEY = 'fish-mining-lease.v1';
 export const newMiningState = (): FishMiningState => ({ version: 1, enabled: false, startMs: MINING_START_MS, stepMs: MINING_STEP_MS, cursorMs: MINING_START_MS,
-  target: MINING_DEFAULT_TARGET, mined: 0, anchorsDone: 0, minedKeys: [], rules: [], presetRevision: MINING_PRESET_REVISION, lastAnchorMs: null, lastRunAt: null, lastError: '', retryAt: null, retryCount: 0, lastErrorAt: null });
+  target: MINING_DEFAULT_TARGET, mined: 0, anchorsDone: 0, minedKeys: [], rules: [], presetRevision: MINING_PRESET_REVISION, lastAnchorMs: null, lastRunAt: null, lastError: '', retryAt: null, retryCount: 0, lastErrorAt: null, continuity: CURRENT_CAPTURE_CONTINUITY });
 /** 读进来的值不可信（旧版本、云端、坏数据）：不像挖掘状态就返回 null。 */
 export function normalizeMiningState(x: unknown): FishMiningState | null {
   const v = x as Partial<FishMiningState> | null;
@@ -84,6 +88,8 @@ export function normalizeMiningState(x: unknown): FishMiningState | null {
     round: typeof v.round?.id === 'string' && v.round.id && Number.isFinite(v.round.startedAt) ? v.round : undefined,
     lastTargets: Array.isArray(v.lastTargets) && v.lastTargets.every(k=>typeof k==='string') ? v.lastTargets : undefined,
     lastSeen: normalizeCaptureSeen(v.lastSeen),
+    continuity: v.continuity === CAPTURE_CONTINUITY_192H_VERSION || v.continuity === CAPTURE_CONTINUITY_VERSION ? v.continuity : undefined,
+    chainSeen: normalizeCaptureSeen(v.chainSeen),
     minedKeys: v.minedKeys.filter((k): k is string => typeof k === 'string'),
     rules: Array.isArray(v.rules) ? v.rules : [], lastError: typeof v.lastError === 'string' ? v.lastError : '',
     retryAt: v.stopped !== true && Number.isFinite(v.retryAt) && v.retryAt! > 0 ? v.retryAt : null,
@@ -117,6 +123,8 @@ export function mergeMiningStates(localRaw: unknown, remoteRaw: unknown): FishMi
   const minedKeys = [...new Set([...a.minedKeys, ...b.minedKeys])];
   const stopped = a.stopped || b.stopped;
   return { ...settings, ...(stopped ? {stopped, enabled: false} : {}), cursorMs: far.cursorMs, anchorsDone: Math.max(a.anchorsDone, b.anchorsDone), lastAnchorMs: far.lastAnchorMs, lastTargets: far.lastTargets, lastSeen: far.lastSeen ?? (far === a ? b : a).lastSeen,
+    // 192h 链：两台设备各自扫过的档都算，同一标的取较晚命中。
+    chainSeen: mergeCaptureSeen(a.chainSeen, b.chainSeen),
     lastRunAt: Math.max(a.lastRunAt ?? 0, b.lastRunAt ?? 0) || null, lastError: failure.lastError, retryAt: stopped ? null : failure.retryAt, retryCount: failure.retryCount, lastErrorAt: failure.lastErrorAt, errorKind: failure.errorKind,
     rules: settings.rules.length ? settings.rules : far.rules, selection: settings.selection ?? far.selection,
     minedKeys, mined: Math.max(a.mined, b.mined, minedKeys.length), savedAt: Math.max(a.savedAt ?? 0, b.savedAt ?? 0) || undefined };
