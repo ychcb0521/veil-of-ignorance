@@ -2,8 +2,9 @@ import {checkLimit,rejects} from '../razorLimits';
 import {expect,it} from 'vitest';
 import {loadRazorBook,makeRazors,boundRazor,razorRoute,validateRazors} from '../captureRazors';
 import {captureTemplateVersion,freezeFishCaptureTemplate,validateFishCaptureTemplate} from '../captureTemplates';
-import {DIRECTIONAL_ADX_DEF,SIGNED_ADX_DEF} from '@/lib/deepDig/features';
+import {DIRECTIONAL_ADX_DEF,SIGNED_ADX_DEF,STATE_DEF} from '@/lib/deepDig/features';
 import {buildFishScanSettings} from '../scanPlan';
+import {fishFeatureDefinitions} from '../features';
 
 const defs=[SIGNED_ADX_DEF];
 const metrics=['avg_ADX_SIGNED_RETURN','avg_ADX_SIGNED_RETURN_2'];
@@ -102,4 +103,53 @@ it('指定顺序单独冻结为 v12，保存剃刀和三张带方向 ADX，篡�
  expect(()=>validateFishCaptureTemplate(altered)).toThrow(/指纹/);
  copy.cards.reverse();
  expect(()=>validateFishCaptureTemplate(copy)).toThrow(/指纹/);
+});
+
+it('趋势证据+ v15 独立冻结同指标不同门槛和未启用卡，保留 v14 的原指纹',()=>{
+ const cards=['a','b'].map(role=>({id:role,role,enabled:true,featureId:DIRECTIONAL_ADX_DEF.id,
+   pref:{statistic:'DIRECTIONAL_ADX',threshold:'30',constraints:[],direction:'>' as const}}));
+ const base={cards,roles:cards.map(c=>({id:c.role,name:c.role,combination:'or' as const})),continuityGapHours:12,
+   combination:'or' as const,selection:{exchanges:['binance' as const],includeDuplicates:false},
+   wick:{enabled:false,hours:12 as const,atrMultiple:5},turnover:{enabled:false,floors:[{hours:1,min:600000},{hours:12,min:4000000},{hours:24,min:7000000}]},
+   lookback:{hours:120/3600,followsInterval:false}};
+ const legacy=freezeFishCaptureTemplate(base,[DIRECTIONAL_ADX_DEF]);
+ const withEvidence={...base,roles:base.roles.map((role,i)=>({...role,evidence:{
+   mode:'at-least' as const,minimum:2,cards:['state','avg_state','avg_state_2'].map((statistic,k)=>({
+     id:role.id+'-'+k,featureId:STATE_DEF.id,enabled:k<2,
+     pref:{statistic,threshold:i?'0.72':'0.63',direction:'>' as const,constraints:[]},
+   })),
+ }}))};
+ const saved=freezeFishCaptureTemplate(withEvidence,fishFeatureDefinitions([DIRECTIONAL_ADX_DEF,STATE_DEF]));
+ expect(captureTemplateVersion(saved)).toBe(15);
+ expect(captureTemplateVersion(legacy)).toBe(14);
+ expect(freezeFishCaptureTemplate(legacy,[])).toEqual(legacy);
+ expect(saved.roleFingerprint).not.toBe(legacy.roleFingerprint);
+ expect(saved.roles!.map(r=>r.evidence!.cards[0].pref.threshold)).toEqual(['0.63','0.72']);
+ expect(saved.roles!.flatMap(r=>r.evidence!.cards).every(c=>c.frozen?.definition.id===STATE_DEF.id)).toBe(true);
+ const restored=JSON.parse(JSON.stringify(saved));
+ validateFishCaptureTemplate(restored);
+ expect(freezeFishCaptureTemplate(restored,[])).toEqual(saved);
+ const built=buildFishScanSettings({...restored,defs:[],time:''});
+ expect(built.error).toBeUndefined();
+ const specs=built.settings!.algorithms!.map(a=>a.algorithm.trendEvidence!);
+ expect(specs.map(s=>s.algorithms.map(a=>[a.algorithm.statistic,a.algorithm.threshold]))).toEqual([
+   [['state',0.63],['avg_state',0.63]],[['state',0.72],['avg_state',0.72]],
+ ]);
+ expect(specs[0].fingerprint).not.toEqual(specs[1].fingerprint);
+ expect(specs.every(s=>s.required===2)).toBe(true);
+ expect(()=>freezeFishCaptureTemplate(withEvidence,[DIRECTIONAL_ADX_DEF])).toThrow(/原公式/);
+ for (const change of [
+   (s:typeof saved)=>{s.roles![0].evidence!.minimum=1;},
+   (s:typeof saved)=>{s.roles![1].evidence!.mode='or';},
+   (s:typeof saved)=>{s.roles![0].evidence!.cards[2].pref.threshold='0.7';},
+   (s:typeof saved)=>{s.roles![0].evidence!.cards[2].frozen!.definition.formula='C';},
+   (s:typeof saved)=>{delete s.roles![0].evidence!.cards[2].frozen;},
+   (s:typeof saved)=>{s.cards[0].pref.threshold='40';},
+   (s:typeof saved)=>{delete s.roles![1].evidence;},
+ ]) {
+   const copy=structuredClone(saved);
+   change(copy);
+   expect(()=>validateFishCaptureTemplate(copy)).toThrow();
+   expect(()=>freezeFishCaptureTemplate(copy,fishFeatureDefinitions([DIRECTIONAL_ADX_DEF,STATE_DEF]))).toThrow();
+ }
 });

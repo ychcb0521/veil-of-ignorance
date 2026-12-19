@@ -1,3 +1,4 @@
+import { createTrendEvidenceCheck, pendingEvidence } from './fish/trendEvidence';
 import {createRazorCheck} from './fish/razorCheck';
 import { B8_ID, b8PoolMember } from './fish/b8Capture';
 import { isTrendDBarSignal } from './fish/trendD';
@@ -637,10 +638,24 @@ export class FishScanner {
    * 查单个币：用与捕捞完全相同的取数与判定，说清楚它在当前设置下为什么命中 / 没命中。
    * 【用户要求】2026-10-19「原来能捕捉到，现在却捕捉不到，啥原因？请解决」——给每个币一个可核对的答案。
    */
-  async diagnose(options: { exclusions?: CaptureExclusions; lookbackHours?: number; downwardWick?: FishDownwardWick; turnoverFloors?: readonly FishTurnoverFloor[]; symbol: string; exchange?: FishExchange; anchorMs?: number; feature?: DeepDigFeatureDef; algorithm?: FishAlgorithmSettings; algorithms?: FishAlgorithmInput[]; combination?: FishCombination; signal: AbortSignal }): Promise<FishDiagnosis> {
+  async diagnose(options: { displayAlgorithmKeys?:string[]; exclusions?: CaptureExclusions; lookbackHours?: number; downwardWick?: FishDownwardWick; turnoverFloors?: readonly FishTurnoverFloor[]; symbol: string; exchange?: FishExchange; anchorMs?: number; feature?: DeepDigFeatureDef; algorithm?: FishAlgorithmSettings; algorithms?: FishAlgorithmInput[]; combination?: FishCombination; signal: AbortSignal }): Promise<FishDiagnosis> {
     // 稳定币捕捞时整体排除（selectFishMarkets），查单个币也直接说明，不再取数
     const stableBase=options.symbol.trim().toUpperCase().replace(/[-_/]?USDT$/,'');
     if(stableBase&&isFishStablecoin(stableBase))return {outcome:'skipped',lines:[`${stableBase} 是稳定币，价格几乎不动、没有短线交易价值，捕捞时整体排除，不参与判定`]};
+    if(options.displayAlgorithmKeys && options.algorithms?.some(a=>a.algorithm.trendEvidence)){
+      const pool=options.algorithms.map(a=>({input:a,plan:compileFishProgram(a.feature,a.algorithm)}));
+      const algorithms:FishAlgorithmInput[]=[];
+      for(const key of options.displayAlgorithmKeys){
+        const index=pool.findIndex(p=>fishSelectionKey(p.plan)===key || p.plan.algorithmKey===key);
+        if(index<0)return {outcome:'readings',lines:['趋势证据+ 与本轮算法不一致，请重新捕捞']};
+        algorithms.push(pool.splice(index,1)[0].input);
+      }
+      if(!algorithms.length)return {outcome:'skipped',lines:['没有启用主算法']};
+      return this.diagnose({...options,algorithms,displayAlgorithmKeys:undefined});
+    }
+    if (!options.algorithms?.length && options.algorithm?.trendEvidence) {
+      return this.diagnose({...options,algorithms:[{feature:options.feature??CBI2_DEF,algorithm:options.algorithm}]});
+    }
     if (!options.algorithms?.length && options.algorithm?.razor) {
       const {razor,...algorithm}=options.algorithm;
       const {adapters,onlineClock}=this.marketForTask(options.signal);
@@ -688,7 +703,7 @@ export class FishScanner {
       return candidate;
     }
     if(options.algorithms?.length){
-      if(options.algorithms.length===1)return this.diagnose({...options,...options.algorithms[0],algorithms:undefined});
+      if(options.algorithms.length===1&&!options.algorithms[0].algorithm.trendEvidence)return this.diagnose({...options,...options.algorithms[0],algorithms:undefined});
       const clock=await this.requests.get('binance')!('time',1,options.signal) as {serverTime:number};
       const anchorMs=options.anchorMs??clock.serverTime;
       const plans=options.algorithms.map(a=>fishProgramForLookback(compileFishProgram(a.feature,a.algorithm),options.lookbackHours,options.turnoverFloors));
@@ -700,8 +715,29 @@ export class FishScanner {
       if(fishNeedsAllMembers(mode)&&reasons.some(Boolean))return {outcome:'skipped',lines:[...reasons.map((reason,i)=>`算法 ${i+1}：${reason??'预检通过；因其它算法不可用，该交易所本轮跳过'}`),`${mode==='all'?'先后补齐':'交集'}：${EXCHANGE_NAMES[exchange]}整家跳过，不入库`]};
       if(!fishNeedsAllMembers(mode)&&reasons.every(Boolean))return {outcome:'skipped',lines:[...reasons.map((reason,i)=>`算法 ${i+1}：${reason}`),`${fishCombinationName(mode)}：每个算法在${EXCHANGE_NAMES[exchange]}都不可用，整家跳过`]};
       // 并集：在这家不可用的算法按没命中算，其余照常判定
-      const rows=await Promise.all(plans.map((p,i)=>reasons[i]?Promise.resolve({outcome:'skipped' as const,lines:[reasons[i]!],member:undefined}):scanner.diagnose({...options,feature:p.def,algorithm:p.settings,anchorMs,algorithms:undefined})));
-      const result=combineFishResults(rows.map(r=>r.member??{outcome:r.outcome}),plans,mode);
+      const rows=await Promise.all(plans.map((p,i)=>{
+        if(reasons[i])return Promise.resolve({outcome:'skipped' as const,lines:[reasons[i]!],member:undefined});
+        const algorithm=p.settings.trendEvidence?{...p.settings,trendEvidence:undefined,razor:undefined}:p.settings;
+        return scanner.diagnose({...options,feature:p.def,algorithm,anchorMs,algorithms:undefined});
+      }));
+      const members=rows.map(r=>r.member??{outcome:r.outcome} as FishMemberResult);
+      const check=createTrendEvidenceCheck(plans,createFishReconstructionLoader(this.adapters,async()=>clock.serverTime),
+        options.signal,anchorMs,options.lookbackHours,undefined,true);
+      if(check){
+        for(const member of members)if(member.signal)member.signal.exchange=exchange;
+        await check(members,mode);
+      }
+      const result=combineFishResults(members,plans,mode,v=>limitFishLookback(v,anchorMs,options.lookbackHours));
+      if(check){
+        const lines=rows.flatMap((r,i)=>r.lines.map(line=>'主算法 '+(i+1)+' · '+line));
+        for(const member of members){
+          const e=member.trendEvidence;
+          if(e)lines.push('趋势证据+ · '+formatUTC8(e.at)+' · 达标 '+e.passed+'/'+e.items.length+' 项，需 '+e.required+' 项'+
+            (e.error?' · '+e.error:e.exclusion?' · '+e.exclusion:''));
+        }
+        lines.push(result.signal?'捕捞命中 · '+formatUTC8(result.signal.timeMs):result.exclusion??'未通过（'+result.outcome+'）');
+        return {outcome:result.outcome as FishDiagnosis['outcome'],member:result,lines};
+      }
       if(isFishRoleSet(mode)){
         const f=result.signal?.fish;
         return {outcome:result.outcome as FishDiagnosis['outcome'],lines:[...rows.flatMap((r,i)=>r.lines.map(line=>`算法 ${i+1}：${line}`)),
@@ -826,7 +862,8 @@ export class FishScanner {
         throw Error('B8 需要完整的三路互补模板');
       const independent = new Map<number, number>();
       let poolComplete = false;
-      const orderedCrowd = b8 || options.flow?.crowd && options.anchorMs != null && !options.resumeOnRateLimit;
+      const evidenceCrowd=plans.some(p=>p.settings.trendEvidence && p.settings.razor?.gates?.some(g=>g.enabled&&g.kind==='crowd'));
+      const orderedCrowd = b8 || (options.flow?.crowd || evidenceCrowd) && options.anchorMs != null && !options.resumeOnRateLimit;
       const admission = options.admission;
       const admissions: CandidateAdmissions | undefined = admission ? {} : undefined;
       const checking = new Map<string, Promise<void>>();
@@ -837,6 +874,9 @@ export class FishScanner {
       const displayPlans=selected?.plans??plans;
       const displayIndices=displayPlans.map(p=>plans.indexOf(p));
       const displayRules=displayIndices.map(i=>algorithmRules[i]);
+      const evidenceCheck=createTrendEvidenceCheck(displayPlans,createFishReconstructionLoader(market.adapters,market.onlineClock),
+        options.signal,anchorMs,options.lookbackHours,options.candidateHistory);
+      const verifyEvidence=(members:Map<number,FishMemberResult>)=>evidenceCheck?.(displayIndices.map(i=>members.get(i)),mode);
       const ruleOf=(m:FishCombination)=>joinRuleTexts(displayRules,m);
       const skips:Partial<Record<FishExchange,string>>={};
       for(const exchange of options.exchanges??['binance']) {
@@ -890,6 +930,27 @@ export class FishScanner {
       };
       const settle = (key:string, members:Map<number,FishMemberResult>) => {
         decided.add(key);
+        if(evidenceCheck){
+          const id='evidence:'+key;
+          if(checking.has(id)||options.signal.aborted||admissionError)return;
+          const pending=verifyEvidence(members);
+          if(pending){
+            const task=pending.then(()=>{
+              checking.delete(id);
+              // 切换组合可能改变该角色的实际触发时间，重新核对缓存对应的时间。
+              if(!options.signal.aborted)settle(key,members);
+            }).catch(error=>{
+              checking.delete(id);
+              if(!options.signal.aborted){
+                const reason=error instanceof Error?error.message:String(error);
+                failedChecks.set(key,reason);
+                if(error instanceof FishError&&(error.kind==='banned'||error.detail?.status===429))admissionError=reason;
+              }
+            }).finally(publish);
+            checking.set(id,task);
+            return;
+          }
+        }
         const result = combined(members);
         const signal = result.signal;
         if (!signal && result.exclusion) {
@@ -960,6 +1021,18 @@ export class FishScanner {
           const m = members.get(0);
           const at = m?.b8PoolClose ?? (b8PoolMember(m?.reading) ? m?.signal?.timeMs : undefined);
           if (at !== undefined) independent.set(at, (independent.get(at) ?? 0) + 1);
+        }
+      }
+      // 历史拥挤度按主信号先后统计，仅让通过证据的角色进入剃刀。
+      if(orderedCrowd && evidenceCheck){
+        const jobs=[...results.values()].flatMap(members=>{
+          const rows=displayIndices.map(i=>members.get(i));
+          const times=pendingEvidence(rows,displayPlans,mode,anchorMs,options.lookbackHours).map(item=>item.hit.timeMs);
+          return [...new Set(times)].map(at=>({at,rows}));
+        });
+        for(const {at,rows} of jobs.sort((a,b)=>a.at-b.at)){
+          if(options.signal.aborted)break;
+          await evidenceCheck(rows,mode,at);
         }
       }
       const pendingResults = orderedCrowd
@@ -1062,7 +1135,7 @@ export class FishScanner {
       run.admission = captureAdmission(run, createFishReconstructionLoader(market.adapters, market.onlineClock), run.signal,checks);
     }
     const b8 = run.algorithms?.some(a => a.feature.id === B8_ID) || run.feature?.id === B8_ID;
-    if (b8 || run.flow?.crowd && run.anchorMs != null && !run.resumeOnRateLimit) {
+    if (b8 || run.algorithm?.trendEvidence || run.algorithms?.some(a=>a.algorithm.trendEvidence) || run.flow?.crowd && run.anchorMs != null && !run.resumeOnRateLimit) {
       const algorithms = run.algorithms?.length ? run.algorithms : [{
         feature:run.feature ?? CBI2_DEF, algorithm:run.algorithm ?? {direction:'>' as const,threshold:run.threshold ?? FISH_THRESHOLD,constraints:[]},
       }];
@@ -1090,7 +1163,7 @@ export class FishScanner {
     const exclusionDetails: NonNullable<FishProgress['exclusionDetails']> = [];
     const turnoverRejections = new FishTurnoverRejections();
     // This reader is private to the member. Never memoize a rejection across routes.
-    const razor=plan.settings.razor;
+    const razor=plan.settings.trendEvidence?undefined:plan.settings.razor;
     const routeCheck=razor && createRazorCheck(plan,createFishReconstructionLoader(market.adapters,market.onlineClock),
       options.signal,options.candidateHistory,options.lookbackHours);
     const rule = fishRuleText(plan.def, plan.settings.direction, threshold, plan.texts.length, plan.settings.statistic,plan.settings.range);
@@ -1258,7 +1331,8 @@ export class FishScanner {
                   else if (cached.outcome === 'blocked') { p.blocked = (p.blocked ?? 0) + 1; cached.blockedBy?.forEach((v, i) => p.constraintBlocked![i] += v); }
                   else p.counts[cached.outcome]++;
                   summary(cached.outcome,cached.reading);
-                  reportResult(memberKey, cached);
+                  // 断点只复用主算法读数，按本轮角色和时点重验趋势证据及剃刀。
+                  reportResult(memberKey, plan.settings.trendEvidence?{...cached,trendEvidence:undefined}:cached);
                   if (cached.outcome==='hit'&&cached.signal) options.onSignal(placeFishSignal(cached.signal, place, plan.algorithmKey));
                   await finishMarket(p); continue;
                 }

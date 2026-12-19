@@ -1,5 +1,5 @@
 import { boundRazor,validateRazors,type RazorBook } from './captureRazors';
-import { sniffRoleCombination, type FishSniffRole } from './sniffRoles';
+import { evidenceRequired, normalizeSniffRoles, sniffRoleCombination, type FishSniffRole } from './sniffRoles';
 import { DEFAULT_CONTINUITY_GAP_HOURS, validateContinuityGapHours } from './captureContinuity';
 import { captureFlowFields, type CaptureFlowSettings } from './captureFlowSettings';
 import { readFishLookback, fishProgramForLookback } from './lookback';
@@ -11,29 +11,66 @@ import { B8_ID } from './b8Capture';
 import type { FishCard } from '@/components/FishAlgorithmCard';
 import { isRetiredFeature, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import type { FishExchange } from './exchanges';
-import { compileFishProgram, type FishProgram } from './algorithm';
+import { compileFishProgram, shortFishHash, type TrendEvidenceSettings, type FishProgram } from './algorithm';
 import { FISH_TURNOVER_FLOORS, type FishTurnoverFloor } from './shared';
 import { fishSelectionKey, parseFishSettings, type FishScanSettings } from '@/lib/fishScanner';
 import { withFishDefinitionTime } from './qualityAdditionMetric';
 import { captureLimit } from './thresholdRange';
 import type { FishPreference } from './preferences';
+import { stableEntryJson } from './preEntryThreeStage';
 import { captureCardDefinition } from './captureDefinition';
 
 export interface FishScanSelection { exchanges: FishExchange[]; includeDuplicates: boolean; includeUsStocks?: boolean }
-export const compileFishPreference = (def: DeepDigFeatureDef, pref: FishPreference, fallback?:number, razors?:RazorBook, rolePlan?:string) => {
+export const compileFishPreference = (def: DeepDigFeatureDef, pref: FishPreference, fallback?:number, razors?:RazorBook, rolePlan?:string, trendEvidence?:TrendEvidenceSettings) => {
   const razor=boundRazor(razors,def.id,pref.statistic,rolePlan);
-  return compileFishProgram(withFishDefinitionTime(def, pref.statistic ?? '结果', pref.time), { statistic:pref.statistic ?? '结果', ...captureLimit(pref.threshold.trim()||String(fallback??''),pref.direction), constraints:[], ...(razor ? {razor} : {}) });
+  return compileFishProgram(withFishDefinitionTime(def, pref.statistic ?? '结果', pref.time), { statistic:pref.statistic ?? '结果', ...captureLimit(pref.threshold.trim()||String(fallback??''),pref.direction), constraints:[], ...(trendEvidence?{trendEvidence}:{}), ...(razor ? {razor} : {}) });
 };
+
+export function compileEvidencePreference(def:DeepDigFeatureDef,pref:FishPreference):FishProgram {
+  const {statistic='结果',time,threshold,direction}=pref;
+  return compileFishProgram(withFishDefinitionTime(def,statistic,time),
+    {statistic,...captureLimit(threshold,direction),constraints:[]},'evidence');
+}
+
+function compileEvidence(role:FishSniffRole, defs:readonly DeepDigFeatureDef[]):TrendEvidenceSettings|undefined {
+  const e=role.evidence;
+  if(!e)return;
+  const cards=e.cards.filter(c=>c.enabled);
+  if(!cards.length)return;
+  const required=evidenceRequired(e.mode,cards.length,e.minimum);
+  const algorithms=cards.map(card=>{
+    try {
+      const def=captureCardDefinition(card,isRetiredFeature(card.featureId)?undefined:defs.find(d=>d.id===card.featureId));
+      if(!def)throw Error('尚未找到特征值 '+card.featureId);
+      const plan=compileEvidencePreference(def,card.pref);
+      if(plan.unavailable)throw Error(plan.unavailable);
+      return {feature:plan.def,algorithm:plan.settings};
+    }catch(error){throw Error('第 '+(e.cards.indexOf(card)+1)+' 项 · '+(error instanceof Error?error.message:String(error)));}
+  });
+  const spec={version:'trend-evidence-v1' as const,mode:e.mode,required,algorithms};
+  return {...spec,fingerprint:shortFishHash(stableEntryJson(spec))};
+}
 
 /** 勾选的卡（参与显示的组合）与全部能用的卡（都扫，扫完可任意切换组合）。 */
 export function fishCardPlans(cards: readonly FishCard[], defs: readonly DeepDigFeatureDef[], razors?:RazorBook, roles?:readonly FishSniffRole[]): { plans: FishProgram[]; pool: FishProgram[]; error: string } {
   const plans: FishProgram[] = [], pool: FishProgram[] = [];
   let error = '';
+  const evidence=new Map<string,TrendEvidenceSettings>();
+  if(roles?.some(r=>r.evidence!==undefined)){
+    if(!normalizeSniffRoles(roles))return {plans,pool,error:'趋势证据+ 配置无效，请检查算法和数量'};
+    for(const role of roles){
+      try {
+        const spec=compileEvidence(role,defs);
+        if(spec)evidence.set(role.id,spec);
+      } catch(err){return {plans,pool,error:role.name+' · 趋势证据+ '+(err instanceof Error?err.message:String(err))};}
+    }
+  }
   for (const [i, card] of cards.entries()) {
     try {
       const def = captureCardDefinition(card, isRetiredFeature(card.featureId) ? undefined : defs.find(d=>d.id===card.featureId));
       if (!def) throw Error(`尚未找到特征值 ${card.featureId}`);
-      const plan = compileFishPreference(def,card.pref,undefined,razors,roles?.find(r=>r.id===(card.role??roles[0]?.id))?.razorId);
+      const role=roles?.find(r=>r.id===card.role)??roles?.[0];
+      const plan = compileFishPreference(def,card.pref,undefined,razors,role?.razorId,role?evidence.get(role.id):undefined);
       if (plan.unavailable) throw Error(plan.unavailable);
       pool.push(plan);
       if (card.enabled) plans.push(plan);

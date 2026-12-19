@@ -75,7 +75,7 @@ export function fishTightenable(base: FishProgram, target: FishProgram): boolean
 /** 只差阈值（同一特征值定义、统计量、方向、约束、倍率）。 */
 export function sameFamily(base: FishProgram, target: FishProgram): boolean {
   // Tightening can reveal a previously untested start. Require a new check.
-  if(base.settings.razor || target.settings.razor) return false;
+  if(base.settings.razor || target.settings.razor || base.settings.trendEvidence || target.settings.trendEvidence) return false;
   return base.def.id === target.def.id && definitionKey(base.def) === definitionKey(target.def) && base.settings.statistic === target.settings.statistic
     && (base.settings.direction === target.settings.direction || !!base.settings.range || !!target.settings.range) && base.constraintKey === target.constraintKey && base.scale === target.scale && base.unit === target.unit;
 }

@@ -979,3 +979,113 @@ it('指定顺序可调换前两步，重新打开后手动与自动捕捞使用�
   expect(screen.getByLabelText('嗅探 1 号 补齐间隔小时')).toHaveValue(3);
  }finally{push.mockRestore();}
 });
+
+
+it('趋势证据+ 按角色独立组合，保存恢复不动主算法，捕捞中只读', async()=>{
+  const opened=render(panel());
+  const channels=()=>within(screen.getByRole('group',{name:'递进捕捞设置通道'}));
+  const tab=(name:string)=>fireEvent.click(channels().getByRole('button',{name}));
+  expect(channels().getAllByRole('button').map(b=>b.textContent)).toEqual(['趋势指南针','趋势证据+','奥卡姆剃刀']);
+  fireEvent.click(screen.getByRole('button',{name:'+ 嗅探角色'}));
+  fireEvent.click(screen.getByRole('button',{name:'为嗅探 2 号增加算法'}));
+  const original=features();
+  tab('趋势证据+');
+  const role=(n:number)=>within(screen.getByRole('group',{name:'嗅探 '+n+' 号 趋势证据'}));
+  const add=(n:number)=>role(n).getByRole('button',{name:'为嗅探 '+n+' 号增加证据'});
+  const limit=()=>role(1).getByLabelText('嗅探 1 号 证据最少满足项数');
+  const first=(field:string)=>role(1).getByLabelText('嗅探 1 号 证据 1 '+field);
+  for(const i of [1,2,3]){
+    fireEvent.click(add(1));
+    const name='嗅探 1 号 证据 '+i+' ';
+    if(i>1)fireEvent.change(role(1).getByLabelText(name+'统计量'),{target:{value:i===2?'avg_state':'avg_state_2'}});
+    fireEvent.change(role(1).getByLabelText(name+'阈值'),{target:{value:'0.'+(4+i)}});
+  }
+  fireEvent.click(add(2));
+  fireEvent.change(role(2).getByLabelText('嗅探 2 号 证据 1 阈值'),{target:{value:'0.8'}});
+  fireEvent.click(role(1).getByRole('radio',{name:'满足任意 N 项'}));
+  fireEvent.change(limit(),{target:{value:'2'}});
+  fireEvent.click(role(2).getByRole('radio',{name:'交集'}));
+  expect(role(1).getByRole('radio',{name:'满足任意 N 项'})).toBeChecked();
+  expect(first('统计量')).toHaveValue('state');
+  expect(first('K 线周期')).not.toBeVisible();
+  fireEvent.click(first('详细参数'));
+  fireEvent.change(first('K 线周期'),{target:{value:'15m'}});
+  tab('趋势指南针');
+  expect(features()).toEqual(original);
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readFishAccountSettings()?.roles?.[0].evidence?.minimum).toBe(2));
+  const saved=readFishAccountSettings()!;
+  expect(saved.cards.map(c=>c.featureId)).toEqual(original);
+  expect(saved.roles![0].evidence?.cards.map(c=>c.pref.threshold)).toEqual(['0.5','0.6','0.7']);
+  expect(saved.roles![0].evidence?.cards.map(c=>c.pref.statistic)).toEqual(['state','avg_state','avg_state_2']);
+  expect(saved.roles![1].evidence).toMatchObject({mode:'and',cards:[{enabled:true,pref:{threshold:'0.8'}}]});
+  opened.unmount();
+  const restored=render(panel());
+  tab('趋势证据+');
+  expect(limit()).toHaveValue('2');
+  expect(first('阈值')).toHaveValue(0.5);
+  expect(first('K 线周期')).toHaveValue('15m');
+  restored.rerender(panel({progress:initialFishProgress()}));
+  fireEvent.click(first('详细参数'));
+  expect(first('K 线周期')).toBeVisible();
+  expect(first('阈值')).toBeDisabled();
+  expect(limit()).toBeDisabled();
+  expect(add(2)).toBeDisabled();
+  expect(role(2).getByRole('radio',{name:'并集'})).toBeDisabled();
+},30000);
+
+it('趋势证据+ 删空后恢复无证据角色，停用全部时不参与计数', async()=>{
+  render(panel());
+  fireEvent.click(screen.getByRole('button',{name:'趋势证据+'}));
+  fireEvent.click(screen.getByRole('button',{name:'为嗅探 1 号增加证据'}));
+  fireEvent.click(screen.getByLabelText('启用嗅探 1 号 证据 1'));
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readFishAccountSettings()?.roles?.[0].evidence?.cards[0].enabled).toBe(false));
+  fireEvent.click(screen.getByRole('button',{name:'嗅探 1 号 证据 1 的更多操作'}));
+  fireEvent.click(screen.getByRole('button',{name:'删除嗅探 1 号 证据 1'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readFishAccountSettings()?.roles?.[0]).not.toHaveProperty('evidence'));
+});
+
+
+it('趋势证据+ 门槛为空自动定位，减少到不足 N 不降低要求，删除角色清除其证据', async()=>{
+  render(panel());
+  const click=(name:string)=>fireEvent.click(screen.getByRole('button',{name}));
+  const run=()=>screen.getByRole('button',{name:'开始捕捞'});
+  const set=(name:string,value:string)=>fireEvent.change(screen.getByLabelText('嗅探 2 号 证据 '+name),{target:{value}});
+  click('+ 嗅探角色');
+  click('为嗅探 2 号增加算法');
+  click('趋势证据+');
+  click('为嗅探 2 号增加证据');
+  click('趋势指南针');
+  expect(run()).toBeDisabled();
+  click('保存捕捞设置');
+  expect(screen.getByRole('button',{name:'趋势证据+',pressed:true})).toBeVisible();
+  set('1 阈值','0.44');
+  click('为嗅探 2 号增加证据');
+  set('2 特征值','bss');
+  set('2 阈值','0.16');
+  expect(run()).toBeEnabled();
+  fireEvent.click(screen.getByRole('radio',{name:'满足任意 N 项'}));
+  const minimum=screen.getByLabelText('嗅探 2 号 证据最少满足项数');
+  fireEvent.change(minimum,{target:{value:'2'}});
+  const first=screen.getByLabelText('启用嗅探 2 号 证据 1');
+  fireEvent.click(first);
+  expect(minimum).toHaveValue('2');
+  expect(run()).toBeDisabled();
+  fireEvent.click(first);
+  expect(run()).toBeEnabled();
+  fireEvent.click(run());
+  await waitFor(()=>expect(start).toHaveBeenCalledOnce());
+  const settings=start.mock.calls[0][0].algorithms;
+  expect(settings).toHaveLength(5);
+  expect(settings[0].algorithm.trendEvidence).toBeUndefined();
+  expect(settings[4].algorithm.trendEvidence).toMatchObject({mode:'at-least',required:2,algorithms:[{feature:{id:'state'}},{feature:{id:'bss'}}]});
+  click('趋势指南针');
+  click('删除 嗅探 2 号');
+  click('趋势证据+');
+  expect(screen.queryByLabelText('启用嗅探 2 号 证据 1')).toBeNull();
+  fireEvent.click(run());
+  await waitFor(()=>expect(start).toHaveBeenCalledTimes(2));
+  for(const entry of start.mock.calls[1][0].algorithms)expect(entry.algorithm.trendEvidence).toBeUndefined();
+},30000);

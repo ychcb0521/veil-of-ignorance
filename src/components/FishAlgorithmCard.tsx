@@ -14,7 +14,7 @@ import {fishSuggestionTitle,mayFillFishThreshold,suggestedFishThreshold,type Fis
 import { Check, ChevronDown, CircleHelp, Ellipsis, RotateCw, X } from 'lucide-react';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { FishMetricTimeFields } from './FishMetricTimeFields';
-import { compileFishPreference } from '@/lib/fish/scanPlan';
+import { compileEvidencePreference, compileFishPreference } from '@/lib/fish/scanPlan';
 import { captureCardDefinition, freezeCaptureDefinition, type FishCaptureDefinition } from '@/lib/fish/captureDefinition';
 // 用户于 2026-10-19 指定保留的截图区间；固定参考备注，不随新计算覆盖。
 export const RECORDED_RANGES:Record<string,{statistic:string;low:string;high:string;samples:number}>={
@@ -72,9 +72,11 @@ function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] 
   return options;
 }
 
-export function FishAlgorithmCard({card,binding,order,defs,locked,index,onChange,onDelete,canDelete=true,suggestion=null,computing='',queued=false,librarySize=0,footer,onRecalculate,recalculateDisabled=false,recalculating=false,initialPreference=readFishPreference}:{card:FishCard;binding?:ReactNode;order?:ReactNode;defs:DeepDigFeatureDef[];locked:boolean;index:number;onChange:(card:FishCard)=>void;onDelete:()=>void;canDelete?:boolean;suggestion?:FishSuggestion|null;computing?:string;queued?:boolean;librarySize?:number;footer?:ReactNode;onRecalculate?:()=>void;recalculateDisabled?:boolean;recalculating?:boolean;initialPreference?:(featureId:string)=>FishPreference}) {
+export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,index,onChange,onDelete,canDelete=true,suggestion=null,computing='',queued=false,librarySize=0,footer,onRecalculate,recalculateDisabled=false,recalculating=false,initialPreference=readFishPreference}:{card:FishCard;binding?:ReactNode;order?:ReactNode;evidenceLabel?:string;defs:DeepDigFeatureDef[];locked:boolean;index:number;onChange:(card:FishCard)=>void;onDelete:()=>void;canDelete?:boolean;suggestion?:FishSuggestion|null;computing?:string;queued?:boolean;librarySize?:number;footer?:ReactNode;onRecalculate?:()=>void;recalculateDisabled?:boolean;recalculating?:boolean;initialPreference?:(featureId:string)=>FishPreference}) {
  const [expanded,setExpanded]=useState(false);
- const collapsed=!!binding && !expanded;
+ const details=!!binding || !!evidenceLabel;
+ const collapsed=details && !expanded;
+ const cardLabel=evidenceLabel ?? `算法 ${index}`;
  const p=card.pref,recorded=RECORDED_RANGES[card.featureId];
  const currentDef=defs.find(d=>d.id===card.featureId);
  let def=card.frozen?.definition??currentDef;
@@ -82,7 +84,7 @@ export function FishAlgorithmCard({card,binding,order,defs,locked,index,onChange
  // A card added before a shared suggestion finishes must also consume that cached result.
  useEffect(()=>{if(locked||!card.enabled||!suggestion||!mayFillFishThreshold(p.threshold,p.lastSuggestion))return;const value=suggestedFishThreshold(suggestion,p.direction);if(value!==null&&String(value)!==p.threshold)update({threshold:String(value),lastSuggestion:String(value)});},[suggestion,p.threshold,p.lastSuggestion,p.direction,locked,card.enabled,onChange]);
  let verifiedDef: DeepDigFeatureDef | undefined;
- let stats:ReturnType<typeof fishStatistics>=[],error='';try{def=captureCardDefinition(card,currentDef);if(!def)throw Error('特征值已不存在');stats=fishStatistics(def);verifiedDef=def;if(card.enabled){const plan=compileFishPreference(def,p);error=plan.unavailable??'';}}catch(e){error=e instanceof Error?e.message:String(e);}
+ let stats:ReturnType<typeof fishStatistics>=[],error='';try{def=captureCardDefinition(card,currentDef);if(!def)throw Error('特征值已不存在');stats=fishStatistics(def);verifiedDef=def;if(card.enabled){const plan=evidenceLabel ? compileEvidencePreference(def,p) : compileFishPreference(def,p);error=plan.unavailable??'';}}catch(e){error=e instanceof Error?e.message:String(e);}
  const menuStats=def?algorithmMetricMenu(def,stats):[];
  // 【用户要求】2026-10-20「渔的界面要完全按照最高级别的审美标准来设计，既简洁又美观又具备功能性」：
  // 每行只保留操作字段；条件、单位、区间和计算状态统一收进淡色说明入口。
@@ -99,12 +101,12 @@ export function FishAlgorithmCard({card,binding,order,defs,locked,index,onChange
      : prior;
    onChange({ ...card, featureId: option.def.id, pref: { ...pref, constraints: [] }, frozen: undefined });
  };
- const label=(field:string)=>index===1?`捕捞${field==='特征值'?'算法':field}`:`算法 ${index} ${field}`;
+ const label=(field:string)=>evidenceLabel?`${evidenceLabel} ${field}`:index===1?`捕捞${field==='特征值'?'算法':field}`:`算法 ${index} ${field}`;
  const refresh=onRecalculate?<button type="button" aria-label={index===1?'计算建议':`重新计算算法 ${index} 的区间`} title="重新计算区间（点击后才取数）" disabled={recalculateDisabled} className="ml-1 inline-flex h-5 w-5 items-center justify-center rounded align-middle text-muted-foreground/35 hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-30" onClick={onRecalculate}><RotateCw className={`h-2.5 w-2.5 ${recalculating?'animate-spin':''}`}/></button>:null;
  const suggestionText=footer??<>{suggestion?<span className="text-[10px] text-muted-foreground" data-testid={`fish-suggestion-${index}`} title={fishSuggestionTitle(suggestion)}>{suggestion.samples.p25===null?'信号库暂无有效建议':`信号库建议 ${Number(suggestion.samples.p25.toPrecision(6))} ~ ${Number(suggestion.samples.p75!.toPrecision(6))}`}（{suggestion.samples.n} / {librarySize} 条）</span>:computing?<span className="text-[10px] text-muted-foreground/70" data-testid={`fish-suggestion-auto-${index}`}>信号库建议计算中 {computing}</span>:queued&&card.enabled&&librarySize>0?<span className="text-[10px] text-muted-foreground/50">信号库建议排队中</span>:null}</>;
  const chevron=<ChevronDown aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60"/>;
  const unit=p.statistic&&p.statistic!=='结果'?'原值':def?.unit;
- const stateHold=fishStateHold(card.featureId,p.statistic,p.direction);
+ const stateHold=!evidenceLabel && fishStateHold(card.featureId,p.statistic,p.direction);
  const footerHasContent=isValidElement<{children?:ReactNode}>(footer)&&footer.type===Fragment?Children.toArray(footer.props.children).length>0:!!footer;
  const hasReference=recorded||footerHasContent||suggestion||computing||(queued&&card.enabled&&librarySize>0)||(onRecalculate&&!recalculateDisabled);
  const selectedName=def?fishSourceLabel({featureId:def.id,featureShort:def.short,statistic:p.statistic??'结果',definitionKey:JSON.stringify([def.formula])}):undefined;
@@ -119,9 +121,9 @@ export function FishAlgorithmCard({card,binding,order,defs,locked,index,onChange
    return <option key={value} value={value} label={display + (reason ? ' · 不可用' : '')} aria-label={fullLabel} data-feature-id={item.id} disabled={!!reason}>{fullLabel}</option>;
  };
  return <div className="relative min-w-0">
- <fieldset disabled={locked} className={`relative min-w-0 py-1 pl-2 ${binding?'pr-16':'pr-8'} text-[11px] transition-colors hover:bg-muted/20`} aria-label={`算法 ${index}`}>
+ <fieldset disabled={locked} className={`relative min-w-0 py-1 pl-2 ${details?'pr-16':'pr-8'} text-[11px] transition-colors hover:bg-muted/20`} aria-label={cardLabel}>
  <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
- <label className="flex w-8 shrink-0 items-center gap-1.5 pl-0.5" title={`算法 ${index}`}><FishCheck aria-label={`启用算法 ${index}`} checked={card.enabled} onChange={e=>onChange({...card,enabled:e.target.checked})}/><span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">{index}</span></label>
+ <label className="flex w-8 shrink-0 items-center gap-1.5 pl-0.5" title={cardLabel}><FishCheck aria-label={`启用${cardLabel}`} checked={card.enabled} onChange={e=>onChange({...card,enabled:e.target.checked})}/><span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">{index}</span></label>
  <span className={`relative w-24 shrink-0 ${dim}`}>
    <select aria-label={label('特征值')} title={def?.name} className={`${cls} font-medium`} value={card.frozen ? 'frozen' : selectedOption?.value ?? card.featureId} onChange={e => selectAlgorithm(e.target.value)}>
      {!card.frozen && !currentDef && <option disabled value={card.featureId} data-feature-id={card.featureId}>{card.featureId} · 等待算法定义</option>}
@@ -137,7 +139,7 @@ export function FishAlgorithmCard({card,binding,order,defs,locked,index,onChange
    if(fill!==null&&p.lastSuggestion!==undefined&&mayFillFishThreshold(p.threshold,p.lastSuggestion))update({direction,threshold:String(fill),lastSuggestion:String(fill)});
    else update({direction,threshold,lastSuggestion:undefined});
  }}/>
- <Popover><PopoverTrigger asChild><button type="button" aria-label={`算法 ${index} 说明`} title="算法说明" className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/30 transition-colors hover:bg-muted/50 hover:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" sideOffset={6} aria-label={`算法 ${index} 说明`} className="max-h-[min(60dvh,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-2rem)] space-y-2.5 overflow-y-auto p-3 text-[11px] leading-relaxed">
+ <Popover><PopoverTrigger asChild><button type="button" aria-label={`${cardLabel} 说明`} title="算法说明" className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/30 transition-colors hover:bg-muted/50 hover:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" sideOffset={6} aria-label={`${cardLabel} 说明`} className="max-h-[min(60dvh,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-2rem)] space-y-2.5 overflow-y-auto p-3 text-[11px] leading-relaxed">
  <p className="font-medium text-foreground">{selectedName||`算法 ${index}`} · 说明</p>
  <div className="space-y-1 text-muted-foreground"><p>所选序列：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</p><p>当前门槛：<span className="font-mono text-foreground/80">{captureLimitText(p.direction,p.threshold||'—')}</span>{unit?`（${unit}）`:''}，以已收盘读数判定。</p></div>
  {stateHold&&<div className="space-y-1.5 border-t border-border/50 pt-2 text-muted-foreground"><p className="font-medium text-foreground/80">持续条件，满足任一条即可</p><p>{FISH_STATE_HOLD_TEXT}</p><p>两条路径分别从首次高于各自门槛的收盘时刻计时；回到对应门槛或以下，该路径重新计时。当前读数还须满足所设数值条件，不要求整个持续期间都高于 0.7。</p></div>}
@@ -148,14 +150,14 @@ export function FishAlgorithmCard({card,binding,order,defs,locked,index,onChange
  <div className="empty:hidden">{suggestionText}</div>
  </div>}
  </PopoverContent></Popover>
- {canDelete&&<Popover><PopoverTrigger asChild><button type="button" aria-label={`算法 ${index} 的更多操作`} title="更多操作" className="absolute right-1 top-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/30 transition-colors hover:bg-muted hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"><Ellipsis className="h-3.5 w-3.5"/></button></PopoverTrigger><PopoverContent align="end" className="w-auto max-w-[calc(100vw-2rem)] p-2 text-[10px] leading-5">
- <button type="button" aria-label={`删除算法 ${index}`} className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left text-muted-foreground hover:bg-accent hover:text-destructive" onClick={onDelete}><X className="h-3 w-3"/>删除这个算法</button>
+ {canDelete&&<Popover><PopoverTrigger asChild><button type="button" aria-label={`${cardLabel} 的更多操作`} title="更多操作" className="absolute right-1 top-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/30 transition-colors hover:bg-muted hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"><Ellipsis className="h-3.5 w-3.5"/></button></PopoverTrigger><PopoverContent align="end" className="w-auto max-w-[calc(100vw-2rem)] p-2 text-[10px] leading-5">
+ <button type="button" aria-label={`删除${cardLabel}`} className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left text-muted-foreground hover:bg-accent hover:text-destructive" onClick={onDelete}><X className="h-3 w-3"/>{evidenceLabel?'删除这条证据':'删除这个算法'}</button>
  </PopoverContent></Popover>}
  {order}
  {binding && <span hidden={collapsed} className={expanded?'contents':undefined}>{binding}</span>}
  </div>
  <div hidden={collapsed} className={collapsed?undefined:'contents'}>
- <FishMetricTimeFields label={index===1?'捕捞算法':`算法 ${index}`} metric={p.statistic??'结果'} definition={def}
+ <FishMetricTimeFields label={evidenceLabel ?? (index===1?'捕捞算法':cardLabel)} metric={p.statistic??'结果'} definition={def}
    time={p.time} onChange={time=>update({time,lastSuggestion:undefined})} disabled={locked} className="fish-algorithm-time mt-1 pl-8"/>
  </div>
  {verifiedDef?.id === B8_ID && <details className="ml-8 mt-1 max-w-prose text-[11px] leading-relaxed">
@@ -170,7 +172,7 @@ export function FishAlgorithmCard({card,binding,order,defs,locked,index,onChange
  {verifiedDef && p.statistic === 'SIGNAL' && <FishTrendDConditions definition={verifiedDef} pref={p} locked={locked}
    onEdit={next => onChange({...card, featureId:next.id, frozen:freezeCaptureDefinition(next)})}/>}
  {card.enabled&&error&&<p className="mt-1 break-words pl-[2.375rem] text-destructive" role="alert">{error}</p>}</fieldset>
- {binding && <FishDetailsToggle label={`算法 ${index}`} expanded={expanded} onToggle={()=>setExpanded(v=>!v)}
+ {details && <FishDetailsToggle label={cardLabel} expanded={expanded} onToggle={()=>setExpanded(v=>!v)}
    className="absolute right-8 top-1.5"/>}
  </div>;
 }

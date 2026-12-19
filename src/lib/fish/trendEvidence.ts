@@ -1,0 +1,112 @@
+import type { TradeSignal } from '@/lib/signalLibrary';
+import { compileFishProgram, evaluateFishProgram, shortFishHash, type FishProgram, type TrendEvidenceResult, type TrendEvidenceSettings } from './algorithm';
+import { effectiveRoleSet, evidenceMember, evidenceRoutes, roleCandidate, type FishCombination, type FishMemberResult } from './intersection';
+import { evidenceRequired } from './sniffRoles';
+import { stableEntryJson } from './preEntryThreeStage';
+import { captureLimitText, withinCaptureLimit } from './thresholdRange';
+import { createRazorCheck } from './razorCheck';
+import { FishError, FISH_MAX_ALGORITHMS } from './shared';
+import { limitFishLookback } from './lookback';
+import type { FishReconstructionLoader } from './reconstruction';
+import type { CandidateHistory } from './captureFlowCheck';
+import { isTrendDBarSignal } from './trendD';
+
+type Rows = readonly (FishMemberResult|undefined)[];
+type Item = TrendEvidenceResult['items'][number];
+const message=(error:unknown)=>error instanceof Error?error.message:String(error);
+function validate(spec:TrendEvidenceSettings){
+  const {fingerprint,...rest}=spec;
+  if(spec.version!=='trend-evidence-v1'||!spec.algorithms.length||spec.algorithms.length>FISH_MAX_ALGORITHMS||
+    spec.required!==evidenceRequired(spec.mode,spec.algorithms.length,spec.required)||
+    fingerprint!==shortFishHash(stableEntryJson(rest)))throw Error('趋势证据+ 版本或参数不一致，请重新捕捞');
+  return spec.algorithms.map(({feature,algorithm})=>{
+    const plan=compileFishProgram(feature,algorithm,'evidence');
+    if(plan.unavailable)throw Error(plan.unavailable);
+    return plan;
+  });
+}
+
+// 取角色触发时各证据周期已收盘的末根。这里不寻找上穿，不套用主算法的持续时间或剃刀。
+async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstructionLoader,signal:AbortSignal) {
+  const items:Item[]=[];
+  const windows=new Map<string,ReturnType<FishReconstructionLoader>>();
+  for(const p of plans){
+    if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
+    const cut=Math.floor(hit.timeMs/p.step)*p.step;
+    const {statistic,direction,threshold,range}=p.settings;
+    const item:Item={featureId:p.def.id,statistic:statistic??'结果',cut,ok:false,rule:captureLimitText(direction,threshold,range)};
+    items.push(item);
+    try{
+      const key=[p.step,p.warm,p.usesTaker,p.compiled.usesAmounts,p.compiled.usesBtc,
+        !!(p.compiled.usesDbl5||p.compiled.usesSbs5m||p.compiled.usesPrs6h||p.compiled.usesAti6h)].join('|');
+      if(!windows.has(key))windows.set(key,load(hit,cut-p.warm*p.step,cut,p,signal));
+      const bars=await windows.get(key)!;
+      const raw=evaluateFishProgram(bars,p).average.at(-1);
+      if(raw===undefined||!Number.isFinite(raw))throw Error('读数不足');
+      item.value=raw*p.scale;
+      item.ok=withinCaptureLimit(raw,p.settings,p.scale);
+    }catch(error){
+      if(signal.aborted||error instanceof FishError&&(error.kind==='banned'||error.detail?.status===429))throw error;
+      item.error=message(error);
+    }
+  }
+  return items;
+}
+
+// 同一轮已核实的读数只可用于原角色、原起点。重新组合若换了主信号时间，必须重新取证。
+export function pendingEvidence(rows:Rows,plans:readonly FishProgram[],mode:FishCombination,anchor:number,hours?:number) {
+  const roles=effectiveRoleSet(plans,mode)?.roles??[];
+  return roles.flatMap(role=>{
+    const spec=plans[role.members[0]]?.settings.trendEvidence;
+    if(!spec)return [];
+    const hit=limitFishLookback(roleCandidate(rows,plans,role),anchor,hours).signal;
+    if(!hit)return [];
+    const member=evidenceMember(rows,role,hit.timeMs);
+    const routes=evidenceRoutes(rows,plans,role);
+    if(!member || (member.trendEvidence?.at===hit.timeMs && member.trendEvidence.fingerprint===spec.fingerprint &&
+        member.trendEvidence.routes===routes.key))return [];
+    return [{routes,spec,hit,member}];
+  });
+}
+
+export function createTrendEvidenceCheck(plans:readonly FishProgram[],load:FishReconstructionLoader,signal:AbortSignal,
+  anchor:number,hours?:number,history?:CandidateHistory,diagnosis=false){
+  if(!plans.some(p=>p.settings.trendEvidence))return;
+  const compiled=new Map<string,FishProgram[]>();
+  const checks=plans.map(p=>{
+    const spec=p.settings.trendEvidence;
+    if(!spec)return;
+    if(!compiled.has(spec.fingerprint))compiled.set(spec.fingerprint,validate(spec));
+    return createRazorCheck(p,load,signal,history,hours);
+  });
+  return (rows:Rows,mode:FishCombination,onlyAt?:number)=>{
+    const pending=pendingEvidence(rows,plans,mode,anchor,hours).filter(e=>onlyAt===undefined || e.hit.timeMs===onlyAt);
+    if(!pending.length)return;
+    return Promise.all(pending.map(async({routes,spec,hit,member})=>{
+      const record:TrendEvidenceResult={at:hit.timeMs,routes:routes.key,fingerprint:spec.fingerprint,required:spec.required,passed:0,items:[]};
+      try {
+        record.items=await observe(hit,compiled.get(spec.fingerprint)!,load,signal);
+        record.passed=record.items.filter(item=>item.ok).length;
+        if(record.passed<spec.required)return;
+        // 同角色共用的剃刀只执行一次。旧版逐卡绑定仍逐个核对实际命中的卡。
+        const seen=new Set<string>();
+        for(const i of routes.indices){
+          const razor=plans[i].settings.razor, check=checks[i];
+          if(!razor||!check||seen.has(razor.fingerprint))continue;
+          seen.add(razor.fingerprint);
+          if(diagnosis && razor.gates?.some(g=>g.enabled&&g.kind==='crowd'))throw Error('市场拥挤度需要完整捕捞轮次');
+          const {symbol,market,underlying}=hit;
+          const reason=await check(hit.exchange??'binance',{symbol,market,underlying,instrument:symbol,
+            base:underlying??symbol.replace(/[-_/]?USDT(?:-SWAP)?$/i,''),multiplier:1},anchor,hit.timeMs,isTrendDBarSignal(hit)?hit.timeMs:anchor);
+          if(reason){record.exclusion=razor.name+' · '+reason;break;}
+        }
+      }catch(error){
+        if(signal.aborted)throw error;
+        record.error=message(error);
+        if(error instanceof FishError&&(error.kind==='banned'||error.detail?.status===429))throw error;
+      }finally{
+        if(!signal.aborted)member.trendEvidence=record;
+      }
+    }));
+  };
+}

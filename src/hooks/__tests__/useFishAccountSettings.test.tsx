@@ -25,8 +25,8 @@ import { ensureCaptureBlacklistReady, loadFishAccountPreferences, onFishAccountP
 import { accountCaptureAllows, captureBlacklistMode, FISH_CAPTURE_BLACKLIST_MODE_KEY, setCaptureBlacklistEnabled, FISH_CAPTURE_BLACKLIST_KEY, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
 import { __resetSimStateSyncForTests, hydrateSimState } from '@/lib/simStateSync';
 import {a45CaptureFlow} from '@/lib/fish/captureFlowSettings';
-import {readFishAccountSettings, captureNextKeys, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_ACCOUNT_SETTINGS_KEY, type FishAccountSettings } from '@/lib/fish/accountSettings';
-import { readFishCards, readFishCombination } from '@/lib/fish/cards';
+import {readFishAccountSettings, readSubmittedFishAccountProfile, rememberFishAlgorithmSubmission, captureNextKeys, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_TEMPLATES_KEY, FISH_ACCOUNT_SETTINGS_KEY, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { loadFishCardsForScan, readFishCards, readFishCombination } from '@/lib/fish/cards';
 import { readFishLookback, resolveFishCaptureLookback } from '@/lib/fish/lookback';
 import { resetFishAuto } from '@/lib/fish/autoScan';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick } from '@/lib/fish/downwardWick';
@@ -629,4 +629,74 @@ it('isolates per-close D from older tabs and supports loading a legacy card into
   expect(readFishAccountSettings()).toEqual(legacy);
   expect(cloud.rows.get('A'+FISH_ACCOUNT_FULL_KEY)?.value).toEqual(value);
   expect(cloud.rows.get('A'+FISH_ACCOUNT_LEVEL_KEY)?.value).toEqual(legacy);
+});
+
+const evidenceProfile:FishAccountSettings={
+  ...value, continuityGapHours:18, cards:[{...value.cards[0],role:'a'}],
+  roles:[{id:'a',name:'嗅探 1 号',combination:'and',evidence:{mode:'at-least',minimum:1,cards:[
+    {id:'s',enabled:true,featureId:'state',pref:{statistic:'state',direction:'>',threshold:'0.65',constraints:[]}},
+  ]}}],
+};
+it('趋势证据+ v10 云端恢复、旧设备回写及主动删除证据后均保持正确版本',async()=>{
+  const owner='evidence-owner',v10='fish-account-settings.v10';
+  login(owner);
+  const older={...value,continuityGapHours:12};
+  await persistFishAccountPreference(owner,FISH_ACCOUNT_SETTINGS_KEY,older);
+  const view=renderHook(()=>useFishAccountSettings());
+  await act(async()=>view.result.current.save(evidenceProfile));
+  expect(cloud.rows.get(owner+v10)?.value).toEqual(evidenceProfile);
+  expect(cloud.rows.get(owner+FISH_ACCOUNT_CONTINUITY_KEY)?.value).toEqual(older);
+  await act(async()=>{await view.result.current.saveLookback(36);});
+  await act(async()=>persistFishAccountPreference(owner,FISH_ACCOUNT_CONTINUITY_KEY,{...older,continuityGapHours:4}));
+  const active={...evidenceProfile,lookbackHours:36,lookbackFollowsInterval:false};
+  expect(view.result.current.settings).toEqual(active);
+  view.unmount();
+  localStorage.clear();__resetSimStateSyncForTests();login(owner);
+  await loadFishAccountPreferences(owner);
+  expect(readFishAccountSettings()).toEqual(active);
+  expect(loadFishCardsForScan([])).toEqual(active.cards);
+  await persistFishAccountPreference(owner,FISH_ACCOUNT_SETTINGS_KEY,older);
+  expect(readFishAccountSettings()).toEqual(older);
+  expect(cloud.rows.get(owner+v10)?.value).toEqual(older);
+  login('B');
+  expect(readFishAccountSettings()).toBeNull();
+});
+it('趋势证据+ 拒绝无效模式、角色关联和 N，账号损坏时定时捕捞不会回退到默认卡',async()=>{
+  const v10=getUserPrefix()+'fish-account-settings.v10';
+  for (const change of [
+    (s:FishAccountSettings)=>{s.roles![0].evidence!.mode='bad' as never;},
+    (s:FishAccountSettings)=>{s.roles![0].evidence!.minimum=2;},
+    (s:FishAccountSettings)=>{s.cards[0].role='missing';},
+    (s:FishAccountSettings)=>{s.roles={} as never;},
+    (s:FishAccountSettings)=>{delete s.roles;},
+  ]) {
+    const bad=structuredClone(evidenceProfile);
+    change(bad);
+    await expect(persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,bad)).rejects.toThrow();
+    await expect(persistFishAccountPreference('A','fish-account-settings.v10',bad)).rejects.toThrow();
+    expect(cloud.writes).toBe(0);
+    localStorage.setItem(v10,JSON.stringify(bad));
+    expect(readFishAccountSettings()).toBeNull();
+    expect(loadFishCardsForScan(['cbi2','cba'])).toEqual([]);
+  }
+  const off=structuredClone(evidenceProfile);
+  off.roles![0].evidence!.cards[0].enabled=false;
+  await persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,off);
+  expect(readFishAccountSettings()).toEqual(off);
+});
+
+it('趋势证据+ 重试仅保留当前提交，旧页面未确认的草稿不能覆盖新账号设置',async()=>{
+  const prefix=getUserPrefix();
+  const clearOld=rememberFishAlgorithmSubmission(prefix,value);
+  const clearFirst=rememberFishAlgorithmSubmission(prefix,evidenceProfile);
+  const edited={...evidenceProfile,lookbackHours:36};
+  const clearLatest=rememberFishAlgorithmSubmission(prefix,edited);
+  try {
+    clearFirst();
+    expect(readSubmittedFishAccountProfile(prefix)).toEqual(edited);
+    await persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,edited);
+    clearLatest();
+    expect(readSubmittedFishAccountProfile(prefix)).toBeNull();
+    expect(readFishAccountSettings()).toEqual(edited);
+  } finally {clearOld();clearFirst();clearLatest();}
 });

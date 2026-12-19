@@ -8,7 +8,7 @@ vi.mock('@/hooks/useFishFeatures',()=>({useFishFeatures:()=>DEFS}));
 import {useFishAutoScan} from '@/hooks/useFishAutoScan';
 import {readFishAuto,saveFishAuto,saveFishAutoSchedule,FISH_AUTO_INTERVALS,fishAutoKey,fishAutoAccountSchedule} from '@/lib/fish/autoScan';
 import {writePersistedStateRaw,notifyPersistedStateHydrated} from '@/lib/persistedStateStorage';
-import {FISH_ACCOUNT_SETTINGS_KEY} from '@/lib/fish/accountSettings';
+import {FISH_ACCOUNT_EVIDENCE_KEY,FISH_ACCOUNT_SETTINGS_KEY} from '@/lib/fish/accountSettings';
 import {buildFishScanSettings} from '@/lib/fish/scanPlan';
 import {readFishCards} from '@/lib/fish/cards';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
@@ -321,4 +321,25 @@ it('固定两分钟窗口每114秒扫描，忽略旧收盘闹钟，阻塞后只�
  const log=JSON.parse(localStorage.getItem(fishAutoKey()+'.audit')!);
  expect(log[0]).toMatchObject({done:515,interval:114000,status:'complete'});
  expect(log[0].started-log[0].planned).toBeGreaterThan(120000);
+});
+
+it('定时捕捞把趋势证据绑定给本角色，不计入主算法数，每轮按保存的设置重新编译',async()=>{
+ const pref={statistic:'结果',direction:'>',threshold:'0.04',constraints:[]};
+ const cards=[{id:'first',role:'a',featureId:'cbi2',enabled:true,pref}];
+ const profile=(minimum:number)=>({version:1,cards,roles:[{name:'A',id:'a',combination:'and',evidence:{mode:'at-least',minimum,
+   cards:['0.3','0.5'].map((threshold,i)=>({id:'ev'+i,enabled:true,featureId:'cbi2',pref:{...pref,threshold}}))}}],
+   combination:'and',lookbackHours:1,lookbackFollowsInterval:true,downwardWick:{enabled:false,hours:12,atrMultiple:2},selection,auto:{mode:'auto',hours:1}});
+ const key=getUserPrefix()+FISH_ACCOUNT_EVIDENCE_KEY;
+ writePersistedStateRaw(key,JSON.stringify(profile(2)));
+ const {start}=hook();
+ await flush();
+ const planned=()=>start.mock.calls.at(-1)![0] as FishScanSettings;
+ expect(planned().algorithms).toHaveLength(1);
+ expect(planned().combination).toMatchObject({roles:[{members:[0],requiresEvidence:true}]});
+ expect(planned().algorithm?.trendEvidence).toMatchObject({required:2,algorithms:[{algorithm:{threshold:0.3}},{algorithm:{threshold:0.5}}]});
+ const keys=planned().displayAlgorithmKeys;
+ act(()=>{writePersistedStateRaw(key,JSON.stringify(profile(1)));notifyPersistedStateHydrated(key);});
+ await flush(HOUR);
+ expect(planned().algorithm?.trendEvidence?.required).toBe(1);
+ expect(planned().displayAlgorithmKeys).not.toEqual(keys);
 });

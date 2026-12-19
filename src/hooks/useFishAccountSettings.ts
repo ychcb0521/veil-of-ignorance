@@ -13,7 +13,7 @@ import { monitorPreferenceKeys } from '@/lib/fish/instantMonitorSettings';
 import { FISH_LIVE_EXTRAS_KEY } from '@/lib/fish/liveExtrasSettings';
 import { FISH_AUTOMATIC_SCREENING_KEY } from '@/lib/fish/preEntryActivePlan';
 import { A45_FULL_VERSION, A45_VERSION, A45_X3_VERSION } from '@/lib/fish/captureFlowSettings';
-import { versionedCaptureProfileKeys, FISH_ACCOUNT_CONTINUITY_KEY, FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY, FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, captureNextKeys, currentCaptureKey, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { versionedCaptureProfileKeys, captureProfileKey, FISH_ACCOUNT_EVIDENCE_KEY, FISH_ACCOUNT_CONTINUITY_KEY, FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY, FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY, captureNextKeys, currentCaptureKey, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_EXCLUSIONS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, readFishLookbackPreference, saveFishLookback } from '@/lib/fish/lookback';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick, saveFishDownwardWick, validateFishDownwardWick, type FishDownwardWick } from '@/lib/fish/downwardWick';
 
@@ -24,11 +24,12 @@ import { FISH_CAPTURE_TURNOVER_KEY, readCaptureTurnoverSettings, validateFishTur
 export async function persistFishAccountPreference(userId: string, key: string, value: unknown) {
   if (getUserId() !== userId) throw new Error('设置所属账号已切换，请重新打开设置');
   const prefix = getUserPrefix(userId);
-  const current = currentCaptureKey(prefix, key);
-  const profile = key === FISH_ACCOUNT_SETTINGS_KEY || key === FISH_ACCOUNT_CONTINUITY_KEY ? value as FishAccountSettings : undefined;
+  const profile = key === FISH_ACCOUNT_SETTINGS_KEY || key === FISH_ACCOUNT_CONTINUITY_KEY || key === FISH_ACCOUNT_EVIDENCE_KEY
+    ? value as FishAccountSettings : undefined;
+  const current = profile ? captureProfileKey(prefix, profile, key) : currentCaptureKey(prefix, key);
   const gapHours = profile?.continuityGapHours;
   if (gapHours !== undefined) validateContinuityGapHours(gapHours);
-  else if (profile && current === FISH_ACCOUNT_CONTINUITY_KEY) {
+  else if (profile && (current === FISH_ACCOUNT_CONTINUITY_KEY || current === FISH_ACCOUNT_EVIDENCE_KEY)) {
     // A retried pre-v9 draft never chose a gap. Only an explicit edit or template may change it.
     const savedGap = readFishAccountSettings(prefix + current)?.continuityGapHours;
     if (savedGap !== undefined) value = { ...profile, continuityGapHours: savedGap };
@@ -39,7 +40,8 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   const isB8 = profile?.cards?.some(c => c.featureId === B8_ID);
   const routed = !!profile?.razors;
   const bands = profile?.razors?.version === 'capture-razors-v2';
-  key = gapHours !== undefined || current === FISH_ACCOUNT_CONTINUITY_KEY ? FISH_ACCOUNT_CONTINUITY_KEY :
+  key = current === FISH_ACCOUNT_EVIDENCE_KEY ? FISH_ACCOUNT_EVIDENCE_KEY :
+    current === FISH_ACCOUNT_CONTINUITY_KEY ? FISH_ACCOUNT_CONTINUITY_KEY :
     bands || current === FISH_ACCOUNT_BAND_KEY ? FISH_ACCOUNT_BAND_KEY :
     routed || current === FISH_ACCOUNT_RAZOR_KEY ? FISH_ACCOUNT_RAZOR_KEY : isB8 || current === FISH_ACCOUNT_B8_KEY ? FISH_ACCOUNT_B8_KEY :
     isLevel || current === FISH_ACCOUNT_LEVEL_KEY ? FISH_ACCOUNT_LEVEL_KEY :

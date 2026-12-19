@@ -217,11 +217,11 @@
 .fish-workspace .fish-library__filters > label { background: hsl(var(--accent)); border-radius: 4px; }
 .fish-workspace .fish-library__filters > label input { background: transparent; }
 .fish-workspace .fish-pause[data-paused=true] { background: hsl(var(--primary) / .15); color: hsl(var(--foreground)); border-color: hsl(var(--primary) / .4); }
-#fish-algorithms-content fieldset { padding-block: 4px; }
-#fish-algorithms-content fieldset > div:first-child > span:first-of-type { width: 9rem; }
-#fish-algorithms-content fieldset > div:first-child > span:nth-of-type(2) { width: 11rem; }
-#fish-algorithms-content fieldset > div:first-child { row-gap: 4px; }
-#fish-algorithms-content fieldset > div:nth-child(2) { margin-top: 4px; }
+:is(#fish-algorithms-content, #fish-capture-evidence) fieldset { padding-block: 4px; }
+:is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:first-child > span:first-of-type { width: 9rem; }
+:is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:first-child > span:nth-of-type(2) { width: 11rem; }
+:is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:first-child { row-gap: 4px; }
+:is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:nth-child(2) { margin-top: 4px; }
 .fish-workspace .fish-research .fish-module-heading button { font-size: 12px; }
 .fish-workspace .fish-research .fish-module-tools button { min-height: 28px; }
 @container fish (max-width: 960px) {
@@ -257,20 +257,22 @@
 
 
 @container fish (max-width: 530px) {
-  #fish-algorithms-content fieldset { padding: 9px 8px; }
-  #fish-algorithms-content fieldset > div:nth-child(2) { padding-left: 0; row-gap: 7px; }
-  #fish-algorithms-content fieldset > div:first-child > span:first-of-type { width: calc(100% - 72px); }
-  #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(2) { width: calc(100% - 32px); }
-  #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(3) {
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset { padding: 9px 8px; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:nth-child(2) { padding-left: 0; row-gap: 7px; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:first-child > span:first-of-type { width: calc(100% - 72px); }
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:first-child > span:nth-of-type(2) { width: calc(100% - 32px); }
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:first-child > span:nth-of-type(3) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     order: 1;
     width: 100%;
     gap: 7px;
   }
-  #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(3) > select { grid-column: span 2; width: 100%; }
-  #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(3) > label { min-width: 0; }
-  #fish-algorithms-content fieldset label > input[type=number] { min-width: 0; flex: 1; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:first-child > span:nth-of-type(3) > select { grid-column: span 2; width: 100%; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:first-child > span:nth-of-type(3) > label { min-width: 0; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset label > input[type=number] { min-width: 0; flex: 1; }
+  /* Keep evidence menus clear of the two row actions even in narrow panels. */
+  #fish-capture-evidence fieldset > div:first-child > span:first-of-type { width: calc(100% - 98px); }
   .fish-controls .fish-actions > button { padding-inline: 8px; }
 }
 

@@ -11,7 +11,7 @@ import type { FishTail } from './refilter';
 import type { FishWickRejection } from './downwardWick';
 import type { FishTurnoverRejection } from './turnoverRejections';
 /** reading = 截止那根的读数；tail = 命中 / 起点不明的币可用区间的读数（阈值往严里调时据此重判，见 refilter.ts）。 */
-export interface FishMemberResult { b8PoolClose?: number; exclusion?: string; outcome: string; signal?: TradeSignal; snapshot?: FishSnapshot; boundaryMs?: number; reading?: number; blockedBy?: number[]; tail?: FishTail; wick?: FishWickRejection; turnover?: FishTurnoverRejection;
+export interface FishMemberResult { trendEvidence?: import('./algorithm').TrendEvidenceResult; b8PoolClose?: number; exclusion?: string; outcome: string; signal?: TradeSignal; snapshot?: FishSnapshot; boundaryMs?: number; reading?: number; blockedBy?: number[]; tail?: FishTail; wick?: FishWickRejection; turnover?: FishTurnoverRejection;
   outsideStartMs?: number;
   windowPeak?: { cutoffMs: number; maximum?: { value: number; timeMs: number } };
 }
@@ -24,7 +24,7 @@ export type FishRoleMode = 'and' | 'or' | 'all';
  * members = 该角色的卡在本次勾选卡里的序号（从 0 起）。只有一个角色有勾选卡时不用这个结构，直接用该角色的合并方式（与 1196 完全一致）。
  */
 export type FishSniffMode = FishRoleMode | 'ordered';
-export interface FishRoleSpec { name: string; mode: FishSniffMode; members: number[]; /** 先后补齐的补齐间隔上限（小时）：相邻两张卡补齐的时刻相隔超过它，这个角色的记录清零。缺省 = 不限（simultaneous-v1）。 */ windowHours?: number }
+export interface FishRoleSpec { requiresEvidence?:true; name: string; mode: FishSniffMode; members: number[]; /** 先后补齐的补齐间隔上限（小时）：相邻两张卡补齐的时刻相隔超过它，这个角色的记录清零。缺省 = 不限（simultaneous-v1）。 */ windowHours?: number }
 export interface FishRoleSet { roleJoin?: 'and'; roles: FishRoleSpec[] }
 export type FishCombination = FishRoleMode | FishRoleSet;
 export const FISH_SNIFF_ROLES_VERSION = 'sniff-roles-v1';
@@ -66,7 +66,53 @@ export function unionFishResults(rows: readonly (FishMemberResult|undefined)[], 
   return {outcome:'hit',signal:{...source,id:`fish-${identityOf(source)}-${start}-${encodeURIComponent(key)}`,timeMs:start,timeLabel:formatUTC8(start),
     fish:{...source.fish!,algorithmKey:key,combination:'or',unionStart:start,hitAlgorithms:hitIndex.map(i=>i+1),algorithms:memberFish(rows,plans)}}};
 }
-export const combineFishResults=(rows: readonly (FishMemberResult|undefined)[],plans: readonly FishProgram[],mode:FishCombination,limit?:(r:FishMemberResult)=>FishMemberResult):FishMemberResult=>isFishRoleSet(mode)?roleFishResults(rows,plans,mode,limit):mode==='or'?unionFishResults(rows,plans):mode==='all'?simultaneousFishResults(rows.map(r=>r??{outcome:'missing'}),plans):intersectFishResults(rows.map(r=>r??{outcome:'missing'}),plans);
+type MemberRows = readonly (FishMemberResult|undefined)[];
+const bareResult=(rows:MemberRows, plans:readonly FishProgram[],mode:FishRoleMode):FishMemberResult=>{
+  if(mode==='or')return unionFishResults(rows,plans);
+  const all=rows.map(r=>r??{outcome:'missing'});
+  return mode==='all'?simultaneousFishResults(all,plans):intersectFishResults(all,plans);
+};
+
+/** 先求出主信号时间，证据只在这个时间检查，绝不从后续合格的卡中另选起点。 */
+export function roleCandidate(rows:MemberRows,plans:readonly FishProgram[],role:FishRoleSpec):FishMemberResult {
+  const sub=role.members.map(i=>rows[i]),subPlans=role.members.map(i=>plans[i]);
+  if(role.mode==='ordered'||(role.mode==='all'&&role.windowHours!=null)){
+    const span=role.windowHours==null?undefined:role.windowHours*3_600_000;
+    return simultaneousFishResults(sub.map(r=>r??{outcome:'missing'}),subPlans,span,role.mode==='ordered');
+  }
+  return bareResult(sub,subPlans,role.mode);
+}
+
+export function evidenceMember(rows:MemberRows,role:FishRoleSpec,at:number){
+  return role.members.map(i=>rows[i]).find(r=>r?.signal?.timeMs===at);
+}
+// Only the razor routes that participate in this candidate can be reused after regrouping.
+export function evidenceRoutes(rows:MemberRows,plans:readonly FishProgram[],role:FishRoleSpec) {
+  const indices=role.members.filter(i=>plans[i]?.settings.razor && (role.mode!=='or'||rows[i]?.signal));
+  return {indices,key:JSON.stringify(indices.map(i=>plans[i].algorithmKey))};
+}
+function checkedCandidate(r:FishMemberResult,rows:MemberRows,plans:readonly FishProgram[],role:FishRoleSpec):FishMemberResult {
+  if(!r.signal)return r;
+  const spec=plans[role.members[0]]?.settings?.trendEvidence;
+  if(!role.requiresEvidence && !spec)return r;
+  const evidence=evidenceMember(rows,role,r.signal.timeMs)?.trendEvidence;
+  if(!spec || !evidence || evidence.at!==r.signal.timeMs || evidence.fingerprint!==spec.fingerprint ||
+      evidence.routes!==evidenceRoutes(rows,plans,role).key || evidence.required!==spec.required || evidence.error)return {outcome:'readings'};
+  if(evidence.exclusion)return {outcome:'blocked',exclusion:evidence.exclusion,trendEvidence:evidence};
+  if(evidence.passed<spec.required){
+    if(evidence.passed+evidence.items.filter(i=>i.error).length>=spec.required)return {outcome:'readings',trendEvidence:evidence};
+    return {outcome:'blocked',exclusion:role.name+' · 趋势证据+ 达标 '+evidence.passed+' 项，需 '+spec.required+' 项',trendEvidence:evidence};
+  }
+  return {...r,trendEvidence:evidence,signal:{...r.signal,fish:{...r.signal.fish!,trendEvidence:evidence}}};
+}
+export function effectiveRoleSet(plans:readonly FishProgram[],mode:FishCombination):FishRoleSet|undefined{
+  if(isFishRoleSet(mode))return mode;
+  if(plans.some(p=>p.settings?.trendEvidence))return {roles:[{name:'嗅探 1 号',members:plans.map((_,i)=>i),mode,requiresEvidence:true}]};
+}
+export function combineFishResults(rows:MemberRows,plans:readonly FishProgram[],mode:FishCombination,limit?:(r:FishMemberResult)=>FishMemberResult):FishMemberResult {
+  const set=effectiveRoleSet(plans,mode);
+  return set?roleFishResults(rows,plans,set,limit):bareResult(rows,plans,mode as FishRoleMode);
+}
 /**
  * 嗅探角色：各角色按自己的合并方式判定（limit = 外层回看限界，逐角色套用），再跨角色合并。
  * 同一个币只出 1 条；并集取最早，交集取最晚。记录按并集的形状写（hitAlgorithms = 命中角色里实际命中的卡），
@@ -79,13 +125,7 @@ const roleKey=(r:FishRoleSpec,plans: readonly FishKeyPlan[])=>{
   })]);
   const k=fishCombinationKey(r.members.map(i=>plans[i]),r.mode);return r.mode==='all'&&r.windowHours!=null?`within${r.windowHours}h:${k}`:k;};
 export function roleFishResults(rows: readonly (FishMemberResult|undefined)[], plans: readonly FishProgram[], set: FishRoleSet, limit:(r:FishMemberResult)=>FishMemberResult=r=>r): FishMemberResult {
-  const results=set.roles.map(role=>{const sub=role.members.map(i=>rows[i]),subPlans=role.members.map(i=>plans[i]);
-    if(role.mode==='ordered'||(role.mode==='all'&&role.windowHours!=null)){
-      const windowMs=role.windowHours==null?undefined:role.windowHours*3_600_000;
-      return limit(simultaneousFishResults(sub.map(r=>r??{outcome:'missing'}),subPlans,windowMs,role.mode==='ordered'));
-    }
-    return limit(combineFishResults(sub,subPlans,role.mode));
-  });
+  const results=set.roles.map(role=>checkedCandidate(limit(roleCandidate(rows,plans,role)),rows,plans,role));
   const hitRoles=results.flatMap((r,k)=>r.outcome==='hit'&&r.signal?[k]:[]);
   const requireAll=set.roleJoin==='and';
   if(requireAll && hitRoles.length && hitRoles.length!==results.length){
@@ -112,6 +152,7 @@ export function roleFishResults(rows: readonly (FishMemberResult|undefined)[], p
       ...(requireAll
         ? {roleJoin:'and' as const,lastRole:set.roles[decisive].name,intersectionStart:start,unionStart:undefined}
         : {firstRole:set.roles[decisive].name,unionStart:start}),roles:set.roles.map((r,k)=>({name:r.name,combination:r.mode,members:r.members.map(i=>i+1),...((r.mode==='all'||r.mode==='ordered')&&r.windowHours!=null?{windowHours:r.windowHours}:{}),
+        ...(results[k].trendEvidence?{trendEvidence:results[k].trendEvidence}:{}),
         ...(hitRoles.includes(k)?{startMs:results[k].signal!.timeMs}:{outcome:results[k].outcome})})),
       algorithms:memberFish(rows,plans)}}};
 }

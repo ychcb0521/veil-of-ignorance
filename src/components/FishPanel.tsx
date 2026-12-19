@@ -5,7 +5,7 @@ import { indicatorVetoDrafts, parseIndicatorVetoRows, type IndicatorVetoDraft } 
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
 import { useFishAccountSettings } from '@/hooks/useFishAccountSettings';
 import { DEFAULT_CONTINUITY_GAP_HOURS, LEGACY_CONTINUITY_GAP_HOURS, MAX_CONTINUITY_GAP_HOURS, validateContinuityGapHours } from '@/lib/fish/captureContinuity';
-import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_CONTINUITY_KEY, currentCaptureKey, FISH_ACCOUNT_SETTINGS_KEY, combinationFields, storedCombination, readFishAccountSettings, readSubmittedFishAccountProfile, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { FISH_CAPTURE_OPEN_KEY, captureProfileKey, combinationFields, storedCombination, readFishAccountSettings, readSubmittedFishAccountProfile, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { stableEntryJson } from '@/lib/fish/preEntryThreeStage';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
@@ -24,6 +24,7 @@ import { useFishFeatures } from '@/hooks/useFishFeatures';
 import {type FishProgram} from '@/lib/fish/algorithm';
 import {fishTightenable,sameFamily} from '@/lib/fish/refilter';
 import {FISH_DEFAULT_ALGORITHMS,fishCardsKey as cardsKey,readFishCards as readCards,fishDefaultCards as defaultCards,readFishCaptureCombination,readFishSniffRoles,readFishRoleJoin,fishSniffRolesKey} from '@/lib/fish/cards';
+import { FishTrendEvidence } from './FishTrendEvidence';
 import { FishSniffRoleHeader, FishCardRoleSelect, FishOrderControls } from '@/components/FishSniffRoleHeader';
 import { withSniffRoles, sniffRoleCombination, legacyRoleCombination, newSniffRole, sniffRoleOf, joinRuleTexts, FISH_MAX_SNIFF_ROLES, type FishSniffRole } from '@/lib/fish/sniffRoles';
 import { isFishRoleSet, fishCombinationName, type FishCombination, type FishRoleMode } from '@/lib/fish/intersection';
@@ -119,6 +120,7 @@ const OPEN_KEY = 'veil.fish.open';
 const catchingDefaultKey = () => getUserPrefix() + FISH_CAPTURE_OPEN_KEY;
 const captureChannels = [
   { id: 'compass', name: '趋势指南针', owner: '领航员' },
+  { id: 'evidence', name: '趋势证据+', owner: '领航员' },
   { id: 'razor', name: '奥卡姆剃刀', owner: '安检员' },
 ] as const;
 type CaptureChannel = typeof captureChannels[number]['id'];
@@ -261,12 +263,8 @@ export function FishPanel(p: FishPanelProps) {
   const {exchanges,includeDuplicates,includeUsStocks=false}=p.selection,suggesting=suggestionProgress?.status==='running'&&!autoSuggesting,running=savingParameters||p.progress?.status==='running'||suggesting||!!p.reconstructionRunning;
   const savedRazors=savedAccountSettings?.razors;
   const compiled=useMemo(()=>{try{const definition=captureCardDefinition(firstCard,listedDef);if(!definition)throw new Error('Deep dig 里没有可用特征值');const plan=compileFishPreference(definition,pref,undefined,savedRazors,roles.find(r=>r.id===firstCard.role)?.razorId);return {plan,error:plan.unavailable??''};}catch(e){return {plan:null,error:e instanceof Error?e.message:String(e)};}},[firstCard,listedDef,pref,savedRazors,roles]);
-  const multiple=useMemo(()=>{
-    const plans=[];let error='';
-    for(const [i,c] of currentCards.entries())if(c.enabled)try{if(i===0){if(!compiled.plan||compiled.error)throw Error(compiled.error);plans.push(compiled.plan);continue;}const d=captureCardDefinition(c,defs.find(d=>d.id===c.featureId));if(!d)throw Error('特征值已不存在');const plan=compileFishPreference(d,c.pref,undefined,savedRazors,roles.find(r=>r.id===c.role)?.razorId);if(plan.unavailable)throw Error(plan.unavailable);plans.push(plan);}catch(e){error=`算法 ${i+1}：${e instanceof Error?e.message:String(e)}`;}
-    return {plans,error:error||(!plans.length?'请启用至少一个算法':'')};
-  },[currentCards,defs,compiled,roles,savedRazors]);
-  const pool=useMemo(()=>currentCards.flatMap(c=>{try{const d=captureCardDefinition(c,defs.find(d=>d.id===c.featureId));if(!d)return [];const plan=compileFishPreference(d,c.pref,undefined,savedRazors,roles.find(r=>r.id===c.role)?.razorId);return plan.unavailable?[]:[plan];}catch{return [];}}),[currentCards,defs,savedRazors,roles]);
+  const multiple=useMemo(()=>fishCardPlans(currentCards,defs,savedRazors,roles),[currentCards,defs,savedRazors,roles]);
+  const pool=multiple.pool;
   const emailAlgorithms = useMemo(() => pool.flatMap(plan => fishEmailAlgorithm({
     featureId:plan.def.id, featureShort:plan.def.short, statistic:plan.statisticName,
   }) ?? []), [pool]);
@@ -364,7 +362,7 @@ export function FishPanel(p: FishPanelProps) {
       const profile = parameterDraft();
       const checked = fishCardPlans(profile.cards, defs, profile.razors, profile.roles);
       if (checked.error) {
-        setChannel('compass');
+        setChannel(checked.error.includes('趋势证据') ? 'evidence' : 'compass');
         setOpen({ algorithms: true });
         throw new Error(checked.error);
       }
@@ -410,8 +408,7 @@ export function FishPanel(p: FishPanelProps) {
       ]);
       if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
       if (!userId) {
-        const key = owner + (profile.continuityGapHours !== undefined
-          ? FISH_ACCOUNT_CONTINUITY_KEY : currentCaptureKey(owner, FISH_ACCOUNT_SETTINGS_KEY));
+        const key = owner + captureProfileKey(owner, profile);
         if (!writePersistedStateRaw(key, JSON.stringify(profile))) throw new Error('本机未能保存捕捞参数');
         notifyPersistedStateHydrated(key);
       }
@@ -532,7 +529,12 @@ export function FishPanel(p: FishPanelProps) {
     const card = {...structuredClone(firstCard), id:crypto.randomUUID(), enabled:true, role};
     setExtraCards(cards=>cards.length >= FISH_MAX_ALGORITHMS-1 ? cards : [...cards,card]);
   };
-  const deleteRole=(id:string)=>{const list=roles.filter(r=>r.id!==id);if(!list.length)return;const to=list[0].id;
+  const deleteRole=(id:string)=>{
+    const list=roles.filter(r=>r.id!==id);
+    if(!list.length)return;
+    setSavedNotice(null);
+    if(saveError.includes('趋势证据'))setSaveError('');
+    const to=list[0].id;
     if(sniffRoleOf(firstCard,roles)===id)setFirstRole(to);setExtraCards(cs=>cs.map(c=>sniffRoleOf(c,roles)===id?{...c,role:to}:c));setRoles(list);};
   const ruleText = (scanning||staleRound)&&x?.rule?x.rule:extraCards.length===0?(firstEnabled?fishRuleText(def,pref.direction,pref.threshold,0,pref.statistic):''):joinRuleTexts(multiple.plans.map(p=>fishRuleText(p.def,p.settings.direction,p.settings.threshold,p.texts.length,p.settings.statistic,p.settings.range)),combination);
   const captureTemplate = () => {
@@ -663,7 +665,7 @@ export function FishPanel(p: FishPanelProps) {
                   </label>
                 </div>}
                 {captureChannels.map(({id,name})=>{
-                  const Icon=id==='compass'?Compass:ShieldCheck;
+                  const Icon=id==='compass'?Compass:id==='evidence'?ListChecks:ShieldCheck;
                   return <button key={id} type="button" aria-controls="fish-capture-settings"
                     className="flex min-h-8 w-full items-center gap-2 rounded px-2.5 py-1 text-left text-xs outline-none hover:bg-muted focus-visible:bg-muted"
                     onClick={()=>{setChannel(id);setOpen({settings:true});setCaptureMenu(false);}}>
@@ -716,7 +718,7 @@ export function FishPanel(p: FishPanelProps) {
       </header>
       <div className="fish-capture-settings__body">
       {p.quality?.automaticScreening?.deviceStatus && <p role="status">{p.quality.automaticScreening.deviceStatus}</p>}
-      {/* 两边共用一次保存，切换时保留输入草稿和黑名单编辑器。 */}
+      {/* 三个页签共用一次保存，切换时保留输入草稿和黑名单编辑器。 */}
       <div id="fish-capture-compass" hidden={channel !== 'compass'}>
         <section className="fish-capture-settings__surface space-y-2" data-testid="fish-algorithm-section">
         <div className="flex min-w-0 items-center gap-2"><button type="button" aria-expanded={open.algorithms} aria-controls="fish-algorithms-content" onClick={()=>setOpen({algorithms:!open.algorithms})} className={fishSubHeading}><ListChecks aria-hidden className="h-3 w-3 text-muted-foreground"/><span>算法</span><ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open.algorithms?'rotate-180':''}`}/></button>
@@ -778,6 +780,10 @@ export function FishPanel(p: FishPanelProps) {
         </div>
         </section>
       </div>
+      <section id="fish-capture-evidence" hidden={channel !== 'evidence'} aria-label="趋势证据+" className="fish-capture-settings__surface">
+        <FishTrendEvidence roles={roles} defs={defs} locked={running}
+          onChange={role=>{if(!running){setSavedNotice(null);setSaveError('');editRole(role);}}}/>
+      </section>
       <section id="fish-capture-razor" hidden={channel !== 'razor'} aria-label="指标排除"
         className="fish-capture-settings__surface fish-razor">
         <FishRazorPlans roles={roles} key={draftScope} cards={currentCards} editor={razorEditor} legacy={exclusionState.pending?undefined:legacyRazors}/>

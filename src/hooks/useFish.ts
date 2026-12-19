@@ -1,4 +1,5 @@
 import { joinRuleTexts } from '@/lib/fish/sniffRoles';
+import { pendingEvidence } from '@/lib/fish/trendEvidence';
 import { isFishRoleSet, sameFishCombination } from '@/lib/fish/intersection';
 import {routeCrowd} from '@/lib/fish/razorCheck';
 import {markSeatExpired} from '@/lib/fish/instantSeat';
@@ -646,9 +647,14 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     } catch { return false; }
     const selected=selectFishRound(round.data,algorithmKeys)??(plans?deriveFishRound(round.data,plans):null);if(!selected)return false;
     // 指定顺序时调换任意两张卡都要重新判定，即使角色成员的槽位序号没变。
-    const ordered=isFishRoleSet(mode)&&mode.roles.some(r=>r.mode==='ordered');
+    const ordered=isFishRoleSet(mode)&&mode.roles.some(r=>r.mode==='ordered'||r.requiresEvidence);
     const signature=(keys:readonly string[])=>JSON.stringify(ordered?keys:[...keys].sort());
     if(sameFishCombination(round.mode,mode)&&signature(round.keys)===signature(algorithmKeys))return true;
+    if(selected.plans.some(p=>p.settings.trendEvidence)){
+      for(const members of selected.results.values()){
+        if(pendingEvidence(selected.plans.map((_,i)=>members.get(i)),selected.plans,mode,selected.anchorMs,selected.lookbackHours).length)return false;
+      }
+    }
     const {signals, counts, pending, exclusions} = combineFishRound(selected, mode);
     if (pending.length) {
       const owner = ownerRef.current, check = new AbortController();
@@ -700,13 +706,15 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     if (!r) return signalsRef.current.filter(s => s.freshCatch && accountCaptureAllows(ownerRef.current, s));
     const pool = (r.keys[0] !== 'pending' && selectFishRound(r.data, r.keys)) || r.data;
     const picked = pool.admissions ? {...pool,admissions:{...pool.admissions}} : pool;
-    let result = combineFishRound(picked,'or');
+    const emailMode:FishCombination=isFishRoleSet(r.mode)&&picked.plans.some(p=>p.settings.trendEvidence)
+      ? {roles:r.mode.roles} : 'or';
+    let result = combineFishRound(picked,emailMode);
     if (result.pending.length) {
       const owner = ownerRef.current, check = new AbortController();
       const generationAtStart = generation.current;
       await confirmCandidates(picked,result.pending,check.signal);
       if (ownerRef.current !== owner || generation.current !== generationAtStart || roundRef.current !== r) return [];
-      result = combineFishRound(picked,'or');
+      result = combineFishRound(picked,emailMode);
     }
     const list = projectCaptures(result.signals,r.data.captureView).filter(s => !edits.current.get(fishDedupKey(s))?.deleted && accountCaptureAllows(ownerRef.current, s));
     return collapseVisibleFish(applyFishTombstones(list, loadFishTombstones()));

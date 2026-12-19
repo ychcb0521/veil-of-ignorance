@@ -1,4 +1,5 @@
 import { validateContinuityGapHours } from './captureContinuity';
+import { evidenceRequired, normalizeSniffRoles, type FishSniffRole } from './sniffRoles';
 import type { FishCard } from '@/components/FishAlgorithmCard';
 import type { FishScanSelection } from './scanPlan';
 import type { FishDownwardWick } from './downwardWick';
@@ -15,6 +16,7 @@ export const FISH_ACCOUNT_SETTINGS_KEY = 'fish-account-settings.v1';
 // and editing their existing profile without changing the active A45 settings.
 export const FISH_ACCOUNT_X3_KEY = 'fish-account-settings.v3';
 export const FISH_ACCOUNT_FULL_KEY = 'fish-account-settings.v4';
+export const FISH_ACCOUNT_EVIDENCE_KEY = 'fish-account-settings.v10';
 export const FISH_ACCOUNT_CONTINUITY_KEY = 'fish-account-settings.v9';
 export const FISH_ACCOUNT_BAND_KEY = 'fish-account-settings.v8';
 export const FISH_ACCOUNT_RAZOR_KEY = 'fish-account-settings.v7';
@@ -22,7 +24,7 @@ export const FISH_ACCOUNT_B8_KEY = 'fish-account-settings.v6';
 export const FISH_ACCOUNT_LEVEL_KEY = 'fish-account-settings.v5';
 // Highest priority first. Use the same generations for reads, subscriptions and cloud sync.
 export const versionedCaptureProfileKeys: readonly string[] = [
-  FISH_ACCOUNT_CONTINUITY_KEY, FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY,
+  FISH_ACCOUNT_EVIDENCE_KEY, FISH_ACCOUNT_CONTINUITY_KEY, FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY,
   FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY,
 ];
 export const captureNextKeys: Record<string,string> = {
@@ -48,7 +50,7 @@ export interface FishAccountSettings {
   intersection?: 'simultaneous-v1';
   /** 嗅探角色（sniff-roles-v1）；没有＝全部卡属于嗅探 1 号，合并方式按 combination / intersection。旧页面不读。 */
   roleJoin?: 'and';
-  roles?: import('./sniffRoles').FishSniffRole[];
+  roles?: FishSniffRole[];
   /** 同币相邻命中的连续间隔。旧设置无此字段时沿用 192 小时。 */
   continuityGapHours?: number;
   lookbackHours: number;
@@ -59,6 +61,34 @@ export interface FishAccountSettings {
   /** Per-application revision lets tabs ignore older per-device schedule overrides. */
   captureScheduleRevision?: string;
 }
+export const hasCaptureEvidence = (roles?: readonly FishSniffRole[]) =>
+  Array.isArray(roles) && roles.some(role => role?.evidence !== undefined);
+
+/** 证据按角色绑定。损坏的关联不能降级成无证据的旧版捕捞。 */
+export function validateCaptureEvidence(profile: Pick<FishAccountSettings, 'cards'|'roles'|'roleJoin'>, evidenceProfile = false) {
+  if (!hasCaptureEvidence(profile.roles)) {
+    // v10 也可主动载入无角色旧模板，仅有绑定却缺少角色表则不能运行。
+    if (!evidenceProfile || (profile.roles === undefined && profile.roleJoin === undefined &&
+        profile.cards.every(card => card.role === undefined))) return;
+  }
+  const roles = normalizeSniffRoles(profile.roles);
+  if (!roles || (profile.roleJoin !== undefined && profile.roleJoin !== 'and') ||
+      profile.cards.some(c => !roles.some(r => r.id === c.role))) {
+    throw Error('趋势证据+ 的角色或算法配置无效');
+  }
+  for (const {evidence} of roles) {
+    if (evidence) evidenceRequired(evidence.mode, evidence.cards.filter(c => c.enabled).length, evidence.minimum);
+  }
+}
+
+/** 已经使用 v10 的账号在主动清空证据后仍更新 v10，旧页面只能改自己的设置。 */
+export function captureProfileKey(prefix: string, profile: FishAccountSettings, key = FISH_ACCOUNT_SETTINGS_KEY) {
+  const current = currentCaptureKey(prefix, key);
+  validateCaptureEvidence(profile, current === FISH_ACCOUNT_EVIDENCE_KEY);
+  if (hasCaptureEvidence(profile.roles) || current === FISH_ACCOUNT_EVIDENCE_KEY) return FISH_ACCOUNT_EVIDENCE_KEY;
+  return profile.continuityGapHours !== undefined ? FISH_ACCOUNT_CONTINUITY_KEY : current;
+}
+
 /** 账号 / 模板里存的合并方式 → 捕捞用的合并方式。 */
 export function storedCombination(s:{combination:'and'|'or';intersection?:string}|null|undefined):'and'|'or'|'all'|undefined {
   if(!s)return undefined;
@@ -73,10 +103,10 @@ export function readFishAccountSettings(fullKey = getUserPrefix() + FISH_ACCOUNT
     const prefix=fullKey.slice(0,-FISH_ACCOUNT_SETTINGS_KEY.length);
     fullKey=prefix+currentCaptureKey(prefix,FISH_ACCOUNT_SETTINGS_KEY);
   }
-  return parseFishAccountSettings(readPersistedStateRaw(fullKey));
+  return parseFishAccountSettings(readPersistedStateRaw(fullKey), fullKey.endsWith(FISH_ACCOUNT_EVIDENCE_KEY));
 }
 
-function parseFishAccountSettings(raw: string | null): FishAccountSettings | null {
+function parseFishAccountSettings(raw: string | null, evidenceProfile = false): FishAccountSettings | null {
   try {
     const value = JSON.parse(raw ?? 'null');
     if (value?.continuityGapHours !== undefined) validateContinuityGapHours(value.continuityGapHours);
@@ -90,24 +120,30 @@ function parseFishAccountSettings(raw: string | null): FishAccountSettings | nul
       || ![1,1.5,2,3].includes(value.downwardWick.atrMultiple)
       || !Array.isArray(value.selection?.exchanges) || typeof value.selection.includeDuplicates !== 'boolean'
       || (value.auto && (!['manual','auto'].includes(value.auto.mode) || ![0.5,1,2,4,8,16,32,64].includes(value.auto.hours)))) return null;
+    validateCaptureEvidence(value, evidenceProfile);
     return value;
   } catch { return null; }
 }
 
 // Only a submitted form is kept in the tab. Automatic scans still read the account configuration.
 export function readSubmittedFishAlgorithms(prefix: string): Pick<FishAccountSettings,'cards'|'combination'|'intersection'|'roles'|'roleJoin'|'continuityGapHours'> | null {
-  try { return parseFishAccountSettings(sessionStorage.getItem(prefix + FISH_ACCOUNT_SETTINGS_KEY)); }
-  catch { return null; }
+  return readSubmittedFishAccountProfile(prefix);
 }
 
 /** 本标签页里尚未得到账号确认的完整捕捞设置（用于后台自动重试保存）。 */
 export function readSubmittedFishAccountProfile(prefix: string): FishAccountSettings | null {
-  try { return parseFishAccountSettings(sessionStorage.getItem(prefix + FISH_ACCOUNT_SETTINGS_KEY)); }
-  catch { return null; }
+  try {
+    // 旧页面未确认的提交不能在恢复时覆盖已有的证据设置。
+    const pending = sessionStorage.getItem(prefix + FISH_ACCOUNT_EVIDENCE_KEY);
+    if (pending !== null) return parseFishAccountSettings(pending, true);
+    if (currentCaptureKey(prefix, FISH_ACCOUNT_SETTINGS_KEY) === FISH_ACCOUNT_EVIDENCE_KEY) return null;
+    return parseFishAccountSettings(sessionStorage.getItem(prefix + FISH_ACCOUNT_SETTINGS_KEY));
+  } catch { return null; }
 }
 
 export function rememberFishAlgorithmSubmission(prefix: string, settings: FishAccountSettings) {
-  const key = prefix + FISH_ACCOUNT_SETTINGS_KEY;
+  const evidence = captureProfileKey(prefix, settings) === FISH_ACCOUNT_EVIDENCE_KEY;
+  const key = prefix + (evidence ? FISH_ACCOUNT_EVIDENCE_KEY : FISH_ACCOUNT_SETTINGS_KEY);
   const raw = JSON.stringify(settings);
   try { sessionStorage.setItem(key, raw); } catch { /* The account write still proceeds. */ }
   return () => {

@@ -7,7 +7,7 @@ import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { validFishInterval, type FishAutoSchedule } from './autoScan';
-import { FISH_CAPTURE_TEMPLATES_KEY } from './accountSettings';
+import { FISH_CAPTURE_TEMPLATES_KEY, hasCaptureEvidence, validateCaptureEvidence } from './accountSettings';
 import { captureCardDefinition, freezeCaptureDefinition } from './captureDefinition';
 import { validateFishDownwardWick, type FishDownwardWick } from './downwardWick';
 import { AUDITED_EXCHANGES } from './exchanges';
@@ -47,10 +47,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (hasCaptureEvidence(settings.roles)) return 15;
   if (settings.continuityGapHours !== undefined || settings.continuityFingerprint !== undefined) return 14;
   if (settings.roleJoin !== undefined) return 13;
   if (Array.isArray(settings.roles) && settings.roles.some(r=>r?.combination==='ordered')) return 12;
@@ -81,7 +82,8 @@ const continuityFingerprint = (hours: number) => shortFishHash(stableEntryJson([
 
 const roleFingerprint = (s:FishCaptureTemplateSettings) => shortFishHash(stableEntryJson([
   ...(s.roleJoin==='and' ? ['roles-and-v1'] : []),
-  ...(s.roleJoin!==undefined || s.roles?.some(r=>r.combination==='ordered')
+  ...(hasCaptureEvidence(s.roles) ? ['trend-evidence-v1', s.roles, s.cards] :
+  s.roleJoin!==undefined || s.roles?.some(r=>r.combination==='ordered')
     ? ['ordered-v1', s.roles, s.cards.map(c=>[c.id,c.role,c.enabled,c.featureId,c.pref,c.frozen])]
     : ['sniff-roles-v1', s.roles, s.cards.map(c=>[c.id,c.role,c.enabled])]),
   s.combination, s.intersection ?? null,
@@ -123,6 +125,13 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
         cards.some(c=>!roles.some(r=>r.id===c.role)) || roleFingerprint(settings)!==settings.roleFingerprint)
       throw Error('嗅探角色设置或指纹不匹配');
   }
+  validateCaptureEvidence(settings);
+  for (const role of roles ?? []) {
+    for (const card of role.evidence?.cards ?? []) {
+      // 禁用的卡也要核验，不能重新启用时改用当前公式。
+      if (!captureCardDefinition(card)) throw Error('趋势证据+ 缺少冻结的原公式');
+    }
+  }
   const built = buildFishScanSettings({
     continuityGapHours:settings.continuityGapHours ?? LEGACY_CONTINUITY_GAP_HOURS, razors:settings.razors, cards, defs: [], combination, roles, roleJoin:settings.roleJoin, selection, time: '',
     lookbackHours: resolveFishCaptureLookback(lookback, schedule),
@@ -137,14 +146,24 @@ export function freezeFishCaptureTemplate(settings: FishCaptureTemplateSettings,
     draft.continuityFingerprint = continuityFingerprint(validateContinuityGapHours(draft.continuityGapHours));
   }
   if (draft.flow && draft.flowFingerprint===undefined) draft.flowFingerprint=flowFingerprint(draft.flow);
-  draft.cards = draft.cards.map((card, i) => {
+  // 先核验已有证据快照，不能用当前目录里的公式填补冻结卡的缺失字段。
+  if (draft.roleFingerprint !== undefined && hasCaptureEvidence(draft.roles) && roleFingerprint(draft) !== draft.roleFingerprint)
+    throw Error('嗅探角色设置或指纹不匹配');
+  const freezeCard = (card: FishCard, label: string): FishCard => {
     const definition = captureCardDefinition(card, defs.find(def => def.id === card.featureId));
-    if (!definition) throw Error(`算法 ${i + 1} 的原公式找不到，无法保存模板`);
+    if (!definition) throw Error(`${label} 的原公式找不到，无法保存模板`);
     return {
       ...card, frozen: card.frozen ?? freezeCaptureDefinition(definition),
       pref: { ...card.pref, lastSuggestion: undefined },
     };
-  });
+  };
+  draft.cards = draft.cards.map((card, i) => freezeCard(card, `算法 ${i + 1}`));
+  validateCaptureEvidence(draft);
+  for (const role of draft.roles ?? []) {
+    if (role.evidence) {
+      role.evidence.cards = role.evidence.cards.map((card, i) => freezeCard(card, `${role.name} 趋势证据+ 第 ${i + 1} 项`));
+    }
+  }
   if (draft.roles && draft.roleFingerprint===undefined) draft.roleFingerprint=roleFingerprint(draft);
   validateFishCaptureTemplate(draft);
   return draft;

@@ -25,7 +25,24 @@ export const fishStateHold = (featureId: string, statistic: string | undefined, 
  * 【用户要求】2026-10-19：「去除最外层的 avg」——要均值就在 Deep dig 公式里写一行（如 avg_CBI2 = avg(CBI2, 24)）再选它，
  * 与原来「选 CBI2、外层 avg 24h」逐位相同，且不会再出现「均值的均值」。H 只为读旧设置保留，不参与计算。
  */
-export interface FishAlgorithmSettings { razor?:import('./captureRazors').RazorPlan & {fingerprint:string}; range?:FishRange; statistic?: string; /** @deprecated 旧版外层 avg 的小时数，已不参与计算 */ H?: number; direction: '>' | '<'; threshold: number; constraints: FishConstraint[] }
+export interface TrendEvidenceSettings {
+  version: 'trend-evidence-v1';
+  mode: 'and'|'or'|'at-least';
+  required: number;
+  algorithms: import('./intersection').FishAlgorithmInput[];
+  fingerprint:string;
+}
+export interface TrendEvidenceResult {
+  routes:string;
+  at:number;
+  fingerprint:string;
+  required:number;
+  passed:number;
+  exclusion?:string;
+  error?:string;
+  items:{featureId:string;statistic:string;cut:number;value?:number;ok:boolean;error?:string;rule:string}[];
+}
+export interface FishAlgorithmSettings { trendEvidence?:TrendEvidenceSettings; razor?:import('./captureRazors').RazorPlan & {fingerprint:string}; range?:FishRange; statistic?: string; /** @deprecated 旧版外层 avg 的小时数，已不参与计算 */ H?: number; direction: '>' | '<'; threshold: number; constraints: FishConstraint[] }
 export const FISH_PRESETS = [
   { name: '多周期为正', lines: [24,12,6,3,1].map(h=>`avg(X,${h}) > 0`) },
   { name: '短期强于长期', lines: ['avg(X,1)>=avg(X,3) and avg(X,3)>=avg(X,6) and avg(X,6)>=avg(X,12) and avg(X,12)>=avg(X,24)'] },
@@ -110,7 +127,7 @@ export interface FishProgram {
   stateHold?: { threshold: number; hours: number; samples: number };
   stateHoldAlternatives?: { threshold: number; hours: number; samples: number }[];
 }
-export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorithmSettings): FishProgram {
+export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorithmSettings, usage:'primary'|'evidence'='primary'): FishProgram {
   if (def.id === B8_ID && (intervalOf(def) !== '5m' || def.formula !== B8_FORMULA))
     throw new Error('B8 三路互补须使用原版 5 分钟公式');
   if (def.id === TREND_D_EACH_BAR_ID && (intervalOf(def) !== '5m' || !trendDThresholds(def)))
@@ -152,7 +169,7 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
     for(const input of p.inputs)if(input!=='X'&&!used.has(input))inputs.add(input);
     tail.statements.push({name:n,expr:renameX(p.statements[0].expr,displayName),line:1});return n;
   });
-  const step=intervalMs(intervalOf(frozen)), hold=fishStateHold(frozen.id,statistic,settings.direction);
+  const step=intervalMs(intervalOf(frozen)), hold=usage==='primary'?fishStateHold(frozen.id,statistic,settings.direction):undefined;
   // Measure elapsed time between closed readings, not just the count of candles.
   // On 5m bars, 73 consecutive readings span a full 6h; 72 span only 5h55m.
   const stateHold=hold?{...hold,samples:Math.ceil(hold.hours*3600000/step)+1}:undefined;
@@ -179,7 +196,7 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   const windowDef=end<full.program.statements.length?{...frozen,formula:frozen.formula.split(/\r?\n/).slice(0,full.program.statements[end-1].line).join('\n')}:frozen;
   const warm=Math.max(programHistoryBars(program,params,step/60000)+1,Math.ceil(featureWindowMs(windowDef)/step),convergenceHistory(program,params,step/60000)+1);
   const N=warm+546, constraintKey=constraintFingerprint(texts);
-  return {usesTaker:inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
+  return {usesTaker:inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
 }
 export interface FishValues { DBL5C_details?:import('../impulse1115Classification').Impulse1115ClassificationRow[]; DBL5_details?:import('../dbl5m').Dbl5Row[]; DBL5P_details?:Dbl5GuardPlusRow[]; SBS5M_details?:import('../sbs5m').SbsRow[]; PRS6H_details?:import('../prs6h').PrsRow[]; value: Float64Array; average: Float64Array; main: Float64Array; constraints: Float64Array[]; condition: Float64Array }
 export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgram, inputs?: Parameters<typeof evaluateOnBars>[4]): FishValues {
@@ -202,6 +219,7 @@ export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgr
   return {value,average,main,constraints,condition,...(out.DBL5C_details?{DBL5C_details:out.DBL5C_details}:{}),...(out.DBL5_details?{DBL5_details:out.DBL5_details}:{}),...(out.DBL5P_details?{DBL5P_details:out.DBL5P_details}:{}),...(out.SBS5M_details?{SBS5M_details:out.SBS5M_details}:{}),...(out.PRS6H_details?{PRS6H_details:out.PRS6H_details}:{})};
 }
 export interface FishSnapshot {
+  trendEvidence?:TrendEvidenceResult;
   range?:FishRange;
   DBL5C_evidence?:import('../impulse1115Classification').Impulse1115ClassificationRow;
   DBL5_evidence?:import('../dbl5m').Dbl5Row;
@@ -210,7 +228,7 @@ export interface FishSnapshot {
   PRS6H_evidence?:import('../prs6h').PrsRow;
   lookbackHours?:number; lookbackAnchorMs?:number;
   stateHold?: { threshold: number; requiredHours: number; fromMs: number; verifiedHours: number; minimum: number };
-  algorithms?: FishSnapshot[]; intersectionStart?: number; /** 多重算法的合并方式：and 交集（缺省）/ or 并集 */ combination?: 'and'|'or'|'all'; /** 嗅探角色（sniff-roles-v1）：各角色的名称、合并方式、成员（从 1 起）与命中时刻；firstRole = 最早满足的角色。按并集的形状记录。 */ sniffRoles?: 'sniff-roles-v1'; firstRole?: string; roleJoin?: 'and'; lastRole?: string; roles?: {name:string;combination:'and'|'or'|'all'|'ordered';members:number[];windowHours?:number;startMs?:number;outcome?:string}[]; /** 同时满足：组合成立那一根补齐条件的算法序号（从 1 起） */ lastAlgorithms?: number[]; unionStart?: number; /** 并集里命中的算法序号（1 起） */ hitAlgorithms?: number[];
+  algorithms?: FishSnapshot[]; intersectionStart?: number; /** 多重算法的合并方式：and 交集（缺省）/ or 并集 */ combination?: 'and'|'or'|'all'; /** 嗅探角色（sniff-roles-v1）：各角色的名称、合并方式、成员（从 1 起）与命中时刻；firstRole = 最早满足的角色。按并集的形状记录。 */ sniffRoles?: 'sniff-roles-v1'; firstRole?: string; roleJoin?: 'and'; lastRole?: string; roles?: {name:string;combination:'and'|'or'|'all'|'ordered';members:number[];windowHours?:number;startMs?:number;outcome?:string;trendEvidence?:TrendEvidenceResult}[]; /** 同时满足：组合成立那一根补齐条件的算法序号（从 1 起） */ lastAlgorithms?: number[]; unionStart?: number; /** 并集里命中的算法序号（1 起） */ hitAlgorithms?: number[];
   /** 捕捞过程：起点前后到截止的读数轨迹（原值；t = t0 + i × dt，最后一点是截止那根）。 */
   trace?: { t0: number; dt: number; values: number[] };
   /** 起点到截止这一轮里的最低（> 方向）/ 最高（< 方向）读数，原值。 */

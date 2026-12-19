@@ -60,16 +60,16 @@
 .fish-capture-settings__header > label { font-size: 12px; min-height: 26px; }
 .fish-capture-settings__actions > button { height: 26px; min-height: 26px; border-radius: 4px; }
 .fish-capture-settings__body > details { border-top: 1px solid hsl(var(--border)); }
-#fish-algorithms-content fieldset :is(input:not([type=checkbox]),select) {
+:is(#fish-algorithms-content, #fish-capture-evidence) fieldset :is(input:not([type=checkbox]),select) {
   height: 25px;
   border-radius: 4px;
   padding-block: 1px;
 }
-#fish-algorithms-content fieldset { padding-left: 6px; }
+:is(#fish-algorithms-content, #fish-capture-evidence) fieldset { padding-left: 6px; }
 .fish-capture-settings [data-testid=fish-algorithm-section] > :not([hidden]) ~ :not([hidden]) { margin-top: 3px; }
 @container fish (max-width: 660px) {
   .fish-capture-settings__header { padding: 4px 6px; gap: 5px; }
-  .fish-capture-settings__header .fish-channel-tabs { flex-basis: 100%; }
+  .fish-capture-settings__header .fish-channel-tabs { flex-basis: 100%; flex-wrap: wrap; row-gap: 2px; }
   .fish-capture-settings__body { padding-inline: 6px; }
   .fish-capture-settings__actions > button { padding-inline: 6px; }
 }
@@ -138,26 +138,26 @@
 }
 
 /* Each algorithm owns a full row. Only its controls share horizontal space. */
-#fish-algorithms-content .divide-y { container: algorithm-list / inline-size; }
+:is(#fish-algorithms-content, #fish-capture-evidence) .divide-y { container: algorithm-list / inline-size; }
 @container algorithm-list (min-width: 1240px) {
-  #fish-algorithms-content fieldset {
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
   }
-  #fish-algorithms-content fieldset > div:first-child { flex: 0 1 auto; column-gap: 4px; }
-  #fish-algorithms-content fieldset > div:first-child > span.relative:nth-of-type(2) { width: 5.5rem; }
-  #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(3) select:not(:has(option[value=range]:checked)) { width: 3.5rem; }
-  #fish-algorithms-content fieldset > div:nth-child(2) > .fish-algorithm-time {
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:first-child { flex: 0 1 auto; column-gap: 4px; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:first-child > span.relative:nth-of-type(2) { width: 5.5rem; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:first-child > span:nth-of-type(3) select:not(:has(option[value=range]:checked)) { width: 3.5rem; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > div:nth-child(2) > .fish-algorithm-time {
     flex: 1 1 34rem;
     padding-left: 0;
     margin-top: 0;
     column-gap: 4px;
   }
-  #fish-algorithms-content .fish-algorithm-time > label input { width: 3.25rem; }
-  #fish-algorithms-content .fish-algorithm-time > div input { width: 4.75rem; }
-  #fish-algorithms-content fieldset > :not(div:first-child, .fish-algorithm-time) { flex-basis: 100%; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) .fish-algorithm-time > label input { width: 3.25rem; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) .fish-algorithm-time > div input { width: 4.75rem; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > :not(div:first-child, .fish-algorithm-time) { flex-basis: 100%; }
 }
 
 .razor-list .fish-razor-rule {

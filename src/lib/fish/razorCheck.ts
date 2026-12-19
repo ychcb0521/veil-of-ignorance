@@ -49,7 +49,9 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
         if(rejects(g.limit,counts[i]!))return '市场拥挤度 · 其他候选 '+counts[i]+' 币';
       } else if(g.kind==='turnover'){
         const count=Math.ceil(g.window*3600000/plan.step);
-        for(const at of new Set([Math.floor(anchor/plan.step)*plan.step,hit])){
+        // 证据角色可能由另一周期的卡完成补齐，只用当前周期已经收盘的成交额。
+        const signalCut=plan.settings.trendEvidence?Math.floor(hit/plan.step)*plan.step:hit;
+        for(const at of new Set([Math.floor(anchor/plan.step)*plan.step,signalCut])){
           const bars=await fetchBars(at,count,plan.step,true);
           const value=fishTurnoverCheck(bars,at,plan.step,[{hours:g.window,min:0}])?.[0]?.value;
           if(value==null)throw new FishError('成交额读数不完整','readings');

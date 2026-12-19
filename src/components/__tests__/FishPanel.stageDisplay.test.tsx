@@ -31,7 +31,7 @@ it('moves an admitted fish out of new fish rows and count without hiding later s
   const toggle=within(first).getByRole('button',{name:'递进捕捞'});
   fireEvent.click(within(first).getByRole('button',{name:'递进捕捞设置'}));
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
-  for(const name of ['趋势指南针','奥卡姆剃刀'])expect(within(first).getByRole('button',{name})).toBeVisible();
+  for(const name of ['趋势指南针','趋势证据+','奥卡姆剃刀'])expect(within(first).getByRole('button',{name})).toBeVisible();
   expect(within(second).getByRole('button',{name:'消化吸收条件设置'})).toBeVisible();
   fireEvent.click(toggle);
   expect(screen.getByTestId('fish-new')).not.toBeVisible();
