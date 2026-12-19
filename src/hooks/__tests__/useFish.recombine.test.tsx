@@ -391,3 +391,19 @@ it('运行中并集切回交集只按最终结果衔接，未勾选任何算法�
   expect(onNewFish.mock.calls.map(([s])=>s.symbol).sort()).toEqual(['AAAUSDT','EEEUSDT','EEEUSDT']);
   v.unmount();
 });
+
+it('指定顺序在已扫结果上调换两步会重新判定，不能沿用未调换时的新鱼',async()=>{
+ const {result}=renderHook(()=>useFish(undefined));
+ await act(async()=>{await result.current.start({algorithms:[{feature:def,algorithm:a},{feature:def,algorithm:b}],combination:'or',anchorMs:cut,includeDuplicates:true});});
+ const mode={roles:[{name:'顺序',mode:'ordered' as const,members:[0,1],windowHours:6}]};
+ const fresh=()=>result.current.signals.filter(s=>s.freshCatch).map(s=>s.symbol);
+ const count=candleRequests;
+ act(()=>{result.current.recombine(mode,keys);});
+ expect(fresh()).toEqual(['AAAUSDT']);
+ expect(result.current.progress?.rule).toContain(' → ');
+ act(()=>{result.current.recombine(mode,[...keys].reverse());});
+ expect(fresh()).toEqual([]);
+ act(()=>{result.current.recombine(mode,keys);});
+ expect(fresh()).toEqual(['AAAUSDT']);
+ expect(candleRequests).toBe(count);
+});

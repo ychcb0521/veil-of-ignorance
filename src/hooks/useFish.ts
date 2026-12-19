@@ -1,5 +1,5 @@
 import { joinRuleTexts } from '@/lib/fish/sniffRoles';
-import { sameFishCombination } from '@/lib/fish/intersection';
+import { isFishRoleSet, sameFishCombination } from '@/lib/fish/intersection';
 import {routeCrowd} from '@/lib/fish/razorCheck';
 import {markSeatExpired} from '@/lib/fish/instantSeat';
 import { isTrendDBarSignal } from '@/lib/fish/trendD';
@@ -628,8 +628,10 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
       if ((!round.data.admissions || round.data.exclusionKey || Object.values(round.data.admissions).includes(true)) && round.data.exclusionKey !== captureExclusionKey(readCaptureExclusions(getUserPrefix(ownerRef.current ?? null)),readFishAccountSettings()?.flow)) return false;
     } catch { return false; }
     const selected=selectFishRound(round.data,algorithmKeys)??(plans?deriveFishRound(round.data,plans):null);if(!selected)return false;
-    const same=(a:readonly string[],b:readonly string[])=>JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
-    if(sameFishCombination(round.mode,mode)&&same(round.keys,algorithmKeys))return true;
+    // 指定顺序时调换任意两张卡都要重新判定，即使角色成员的槽位序号没变。
+    const ordered=isFishRoleSet(mode)&&mode.roles.some(r=>r.mode==='ordered');
+    const signature=(keys:readonly string[])=>JSON.stringify(ordered?keys:[...keys].sort());
+    if(sameFishCombination(round.mode,mode)&&signature(round.keys)===signature(algorithmKeys))return true;
     const {signals, counts, pending, exclusions} = combineFishRound(selected, mode);
     if (pending.length) {
       const owner = ownerRef.current, check = new AbortController();

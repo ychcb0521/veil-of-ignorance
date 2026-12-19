@@ -2,7 +2,7 @@ import {checkLimit,rejects} from '../razorLimits';
 import {expect,it} from 'vitest';
 import {loadRazorBook,makeRazors,boundRazor,razorRoute,validateRazors} from '../captureRazors';
 import {captureTemplateVersion,freezeFishCaptureTemplate,validateFishCaptureTemplate} from '../captureTemplates';
-import {SIGNED_ADX_DEF} from '@/lib/deepDig/features';
+import {DIRECTIONAL_ADX_DEF,SIGNED_ADX_DEF} from '@/lib/deepDig/features';
 import {buildFishScanSettings} from '../scanPlan';
 
 const defs=[SIGNED_ADX_DEF];
@@ -59,4 +59,24 @@ it('双门槛含边界，允许负数和相等端点，拒绝倒置和非有限�
   expect(()=>checkLimit({mode:'inside',lower:1,upper:0})).toThrow();
   expect(()=>checkLimit({mode:'outside',lower:1,upper:Infinity})).toThrow();
   expect(()=>makeRazors([{...plans[0],bands:[{mode:'inside',lower:0,upper:1}]}],{})).toThrow();
+});
+
+it('指定顺序单独冻结为 v12，保存剃刀和三张带方向 ADX，篡改顺序须拒绝',()=>{
+ const cards=['avg_DIRECTIONAL_ADX_2','avg_DIRECTIONAL_ADX','DIRECTIONAL_ADX'].map((statistic,i)=>({
+  id:String(i),role:'r',enabled:true,featureId:DIRECTIONAL_ADX_DEF.id,pref:{statistic,threshold:'25',constraints:[],direction:'>' as const}}));
+ const saved=freezeFishCaptureTemplate({razors,cards,combination:'and',selection:{exchanges:['binance'],includeDuplicates:false},
+  roles:[{id:'r',name:'方向',combination:'ordered',windowHours:6,razorId:'A'}],
+  wick:{enabled:false,hours:12,atrMultiple:5},turnover:{enabled:false,floors:[{hours:1,min:600000},{hours:12,min:4000000},{hours:24,min:7000000}]},
+  lookback:{hours:120/3600,followsInterval:false}},[DIRECTIONAL_ADX_DEF]);
+ expect(captureTemplateVersion(saved)).toBe(12);
+ const copy=JSON.parse(JSON.stringify(saved));
+ validateFishCaptureTemplate(copy);
+ const built=buildFishScanSettings({...copy,defs:[],time:''});
+ expect(built.settings?.combination).toEqual({roles:[{name:'方向',mode:'ordered',members:[0,1,2],windowHours:6}]});
+ expect(built.settings?.algorithms?.map(a=>a.algorithm.razor?.id)).toEqual(['A','A','A']);
+ const altered=structuredClone(copy);
+ altered.cards[0].pref.statistic='DIRECTIONAL_ADX';
+ expect(()=>validateFishCaptureTemplate(altered)).toThrow(/指纹/);
+ copy.cards.reverse();
+ expect(()=>validateFishCaptureTemplate(copy)).toThrow(/指纹/);
 });

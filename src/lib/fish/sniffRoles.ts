@@ -9,15 +9,15 @@
  * 多个角色时顶层写交集供旧页面读取，旧页面无法执行角色分组和补齐间隔。
  */
 import type { FishCard } from '@/components/FishAlgorithmCard';
-import { isFishRoleSet, type FishCombination, type FishRoleMode, type FishRoleSpec } from './intersection';
+import { isFishRoleSet, type FishCombination, type FishRoleMode, type FishSniffMode, type FishRoleSpec } from './intersection';
 
 export interface FishSniffRole {
   id: string;
   name: string;
   /** 缺省保留旧逐卡绑定，空串明确不绑定。 */
   razorId?: string;
-  combination: FishRoleMode;
-  /** 先后补齐的补齐间隔上限（小时），相邻两张卡补齐相隔超过它就清零重记；只在 combination 为 all 时生效。 */
+  combination: FishSniffMode;
+  /** 先后补齐的补齐间隔上限（小时），相邻两张卡补齐相隔超过它就清零重记；只在 all 或 ordered 时生效。 */
   windowHours?: number;
 }
 export const FISH_ROLE_DEFAULT_WINDOW_HOURS = 6;
@@ -25,10 +25,10 @@ export const FISH_ROLE_WINDOW_MAX_HOURS = 720;
 export const FISH_MAX_SNIFF_ROLES = 9;
 const NUMERALS = ['1','2','3','4','5','6','7','8','9'];
 export const sniffRoleName = (i: number) => `嗅探 ${NUMERALS[i] ?? i + 1} 号`;
-export const newSniffRole = (existing: readonly FishSniffRole[], combination: FishRoleMode = 'and'): FishSniffRole => {
+export const newSniffRole = (existing: readonly FishSniffRole[], combination: FishSniffMode = 'and'): FishSniffRole => {
   let i = existing.length; while (existing.some(r => r.name === sniffRoleName(i))) i++;
   return { id: `sniff-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name: sniffRoleName(i), combination,
-    ...(combination === 'all' ? { windowHours: FISH_ROLE_DEFAULT_WINDOW_HOURS } : {}) };
+    ...(combination === 'all' || combination === 'ordered' ? { windowHours: FISH_ROLE_DEFAULT_WINDOW_HOURS } : {}) };
 };
 export const validRoleWindow = (h: unknown): h is number => typeof h === 'number' && Number.isFinite(h) && h > 0 && h <= FISH_ROLE_WINDOW_MAX_HOURS;
 
@@ -37,7 +37,7 @@ export function normalizeSniffRoles(v: unknown): FishSniffRole[] | undefined {
   if (!Array.isArray(v) || !v.length || v.length > FISH_MAX_SNIFF_ROLES) return undefined;
   const ids = new Set<string>(), out: FishSniffRole[] = [];
   for (const r of v) {
-    if (!r || typeof r.id !== 'string' || !r.id || ids.has(r.id) || typeof r.name !== 'string' || !['and','or','all'].includes(r.combination)) return undefined;
+    if (!r || typeof r.id !== 'string' || !r.id || ids.has(r.id) || typeof r.name !== 'string' || !['and','or','all','ordered'].includes(r.combination)) return undefined;
     if (r.windowHours !== undefined && !validRoleWindow(r.windowHours)) return undefined;
     if (r.razorId !== undefined && typeof r.razorId !== 'string') return undefined;
     ids.add(r.id);
@@ -68,23 +68,25 @@ export function sniffRoleCombination(cards: readonly FishCard[], roles: readonly
   for (const role of roles) {
     const members = enabled.flatMap((c, i) => sniffRoleOf(c, roles) === role.id ? [i] : []);
     if (members.length) groups.push({ name: role.name, mode: role.combination, members,
-      ...(role.combination === 'all' && validRoleWindow(role.windowHours) ? { windowHours: role.windowHours } : {}) });
+      ...(role.combination === 'ordered' ? {windowHours: role.windowHours ?? FISH_ROLE_DEFAULT_WINDOW_HOURS}
+        : role.combination === 'all' && validRoleWindow(role.windowHours) ? { windowHours: role.windowHours } : {}) });
   }
-  if (!groups.length) return roles[0]?.combination ?? 'and';
-  if (groups.length === 1 && groups[0].windowHours === undefined) return groups[0].mode;
+  if (!groups.length) return roles[0]?.combination === 'ordered' ? 'and' : roles[0]?.combination ?? 'and';
+  if (groups.length === 1 && groups[0].mode !== 'ordered' && groups[0].windowHours === undefined) return groups[0].mode;
   return { roles: groups };
 }
 /** 写给旧页面的顶层合并方式：单角色照原样；多个角色时写交集（旧页面把所有卡当一个篮子，交集最严）。 */
 export function legacyRoleCombination(cards: readonly FishCard[], roles: readonly FishSniffRole[]): FishRoleMode {
   const used = new Set(cards.filter(c => c.enabled).map(c => sniffRoleOf(c, roles)));
   const only = roles.filter(r => used.has(r.id));
-  return only.length === 1 ? only[0].combination : roles.length === 1 ? roles[0].combination : 'and';
+  const mode = only.length === 1 ? only[0].combination : roles.length === 1 ? roles[0].combination : 'and';
+  return mode === 'ordered' ? 'and' : mode;
 }
 /** 规则文字：单角色照旧用「且 / 或」连起来；角色组按角色分段。 */
 export const joinRuleTexts = (texts: readonly string[], m: FishCombination) => isFishRoleSet(m)
-  ? m.roles.map(r => `${r.name}：${r.members.map(i => texts[i]).join(r.mode === 'or' ? ' 或 ' : ' 且 ')}`).join('；')
+  ? m.roles.map(r => `${r.name}：${r.members.map(i => texts[i]).join(r.mode === 'ordered' ? ' → ' : r.mode === 'or' ? ' 或 ' : ' 且 ')}`).join('；')
   : texts.join(m === 'or' ? ' 或 ' : ' 且 ');
 /** 鱼的记录里嗅探角色的说明：各角色成立与否、最早满足的角色。没有角色信息返回空串。 */
 export const fishRolesText = (f: { roles?: { name: string; combination: string; members: number[]; windowHours?: number; startMs?: number }[]; firstRole?: string } | undefined, time: (ms: number) => string) =>
   f?.roles?.length ? `嗅探角色（角色之间取并集，同一个币只算 1 条，信号时间取最早满足的角色：${f.firstRole}）：` + f.roles.map(r =>
-    `${r.name}［${r.combination === 'or' ? '并集' : r.combination === 'all' ? `先后补齐${r.windowHours != null ? `，补齐间隔 ≤ ${r.windowHours} 小时` : ''}` : '交集'} · 算法 ${r.members.join('、')}］${r.startMs != null ? '成立于 ' + time(r.startMs) : '未成立'}`).join('；') : '';
+    `${r.name}［${r.combination === 'or' ? '并集' : r.combination === 'all' || r.combination === 'ordered' ? `${r.combination === 'ordered' ? '按指定顺序' : ''}先后补齐${r.windowHours != null ? `，补齐间隔 ≤ ${r.windowHours} 小时` : ''}` : '交集'} · 算法 ${r.members.join(r.combination === 'ordered' ? ' → ' : '、')}］${r.startMs != null ? '成立于 ' + time(r.startMs) : '未成立'}`).join('；') : '';

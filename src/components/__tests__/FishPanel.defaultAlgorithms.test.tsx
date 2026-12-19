@@ -800,3 +800,36 @@ it('已有方案 0 时补入旧版：算法条件里后加的插针各项补进�
     expect(saved.rules.length).toBeGreaterThan(1);
   }finally{push.mockRestore();}
 });
+
+it('指定顺序可调换前两步，重新打开后手动与自动捕捞使用相同次序，切回旧模式保留间隔',async()=>{
+ localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'ordered-user'}}));
+ localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
+ const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
+ try{
+  const view=render(panel());
+  const ordered=()=>screen.getByRole('radio',{name:'按指定顺序先后补齐'});
+  const original=features();
+  fireEvent.click(ordered());
+  expect(screen.getByLabelText('嗅探 1 号 补齐间隔小时')).toHaveValue(6);
+  fireEvent.click(screen.getByLabelText('上移第 2 步'));
+  const swapped=[original[1],original[0],...original.slice(2)];
+  expect(features()).toEqual(swapped);
+  fireEvent.change(screen.getByLabelText('嗅探 1 号 补齐间隔小时'),{target:{value:'3'}});
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readFishAccountSettings()?.roles?.[0].combination).toBe('ordered'));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+  view.unmount();render(panel());
+  expect(ordered()).toHaveAttribute('aria-checked','true');
+  expect(features()).toEqual(swapped);
+  const account=readFishAccountSettings()!;
+  const scan=buildFishScanSettings({...account,defs:defs.list,time:''}).settings!;
+  expect(scan.combination).toMatchObject({roles:[{mode:'ordered',windowHours:3}]});
+  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  await waitFor(()=>expect(start).toHaveBeenCalled());
+  expect(start.mock.calls.at(-1)![0].combination).toEqual(scan.combination);
+  expect(start.mock.calls.at(-1)![0].algorithms.map(a=>a.feature.id)).toEqual(scan.algorithms!.map(a=>a.feature.id));
+  fireEvent.click(screen.getByRole('radio',{name:'先后补齐'}));
+  expect(screen.queryByLabelText('上移第 2 步')).toBeNull();
+  expect(screen.getByLabelText('嗅探 1 号 补齐间隔小时')).toHaveValue(3);
+ }finally{push.mockRestore();}
+});

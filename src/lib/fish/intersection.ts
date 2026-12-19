@@ -1,5 +1,5 @@
 import { definitionKey, intervalOf, type DeepDigFeatureDef } from '@/lib/deepDig/features';
-import { type FishAlgorithmSettings, type FishProgram, type FishSnapshot } from './algorithm';
+import { shortFishHash, type FishAlgorithmSettings, type FishProgram, type FishSnapshot } from './algorithm';
 import { isTrendDBarReading } from './trendD';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { formatUTC8 } from '@/lib/timeFormat';
@@ -23,7 +23,8 @@ export type FishRoleMode = 'and' | 'or' | 'all';
  * 「同一个币被两个角色同时抓到，算1条」；「哪个角色内部先满足，信号时间取最早满足的那个角色的时刻」。
  * members = 该角色的卡在本次勾选卡里的序号（从 0 起）。只有一个角色有勾选卡时不用这个结构，直接用该角色的合并方式（与 1196 完全一致）。
  */
-export interface FishRoleSpec { name: string; mode: FishRoleMode; members: number[]; /** 先后补齐的补齐间隔上限（小时）：相邻两张卡补齐的时刻相隔超过它，这个角色的记录清零。缺省 = 不限（simultaneous-v1）。 */ windowHours?: number }
+export type FishSniffMode = FishRoleMode | 'ordered';
+export interface FishRoleSpec { name: string; mode: FishSniffMode; members: number[]; /** 先后补齐的补齐间隔上限（小时）：相邻两张卡补齐的时刻相隔超过它，这个角色的记录清零。缺省 = 不限（simultaneous-v1）。 */ windowHours?: number }
 export interface FishRoleSet { roles: FishRoleSpec[] }
 export type FishCombination = FishRoleMode | FishRoleSet;
 export const FISH_SNIFF_ROLES_VERSION = 'sniff-roles-v1';
@@ -31,12 +32,13 @@ export const isFishRoleSet = (m: unknown): m is FishRoleSet => !!m && typeof m =
 /** 交集、先后补齐要每个算法都有结论才下判断；并集与嗅探角色（角色之间取并集）缺的算法按没命中算。 */
 export const fishNeedsAllMembers = (m: FishCombination) => m === 'and' || m === 'all';
 export const sameFishCombination = (a: FishCombination, b: FishCombination) => a === b || JSON.stringify(a) === JSON.stringify(b);
-export const fishRoleModeName = (m: FishRoleMode) => m === 'or' ? '并集' : m === 'all' ? '先后补齐' : '交集';
+export const fishRoleModeName = (m: FishSniffMode) => m === 'ordered' ? '按指定顺序先后补齐' : m === 'or' ? '并集' : m === 'all' ? '先后补齐' : '交集';
 export const fishCombinationName = (m: FishCombination) => isFishRoleSet(m) ? '嗅探角色' : fishRoleModeName(m);
 /** 同时满足的口径版本；账号设置里记作 combination:'and' + intersection（旧页面读到仍按交集，不会读坏）。 */
 export const FISH_SIMULTANEOUS_VERSION = 'simultaneous-v1';
 /** 组合键：交集沿用原来的「键 & 键」；并集写成「any(键 & 键)」，两种口径的记录各自去重、互不覆盖。与卡片顺序无关。 */
-export const fishCombinationKey=(plans: readonly Pick<FishProgram,'algorithmKey'>[],mode:FishCombination='and'):string=>{if(isFishRoleSet(mode))return `roles(${mode.roles.map(r=>roleKey(r,plans)).sort().join('|')})`;const keys=plans.map(p=>p.algorithmKey).sort().join('&');return mode==='or'?`any(${keys})`:mode==='all'?`all(${keys})`:keys;};
+type FishKeyPlan = Pick<FishProgram,'algorithmKey'> & Partial<Pick<FishProgram,'def'>>;
+export const fishCombinationKey=(plans: readonly FishKeyPlan[],mode:FishCombination='and'):string=>{if(isFishRoleSet(mode))return `roles(${mode.roles.map(r=>roleKey(r,plans)).sort().join('|')})`;const keys=plans.map(p=>p.algorithmKey).sort().join('&');return mode==='or'?`any(${keys})`:mode==='all'?`all(${keys})`:keys;};
 const identityOf=(s:TradeSignal)=>s.market==='us_stock'?`us-${s.exchange??'binance'}-${s.underlying??s.symbol}`:`${s.exchange&&s.exchange!=='binance'?s.exchange+'-':''}${s.symbol}`;
 /**
  * 并集：各算法独立判定，只要有一个算法命中（与单独扫描它时一样：截止满足、起点已知）就留下。
@@ -70,10 +72,20 @@ export const combineFishResults=(rows: readonly (FishMemberResult|undefined)[],p
  * 同一个币只出 1 条；信号时间 = 命中角色里最早满足的那个角色的时刻。记录按并集的形状写（hitAlgorithms = 命中角色里实际命中的卡），
  * 下游按并集读取的地方（质检、导出、通知）不用改；另记 roles（各角色名称、合并方式、成员、命中时刻）与 firstRole。
  */
-const roleKey=(r:FishRoleSpec,plans: readonly Pick<FishProgram,'algorithmKey'>[])=>{const k=fishCombinationKey(r.members.map(i=>plans[i]),r.mode);return r.mode==='all'&&r.windowHours!=null?`within${r.windowHours}h:${k}`:k;};
+const roleKey=(r:FishRoleSpec,plans: readonly FishKeyPlan[])=>{
+  if(r.mode==='ordered')return 'ordered-v1:'+JSON.stringify([r.windowHours??null,r.members.map(i=>{
+    const {algorithmKey,def}=plans[i];
+    return def?.formula ? [algorithmKey,shortFishHash(definitionKey(def))] : algorithmKey;
+  })]);
+  const k=fishCombinationKey(r.members.map(i=>plans[i]),r.mode);return r.mode==='all'&&r.windowHours!=null?`within${r.windowHours}h:${k}`:k;};
 export function roleFishResults(rows: readonly (FishMemberResult|undefined)[], plans: readonly FishProgram[], set: FishRoleSet, limit:(r:FishMemberResult)=>FishMemberResult=r=>r): FishMemberResult {
   const results=set.roles.map(role=>{const sub=role.members.map(i=>rows[i]),subPlans=role.members.map(i=>plans[i]);
-    return limit(role.mode==='all'&&role.windowHours!=null?simultaneousFishResults(sub.map(r=>r??{outcome:'missing'}),subPlans,role.windowHours*3_600_000):combineFishResults(sub,subPlans,role.mode));});
+    if(role.mode==='ordered'||(role.mode==='all'&&role.windowHours!=null)){
+      const windowMs=role.windowHours==null?undefined:role.windowHours*3_600_000;
+      return limit(simultaneousFishResults(sub.map(r=>r??{outcome:'missing'}),subPlans,windowMs,role.mode==='ordered'));
+    }
+    return limit(combineFishResults(sub,subPlans,role.mode));
+  });
   const hitRoles=results.flatMap((r,k)=>r.outcome==='hit'&&r.signal?[k]:[]);
   if(!hitRoles.length){
     const exclusion=results.find(r=>r.exclusion)?.exclusion;
@@ -91,7 +103,7 @@ export function roleFishResults(rows: readonly (FishMemberResult|undefined)[], p
   }
   return {outcome:'hit',signal:{...source,id:`fish-${identityOf(source)}-${start}-${encodeURIComponent(key)}`,timeMs:start,timeLabel:formatUTC8(start),
     fish:{...source.fish!,algorithmKey:key,combination:'or',sniffRoles:FISH_SNIFF_ROLES_VERSION,unionStart:start,hitAlgorithms:[...hitCards].sort((a,b)=>a-b).map(i=>i+1),
-      firstRole:set.roles[first].name,roles:set.roles.map((r,k)=>({name:r.name,combination:r.mode,members:r.members.map(i=>i+1),...(r.mode==='all'&&r.windowHours!=null?{windowHours:r.windowHours}:{}),
+      firstRole:set.roles[first].name,roles:set.roles.map((r,k)=>({name:r.name,combination:r.mode,members:r.members.map(i=>i+1),...((r.mode==='all'||r.mode==='ordered')&&r.windowHours!=null?{windowHours:r.windowHours}:{}),
         ...(hitRoles.includes(k)?{startMs:results[k].signal!.timeMs}:{outcome:results[k].outcome})})),
       algorithms:memberFish(rows,plans)}}};
 }
@@ -101,7 +113,7 @@ export function roleFishResults(rows: readonly (FishMemberResult|undefined)[], p
  * 每张卡单独的结论：hit（起点在回看内）/ outside（起点早于回看，仍连续满足）/ unknown（整段可用历史都满足）都算「此刻满足」；
  * 其余（未满足、缺数据、失败）都不算。全部 unknown 时成立时刻不明，不入库（与单卡规则一致）。外层仍按回看限界组合后的起点。
  */
-export function simultaneousFishResults(rows: readonly FishMemberResult[], plans: readonly FishProgram[], windowMs?: number): FishMemberResult {
+export function simultaneousFishResults(rows: readonly FishMemberResult[], plans: readonly FishProgram[], windowMs?: number, ordered=false): FishMemberResult {
   if(rows.length===1)return rows[0];
   const rejected=rows.find(r=>r.exclusion);
   if(rejected) return {outcome:'blocked',exclusion:rejected.exclusion};
@@ -113,7 +125,12 @@ export function simultaneousFishResults(rows: readonly FishMemberResult[], plans
   if(!Number.isFinite(start))return {outcome:'unknown'};
   // 补齐间隔（simultaneous-window-v1）：按补齐时刻排序，相邻两张相隔超过上限＝记录清零，之前补齐的卡要重新上穿才再算。
   // 起点不明的卡（整段可用历史都满足）补齐时刻早于任何上限，有上限时也算清零。
-  if(windowMs!=null){const t=rows.map(startOf).sort((a,b)=>a-b);if(t.some((v,i)=>i>0&&!(v-t[i-1]<=windowMs)))return {outcome:'below'};}
+  if(ordered){
+    // 每张卡只看截止时仍连续成立的这一段。跌回后旧起点自然失效，同根可补多步。
+    const times=rows.map(startOf);
+    if(!times.every(Number.isFinite))return {outcome:'unknown'};
+    if(times.some((t,i)=>i>0&&(t<times[i-1]||(windowMs!=null&&t-times[i-1]>windowMs))))return {outcome:'below'};
+  }else if(windowMs!=null){const t=rows.map(startOf).sort((a,b)=>a-b);if(t.some((v,i)=>i>0&&!(v-t[i-1]<=windowMs)))return {outcome:'below'};}
   const source=rows.find(r=>startOf(r)===start)!;
   if(!source.signal)return {outcome:'outside',outsideStartMs:start,...(source.snapshot?{snapshot:source.snapshot}:{})};
   const key=fishCombinationKey(plans,'all'),s=source.signal;

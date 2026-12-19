@@ -1,15 +1,17 @@
 /**
- * 嗅探角色的标题行：名称、角色内合并方式（交集 / 先后补齐 / 并集）、先后补齐的补齐间隔、剃刀（绑到角色内每张卡）、删除。
+ * 嗅探角色的标题行：名称、角色内合并方式（交集 / 先后补齐 / 按指定顺序先后补齐 / 并集）、先后补齐的补齐间隔、剃刀（绑到角色内每张卡）、删除。
  * 【用户要求】2026-12-18 嗅探角色，见 lib/fish/sniffRoles.ts。
  */
 import type { FishCard } from '@/components/FishAlgorithmCard';
 import { RoleRazorBinding, type RazorEditor } from '@/components/FishRazorPlans';
 import { FISH_ROLE_DEFAULT_WINDOW_HOURS, FISH_ROLE_WINDOW_MAX_HOURS, validRoleWindow, type FishSniffRole } from '@/lib/fish/sniffRoles';
-import type { FishRoleMode } from '@/lib/fish/intersection';
+import { ChevronUp, ChevronDown } from 'lucide-react';
+import type { FishSniffMode } from '@/lib/fish/intersection';
 
-export const FISH_ROLE_MODES: readonly (readonly [FishRoleMode, string, string])[] = [
+export const FISH_ROLE_MODES: readonly (readonly [FishSniffMode, string, string])[] = [
   ['and', '交集', '角色内每个算法在回看内各自新上穿才算成立'],
   ['all', '先后补齐', '角色内各算法先后补齐、此刻都满足，且补齐在回看内新成立就算（哪个算法最后补齐都算）；相邻两张补齐相隔超过补齐间隔则清零重记'],
+  ['ordered', '按指定顺序先后补齐', '启用的算法按从上到下的顺序触发，允许同一根 K 线补齐。前一步不再满足时，从该步重新触发，后续步骤也要重来。'],
   ['or', '并集', '角色内任一算法命中即算成立'],
 ];
 
@@ -22,13 +24,13 @@ export function FishSniffRoleHeader({ role, cards, roleCount, locked, modeLocked
     <input aria-label={`${role.name} 名称`} className="h-6 w-56 min-w-0 rounded-md border border-border/60 bg-background px-1.5 text-[11px] font-medium"
       maxLength={48} disabled={locked} value={role.name} onChange={e => onChange({ ...role, name: e.target.value })}/>
     <span className="text-muted-foreground">{cards.filter(c => c.enabled).length} / {cards.length} 个启用</span>
-    {cards.length > 1 && <div role="radiogroup" aria-label={`${role.name} 合并方式`} className="inline-flex h-6 shrink-0 items-center rounded-md bg-muted/70 p-0.5 text-[10.5px]">
+    {cards.length > 1 && <div role="radiogroup" aria-label={`${role.name} 合并方式`} className="inline-flex flex-wrap items-center rounded-md bg-muted/70 p-0.5 text-[10.5px]">
       {FISH_ROLE_MODES.map(([value, text, hint]) => <button key={value} type="button" role="radio" aria-checked={role.combination === value} title={hint}
         disabled={modeLocked} onClick={() => { if (value === role.combination) return;
-          onChange({ ...role, combination: value, ...(value === 'all' ? { windowHours: validRoleWindow(window) ? window : FISH_ROLE_DEFAULT_WINDOW_HOURS } : {}) }); }}
+          onChange({ ...role, combination: value, ...(value === 'all' || value === 'ordered' ? { windowHours: validRoleWindow(window) ? window : FISH_ROLE_DEFAULT_WINDOW_HOURS } : {}) }); }}
         className={`h-5 rounded px-2 transition-colors disabled:opacity-50 ${role.combination === value ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>{text}</button>)}
     </div>}
-    {cards.length > 1 && role.combination === 'all' && <label className="inline-flex items-center gap-1 text-muted-foreground" title="相邻两张卡补齐的时刻相隔超过这个小时数，这个角色的记录清零，之后捕捞到的重新记录">
+    {cards.length > 1 && (role.combination === 'all' || role.combination === 'ordered') && <label className="inline-flex items-center gap-1 text-muted-foreground" title="相邻两张卡补齐的时刻相隔超过这个小时数，这个角色的记录清零，之后捕捞到的重新记录">
       补齐间隔 ≤
       <input type="number" inputMode="decimal" min={0.0833} max={FISH_ROLE_WINDOW_MAX_HOURS} step="any" aria-label={`${role.name} 补齐间隔小时`}
         className="h-6 w-16 rounded-md border border-border/60 bg-background px-1 text-right font-mono text-[11px]" disabled={modeLocked}
@@ -51,4 +53,21 @@ export function FishCardRoleSelect({ card, roles, locked, onMove }: { card: Fish
       {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
     </select>
   </label>;
+}
+
+export function FishOrderControls({step, count, locked, move}: {
+  step: number; count: number; locked: boolean; move: (delta: -1 | 1) => void;
+}) {
+  return <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted-foreground">
+    第 {step} 步
+    {([-1, 1] as const).map(delta => {
+      const Icon = delta < 0 ? ChevronUp : ChevronDown;
+      const label = `${delta < 0 ? '上移' : '下移'}第 ${step} 步`;
+      return <button key={delta} type="button" aria-label={label} title={label}
+        className="inline-flex h-6 w-6 items-center justify-center rounded hover:bg-muted hover:text-foreground disabled:opacity-25"
+        disabled={locked || step + delta < 1 || step + delta > count} onClick={()=>move(delta)}>
+        <Icon aria-hidden className="h-3.5 w-3.5"/>
+      </button>;
+    })}
+  </span>;
 }

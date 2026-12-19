@@ -13,6 +13,7 @@ import { CaptureBarCache } from '@/lib/fish/captureBarCache';
 import { fishProgramForLookback, limitFishLookback } from '@/lib/fish/lookback';
 import { type FishWickMemo, checkFishDownwardWick, describeFishWick, fishWickCount, type FishDownwardWick, type FishWickRejection } from '@/lib/fish/downwardWick';
 import { saveFishRound, summarizeFishRound, type FishRoundRow } from '@/lib/fish/roundSummary';
+import { joinRuleTexts } from './fish/sniffRoles';
 import { fishCombinationKey, combineFishResults, sharedFishAdapters, type FishMemberResult, type FishAlgorithmInput, type FishCombination, isFishRoleSet, fishNeedsAllMembers, sameFishCombination, fishCombinationName, fishRoleModeName } from '@/lib/fish/intersection';
 import {collectFishSuggestion,type FishSuggestionOptions,type FishSampleRow} from '@/lib/fish/suggestions';
 import {collectSignalTurnover,TURNOVER_BARS,TURNOVER_STEP,type SignalTurnoverOptions} from '@/lib/signalTurnover';
@@ -702,7 +703,7 @@ export class FishScanner {
       if(isFishRoleSet(mode)){
         const f=result.signal?.fish;
         return {outcome:result.outcome as FishDiagnosis['outcome'],lines:[...rows.flatMap((r,i)=>r.lines.map(line=>`算法 ${i+1}：${line}`)),
-          ...mode.roles.map((role,k)=>{const got=f?.roles?.[k];return `${role.name}（${fishRoleModeName(role.mode)} · 算法 ${role.members.map(i=>i+1).join('、')}）：${got?.startMs!=null?'成立于 '+formatUTC8(got.startMs):'未成立'}`;}),
+          ...mode.roles.map((role,k)=>{const got=f?.roles?.[k];return `${role.name}（${fishRoleModeName(role.mode)} · 算法 ${role.members.map(i=>i+1).join(role.mode==='ordered'?' → ':'、')}）：${got?.startMs!=null?'成立于 '+formatUTC8(got.startMs):'未成立'}`;}),
           f?`嗅探角色命中 · 起点 ${formatUTC8(result.signal!.timeMs)}（最早满足：${f.firstRole}）`:`嗅探角色：没有一个角色成立（${result.outcome}）`]};
       }
       if(mode==='or'){
@@ -834,7 +835,7 @@ export class FishScanner {
       const displayPlans=selected?.plans??plans;
       const displayIndices=displayPlans.map(p=>plans.indexOf(p));
       const displayRules=displayIndices.map(i=>algorithmRules[i]);
-      const ruleOf=(m:FishCombination)=>isFishRoleSet(m)?m.roles.map(r=>`${r.name}：${r.members.map(i=>displayRules[i]).join(r.mode==='or'?' 或 ':' 且 ')}`).join('；'):displayRules.join(m==='or'?' 或 ':' 且 ');
+      const ruleOf=(m:FishCombination)=>joinRuleTexts(displayRules,m);
       const skips:Partial<Record<FishExchange,string>>={};
       for(const exchange of options.exchanges??['binance']) {
         const reasons=plans.flatMap((p,i)=>{const reason=unavailableAt(p,exchange,anchorMs,clock.serverTime);return reason?[`算法 ${i+1}：${reason}`]:[];});

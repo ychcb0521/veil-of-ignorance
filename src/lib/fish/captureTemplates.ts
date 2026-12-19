@@ -43,10 +43,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (Array.isArray(settings.roles) && settings.roles.some(r=>r?.combination==='ordered')) return 12;
   if (settings.roles !== undefined || settings.roleFingerprint !== undefined) return 11;
   if (settings.razors?.version==='capture-razors-v2') return 10;
   if (settings.razors !== undefined) return 9;
@@ -71,7 +72,10 @@ export function readFishCaptureTemplates(owner: string): FishCaptureTemplate[] {
 const flowFingerprint = (flow:CaptureFlowSettings) => shortFishHash(stableEntryJson([FLOW_VERSION,flow]));
 
 const roleFingerprint = (s:FishCaptureTemplateSettings) => shortFishHash(stableEntryJson([
-  'sniff-roles-v1', s.roles, s.cards.map(c=>[c.id,c.role,c.enabled]), s.combination, s.intersection ?? null,
+  ...(captureTemplateVersion(s)===12
+    ? ['ordered-v1', s.roles, s.cards.map(c=>[c.id,c.role,c.enabled,c.featureId,c.pref,c.frozen])]
+    : ['sniff-roles-v1', s.roles, s.cards.map(c=>[c.id,c.role,c.enabled])]),
+  s.combination, s.intersection ?? null,
 ]));
 export function validateFishCaptureTemplate(settings: FishCaptureTemplateSettings) {
   const { cards, selection, combination, schedule, lookback, wick, turnover } = settings;

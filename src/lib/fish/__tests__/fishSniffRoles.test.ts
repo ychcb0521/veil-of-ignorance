@@ -3,7 +3,8 @@
 import {expect,it} from 'vitest';
 import {combineFishResults,fishCombinationKey,fishNeedsAllMembers,type FishMemberResult,type FishRoleSet} from '../intersection';
 import {limitFishLookback} from '../lookback';
-import type {FishProgram} from '../algorithm';
+import {classifyFishProgram,compileFishProgram,type FishProgram} from '../algorithm';
+import {DIRECTIONAL_ADX_DEF} from '@/lib/deepDig/features';
 const H=3_600_000,anchor=Date.UTC(2026,3,9,15,40),lookback=2/60,now=anchor-60_000;
 const plans=['raw','avg','avg2','bss','bss2'].map(k=>({algorithmKey:'k|'+k,def:{id:k,name:k,short:k},settings:{direction:'>',threshold:1},step:300000} as unknown as FishProgram));
 const hit=(start:number,k:number):FishMemberResult=>({outcome:'hit',signal:{exchange:'binance',id:'m'+k,symbol:'RAVEUSDT',timeMs:start,timeLabel:'',fallbackZone:'',
@@ -64,4 +65,48 @@ it('同指标不同角色剃刀互不覆盖，角色移动和恢复按目标角�
  const roles=normalizeSniffRoles(['a','b',''].map((razorId,i)=>({id:String(i),name:String(i),combination:'or',razorId})))!;
  expect(roles.map(r=>boundRazor(book,'adx-v1','ADX',r.razorId)?.id)).toEqual(['a','b',undefined]);
  expect(()=>boundRazor(book,'adx-v1','ADX','missing')).toThrow();
+});
+
+const ordered:FishRoleSet={roles:[{name:'带方向的 ADX',mode:'ordered',members:[2,1,0],windowHours:6}]};
+it('指定顺序 avg2 → avg → 原值，用连续满足起点，允许部分或全部同根，最后一步须在回看内',()=>{
+ for(const [a,b,c] of [[-12,-6,0],[-1,0,0],[-1,-1,0],[0,0,0]]){
+  const result=run([hit(now+c*H,0),hit(now+b*H,1),hit(now+a*H,2)],ordered);
+  expect(result.signal?.timeMs).toBe(now);
+  expect(result.signal?.fish?.roles?.[0]).toMatchObject({combination:'ordered',members:[3,2,1],windowHours:6,startMs:now});
+ }
+ expect(run([hit(now-H,0),hit(now-2*H,1),hit(now-3*H,2)],ordered).signal).toBeUndefined();
+});
+it('先到不得补记，跌回后旧资格失效，超过间隔或起点未知均不放行',()=>{
+ const raw=hit(now,0),avg=hit(now-H,1),avg2=hit(now-2*H,2);
+ for(const rows of [[raw,avg,below],[raw,avg,hit(now,2)],[hit(now-H,0),hit(now,1),avg2],
+   [raw,avg,hit(now-7*H-1,2)],[raw,avg,{outcome:'unknown'}],[raw,below,avg2]]){
+  expect(run(rows,ordered).signal).toBeUndefined();
+ }
+ expect(run([raw,hit(now,1),hit(now,2)],ordered).signal).toBeDefined();
+ expect(run([raw,avg,hit(now,2)],set(6)).signal).toBeDefined();
+});
+it('顺序和间隔参与组合键，倒序落选不妨碍另一个角色单独命中',()=>{
+ const key=fishCombinationKey(plans,ordered), role=ordered.roles[0];
+ for(const patch of [{members:[0,1,2]},{windowHours:8},{mode:'all' as const}])
+  expect(fishCombinationKey(plans,{roles:[{...role,...patch}]})).not.toBe(key);
+ const result=run([hit(now,0),hit(now-H,1),hit(now,2),hit(now,3)],{roles:[role,{name:'B',mode:'or',members:[3]}]});
+ expect(result.signal?.fish?.firstRole).toBe('B');
+ expect(result.signal?.fish?.hitAlgorithms).toEqual([4]);
+});
+
+it('逐根判定时，①失效后②先上穿，①再次触发不得复用②，须等②重新触发',()=>{
+ const programs=['avg_DIRECTIONAL_ADX_2','avg_DIRECTIONAL_ADX','DIRECTIONAL_ADX'].map(statistic=>({
+  ...compileFishProgram(DIRECTIONAL_ADX_DEF,{statistic,direction:'>',threshold:25,constraints:[]}),warm:1}));
+ const mode:FishRoleSet={roles:[{name:'方向',mode:'ordered',members:[0,1,2],windowHours:6}]};
+ const paths=['0101111','0011101','0000101'];
+ const bars=Array.from(paths[0],(_,i)=>({openTime:now+(i-7)*300000,open:1,high:2,low:1,close:2,volume:1,quoteVolume:2,takerBuyQuoteVolume:1,takerBuyVolume:1}));
+ const results=bars.map((bar,i)=>{
+   const cutoff=bar.openTime+300000;
+   const members=programs.map((p,j)=>{
+    const condition=Float64Array.from([...paths[j].slice(0,i+1)].map(Number)),average=condition.map(n=>n?26:24);
+    return classifyFishProgram('ORDIUSDT',bars.slice(0,i+1),{value:average,average,main:condition,condition,constraints:[]},cutoff,p);
+   });
+   return combineFishResults(members,programs,mode).signal?.timeMs;
+ });
+ expect(results.filter(Boolean)).toEqual([now]);
 });
