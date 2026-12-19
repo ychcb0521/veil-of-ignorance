@@ -96,8 +96,8 @@ function getTemplateDetails(plan: QualityGroup) {
   return details;
 }
 
-type TemplatePickerActions = Omit<PlanTemplateActions, 'save'> & Partial<Pick<PlanTemplateActions, 'save'>>;
-export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allowTuring=true, browseOnly=false, holdingEdition='old' }: {purpose?:'sell'|'entry'|'static'; holdingEdition?:'old'|'new'; allowTuring?:boolean; actions: TemplatePickerActions; disabled: boolean; onUse?: (template: PlanTemplateActions['templates'][number]) => void; browseOnly?: boolean }) {
+type TemplatePickerActions = Omit<PlanTemplateActions, 'save'|'remove'> & Partial<Pick<PlanTemplateActions, 'save'|'remove'>>;
+export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allowTuring=true, browseOnly=false, holdingEdition='old', cooking=false }: {cooking?:boolean; purpose?:'sell'|'entry'|'static'; holdingEdition?:'old'|'new'; allowTuring?:boolean; actions: TemplatePickerActions; disabled: boolean; onUse?: (template: PlanTemplateActions['templates'][number]) => void; browseOnly?: boolean }) {
   const names=useQualityTemplateNames();
   const isNewLibrary = purpose === 'sell' && holdingEdition === 'new';
   const assigned = useNewHoldingTemplateIds(purpose === 'sell' ? actions.owner : undefined);
@@ -116,9 +116,9 @@ export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allow
   const [open, setOpen] = useState(false), [confirm, setConfirm] = useState(''), [versionsOf, setVersionsOf] = useState('');
   const date = (t: number) => new Date(t + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
   return <Popover modal open={open} onOpenChange={next => { setOpen(next); setConfirm(''); setVersionsOf(''); }}><PopoverTrigger asChild>
-    <button type="button" disabled={disabled} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-40" title={browseOnly?'查看已保存模板':purpose!=='sell'?'保存整套条件，从模板新建后仍可调整':templates.length ? `已有 ${templates.length} 个账号模板，可从模板新建方案` : isNewLibrary?'在新版中另存为模板':'在方案卡片右上角点「存为模板」'}><LayoutTemplate className="h-3 w-3"/>{isNewLibrary ? '新版模板库' : purpose==='sell'&&!browseOnly?'模板库 · 从模板新建':'模板库'}{templates.length > 0 && <span className="rounded bg-primary/15 px-1 text-[9px] tabular-nums text-primary">{templates.length}</span>}</button>
-  </PopoverTrigger><PopoverContent align="end" className="w-[26rem] max-w-[calc(100vw-2rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain p-1 text-[11px]" aria-label={isNewLibrary ? '新版持仓监测模板' : '方案模板'} data-testid="plan-template-list">
-    {purpose === 'sell' && !isNewLibrary && !browseOnly && <p className="px-3 py-1.5 text-muted-foreground">新保存、导入和恢复的持仓模板可在「新版模板库」查看。</p>}
+    <button type="button" disabled={disabled} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-40" title={cooking?'复制一份到烹小鲜，原模板保持不变':browseOnly?'查看已保存模板':purpose!=='sell'?'保存整套条件，从模板新建后仍可调整':templates.length ? `已有 ${templates.length} 个账号模板，可从模板新建方案` : isNewLibrary?'在新版中另存为模板':'在方案卡片右上角点「存为模板」'}><LayoutTemplate className="h-3 w-3"/>{cooking ? '持仓模板库' : isNewLibrary ? '新版模板库' : purpose==='sell'&&!browseOnly?'模板库 · 从模板新建':'模板库'}{templates.length > 0 && <span className="rounded bg-primary/15 px-1 text-[9px] tabular-nums text-primary">{templates.length}</span>}</button>
+  </PopoverTrigger><PopoverContent align="end" className="w-[26rem] max-w-[calc(100vw-2rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain p-1 text-[11px]" aria-label={cooking ? '持仓监测模板库' : isNewLibrary ? '新版持仓监测模板' : '方案模板'} data-testid="plan-template-list">
+    {purpose === 'sell' && !isNewLibrary && !browseOnly && !cooking && <p className="px-3 py-1.5 text-muted-foreground">新保存、导入和恢复的持仓模板可在「新版模板库」查看。</p>}
     {restore && <FishTemplateImport key={actions.owner + ':' + purpose} disabled={disabled || browseOnly} save={async text => {
       const template = deserializeAccountBlob(text) as QualityPlanTemplate;
       const plan = template?.plan;
@@ -140,7 +140,7 @@ export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allow
       : <ul>{templates.map(t => {
         const { summary, versionChanged } = getTemplateDetails(t.plan);
         const formal=isFormalQualityTemplate(t);
-        const unverified = purpose === 'sell' && isNewHoldingTemplate(t, assigned) && (!t.plan.frozenVersions?.length || t.versionsBackfilledAt != null);
+        const unverified = purpose === 'sell' && (cooking || isNewHoldingTemplate(t, assigned)) && (!t.plan.frozenVersions?.length || t.versionsBackfilledAt != null);
         return <li key={t.id} className={`group flex items-start gap-2 rounded px-2 py-1.5 ${formal?'mb-1 border border-primary/30 bg-primary/[0.05] hover:bg-primary/[0.08]':'hover:bg-muted/60'}`} data-testid="plan-template-item" data-formal={formal?'':undefined}>
         <div className="min-w-0 flex-1">{formal?<FormalTemplateBody template={t} autoName={names?.names.get(t.id)?.name} fallbackSummary={summary}/>:<><p className="truncate font-medium">{displayName(t)}</p><p className="truncate text-[10px] text-muted-foreground" title={summary}>{summary}</p></>}<p className="text-[9.5px] text-muted-foreground/70 tabular-nums">{formal?'':`保存于 ${date(t.savedAt)} · `}<button type="button" className={`underline-offset-2 hover:underline ${versionChanged ? 'text-destructive' : 'text-primary/80'}`} aria-expanded={versionsOf === t.id} aria-label={`模板 ${displayName(t)} 的算法版本`} onClick={() => setVersionsOf(versionsOf === t.id ? '' : t.id)}>{unverified ? '版本待核' : versionChanged ? '版本已变' : '版本'} {versionsOf === t.id ? '▴' : '▾'}</button></p>
           {versionsOf === t.id && <div className="mt-1.5 space-y-2 rounded border border-border/60 bg-background p-1.5">{!formal&&displayName(t)!==t.name&&<p className="mb-1 text-muted-foreground">原名：{t.name}</p>}{copyFormal&&!formal&&<FormalTemplateCopy source={t} defaultName={nextFormalName()} copy={copyFormal} disabled={disabled}/>}<PlanVersionList plan={t.plan}/><FishQualityStopOverview plan={t.plan} compact/></div>}</div>
@@ -148,10 +148,10 @@ export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allow
           const filename = safeExportFileName(displayName(t)) || '持仓监测模板';
           downloadTextFile(filename + '.json', serializeAccountBlob(t), 'application/json', false);
         }}><Download aria-hidden className="h-3 w-3"/>导出</button>
-        {!browseOnly&&<><button type="button" disabled={unverified||versionChanged||disabled} title={unverified ? '原模板缺少可核实的冻结清单，仅可查看或导出' : versionChanged ? '模板冻结的算法版本与当前代码不同，不能新建（展开「版本已变」看哪一项）' : undefined} className="shrink-0 rounded border border-primary/25 bg-primary/10 px-2 py-0.5 text-primary hover:bg-primary/20 disabled:opacity-40" aria-label={`用模板 ${displayName(t)} 新建方案`} onClick={() => { onUse?.(t); setOpen(false); }}>新建</button>
-        {confirm === t.id
-          ? <button type="button" className="shrink-0 rounded bg-destructive/10 px-2 py-0.5 text-destructive" aria-label={`确认删除模板 ${displayName(t)}`} onClick={() => { actions.remove(t.id); setConfirm(''); }}>确认删除</button>
-          : <button type="button" className="shrink-0 rounded p-1 text-muted-foreground/50 hover:text-destructive" aria-label={`删除模板 ${displayName(t)}`} onClick={() => setConfirm(t.id)}><Trash2 className="h-3 w-3"/></button>}</>}
+        {!browseOnly&&<><button type="button" disabled={unverified||versionChanged||disabled} title={unverified ? '原模板缺少可核实的冻结清单，仅可查看或导出' : versionChanged ? '模板冻结的算法版本与当前代码不同，不能新建（展开「版本已变」看哪一项）' : undefined} className="shrink-0 rounded border border-primary/25 bg-primary/10 px-2 py-0.5 text-primary hover:bg-primary/20 disabled:opacity-40" aria-label={cooking ? `复制模板 ${displayName(t)} 到烹小鲜` : `用模板 ${displayName(t)} 新建方案`} onClick={() => { onUse?.(t); setOpen(false); }}>{cooking ? '复制' : '新建'}</button>
+        {actions.remove && (confirm === t.id
+          ? <button type="button" className="shrink-0 rounded bg-destructive/10 px-2 py-0.5 text-destructive" aria-label={`确认删除模板 ${displayName(t)}`} onClick={() => { actions.remove?.(t.id); setConfirm(''); }}>确认删除</button>
+          : <button type="button" className="shrink-0 rounded p-1 text-muted-foreground/50 hover:text-destructive" aria-label={`删除模板 ${displayName(t)}`} onClick={() => setConfirm(t.id)}><Trash2 className="h-3 w-3"/></button>)}</>}
       </li>;
       })}</ul>}
     <FishQualityTemplateArchive owner={actions.owner} purpose={purpose} restore={browseOnly?undefined:restore}/>

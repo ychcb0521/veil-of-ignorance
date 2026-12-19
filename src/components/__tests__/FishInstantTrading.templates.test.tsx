@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FishInstantTrading } from '@/components/FishInstantTrading';
 import { QualityTemplateNamesContext } from '@/contexts/QualityTemplateNamesContext';
 import { makeDbl5Sell } from '@/lib/fish/qualityDbl5Sell';
@@ -75,4 +75,54 @@ describe('FishInstantTrading holding template selector', () => {
     fireEvent.change(select, { target: { value: 'tpl-1208-c' } });
     expect(select.value).toBe('tpl-1208-c');
   });
+
+  it('copies a monitor from either edition including the active ID without applying it or changing its frozen source', async () => {
+    const old = makeMonitorTemplate('old', '原库', 1);
+    const latest = {...makeMonitorTemplate('active', '新版原件', 2), holdingEdition:'new' as const};
+    const removed = {...makeMonitorTemplate('gone','已删除',1),deleted:true};
+    const screenOnly = {...makeMonitorTemplate('filter','筛选',1),entryHours:4};
+    const source = JSON.stringify(latest);
+    const saveHoldingTemplate = vi.fn().mockResolvedValue({...latest,id:'copy'});
+    const save = vi.fn().mockResolvedValue(undefined);
+    const state = {
+      study: {...newQualityStudy(),planTemplates:[old,screenOnly,removed]},
+      saveHoldingTemplate, monitorSettings:{study:{...newQualityStudy(),planTemplates:[latest]}},
+      instantPreferenceStatus:'ready',instantMonitor:{save,settings:{
+        templateId:latest.id, name:'当前快照', plan:{...latest.plan,label:'已应用副本'}
+      }},
+    } as unknown as FishQualityState;
+    render(<FishInstantTrading state={state}>{null}</FishInstantTrading>);
+    fireEvent.click(screen.getByRole('button',{name:'消化吸收条件设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'烹小鲜'}));
+    fireEvent.click(screen.getByText('持仓模板库'));
+    expect(screen.getAllByTestId('plan-template-item')).toHaveLength(2);
+    expect(screen.getByLabelText('导出模板 原库')).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'复制模板 新版原件 到烹小鲜'}));
+    expect(save).not.toHaveBeenCalled();
+    const phase = (name:string) => fireEvent.click(screen.getByRole('button',{name}));
+    expect(screen.getByLabelText('通用撤出预案')).toBeVisible();
+    expect(screen.getByLabelText('镜像之前撤出预案')).not.toBeVisible();
+    phase('镜像之前');
+    expect(screen.getByLabelText('镜像之前撤出预案')).toBeVisible();
+    phase('镜像之后');
+    expect(screen.getByLabelText('镜像之后撤出预案')).toBeVisible();
+    expect(screen.getByLabelText('通用撤出预案')).not.toBeVisible();
+    phase('安检通道');
+    expect(screen.getByTestId('addition-vetoes')).toBeVisible();
+    expect(screen.getByTestId('addition-timing')).not.toBeVisible();
+    phase('位置');
+    expect(screen.getByTestId('addition-timing')).toBeVisible();
+    expect(screen.getByTestId('addition-vetoes')).not.toBeVisible();
+    phase('消防通道');
+    phase('另存为模板');
+    phase('保存模板');
+    await waitFor(()=>expect(saveHoldingTemplate).toHaveBeenCalledOnce());
+    expect(JSON.stringify(saveHoldingTemplate.mock.calls[0][0])).toBe(JSON.stringify(latest.plan));
+    expect(save).not.toHaveBeenCalled();
+    phase('保存设置');
+    await waitFor(()=>expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][0].plan).toEqual(latest.plan);
+    expect(save.mock.calls[0][0].plan).not.toBe(latest.plan);
+    expect(JSON.stringify(latest)).toBe(source);
+  }, 30000);
 });

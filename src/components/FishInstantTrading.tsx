@@ -13,11 +13,12 @@ import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
 import { instantMonitorTemplateIssue, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
 import { assessUsdtLiveCompatibility } from '@/lib/fish/usdtLiveCompatibility';
-import { activeQualityPlanTemplates, mergeQualityPlanTemplates } from '@/lib/fish/qualityPlanTemplates';
+import { activeQualityPlanTemplates, mergeQualityPlanTemplates, qualityTemplateKind } from '@/lib/fish/qualityPlanTemplates';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
 import { FishPopoverContent } from './FishPopoverContent';
 import type { QualityGroup } from '@/lib/fish/quality';
 import { replaceQualitySellPlans } from '@/lib/fish/qualitySellPlans';
+import { TemplatePicker } from './FishQualitySellPlansEditor';
 import { FishInstantPositionSettings } from './FishInstantPositionSettings';
 import { FishConditionDialogContent, FishConditionSettings } from './FishConditionSettings';
 import NewHoldingSettings from './NewHoldingSettings';
@@ -30,7 +31,8 @@ import { Switch } from './ui/switch';
 import { USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
 import { usdtHandoffBlockedText } from '@/lib/fish/usdtHandoffNotice';
 
-function InstantHoldingPlanEditor({ plan, save, templateName, saving, error }: {
+function InstantHoldingPlanEditor({ plan, save, templateName, saving, error, saveTemplate, account, onDirtyChange }: {
+  saveTemplate: FishQualityState['saveHoldingTemplate']; account?:string; onDirtyChange:(dirty:boolean)=>void;
   plan: QualityGroup; save: (plan?: QualityGroup) => Promise<void>; templateName?: QualityTemplateName;
   saving: boolean; error: string;
 }) {
@@ -44,10 +46,10 @@ function InstantHoldingPlanEditor({ plan, save, templateName, saving, error }: {
     void save(next);
   };
   return <fieldset disabled={saving} className="min-w-0">
-    <NewHoldingSettings plans={study.sellPlans} saveDraft={saveCopy} instant={{ templateName, renderActions: view =>
-      <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t bg-popover px-4 py-2.5" data-settings-image-skip="">
+    <NewHoldingSettings plans={study.sellPlans} saveDraft={saveCopy} saveTemplate={saveTemplate} account={account} instant={{ templateName, onDirtyChange, renderActions: view =>
+      <>
         {(problem || view.error || error) && <p role="alert" className="w-full break-words text-destructive">{problem || view.error || error}</p>}
-        <span className="mr-auto text-xs text-muted-foreground">{view.dirty ? '工作副本有未保存的修改' : '仅应用于新持仓'}</span>
+        {view.dirty && <span className="order-first mr-auto text-xs text-muted-foreground">工作副本有未保存的修改</span>}
         <SettingsImageButton/>
         <button type="button" className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-40"
           disabled={saving} onClick={() => {
@@ -57,7 +59,7 @@ function InstantHoldingPlanEditor({ plan, save, templateName, saving, error }: {
             try { saveCopy(view.build(undefined, plan.id)); }
             catch (cause) { setProblem(cause instanceof Error ? cause.message : '监测条件无效'); }
           }}>{saving ? '保存中…' : '保存设置'}</button>
-      </div>
+      </>
     }}/>
   </fieldset>;
 }
@@ -75,12 +77,24 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const templates = activeQualityPlanTemplates({planTemplates:mergeQualityPlanTemplates(state.study.planTemplates, state.templateCatalog)})
-    .filter(template => template.entryHours == null && !template.plan.preEntryThreeStage && !template.plan.preEntryConditions);
-  const template = templates.find(value => value.id === id);
-  const choice = useMemo<InstantMonitorPlanChoice | undefined>(() => id === selected?.templateId && selected
-    ? { id, name: selected.name, plan: selected.plan }
-    : template, [id, selected, template]);
+  const templates = useMemo(() => activeQualityPlanTemplates({planTemplates: mergeQualityPlanTemplates(
+    mergeQualityPlanTemplates(state.study.planTemplates, state.monitorSettings?.study?.planTemplates), state.templateCatalog,
+  )}).filter(t => qualityTemplateKind(t) === 'monitor'),
+  [state.study.planTemplates, state.monitorSettings?.study?.planTemplates, state.templateCatalog]);
+  // An applied snapshot may already have edits even when its template ID matches the catalog.
+  const [copy, setCopy] = useState<InstantMonitorPlanChoice>();
+  const [revision, setRevision] = useState(0);
+  const [dirty,setDirty]=useState(false);
+  const choose = (template?: InstantMonitorPlanChoice, applied=false) => {
+    if (dirty && !window.confirm('切换模板会放弃工作副本中未保存的修改，继续切换？')) return;
+    setDirty(false);
+    setCopy(template && structuredClone(template));
+    setId(applied ? selected?.templateId ?? '' : template?.id ?? '');
+    setRevision(n => n + 1);
+    setError('');
+  };
+  const choice = useMemo(() => copy ?? (selected && id === selected.templateId
+    ? {id, name:selected.name, plan:selected.plan} : undefined), [copy,id,selected]);
   const choiceName=choice&&names?.forMonitor(choice.plan,choice.id);
   const issue = choice && instantMonitorTemplateIssue(choice);
   const liveCompat = useMemo(() => choice && !issue ? assessUsdtLiveCompatibility(choice.plan) : undefined, [choice, issue]);
@@ -100,30 +114,39 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
   };
   const saveNotice = saving ? '正在确认保存…' : '';
   const editable = choice && !issue && !isLegacyQualityPlan(choice.plan) ? choice : undefined;
-  return <FishConditionSettings dialog imageExport={!!editable} title="消化吸收 · 烹小鲜" description="选择监测模板，修改只应用于保存后新入选的持仓。">
+  return <FishConditionSettings dialog imageExport={!!editable} title="消化吸收 · 烹小鲜" description="保存设置仅影响新持仓">
     <div className="fish-after space-y-3">
+    <div className="cook-template">
+      <label className="fish-template-picker">
+        <span className="font-medium">持仓监测模板</span>
+        <select className="min-w-0 rounded-md border bg-background px-2 py-1.5" value={copy ? copy.id : id ? 'applied:'+id : ''}
+          onChange={event => {
+            const value=event.target.value;
+            if (selected && value === 'applied:'+selected.templateId) choose(undefined,true);
+            else choose(templates.find(t => t.id === value));
+          }} disabled={saving}>
+          <option value="">消化吸收默认规则</option>
+          {selected && <option value={'applied:'+selected.templateId}>{names?.forMonitor(selected.plan,selected.templateId)?.name??selected.name}（已应用）</option>}
+          {copy && !templates.some(t=>t.id===copy.id) && <option value={copy.id}>{copy.name}（工作副本）</option>}
+          {templates.map(t => <option key={t.id} value={t.id}>{t.formal?t.name:names?.names.get(t.id)?.name??t.name}</option>)}
+        </select>
+      </label>
+      <div data-settings-image-skip="">
+        <TemplatePicker cooking actions={{owner:state.account,templates,includeBothHoldingEditions:true,
+          restore:state.restorePlanTemplate}} disabled={saving} onUse={choose}/>
+      </div>
+    </div>
+    {choiceName && choiceName.originalName !== choiceName.name && <p className="break-words text-muted-foreground">原名：{choiceName.originalName}</p>}
     <FishInstantPositionSettings control={state.instantPosition}/>
-    {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3（已有仓位和实盘保持原版本）</label>}
-    <label className="fish-template-picker">
-      <span className="font-medium">持仓监测模板</span>
-      <select className="w-full rounded-md border bg-background px-2 py-1.5" value={id} onChange={event => { setId(event.target.value); setError(''); }} disabled={saving}>
-        <option value="">消化吸收默认规则</option>
-        {selected && !templates.some(value => value.id === selected.templateId) &&
-          <option value={selected.templateId} disabled>{names?.forMonitor(selected.plan,selected.templateId)?.name??selected.name}（已选快照）</option>}
-        {templates.map(value => <option key={value.id} value={value.id}>{names?.names.get(value.id)?.name??value.name}</option>)}
-      </select>
-    </label>
-    <p className="text-muted-foreground">{id
-      ? '自动入选和已接手的币安手动多仓各自冻结当时的模板，按模板执行加仓、减仓和卖出。'
-      : 'CDA-5mins 原始值低于 −10 或 DBL-5-5mins 防守线断裂时，按 5 分钟收盘确认卖出。另有下跌 5% 止损，以及上涨 2% 时卖出原始数量的 71.5%。可在持仓监测模板中选择 CDA-1h 或 DBL-5-1h。'}</p>
-    {choiceName&&<p className="text-muted-foreground">原名：{choiceName.originalName}</p>}
+    {choice ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3</label>
+      : <p className="text-muted-foreground">5 分钟收盘时 CDA 原始值低于 −10 或 DBL-5 防守线断裂则卖出。下跌 5% 止损，上涨 2% 卖出原始数量的 71.5%。</p>}
     {liveCompat?.liveOpenBlockReason && (
       <div role="status" className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
         {liveCompat.liveOpenBlockReason && <p className="font-medium text-amber-300">币安实盘提示：{liveCompat.liveOpenBlockReason}</p>}
       </div>
     )}
-    {editable ? <InstantHoldingPlanEditor key={editable.id} plan={editable.plan} save={save} templateName={choiceName}
-      saving={saving} error={error}/> : <>
+    {editable ? <InstantHoldingPlanEditor key={revision} plan={editable.plan} save={save} templateName={choiceName}
+      saving={saving} error={error} saveTemplate={state.saveHoldingTemplate} account={state.account} onDirtyChange={setDirty}/> : <>
     {choice && !issue && isLegacyQualityPlan(choice.plan) && <details className="rounded-lg border p-3">
       <summary className="cursor-pointer text-xs">历史引擎 · 查看原持仓监测条件（只读）</summary>
       <fieldset disabled className="min-w-0">

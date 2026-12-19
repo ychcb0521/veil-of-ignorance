@@ -4,7 +4,7 @@ import {MIRROR_DEADLINE_KIND,MIRROR_DEADLINE_DEFAULT_HOURS} from '@/lib/fish/qua
 import {FishMirrorLossReviewFields} from './FishMirrorLossReviewFields';
 import {FishQualityBoxStopEditor} from './FishQualityBoxStopEditor';
 import {POST_MIRROR_PROTECTION_VERSION} from '@/lib/fish/qualityPostMirrorProtection';
-import {BOX_STOP_KIND,BOX_BREAK_CHOICE,BOX_SECOND_BREAK_CHOICE,BOX_SECOND_EXIT_CHOICE,defaultBoxSecondExit,defaultBoxSecondBreak,defaultBoxBreak,defaultBoxStop} from '@/lib/fish/qualityBoxStop';
+import {BOX_STOP_CHANNEL_LABELS,boxStopAlgorithmLabel,boxStopRuleEntries,BOX_STOP_KIND,BOX_BREAK_CHOICE,BOX_SECOND_BREAK_CHOICE,BOX_SECOND_EXIT_CHOICE,defaultBoxSecondExit,defaultBoxSecondBreak,defaultBoxBreak,defaultBoxStop} from '@/lib/fish/qualityBoxStop';
 import { DBL5_RETEST_GUARD_VERSION } from '@/lib/dbl5m';
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
 import { useMemo, useState } from 'react';
@@ -16,7 +16,7 @@ import {mirrorHardStopStage} from '@/lib/fish/qualityMirrorHardStopStages';
 import {scopeOf,type Scope} from '@/lib/fish/newWithdrawalDraft';
 
 type Row=HoldingVetoDraft;
-type Props={scope:Scope; rows:Row[]; update:(next:Row[])=>void; labelPrefix:string};
+type Props={compact?:boolean;scope:Scope; rows:Row[]; update:(next:Row[])=>void; labelPrefix:string};
 
 const field='h-7 min-w-0 max-w-full rounded-md bg-muted/60 px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring';
 const action='flex items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs hover:bg-primary/10 hover:text-primary';
@@ -47,7 +47,7 @@ function groupsFor(rows:Row[],scope:Scope,copies:WeakMap<Row,string>) {
   return groups;
 }
 
-export function NewWithdrawalRows({scope,rows,update,labelPrefix}:Props) {
+export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props) {
   const definitions=useFeatureDefinitions();
   const choices=useMemo(()=>qualityFilterMenuChoices(definitions),[definitions]);
   const metricDefinitions=useMemo(()=>qualityFilterDefinitions(definitions),[definitions]);
@@ -66,6 +66,8 @@ export function NewWithdrawalRows({scope,rows,update,labelPrefix}:Props) {
   // Never collapse two independent rows just because a partially typed value matches.
   const [copies]=useState(()=>initialCopies(rows,scope));
   const visible=groupsFor(rows,scope,copies);
+  const [showInactive,setShowInactive]=useState(false);
+  const inactive=visible.filter(indices=>!rows[indices[0]].enabled).length;
   const change=(i:number,fn:(row:Row)=>Row|null)=>update(rows.flatMap((row,index)=>{
     if(!visible[i].includes(index))return [row];
     const next=fn(row);
@@ -95,13 +97,14 @@ export function NewWithdrawalRows({scope,rows,update,labelPrefix}:Props) {
   }
   const add=(choice:string,extra:Partial<Row>={})=>{
     const row=stage({choice,direction:'>=',threshold:'',enabled:false,...defaults(choice),...extra});
+    if (compact && !row.enabled) setShowInactive(true);
     update([...rows,row]);
   };
   const button=(label:string,choice:string,extra?:()=>Partial<Row>,aria?:string)=>
     <button type="button" className={action} aria-label={aria} onClick={()=>add(choice,extra?.())}>
       <Plus className="h-3 w-3 shrink-0"/>{label}
     </button>;
-  return <div data-testid="quality-holding-veto-editor" className="divide-y divide-border/50 border-t border-border/50">
+  return <div data-testid="quality-holding-veto-editor" className={compact ? 'cook-rules' : 'divide-y divide-border/50 border-t border-border/50'}>
     {visible.map((indices,i)=>{
       const d=rows[indices[0]], choice=choices.find(c=>c.key===d.choice);
       const risk=isHoldingPriceChoice(d.choice)||d.choice===LIMITED_STATIC_DRAWDOWN_CHOICE;
@@ -109,9 +112,24 @@ export function NewWithdrawalRows({scope,rows,update,labelPrefix}:Props) {
       const periodic=d.choice===MIRROR_LOSS_REVIEW_KIND, deadline=d.choice===MIRROR_DEADLINE_KIND||periodic;
       const box=[BOX_STOP_KIND,BOX_BREAK_CHOICE,BOX_SECOND_BREAK_CHOICE,BOX_SECOND_EXIT_CHOICE].includes(d.choice);
       const label=labelPrefix+'持仓否决 '+(i+1);
-      return <div key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 py-1.5 text-xs">
+      const rule=box ? d.boxStop??defaults(d.choice).boxStop : undefined;
+      const editor=rule && <FishQualityBoxStopEditor afterMirror={afterMirror} rule={rule}
+          onChange={boxStop=>patch(i,{boxStop})} disabled={!d.enabled} prefix={labelPrefix+'箱体止损 '+(i+1)+' '} definitions={definitions}/>;
+      const boxEditor=compact && rule ? <details className="w-full pl-5" key={d.choice}>
+        <summary className="cursor-pointer text-muted-foreground hover:text-primary">
+          {boxStopRuleEntries(rule).filter(c=>c.enabled).map(({channel,rule:r})=>
+            channel ? BOX_STOP_CHANNEL_LABELS[channel]+' · '+r.structure.buffer+(r.structure.bufferUnit==='atr'?' ATR':'%')
+              : boxStopAlgorithmLabel(r)).join(' ／ ') || '两路均未启用'} · 参数
+        </summary>
+        {editor}
+      </details> : editor;
+      const collapsed=compact && !d.enabled && !showInactive;
+      return <div key={i} hidden={collapsed} className={collapsed ? 'hidden' : 'flex flex-wrap items-center gap-x-2 gap-y-1.5 py-1.5 text-xs'}>
         <input type="checkbox" className="h-3.5 w-3.5 shrink-0 accent-primary" aria-label={labelPrefix+'启用持仓否决 '+(i+1)}
-          checked={d.enabled} onChange={e=>patch(i,{enabled:e.target.checked})}/>
+          checked={d.enabled} onChange={e=>{
+            if (compact && !e.target.checked) setShowInactive(true);
+            patch(i,{enabled:e.target.checked});
+          }}/>
         <select aria-label={label+' 指标'} className={field+' flex-[1_1_10rem]'} value={d.choice}
           onChange={e=>{
             const next=e.target.value;
@@ -162,8 +180,7 @@ export function NewWithdrawalRows({scope,rows,update,labelPrefix}:Props) {
         {(choice || d.saved?.snapshot) && <FishMetricTimeFields label={label} className="basis-full pl-4"
           metric={d.saved?.metric ?? choice?.metric} definition={choice && metricDefinitions.get(choice.featureId)}
           snapshot={d.saved?.snapshot} time={d.time} onChange={time=>patch(i,{time})}/>}
-        {box&&<FishQualityBoxStopEditor afterMirror={afterMirror} rule={d.boxStop??defaults(d.choice).boxStop!}
-          onChange={boxStop=>patch(i,{boxStop})} disabled={!d.enabled} prefix={labelPrefix+'箱体止损 '+(i+1)+' '} definitions={definitions}/>}
+        {boxEditor}
         {addition&&<div className="flex w-full flex-wrap items-center gap-2">
           <label>几何仓位 ≥ <input aria-label={label+' 几何仓位倍数'} type="number" min="0" step="any" value={d.geometricMultiple??'100'}
             className={field+' w-20'} onChange={e=>patch(i,{geometricMultiple:e.target.value})}/> 倍</label>
@@ -172,6 +189,10 @@ export function NewWithdrawalRows({scope,rows,update,labelPrefix}:Props) {
         </div>}
       </div>;
     })}
+    {compact && inactive>0 && <button type="button" aria-expanded={showInactive} data-settings-image-skip=""
+      className="col-span-full w-fit py-1.5 text-muted-foreground hover:text-primary" onClick={()=>setShowInactive(!showInactive)}>
+      {showInactive?'收起':'展开'}未启用条件（{inactive}）
+    </button>}
     <details className="pt-1 text-xs" data-settings-image-skip="">
       <summary className="w-fit cursor-pointer py-1 text-primary">添加条件</summary>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-1 rounded-md bg-muted/40 p-1" onClick={e=>{

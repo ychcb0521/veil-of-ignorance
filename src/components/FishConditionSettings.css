@@ -212,13 +212,36 @@ div.fish-condition-scroll {
 .fish-condition-settings :is(input,select):not([type=checkbox]):enabled:hover { border-color: hsl(var(--muted-foreground) / .5); }
 .fish-condition-settings :is(input,select):not([type=checkbox]):focus-visible { border-color: hsl(var(--ring)); }
 .light .fish-condition-settings [role=status] :is(.text-amber-300,.text-amber-200) { color: hsl(var(--foreground)); color: color-mix(in srgb, hsl(var(--primary)), hsl(var(--foreground)) 40%); }
+.cook-rules { display: grid; grid-template-columns: minmax(0,1fr); }
+.cook-rules > div { min-width: 0; border-top: 1px solid hsl(var(--border) / .55); }
+.cook-rules > details, .cook-rules > div:has(details[open]) { grid-column: 1/-1; }
+@media (min-width: 1000px) {
+  .cook-rules { grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 24px; }
+}
+.cook-template { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.cook-template .fish-template-picker { flex: 1 1 17rem; min-width: 0; }
+.cook-template .fish-template-picker > span { flex-shrink: 0; }
+.cook-template > [data-settings-image-skip] { margin-left: auto; }
+.cook-template button { color: hsl(var(--primary)); background: hsl(var(--primary) / .06); }
+.fish-after .cook-phases, .fish-after .cook-rounds { display: flex; gap: 4px; flex-wrap: wrap; max-width: 100%; }
+.fish-after .cook-phases { background: hsl(var(--muted) / .6); padding: 3px; border-radius: 7px; }
+.fish-after .cook-phases > button { flex: 1; white-space: nowrap; padding: 5px 6px; border-radius: 5px; color: hsl(var(--muted-foreground)); }
+.fish-after .cook-phases > button[aria-pressed=true] {
+  background: hsl(var(--background)); color: hsl(var(--foreground)); font-weight: 600;
+  box-shadow: 0 1px 3px hsl(220 30% 8% / .12);
+}
+.fish-after .cook-rounds > button { padding: 4px 8px; border-radius: 4px; border: 0; color: hsl(var(--muted-foreground)); }
+.fish-after .cook-rounds > button[aria-pressed=true] { color: hsl(var(--primary)); background: hsl(var(--primary) / .1); }
+.fish-after :is(.cook-rounds,.cook-phases) button:hover { color: hsl(var(--foreground)); }
+.fish-after .fish-channel-tabs { gap: 1.5rem; }
+.fish-after .fish-channel-tabs button { padding-inline: 2px; }
+.fish-after .fish-channel-tabs button[aria-pressed=true] { font-weight: 600; }
+.fish-after fieldset, .fish-after select { min-width: 0; max-width: 100%; }
 @media (min-width: 860px) {
   .fish-after { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; column-gap: 12px; }
   .fish-after > * { grid-column: 1/-1; min-width: 0; }
   .fish-after > .fish-size-settings:not(:has(fieldset)):has(+ label > input[type=checkbox]) { grid-column: 1; }
   .fish-after > .fish-size-settings:not(:has(fieldset)) + label:has(input[type=checkbox]) { grid-column: 2; align-self: center; }
-  .fish-after > label:has(input[type=checkbox]) + .fish-template-picker { grid-column: 1; }
-  .fish-after > label:has(input[type=checkbox]) + .fish-template-picker + p { grid-column: 2; max-width: 29rem; }
 }
 
 .fish-condition-settings .fish-exit-panel > div:has(> [data-testid=quality-native-stop]) {

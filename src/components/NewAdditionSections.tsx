@@ -54,17 +54,18 @@ const cell=field+' h-7 px-1 text-center tabular-nums';
 function InfoBlock({title,children}:{title:string;children:ReactNode}){
  return <section className="space-y-1"><h6 className="text-[11px] font-medium text-foreground">{title}</h6><div className="space-y-1 text-[11px] leading-relaxed text-muted-foreground">{children}</div></section>;
 }
-function InspectionPanel({title,round,info,children}:{title:'否决'|'位置';round:number;info:ReactNode;children:ReactNode}) {
+function InspectionPanel({compact,hidden,title,round,info,children}:{compact?:boolean;hidden?:boolean;title:'否决'|'位置';round:number;info:ReactNode;children:ReactNode}) {
  const veto=title==='否决';
- return <section aria-label={title} className="min-w-0 space-y-2 border-t border-border pt-2"
+ return <section hidden={hidden} aria-label={title} className="min-w-0 space-y-2 border-t border-border pt-2"
    data-testid={veto?'addition-vetoes':'addition-timing'}>
    <header className="flex flex-wrap items-center gap-2">
-     <span aria-hidden="true" className="rounded bg-primary/10 px-2 py-1 text-[11px] tabular-nums text-primary">{veto?'01':'02'}</span>
-     <h3 className="text-sm font-semibold">{title}</h3>
+     {!compact && <><span aria-hidden="true" className="rounded bg-primary/10 px-2 py-1 text-[11px] tabular-nums text-primary">{veto?'01':'02'}</span>
+     <h3 className="text-sm font-semibold">{title}</h3></>}
+     {compact && <span className="text-muted-foreground">{veto?'任一条件命中，本轮不加仓':'方向全部满足且未被否决时检查位置'}</span>}
      <FishSettingsHelp label={title+'说明'}>{info}</FishSettingsHelp>
      <span className="ml-auto text-xs font-medium text-primary">第 {round} 次加仓</span>
    </header>
-   <p className="text-[11px] text-muted-foreground">{veto?'任一启用条件命中，本轮不加仓。':'方向条件全部满足且未被否决时，按本轮位置判断是否加仓。'}</p>
+   {!compact && <p className="text-[11px] text-muted-foreground">{veto?'任一启用条件命中，本轮不加仓。':'方向条件全部满足且未被否决时，按本轮位置判断是否加仓。'}</p>}
    {children}
  </section>;
 }
@@ -76,8 +77,9 @@ function PositionSetting({label,children,wide=false}:{label:ReactNode;children:R
  </div>;
 }
 /** vetoStages：每次加仓「卖出」里的否决条件，存为方案的 vetoStages（afterAdditions = 第几次），与硬性终止同一套条件和引擎。 */
-export function NewAdditionSections({inspection,inspectionRound,draft:all,setDraft,vetoStages,setVetoStages,imageRound,stickyRounds=false,positionExtra,onRemoveRound}:{inspection:boolean;inspectionRound?:[number,(index:number)=>void];onRemoveRound?:(addition:AdditionDraft,vetoStages?:VetoStagesDraft)=>void;draft:AdditionDraft;setDraft:(draft:AdditionDraft)=>void;vetoStages?:VetoStagesDraft;setVetoStages?:(draft:VetoStagesDraft)=>void;imageRound?:number;stickyRounds?:boolean;positionExtra?:ReactNode}) {
+export function NewAdditionSections({compact,inspection,inspectionRound,draft:all,setDraft,vetoStages,setVetoStages,imageRound,stickyRounds=false,positionExtra,onRemoveRound}:{compact?:boolean;inspection:boolean;inspectionRound?:[number,(index:number)=>void];onRemoveRound?:(addition:AdditionDraft,vetoStages?:VetoStagesDraft)=>void;draft:AdditionDraft;setDraft:(draft:AdditionDraft)=>void;vetoStages?:VetoStagesDraft;setVetoStages?:(draft:VetoStagesDraft)=>void;imageRound?:number;stickyRounds?:boolean;positionExtra?:ReactNode}) {
  const imageCapture=useSettingsImageCapture();
+ const [positionTab,setPositionTab]=useState(false);
  const defs=useFeatureDefinitions(),choices=useMemo(()=>inspection ? inspectionMetricChoices(defs) : qualityFilterMenuChoices(defs),[defs,inspection]);
  const features=[...new Map(choices.map(c=>[c.featureId,c.group])).entries()];
  const ownRound=useState(0);
@@ -224,7 +226,11 @@ export function NewAdditionSections({inspection,inspectionRound,draft:all,setDra
 
   {inspection ? <>
 
-  <InspectionPanel title="否决" round={index+1} info={<div className="space-y-2">
+  {compact && <div className="cook-phases" role="group" aria-label="加仓条件" data-settings-image-skip="">
+    <button type="button" aria-pressed={!positionTab} onClick={()=>setPositionTab(false)}>否决</button>
+    <button type="button" aria-pressed={positionTab} onClick={()=>setPositionTab(true)}>位置</button>
+  </div>}
+  <InspectionPanel hidden={compact && positionTab} compact={compact} title="否决" round={index+1} info={<div className="space-y-2">
    <p>方向满足、新 C 出现之后再看这里：任一勾选的条件在加仓那一刻成立，这一次就不加仓，继续等下一个新 C。只用已收盘的 5 分钟 K 线，ATR 为 5 分钟 ATR(14)。</p>
    <ul className="list-disc space-y-0.5 pl-4"><li>持仓期间急跌：买入后任意 N 分钟内（窗口首根开盘 → 末根收盘）跌幅达到设定值，与硬性终止「N 分钟内跌幅」同口径；跌幅留空即不用这一组。</li><li>长上影线：冲高被砸，上方抛压重。</li><li>向下大插针：有人砸盘、扫止损，K 容易被打到。</li><li>高震荡：波动放大或来回多、净涨少，加仓后被扫几乎必然。</li><li>未收复最高点前不再加（冲高回落两行各自可勾）：某次加仓被冲高回落否决后锁住，之后只要还没有一根 5 分钟收盘价回到当时的持仓最高点，后面每一个新 C、每一次加仓都不加（不论那一次有没有勾否决）；收复后解锁。防止挡掉一次后在下一个新 C 又加进去（PENGU 04-23 的情况）。</li><li>冲高回落·仅ATR：只按 ATR 判断回落、不看百分比。回放里胜率明显更高，但会把 SAPIEN 这类大单也挡掉（+3936 → +533）；与「冲高回落（且 4%）」各自勾选，同时勾上时以先成立的为准，相当于只用这一条。</li><li>冲高回落：从持仓最高点已明显回落、还没收复。可按 ATR、按百分比，或两者「且 / 或」组合；两项都填默认「且」；哪一项留空就不用那一项（回放里 ATR 更能分出成败，百分比适合再要求回落的绝对幅度够大）。</li></ul>
    <ul className="list-disc space-y-0.5 pl-4">
@@ -241,7 +247,7 @@ export function NewAdditionSections({inspection,inspectionRound,draft:all,setDra
     {VETO_PRESETS.map(p=><button key={p.name} type="button" disabled={!d.enabled} title={p.detail} aria-label={`否决预设 ${p.name}`} className="rounded border border-border/60 px-2 py-0.5 hover:bg-muted disabled:opacity-40" onClick={()=>{const base=d.entryVetoes??vetoDraftOf(),next={...base};for(const [kind,v] of Object.entries(p.set) as [Exclude<AdditionEntryVetoKind,'indicator'>,Partial<VetoFieldDraft>|false][])next[kind]={...base[kind],...(v===false?{enabled:false}:{enabled:true,...v})};patch({entryVetoes:next});}}>{p.name}</button>)}
     <FishQualityInfo label="否决预设说明"><div className="space-y-1.5 text-[11px]"><p>「组合算法1」44 场回放（基准约 +5590；去掉最赚 2 笔后基准约 +230）：</p><ul className="list-disc space-y-0.5 pl-4">{VETO_PRESETS.map(p=><li key={p.name}><span className="font-medium">{p.name}</span>：{p.detail}</li>)}</ul><p className="text-muted-foreground">预设只改冲高回落、冲高回落·仅ATR、长上影线三项，其他否决保持原样；只作用于当前选中的这一次加仓。</p></div></FishQualityInfo></div></details>
   </InspectionPanel>
-  <InspectionPanel title="位置" round={index+1} info={<div className="space-y-3">
+  <InspectionPanel hidden={compact && !positionTab} compact={compact} title="位置" round={index+1} info={<div className="space-y-3">
    <p className="text-muted-foreground">同一轮只成交一次。{d.classified?.length?'原位置和分类位置可并选，先达标者成交；同分钟原位置优先。':d.impulse
      ?`同分钟依次评估${[nativeActive?nativePositionName:null,IMPULSE_5M_DISPLAY_NAME,d.impulse1115?IMPULSE_1115_DISPLAY_NAME:null].filter(Boolean).join('、')}。`
      :nativeActive&&d.impulse1115
