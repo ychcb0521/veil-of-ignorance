@@ -26,7 +26,8 @@ import {
   memo, useCallback, useEffect, useLayoutEffect, useRef, useState,
   type FocusEvent, type ReactNode,
 } from 'react';
-import { X, ArrowRightCircle, CheckCircle2, AlertCircle, Loader2, Settings2 as MonitorSwitchIcon } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
+import { Info, X, ArrowRightCircle, CheckCircle2, AlertCircle, Loader2, Settings2 as MonitorSwitchIcon } from 'lucide-react';
 
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { entryPeriodDurationDays, entryPeriodEndLabel, entryPeriodMarketLabel } from '@/lib/entryPeriodSignals';
@@ -259,6 +260,8 @@ function SignalLibraryRowImpl({
   const handleRate = useCallback((next: number) => onRate(id, next), [onRate, id]);
   // React 的 onFocus 走 focusin，会冒泡：行内哪个按钮拿到焦点都算这一行。
   const handleFocus = useCallback(() => onFocusRow(id), [onFocusRow, id]);
+  const jumpHint = jumpIssue && `不可跳转 · ${signalJumpIssueLabel(jumpIssue.code)}｜${jumpIssue.reason}`;
+  const seatHint = seatLabel && jumpHint ? `${seatLabel} · ${jumpHint}` : seatLabel;
 
   return (
     <div
@@ -285,7 +288,6 @@ function SignalLibraryRowImpl({
             : <span aria-hidden />}
           {algorithm ? <span className="flex min-w-0 items-center gap-1"><span className="shrink-0">{symbol}</span><span className="min-w-0 truncate text-[8px] font-normal text-muted-foreground" title={algorithm}>{algorithm}</span>{exchange&&exchange!=='binance'&&<span className="shrink-0 rounded bg-muted px-1 text-[8px]">{EXCHANGE_NAMES[exchange]}</span>}</span> : exchange && exchange !== 'binance' ? <span className="flex min-w-0 items-center gap-1"><span className="truncate">{symbol}</span><span className="shrink-0 rounded bg-muted px-1 text-[8px] font-normal text-muted-foreground">{EXCHANGE_NAMES[exchange]}</span></span> : <span className="truncate">{symbol}</span>}
         </span>
-        {seatLabel && <span title={seatLabel} className="absolute bottom-0 left-2 max-w-[55%] truncate rounded bg-background px-1 text-[9px] leading-[10px] text-amber-600">{seatLabel}</span>}
         {/* 时间：定宽等宽字体，纵向严格成列 */}
         <span className="flex min-w-0 items-center gap-1">
           <span className="truncate font-mono text-[10px] leading-4 tabular-nums text-muted-foreground">{timeLabel}</span>
@@ -332,16 +334,27 @@ function SignalLibraryRowImpl({
       </span>
       {showMatch ? <SignalMatchCell match={match}/> : processSignal ? <FishProcessButton signal={processSignal} captures={processCaptures}/> : <span aria-hidden/>}
       {/* 余量放在评分之后，评分才会紧贴兜底区 */}
-      {/* 不可跳转：一枚图标，原因进 tooltip。放在最右、紧贴跳转箭头——
-          它说的就是「这个箭头点不动」，挨着它才读得出因果；
-          夹在兜底区与评分之间只会把两列的对齐撑开。
-          用深灰而非红色：它只在少数行出现，红色会在扫视时抢走注意力，
-          而这不是一个需要立刻处置的错误，只是「这条跳不过去」。 */}
-      {jumpIssue ? (
+      {/* 复用跳转箭头前的 20px 状态列。两种提示同时出现时合用一个入口，保持虚拟列表行高。 */}
+      {seatLabel ? (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button type="button" aria-label={`${symbol} 开仓提示`} title={seatHint}
+              data-testid={jumpIssue ? 'signal-jump-issue' : undefined}
+              className="flex h-5 w-5 items-center justify-center rounded text-amber-600 hover:bg-amber-500/10 dark:text-amber-400">
+              {jumpIssue ? <AlertCircle aria-hidden className="size-3.5"/> : <Info aria-hidden className="size-3.5"/>}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="end" collisionPadding={8} aria-label={`${symbol} 开仓提示`}
+            className="w-fit max-w-[min(20rem,90vw)] space-y-1 break-words px-3 py-2 text-xs">
+            <p>{seatLabel}</p>
+            {jumpHint && <p className="text-muted-foreground">{jumpHint}</p>}
+          </PopoverContent>
+        </Popover>
+      ) : jumpIssue ? (
         <span
           data-testid="signal-jump-issue"
           className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"
-          title={`不可跳转 · ${signalJumpIssueLabel(jumpIssue.code)}｜${jumpIssue.reason}`}
+          title={jumpHint}
           aria-label={`不可跳转：${signalJumpIssueLabel(jumpIssue.code)}`}
         >
           <AlertCircle className="h-3.5 w-3.5" />

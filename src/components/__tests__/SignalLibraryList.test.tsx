@@ -765,6 +765,30 @@ describe('行内标注与回调', () => {
     expect(badges[0].className).toContain('text-muted-foreground');
   });
 
+  it('鱼舱跳过开仓原因只在行尾图标中展示，不遮挡标的或触发跳转', () => {
+    const reason = '实盘：持仓已满，跳过自动开仓';
+    const { handles } = renderList({rows:[
+      {...SIGNALS[1],symbol:'XLMUSDT',seatFull:['live']},
+      {...SIGNALS[0],seatFull:['paper','live'],liveCooldownSkipped:true,liveLossPaused:true,liveSeatExpired:true},
+      SIGNALS[2],
+    ]});
+    const rows = screen.getAllByTestId('signal-library-row');
+    expect(within(rows[0]).queryByText(reason)).toBeNull();
+    const trigger = within(rows[0]).getByRole('button',{name:'XLMUSDT 开仓提示'});
+    expect(trigger).toHaveAttribute('title',reason);
+    expect(trigger.parentElement).toBe(rows[0]);
+    expect(trigger).not.toHaveClass('absolute');
+    expect(within(rows[1]).getByTestId('signal-jump-issue')).toHaveAttribute('title',expect.stringContaining('不可跳转'));
+    const combined=within(rows[1]).getByRole('button',{name:/开仓提示/});
+    for(const part of ['模拟盘、实盘','冷静期跳过','实盘连亏暂停','实盘有效期内未核清席位']) {
+      expect(combined.title).toContain(part);
+    }
+    expect(within(rows[2]).queryByRole('button',{name:/开仓提示/})).toBeNull();
+    fireEvent.click(trigger);
+    expect(screen.getByRole('dialog',{name:'XLMUSDT 开仓提示'})).toHaveTextContent(reason);
+    expect(handles.onJump).not.toHaveBeenCalled();
+  });
+
   it('跳转 / 删除 / 打分都带着自己那一行的 id 回去', () => {
     const { handles } = renderList();
     // 取一条没有不可跳转标记的：有标记时行按钮的 title 换成了问题原因
