@@ -27,18 +27,22 @@
   isolation: isolate;
 }
 .fish-workspace > *, .fish-stages__parts > * { min-width: 0; }
+.fish-stages { padding: 4px var(--pad); }
+.fish-stages__parts[hidden] { display: none; }
 .fish-stages__parts {
-  --pad: 16px;
+  --pad: 12px;
   --stage-height: 30px;
-  --stage-space: 12px;
+  --stage-space: 8px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  row-gap: 20px;
-  padding-block: 4px 12px;
+  row-gap: 8px;
+  margin: 4px 0 6px 7px;
+  padding-left: 12px;
+  border-left: 2px solid hsl(var(--primary) / .35);
 }
 .fish-stage {
   border: 1px solid hsl(var(--border) / .85);
-  border-radius: 10px;
+  border-radius: 7px;
   background: hsl(var(--card));
 }
 .fish-workspace .fish-secondary { border-top: 1px solid hsl(var(--border)); }
@@ -57,7 +61,7 @@
 @container fish (min-width: 961px) {
   .fish-heading, .fish-processing .fish-module-heading { min-width: 112px; }
 }
-.fish-workspace :is(.fish-heading > button[aria-controls], .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) {
+.fish-workspace :is(.fish-catching-heading > button[aria-controls], .fish-heading h4 > button, .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) {
   height: 28px;
   font-size: 12px;
   font-weight: 500;
@@ -66,7 +70,7 @@
   margin-left: 0;
   padding-left: 0;
 }
-.fish-workspace :is(.fish-heading > button[aria-controls], .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) > svg:first-child {
+.fish-workspace :is(.fish-catching-heading > button[aria-controls], .fish-heading h4 > button, .fish-processing h4 > button, .fish-secondary h3 > button, [aria-controls="fish-old-panel"]) > svg:first-child {
   width: 14px;
   height: 14px;
   color: hsl(var(--muted-foreground));
@@ -226,7 +230,8 @@
 }
 @container fish (max-width: 690px) {
   .fish-workspace .fish-secondary { --pad: 4px; }
-  .fish-stages__parts { --pad: 10px; --stage-space: 10px; --stage-height: 34px; row-gap: 14px; }
+  .fish-stages { padding-inline: 4px; }
+  .fish-stages__parts { --pad: 8px; --stage-space: 8px; --stage-height: 34px; margin-left: 3px; padding-left: 5px; }
   .fish-stage .fish-action { min-width: 0; }
   .fish-actions, .fish-period { flex: 1 1 100%; }
   .fish-actions .fish-action { flex: 1; }

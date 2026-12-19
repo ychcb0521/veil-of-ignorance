@@ -37,7 +37,7 @@ import {readFishPreference,saveFishPreference,withFishDefaultThreshold,type Fish
 import { fishRuleText } from '@/lib/fishRule';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AUDITED_EXCHANGES, EXCHANGE_NAMES, type FishExchange } from '@/lib/fish/exchanges';
-import { Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
+import { Layers, Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
 import { fishInfoTrigger, fishSectionHeading, fishSubHeading } from './FishSection';
 import { FishQualityInfo } from './FishQualityModule';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
@@ -120,7 +120,7 @@ const captureChannels = [
   { id: 'razor', name: '奥卡姆剃刀', owner: '安检员' },
 ] as const;
 type CaptureChannel = typeof captureChannels[number]['id'];
-type FishOpen = { showDetails: boolean; settings: boolean; catching: boolean; cabin: boolean; algorithms: boolean };
+type FishOpen = { progressive: boolean; settings: boolean; catching: boolean; cabin: boolean; algorithms: boolean };
 function readCatchingDefault() {
   try {
     const saved = readPersistedStateRaw(catchingDefaultKey());
@@ -131,8 +131,8 @@ function readCatchingDefault() {
 function readOpen(): FishOpen {
   const pick = (v: unknown, fallback: boolean) => typeof v === 'boolean' ? v : fallback;
   const catching = readCatchingDefault();
-  try { const v = JSON.parse(sessionStorage.getItem(OPEN_KEY) ?? '{}'); return { showDetails: v.showDetails === true, settings: v.settings === true, catching: pick(v.catching, catching), cabin: pick(v.cabin, FISH_PANEL_DEFAULTS.cabin), algorithms: pick(v.algorithms, true) }; }
-  catch { return { showDetails: false, settings: false, catching, cabin: FISH_PANEL_DEFAULTS.cabin, algorithms: true }; }
+  try { const v = JSON.parse(sessionStorage.getItem(OPEN_KEY) ?? '{}'); return { progressive: pick(v.progressive, true), settings: v.settings === true, catching: pick(v.catching, catching), cabin: pick(v.cabin, FISH_PANEL_DEFAULTS.cabin), algorithms: pick(v.algorithms, true) }; }
+  catch { return { progressive: true, settings: false, catching, cabin: FISH_PANEL_DEFAULTS.cabin, algorithms: true }; }
 }
 const coverageUnits = (hours: number) => hours < 1 ? 60 : 1;
 const coverageText = (hours: number) => coverageUnits(hours) === 60 ? fishIntervalMinutes(hours) + ' 分钟' : hours + ' 小时';
@@ -578,11 +578,22 @@ export function FishPanel(p: FishPanelProps) {
 
   return <section className={`fish-workspace mt-2 ${p.fillHeight?'min-h-0 flex-1':'max-h-[65dvh]'} min-w-0 overflow-y-auto overscroll-y-contain`} aria-label="渔" data-testid="fish-panel">
     <section className="fish-stages" aria-labelledby="fish-catching-title" data-testid="fish-catching">
-    <div className="fish-stages__parts" data-testid="fish-catching-parts">
-    <section aria-label="捕捞进程" className="fish-stage fish-capture">
+      <h3 className="fish-catching-heading">
+        <button id="fish-catching-title" type="button" aria-expanded={open.catching} aria-controls="fish-catching-parts"
+          onClick={()=>setOpen({catching:!open.catching})} className={fishSectionHeading}>
+          <Radar aria-hidden/><span>捕捞</span>
+          <ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open.catching?'rotate-180':''}`}/>
+        </button>
+      </h3>
+    <div id="fish-catching-parts" hidden={!open.catching} className="fish-stages__parts" data-testid="fish-catching-parts">
+    <section aria-labelledby="fish-progressive-title" className="fish-stage fish-capture">
       <header className="fish-toolbar sticky top-0 z-10" data-testid="fish-toolbar">
         <div className="fish-toolbar__main">
-        <div className="fish-heading"><button id="fish-catching-title" type="button" aria-expanded={open.catching} aria-controls={p.quality?.preEntry ? 'fish-catching-content fish-processing' : 'fish-catching-content'} onClick={()=>setOpen({catching:!open.catching})} className={fishSectionHeading}><Radar aria-hidden/><span>捕捞</span><ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open.catching?'rotate-180':''}`}/></button><Popover><PopoverTrigger asChild><button type="button" aria-label="捕捞说明" title="捕捞说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto space-y-2.5 p-3.5 text-[11px] leading-relaxed" aria-label="捕捞说明">
+        <div className="fish-heading"><h4><button id="fish-progressive-title" type="button" aria-expanded={open.progressive}
+          aria-controls="fish-progressive-actions fish-catching-content" onClick={()=>setOpen({progressive:!open.progressive})} className={fishSubHeading}>
+          <Layers aria-hidden/><span>递进捕捞</span>
+          <ChevronDown aria-hidden className={`h-3 w-3 transition-transform text-muted-foreground/70 ${open.progressive?'rotate-180':''}`}/>
+        </button></h4><Popover><PopoverTrigger asChild><button type="button" aria-label="捕捞说明" title="捕捞说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto space-y-2.5 p-3.5 text-[11px] leading-relaxed" aria-label="捕捞说明">
         <p><a href="/guide#fish-catching" target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">阅读完整说明 · 3.3.2 捕捞</a></p>
         {/* 【用户要求】2026-10-21「渔的使用说明点开之后，内容要改成目的、流程（以及伴随的功能介绍）。要精简、只呈现核心要义」 */}
         <section className="space-y-1"><h4 className="text-[11.5px] font-semibold text-foreground">目的</h4>
@@ -592,7 +603,7 @@ export function FishPanel(p: FishPanelProps) {
             <li><b className="font-medium text-foreground">设算法</b>：每张卡选一个 Deep dig 特征值、方向与阈值（下方有信号库建议区间）；多张卡选交集（全部命中）或并集（任一命中）。</li>
             <li><b className="font-medium text-foreground">捕捞</b>：手动点「开始捕捞」（时间留空 = 现在），或切到自动、每隔所选时长捕一次。自动模式下，覆盖时间默认跟随频率，手动改过后使用所填时长；只收录在该范围内出现、截止时仍满足条件的信号，每个算法分别核验。同一标的两次命中间断不超过 12 小时都算同一段，只记首次，并集换路也算连续；距上次命中超过 12 小时再命中才重新记录。实时捕捞遇到持仓会跳过并中断连续，平仓后下次达标重新记录。指标预热与成交额回看不受此设置缩短。排除稳定币。{turnover.enabled ? `成交额门槛 ${turnover.floors.map(floor => `${floor.hours}h ≥ ${formatTurnoverWan(floor.min)}`).join('、')} USDT，截止前与信号起点前都要满足。` : '成交额过滤已关闭。'}</li>
             <li><b className="font-medium text-foreground">看结果</b>：本轮捕到的进「新鱼」，上一轮的归入「鱼舱」；不手动删除就一直保留。交集 / 并集捕捞中也能随时切换；捕完调严阈值当场重算，不用重扫。</li>
-            <li><b className="font-medium text-foreground">跟进</b>：点 → 跳到盘面，打星评分。「捕捞设置」可调整算法、市场、时间、频率、过滤和提醒。</li>
+            <li><b className="font-medium text-foreground">跟进</b>：点 → 跳到盘面，打星评分。「递进捕捞设置」可调整算法、市场、时间、频率、过滤和提醒。</li>
           </ol></section>
         {(x?.anchorMs||x?.cutoffMs)&&<p className="border-t border-border/50 pt-2 text-[10.5px] text-muted-foreground/80">{x?.anchorMs?`本轮节点 ${formatUTC8(x.anchorMs)}`:''}{x?.anchorMs&&x?.cutoffMs?' · ':''}{x?.cutoffMs?`本轮阈值 ${captureLimitText(x.direction??plan?.settings.direction??'>',x.threshold??.3,x.range)}`:''}</p>}
           {(suggestion||suggestionProgress)&&<div className="space-y-1 border-l border-border/60 pl-3 text-[10px] text-muted-foreground" data-testid="fish-suggestion-detail">
@@ -602,7 +613,7 @@ export function FishPanel(p: FishPanelProps) {
 </PopoverContent></Popover>
         </div>
         {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="fish-next" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':!scanning&&p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?(p.auto.waitReason || '排队中'):p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,19)}`:'即将开始'}</span>}
-        <div className="fish-controls" hidden={!open.catching}>
+        <div id="fish-progressive-actions" className="fish-controls" hidden={!open.progressive}>
           <div className="fish-period">
             <label className="fish-time flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-muted/50 px-2 transition-colors focus-within:border-ring/60 focus-within:bg-background hover:bg-muted" title={p.auto?.mode==='auto'?'自动捕捞始终按当前时间；这里的时间只用于手动点「开始捕捞」':'格式 YYYY-MM-DD HH:mm:ss（UTC+8）；留空 = 币安服务器当前时间'}>
               <Clock3 aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground/60"/>
@@ -625,7 +636,7 @@ export function FishPanel(p: FishPanelProps) {
             <button type="button" aria-expanded={open.settings} aria-controls="fish-capture-settings"
               onClick={() => { setOpen({ settings: !open.settings }); }}
               className="fish-action inline-flex items-center transition-colors">
-              <Settings aria-hidden className="h-3.5 w-3.5"/>捕捞设置
+              <Settings aria-hidden className="h-3.5 w-3.5"/>递进捕捞设置
               <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${open.settings ? 'rotate-180' : ''}`}/>
             </button>
             {running
@@ -636,12 +647,12 @@ export function FishPanel(p: FishPanelProps) {
         </div>
       <div className="fish-run-line relative">{scanning && x && x.total > 0 && <span role="progressbar" aria-label="捕捞进度" aria-valuemin={0} aria-valuemax={x.total} aria-valuenow={Math.min(x.done, x.total)} className="absolute bottom-0 left-0 h-[2px] rounded-r-full bg-primary transition-[width] duration-300" style={{ width: `${Math.min(100, (x.done / x.total) * 100)}%` }} />}</div>
       </header>
-      <div id="fish-catching-content" hidden={!open.catching}>
-    <section id="fish-capture-settings" aria-label="捕捞设置" hidden={!open.settings}
+      <div id="fish-catching-content" hidden={!open.progressive}>
+    <section id="fish-capture-settings" aria-label="递进捕捞设置" hidden={!open.settings}
       className="fish-capture-settings">
       <fieldset disabled={savingParameters} className="min-w-0">
       <header className="fish-capture-settings__header">
-        <div role="group" aria-label="捕捞设置通道" className="fish-channel-tabs flex">
+        <div role="group" aria-label="递进捕捞设置通道" className="fish-channel-tabs flex">
           {captureChannels.map(({ id, name, owner: role }) => (
             <button key={id} type="button" title={role} aria-pressed={channel === id} aria-controls={`fish-capture-${id}`}
               onClick={() => setChannel(id)}
@@ -793,10 +804,6 @@ export function FishPanel(p: FishPanelProps) {
               </div>
             </fieldset>}
           </div>
-          <label className="flex w-fit cursor-pointer items-center gap-2 text-muted-foreground hover:text-foreground">
-            <FishCheck checked={open.showDetails} onChange={event => setOpen({showDetails: event.target.checked})}/>
-            显示新鱼、筛选鱼、鱼舱和鱼质量
-          </label>
           {p.notify && <FishCaptureSettingsSection title="邮件提醒">
             <div className="pt-2"><FishNotifySettings notify={p.notify} algorithms={emailAlgorithms}/></div>
           </FishCaptureSettingsSection>}
@@ -840,28 +847,28 @@ export function FishPanel(p: FishPanelProps) {
           </details>}
           {!scanWindow && x.elapsedMs != null && <span>耗时 {(x.elapsedMs/1000).toFixed(1)} 秒</span>}
         </div>}
-      {open.showDetails && <FishLibrary key={owner+'new'} rememberViewKey={owner+'new'} level="sub" title="新鱼" testId="fish-new" signals={visibleFresh} defaultOpen={FISH_PANEL_DEFAULTS.secondary && visibleFresh.length > 0} info={<p>最近一次捕捞捕到、尚未进入「筛选鱼」的鱼。进入筛选鱼后从这里移出；下次开始捕捞时，原始捕捞记录归入鱼舱。</p>} emptyText={scanning ? '捕捞中，捕到的会出现在这里。' : '还没有新鱼。'}
-        tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex} jumpingSignalId={p.jumpingSignalId} onJump={p.onJump} onDelete={p.onDelete} onRate={p.onRate} />}
+      <FishLibrary key={owner+'new'} rememberViewKey={owner+'new'} level="sub" title="新鱼" testId="fish-new" signals={visibleFresh} defaultOpen={FISH_PANEL_DEFAULTS.secondary && visibleFresh.length > 0} info={<p>最近一次捕捞捕到、尚未进入「筛选鱼」的鱼。进入筛选鱼后从这里移出；下次开始捕捞时，原始捕捞记录归入鱼舱。</p>} emptyText={scanning ? '捕捞中，捕到的会出现在这里。' : '还没有新鱼。'}
+        tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex} jumpingSignalId={p.jumpingSignalId} onJump={p.onJump} onDelete={p.onDelete} onRate={p.onRate} />
       </div>
     </section>
     {p.quality?.preEntry && <ModuleErrorBoundary key={p.quality.account} label="消化吸收" backgroundTasks>
-      <section id="fish-processing" hidden={!open.catching} className="fish-stage fish-processing" aria-label="消化吸收区域">
+      <section id="fish-processing" className="fish-stage fish-processing" aria-label="消化吸收区域">
         <FishInstantTrading state={p.quality} capturing={scanning}>
-          {open.showDetails && <FishScreened state={p.quality} library={p.quality.preEntry.library} ratings={p.quality.study.sourceRatings}
+          <FishScreened state={p.quality} library={p.quality.preEntry.library} ratings={p.quality.study.sourceRatings}
             onJump={jumpQuality} canJump={canJumpQuality} onRate={p.onRateQuality}
             jumpingSignalId={p.qualityJumpPending ? p.jumpingSignalId : null}
-            tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex}/>}
+            tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex}/>
         </FishInstantTrading>
       </section>
     </ModuleErrorBoundary>}
     </div>
     </section>
-    <section hidden={!open.showDetails} className="fish-secondary fish-cabin" aria-label="鱼舱模块" data-testid="fish-cabin">
+    <section className="fish-secondary fish-cabin" aria-label="鱼舱模块" data-testid="fish-cabin">
     <FishLibrary key={owner+'old'} rememberViewKey={owner+'old'} title="鱼舱" testId="fish-old" signals={old} defaultOpen={open.cabin}
       headerAction={<FishCabinTransfer records={old} onImport={p.onImportCabin} onExport={()=>{try{downloadFishCabin(old);toast.success(`已导出 ${groupFishCabin(old.filter(signal => !signal.freshCatch)).length} 条鱼舱记录`);}catch(error){toast.error(error instanceof Error?error.message:'导出失败');}}}/>}
       info={<><p><a href="/guide#fish-cabin" target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">阅读完整说明 · 3.3.3 鱼舱</a></p><p>每次开始捕捞时，上一轮的新鱼归入鱼舱；不手动删除就一直保留。</p><p className="text-muted-foreground">标题右侧「⋯」里的「导出 Excel」下载全部鱼舱记录。「完整下载 JSON」保留可重新导入的原始记录。</p></>} emptyText="鱼舱还是空的。"
       tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex} jumpingSignalId={p.jumpingSignalId} onJump={p.onJump} onDelete={p.onDelete} onRate={p.onRate} />
     </section>
-    {p.quality && <ModuleErrorBoundary label="鱼质量" backgroundTasks><FishLibraryDataManager key={p.quality.account} account={p.quality.account} study={p.quality.study} ready={p.quality.ready}><FishQuality hidden={!open.showDetails} state={p.quality} mining={p.mining} tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex} onRate={p.onRateQuality} onJump={jumpQuality} canJump={canJumpQuality} jumpingSignalId={p.qualityJumpPending ? p.jumpingSignalId : null}/></FishLibraryDataManager></ModuleErrorBoundary>}
+    {p.quality && <ModuleErrorBoundary label="鱼质量" backgroundTasks><FishLibraryDataManager key={p.quality.account} account={p.quality.account} study={p.quality.study} ready={p.quality.ready}><FishQuality state={p.quality} mining={p.mining} tradedDayIndex={p.tradedDayIndex} campaignDayIndex={p.campaignDayIndex} onRate={p.onRateQuality} onJump={jumpQuality} canJump={canJumpQuality} jumpingSignalId={p.qualityJumpPending ? p.jumpingSignalId : null}/></FishLibraryDataManager></ModuleErrorBoundary>}
   </section>;
 }

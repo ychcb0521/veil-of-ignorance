@@ -42,13 +42,12 @@ it('复原的评估与噪音标签只接收 Time Machine 旁的信号库，匹�
   fireEvent.click(screen.getByRole('button', { name: /^渔/ }));
   expect(mocks.reconstruct).not.toHaveBeenCalled();
   const fish = within(screen.getByTestId('fish-panel'));
-  fireEvent.click(fish.getByRole('button', { name: '捕捞设置' }));
+  fireEvent.click(fish.getByRole('button', { name: '递进捕捞设置' }));
   expect(fish.queryByRole('button', { name: '复原' })).toBeNull();
   expect(fish.queryByTestId('fish-reconstruction-results')).toBeNull();
 
   const cabinToggle = screen.getByTestId('fish-cabin').querySelector<HTMLButtonElement>('button[aria-controls="fish-old-panel"]')!;
   if (cabinToggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(cabinToggle);
-  fireEvent.click(screen.getByLabelText('显示新鱼、筛选鱼、鱼舱和鱼质量'));
   for (const id of ['fish-new-panel', 'fish-old-panel']) {
     const panel = screen.getByTestId(id);
     expect(within(panel).queryByText('匹配')).toBeNull();

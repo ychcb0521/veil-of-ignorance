@@ -65,9 +65,9 @@ beforeEach(()=>{
 async function openSettings(razor = true) {
   const capture = screen.getByRole('button', { name: '捕捞' });
   if (capture.getAttribute('aria-expanded') === 'false') fireEvent.click(capture);
-  const toggle = screen.getByRole('button', { name: '捕捞设置' });
+  const toggle = screen.getByRole('button', { name: '递进捕捞设置' });
   if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
-  const settings = within(await screen.findByRole('region', { name: '捕捞设置' }));
+  const settings = within(await screen.findByRole('region', { name: '递进捕捞设置' }));
   if (razor) fireEvent.click(settings.getByRole('button', { name: '奥卡姆剃刀' }));
   if (razor) fireEvent.click(screen.getByText('其他',{selector:'summary'}));
   return settings;
@@ -78,7 +78,7 @@ it('本机捕捞置于操作栏且不重复显示设置标题，默认开启，�
   const view = render(<FishPanel {...props}/>);
   const settings = await openSettings(false);
   const device = settings.getByRole('checkbox', {name:'启用本机捕捞'});
-  expect(settings.queryByText('捕捞设置')).not.toBeInTheDocument();
+  expect(settings.queryByText('递进捕捞设置')).not.toBeInTheDocument();
   expect(device.closest('header')).toContainElement(settings.getByRole('button', {name:'保存捕捞设置'}));
   expect(device).toBeChecked();
   fireEvent.click(device);
