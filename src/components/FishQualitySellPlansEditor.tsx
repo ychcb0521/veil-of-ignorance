@@ -157,9 +157,11 @@ export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allow
     <FishQualityTemplateArchive owner={actions.owner} purpose={purpose} restore={browseOnly?undefined:restore}/>
   </PopoverContent></Popover>;
 }
-export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extraDirty = false, renderHolding, onSelectPlan, onCopyPlan, templates, recoverablePlans,readOnly = false, embedded = false, onDirtyChange, purpose = 'sell', singlePlan = false, templateName }: {
+export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extraDirty = false, renderHolding, onSelectPlan, onCopyPlan, templates, recoverablePlans,readOnly = false, embedded = false, onDirtyChange, purpose = 'sell', singlePlan = false, holdingOnly = false, templateName }: {
   purpose?: 'sell' | 'entry';
   singlePlan?: boolean;
+  /** 烹小鲜沿用模板草稿与保存逻辑，仅渲染持仓设置。 */
+  holdingOnly?: boolean;
   templateName?:QualityTemplateName;
   plans: readonly QualityGroup[]; ready: boolean; onSave: (plans: QualityGroup[]) => void;
   onCopyPlan?: (source: QualityGroup, copy: QualityGroup) => void;
@@ -404,7 +406,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
       急拉线冗余 ATR
       <input type="number" min={0} step="any" className={field+' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,(value ?? '0').length)}ch + 3.5rem)`,minWidth:'6rem'}} value={value ?? '0'} onChange={event=>update(event.target.value)}/>
     </label>;
-  return <><fieldset disabled={readOnly} className="contents"><section className="mb-3 space-y-2 border-b border-border/60 pb-3" data-testid={embedded ? "quality-branch-sell-plans-editor" : "quality-sell-plans-editor"}>
+  return <>{!holdingOnly && <fieldset disabled={readOnly} className="contents"><section className="mb-3 space-y-2 border-b border-border/60 pb-3" data-testid={embedded ? "quality-branch-sell-plans-editor" : "quality-sell-plans-editor"}>
     <div className="flex items-center justify-between gap-2"><h4 className="text-xs font-medium">{renderHolding ? (purpose === 'entry' ? '① 筛选算法' : '① 组合算法') : `${action}算法`} <span className="text-muted-foreground" data-testid={embedded ? "branch-sell-plan-draft-count" : "sell-plan-draft-count"}>{drafts.length} 套</span></h4>
       {!readOnly && !embedded && !singlePlan && <><button type="button" disabled={!ready || !choices.length} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-40" onClick={() => { const original = makeQualitySellPlan(choices[0].key, purpose === 'entry' ? '>' : '<', undefined, definitions, undefined, newQualitySellPlanId()); change([...drafts, { ...draftOf(original), label: '', afterChoice: choices[0].key }]); onSelectPlan?.(original.id); }}><Plus className="h-3 w-3" />新增{action}算法</button>{templates && <TemplatePicker actions={templates} disabled={!ready} onUse={fromTemplate}/>}</>}</div>
     {!readOnly && !embedded && <p className="text-[10.5px] leading-relaxed text-muted-foreground">{purpose === 'entry' ? '筛选算法与启用的确认条件在同一分钟满足，且无否决时，纳入观察并保存到入选库。' : '每套方案独立监测，可选特征值、公式变量、方向和门槛。下方监测方案随增删、改名即时对应；保存后更新表格；全部调整完成后点击「开始监测」运行已勾选信号，历史轮次保留。'}</p>}
@@ -450,5 +452,5 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     {!readOnly && !embedded && !(singlePlan && renderHolding) && <div className="flex flex-wrap items-center gap-2"><button type="button" disabled={!ready || !(dirty || extraDirty)} onClick={() => apply()} className="h-7 rounded-md border border-primary/30 bg-primary/10 px-2.5 text-[11px] text-primary disabled:opacity-40">{renderHolding ? '保存全部方案' : `保存${action}算法`}</button>
       <span className="text-[10px] text-muted-foreground">{purpose === 'entry' ? '每套筛选方案须填写门槛；确认条件可选，启用后须与筛选算法同时满足。' : '未填普通门槛时，可单独使用该方案的加仓、镜像平衡减仓或持仓否决。'}</span></div>}
     {error && !renderHolding && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
-  </section></fieldset>{renderHolding?.({ plans: preview, fromTemplate, displayName, dirty: dirty || extraDirty, algorithmsDirty: dirty, error, clearError: () => setError(''), build, save: apply })}</>;
+  </section></fieldset>}{renderHolding?.({ plans: preview, fromTemplate, displayName, dirty: dirty || extraDirty, algorithmsDirty: dirty, error, clearError: () => setError(''), build, save: apply })}</>;
 }

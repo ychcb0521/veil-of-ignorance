@@ -45,7 +45,10 @@ function Heading({title,index}:{title:string;index:string}) {
 // Keep the algorithm form mounted with its unsaved inputs while showing the other channel.
 function PlanFields({renderHolding,...props}:ComponentProps<typeof FishQualitySellPlansEditor>) {
   const inspection=useContext(Inspection);
+  const cooking=useContext(Cooking);
   const [slot,setSlot]=useState<HTMLDivElement|null>(null);
+  if(cooking && !props.embedded)
+    return <FishQualitySellPlansEditor {...props} holdingOnly renderHolding={renderHolding}/>;
   return <>
     <div hidden={inspection}>
       <details open={!props.plans.length} className="mb-2 text-xs">
