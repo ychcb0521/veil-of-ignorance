@@ -2,12 +2,12 @@
 import { GuardLineNotes, BreakevenFloorNotes, type AdditionDraft } from './FishQualityAdditionEditor';
 import { FishAdditionContinuation } from './FishAdditionContinuation';
 import { PeriodRules } from './NewWithdrawalRules';
-import { setRoundConditions } from '@/lib/fish/newWithdrawalDraft';
+import { scopeOf, setRoundConditions } from '@/lib/fish/newWithdrawalDraft';
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { FishClassifiedImpulsePositions } from './FishClassifiedImpulsePositions';
 import { defaultClassifiedImpulsePosition, classifiedImpulsePositionLabel } from '@/lib/fish/qualityClassifiedImpulsePosition';
 import { HOLDING_LEDGER_ADDITION_VERSION } from '@/lib/fish/qualityHoldingLedger';
-import { ADDITION_PROFIT_FLOOR_VERSION, ADDITION_K_TOUCH_VERSION, ADDITION_POSITION_FLOOR_VERSION, ADDITION_POSITION_FLOOR_INTRABAR_VERSION, additionFloorFollowsPosition } from '@/lib/fish/qualityAddition';
+import { additionExitKeys, ADDITION_PROFIT_FLOOR_VERSION, ADDITION_K_TOUCH_VERSION, ADDITION_POSITION_FLOOR_VERSION, ADDITION_POSITION_FLOOR_INTRABAR_VERSION, additionFloorFollowsPosition } from '@/lib/fish/qualityAddition';
 import { DBL5_PROFILES, DBL5_GUARD_DEFAULTS, DBL5_RETEST_GUARD_VERSION, dbl5Defaults, dbl5GuardVersion } from '@/lib/dbl5m';
 import { IMPULSE_5M_DISPLAY_NAME } from '@/lib/impulse5m';
 import { DBL5_GUARD_PLUS_CONFIGURABLE_K_VERSION, DBL5_GUARD_PLUS_DISPLAY_NAME, DBL5_GUARD_PLUS_PARAMS, DBL5_GUARD_PLUS_VERSION, IMPULSE_1115_DISPLAY_NAME } from '@/lib/dbl5GuardPlus';
@@ -106,8 +106,41 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
  const growth=d.increaseMetrics??[];
  const availableGrowth=choices.filter(choice=>!growth.some(row=>row.choice===choice.key));
  const defaultGrowth=availableGrowth.find(choice=>choice.key===DEFAULT_INCREASE_METRIC)??availableGrowth[0]??choices[0];
- const patch=(p:Partial<AdditionDraft>)=>{if('enabled' in p){setDraft({...all,...p});return;}if(!index){setDraft({...all,...p});return;}const others=Array.from({length:Math.max(count-1,all.otherRounds.length)},(_,i)=>all.otherRounds[i]??copyRound(all));others[index-1]={...current,...p};setDraft({...all,otherRounds:others});};
- const setLimit=(value:string)=>{const limit=Math.min(100,Math.max(1,Math.floor(Number(value)||1)));const others=Array.from({length:Math.max(limit-1,all.otherRounds.length)},(_,i)=>all.otherRounds[i]??copyRound(all));setSelectedRound(Math.min(index,limit-1));setDraft({...all,maxRounds:value,repeat:limit>1,otherRounds:others});};
+ const priority=vetoStages?.mode==='addition-first-v2';
+ const makeRounds=(length:number)=>{
+   const rounds=all.otherRounds.slice();
+   while(rounds.length<length){
+     const next=copyRound(all);
+     if(priority){
+       const previous=rounds.at(-1)??all;
+       for(const k of additionExitKeys)Object.assign(next,{[k]:structuredClone(previous[k])});
+     }
+     rounds.push(next);
+   }
+   return rounds;
+ };
+ const patch=(p:Partial<AdditionDraft>)=>{
+   if('enabled' in p){setDraft({...all,...p});return;}
+   const keys=additionExitKeys.filter(k=>k in p);
+   if(!index && (!priority||!keys.length)){setDraft({...all,...p});return;}
+   const others=makeRounds(count-1);
+   if(priority&&!inspection){
+     // 只沿用本次改动的保护参数，遇到该参数的下一份独立设置即停止。
+     for(const k of keys){
+       for(let j=index;j<others.length;j++){
+         if(JSON.stringify(others[j][k])!==JSON.stringify(current[k]))break;
+         others[j]={...others[j],[k]:structuredClone(p[k])};
+       }
+     }
+   }
+   if(index)others[index-1]={...current,...p};
+   setDraft({...all,...(index?{}:p),otherRounds:others});
+ };
+ const setLimit=(value:string)=>{
+   const limit=Math.min(100,Math.max(1,Math.floor(Number(value)||1)));
+   setSelectedRound(Math.min(index,limit-1));
+   setDraft({...all,maxRounds:value,repeat:limit>1,otherRounds:makeRounds(limit-1)});
+ };
  const removeRound = () => {
   if (!onRemoveRound || count <= 1) return;
   const {enabled, quantityMode, quantity, atrRejectExit, marginRejectExit, positionVersion, continuation, alternativeRounds, attackFromRound, laterSellStages,
@@ -198,8 +231,8 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
   </div></div>
   </> : <>
 
-  <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.atrRejectExit} onChange={e=>setDraft({...all,atrRejectExit:e.target.checked?'atr-price-reject-exit-v1':undefined})}/>真实波动率占现价（%）否决加仓时仍启用本轮卖出设置</label>
-  <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.marginRejectExit} onChange={e=>setDraft({...all,marginRejectExit:e.target.checked?'margin-reject-exit-v1':undefined})}/>本金不足时仍启用本次加仓的卖出设置</label>
+  {vetoStages?.mode!=='addition-first-v2' && <><label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.atrRejectExit} onChange={e=>setDraft({...all,atrRejectExit:e.target.checked?'atr-price-reject-exit-v1':undefined})}/>真实波动率占现价（%）否决加仓时仍启用本轮卖出设置</label>
+  <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.marginRejectExit} onChange={e=>setDraft({...all,marginRejectExit:e.target.checked?'margin-reject-exit-v1':undefined})}/>本金不足时仍启用本次加仓的卖出设置</label></>}
   </>}
   {inspection && imageRound == null && <FishAdditionContinuation enabled={all.enabled} value={all.continuation}
     onChange={continuation=>setDraft({...all,continuation})}/>}
@@ -439,10 +472,11 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
   </> : <>
   <div className="space-y-2" data-testid="addition-sell">
    <div className="flex items-center gap-1 text-xs">第 {index+1} 次加仓成交后<FishSettingsHelp label="加仓后卖出说明"><div className="space-y-2">
-   <p>这里的卖出条件与 通用终止条件并列：任何一个先达标，都立即卖出全部仓位（含各次加仓买入的部分）。</p>
+   {priority?<p>本轮成交后只叠加全程通用条件与已设置的加仓差异。保护参数的改动会沿用到下一次独立设置之前。</p>:
+    <p>这里的卖出条件与通用终止条件并列，任一先达标就卖出全部仓位。</p>}
    <p>碰到 K：本次加仓后价格跌到「位置」里算出的 K 即卖出全部持仓，跳空按开盘价；同一分钟先后不明时优先止损。这一条始终生效。</p>
    <p>否决条件：本次加仓实际成交后开始检查，可添加多条，任一条达标即卖出全部持仓；条件类型与 通用终止条件相同（静态 / 动态回撤、1 / 5 分钟内跌幅、指标、加仓止盈约束）。后面某次加仓没有另设时，继续沿用这里的条件。</p>
-   <p>与硬性终止：「同类替换」时，这里的某类条件替换硬性终止里的同类条件（如动态回撤 20% 改为 15%），其他硬性终止条件照常生效；「整组替换」时只用这里的条件。回撤峰值可沿用持仓最高价，或从本次加仓成交价重新记录。这两项对各次加仓通用。</p>
+   {!priority&&<p>与硬性终止：「同类替换」时，这里的某类条件替换硬性终止里的同类条件（如动态回撤 20% 改为 15%），其他硬性终止条件照常生效；「整组替换」时只用这里的条件。回撤峰值可沿用持仓最高价，或从本次加仓成交价重新记录。这两项对各次加仓通用。</p>}
    <p>支撑线下移时减仓（减仓计算器同一公式）：最近一次加仓所依据的支撑线（选防守线时为防守线）在 5 分钟收盘时下移 ≥ n×ATR，而价格仍在原 K 之上，就把止损 K 挪到新支撑算出的 K′，并在下一分钟开盘价 T 减仓 X＝(S−K′)÷(T−K′)，S 为整笔保本价（扣除镜像平衡减仓与此前减仓已落袋的利润）。这样之后碰到 K′ 时整笔仍约保本。X≤0 时只挪 K′ 不减仓；X≥1 或超过单次上限时不减仓、K 不动。减仓落袋的利润计入之后加仓的可用利润 G。</p>
    <p>保住有效涨幅：整笔几何仓位 M（现持币数 ÷ 首仓币数）大于门槛（默认 10）时，止损线从最近一次加仓的 Kₘ 上移到 Kₘ＋x%×首次开仓价 E（默认 x＝1%），价格盘中碰到即卖出全部持仓（跳空按开盘价）。这样卖出时开仓价的有效涨幅 ΔP÷E＝(卖出价−Kₘ)÷E 至少约为 x%。这条线不等收盘确认：即使 K 取防守线，碰线也当场卖出。M 不超过门槛时照旧按 K 卖出；之后的加仓把 Kₘ 换成新的 K，线随之重算。</p>
    <p>K 连续下移 N 次即全仓卖出：自最近一次加仓起，K 每下移一次计一次（加仓把 K 上移后重新计数）；第 N 次下移确认时不再减仓，按下一分钟开盘价卖出全部持仓。</p>
@@ -479,9 +513,15 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
       const rows=vetoStages.stages.find(s=>Number(s.afterAdditions)===n)?.conditions??[];
       const update=(next:typeof rows)=>setVetoStages(setRoundConditions(vetoStages,n,next));
       return <div className="space-y-2">
+        {compact && vetoStages.mode==='addition-first-v2' && !rows.length && <p className="text-[11px] text-muted-foreground">{n===1?'沿用全程通用':'沿用上一次加仓的撤出条件'}</p>}
         <PeriodRules compact={compact} key={n} scope="general" label={'第 '+n+' 次加仓后 '} rows={rows} update={update}/>
+        {compact && (['before','after'] as const).map(scope=>rows.some(row=>scopeOf(row)===scope) &&
+          <div key={scope} className="space-y-1">
+            <p className="text-[11px] text-muted-foreground">旧版 · 仅镜像{scope==='before'?'前':'后'}</p>
+            <PeriodRules compact scope={scope} label={'第 '+n+' 次加仓后 '+scope+' '} rows={rows} update={update}/>
+          </div>)}
         <div className={compact?"cook-stage-fields":"grid gap-2 sm:grid-cols-2"}>
-      <label className="space-y-1 text-[10px] text-muted-foreground">与已有条件（各次通用）<select aria-label="一票次数切换条件范围" className={field+' w-full'} value={vetoStages.mode} onChange={e=>setVetoStages({...vetoStages,mode:e.target.value as VetoStagesDraft['mode']})}><option value="overlay">同类替换，其余并存</option><option value="replace">整组替换</option></select></label>
+      {vetoStages.mode!=='addition-first-v2' && <label className="space-y-1 text-[10px] text-muted-foreground">与已有条件（各次通用）<select aria-label="一票次数切换条件范围" className={field+' w-full'} value={vetoStages.mode} onChange={e=>setVetoStages({...vetoStages,mode:e.target.value as VetoStagesDraft['mode']})}><option value="overlay">同类替换，其余并存</option><option value="replace">整组替换</option></select></label>}
       <label className="space-y-1 text-[10px] text-muted-foreground">回撤峰值（各次通用）<select aria-label="一票次数切换峰值口径" className={field+' w-full'} value={vetoStages.peakBasis} onChange={e=>setVetoStages({...vetoStages,peakBasis:e.target.value as VetoStagesDraft['peakBasis']})}><option value="stage">从本次加仓价重新记录</option><option value="holding">沿用持仓最高价</option></select></label>
         </div>
       </div>;

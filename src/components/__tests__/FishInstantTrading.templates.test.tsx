@@ -102,9 +102,11 @@ describe('FishInstantTrading holding template selector', () => {
     const phase = (name:string) => fireEvent.click(screen.getByRole('button',{name}));
     expect(screen.getByLabelText('通用撤出预案')).toBeVisible();
     expect(screen.getByLabelText('镜像之前撤出预案')).not.toBeVisible();
-    phase('镜像之前');
+    expect(screen.getByRole('button',{name:'全程通用'})).toHaveAttribute('aria-pressed','true');
+    expect(screen.queryByLabelText('通用预案轮次')).toBeNull();
+    phase('镜像前');
     expect(screen.getByLabelText('镜像之前撤出预案')).toBeVisible();
-    phase('镜像之后');
+    phase('镜像后未加仓前');
     expect(screen.getByLabelText('镜像之后撤出预案')).toBeVisible();
     expect(screen.getByLabelText('通用撤出预案')).not.toBeVisible();
     phase('安检通道');

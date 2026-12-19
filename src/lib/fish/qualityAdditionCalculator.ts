@@ -44,7 +44,7 @@ interface Options extends AtrSettings {
  geometricLock?:import('./qualityAddition').QualityGeometricLockRule;
  breakevenFloor?:import('./qualityAddition').QualityBreakevenFloorRule;
  previousVetoes?:readonly AdditionVetoRecord[];
- vetoes?:readonly QualityHoldingVeto[];pauseAfterAdditionCount?:number;
+ vetoes?:readonly QualityHoldingVeto[];pauseAfterAdditionCount?:number;onlyFilledStages?:boolean;
  /** Opt-in first box break: both lanes stop adding at this confirmed native close; protection continues. */
  additionsBlockedAt?:number;
  candidates:AdditionCandidate[];required?:AdditionCandidate[];
@@ -661,7 +661,7 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
    atrRejected.push(exitSignal);signalsOnly.add(exitSignal);fills.push(exitSignal);
    vetoed.push({at:hit.at,round:roundNo,kind:'indicator',label:atrBlock.label,reading:atrBlock.reading+'；未加仓，本轮卖出设置已启用'});
   }else fills.push(addition);
-  if(carried+fills.length===o.pauseAfterAdditionCount)return {fills:executions(),...(atrRejected.length?{atrRejected}:{}),stageBoundary:{at:hit.at,price:hit.price},...(vetoed.length?{vetoed}:{}),...(reductions.length?{reductions}:{}),...(skipped.length?{skipped}:{})};
+  if(carried+(o.onlyFilledStages?executions().length:fills.length)===o.pauseAfterAdditionCount)return {fills:executions(),...(atrRejected.length?{atrRejected}:{}),stageBoundary:{at:hit.at,price:hit.price},...(vetoed.length?{vetoed}:{}),...(reductions.length?{reductions}:{}),...(skipped.length?{skipped}:{})};
  }
  return done(findPositionExit(currentK().k,Math.max(o.since,currentK().at??o.since)));
 }

@@ -14,7 +14,7 @@ import {preEntryWindowLoader} from './preEntryWindowLoader';
 import { qualityHistoryFrom, qualityInitializationPending, withTuringInitialization } from './qualityInitialization';
 import { evaluateQualityRouter, routerResultFingerprint } from './qualityPlanRouter';
 import { createQualityAdvantageReader, advanceQualitySoftConfirmation, requiredSoftConfirmations, qualityAdvantageIdentity, validateQualityAdvantage, type QualityAdvantageState } from './qualityAdvantage';
-import {orderedVetoStages,qualityVetoStagesIdentity,validateQualityVetoStages,stagedHoldingVetoes,beginVetoStagePath,type QualityVetoStage,type QualityVetoStageActivation} from './qualityVetoStages';
+import {ADDITION_FIRST,type VetoStageMode,orderedVetoStages,qualityVetoStagesIdentity,validateQualityVetoStages,stagedHoldingVetoes,beginVetoStagePath,type QualityVetoStage,type QualityVetoStageActivation} from './qualityVetoStages';
 import {orderedSellStages,qualitySellStagesIdentity,qualityStagePlan,validateQualitySellStages,qualitySellStagesLabel,type QualitySellStage,type QualitySellStageActivation} from './qualitySellStages';
 import {findCalculatorAdditions} from './qualityAdditionCalculator';
 import { additionIdentity, additionMirrorIdentity, isPartialMirror, qualityAdditionConditions, qualityAdditionPrerequisites, qualityAdditionRoundLimit, type QualityAdditionRoundRule, additionPosition, qualityAdditionFills, stricterAdditionThreshold, activeDetectorPrerequisite, validateQualityAddition, type QualityAdditionRule, type QualityAdditionFill } from './qualityAddition';
@@ -97,7 +97,7 @@ export interface QualityGroup {
   combo?: QualitySellCombo;
   flowExit?:FlowExit;
   sellStages?:QualitySellStage[];
-  vetoStages?:QualityVetoStage[];vetoStageMode?:'overlay'|'replace';vetoPeakBasis?:'holding'|'stage';
+  vetoStages?:QualityVetoStage[];vetoStageMode?:VetoStageMode;vetoPeakBasis?:'holding'|'stage';
   /** 【用户要求】2026-11-02 保存时冻结的版本清单（所有算法的引擎版本号与公式指纹）；与当前代码不符时拒绝运行。 */
   frozenVersions?: import('./qualityPlanVersions').PlanVersionEntry[];
   /** 【用户要求】2026-11-03 复原旧模板：标了旧引擎的方案用冻结的 10-31 引擎计算（见 qualityLegacyEngine.ts）；缺省＝当前引擎。 */
@@ -862,10 +862,13 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
    }
   }
  }
- if(!group.sellStages?.length&&!group.vetoStages?.length&&!group.advantage)return evaluateQualityPhase(sample,group,observeHours,now,load,signal,previous,{initialNotional,initialPayoffRiskPct,liveAt,continueAfterMirrorMarker,entryVersion});
+ const additionFirst=group.vetoStageMode===ADDITION_FIRST;
+ if(!additionFirst&&!group.sellStages?.length&&!group.vetoStages?.length&&!group.advantage)return evaluateQualityPhase(sample,group,observeHours,now,load,signal,previous,{initialNotional,initialPayoffRiskPct,liveAt,continueAfterMirrorMarker,entryVersion});
  const key=keyFor(group),base={key,sampleId:sample.id,groupId:group.id,evaluatedAt:now};
  try{
   validateQualitySellStages(group);validateQualityVetoStages(group);validateQualityAdvantage(group);
+  // 先验证用户保存的原始范围。未加仓时，同类规则覆盖后临时分配给通用规则的另一半不能当作用户设置。
+  if(additionFirst)activeHoldingVetoes(group.holdingVetoes).forEach(validateHoldingVeto);
   const stages=orderedSellStages(group),vetoStages=orderedVetoStages(group),boundaries=[...new Set([...stages,...vetoStages].map(s=>s.afterAdditions))].sort((a,b)=>a-b),trackVetoPath=!!vetoStages.length,entry=sample.enteredAt==null?NaN:Math.ceil(sample.enteredAt/QUALITY_MINUTE)*QUALITY_MINUTE,end=Math.min(Math.floor(now/QUALITY_MINUTE)*QUALITY_MINUTE,observeHours===0?Infinity:entry+Math.ceil(observeHours*60)*QUALITY_MINUTE);
   let state=previous?.key===key&&previous.status==='open'&&previous.entryPrice!>0&&previous.endTime!>=entry&&previous.endTime!<=end?previous:undefined;
   const switches=[...(state?.sellStageSwitches??[])],vetoSwitches=[...(state?.vetoStageSwitches??[])];
@@ -873,7 +876,15 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
    // Add only the next actual boundary, including plans without a round limit.
    // Future positions cannot change earlier exits; no new cap is introduced.
    const carried=state?.followBasis?.carriedAdditions??0;
-   const count=carried+(state?.marginRejectedAdditions?.length??0)+(state?.atrRejectedAdditions?.length??0)+qualityAdditionFills(state??{}).length;
+   const count=carried+(additionFirst?0:(state?.marginRejectedAdditions?.length??0)+(state?.atrRejectedAdditions?.length??0))+qualityAdditionFills(state??{}).length;
+   if(additionFirst && group.addition?.enabled && count<qualityAdditionRoundLimit(group.addition)){
+     const next=count+1;
+     if(!vetoStages.some(s=>s.afterAdditions===next)){
+       vetoStages.push({afterAdditions:next,conditions:[]});
+       vetoStages.sort((a,b)=>a.afterAdditions-b.afterAdditions);
+       if(!boundaries.includes(next)){boundaries.push(next);boundaries.sort((a,b)=>a-b);}
+     }
+   }
    if(group.advantage){const next=count+1;if(next<=qualityAdditionRoundLimit(group.addition!)&&!boundaries.includes(next)){boundaries.push(next);boundaries.sort((a,b)=>a-b);}}
    const selected=stages.filter(s=>s.afterAdditions<=count).at(-1),selectedVeto=vetoStages.filter(s=>s.afterAdditions<=count).at(-1),nextCount=boundaries.find(n=>n>count),phase={...qualityStagePlan(group,selected),holdingVetoes:stagedHoldingVetoes(group,count)};
    const prior=state?{...state,key:keyFor(phase)}:undefined;
@@ -893,7 +904,7 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
     state={...result,key,...(veto?{vetoPath:beginVetoStagePath(group,result)}:{}),...(switches.length?{activeSellStage:switches.at(-1),sellStageSwitches:switches}:{}),...(vetoSwitches.length?{activeVetoStage:vetoSwitches.at(-1),vetoStageSwitches:vetoSwitches}:{})};continue;
    }
    const decision=result.openingImpulseDecision;
-   if(decision && nextCount===carried+(result.marginRejectedAdditions?.length??0)+(result.atrRejectedAdditions?.length??0)+qualityAdditionFills(result).length+1){
+   if(decision && nextCount===carried+(additionFirst?0:(result.marginRejectedAdditions?.length??0)+(result.atrRejectedAdditions?.length??0))+qualityAdditionFills(result).length+1){
      const seller=stages.find(s=>s.afterAdditions===nextCount);
      const veto=vetoStages.find(s=>s.afterAdditions===nextCount);
      result.openingImpulseDecision={...decision,
@@ -999,7 +1010,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       const indicatorRule = staticSell || boxSell ? undefined : rule;
       const { plan, scale } = indicatorRule ? qualityMetricPlan(group.snapshot, indicatorRule.metric) : { plan: pp, scale: 1 };
       const vetoes=activeHoldingVetoes(group.holdingVetoes);
-      vetoes.forEach(validateHoldingVeto);
+      if(group.vetoStageMode!==ADDITION_FIRST)vetoes.forEach(validateHoldingVeto);
       const flowExitAt=group.flowExit?flowExitReader(group.flowExit,{row,since,load,signal}):undefined;
       const intrabar=group.execution === 'intrabar-1m' || vetoes.length || group.mirrorTakeProfit?.enabled || combo || staticSell;
       if (intrabar) {
@@ -1117,7 +1128,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         const {candidates,required,unavailable}=buildAdditionCandidates(config),roundRules=config.rounds?.map((r,i)=>({...buildAdditionCandidates(r),...(config.alternativeRounds?.[i]?{alternative:buildAdditionCandidates(config.alternativeRounds[i])}:{})}));
         const additionEnd=closed&&trigger?.fillPrice!=null&&!trigger.atOpen?finalTime+QUALITY_MINUTE:finalTime;
         if(config.quantityMode==='calculator'){
-          const opts:Parameters<typeof findCalculatorAdditions>[0]={additionsBlockedAt:sample.exitAudit ? since : additionsBlockedAt,positionVersion:config.positionVersion,candidates,required,unavailable,structure:config.source==='structure'?config.structure:undefined,roundRules,impulsePosition:config.impulsePosition,attackFromRound:config.attackFromRound,maxRounds:qualityAdditionRoundLimit(config),minGainPct:config.minGainPct,entryVetoes:config.entryVetoes,indicatorIncrease:config.indicatorIncrease,entryBufferAtr:config.entryBufferAtr,entryDistanceAtr:config.entryDistanceAtr,gainBasis:config.gainBasis,supportOffsetAtr:config.supportOffsetAtr,row,entry,entryPrice,notional:initialNotional,end:additionEnd,since,prices,previous:additionFills,marginRejected:prior?.marginRejectedAdditions,atrRejected,atrRejectExit:config.atrRejectExit,previousReductions:prior?.additionReductions,preBuyStopSales:prior?.preBuyStopSales,previousVetoes:prior?.additionVetoes,roundExits:config.roundExits,geometricLock:config.geometricLock,kStopVersion:config.kStopVersion,breakevenFloor:config.breakevenFloor,supportReduction:config.supportReduction,mirror:mirrorFill,repeat:config.repeat!==false,vetoes:group.holdingVetoes,initialPayoffRiskPct,pauseAfterAdditionCount,load,signal,
+          const opts:Parameters<typeof findCalculatorAdditions>[0]={onlyFilledStages:group.vetoStageMode===ADDITION_FIRST,additionsBlockedAt:sample.exitAudit ? since : additionsBlockedAt,positionVersion:config.positionVersion,candidates,required,unavailable,structure:config.source==='structure'?config.structure:undefined,roundRules,impulsePosition:config.impulsePosition,attackFromRound:config.attackFromRound,maxRounds:qualityAdditionRoundLimit(config),minGainPct:config.minGainPct,entryVetoes:config.entryVetoes,indicatorIncrease:config.indicatorIncrease,entryBufferAtr:config.entryBufferAtr,entryDistanceAtr:config.entryDistanceAtr,gainBasis:config.gainBasis,supportOffsetAtr:config.supportOffsetAtr,row,entry,entryPrice,notional:initialNotional,end:additionEnd,since,prices,previous:additionFills,marginRejected:prior?.marginRejectedAdditions,atrRejected,atrRejectExit:config.atrRejectExit,previousReductions:prior?.additionReductions,preBuyStopSales:prior?.preBuyStopSales,previousVetoes:prior?.additionVetoes,roundExits:config.roundExits,geometricLock:config.geometricLock,kStopVersion:config.kStopVersion,breakevenFloor:config.breakevenFloor,supportReduction:config.supportReduction,mirror:mirrorFill,repeat:config.repeat!==false,vetoes:group.holdingVetoes,initialPayoffRiskPct,pauseAfterAdditionCount,load,signal,
             continuation:config.continuation,
             carriedAdditions,impulse1115Position:config.impulse1115Position,classifiedImpulsePositions:config.classifiedImpulsePositions,liveAt,advantage:group.advantage,readAdvantage,ordinaryExit:closed?{at:finalTime,price:finalPrice,atOpen:trigger?.fillPrice==null||!!trigger.atOpen,mirror:trigger?.cause?.kind==='mirror-take-profit'}:undefined};
           const calculated=await findCalculatorAdditions(opts);

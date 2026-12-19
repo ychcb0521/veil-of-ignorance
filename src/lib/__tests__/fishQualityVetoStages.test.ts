@@ -90,3 +90,71 @@ it('discards future missing readings of a replaced veto indicator after its actu
  // The addition source shares B, so freeze its one valid pre-switch observation and do not ask for more additions.
  const r=await run(g,5,undefined,load);expect(r.status).toBe('open');expect(r.activeVetoStage?.afterAdditions).toBe(1);expect(r.additionFills).toHaveLength(1);
 });
+
+import {mirrorHardStopStage,mirrorHardStopActive} from '@/lib/fish/qualityMirrorHardStopStages';
+import {freezeQualityPlan,planVersionChanges} from '@/lib/fish/qualityPlanVersions';
+import {HOLDING_LEDGER_ADDITION_VERSION} from '@/lib/fish/qualityHoldingLedger';
+it('加仓优先：全程与当前阶段同类覆盖，镜像前后仅限未加仓，空轮沿用，旧版不变',()=>{
+ const base=dynamic(50),before={...dynamic(30),mirrorStage:mirrorHardStopStage('before')},after={...dynamic(20),mirrorStage:mirrorHardStopStage('after')};
+ const drop=makeQualityHoldingVeto('drop-1m','>=',5);
+ const g:QualityGroup={...group(),holdingVetoes:[base,drop,before,after],vetoStageMode:'addition-first-v2',
+   vetoStages:[{afterAdditions:2,conditions:[dynamic(12)]},{afterAdditions:4,conditions:[dynamic(9)]}]};
+ const active=(n:number,mirror:boolean)=>stagedHoldingVetoes(g,n)!.filter(v=>mirrorHardStopActive(v,mirror?{at:T,price:105,fraction:.5,atOpen:true} as never:undefined,T)).map(v=>v.threshold).sort((a,b)=>a-b);
+ expect(active(0,false)).toEqual([5,30]);expect(active(0,true)).toEqual([5,20]);
+ for(const mirror of [true,false]){
+   expect(active(1,mirror)).toEqual([5,50]);expect(active(2,mirror)).toEqual([5,12]);
+   expect(active(3,mirror)).toEqual([5,12]);expect(active(4,mirror)).toEqual([5,9]);
+ }
+ expect(stagedHoldingVetoes({...g,vetoStageMode:'overlay'},1)).toHaveLength(4);
+ const plain={...g,vetoStages:undefined},frozen=freezeQualityPlan(plain);
+ expect(qualityResultKey(sample,plain,0)).not.toEqual(qualityResultKey(sample,{...plain,vetoStageMode:'overlay'},0));
+ expect(planVersionChanges(frozen)).toEqual([]);
+ expect(planVersionChanges({...frozen,vetoStageMode:'overlay'}).length).toBeGreaterThan(0);
+});
+it('镜像前先成交加仓、未单设第1轮，也必须立即撤掉镜像前条件，稍后镜像不切回，断点与整段一致',async()=>{
+ const g=group();g.vetoStageMode='addition-first-v2';g.addition!.positionVersion=HOLDING_LEDGER_ADDITION_VERSION;g.addition!.maxRounds=1;
+ g.mirrorTakeProfit={enabled:true,gainPct:90,sellPct:50};
+ g.holdingVetoes=[{...dynamic(8),mirrorStage:mirrorHardStopStage('before')},{...dynamic(10),mirrorStage:mirrorHardStopStage('after')}];
+ const load=atrLoader(m=>m===0?bar(0,100,1,99,102):m===1?bar(1,150,0,149,160):m===2?bar(2,155,0,138,156):m===3?bar(3,200,0,199,205):bar(m,201,0,175,202));
+ const r=await run(g,6,undefined,load);
+ expect(qualityAdditionFills(r)).toHaveLength(1);
+ expect(r.activeVetoStage?.afterAdditions).toBe(1);
+ expect(r.mirrorFill?.at).toBe(T+3*M);
+ expect(r.status).toBe('open');
+ expect(await run(g,6,await run(g,3,undefined,load),load)).toEqual(r);
+});
+
+it('加仓优先下空白轮次实际切换，跨轮继承差异项，连续和断点回放一致',async()=>{
+ const g=group();g.vetoStageMode='addition-first-v2';g.addition!.maxRounds=3;
+ g.holdingVetoes=[dynamic(50)];g.vetoStages=[{afterAdditions:1,conditions:[dynamic(35)]}];
+ const r=await run(g,5,undefined,atrLoader());
+ expect(qualityAdditionFills(r)).toHaveLength(3);
+ expect(r.vetoStageSwitches?.map(s=>s.afterAdditions)).toEqual([1,2,3]);
+ expect(r.activeVetoStage?.afterAdditions).toBe(3);
+ expect(await run(g,5,await run(g,2,undefined,atrLoader()),atrLoader())).toEqual(r);
+});
+import {additionFirstDraft} from '@/lib/fish/newWithdrawalDraft';
+import {holdingVetoDraft} from '@/lib/fish/qualityFilters';
+it('旧设置只在新副本中消除重复配置，不误删同类中单独的另一条条件',()=>{
+ const base=holdingVetoDraft([dynamic(30)]);
+ const prior={enabled:true,mode:'overlay' as const,peakBasis:'stage' as const,stages:[
+  {afterAdditions:'1',conditions:holdingVetoDraft([dynamic(30)])},
+  {afterAdditions:'2',conditions:holdingVetoDraft([dynamic(30),dynamic(25)])},
+  {afterAdditions:'3',conditions:holdingVetoDraft([dynamic(30),dynamic(25)])},
+  {afterAdditions:'4',conditions:holdingVetoDraft([dynamic(30)])}]};
+ const frozen=structuredClone(prior);
+ const copy=additionFirstDraft(prior,base);
+ expect(copy.stages.map(s=>[s.afterAdditions,s.conditions.length])).toEqual([['2',2],['4',1]]);
+ expect(prior).toEqual(frozen);
+});
+
+it('跨阶段常驻保护和首仓 L0 应按覆盖后的限制回撤计算，即使加仓轮次未单独设置',async()=>{
+ const {initialLimitedDrawdownPct,persistentStaticStopPct}=await import('@/lib/fish/qualityStaticDrawdownSell');
+ const {LIMITED_STATIC_DRAWDOWN_VETO_VERSION}=await import('@/lib/fish/qualityVeto');
+ const g=group();g.vetoStageMode='addition-first-v2';
+ const limited={...makeQualityHoldingVeto('static-drawdown','>=',3),limitedStaticVersion:LIMITED_STATIC_DRAWDOWN_VETO_VERSION} as const;
+ g.holdingVetoes=[limited,{...limited,threshold:5,mirrorStage:mirrorHardStopStage('before')}];
+ expect(initialLimitedDrawdownPct(g)).toBe(5);
+ expect(persistentStaticStopPct(g)).toBe(5);
+ expect(persistentStaticStopPct({...g,vetoStageMode:'overlay'})).toBe(3);
+});

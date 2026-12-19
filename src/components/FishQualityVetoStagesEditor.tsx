@@ -4,4 +4,4 @@
  */
 import type {HoldingVetoDraft} from '@/lib/fish/qualityFilters';
 export interface VetoStageDraft {afterAdditions:string;conditions:HoldingVetoDraft[]}
-export interface VetoStagesDraft {enabled:boolean;mode:'overlay'|'replace';peakBasis:'holding'|'stage';stages:VetoStageDraft[]}
+export interface VetoStagesDraft {enabled:boolean;mode:import('@/lib/fish/qualityVetoStages').VetoStageMode;peakBasis:'holding'|'stage';stages:VetoStageDraft[]}

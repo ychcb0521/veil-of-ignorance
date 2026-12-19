@@ -1,6 +1,6 @@
 import { boxStopRuleEntries, isBoxBreak } from './qualityBoxStop';
 import { qualityAdditionFills } from './qualityAddition';
-import { orderedVetoStages, stagedHoldingVetoes } from './qualityVetoStages';
+import { ADDITION_FIRST, initialWithdrawalRules, orderedVetoStages, stagedHoldingVetoes } from './qualityVetoStages';
 import { dbl5SellAsBox } from './qualityDbl5Sell';
 import { definitionKey, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import type { FishSnapshot } from './algorithm';
@@ -98,7 +98,7 @@ function limitedDrawdownPct(rule?: QualityExitRule) {
     ? rule.threshold : undefined;
 }
 
-type LimitedDrawdownPlan = Pick<QualityGroup, 'rule' | 'combo' | 'router' | 'holdingVetoes' | 'vetoStages'>;
+type LimitedDrawdownPlan = Pick<QualityGroup, 'rule' | 'combo' | 'router' | 'holdingVetoes' | 'vetoStages' | 'vetoStageMode'>;
 
 /** Whether the plan has at least one opening touch non-lowering box stop rule across all branches. */
 export function hasIndependentEntryStopRule(plan: QualityGroup): boolean {
@@ -130,7 +130,7 @@ export function independentEntryStop(plan: QualityGroup, checkpoint: QualityResu
     return structure !== undefined && attack !== undefined ? Math.min(structure, attack) : undefined;
   }
   const count = (checkpoint.followBasis?.carriedAdditions ?? 0) + qualityAdditionFills(checkpoint).length
-    + (checkpoint.marginRejectedAdditions?.length ?? 0) + (checkpoint.atrRejectedAdditions?.length ?? 0);
+    + (plan.vetoStageMode==='addition-first-v2'?0:(checkpoint.marginRejectedAdditions?.length ?? 0) + (checkpoint.atrRejectedAdditions?.length ?? 0));
   // Only opening rules still represented by this checkpoint may supply the first stop.
   const active = stagedHoldingVetoes(plan, Math.max(count, checkpoint.activeVetoStage?.afterAdditions ?? 0));
   const rules = (plan.holdingVetoes ?? []).filter(v => active?.includes(v) && v.enabled &&
@@ -165,7 +165,7 @@ export function templatePhaseStopLine(plan: QualityGroup, checkpoint: QualityRes
     return structure !== undefined && attack !== undefined ? Math.min(structure, attack) : undefined;
   }
   const count = (checkpoint.followBasis?.carriedAdditions ?? 0) + qualityAdditionFills(checkpoint).length
-    + (checkpoint.marginRejectedAdditions?.length ?? 0) + (checkpoint.atrRejectedAdditions?.length ?? 0);
+    + (plan.vetoStageMode==='addition-first-v2'?0:(checkpoint.marginRejectedAdditions?.length ?? 0) + (checkpoint.atrRejectedAdditions?.length ?? 0));
   const active = stagedHoldingVetoes(plan, Math.max(count, checkpoint.activeVetoStage?.afterAdditions ?? 0)) ?? [];
   const rules = active.filter(v => v.enabled && v.kind === 'box-stop' &&
     (v.mirrorStage ? (v.mirrorStage.stage === 'after') === mirrored : v.activation ? mirrored : true));
@@ -219,12 +219,19 @@ export function persistentStaticStopPct(plan: QualityGroup): number | undefined 
       if (beforePct !== undefined && afterPct !== undefined) thresholds.push(Math.max(beforePct, afterPct));
     }
   }
-  if (!plan.vetoStages?.length) {
+  if (!plan.vetoStages?.length && plan.vetoStageMode !== ADDITION_FIRST) {
     const pct = stageStaticDrawdownPct(plan.holdingVetoes);
     if (pct !== undefined) thresholds.push(pct);
   } else {
     const counts = [0, ...orderedVetoStages(plan).map(stage => stage.afterAdditions)];
-    const perStage = counts.map(count => stageStaticDrawdownPct(stagedHoldingVetoes(plan, count)));
+    const perStage = counts.flatMap(count => {
+      const rows = stagedHoldingVetoes(plan, count);
+      if (count !== 0 || plan.vetoStageMode !== ADDITION_FIRST) return [stageStaticDrawdownPct(rows)];
+      // 常驻保护必须同时容纳未加仓时镜像前后两段各自实际生效的阈值。
+      return ['before','after'].map(phase => stageStaticDrawdownPct(rows
+        ?.filter(v => !v.mirrorStage || v.mirrorStage.stage === phase)
+        .map(v => ({...v, mirrorStage: undefined}))));
+    });
     if (perStage.every((pct): pct is number => pct !== undefined)) thresholds.push(Math.max(...perStage));
   }
   const fixed = thresholds.filter(pct => Number.isFinite(pct) && pct > 0 && pct < 100);
@@ -233,7 +240,8 @@ export function persistentStaticStopPct(plan: QualityGroup): number | undefined 
 
 export function initialLimitedDrawdownPct(plan: LimitedDrawdownPlan){
   const initial=plan.router?.structure??plan,ordinary=limitedDrawdownPct(initial.rule);
-  const hard=(initial.holdingVetoes??[]).filter(v=>v.enabled&&isLimitedStaticDrawdownVeto(v)&&v.mirrorStage?.stage!=='after'&&Number.isFinite(v.threshold)&&v.threshold>0&&v.threshold<100).map(v=>v.threshold);
+  const rows=initial.vetoStageMode===ADDITION_FIRST?initialWithdrawalRules(initial.holdingVetoes??[]):initial.holdingVetoes??[];
+  const hard=rows.filter(v=>v.enabled&&isLimitedStaticDrawdownVeto(v)&&v.mirrorStage?.stage!=='after'&&Number.isFinite(v.threshold)&&v.threshold>0&&v.threshold<100).map(v=>v.threshold);
   return hard.length?Math.min(...hard,...(ordinary!=null?[ordinary]:[])):ordinary;
 }
 export function initialPayoffRiskThreshold(plan:LimitedDrawdownPlan){

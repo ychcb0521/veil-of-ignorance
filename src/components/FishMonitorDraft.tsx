@@ -49,6 +49,14 @@ function parseChangedMonitorDraft(plan: QualityGroup, draft: MonitorDraft, defin
   }
   if (same(draft.addition, original.addition)) { parsed.addition = plan.addition; parsed.sellStages = plan.sellStages; return parsed; }
   if (plan.addition && parsed.addition) {
+    if (draft.vetoStages.mode==='addition-first-v2' && !draft.addition.atrRejectExit && !draft.addition.marginRejectExit &&
+        same({...original.addition,atrRejectExit:undefined,marginRejectExit:undefined},draft.addition)){
+      // 生成加仓优先副本时，仅移除旧版的两个未成交切换开关，保持原始加仓公式和其余参数。
+      const {atrRejectExit,marginRejectExit,...unchanged}=plan.addition;
+      parsed.addition=unchanged;
+      parsed.sellStages=plan.sellStages;
+      return parsed;
+    }
     if (parsed.addition.continuation && same({...draft.addition, continuation: undefined}, {...original.addition, continuation: undefined})) {
       // The global sizing check must not rebuild historical per-round timing or exit fields.
       parsed.addition = { ...plan.addition, continuation: parsed.addition.continuation };
@@ -108,14 +116,16 @@ function parseChangedMonitorDraft(plan: QualityGroup, draft: MonitorDraft, defin
 type RouterDraftHandle = { build: () => import('@/lib/fish/qualityPlanRouter').QualityPlanRouter };
 
 export function useMonitorDrafts(plans: readonly QualityGroup[], definitions: Parameters<typeof parseAdditionDraft>[1],
-  newSimulationSize?: Parameters<typeof positionManagementDraft>[0]) {
+  newSimulationSize?: Parameters<typeof positionManagementDraft>[0], cooking=false) {
   const [positions, setPositions] = useState<Record<string, PositionManagementDraft>>({});
   const [drafts,setDrafts]=useState<Record<string,{base:string;draft:MonitorDraft}>>({});
   const baselines=useRef(new Map<string,{base:string;draft:MonitorDraft;serialized:string}>());
   const baselineFor=(p:QualityGroup)=>{
     const base=monitorBaseKey(p),old=baselines.current.get(p.id);
     if(old?.base===base)return old;
-    const draft=monitorDraftOf(p),value={base,draft,serialized:JSON.stringify(draft)};
+    const draft=monitorDraftOf(p);
+    if(cooking && !p.frozenVersions && !p.vetoStageMode && !p.vetoStages?.length)draft.vetoStages.mode='addition-first-v2';
+    const value={base,draft,serialized:JSON.stringify(draft)};
     baselines.current.set(p.id,value);return value;
   };
   const forPlan=(p:QualityGroup)=>{const baseline=baselineFor(p);return drafts[p.id]?.base===baseline.base?drafts[p.id].draft:baseline.draft;};
@@ -138,7 +148,8 @@ export function useMonitorDrafts(plans: readonly QualityGroup[], definitions: Pa
       const router=controllers.current[p.id]?.current?.build()??p.router;
       return router===p.router?p:{...router.structure,id:p.id,label:p.label,buyFilters:p.buyFilters,firstEntryVetoes:p.firstEntryVetoes,frozenVersions:p.frozenVersions,router,...(positionManagement ? { positionManagement } : {})};
     }
-    if(!changed(p)||isLegacyQualityPlan(p))return p;
+    if(isLegacyQualityPlan(p))return p;
+    if(!changed(p))return cooking && isNewPlan && forPlan(p).vetoStages.mode==='addition-first-v2'?{...p,vetoStageMode:'addition-first-v2' as const}:p;
     try { return {...p,...parseChangedMonitorDraft(p,forPlan(p),definitions)}; } catch(cause) { throw new Error(`${p.label}：${cause instanceof Error?cause.message:'监测条件无效'}`); }
   });
   const copyDrafts = (source: QualityGroup, copy: QualityGroup) => {

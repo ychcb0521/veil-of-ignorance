@@ -9,6 +9,8 @@ import {createContext,useContext,type ReactNode,type ComponentProps} from 'react
 import {createPortal} from 'react-dom';
 import {NewAdditionSections} from './NewAdditionSections';
 import {AfterMirrorRules,BeforeMirrorRules,PeriodRules,RoundPicker} from './NewWithdrawalRules';
+import {additionFirstDraft} from '@/lib/fish/newWithdrawalDraft';
+import {ADDITION_FIRST} from '@/lib/fish/qualityVetoStages';
 import { NewMirrorTrigger } from './NewMirrorTrigger';
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { isSelectedL0, L0_DBL5, L0_DRAWDOWN } from '@/lib/fish/qualityVeto';
@@ -60,15 +62,25 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
 }) {
   const inspection=useContext(Inspection);
   const cooking=useContext(Cooking);
-  const [phase,setPhase]=useState(0);
+  const [picked,setPhase]=useState(0);
+  const [conversionError,setConversionError]=useState('');
+  const priority=draft.vetoStages.mode===ADDITION_FIRST;
+  const enablePriority=()=>{
+    try {
+      const vetoStages=additionFirstDraft(draft.vetoStages,draft.vetoes);
+      setDraft({...draft,vetoStages,addition:{...draft.addition,atrRejectExit:undefined,marginRejectExit:undefined}});
+      setConversionError('');
+    } catch(error){setConversionError((error as Error).message);}
+  };
   const inspectionRound=useState(0);
   const update=(vetoes:MonitorDraft['vetoes'])=>setDraft({...draft,vetoes});
   const updateStages=(vetoStages:VetoStagesDraft)=>setDraft({...draft,vetoStages});
   const imageCapture=useSettingsImageCapture();
   const [selected,setSelected]=useState(0);
   const limit=draft.addition.enabled ? Math.min(100,Math.max(0,Math.floor(Number(draft.addition.maxRounds)||0))) : 0;
-  const round=Math.min(selected,limit);
   const focused=cooking && !imageCapture;
+  const phase=picked>limit+2?0:picked;
+  const round=focused?Math.max(0,phase-2):Math.min(selected,limit);
   const panel='fish-exit-panel space-y-2 rounded-lg border border-border px-3 py-2.5 text-xs';
   const line='flex min-h-9 items-center gap-1.5 border-t border-border/50 py-1';
   const setting='grid min-w-0 flex-1 grid-cols-[7rem_minmax(0,1fr)] items-center gap-2 text-xs font-medium';
@@ -78,14 +90,30 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
     {inspection ? (
     <NewAdditionSections compact={focused} inspection inspectionRound={inspectionRound} positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>
     ) : <>
-    {focused && <div role="group" aria-label="撤出阶段" className="cook-phases" data-settings-image-skip="">
-      {['通用撤出','镜像之前','镜像之后'].map((label,i)=>
-        <button type="button" key={label} onClick={()=>setPhase(i)} aria-pressed={phase===i}>{label}</button>)}
-    </div>}
-    <section hidden={focused && phase!==0} className={panel} aria-label="通用撤出预案">
+    {focused && <>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1 basis-96"><NewMirrorTrigger draft={draft.mirror} setDraft={mirror=>setDraft({...draft,mirror})}
+          additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/></div>
+        <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+          {priority ? '加仓优先' : <button type="button" className="rounded border px-2 py-1 hover:text-primary" onClick={enablePriority} aria-label="启用加仓优先">旧版 · 启用加仓优先</button>}
+          <FishSettingsHelp label="撤出阶段说明">
+            {!priority&&<p>当前沿用旧版规则。启用后只修改草稿，原模板不变。加仓各轮原有的镜像限制将取消，拒单不切换，整组替换改为同类覆盖。</p>}
+            <p>未加仓时，镜像成交前后分别使用对应页签。首次加仓成交后只按加仓次数切换，镜像减仓继续独立执行。</p>
+            <p>全程通用只填一次。各轮只需填写差异，同类覆盖，其他沿用。下轮未填时沿用上一轮的撤出条件。</p>
+          </FishSettingsHelp>
+        </div>
+      </div>
+      {!priority && conversionError && <p role="alert" className="text-xs text-destructive">{conversionError}</p>}
+      <div role="group" aria-label="撤出阶段" className="cook-rounds cook-withdrawal" data-settings-image-skip="">
+        {['全程通用','镜像前','镜像后未加仓前',...Array.from({length:limit},(_,i)=>`第 ${i+1} 次加仓后`)].map((label,i)=>
+          <button type="button" key={label} onClick={()=>setPhase(i)} aria-pressed={phase===i}>{label}</button>)}
+      </div>
+    </>}
+    {imageCapture && priority && <p className="text-xs">加仓优先 · 仅未加仓时区分镜像前后，首次加仓成交后按累计次数切换。</p>}
+    <section hidden={focused && (phase===1||phase===2)} className={panel} aria-label="通用撤出预案">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {!focused && <Heading index="01" title="通用撤出预案"/>}
-        {limit>0 && <RoundPicker compact={focused} label="通用预案轮次" limit={limit} value={round} onChange={setSelected}/>}
+        {!focused && limit>0 && <RoundPicker compact={focused} label="通用预案轮次" limit={limit} value={round} onChange={setSelected}/>}
       </div>
       {(round===0 || imageCapture) && <>
         {focused && !draft.flowExit?.cba && !draft.flowExit?.ctba
@@ -169,15 +197,17 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
     </section>
     <section hidden={focused && phase!==1} className={panel} aria-label="镜像之前撤出预案">
       {!focused && <Heading index="02" title="镜像之前撤出预案"/>}
-      <NewMirrorTrigger draft={draft.mirror} setDraft={mirror => setDraft({...draft,mirror})} additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/>
+      {!focused && <NewMirrorTrigger draft={draft.mirror} setDraft={mirror => setDraft({...draft,mirror})} additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/>}
+      {focused ? <PeriodRules compact scope="before" label="镜像前 " rows={draft.vetoes} update={update}/> :
       <BeforeMirrorRules compact={focused} rows={draft.vetoes} update={update} stages={draft.vetoStages} updateStages={updateStages}
         enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}/>
-    </section>
+    }</section>
     <section hidden={focused && phase!==2} className={panel} aria-label="镜像之后撤出预案">
       {!focused && <Heading index="03" title="镜像之后撤出预案"/>}
+      {focused ? <PeriodRules compact scope="after" label="镜像后 未加仓 " rows={draft.vetoes} update={update}/> :
       <AfterMirrorRules compact={focused} rows={draft.vetoes} update={update} stages={draft.vetoStages}
         updateStages={updateStages} enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}
-        mirrorEnabled={draft.mirror.enabled}/>
+        mirrorEnabled={draft.mirror.enabled}/>}
     </section>
     </>}
   </div>;
@@ -298,7 +328,7 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
     onSelect(id);
   };
   const { positions, setPositions, setDrafts, forPlan, changed, controllers, setRouterDirtyFlag,
-    extraDirty, merge, copyDrafts } = useMonitorDrafts(plans, definitions);
+    extraDirty, merge, copyDrafts } = useMonitorDrafts(plans, definitions, undefined, !!instant);
   const [inspection,setInspection]=useState(false);
   return <Cooking.Provider value={!!instant}><InvestigationEnabled.Provider value={inspection}><Inspection.Provider value={inspection}>
     <div role="group" aria-label="新版持仓监测通道" className="fish-channel-tabs mb-2 flex border-b border-border">

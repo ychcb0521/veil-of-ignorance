@@ -46,7 +46,7 @@ import { isStaticDrawdownSell, qualityExitThresholdText, STATIC_DRAWDOWN_SELL_LA
 import { activeHoldingVetoes, holdingVetoIdentity, holdingVetoLabel, validateHoldingVeto } from './qualityVeto';
 import { DBL5_MIRROR_MODE, mirrorExecutionIdentity, mirrorIdentity } from './qualityMirror';
 import { ADDITION_ROUND_EXITS_VERSION, additionExitIdentity, ADDITION_PROFIT_FLOOR_VERSION, ADDITION_POSITION_FLOOR_INTRABAR_VERSION, activeDetectorPrerequisite, additionIdentity, additionIncreaseIdentity, additionMirrorIdentity, qualityAdditionConditions, qualityAdditionPrerequisites } from './qualityAddition';
-import { qualityVetoStagesIdentity } from './qualityVetoStages';
+import { ADDITION_FIRST, qualityVetoStagesIdentity } from './qualityVetoStages';
 import { additionContinuationIdentity, additionContinuationLabel, validateAdditionContinuation } from './qualityAdditionContinuation';
 import { qualitySellStagesIdentity } from './qualitySellStages';
 import { BOX_K_EXECUTION_VERSIONS, boxAlgorithmVersion, freezeStructureVersions, structureVersions } from './boxAlgorithmVersions';
@@ -342,6 +342,8 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
       qualityAdditionPrerequisites(r).forEach((f, j) => add(`direction-${i + 1}-${j + 1}`, `第 ${i + 1} 次加仓 · 方向`, `${f.label} ${f.direction} ${f.threshold}`, formulaFingerprint(f.snapshot), '加仓那一刻须满足（只读最后一根已收盘 K 线）'));
     });
   }
+  if(plan.vetoStageMode===ADDITION_FIRST)add('addition-first','撤出阶段','加仓优先',ADDITION_FIRST+' · 参数 #'+shortFishHash(stableEntryJson(qualityVetoStagesIdentity(plan))),
+    '全程通用与当前阶段同类覆盖，首次加仓成交后仅按累计成交次数切换，镜像减仓独立执行。');
   if (plan.vetoStages?.length) add('veto-stages', '加仓后否决', plan.vetoStages.map(st => `第 ${st.afterAdditions} 次后 ${st.conditions.filter(c => c.enabled).length} 条`).join('；'),
     join([...versionTags(qualityVetoStagesIdentity(plan)), ...plan.vetoStages.flatMap(st => st.conditions.filter(c => c.enabled && c.snapshot?.definitionKey).map(c => formulaFingerprint(c.snapshot!)))]), '某次加仓成交后换用的硬性终止条件');
   if (plan.sellStages?.length) add('sell-stages', '加仓后改用卖出', plan.sellStages.map(st => `第 ${st.afterAdditions} 次后 ${st.label}`).join('；'),

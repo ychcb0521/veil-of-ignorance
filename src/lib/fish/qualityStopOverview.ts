@@ -29,7 +29,7 @@ import {
   PAYOFF_STOP_KIND,
   type QualityHoldingVeto,
 } from './qualityVeto';
-import { orderedVetoStages, type QualityVetoStage } from './qualityVetoStages';
+import { ADDITION_FIRST, initialWithdrawalRules, orderedVetoStages, type QualityVetoStage } from './qualityVetoStages';
 import type { QualityAdditionEntryVeto } from './qualityAdditionVeto';
 import type { QualityAdditionRoundRule } from './qualityAddition';
 
@@ -695,11 +695,13 @@ function analyzeGuardRegimeConflicts(stages: readonly StopOverviewStage[], warni
 }
 
 export function analyzePlanStopOverview(plan: StopOverviewPlanInput): StopOverviewSummary {
-  const mode: 'overlay' | 'replace' = plan.vetoStageMode ?? 'overlay';
+  const mode = plan.vetoStageMode === 'replace' ? 'replace' : 'overlay';
   const peakBasis: 'holding' | 'stage' = plan.vetoPeakBasis ?? 'stage';
   const mainRule = isDbl5Sell(plan.rule) ? plan.rule : undefined;
-  const initial = initialTrackedVetoes(plan.holdingVetoes);
-  const stages = orderedVetoStages({ vetoStages: plan.vetoStages });
+  const priority=plan.vetoStageMode===ADDITION_FIRST;
+  const initial = initialTrackedVetoes(priority?initialWithdrawalRules(plan.holdingVetoes??[]):plan.holdingVetoes);
+  const afterAddition=priority?initialTrackedVetoes(plan.holdingVetoes?.filter(v=>!v.activation&&!v.mirrorStage)):initial;
+  const stages = orderedVetoStages(plan);
   const configuredMaxRounds = plan.addition?.enabled
     ? (plan.addition.maxRounds ?? (plan.addition.repeat === false ? 1 : 3))
     : 0;
@@ -750,8 +752,8 @@ export function analyzePlanStopOverview(plan: StopOverviewPlanInput): StopOvervi
   buildStage('after-mirror-0', '镜像后 · 0 加仓', 'after-mirror', 0, initial);
 
   for (let k = 1; k <= maxStage; k++) {
-    const activeTracked = stagedTrackedVetoes(initial, stages, mode, k);
-    buildStage(`after-mirror-add-${k}`, `镜像后 · 第 ${k} 次加仓`, 'after-mirror', k, activeTracked);
+    const activeTracked = stagedTrackedVetoes(afterAddition, stages, mode, k);
+    buildStage(`after-mirror-add-${k}`, priority?`第 ${k} 次加仓后`:`镜像后 · 第 ${k} 次加仓`, 'after-mirror', k, activeTracked);
   }
 
   const coexistingStages = resultStages

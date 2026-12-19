@@ -1,4 +1,5 @@
-import {stagedHoldingVetoes} from './qualityVetoStages';
+import {qualityAdditionFills} from './qualityAddition';
+import {ADDITION_FIRST,stagedHoldingVetoes} from './qualityVetoStages';
 import type {FishSnapshot} from './algorithm';
 import type {QualityExitRule,QualityGroup,QualityResult} from './quality';
 export interface QualitySellStage {afterAdditions:number;label:string;metric:string;snapshot:FishSnapshot;rule:QualityExitRule}
@@ -18,5 +19,9 @@ export function qualityStagePlan(g:QualityGroup,stage?:QualitySellStage):Quality
  const {sellStages:_,vetoStages:__,...base}=g;
  return stage?{...base,metric:stage.metric,snapshot:stage.snapshot,rule:stage.rule,combo:undefined,definitionSource:'account',execution:'intrabar-1m'}:base;
 }
-export const effectiveQualitySellPlan=(g:QualityGroup,result:QualityResult)=>{const selected=result.activeSellStage?qualityStagePlan(g,result.activeSellStage):g;return result.activeVetoStage?{...selected,holdingVetoes:stagedHoldingVetoes(g,result.activeVetoStage.afterAdditions)}:selected;};
+export const effectiveQualitySellPlan=(g:QualityGroup,result:QualityResult)=>{const selected=result.activeSellStage?qualityStagePlan(g,result.activeSellStage):g;if(g.vetoStageMode===ADDITION_FIRST){
+ const count=(result.followBasis?.carriedAdditions??0)+qualityAdditionFills(result).length;
+ return {...selected,holdingVetoes:stagedHoldingVetoes(g,count)};
+}
+return result.activeVetoStage?{...selected,holdingVetoes:stagedHoldingVetoes(g,result.activeVetoStage.afterAdditions)}:selected;};
 export const qualitySellStagesLabel=(g:Pick<QualityGroup,'sellStages'>)=>orderedSellStages(g).map(s=>`第 ${s.afterAdditions} 次加仓后：${s.label} ${s.rule.direction} ${s.rule.threshold}`).join('；');
