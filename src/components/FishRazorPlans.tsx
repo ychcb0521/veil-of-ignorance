@@ -75,6 +75,7 @@ export function useRazorEditor(book:RazorBook|undefined,draft:RazorDraft|undefin
   return {value,locked,onChange,selected,select,dirty:!!draft};
 }
 type Editor=ReturnType<typeof useRazorEditor>;
+export type RazorEditor=Editor;
 
 function routeTitle(key:string,card?:FishCard) {
   const [feature,stat]=JSON.parse(key);
@@ -107,6 +108,29 @@ export function RazorBinding({editor,card,route}:{editor:Editor;card:FishCard;ro
   </label>;
 }
 
+/** 嗅探角色的剃刀：以角色为准，未指定时保留旧逐卡绑定。各卡不同时显示「各卡不同」。 */
+export function RoleRazorBinding({editor,cards,label,rolePlan,onBind}:{rolePlan?:string;onBind:(id:string)=>void;editor:Editor;cards:FishCard[];label:string}) {
+  const {value,locked,onChange,select}=editor;
+  if(!value)return <span role="alert">剃刀读取失败</span>;
+  const routes=[...new Set(cards.map(c=>razorRoute(c.featureId,c.pref.statistic)))];
+  const ids=new Set(routes.map(r=>value.bindings[r]??''));
+  const id=rolePlan ?? (ids.size===1?[...ids][0]:routes.length?'mixed':'');
+  const hint=value.plans.length?id==='mixed'?'角色内各卡绑定不同，选一个方案统一':value.plans.find(p=>p.id===id)?.name??'不绑定':'请先在奥卡姆剃刀中新建方案';
+  return <label className="fish-razor-binding inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground" title={hint}>
+    剃刀
+    <select className={control+' w-20 truncate px-1 '+(id&&id!=='mixed'?'text-primary':'text-muted-foreground')}
+      aria-label={'绑定剃刀 '+label} disabled={locked||!value.plans.length||!routes.length} value={id}
+      onChange={e=>{
+        if(e.target.value)select(e.target.value);
+        onBind(e.target.value);
+      }}>
+      {id==='mixed'&&<option value="mixed" disabled>各卡不同</option>}
+      <option value="">不绑定</option>
+      {value.plans.map(p=><option key={p.id} value={p.id}>{p.name||'未命名'}</option>)}
+    </select>
+  </label>;
+}
+
 export function InactiveRazorBindings({cards,editor}:{cards:FishCard[];editor:Editor}) {
   const routes=new Set(cards.map(c=>razorRoute(c.featureId,c.pref.statistic)));
   const extra=Object.keys(editor.value?.bindings??{}).filter(key=>!routes.has(key));
@@ -116,14 +140,14 @@ export function InactiveRazorBindings({cards,editor}:{cards:FishCard[];editor:Ed
   </details>:null;
 }
 
-export function FishRazorPlans({cards,editor,legacy}:{cards:FishCard[];editor:Editor;legacy?:()=>LegacyRazorSource}) {
+export function FishRazorPlans({cards,editor,legacy,roles=[]}:{roles?:readonly import('@/lib/fish/sniffRoles').FishSniffRole[];cards:FishCard[];editor:Editor;legacy?:()=>LegacyRazorSource}) {
   const {value,selected,select,locked,onChange,dirty}=editor;
   const [open,setOpen]=useState(false);
   if(!value) return <p role="alert">剃刀方案校验失败，请重新载入完整模板。</p>;
   const {plans,bindings}=value;
   const active=plans.find(p=>p.id===selected)??plans[0];
   const routes=new Map(cards.map(card=>[razorRoute(card.featureId,card.pref.statistic),card]));
-  const count=[...routes.keys()].filter(key=>bindings[key]).length;
+  const count=cards.filter(c=>roles.find(r=>r.id===c.role)?.razorId??bindings[razorRoute(c.featureId,c.pref.statistic)]).length;
   const update=(patch:Partial<typeof active>)=>onChange({...value,plans:plans.map(p=>p===active?{...p,...patch}:p)});
   const add=()=>{
     let i=0,name='';
@@ -149,7 +173,7 @@ export function FishRazorPlans({cards,editor,legacy}:{cards:FishCard[];editor:Ed
     select(zero.id);
     setMerged(added?`已补入 ${added} 项（未勾选），保存后生效`:'方案 0 已包含旧版全部条目');
   };
-  return <FishCaptureSettingsSection title="分路剃刀" hint={plans.length+' 个方案 · 已绑定 '+count+' / '+routes.size+(dirty?' · 未保存':'')}
+  return <FishCaptureSettingsSection title="分路剃刀" hint={plans.length+' 个方案 · 已绑定 '+count+' / '+cards.length+(dirty?' · 未保存':'')}
     onToggle={e=>setOpen(e.currentTarget.open)}>
     {open && <div className="space-y-2 py-2 text-[11px]">
       <p className="text-muted-foreground">在「趋势指南针」的算法行绑定方案。未绑定则跳过分路筛选。共用方案的算法会一起更新。保存捕捞设置后生效。</p>
@@ -166,7 +190,7 @@ export function FishRazorPlans({cards,editor,legacy}:{cards:FishCard[];editor:Ed
           </select>
           <input className={control+' w-36'} aria-label="剃刀方案名称" maxLength={48} disabled={locked} value={active.name} onChange={e=>update({name:e.target.value})}/>
           <span>已勾选 {[...active.rows,...active.gates].filter(r=>r.enabled).length} 项</span>
-          <button type="button" className={control+' ml-auto'} disabled={locked||Object.values(bindings).includes(active.id)}
+          <button type="button" className={control+' ml-auto'} disabled={locked||Object.values(bindings).includes(active.id)||roles.some(r=>r.razorId===active.id)}
             title="请先解除全部绑定" onClick={()=>onChange({...value,plans:plans.filter(p=>p!==active)})}>删除方案</button>
         </>}
       </div>

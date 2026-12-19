@@ -53,9 +53,12 @@ export function makeRazors(plans:RazorPlan[], bindings:RazorBook['bindings']):Ra
   return validateRazors({...value,fingerprint:fingerprint(value)});
 }
 
-export function boundRazor(book:RazorBook|undefined, feature:string, statistic?:string) {
-  if(!book) return undefined;
-  const id=validateRazors(book).bindings[razorRoute(feature,statistic)];
+export function boundRazor(book:RazorBook|undefined, feature:string, statistic?:string, rolePlan?:string) {
+  if (!book && !rolePlan) return undefined;
+  if (!book) throw Error('嗅探角色缺少剃刀方案');
+  const legacy=validateRazors(book).bindings[razorRoute(feature,statistic)];
+  const id=rolePlan ?? legacy;
+  if (id && !book.plans.some(p=>p.id===id)) throw Error('嗅探角色绑定的剃刀方案不存在');
   const plan=book.plans.find(p=>p.id===id);
   return plan && {...plan,fingerprint:shortFishHash(stableEntryJson(plan))};
 }

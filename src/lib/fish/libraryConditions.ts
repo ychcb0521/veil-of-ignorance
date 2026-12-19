@@ -76,7 +76,7 @@ export function miningLibraryConditions(record:FishMiningRecord,run?:FishMiningR
   return libraryCondition({...s,...(!Number.isFinite(s.threshold)?limit:{}),statistic:s.statistic??fallback?.statistic,direction:s.direction??limit?.direction},missing&&fallback?'记录快照；缺失参数由所属历史挖掘方案补全':'捕获时的算法快照');
  });
  const note=!members.length?'历史命中成员未记录':!root?.algorithms?.length&&(run?.rules.length??0)>1?'历史记录仅保存主算法，其余命中成员未记录':undefined;
- const combination=mode==='or'?'并集 · 仅列实际命中':mode==='all'?'同时满足 · 全部满足':root?.algorithms?.length?'交集 · 全部满足':'单算法';
+ const combination=mode==='or'?'并集 · 仅列实际命中':mode==='all'?'先后补齐 · 全部满足':root?.algorithms?.length?'交集 · 全部满足':'单算法';
  const identity=JSON.stringify([mode??(root?.algorithms?.length?'and':'single'),conditions.map(c=>c.key).sort(),note||conditions.some(c=>c.rule==='门槛未记录'||!c.snapshot.definitionKey||c.metric.includes('指标未记录'))?record.runId:undefined]);
  return {conditions,combination,note,identity};
 }

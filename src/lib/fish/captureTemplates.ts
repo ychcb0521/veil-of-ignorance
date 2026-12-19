@@ -1,3 +1,4 @@
+import { normalizeSniffRoles, type FishSniffRole } from './sniffRoles';
 import { B8_ID } from './b8Capture';
 import { TREND_D_EACH_BAR_ID } from './trendD';
 import type { FishCard } from '@/components/FishAlgorithmCard';
@@ -29,6 +30,9 @@ export interface FishCaptureTemplateSettings {
   combination: 'or' | 'and';
   /** 同时满足（simultaneous-v1），见 accountSettings.combinationFields。 */
   intersection?: 'simultaneous-v1';
+  /** 嗅探角色（sniff-roles-v1），见 sniffRoles.ts；没有＝整篮按 combination。 */
+  roles?: FishSniffRole[];
+  roleFingerprint?: string;
   selection: FishScanSelection;
   lookback: FishLookbackPreference;
   schedule?: FishAutoSchedule;
@@ -39,10 +43,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.roles !== undefined || settings.roleFingerprint !== undefined) return 11;
   if (settings.razors?.version==='capture-razors-v2') return 10;
   if (settings.razors !== undefined) return 9;
   if (settings.cards?.some(card => card.featureId === B8_ID)) return 8;
@@ -65,6 +70,9 @@ export function readFishCaptureTemplates(owner: string): FishCaptureTemplate[] {
 
 const flowFingerprint = (flow:CaptureFlowSettings) => shortFishHash(stableEntryJson([FLOW_VERSION,flow]));
 
+const roleFingerprint = (s:FishCaptureTemplateSettings) => shortFishHash(stableEntryJson([
+  'sniff-roles-v1', s.roles, s.cards.map(c=>[c.id,c.role,c.enabled]), s.combination, s.intersection ?? null,
+]));
 export function validateFishCaptureTemplate(settings: FishCaptureTemplateSettings) {
   const { cards, selection, combination, schedule, lookback, wick, turnover } = settings;
   if (!Array.isArray(cards) || !cards.length || cards.length > FISH_MAX_ALGORITHMS ||
@@ -91,8 +99,14 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
     if (settings.flowFingerprint !== flowFingerprint(settings.flow)) throw Error('首仓过滤参数或算法已变更');
   } else if (settings.flowFingerprint !== undefined) throw Error('首仓过滤参数缺失');
   if (settings.exclusions !== undefined) validateCaptureExclusions(settings.exclusions);
+  const roles = normalizeSniffRoles(settings.roles);
+  if (settings.roles !== undefined || settings.roleFingerprint !== undefined) {
+    if (!roles || roles.some(r=>r.razorId && !settings.razors?.plans.some(p=>p.id===r.razorId)) ||
+        cards.some(c=>!roles.some(r=>r.id===c.role)) || roleFingerprint(settings)!==settings.roleFingerprint)
+      throw Error('嗅探角色设置或指纹不匹配');
+  }
   const built = buildFishScanSettings({
-    razors:settings.razors, cards, defs: [], combination, selection, time: '',
+    razors:settings.razors, cards, defs: [], combination, roles, selection, time: '',
     lookbackHours: resolveFishCaptureLookback(lookback, schedule),
     downwardWick: wick, turnoverFloors: turnover.enabled ? turnover.floors : [],
   });
@@ -110,6 +124,7 @@ export function freezeFishCaptureTemplate(settings: FishCaptureTemplateSettings,
       pref: { ...card.pref, lastSuggestion: undefined },
     };
   });
+  if (draft.roles && draft.roleFingerprint===undefined) draft.roleFingerprint=roleFingerprint(draft);
   validateFishCaptureTemplate(draft);
   return draft;
 }

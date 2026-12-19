@@ -17,6 +17,14 @@ it('版本 9 保留绑定和方案快照，重排、改门槛不串路，改绑�
     wick:{enabled:false,hours:12,atrMultiple:5},turnover:{enabled:false,floors:[{hours:1,min:600000},{hours:12,min:4000000},{hours:24,min:7000000}]},
     lookback:{hours:120/3600,followsInterval:false}},defs);
   expect(captureTemplateVersion(settings)).toBe(9);
+  const copy=freezeFishCaptureTemplate({...settings,cards:settings.cards.map((c,i)=>({...c,role:String(i)})),
+    roles:['A','B'].map((razorId,i)=>({id:String(i),name:String(i),combination:'or' as const,razorId}))},defs);
+  expect(captureTemplateVersion(copy)).toBe(11);
+  const saved=JSON.parse(JSON.stringify(copy));
+  validateFishCaptureTemplate(saved);
+  expect(buildFishScanSettings({...saved,defs,time:''}).settings!.algorithms!.map(a=>a.algorithm.razor?.id)).toEqual(['A','B']);
+  saved.roles[0].razorId='B';
+  expect(()=>validateFishCaptureTemplate(saved)).toThrow(/指纹/);
   const restored=JSON.parse(JSON.stringify(settings));
   validateFishCaptureTemplate(restored);
   const built=buildFishScanSettings({...settings,cards:cards.reverse(),defs,time:''});

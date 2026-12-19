@@ -37,7 +37,7 @@ export interface FishRoundSummary {
   /** 命中币的排名（1 = 最靠前），键见 fishRoundIdentity。 */
   ranks: Record<string, number>;
   /** 多重算法：合并方式、各算法的键与命中数。 */
-  combination?: 'and' | 'or';
+  combination?: import('./intersection').FishCombination;
   members?: { algorithmKey: string; hits: number }[];
 }
 

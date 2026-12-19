@@ -14,6 +14,7 @@ import { readFishLookbackPreference, resolveFishCaptureLookback } from '@/lib/fi
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFishFeatures } from './useFishFeatures';
 import { loadFishCardsForScan, readFishCaptureCombination } from '@/lib/fish/cards';
+import { normalizeSniffRoles } from '@/lib/fish/sniffRoles';
 import { buildFishScanSettings, type FishScanSelection } from '@/lib/fish/scanPlan';
 import { readCaptureTurnoverSettings } from '@/lib/fish/turnoverSettings';
 import { validFishInterval, fishAutoNextAt, fishAutoKey, fishAutoScheduleKey, readFishAuto, resetFishAuto, releaseFishAutoLease, saveFishAuto, saveFishAutoSchedule, takeFishAutoLease, type FishAutoMode, type FishAutoSchedule, type FishAutoState } from '@/lib/fish/autoScan';
@@ -81,7 +82,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     }
     const cards = loadFishCardsForScan(defsRef.current.map(d => d.id));
     const turnover = readCaptureTurnoverSettings();
-    const built = buildFishScanSettings({ razors:readFishAccountSettings()?.razors, flow:readFishAccountSettings()?.flow, cards, defs: defsRef.current, combination: readFishCaptureCombination(), selection: latest.current.selection, time: '', lookbackHours: resolveFishCaptureLookback(readFishLookbackPreference(), fresh), turnoverFloors: turnover.enabled ? turnover.floors : [] });
+    const built = buildFishScanSettings({ razors:readFishAccountSettings()?.razors, flow:readFishAccountSettings()?.flow, cards, defs: defsRef.current, combination: readFishCaptureCombination(), roles: normalizeSniffRoles(readFishAccountSettings()?.roles), selection: latest.current.selection, time: '', lookbackHours: resolveFishCaptureLookback(readFishLookbackPreference(), fresh), turnoverFloors: turnover.enabled ? turnover.floors : [] });
     if (built.error !== undefined) { setError(`自动捕捞没开始：${built.error}`); retryAt.current = now + RETRY_MS; releaseFishAutoLease(owner.current); return; }
     setError(''); wait(''); runningRef.current = true;
     const account = latest.current.account, epoch = generation.current;

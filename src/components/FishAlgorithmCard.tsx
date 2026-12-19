@@ -26,7 +26,7 @@ export const RECORDED_RANGES:Record<string,{statistic:string;low:string;high:str
 export function FishCheck({className='',...props}:InputHTMLAttributes<HTMLInputElement>){
  return <span className={`relative inline-flex h-3.5 w-3.5 shrink-0 ${className}`}><input {...props} type="checkbox" className="peer h-3.5 w-3.5 cursor-pointer appearance-none rounded-[4px] border border-muted-foreground/40 bg-background transition-colors checked:border-primary checked:bg-primary hover:border-muted-foreground/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"/><Check aria-hidden strokeWidth={3} className="pointer-events-none absolute inset-0.5 hidden h-2.5 w-2.5 text-primary-foreground peer-checked:block"/></span>;
 }
-export interface FishCard {id:string;featureId:string;enabled:boolean;pref:FishPreference;frozen?:FishCaptureDefinition}
+export interface FishCard {id:string;featureId:string;enabled:boolean;pref:FishPreference;frozen?:FishCaptureDefinition;/** 所属嗅探角色 id（sniff-roles-v1）；没有＝第一个角色。 */role?:string}
 interface FishAlgorithmOption {
   value: string;
   def: DeepDigFeatureDef;

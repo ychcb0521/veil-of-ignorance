@@ -1,4 +1,5 @@
 import { boundRazor,validateRazors,type RazorBook } from './captureRazors';
+import { sniffRoleCombination, type FishSniffRole } from './sniffRoles';
 import { captureFlowFields, type CaptureFlowSettings } from './captureFlowSettings';
 import { readFishLookback, fishProgramForLookback } from './lookback';
 import { readFishDownwardWick, type FishDownwardWick } from './downwardWick';
@@ -18,20 +19,20 @@ import type { FishPreference } from './preferences';
 import { captureCardDefinition } from './captureDefinition';
 
 export interface FishScanSelection { exchanges: FishExchange[]; includeDuplicates: boolean; includeUsStocks?: boolean }
-export const compileFishPreference = (def: DeepDigFeatureDef, pref: FishPreference, fallback?:number, razors?:RazorBook) => {
-  const razor=boundRazor(razors,def.id,pref.statistic);
+export const compileFishPreference = (def: DeepDigFeatureDef, pref: FishPreference, fallback?:number, razors?:RazorBook, rolePlan?:string) => {
+  const razor=boundRazor(razors,def.id,pref.statistic,rolePlan);
   return compileFishProgram(withFishDefinitionTime(def, pref.statistic ?? '结果', pref.time), { statistic:pref.statistic ?? '结果', ...captureLimit(pref.threshold.trim()||String(fallback??''),pref.direction), constraints:[], ...(razor ? {razor} : {}) });
 };
 
 /** 勾选的卡（参与显示的组合）与全部能用的卡（都扫，扫完可任意切换组合）。 */
-export function fishCardPlans(cards: readonly FishCard[], defs: readonly DeepDigFeatureDef[], razors?:RazorBook): { plans: FishProgram[]; pool: FishProgram[]; error: string } {
+export function fishCardPlans(cards: readonly FishCard[], defs: readonly DeepDigFeatureDef[], razors?:RazorBook, roles?:readonly FishSniffRole[]): { plans: FishProgram[]; pool: FishProgram[]; error: string } {
   const plans: FishProgram[] = [], pool: FishProgram[] = [];
   let error = '';
   for (const [i, card] of cards.entries()) {
     try {
       const def = captureCardDefinition(card, isRetiredFeature(card.featureId) ? undefined : defs.find(d=>d.id===card.featureId));
       if (!def) throw Error(`尚未找到特征值 ${card.featureId}`);
-      const plan = compileFishPreference(def,card.pref,undefined,razors);
+      const plan = compileFishPreference(def,card.pref,undefined,razors,roles?.find(r=>r.id===(card.role??roles[0]?.id))?.razorId);
       if (plan.unavailable) throw Error(plan.unavailable);
       pool.push(plan);
       if (card.enabled) plans.push(plan);
@@ -56,12 +57,12 @@ export function availableCapturePlans(pool:FishProgram[], selected:FishProgram[]
 }
 
 /** 一次捕捞的完整设置；拼不出来时返回原因（与「开始捕捞」按钮的报错相同）。time 留空 = 现在。 */
-export function buildFishScanSettings(o: { razors?:RazorBook; flow?: CaptureFlowSettings; cards: readonly FishCard[]; defs: readonly DeepDigFeatureDef[]; combination: 'and' | 'or' | 'all'; selection: FishScanSelection; time: string; lookbackHours?:number|null; turnoverFloors?: readonly FishTurnoverFloor[]; downwardWick?: FishDownwardWick }): { settings: FishScanSettings; error?: undefined } | { settings?: undefined; error: string } {
+export function buildFishScanSettings(o: { razors?:RazorBook; flow?: CaptureFlowSettings; cards: readonly FishCard[]; defs: readonly DeepDigFeatureDef[]; combination: 'and' | 'or' | 'all'; /** 嗅探角色：给了就按角色组合（combination 只在没有角色时使用）。 */ roles?: readonly FishSniffRole[]; selection: FishScanSelection; time: string; lookbackHours?:number|null; turnoverFloors?: readonly FishTurnoverFloor[]; downwardWick?: FishDownwardWick }): { settings: FishScanSettings; error?: undefined } | { settings?: undefined; error: string } {
   try {
     const lookbackHours=o.lookbackHours===null?undefined:o.lookbackHours??readFishLookback();
     const turnoverFloors = o.turnoverFloors ?? FISH_TURNOVER_FLOORS;
     if(o.razors!==undefined) validateRazors(o.razors);
-    const { plans, pool, error } = fishCardPlans(o.cards, o.defs,o.razors);
+    const { plans, pool, error } = fishCardPlans(o.cards, o.defs,o.razors,o.roles);
     const parsed = parseFishSettings(o.time, String(plans[0]?.settings.threshold ?? 0));
     if (!o.selection.exchanges.length) throw new Error('请至少选择一家交易所');
     if (error && error !== '请启用至少一个算法') throw new Error(error);
@@ -72,6 +73,6 @@ export function buildFishScanSettings(o: { razors?:RazorBook; flow?: CaptureFlow
       throw Error('B8 自带三路并集，请单独使用币安 5 分钟 SIGNAL > 0.5');
     if (!pool.length) throw new Error('没有有效算法');
     const usable=availableCapturePlans(pool,plans,lookbackHours,turnoverFloors);
-    return { settings: { ...parsed, ...captureFlowFields(o.flow), lookbackHours, feature: usable[0].def, algorithm: usable[0].settings, algorithms: usable.map(p => ({ feature: p.def, algorithm: p.settings })), retainMembers: true, displayAlgorithmKeys: plans.map(fishSelectionKey), combination: o.combination, exchanges: [...o.selection.exchanges], includeDuplicates: o.selection.includeDuplicates, includeUsStocks: o.selection.includeUsStocks ?? false, downwardWick: o.downwardWick ?? readFishDownwardWick(), turnoverFloors } };
+    return { settings: { ...parsed, ...captureFlowFields(o.flow), lookbackHours, feature: usable[0].def, algorithm: usable[0].settings, algorithms: usable.map(p => ({ feature: p.def, algorithm: p.settings })), retainMembers: true, displayAlgorithmKeys: plans.map(fishSelectionKey), combination: o.roles?.length ? sniffRoleCombination(o.cards, o.roles) : o.combination, exchanges: [...o.selection.exchanges], includeDuplicates: o.selection.includeDuplicates, includeUsStocks: o.selection.includeUsStocks ?? false, downwardWick: o.downwardWick ?? readFishDownwardWick(), turnoverFloors } };
   } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
 }

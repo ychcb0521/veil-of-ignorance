@@ -596,7 +596,12 @@ it('分路剃刀独立编辑，绑定后保存并重开，只给选定的成员�
     const id=(screen.getByLabelText('编辑剃刀方案') as HTMLSelectElement).value;
     expect(within(screen.getByRole('region',{name:'指标排除'})).queryByLabelText(/^绑定剃刀 /)).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'趋势指南针'}));
+    // 剃刀跟角色绑定：新建嗅探 2 号并把算法 2 移过去，嗅探 1 号绑方案、嗅探 2 号不绑
+    fireEvent.click(screen.getByRole('button',{name:'+ 嗅探角色'}));
+    const moves=screen.getAllByLabelText('移到嗅探角色') as HTMLSelectElement[];
+    fireEvent.change(moves[1],{target:{value:(within(moves[0]).getByRole('option',{name:'嗅探 2 号'}) as HTMLOptionElement).value}});
     const bindings=within(screen.getByTestId('fish-algorithms')).getAllByLabelText(/^绑定剃刀 /);
+    expect(bindings).toHaveLength(2);
     expect(bindings[0]).toBeVisible();
     fireEvent.change(bindings[0],{target:{value:id}});
     expect(bindings[0]).toHaveValue(id);
@@ -619,8 +624,10 @@ it('分路剃刀独立编辑，绑定后保存并重开，只给选定的成员�
     expect(screen.getAllByLabelText(/^绑定剃刀 /)[0]).toHaveValue(id);
     fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
     await waitFor(()=>expect(start).toHaveBeenCalled());
-    expect(start.mock.calls[0][0].algorithms[0].algorithm.razor?.id).toBe(id);
-    expect(start.mock.calls[0][0].algorithms.slice(1).every((a:any)=>!a.algorithm.razor)).toBe(true);
+    const razorIds=start.mock.calls[0][0].algorithms.map((a:any)=>a.algorithm.razor?.id??'');
+    expect(razorIds[0]).toBe(id);
+    expect(razorIds[1]).toBe('');
+    expect(razorIds.slice(2).every((x:string)=>x===id)).toBe(true);
   } finally {push.mockRestore();}
 });
 
@@ -704,24 +711,58 @@ it('方案 0 汇总旧版全局剃刀：数值照旧，全部不勾选，保存�
 });
 
 // 【用户要求】2026-12-18「我需要的是三卡同时满足」
-it('同时满足：开始捕捞按 all 合并；账号存 and + intersection，旧页面读到交集，本页重开仍是同时满足',async()=>{
+it('先后补齐（原同时满足）：缺省补齐间隔 6 小时；账号存 and + intersection 给旧页面，并存角色；本页重开仍是先后补齐',async()=>{
  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'simultaneous-user'}}));
  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
  const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
  try{
   const view=render(panel());
-  fireEvent.click(screen.getByRole('radio',{name:'同时满足'}));
-  expect(screen.getByRole('radio',{name:'同时满足'})).toHaveAttribute('aria-checked','true');
-  expect(screen.getByRole('radio',{name:'交集'})).toHaveAttribute('aria-checked','false');
+  const mode=()=>screen.getByRole('radiogroup',{name:'嗅探 1 号 合并方式'});
+  fireEvent.click(within(mode()).getByRole('radio',{name:'先后补齐'}));
+  expect(within(mode()).getByRole('radio',{name:'先后补齐'})).toHaveAttribute('aria-checked','true');
+  expect(within(mode()).getByRole('radio',{name:'交集'})).toHaveAttribute('aria-checked','false');
+  expect(screen.getByLabelText('嗅探 1 号 补齐间隔小时')).toHaveValue(6);
+  fireEvent.change(screen.getByLabelText('嗅探 1 号 补齐间隔小时'),{target:{value:'8'}});
   fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
   await waitFor(()=>expect(readFishAccountSettings()?.intersection).toBe('simultaneous-v1'));
   expect(readFishAccountSettings()?.combination).toBe('and');
+  expect(readFishAccountSettings()?.roles).toMatchObject([{name:'嗅探 1 号',combination:'all',windowHours:8}]);
   await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
   view.unmount();render(panel());
-  expect(screen.getByRole('radio',{name:'同时满足'})).toHaveAttribute('aria-checked','true');
+  expect(within(mode()).getByRole('radio',{name:'先后补齐'})).toHaveAttribute('aria-checked','true');
   fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
   await vi.waitFor(()=>expect(start).toHaveBeenCalled());
-  expect(start.mock.calls.at(-1)![0].combination).toBe('all');
+  const enabled=readFishAccountSettings()!.cards.filter(c=>c.enabled).length;
+  expect(start.mock.calls.at(-1)![0].combination).toEqual({roles:[{name:'嗅探 1 号',mode:'all',members:[...Array(enabled).keys()],windowHours:8}]});
+ }finally{push.mockRestore();}
+});
+
+// 【用户要求】2026-12-18 嗅探角色：新建嗅探 2 号，把卡移过去，各角色自选合并方式；开始捕捞按角色组合并，保存后重开仍在
+it('嗅探角色：新建嗅探 2 号、移卡、各自合并方式；开始捕捞按角色组；旧页面读到交集',async()=>{
+ localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'roles-user'}}));
+ localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
+ const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
+ try{
+  const view=render(panel());
+  expect(screen.queryAllByLabelText('移到嗅探角色')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button',{name:'+ 嗅探角色'}));
+  const selects=screen.getAllByLabelText('移到嗅探角色') as HTMLSelectElement[];
+  const role2=within(selects[0]).getByRole('option',{name:'嗅探 2 号'}) as HTMLOptionElement;
+  fireEvent.change(selects[1],{target:{value:role2.value}});
+  expect(within(screen.getByTestId('fish-sniff-role-2')).getAllByRole('group').length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  await waitFor(()=>expect(readFishAccountSettings()?.roles).toHaveLength(2));
+  expect(readFishAccountSettings()?.combination).toBe('and');
+  expect(readFishAccountSettings()!.cards[1].role).toBe(role2.value);
+  await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+  view.unmount();render(panel());
+  expect(screen.getByTestId('fish-sniff-role-2')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  await vi.waitFor(()=>expect(start).toHaveBeenCalled());
+  const c=start.mock.calls.at(-1)![0].combination;
+  expect(c.roles.map((r:any)=>r.name)).toEqual(['嗅探 1 号','嗅探 2 号']);
+  expect(c.roles[1].members).toEqual([1]);
+  expect(c.roles[0].members).not.toContain(1);
  }finally{push.mockRestore();}
 });
 

@@ -96,3 +96,25 @@ it('STAR 首仓确认期间已有持仓读取仍可核对首笔成交，后续�
       .resolves.toMatchObject({tradeId:'222',at:after});
   } finally { releases.forEach(f=>f()); vi.unstubAllGlobals(); }
 });
+it('复核不占实盘保留位，另一笔复核排队可取消，普通捕捞仍需等待', async () => {
+  const pool = new FishRequestPool(true);
+  const live = new AbortController().signal;
+  const release = pool.prioritize(live);
+  const order:string[] = [];
+  let finish!:()=>void;
+  const first = pool.paperEvidence(new AbortController().signal, sg=>pool.run(async()=>{
+    expect(pool.reservedWeight(sg)).toBe(5);
+    order.push('paper');
+    await new Promise<void>(resolve=>{finish=resolve;});
+  },sg));
+  const next = new AbortController();
+  const pending = pool.paperEvidence(next.signal, sg=>pool.run(async()=>order.push('second'),sg));
+  const capture = pool.run(async()=>order.push('capture'),new AbortController().signal);
+  await pool.run(async()=>order.push('live'),live);
+  expect(order).toEqual(['paper','live']);
+  const timeout = new DOMException('超时','TimeoutError');
+  next.abort(timeout);
+  await expect(pending).rejects.toBe(timeout);
+  finish(); await first; release(); await capture;
+  expect(order).toEqual(['paper','live','capture']);
+});

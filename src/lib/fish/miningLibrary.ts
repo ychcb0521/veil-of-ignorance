@@ -19,7 +19,7 @@ import type { TradeSignal } from '@/lib/signalLibrary';
 export interface FishMiningRun {
   id: string; signature: string; rules: FishMiningRule[]; selection?: FishMiningState['selection'];
   /** 旧记录未填写时仍按原来的并集解释。 */
-  combination?: 'and' | 'or';
+  combination?: 'and' | 'or' | 'all';
   scan?: FishMiningState['scan'];
   startMs: number; endMs?: number; stepMs: number; firstAt: number; updatedAt: number;
 }
@@ -53,7 +53,7 @@ const runSignature = (s: Pick<FishMiningState, 'rules' | 'selection' | 'startMs'
   [...s.rules].map(r => [r.featureId, r.statistic, r.threshold, ...(r.direction === '<' ? ['<'] : []), ...(r.enabled === false ? ['disabled'] : [])]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
   s.selection ? [[...s.selection.exchanges].sort(), !!s.selection.includeDuplicates, !!s.selection.includeUsStocks] : null, s.startMs, s.stepMs,
 ]);
-function withRun(library: FishMiningLibrary, state: FishMiningState, at: number, combination: 'and'|'or' = 'and'): { library: FishMiningLibrary; run: FishMiningRun } {
+function withRun(library: FishMiningLibrary, state: FishMiningState, at: number, combination: 'and'|'or'|'all' = 'and'): { library: FishMiningLibrary; run: FishMiningRun } {
   // Keep legacy signatures stable and preserve each explicit restart, even with identical settings.
   const scan = state.scan;
   const scanKey = scan ? JSON.stringify([scan.combination, scan.lookbackHours, scan.downwardWick.enabled,
@@ -62,7 +62,7 @@ function withRun(library: FishMiningLibrary, state: FishMiningState, at: number,
     ...(scan.razors ? [scan.razors.fingerprint] : []),
     ...(scan.flow ? [scan.flow] : []),
     ...(scan.exclusions?.some(rule => rule.enabled) ? [captureExclusionKey(scan.exclusions)] : [])]) : '';
-  const signature = runSignature(state) + (combination === 'and' ? '|and' : '') + (state.endMs!=null?`|end:${state.endMs}`:'') + (state.round ? `|round:${state.round.id}` : '') + (scanKey ? `|scan:${scanKey}` : '');
+  const signature = runSignature(state) + (combination === 'and' ? '|and' : combination === 'all' ? '|all' : '') + (state.endMs!=null?`|end:${state.endMs}`:'') + (state.round ? `|round:${state.round.id}` : '') + (scanKey ? `|scan:${scanKey}` : '');
   const existing = library.runs.find(r => r.signature === signature);
   if (existing) {
     const run = { ...existing, updatedAt: Math.max(existing.updatedAt, at) };
@@ -76,7 +76,7 @@ const recordId = (runId: string, catchKey: string) => `${runId}|${catchKey}`;
 const anchorId = (runId: string, anchorMs: number) => `${runId}|${anchorMs}`;
 
 /** 一档扫完：记下扫描结果和新挖到的信号。found = 这一档扫到的全部信号数，added = 真正入舱的那些。 */
-export function recordMinedAnchor(input: FishMiningLibrary, state: FishMiningState, anchorMs: number, found: number, added: readonly TradeSignal[], at: number, combination:'and'|'or' = 'and'): FishMiningLibrary {
+export function recordMinedAnchor(input: FishMiningLibrary, state: FishMiningState, anchorMs: number, found: number, added: readonly TradeSignal[], at: number, combination:'and'|'or'|'all' = 'and'): FishMiningLibrary {
   const { library, run } = withRun(input, state, at, combination);
   const records = added.map(signal => {
     const catchKey = fishCatchKey(signal);
@@ -92,7 +92,7 @@ export function recordMinedAnchor(input: FishMiningLibrary, state: FishMiningSta
   return { ...library, anchors: [...library.anchors.filter(a => a.id !== id), anchor], records: mergeLibraryRecords(library.records, records) };
 }
 /** 一档出错：记下原因和重试次数；之后同一档扫成功会覆盖成正常结果（保留累计次数）。 */
-export function recordMiningError(input: FishMiningLibrary, state: FishMiningState, anchorMs: number, error: string, at: number, combination: 'and'|'or' = 'and'): FishMiningLibrary {
+export function recordMiningError(input: FishMiningLibrary, state: FishMiningState, anchorMs: number, error: string, at: number, combination: 'and'|'or'|'all' = 'and'): FishMiningLibrary {
   const { library, run } = withRun(input, state, at, combination);
   const id = anchorId(run.id, anchorMs), prior = library.anchors.find(a => a.id === id);
   if (prior && !prior.error) return library;
@@ -108,7 +108,7 @@ export function adoptMinedFish(library: FishMiningLibrary, state: FishMiningStat
   const mined = signals.filter(s => s.mined && !s.mined.roundId && Number.isFinite(s.mined.anchorMs));
   let next: FishMiningLibrary = { ...library, adoptedHold: true };
   if (!mined.length) return next;
-  const byAnchor = new Map<string, {anchorMs:number;rules:FishMiningRule[];combination:'and'|'or';list:TradeSignal[]}>();
+  const byAnchor = new Map<string, {anchorMs:number;rules:FishMiningRule[];combination:'and'|'or'|'all';list:TradeSignal[]}>();
   for (const s of mined) {
     const snapshots=s.fish?.algorithms?.length?s.fish.algorithms:s.fish?[s.fish]:[];
     // Backfill using each historical signal's snapshot, never relabel old fish with today's preset.

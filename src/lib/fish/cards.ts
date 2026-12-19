@@ -1,4 +1,5 @@
 import { readFishAccountSettings, storedCombination } from './accountSettings';
+import { normalizeSniffRoles, type FishSniffRole } from './sniffRoles';
 /**
  * 「渔」的算法卡片：面板与定时自动捕捞共用同一份默认配置。
  */
@@ -30,6 +31,14 @@ export const readFishCaptureCombination = (): 'and' | 'or' | 'all' => {
   if (saved) return saved;
   const local = readPersistedStateRaw(fishCombinationKey());
   return local === 'or' || local === 'all' ? local : 'and';
+};
+
+/** 嗅探角色：账号设置优先，其次本机（未保存时的草稿）。没有＝undefined（按单角色迁移）。 */
+export const fishSniffRolesKey = () => `${getUserPrefix()}fish-sniff-roles.v1`;
+export const readFishSniffRoles = (): FishSniffRole[] | undefined => {
+  const account = readFishAccountSettings();
+  if (account) return normalizeSniffRoles(account.roles);
+  try { return normalizeSniffRoles(JSON.parse(readPersistedStateRaw(fishSniffRolesKey()) ?? 'null')); } catch { return undefined; }
 };
 
 /** Initialize a new account only; never replace saved algorithms with a newer preset. */

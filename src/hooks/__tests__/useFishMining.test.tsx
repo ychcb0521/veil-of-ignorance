@@ -394,4 +394,3 @@ it('空白挖掘状态（无连续性标记）第一次开始冻结为 capture-c
   expect(readMiningState()).toMatchObject({ continuity: 'capture-continuity-192h-v1', enabled: expect.any(Boolean) });
   expect(readMiningState().round).toBeDefined();
 });
-

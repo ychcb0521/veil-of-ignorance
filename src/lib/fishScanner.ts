@@ -13,7 +13,7 @@ import { CaptureBarCache } from '@/lib/fish/captureBarCache';
 import { fishProgramForLookback, limitFishLookback } from '@/lib/fish/lookback';
 import { type FishWickMemo, checkFishDownwardWick, describeFishWick, fishWickCount, type FishDownwardWick, type FishWickRejection } from '@/lib/fish/downwardWick';
 import { saveFishRound, summarizeFishRound, type FishRoundRow } from '@/lib/fish/roundSummary';
-import { fishCombinationKey, combineFishResults, sharedFishAdapters, type FishMemberResult, type FishAlgorithmInput, type FishCombination } from '@/lib/fish/intersection';
+import { fishCombinationKey, combineFishResults, sharedFishAdapters, type FishMemberResult, type FishAlgorithmInput, type FishCombination, isFishRoleSet, fishNeedsAllMembers, sameFishCombination, fishCombinationName, fishRoleModeName } from '@/lib/fish/intersection';
 import {collectFishSuggestion,type FishSuggestionOptions,type FishSampleRow} from '@/lib/fish/suggestions';
 import {collectSignalTurnover,TURNOVER_BARS,TURNOVER_STEP,type SignalTurnoverOptions} from '@/lib/signalTurnover';
 import {collectFishReconstruction,type FishReconstructionOptions} from '@/lib/fish/reconstruction';
@@ -210,12 +210,12 @@ export function combineFishRound(round: FishCombinationRound, mode: FishCombinat
   const exclusions: NonNullable<FishProgress["exclusionDetails"]> = [];
   if (!round.plans.length) return {signals,counts,pending,exclusions};
   for (const [key,members] of round.results) {
-    if (mode !== 'or' && members.size !== round.plans.length) continue;
-    if (mode === 'or' && members.size !== round.plans.length && !round.complete) continue;
+    if (fishNeedsAllMembers(mode) && members.size !== round.plans.length) continue;
+    if (!fishNeedsAllMembers(mode) && members.size !== round.plans.length && !round.complete) continue;
     // Persisted pools, live combinations and threshold refinement must obey
     // the same frozen window as a fresh scan, independently for every member.
     const bounded=round.plans.map((plan,i)=>{const value=members.get(i);return value&&limitFishLookback(value,round.anchorMs,round.lookbackHours,Math.floor(round.anchorMs/plan.step)*plan.step);});
-    const r = limitFishLookback(combineFishResults(bounded,round.plans,mode),round.anchorMs,round.lookbackHours);
+    const r = limitFishLookback(combineFishResults(bounded,round.plans,mode,v=>limitFishLookback(v,round.anchorMs,round.lookbackHours)),round.anchorMs,round.lookbackHours);
     const decision = round.admissions?.[admissionId(key,round.flow,r.signal)];
     const reason = r.exclusion ?? (r.signal && typeof decision === 'string' ? decision : undefined);
     if (reason) {
@@ -246,7 +246,7 @@ export function saveFishCombinationRound(round: FishCombinationRound, mode: Fish
     const r = combineFishResults(inputs, plans, mode);
     const decision = round.admissions?.[admissionId(key,round.flow,r.signal)];
     if (r.signal && round.admissions && !admitted(decision)) return {symbol, exchange, market, reading:NaN, outcome:typeof decision === 'string' ? 'blocked' : 'readings'};
-    return { symbol, exchange, market: market === 'crypto' ? undefined : market, reading: NaN, outcome: mode !== 'or' && members.size !== plans.length ? 'readings' : combinedOutcome(inputs,r) };
+    return { symbol, exchange, market: market === 'crypto' ? undefined : market, reading: NaN, outcome: fishNeedsAllMembers(mode) && members.size !== plans.length ? 'readings' : combinedOutcome(inputs,r) };
   });
   const summary = summarizeFishRound(rows, { algorithmKey: fishCombinationKey(plans, mode), cutoffMs: Math.floor(anchorMs / plans[0].step) * plans[0].step, anchorMs, direction: '>', threshold: NaN, scale: 1, unit: '', partial: !round.complete });
   saveFishRound({ ...summary, combination: mode, cutoffs: plans.map(p => Math.floor(anchorMs / p.step) * p.step), members: plans.map((p, i) => ({ algorithmKey: p.algorithmKey, hits: round.memberHits[i] ?? 0 })) });
@@ -694,18 +694,24 @@ export class FishScanner {
       const exchange=options.exchange??'binance';
       const mode:FishCombination=options.combination??'and';
       const reasons=plans.map(p=>unavailableAt(p,exchange,anchorMs,clock.serverTime));
-      if(mode!=='or'&&reasons.some(Boolean))return {outcome:'skipped',lines:[...reasons.map((reason,i)=>`算法 ${i+1}：${reason??'预检通过；因其它算法不可用，该交易所本轮跳过'}`),`${mode==='all'?'同时满足':'交集'}：${EXCHANGE_NAMES[exchange]}整家跳过，不入库`]};
-      if(mode==='or'&&reasons.every(Boolean))return {outcome:'skipped',lines:[...reasons.map((reason,i)=>`算法 ${i+1}：${reason}`),`并集：每个算法在${EXCHANGE_NAMES[exchange]}都不可用，整家跳过`]};
+      if(fishNeedsAllMembers(mode)&&reasons.some(Boolean))return {outcome:'skipped',lines:[...reasons.map((reason,i)=>`算法 ${i+1}：${reason??'预检通过；因其它算法不可用，该交易所本轮跳过'}`),`${mode==='all'?'先后补齐':'交集'}：${EXCHANGE_NAMES[exchange]}整家跳过，不入库`]};
+      if(!fishNeedsAllMembers(mode)&&reasons.every(Boolean))return {outcome:'skipped',lines:[...reasons.map((reason,i)=>`算法 ${i+1}：${reason}`),`${fishCombinationName(mode)}：每个算法在${EXCHANGE_NAMES[exchange]}都不可用，整家跳过`]};
       // 并集：在这家不可用的算法按没命中算，其余照常判定
       const rows=await Promise.all(plans.map((p,i)=>reasons[i]?Promise.resolve({outcome:'skipped' as const,lines:[reasons[i]!],member:undefined}):scanner.diagnose({...options,feature:p.def,algorithm:p.settings,anchorMs,algorithms:undefined})));
       const result=combineFishResults(rows.map(r=>r.member??{outcome:r.outcome}),plans,mode);
+      if(isFishRoleSet(mode)){
+        const f=result.signal?.fish;
+        return {outcome:result.outcome as FishDiagnosis['outcome'],lines:[...rows.flatMap((r,i)=>r.lines.map(line=>`算法 ${i+1}：${line}`)),
+          ...mode.roles.map((role,k)=>{const got=f?.roles?.[k];return `${role.name}（${fishRoleModeName(role.mode)} · 算法 ${role.members.map(i=>i+1).join('、')}）：${got?.startMs!=null?'成立于 '+formatUTC8(got.startMs):'未成立'}`;}),
+          f?`嗅探角色命中 · 起点 ${formatUTC8(result.signal!.timeMs)}（最早满足：${f.firstRole}）`:`嗅探角色：没有一个角色成立（${result.outcome}）`]};
+      }
       if(mode==='or'){
         const hit=result.signal?.fish?.hitAlgorithms??[];
         return {outcome:result.outcome as FishDiagnosis['outcome'],lines:[...rows.flatMap((r,i)=>r.lines.map(line=>`算法 ${i+1}：${line}`)),result.signal?`并集命中（算法 ${hit.join('、')}）· 起点 ${formatUTC8(result.signal.timeMs)}（命中算法里最早的起点）`:`并集：没有一个算法命中（${rows.map((r,i)=>`算法 ${i+1} ${r.outcome}`).join('；')}），不入库`]};
       }
       if(mode==='all'){
         const last=result.signal?.fish?.lastAlgorithms??[];
-        return {outcome:result.outcome as FishDiagnosis['outcome'],lines:[...rows.flatMap((r,i)=>r.lines.map(line=>`算法 ${i+1}：${line}`)),result.signal?`同时满足 · 成立于 ${formatUTC8(result.signal.timeMs)}（最后补齐：算法 ${last.join('、')}）`:`同时满足：${result.outcome==='outside'?'各算法此刻都满足，但同时满足始于回看之前，本轮不收录':result.outcome==='unknown'?'成立时刻不明，不入库':`未同时满足（${rows.map((r,i)=>`算法 ${i+1} ${r.outcome}`).join('；')}）`}`]};
+        return {outcome:result.outcome as FishDiagnosis['outcome'],lines:[...rows.flatMap((r,i)=>r.lines.map(line=>`算法 ${i+1}：${line}`)),result.signal?`先后补齐 · 成立于 ${formatUTC8(result.signal.timeMs)}（最后补齐：算法 ${last.join('、')}）`:`先后补齐：${result.outcome==='outside'?'各算法此刻都满足，但全部补齐早于回看之前，本轮不收录':result.outcome==='unknown'?'成立时刻不明，不入库':`未全部补齐（${rows.map((r,i)=>`算法 ${i+1} ${r.outcome}`).join('；')}）`}`]};
       }
       return {outcome:result.outcome as FishDiagnosis['outcome'],lines:[...rows.flatMap((r,i)=>r.lines.map(line=>`算法 ${i+1}：${line}`)),result.signal?`交集命中 · 起点 ${formatUTC8(result.signal.timeMs)}`:`交集：${result.outcome==='unknown'?'起点不明，不入库':`不在交集（${rows.map((r,i)=>`算法 ${i+1} ${r.outcome}`).join('；')}）`}`]};
     }
@@ -828,7 +834,7 @@ export class FishScanner {
       const displayPlans=selected?.plans??plans;
       const displayIndices=displayPlans.map(p=>plans.indexOf(p));
       const displayRules=displayIndices.map(i=>algorithmRules[i]);
-      const rules = { or: displayRules.join(' 或 '), and: displayRules.join(' 且 ') };
+      const ruleOf=(m:FishCombination)=>isFishRoleSet(m)?m.roles.map(r=>`${r.name}：${r.members.map(i=>displayRules[i]).join(r.mode==='or'?' 或 ':' 且 ')}`).join('；'):displayRules.join(m==='or'?' 或 ':' 且 ');
       const skips:Partial<Record<FishExchange,string>>={};
       for(const exchange of options.exchanges??['binance']) {
         const reasons=plans.flatMap((p,i)=>{const reason=unavailableAt(p,exchange,anchorMs,clock.serverTime);return reason?[`算法 ${i+1}：${reason}`]:[];});
@@ -844,7 +850,7 @@ export class FishScanner {
         syncMode();
         const base=states[displayIndices[0]??0];if(!base)return;
         const previousExclusions = progress.exclusionDetails;
-        Object.assign(progress,base,{anchorMs,rule:rules[mode],algorithmHits:displayIndices.map(i=>states[i]?.counts.hit??0),counts:{...base.counts,hit:emitted.size},status:'running'});
+        Object.assign(progress,base,{anchorMs,rule:ruleOf(mode),algorithmHits:displayIndices.map(i=>states[i]?.counts.hit??0),counts:{...base.counts,hit:emitted.size},status:'running'});
         // 各算法的币数可能不同（某家在某个算法里整家跳过）：扫完的算法按「已完成」计，进度才能走到头
         let total=0, done=Infinity;
         let notices: Set<string> | undefined;
@@ -872,7 +878,7 @@ export class FishScanner {
       const reselected=new Set<string>();
       // 捕捞中改了交集 / 并集：已判完的币按新组合重算「已出信号」的集合（命中数随之更新），之后的币直接按新组合出
       const combined = (members:Map<number,FishMemberResult>) =>
-        limitFishLookback(combineFishResults(displayIndices.map(i=>members.get(i)),displayPlans,mode),anchorMs,options.lookbackHours);
+        limitFishLookback(combineFishResults(displayIndices.map(i=>members.get(i)),displayPlans,mode,v=>limitFishLookback(v,anchorMs,options.lookbackHours)),anchorMs,options.lookbackHours);
       const emit = (key:string, signal:TradeSignal | undefined) => {
         if (!signal || emitted.has(key) || options.signal.aborted) return;
         emitted.add(key);
@@ -910,7 +916,7 @@ export class FishScanner {
           admissions[id] = reason ?? true;
           if ((admission.flow || isTrendDBarSignal(signal)) && combined(members).signal?.timeMs !== signal.timeMs) return;
           if (typeof reason==='string' && combined(members).signal) exclusions.set(key,{symbol:source.symbol,exchange:source.exchange as FishExchange,reason});
-          else if (currentMode() === mode) {
+          else if (sameFishCombination(currentMode(),mode)) {
             const next=combined(members).signal;
             if (next) emit(key,approvedSignal(next,admissions[id]));
           }
@@ -925,7 +931,7 @@ export class FishScanner {
       };
       const syncMode = () => {
         const next = currentMode();
-        if (next === mode) return;
+        if (sameFishCombination(next,mode)) return;
         mode = next;
         emitted.clear();
         exclusions.clear();
@@ -936,7 +942,7 @@ export class FishScanner {
       const inputs = this.calculate ? undefined : roundBarInputs();
       const shared: ScanMarket = { windows: this.calculate ? undefined : new WeakMap(), adapters:new Map(Object.values(adapters).map(a=>[a.exchange,a])),onlineClock:async()=>clock.serverTime };
       await Promise.all(plans.map(async(plan,i)=>{
-        states[i]=await this.scanSingle({...options,admission:undefined,algorithms:undefined,anchorMs,skipReasons:options.retainMembers||mode==='or'?undefined:skips,onRound:undefined,onSignal:()=>{},onProgress:p=>{states[i]=p;publish();},onResult:(key,r)=>{
+        states[i]=await this.scanSingle({...options,admission:undefined,algorithms:undefined,anchorMs,skipReasons:options.retainMembers||!fishNeedsAllMembers(mode)?undefined:skips,onRound:undefined,onSignal:()=>{},onProgress:p=>{states[i]=p;publish();},onResult:(key,r)=>{
           const members=results.get(key)??new Map<number,FishMemberResult>();members.set(i,r);results.set(key,members);
           wicks.update(key,members);
           if (r.outcome === 'thin') turnoverRejections.record(key, r.turnover, algorithmRules[i]);
@@ -961,8 +967,8 @@ export class FishScanner {
         // 交集要每个算法都有结论（缺了就是那个算法这个币没取到数，不进交集）；
         // 并集里有算法没结论的币，只在正常扫完时按「缺的算没命中」合并——取消时它可能还没扫到，不下结论
         if(!decided.has(key)){
-          if(mode!=='or'&&!displayIndices.every(j=>members.has(j)))continue;
-          if(mode==='or'&&options.signal.aborted)continue;
+          if(fishNeedsAllMembers(mode)&&!displayIndices.every(j=>members.has(j)))continue;
+          if(!fishNeedsAllMembers(mode)&&options.signal.aborted)continue;
           settle(key,members);
         }
       }

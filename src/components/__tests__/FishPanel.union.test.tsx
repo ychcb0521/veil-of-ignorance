@@ -11,8 +11,8 @@ const panel=()=><FishPanel signals={[]} progress={null} inputs={{time:'',thresho
 beforeEach(()=>{localStorage.clear();sessionStorage.clear();sessionStorage.setItem('veil.fish.open', JSON.stringify({ settings: true }));start.mockClear();saveFishPreference('cbi2',{statistic:'结果',direction:'>',threshold:'0.3',constraints:[]});});
 const rule=()=>{const b=screen.getByRole('button',{name:'组合说明'});if(b.getAttribute('aria-expanded')!=='true')fireEvent.click(b);return screen.getByTestId('fish-rule');};
 it('两个及以上算法时可选交集 / 并集：默认交集；选并集后规则写「或」、开始捕捞沿用并集；跟账号记住',async()=>{
- render(panel());expect(screen.queryByLabelText('多重算法合并方式')).toBeNull();
- fireEvent.click(screen.getByRole('button',{name:'+ 算法'}));const mode=screen.getByRole('radiogroup',{name:'多重算法合并方式'});expect(within(mode).getAllByRole('radio').map(o=>o.textContent)).toEqual(['交集','同时满足','并集']);expect(screen.queryByText('多重算法',{exact:true})).toBeNull();expect(within(mode).getByRole('radio',{name:'交集'})).toHaveAttribute('aria-checked','true');expect(rule()).toHaveTextContent(' 且 ');
+ render(panel());expect(screen.queryByLabelText('嗅探 1 号 合并方式')).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'+ 算法'}));const mode=screen.getByRole('radiogroup',{name:'嗅探 1 号 合并方式'});expect(within(mode).getAllByRole('radio').map(o=>o.textContent)).toEqual(['交集','先后补齐','并集']);expect(screen.queryByText('多重算法',{exact:true})).toBeNull();expect(within(mode).getByRole('radio',{name:'交集'})).toHaveAttribute('aria-checked','true');expect(rule()).toHaveTextContent(' 且 ');
  fireEvent.click(within(mode).getByRole('radio',{name:'并集'}));expect(rule()).toHaveTextContent(' 或 ');expect(rule()).not.toHaveTextContent(' 且 ');
  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));await vi.waitFor(()=>expect(start).toHaveBeenCalled());expect(start.mock.calls[0][0]).toMatchObject({combination:'or'});expect(start.mock.calls[0][0].algorithms).toHaveLength(2);
  cleanup();render(panel());expect(screen.getByRole('radio',{name:'并集'})).toHaveAttribute('aria-checked','true');

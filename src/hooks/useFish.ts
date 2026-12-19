@@ -1,3 +1,5 @@
+import { joinRuleTexts } from '@/lib/fish/sniffRoles';
+import { sameFishCombination } from '@/lib/fish/intersection';
 import {routeCrowd} from '@/lib/fish/razorCheck';
 import {markSeatExpired} from '@/lib/fish/instantSeat';
 import { isTrendDBarSignal } from '@/lib/fish/trendD';
@@ -627,7 +629,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     } catch { return false; }
     const selected=selectFishRound(round.data,algorithmKeys)??(plans?deriveFishRound(round.data,plans):null);if(!selected)return false;
     const same=(a:readonly string[],b:readonly string[])=>JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
-    if(round.mode===mode&&same(round.keys,algorithmKeys))return true;
+    if(sameFishCombination(round.mode,mode)&&same(round.keys,algorithmKeys))return true;
     const {signals, counts, pending, exclusions} = combineFishRound(selected, mode);
     if (pending.length) {
       const owner = ownerRef.current, check = new AbortController();
@@ -646,7 +648,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const hit = applySelection(signals,{...round, mode, keys:[...algorithmKeys]});
     saveFishCombinationRound(selected, mode);
     selected.plans.forEach((p,j)=>{if(!round.data.plans.includes(p))saveFishMemberRound(selected,j);});
-    const rule = selected.plans.map(p => fishRuleText(p.def, p.settings.direction, p.settings.threshold, p.texts.length, p.settings.statistic,p.settings.range)).join(mode === 'or' ? ' 或 ' : ' 且 ');
+    const rule = joinRuleTexts(selected.plans.map(p => fishRuleText(p.def, p.settings.direction, p.settings.threshold, p.texts.length, p.settings.statistic,p.settings.range)), mode);
     const previous=progressRef.current;
     if(previous){const next={...previous,...(selected.admissions ? {exclusionDetails:exclusions} : {}),anchorMs:selected.anchorMs,lookbackHours:selected.lookbackHours,rule,algorithmHits:selected.memberHits,cutoffMs:selected.plans[0]?Math.floor(selected.anchorMs/selected.plans[0].step)*selected.plans[0].step:previous.cutoffMs,blocked:counts.blocked??0,history:counts.history??0,
       counts:{...initialFishProgress().counts,hit,below:counts.below??0,failed:counts.failed??0,gap:counts.gap??0,readings:counts.readings??0,unknown:counts.unknown??0,outside:counts.outside??0}};progressRef.current=next;setProgress(next);}
@@ -666,7 +668,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const hit = applySelection(combineFishRound(picked, mode).signals);
     // 规则文字与命中数当场换过来（扫描下一次报进度时也会按新组合算）
     const prev = progressRef.current;
-    if (prev) { const next = { ...prev, rule: prev.rule?.split(mode === 'or' ? ' 且 ' : ' 或 ').join(mode === 'or' ? ' 或 ' : ' 且 '), counts: { ...prev.counts, hit } }; progressRef.current = next; setProgress(next); }
+    if (prev) { const next = { ...prev, rule: joinRuleTexts(picked.plans.map(p => fishRuleText(p.def, p.settings.direction, p.settings.threshold, p.texts.length, p.settings.statistic,p.settings.range)), mode), counts: { ...prev.counts, hit } }; progressRef.current = next; setProgress(next); }
     live.refreshMode?.();
     return true;
   }, [applySelection]);
