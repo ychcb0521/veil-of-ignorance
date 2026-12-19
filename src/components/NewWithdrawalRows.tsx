@@ -107,7 +107,9 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
     </button>;
   return <div data-testid="quality-holding-veto-editor" className={compact ? 'cook-rules' : 'divide-y divide-border/50 border-t border-border/50'}>
     {visible.map((indices,i)=>{
-      const d=rows[indices[0]], choice=choices.find(c=>c.key===d.choice);
+      const d=rows[indices[0]];
+      if(compact && !d.enabled && !showInactive) return null;
+      const choice=choices.find(c=>c.key===d.choice);
       const risk=isHoldingPriceChoice(d.choice)||d.choice===LIMITED_STATIC_DRAWDOWN_CHOICE;
       const addition=d.choice===ADDITION_PROFIT_KIND, payoff=d.choice===PAYOFF_STOP_KIND;
       const periodic=d.choice===MIRROR_LOSS_REVIEW_KIND, deadline=d.choice===MIRROR_DEADLINE_KIND||periodic;
@@ -126,8 +128,7 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
         </summary>
         {editor}
       </details> : editor;
-      const collapsed=compact && !d.enabled && !showInactive;
-      return <div key={i} hidden={collapsed} className={collapsed ? 'hidden' : 'flex flex-wrap items-center gap-x-2 gap-y-1.5 py-1.5 text-xs'}>
+      return <div key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 py-1.5 text-xs">
         <input type="checkbox" className="h-3.5 w-3.5 shrink-0 accent-primary" aria-label={labelPrefix+'启用持仓否决 '+(i+1)}
           checked={d.enabled} onChange={e=>{
             if (compact && !e.target.checked) setShowInactive(true);

@@ -65,7 +65,9 @@ function InstantHoldingPlanEditor({ plan, save, templateName, saving, error, sav
   </fieldset>;
 }
 
-function HoldingTemplateSettings({ state, done }: { state: FishQualityState; done: () => void }) {
+function HoldingTemplateSettings({ state, done, preview, positionReady }: {
+  state: FishQualityState; done: () => void; preview?: ReactNode; positionReady: boolean;
+}) {
   const names=useQualityTemplateNames();
   const monitor = state.instantMonitor;
   const selected = monitor?.settings;
@@ -100,7 +102,7 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
   const issue = choice && instantMonitorTemplateIssue(choice);
   const liveCompat = useMemo(() => choice && !issue ? assessUsdtLiveCompatibility(choice.plan) : undefined, [choice, issue]);
   const save = async (plan?: QualityGroup) => {
-    if (!monitor || id && !choice || issue) return;
+    if (preview || !monitor || id && !choice || issue) return;
     setError('');
     setSaving(true);
     try {
@@ -115,8 +117,10 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
   };
   const saveNotice = saving ? '正在确认保存…' : '';
   const editable = choice && !issue && !isLegacyQualityPlan(choice.plan) ? choice : undefined;
-  return <FishConditionSettings dialog imageExport={!!editable} title="消化吸收 · 烹小鲜" description="保存设置仅影响新持仓">
-    <div className="fish-after space-y-3">
+  return <FishConditionSettings dialog imageExport={!!editable && !preview} title="消化吸收 · 烹小鲜"
+    description={preview ? '本机副本 · 只读' : '保存设置仅影响新持仓'}>
+    {preview}
+    <fieldset disabled={!!preview} className="fish-after min-w-0 space-y-3">
     <div className="cook-template">
       <label className="fish-template-picker">
         <span className="font-medium">持仓监测模板</span>
@@ -127,7 +131,7 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
             else choose(templates.find(t => t.id === value));
           }} disabled={saving}>
           <option value="">消化吸收默认规则</option>
-          {selected && <option value={'applied:'+selected.templateId}>{names?.forMonitor(selected.plan,selected.templateId)?.name??selected.name}（已应用）</option>}
+          {selected && <option value={'applied:'+selected.templateId}>{names?.forMonitor(selected.plan,selected.templateId)?.name??selected.name}{preview ? '（本机）' : '（已应用）'}</option>}
           {copy && !templates.some(t=>t.id===copy.id) && <option value={copy.id}>{copy.name}（工作副本）</option>}
           {templates.map(t => <option key={t.id} value={t.id}>{t.formal?t.name:names?.names.get(t.id)?.name??t.name}</option>)}
         </select>
@@ -135,12 +139,17 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
       {choiceName && choiceName.originalName !== choiceName.name && <FishSettingsHelp label="模板原名">
         <p className="break-words">原名：{choiceName.originalName}</p>
       </FishSettingsHelp>}
-      <div data-settings-image-skip="">
+      {!preview && <div data-settings-image-skip="">
         <TemplatePicker cooking actions={{owner:state.account,templates,includeBothHoldingEditions:true,
           restore:state.restorePlanTemplate}} disabled={saving} onUse={choose}/>
-      </div>
+      </div>}
     </div>
-    <FishInstantPositionSettings compact control={state.instantPosition}/>
+    {positionReady ? <FishInstantPositionSettings compact control={state.instantPosition}/>
+      : !preview && state.instantPosition && <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+          仓位设置待核对，持仓方案可编辑。
+          {state.instantPreferenceStatus === 'error' && state.retryInstantPreferences &&
+            <button type="button" className="text-primary" onClick={state.retryInstantPreferences}>重试读取</button>}
+        </div>}
     {choice ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3</label>
       : <p className="text-muted-foreground">5 分钟收盘时 CDA 原始值低于 −10 或 DBL-5 防守线断裂则卖出。下跌 5% 止损，上涨 2% 卖出原始数量的 71.5%。</p>}
     {liveCompat?.liveOpenBlockReason && (
@@ -149,7 +158,7 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
       </div>
     )}
     {editable ? <InstantHoldingPlanEditor key={revision} plan={editable.plan} save={save} templateName={choiceName}
-      saving={saving} error={error} saveTemplate={state.saveHoldingTemplate} account={state.account} onDirtyChange={setDirty}/> : <>
+      saving={saving} error={error} saveTemplate={preview ? undefined : state.saveHoldingTemplate} account={state.account} onDirtyChange={setDirty}/> : <>
     {choice && !issue && isLegacyQualityPlan(choice.plan) && <details className="rounded-lg border p-3">
       <summary className="cursor-pointer text-xs">历史引擎 · 查看原持仓监测条件（只读）</summary>
       <fieldset disabled className="min-w-0">
@@ -160,9 +169,9 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
     {(error || issue) && <p role="alert" className="text-destructive">{error || issue}</p>}
     <div className="sticky bottom-0 -mx-4 flex flex-wrap justify-end gap-2 border-t px-4">
       <button type="button" className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-40"
-      disabled={!monitor || !(state.instantPreferenceStatus === 'ready' || state.ready) || saving || !!issue || (!!id && !choice)} onClick={() => void save()}>{saving ? '保存中…' : '保存设置'}</button></div>
+      disabled={!!preview || !monitor || saving || !!issue || (!!id && !choice)} onClick={() => void save()}>{saving ? '保存中…' : '保存设置'}</button></div>
     </>}
-    </div>
+    </fieldset>
   </FishConditionSettings>;
 }
 
@@ -196,9 +205,13 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
   const [pairSaving, setPairSaving] = useState(false);
   const automatic = state.automaticScreening, cda = state.cdaTracking;
   const instantReady = state.instantPreferenceStatus ? state.instantPreferenceStatus === 'ready' : state.ready;
-  const settingsIssue = !instantReady && state.instantPreferenceStatus === 'error'
-    ? '消化吸收设置读取失败' : undefined;
-  const retrySettings = state.retryInstantPreferences;
+  const monitorReady = instantReady || (state.monitorPreferencesReady && state.instantMonitor?.restoreStatus === 'ready');
+  const settingsIssue = state.instantPreferenceStatus === 'error';
+  const waiting = !monitorReady && <div className="mb-2 flex flex-wrap items-center gap-2 py-2 text-xs text-muted-foreground">
+    <span role={settingsIssue ? 'alert' : 'status'}>{settingsIssue ? '消化吸收设置读取失败，正在自动重试' : '正在核对账号保存的持仓设置…'}</span>
+    {settingsIssue && state.retryInstantPreferences &&
+      <button type="button" className="rounded border px-2 py-1 text-foreground" onClick={state.retryInstantPreferences}>重试读取</button>}
+  </div>;
   const settingsDialog = settingsView === 'after' || settingsView === 'extras';
   const closeSettings = () => setSettingsView(null);
   const pending = automatic?.backgroundRecoveryOnly ? 0 : automatic?.pending ?? 0;
@@ -305,7 +318,10 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
               </div>
             </div>}
             <button type="button" className={settingsItem} disabled={!state.instantMonitor}
-              title={state.instantMonitor?.settings?.name ?? '消化吸收默认规则'} onClick={() => setSettingsView('after')}>
+              title={state.instantMonitor?.settings?.name ?? '消化吸收默认规则'} onClick={() => {
+                setSettingsView('after');
+                if (!monitorReady) state.requestMonitorPreferences?.();
+              }}>
               <SlidersHorizontal aria-hidden className="size-3.5 text-muted-foreground"/>烹小鲜
               <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
             </button>
@@ -404,11 +420,12 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         event.preventDefault();
         settingsTrigger.current?.focus({ preventScroll: true });
       }}>
-        {settingsView === "after" && !instantReady && <FishConditionSettings dialog description="核对账号保存的设置" title="消化吸收 · 烹小鲜">
-          <p role={settingsIssue ? 'alert' : 'status'}>{settingsIssue || '正在读取消化吸收设置…'}</p>
-          {settingsIssue && retrySettings && <button type="button" onClick={retrySettings}>重试读取</button>}
-        </FishConditionSettings>}
-        {instantReady && settingsView === 'after' && <HoldingTemplateSettings state={state} done={closeSettings}/>}
+        {settingsView === 'after' && (monitorReady || state.instantMonitor?.settings
+          ? <HoldingTemplateSettings key={(state.account ?? '')+(monitorReady ? ':verified' : ':preview')}
+              state={state} done={closeSettings} preview={waiting} positionReady={instantReady}/>
+          : <FishConditionSettings dialog description="核对账号保存的设置" title="消化吸收 · 烹小鲜">
+              {waiting}
+            </FishConditionSettings>)}
         {settingsView === 'extras' && <LiveExtrasSettings state={state} follow={follow} done={closeSettings}/>}
       </FishConditionDialogContent>}
     </Dialog>

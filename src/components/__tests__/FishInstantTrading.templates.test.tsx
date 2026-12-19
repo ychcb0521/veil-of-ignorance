@@ -51,6 +51,9 @@ describe('FishInstantTrading holding template selector', () => {
     const first = open(plan);
     expect(screen.getByLabelText('通用 持仓否决 1 阈值')).toHaveValue(10);
     expect(field('通用')).toBeVisible();
+    expect(screen.queryByLabelText('镜像前 持仓否决 1 指标')).toBeNull();
+    expect(screen.queryByLabelText('镜像后 未加仓 持仓否决 1 指标')).toBeNull();
+    expect(screen.queryByLabelText('通用 持仓否决 3 指标')).toBeNull();
     expect(field('通用')).toHaveValue(1);
     expect(screen.queryByLabelText('通用 持仓否决 2 触发次数')).toBeNull();
     fireEvent.change(field('通用'),{target:{value:'2'}});

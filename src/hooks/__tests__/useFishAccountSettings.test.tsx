@@ -21,7 +21,7 @@ vi.mock('@/integrations/supabase/client', () => ({supabase:{from:()=>({
     }};
   }})})
 })}}));
-import { ensureCaptureBlacklistReady, loadFishAccountPreferences, onFishAccountPreferencesConfirmed, persistFishAccountPreference, useFishAccountSettings } from '../useFishAccountSettings';
+import { ensureCaptureBlacklistReady, loadFishAccountPreferences, loadInstantMonitorPreferences, onFishAccountPreferencesConfirmed, persistFishAccountPreference, useFishAccountSettings } from '../useFishAccountSettings';
 import { accountCaptureAllows, captureBlacklistMode, FISH_CAPTURE_BLACKLIST_MODE_KEY, setCaptureBlacklistEnabled, FISH_CAPTURE_BLACKLIST_KEY, readCaptureBlacklist } from '@/lib/fish/captureBlacklist';
 import { __resetSimStateSyncForTests, hydrateSimState } from '@/lib/simStateSync';
 import {a45CaptureFlow} from '@/lib/fish/captureFlowSettings';
@@ -488,6 +488,49 @@ it('keeps v5 separate from legacy positive-net tabs and preserves an explicit di
   await act(async()=>result.current.save(DEFAULT_INSTANT_POSITION));
   expect(readInstantPositionSettings(owner)).toEqual(DEFAULT_INSTANT_POSITION);
   unmount();
+});
+
+it('烹小鲜只读两版监测键，与捕捞批次并行且不提前放行整组设置',async()=>{
+  vi.useFakeTimers();
+  const owner='monitor-priority';
+  const confirm=vi.fn(),off=onFishAccountPreferencesConfirmed(confirm);
+  try {
+    login(owner);
+    cloud.stallKey=FISH_ACCOUNT_SETTINGS_KEY;
+    const all=loadFishAccountPreferences(owner);
+    const monitor=loadInstantMonitorPreferences(owner);
+    expect(loadInstantMonitorPreferences(owner)).toBe(monitor);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(cloud.reads.filter(keys=>keys.includes(FISH_INSTANT_MONITOR_KEY))).toEqual([[FISH_INSTANT_MONITOR_V2_KEY,FISH_INSTANT_MONITOR_KEY]]);
+    expect(await monitor).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    cloud.stallKey='';
+    await vi.advanceTimersByTimeAsync(16000);
+    expect(await all).toBe(true);
+    expect(confirm).toHaveBeenCalledWith(owner);
+  } finally { cloud.stallKey='';off();vi.useRealTimers(); }
+});
+
+it('监测两版键超时不得先放行整体，重试保留原有网络等候时间',async()=>{
+  vi.useFakeTimers();
+  const owner='monitor-slow';
+  const confirm=vi.fn(),off=onFishAccountPreferencesConfirmed(confirm);
+  try {
+    login(owner);
+    cloud.stallKey=FISH_INSTANT_MONITOR_KEY;
+    const all=loadFishAccountPreferences(owner);
+    await vi.advanceTimersByTimeAsync(12_700);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(cloud.reads.filter(keys=>keys.includes(FISH_INSTANT_MONITOR_KEY))).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(await all).toBe(false);
+    expect(confirm).not.toHaveBeenCalled();
+    cloud.stallKey='';
+    const retry=loadFishAccountPreferences(owner);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await retry).toBe(true);
+    expect(confirm).toHaveBeenCalledOnce();
+  } finally { cloud.stallKey='';off();vi.useRealTimers(); }
 });
 
 it('shares a bounded account read, ignores a stuck template catalog and preserves active settings',async()=>{

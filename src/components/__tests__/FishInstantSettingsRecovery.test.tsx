@@ -83,6 +83,40 @@ it('edits position sizing inside after-buy settings and resets only simulated ca
   expect(save).toHaveBeenCalledWith({version:1,availableUsdt:800,marginPct:5,leverage:8});
 });
 
+it('烹小鲜独立确认持仓方案后即使捕捞设置报错也可编辑，仓位仍等完整核验', () => {
+  const plan = freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'current'));
+  const instantMonitor = {restoreStatus:'ready',settings:{templateId:'verified',name:'当前方案',plan},save:vi.fn(),pendingCloud:false} as never;
+  const state = setup({instantPreferenceStatus:'error',monitorPreferencesReady:true,instantMonitor,
+    instantPosition:{settings:{version:1,availableUsdt:800,marginPct:5,leverage:8},save:vi.fn(),issue:'',refresh:vi.fn()}});
+  const page = render(view(state));
+  openAfter();
+  expect(screen.getByLabelText('持仓监测模板')).toHaveValue('applied:verified');
+  expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
+  expect(screen.queryByRole('checkbox',{name:'仓位设置'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'镜像前'}));
+  page.rerender(view({...state,instantPreferenceStatus:'ready'}));
+  expect(screen.getByRole('checkbox',{name:'仓位设置'})).toBeEnabled();
+  expect(screen.getByRole('button',{name:'镜像前'})).toHaveAttribute('aria-pressed','true');
+});
+
+it('烹小鲜读取失败时只读展示同账号本机副本，核验后使用新方案', () => {
+  const plan = freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'cache'));
+  const monitor = {restoreStatus:'ready' as const,settings:{templateId:'local',name:'本机方案',plan},save:vi.fn(),pendingCloud:false};
+  const requestMonitorPreferences=vi.fn();
+  const state = setup({instantPreferenceStatus:'error',instantMonitor:monitor as never,retryInstantPreferences:vi.fn(),requestMonitorPreferences});
+  const page = render(view(state));
+  openAfter();
+  expect(requestMonitorPreferences).toHaveBeenCalledOnce();
+  expect(screen.getByText(/本机副本.*只读/)).toBeVisible();
+  expect(screen.getByLabelText('持仓监测模板')).toBeDisabled();
+  expect(screen.getByRole('button',{name:'保存设置'})).toBeDisabled();
+  expect(screen.getByRole('button',{name:'重试读取'})).toBeEnabled();
+  expect(monitor.save).not.toHaveBeenCalled();
+  page.rerender(view({...state,instantPreferenceStatus:'ready',instantMonitor:{...monitor,settings:{...monitor.settings,templateId:'cloud',name:'核验方案'}} as never}));
+  expect(screen.getByLabelText('持仓监测模板')).toHaveValue('applied:cloud');
+  expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
+});
+
 it('exposes a retry without an editable default when instant settings could not be read', () => {
   const retry=vi.fn();
   render(view(setup({instantPreferenceStatus:'error',retryInstantPreferences:retry})));

@@ -73,6 +73,32 @@ it('screens from the normal capture entry point before the history opens and wai
   }
 });
 
+it('烹小鲜可单独重试，迟到的旧账号结果不解锁，也不提前放行完整交易设置',async()=>{
+  let late!: (ok:boolean)=>void;
+  const check=vi.spyOn(preferences,'loadInstantMonitorPreferences')
+    .mockReturnValueOnce(new Promise(resolve=>{ late=resolve; }))
+    .mockResolvedValueOnce(false).mockResolvedValue(true);
+  const all=vi.spyOn(preferences,'loadFishAccountPreferences').mockResolvedValue(false);
+  function Status() {
+    const state=usePageFishQuality(EMPTY,EMPTY,EMPTY,false,false);
+    return <button onClick={state.requestMonitorPreferences}>{state.instantPreferenceStatus}/{state.monitorPreferencesReady?'verified':'pending'}</button>;
+  }
+  const page=(owner:string)=><MemoryRouter><FishQualityProvider owner={owner}><Status/></FishQualityProvider></MemoryRouter>;
+  const view=render(page('first'));
+  try {
+    await flush();
+    view.rerender(page('second'));
+    await flush();
+    late(true);
+    await flush();
+    fireEvent.click(screen.getByText('error/pending'));
+    await flush();
+    expect(screen.getByText('error/verified')).toBeVisible();
+    expect(check).toHaveBeenCalledTimes(3);
+    expect(all).toHaveBeenCalledTimes(2);
+  } finally { view.unmount();vi.restoreAllMocks(); }
+});
+
 it('retries a failed account read and accepts recovery only for the active account', async () => {
   let confirm!: (owner: string) => void;
   const unsubscribe = vi.fn();

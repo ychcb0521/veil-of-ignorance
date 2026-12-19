@@ -109,12 +109,12 @@ export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allow
   // 原始导入件原样传入，归属只在生成新目录项时写入。
   const restore = actions.restore;
   const displayName=(template:PlanTemplateActions['templates'][number])=>template.formal?template.name:names?.names.get(template.id)?.name??template.name;
-  const templates=formalFirst(actions.templates.filter(template => {
+  const templates=useMemo(() => actions.templates.filter(template => {
     const {plan}=template;
     if (purpose === 'sell' && !actions.includeBothHoldingEditions && isNewHoldingTemplate(template, assigned) !== isNewLibrary) return false;
     return (allowTuring || plan.initialization !== TURING_SCREENING_INITIALIZATION_VERSION)
     && qualityTemplateKind(template)===(purpose==='static'?'filter':purpose==='entry'?'screen':'monitor');
-  }));
+  }), [actions.templates, actions.includeBothHoldingEditions, assigned, purpose, isNewLibrary, allowTuring]);
   const copyFormal=purpose==='sell'&&!browseOnly?actions.copyFormal:undefined;
   const nextFormalName=()=>{const day=beijingTemplateDay(Date.now())!;return nextQualityPlanName('monitor',[],names?.numberedCount('monitor',day)??0);};
   const [open, setOpen] = useState(false), [confirm, setConfirm] = useState(''), [versionsOf, setVersionsOf] = useState('');
@@ -140,8 +140,9 @@ export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allow
       await restore(template);
       return template.name;
     }}/>}
-    {!templates.length ? <p className="px-3 py-3 text-muted-foreground">{isNewLibrary?'还没有新版模板。可在新版编辑后点「另存为模板」。':browseOnly?'当前还未读到账号模板，可以查看系统存档。':purpose==='sell'&&!actions.includeBothHoldingEditions?'没有旧版模板。':'还没有模板。保存当前设置后，可点「存为模板」。'}</p>
-      : <ul>{templates.map(t => {
+    {/* The closed trigger only needs a count. Defer summaries and version checks until the library opens. */}
+    {!open ? null : !templates.length ? <p className="px-3 py-3 text-muted-foreground">{isNewLibrary?'还没有新版模板。可在新版编辑后点「另存为模板」。':browseOnly?'当前还未读到账号模板，可以查看系统存档。':purpose==='sell'&&!actions.includeBothHoldingEditions?'没有旧版模板。':'还没有模板。保存当前设置后，可点「存为模板」。'}</p>
+      : <ul>{formalFirst(templates).map(t => {
         const { summary, versionChanged } = getTemplateDetails(t.plan);
         const formal=isFormalQualityTemplate(t);
         const unverified = purpose === 'sell' && (cooking || isNewHoldingTemplate(t, assigned)) && (!t.plan.frozenVersions?.length || t.versionsBackfilledAt != null);
@@ -184,7 +185,15 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
   const metricDefinitions = useMemo(() => qualityFilterDefinitions(definitions), [definitions]);
   const [drafts, setDrafts] = useState(() => plans.map(draftOf)), [dirty, setDirty] = useState(false), [error, setError] = useState('');
   const draftPlanIds=useRef(new Set(plans.map(p=>p.id)));
-  useEffect(() => { if (!dirty) {draftPlanIds.current=new Set(plans.map(p=>p.id));setDrafts(plans.map(draftOf));} }, [plans, dirty]);
+  const cleanDraftSource = useRef<typeof plans | undefined>(plans);
+  useEffect(() => {
+    // The state initializer already built the first draft. After edits, reset even if the parent kept the same plans.
+    if (dirty) { cleanDraftSource.current = undefined; return; }
+    if (cleanDraftSource.current === plans) return;
+    cleanDraftSource.current = plans;
+    draftPlanIds.current = new Set(plans.map(p=>p.id));
+    setDrafts(plans.map(draftOf));
+  }, [plans, dirty]);
   useEffect(() => { onDirtyChange?.(dirty || extraDirty); }, [dirty, extraDirty, onDirtyChange]);
   const change = (next: Draft[]) => { setDrafts(next); setDirty(true); setError(''); };
   const patch = (id: string, next: Partial<Draft>) => { onSelectPlan?.(id); change(drafts.map(d => d.id === id ? { ...d, ...next } : d)); };

@@ -1,8 +1,56 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { TemplatePicker } from '../FishQualitySellPlansEditor';
+import { FishQualitySellPlansEditor, TemplatePicker, type SellPlansDraftView } from '../FishQualitySellPlansEditor';
+import * as planVersions from '@/lib/fish/qualityPlanVersions';
+import * as planTemplates from '@/lib/fish/qualityPlanTemplates';
 import { enableQualityComparison } from '@/lib/fish/qualityComparison';
 import { newQualityStudy } from '@/lib/fish/quality';
+
+it('烹小鲜只在打开持仓模板库时计算摘要与冻结版本', () => {
+  const plan = planVersions.freezeQualityPlan(enableQualityComparison(newQualityStudy()).sellPlans![0]);
+  const older = {id:'old',name:'旧库',savedAt:1,updatedAt:1,plan};
+  const newer = {...older,id:'new',name:'无清单',holdingEdition:'new' as const,plan:{...plan,frozenVersions:undefined}};
+  const summary = vi.spyOn(planTemplates,'qualityPlanTemplateSummary');
+  const versions = vi.spyOn(planVersions,'planVersionChanges');
+  try {
+    render(<TemplatePicker cooking disabled={false} actions={{includeBothHoldingEditions:true,templates:[older,newer]}}/>);
+    const trigger = screen.getByRole('button',{name:/持仓模板库/});
+    expect(trigger).toHaveTextContent('2');
+    expect(summary).not.toHaveBeenCalled();
+    expect(versions).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    expect(summary).toHaveBeenCalledWith(older.plan);
+    expect(versions).toHaveBeenCalledWith(older.plan);
+    expect(screen.getByRole('button',{name:'复制模板 旧库 到烹小鲜'})).toBeEnabled();
+    expect(screen.getByRole('button',{name:'复制模板 无清单 到烹小鲜'})).toBeDisabled();
+  } finally {
+    summary.mockRestore();
+    versions.mockRestore();
+  }
+});
+
+it('烹小鲜首次打开只初始化一次，编辑中保留草稿，保存后仍从方案重置', () => {
+  const plan = planVersions.freezeQualityPlan(enableQualityComparison(newQualityStudy()).sellPlans![0]);
+  const template = {id:'source',name:'已存模板',savedAt:1,updatedAt:1,plan};
+  const save = vi.fn();
+  const holding = vi.fn((view:SellPlansDraftView)=><>
+    <output>{view.plans.map(p=>p.label).join(',')}</output>
+    <button onClick={()=>view.fromTemplate!(template)}>复制</button>
+    <button onClick={()=>view.save()}>保存</button>
+  </>);
+  const editor = (plans:typeof plan[]) => <FishQualitySellPlansEditor holdingOnly ready plans={plans} renderHolding={holding} onSave={save}/>;
+  const page = render(editor([plan]));
+  expect(holding).toHaveBeenCalledTimes(1);
+  const updated = [{...plan,label:'更新后'}];
+  page.rerender(editor(updated));
+  expect(screen.getByRole('status')).toHaveTextContent('更新后');
+  fireEvent.click(screen.getByText('复制'));
+  page.rerender(editor(updated));
+  expect(screen.getByRole('status')).toHaveTextContent('更新后,已存模板');
+  fireEvent.click(screen.getByText('保存'));
+  expect(save).toHaveBeenCalledOnce();
+  expect(screen.getByRole('status')).toHaveTextContent(/^更新后$/);
+});
 
 it('omits built-in and screening templates in the holding template picker',async()=>{
  const {emptyPreEntryThreeStage}=await import('@/lib/fish/preEntryThreeStage'),p=enableQualityComparison(newQualityStudy()).sellPlans![0],entry={id:'screening',name:'筛选资产',savedAt:1,updatedAt:1,plan:{...p,preEntryThreeStage:emptyPreEntryThreeStage()}},holding={id:'holding',name:'持仓资产',savedAt:1,updatedAt:1,plan:p};

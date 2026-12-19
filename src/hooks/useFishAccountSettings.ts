@@ -66,7 +66,7 @@ export async function persistFishAccountPreference(userId: string, key: string, 
   }
 }
 
-const fishPreferenceKeys = [...versionedCaptureProfileKeys, ...Object.values(captureNextKeys), FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...monitorPreferenceKeys, ...positionPreferenceKeys, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
+const fishPreferenceKeys = [...versionedCaptureProfileKeys, ...Object.values(captureNextKeys), FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_BLACKLIST_MODE_KEY, 'fish_notify_v1', 'fish_mail_transport_v1', FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_AUTOMATIC_SCREENING_KEY, ...positionPreferenceKeys, FISH_LIVE_EXTRAS_KEY, FISH_LOOKBACK_KEY, FISH_LOOKBACK_POLICY_KEY, FISH_WICK_SETTINGS_KEY, FISH_CAPTURE_TURNOVER_KEY];
 const exclusionsCheckedAt = new Map<string, number>();
 export class CapturePreferenceUnavailable extends Error {}
 export async function ensureCaptureExclusionsReady(owner: string, signal: AbortSignal) {
@@ -111,11 +111,11 @@ async function seedLegacyBlacklistMode(owner: string) {
 }
 
 // The saved catalog can be large. Its cache and cloud read must not gate the active rules.
-function readPreferences(owner: string, keys: string[]) {
+function readPreferences(owner: string, keys: string[], timeoutMs = 15_000) {
   return withFishRequestDeadline(signal => {
     if (getUserId() !== owner) throw Error('设置所属账号已切换');
     return hydrateSimState(owner, keys, signal);
-  }, new AbortController().signal, 15_000);
+  }, new AbortController().signal, timeoutMs);
 }
 
 const catalogReads = new Set<string>();
@@ -127,34 +127,52 @@ async function refreshCaptureCatalog(owner: string) {
   } finally { catalogReads.delete(owner); }
 }
 
-async function hydrateFishPreferences(owner: string) {
-  if (getUserId() !== owner) return false;
-  const blacklist = ensureCaptureBlacklistReady(owner).catch(() => undefined);
+async function readPreferenceGroup(owner: string, keys: string[], timeoutMs?: number) {
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt) await new Promise(resolve => setTimeout(resolve, 600));
     if (getUserId() !== owner) return false;
-    const result = await readPreferences(owner, fishPreferenceKeys).catch(() => undefined);
+    const result = await readPreferences(owner, keys, attempt ? undefined : timeoutMs).catch(() => undefined);
     if (getUserId() !== owner || result?.status === 'table-missing') return false;
-    if (result?.status !== 'hydrated' && result?.status !== 'empty') {
-      if (navigator.onLine === false) return false;
-      continue;
-    }
-    await blacklist;
-    if (getUserId() !== owner) return false;
-    exclusionsCheckedAt.set(owner, Date.now());
-    void seedLegacyBlacklistMode(owner).catch(() => undefined);
-    void refreshCaptureCatalog(owner).catch(() => undefined);
-    for (const listener of confirmedReads) listener(owner);
-    return true;
+    if (result?.status === 'hydrated' || result?.status === 'empty') return true;
+    if (navigator.onLine === false) return false;
   }
   return false;
+}
+
+// The editor needs only the applied v2/v1 selection. Keep these keys out of
+// the general request so a slower, older response cannot overwrite this read.
+const monitorReads = new Map<string, Promise<boolean>>();
+export function loadInstantMonitorPreferences(owner: string) {
+  const pending = monitorReads.get(owner);
+  if (pending) return pending;
+  const read = readPreferenceGroup(owner, [...monitorPreferenceKeys], 6_000);
+  monitorReads.set(owner, read);
+  const release = () => { if (monitorReads.get(owner) === read) monitorReads.delete(owner); };
+  void read.then(release, release);
+  return read;
+}
+
+async function hydrateFishPreferences(owner: string, monitor: Promise<boolean>) {
+  if (getUserId() !== owner) return false;
+  const blacklist = ensureCaptureBlacklistReady(owner).catch(() => undefined);
+  const [settingsReady, monitorReady] = await Promise.all([readPreferenceGroup(owner, fishPreferenceKeys), monitor]);
+  // Automation still needs all groups, including the capture/position policy.
+  if (!settingsReady || !monitorReady) return false;
+  await blacklist;
+  if (getUserId() !== owner) return false;
+  exclusionsCheckedAt.set(owner, Date.now());
+  void seedLegacyBlacklistMode(owner).catch(() => undefined);
+  void refreshCaptureCatalog(owner).catch(() => undefined);
+  for (const listener of confirmedReads) listener(owner);
+  return true;
 }
 
 const initialReads = new Map<string, Promise<boolean>>();
 export function loadFishAccountPreferences(owner: string) {
   const pending = initialReads.get(owner);
   if (pending) return pending;
-  const read = readFishLibrary(owner, 'instant', () => hydrateFishPreferences(owner));
+  const monitor = loadInstantMonitorPreferences(owner);
+  const read = readFishLibrary(owner, 'instant', () => hydrateFishPreferences(owner, monitor));
   initialReads.set(owner, read);
   const release = () => { if (initialReads.get(owner) === read) initialReads.delete(owner); };
   void read.then(release, release);

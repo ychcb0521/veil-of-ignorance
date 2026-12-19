@@ -26,7 +26,7 @@ import { useFishDeviceRole } from '@/lib/fish/deviceRoles';
 
 import { useInstantBalanceCalibration } from '@/hooks/useInstantBalanceCalibration';
 import {prioritizeInstantScreening} from '@/lib/fish/libraryLoadQueue';
-import {loadFishAccountPreferences, onFishAccountPreferencesConfirmed} from '@/hooks/useFishAccountSettings';
+import {loadFishAccountPreferences, loadInstantMonitorPreferences, onFishAccountPreferencesConfirmed} from '@/hooks/useFishAccountSettings';
 import { useInstantPositionSettings } from '@/hooks/useInstantPositionSettings';
 import { useInstantMonitorSettings } from '@/hooks/useInstantMonitorSettings';
 import { UsdtAdoptionHost } from '@/components/UsdtAdoptionDialog';
@@ -54,6 +54,9 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   const state = useFishQuality(owner, input.fish, run, input.library, EMPTY, requested, input.turing, true, screeningRequested);
   useEffect(() => owner ? watchMonitorCatalogs(owner) : undefined, [owner]);
   const [preferenceAttempt, setPreferenceAttempt] = useState(0);
+  const [monitorOwner, setMonitorOwner] = useState<string>();
+  const requestMonitor = useRef<() => void>();
+  useEffect(() => { setMonitorOwner(undefined); }, [owner]);
   const [preferences, setPreferences] = useState<{owner: string; ready: boolean}>();
   useEffect(() => {
     setPreferences(undefined);
@@ -73,10 +76,20 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
         delay = Math.min(15_000, delay * 2);
       }
     };
+    // An open during retry backoff can recheck only the editor. It shares the
+    // in-flight batch read, but cannot confirm the screening / trading gate.
+    function readMonitor() {
+      if (!active || confirmed || !owner) return;
+      void loadInstantMonitorPreferences(owner).then(ok => {
+        if (active && ok) setMonitorOwner(owner);
+      });
+    }
+    requestMonitor.current = readMonitor;
     function read() {
       if (confirmed || pending || !active) return;
       clearTimeout(timer);
       pending = true;
+      readMonitor();
       void loadFishAccountPreferences(owner!).then(finish, () => finish(false)).finally(() => { pending = false; });
     }
     const unsubscribe = onFishAccountPreferencesConfirmed(id => { if (id === owner) finish(true); });
@@ -84,6 +97,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
     read();
     return () => {
       active = false;
+      requestMonitor.current = undefined;
       clearTimeout(timer);
       unsubscribe();
       window.removeEventListener('online', read);
@@ -150,7 +164,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
   const templates=useMemo(()=>mergeQualityPlanTemplates(state.study.planTemplates,state.templateCatalog),[state.study.planTemplates,state.templateCatalog]);
   const namingCatalog = state.templateCatalog.length > 0 ? state.templateCatalog : templates;
   const names=useMemo(()=>({owner,resolver:qualityTemplateNames({planTemplates:namingCatalog})}),[owner,namingCatalog]);
-  return <FishQualityContext.Provider value={{ state: { ...state, requestStudyArchive: () => {activate();state.requestStudyArchive();}, requestScreeningArchive: screeningRequested?undefined:() => setScreeningRequested(true), instantPreferenceStatus:preferenceStatus, retryInstantPreferences:()=>setPreferenceAttempt(n=>n+1), automaticScreening, instantMonitor, instantPosition, cdaTracking: { ...cdaTracking, campaignIssue } }, sources, activate, enqueue: automaticScreening.enqueue, notify:{...notify,tradeMailIssue} }}>
+  return <FishQualityContext.Provider value={{ state: { ...state, requestStudyArchive: () => {activate();state.requestStudyArchive();}, requestScreeningArchive: screeningRequested?undefined:() => setScreeningRequested(true), monitorPreferencesReady:!!owner && monitorOwner === owner, requestMonitorPreferences:()=>requestMonitor.current?.(), instantPreferenceStatus:preferenceStatus, retryInstantPreferences:()=>setPreferenceAttempt(n=>n+1), automaticScreening, instantMonitor, instantPosition, cdaTracking: { ...cdaTracking, campaignIssue } }, sources, activate, enqueue: automaticScreening.enqueue, notify:{...notify,tradeMailIssue} }}>
     <QualityTemplateNamesContext.Provider value={names}><InstantPositionsContext.Provider value={{ positions, history, monitorResults: cdaTracking.monitorResults, mirrorFills: cdaTracking.mirrorFills, manualPositions: cdaTracking.manualPositions, usdtFollow, balanceCalibration, usdtLive: { ...usdtLive, management, exitAudit, simulatedAudit:cdaTracking.simulatedAudit }, manage: cdaTracking.managePosition, paperWatchdog }}><UsdtAdoptionHost follow={usdtFollow} management={management}>{children}</UsdtAdoptionHost></InstantPositionsContext.Provider></QualityTemplateNamesContext.Provider>
     {(state.running || state.filterRunning || state.postExit?.running || state.preEntry?.running) && location.pathname !== '/' && <div role="status" className="fixed bottom-4 right-4 z-50 space-y-1 rounded-lg border border-border bg-card px-3 py-2 text-xs shadow-lg">
       {state.preEntry?.running && <div>买前筛选后台运行中 · {state.preEntry.progress?.done ?? 0}/{state.preEntry.progress?.total ?? 0}</div>}

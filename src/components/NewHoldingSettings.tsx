@@ -66,6 +66,7 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
   const inspection=useContext(Inspection);
   const cooking=useContext(Cooking);
   const [picked,setPhase]=useState(0);
+  const [visited,setVisited]=useState({before:false,after:false});
   const [conversionError,setConversionError]=useState('');
   const priority=draft.vetoStages.mode===ADDITION_FIRST;
   const enablePriority=()=>{
@@ -109,7 +110,10 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
       {!priority && conversionError && <p role="alert" className="text-xs text-destructive">{conversionError}</p>}
       <div role="group" aria-label="撤出阶段" className="cook-rounds cook-withdrawal" data-settings-image-skip="">
         {['全程通用','镜像前','镜像后未加仓前',...Array.from({length:limit},(_,i)=>`第 ${i+1} 次加仓后`)].map((label,i)=>
-          <button type="button" key={label} onClick={()=>setPhase(i)} aria-pressed={phase===i}>{label}</button>)}
+          <button type="button" key={label} onClick={()=>{
+            setPhase(i);
+            if(i===1 || i===2) setVisited(prev=>({...prev,[i===1?'before':'after']:true}));
+          }} aria-pressed={phase===i}>{label}</button>)}
       </div>
     </>}
     {imageCapture && priority && <p className="text-xs">加仓优先 · 仅未加仓时区分镜像前后，首次加仓成交后按累计次数切换。</p>}
@@ -201,13 +205,13 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
     <section hidden={focused && phase!==1} className={panel} aria-label="镜像之前撤出预案">
       {!focused && <Heading index="02" title="镜像之前撤出预案"/>}
       {!focused && <NewMirrorTrigger draft={draft.mirror} setDraft={mirror => setDraft({...draft,mirror})} additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/>}
-      {focused ? <PeriodRules compact scope="before" label="镜像前 " rows={draft.vetoes} update={update}/> :
+      {focused ? visited.before && <PeriodRules compact scope="before" label="镜像前 " rows={draft.vetoes} update={update}/> :
       <BeforeMirrorRules compact={focused} rows={draft.vetoes} update={update} stages={draft.vetoStages} updateStages={updateStages}
         enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}/>
     }</section>
     <section hidden={focused && phase!==2} className={panel} aria-label="镜像之后撤出预案">
       {!focused && <Heading index="03" title="镜像之后撤出预案"/>}
-      {focused ? <PeriodRules compact scope="after" label="镜像后 未加仓 " rows={draft.vetoes} update={update}/> :
+      {focused ? visited.after && <PeriodRules compact scope="after" label="镜像后 未加仓 " rows={draft.vetoes} update={update}/> :
       <AfterMirrorRules compact={focused} rows={draft.vetoes} update={update} stages={draft.vetoStages}
         updateStages={updateStages} enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}
         mirrorEnabled={draft.mirror.enabled}/>}
