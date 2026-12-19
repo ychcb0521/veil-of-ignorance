@@ -69,12 +69,12 @@ async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstruct
 }
 
 // 同一轮已核实的读数只可用于原角色、原起点。重新组合若换了主信号时间，必须重新取证。
-export function pendingEvidence(rows:Rows,plans:readonly FishProgram[],mode:FishCombination,anchor:number,hours?:number) {
+export function pendingEvidence(rows:Rows,plans:readonly FishProgram[],mode:FishCombination,anchor:number,hours?:number,renewFrom?:number) {
   const roles=effectiveRoleSet(plans,mode)?.roles??[];
   return roles.flatMap(role=>{
     const spec=plans[role.members[0]]?.settings.trendEvidence;
     if(!spec)return [];
-    const hit=limitFishLookback(roleCandidate(rows,plans,role),anchor,hours).signal;
+    const hit=limitFishLookback(roleCandidate(rows,plans,role),anchor,hours,undefined,renewFrom).signal;
     if(!hit)return [];
     const member=evidenceMember(rows,role,hit.timeMs);
     const routes=evidenceRoutes(rows,plans,role);
@@ -94,8 +94,8 @@ export function createTrendEvidenceCheck(plans:readonly FishProgram[],load:FishR
     if(!compiled.has(spec.fingerprint))compiled.set(spec.fingerprint,validate(spec));
     return createRazorCheck(p,load,signal,history,hours);
   });
-  return (rows:Rows,mode:FishCombination,onlyAt?:number)=>{
-    const pending=pendingEvidence(rows,plans,mode,anchor,hours).filter(e=>onlyAt===undefined || e.hit.timeMs===onlyAt);
+  return (rows:Rows,mode:FishCombination,onlyAt?:number,renewFrom?:number)=>{
+    const pending=pendingEvidence(rows,plans,mode,anchor,hours,renewFrom).filter(e=>onlyAt===undefined || e.hit.timeMs===onlyAt);
     if(!pending.length)return;
     return Promise.all(pending.map(async({routes,spec,hit,member})=>{
       const record:TrendEvidenceResult={at:hit.timeMs,routes:routes.key,fingerprint:spec.fingerprint,required:spec.required,passed:0,items:[]};

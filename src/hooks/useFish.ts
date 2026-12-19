@@ -243,14 +243,15 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const last=readTargets(storageKey) ?? lastTargets.current.get(storageKey);
     // capture-continuity-192h-v1：距上次命中不超过本轮设定间隔都算同一段，只记首次（按本轮时间计）。
     // 12h 记录（v2 键）照旧写给 1194 页面；本页只按 v3 链判定，升级边界时从 v2 接上。
-    const roundAt=settings.anchorMs ?? Date.now();
     const historicalRound=settings.anchorMs!=null && !settings.automaticRetry;
+    // 限流重试仍用原锚点取行情。实时连续性只按本次扫描的开始时间判断。
+    const roundAt=historicalRound ? settings.anchorMs! : Date.now();
     const seenKey=captureSeenStorageKey(owner, historicalRound);
     const seen=readCaptureSeen(seenKey) ?? lastSeen.current.get(seenKey);
     const chainKey=captureChainStorageKey(owner, historicalRound);
     const chainStore:CaptureChainStore|undefined=readCaptureChainStore(chainKey) ?? lastChain.current.get(chainKey)
       ?? (seen ? {version:CAPTURE_CONTINUITY_192H_VERSION,seen,breaks:{}} : undefined);
-    const hits=new Set<string>(), held=new Set<string>(), signalTimes:CaptureSeen={};
+    const hits=new Set<string>(), held=new Set<string>(), signalTimes:CaptureSeen={},windowStarts:CaptureSeen={};
     const priorBySignal=new Map<string,TradeSignal[]>();
     // 复用鱼舱中的实时回执识别同一信号，手动历史记录不计为实时接手。
     const history=new Map<string,number>();
@@ -275,7 +276,17 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     try {
       if ((owner ?? null) !== getUserId()) throw new Error('捕捞账号已切换');
       const activeSeen=activeCaptureSeen(chainStore);
-      const continuous=continuousTargetsFor(CURRENT_CAPTURE_CONTINUITY,activeSeen,last,roundAt,gapHours);
+      const rolling=liveCapture && !historicalRound && settings.continuityGapHours!==undefined;
+      const legacy=rolling && activeSeen!==undefined ? undefined : last;
+      const continuous=continuousTargetsFor(CURRENT_CAPTURE_CONTINUITY,activeSeen,legacy,roundAt,gapHours);
+      // 只重验已入段且有明确起点的标的。按本轮开始时的快照固定名单，不能边扫边扩大。
+      const renewFrom=new Map<string,number>();
+      if (rolling && gapHours>0) for (const key of continuous) {
+        const first=chainStore?.lastSignals?.[key];
+        if (!first || !(first.timeMs>0)) continue;
+        const from=first.windowStartMs;
+        renewFrom.set(key,typeof from==='number' && from>0 && from<=first.timeMs ? from : first.timeMs);
+      }
       const previous=new Set(continuous);
       const view: CaptureView={previous:continuous, recaptured:[], token:crypto.randomUUID(), historical:historicalRound};
       const delayedHitTimes = new Map<string, number>();
@@ -298,11 +309,15 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         const timeKey=signalTimeKey(raw);
         // 换卡后可能再次选到上上根。回执晚于持仓打断才算，避免挡住平仓后重新命中。
         const received=!historicalRound && (history.get(timeKey) ?? 0) > (chainStore?.breaks[key] ?? 0);
-        if (gapHours!==LEGACY_CONTINUITY_GAP_HOURS && (received || chainStore?.lastSignals?.[key]?.timeMs===raw.timeMs)) {
+        if ((rolling || gapHours!==LEGACY_CONTINUITY_GAP_HOURS) && (received || chainStore?.lastSignals?.[key]?.timeMs===raw.timeMs)) {
+          // 超期间隔后仍在长回看内的旧根只去重，不能重启计时挡住后续新信号。
+          if (rolling) hits.delete(key);
           previous.add(key);
           view.previous.push(key);
           return;
         }
+        if (rolling && raw.fish?.lookbackAnchorMs && raw.fish.lookbackHours)
+          windowStarts[key]=raw.fish.lookbackAnchorMs-raw.fish.lookbackHours*3_600_000;
         if ((last || chainStore) && history.has(timeKey)) {
           view.recaptured.push(key);
           return newOccurrence(raw,view.token);
@@ -332,6 +347,9 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         } else roundHistory.current=new CandidateHistory();
       }
       const result = await sharedScanner().scan({ ...settings, candidateHistory:roundHistory.current,
+        renewal:renewFrom.size ? { from:renewFrom, onHit:signal=>{
+          if (valid() && !mine.signal.aborted && accountCaptureAllows(owner,signal)) hits.add(captureTarget(signal));
+        }} : undefined,
         // A rate-limit retry still belongs to the live sequence. Manual history
         // and batch replays must never use today's positions.
         heldSymbol: owner && !view.historical ? checkHolding(owner) : undefined,
@@ -418,7 +436,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         // later fails or the rest of this scan is cancelled.
         // Missing data or a cancelled scan is not a gap: unhit targets keep their last hit time until the gap limit passes.
         const nextSeen=nextCaptureSeen(seen,last,hits,roundAt,held);
-        const nextChain=nextCaptureChainStore(chainStore,last,hits,roundAt,held,gapHours,signalTimes);
+        const nextChain=nextCaptureChainStore(chainStore,legacy,hits,roundAt,held,gapHours,signalTimes,windowStarts);
         // Old pages read only the plain list of the previous round, kept exactly as before.
         const next=nextCaptureTargets(last ?? [],hits,mine.signal.aborted ? {...result,status:'cancelled'} : result)
           .filter(key=>!held.has(key));
@@ -429,6 +447,12 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         // 实时链跟账号同步：换设备、刷新都接着判；云端合并同标的取较晚命中，见 mergeCaptureChainStores。
         const chainSaved=saveCaptureChainStore(chainKey,nextChain);
         if (chainSaved && owner && !historicalRound) queueSimStatePush(owner,CAPTURE_CHAIN_LIVE_LOGICAL_KEY,nextChain);
+        if (rolling && progressRef.current) {
+          const renewed=[...hits].filter(key=>previous.has(key) && !held.has(key));
+          const value={...progressRef.current,continuity:{scanAt:roundAt,renewed}};
+          progressRef.current=value;
+          setProgress(value);
+        }
         if (!chainSaved || !saveCaptureSeen(seenKey,nextSeen) || !saveTargets(storageKey,next)) {
           const notice='本轮连续捕捞记录只保存在当前页面，刷新后可能重复';
           setProgress(p=>p && {...p,notice});

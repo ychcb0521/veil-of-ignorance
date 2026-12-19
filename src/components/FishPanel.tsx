@@ -742,7 +742,7 @@ export function FishPanel(p: FishPanelProps) {
           </label>
           <span id="fish-continuity-help" className={gapInvalid ? 'text-destructive' : 'text-muted-foreground'}>
             {gapInvalid ? `请输入 0 至 ${MAX_CONTINUITY_GAP_HOURS} 小时` :
-              '同币相邻命中间隔不超过设定值，只留首次。每次命中重新计时，所有角色共用。'}
+              '同币每次命中按本轮扫描时间重新计时，未命中不续时。间隔不超过设定值只留首次，所有角色共用。'}
           </span>
           {!gapInvalid && gapHours !== (savedGap ?? DEFAULT_CONTINUITY_GAP_HOURS) &&
             <span className="text-muted-foreground">保存后用于自动捕捞和新批次</span>}
@@ -925,6 +925,9 @@ export function FishPanel(p: FishPanelProps) {
                 <span>{scanWindow.start}</span><span>{' ～ '}</span>
                 <span>{scanWindow.start.slice(0,10) === scanWindow.end.slice(0,10) ? scanWindow.end.slice(11) : scanWindow.end}</span>
               </p>
+              {x.continuity && <span className="tabular-nums" title={x.continuity.renewed.map(key=>key.split('|').at(-1)).join('、') || undefined}>
+                本轮扫描 {formatUTC8(x.continuity.scanAt).slice(11,19)} · 续时 {x.continuity.renewed.length} 个
+              </span>}
               {x.elapsedMs != null && <span>耗时 {(x.elapsedMs/1000).toFixed(1)} 秒</span>}
             </div>
           </details>}

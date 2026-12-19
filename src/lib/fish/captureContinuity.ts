@@ -133,7 +133,8 @@ export function mergeCaptureSeen(a: CaptureSeen | undefined, b: CaptureSeen | un
  * 192h 实时记录：seen＝最近命中，breaks＝确认持仓打断的时刻。合并取两边较晚值，
  * 只有晚于打断时刻的命中才算数，这样另一台设备的旧记录不会把已打断的链复活。
  */
-type LastSignals = Record<string, { roundAt: number; timeMs: number }>;
+// 首次准入的回看下界让交集内较早成立的卡也能被重验。旧记录仍可只含两个时间。
+type LastSignals = Record<string, { roundAt: number; timeMs: number; windowStartMs?:number }>;
 export type CaptureChainStore = {
   version: typeof CAPTURE_CONTINUITY_192H_VERSION;
   seen: CaptureSeen;
@@ -161,7 +162,7 @@ export function normalizeCaptureChainStore(value: unknown): CaptureChainStore | 
 export const activeCaptureSeen = (store: CaptureChainStore | undefined): CaptureSeen | undefined => store &&
   Object.fromEntries(Object.entries(store.seen).filter(([key, at]) => !(store.breaks[key] >= at)));
 export function nextCaptureChainStore(store: CaptureChainStore | undefined, legacy: readonly string[] | undefined, hits: Iterable<string>, at: number,
-  held: Iterable<string> = [], gapHours?: number, signalTimes: CaptureSeen = {}): CaptureChainStore {
+  held: Iterable<string> = [], gapHours?: number, signalTimes: CaptureSeen = {}, windowStarts: CaptureSeen = {}): CaptureChainStore {
   const heldKeys = [...held], hitKeys = [...hits];
   // v3 与旧版共用。按本轮间隔判断是否连续，原时间及持仓打断至少保留 192 小时，切回旧版仍可接续。
   const active = activeCaptureSeen(store);
@@ -173,8 +174,14 @@ export function nextCaptureChainStore(store: CaptureChainStore | undefined, lega
   for (const [key, b] of Object.entries(store?.breaks ?? {})) if (captureGapContinues(b, at, retention)) breaks[key] = b;
   for (const key of heldKeys) breaks[key] = Math.max(breaks[key] ?? -Infinity, at);
   const lastSignals: LastSignals = {};
-  for (const [key, row] of Object.entries(store?.lastSignals ?? {})) if (captureGapContinues(row.roundAt, at, retention)) lastSignals[key] = row;
-  for (const key of hitKeys) if (Number.isFinite(signalTimes[key])) lastSignals[key] = { roundAt: at, timeMs: signalTimes[key] };
+  for (const [key, row] of Object.entries(store?.lastSignals ?? {})) {
+    if (seen[key] >= row.roundAt || captureGapContinues(row.roundAt, at, retention)) lastSignals[key] = row;
+  }
+  for (const key of hitKeys) if (Number.isFinite(signalTimes[key])) {
+    const from=windowStarts[key];
+    lastSignals[key]={ roundAt:at, timeMs:signalTimes[key],
+      ...(Number.isFinite(from) && from>0 && from<=signalTimes[key] ? {windowStartMs:from} : {}) };
+  }
   return { version: CAPTURE_CONTINUITY_192H_VERSION, seen, breaks, ...latestSignals(breaks, lastSignals) };
 }
 export function mergeCaptureChainStores(local: unknown, remote: unknown): unknown {

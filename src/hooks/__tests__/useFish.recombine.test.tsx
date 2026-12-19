@@ -16,14 +16,15 @@ vi.mock('@/hooks/useFishAccountSettings', async original => ({
 vi.mock('@/lib/simStateSync',()=>({queueSimStatePush:vi.fn()}));
 const sessions=vi.hoisted(()=>new Map());
 vi.mock('@/lib/fish/session',()=>({saveFishSession:vi.fn(async(owner,value)=>{if(value)sessions.set(owner,value);else sessions.delete(owner);}),loadFishSession:vi.fn(async(owner)=>sessions.get(owner)??null)}));
+let liveTape:{now:number;close:(symbol:string,at:number)=>number}|undefined;
 let candleRequests=0;
 const cut=Date.UTC(2026,9,19,3);
 const market=(s:string)=>({symbol:s,instrument:s,base:s.replace('USDT',''),multiplier:1});
 // AAA：两个算法都命中；EEE：只有算法 1 命中（M 到不了 100.5）；ZZZ：都不命中
 let gate:Promise<void>|null=null;
 const level:Record<string,number>={AAAUSDT:101,EEEUSDT:100.4,ZZZUSDT:99};
-function adapter():FishDataAdapter{return {exchange:'binance',list:vi.fn(async()=>Object.keys(level).map(market)),btc:()=>market('BTCUSDT'),taker:vi.fn(async(_m,x)=>x),candles:vi.fn(async(m,c,_s,q)=>{candleRequests++;if(m.symbol==='ZZZUSDT'&&gate)await gate;return Array.from({length:q.count},(_,i)=>{const t=c-(q.count-i)*intervalMs(q.interval),close=t<cut-5*300000?99:level[m.symbol];return {openTime:t,open:close,close,high:close+1,low:close-1,volume:10,quoteVolume:1000,takerBuyQuoteVolume:600,takerBuyVolume:null};});})};}
-vi.mock('@/lib/fishScanner',async original=>{const real=await original<typeof import('@/lib/fishScanner')>();return {...real,FishScanner:class extends real.FishScanner {constructor(){super(async()=>new Response(JSON.stringify({serverTime:cut+600000})),undefined,undefined,{binance:adapter()});}}};});
+function adapter():FishDataAdapter{return {exchange:'binance',list:vi.fn(async()=>Object.keys(level).map(market)),btc:()=>market('BTCUSDT'),taker:vi.fn(async(_m,x)=>x),candles:vi.fn(async(m,c,_s,q)=>{candleRequests++;if(m.symbol==='ZZZUSDT'&&gate)await gate;return Array.from({length:q.count},(_,i)=>{const t=c-(q.count-i)*intervalMs(q.interval),close=liveTape?liveTape.close(m.symbol,t+intervalMs(q.interval)):t<cut-5*300000?99:level[m.symbol];return {openTime:t,open:close,close,high:close+1,low:close-1,volume:10,quoteVolume:1000,takerBuyQuoteVolume:600,takerBuyVolume:null};});})};}
+vi.mock('@/lib/fishScanner',async original=>{const real=await original<typeof import('@/lib/fishScanner')>();return {...real,FishScanner:class extends real.FishScanner {constructor(){super(async()=>new Response(JSON.stringify({serverTime:liveTape?.now??cut+600000})),undefined,undefined,{binance:adapter()});}}};});
 const {useFish}=await import('@/hooks/useFish');
 const {FISH_STORAGE_KEY}=await import('@/lib/fishSignals');
 const def={...CBI2_DEF,id:'price',short:'P',formula:'P = C\nM = avg(C,0.25)\nC',scale:1,unit:''};
@@ -468,4 +469,105 @@ it('扫描中改间隔不改变本轮保留的命中时间，下一轮读取新�
   expect(readCaptureChainStore(storage)?.seen).toEqual(seen);
   await act(async()=>{await result.current.start(settings);});
   expect(readCaptureChainStore(storage)?.seen).toEqual({});
+});
+
+// Keep the exchange clock independent from the local scan time (especially on a retry).
+const minute=60_000, ten=Date.UTC(2026,11,19,2);
+const target='binance|crypto|AAAUSDT';
+async function rollingFixture(lastClose:number, returnAt:number) {
+  const {captureChainStorageKey,readCaptureChainStore}=await import('@/lib/fish/captureContinuity');
+  const storage=captureChainStorageKey(undefined,false);
+  const onNewFish=vi.fn(),clock=vi.spyOn(Date,'now');
+  const open=()=>renderHook(()=>useFish(undefined,{onNewFish}));
+  let view=open();
+  liveTape={now:ten,close:(symbol,at)=>{
+    if(symbol==='EEEUSDT')return at>=ten-30*minute?102:99; // already outside at first scan
+    if(symbol!=='AAAUSDT')return 99;
+    return at>=ten && at<=ten+lastClose*minute || at>=ten+returnAt*minute?101:99;
+  }};
+  const scan=async(offset:number,settings:import('@/lib/fishScanner').FishScanSettings={})=>{
+    liveTape!.now=ten+offset*minute;
+    clock.mockReturnValue(liveTape!.now);
+    await act(async()=>{await view.result.current.start({
+      feature:{...def,interval:'1m'},algorithm:a,lookbackHours:2/60,includeDuplicates:true,continuityGapHours:3,...settings
+    },true);});
+    expect(view.result.current.progress?.status).toBe('complete');
+    return readCaptureChainStore(storage)?.seen[target];
+  };
+  return {scan,onNewFish,progress:()=>view.result.current.progress,rows:()=>view.result.current.signals.filter(s=>s.symbol==='AAAUSDT'),
+    reopen:()=>{view.unmount();view=open();},
+    close:()=>{view.unmount();clock.mockRestore();liveTape=undefined;}};
+}
+
+it.each([184,186])('每两分钟重验，10:04 之后空轮不续时，至第 %i 分钟再命中按实际间隔分段',async offset=>{
+  const t=await rollingFixture(4,offset);
+  try {
+    expect(await t.scan(0)).toBe(ten);
+    expect(await t.scan(2)).toBe(ten+2*minute);
+    t.reopen();
+    expect(await t.scan(4)).toBe(ten+4*minute);
+    expect(await t.scan(6)).toBe(ten+4*minute);
+    expect(await t.scan(offset-2)).toBe(ten+4*minute);
+    expect(await t.scan(offset)).toBe(ten+offset*minute);
+    const expected=offset===184?1:2;
+    expect(t.onNewFish).toHaveBeenCalledTimes(expected);
+    expect(t.rows()).toHaveLength(expected);
+    expect(t.rows().find(s=>s.timeMs===ten)?.instantCapture?.at).toBe(ten);
+  } finally {t.close();}
+});
+
+it('5m 同根重复命中可续时，按序组合缺一步不能只凭另一张达标续时',async()=>{
+  const t=await rollingFixture(10,500);
+  try {
+    const {fishSelectionKey}=await import('@/lib/fishScanner');
+    const role=(threshold:number)=>{
+      const algorithms=[{feature:def,algorithm:a},{feature:def,algorithm:{...a,threshold}}];
+      return {algorithms,retainMembers:true,displayAlgorithmKeys:algorithms.map(x=>fishSelectionKey(compileFishProgram(x.feature,x.algorithm))),
+        combination:{roles:[{name:'嗅探',members:[0,1],mode:'ordered' as const}]}};
+    };
+    expect(await t.scan(0,role(100.5))).toBe(ten);
+    expect(await t.scan(4,role(100.5))).toBe(ten+4*minute);
+    expect(t.progress()?.continuity).toEqual({scanAt:ten+4*minute,renewed:[target]});
+    expect(await t.scan(6,role(105))).toBe(ten+4*minute);
+    expect(t.progress()?.continuity).toEqual({scanAt:ten+6*minute,renewed:[]});
+    expect(t.onNewFish).toHaveBeenCalledOnce();
+  } finally {t.close();}
+});
+
+it('限流后的自动重试保留行情锚点，命中按实际扫描时间续时，手动历史不写实时链',async()=>{
+  const t=await rollingFixture(1,500);
+  try {
+    expect(await t.scan(0)).toBe(ten);
+    expect(await t.scan(4,{anchorMs:ten,automaticRetry:true})).toBe(ten+4*minute);
+    expect(await t.scan(6,{anchorMs:ten})).toBe(ten+4*minute);
+    expect(t.onNewFish).toHaveBeenCalledOnce();
+  } finally {t.close();}
+});
+
+it('交集先后两根都在首次覆盖内，较早的卡仍达标也应续时',async()=>{
+  const t=await rollingFixture(12,500);
+  try {
+    const feature={...def,interval:'1m' as const};
+    const pair={algorithms:[{feature,algorithm:a},{feature,algorithm:{...a,threshold:100.5}}],combination:'and' as const};
+    liveTape!.close=(s,at)=>s!=='AAAUSDT'||at<ten-minute ? 99 : at<ten?100.2:101;
+    expect(await t.scan(0,pair)).toBe(ten);
+    expect(await t.scan(4,pair)).toBe(ten+4*minute);
+    expect(t.onNewFish).toHaveBeenCalledOnce();
+    expect(t.onNewFish.mock.calls[0][0].timeMs).toBe(ten);
+  } finally {t.close();}
+});
+
+it.each([3,192])('间隔 %i 小时过期后，重看旧根不重派、不重启计时，随后新起点可以入舱',async gap=>{
+  const t=await rollingFixture(0,188);
+  try {
+    const settings={continuityGapHours:gap,lookbackHours:4};
+    liveTape!.close=(s,at)=>s==='AAAUSDT'&&at>=ten&&(at<=ten+186*minute||at>=ten+188*minute)?101:99;
+    expect(await t.scan(0,settings)).toBe(ten);
+    if (gap>3) await ageCaptureSeen(undefined,gap-3);
+    // 同一根旧信号再次出现在回看里，已接手，不能挡住下一根新信号。
+    expect(await t.scan(186,settings)).not.toBe(ten+186*minute);
+    expect(t.onNewFish).toHaveBeenCalledOnce();
+    expect(await t.scan(188,settings)).toBe(ten+188*minute);
+    expect(t.onNewFish).toHaveBeenCalledTimes(2);
+  } finally {t.close();}
 });

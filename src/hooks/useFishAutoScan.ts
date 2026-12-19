@@ -1,4 +1,6 @@
 import { readFishAccountSettings } from '@/lib/fish/accountSettings';
+import { getUserPrefix } from '@/lib/userStoragePrefix';
+import { CAPTURE_CHAIN_LIVE_LOGICAL_KEY, DEFAULT_CONTINUITY_GAP_HOURS, activeCaptureSeen, captureGapContinues, readCaptureChainStore } from '@/lib/fish/captureContinuity';
 import { useFishAccountSettings } from './useFishAccountSettings';
 import { deviceRole, useFishDeviceRole } from '@/lib/fish/deviceRoles';
 import { readFishLookbackPreference, resolveFishCaptureLookback } from '@/lib/fish/lookback';
@@ -25,9 +27,17 @@ import { readBinanceCooldown } from '@/lib/binanceRateLimit';
 
 const HOUR_MS = 3_600_000;
 const TICK_MS = 30_000, RETRY_MS = 5 * 60_000;
-// A separate lookback is a sliding window. Waiting for the next candle can skip an entire window.
+// 只有未配置连续间隔且回看跟随频率的旧设置可等下一根收盘。
+// 滚动计时要逐轮核对同币是否仍命中，固定回看也不能跳过整个窗口。
+function canWaitForCandle() {
+  if (readFishAccountSettings()?.continuityGapHours !== undefined || !readFishLookbackPreference().followsInterval) return false;
+  // 未保存过间隔的账号也可能已有按默认间隔捕到的币。
+  const seen=activeCaptureSeen(readCaptureChainStore(getUserPrefix()+CAPTURE_CHAIN_LIVE_LOGICAL_KEY));
+  const now=Date.now();
+  return !Object.values(seen ?? {}).some(at=>captureGapContinues(at,now,DEFAULT_CONTINUITY_GAP_HOURS*HOUR_MS));
+}
 function deadline(state: FishAutoState) {
-  return fishAutoNextAt(state.nextCandle && !readFishLookbackPreference().followsInterval
+  return fishAutoNextAt(state.nextCandle && !canWaitForCandle()
     ? {...state, nextCandle:undefined} : state);
 }
 const online = () => typeof navigator === 'undefined' || navigator.onLine !== false;
@@ -123,7 +133,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
       if (ownsRun()) {
         if (limited && cooldown) {
           setState({ ...current, retry: { anchorMs: anchorMs ?? result?.anchorMs ?? now, until: cooldown.until } });
-        } else if (readFishLookbackPreference().followsInterval && !anchorMs && result?.status === 'complete' && result.anchorMs && result.total && current.hours === fresh.hours && fresh.hours <= 5/60 &&
+        } else if (!anchorMs && result?.status === 'complete' && result.anchorMs && result.total && current.hours === fresh.hours && fresh.hours <= 5/60 && canWaitForCandle() &&
           !result.failedRequests && !result.counts.failed && !result.counts.gap && !result.counts.readings && !Object.values(result.venues ?? {}).some(v=>v.status !== 'complete')) {
           const periods = (built.settings.algorithms ?? []).map(a=>intervalMs(intervalOf(a.feature)));
           if (built.settings.downwardWick?.enabled) periods.push(300000);

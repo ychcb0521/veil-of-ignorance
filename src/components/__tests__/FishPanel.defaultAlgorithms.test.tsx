@@ -1123,3 +1123,13 @@ it('递进捕捞可直接选两种 DBL-5 出现事件，无需输入价格或切
     feature:{short:'DBL-5急拉线',interval:'5m'},algorithm:{direction:'>',threshold:0}
   }));
 });
+
+it('本轮详情分开显示实际扫描续时与行情覆盖时间',()=>{
+  const scanAt=Date.UTC(2026,11,19,2,4);
+  sessionStorage.removeItem('veil.fish.open');
+  render(panel({progress:{...initialFishProgress(),anchorMs:scanAt-240000,lookbackHours:2/60,status:'complete',
+    continuity:{scanAt,renewed:['binance|crypto|AAAUSDT']}}}));
+  fireEvent.click(screen.getByText('本轮详情',{selector:'summary'}));
+  expect(screen.getByTitle('AAAUSDT')).toHaveTextContent('本轮扫描 10:04:00 · 续时 1 个');
+  expect(screen.getByTestId('fish-scan-window')).toHaveTextContent('10:00:00');
+});

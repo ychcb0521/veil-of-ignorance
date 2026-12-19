@@ -39,9 +39,10 @@ it.each([['DBL-5支撑线',20],['DBL-5急拉线',21]] as const)('%s 完整扫描
  const {FishScanner}=await import('../../fishScanner');
  const feature=defs.find(d=>d.short===name)!;
  const cut=START+index*STEP;
+ let serverTime=cut+60000;
  const request:typeof fetch=async input=>{
    const url=new URL(String(input));
-   if(url.pathname.endsWith('/time'))return Response.json({serverTime:cut+60000});
+   if(url.pathname.endsWith('/time'))return Response.json({serverTime});
    if(url.pathname.endsWith('/exchangeInfo'))return Response.json({symbols:[{symbol:'AAAUSDT',baseAsset:'AAA',contractType:'PERPETUAL',quoteAsset:'USDT',status:'TRADING',filters:[{filterType:'PRICE_FILTER',tickSize:'0.01'}]}]});
    if(!url.pathname.endsWith('/klines'))throw Error('unexpected '+url.pathname);
    const rows=[];
@@ -60,6 +61,17 @@ it.each([['DBL-5支撑线',20],['DBL-5急拉线',21]] as const)('%s 完整扫描
  const found:number[]=[];
  const run=await scanner.scan({...opts,onProgress:()=>{},onSignal:s=>{found.push(s.timeMs);}});
  expect(found,JSON.stringify(run).slice(0,450)).toEqual([cut]);
+ // 已确认的同一根可续时，下一根无新线则不续。两个时点都不能重新派发。
+ const renewed:number[]=[];
+ const rescan=()=>scanner.scan({...opts,lookbackHours:2/60,onProgress:()=>{},onSignal:s=>{found.push(s.timeMs);},
+   renewal:{from:new Map([['binance|crypto|AAAUSDT',cut]]),onHit:s=>renewed.push(s.timeMs)}});
+ serverTime=cut+240000;
+ expect((await rescan()).status).toBe('complete');
+ expect(renewed).toEqual([cut]);
+ serverTime=cut+STEP;
+ expect((await rescan()).status).toBe('complete');
+ expect(renewed).toEqual([cut]);
+ expect(found).toEqual([cut]);
 });
 
 it('真实带方向的 ADX > 40 先达标，支撑线确认收盘时补齐',()=>{

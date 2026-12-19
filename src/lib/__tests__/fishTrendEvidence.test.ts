@@ -116,3 +116,21 @@ it('停用首卡时诊断使用启用卡和该角色的证据，不能拿错主�
  const {scanner,cfg}=await scan([role([v(40)])],()=>50,[{...main,enabled:false,pref:{...main.pref,threshold:'200'}},card('p2','price','102')]);
  expect((await scanner.diagnose({...cfg,anchorMs:cut,symbol:'AAAUSDT',signal:new AbortController().signal})).member?.signal?.timeMs).toBe(at+step);
 });
+
+it('窗口外续时仍核对首信号的趋势证据、当前准入和持仓，不重派',async()=>{
+ const renew=async(volumeAtStart:number,held=false,blocked=false)=>{
+   const {cfg,scanner}=await scan([role([v(60)])],t=>t<=at?volumeAtStart:80);
+   const onHit=vi.fn(),onHeld=vi.fn(),onSignal=vi.fn();
+   const summary=await scanner.scan({...cfg,lookbackHours:2/60,signal:new AbortController().signal,
+     renewal:{from:new Map([['binance|crypto|AAAUSDT',at]]),onHit},
+     heldSymbol:async()=>held,onHeld,allowHit:async()=>!blocked,onProgress:()=>{},onSignal});
+   expect(summary.status).toBe('complete');
+   expect(onSignal).not.toHaveBeenCalled();
+   expect(onHeld).toHaveBeenCalledTimes(held?1:0);
+   return onHit.mock.calls.length;
+ };
+ expect(await renew(80)).toBe(1);
+ expect(await renew(30)).toBe(0);
+ expect(await renew(80,true)).toBe(0);
+ expect(await renew(80,false,true)).toBe(0);
+});

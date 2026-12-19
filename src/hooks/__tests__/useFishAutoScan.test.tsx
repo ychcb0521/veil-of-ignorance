@@ -8,13 +8,14 @@ vi.mock('@/hooks/useFishFeatures',()=>({useFishFeatures:()=>DEFS}));
 import {useFishAutoScan} from '@/hooks/useFishAutoScan';
 import {readFishAuto,saveFishAuto,saveFishAutoSchedule,FISH_AUTO_INTERVALS,fishAutoKey,fishAutoAccountSchedule} from '@/lib/fish/autoScan';
 import {writePersistedStateRaw,notifyPersistedStateHydrated} from '@/lib/persistedStateStorage';
-import {FISH_ACCOUNT_EVIDENCE_KEY,FISH_ACCOUNT_SETTINGS_KEY} from '@/lib/fish/accountSettings';
+import {FISH_ACCOUNT_CONTINUITY_KEY,FISH_ACCOUNT_EVIDENCE_KEY,FISH_ACCOUNT_SETTINGS_KEY} from '@/lib/fish/accountSettings';
 import {buildFishScanSettings} from '@/lib/fish/scanPlan';
 import {readFishCards} from '@/lib/fish/cards';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {FISH_CAPTURE_TURNOVER_KEY,readCaptureTurnoverSettings} from '@/lib/fish/turnoverSettings';
 import {saveFishDownwardWick} from '@/lib/fish/downwardWick';
 import {FishPanel,FISH_DEFAULT_ALGORITHMS} from '@/components/FishPanel';
+import {openCaptureDialog,startCapture} from '@/components/__tests__/captureDialog';
 import {fishDelay} from '@/lib/fish/shared';
 import {initialFishProgress, type FishScanSettings} from '@/lib/fishScanner';
 import {noteBinanceRateLimit} from '@/lib/binanceRateLimit';
@@ -106,8 +107,9 @@ it('自动捕捞与「开始捕捞」按钮拼出的设置逐项相同',async()=
  vi.useRealTimers();
  const onStart=vi.fn();
  render(<FishPanel defaultAlgorithms={FISH_DEFAULT_ALGORITHMS} onRecombine={()=>true} signals={[]} progress={null} inputs={{time:'',threshold:''}} onInputsChange={()=>{}} selection={selection} onSelectionChange={()=>{}} onStart={onStart} onCancel={()=>{}} onJump={()=>{}} onDelete={()=>{}} onRate={()=>{}} jumpingSignalId={null} tradedDayIndex={new Set()} campaignDayIndex={new Set()}/>);
+ openCaptureDialog();
  fireEvent.click(screen.getByLabelText('启用算法 3',{selector:'input'}));
- fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));await waitFor(()=>expect(onStart).toHaveBeenCalled());
+ startCapture();await waitFor(()=>expect(onStart).toHaveBeenCalled());
  const built=buildFishScanSettings({cards:readFishCards(),defs:DEFS,combination:'and',selection,time:''});
  expect(built.settings).toEqual(onStart.mock.calls[0][0]);
 });
@@ -299,6 +301,36 @@ it('remembers an in-flight cooldown across reopening and ignores the old page ca
   expect(reopened.start.mock.calls[0][0]).toMatchObject({anchorMs:anchor});
   expect(readFishAuto().retry).toBeUndefined();
 });
+it('连续捕捞间隔 3 小时，跟随频率在 10:00、10:02、10:04 扫描，重开后忽略旧的 5 分钟收盘闹钟',async()=>{
+  const ten=Date.UTC(2026,9,21,2), hours=2/60;
+  vi.setSystemTime(ten);
+  const profile={version:1,cards:[{id:'first',featureId:'cbi2',enabled:true,pref:{statistic:'结果',direction:'>',threshold:'0.04',constraints:[]}}],
+    combination:'or',continuityGapHours:3,lookbackHours:1,lookbackFollowsInterval:true,
+    downwardWick:{enabled:false,hours:12,atrMultiple:2},selection,auto:{mode:'auto',hours:1,intervalMinutes:2}};
+  writePersistedStateRaw(getUserPrefix()+FISH_ACCOUNT_CONTINUITY_KEY,JSON.stringify(profile));
+  const scans:number[]=[];
+  const start=vi.fn(async (_settings:FishScanSettings)=>{
+    scans.push(Date.now());
+    return {...initialFishProgress(),status:'complete' as const,total:3,done:3,anchorMs:Date.now()};
+  });
+  const mount=()=>renderHook(()=>useFishAutoScan({account:'a',selection,start,busy:()=>false}));
+  const first=mount();
+  await flush();
+  expect(start.mock.calls[0][0]).toMatchObject({lookbackHours:hours,continuityGapHours:3});
+  expect(first.result.current.nextAt).toBe(ten+120000);
+  await flush(120000);
+  expect(scans).toEqual([ten,ten+120000]);
+  first.unmount();
+  saveFishAuto({...readFishAuto(),nextCandle:{at:ten+301000,intervalHours:hours}});
+  const reopened=mount();
+  await flush(119999);
+  expect(reopened.result.current.nextAt).toBe(ten+240000);
+  expect(scans).toHaveLength(2);
+  await flush(1);
+  expect(scans).toEqual([ten,ten+120000,ten+240000]);
+  expect(readFishAuto().nextCandle).toBeUndefined();
+});
+
 it('固定两分钟窗口每114秒扫描，忽略旧收盘闹钟，阻塞后只补当前轮且记录时间',async()=>{
  const profile={version:1,cards:[{id:'first',featureId:'cbi2',enabled:true,pref:{statistic:'结果',direction:'>',threshold:'0.04',constraints:[]}}],
   combination:'or',lookbackHours:2/60,lookbackFollowsInterval:false,downwardWick:{enabled:false,hours:12,atrMultiple:2},selection,auto:{mode:'auto',hours:1,intervalMinutes:1.9}};
@@ -342,4 +374,17 @@ it('定时捕捞把趋势证据绑定给本角色，不计入主算法数，每�
  await flush(HOUR);
  expect(planned().algorithm?.trendEvidence?.required).toBe(1);
  expect(planned().displayAlgorithmKeys).not.toEqual(keys);
+});
+
+it('旧账号未显式保存间隔，有正在连续的命中时仍按两分钟重验',async()=>{
+  const {CAPTURE_CHAIN_LIVE_LOGICAL_KEY,nextCaptureChainStore,saveCaptureChainStore}=await import('@/lib/fish/captureContinuity');
+  const key='binance|crypto|AAAUSDT',now=Date.now(),hours=2/60;
+  saveFishAutoSchedule({mode:'auto',hours});
+  saveCaptureChainStore(getUserPrefix()+CAPTURE_CHAIN_LIVE_LOGICAL_KEY,nextCaptureChainStore(undefined,[],[key],now,[],12,{[key]:now}));
+  const start=vi.fn(async()=>({...initialFishProgress(),status:'complete' as const,total:3,done:3,anchorMs:Date.now()}));
+  const h=renderHook(()=>useFishAutoScan({account:'a',selection,start,busy:()=>false}));
+  await flush();
+  expect(h.result.current.nextAt).toBe(now+120000);
+  await flush(120000);
+  expect(start).toHaveBeenCalledTimes(2);
 });

@@ -76,3 +76,11 @@ describe('按设置合并连续命中', () => {
     expect(continuousTargetsFor(version, activeCaptureSeen(restored), [ordi], first + 4, 168)).toEqual([]);
   });
 });
+
+it('连续续时超过存档保留期，仍保留本段的首次起点，停更后清理',()=>{
+  const hour=3_600_000;
+  let s=nextCaptureChainStore(undefined,[],[ordi],first,[],3,{[ordi]:first-60_000});
+  for(let i=1;i<=195;i+=2) s=nextCaptureChainStore(s,[],[ordi],first+i*hour,[],3);
+  expect(s.lastSignals?.[ordi]).toMatchObject({roundAt:first,timeMs:first-60_000});
+  expect(nextCaptureChainStore(s,[],[],first+400*hour,[],3).lastSignals).toBeUndefined();
+});
