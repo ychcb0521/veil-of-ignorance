@@ -139,6 +139,12 @@
   flex-shrink: 0;
 }
 .fish-stage .fish-action { min-width: 0; border-radius: 6px; }
+.fish-stage .fish-actions > .fish-action {
+  /* 让“取消”和四字操作共用相同的图标、文字起点。 */
+  display: grid;
+  grid-template-columns: auto minmax(4em, max-content);
+  text-align: start;
+}
 .fish-stage .fish-action > svg { width: 13px; height: 13px; }
 .fish-stage :is(.fish-heading, .fish-module-heading) button[aria-controls] { font-weight: 600; }
 #fish-catching-content > .fish-run-summary {
