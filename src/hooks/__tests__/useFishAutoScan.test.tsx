@@ -155,6 +155,21 @@ it('reads the confirmed entry filters on the next automatic run, including disab
   expect(start.mock.calls[2][0]).not.toHaveProperty('flow');
 });
 
+it('定时捕捞读取角色间交集，只计启用角色，旧配置恢复并集',async()=>{
+ const roles=['a','b','c'].map(id=>({id,name:id,combination:'or'}));
+ const cards=roles.map(({id})=>({id,role:id,featureId:'cbi2',enabled:id!=='c',pref:{statistic:'结果',direction:'>',threshold:'0.04',constraints:[]}}));
+ const profile={version:1,cards,roles,combination:'and',lookbackHours:1,lookbackFollowsInterval:true,downwardWick:{enabled:false,hours:12,atrMultiple:2},selection,auto:{mode:'auto',hours:1}};
+ const key=getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY;
+ writePersistedStateRaw(key,JSON.stringify({...profile,roleJoin:'and'}));
+ const {start}=hook();
+ await flush();
+ const groups=[{name:'a',members:[0],mode:'or'},{name:'b',members:[1],mode:'or'}];
+ expect((start.mock.calls[0][0] as FishScanSettings).combination).toEqual({roleJoin:'and',roles:groups});
+ act(()=>{writePersistedStateRaw(key,JSON.stringify(profile));notifyPersistedStateHydrated(key);});
+ await flush(HOUR);
+ expect((start.mock.calls[1][0] as FishScanSettings).combination).toEqual({roles:groups});
+});
+
 it('reads the latest saved wick and turnover settings on the next automatic scan', async () => {
  const {start}=hook();
  await flush();

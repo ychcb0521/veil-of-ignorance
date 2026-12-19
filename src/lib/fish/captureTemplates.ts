@@ -32,6 +32,7 @@ export interface FishCaptureTemplateSettings {
   intersection?: 'simultaneous-v1';
   /** 嗅探角色（sniff-roles-v1），见 sniffRoles.ts；没有＝整篮按 combination。 */
   roles?: FishSniffRole[];
+  roleJoin?: 'and';
   roleFingerprint?: string;
   selection: FishScanSelection;
   lookback: FishLookbackPreference;
@@ -43,10 +44,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.roleJoin !== undefined) return 13;
   if (Array.isArray(settings.roles) && settings.roles.some(r=>r?.combination==='ordered')) return 12;
   if (settings.roles !== undefined || settings.roleFingerprint !== undefined) return 11;
   if (settings.razors?.version==='capture-razors-v2') return 10;
@@ -72,7 +74,8 @@ export function readFishCaptureTemplates(owner: string): FishCaptureTemplate[] {
 const flowFingerprint = (flow:CaptureFlowSettings) => shortFishHash(stableEntryJson([FLOW_VERSION,flow]));
 
 const roleFingerprint = (s:FishCaptureTemplateSettings) => shortFishHash(stableEntryJson([
-  ...(captureTemplateVersion(s)===12
+  ...(s.roleJoin==='and' ? ['roles-and-v1'] : []),
+  ...(captureTemplateVersion(s)>=12
     ? ['ordered-v1', s.roles, s.cards.map(c=>[c.id,c.role,c.enabled,c.featureId,c.pref,c.frozen])]
     : ['sniff-roles-v1', s.roles, s.cards.map(c=>[c.id,c.role,c.enabled])]),
   s.combination, s.intersection ?? null,
@@ -104,13 +107,14 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
   } else if (settings.flowFingerprint !== undefined) throw Error('首仓过滤参数缺失');
   if (settings.exclusions !== undefined) validateCaptureExclusions(settings.exclusions);
   const roles = normalizeSniffRoles(settings.roles);
+  if (settings.roleJoin !== undefined && (settings.roleJoin !== 'and' || !roles)) throw Error('角色之间的合并方式无效');
   if (settings.roles !== undefined || settings.roleFingerprint !== undefined) {
     if (!roles || roles.some(r=>r.razorId && !settings.razors?.plans.some(p=>p.id===r.razorId)) ||
         cards.some(c=>!roles.some(r=>r.id===c.role)) || roleFingerprint(settings)!==settings.roleFingerprint)
       throw Error('嗅探角色设置或指纹不匹配');
   }
   const built = buildFishScanSettings({
-    razors:settings.razors, cards, defs: [], combination, roles, selection, time: '',
+    razors:settings.razors, cards, defs: [], combination, roles, roleJoin:settings.roleJoin, selection, time: '',
     lookbackHours: resolveFishCaptureLookback(lookback, schedule),
     downwardWick: wick, turnoverFloors: turnover.enabled ? turnover.floors : [],
   });

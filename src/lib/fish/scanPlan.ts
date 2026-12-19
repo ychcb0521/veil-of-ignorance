@@ -57,7 +57,7 @@ export function availableCapturePlans(pool:FishProgram[], selected:FishProgram[]
 }
 
 /** 一次捕捞的完整设置；拼不出来时返回原因（与「开始捕捞」按钮的报错相同）。time 留空 = 现在。 */
-export function buildFishScanSettings(o: { razors?:RazorBook; flow?: CaptureFlowSettings; cards: readonly FishCard[]; defs: readonly DeepDigFeatureDef[]; combination: 'and' | 'or' | 'all'; /** 嗅探角色：给了就按角色组合（combination 只在没有角色时使用）。 */ roles?: readonly FishSniffRole[]; selection: FishScanSelection; time: string; lookbackHours?:number|null; turnoverFloors?: readonly FishTurnoverFloor[]; downwardWick?: FishDownwardWick }): { settings: FishScanSettings; error?: undefined } | { settings?: undefined; error: string } {
+export function buildFishScanSettings(o: { razors?:RazorBook; flow?: CaptureFlowSettings; cards: readonly FishCard[]; defs: readonly DeepDigFeatureDef[]; combination: 'and' | 'or' | 'all'; /** 嗅探角色：给了就按角色组合（combination 只在没有角色时使用）。 */ roles?: readonly FishSniffRole[]; roleJoin?: 'and'; selection: FishScanSelection; time: string; lookbackHours?:number|null; turnoverFloors?: readonly FishTurnoverFloor[]; downwardWick?: FishDownwardWick }): { settings: FishScanSettings; error?: undefined } | { settings?: undefined; error: string } {
   try {
     const lookbackHours=o.lookbackHours===null?undefined:o.lookbackHours??readFishLookback();
     const turnoverFloors = o.turnoverFloors ?? FISH_TURNOVER_FLOORS;
@@ -73,6 +73,6 @@ export function buildFishScanSettings(o: { razors?:RazorBook; flow?: CaptureFlow
       throw Error('B8 自带三路并集，请单独使用币安 5 分钟 SIGNAL > 0.5');
     if (!pool.length) throw new Error('没有有效算法');
     const usable=availableCapturePlans(pool,plans,lookbackHours,turnoverFloors);
-    return { settings: { ...parsed, ...captureFlowFields(o.flow), lookbackHours, feature: usable[0].def, algorithm: usable[0].settings, algorithms: usable.map(p => ({ feature: p.def, algorithm: p.settings })), retainMembers: true, displayAlgorithmKeys: plans.map(fishSelectionKey), combination: o.roles?.length ? sniffRoleCombination(o.cards, o.roles) : o.combination, exchanges: [...o.selection.exchanges], includeDuplicates: o.selection.includeDuplicates, includeUsStocks: o.selection.includeUsStocks ?? false, downwardWick: o.downwardWick ?? readFishDownwardWick(), turnoverFloors } };
+    return { settings: { ...parsed, ...captureFlowFields(o.flow), lookbackHours, feature: usable[0].def, algorithm: usable[0].settings, algorithms: usable.map(p => ({ feature: p.def, algorithm: p.settings })), retainMembers: true, displayAlgorithmKeys: plans.map(fishSelectionKey), combination: o.roles?.length ? sniffRoleCombination(o.cards, o.roles, o.roleJoin) : o.combination, exchanges: [...o.selection.exchanges], includeDuplicates: o.selection.includeDuplicates, includeUsStocks: o.selection.includeUsStocks ?? false, downwardWick: o.downwardWick ?? readFishDownwardWick(), turnoverFloors } };
   } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
 }

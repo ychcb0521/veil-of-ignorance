@@ -42,6 +42,7 @@ export interface FishAccountSettings {
   /** 'simultaneous-v1' = 同时满足（只在 combination 为 and 时有效）。旧页面不认识这个字段，照旧按交集。 */
   intersection?: 'simultaneous-v1';
   /** 嗅探角色（sniff-roles-v1）；没有＝全部卡属于嗅探 1 号，合并方式按 combination / intersection。旧页面不读。 */
+  roleJoin?: 'and';
   roles?: import('./sniffRoles').FishSniffRole[];
   lookbackHours: number;
   lookbackFollowsInterval?: boolean;
@@ -86,7 +87,7 @@ function parseFishAccountSettings(raw: string | null): FishAccountSettings | nul
 }
 
 // Only a submitted form is kept in the tab. Automatic scans still read the account configuration.
-export function readSubmittedFishAlgorithms(prefix: string): Pick<FishAccountSettings,'cards'|'combination'|'intersection'|'roles'> | null {
+export function readSubmittedFishAlgorithms(prefix: string): Pick<FishAccountSettings,'cards'|'combination'|'intersection'|'roles'|'roleJoin'> | null {
   try { return parseFishAccountSettings(sessionStorage.getItem(prefix + FISH_ACCOUNT_SETTINGS_KEY)); }
   catch { return null; }
 }

@@ -22,7 +22,7 @@ import {useFishDeviceRole} from '@/lib/fish/deviceRoles';
 import { useFishFeatures } from '@/hooks/useFishFeatures';
 import {type FishProgram} from '@/lib/fish/algorithm';
 import {fishTightenable,sameFamily} from '@/lib/fish/refilter';
-import {FISH_DEFAULT_ALGORITHMS,fishCardsKey as cardsKey,readFishCards as readCards,fishDefaultCards as defaultCards,readFishCaptureCombination,readFishSniffRoles,fishSniffRolesKey} from '@/lib/fish/cards';
+import {FISH_DEFAULT_ALGORITHMS,fishCardsKey as cardsKey,readFishCards as readCards,fishDefaultCards as defaultCards,readFishCaptureCombination,readFishSniffRoles,readFishRoleJoin,fishSniffRolesKey} from '@/lib/fish/cards';
 import { FishSniffRoleHeader, FishCardRoleSelect, FishOrderControls } from '@/components/FishSniffRoleHeader';
 import { withSniffRoles, sniffRoleCombination, legacyRoleCombination, newSniffRole, sniffRoleOf, joinRuleTexts, FISH_MAX_SNIFF_ROLES, type FishSniffRole } from '@/lib/fish/sniffRoles';
 import { isFishRoleSet, fishCombinationName, type FishCombination, type FishRoleMode } from '@/lib/fish/intersection';
@@ -35,7 +35,7 @@ import type {FishNotify} from '@/hooks/useFishNotify';
 import {FishNotifySettings} from './FishNotifySettings';
 import {readFishPreference,saveFishPreference,withFishDefaultThreshold,type FishPreference} from '@/lib/fish/preferences';
 import { fishRuleText } from '@/lib/fishRule';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AUDITED_EXCHANGES, EXCHANGE_NAMES, type FishExchange } from '@/lib/fish/exchanges';
 import { Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
 import { fishInfoTrigger, fishSectionHeading, fishSubHeading } from './FishSection';
@@ -188,8 +188,14 @@ export function FishPanel(p: FishPanelProps) {
   const [pendingAlgorithmOwner, setPendingAlgorithmOwner] = useState<string>(()=>initialSubmission ? owner : undefined);
   const loadCards=()=>{const cards=p.defaultAlgorithms?defaultCards(p.defaultAlgorithms,defs.map(d=>d.id)):[];return cards.length?cards:readCards();};
   const [initialCards]=useState(()=>initialSubmission?.cards ?? loadCards());
-  // 【用户要求】2026-12-18 嗅探角色（sniff-roles-v1）：卡分成嗅探 1 号、2 号……，每个角色自选合并方式与剃刀，角色之间取并集。
+  // 【用户要求】2026-12-18 嗅探角色（sniff-roles-v1）：卡分成嗅探 1 号、2 号……，每个角色自选合并方式与剃刀，角色之间默认并集。
   const [initialRoles]=useState(()=>withSniffRoles(initialCards,initialSubmission?initialSubmission.roles:readFishSniffRoles(),storedCombination(initialSubmission) ?? readFishCaptureCombination()));
+  const joinGroup = useId();
+  const [roleJoin,setJoinState]=useState<'and'|'or'>(()=>initialSubmission ? initialSubmission.roleJoin ?? 'or' : readFishRoleJoin());
+  const setRoleJoin=(join:'and'|'or')=>{
+    setJoinState(join);
+    try { writePersistedStateRaw(fishSniffRolesKey()+'.join',join); } catch { /* 本机草稿不可写 */ }
+  };
   const [roles,setRolesState]=useState<FishSniffRole[]>(initialRoles.roles);
   const setRoles=(next:FishSniffRole[])=>{setRolesState(next);try{writePersistedStateRaw(fishSniffRolesKey(),JSON.stringify(next));}catch{/* 记不住只是下次要再设 */}};
   const [firstRole,setFirstRole]=useState<string|undefined>(()=>initialRoles.cards[0]?.role);
@@ -200,8 +206,8 @@ export function FishPanel(p: FishPanelProps) {
   const firstCard: FishCard = useMemo(() => ({ id: 'first', featureId: selected, enabled: firstEnabled, pref, frozen: firstFrozen, ...(firstRole?{role:firstRole}:{}) }),
     [selected, firstEnabled, pref, firstFrozen, firstRole]);
   const currentCards = useMemo(() => [firstCard, ...extraCards], [firstCard, extraCards]);
-  // 捕捞用的合并方式：单角色＝该角色的合并方式（交集 / 先后补齐 / 并集），多个角色＝角色组（角色之间取并集，同一个币只算 1 条）
-  const combinationSig = JSON.stringify(sniffRoleCombination(currentCards, roles));
+  // 捕捞用的合并方式：单角色＝该角色的合并方式（交集 / 先后补齐 / 并集），多个角色＝角色组（同一个币只算 1 条）
+  const combinationSig = JSON.stringify(sniffRoleCombination(currentCards, roles, roleJoin));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const combination = useMemo<FishCombination>(() => JSON.parse(combinationSig), [combinationSig]);
   const replaceCards = ([first, ...rest]: FishCard[]) => {
@@ -227,7 +233,7 @@ export function FishPanel(p: FishPanelProps) {
   const suggestionRun=useRef<{mode:'auto'|'manual';key:string;done:Promise<void>;target?:string}|null>(null);
   const autoTried=useRef(new Set<string>());
   // Saving the coverage alone must preserve edits in the algorithm cards and other controls.
-  const accountAlgorithmKey=useMemo(()=>stableEntryJson([savedAccountSettings?.cards,storedCombination(savedAccountSettings),savedAccountSettings?.roles]),[savedAccountSettings]);
+  const accountAlgorithmKey=useMemo(()=>stableEntryJson([savedAccountSettings?.cards,storedCombination(savedAccountSettings),savedAccountSettings?.roles,savedAccountSettings?.roleJoin]),[savedAccountSettings]);
   const accountSelectionKey=JSON.stringify(savedAccountSettings?.selection);
   useEffect(()=>()=>{suggestionController.current?.abort();suggestionController.current=null;},[owner]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -235,6 +241,7 @@ export function FishPanel(p: FishPanelProps) {
     cardsOwner.current=owner;
     const pending = readSubmittedFishAlgorithms(owner);
     setPendingAlgorithmOwner(pending ? owner : undefined);
+    setRoleJoin(pending ? pending.roleJoin ?? 'or' : readFishRoleJoin());
     replaceAlgorithms(pending?.cards ?? loadCards(), pending ? pending.roles : readFishSniffRoles(), storedCombination(pending) ?? readFishCaptureCombination());
     setSuggestion(latestFishSuggestion(selected));setSuggestionProgress(null);
   },[owner,accountAlgorithmKey]);
@@ -334,7 +341,7 @@ export function FishPanel(p: FishPanelProps) {
     return()=>clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[userId,pendingAlgorithmOwner,owner,savingParameters,autoRetry]);
-  const parameterDraft=():FishAccountSettings=>({version:1,...captureFlowFields(flowDraft),...((fields.razors||savedRazors)?{razors:fields.razors?parseRazors(fields.razors):savedRazors}:{}),cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),...combinationFields(legacyRoleCombination(currentCards,roles)),roles,lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
+  const parameterDraft=():FishAccountSettings=>({version:1,...captureFlowFields(flowDraft),...((fields.razors||savedRazors)?{razors:fields.razors?parseRazors(fields.razors):savedRazors}:{}),cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),...combinationFields(legacyRoleCombination(currentCards,roles)),roles,...(roleJoin==='and'?{roleJoin}:{}),lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
   const saveParameters = async () => {
     setSavingParameters(true);
     setSaveError('');
@@ -489,7 +496,7 @@ export function FishPanel(p: FishPanelProps) {
   const saveSchedule = (mode: NonNullable<FishPanelProps['auto']>['mode'], hours: number) => {
     setError(auto?.setSchedule({ mode, hours }) ? '' : '捕捞频率未写入浏览器，请保留页面并重试');
   };
-  const editRole=(next:FishSniffRole)=>{const list=roles.map(r=>r.id===next.id?next:r);setRoles(list);if(scanning)p.onLiveCombination?.(sniffRoleCombination(currentCards,list));};
+  const editRole=(next:FishSniffRole)=>{const list=roles.map(r=>r.id===next.id?next:r);setRoles(list);if(scanning)p.onLiveCombination?.(sniffRoleCombination(currentCards,list,roleJoin));};
   const orderControls = (card: FishCard) => {
     const role = roles.find(r=>r.id===sniffRoleOf(card,roles));
     if(!card.enabled || role?.combination!=='ordered')return null;
@@ -518,7 +525,7 @@ export function FishPanel(p: FishPanelProps) {
   const captureTemplate = () => {
     const draft = parameterDraft();
     return freezeFishCaptureTemplate({
-      ...captureFlowFields(draft.flow), ...(draft.razors?{razors:draft.razors}:{}), cards: draft.cards, ...combinationFields(legacyRoleCombination(draft.cards,roles)), roles: draft.roles, selection: p.selection,
+      ...captureFlowFields(draft.flow), ...(draft.razors?{razors:draft.razors}:{}), cards: draft.cards, ...combinationFields(legacyRoleCombination(draft.cards,roles)), roles: draft.roles, ...(draft.roleJoin?{roleJoin:draft.roleJoin}:{}), selection: p.selection,
       lookback: { hours: draft.lookbackHours, followsInterval: draft.lookbackFollowsInterval },
       ...(auto && { schedule: { mode: auto.mode, hours: auto.hours } }),
       exclusions: exclusionRows ? parseIndicatorVetoRows(exclusionRows) : readCaptureExclusions(owner),
@@ -537,6 +544,7 @@ export function FishPanel(p: FishPanelProps) {
       const saveProfile = prepareAccountSave(profile);
       const writes = [saveCaptureExclusions(userId, exclusions), saveDownwardWick(wick), saveTurnover(turnover), saveProfile()];
       const scheduleSaved = !schedule || !auto || auto.setSchedule(schedule);
+      setRoleJoin(profile.roleJoin ?? 'or');
       replaceAlgorithms(profile.cards, profile.roles, storedCombination(profile)!);
       setLookbackDraft(null);
       setIntervalDraft(null);
@@ -559,7 +567,7 @@ export function FishPanel(p: FishPanelProps) {
     const { cards, selection, lookback, schedule, wick, turnover } = structuredClone(settings);
     const combination = storedCombination(settings)!;
     const profile: FishAccountSettings = {
-      version: 1, ...((settings.razors||savedRazors)?{razors:loadRazorBook(savedRazors,settings.razors)}:{}), ...captureFlowFields(structuredClone(settings.flow)), cards, ...combinationFields(combination), ...(settings.roles?{roles:structuredClone(settings.roles)}:{}), selection, lookbackHours: lookback.hours, lookbackFollowsInterval: lookback.followsInterval,
+      version: 1, ...((settings.razors||savedRazors)?{razors:loadRazorBook(savedRazors,settings.razors)}:{}), ...captureFlowFields(structuredClone(settings.flow)), cards, ...combinationFields(combination), ...(settings.roleJoin?{roleJoin:settings.roleJoin}:{}), ...(settings.roles?{roles:structuredClone(settings.roles)}:{}), selection, lookbackHours: lookback.hours, lookbackFollowsInterval: lookback.followsInterval,
       downwardWick: readLegacyFishDownwardWick(owner),
       auto: schedule ? fishAutoAccountSchedule(schedule, savedAccountSettings?.auto) : savedAccountSettings?.auto,
       captureScheduleRevision: schedule ? crypto.randomUUID() : savedAccountSettings?.captureScheduleRevision,
@@ -668,9 +676,19 @@ export function FishPanel(p: FishPanelProps) {
       <div id="fish-capture-compass" hidden={channel !== 'compass'}>
         <section className="fish-capture-settings__surface space-y-2" data-testid="fish-algorithm-section">
         <div className="flex min-w-0 items-center gap-2"><button type="button" aria-expanded={open.algorithms} aria-controls="fish-algorithms-content" onClick={()=>setOpen({algorithms:!open.algorithms})} className={fishSubHeading}><ListChecks aria-hidden className="h-3 w-3 text-muted-foreground"/><span>算法</span><ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open.algorithms?'rotate-180':''}`}/></button>
-        {!open.algorithms&&<span className="min-w-0 truncate text-[10.5px] text-muted-foreground" title={ruleText}>{enabledCardNumbers.length} 个启用{enabledCardNumbers.length>1?` · ${isFishRoleSet(combination)?`${combination.roles.length} 个嗅探角色`:fishCombinationName(combination)}`:''}</span>}</div>
+        {!open.algorithms&&<span className="min-w-0 truncate text-[10.5px] text-muted-foreground" title={ruleText}>{enabledCardNumbers.length} 个启用{enabledCardNumbers.length>1?` · ${isFishRoleSet(combination)?`${combination.roles.length} 个嗅探角色 · ${combination.roleJoin==='and'?'交集':'并集'}`:fishCombinationName(combination)}`:''}</span>}</div>
         <div id="fish-algorithms-content" hidden={!open.algorithms} className="space-y-1.5">
         <div className="min-w-0 overflow-hidden rounded-lg border border-border/60" data-testid="fish-algorithms">
+        {roles.length>1 && <div role="radiogroup" aria-label="角色之间" className="flex flex-wrap items-center gap-3 border-b border-border/50 px-3 py-1.5 text-[11px]">
+          <span className="font-medium">角色之间</span>
+          {(['and','or'] as const).map(join=><label key={join} className="inline-flex cursor-pointer items-center gap-1.5">
+            <input type="radio" name={joinGroup} value={join} checked={roleJoin===join}
+              disabled={running&&!(scanning&&p.onLiveCombination)} className="m-0 h-3 w-3 accent-primary"
+              onChange={()=>{setRoleJoin(join);if(scanning)p.onLiveCombination?.(sniffRoleCombination(currentCards,roles,join));}}/>
+            {join==='and'?'交集':'并集'}
+          </label>)}
+          <span className="text-muted-foreground">{roleJoin==='and'?'全部命中，取最晚时间':'任一命中，取最早时间'} · 仅计已启用算法的角色</span>
+        </div>}
         <div className="divide-y divide-border/50">
         {(()=>{const nodes=[
         <FishAlgorithmCard key="primary-card" order={orderControls(firstCard)} binding={<FishCardRoleSelect card={firstCard} roles={roles} locked={running} onMove={setFirstRole}/>} card={firstCard} defs={defs} index={1} locked={running} canDelete={extraCards.length>0} onRecalculate={()=>void calculateSuggestion('manual')} recalculateDisabled={running||!p.onSuggest||!suggestionCompiled||!!suggestionCompiled.unavailable} recalculating={suggestionProgress?.status==='running'&&suggestionRun.current?.target==='first'} footer={<>
@@ -691,8 +709,8 @@ export function FishPanel(p: FishPanelProps) {
         <InactiveRazorBindings cards={currentCards} editor={razorEditor}/>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 bg-muted/20 px-2 py-1.5">
         <button type="button" aria-label="+ 算法" title={addBlocked ?? (roles.length>1 ? `在${roles[roles.length-1].name}末尾增加算法` : `添加一个算法（最多 ${FISH_MAX_ALGORITHMS} 个）`)} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={!!addBlocked} onClick={()=>addAlgorithm(roles[roles.length-1].id)}><Plus aria-hidden className="h-3 w-3"/>算法</button>
-        <button type="button" aria-label="+ 嗅探角色" title={`新建一个嗅探角色（最多 ${FISH_MAX_SNIFF_ROLES} 个）；角色之间取并集，同一个币只算 1 条，信号时间取最早满足的角色`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={running||roles.length>=FISH_MAX_SNIFF_ROLES} onClick={()=>setRoles([...roles,newSniffRole(roles)])}><Plus aria-hidden className="h-3 w-3"/>嗅探角色</button>
-        <Popover><PopoverTrigger asChild><button type="button" aria-label="组合说明" title="组合说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-[11px] leading-relaxed" aria-label="组合说明"><p className="font-medium">{isFishRoleSet(combination)?'嗅探角色：各角色按自己的合并方式判定，角色之间取并集；同一个币只算 1 条，信号时间取最早满足的角色，192 小时连续性跨角色共用':combination==='or'?'并集：任一算法命中即留下':combination==='all'?'先后补齐：各算法此刻都满足，且补齐在回看内新成立就留下；信号时间取最后补齐的那一刻':'交集：每个算法都命中才留下'}</p>{isFishRoleSet(combination)&&combination.roles.some(r=>r.mode==='ordered')&&<p>按指定顺序先后补齐时，从上到下触发，允许同一根 K 线补齐。任一步失效，从这一步起重新触发。信号时间取最后一步。</p>}<p className="break-words text-muted-foreground" data-testid="fish-rule">{ruleText}</p></PopoverContent></Popover>
+        <button type="button" aria-label="+ 嗅探角色" title={`新建一个嗅探角色（最多 ${FISH_MAX_SNIFF_ROLES} 个）；默认并集，可切换交集`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={running||roles.length>=FISH_MAX_SNIFF_ROLES} onClick={()=>setRoles([...roles,newSniffRole(roles)])}><Plus aria-hidden className="h-3 w-3"/>嗅探角色</button>
+        <Popover><PopoverTrigger asChild><button type="button" aria-label="组合说明" title="组合说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-[11px] leading-relaxed" aria-label="组合说明"><p className="font-medium">{isFishRoleSet(combination)?(combination.roleJoin==='and'?'角色交集：启用了算法的角色都命中才留下，信号时间取最后一个角色成立的时刻。':'角色并集：任一角色命中即留下，取最早命中时间。')+'同一个币只算 1 条，192 小时连续性跨角色共用':combination==='or'?'并集：任一算法命中即留下':combination==='all'?'先后补齐：各算法此刻都满足，且补齐在回看内新成立就留下；信号时间取最后补齐的那一刻':'交集：每个算法都命中才留下'}</p>{isFishRoleSet(combination)&&combination.roles.some(r=>r.mode==='ordered')&&<p>按指定顺序先后补齐时，从上到下触发，允许同一根 K 线补齐。任一步失效，从这一步起重新触发。信号时间取最后一步。</p>}<p className="break-words text-muted-foreground" data-testid="fish-rule">{ruleText}</p></PopoverContent></Popover>
         </div>
         </div>
         {staleRound&&!running&&<p className="text-[10.5px] text-muted-foreground" data-testid="fish-stale-round">{staleText}</p>}

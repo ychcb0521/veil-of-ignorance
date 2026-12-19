@@ -14,6 +14,15 @@ const set=(windowHours?:number):FishRoleSet=>({roles:[{name:'嗅探 1 号',mode:
 const run=(rows:FishMemberResult[],mode=set(6))=>{const lim=(r:FishMemberResult)=>limitFishLookback(r,anchor,lookback);
   return lim(combineFishResults(rows.map(lim),plans,mode,lim));};
 
+it('角色交集要求每个角色成立，按最晚角色定时，保留内部并集，组合键独立',()=>{
+ const mode:FishRoleSet={...set(6),roleJoin:'and'};
+ const one=[hit(now-3*H,0),hit(now-H,1),hit(now,2)];
+ expect(run([...one,below,below],mode).signal).toBeUndefined();
+ expect(run([...one,hit(now-60_000,3),below],mode).signal).toMatchObject({timeMs:now,fish:{roleJoin:'and',intersectionStart:now,lastRole:'嗅探 1 号',hitAlgorithms:[1,2,3,4]}});
+ expect(run([...one,hit(now-H,3),below],mode).signal).toBeUndefined();
+ expect(combineFishResults([...one,undefined,undefined],plans,mode).signal).toBeUndefined();
+ expect(fishCombinationKey(plans,mode)).not.toBe(fishCombinationKey(plans,set(6)));
+});
 it('两个角色抓到同一个币只出 1 条，时间取最早满足的角色；记录按并集形状并标明角色',()=>{
   // 角色 1：三卡先后补齐，最后一张在 now 补齐；角色 2：bss 在 now-1 分钟新上穿
   const r=run([hit(now-3*H,0),hit(now-H,1),hit(now,2),hit(now-60_000,3),below]);

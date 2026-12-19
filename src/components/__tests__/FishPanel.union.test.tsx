@@ -17,6 +17,9 @@ it('每个嗅探角色独立四选一，重复点击不能取消，重开保留�
  click('+ 嗅探角色');
  click('为嗅探 2 号增加算法');
  click('为嗅探 2 号增加算法');
+ const outer=()=>within(screen.getByRole('radiogroup',{name:'角色之间'}));
+ expect(outer().getByRole('radio',{name:'并集'})).toBeChecked();
+ fireEvent.click(outer().getByRole('radio',{name:'交集'}));
  const group=(id:number)=>within(screen.getByRole('radiogroup',{name:`嗅探 ${id} 号 合并方式`}));
  const options=(id:number)=>group(id).getAllByRole('radio') as HTMLInputElement[];
  const current=(id:number)=>options(id).filter(o=>o.checked).map(o=>o.value);
@@ -32,6 +35,7 @@ it('每个嗅探角色独立四选一，重复点击不能取消，重开保留�
    expect(current(2)).toEqual(['or']);
  }
  cleanup();render(panel());
+ expect(outer().getByRole('radio',{name:'交集'})).toBeChecked();
  expect(current(1)).toEqual(['ordered']);
  expect(current(2)).toEqual(['or']);
 });

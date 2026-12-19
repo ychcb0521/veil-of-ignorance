@@ -69,6 +69,12 @@ it('指定顺序单独冻结为 v12，保存剃刀和三张带方向 ADX，篡�
   wick:{enabled:false,hours:12,atrMultiple:5},turnover:{enabled:false,floors:[{hours:1,min:600000},{hours:12,min:4000000},{hours:24,min:7000000}]},
   lookback:{hours:120/3600,followsInterval:false}},[DIRECTIONAL_ADX_DEF]);
  expect(captureTemplateVersion(saved)).toBe(12);
+ const both=freezeFishCaptureTemplate({...saved,roleFingerprint:undefined,roleJoin:'and',
+   roles:[...saved.roles!,{id:'s',name:'第二组',combination:'or'}],
+   cards:saved.cards.map((c,i)=>i===2?{...c,role:'s'}:c)},[]);
+ expect(captureTemplateVersion(both)).toBe(13);
+ expect(buildFishScanSettings({...both,defs:[],time:''}).settings?.combination).toMatchObject({roleJoin:'and'});
+ expect(()=>validateFishCaptureTemplate({...both,roleJoin:undefined})).toThrow(/指纹/);
  const copy=JSON.parse(JSON.stringify(saved));
  validateFishCaptureTemplate(copy);
  const built=buildFishScanSettings({...copy,defs:[],time:''});

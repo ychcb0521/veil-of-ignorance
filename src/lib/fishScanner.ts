@@ -704,7 +704,7 @@ export class FishScanner {
         const f=result.signal?.fish;
         return {outcome:result.outcome as FishDiagnosis['outcome'],lines:[...rows.flatMap((r,i)=>r.lines.map(line=>`算法 ${i+1}：${line}`)),
           ...mode.roles.map((role,k)=>{const got=f?.roles?.[k];return `${role.name}（${fishRoleModeName(role.mode)} · 算法 ${role.members.map(i=>i+1).join(role.mode==='ordered'?' → ':'、')}）：${got?.startMs!=null?'成立于 '+formatUTC8(got.startMs):'未成立'}`;}),
-          f?`嗅探角色命中 · 起点 ${formatUTC8(result.signal!.timeMs)}（最早满足：${f.firstRole}）`:`嗅探角色：没有一个角色成立（${result.outcome}）`]};
+          f?`嗅探角色命中 · 起点 ${formatUTC8(result.signal!.timeMs)}（${f.roleJoin==='and'?`最后满足：${f.lastRole}`:`最早满足：${f.firstRole}`}）`:`嗅探角色：${mode.roleJoin==='and'?'未全部成立':'没有一个角色成立'}（${result.outcome}）`]};
       }
       if(mode==='or'){
         const hit=result.signal?.fish?.hitAlgorithms??[];

@@ -35,6 +35,10 @@ export const readFishCaptureCombination = (): 'and' | 'or' | 'all' => {
 
 /** 嗅探角色：账号设置优先，其次本机（未保存时的草稿）。没有＝undefined（按单角色迁移）。 */
 export const fishSniffRolesKey = () => `${getUserPrefix()}fish-sniff-roles.v1`;
+export const readFishRoleJoin = (): 'and'|'or' => {
+  const account=readFishAccountSettings();
+  return (account ? account.roleJoin : readPersistedStateRaw(fishSniffRolesKey()+'.join'))==='and' ? 'and' : 'or';
+};
 export const readFishSniffRoles = (): FishSniffRole[] | undefined => {
   const account = readFishAccountSettings();
   if (account) return normalizeSniffRoles(account.roles);

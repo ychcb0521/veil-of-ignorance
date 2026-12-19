@@ -18,27 +18,27 @@ export interface FishMemberResult { b8PoolClose?: number; exclusion?: string; ou
 /** 多重算法怎么合：and = 交集（各卡在回看内各自新上穿），or = 并集（满足任一即留下），all = 同时满足（各卡此刻都满足，组合条件在回看内新成立）。 */
 export type FishRoleMode = 'and' | 'or' | 'all';
 /**
- * 嗅探角色（sniff-roles-v1）：勾选的卡分成若干角色，每个角色按自己的合并方式单独判定，角色之间取并集。
+ * 嗅探角色（sniff-roles-v1）：勾选的卡分成若干角色，每个角色按自己的合并方式单独判定，角色之间默认并集，可选交集。
  * 【用户要求】2026-12-18「给捕捞那里的趋势嗅探分角色：嗅探1号、嗅探2号……每一个嗅探角色内部可以用并集、交集、先后全部满足」；
  * 「同一个币被两个角色同时抓到，算1条」；「哪个角色内部先满足，信号时间取最早满足的那个角色的时刻」。
  * members = 该角色的卡在本次勾选卡里的序号（从 0 起）。只有一个角色有勾选卡时不用这个结构，直接用该角色的合并方式（与 1196 完全一致）。
  */
 export type FishSniffMode = FishRoleMode | 'ordered';
 export interface FishRoleSpec { name: string; mode: FishSniffMode; members: number[]; /** 先后补齐的补齐间隔上限（小时）：相邻两张卡补齐的时刻相隔超过它，这个角色的记录清零。缺省 = 不限（simultaneous-v1）。 */ windowHours?: number }
-export interface FishRoleSet { roles: FishRoleSpec[] }
+export interface FishRoleSet { roleJoin?: 'and'; roles: FishRoleSpec[] }
 export type FishCombination = FishRoleMode | FishRoleSet;
 export const FISH_SNIFF_ROLES_VERSION = 'sniff-roles-v1';
 export const isFishRoleSet = (m: unknown): m is FishRoleSet => !!m && typeof m === 'object' && Array.isArray((m as FishRoleSet).roles);
-/** 交集、先后补齐要每个算法都有结论才下判断；并集与嗅探角色（角色之间取并集）缺的算法按没命中算。 */
+/** 交集、先后补齐要每个算法都有结论才下判断；并集与嗅探角色（角色内可能是并集）缺的算法按没命中算。 */
 export const fishNeedsAllMembers = (m: FishCombination) => m === 'and' || m === 'all';
 export const sameFishCombination = (a: FishCombination, b: FishCombination) => a === b || JSON.stringify(a) === JSON.stringify(b);
 export const fishRoleModeName = (m: FishSniffMode) => m === 'ordered' ? '按指定顺序先后补齐' : m === 'or' ? '并集' : m === 'all' ? '先后补齐' : '交集';
-export const fishCombinationName = (m: FishCombination) => isFishRoleSet(m) ? '嗅探角色' : fishRoleModeName(m);
+export const fishCombinationName = (m: FishCombination) => isFishRoleSet(m) ? (m.roleJoin==='and'?'角色交集':'嗅探角色') : fishRoleModeName(m);
 /** 同时满足的口径版本；账号设置里记作 combination:'and' + intersection（旧页面读到仍按交集，不会读坏）。 */
 export const FISH_SIMULTANEOUS_VERSION = 'simultaneous-v1';
 /** 组合键：交集沿用原来的「键 & 键」；并集写成「any(键 & 键)」，两种口径的记录各自去重、互不覆盖。与卡片顺序无关。 */
 type FishKeyPlan = Pick<FishProgram,'algorithmKey'> & Partial<Pick<FishProgram,'def'>>;
-export const fishCombinationKey=(plans: readonly FishKeyPlan[],mode:FishCombination='and'):string=>{if(isFishRoleSet(mode))return `roles(${mode.roles.map(r=>roleKey(r,plans)).sort().join('|')})`;const keys=plans.map(p=>p.algorithmKey).sort().join('&');return mode==='or'?`any(${keys})`:mode==='all'?`all(${keys})`:keys;};
+export const fishCombinationKey=(plans: readonly FishKeyPlan[],mode:FishCombination='and'):string=>{if(isFishRoleSet(mode))return `${mode.roleJoin==='and'?'roles-and-v1':'roles'}(${mode.roles.map(r=>roleKey(r,plans)).sort().join('|')})`;const keys=plans.map(p=>p.algorithmKey).sort().join('&');return mode==='or'?`any(${keys})`:mode==='all'?`all(${keys})`:keys;};
 const identityOf=(s:TradeSignal)=>s.market==='us_stock'?`us-${s.exchange??'binance'}-${s.underlying??s.symbol}`:`${s.exchange&&s.exchange!=='binance'?s.exchange+'-':''}${s.symbol}`;
 /**
  * 并集：各算法独立判定，只要有一个算法命中（与单独扫描它时一样：截止满足、起点已知）就留下。
@@ -68,9 +68,9 @@ export function unionFishResults(rows: readonly (FishMemberResult|undefined)[], 
 }
 export const combineFishResults=(rows: readonly (FishMemberResult|undefined)[],plans: readonly FishProgram[],mode:FishCombination,limit?:(r:FishMemberResult)=>FishMemberResult):FishMemberResult=>isFishRoleSet(mode)?roleFishResults(rows,plans,mode,limit):mode==='or'?unionFishResults(rows,plans):mode==='all'?simultaneousFishResults(rows.map(r=>r??{outcome:'missing'}),plans):intersectFishResults(rows.map(r=>r??{outcome:'missing'}),plans);
 /**
- * 嗅探角色：各角色按自己的合并方式判定（limit = 外层回看限界，逐角色套用），再跨角色取并集。
- * 同一个币只出 1 条；信号时间 = 命中角色里最早满足的那个角色的时刻。记录按并集的形状写（hitAlgorithms = 命中角色里实际命中的卡），
- * 下游按并集读取的地方（质检、导出、通知）不用改；另记 roles（各角色名称、合并方式、成员、命中时刻）与 firstRole。
+ * 嗅探角色：各角色按自己的合并方式判定（limit = 外层回看限界，逐角色套用），再跨角色合并。
+ * 同一个币只出 1 条；并集取最早，交集取最晚。记录按并集的形状写（hitAlgorithms = 命中角色里实际命中的卡），
+ * 下游按并集读取的地方（质检、导出、通知）不用改；另记 roles（各角色名称、合并方式、成员、命中时刻）与 firstRole 或 lastRole。
  */
 const roleKey=(r:FishRoleSpec,plans: readonly FishKeyPlan[])=>{
   if(r.mode==='ordered')return 'ordered-v1:'+JSON.stringify([r.windowHours??null,r.members.map(i=>{
@@ -87,14 +87,20 @@ export function roleFishResults(rows: readonly (FishMemberResult|undefined)[], p
     return limit(combineFishResults(sub,subPlans,role.mode));
   });
   const hitRoles=results.flatMap((r,k)=>r.outcome==='hit'&&r.signal?[k]:[]);
+  const requireAll=set.roleJoin==='and';
+  if(requireAll && hitRoles.length && hitRoles.length!==results.length){
+    const miss=results.filter(r=>r.outcome!=='hit'||!r.signal);
+    const failed=miss.find(r=>r.exclusion) ?? miss[0];
+    return {outcome:failed.outcome==='hit'?'unknown':failed.outcome, ...(failed.exclusion?{exclusion:failed.exclusion}:{})};
+  }
   if(!hitRoles.length){
     const exclusion=results.find(r=>r.exclusion)?.exclusion;
     if(exclusion && results.every(r=>!['unknown','readings','failed','gap','missing'].includes(r.outcome))) return {outcome:'blocked',exclusion};
     const order=['readings','failed','gap','missing','unknown','outside'];
     return {outcome:order.find(o=>results.some(r=>r.outcome===o))??results[0]?.outcome??'unknown'};
   }
-  const start=Math.min(...hitRoles.map(k=>results[k].signal!.timeMs));
-  const first=hitRoles.find(k=>results[k].signal!.timeMs===start)!,source=results[first].signal!,key=fishCombinationKey(plans,set);
+  const start=(requireAll?Math.max:Math.min)(...hitRoles.map(k=>results[k].signal!.timeMs));
+  const decisive=hitRoles.find(k=>results[k].signal!.timeMs===start)!,source=results[decisive].signal!,key=fishCombinationKey(plans,set);
   const hitCards=new Set<number>();
   for(const k of hitRoles){
     const role=set.roles[k],fish=results[k].signal!.fish;
@@ -102,8 +108,10 @@ export function roleFishResults(rows: readonly (FishMemberResult|undefined)[], p
     else for(const i of role.members)hitCards.add(i);
   }
   return {outcome:'hit',signal:{...source,id:`fish-${identityOf(source)}-${start}-${encodeURIComponent(key)}`,timeMs:start,timeLabel:formatUTC8(start),
-    fish:{...source.fish!,algorithmKey:key,combination:'or',sniffRoles:FISH_SNIFF_ROLES_VERSION,unionStart:start,hitAlgorithms:[...hitCards].sort((a,b)=>a-b).map(i=>i+1),
-      firstRole:set.roles[first].name,roles:set.roles.map((r,k)=>({name:r.name,combination:r.mode,members:r.members.map(i=>i+1),...((r.mode==='all'||r.mode==='ordered')&&r.windowHours!=null?{windowHours:r.windowHours}:{}),
+    fish:{...source.fish!,algorithmKey:key,combination:'or',sniffRoles:FISH_SNIFF_ROLES_VERSION,hitAlgorithms:[...hitCards].sort((a,b)=>a-b).map(i=>i+1),
+      ...(requireAll
+        ? {roleJoin:'and' as const,lastRole:set.roles[decisive].name,intersectionStart:start,unionStart:undefined}
+        : {firstRole:set.roles[decisive].name,unionStart:start}),roles:set.roles.map((r,k)=>({name:r.name,combination:r.mode,members:r.members.map(i=>i+1),...((r.mode==='all'||r.mode==='ordered')&&r.windowHours!=null?{windowHours:r.windowHours}:{}),
         ...(hitRoles.includes(k)?{startMs:results[k].signal!.timeMs}:{outcome:results[k].outcome})})),
       algorithms:memberFish(rows,plans)}}};
 }
