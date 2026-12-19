@@ -91,7 +91,7 @@ function parseChangedMonitorDraft(plan: QualityGroup, draft: MonitorDraft, defin
       for (const key of additionExitKeys) restoreAdditionField(key);
       if (roundExits) edited.roundExits=roundExits; else delete edited.roundExits;
     }
-    const roundKeys = Object.keys({ ...additionDraft().otherRounds[0], time: undefined, savedCondition: undefined }).filter(k => !['sellSwitch','supportReduction','geometricLock','breakevenFloor','kStopVersion'].includes(k));
+    const roundKeys = Object.keys({ ...additionDraft().otherRounds[0], count: undefined, time: undefined, savedCondition: undefined }).filter(k => !['sellSwitch','supportReduction','geometricLock','breakevenFloor','kStopVersion'].includes(k));
     const roundDraftAt = (d: MonitorDraft, i: number) => { const value = i ? d.addition.otherRounds[i - 1] : d.addition; return value ? Object.fromEntries(roundKeys.map(k => [k, value[k]])) : undefined; };
     const oldFirst = plan.addition.rounds?.[0];
     if (oldFirst && same(roundDraftAt(draft, 0), roundDraftAt(original, 0))) {

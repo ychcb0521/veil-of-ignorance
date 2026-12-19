@@ -10,6 +10,7 @@ import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
 import { useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { qualityFilterDefinitions, qualityFilterMenuChoices, type HoldingVetoDraft } from '@/lib/fish/qualityFilters';
+import { TriggerCountField } from './TriggerCountField';
 import { FishMetricTimeFields } from './FishMetricTimeFields';
 import { LIMITED_STATIC_DRAWDOWN_CHOICE, LIMITED_STATIC_DRAWDOWN_LABEL, FREE_STATIC_DRAWDOWN_LABEL, isHoldingPriceChoice, ADDITION_PROFIT_KIND, ADDITION_PROFIT_LABEL, PAYOFF_STOP_KIND, type QualityOperator } from '@/lib/fish/qualityVeto';
 import {mirrorHardStopStage} from '@/lib/fish/qualityMirrorHardStopStages';
@@ -111,6 +112,7 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
       const addition=d.choice===ADDITION_PROFIT_KIND, payoff=d.choice===PAYOFF_STOP_KIND;
       const periodic=d.choice===MIRROR_LOSS_REVIEW_KIND, deadline=d.choice===MIRROR_DEADLINE_KIND||periodic;
       const box=[BOX_STOP_KIND,BOX_BREAK_CHOICE,BOX_SECOND_BREAK_CHOICE,BOX_SECOND_EXIT_CHOICE].includes(d.choice);
+      const indicator=choice || d.saved?.snapshot;
       const label=labelPrefix+'持仓否决 '+(i+1);
       const review=periodic && <FishMirrorLossReviewFields compact={compact} draft={d} label={label+' '} onChange={next=>patch(i,next)}/>;
       const rule=box ? d.boxStop??defaults(d.choice).boxStop : undefined;
@@ -168,6 +170,7 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
             placeholder="阈值" className={field+' w-20 text-right tabular-nums'} value={d.threshold} onChange={e=>patch(i,{threshold:e.target.value})}/>
           <span className="w-4 text-muted-foreground">{risk?'%':payoff?'R':''}</span>
         </div>}
+        {indicator && <TriggerCountField label={label} value={d.count} onChange={count=>patch(i,{count})}/>}
         {indices.length>1 && <span className="text-muted-foreground" title="修改或移除时同步处理所有相同条目">相同 ×{indices.length}</span>}
         {afterMirror&&!deadline&&<button type="button" className="text-[11px] text-primary" aria-label={'将镜像后条件 '+(i+1)+' 改为全程生效'}
           onClick={()=>patch(i,{activation:undefined,mirrorStage:undefined})}>移至通用</button>}
@@ -179,7 +182,7 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
           <input aria-label={label+' 镜像时限（小时）'} type="number" min={1/60} max={8784} step="any"
             className={field+' w-20'} value={d.threshold} onChange={e=>patch(i,{threshold:e.target.value})}/>小时未镜像即清仓
         </label>}
-        {(choice || d.saved?.snapshot) && <FishMetricTimeFields compactVeto={compact} label={label} className="basis-full pl-4"
+        {indicator && <FishMetricTimeFields compactVeto={compact} label={label} className="basis-full pl-4"
           metric={d.saved?.metric ?? choice?.metric} definition={choice && metricDefinitions.get(choice.featureId)}
           snapshot={d.saved?.snapshot} time={d.time} onChange={time=>patch(i,{time})}/>}
         {boxEditor}

@@ -3,7 +3,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FishInstantTrading } from '@/components/FishInstantTrading';
 import { QualityTemplateNamesContext } from '@/contexts/QualityTemplateNamesContext';
 import { makeDbl5Sell } from '@/lib/fish/qualityDbl5Sell';
-import { freezeQualityPlan } from '@/lib/fish/qualityPlanVersions';
+import { SIGNED_ADX_DEF } from '@/lib/deepDig/features';
+import { parseHoldingVetoDraft } from '@/lib/fish/qualityFilters';
+import { mirrorHardStopStage } from '@/lib/fish/qualityMirrorHardStopStages';
+import { freezeQualityPlan, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
 import { mergeQualityPlanTemplates, type QualityPlanTemplate } from '@/lib/fish/qualityPlanTemplates';
 import { qualityTemplateNames } from '@/lib/fish/qualityTemplateNames';
 import { newQualityStudy } from '@/lib/fish/quality';
@@ -22,6 +25,55 @@ function makeMonitorTemplate(id: string, name: string, savedAt: number): Quality
 }
 
 describe('FishInstantTrading holding template selector', () => {
+  it('烹小鲜消防通道逐条设置指标触发次数，保存工作副本后重开保留，旧模板不变', async () => {
+    const template = makeMonitorTemplate('cook', '独立次数', 3);
+    const adx = 'adx-signed-return-v1:ADX_SIGNED_RETURN';
+    const plan = freezeQualityPlan({...template.plan, holdingVetoes:parseHoldingVetoDraft([
+      {choice:adx, direction:'<', threshold:'10', enabled:true},
+      {choice:'static-drawdown', direction:'>=', threshold:'5', enabled:true},
+      {choice:adx, direction:'<', threshold:'10', enabled:true, mirrorStage:mirrorHardStopStage('before')},
+      {choice:adx, direction:'<', threshold:'10', enabled:true, mirrorStage:mirrorHardStopStage('after')},
+    ],[SIGNED_ADX_DEF])});
+    const source = JSON.stringify(plan);
+    const save = vi.fn().mockResolvedValue(undefined);
+    const open = (applied: typeof plan) => {
+      const state = {
+        study:newQualityStudy(), instantPreferenceStatus:'ready',
+        instantMonitor:{save,settings:{templateId:template.id,name:template.name,plan:applied}},
+      } as unknown as FishQualityState;
+      const view = render(<FishInstantTrading state={state}>{null}</FishInstantTrading>);
+      click('消化吸收条件设置');
+      click('烹小鲜');
+      return view;
+    };
+    const click = (name:string) => fireEvent.click(screen.getByRole('button',{name}));
+    const field = (stage:string) => screen.getByLabelText(stage+' 持仓否决 1 触发次数');
+    const first = open(plan);
+    expect(screen.getByLabelText('通用 持仓否决 1 阈值')).toHaveValue(10);
+    expect(field('通用')).toBeVisible();
+    expect(field('通用')).toHaveValue(1);
+    expect(screen.queryByLabelText('通用 持仓否决 2 触发次数')).toBeNull();
+    fireEvent.change(field('通用'),{target:{value:'2'}});
+    click('镜像前');
+    expect(field('镜像前')).toBeVisible();
+    expect(field('镜像前')).toHaveValue(1);
+    fireEvent.change(field('镜像前'),{target:{value:'3'}});
+    click('镜像后未加仓前');
+    expect(field('镜像后 未加仓')).toBeVisible();
+    expect(field('镜像后 未加仓')).toHaveValue(1);
+    click('保存设置');
+    await waitFor(()=>expect(save).toHaveBeenCalledOnce());
+    const copy = JSON.parse(JSON.stringify(save.mock.calls[0][0].plan)) as typeof plan;
+    expect(copy.holdingVetoes?.map(v=>v.triggerCount?.n)).toEqual([2,undefined,3,undefined]);
+    expect(planVersionChanges(copy)).toEqual([]);
+    expect(JSON.stringify(plan)).toBe(source);
+    first.unmount();
+    open(copy);
+    expect(field('通用')).toHaveValue(2);
+    click('镜像前');
+    expect(field('镜像前')).toHaveValue(3);
+  }, 30000);
+
   it('merges state.templateCatalog when state.study.planTemplates holds an older non-empty snapshot', () => {
     const oldTpl = makeMonitorTemplate('tpl-1123-p', '监测_20261123_P', Date.UTC(2026, 10, 23, 10, 0));
     const newTplB = makeMonitorTemplate('tpl-1208-b', '监测_20261208_B', Date.UTC(2026, 11, 8, 15, 30));

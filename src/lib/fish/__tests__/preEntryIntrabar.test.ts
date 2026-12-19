@@ -2,7 +2,7 @@ import { TriggerCounts } from '../triggerCount';
 import { expect, it, vi } from 'vitest';
 import { definitionKey } from '@/lib/deepDig/features';
 import { collectPreEntryMonitor, PRE_ENTRY_INTRABAR_VERSION, mergePreEntryLibraries, emptyPreEntryLibrary, type PreEntryRecord } from '../preEntryMonitor';
-import { evaluateQualityFilter, qualityMetricPlan, type QualityGroup } from '../quality';
+import { evaluateQualityFilter, evaluateQualitySample, qualityMetricPlan, type QualityGroup } from '../quality';
 import { findQualityIntrabarExit } from '../qualityIntrabar';
 import type { FishReconstructionLoader } from '../reconstruction';
 
@@ -74,6 +74,16 @@ it('第 2 次跌破才触发买前筛选、持仓卖出和加仓，持续低位�
  const resume=new TriggerCounts(JSON.parse(JSON.stringify(counts.snapshot(T+3*M))).triggerCounts);
  expect((await findQualityIntrabarExit({...opts,since:T+3*M,resumed:true,counts:resume})).trigger?.at).toBe(T+5*M);
  expect((await run([p],read))[0].matchedAt).toBe(T+5*M);
+ // 烹小鲜的撤出条件走持仓否决，独立于普通卖出算法。
+ const holding=plan('cook',999);
+ holding.holdingVetoes=[{...p.rule,id:'cook-2',kind:'indicator',enabled:true,label:'低于 10',snapshot:p.snapshot}];
+ const first=await evaluateQualitySample(sample,holding,1,T+3*M,read,opts.signal);
+ expect(first.status,first.reason).toBe('open');
+ expect(first.pendingExit).toBeUndefined();
+ expect(Object.values(first.triggerCounts??{})).toMatchObject([{hits:1,active:true}]);
+ const resumed=await evaluateQualitySample(sample,holding,1,T+10*M,read,opts.signal,JSON.parse(JSON.stringify(first)));
+ expect(resumed.status,resumed.reason).toBe('closed');
+ expect(resumed.exitSnapshot).toMatchObject({observedAt:T+5*M,cause:{id:'cook-2',kind:'indicator'}});
  const {findQualityAdditionTrigger}=await import('../qualityAdditionScan');
  const candidate={...p.rule,plan:opts.plan,scale:1,label:'test',direction:'<' as const};
  const added=await findQualityAdditionTrigger({...opts,after:T+15*M,end:T+30*M,candidates:[candidate]});

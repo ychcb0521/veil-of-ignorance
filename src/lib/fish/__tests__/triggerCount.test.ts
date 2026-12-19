@@ -1,3 +1,5 @@
+import { SIGNED_ADX_DEF } from '../../deepDig/features';
+import { holdingVetoDraft, parseHoldingVetoDraft } from '../qualityFilters';
 import { expect, it } from 'vitest';
 import { TriggerCounts, triggerFields } from '../triggerCount';
 it('ADX 自制连续跌破只记一次，跨恢复后第二次才触发',()=>{
@@ -16,4 +18,17 @@ it('旧条件保持原值语义，空白、小数和非正数不可保存',()=>{
  const counts=new TriggerCounts();
  expect([true,true,false,true].map((v,i)=>counts.met({},'x',i,v))).toEqual([true,true,false,true]);
  expect(counts.snapshot(4)).toEqual({});
+});
+
+it('烹小鲜同指标不同次数的条件，重开后一起改阈值仍独立保存',()=>{
+  const draft = ['2','3'].map(count=>({
+    choice:'adx-signed-return-v1:ADX_SIGNED_RETURN',direction:'<' as const,threshold:'10',enabled:true,count,
+  }));
+  const saved = parseHoldingVetoDraft(draft, [SIGNED_ADX_DEF]);
+  expect(saved).toHaveLength(2);
+  const changed = holdingVetoDraft(saved).map(row=>({...row,threshold:'11'}));
+  const next = parseHoldingVetoDraft(changed, [SIGNED_ADX_DEF]);
+  expect(next.map(v=>v.triggerCount?.n)).toEqual([2,3]);
+  expect(parseHoldingVetoDraft(holdingVetoDraft(next),[SIGNED_ADX_DEF])).toEqual(next);
+  expect(parseHoldingVetoDraft([{...changed[0], count:'1'}], [SIGNED_ADX_DEF])[0]).not.toHaveProperty('triggerCount');
 });

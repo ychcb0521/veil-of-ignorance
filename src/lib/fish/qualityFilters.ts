@@ -142,6 +142,13 @@ export const holdingVetoDraft=(saved:QualityHoldingVeto[]=[]):HoldingVetoDraft[]
   [{choice:'static-drawdown',direction:'>=',threshold:'',enabled:false},{choice:'dynamic-drawdown',direction:'>=',threshold:'',enabled:false}]);
 /** 方案的硬性终止框（不含各次加仓后的否决）：默认多一条不勾选的盈亏比止盈。 */
 export const planHoldingVetoDraft=(saved:QualityHoldingVeto[]=[]):HoldingVetoDraft[]=>withPayoffRow(holdingVetoDraft(saved));
+// 保存时按 id 去重，改阈值、周期与改次数必须保留相同的计数维度。
+function editedIndicatorVetoId(d:HoldingVetoDraft, threshold:number, snapshot:QualityHoldingVeto['snapshot'], count:QualityHoldingVeto['triggerCount']) {
+  return 'veto-'+shortFishHash(JSON.stringify([
+    d.choice,d.direction,threshold,snapshot?.definitionKey,snapshot?.interval,...(count?[count]:[]),
+  ]));
+}
+
 export function parseHoldingVetoDraft(draft:HoldingVetoDraft[], definitions?:readonly DeepDigFeatureDef[]):QualityHoldingVeto[] {
   const boxChoice=(choice:string)=>[BOX_STOP_KIND,BOX_BREAK_CHOICE,BOX_SECOND_BREAK_CHOICE,BOX_SECOND_EXIT_CHOICE].includes(choice);
   const gated=(v:QualityHoldingVeto,d:HoldingVetoDraft):QualityHoldingVeto=>{const {activation:_,mirrorStage:__,...base}=v;if((d.activation||d.mirrorStage)&&base.boxStop)base.id='veto-box-'+shortFishHash(JSON.stringify(holdingBoxStopIdentity({...base,...(d.activation?{activation:d.activation}:{}),...(d.mirrorStage?{mirrorStage:d.mirrorStage}:{})})));const stageSuffix=new RegExp('-'+MIRROR_HARD_STOP_STAGES_VERSION+'-(before|after)$');base.id=base.id.replace(stageSuffix,'');const suffix='-'+POST_MIRROR_PROTECTION_VERSION;if(base.id.endsWith(suffix))base.id=base.id.slice(0,-suffix.length);const rule=d.activation?{...base,activation:d.activation,id:base.id+'-'+d.activation}:base;const staged=d.mirrorStage?{...rule,mirrorStage:structuredClone(d.mirrorStage),id:rule.id+'-'+d.mirrorStage.version+'-'+d.mirrorStage.stage}:rule;validateHoldingVeto(staged);return staged;};
@@ -173,14 +180,14 @@ export function parseHoldingVetoDraft(draft:HoldingVetoDraft[], definitions?:rea
         JSON.stringify(d.time ?? {}) === JSON.stringify(additionMetricTime(saved.snapshot!))) return { ...saved, enabled:d.enabled };
     const timed = withAdditionMetricTime({ ...veto, metric:veto.metric!, snapshot:veto.snapshot!, direction }, d.time);
     return { ...veto, label:timed.label, snapshot:timed.snapshot,
-      id:'veto-' + shortFishHash(JSON.stringify([d.choice,d.direction,threshold,timed.snapshot.definitionKey,timed.snapshot.interval])) };
+      id:editedIndicatorVetoId(d,threshold,timed.snapshot,veto.triggerCount) };
     };
     const veto=build();
     if(veto.kind!=='indicator') return gated(veto,d);
     const {triggerCount:old,...plain}=veto;
     const counted=triggerFields(d.count);
     if(old?.n===counted.triggerCount?.n)return gated(veto,d);
-    return gated({...plain,...counted,id:'veto-'+shortFishHash(JSON.stringify([d.choice,d.direction,veto.threshold,veto.snapshot?.definitionKey,veto.snapshot?.interval,counted.triggerCount]))},d);
+    return gated({...plain,...counted,id:editedIndicatorVetoId(d,veto.threshold,veto.snapshot,counted.triggerCount)},d);
   });
   return [...boxes, ...new Map(rules.map(v => [v.id, v])).values()];
 }
