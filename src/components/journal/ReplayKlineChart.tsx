@@ -1,3 +1,4 @@
+import { useReplayIndicatorHistory } from '@/hooks/useReplayIndicatorHistory';
 import { Component, useMemo, type ReactNode } from 'react';
 import { CandlestickChart, type AnalysisChartAnnotations, type AnalysisDraggablePriceLine, type AnalysisDraggableVerticalLine } from '@/components/CandlestickChart';
 import type {AccelerationMarketSource} from '@/hooks/useCleanAccelerationMinutes';
@@ -150,6 +151,10 @@ export function ReplayKlineChart({
     viewportCenterTime,
   ]);
 
+  const history = useReplayIndicatorHistory(
+    fitAll ? symbol : '', intervalMs, marketSource, normalizedKlines, replayData,
+  );
+
   const pricePrecision = useMemo(
     () => inferReplayPricePrecision(replayData, markers, priceLines, timeBoundPriceLines),
     [replayData, markers, priceLines, timeBoundPriceLines],
@@ -194,7 +199,7 @@ export function ReplayKlineChart({
 
   const chart = (
     <CandlestickChart
-      data={replayData}
+      data={history.data}
       symbol={symbol}
       rawSymbol={symbol}
       accelerationClock={Math.floor(currentTime/60_000)*60_000}
@@ -214,9 +219,17 @@ export function ReplayKlineChart({
       onDragVerticalLine={onDragVerticalLine}
       onSelectVerticalLine={onSelectVerticalLine}
       onSelectTimeBoundPriceLine={onSelectTimeBoundPriceLine}
-      onAnalysisRenderReady={onRenderReady}
+      onAnalysisRenderReady={history.loading ? undefined : onRenderReady}
       timezone={timezone}
     />
   );
-  return onRenderError ? <ReplayChartRenderBoundary onError={onRenderError}>{chart}</ReplayChartRenderBoundary> : chart;
+  const pane = onRenderError ? <ReplayChartRenderBoundary onError={onRenderError}>{chart}</ReplayChartRenderBoundary> : chart;
+  if (!history.error && !history.limited) return pane;
+  return <div className="relative h-full w-full">
+    {pane}
+    <div className="absolute right-2 top-10 z-10 rounded bg-background/95 px-2 py-1 text-xs text-muted-foreground" role="status">
+      {history.error ? <>指标历史加载失败 <button type="button" className="underline" onClick={history.retry}>重试</button></>
+        : '指标预加载已达 12,000 根，较长窗口可能不完整'}
+    </div>
+  </div>;
 }

@@ -1,4 +1,9 @@
-import { render, waitFor } from '@testing-library/react';
+import { getUserPrefix } from '@/lib/userStoragePrefix';
+import { writePersistedStateRaw } from '@/lib/persistedStateStorage';
+import { signedAdx } from '@/lib/signedAdx';
+import { displayAverage } from '@/lib/avgHighlight';
+
+import { render, waitFor, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReplayKlineChart } from '@/components/journal/ReplayKlineChart';
 import type { AnalysisChartAnnotations } from '@/components/CandlestickChart';
@@ -127,5 +132,75 @@ describe('ReplayKlineChart annotations', () => {
     await waitFor(() => expect(mocks.datasets.length).toBeGreaterThan(0));
     expect(mocks.datasets.at(-1)?.map(item => item.time)).toEqual([1000, 2000, 3000]);
     expect(mocks.datasets.at(-1)?.[1].close).toBe(7);
+  });
+});
+
+describe('STARUSDT 盘面预热', () => {
+  const anchor = Date.parse('2026-12-18T16:25:00+08:00');
+  const key = getUserPrefix()+'indicators';
+  const config = (avgHours:number) => writePersistedStateRaw(key, JSON.stringify([
+    {type:'DIRECTIONAL_ADX', enabled:true, period:14, showAverage2:true, avgHours},
+    {type:'ADX_SIGNED_RETURN', enabled:true, period:5, returnWeight:10, avgHours},
+  ]));
+  function series(step:number, count:number, from:number) {
+    return Array.from({length:count},(_,i)=>{
+      const time=from+i*step;
+      const close=100+Math.sin(time/step/7)+Math.cos(time/step/3);
+      return {...candle(time),open:close,close,high:close+1,low:close-1};
+    });
+  }
+  it.each([[5,24,1700],[1,48,30],[15,24,30]])('周期 %i 分，窗口 %i 小时，已有 %i 根前史，首根到十字线均对齐长历史', async (minutes,hours,prior)=>{
+    const step=minutes*60000, start=anchor-195*step, end=start+320*step;
+    const full=series(step,5400,start-5000*step);
+    const base=full.slice(5000-prior);
+    const fetcher=vi.fn(async (input:RequestInfo|URL)=>{
+      const url=new URL(String(input));
+      const lo=Number(url.searchParams.get('startTime')),hi=Number(url.searchParams.get('endTime'));
+      expect(hi).toBeLessThan(base[0].time);
+      const rows=full.filter(c=>c.time>=lo&&c.time<=hi).slice(0,1500);
+      return new Response(JSON.stringify(rows.map(c=>[c.time,c.open,c.high,c.low,c.close,1])));
+    });
+    vi.stubGlobal('fetch',fetcher);
+    config(hours);
+    try {
+      const view=render(<ReplayKlineChart klines={base} currentTime={anchor} intervalMs={step} symbol="STARUSDT"
+        fitAll initialVisibleStartTime={start} initialVisibleEndTime={end}/>);
+      const values=(rows:KlineData[],p:number,w:number)=>displayAverage(signedAdx(rows.map(b=>b.high),rows.map(b=>b.low),rows.map(b=>b.close),p,w),hours,'avg2',minutes);
+      await waitFor(()=>expect(mocks.datasets.at(-1)![0].time).toBeLessThan(start-hours*3600000));
+      const data=mocks.datasets.at(-1)!;
+      expect(mocks.visibleRanges.at(-1)).toEqual({start,end});
+      expect(data.at(-1)?.time).toBe(base.at(-1)?.time);
+      expect(data.every((b,i)=>!i||b.time===data[i-1].time+step)).toBe(true);
+      for (const [p,w] of [[14,0],[5,10]]) {
+        const expected=values(full,p,w), actual=values(data,p,w);
+        const index=data.findIndex(b=>b.time===start);
+        for(let i=0;i<=320;i++) expect(actual[index+i]).toBeCloseTo(expected[5000+i],5);
+      }
+      if(prior===1700)expect(fetcher).not.toHaveBeenCalled();
+      else expect(fetcher).toHaveBeenCalled();
+      view.unmount();
+    } finally { vi.unstubAllGlobals(); writePersistedStateRaw(key,'[]'); }
+  });
+
+  it('盘面开启指标后才补历史，切换标的时旧响应不可混入，不向上市前补造 K 线', async()=>{
+    const step=300000, base=series(step,90,anchor);
+    const requests: AbortSignal[]=[];
+    const fetcher=vi.fn((_url:RequestInfo|URL,init?:RequestInit)=>{
+      requests.push(init!.signal!);
+      return requests.length===1 ? new Promise<Response>(()=>{}) : Promise.resolve(new Response('[]'));
+    });
+    vi.stubGlobal('fetch',fetcher);
+    const pane=(symbol:string)=><ReplayKlineChart klines={base} currentTime={anchor} intervalMs={step} symbol={symbol}
+      fitAll initialVisibleStartTime={anchor} initialVisibleEndTime={anchor+60*step}/>;
+    const view=render(pane('STARUSDT'));
+    try {
+      expect(fetcher).not.toHaveBeenCalled();
+      await act(async()=>{config(24);});
+      await waitFor(()=>expect(requests).toHaveLength(1));
+      view.rerender(pane('NEWUSDT'));
+      await waitFor(()=>expect(requests).toHaveLength(2));
+      expect(requests[0].aborted).toBe(true);
+      expect(mocks.datasets.at(-1)).toEqual(base);
+    } finally {view.unmount();vi.unstubAllGlobals();writePersistedStateRaw(key,'[]');}
   });
 });

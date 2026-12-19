@@ -554,6 +554,7 @@ export function CampaignWhatIfEditor({
               currentTime={chartCurrentTime}
               intervalMs={intervalToMs(interval)}
               symbol={campaign.symbol}
+              marketSource={campaign.comparison?.instant?.source}
               fitAll
               initialVisibleStartTime={chartVisibleRange.fromTime}
               initialVisibleEndTime={chartVisibleRange.toTime}
