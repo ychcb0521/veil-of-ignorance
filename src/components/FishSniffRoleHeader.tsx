@@ -2,6 +2,8 @@
  * 嗅探角色的标题行：名称、角色内合并方式（交集 / 先后补齐 / 按指定顺序先后补齐 / 并集）、先后补齐的补齐间隔、剃刀（绑到角色内每张卡）、删除。
  * 【用户要求】2026-12-18 嗅探角色，见 lib/fish/sniffRoles.ts。
  */
+import { useState } from 'react';
+import { FishDetailsToggle } from './FishDetailsToggle';
 import type { FishCard } from '@/components/FishAlgorithmCard';
 import { RoleRazorBinding, type RazorEditor } from '@/components/FishRazorPlans';
 import { FISH_ROLE_DEFAULT_WINDOW_HOURS, FISH_ROLE_WINDOW_MAX_HOURS, validRoleWindow, type FishSniffRole } from '@/lib/fish/sniffRoles';
@@ -20,6 +22,7 @@ export function FishSniffRoleHeader({ role, cards, roleCount, locked, modeLocked
   onAdd: () => void; addBlocked?: string;
   onChange: (next: FishSniffRole) => void; onDelete?: () => void;
 }) {
+  const [expanded,setExpanded] = useState(false);
   const window = role.windowHours;
   return <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-muted/30 px-2 py-1.5 text-[11px]" data-testid="fish-sniff-role" aria-label={role.name}>
     <input aria-label={`${role.name} 名称`} className="h-6 w-56 min-w-0 rounded-md border border-border/60 bg-background px-1.5 text-[11px] font-medium"
@@ -31,6 +34,8 @@ export function FishSniffRoleHeader({ role, cards, roleCount, locked, modeLocked
           onChange({ ...role, combination: value, ...(value === 'all' || value === 'ordered' ? { windowHours: validRoleWindow(window) ? window : FISH_ROLE_DEFAULT_WINDOW_HOURS } : {}) }); }}
         className={`h-5 rounded px-2 transition-colors disabled:opacity-50 ${role.combination === value ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>{text}</button>)}
     </div>}
+    <FishDetailsToggle label={role.name} expanded={expanded} onToggle={()=>setExpanded(v=>!v)}/>
+    <div hidden={!expanded} className={expanded?'contents':undefined}>
     {cards.length > 1 && (role.combination === 'all' || role.combination === 'ordered') && <label className="inline-flex items-center gap-1 text-muted-foreground" title="相邻两张卡补齐的时刻相隔超过这个小时数，这个角色的记录清零，之后捕捞到的重新记录">
       补齐间隔 ≤
       <input type="number" inputMode="decimal" min={0.0833} max={FISH_ROLE_WINDOW_MAX_HOURS} step="any" aria-label={`${role.name} 补齐间隔小时`}
@@ -39,6 +44,7 @@ export function FishSniffRoleHeader({ role, cards, roleCount, locked, modeLocked
       小时
     </label>}
     <RoleRazorBinding editor={razor} cards={cards} label={role.name} rolePlan={role.razorId} onBind={razorId=>onChange({...role,razorId})}/>
+    </div>
     <button type="button" className="ml-auto inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 font-medium text-primary hover:bg-primary/10 disabled:opacity-40"
       aria-label={`为${role.name}增加算法`} title={addBlocked ?? `在${role.name}末尾增加算法`}
       disabled={locked || !!addBlocked} onClick={onAdd}><Plus aria-hidden className="h-3 w-3"/>算法</button>

@@ -149,7 +149,7 @@
   #fish-algorithms-content fieldset > div:first-child { flex: 0 1 auto; column-gap: 4px; }
   #fish-algorithms-content fieldset > div:first-child > span.relative:nth-of-type(2) { width: 5.5rem; }
   #fish-algorithms-content fieldset > div:first-child > span:nth-of-type(3) select:not(:has(option[value=range]:checked)) { width: 3.5rem; }
-  #fish-algorithms-content fieldset > div.fish-algorithm-time:nth-child(2) {
+  #fish-algorithms-content fieldset > div:nth-child(2) > .fish-algorithm-time {
     flex: 1 1 34rem;
     padding-left: 0;
     margin-top: 0;

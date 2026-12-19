@@ -1,3 +1,4 @@
+import { FishDetailsToggle } from './FishDetailsToggle';
 import { B8_ID } from '@/lib/fish/b8Capture';
 import { FishTrendDConditions } from './FishTrendDConditions';
 import { FishThresholdFields } from './FishThresholdFields';
@@ -8,7 +9,7 @@ import {compileFishProgram,fishStatistics,fishStateHold,FISH_STATE_HOLD_TEXT} fr
 import {fishSourceLabel} from '@/lib/fish/records';
 import {ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, type DeepDigFeatureDef} from '@/lib/deepDig/features';
 import {readFishPreference,withFishDefaultThreshold,type FishPreference} from '@/lib/fish/preferences';
-import {Children,Fragment,isValidElement,useMemo,useEffect,type InputHTMLAttributes,type ReactNode} from 'react';
+import {Children,Fragment,isValidElement,useMemo,useEffect,useState,type InputHTMLAttributes,type ReactNode} from 'react';
 import {fishSuggestionTitle,mayFillFishThreshold,suggestedFishThreshold,type FishSuggestion} from '@/lib/fish/suggestions';
 import { Check, ChevronDown, CircleHelp, Ellipsis, RotateCw, X } from 'lucide-react';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
@@ -71,7 +72,9 @@ function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] 
   return options;
 }
 
-export function FishAlgorithmCard({card,binding,defs,locked,index,onChange,onDelete,canDelete=true,suggestion=null,computing='',queued=false,librarySize=0,footer,onRecalculate,recalculateDisabled=false,recalculating=false,initialPreference=readFishPreference}:{card:FishCard;binding?:ReactNode;defs:DeepDigFeatureDef[];locked:boolean;index:number;onChange:(card:FishCard)=>void;onDelete:()=>void;canDelete?:boolean;suggestion?:FishSuggestion|null;computing?:string;queued?:boolean;librarySize?:number;footer?:ReactNode;onRecalculate?:()=>void;recalculateDisabled?:boolean;recalculating?:boolean;initialPreference?:(featureId:string)=>FishPreference}) {
+export function FishAlgorithmCard({card,binding,order,defs,locked,index,onChange,onDelete,canDelete=true,suggestion=null,computing='',queued=false,librarySize=0,footer,onRecalculate,recalculateDisabled=false,recalculating=false,initialPreference=readFishPreference}:{card:FishCard;binding?:ReactNode;order?:ReactNode;defs:DeepDigFeatureDef[];locked:boolean;index:number;onChange:(card:FishCard)=>void;onDelete:()=>void;canDelete?:boolean;suggestion?:FishSuggestion|null;computing?:string;queued?:boolean;librarySize?:number;footer?:ReactNode;onRecalculate?:()=>void;recalculateDisabled?:boolean;recalculating?:boolean;initialPreference?:(featureId:string)=>FishPreference}) {
+ const [expanded,setExpanded]=useState(false);
+ const collapsed=!!binding && !expanded;
  const p=card.pref,recorded=RECORDED_RANGES[card.featureId];
  const currentDef=defs.find(d=>d.id===card.featureId);
  let def=card.frozen?.definition??currentDef;
@@ -115,7 +118,8 @@ export function FishAlgorithmCard({card,binding,defs,locked,index,onChange,onDel
    const fullLabel = `${optionLabel} · ${item.name}${reason ? `（${reason}）` : ''}`;
    return <option key={value} value={value} label={display + (reason ? ' · 不可用' : '')} aria-label={fullLabel} data-feature-id={item.id} disabled={!!reason}>{fullLabel}</option>;
  };
- return <fieldset disabled={locked} className="relative min-w-0 py-1 pl-2 pr-8 text-[11px] transition-colors hover:bg-muted/20" aria-label={`算法 ${index}`}>
+ return <div className="relative min-w-0">
+ <fieldset disabled={locked} className={`relative min-w-0 py-1 pl-2 ${binding?'pr-16':'pr-8'} text-[11px] transition-colors hover:bg-muted/20`} aria-label={`算法 ${index}`}>
  <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
  <label className="flex w-8 shrink-0 items-center gap-1.5 pl-0.5" title={`算法 ${index}`}><FishCheck aria-label={`启用算法 ${index}`} checked={card.enabled} onChange={e=>onChange({...card,enabled:e.target.checked})}/><span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">{index}</span></label>
  <span className={`relative w-24 shrink-0 ${dim}`}>
@@ -147,10 +151,13 @@ export function FishAlgorithmCard({card,binding,defs,locked,index,onChange,onDel
  {canDelete&&<Popover><PopoverTrigger asChild><button type="button" aria-label={`算法 ${index} 的更多操作`} title="更多操作" className="absolute right-1 top-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/30 transition-colors hover:bg-muted hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"><Ellipsis className="h-3.5 w-3.5"/></button></PopoverTrigger><PopoverContent align="end" className="w-auto max-w-[calc(100vw-2rem)] p-2 text-[10px] leading-5">
  <button type="button" aria-label={`删除算法 ${index}`} className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left text-muted-foreground hover:bg-accent hover:text-destructive" onClick={onDelete}><X className="h-3 w-3"/>删除这个算法</button>
  </PopoverContent></Popover>}
- {binding}
+ {order}
+ {binding && <span hidden={collapsed} className={expanded?'contents':undefined}>{binding}</span>}
  </div>
+ <div hidden={collapsed} className={collapsed?undefined:'contents'}>
  <FishMetricTimeFields label={index===1?'捕捞算法':`算法 ${index}`} metric={p.statistic??'结果'} definition={def}
    time={p.time} onChange={time=>update({time,lastSuggestion:undefined})} disabled={locked} className="fish-algorithm-time mt-1 pl-8"/>
+ </div>
  {verifiedDef?.id === B8_ID && <details className="ml-8 mt-1 max-w-prose text-[11px] leading-relaxed">
    <summary className="cursor-pointer font-medium">B8 三路互补 · 查看各路筛选条件</summary>
    <div className="mt-1 space-y-1.5 break-words text-muted-foreground">
@@ -162,5 +169,8 @@ export function FishAlgorithmCard({card,binding,defs,locked,index,onChange,onDel
  </details>}
  {verifiedDef && p.statistic === 'SIGNAL' && <FishTrendDConditions definition={verifiedDef} pref={p} locked={locked}
    onEdit={next => onChange({...card, featureId:next.id, frozen:freezeCaptureDefinition(next)})}/>}
- {card.enabled&&error&&<p className="mt-1 break-words pl-[2.375rem] text-destructive" role="alert">{error}</p>}</fieldset>;
+ {card.enabled&&error&&<p className="mt-1 break-words pl-[2.375rem] text-destructive" role="alert">{error}</p>}</fieldset>
+ {binding && <FishDetailsToggle label={`算法 ${index}`} expanded={expanded} onToggle={()=>setExpanded(v=>!v)}
+   className="absolute right-8 top-1.5"/>}
+ </div>;
 }

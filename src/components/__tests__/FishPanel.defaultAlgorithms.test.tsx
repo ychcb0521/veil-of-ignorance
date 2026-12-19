@@ -599,8 +599,10 @@ it('分路剃刀独立编辑，绑定后保存并重开，只给选定的成员�
     fireEvent.click(screen.getByRole('button',{name:'趋势指南针'}));
     // 剃刀跟角色绑定：新建嗅探 2 号并把算法 2 移过去，嗅探 1 号绑方案、嗅探 2 号不绑
     fireEvent.click(screen.getByRole('button',{name:'+ 嗅探角色'}));
+    fireEvent.click(screen.getByRole('button',{name:'算法 2 详细参数'}));
     const moves=screen.getAllByLabelText('移到嗅探角色') as HTMLSelectElement[];
-    fireEvent.change(moves[1],{target:{value:(within(moves[0]).getByRole('option',{name:'嗅探 2 号'}) as HTMLOptionElement).value}});
+    fireEvent.change(moves[1],{target:{value:(within(moves[1]).getByRole('option',{name:'嗅探 2 号'}) as HTMLOptionElement).value}});
+    fireEvent.click(screen.getByRole('button',{name:'嗅探 1 号 详细参数'}));
     const bindings=within(screen.getByTestId('fish-algorithms')).getAllByLabelText(/^绑定剃刀 /);
     expect(bindings).toHaveLength(2);
     expect(bindings[0]).toBeVisible();
@@ -738,6 +740,34 @@ it('先后补齐（原同时满足）：缺省补齐间隔 6 小时；账号存 
  }finally{push.mockRestore();}
 });
 
+it('按行收起低频参数，捕捞期间可展开查看且不可编辑',()=>{
+  const view=render(panel());
+  fireEvent.click(screen.getByRole('button',{name:'+ 嗅探角色'}));
+  const eye=(name:string)=>screen.getByRole('button',{name:name+' 详细参数'});
+  const period=screen.getByLabelText('捕捞算法 K 线周期');
+  const role=screen.getAllByLabelText('移到嗅探角色')[0];
+  const razor=screen.getByLabelText('绑定剃刀 嗅探 1 号');
+  expect(period).not.toBeVisible();
+  expect(role).not.toBeVisible();
+  expect(razor).not.toBeVisible();
+  expect(screen.getByLabelText('捕捞阈值')).toBeVisible();
+  fireEvent.click(eye('算法 1'));
+  expect(period).toBeVisible();
+  expect(role).toBeVisible();
+  expect(screen.getByLabelText('算法 2 K 线周期')).not.toBeVisible();
+  fireEvent.change(period,{target:{value:'15m'}});
+  fireEvent.click(eye('算法 1'));
+  expect(period).not.toBeVisible();
+  fireEvent.click(eye('嗅探 1 号'));
+  expect(razor).toBeVisible();
+  expect(screen.getByLabelText('绑定剃刀 嗅探 2 号')).not.toBeVisible();
+  view.rerender(panel({progress:initialFishProgress()}));
+  fireEvent.click(eye('算法 1'));
+  expect(period).toBeVisible();
+  expect(period).toHaveValue('15m');
+  expect(period).toBeDisabled();
+  expect(role).toBeDisabled();
+});
 it('按角色追加算法：空角色、非末角色、保存恢复及捕捞锁', async()=>{
   localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'role-add-user'}}));
   localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
@@ -776,8 +806,9 @@ it('嗅探角色：新建嗅探 2 号、移卡、各自合并方式；开始捕�
   const view=render(panel());
   expect(screen.queryAllByLabelText('移到嗅探角色')).toHaveLength(0);
   fireEvent.click(screen.getByRole('button',{name:'+ 嗅探角色'}));
+  fireEvent.click(screen.getByRole('button',{name:'算法 2 详细参数'}));
   const selects=screen.getAllByLabelText('移到嗅探角色') as HTMLSelectElement[];
-  const role2=within(selects[0]).getByRole('option',{name:'嗅探 2 号'}) as HTMLOptionElement;
+  const role2=within(selects[1]).getByRole('option',{name:'嗅探 2 号'}) as HTMLOptionElement;
   fireEvent.change(selects[1],{target:{value:role2.value}});
   expect(within(screen.getByTestId('fish-sniff-role-2')).getAllByRole('group').length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
