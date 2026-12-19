@@ -170,7 +170,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
   it('捕捞频率和模式改动在重新打开后仍生效',()=>{
     saveFishAuto({mode:'manual',hours:64,lastRunAt:Date.now()});render(control());
     const toggle=screen.getByRole('button',{name:/^渔/});fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole('button',{name:'递进捕捞设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
     fireEvent.click(screen.getByText('其他', {selector:'summary'}));
     expect(screen.getByRole('radio',{name:'自动'})).toHaveAttribute('aria-checked','true');
@@ -368,7 +368,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     expect(screen.queryByRole('checkbox',{name:'币安'})).not.toBeInTheDocument();
     // 【用户要求】2026-10-21 市场、邮件提醒和复原收进捕捞设置，顶栏不直接显示
     for(const name of ['捕捞范围','查单个币','邮件提醒','复原'])expect(screen.queryByRole('button',{name})).toBeNull();
-    fireEvent.click(screen.getByRole('button',{name:'递进捕捞设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
     fireEvent.click(screen.getByText('其他', {selector:'summary'}));
     expect(screen.getByRole('checkbox',{name:'币安'})).toBeChecked();
@@ -415,7 +415,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
 });
 
 it('默认只币安、不选美股；其他交易所与美股仅明确勾选后传入扫描',async()=>{
- render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));fireEvent.click(screen.getByRole('button',{name:'递进捕捞设置'}));
+ render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
  fireEvent.click(screen.getByText('其他', {selector:'summary'}));
  expect(screen.getByRole('checkbox',{name:'币安'})).toBeChecked();
@@ -436,7 +436,7 @@ it('自动模式下打开时间框是「现在」（不恢复以前输过的）�
  sessionStorage.setItem('veil.fish.time','2025-04-23 01:26:00');
  saveFishAuto({mode:'auto',hours:1,lastRunAt:Date.now()});
  render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));
- fireEvent.click(screen.getByRole('button',{name:'递进捕捞设置'}));
+ fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
  fireEvent.click(screen.getByText('其他', {selector:'summary'}));
  const time=()=>screen.getByLabelText('捕捞时间（UTC+8）') as HTMLInputElement;
@@ -449,7 +449,7 @@ it('即使上次手动模式也恢复自动和现在',()=>{
  sessionStorage.setItem('veil.fish.time','2025-04-23 01:26:00');
  render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));
  expect((screen.getByLabelText('捕捞时间（UTC+8）') as HTMLInputElement).value).toBe('');
- fireEvent.click(screen.getByRole('button',{name:'递进捕捞设置'}));
+ fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
  fireEvent.click(screen.getByText('其他', {selector:'summary'}));
  expect(screen.getByRole('radio',{name:'自动'})).toHaveAttribute('aria-checked','true');

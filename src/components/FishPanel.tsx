@@ -40,9 +40,9 @@ import { fishRuleText } from '@/lib/fishRule';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AUDITED_EXCHANGES, EXCHANGE_NAMES, type FishExchange } from '@/lib/fish/exchanges';
 import { Switch } from './ui/switch';
-import { Compass, ShieldCheck, X, Layers, Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
+import { Compass, ShieldCheck, X, Layers, Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings2, Square } from 'lucide-react';
 import { fishInfoTrigger, fishSectionHeading, fishSubHeading } from './FishSection';
-import { FishQualityInfo } from './FishQualityModule';
+import { FishQualityInfo, qualitySettingsAction } from './FishQualityModule';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { signalChartSymbol, type TradeSignal } from '@/lib/signalLibrary';
 import { fishSelectionKey, parseFishSettings, type FishScanSettings, type FishProgress } from '@/lib/fishScanner';
@@ -620,7 +620,7 @@ export function FishPanel(p: FishPanelProps) {
             <li><b className="font-medium text-foreground">设算法</b>：每张卡选一个 Deep dig 特征值、方向与阈值（下方有信号库建议区间）；多张卡选交集（全部命中）或并集（任一命中）。</li>
             <li><b className="font-medium text-foreground">捕捞</b>：手动点「开始捕捞」（时间留空 = 现在），或切到自动、每隔所选时长捕一次。自动模式下，覆盖时间默认跟随频率，手动改过后使用所填时长；只收录在该范围内出现、截止时仍满足条件的信号，每个算法分别核验。同一标的两次命中间断不超过 12 小时都算同一段，只记首次，并集换路也算连续；距上次命中超过 12 小时再命中才重新记录。实时捕捞遇到持仓会跳过并中断连续，平仓后下次达标重新记录。指标预热与成交额回看不受此设置缩短。排除稳定币。{turnover.enabled ? `成交额门槛 ${turnover.floors.map(floor => `${floor.hours}h ≥ ${formatTurnoverWan(floor.min)}`).join('、')} USDT，截止前与信号起点前都要满足。` : '成交额过滤已关闭。'}</li>
             <li><b className="font-medium text-foreground">看结果</b>：本轮捕到的进「新鱼」，上一轮的归入「鱼舱」；不手动删除就一直保留。交集 / 并集捕捞中也能随时切换；捕完调严阈值当场重算，不用重扫。</li>
-            <li><b className="font-medium text-foreground">跟进</b>：点 → 跳到盘面，打星评分。「递进捕捞设置」可调整算法、市场、时间、频率、过滤和提醒。</li>
+            <li><b className="font-medium text-foreground">跟进</b>：点 → 跳到盘面，打星评分。递进捕捞的「条件设置」可调整算法、市场、时间、频率、过滤和提醒。</li>
           </ol></section>
         {(x?.anchorMs||x?.cutoffMs)&&<p className="border-t border-border/50 pt-2 text-[10.5px] text-muted-foreground/80">{x?.anchorMs?`本轮节点 ${formatUTC8(x.anchorMs)}`:''}{x?.anchorMs&&x?.cutoffMs?' · ':''}{x?.cutoffMs?`本轮阈值 ${captureLimitText(x.direction??plan?.settings.direction??'>',x.threshold??.3,x.range)}`:''}</p>}
           {(suggestion||suggestionProgress)&&<div className="space-y-1 border-l border-border/60 pl-3 text-[10px] text-muted-foreground" data-testid="fish-suggestion-detail">
@@ -652,8 +652,8 @@ export function FishPanel(p: FishPanelProps) {
           <div className="fish-actions">
             <Popover open={captureMenu} onOpenChange={setCaptureMenu}>
               <PopoverTrigger asChild>
-                <button ref={captureTrigger} type="button" className="fish-action inline-flex items-center transition-colors">
-                  <Settings aria-hidden className="h-3.5 w-3.5"/>递进捕捞设置
+                <button ref={captureTrigger} type="button" aria-label="递进捕捞条件设置" className={'fish-action fish-conditions ' + qualitySettingsAction}>
+                  <Settings2 aria-hidden className="h-3 w-3"/>条件设置
                 </button>
               </PopoverTrigger>
               <PopoverContent align="end" collisionPadding={12} aria-label="递进捕捞设置" className="w-56 rounded-xl p-1.5">

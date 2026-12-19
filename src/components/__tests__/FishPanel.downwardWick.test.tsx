@@ -65,7 +65,7 @@ beforeEach(()=>{
 async function openSettings(razor = true) {
   const capture = screen.getByRole('button', { name: '捕捞' });
   if (capture.getAttribute('aria-expanded') === 'false') fireEvent.click(capture);
-  const toggle = screen.getByRole('button', { name: '递进捕捞设置' });
+  const toggle = screen.getByRole('button', { name: '递进捕捞条件设置' });
   fireEvent.click(toggle);
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
   const settings = within(await screen.findByRole('region', { name: '递进捕捞设置' }));
@@ -78,7 +78,7 @@ it('递进捕捞设置菜单单独控制本机捕捞，重开和切换通道保�
   localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:'capture-device'}}));
   const view = render(<FishPanel {...props}/>);
   const menu=()=>{
-    fireEvent.click(screen.getByRole('button',{name:'递进捕捞设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
     return within(screen.getByRole('dialog',{name:'递进捕捞设置'}));
   };
   const device=()=>menu().getByRole('switch',{name:'启用本机捕捞'});
