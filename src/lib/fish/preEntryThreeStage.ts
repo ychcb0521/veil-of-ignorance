@@ -1,3 +1,4 @@
+import { requiredCount } from './triggerCount';
 import { validateFishRange, type FishRange } from './thresholdRange';
 import { shortFishHash, type FishSnapshot } from './algorithm';
 import type { QualityGroup, QualityBuyFilter } from './quality';
@@ -30,7 +31,7 @@ export type PreEntryThreeStageVersion = typeof THREE_STAGE_VERSIONS[number];
 export const isPreEntryThreeStageVersion = (version: unknown): version is PreEntryThreeStageVersion =>
   THREE_STAGE_VERSIONS.some(candidate => candidate === version);
 export const PRE_ENTRY_GUARD_EVENT_VERSION = 'pre-entry-guard-event-v1' as const;
-export interface EntryMarketCondition {
+export interface EntryMarketCondition { triggerCount?: import('./triggerCount').Counted['triggerCount'];
   id: string; label: string; metric: string; snapshot: FishSnapshot;
   enabled: boolean; direction: QualityOperator; threshold: number;
   timing: 'intrabar' | 'closed';
@@ -78,7 +79,7 @@ export const entryCondition = (f: QualityBuyFilter, timing: EntryMarketCondition
 /** 方案里的全部生效买前条件：主规则 + 启用的附加确认。 */
 export function preEntryPlanFilters(plan: QualityGroup): QualityBuyFilter[] {
   if (!plan.rule || plan.rule.version != null || plan.rule.direction === '>=' || !Number.isFinite(plan.rule.threshold)) throw Error(`「${plan.label}」需要填写买入门槛`);
-  return [{ id: 'primary', label: plan.label, metric: plan.rule.metric, snapshot: plan.snapshot, direction: plan.rule.direction, threshold: plan.rule.threshold, enabled: true }, ...(plan.buyFilters ?? []).filter(f => f.enabled)];
+  return [{ id: 'primary', label: plan.label, metric: plan.rule.metric, snapshot: plan.snapshot, direction: plan.rule.direction, threshold: plan.rule.threshold,...(plan.rule.triggerCount?{triggerCount:plan.rule.triggerCount}:{}), enabled: true }, ...(plan.buyFilters ?? []).filter(f => f.enabled)];
 }
 export const emptyPreEntryThreeStage = (): PreEntryThreeStage => ({
   version: PRE_ENTRY_THREE_STAGE_VERSION, observationBasis: 'scan-origin-v1', required: [], additionVetoes: [], sellRules: [], hardVetoes: [],
@@ -115,6 +116,7 @@ export const usesSignalTimeGate = (version: unknown): boolean => version === PRE
 export const expressionConditions = (e: EntryMarketExpression): EntryMarketCondition[] => 'condition' in e ? [e.condition] : e.children.flatMap(expressionConditions);
 export function validateEntryCondition(c: EntryMarketCondition) {
   if (c.range) validateFishRange(c.range);
+  requiredCount(c);
   if (!c.id || !c.metric || !c.snapshot?.definitionKey || !c.label.trim() || !Number.isFinite(c.threshold) || !['<','>','<=','>='].includes(c.direction) || !['intrabar','closed'].includes(c.timing)) throw Error('市场条件须选择指标、方向、有限门槛及确认方式');
 }
 /** Old v5/v6 configurations retain their original basis. */
@@ -192,7 +194,7 @@ export function copyAdditionMarketConditions(rule: QualityAdditionRoundRule) {
 export function copyOrdinaryMarketSeller(p: QualityGroup): EntrySellRule {
   if (p.rule?.version != null || p.rule?.direction === '>=') throw Error('静态最大回撤止损依赖首仓买入价，只用于持仓卖出');
   if (!p.rule || p.router || p.combo || p.advantage || p.engine || p.sellStages?.length) throw Error('该卖出方案包含持仓分段、动态确认或旧引擎依赖，不能完整转为观察条件；本次未复制');
-  const condition: EntryMarketCondition = { id:crypto.randomUUID(), label:p.label, snapshot:structuredClone(p.snapshot), metric:p.rule.metric, direction:p.rule.direction, threshold:p.rule.threshold, enabled:true, timing:p.execution==='intrabar-1m'?'intrabar':'closed' };
+  const condition: EntryMarketCondition = { id:crypto.randomUUID(), label:p.label, snapshot:structuredClone(p.snapshot), metric:p.rule.metric, direction:p.rule.direction, threshold:p.rule.threshold,...(p.rule.triggerCount?{triggerCount:p.rule.triggerCount}:{}), enabled:true, timing:p.execution==='intrabar-1m'?'intrabar':'closed' };
   validateEntryCondition(condition);
   return { id:crypto.randomUUID(),label:p.label,enabled:true,expression:{condition},confirmation:{samples:1,minutes:1},source:{planId:p.id,label:p.label,versions:structuredClone(p.frozenVersions)} };
 }

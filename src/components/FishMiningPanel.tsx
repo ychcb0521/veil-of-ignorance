@@ -1,3 +1,5 @@
+import { TriggerCountField } from './TriggerCountField';
+import {triggerFields} from '@/lib/fish/triggerCount';
 import { CaptureFlowFields } from './CaptureFlowFields';
 import { FishThresholdFields } from './FishThresholdFields';
 import { CAPTURE_CONTINUITY_192H_VERSION, CAPTURE_CONTINUITY_GAP_MS, LEGACY_CONTINUITY_GAP_HOURS } from '@/lib/fish/captureContinuity';
@@ -129,6 +131,7 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
       try {
         if (!choices.find(choice => choice.featureId === rule.featureId)?.statistics.some(stat => stat.name === rule.statistic)) throw Error('请选择有效统计量');
         if (!rule.threshold.trim()) throw Error('请填写有限数字门槛');
+        triggerFields(rule.count);
         captureLimit(rule.threshold, rule.direction ?? '>');
       } catch (cause) { setError(`算法 ${index + 1}：${cause instanceof Error ? cause.message : String(cause)}`); return; }
     }
@@ -181,6 +184,7 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
       </select>
       <select aria-label={`批量捕捞算法 ${i+1} 统计量`} className="h-7 min-w-32 flex-1 rounded bg-muted px-2" value={rule.statistic} onChange={e=>setDraft(draft.map((r,j)=>i===j?{...r,statistic:e.target.value,time:undefined}:r))}>{!menu.some(s=>s.name===rule.statistic)&&<option hidden disabled value={rule.statistic}>{rule.statistic}（{valid?'已保存指标':'已失效'}）</option>}{menu.map(s=><option key={s.name} value={s.name}>{s.label}</option>)}</select><FishThresholdFields label={field=>`批量捕捞算法 ${i+1} ${field}`} scalarLabel="门槛" direction={rule.direction??'>'} value={rule.threshold}
         onChange={(direction,threshold)=>{setError('');setDraft(draft.map((r,j)=>i===j?{...r,...(direction!==(r.direction??'>')?{direction}:{}),threshold}:r));}}/>
+      <TriggerCountField label={'批量捕捞算法 '+(i+1)} value={rule.count} onChange={count=>setDraft(draft.map((r,j)=>i===j?{...r,count:count==='1'?undefined:count}:r))}/>
       <button type="button" aria-label={`移除批量捕捞算法 ${i+1}`} disabled={draft.length<=1} onClick={()=>setDraft(draft.filter((_,j)=>j!==i))} className="rounded p-1 text-muted-foreground/60 hover:bg-muted hover:text-foreground disabled:opacity-30"><X aria-hidden className="h-3 w-3"/></button>
       <FishMetricTimeFields label={'批量捕捞算法 '+(i+1)} metric={rule.statistic}
         definition={mining.defs.find(def=>def.id===rule.featureId)} time={rule.time} className="basis-full pl-5"

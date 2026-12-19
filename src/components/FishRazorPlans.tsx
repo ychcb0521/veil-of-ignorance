@@ -56,7 +56,7 @@ export function legacyPlanZero(src:LegacyRazorSource):{gates:GateDraft[];rows:In
     rows:src.rows.map(row=>({...structuredClone(row),enabled:false})),
   };
 }
-const rowKey=(r:IndicatorVetoDraft)=>JSON.stringify([r.base.snapshot?.featureId,r.base.metric,r.base.direction,r.threshold.trim(),r.band??null]);
+const rowKey=(r:IndicatorVetoDraft)=>JSON.stringify([r.base.snapshot?.featureId,r.base.metric,r.base.direction,r.threshold.trim(),r.count??"1",r.band??null]);
 const gateKey=(g:GateDraft)=>JSON.stringify([g.kind,g.mode,g.window.trim(),g.lower.trim(),g.upper.trim(),g.text.trim()]);
 /** 已有方案 0 时把旧版各项补进去：方案里已有的同一项（同指标、方向、数值）不重复，原有各项和勾选不动，补入的一律不勾选。 */
 export function mergeLegacyIntoPlan<P extends {rows:IndicatorVetoDraft[];gates:GateDraft[]}>(plan:P,src:LegacyRazorSource):{plan:P;added:number} {

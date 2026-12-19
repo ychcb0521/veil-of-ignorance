@@ -1,3 +1,4 @@
+import { TriggerCountField } from './TriggerCountField';
 import { gateNames,gateLabels,bandMode,type RazorGate } from '@/lib/fish/razorLimits';
 import { RazorLimitFields } from './FishRazorRows';
 import { BACKGROUND_ALGORITHMS, pinInitialThreshold, defaultsToPinBelow, PIN_DIFFERENCE_CHOICE, isFullWindowPinChoice, pinThresholdDraft } from '@/lib/fish/backgroundRegistry';
@@ -61,6 +62,7 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
         <input className={field+' font-mono text-right'} style={{width:`calc(${Math.max(5,row.threshold.length)}ch + 3rem)`}}
           {...(investigation && key===PIN_DIFFERENCE_CHOICE ? {type:'text'} : {type:'number',step:'any'})}
           aria-label={label+' 阈值'} placeholder="阈值" value={row.threshold} disabled={disabled} onChange={e=>patch({threshold:pinThresholdDraft(key,e.target.value)})}/></>}
+        <TriggerCountField label={label} value={row.count} disabled={disabled} onChange={count=>patch({count})}/>
         {compact ? <span className="min-w-4 text-muted-foreground">{row.base.snapshot.unit}</span> : row.base.snapshot.unit}
         <button type="button" className={razor ? 'order-2 grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-destructive' : undefined} aria-label={'移除'+label} disabled={!enabled} onClick={()=>onChange(rows.filter((_,n)=>n!==i))}>×</button>
         {!compact && investigation && (isFullWindowPinChoice(key) || defaultsToPinBelow(key)) && <span className="basis-full text-xs text-muted-foreground">

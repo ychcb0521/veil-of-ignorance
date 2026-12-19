@@ -36,3 +36,12 @@ it('validates one-sided, equal, negative and invalid bounds and retains strict l
   expect(subset('[10,20]','[15,21]')).toBe(false);
   expect(subset('[10,20]','[15,]')).toBe(false);
 });
+
+it('计数仅包含本轮回看范围内的独立跌破，排除预热历史',()=>{
+ const plan=compileFishPreference({...def,scale:1},{threshold:'10',direction:'<',constraints:[],count:'2'});
+ const bars=Array.from({length:plan.N+6},(_,i)=>({openTime:i*plan.step,open:15,high:15,low:6,close:15,volume:1,quoteVolume:100,takerBuyQuoteVolume:50,takerBuyVolume:null}));
+ [15,8,6,13,9].forEach((v,i)=>bars[bars.length-5+i].close=v);
+ const readings=evaluateFishProgram(bars,plan),cut=bars.length*plan.step;
+ expect(classifyFishProgram('AAA',bars,readings,cut,plan,cut-4*plan.step).outcome).toBe('hit');
+ expect(classifyFishProgram('AAA',bars,readings,cut,plan,cut-2*plan.step).outcome).toBe('below');
+});

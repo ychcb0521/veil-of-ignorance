@@ -13,7 +13,7 @@ export function qualityFilterColumns(study: FishQualityStudy): QualityFilterColu
   const columns = new Map<string, QualityFilterColumn>();
   const sources = study.independentFilters ? [{label:'',filters:activeStandaloneBuyFilters(study)}] : (study.sellPlans ?? []).map(plan=>({label:plan.label,filters:activeBuyFilters(study,plan)}));
   for (const plan of sources) for (const filter of plan.filters) {
-    const id = JSON.stringify([filter.snapshot.definitionKey, filter.metric, filter.snapshot.interval, filter.direction, filter.threshold, ...(filter.initialization ? [filter.initialization] : []), ...staticDblDistanceKeyParts(filter)]);
+    const id = JSON.stringify([filter.snapshot.definitionKey, filter.metric, filter.snapshot.interval, filter.direction, filter.threshold,...(filter.triggerCount?[filter.triggerCount,filter.countBars]:[]), ...(filter.initialization ? [filter.initialization] : []), ...staticDblDistanceKeyParts(filter)]);
     const previous = columns.get(id);
     if (previous) { if (plan.label && !previous.plans.includes(plan.label)) previous.plans.push(plan.label); }
     else columns.set(id, { id, filter, plans: plan.label ? [plan.label] : [] });
@@ -38,7 +38,7 @@ export function qualityFilterCell(row: QualityTableRow, filter: QualityBuyFilter
     if (!reading) { pending++; details.push(`${prefix}：待计算`); }
     else if (value == null) { errors++; details.push(`${prefix}：${reading.error ?? '读数无效'}`); }
     else {
-      const ok = filter.direction === '>' ? value > filter.threshold : value < filter.threshold;
+      const ok = filter.triggerCount ? reading.countMet===true : filter.direction === '>' ? value > filter.threshold : value < filter.threshold;
       if (ok) passed++; else failed++;
       details.push(`${prefix}：${value} ${ok ? '满足' : '不满足'} ${filter.direction} ${filter.threshold}${reading.at ? `；读数截止 ${formatUTC8(reading.at)}` : ''}`);
     }

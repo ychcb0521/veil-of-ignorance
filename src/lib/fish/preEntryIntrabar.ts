@@ -10,7 +10,7 @@ import { createPreEntryGate, preEntryGuardWarmBars } from './preEntryGate';
 
 export function preEntryPlanFilters(plan: QualityGroup): QualityBuyFilter[] {
   if (!plan.rule || plan.rule.version != null || plan.rule.direction === '>=' || !Number.isFinite(plan.rule.threshold)) throw Error(`「${plan.label}」需要填写买入门槛`);
-  return [{ id: 'primary', label: plan.label, metric: plan.rule.metric, snapshot: plan.snapshot, direction: plan.rule.direction, threshold: plan.rule.threshold, enabled: true }, ...(plan.buyFilters ?? []).filter(f => f.enabled)];
+  return [{ id: 'primary', label: plan.label, metric: plan.rule.metric, snapshot: plan.snapshot, direction: plan.rule.direction, threshold: plan.rule.threshold,...(plan.rule.triggerCount?{triggerCount:plan.rule.triggerCount}:{}), enabled: true }, ...(plan.buyFilters ?? []).filter(f => f.enabled)];
 }
 
 /** Same one-minute, forming-candle engine as holding monitoring; all buy confirmations must agree. */
@@ -48,7 +48,8 @@ export async function collectPreEntryIntrabar(task: PreEntryRun, load: FishRecon
       // v4 restores path-dependent veto state from the fixed scan origin. Old
       // rounds keep their existing resume path and never read the new settings.
       const gated = v4 && hasPreEntryVetoes(selected.preEntryConditions);
-      const since = gated ? readyAt : Math.max(record.cursor, readyAt);
+      const rebuildCounts=filters.some(f=>f.triggerCount)||vetoes.some(v=>v.triggerCount);
+      const since = gated || rebuildCounts ? readyAt : Math.max(record.cursor, readyAt);
       const gate = gated ? createPreEntryGate({conditions:selected.preEntryConditions!,start:record.startTime,row:{...record.sample.source,timeMs:now},load:initialized,signal}) : undefined;
       publish({ status: 'scanning', endTime: end, cursor: Math.max(since,resumeAt) });
       if (liveWindow?.waiting && Math.max(since,resumeAt) >= end) {
@@ -62,7 +63,7 @@ export async function collectPreEntryIntrabar(task: PreEntryRun, load: FishRecon
           entry: readyAt, since, end, resumed: since > readyAt, load: initialized, signal, matchMode: 'all',
           zeroTradePolicy: task.round.engine === PRE_ENTRY_ZERO_TRADE_VERSION || v4 ? 'wait' : undefined,
           conditions: [...filters.slice(1).map((f, i) => ({...plans[i+1], rule: f, cause: { id: f.id, label: f.label, kind: 'indicator' as const, direction: f.direction, threshold: f.threshold }})),...excluded],
-          entryGate: gate ? async(at,minute)=>{const decision=await gate(at,minute);return at<resumeAt?{...decision,pending:'正在恢复本轮此前的观察状态'}:decision;} : undefined,
+          entryGate: gate || rebuildCounts ? async(at,minute)=>{const decision=gate?await gate(at,minute):{};return at<resumeAt?{...decision,pending:'正在恢复本轮此前的观察状态'}:decision;} : undefined,
           onObservation: (at, observation) => {
             if (at < resumeAt) return;
             waitingForTrade = observation?.waitingForTrade ?? false;

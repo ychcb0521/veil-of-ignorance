@@ -1,3 +1,4 @@
+import { COUNT_VERSION,requiredCount } from './triggerCount';
 import { BOUNDARY_VERSION, hasBoundaryRules, revisedBoundaries } from './qualityBoundaries';
 import {flowExitIdentity} from './qualityFlow';
 import {FLOW_VERSION} from './turingFlow';
@@ -106,6 +107,16 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   // 【用户要求】2026-11-03 旧引擎方案：整套交给冻结的 10-31 引擎，版本＝引擎＋全部参数指纹
   if (isLegacyQualityPlan(plan)) return legacyPlanVersions(plan);
   const out: PlanVersionEntry[] = [...initialization];
+  const counted: [string,number][]=[];
+  function collect(value:unknown,path:string) {
+    if(!value || typeof value!=='object')return;
+    if('triggerCount' in value && value.triggerCount!==undefined)
+      counted.push([path,requiredCount(value as import('./triggerCount').Counted)]);
+    for(const [key,child] of Object.entries(value)) if(key!=='snapshot' && key!=='versions' && key!=='frozenVersions' && typeof child==='object') collect(child,path+'.'+key);
+  }
+  collect(plan,'plan');
+  if(counted.length)out.push({key:'trigger-count',part:'指标条件',name:'独立触发次数',version:COUNT_VERSION+' · 参数 #'+shortFishHash(stableEntryJson(counted.sort())),summary:'连续满足只计一次，离开后可再次触发。'});
+
   if (hasBoundaryRules(plan) && revisedBoundaries(plan)) out.push({
     key:'holding-boundaries',part:'持仓监测',name:'阈值边界',version:BOUNDARY_VERSION,
     summary:'短时跌幅含等号，镜像开盘触价与成交使用相同精度，加仓方向条件包含等号和零增幅。'

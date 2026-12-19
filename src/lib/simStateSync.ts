@@ -24,7 +24,7 @@ import { runAccountSyncRequest, __resetAccountSyncTransportForTests } from './ac
 import { mergeReplayTimelineRegistries, pruneReplayTimelineRegistry, REPLAY_TIMELINES_STORAGE_KEY } from '@/lib/replayTimeline';
 import { mergeFishLists, mergeFishTombstones, normalizeFishTombstones } from '@/lib/fish/tombstones';
 import { CAPTURE_CHAIN_LIVE_LOGICAL_KEY, mergeCaptureChainStores } from '@/lib/fish/captureContinuity';
-import { mergeMiningStates, MINING_GAP_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY } from '@/lib/fish/miningState';
+import { mergeMiningStates, MINING_COUNT_ROUND_KEY, MINING_GAP_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY } from '@/lib/fish/miningState';
 import { ACCOUNT_BLOB_PREFIX } from '@/lib/accountBlobSync';
 import { versionedCaptureProfileKeys, captureNextKeys, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_OPEN_KEY, FISH_CAPTURE_TEMPLATES_KEY } from '@/lib/fish/accountSettings';
 import { FISH_INSTANT_POSITION_V9_KEY, FISH_INSTANT_POSITION_V8_KEY, FISH_INSTANT_POSITION_V7_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V6_KEY, positionPreferenceKeys } from '@/lib/fish/instantPositionSettings';
@@ -88,6 +88,7 @@ const UNION_MERGE_KEYS: Record<string, (local: unknown, remote: unknown, adoptLe
   [MINING_CONFIGURED_ROUND_KEY]: mergeMiningStates,
   [MINING_TIMED_ROUND_KEY]: mergeMiningStates,
   [MINING_LINKED_ROUND_KEY]: mergeMiningStates,
+  [MINING_COUNT_ROUND_KEY]: mergeMiningStates,
   [MINING_GAP_ROUND_KEY]: mergeMiningStates,
   [MINING_BAND_ROUND_KEY]: mergeMiningStates,
   [MINING_RAZOR_ROUND_KEY]: mergeMiningStates,

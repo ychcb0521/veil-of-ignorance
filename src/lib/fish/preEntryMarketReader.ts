@@ -1,3 +1,4 @@
+import { TriggerCounts, requiredCount } from './triggerCount';
 import { withinCaptureLimit } from './thresholdRange';
 import { evaluateOnBars } from '../deepDig/features';
 import { createFormulaEvaluationCache } from '../deepDig/formula';
@@ -35,6 +36,7 @@ export async function createPreEntryMarketReader(o:{condition:EntryMarketConditi
   // Reuse only the finite scalar until history changes. The current minute,
   // zero-volume rule and origin-dependent constraints are evaluated on every read.
   let closedValue: number | undefined;
+  let counts=new TriggerCounts();
   const read=(at:number,minute:ResearchBar):EntryConditionReading=>{
     const bars=c.timing==='closed'?history:partial?[...history,partial]:history;
     if(!bars.length)return {id:c.id,at,pending:'等待指标首根已收盘数据'};
@@ -69,9 +71,9 @@ export async function createPreEntryMarketReader(o:{condition:EntryMarketConditi
       const first=Math.floor(observationOrigin/plan.step)*plan.step+plan.step;
       if(plan.stateHold&&!((plan.stateHoldAlternatives??[plan.stateHold]).some(route=>closedAt>=first+(route.samples-1)*plan.step&&i>=route.samples-1&&output.average.subarray(i-route.samples+1,i+1).every(v=>Number.isFinite(v)&&v>route.threshold))))met=false;
     }
-    return {id:c.id,at,value,met};
+    return {id:c.id,at,value,met:counts.met(c,c.id,at,met)};
   };
-  return {condition:c,plan,start,resetObservationOrigin(at:number){observationOrigin=at;},push(minute:ResearchBar){
+  return {condition:c,plan,start,resetObservationOrigin(at:number){observationOrigin=at;counts=new TriggerCounts();},push(minute:ResearchBar){
     if(minute.openTime<start||o.load.turingInitialization?.version===TURING_SCREENING_INITIALIZATION_VERSION&&minute.openTime<from)return;
     partial=aggregateQualityMinute(partial,minute,plan.step);
     const at=minute.openTime+60000;

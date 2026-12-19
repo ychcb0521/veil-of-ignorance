@@ -12,8 +12,8 @@ export function createCaptureExclusionCheck(rules: CaptureExclusions, load: Fish
   bands?:readonly (import('./razorLimits').RazorBand|null)[]) {
   const captureBands=bands && new Map(rules.flatMap((r,i)=>bands[i]?[[r,bands[i]!] as const]:[]));
   const decisions = new Map<string, Promise<string | undefined>>();
-  return (exchange: FishExchange, market: Pick<FishMarket, 'market' | 'symbol' | 'underlying'>, at: number, capture?: CaptureWindow) => {
-    const key = JSON.stringify([exchange, market.market, market.symbol, at]);
+  return (exchange: FishExchange, market: Pick<FishMarket, 'market' | 'symbol' | 'underlying'>, at: number, capture?: CaptureWindow, entry=at-24*3600000) => {
+    const key = JSON.stringify([exchange, market.market, market.symbol, at,entry]);
     const existing = decisions.get(key);
     if (existing) return existing;
     const row = { id: key, symbol: market.symbol, market: market.market, underlying: market.underlying,
@@ -32,7 +32,7 @@ export function createCaptureExclusionCheck(rules: CaptureExclusions, load: Fish
       return load(source, from, cut, plan, cancel);
     };
     read.backgroundScope = load.backgroundScope ?? load;
-    const decision = createIndicatorEntryVetoReader(rules, { row, load: read, signal, captureBands })(at).then(result => {
+    const decision = createIndicatorEntryVetoReader(rules, { row, load: read, signal, captureBands,entry })(at).then(result => {
       if (result.pending) throw new FishError(result.pending, 'readings');
       if (result.hit) return result.hit.label + ' · ' + result.hit.reading;
     }).catch((cause: unknown) => {

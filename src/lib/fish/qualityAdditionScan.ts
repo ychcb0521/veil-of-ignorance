@@ -1,3 +1,4 @@
+import { TriggerCounts } from './triggerCount';
 import { readBackgroundMetric } from './backgroundRuntime';
 import { type FishRange, withinCaptureLimit } from '@/lib/fish/thresholdRange';
 import { qualityHistoryFrom, qualityInitializationPending } from './qualityInitialization';
@@ -11,7 +12,7 @@ import type { TradeSignal } from '@/lib/signalLibrary';
 import { fishDelay, validateFishBars } from './shared';
 import type { AdditionIncreaseObservation, QualityAdditionFill,QualityAdditionObservation } from './qualityAddition';
 import type {ResearchBar} from '@/lib/deepRsa/window';
-export interface AdditionCandidate { inclusive?:boolean; captureRange?: FishRange; plan: FishProgram; scale: number; threshold: number; direction: '<' | '>'; metric: string; label: string; featureId?: string; definitionKey?: string }
+export interface AdditionCandidate {triggerCount?: import('./triggerCount').Counted['triggerCount'];  inclusive?:boolean; captureRange?: FishRange; plan: FishProgram; scale: number; threshold: number; direction: '<' | '>'; metric: string; label: string; featureId?: string; definitionKey?: string }
 const MINUTE=60000;
 interface ScanOptions {
  candidates:AdditionCandidate[];required?:AdditionCandidate[];checkIncrease?:(at:number)=>Promise<AdditionIncreaseObservation[]|undefined>;row:TradeSignal;entry:number;end:number;notional?:number;quantity?:number;after?:number;
@@ -48,7 +49,7 @@ async function backgroundObservation(candidate:AdditionCandidate, o:ScanOptions,
 /** At t use only the most recent fully closed bar, never the forming/future bar. */
 function constraintReader(candidate:AdditionCandidate,o:ScanOptions){
  const {plan}=candidate;let cache:{from:number;to:number;bars:readonly ResearchBar[];values:ReturnType<typeof evaluateFishProgram>}|undefined;
- return async(at:number)=>{
+ const read=async(at:number)=>{
   const closedAt=Math.floor(at/plan.step)*plan.step,barAt=closedAt-plan.step;
   if(closedAt<=o.entry)return;
   if(plan.unavailable)throw Error(plan.unavailable);
@@ -60,6 +61,18 @@ function constraintReader(candidate:AdditionCandidate,o:ScanOptions){
    cache={from,to,bars,values:evaluateFishProgram(bars,plan)};
   }
   return observation(candidate,cache.bars,cache.values,Math.round((barAt-cache.from)/plan.step),o.entry,o.load);
+ };
+ if(!candidate.triggerCount)return read;
+ const start=Math.floor(o.entry/plan.step)*plan.step;
+ let cursor=start,counts=new TriggerCounts(),last:QualityAdditionObservation|undefined;
+ return async(at:number)=>{
+  if(at<cursor){cursor=start;counts=new TriggerCounts();last=undefined;}
+  while(cursor+plan.step<=at){
+   const next=await read(cursor+plan.step);
+   cursor+=plan.step;
+   last=counts.met(candidate,'required',cursor,!!next)?next:undefined;
+  }
+  return last;
  };
 }
 /**
@@ -78,7 +91,8 @@ export async function findQualityAdditionTrigger(o:ScanOptions):Promise<Omit<Qua
  let best:Omit<QualityAdditionFill,'price'|'quantity'|'notional'>|undefined;
  const required=(o.required??[]).map(candidate=>constraintReader(candidate,o));
  for(const candidate of o.candidates){
-  const {plan}=candidate,start=Math.floor(Math.max(o.entry,o.after??o.entry)/plan.step)*plan.step;
+  const counts=new TriggerCounts();
+  const {plan}=candidate,start=Math.floor(Math.max(o.entry,candidate.triggerCount?o.entry:o.after??o.entry)/plan.step)*plan.step;
   if(plan.unavailable)throw Error(plan.unavailable);
   let cursor=start;const stop=Math.floor(Math.min(o.end,best?.at??Infinity)/plan.step)*plan.step;
   while(cursor<stop){
@@ -94,8 +108,9 @@ export async function findQualityAdditionTrigger(o:ScanOptions):Promise<Omit<Qua
    const values=plan.background?undefined:evaluateFishProgram(bars,plan);
    for(let i=0;i<(plan.background?1:bars.length);i++){
     const at=plan.background?cut:bars[i].openTime+plan.step;
-    if(at<=o.entry||at<=(o.after??-Infinity)||at<=cursor||at>=o.end||best&&at>=best.at)continue;
-    const primary=values?observation(candidate,bars,values,i,o.entry,o.load):await backgroundObservation(candidate,o,at);if(!primary)continue;
+    if(at<=o.entry||at<=cursor||at>=o.end||best&&at>=best.at)continue;
+    const primary=values?observation(candidate,bars,values,i,o.entry,o.load):await backgroundObservation(candidate,o,at);
+    if(!counts.met(candidate,'primary',at,!!primary)||!primary||at<=(o.after??-Infinity))continue;
     const conditions=[primary];let qualified=true;
     for(const read of required){const confirmed=await read(at);if(!confirmed){qualified=false;break;}conditions.push(confirmed);}
     if(!qualified)continue;

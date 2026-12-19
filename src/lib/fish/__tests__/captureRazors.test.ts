@@ -18,6 +18,12 @@ it('版本 9 保留绑定和方案快照，重排、改门槛不串路，改绑�
     wick:{enabled:false,hours:12,atrMultiple:5},turnover:{enabled:false,floors:[{hours:1,min:600000},{hours:12,min:4000000},{hours:24,min:7000000}]},
     lookback:{hours:120/3600,followsInterval:false}},defs);
   expect(captureTemplateVersion(settings)).toBe(9);
+  const counted=freezeFishCaptureTemplate({...settings,cards:cards.map(c=>({...c,pref:{...c.pref,count:'2'}}))},defs);
+  expect(captureTemplateVersion(counted)).toBe(16);
+  const cloned=JSON.parse(JSON.stringify(counted));
+  validateFishCaptureTemplate(cloned);
+  cloned.cards[0].pref.count='3';
+  expect(()=>validateFishCaptureTemplate(cloned)).toThrow(/指纹/);
   const copy=freezeFishCaptureTemplate({...settings,cards:settings.cards.map((c,i)=>({...c,role:String(i)})),
     roles:['A','B'].map((razorId,i)=>({id:String(i),name:String(i),combination:'or' as const,razorId}))},defs);
   expect(captureTemplateVersion(copy)).toBe(11);

@@ -1,3 +1,4 @@
+import { requiredCount } from './triggerCount';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { compileFishProgram, evaluateFishProgram, shortFishHash, type FishProgram, type TrendEvidenceResult, type TrendEvidenceSettings } from './algorithm';
 import { effectiveRoleSet, evidenceMember, evidenceRoutes, roleCandidate, type FishCombination, type FishMemberResult } from './intersection';
@@ -27,7 +28,7 @@ function validate(spec:TrendEvidenceSettings){
 }
 
 // 取角色触发时各证据周期已收盘的末根。这里不寻找上穿，不套用主算法的持续时间或剃刀。
-async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstructionLoader,signal:AbortSignal) {
+async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstructionLoader,signal:AbortSignal,from:number) {
   const items:Item[]=[];
   const windows=new Map<string,ReturnType<FishReconstructionLoader>>();
   for(const p of plans){
@@ -37,14 +38,24 @@ async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstruct
     const item:Item={featureId:p.def.id,statistic:statistic??'结果',cut,ok:false,rule:captureLimitText(direction,threshold,range)};
     items.push(item);
     try{
-      const key=[p.step,p.warm,p.usesTaker,p.compiled.usesAmounts,p.compiled.usesBtc,
+      const size=p.warm+(p.settings.triggerCount?Math.max(1,Math.floor((cut-from)/p.step)+1):0);
+      const key=[p.step,size,p.usesTaker,p.compiled.usesAmounts,p.compiled.usesBtc,
         !!(p.compiled.usesDbl5||p.compiled.usesSbs5m||p.compiled.usesPrs6h||p.compiled.usesAti6h)].join('|');
-      if(!windows.has(key))windows.set(key,load(hit,cut-p.warm*p.step,cut,p,signal));
+      if(!windows.has(key))windows.set(key,load(hit,cut-size*p.step,cut,p,signal));
       const bars=await windows.get(key)!;
-      const raw=evaluateFishProgram(bars,p).average.at(-1);
+      const series=evaluateFishProgram(bars,p).average;
+      const raw=series.at(-1);
       if(raw===undefined||!Number.isFinite(raw))throw Error('读数不足');
       item.value=raw*p.scale;
       item.ok=withinCaptureLimit(raw,p.settings,p.scale);
+      if(item.ok&&p.settings.triggerCount){
+        let hits=0;
+        for(let i=bars.length-1;i>0&&bars[i].openTime+p.step>=from;i--){
+          if(!Number.isFinite(series[i-1]))throw Error('次数统计读数不足');
+          if(withinCaptureLimit(series[i],p.settings,p.scale)&&!withinCaptureLimit(series[i-1],p.settings,p.scale))hits++;
+        }
+        item.ok=hits>=requiredCount(p.settings);
+      }
     }catch(error){
       if(signal.aborted||error instanceof FishError&&(error.kind==='banned'||error.detail?.status===429))throw error;
       item.error=message(error);
@@ -85,7 +96,7 @@ export function createTrendEvidenceCheck(plans:readonly FishProgram[],load:FishR
     return Promise.all(pending.map(async({routes,spec,hit,member})=>{
       const record:TrendEvidenceResult={at:hit.timeMs,routes:routes.key,fingerprint:spec.fingerprint,required:spec.required,passed:0,items:[]};
       try {
-        record.items=await observe(hit,compiled.get(spec.fingerprint)!,load,signal);
+        record.items=await observe(hit,compiled.get(spec.fingerprint)!,load,signal,anchor-(hours??1)*3600000);
         record.passed=record.items.filter(item=>item.ok).length;
         if(record.passed<spec.required)return;
         // 同角色共用的剃刀只执行一次。旧版逐卡绑定仍逐个核对实际命中的卡。

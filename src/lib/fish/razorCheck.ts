@@ -73,6 +73,6 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
         if(weak)return gateLabels[g.kind]+' 偏弱';
       }
     }
-    return indicators?.(exchange,market,indicatorTime,window);
+    return indicators?.(exchange,market,indicatorTime,window,anchor-lookback*3600000);
   };
 }

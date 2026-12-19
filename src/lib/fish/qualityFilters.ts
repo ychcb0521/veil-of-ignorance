@@ -1,3 +1,4 @@
+import { triggerFields } from './triggerCount';
 import { backgroundChoices, backgroundSnapshot, defaultBackgroundConfig } from './backgroundRegistry';
 import {MIRROR_HARD_STOP_STAGES_VERSION,type MirrorHardStopStage} from './qualityMirrorHardStopStages';
 import {MIRROR_DEADLINE_KIND,MIRROR_DEADLINE_VERSION,MIRROR_DEADLINE_LABEL} from './qualityMirrorDeadline';
@@ -133,11 +134,11 @@ export function makeQualityHoldingVeto(choiceKey:string,direction:QualityOperato
   validateHoldingVeto(v);return v;
 }
 
-export type HoldingVetoDraft={reviewSchedule?:{version:typeof MIRROR_REVIEW_SCHEDULE_VERSION;intervalHours:string;endHours:12};lossThreshold?:{version:MirrorLossThreshold['version'];unit:MirrorLossThreshold['unit'];value:string};choice:string;direction:QualityOperator;threshold:string;enabled:boolean;activation?:typeof POST_MIRROR_PROTECTION_VERSION;mirrorStage?:MirrorHardStopStage;geometricMultiple?:string;boxStop?:BoxStopRule;time?:AdditionMetricTime;saved?:QualityHoldingVeto};
+export type HoldingVetoDraft={count?:string;reviewSchedule?:{version:typeof MIRROR_REVIEW_SCHEDULE_VERSION;intervalHours:string;endHours:12};lossThreshold?:{version:MirrorLossThreshold['version'];unit:MirrorLossThreshold['unit'];value:string};choice:string;direction:QualityOperator;threshold:string;enabled:boolean;activation?:typeof POST_MIRROR_PROTECTION_VERSION;mirrorStage?:MirrorHardStopStage;geometricMultiple?:string;boxStop?:BoxStopRule;time?:AdditionMetricTime;saved?:QualityHoldingVeto};
 /** 【用户要求】2026-11-03 每套卖出算法的硬性终止框都默认带一条「盈亏比止盈」（不勾选、预填 5000R），用不用由用户选。 */
 export const PAYOFF_STOP_DEFAULT_R='5000';
 const withPayoffRow=(rows:HoldingVetoDraft[]):HoldingVetoDraft[]=>rows.some(r=>r.choice===PAYOFF_STOP_KIND)?rows:[...rows,{choice:PAYOFF_STOP_KIND,direction:'>=',threshold:PAYOFF_STOP_DEFAULT_R,enabled:false}];
-export const holdingVetoDraft=(saved:QualityHoldingVeto[]=[]):HoldingVetoDraft[]=>(saved.length?saved.map(v=>({choice:isLimitedStaticDrawdownVeto(v)?LIMITED_STATIC_DRAWDOWN_CHOICE:v.kind===BOX_STOP_KIND&&v.boxStop?boxStopChoice(v.boxStop):v.kind==='indicator'?`${v.snapshot?.featureId}:${v.metric}`:v.kind,direction:v.direction,threshold:String(v.threshold),enabled:v.enabled,...(v.mirrorStage?{mirrorStage:structuredClone(v.mirrorStage)}:{}),...(v.activation?{activation:v.activation}:{}),...(v.snapshot&&v.kind==='indicator'?{saved:v,time:additionMetricTime(v.snapshot)}:{}),...((v.kind===MIRROR_DEADLINE_KIND||v.kind===MIRROR_LOSS_REVIEW_KIND)?{saved:structuredClone(v)}:{}),...(v.mirrorLossThreshold?{lossThreshold:{...v.mirrorLossThreshold,value:String(v.mirrorLossThreshold.value)}}:{}),...(v.mirrorReviewSchedule?{reviewSchedule:{...v.mirrorReviewSchedule,version:MIRROR_REVIEW_SCHEDULE_VERSION,intervalHours:String(v.mirrorReviewSchedule.intervalHours??'')}}:{}),...(v.boxStop?{boxStop:structuredClone(v.boxStop)}:{}),...(v.kind===ADDITION_PROFIT_KIND?{geometricMultiple:String(v.geometricMultiple??100)}:{})})):
+export const holdingVetoDraft=(saved:QualityHoldingVeto[]=[]):HoldingVetoDraft[]=>(saved.length?saved.map(v=>({...(v.triggerCount?{count:String(v.triggerCount.n)}:{}),choice:isLimitedStaticDrawdownVeto(v)?LIMITED_STATIC_DRAWDOWN_CHOICE:v.kind===BOX_STOP_KIND&&v.boxStop?boxStopChoice(v.boxStop):v.kind==='indicator'?`${v.snapshot?.featureId}:${v.metric}`:v.kind,direction:v.direction,threshold:String(v.threshold),enabled:v.enabled,...(v.mirrorStage?{mirrorStage:structuredClone(v.mirrorStage)}:{}),...(v.activation?{activation:v.activation}:{}),...(v.snapshot&&v.kind==='indicator'?{saved:v,time:additionMetricTime(v.snapshot)}:{}),...((v.kind===MIRROR_DEADLINE_KIND||v.kind===MIRROR_LOSS_REVIEW_KIND)?{saved:structuredClone(v)}:{}),...(v.mirrorLossThreshold?{lossThreshold:{...v.mirrorLossThreshold,value:String(v.mirrorLossThreshold.value)}}:{}),...(v.mirrorReviewSchedule?{reviewSchedule:{...v.mirrorReviewSchedule,version:MIRROR_REVIEW_SCHEDULE_VERSION,intervalHours:String(v.mirrorReviewSchedule.intervalHours??'')}}:{}),...(v.boxStop?{boxStop:structuredClone(v.boxStop)}:{}),...(v.kind===ADDITION_PROFIT_KIND?{geometricMultiple:String(v.geometricMultiple??100)}:{})})):
   [{choice:'static-drawdown',direction:'>=',threshold:'',enabled:false},{choice:'dynamic-drawdown',direction:'>=',threshold:'',enabled:false}]);
 /** 方案的硬性终止框（不含各次加仓后的否决）：默认多一条不勾选的盈亏比止盈。 */
 export const planHoldingVetoDraft=(saved:QualityHoldingVeto[]=[]):HoldingVetoDraft[]=>withPayoffRow(holdingVetoDraft(saved));
@@ -173,7 +174,13 @@ export function parseHoldingVetoDraft(draft:HoldingVetoDraft[], definitions?:rea
     const timed = withAdditionMetricTime({ ...veto, metric:veto.metric!, snapshot:veto.snapshot!, direction }, d.time);
     return { ...veto, label:timed.label, snapshot:timed.snapshot,
       id:'veto-' + shortFishHash(JSON.stringify([d.choice,d.direction,threshold,timed.snapshot.definitionKey,timed.snapshot.interval])) };
-    };return gated(build(),d);
+    };
+    const veto=build();
+    if(veto.kind!=='indicator') return gated(veto,d);
+    const {triggerCount:old,...plain}=veto;
+    const counted=triggerFields(d.count);
+    if(old?.n===counted.triggerCount?.n)return gated(veto,d);
+    return gated({...plain,...counted,id:'veto-'+shortFishHash(JSON.stringify([d.choice,d.direction,veto.threshold,veto.snapshot?.definitionKey,veto.snapshot?.interval,counted.triggerCount]))},d);
   });
   return [...boxes, ...new Map(rules.map(v => [v.id, v])).values()];
 }

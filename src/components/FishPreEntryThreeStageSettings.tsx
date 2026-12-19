@@ -1,3 +1,5 @@
+import { TriggerCountField } from './TriggerCountField';
+import { triggerFields } from '@/lib/fish/triggerCount';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import './FishPreEntryThreeStageSettings.css';
 import { DialogDescription, DialogTitle } from './ui/dialog';
@@ -35,7 +37,7 @@ function copyAsThreeStage(p:QualityGroup):QualityGroup {
   c.required=preEntryPlanFilters(p).map(f=>entryCondition({...f,id:id()}));
   c.additionVetoes=structuredClone(p.preEntryConditions?.entryVetoes??[]);
   for(const v of p.preEntryConditions?.sellVetoes??[]){
-    if(v.kind==='indicator')c.sellRules.push({id:id(),label:v.label,enabled:v.enabled,expression:{condition:{id:id(),label:v.label,metric:v.metric!,snapshot:structuredClone(v.snapshot!),direction:v.direction,threshold:v.threshold,enabled:true,timing:'intrabar'}},confirmation:{samples:1,minutes:1}});
+    if(v.kind==='indicator')c.sellRules.push({id:id(),label:v.label,enabled:v.enabled,expression:{condition:{id:id(),label:v.label,metric:v.metric!,...(v.triggerCount?{triggerCount:v.triggerCount}:{}),snapshot:structuredClone(v.snapshot!),direction:v.direction,threshold:v.threshold,enabled:true,timing:'intrabar'}},confirmation:{samples:1,minutes:1}});
     else c.hardVetoes.push({...structuredClone(v),id:id()});
   }
   c.hardVetoes.push(...(p.preEntryConditions?.hardVetoes??[]).map(v=>({...structuredClone(v),id:id()})));
@@ -219,6 +221,11 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
     <input className={field+' w-20'} aria-label={prefix+'门槛'} type="number" step="any" value={Number.isFinite(condition.threshold)?condition.threshold:''} onChange={e=>put({...condition,threshold:e.target.value.trim()?Number(e.target.value):NaN})}/>
     <select className={field} aria-label={prefix+'时点'} value={condition.timing} onChange={e=>put({...condition,timing:e.target.value as EntryMarketCondition['timing']})}><option value="intrabar">逐分钟复原</option><option value="closed">只读已收盘原周期</option></select>
     <button type="button" className={button} aria-label={prefix+'删除'} onClick={remove}>删除</button>
+    <TriggerCountField label={prefix} disabled={readOnly} value={condition.triggerCount?.n.toString()} onChange={value=>guardAction(()=>{
+        const {triggerCount,...base}=condition;
+        put({...base,...triggerFields(value||'1')});
+      })}/>
+    {signalGate&&condition.triggerCount&&<span className="text-xs text-muted-foreground">固定时点含当次回看 24 个观测值</span>}
     {conditionTime(condition,prefix)}
   </div>;
   const eventConditionEditor=(condition:EntryMarketCondition,put:(c:EntryMarketCondition)=>void,prefix:string)=>{
@@ -237,7 +244,12 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
         return <label key={bound} className="flex min-w-0 flex-1 flex-col gap-1 text-[10px] text-muted-foreground">{label}<input className={field+' w-full text-foreground'} aria-label={prefix+label} type="number" step="any" value={condition.range?.[bound]??''} onChange={e=>put({...condition,range:{...condition.range,[bound]:e.target.value===''?undefined:Number(e.target.value)}})}/></label>;
       })}</div>:<label className="flex min-w-0 flex-col gap-1 text-[10px] text-muted-foreground"><span>门槛</span><input className={field+' w-full text-foreground'} aria-label={prefix+'门槛'} type="number" step="any" value={Number.isFinite(condition.threshold)?condition.threshold:''} onChange={e=>put({...condition,threshold:e.target.value.trim()?Number(e.target.value):NaN})}/></label>}
       <label className="flex min-w-0 flex-col gap-1 text-[10px] text-muted-foreground"><span>确认时点</span><select className={field+' w-full text-foreground'} aria-label={prefix+'时点'} value={condition.timing} onChange={e=>put({...condition,timing:e.target.value as EntryMarketCondition['timing']})}><option value="intrabar">逐分钟复原</option><option value="closed">只读已收盘原周期</option></select></label>
-      {conditionTime(condition,prefix)}
+      <TriggerCountField label={prefix} disabled={readOnly} value={condition.triggerCount?.n.toString()} onChange={value=>guardAction(()=>{
+        const {triggerCount,...base}=condition;
+        put({...base,...triggerFields(value||'1')});
+      })}/>
+    {signalGate&&condition.triggerCount&&<span className="text-xs text-muted-foreground">固定时点含当次回看 24 个观测值</span>}
+    {conditionTime(condition,prefix)}
     </div>;
   };
   const expressionEditor=(expression:EntryMarketExpression,put:(e:EntryMarketExpression)=>void,prefix:string,depth=0):React.ReactNode=>{

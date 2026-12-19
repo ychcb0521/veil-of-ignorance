@@ -1,3 +1,4 @@
+import {captureCounts} from './accountSettings';
 import { normalizeSniffRoles, type FishSniffRole } from './sniffRoles';
 import { LEGACY_CONTINUITY_GAP_HOURS, validateContinuityGapHours } from './captureContinuity';
 import { B8_ID } from './b8Capture';
@@ -36,6 +37,7 @@ export interface FishCaptureTemplateSettings {
   /** 嗅探角色（sniff-roles-v1），见 sniffRoles.ts；没有＝整篮按 combination。 */
   roles?: FishSniffRole[];
   roleJoin?: 'and';
+  countFingerprint?:string;
   roleFingerprint?: string;
   selection: FishScanSelection;
   lookback: FishLookbackPreference;
@@ -47,10 +49,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if(settings.countFingerprint!==undefined||captureCounts(settings).length)return 16;
   if (hasCaptureEvidence(settings.roles)) return 15;
   if (settings.continuityGapHours !== undefined || settings.continuityFingerprint !== undefined) return 14;
   if (settings.roleJoin !== undefined) return 13;
@@ -106,6 +109,8 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
         selection.exchanges.length !== 1 || selection.exchanges[0] !== 'binance' || selection.includeUsStocks)
       throw Error('B8 自带三路并集，请单独使用币安 5 分钟 SIGNAL > 0.5');
   }
+  const counts=captureCounts(settings);
+  if ((counts.length?shortFishHash(stableEntryJson(counts)):undefined)!==settings.countFingerprint)throw Error('捕捞触发次数与指纹不匹配');
   if (settings.continuityGapHours !== undefined || settings.continuityFingerprint !== undefined) {
     const gap = validateContinuityGapHours(settings.continuityGapHours);
     if (settings.continuityFingerprint !== continuityFingerprint(gap)) throw Error('同币连续捕捞间隔或指纹不匹配');
@@ -165,6 +170,8 @@ export function freezeFishCaptureTemplate(settings: FishCaptureTemplateSettings,
     }
   }
   if (draft.roles && draft.roleFingerprint===undefined) draft.roleFingerprint=roleFingerprint(draft);
+  const counts=captureCounts(draft);
+  if(counts.length&&draft.countFingerprint===undefined)draft.countFingerprint=shortFishHash(stableEntryJson(counts));
   validateFishCaptureTemplate(draft);
   return draft;
 }

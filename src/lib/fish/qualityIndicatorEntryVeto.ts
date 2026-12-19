@@ -1,3 +1,4 @@
+import { TriggerCounts } from './triggerCount';
 import { rejects } from './razorLimits';
 import { cbaVetoReader } from './qualityFlow';
 import type { TradeSignal } from '../signalLibrary';
@@ -10,7 +11,7 @@ import { qualityConditionMet } from './qualityVeto';
 import type { HistoryVetoResult } from './qualityVetoHistory';
 
 export function createIndicatorEntryVetoReader(rules:readonly QualityAdditionEntryVeto[], o:{
-  row:TradeSignal; load:FishReconstructionLoader; signal:AbortSignal;
+  entry?:number; row:TradeSignal; load:FishReconstructionLoader; signal:AbortSignal;
   captureBands?:ReadonlyMap<QualityAdditionEntryVeto,import('./razorLimits').RazorBand>;
 }) {
   const active = rules.filter(rule => rule.enabled && rule.kind === 'indicator');
@@ -27,7 +28,7 @@ export function createIndicatorEntryVetoReader(rules:readonly QualityAdditionEnt
     const live = band ? undefined : o.load.liveAdditionVeto;
     const key = live ? JSON.stringify(native ? ['indicator',o.row.exchange,o.row.market,o.row.symbol,rule] : ['indicator',rule]) : '';
     let cached: {cut:number; result:HistoryVetoResult} | undefined;
-    return async (at:number):Promise<HistoryVetoResult> => {
+    const read=async (at:number):Promise<HistoryVetoResult> => {
       const cut = Math.floor(at / step) * step;
       if (cached?.cut === cut) return cached.result;
       const calculate = async () => {
@@ -47,6 +48,18 @@ export function createIndicatorEntryVetoReader(rules:readonly QualityAdditionEnt
         ? await live.read(key, cut, calculate) : await calculate();
       cached = {cut, result};
       return result;
+    };
+    if(!metric.triggerCount)return read;
+    const start=Math.ceil((o.entry??o.row.timeMs)/step)*step;
+    let cursor=start-step,counts=new TriggerCounts(),last:HistoryVetoResult={};
+    return async(at:number):Promise<HistoryVetoResult>=>{
+      if(at<cursor){cursor=start-step;counts=new TriggerCounts();last={};}
+      while(cursor+step<=at){
+        const next=await read(cursor+step);
+        cursor+=step;
+        last=next.pending||counts.met(metric,'veto',cursor,!!next.hit)?next:{};
+      }
+      return last;
     };
   });
   return async (at:number,firstFill=true):Promise<HistoryVetoResult> => {

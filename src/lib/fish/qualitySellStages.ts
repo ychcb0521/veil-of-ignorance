@@ -6,7 +6,7 @@ export interface QualitySellStage {afterAdditions:number;label:string;metric:str
 export type QualitySellStageActivation=QualitySellStage&{at:number};
 export const orderedSellStages=(g:Pick<QualityGroup,'sellStages'>)=>[...(g.sellStages??[])].sort((a,b)=>a.afterAdditions-b.afterAdditions);
 /** Absent settings preserve all historical result identities. */
-export const qualitySellStagesIdentity=(g:Pick<QualityGroup,'sellStages'>)=>g.sellStages?.length?['addition-count-sell-stages-v1',orderedSellStages(g).map(s=>[s.afterAdditions,s.metric,s.snapshot.featureId,s.snapshot.definitionKey,s.snapshot.interval,s.snapshot.scale,s.rule.direction,s.rule.threshold])]:null;
+export const qualitySellStagesIdentity=(g:Pick<QualityGroup,'sellStages'>)=>g.sellStages?.length?['addition-count-sell-stages-v1',orderedSellStages(g).map(s=>[s.afterAdditions,s.metric,s.snapshot.featureId,s.snapshot.definitionKey,s.snapshot.interval,s.snapshot.scale,s.rule.direction,s.rule.threshold,...(s.rule.triggerCount?[s.rule.triggerCount]:[])])]:null;
 export function validateQualitySellStages(g:Pick<QualityGroup,'sellStages'|'addition'>){
  const seen=new Set<number>();for(const s of g.sellStages??[]){
   if(!Number.isInteger(s.afterAdditions)||s.afterAdditions<1||s.afterAdditions>100)throw Error('切换的加仓次数须为 1 至 100 的整数');

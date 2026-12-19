@@ -1,3 +1,4 @@
+import { requiredCount } from './triggerCount';
 /**
  * 【用户要求】2026-11-02 加仓否决（不再加仓）：持仓期间已出现明显长上影线、向下大插针、进入高震荡、冲高回落未收复时，
  * 新 C 出现也不加——ONTUSDT 第 3 次、STRKUSDT 第 2、3 次加仓都加在这类形态之后，扫损成了必然。
@@ -14,7 +15,7 @@ export const VETO_HISTORY_VERSION = 'addition-veto-history-v1' as const;
 import type { QualityBuyFilter } from './quality';
 import type { QualityOperator } from './qualityVeto';
 export const INDICATOR_ENTRY_VETO_VERSION = 'closed-indicator-entry-veto-v1' as const;
-export type EntryVetoMetric = Pick<QualityBuyFilter, 'label' | 'metric' | 'snapshot'> & {
+export type EntryVetoMetric = Pick<QualityBuyFilter, 'label' | 'metric' | 'snapshot' | 'triggerCount'> & {
   version: typeof INDICATOR_ENTRY_VETO_VERSION;
   direction: QualityOperator;
   threshold: number;
@@ -132,6 +133,7 @@ export function validateAdditionVetoes(vetoes?: readonly QualityAdditionEntryVet
     }
     if (v.kind === 'indicator') {
       const metric = v.indicator;
+      if(metric)requiredCount(metric);
       if (metric?.version !== INDICATOR_ENTRY_VETO_VERSION || !metric.snapshot?.definitionKey || !metric.metric ||
           !['<','<=','>','>='].includes(metric.direction) || !Number.isFinite(metric.threshold)) throw Error('算法否决的公式、比较方式或阈值无效');
       continue;
@@ -188,7 +190,7 @@ export function validateAdditionVetoes(vetoes?: readonly QualityAdditionEntryVet
 }
 export const additionVetoIdentity = (vetoes?: readonly QualityAdditionEntryVeto[]) => activeAdditionVetoes(vetoes).map(v => { if(v.kind==='cba-weak')return [v.kind,v.flowVersion]; if(v.kind==='indicator' && v.indicator) {
   const {version, metric, direction, threshold, snapshot} = v.indicator;
-  return [v.kind, version, snapshot.featureId, snapshot.definitionKey, snapshot.interval, metric, direction, threshold];
+  return [v.kind, version, snapshot.featureId, snapshot.definitionKey, snapshot.interval, metric, direction, threshold,...(v.indicator.triggerCount?[v.indicator.triggerCount]:[])];
 } if(v.kind==='box-break')return [v.kind,...(v.boxBreak?boxBreakVetoIdentity(v.boxBreak):[])]; if(v.kind==='guard-distance')return [v.kind,v.guardDistance?.version,v.guardDistance?.boxVersion,v.guardDistance?.guardVersion,DBL5_MARKET_RULE_VERSION,v.atr,v.guardDistance&&dbl5ConfigHash(v.guardDistance.parameters)]; if(v.kind==='stall-turn')return [v.kind,ENTRY_STALL_TURN_5M_VERSION,v.historyHours,v.riseMinutes,v.risePct,v.stallMinutes,v.maxProgressPct,v.turnMinutes]; if(v.kind==='pullback-new-high')return [v.kind,PULLBACK_NEW_HIGH_5M_VERSION,v.historyHours,v.pct]; if(v.historyHours!=null){const {historyHours,...original}=v;return [VETO_HISTORY_VERSION,historyHours,additionVetoIdentity([original])[0]];} if(v.kind==='lower-wick'){const d={...ADDITION_VETO_DEFAULTS['lower-wick'],...v};return [v.kind,LOWER_WICK_VETO_VERSION,d.lookbackBars,d.atr,d.ratio];} if(v.kind==='double-drop')return [v.kind,DOUBLE_DROP_VERSION,v.atr??null,v.pct??null,v.join??'and']; const d = v.kind === 'pullback' ? pullbackParams(v) : { ...ADDITION_VETO_DEFAULTS[v.kind], ...v }; return [d.kind, d.lookbackBars ?? null, d.atr ?? null, d.ratio ?? null, d.pct ?? null, d.er ?? null, ...(d.kind === 'fast-drop' ? [(d.windows ?? []).map(w => [w.minutes, w.pct])] : []), ...(d.kind === 'pullback' && d.pct != null ? ['pullback-pct-v1', d.join ?? null] : []), ...((d.kind === 'pullback' || d.kind === 'pullback-atr') && v.sticky ? ['pullback-sticky-v1'] : [])]; }).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
 
 export interface VetoBar { openTime: number; open: number; high: number; low: number; close: number }

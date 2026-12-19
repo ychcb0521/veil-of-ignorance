@@ -1,3 +1,4 @@
+import { TriggerCountField } from './TriggerCountField';
 import { makeDbl5Sell } from '@/lib/fish/qualityDbl5Sell';
 import {MIRROR_LOSS_REVIEW_KIND,MIRROR_PNL_THRESHOLD_VERSION,MIRROR_REVIEW_SCHEDULE_VERSION} from '@/lib/fish/qualityMirrorLossReview';
 import {MIRROR_DEADLINE_KIND,MIRROR_DEADLINE_DEFAULT_HOURS} from '@/lib/fish/qualityMirrorDeadline';
@@ -80,6 +81,7 @@ function HoldingVetoFields({draft,setDraft,compact=false,hardStopPanel=false,rea
       </select>
       {!addition&&!box&&!deadline&&<><select aria-label={`${labelPrefix}持仓否决 ${i+1} 方向`} className={`${field} w-14`} value={d.direction} disabled={risk||payoff} onChange={e=>patch(i,{direction:e.target.value as QualityOperator})}>{(risk||payoff?['>=']:['>=','>','<=','<']).map(v=><option key={v} value={v}>{v==='>='?'≥':v==='<='?'≤':v}</option>)}</select>
       <input aria-label={`${labelPrefix}持仓否决 ${i+1} 阈值`} type="number" step="any" min={risk ? 0 : undefined} max={risk ? 100 : undefined} placeholder="自行设置" className={field} style={{width:`calc(${Math.max(4,d.threshold.length)}ch + 4.5rem)`,flexShrink:0}} value={d.threshold} onChange={e=>patch(i,{threshold:e.target.value})}/>{risk&&<span className="text-[10px]">%</span>}{payoff&&<span className="text-[10px]" title="盈亏比＝整笔盈亏 ÷ L₀。风险来源见持仓监测的「L0 选择」。">R</span>}</>}
+      {!risk&&!payoff&&!addition&&!deadline&&!box&&<TriggerCountField label={`${labelPrefix}持仓否决 ${i+1}`} value={d.count} disabled={readOnly} onChange={count=>patch(i,{count})}/>}
       <button type="button" aria-label={`${labelPrefix}删除持仓否决 ${i+1}`} className="p-1 text-muted-foreground" onClick={()=>setDraft(draft.filter((_,j)=>i!==j))}><X className="h-3 w-3"/></button>
       {onMoveToFull&&!deadline&&!readOnly&&<button type="button" className="text-[11px] text-primary" aria-label={`将镜像后条件 ${i+1} 改为全程生效`} onClick={()=>onMoveToFull(i)}>改为全程生效</button>}
       {periodic&&<FishMirrorLossReviewFields draft={d} label={`${labelPrefix}持仓否决 ${i+1} `} onChange={next=>patch(i,next)}/>}

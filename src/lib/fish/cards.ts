@@ -1,4 +1,4 @@
-import { FISH_ACCOUNT_EVIDENCE_KEY, readFishAccountSettings, storedCombination } from './accountSettings';
+import { FISH_ACCOUNT_COUNT_KEY,FISH_ACCOUNT_EVIDENCE_KEY, readFishAccountSettings, storedCombination } from './accountSettings';
 import { normalizeSniffRoles, type FishSniffRole } from './sniffRoles';
 /**
  * 「渔」的算法卡片：面板与定时自动捕捞共用同一份默认配置。
@@ -89,6 +89,7 @@ export function loadFishCardsForScan(available: readonly string[]): FishCard[] {
   const account = readFishAccountSettings();
   if (account) return account.cards;
   // v10 数据损坏时禁止定时任务绕开证据，改用旧卡或默认算法。
+  if (readPersistedStateRaw(getUserPrefix()+FISH_ACCOUNT_COUNT_KEY)!==null)return [];
   if (readPersistedStateRaw(getUserPrefix() + FISH_ACCOUNT_EVIDENCE_KEY) !== null) return [];
   // 先判断已退役的显式配置；不要因默认迁移而意外启动别的算法。
   const raw = readPersistedStateRaw(fishCardsKey());

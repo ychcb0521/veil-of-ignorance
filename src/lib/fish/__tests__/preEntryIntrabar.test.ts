@@ -1,7 +1,8 @@
+import { TriggerCounts } from '../triggerCount';
 import { expect, it, vi } from 'vitest';
 import { definitionKey } from '@/lib/deepDig/features';
 import { collectPreEntryMonitor, PRE_ENTRY_INTRABAR_VERSION, mergePreEntryLibraries, emptyPreEntryLibrary, type PreEntryRecord } from '../preEntryMonitor';
-import { qualityMetricPlan, type QualityGroup } from '../quality';
+import { evaluateQualityFilter, qualityMetricPlan, type QualityGroup } from '../quality';
 import { findQualityIntrabarExit } from '../qualityIntrabar';
 import type { FishReconstructionLoader } from '../reconstruction';
 
@@ -56,4 +57,29 @@ it('reports full progress when a resumed batch ends with already settled records
   loader,T+10*M,new AbortController().signal,onProgress);
  expect(onProgress).toHaveBeenLastCalledWith({done:3,total:3,current:sample.source.symbol});
  expect(loader).not.toHaveBeenCalled();
+});
+
+it('第 2 次跌破才触发买前筛选、持仓卖出和加仓，持续低位不重复计数', async()=>{
+ const p=plan('down',10);
+ p.rule={metric:'raw',direction:'<',threshold:10,triggerCount:{version:'independent-trigger-v1',n:2}};
+ const values=[15,8,6,13,9];
+ const read:FishReconstructionLoader=async(_source,from,cut,program)=>Array.from({length:(cut-from)/program.step},(_,i)=>{
+   const at=from+i*program.step;
+   return row(at,values[(at-T)/program.step]??15);
+ });
+ const opts={row:sample.source,...qualityMetricPlan(p.snapshot,p.metric),rule:p.rule,entry:T,since:T,end:T+10*M,resumed:false,load:read,signal:new AbortController().signal};
+ expect((await findQualityIntrabarExit(opts)).trigger?.at).toBe(T+5*M);
+ const counts=new TriggerCounts();
+ expect((await findQualityIntrabarExit({...opts,end:T+3*M,counts})).trigger).toBeUndefined();
+ const resume=new TriggerCounts(JSON.parse(JSON.stringify(counts.snapshot(T+3*M))).triggerCounts);
+ expect((await findQualityIntrabarExit({...opts,since:T+3*M,resumed:true,counts:resume})).trigger?.at).toBe(T+5*M);
+ expect((await run([p],read))[0].matchedAt).toBe(T+5*M);
+ const {findQualityAdditionTrigger}=await import('../qualityAdditionScan');
+ const candidate={...p.rule,plan:opts.plan,scale:1,label:'test',direction:'<' as const};
+ const added=await findQualityAdditionTrigger({...opts,after:T+15*M,end:T+30*M,candidates:[candidate]});
+ expect(added?.at).toBe(T+25*M);
+ const filter={...p.rule,direction:'<' as const,snapshot:p.snapshot,id:'s',label:'test',enabled:true,countBars:5};
+ const staticAt=async(index:number)=>evaluateQualityFilter({...sample,enteredAt:T+index*5*M},filter,T+30*M,read,opts.signal);
+ expect(await staticAt(3)).toMatchObject({value:6,countMet:false});
+ expect(await staticAt(5)).toMatchObject({value:9,countMet:true});
 });

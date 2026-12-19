@@ -1,3 +1,4 @@
+import { TriggerCounts } from './triggerCount';
 import {estimatePaperMirror,activationEstimate,paperActivationTrade} from './paperRecoveryPolicy';
 import { DBL5_MIRROR_MODE, MIRROR_CATCHUP_LATE_MS, MIRROR_CATCHUP_V1, mirrorCatchUpFraction, type QualityMirrorMissed } from './qualityMirror';
 import { dbl5SellAsBox, makeDbl5Sell } from './qualityDbl5Sell';
@@ -63,7 +64,7 @@ export interface QualityIntrabarCondition {
   activation?:typeof POST_MIRROR_PROTECTION_VERSION;
   /** Opt-in pre-entry v4: a match excludes admission instead of confirming it. */
   entryVeto?: boolean;
-  plan: FishProgram; scale: number; rule: {direction:QualityOperator;threshold:number}; cause?:QualityExitCause;
+  plan: FishProgram; scale: number; rule: {triggerCount?: import('./triggerCount').Counted['triggerCount']; direction:QualityOperator;threshold:number}; cause?:QualityExitCause;
   /** 组合卖出的分段：before 只在涨幅未过分水岭时生效，after 只在之后生效；缺省 = 全程（持仓否决）。 */
   stage?: 'before' | 'after';
   closeOnly?: boolean;
@@ -77,7 +78,7 @@ export async function findQualityIntrabarExit(o: {
   onObservation?: (at: number, observation?: { waitingForTrade: boolean; entryBlocked?: string; entryPending?: string; readings?: QualityTrigger['readings'] }) => void;
   /** Only new entry rounds supply this gate; existing holding/entry rules are unchanged. */
   entryGate?: (at: number, minute?: ResearchBar) => Promise<{ blocked?: string; pending?: string }>;
-  row: TradeSignal; plan: FishProgram; scale: number; rule?: { direction:QualityOperator;threshold:number };
+  row: TradeSignal; plan: FishProgram; scale: number; countStage?:number; counts?:TriggerCounts; rule?: { triggerCount?: import('./triggerCount').Counted['triggerCount']; direction:QualityOperator;threshold:number };
   boxSell?: QualityHoldingVeto; afterBoxSell?: QualityHoldingVeto;
   staticSell?: StaticDrawdownSellRule; afterStaticSell?: StaticDrawdownSellRule;
   entry: number; since: number; end: number; resumed: boolean; load: FishReconstructionLoader; signal: AbortSignal;
@@ -108,6 +109,7 @@ export async function findQualityIntrabarExit(o: {
   // Check all conditions on the SAME chronological observations. Never search one
   // condition to the end and accidentally overlook an earlier veto from another.
   const inputs:QualityIntrabarCondition[]=[...[...(o.conditions??[])].sort((a,b)=>(a.cause?.id??'').localeCompare(b.cause?.id??'')),...(o.rule?[{plan:o.plan,scale:o.scale,rule:o.rule,stage:o.ruleStage,closeOnly:o.ruleCloseOnly}]:[])];
+  const counts = o.counts ?? new TriggerCounts();
   const streams=[];
   const deferred=(v:{activation?:string;mirrorStage?:MirrorHardStopStage})=>!!v.activation||!!v.mirrorStage;
   const initializeStream=async(s:{plan:FishProgram;start:number;history:ResearchBar[];partial?:ResearchBar;initialized:boolean},at:number)=>{
@@ -124,7 +126,7 @@ export async function findQualityIntrabarExit(o: {
     if(!deferred(c)&&from<0) throw new Error('盘中复原的公式预热历史不足');
     const history=!deferred(c)&&from<start?[...await o.load(o.row,from,start,c.plan,signal)]:[];
     if(!deferred(c)&&from<start)validateFishBars(history,start,(start-from)/c.plan.step,c.plan.step);
-    streams.push({...c,start,history,initialized:!deferred(c),cache:createFormulaEvaluationCache(),partial:undefined as ResearchBar|undefined,previous:undefined as QualityTrigger['previous']});
+    streams.push({...c,countKey:c.rule.triggerCount ? JSON.stringify([c.cause?.id??'ordinary',c.cause?undefined:o.countStage,c.stage,c.rule.direction,c.rule.threshold,c.rule.triggerCount.n,c.plan.def.id,c.plan.averageName,c.mirrorStage?.stage,c.activation]) : '',start,history,initialized:!deferred(c),cache:createFormulaEvaluationCache(),partial:undefined as ResearchBar|undefined,previous:undefined as QualityTrigger['previous']});
   }
   let mirrorMissed=o.mirrorMissed;
   let holding=o.holding, mirrorFill=o.mirrorFill,sellerPeak=o.sellerPeak??holding?.peak??0;
@@ -249,7 +251,7 @@ export async function findQualityIntrabarExit(o: {
         error??=`盘中指标存在缺失读数：${o.row.symbol}，入场 ${formatUTC8(o.entry)}，观测 ${formatUTC8(at)}；不能越过缺口判断成交`;continue;
       }
       // A confirmed veto closes immediately; later conditions need not also qualify or finish evaluating.
-      const met=qualityConditionMet(reading,s.rule.direction,s.rule.threshold);
+      const met=(!s.rule.triggerCount||at>=checkFrom)&&counts.met(s.rule,s.countKey,at,qualityConditionMet(reading,s.rule.direction,s.rule.threshold));
       const confirmation=!s.cause&&o.confirmOrdinary&&at>=checkFrom
         ? await o.confirmOrdinary(at,JSON.stringify([s.plan.def,s.rule,s.stage]),met) : undefined;
       readings.push({id:s.cause?.id??'primary',at,value:reading});

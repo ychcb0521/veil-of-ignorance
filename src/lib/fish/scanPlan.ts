@@ -1,3 +1,4 @@
+import { triggerFields } from './triggerCount';
 import { boundRazor,validateRazors,type RazorBook } from './captureRazors';
 import { evidenceRequired, normalizeSniffRoles, sniffRoleCombination, type FishSniffRole } from './sniffRoles';
 import { DEFAULT_CONTINUITY_GAP_HOURS, validateContinuityGapHours } from './captureContinuity';
@@ -23,13 +24,13 @@ import { captureCardDefinition } from './captureDefinition';
 export interface FishScanSelection { exchanges: FishExchange[]; includeDuplicates: boolean; includeUsStocks?: boolean }
 export const compileFishPreference = (def: DeepDigFeatureDef, pref: FishPreference, fallback?:number, razors?:RazorBook, rolePlan?:string, trendEvidence?:TrendEvidenceSettings) => {
   const razor=boundRazor(razors,def.id,pref.statistic,rolePlan);
-  return compileFishProgram(withFishDefinitionTime(def, pref.statistic ?? '结果', pref.time), { statistic:pref.statistic ?? '结果', ...captureLimit(pref.threshold.trim()||String(fallback??''),pref.direction), constraints:[], ...(trendEvidence?{trendEvidence}:{}), ...(razor ? {razor} : {}) });
+  return compileFishProgram(withFishDefinitionTime(def, pref.statistic ?? '结果', pref.time), { statistic:pref.statistic ?? '结果', ...triggerFields(pref.count),...captureLimit(pref.threshold.trim()||String(fallback??''),pref.direction), constraints:[], ...(trendEvidence?{trendEvidence}:{}), ...(razor ? {razor} : {}) });
 };
 
 export function compileEvidencePreference(def:DeepDigFeatureDef,pref:FishPreference):FishProgram {
   const {statistic='结果',time,threshold,direction}=pref;
   return compileFishProgram(withFishDefinitionTime(def,statistic,time),
-    {statistic,...captureLimit(threshold,direction),constraints:[]},'evidence');
+    {statistic,...triggerFields(pref.count),...captureLimit(threshold,direction),constraints:[]},'evidence');
 }
 
 function compileEvidence(role:FishSniffRole, defs:readonly DeepDigFeatureDef[]):TrendEvidenceSettings|undefined {

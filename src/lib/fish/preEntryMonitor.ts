@@ -1,3 +1,4 @@
+import { TriggerCounts } from './triggerCount';
 import {mergeLibraryDirectoryEdits,type LibraryDirectoryEdits} from './libraryDirectoryEdits';
 import { withPreEntryTableClears, mergePreEntryTableClears, type PreEntryTableClears } from './preEntryTableClears';
 /** Independent first-match scan. Values use the existing closed-candle buy-filter calculation. */
@@ -158,7 +159,9 @@ export async function collectPreEntryMonitor(
       // Initial offline warmup is expected. Internal gaps and missing dependencies remain errors.
       const readyAt = availableStart == null ? record.startTime : Math.max(record.startTime,
         ...plans.map(({ plan }) => Math.ceil(availableStart / plan.step) * plan.step + (plan.warm + 1) * plan.step));
-      let cursor = Math.max(Math.ceil(record.cursor / MINUTE) * MINUTE, Math.ceil(readyAt / MINUTE) * MINUTE);
+      const counts=new TriggerCounts();
+      const resumeFrom=record.cursor;
+      let cursor = Math.max(Math.ceil((filters.some(f=>f.triggerCount)?readyAt:record.cursor) / MINUTE) * MINUTE, Math.ceil(readyAt / MINUTE) * MINUTE);
       publish({ endTime: end, cursor, detail: readyAt > record.startTime ? `等待指标预热，最早可判断时间：${formatUTC8(readyAt)}` : undefined });
       if (cursor > end) {
         publish({ status: readyAt > end ? 'warming' : 'unmatched', detail: readyAt > end
@@ -205,7 +208,7 @@ export async function collectPreEntryMonitor(
             }
             readings.push(cache.reading!);
           }
-          if (readings.every((reading, i) => filters[i].direction === '>' ? reading.value! > filters[i].threshold : reading.value! < filters[i].threshold)) {
+          if (readings.map((reading,i)=>counts.met(filters[i],String(i),cursor,filters[i].direction==='>'?reading.value!>filters[i].threshold:reading.value!<filters[i].threshold)).every(Boolean) && cursor>=resumeFrom) {
             publish({ status: 'matched', matchedAt: cursor, cursor, readings, detail: '全部启用条件首次同时满足；此时间之前的 K 线已收盘，可作为持仓监测入场节点' });
             break;
           }

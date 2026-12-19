@@ -801,7 +801,7 @@ export class FishScanner {
       if (checks === null) return { outcome: 'readings', cutoffMs: cut, lines: [head, `${name}：成交额读数不全或 K 线不够覆盖 24 小时，无法判断成交额门槛`] };
       if (checks.some(c => !c.ok)) return { outcome: 'skipped', cutoffMs: cut, lines: [head, `${name}：截止前${describeTurnoverMiss(checks)} USDT，没达到成交额门槛，不判定（成不了鱼）`] };
     }
-    const r = evaluateFishProgram(bars, plan), result = limitFishLookback(classifyFishProgram(market.symbol, bars, r, cut, plan),options.anchorMs??clock.serverTime!,options.lookbackHours,cut);
+    const r = evaluateFishProgram(bars, plan), result = limitFishLookback(classifyFishProgram(market.symbol, bars, r, cut, plan,(options.anchorMs??clock.serverTime!)-(options.lookbackHours??1)*3600000),options.anchorMs??clock.serverTime!,options.lookbackHours,cut);
     const end = bars.length - 1, first = plan.warm - 1, scale = plan.scale;
     const avgName = fishStatisticName(plan.def, plan.settings.statistic);
     const fmt = (v: number) => Number.isFinite(v) ? (v * scale).toFixed(4) : '—';
@@ -1399,7 +1399,7 @@ export class FishScanner {
                 let readings=evaluateFishProgram(bars,plan,inputs);
                 // Optional numerical fixture injection used by transport tests; production always evaluates the composed program.
                 if(this.calculate){const r=this.calculate(bars);const main=Float64Array.from(r.average,a=>!Number.isFinite(a)?NaN:withinCaptureLimit(a,plan.settings,plan.scale)?1:0);readings={...readings,value:r.cbi2,average:r.average,main,condition:main};}
-                const result=limitFishLookback(classifyFishProgram(market.symbol,bars,readings,cut,plan),node,options.lookbackHours,cut);
+                const result=limitFishLookback(classifyFishProgram(market.symbol,bars,readings,cut,plan,node-(options.lookbackHours??1)*3600000),node,options.lookbackHours,cut);
                 if(local.signal.aborted)return;
                 // A rejected start still needs its tail for a stricter threshold.
                 if(result.outcome==='hit' && thinAt(result.signal!.timeMs,readings)){await finishMarket(p);continue;}

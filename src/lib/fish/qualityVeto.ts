@@ -1,3 +1,4 @@
+import { requiredCount } from './triggerCount';
 import {validateMirrorHardStopStage,mirrorHardStopStageLabel,type MirrorHardStopStage} from './qualityMirrorHardStopStages';
 import {MIRROR_DEADLINE_KIND,MIRROR_DEADLINE_VERSION,MIRROR_DEADLINE_LABEL} from './qualityMirrorDeadline';
 import {MIRROR_LOSS_REVIEW_KIND,validateMirrorLossThreshold,mirrorLossReviewSummary,type MirrorLossReviewVersion,type MirrorLossThreshold,type MirrorReviewSchedule,type MirrorLossReviewCheck} from './qualityMirrorLossReview';
@@ -7,7 +8,7 @@ import {POST_MIRROR_PROTECTION_VERSION,POST_MIRROR_PROTECTION_LABEL,canGateAfter
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import { BOX_STOP_KIND, validateBoxStop, boxStopIdentity, boxStopLabel, type BoxStopGuardRegime, type BoxStopRule } from './qualityBoxStop';
 export type QualityOperator = '<' | '>' | '<=' | '>=';
-export interface QualityHoldingVeto {
+export interface QualityHoldingVeto { triggerCount?: import('./triggerCount').Counted['triggerCount'];
   id: string; label: string; kind: 'static-drawdown' | 'dynamic-drawdown' | 'drop-1m' | 'drop-5m' | 'indicator' | 'addition-geometric-profit' | 'payoff-ratio' | 'box-stop' | 'mirror-deadline' | 'mirror-loss-review';
   direction: QualityOperator; threshold: number; enabled: boolean;
   metric?: string; snapshot?: FishSnapshot;
@@ -45,6 +46,7 @@ export type QualityExitCause = Omit<Pick<QualityHoldingVeto,'id'|'label'|'kind'|
 export const activeHoldingVetoes = (conditions: readonly QualityHoldingVeto[] = []) => conditions.filter(v => v.enabled);
 export const qualityConditionMet = (value: number, direction: QualityOperator, threshold: number) => direction === '<' ? value < threshold : direction === '>' ? value > threshold : direction === '<=' ? value <= threshold : value >= threshold;
 export function validateHoldingVeto(v: QualityHoldingVeto) {
+  if (requiredCount(v)>1 && v.kind!=='indicator') throw Error('仅指标条件支持触发次数');
   validateMirrorHardStopStage(v);
   if(v.kind===MIRROR_LOSS_REVIEW_KIND){
     validateMirrorLossThreshold(v);
@@ -84,7 +86,7 @@ export function holdingBoxStopIdentity(v:QualityHoldingVeto){
   return boxStopIdentity((v.activation||v.mirrorStage)&&config?{...r,structure:{...r.structure,definition:{...r.structure.definition,DBL5_config:Object.fromEntries(Object.entries(config).sort(([a],[b])=>a.localeCompare(b)))}}}:r);
 }
 export function holdingVetoIdentity(vetoes: readonly QualityHoldingVeto[] = []): unknown[] {
-  return activeHoldingVetoes(vetoes).map(v => [v.kind,v.direction,v.threshold,v.metric ?? null,v.snapshot?.definitionKey ?? null,v.snapshot?.interval ?? null,...(v.kind===ADDITION_PROFIT_KIND?[v.geometricMultiple??100]:[]),...(v.kind===BOX_STOP_KIND?[holdingBoxStopIdentity(v)]:[]),...(v.activation?[v.activation]:[]),...(v.mirrorStage?[[v.mirrorStage.version,v.mirrorStage.stage]]:[]),...(v.limitedStaticVersion?[v.limitedStaticVersion]:[]),...(v.mirrorDeadlineVersion?[v.mirrorDeadlineVersion]:[]),...(v.mirrorLossThreshold?[[v.mirrorLossThreshold.version,v.mirrorLossThreshold.unit,v.mirrorLossThreshold.value]]:[]),...(v.mirrorReviewSchedule?[[v.mirrorReviewSchedule.version,v.mirrorReviewSchedule.intervalHours,v.mirrorReviewSchedule.endHours]]:[])]).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  return activeHoldingVetoes(vetoes).map(v => [v.kind,v.direction,v.threshold,...(v.triggerCount?[v.triggerCount]:[]),v.metric ?? null,v.snapshot?.definitionKey ?? null,v.snapshot?.interval ?? null,...(v.kind===ADDITION_PROFIT_KIND?[v.geometricMultiple??100]:[]),...(v.kind===BOX_STOP_KIND?[holdingBoxStopIdentity(v)]:[]),...(v.activation?[v.activation]:[]),...(v.mirrorStage?[[v.mirrorStage.version,v.mirrorStage.stage]]:[]),...(v.limitedStaticVersion?[v.limitedStaticVersion]:[]),...(v.mirrorDeadlineVersion?[v.mirrorDeadlineVersion]:[]),...(v.mirrorLossThreshold?[[v.mirrorLossThreshold.version,v.mirrorLossThreshold.unit,v.mirrorLossThreshold.value]]:[]),...(v.mirrorReviewSchedule?[[v.mirrorReviewSchedule.version,v.mirrorReviewSchedule.intervalHours,v.mirrorReviewSchedule.endHours]]:[])]).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 }
 export interface QualityHoldingPath { entry: number; peak: number; minimum: number; dynamic: number }
 /** OHLC cannot tell high/low order within a minute: use prior peak/open→low, and high→close, whose order is known. */

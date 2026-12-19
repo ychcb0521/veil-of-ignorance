@@ -1,3 +1,5 @@
+import { TriggerCountField } from './TriggerCountField';
+import {triggerFields} from '@/lib/fish/triggerCount';
 import { confirmSavedMonitorPlans } from '@/lib/fish/monitorCatalogSync';
 import { BtcSignalPhase } from './BtcSignalPhase';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
@@ -130,7 +132,7 @@ export function heldText(hours: number | null | undefined): string {
 }
 const resultText = (r?: QualityResult) => r?.entryRejected ? '拒绝开仓' : r?.status === 'closed' ? '已卖出' : r?.status === 'open' ? '持有' : r?.status === 'error' ? '缺数据' : r?.status === 'waiting' && r.entryPrice ? '待设卖出' : '待评估';
 
-type FilterDraft = { atr?: string; choice: string; direction: '<' | '>'; threshold: string; enabled: boolean; saved?: QualityBuyFilter; time?: AdditionMetricTime };
+type FilterDraft = { count?:string;countBars?:string; atr?: string; choice: string; direction: '<' | '>'; threshold: string; enabled: boolean; saved?: QualityBuyFilter; time?: AdditionMetricTime };
 type SignalMetricDraft = { key: string; saved?: QualitySignalMetric; time?: AdditionMetricTime };
 
 const isDrawdownFilter = (filter: QualityBuyFilter) => !!filter.staticDblDistance || filter.signalGuardAtr !== undefined;
@@ -138,7 +140,7 @@ const isDrawdownPreview = (metric: QualitySignalMetric) => metric.metric.startsW
 const filterTracks = (filter: QualityBuyFilter) => isDrawdownFilter(filter) || isAtrPriceFilter(filter) ? 2 : 1;
 
 const staticFilterDraft = (filters: readonly QualityBuyFilter[]): FilterDraft[] => filters.map(saved => ({
-  choice: qualityFilterChoiceKey(saved), direction: saved.direction, threshold: String(saved.threshold),
+  count:saved.triggerCount?.n.toString(),countBars:saved.countBars?.toString(),choice: qualityFilterChoiceKey(saved), direction: saved.direction, threshold: String(saved.threshold),
   enabled: saved.enabled, saved, atr:(saved.signalGuardAtr ?? saved.staticDblDistance?.atr)?.toString(), time:additionMetricTime(saved.snapshot),
 }));
 const signalMetricDraft = (metrics: readonly QualitySignalMetric[]): SignalMetricDraft[] => metrics.map(saved => ({
@@ -220,6 +222,13 @@ function BuyFilterEditor({ state, done, selectedCount, initialGuard }: { state: 
             snapshot:{...timed.snapshot,direction:row.direction,threshold} };
         }
         return withAdditionMetricTime(makeQualityBuyFilter(row.choice, row.direction, Number(row.threshold), row.enabled, definitions),row.time);
+      }).map((filter:QualityBuyFilter,i)=>{
+        if(filter.signalGuardAtr!==undefined||filter.staticDblDistance)return filter;
+        const counted=triggerFields(draft[i].count),countBars=Number(draft[i].countBars??24);
+        if(counted.triggerCount&&(!Number.isSafeInteger(countBars)||countBars<1))throw Error('次数回看请填写正整数根数');
+        if(filter.triggerCount?.n===counted.triggerCount?.n&&(!counted.triggerCount||filter.countBars===countBars))return filter;
+        const {triggerCount,countBars:oldBars,...base}=filter;
+        return {...base,id:crypto.randomUUID(),...(counted.triggerCount?{...counted,countBars}:{})};
       });
       const newMetrics = makeQualitySignalMetrics(readingDraft.filter(row => !row.saved).map(row => row.key), definitions);
       const resolved = new Map(newMetrics.map(metric => [qualityFilterChoiceKey(metric), metric]));
@@ -326,6 +335,10 @@ function BuyFilterEditor({ state, done, selectedCount, initialGuard }: { state: 
         <select aria-label={'买入条件 ' + (i + 1) + ' 方向'} className={field} value={row.direction} onChange={event => patch(i, {direction: event.target.value as '<' | '>'})}><option value=">">&gt;</option><option value="<">&lt;</option></select>
         <input aria-label={'买入条件 ' + (i + 1) + ' 门槛'} type="number" step="any" className={field} value={row.threshold} onChange={event => patch(i, {threshold: event.target.value})}/>
         <button type="button" aria-label={'删除买入条件 ' + (i + 1)} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => { setDirty(true); setDraft(previous => previous.filter((_, index) => index !== i)); }}><X aria-hidden className="h-3.5 w-3.5"/></button>
+        {!staticDblDistanceChoice(row.choice)&&row.saved?.signalGuardAtr===undefined&&<div className="col-span-full flex flex-wrap items-center gap-2">
+          <TriggerCountField label={'买入条件 '+(i+1)} value={row.count} onChange={count=>patch(i,{count})}/>
+          {Number(row.count)>1&&<label>回看 <input type="number" min="1" step="1" className={field+' w-20'} value={row.countBars??'24'} onChange={e=>patch(i,{countBars:e.target.value})}/> 根已收盘 K 线</label>}
+        </div>}
         {staticDblDistanceChoice(row.choice) || row.saved?.signalGuardAtr !== undefined ? <label className="col-span-full flex items-center gap-2">
           冗余 ATR <input aria-label={`买入条件 ${i+1} 冗余 ATR`} type="number" min={0} step="any" className={field+' w-24'} value={row.atr ?? '0'} onChange={event=>patch(i,{atr:event.target.value})}/>
           <span className="text-muted-foreground">{row.saved?.signalGuardAtr !== undefined ? '按本轮选定时点的现价、有效防守线和 ATR 计算，门槛单位为 %'

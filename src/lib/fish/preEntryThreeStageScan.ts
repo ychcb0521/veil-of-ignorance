@@ -94,18 +94,25 @@ async function readSignalGate(row: TradeSignal, signalAt: number, required: Entr
     return Math.floor(at / plan.step) * plan.step - plan.warm * plan.step < availableStart;
   })) return pending('信号时点行情不足以完成必要条件预热');
 
+  // A signal-time gate has no subsequent observation stream. Count over the
+  // last 24 observations including the signal, never the formula warm-up.
+  const countStart=(condition:EntryMarketCondition)=>at-23*(condition.timing==='closed'?(plans.get(condition)??qualityMetricPlan(condition.snapshot,condition.metric)).plan.step:M);
   const readers = await Promise.all(conditions.map(condition => createPreEntryMarketReader({
-    condition, metricPlan: plans.get(condition), row, since: at, origin: availableStart ?? 0, load, signal,
+    condition, metricPlan: plans.get(condition), row, since: condition.triggerCount?countStart(condition):at, origin: availableStart ?? 0, load, signal,
   })));
   const transport = entryMinuteTransport(readers.map(reader => reader.plan));
-  const earliest = Math.min(at - M, ...readers.filter(reader => reader.condition.timing === 'intrabar').map(reader => reader.start));
+  const earliest = Math.min(at - M, ...readers.filter(reader => reader.condition.triggerCount||reader.condition.timing === 'intrabar').map(reader => reader.start));
   const from = load.turingInitialization?.version === TURING_SCREENING_INITIALIZATION_VERSION
     ? Math.max(earliest,load.turingInitialization.startMs) : earliest;
   let minute: ResearchBar | undefined;
   for (let cursor = from; cursor < at;) {
     const chunk = await loadQualityScanChunk(load, row, cursor, cursor, Math.min(at, cursor + 500 * M), transport, signal);
     for (const bar of chunk.bars) {
-      for (const reader of readers) reader.push(bar);
+      for (const reader of readers) {
+        reader.push(bar);
+        const t=bar.openTime+M;
+        if(reader.condition.triggerCount&&t>=countStart(reader.condition)&&t<at)reader.read(t,bar);
+      }
       minute = bar;
     }
     cursor = chunk.cut;
@@ -187,7 +194,7 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
       const liveWindow = isAutomaticPreEntryRound(task.round) ? automaticPreEntryWindow(task.round, record, now, availableEnd) : undefined;
       const end=liveWindow?.end??record.endTime??Math.floor(Math.min(now,availableEnd,task.round.hours?record.startTime+task.round.hours*3600000:Infinity)/M)*M;
       const hardVetoes=exclusionEnabled ? config.hardVetoes : [];
-      const hardIndicators:EntryMarketCondition[]=hardVetoes.filter(v=>v.enabled&&v.kind==='indicator').map(v=>({id:'hard:'+v.id,label:v.label,metric:v.metric!,snapshot:v.snapshot!,enabled:true,direction:v.direction,threshold:v.threshold,timing:'intrabar'}));
+      const hardIndicators:EntryMarketCondition[]=hardVetoes.filter(v=>v.enabled&&v.kind==='indicator').map(v=>({id:'hard:'+v.id,...(v.triggerCount?{triggerCount:v.triggerCount}:{}),label:v.label,metric:v.metric!,snapshot:v.snapshot!,enabled:true,direction:v.direction,threshold:v.threshold,timing:'intrabar'}));
       const required=requiredEnabled ? config.required.filter(f=>f.enabled) : [];
       const sellers=exclusionEnabled ? config.sellRules.filter(r=>r.enabled) : [];
       const originals=Object.values(record.sample.readings??Object.fromEntries(qualityMembers(record.sample.source).map(f=>[qualityGroupId(f),f])));
@@ -259,7 +266,8 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
       const readers=await Promise.all(warmPlans.map(async metricPlan=>{
         const {c:condition,plan}=metricPlan;
         const available=retry&&(tracking||admissionIds.has(condition.id))&&start!=null&&!selected.initialization?Math.max(readyAt,Math.ceil(start/plan.step)*plan.step+plan.warm*plan.step):readyAt;
-        const since = fixedMinute == null ? readyAt : conditionStarts.get(condition.id) ?? fixedMinute;
+        const since = fixedMinute == null ? readyAt : (conditionStarts.get(condition.id) ?? fixedMinute)
+          - (condition.triggerCount?23*(condition.timing==='closed'?plan.step:M):0);
         if(available<=readyAt)return {...await createPreEntryMarketReader({condition,metricPlan,row,since,origin:record.startTime,load,signal}),prepare:undefined};
         // One slow OR branch must not postpone a ready guard/other algorithm.
         // Construct its reader only when the required history is in the past.
@@ -315,6 +323,7 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
           if (deferred.length) await Promise.all(deferred.map(r => r.prepare!(at)));
           readers.forEach(r=>r.push(minute));
           if (fixedMinute != null && at < fixedMinute) {
+            for(const reader of readers)if(reader.condition.triggerCount&&at>=(conditionStarts.get(reader.condition.id)??fixedMinute)-23*(reader.condition.timing==='closed'?reader.plan.step:M))reader.read(at,minute);
             for (const seller of sellers) {
               if (at < sellerStarts.get(seller.id)! || at % (seller.confirmation.minutes * M) !== 0) continue;
               const readings = new Map(sellerReaders.get(seller)!.map(r => [r.condition.id, r.read(at, minute)] as const));

@@ -1,3 +1,4 @@
+import { TriggerCounts } from './triggerCount';
 import { BOUNDARY_VERSION, hasBoundaryRules, revisedBoundaries } from './qualityBoundaries';
 import { readBackgroundConfig } from './backgroundRegistry';
 import { backgroundTransport } from './backgroundRuntime';
@@ -57,7 +58,7 @@ import { QUALITY_NOTIONAL, qualityPositionIdentity, qualityPositionSize, type Qu
 export { QUALITY_NOTIONAL };
 export const QUALITY_MINUTE = 60_000;
 export type QualityEntryMode = 'capture' | 'signal';
-export interface QualityExitRule { metric: string; direction: '<' | '>' | '>='; threshold: number; version?: typeof import('./qualityStaticDrawdownSell').STATIC_DRAWDOWN_SELL_VERSION | typeof import('./qualityStaticDrawdownSell').TIMED_STATIC_DRAWDOWN_VERSION | typeof DBL5_SELL_VERSION | typeof import("./qualityDbl5Sell").DBL5_SELL_OR_VERSION; boxSell?: import('./qualityBoxStop').BoxStopRule; bandThresholds?: number[]; mirrorScopeVersion?: typeof import('./qualityStaticDrawdownSell').PRE_MIRROR_STATIC_SELL_VERSION }
+export interface QualityExitRule { triggerCount?: import('./triggerCount').Counted['triggerCount'];  metric: string; direction: '<' | '>' | '>='; threshold: number; version?: typeof import('./qualityStaticDrawdownSell').STATIC_DRAWDOWN_SELL_VERSION | typeof import('./qualityStaticDrawdownSell').TIMED_STATIC_DRAWDOWN_VERSION | typeof DBL5_SELL_VERSION | typeof import("./qualityDbl5Sell").DBL5_SELL_OR_VERSION; boxSell?: import('./qualityBoxStop').BoxStopRule; bandThresholds?: number[]; mirrorScopeVersion?: typeof import('./qualityStaticDrawdownSell').PRE_MIRROR_STATIC_SELL_VERSION }
 export interface QualityGroup {
   /** Historical snapshot only. Never bind a saved rule to a current opening. */
   firstEntryVetoes?: import('./qualityAdditionVeto').QualityAdditionEntryVeto[];
@@ -106,7 +107,7 @@ export interface QualityGroup {
 export interface QualitySellCombo { switchPct: number; beforeLabel: string; after: { label: string; metric: string; snapshot: FishSnapshot; rule: QualityExitRule } }
 /** 组合方案的身份（参与结果编号、监测库与存档的区分）；普通方案为 null，旧编号不变。 */
 export const qualityComboIdentity = (g: Pick<QualityGroup, 'combo'>) => g.combo ? ['combo-v1', g.combo.switchPct, g.combo.after.metric, g.combo.after.snapshot.featureId,
-  g.combo.after.snapshot.definitionKey, g.combo.after.snapshot.interval, g.combo.after.snapshot.scale, g.combo.after.rule.direction, g.combo.after.rule.threshold, ...(g.combo.after.rule.version ? [g.combo.after.rule.version] : []), ...(g.combo.after.rule.bandThresholds ? [g.combo.after.rule.bandThresholds] : []), ...(g.combo.after.rule.mirrorScopeVersion ? [g.combo.after.rule.mirrorScopeVersion] : []), ...(g.combo.after.rule.boxSell ? [g.combo.after.rule.boxSell] : [])] : null;
+  g.combo.after.snapshot.definitionKey, g.combo.after.snapshot.interval, g.combo.after.snapshot.scale, g.combo.after.rule.direction, g.combo.after.rule.threshold, ...(g.combo.after.rule.triggerCount?[g.combo.after.rule.triggerCount]:[]), ...(g.combo.after.rule.version ? [g.combo.after.rule.version] : []), ...(g.combo.after.rule.bandThresholds ? [g.combo.after.rule.bandThresholds] : []), ...(g.combo.after.rule.mirrorScopeVersion ? [g.combo.after.rule.mirrorScopeVersion] : []), ...(g.combo.after.rule.boxSell ? [g.combo.after.rule.boxSell] : [])] : null;
 /** 卖出条件的显示文字：普通方案「< 0.5」；组合方案「CDA < 0.5 → 涨 5.1% 后 状态 S < 0.5」。 */
 export function qualityRuleText(g: QualityGroup): string {
   const base = g.combo && g.rule ? `${qualityExitAlgorithmLabel(g.rule,g.combo.beforeLabel)} ${qualityExitThresholdText(g.rule)} → 涨 ${g.combo.switchPct}% 后 ${qualityExitAlgorithmLabel(g.combo.after.rule,g.combo.after.label)} ${qualityExitThresholdText(g.combo.after.rule)}` : g.rule ? qualityExitThresholdText(g.rule) : hasQualityExit(g) ? g.mirrorTakeProfit?.enabled ? '镜像止盈' : activeHoldingVetoes(g.holdingVetoes).length ? '仅一票否决' : '加仓与持仓估值' : '设置门槛';
@@ -147,6 +148,7 @@ export interface QualitySample {
   signalId?: string; detectorId?: string;
 }
 export interface QualityResult {
+  triggerCounts?: import('./triggerCount').TriggerState;
   paperRecovery?:QualitySample['paperRecovery'];
   missedPaperAdditions?:import('./paperRecoveryPolicy').MissedPaperAddition[];
   missedPaperDetails?:string;
@@ -214,9 +216,9 @@ export function qualityDrawdownPct(result: QualityResult | undefined, kind: 'sta
  * 【用户要求】2026-10-26「在比较卖出的时候，再增加一些买入的过滤机制，比如只有符合状态S大于0.7才买入（选择权给我）」
  * 买入过滤：全部启用的条件都满足才买入；读数取买入时刻之前最后一根已收盘的 K 线（不看买入之后）。
  */
-export interface QualityBuyFilter { signalGuardAtr?: number; staticDblDistance?: {version:import("./qualityStaticDblDistance").StaticDblDistanceVersion;atr:number;rules:import("./qualityDbl5Sell").Dbl5SellRule[]}; id: string; label: string; metric: string; direction: '<' | '>'; threshold: number; enabled: boolean; snapshot: FishSnapshot; initialization?: QualityGroup['initialization'] }
+export interface QualityBuyFilter { countBars?:number; triggerCount?: import('./triggerCount').Counted['triggerCount'];  signalGuardAtr?: number; staticDblDistance?: {version:import("./qualityStaticDblDistance").StaticDblDistanceVersion;atr:number;rules:import("./qualityDbl5Sell").Dbl5SellRule[]}; id: string; label: string; metric: string; direction: '<' | '>'; threshold: number; enabled: boolean; snapshot: FishSnapshot; initialization?: QualityGroup['initialization'] }
 /** 买入时刻的读数缓存：与门槛无关，改门槛不必重新取数。 */
-export interface QualityFilterReading { key: string; value?: number; at?: number; error?: string }
+export interface QualityFilterReading { countMet?:boolean; key: string; value?: number; at?: number; error?: string }
 export interface FishQualityStudy {
   /** Last static run per original entry. Null restores the original calculation defaults. */
   staticTimeByEntry?: Record<string, NonNullable<QualitySample['staticTime']> | null>;
@@ -675,7 +677,7 @@ export function staticDblDistanceKeyParts(filter: QualityBuyFilter) {
   if (!config) return [];
   return [config.version === 'static-dbl5-distance-v2' ? stableEntryJson(config) : config];
 }
-export const qualityFilterReadingKey = (row: QualitySample, f: QualityBuyFilter) => shortFishHash(JSON.stringify(['buy-filter', row.signalId ?? row.id, ...(row.staticTime ? ['static-time-v1',row.staticTime.basis,row.staticTime.at] : [f.signalGuardAtr !== undefined ? qualitySignalTime(row.source) : row.enteredAt]), f.snapshot.definitionKey, f.metric, f.snapshot.interval, ...(f.initialization ? [f.initialization] : []), ...staticDblDistanceKeyParts(f)]));
+export const qualityFilterReadingKey = (row: QualitySample, f: QualityBuyFilter) => shortFishHash(JSON.stringify(['buy-filter', row.signalId ?? row.id, ...(row.staticTime ? ['static-time-v1',row.staticTime.basis,row.staticTime.at] : [f.signalGuardAtr !== undefined ? qualitySignalTime(row.source) : row.enteredAt]), f.snapshot.definitionKey, f.metric, f.snapshot.interval, ...(f.triggerCount?[f.direction,f.threshold,f.triggerCount,f.countBars]:[]), ...(f.initialization ? [f.initialization] : []), ...staticDblDistanceKeyParts(f)]));
 /** 某套卖出方案的买入过滤（含停用的）；方案没单独设过时沿用旧版本的全局过滤。 */
 export const planBuyFilters = (study: FishQualityStudy, plan: QualityGroup | undefined): QualityBuyFilter[] => study.independentFilters ? [] : plan ? plan.buyFilters ?? study.buyFilters ?? [] : [];
 /** 某套卖出方案启用中的买入过滤。 */
@@ -687,7 +689,7 @@ export function standaloneBuyFilters(study: FishQualityStudy): QualityBuyFilter[
   if (study.independentFilters) return study.buyFilters ?? [];
   const filters = new Map<string, QualityBuyFilter>();
   for (const f of [...(study.buyFilters ?? []), ...(study.sellPlans ?? []).flatMap(p => p.buyFilters ?? [])]) {
-    const key = JSON.stringify([f.snapshot.definitionKey,f.snapshot.interval,f.metric,f.direction,f.threshold,...staticDblDistanceKeyParts(f)]);
+    const key = JSON.stringify([f.snapshot.definitionKey,f.snapshot.interval,f.metric,f.direction,f.threshold,...(f.triggerCount?[f.triggerCount,f.countBars]:[]),...staticDblDistanceKeyParts(f)]);
     const prior = filters.get(key);
     if (!prior || !prior.enabled && f.enabled) filters.set(key, f);
   }
@@ -728,7 +730,7 @@ function filterStatusForConditions(row: QualitySample, filters: readonly Quality
     const r = readings.get(qualityFilterReadingKey(row, f));
     if (!r) { pending = true; parts.push(`${f.label} 待读数`); continue; }
     if (r.error || !Number.isFinite(r.value)) { error = true; parts.push(`${f.label} 缺数据：${r.error ?? '读数无效'}`); continue; }
-    const ok = f.direction === '>' ? r.value! > f.threshold : r.value! < f.threshold;
+    const ok = f.triggerCount ? r.countMet===true : f.direction === '>' ? r.value! > f.threshold : r.value! < f.threshold;
     if (!ok) fail = true;
     parts.push(`${f.label} ${+r.value!.toPrecision(4)} ${ok ? '满足' : '不满足'} ${f.direction} ${f.threshold}`);
   }
@@ -750,6 +752,37 @@ export async function evaluateQualityFilter(row: QualitySample, f: QualityBuyFil
       const initialized = f.staticDblDistance?.version === 'static-dbl5-distance-v2' && f.initialization
         ? withTuringInitialization(load, row.source.symbol, await marketStart?.(row.source.symbol) ?? NaN) : load;
       return {key,...await readStaticDblDistance(row,f,initialized,signal)};
+    }
+    if(f.triggerCount) {
+      const size=f.countBars??24;
+      if(!Number.isSafeInteger(size)||size<1)throw Error('次数回看根数无效');
+      const {plan,scale}=qualityMetricPlan(f.snapshot,f.metric);
+      const cut=Math.floor(row.enteredAt/plan.step)*plan.step;
+      const counted=new TriggerCounts();
+      let value=NaN,countMet=false;
+      const observe=(at:number,v:number)=>{
+        if(!Number.isFinite(v))throw Error('次数回看读数缺失');
+        value=v;
+        countMet=counted.met(f,'static',at,f.direction==='>'?v>f.threshold:v<f.threshold);
+      };
+      if(f.initialization||readBackgroundConfig(f.snapshot)){
+        const initialized=f.initialization?withTuringInitialization(load,row.source.symbol,await marketStart?.(row.source.symbol)??NaN):load;
+        const {readQualityMetricAt}=await import('./qualityEntry');
+        for(let i=size-1;i>=0;i--){
+          const at=cut-i*plan.step;
+          const reading=await readQualityMetricAt(row.source,f.snapshot,f.metric,at,'closed',initialized,now,signal,'买入');
+          if(reading.initializing)throw Error('次数回看等待指标初始化');
+          observe(at,reading.value);
+        }
+      }else{
+        const from=cut-(plan.warm+size)*plan.step;
+        if(from<0)throw Error('次数回看历史不足');
+        const bars=await load({...row.source,timeMs:now},from,cut,plan,signal);
+        validateFishBars(bars,cut,plan.warm+size,plan.step);
+        const values=evaluateFishProgram(bars,plan).average;
+        for(let i=bars.length-size;i<bars.length;i++)observe(bars[i].openTime+plan.step,values[i]*scale);
+      }
+      return {key,value,at:cut,countMet};
     }
     if (f.initialization || readBackgroundConfig(f.snapshot)) {
       const initialized = f.initialization ? withTuringInitialization(load, row.source.symbol, await marketStart?.(row.source.symbol) ?? NaN) : load;
@@ -958,6 +991,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     validateQualityAddition(group.addition);
     validateQualityAdvantage(group);
     const prior = previous?.key === key && previous.status === 'open' && previous.entryPrice! > 0 && previous.endTime! >= entry && previous.endTime! <= end ? previous : undefined;
+    const counts = new TriggerCounts(prior?.triggerCounts);
     const since = Math.max(prior?.endTime ?? entry,Math.ceil((sample.paperRecovery?.trade?.at??0)/QUALITY_MINUTE)*QUALITY_MINUTE);
     const readAdvantage=group.advantage?createQualityAdvantageReader(group.advantage,{row,entry,end,load,signal}):undefined;
     let advantageState=prior?.advantageState;
@@ -1022,9 +1056,9 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
           const entryPrice=prior?.entryPrice??actualPrice??initial![0].open;
           holding=trackVetoPath&&prior?.vetoPath?{...prior.vetoPath}:{entry:entryPrice,peak:entryPrice*(1+(prior?.peakPct??0)/100),minimum:entryPrice*(1+(prior?.adversePct??0)/100),dynamic:prior?.drawdownPct??0};
         }
-        const conditions:QualityIntrabarCondition[]=vetoes.filter(v=>v.kind==='indicator').map(v=>({...qualityMetricPlan(v.snapshot!,v.metric),...(v.activation?{activation:v.activation}:{}),...(v.mirrorStage?{mirrorStage:v.mirrorStage}:{}),rule:{direction:v.direction,threshold:v.threshold},cause:{id:v.id,label:holdingVetoName(v),kind:v.kind,direction:v.direction,threshold:v.threshold}}));
-        if (combo && !afterStaticSell && !afterBoxSell) conditions.push({ ...qualityMetricPlan(combo.after.snapshot, combo.after.rule.metric), rule: { direction: combo.after.rule.direction, threshold: combo.after.rule.threshold }, stage: 'after' as const });
-        const replay = await findQualityIntrabarExit({ revisedBoundaries:revisedBoundaries(group), flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
+        const conditions:QualityIntrabarCondition[]=vetoes.filter(v=>v.kind==='indicator').map(v=>({...qualityMetricPlan(v.snapshot!,v.metric),...(v.activation?{activation:v.activation}:{}),...(v.mirrorStage?{mirrorStage:v.mirrorStage}:{}),rule:{direction:v.direction,threshold:v.threshold,triggerCount:v.triggerCount},cause:{id:v.id,label:holdingVetoName(v),kind:v.kind,direction:v.direction,threshold:v.threshold}}));
+        if (combo && !afterStaticSell && !afterBoxSell) conditions.push({ ...qualityMetricPlan(combo.after.snapshot, combo.after.rule.metric), rule: combo.after.rule, stage: 'after' as const });
+        const replay = await findQualityIntrabarExit({ counts,countStage:prior?.activeSellStage?.afterAdditions, revisedBoundaries:revisedBoundaries(group), flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
         openingBlock = replay.openingBlock; openingBoxBreak = replay.openingBoxBreak;
         trigger = replay.trigger; boxStopStates = replay.boxStopStates; boxStopStateAt = replay.boxStopStateAt; replayedPrices = replay.prices; mirrorFill = replay.mirrorFill; mirrorMissed = replay.mirrorMissed;
@@ -1042,7 +1076,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
             if (at <= entry || at <= cursor || at > end || prior?.instantMonitorSwitches && at < since) continue;
             const reading = readings[i] * scale;
             if (!Number.isFinite(reading)) { if (qualityInitializationPending(load, readings, i)) continue; throw new Error('卖出指标存在缺失读数，不能越过缺口判断成交'); }
-            if (indicatorRule.direction === '<' ? reading < indicatorRule.threshold : reading > indicatorRule.threshold) { trigger = { at, reading }; break; }
+            if (counts.met(indicatorRule, 'ordinary', at, indicatorRule.direction === '<' ? reading < indicatorRule.threshold : reading > indicatorRule.threshold)) { trigger = { at, reading }; break; }
           }
           cursor = cut;
           await fishDelay(0, signal);
@@ -1094,13 +1128,13 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       }else{
         const buildAdditionCandidates=(condition:QualityAdditionRoundRule)=>{
         const candidates: AdditionCandidate[]=[];let unavailable:string|undefined;
-        const addCandidate=(snapshot:FishSnapshot,metric:string,direction:'<'|'>',threshold:number,label:string, constraints:string[] = [],preserveCaptureRange=false,inclusive=false)=>{
+        const addCandidate=(snapshot:FishSnapshot,metric:string,direction:'<'|'>',threshold:number,label:string, constraints:string[] = [],preserveCaptureRange=false,inclusive=false,triggerCount?:QualityBuyFilter["triggerCount"])=>{
           const base=qualityMetricPlan(snapshot,metric);
           const plan=base.plan.background ? base.plan : compileFishProgram(base.plan.def,{...base.plan.settings,direction,constraints:constraints.filter(text=>text!==FISH_STATE_HOLD_TEXT).map((text,i)=>({id:'add-'+i,text,enabled:true}))});
-          candidates.push({...(inclusive?{inclusive}:{}),...(preserveCaptureRange&&snapshot.range?{captureRange:snapshot.range}:{}),plan,scale:base.scale,metric,label,direction,threshold,featureId:snapshot.featureId,definitionKey:snapshot.definitionKey});
+          candidates.push({...(triggerCount?{triggerCount}:{}),...(inclusive?{inclusive}:{}),...(preserveCaptureRange&&snapshot.range?{captureRange:snapshot.range}:{}),plan,scale:base.scale,metric,label,direction,threshold,featureId:snapshot.featureId,definitionKey:snapshot.definitionKey});
         };
         if(condition.source==='custom') {
-          for(const f of qualityAdditionConditions(condition))addCandidate(f.snapshot,f.metric,f.direction,f.threshold,f.label);
+          for(const f of qualityAdditionConditions(condition))addCandidate(f.snapshot,f.metric,f.direction,f.threshold,f.label,[],false,false,f.triggerCount);
         } else if(condition.source==='detector') {
           const detectors=Object.values(sample.readings ?? Object.fromEntries(qualityMembers(sample.source).map(f=>[qualityGroupId(f),f])));
           for(const f of detectors) {
@@ -1111,7 +1145,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         }
         // 「方向」条件（必要不充分）：与时机同一时刻全部满足。自选指标时机沿用「首条触发、其余同时满足」。
         let required=condition.source==='custom'?candidates.splice(1):undefined;
-        if(condition.source!=='custom'){const timing=candidates.length;for(const f of qualityAdditionPrerequisites(condition))addCandidate(f.snapshot,f.metric,f.direction,f.threshold,f.label);
+        if(condition.source!=='custom'){const timing=candidates.length;for(const f of qualityAdditionPrerequisites(condition))addCandidate(f.snapshot,f.metric,f.direction,f.threshold,f.label,[],false,false,f.triggerCount);
           // 【用户要求】2026-11-03「方向」里的探测算法：这条信号的原探测算法（或所选的那一个）读数须达到原门槛再提高 x%，与其他方向条件同时满足
           const dp=activeDetectorPrerequisite(condition);
           if(dp){const all=Object.values(sample.readings ?? Object.fromEntries(qualityMembers(sample.source).map(f=>[qualityGroupId(f),f]))),pick=all.filter(f=>!dp.featureId||f.featureId===dp.featureId);
@@ -1228,7 +1262,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     let vetoPath:import('./qualityVeto').QualityHoldingPath|undefined;
     if(trackVetoPath){vetoPath=prior?.vetoPath??{entry:entryPrice,peak:previousPeak,minimum:entryPrice*(1+(prior?.adversePct??0)/100),dynamic:prior?.drawdownPct??0};for(const b of held)vetoPath=advanceQualityHolding(vetoPath,b);vetoPath=advanceQualityHolding({...vetoPath,peak:Math.max(vetoPath.peak,fillPeak)},{openTime:finalTime,open:finalPrice,high:finalPrice,low:finalPrice,close:finalPrice,volume:0,takerBuyVolume:0});}
     const drawdownBars = prior ? [{ time: since - QUALITY_MINUTE, open: previousPeak, high: previousPeak, low: previousPeak, close: previousPeak, volume: 0 }, ...klines] : klines;
-    return { ...base,...(sample.paperRecovery?{paperRecovery:sample.exitAudit&&sample.mirrorLiveAt?{...sample.paperRecovery,resumedAt:sample.mirrorLiveAt}:sample.paperRecovery,...(missedPaperAdditions.length?{missedPaperAdditions}:{}),...(missedPaperDetails?{missedPaperDetails}:{})}:{}),...(prior?.simulatedSkippedThrough ? {simulatedSkippedThrough:prior.simulatedSkippedThrough} : {}),...(isSelectedL0(group.payoffRiskVersion)?{selectedL0Pct:initialPayoffRiskPct??null}:{}),...(initialPayoffRiskPct!==undefined && (group.payoffRiskVersion===DBL5_PAYOFF_RISK_VERSION) ? {initialDbl5RiskPct:initialPayoffRiskPct}:{}),...(mirrorLossReviews?{mirrorLossReviews}:{}),...(savedAdditionBlock!=null&&savedAdditionBlock<=finalTime?{additionsBlockedAt:savedAdditionBlock}:{}),...(boxStopStates?{boxStopStates}:{}),...(vetoPath?{vetoPath}:{}),...(additionVetoes?.length?{additionVetoes}:{}),...(additionSkips?.length?{additionSkips}:{}),...(additionSkipsFrom!=null?{additionSkipsFrom}:{}),...(impulseTimingAuditFrom!=null?{impulseTimingAuditFrom}:{}),...(additionReductions?.length&&(additionFills.length||hasRejectedRound)?{additionReductions}:{}),...(sellStageBoundary?{sellStageBoundary:true}:{}), status: closed ? 'closed' : 'open', entryTime: entry, entryPrice, endTime: finalTime, endPrice: finalPrice,
+    return { ...base,...counts.snapshot(finalTime),...(sample.paperRecovery?{paperRecovery:sample.exitAudit&&sample.mirrorLiveAt?{...sample.paperRecovery,resumedAt:sample.mirrorLiveAt}:sample.paperRecovery,...(missedPaperAdditions.length?{missedPaperAdditions}:{}),...(missedPaperDetails?{missedPaperDetails}:{})}:{}),...(prior?.simulatedSkippedThrough ? {simulatedSkippedThrough:prior.simulatedSkippedThrough} : {}),...(isSelectedL0(group.payoffRiskVersion)?{selectedL0Pct:initialPayoffRiskPct??null}:{}),...(initialPayoffRiskPct!==undefined && (group.payoffRiskVersion===DBL5_PAYOFF_RISK_VERSION) ? {initialDbl5RiskPct:initialPayoffRiskPct}:{}),...(mirrorLossReviews?{mirrorLossReviews}:{}),...(savedAdditionBlock!=null&&savedAdditionBlock<=finalTime?{additionsBlockedAt:savedAdditionBlock}:{}),...(boxStopStates?{boxStopStates}:{}),...(vetoPath?{vetoPath}:{}),...(additionVetoes?.length?{additionVetoes}:{}),...(additionSkips?.length?{additionSkips}:{}),...(additionSkipsFrom!=null?{additionSkipsFrom}:{}),...(impulseTimingAuditFrom!=null?{impulseTimingAuditFrom}:{}),...(additionReductions?.length&&(additionFills.length||hasRejectedRound)?{additionReductions}:{}),...(sellStageBoundary?{sellStageBoundary:true}:{}), status: closed ? 'closed' : 'open', entryTime: entry, entryPrice, endTime: finalTime, endPrice: finalPrice,
       ...(openingImpulseDecision?{openingImpulseDecision}:{}),
       ...(!closed&&!trigger&&openingAdditionPreview?.at===finalTime?{openingAdditionPreview}:{}),
       ...(additionGuardPlus&&additionGuardPlus.at<=finalTime?{additionGuardPlus}:{}),

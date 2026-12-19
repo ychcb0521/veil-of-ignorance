@@ -211,7 +211,7 @@ export interface QualityAdditionObservation {
 export function qualityAdditionConditions(rule?:Pick<QualityAdditionRule,'conditions'|'condition'>):QualityBuyFilter[]{
   return (rule?.conditions?.length?rule.conditions:rule?.condition?[rule.condition]:[]).filter(f=>f.enabled!==false);
 }
-const conditionIdentity=(f:QualityBuyFilter)=>[f.metric,f.direction,f.threshold,f.snapshot.definitionKey,f.snapshot.interval];
+const conditionIdentity=(f:QualityBuyFilter)=>[f.metric,f.direction,f.threshold,f.snapshot.definitionKey,f.snapshot.interval,...(f.triggerCount?[f.triggerCount]:[])];
 /**
  * 加仓「方向」（代码里叫 prerequisites）：必要不充分，时机触发的那一刻须全部满足。
  * 自选指标时机下，conditions[0] 是时机本身、其余是前提（与旧格式「同一时刻全部满足」完全相同）；

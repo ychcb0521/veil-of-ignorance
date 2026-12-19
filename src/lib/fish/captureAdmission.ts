@@ -70,7 +70,7 @@ export function captureAdmission(options: CaptureAdmissionOptions, load: FishRec
     if (previous) return previous === true ? undefined : previous;
     let reason = await reader?.(source.exchange as FishExchange, {
       symbol: source.symbol, underlying: source.underlying, market: source.market === 'us_stock' ? 'us_stock' : undefined,
-    }, eachBar ? signalTime : at, window);
+    }, eachBar ? signalTime : at, window,at-(options.lookbackHours??1)*3600000);
     if (!reason && flow) {
       reason = await checkCaptureFlow(flow,source,signalTime,otherCoins,load,cancel);
       if (isA45Version(flow.version) && (!reason || otherCoins>=flow.coins)) {

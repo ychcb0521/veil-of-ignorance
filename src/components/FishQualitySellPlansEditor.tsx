@@ -1,3 +1,5 @@
+import { TriggerCountField } from './TriggerCountField';
+import { triggerFields } from '@/lib/fish/triggerCount';
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { toast } from 'sonner';
 import { FishTemplateImport } from './FishTemplateImport';
@@ -43,6 +45,7 @@ interface Draft {
   bands?: string[]; afterBands?: string[];
   advantageOptions?: QualityAdvantageOptions;
   id: string; original?: QualityGroup; label: string; choice: string; direction: '<' | '>' | '>='; threshold: string;
+  count?:string; afterCount?:string;
   combo: boolean; afterChoice: string; afterDirection: '<' | '>' | '>='; afterThreshold: string; switchPct: string;
   time?: AdditionMetricTime; afterTime?: AdditionMetricTime;
   preMirrorStatic?: boolean;
@@ -55,6 +58,7 @@ const draftOf = (plan: QualityGroup): Draft => ({ id: plan.id, original: plan, l
   preMirrorStatic: !!(plan.rule?.mirrorScopeVersion || plan.combo?.after.rule.mirrorScopeVersion),
   bands: plan.rule?.bandThresholds?.map(String), afterBands: plan.combo?.after.rule.bandThresholds?.map(String),
   time: additionMetricTime(plan.snapshot),
+  count:plan.rule?.triggerCount?.n.toString(), afterCount:plan.combo?.after.rule.triggerCount?.n.toString(),
   threshold: plan.rule ? String(plan.rule.threshold) : '', combo: !!plan.combo,
   afterChoice: plan.combo ? plan.combo.after.snapshot.featureId + ':' + plan.combo.after.metric : 'state:state',
   afterTime: plan.combo && additionMetricTime(plan.combo.after.snapshot),
@@ -190,7 +194,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     return Number(value);
   };
   const baseOf = (d: Draft) => plans.find(p => p.id === d.id) ?? d.original;
-  const algorithmFields = (d: Draft) => JSON.stringify([d.choice,d.direction,d.threshold,d.bands,d.impulseAtr,!!d.preMirrorStatic,d.time??{},d.combo,...(d.combo?[d.afterChoice,d.afterDirection,d.afterThreshold,d.afterBands,d.afterImpulseAtr,d.switchPct,d.afterTime??{}]:[])]);
+  const algorithmFields = (d: Draft) => JSON.stringify([d.choice,d.direction,d.threshold,d.count,d.afterCount,d.bands,d.impulseAtr,!!d.preMirrorStatic,d.time??{},d.combo,...(d.combo?[d.afterChoice,d.afterDirection,d.afterThreshold,d.afterBands,d.afterImpulseAtr,d.switchPct,d.afterTime??{}]:[])]);
   const labelOf = (d: Draft, base?: QualityGroup) => d.original && d.label === d.original.label ? base?.label ?? d.label : d.label.trim() || (d.choice === STATIC_DRAWDOWN_SELL_CHOICE ? STATIC_DRAWDOWN_SELL_LABEL : choices.find(c=>c.key===d.choice)?.label) || base?.label || `新${action}算法`;
   const duplicate = (source: Draft, index: number) => {
     const base = structuredClone(baseOf(source)!);
@@ -269,6 +273,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
           ? { ...structuredClone(base), snapshot:{ ...structuredClone(base.snapshot), direction:d.direction, threshold:threshold ?? 0 },
               rule:threshold == null ? undefined : {metric:base.metric,direction:d.direction,threshold} }
           : makeQualitySellPlan(d.choice, d.direction, threshold, definitions, base, d.id, isParallelDbl5Sell(dbl5SellChoiceLine(d.choice)) ? number(d.impulseAtr ?? '0') : undefined);
+        if(plan.rule&&!plan.rule.version)Object.assign(plan.rule,triggerFields(d.count));
         applyBands(plan, d.bands);
         if (d.preMirrorStatic && isStaticDrawdownSell(plan.rule)) plan.rule.mirrorScopeVersion = PRE_MIRROR_STATIC_SELL_VERSION;
         const timed = d.choice === STATIC_DRAWDOWN_SELL_CHOICE || dbl5SellChoiceLine(d.choice) ? plan : withMetricSnapshotTime(plan, d.time);
@@ -286,6 +291,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
                 boxAfter && base?.combo ? {...base,...base.combo.after} : undefined, undefined,
                 isParallelDbl5Sell(dbl5SellChoiceLine(d.afterChoice)) ? number(d.afterImpulseAtr ?? '0') : undefined);
           applyBands(after, d.afterBands);
+          if(after.rule&&!('version' in after.rule))Object.assign(after.rule,triggerFields(d.afterCount));
           if (d.preMirrorStatic && isStaticDrawdownSell(after.rule)) after.rule.mirrorScopeVersion = PRE_MIRROR_STATIC_SELL_VERSION;
           const timedAfter = d.afterChoice === STATIC_DRAWDOWN_SELL_CHOICE || boxAfter ? after : withMetricSnapshotTime(after,d.afterTime);
           const switchPct = number(d.switchPct)!;
@@ -431,12 +437,14 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
         <button type="button" aria-label={`删除${action}算法 ` + (i + 1)} className="rounded p-1 text-muted-foreground hover:text-destructive" onClick={() => change(drafts.filter(x => x.id !== d.id))}><X className="h-3.5 w-3.5" /></button></>}</div>
       {alias&&!readOnly&&<p className="text-[10.5px] text-muted-foreground">原名：{alias.originalName}</p>}
       {baseOf(d)?.router ? <p className="text-[10.5px] text-muted-foreground">条件分支方案：在下方修改两个分支的卖出、镜像、加仓与止损设置。</p> : <fieldset disabled={isLegacyQualityPlan(baseOf(d))} className="contents">
+      {d.choice!==STATIC_DRAWDOWN_SELL_CHOICE&&!dbl5SellChoiceLine(d.choice)&&<TriggerCountField label={`${action}算法 ${i+1}`} value={d.count} disabled={readOnly} onChange={count=>patch(d.id,{count})}/>}
       {sellerFields(`${action}算法 ${i+1}`, d.choice, d.direction, d.threshold, d.time, mainSnapshot,
         (choice, direction, threshold, time) => patch(d.id, { choice, direction, threshold, time, bands: choice === d.choice ? d.bands : undefined }), false, d.bands, bands => patch(d.id, {bands}))}
       {parallelAtrField(d.choice,d.impulseAtr,impulseAtr=>patch(d.id,{impulseAtr}))}
       {d.combo && <div className="space-y-1.5 border-t border-border/40 pt-1.5"><label className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">相对买入价上涨<input aria-label={`${action}算法 ` + (i + 1) + ' 切换涨幅'} type="number" step="any" className={field + ' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,d.switchPct.length)}ch + 3.5rem)`,minWidth:'5.5rem'}} value={d.switchPct} onChange={e => patch(d.id, { switchPct: e.target.value })} />% 后切换为</label>
         {sellerFields(`${action}算法 ${i+1}`, d.afterChoice, d.afterDirection, d.afterThreshold, d.afterTime, afterSnapshot,
           (afterChoice, afterDirection, afterThreshold, afterTime) => patch(d.id, { afterChoice, afterDirection, afterThreshold, afterTime, afterBands: afterChoice === d.afterChoice ? d.afterBands : undefined }), true, d.afterBands, afterBands => patch(d.id, {afterBands}))}
+        {d.afterChoice!==STATIC_DRAWDOWN_SELL_CHOICE&&!dbl5SellChoiceLine(d.afterChoice)&&<TriggerCountField label={`${action}算法 ${i+1} 后段`} value={d.afterCount} disabled={readOnly} onChange={afterCount=>patch(d.id,{afterCount})}/>}
         {parallelAtrField(d.afterChoice,d.afterImpulseAtr,afterImpulseAtr=>patch(d.id,{afterImpulseAtr}))}
       </div>}
       {purpose !== 'entry' && (d.choice === STATIC_DRAWDOWN_SELL_CHOICE || (d.combo && d.afterChoice === STATIC_DRAWDOWN_SELL_CHOICE)) &&

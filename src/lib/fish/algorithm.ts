@@ -1,3 +1,4 @@
+import { requiredCount } from './triggerCount';
 import { B8_ID, B8_FORMULA } from './b8Capture';
 import { TREND_D_EACH_BAR_ID, trendDThresholds } from './trendD';
 import { dbl5ProfileForFeature } from '@/lib/dbl5m';
@@ -42,7 +43,7 @@ export interface TrendEvidenceResult {
   error?:string;
   items:{featureId:string;statistic:string;cut:number;value?:number;ok:boolean;error?:string;rule:string}[];
 }
-export interface FishAlgorithmSettings { trendEvidence?:TrendEvidenceSettings; razor?:import('./captureRazors').RazorPlan & {fingerprint:string}; range?:FishRange; statistic?: string; /** @deprecated 旧版外层 avg 的小时数，已不参与计算 */ H?: number; direction: '>' | '<'; threshold: number; constraints: FishConstraint[] }
+export interface FishAlgorithmSettings { triggerCount?: import('./triggerCount').Counted['triggerCount'];  trendEvidence?:TrendEvidenceSettings; razor?:import('./captureRazors').RazorPlan & {fingerprint:string}; range?:FishRange; statistic?: string; /** @deprecated 旧版外层 avg 的小时数，已不参与计算 */ H?: number; direction: '>' | '<'; threshold: number; constraints: FishConstraint[] }
 export const FISH_PRESETS = [
   { name: '多周期为正', lines: [24,12,6,3,1].map(h=>`avg(X,${h}) > 0`) },
   { name: '短期强于长期', lines: ['avg(X,1)>=avg(X,3) and avg(X,3)>=avg(X,6) and avg(X,6)>=avg(X,12) and avg(X,12)>=avg(X,24)'] },
@@ -141,6 +142,7 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   if(!fishStatistics(def).some(v=>v.name===statistic))throw new Error('所选统计量已不存在或不是序列，请重新选择');
   if(!Number.isFinite(settings.threshold/scale))throw new Error('换算后的阈值超出有效范围');
   const {H:_legacyH,...rest}=structuredClone(settings);
+  requiredCount(settings);
   const frozen=structuredClone(def), config:FishAlgorithmSettings={...rest,statistic}, full=compileFeatureFormula(frozen.formula);
   // Preserve the shared core by default, while explicitly selected/named constraint series remain available.
   const needed=new Set([statistic,...config.constraints.filter(c=>c.enabled).flatMap(c=>[...parseFishConstraint(frozen,c.text).inputs].filter(n=>n!=='X'))]);
@@ -196,7 +198,7 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   const windowDef=end<full.program.statements.length?{...frozen,formula:frozen.formula.split(/\r?\n/).slice(0,full.program.statements[end-1].line).join('\n')}:frozen;
   const warm=Math.max(programHistoryBars(program,params,step/60000)+1,Math.ceil(featureWindowMs(windowDef)/step),convergenceHistory(program,params,step/60000)+1);
   const N=warm+546, constraintKey=constraintFingerprint(texts);
-  return {usesTaker:inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
+  return {usesTaker:inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (settings.triggerCount ? ':'+settings.triggerCount.version+':'+settings.triggerCount.n : '') + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
 }
 export interface FishValues { DBL5C_details?:import('../impulse1115Classification').Impulse1115ClassificationRow[]; DBL5_details?:import('../dbl5m').Dbl5Row[]; DBL5P_details?:Dbl5GuardPlusRow[]; SBS5M_details?:import('../sbs5m').SbsRow[]; PRS6H_details?:import('../prs6h').PrsRow[]; value: Float64Array; average: Float64Array; main: Float64Array; constraints: Float64Array[]; condition: Float64Array }
 export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgram, inputs?: Parameters<typeof evaluateOnBars>[4]): FishValues {
@@ -241,11 +243,20 @@ export interface FishSnapshot {
   statistic?: string; featureId?: string; featureName?: string; featureShort?: string; definitionKey?: string; interval?: string; H?: number; direction?: '>'|'<'; thresholdRaw?: number; scale?: number; unit?: string;
   constraints?: string[]; constraintKey?: string; algorithmKey?: string; value?: number; startIndex?: number; cutoffIndex?: number; startConstraints?: number[]; cutoffConstraints?: number[];
 }
-export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:FishValues,cutoffMs:number,plan:FishProgram): {outcome:'hit'|'below'|'blocked'|'unknown'|'readings';signal?:TradeSignal;snapshot?:FishSnapshot;boundaryMs?:number;blockedBy?:number[]} {
+export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:FishValues,cutoffMs:number,plan:FishProgram,countFrom?:number): {outcome:'hit'|'below'|'blocked'|'unknown'|'readings';signal?:TradeSignal;snapshot?:FishSnapshot;boundaryMs?:number;blockedBy?:number[]} {
   const end=bars.length-1,first=plan.warm-1;
   if(end<first||r.condition.length!==bars.length||!Number.isFinite(r.condition[end]))return {outcome:'readings'};
   if(!r.main[end])return {outcome:'below'};
   if(!r.condition[end])return {outcome:'blocked',blockedBy:r.constraints.map(c=>c[end]===0?1:0)};
+  if(plan.settings.triggerCount){
+    if(countFrom===undefined || !Number.isFinite(countFrom))return {outcome:'readings'};
+    let hits=0;
+    for(let i=end;i>=first && bars[i].openTime+plan.step>=countFrom;i--){
+      if(i===first||!Number.isFinite(r.condition[i-1]))return {outcome:'readings'};
+      if(r.condition[i]&&!r.condition[i-1]&&++hits>=requiredCount(plan.settings))break;
+    }
+    if(hits<requiredCount(plan.settings))return {outcome:'below'};
+  }
   let k=end;
   let unknown=false;
   // The frozen D v2 and B8 SIGNAL is a per-close event. A run's first crossing is immaterial here.

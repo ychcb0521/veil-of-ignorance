@@ -1,3 +1,5 @@
+import { TriggerCountField } from './TriggerCountField';
+import { triggerFields } from '@/lib/fish/triggerCount';
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { FishAdditionContinuation, continuationDraft, parseContinuation, type ContinuationDraft } from './FishAdditionContinuation';
 import {FishClassifiedImpulsePositions,type ClassifiedImpulsePositionDraft} from './FishClassifiedImpulsePositions';
@@ -46,7 +48,7 @@ import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
  * 「本次加仓后改用的卖出算法」就是方案的 sellStages（afterAdditions = 第几次）。
  */
 interface MetricDraft { choice: string; time?: AdditionMetricTime }
-interface ConditionDraft extends MetricDraft {direction:'<'|'>';threshold:string;savedCondition?:QualityBuyFilter;savedStage?:QualitySellStage}
+interface ConditionDraft extends MetricDraft {count?:string;direction:'<'|'>';threshold:string;savedCondition?:QualityBuyFilter;savedStage?:QualitySellStage}
 export interface SellSwitchDraft extends ConditionDraft {enabled:boolean}
 /** 加仓否决的编辑草稿：四条各自的开关与参数（字符串，保存时校验）。 */
 interface DetectorPreDraft {enabled:boolean;featureId:string;stricterPct:string}
@@ -96,10 +98,10 @@ export interface AdditionDraft extends RoundDraft {atrRejectExit?:QualityAdditio
   /** 设在「最多加仓次数」之后的旧切换阶段：原样保留，不在轮次里显示。 */
   laterSellStages?:QualitySellStage[]}
 const conditionDraft=(f?:QualityBuyFilter):ConditionDraft=>f
- ? {choice:f.snapshot.featureId+':'+f.metric,direction:f.direction,threshold:String(f.threshold),time:additionMetricTime(f.snapshot),savedCondition:structuredClone(f)}
+ ? {count:f.triggerCount?.n.toString(),choice:f.snapshot.featureId+':'+f.metric,direction:f.direction,threshold:String(f.threshold),time:additionMetricTime(f.snapshot),savedCondition:structuredClone(f)}
  : {choice:'',direction:'>',threshold:''};
 const sellSwitchDraft=(stage?:QualitySellStage):SellSwitchDraft=>stage
- ? {enabled:true,choice:stage.snapshot.featureId+':'+stage.metric,direction:stage.rule.direction === '>=' ? '>' : stage.rule.direction,threshold:String(stage.rule.threshold),time:additionMetricTime(stage.snapshot),savedStage:structuredClone(stage)}
+ ? {enabled:true,count:stage.rule.triggerCount?.n.toString(),choice:stage.snapshot.featureId+':'+stage.metric,direction:stage.rule.direction === '>=' ? '>' : stage.rule.direction,threshold:String(stage.rule.threshold),time:additionMetricTime(stage.snapshot),savedStage:structuredClone(stage)}
  : {enabled:false,choice:'',direction:'<',threshold:''};
 /**
  * 【用户要求】2026-11-01 位置只用箱体算法（DBL / SBS），下方一行 K = 旧C − n×ATR。
@@ -145,7 +147,7 @@ function parseRoundExit(d:RoundExitDraft):QualityAdditionExitRule {
   ...(floor?.enabled?{breakevenFloor:{enabled:true,atr:number(floor.atr),...(floor.version?{version:floor.version}:{})}}:{}),
  };
 }
-const copyRound=(d:RoundDraft):RoundDraft=>({kStopVersion:d.kStopVersion,supportReduction:structuredClone(d.supportReduction),geometricLock:structuredClone(d.geometricLock),breakevenFloor:structuredClone(d.breakevenFloor),classified:structuredClone(d.classified),impulse:d.impulse&&{...d.impulse},impulse1115:d.impulse1115&&{...d.impulse1115},entryDistanceAtr:d.entryDistanceAtr,gainBasis:d.gainBasis,source:d.source,structure:structuredClone(d.structure),structureBuffer:d.structureBuffer,stricterPct:d.stricterPct,choice:d.choice,direction:d.direction,threshold:d.threshold,time:structuredClone(d.time),savedCondition:structuredClone(d.savedCondition),extraConditions:structuredClone(d.extraConditions),increaseMetrics:structuredClone(d.increaseMetrics),gainEnabled:d.gainEnabled,minGainPct:d.minGainPct,supportOffsetAtr:d.supportOffsetAtr,sellSwitch:{...d.sellSwitch,enabled:false},entryVetoes:structuredClone(d.entryVetoes),detectorPre:{...d.detectorPre}});
+const copyRound=(d:RoundDraft):RoundDraft=>({kStopVersion:d.kStopVersion,supportReduction:structuredClone(d.supportReduction),geometricLock:structuredClone(d.geometricLock),breakevenFloor:structuredClone(d.breakevenFloor),classified:structuredClone(d.classified),impulse:d.impulse&&{...d.impulse},impulse1115:d.impulse1115&&{...d.impulse1115},entryDistanceAtr:d.entryDistanceAtr,gainBasis:d.gainBasis,source:d.source,structure:structuredClone(d.structure),structureBuffer:d.structureBuffer,stricterPct:d.stricterPct,choice:d.choice,direction:d.direction,threshold:d.threshold,count:d.count,time:structuredClone(d.time),savedCondition:structuredClone(d.savedCondition),extraConditions:structuredClone(d.extraConditions),increaseMetrics:structuredClone(d.increaseMetrics),gainEnabled:d.gainEnabled,minGainPct:d.minGainPct,supportOffsetAtr:d.supportOffsetAtr,sellSwitch:{...d.sellSwitch,enabled:false},entryVetoes:structuredClone(d.entryVetoes),detectorPre:{...d.detectorPre}});
 export function additionDraft(rule:QualityAdditionRule|undefined=undefined,sellStages?:readonly QualitySellStage[]):AdditionDraft {
  rule??={...defaultQualityAddition(),positionVersion:HOLDING_LEDGER_ADDITION_VERSION};
  const count=rule.maxRounds??Math.max(rule.repeat===false?1:3,...Object.keys(rule.roundExits?.overrides??{}).map(Number)),stages=orderedSellStages({sellStages:[...(sellStages??[])]}),stageAt=(n:number)=>stages.find(s=>s.afterAdditions===n);
@@ -184,7 +186,8 @@ function parseRound(d:RoundDraft,enabled:boolean,defs:readonly DeepDigFeatureDef
    const condition=saved
     ? {...saved,direction:row.direction,threshold,snapshot:{...saved.snapshot,direction:row.direction,threshold}}
     : makeQualityBuyFilter(row.choice,row.direction,threshold,true,defs);
-   return [withAdditionMetricTime(condition,row.time)];
+   const {triggerCount,...base}=condition;
+   return [withAdditionMetricTime({...base,...triggerFields(row.count)},row.time)];
   }catch(error){if(enabled)throw error;return [];}
  });
  if(d.source==='custom'){
@@ -235,13 +238,13 @@ export function parseAdditionSellStages(d:AdditionDraft,defs:readonly DeepDigFea
   const threshold=s.threshold.trim()?Number(s.threshold):NaN;
   if(!s.choice||!Number.isFinite(threshold))throw new Error(`第 ${i+1} 次加仓：改用的卖出算法须选择指标并填写有限数字门槛`);
   const saved=s.savedStage;
-  if(saved&&saved.rule.direction===s.direction&&saved.rule.threshold===threshold&&JSON.stringify(s.time??{})===JSON.stringify(additionMetricTime(saved.snapshot))){
+  if(saved&&saved.rule.triggerCount?.n===triggerFields(s.count).triggerCount?.n&&saved.rule.direction===s.direction&&saved.rule.threshold===threshold&&JSON.stringify(s.time??{})===JSON.stringify(additionMetricTime(saved.snapshot))){
    stages.push(saved.afterAdditions===i+1?saved:{...saved,afterAdditions:i+1});continue;
   }
   const plan=saved??makeQualitySellPlan(s.choice,s.direction,threshold,defs);
   const filter=withAdditionMetricTime({id:s.choice,label:plan.label,metric:plan.metric,direction:s.direction,threshold,enabled:true,
    snapshot:{...plan.snapshot,direction:s.direction,threshold}},s.time);
-  stages.push({afterAdditions:i+1,label:filter.label,metric:filter.metric,snapshot:filter.snapshot,rule:{metric:filter.metric,direction:s.direction,threshold}});
+  stages.push({afterAdditions:i+1,label:filter.label,metric:filter.metric,snapshot:filter.snapshot,rule:{...triggerFields(s.count),metric:filter.metric,direction:s.direction,threshold}});
  }
  const all=[...stages,...(d.laterSellStages??[])];
  return all.length?all.sort((a,b)=>a.afterAdditions-b.afterAdditions):undefined;
@@ -334,7 +337,7 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
    <select aria-label={label.replace('{x}','指标变量')} disabled={disabled} value={row.choice} className={field} onChange={e=>select(e.target.value)}><option value="" disabled>选择变量</option>{row.choice&&!choices.some(c=>c.key===row.choice)&&<option hidden disabled value={row.choice}>已保存指标：{row.choice}</option>}{choices.filter(c=>c.featureId===feature).map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select>
    <select aria-label={label.replace('{x}','方向')} className={field} disabled={disabled} value={row.direction} onChange={e=>update({direction:e.target.value as '<'|'>'})}><option value=">">&gt;</option><option value="<">&lt;</option></select>
    <input aria-label={label.replace('{x}','指标门槛')} className={field} disabled={disabled} type="number" step="any" placeholder="门槛" value={row.threshold} onChange={e=>update({threshold:e.target.value})}/>
-  </div>{timeControls(row,label.replace('{x}','').trim(),disabled,time=>update({time}),saved?.snapshot,saved?.metric)}</div>;
+  </div><TriggerCountField label={label.replace('{x}','').trim()} value={row.count} disabled={disabled} onChange={count=>update({count})}/>{timeControls(row,label.replace('{x}','').trim(),disabled,time=>update({time}),saved?.snapshot,saved?.metric)}</div>;
  };
  const prerequisiteRow=(row:ConditionDraft,i:number)=><div key={i} className="flex items-center gap-1.5" data-testid="addition-prerequisite">
   <div className="min-w-0 flex-1">{indicator(row,`加仓方向条件 ${i+1} {x}`,change=>patch({extraConditions:d.extraConditions.map((item,j)=>j===i?{...item,...change}:item)}))}</div>
@@ -690,7 +693,7 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
     const put=(conditions:HoldingVetoDraft[])=>{const rest=vetoStages.stages.filter((_,i)=>i!==at);
      const stages=conditions.length?[...rest,{afterAdditions:String(n),conditions}].sort((a,b)=>Number(a.afterAdditions)-Number(b.afterAdditions)):rest;
      setVetoStages({...vetoStages,enabled:stages.length>0,stages});};
-    const draftSignature=(v:HoldingVetoDraft)=>JSON.stringify([v.enabled,v.choice,v.direction,v.threshold.trim(),v.activation??null,v.mirrorStage??null,v.geometricMultiple??null,v.time??null,v.lossThreshold??null,v.reviewSchedule??null,v.boxStop??null]);
+    const draftSignature=(v:HoldingVetoDraft)=>JSON.stringify([v.enabled,v.choice,v.direction,v.threshold.trim(),v.count??"1",v.activation??null,v.mirrorStage??null,v.geometricMultiple??null,v.time??null,v.lossThreshold??null,v.reviewSchedule??null,v.boxStop??null]);
     const priorEffective=new Set<string>();
     if(vetoStages.mode==='overlay'&&stage?.conditions.length){
      for(const v of initialVetoes??[]){if(v.enabled&&v.mirrorStage?.stage!=='before')priorEffective.add(draftSignature(v));}

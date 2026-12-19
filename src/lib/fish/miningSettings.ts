@@ -14,7 +14,7 @@ import { readSavedFishHitRateSettings } from './hitRateSettings';
 import { FISH_DEFAULT_LOOKBACK_HOURS, readFishLookback, validateFishLookback } from './lookback';
 import { currentDefaultRules, miningCards, readMiningState } from './mining';
 import { MINING_COMBINATION } from './defaultRules';
-import { MINING_STATE_KEYS, type FishMiningScanConfig, type FishMiningState } from './miningState';
+import { usesMiningCounts, MINING_STATE_KEYS, type FishMiningScanConfig, type FishMiningState } from './miningState';
 import { buildFishScanSettings, type FishScanSelection } from './scanPlan';
 import { FISH_MAX_ALGORITHMS, FISH_TURNOVER_FLOORS } from './shared';
 import { captureFlowFields, validateCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
@@ -25,6 +25,7 @@ import { readCaptureTurnoverSettings, validateFishTurnoverSettings } from './tur
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const MINING_SETTINGS_KEY = 'fish-mining-settings.v1';
+const MINING_COUNT_SETTINGS_KEY = 'fish-mining-settings.v5';
 const MINING_BAND_SETTINGS_KEY = 'fish-mining-settings.v4';
 const MINING_RAZOR_SETTINGS_KEY = 'fish-mining-settings.v3';
 const MINING_EXCLUSION_SETTINGS_KEY = 'fish-mining-settings.v2';
@@ -37,7 +38,7 @@ const schema = z.object({
   target: z.number().int().positive(),
   stepMs: z.number().int().min(MINUTE_MS).max(8784 * HOUR_MS),
   rules: z.array(z.object({
-    id: z.string(), featureId: z.string(), statistic: z.string(), threshold: z.string(),
+    id: z.string(), featureId: z.string(), statistic: z.string(), threshold: z.string(),count:z.string().optional(),
     direction: z.enum(['>', '<']).optional(), enabled: z.boolean().optional(),
     time: z.object({interval:z.enum(RESEARCH_INTERVALS).optional(),window:z.string().optional(),avgh:z.string().optional(),hl:z.string().optional()}).optional(),
   })).min(1).max(FISH_MAX_ALGORITHMS),
@@ -66,7 +67,7 @@ const schema = z.object({
 
 export function readMiningSettings(userId = getUserId(), strict = false): FishMiningSettings | null {
   const prefix = getUserPrefix(userId);
-  const raw = readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_SETTINGS_KEY);
+  const raw = readPersistedStateRaw(prefix + MINING_COUNT_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_SETTINGS_KEY);
   if (raw == null) return null;
   try {
     const result = schema.parse(JSON.parse(raw));
@@ -86,7 +87,7 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
     if (result.status !== 'hydrated' && result.status !== 'empty') throw new Error('无法读取账号的批量捕捞设置');
   };
 
-  await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY, MINING_RAZOR_SETTINGS_KEY, MINING_BAND_SETTINGS_KEY]);
+  await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY, MINING_RAZOR_SETTINGS_KEY, MINING_BAND_SETTINGS_KEY, MINING_COUNT_SETTINGS_KEY]);
   const saved = readMiningSettings(userId, true);
   if (saved) return saved;
   await hydrate(MINING_STATE_KEYS);
@@ -95,7 +96,7 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
 
 export function saveMiningSettings(settings: FishMiningSettings, userId = getUserId()) {
   const prefix = getUserPrefix(userId);
-  const key = settings.scan.razors?.version==='capture-razors-v2' || readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) !== null
+  const key = usesMiningCounts(settings) || readPersistedStateRaw(prefix+MINING_COUNT_SETTINGS_KEY)!==null ? MINING_COUNT_SETTINGS_KEY : settings.scan.razors?.version==='capture-razors-v2' || readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) !== null
     ? MINING_BAND_SETTINGS_KEY : settings.scan.razors || readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) !== null
     ? MINING_RAZOR_SETTINGS_KEY : settings.scan.flow || settings.scan.exclusions?.length || readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) !== null
     ? MINING_EXCLUSION_SETTINGS_KEY : MINING_SETTINGS_KEY;
@@ -118,7 +119,7 @@ export function initialMiningSettings(state: FishMiningState, capture: FishScanS
 
 function miningRulesFromCards(cards: readonly FishCard[]): FishMiningSettings['rules'] {
   return cards.map(({ id, featureId, pref, enabled }) => ({
-    id, featureId, statistic: pref.statistic ?? '结果', threshold: pref.threshold, direction: pref.direction, enabled, ...(pref.time?{time:pref.time}:{}),
+    id, featureId, statistic: pref.statistic ?? '结果', threshold: pref.threshold,...(pref.count?{count:pref.count}:{}), direction: pref.direction, enabled, ...(pref.time?{time:pref.time}:{}),
   }));
 }
 

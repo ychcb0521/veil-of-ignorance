@@ -1,3 +1,4 @@
+import { TriggerCountField } from './TriggerCountField';
 // 新版沿用原有草稿和解析函数。这里只拆分表单，旧版文件保持原样。
 import { GuardLineNotes, BreakevenFloorNotes, type AdditionDraft } from './FishQualityAdditionEditor';
 import { FishAdditionContinuation } from './FishAdditionContinuation';
@@ -35,7 +36,7 @@ import { FishQualityEntryVetoEditor } from './FishQualityEntryVetoEditor';
 import { vetoDraftOf, type VetoFieldDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import type { VetoStagesDraft } from '@/components/FishQualityVetoStagesEditor';
 interface MetricDraft { choice: string; time?: AdditionMetricTime }
-interface ConditionDraft extends MetricDraft {direction:'<'|'>';threshold:string;savedCondition?:QualityBuyFilter;savedStage?:QualitySellStage}
+interface ConditionDraft extends MetricDraft {count?:string;direction:'<'|'>';threshold:string;savedCondition?:QualityBuyFilter;savedStage?:QualitySellStage}
 /** 加仓否决的编辑草稿：四条各自的开关与参数（字符串，保存时校验）。 */
 interface DetectorPreDraft {enabled:boolean;featureId:string;stricterPct:string}
 const DEFAULT_INCREASE_METRIC = 'state:avg_state_2';
@@ -183,7 +184,8 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
      style={comparison?{minWidth:`calc(${Math.max(6,row.threshold.length)}ch + 3rem)`}:undefined} disabled={disabled}
      {...(inspection && row.choice===PIN_DIFFERENCE_CHOICE ? {type:'text'} : {type:'number',step:'any'})}
      placeholder="门槛" value={row.threshold} onChange={e=>update({threshold:pinThresholdDraft(row.choice,e.target.value)})}/>
-  </div>{timeControls(row,label.replace('{x}','').trim(),disabled,time=>update({time}),saved?.snapshot,saved?.metric)}</div>;
+  </div><TriggerCountField label={label.replace('{x}','').trim()} value={row.count} disabled={disabled} onChange={count=>update({count})}/>
+  {timeControls(row,label.replace('{x}','').trim(),disabled,time=>update({time}),saved?.snapshot,saved?.metric)}</div>;
  };
  const prerequisiteRow=(row:ConditionDraft,i:number)=><div key={i} className="flex items-center gap-1.5" data-testid="addition-prerequisite">
   <div className="min-w-0 flex-1">{indicator(row,`加仓方向条件 ${i+1} {x}`,change=>patch({extraConditions:d.extraConditions.map((item,j)=>j===i?{...item,...change}:item)}))}</div>

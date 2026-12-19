@@ -1,12 +1,13 @@
+import { triggerFields } from './triggerCount';
 import { CBA_WEAK_VETO_VERSION } from './qualityAdditionVeto';
 import { INDICATOR_ENTRY_VETO_VERSION, type EntryVetoMetric, ADDITION_VETO_DEFAULTS, ADDITION_VETO_KINDS, guardDistanceConfig, defaultBoxBreakVeto, freezeBoxBreakVeto, type BoxBreakVetoConfig, pullbackParams, type GuardDistanceConfig, type AdditionEntryVetoKind, type QualityAdditionEntryVeto } from './qualityAdditionVeto';
 import { additionMetricTime, withMetricSnapshotTime, type AdditionMetricTime } from './qualityAdditionMetric';
-export type IndicatorVetoDraft = {band?:{mode:'inside'|'outside';upper:string};base: EntryVetoMetric; enabled: boolean; threshold: string; time?: AdditionMetricTime};
+export type IndicatorVetoDraft = {count?:string;band?:{mode:'inside'|'outside';upper:string};base: EntryVetoMetric; enabled: boolean; threshold: string; time?: AdditionMetricTime};
 export type VetoFieldDraft={boxBreak?:BoxBreakVetoConfig;guardDistance?:GuardDistanceConfig;historyHours?:string;riseMinutes?:string;risePct?:string;stallMinutes?:string;maxProgressPct?:string;turnMinutes?:string;enabled:boolean;lookbackBars:string;atr:string;ratio:string;pct:string;er:string;join?:'and'|'or';sticky?:boolean;windows:{minutes:string;pct:string}[]};
 export const SHARED_VETO_DRAFT_KEYS=[...ADDITION_VETO_KINDS.filter(k=>k!=='indicator'),'guard-distance-1h'] as const;
 export type AdditionVetoDraft=Record<Exclude<AdditionEntryVetoKind,'indicator'>,VetoFieldDraft> & {indicators?:IndicatorVetoDraft[];'guard-distance-1h'?:VetoFieldDraft};
 export const indicatorVetoDrafts=(saved?:readonly QualityAdditionEntryVeto[]):IndicatorVetoDraft[]|undefined=>saved?.filter(v=>v.kind==='indicator' && v.indicator).map(v=>({
-   base:structuredClone(v.indicator!), enabled:v.enabled, threshold:String(v.indicator!.threshold), time:additionMetricTime(v.indicator!.snapshot),
+   count:v.indicator!.triggerCount?.n.toString(),base:structuredClone(v.indicator!), enabled:v.enabled, threshold:String(v.indicator!.threshold), time:additionMetricTime(v.indicator!.snapshot),
  }));
 export const vetoDraftOf=(saved?:readonly QualityAdditionEntryVeto[]):AdditionVetoDraft=>({
  ...Object.fromEntries(SHARED_VETO_DRAFT_KEYS.map(key=>{const kind=key==='guard-distance-1h'?'guard-distance':key;
@@ -36,8 +37,8 @@ export function parseIndicatorVetoRows(rows: IndicatorVetoDraft[]):QualityAdditi
    if (!row.enabled && !row.threshold.trim()) continue;
    const threshold = num(row.threshold);
    if (!Number.isFinite(threshold)) throw Error('算法否决阈值须为有限数字');
-   const indicator = withMetricSnapshotTime(row.base, row.time);
-   builtIns.push({kind:'indicator', enabled:row.enabled, indicator:{...indicator, version:INDICATOR_ENTRY_VETO_VERSION, threshold}});
+   const {triggerCount,...indicator} = withMetricSnapshotTime(row.base, row.time);
+   builtIns.push({kind:'indicator', enabled:row.enabled, indicator:{...indicator,...triggerFields(row.count), version:INDICATOR_ENTRY_VETO_VERSION, threshold}});
  }
  return builtIns;
 }
