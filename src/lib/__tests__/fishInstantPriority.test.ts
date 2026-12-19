@@ -80,3 +80,19 @@ it('retains outer cancellation identity even when the transport strips it', asyn
   outer.abort(reason);
   await expect(task).rejects.toBe(reason);
 });
+it('STAR 首仓确认期间已有持仓读取仍可核对首笔成交，后续持仓请求不取消核验', async () => {
+  const scanner = new FishScanner();
+  const pool = (scanner as unknown as {pool:FishRequestPool}).pool;
+  const after = Date.now()-500;
+  const done = pool.prioritize(new AbortController().signal);
+  const releases = [done];
+  vi.stubGlobal('fetch', async (_:unknown, options:RequestInit) => {
+    releases.push(pool.prioritize(new AbortController().signal));
+    expect(options.signal?.aborted).toBe(false);
+    return new Response(JSON.stringify([{T:after,p:'1',q:'5',a:222}]));
+  });
+  try {
+    await expect(scanner.paperAdmissionTrade({symbol:'STARUSDT'} as any,after,new AbortController().signal))
+      .resolves.toMatchObject({tradeId:'222',at:after});
+  } finally { releases.forEach(f=>f()); vi.unstubAllGlobals(); }
+});

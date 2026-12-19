@@ -374,13 +374,13 @@ export class FishScanner {
   }
 
   paperAdmissionTrade(source:QualitySample['source'],after:number,signal:AbortSignal,onQuoteRequest?:()=>void){
-    return this.whenLiveIdle(signal,async sg=>{
+    return this.pool.paperEvidence(signal,async sg=>{
       const venue=source.exchange??'binance';
       if(venue==='binance'){
         const {firstBinancePaperTrade}=await import('./fish/paperRecoveryPolicy');
         return firstBinancePaperTrade(source.binanceSymbol??source.symbol,after,sg,(url,options)=>{
           onQuoteRequest?.();
-          return fetch(url,options);
+          return this.pool.run(() => fetch(url,options), sg);
         });
       }
       const request=this.requests.get(venue);
@@ -432,7 +432,7 @@ export class FishScanner {
       } : load;
       return evaluateInstantMonitor(instantMonitorSample(sample, buyAt), monitor, end, bounded, signal, previous, start,exchangeAt??Date.now(),position);
     };
-    return sample.paperAdmissionCheckAt!=null ? this.whenLiveIdle(signal,read) : sample.exitAudit ? read(signal) : this.instant(signal, read, true);
+    return sample.paperAdmissionCheckAt!=null ? this.pool.paperEvidence(signal,read) : sample.exitAudit ? read(signal) : this.instant(signal, read, true);
   }
 
   async openInstantPosition(input: InstantPositionInput, signal: AbortSignal) {
