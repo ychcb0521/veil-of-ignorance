@@ -18,15 +18,6 @@
   background: hsl(var(--accent));
 }
 
-.fish-capture-settings__actions {
-  margin-inline-start: auto;
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
 .fish-capture-settings__status {
   flex: 0 0 100%;
   overflow-wrap: anywhere;
@@ -58,7 +49,7 @@
 
 
 .fish-capture-settings__header > label { font-size: 12px; min-height: 26px; }
-.fish-capture-settings__actions > button { height: 26px; min-height: 26px; border-radius: 4px; }
+
 .fish-capture-settings__body > details { border-top: 1px solid hsl(var(--border)); }
 :is(#fish-algorithms-content, #fish-capture-evidence) fieldset :is(input:not([type=checkbox]),select) {
   height: 25px;
@@ -71,7 +62,6 @@
   .fish-capture-settings__header { padding: 4px 6px; gap: 5px; }
   .fish-capture-settings__header .fish-channel-tabs { flex-basis: 100%; flex-wrap: wrap; row-gap: 2px; }
   .fish-capture-settings__body { padding-inline: 6px; }
-  .fish-capture-settings__actions > button { padding-inline: 6px; }
 }
 
 /* All capture exclusions share one surface. Keep each editor mounted for draft and save handling. */
@@ -204,4 +194,15 @@
   .razor-list .fish-razor-rule > .razor-label { flex-basis: auto; min-width: 6rem; }
   .razor-list .fish-razor-rule:has(.razor-window) > .razor-label { flex-basis: calc(100% - 25px); }
   .razor-list .razor-window { margin-left: auto; }
+}
+
+.fish-condition-settings .fish-capture-settings {
+  border: 0;
+  background: transparent;
+}
+.fish-condition-settings .fish-capture-settings__body {
+  padding: 0;
+}
+.fish-condition-dialog .fish-settings-body:has(.fish-capture-settings) {
+  container: fish / inline-size;
 }

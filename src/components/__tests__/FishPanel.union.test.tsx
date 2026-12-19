@@ -1,3 +1,4 @@
+import { openCaptureDialog, startCapture } from './captureDialog';
 // 【用户要求】2026-10-19「多重选择除了交集，再增加一种并集（即，只要符合其中一个算法的，都留下）」
 import {beforeEach,it,expect,vi} from 'vitest';
 import {fireEvent,render,screen,cleanup,within} from '@testing-library/react';
@@ -43,7 +44,7 @@ it('两个及以上算法时可选交集 / 并集：默认交集；选并集后�
  render(panel());expect(screen.queryByLabelText('嗅探 1 号 合并方式')).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:'+ 算法'}));const mode=screen.getByRole('radiogroup',{name:'嗅探 1 号 合并方式'});expect(within(mode).getAllByRole('radio').map(o=>o.closest('label')?.textContent)).toEqual(['交集','先后补齐','按指定顺序先后补齐','并集']);expect(screen.queryByText('多重算法',{exact:true})).toBeNull();expect(within(mode).getByRole('radio',{name:'交集'})).toBeChecked();expect(rule()).toHaveTextContent(' 且 ');
  fireEvent.click(within(mode).getByRole('radio',{name:'并集'}));expect(rule()).toHaveTextContent(' 或 ');expect(rule()).not.toHaveTextContent(' 且 ');
- fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));await vi.waitFor(()=>expect(start).toHaveBeenCalled());expect(start.mock.calls[0][0]).toMatchObject({combination:'or'});expect(start.mock.calls[0][0].algorithms).toHaveLength(2);
+ startCapture();openCaptureDialog();await vi.waitFor(()=>expect(start).toHaveBeenCalled());expect(start.mock.calls[0][0]).toMatchObject({combination:'or'});expect(start.mock.calls[0][0].algorithms).toHaveLength(2);
  cleanup();render(panel());expect(screen.getByRole('radio',{name:'并集'})).toBeChecked();
 });
 

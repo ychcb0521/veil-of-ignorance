@@ -1,19 +1,19 @@
 import { FishCheck } from './FishAlgorithmCard';
 import { FishSettingsHelp } from './FishSettingsHelp';
-import { memo, useImperativeHandle, type Ref, useCallback, useState, useSyncExternalStore } from 'react';
+import { memo, useLayoutEffect, useImperativeHandle, type Ref, useCallback, useState, useSyncExternalStore } from 'react';
 import { readAccountCaptureBlacklist, persistFishAccountPreference } from '@/hooks/useFishAccountSettings';
 import { captureBlacklistMode, setCaptureBlacklistEnabled, subscribeCaptureBlacklistMode, FISH_CAPTURE_BLACKLIST_MODE_KEY, decodeCaptureBlacklist, FISH_CAPTURE_BLACKLIST_KEY, importBlacklistFile, parseBlacklistText } from '@/lib/fish/captureBlacklist';
 import { notifyPersistedStateHydrated, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
 
-type Draft = { text: string; original: string[] };
+export type BlacklistDraft = { text: string; original: string[] };
 
 export interface BlacklistEditor {
   prepareSave(): (() => Promise<void>) | undefined;
 }
 
-export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId, locked, editorRef }: { userId: string | null; locked: boolean; editorRef?: Ref<BlacklistEditor> }) {
+export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId, locked, editorRef, draftRef }: { draftRef?: { current: BlacklistDraft | null }; userId: string | null; locked: boolean; editorRef?: Ref<BlacklistEditor> }) {
   const prefix = getUserPrefix(userId);
   const subscribeMode = useCallback((update: () => void) => subscribeCaptureBlacklistMode(update, prefix), [prefix]);
   const mode = useSyncExternalStore(subscribeMode, () => captureBlacklistMode(prefix));
@@ -29,7 +29,10 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
   let saved: string[] = [];
   let invalid = false;
   try { saved = decodeCaptureBlacklist(raw); } catch { invalid = true; }
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<BlacklistDraft | null>(() => draftRef?.current ?? null);
+  useLayoutEffect(() => {
+    if (draftRef) draftRef.current = draft;
+  }, [draft, draftRef]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -75,6 +78,7 @@ export const FishCaptureBlacklist = memo(function FishCaptureBlacklist({ userId,
         notifyPersistedStateHydrated(key);
         if (!written) throw new Error('本机暂未确认保存，请保留页面并重试');
       }
+      if (draftRef?.current === draft) draftRef.current = null;
       setDraft(current => current === draft ? null : current);
       setStatus('已保存 ' + next.length + ' 个币种。');
     };

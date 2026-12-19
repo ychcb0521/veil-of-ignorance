@@ -1,3 +1,4 @@
+import { closeCaptureDialog, startCapture } from './captureDialog';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FishPanel } from '@/components/FishPanel';
@@ -32,7 +33,7 @@ it('persists only submitted capture exclusions and restores the frozen threshold
   fireEvent.change(screen.getByLabelText('算法否决 1 阈值'), {target:{value:'30'}});
   fireEvent.change(screen.getByLabelText('算法否决 1 比较方式'), {target:{value:'<='}});
   expect(readCaptureExclusions()).toEqual([]);
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(() => expect(readCaptureExclusions()[0]?.indicator?.direction).toBe('<='));
   const saved = readCaptureExclusions();
   expect(saved[0]?.indicator?.snapshot.featureId).toBe('adx-v1');
@@ -41,7 +42,7 @@ it('persists only submitted capture exclusions and restores the frozen threshold
   expect(automatic.settings).toBeDefined();
   expect(automatic.settings?.exclusions).toBeUndefined();
   view.rerender(<FishPanel {...props}/>);
-  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  startCapture();
   await waitFor(() => expect(start).toHaveBeenCalled());
   expect(start.mock.calls.at(-1)?.[0]?.exclusions).toBeUndefined();
   view.unmount();
@@ -63,6 +64,7 @@ beforeEach(()=>{
 });
 
 async function openSettings(razor = true) {
+  closeCaptureDialog();
   const capture = screen.getByRole('button', { name: '捕捞' });
   if (capture.getAttribute('aria-expanded') === 'false') fireEvent.click(capture);
   const toggle = screen.getByRole('button', { name: '递进捕捞条件设置' });
@@ -73,6 +75,24 @@ async function openSettings(razor = true) {
   if (razor) fireEvent.click(screen.getByText('其他',{selector:'summary'}));
   return settings;
 }
+
+it('三个入口共用消化吸收的设置卡片，底部可独立另存模板和保存设置',async()=>{
+ localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'capture-card'}}));
+ render(<FishPanel {...props}/>);
+ for(const name of ['趋势指南针','趋势证据+','奥卡姆剃刀']){
+   fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
+   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name}));
+   const dialog=screen.getByRole('dialog',{name:'递进捕捞 · '+name});
+   expect(dialog).toHaveClass('fish-condition-dialog');
+   const card=within(dialog);
+   expect(card.getByRole('button',{name})).toHaveAttribute('aria-pressed','true');
+   fireEvent.click(card.getByRole('button',{name:'另存为模板'}));
+   expect(card.getByRole('textbox',{name:'模板名称'})).toBeVisible();
+   fireEvent.click(card.getByRole('button',{name:'取消'}));
+   expect(card.getByRole('button',{name:'保存设置'})).toBeEnabled();
+   fireEvent.click(card.getByRole('button',{name:'关闭'}));
+ }
+});
 
 it('递进捕捞设置菜单单独控制本机捕捞，重开和切换通道保留状态', async () => {
   localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:'capture-device'}}));
@@ -90,8 +110,7 @@ it('递进捕捞设置菜单单独控制本机捕捞，重开和切换通道保�
   const settings=within(screen.getByRole('region',{name:'递进捕捞设置'}));
   expect(settings.queryByText('启用本机捕捞')).toBeNull();
   expect(settings.getByRole('button',{name:'奥卡姆剃刀'})).toHaveAttribute('aria-pressed','true');
-  expect(screen.getByRole('button',{name:'开始捕捞'})).toBeDisabled();
-  fireEvent.click(settings.getByRole('button',{name:'收起递进捕捞设置'}));
+  closeCaptureDialog(); expect(screen.getByRole('button',{name:'开始捕捞'})).toBeDisabled();
   expect(screen.queryByRole('region',{name:'递进捕捞设置'})).toBeNull();
   view.unmount();
   render(<FishPanel {...props}/>);
@@ -132,6 +151,13 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   fireEvent.click(razor);
   expect(settings.getByLabelText('回看时长')).toBeVisible();
   expect(settings.getByLabelText('回看时长')).toHaveValue(17);
+  fireEvent.click(filters[1]);
+  fireEvent.change(settings.getByLabelText('黑名单币种'), {target:{value:'STARUSDT'}});
+  closeCaptureDialog();
+  const reopened = await openSettings();
+  fireEvent.click(reopened.getByText('币种黑名单',{selector:'summary'}));
+  expect(reopened.getByLabelText('黑名单币种')).toHaveValue('STARUSDT');
+  expect(reopened.getByLabelText('回看时长')).toHaveValue(17);
   expect(start).not.toHaveBeenCalled();
 });
 
@@ -164,7 +190,7 @@ it('奥卡姆剃刀直接展示三项买前检查，方案 A 保存和重载后�
   expect(table).not.toBeVisible();
   fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
   fireEvent.click(screen.getByText('其他',{selector:'summary'}));
-  const save = settings.getByRole('button', {name:'保存捕捞设置'});
+  const save = settings.getByRole('button', {name:'保存设置'});
   fireEvent.click(save);
   await waitFor(() => expect(save).toBeEnabled());
   view.unmount();
@@ -173,7 +199,7 @@ it('奥卡姆剃刀直接展示三项买前检查，方案 A 保存和重载后�
   expect(within(restored.getByRole('table', {name:'买前检查'})).getAllByText('已启用')).toHaveLength(3);
   expect(restored.getByLabelText('方案 A · 45 分钟补充首仓')).toBeChecked();
   expect(readCaptureExclusions()).toEqual([]);
-  fireEvent.click(screen.getByRole('button', {name:'开始捕捞'}));
+  startCapture();
   await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
   expect(start.mock.calls[0][0].flow).toEqual(a45CaptureFlow);
   expect(start.mock.calls[0][0].exclusions).toBeUndefined();
@@ -190,7 +216,7 @@ it('首仓过滤三项默认关，保存时独立记住方案和阈值，恢复�
   fireEvent.click(settings.getByLabelText('市场拥挤度否决'));
   fireEvent.change(settings.getByLabelText('统计窗口（分钟）'),{target:{value:'45'}});
   fireEvent.change(settings.getByLabelText('其他候选币种数 ≥'),{target:{value:'6'}});
-  const save=settings.getByRole('button',{name:'保存捕捞设置'});
+  const save=settings.getByRole('button',{name:'保存设置'});
   fireEvent.click(save);
   await waitFor(()=>expect(save).toBeEnabled());
   view.unmount();
@@ -199,7 +225,7 @@ it('首仓过滤三项默认关，保存时独立记住方案和阈值，恢复�
   expect(settings.getByLabelText('CBA 衰减方案')).toHaveValue('h6');
   expect(settings.getByLabelText('统计窗口（分钟）')).toHaveValue(45);
   expect(settings.getByLabelText('CTBA 偏弱否决')).not.toBeChecked();
-  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  startCapture();
   await waitFor(()=>expect(start).toHaveBeenCalled());
   expect(start.mock.calls[0][0].flow).toMatchObject({mode:'h6',minutes:45,coins:6,crowd:true,ctba:false,cba:true});
 });
@@ -216,12 +242,12 @@ it('saves only submitted settings and gives manual and automatic scans the same 
   fireEvent.change(settings.getByLabelText('回看时长'), { target: { value: '1' } });
   fireEvent.change(settings.getByLabelText('插针幅度（ATR 倍数）'), { target: { value: '4.2' } });
   expect(readFishDownwardWick()).toEqual({ enabled:true, hours:48, atrMultiple:3 });
-  fireEvent.click(settings.getByRole('button', { name: '保存捕捞设置' }));
-  await waitFor(() => expect(settings.getByRole('button', { name: '保存捕捞设置' })).toBeEnabled());
+  fireEvent.click(settings.getByRole('button', { name: '保存设置' }));
+  await waitFor(() => expect(settings.getByRole('button', { name: '保存设置' })).toBeEnabled());
   const expected = { enabled:true, hours:1, atrMultiple:4.2 };
   expect(readFishDownwardWick()).toEqual(expected);
 
-  fireEvent.click(screen.getByRole('button', { name: '开始捕捞' }));
+  startCapture();
   await waitFor(() => expect(start).toHaveBeenCalled());
   expect(start.mock.calls[0][0].downwardWick).toEqual(expected);
   const built = buildFishScanSettings({ cards:readFishCards(), defs:[CBI2_DEF], combination:'and', selection:props.selection, time:'' });
@@ -233,7 +259,7 @@ it('saves only submitted settings and gives manual and automatic scans the same 
   expect(settings.getByLabelText('回看时长')).toHaveValue(1);
   expect(settings.getByLabelText('插针幅度（ATR 倍数）')).toHaveValue(4.2);
   fireEvent.click(settings.getByLabelText('过滤向下大插针'));
-  fireEvent.click(settings.getByRole('button', { name:'保存捕捞设置' }));
+  fireEvent.click(settings.getByRole('button', { name:'保存设置' }));
   await waitFor(() => expect(readFishDownwardWick()).toEqual({ ...expected, enabled:false }));
 });
 
@@ -264,7 +290,7 @@ it('has one settings save and validates all edited sections before applying any 
   expect(turnover.closest('details')).not.toHaveAttribute('open');
   fireEvent.change(settings.getByLabelText('黑名单币种'), {target:{value:'bad?'}});
   fireEvent.click(settings.getByRole('button', {name:'趋势指南针'}));
-  const save = settings.getByRole('button',{name:'保存捕捞设置'});
+  const save = settings.getByRole('button',{name:'保存设置'});
   expect(settings.getAllByRole('button',{name:/保存/})).toEqual([save]);
   fireEvent.click(save);
   expect(await settings.findByRole('alert')).toHaveTextContent('无效币种');
@@ -292,10 +318,10 @@ it('passes the submitted turnover settings to manual capture', async () => {
   const first = settings.getByLabelText('1 小时成交额（USDT）');
   fireEvent.change(first, { target: { value: '2000000' } });
   expect(readCaptureTurnoverSettings().floors[0].min).toBe(1_000_000);
-  fireEvent.click(settings.getByRole('button', { name: '保存捕捞设置' }));
+  fireEvent.click(settings.getByRole('button', { name: '保存设置' }));
   await waitFor(() => expect(readCaptureTurnoverSettings().floors[0].min).toBe(2_000_000));
-  await waitFor(() => expect(settings.getByRole('button', { name: '保存捕捞设置' })).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', { name: '开始捕捞' }));
+  await waitFor(() => expect(settings.getByRole('button', { name: '保存设置' })).toBeEnabled());
+  startCapture();
   await waitFor(() => expect(start).toHaveBeenCalled());
   expect(start.mock.calls[0][0].turnoverFloors).toEqual(readCaptureTurnoverSettings().floors);
 });
@@ -304,7 +330,7 @@ it('shows validation errors and preserves the previously saved rule', async () =
   render(<FishPanel {...props}/>);
   const settings = await openSettings();
   fireEvent.change(settings.getByLabelText('插针幅度（ATR 倍数）'), { target: { value:'0' } });
-  fireEvent.click(settings.getByRole('button', { name:'保存捕捞设置' }));
+  fireEvent.click(settings.getByRole('button', { name:'保存设置' }));
   expect(await settings.findByRole('alert')).toHaveTextContent('须为大于 0 的 ATR 倍数');
   expect(readFishDownwardWick().atrMultiple).toBe(3);
 });
@@ -316,6 +342,7 @@ it('locks edits during scans and shows the rejection count inside filter details
   expect(settings.getByLabelText('插针幅度（ATR 倍数）')).toBeDisabled();
   expect(settings.getByLabelText('1 小时成交额（USDT）')).toBeDisabled();
   expect(screen.getByTestId('fish-toolbar')).not.toHaveTextContent('插针过滤');
+  closeCaptureDialog();
   fireEvent.click(screen.getByRole('button', { name: '过滤详情' }));
   expect(screen.getByRole('dialog', { name: /插针过滤/ })).toHaveTextContent('本轮已过滤 3 个标的');
 });

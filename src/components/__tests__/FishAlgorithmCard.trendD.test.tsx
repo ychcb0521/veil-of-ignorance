@@ -1,3 +1,4 @@
+import { startCapture } from './captureDialog';
 import {FishPanel, FISH_DEFAULT_ALGORITHMS} from '../FishPanel';
 import * as sync from '@/lib/simStateSync';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
@@ -117,7 +118,7 @@ it('saves and reloads independent thresholds in FishPanel and starts the edited 
     click('载入模板 收益D核验');
     await waitFor(()=>expect(screen.queryByRole('dialog',{name:'捕捞模板'})).toBeNull());
     expect(screen.getByLabelText('收益D VR下限')).toHaveValue('0.85');
-    click('开始捕捞');
+    startCapture();
     await waitFor(()=>expect(start).toHaveBeenCalled());
     expect(start.mock.calls[0][0].algorithms[0].feature.formula).toBe(card.frozen.definition.formula);
   } finally {push.mockRestore();queue.mockRestore();localStorage.clear();sessionStorage.clear();}

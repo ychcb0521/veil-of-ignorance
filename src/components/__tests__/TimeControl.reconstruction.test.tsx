@@ -1,3 +1,4 @@
+import { closeCaptureDialog } from './captureDialog';
 import { renderFishQuality as render } from '@/test/renderFishQuality';
 import { saveFishAuto } from '@/lib/fish/autoScan';
 import { openSignalLibrary, openSignalLibraryMenu } from '@/test/openSignalLibrary';
@@ -57,6 +58,7 @@ it('复原的评估与噪音标签只接收 Time Machine 旁的信号库，匹�
   expect(within(screen.getByTestId('fish-new-panel')).getByText('NEWUSDT')).toBeVisible();
   expect(within(screen.getByTestId('fish-old-panel')).getByText('OLDUSDT')).toBeVisible();
 
+  closeCaptureDialog();
   fireEvent.click(screen.getByRole('button', { name: '渔' }));
   const libraryItem = openSignalLibraryMenu().getByRole('menuitemcheckbox', { name: '潜力区信号库' });
   expect(libraryItem).toHaveTextContent('2');

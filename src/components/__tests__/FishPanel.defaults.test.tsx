@@ -1,3 +1,4 @@
+import { openCaptureDialog } from './captureDialog';
 import {beforeEach,it,expect,vi} from 'vitest';
 import {fireEvent,render,screen} from '@testing-library/react';
 import {CBI2_DEF} from '@/lib/deepDig/features';
@@ -10,6 +11,7 @@ it('旧卡的手动设置首次打开也保留，重新打开不重置顺序与�
  const ids=['cbi2','bss','cba','drift-speed-z'];
  localStorage.setItem(getUserPrefix()+'fish-cards.v1',JSON.stringify(ids.map((featureId,i)=>({id:'old-'+i,featureId,enabled:i!==1,pref:{statistic:'结果',direction:'>',threshold:['.06','.1','10','15'][i],constraints:[]}}))));
  const view=render(panel());
+ openCaptureDialog();
  expect(screen.getByLabelText('捕捞阈值')).toHaveValue(.06);expect(screen.getByLabelText('算法 2 阈值')).toHaveValue(.1);expect(screen.getByLabelText('算法 3 阈值')).toHaveValue(10);expect(screen.getByLabelText('算法 4 阈值')).toHaveValue(15);
  expect(screen.getByLabelText('启用算法 2',{selector:'input'})).not.toBeChecked();
  fireEvent.change(screen.getByLabelText('算法 3 阈值'),{target:{value:'9'}});fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'.05'}});

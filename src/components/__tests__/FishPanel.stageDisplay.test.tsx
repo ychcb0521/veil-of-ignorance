@@ -1,3 +1,4 @@
+import { closeCaptureDialog } from './captureDialog';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { FishPanel, type FishPanelProps } from '../FishPanel';
@@ -37,13 +38,14 @@ it('moves an admitted fish out of new fish rows and count without hiding later s
   const toggle=within(first).getByRole('button',{name:'递进捕捞'});
   fireEvent.click(within(first).getByRole('button',{name:'递进捕捞条件设置'}));
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
-  for(const name of ['趋势指南针','趋势证据+','奥卡姆剃刀'])expect(within(first).getByRole('button',{name})).toBeVisible();
+  for(const name of ['趋势指南针','趋势证据+','奥卡姆剃刀'])expect(within(screen.getByRole('dialog',{name:'递进捕捞 · 趋势指南针'})).getByRole('button',{name})).toBeVisible();
+  closeCaptureDialog();
   expect(within(second).getByRole('button',{name:'消化吸收条件设置'})).toBeVisible();
   fireEvent.click(toggle);
   expect(screen.getByTestId('fish-new')).not.toBeVisible();
   expect(screen.getByTestId('fish-screened')).toBeVisible();
   fireEvent.click(toggle);
-  expect(within(first).getByRole('button',{name:'趋势指南针'})).toBeVisible();
+  expect(within(first).getByRole('button',{name:'递进捕捞条件设置'})).toBeVisible();
   expect(screen.getByTestId('fish-cabin')).toBeVisible();
   expect(screen.getByTestId('fish-quality')).toBeVisible();
   expect(within(screen.getByTestId('fish-screened')).getByRole('button', { name: /^筛选鱼\s*0$/ })).toHaveAttribute('aria-expanded', 'false'); // 2026-12-07 用户要求筛选鱼默认折叠

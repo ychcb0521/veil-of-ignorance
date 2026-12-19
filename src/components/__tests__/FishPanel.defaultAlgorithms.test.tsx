@@ -1,3 +1,4 @@
+import { openCaptureDialog, closeCaptureDialog, startCapture } from './captureDialog';
 import { makeRazors, razorRoute } from '@/lib/fish/captureRazors';
 import { initialFishProgress } from '@/lib/fishScanner';
 import { readCaptureExclusions } from '@/lib/fish/captureExclusions';
@@ -38,8 +39,8 @@ const expectedExclusion = {enabled:true, indicator:{threshold:30,snapshot:{featu
 it('同币连续间隔默认 12，手动可改，保存后重载，空值不能覆盖存档或开跑',async()=>{
   const view=render(panel());
   const gap=()=>screen.getByLabelText('同币连续捕捞间隔（小时）');
-  const save=()=>fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
-  const run=()=>fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  const save=()=>fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+  const run=()=>{startCapture();openCaptureDialog();};
   expect(gap()).toHaveValue(12);
   run();
   await waitFor(()=>expect(start.mock.calls[0][0].continuityGapHours).toBe(12));
@@ -85,12 +86,12 @@ it('keeps a saved main algorithm selected while its definition is loading and us
   defs.list=available.filter(d=>d.id!=='bss');
   const view=render(panel());
   expect(features()).toEqual(['bss','cbi2']);
-  expect(screen.getByRole('button',{name:'开始捕捞'})).toBeDisabled();
+  closeCaptureDialog(); expect(screen.getByRole('button',{name:'开始捕捞'})).toBeDisabled(); openCaptureDialog();
   defs.list=available;
   view.rerender(panel());
   expect(features()).toEqual(['bss','cbi2']);
   expect(screen.getByLabelText('捕捞下限')).toHaveValue(0.712428);
-  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  startCapture();
   await waitFor(()=>expect(start.mock.calls.at(-1)?.[0]?.feature.id).toBe('bss'));
 });
 
@@ -106,7 +107,7 @@ it('restores submitted main-card bounds on reload after a failed save, then clea
   try {
     const first = render(panel());
     fireEvent.change(screen.getByLabelText('捕捞下限'),{target:{value:'0.765432'}});
-    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     expect(await screen.findByRole('alert')).toHaveTextContent('云端尚未确认');
     first.unmount();
     // Simulate the account read on a freshly loaded page.
@@ -115,8 +116,8 @@ it('restores submitted main-card bounds on reload after a failed save, then clea
     expect(screen.getByLabelText('捕捞下限')).toHaveValue(0.765432);
     expect(screen.getByText(/上次提交的算法尚未确认/)).toBeVisible();
     push.mockResolvedValue(true);
-    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
-    await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+    await waitFor(()=>expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled());
     retry.unmount();
     render(panel());
     expect(screen.getByLabelText('捕捞下限')).toHaveValue(0.765432);
@@ -142,11 +143,11 @@ it('exports the local template and dismisses the dialog while cloud confirmation
     fireEvent.click(await screen.findByRole('button', {name:'导出模板 待确认'}));
     expect(download).toHaveBeenCalledWith('待确认.json', JSON.stringify(row, null, 2), 'application/json', false);
     fireEvent.click(screen.getByRole('button', {name:'关闭'}));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('dialog',{name:'捕捞模板'})).toBeNull();
     open();
     expect(screen.getByRole('button', {name:'保存模板'})).toBeDisabled();
     fireEvent.keyDown(document, {key:'Escape'});
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('dialog',{name:'捕捞模板'})).toBeNull();
     confirm(false);
     expect(await screen.findByRole('alert')).toHaveTextContent('云端尚未确认');
     open();
@@ -171,12 +172,11 @@ it('同币连续间隔随模板恢复，载入旧模板回到 192 小时且不�
   const gap=()=>screen.getByLabelText('同币连续捕捞间隔（小时）');
   const storageKey=getUserPrefix()+FISH_CAPTURE_TEMPLATES_KEY;
   const save=async(name:string)=>{
-    click('捕捞模板');
-    click('保存当前设置为模板');
+    click('另存为模板');
     fireEvent.change(screen.getByRole('textbox',{name:'模板名称'}),{target:{value:name}});
     click('保存模板');
-    await waitFor(()=>expect(screen.getByRole('button',{name:'载入模板 '+name})).toBeEnabled());
-    click('关闭');
+    await screen.findByText('模板已同步到账号');
+    expect(screen.getByRole('option',{name})).toBeInTheDocument();
   };
   try {
     const view=render(panel());
@@ -193,10 +193,24 @@ it('同币连续间隔随模板恢复，载入旧模板回到 192 小时且不�
     localStorage.setItem(storageKey,JSON.stringify([old,saved]));
     render(panel());
     fireEvent.change(gap(),{target:{value:'168'}});
+    const profileBeforeCopy=localStorage.getItem(getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY);
     await save('七天');
+    expect(localStorage.getItem(getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY)).toBe(profileBeforeCopy);
     const snapshot=localStorage.getItem(storageKey)!;
+    expect(JSON.parse(snapshot).slice(0,2)).toEqual([old,saved]);
     expect(JSON.parse(snapshot).find(r=>r.name==='七天')).toMatchObject({version:14,settings:{continuityGapHours:168}});
     fireEvent.change(gap(),{target:{value:'4'}});
+    const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      const picker=screen.getByRole('combobox',{name:'捕捞模板'});
+      fireEvent.change(picker,{target:{value:saved.id}});
+      expect(gap()).toHaveValue(4);
+      expect(localStorage.getItem(getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY)).toBe(profileBeforeCopy);
+      fireEvent.change(picker,{target:{value:saved.id}});
+      await waitFor(()=>expect(picker).toBeEnabled());
+      expect(gap()).toHaveValue(12);
+      expect(confirm).toHaveBeenCalledTimes(2);
+    } finally { confirm.mockRestore(); }
     for (const [name,hours] of [['旧版',192],['七天',168],['默认',12]] as const) {
       click('捕捞模板');
       click('载入模板 '+name);
@@ -243,7 +257,7 @@ it('saves and reloads capture templates and runs the original formula after the 
   await waitFor(() => expect(screen.queryByRole('dialog', {name:'捕捞模板'})).toBeNull());
   expect(screen.getByLabelText('捕捞阈值')).toHaveValue(0.12345678);
   expect(screen.getByRole('radio',{name:'并集'})).toBeChecked();
-  fireEvent.click(screen.getByRole('button', {name:'开始捕捞'}));
+  startCapture();
   await waitFor(() => expect(start).toHaveBeenCalled());
   expect(start.mock.calls[0][0].algorithms[0].feature.formula).toBe(formula);
   expect(start.mock.calls[0][0].exclusions).toBeUndefined();
@@ -253,6 +267,7 @@ it('saves and reloads capture templates and runs the original formula after the 
     selection:profile.selection,time:'',lookbackHours:profile.lookbackHours});
   expect(automatic.settings?.algorithms[0].feature.formula).toBe(formula);
   expect(localStorage.getItem(storageKey)).toBe(serialized);
+  openCaptureDialog();
   fireEvent.click(screen.getByRole('button', {name:'捕捞模板'}));
   fireEvent.change(screen.getByLabelText('选择模板文件'), {target:{files:[{text:async () => json}]}});
   await waitFor(() => expect(JSON.parse(localStorage.getItem(storageKey)!)).toHaveLength(2));
@@ -276,7 +291,7 @@ it('默认四条规则全部勾选，开始捕捞使用截图的阈值、序列�
  expect(screen.queryByTestId('fish-rule')).toBeNull();
  for(const i of [1,2,3,4])expect(screen.getByRole('button',{name:`算法 ${i} 说明`})).toBeVisible();
  expect(screen.getByRole('radio',{name:'交集'})).toBeChecked();
- fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+ startCapture();
  await vi.waitFor(()=>expect(start).toHaveBeenCalled());
  expect(start.mock.calls[0][0].combination).toBe('and');
  expect(start.mock.calls[0][0].algorithms.map((a:{feature:DeepDigFeatureDef})=>a.feature.id)).toEqual(['cbi2','cba','cbi2','cba']);
@@ -325,6 +340,7 @@ it('捕捞、鱼舱、鱼质量是三个同级模块，独立折叠', async () =
  const host=screen.getByTestId('fish-panel');
  for(const id of ['fish-catching','fish-cabin','fish-quality'])expect(screen.getByTestId(id).parentElement).toBe(host);
  expect(screen.getByTestId('fish-quality')).toBeVisible();
+ closeCaptureDialog();
  const captureProcess = screen.getByRole('region', { name: '递进捕捞' });
  expect(screen.queryByRole('region', { name: '捕捞质量' })).toBeNull();
  expect(within(captureProcess).getByTestId('fish-new')).toBeVisible();
@@ -363,19 +379,20 @@ it('保存参数提交整套账号配置，重开时忽略本机旧卡片和未�
  fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'0.765'}});
  fireEvent.change(screen.getByLabelText('算法 2 阈值'),{target:{value:'23'}});
  fireEvent.click(screen.getByRole('radio',{name:'并集'}));
- fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
- await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+ fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled());
  expect(push.mock.calls.find(call => call[1] === 'fish-capture-exclusions.v1')?.[2]).toMatchObject([expectedExclusion]);
  expect(readFishAccountSettings()).toMatchObject({combination:'or',cards:[{pref:{threshold:'0.765',statistic:'avg_CBI2'}},{pref:{threshold:'23'}},{pref:{threshold:'0.04'}},{pref:{threshold:'8'}}]});
- await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+ await waitFor(()=>expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled());
  fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'99'}});
  view.unmount();render(panel());
  expect(screen.getByLabelText('捕捞阈值')).toHaveValue(0.765);
  expect(screen.getByLabelText('捕捞统计量')).toHaveValue('avg_CBI2');
- fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+ startCapture();
  await waitFor(()=>expect(start).toHaveBeenCalledWith(expect.objectContaining({algorithm:expect.objectContaining({statistic:'avg_CBI2',threshold:.765})})));
  expect(start.mock.calls[0][0].exclusions).toBeUndefined();
   expect(readCaptureExclusions()).toMatchObject([expectedExclusion]);
+ openCaptureDialog();
  expect(screen.getByLabelText('算法 2 阈值')).toHaveValue(23);
  expect(screen.getByRole('radio',{name:'并集'})).toBeChecked();
  push.mockRestore();
@@ -405,7 +422,7 @@ it('keeps edited exclusion values available to retry when the account has not ac
     fireEvent.change(screen.getByLabelText('算法否决 2 ADX 周期（根）'),{target:{value:'12'}});
     fireEvent.click(screen.getByLabelText('算法否决 3 周期参数'));
     fireEvent.change(screen.getByLabelText('算法否决 3 均值窗口（小时）'),{target:{value:'6'}});
-    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     expect(await screen.findByRole('alert')).toHaveTextContent('云端尚未确认');
     expect(screen.getByText('算法条件', {selector:'summary'})).toHaveTextContent('已选 3 项 · 未保存');
     first.unmount();
@@ -423,8 +440,8 @@ it('keeps edited exclusion values available to retry when the account has not ac
     expect(screen.getByLabelText('算法否决 2 ADX 周期（根）')).toHaveValue(12);
     expect(screen.getByLabelText('算法否决 3 均值窗口（小时）')).toHaveValue(6);
     online = true;
-    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
-    await waitFor(() => expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+    await waitFor(() => expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled());
     expect(exclusions).not.toHaveTextContent('未保存');
     expect(push.mock.calls.filter(call => call[1] === 'fish-capture-exclusions.v1')).toHaveLength(2);
     expect(exclusions).toHaveTextContent('已启用 3 项');
@@ -446,7 +463,7 @@ it('retries an unconfirmed capture save in the background until the account conf
   try {
     render(panel());
     fireEvent.change(screen.getByLabelText('捕捞下限'),{target:{value:'0.707196'}});
-    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     expect(await screen.findByRole('alert')).toHaveTextContent('云端尚未确认');
     expect(screen.getByText(/正在后台自动重试保存/)).toBeVisible();
     push.mockResolvedValue(true);
@@ -487,7 +504,7 @@ it('奥卡姆剃刀支持上下插针比，明确填写阈值后保存并恢复�
   expect(params.closest('details')).toHaveAttribute('open');
   fireEvent.change(screen.getByLabelText('算法否决 1 阈值'),{target:{value:'0.875'}});
   fireEvent.change(screen.getByLabelText('算法否决 1 本底窗口'),{target:{value:'576'}});
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readCaptureExclusions()).toMatchObject([{enabled:true,indicator:{threshold:.875,direction:'<',metric:'bg_up_down_pin_ratio'}}]));
   view.unmount();
   render(panel());
@@ -522,7 +539,7 @@ it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值带入�
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-5');
   edit('阈值','－1.5');
   expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue('-1.5');
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readCaptureExclusions()).toMatchObject([{enabled:true,indicator:{threshold:-1.5,direction:'<',metric:'bg_up_down_pin_difference'}}]));
   view.unmount();
   render(panel());
@@ -557,7 +574,7 @@ it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数�
   expect(control(0,'阈值')).toHaveValue(19);
   fireEvent.change(control(0,'指标'),{target:{value:prefix+metrics[0]}});
   fireEvent.change(control(0,'阈值'),{target:{value:'0'}});
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readCaptureExclusions()).toMatchObject(metrics.map((metric,i)=>({
     enabled:true,indicator:{metric,direction:directions[i],threshold:i?i+3:0},
   }))));
@@ -594,7 +611,7 @@ it('奥卡姆剃刀无排除记录时只预勾四项，保存后五行完整恢�
   expect(localStorage.getItem(key)).toBeNull();
   expect(readCaptureExclusions()).toEqual([]);
   const save=async()=>{
-    const button=screen.getByRole('button',{name:'保存捕捞设置'});
+    const button=screen.getByRole('button',{name:'保存设置'});
     fireEvent.click(button);
     await waitFor(()=>expect(button).toBeEnabled());
   };
@@ -639,7 +656,7 @@ it('奥卡姆剃刀手动套用只改完整窗口五项勾选、保留参数及�
   edit('算法否决 2 比较方式','<=');
   edit('算法否决 2 本底窗口','576');
   fireEvent.click(screen.getByLabelText('启用算法否决 2'));
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readCaptureExclusions()).toHaveLength(3));
   const saved=readCaptureExclusions();
   first.unmount();
@@ -650,7 +667,7 @@ it('奥卡姆剃刀手动套用只改完整窗口五项勾选、保留参数及�
   fireEvent.click(preset);
   expect(readCaptureExclusions()).toEqual(saved);
   expect(screen.getAllByLabelText<HTMLInputElement>(/^启用算法否决 /).map(el=>el.checked)).toEqual([true,true,false,true,true,true]);
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readCaptureExclusions()).toHaveLength(6));
   expect(readCaptureExclusions().slice(0,3)).toEqual([saved[0],{...saved[1],enabled:true},{...saved[2],enabled:false}]);
   const beforeB=readCaptureExclusions();
@@ -659,7 +676,7 @@ it('奥卡姆剃刀手动套用只改完整窗口五项勾选、保留参数及�
   expect(screen.getByLabelText('算法否决 2 本底窗口')).toHaveValue(576);
   expect(screen.getByLabelText('算法否决 2 比较方式')).toHaveValue('>=');
   expect(screen.getByLabelText('算法否决 2 阈值')).toHaveValue(16);
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readCaptureExclusions()[1].indicator?.threshold).toBe(16));
   expect(readCaptureExclusions()[0]).toEqual(saved[0]);
   expect(readCaptureExclusions()[2]).toEqual({...saved[2],enabled:false});
@@ -700,7 +717,7 @@ it('分路剃刀独立编辑，绑定后保存并重开，只给选定的成员�
     fireEvent.click(add);
     expect(screen.queryByLabelText('算法否决 1 阈值')).toBeNull();
     fireEvent.change(screen.getByLabelText('剃刀方案名称'),{target:{value:'独立方案'}});
-    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await waitFor(()=>expect(readFishAccountSettings()?.razors?.plans).toHaveLength(2));
     expect(readFishAccountSettings()?.razors?.plans[0].rules).toMatchObject([expectedExclusion]);
     expect(readCaptureExclusions()).toEqual([]);
@@ -710,7 +727,7 @@ it('分路剃刀独立编辑，绑定后保存并重开，只给选定的成员�
     expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(30);
     fireEvent.click(screen.getByRole('button',{name:'趋势指南针'}));
     expect(screen.getAllByLabelText(/^绑定剃刀 /)[0]).toHaveValue(id);
-    fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    startCapture();
     await waitFor(()=>expect(start).toHaveBeenCalled());
     const razorIds=start.mock.calls[0][0].algorithms.map((a:any)=>a.algorithm.razor?.id??'');
     expect(razorIds[0]).toBe(id);
@@ -739,7 +756,7 @@ it('分路方案同一列表加入短窗、成交额和指标区间，保存后�
     change('算法否决 1 比较方式','inside');
     change('算法否决 1 下限','20');
     change('算法否决 1 上限','60');
-    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await waitFor(()=>expect(readFishAccountSettings()?.razors?.version).toBe('capture-razors-v2'));
     expect(readFishAccountSettings()?.razors?.plans[0]).toMatchObject({
       bands:[{mode:'inside',lower:20,upper:60}],
@@ -784,7 +801,7 @@ it('方案 0 汇总旧版全局剃刀：数值照旧，全部不勾选，保存�
     expect(within(list).getByDisplayValue('RAVE ORDI')).toBeInTheDocument();
     expect(within(list).getByDisplayValue('10000000')).toBeInTheDocument();
     expect(screen.getByLabelText('算法否决 1 阈值')).toHaveValue(30);
-    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await waitFor(()=>expect(readFishAccountSettings()?.razors?.plans).toHaveLength(1));
     const saved=readFishAccountSettings()!.razors!.plans[0];
     expect(saved.name).toBe('方案 0');
@@ -811,14 +828,14 @@ it('先后补齐（原同时满足）：缺省补齐间隔 6 小时；账号存 
   expect(within(mode()).getByRole('radio',{name:'交集'})).not.toBeChecked();
   expect(screen.getByLabelText('嗅探 1 号 补齐间隔小时')).toHaveValue(6);
   fireEvent.change(screen.getByLabelText('嗅探 1 号 补齐间隔小时'),{target:{value:'8'}});
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readFishAccountSettings()?.intersection).toBe('simultaneous-v1'));
   expect(readFishAccountSettings()?.combination).toBe('and');
   expect(readFishAccountSettings()?.roles).toMatchObject([{name:'嗅探 1 号',combination:'all',windowHours:8}]);
-  await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+  await waitFor(()=>expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled());
   view.unmount();render(panel());
   expect(within(mode()).getByRole('radio',{name:'先后补齐'})).toBeChecked();
-  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  startCapture();
   await vi.waitFor(()=>expect(start).toHaveBeenCalled());
   const enabled=readFishAccountSettings()!.cards.filter(c=>c.enabled).length;
   expect(start.mock.calls.at(-1)![0].combination).toEqual({roles:[{name:'嗅探 1 号',mode:'all',members:[...Array(enabled).keys()],windowHours:8}]});
@@ -866,7 +883,7 @@ it('按角色追加算法：空角色、非末角色、保存恢复及捕捞锁'
     fireEvent.click(add(1));
     expect(group(2).getByLabelText('算法 5 阈值')).toBeInTheDocument();
     expect(group(1).getByLabelText('算法 6 阈值')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await waitFor(()=>expect(readFishAccountSettings()?.cards).toHaveLength(6));
     const saved=readFishAccountSettings()!;
     expect(saved.cards.slice(-2).map(c=>c.role)).toEqual([saved.roles![1].id,saved.roles![0].id]);
@@ -896,14 +913,14 @@ it('嗅探角色：新建嗅探 2 号、移卡、各自合并方式；开始捕�
   const role2=within(selects[1]).getByRole('option',{name:'嗅探 2 号'}) as HTMLOptionElement;
   fireEvent.change(selects[1],{target:{value:role2.value}});
   expect(within(screen.getByTestId('fish-sniff-role-2')).getAllByRole('group').length).toBeGreaterThan(0);
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readFishAccountSettings()?.roles).toHaveLength(2));
   expect(readFishAccountSettings()?.combination).toBe('and');
   expect(readFishAccountSettings()!.cards[1].role).toBe(role2.value);
-  await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+  await waitFor(()=>expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled());
   view.unmount();render(panel());
   expect(screen.getByTestId('fish-sniff-role-2')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  startCapture();
   await vi.waitFor(()=>expect(start).toHaveBeenCalled());
   const c=start.mock.calls.at(-1)![0].combination;
   expect(c.roles.map((r:any)=>r.name)).toEqual(['嗅探 1 号','嗅探 2 号']);
@@ -939,7 +956,7 @@ it('已有方案 0 时补入旧版：算法条件里后加的插针各项补进�
     fireEvent.click(screen.getByRole('button',{name:'＋ 补入旧版到方案 0'}));
     expect(screen.getByRole('status')).toHaveTextContent('方案 0 已包含旧版全部条目');
     expect(within(list()).getAllByRole('checkbox')).toHaveLength(after.length);
-    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await waitFor(()=>expect(readFishAccountSettings()?.razors?.plans).toHaveLength(1));
     const saved=readFishAccountSettings()!.razors!.plans[0];
     expect(saved.rules.filter(r=>r.enabled)).toHaveLength(0);
@@ -961,17 +978,18 @@ it('指定顺序可调换前两步，重新打开后手动与自动捕捞使用�
   const swapped=[original[1],original[0],...original.slice(2)];
   expect(features()).toEqual(swapped);
   fireEvent.change(screen.getByLabelText('嗅探 1 号 补齐间隔小时'),{target:{value:'3'}});
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readFishAccountSettings()?.roles?.[0].combination).toBe('ordered'));
-  await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
+  await waitFor(()=>expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled());
   view.unmount();render(panel());
   expect(ordered()).toBeChecked();
   expect(features()).toEqual(swapped);
   const account=readFishAccountSettings()!;
   const scan=buildFishScanSettings({...account,defs:defs.list,time:''}).settings!;
   expect(scan.combination).toMatchObject({roles:[{mode:'ordered',windowHours:3}]});
-  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  startCapture();
   await waitFor(()=>expect(start).toHaveBeenCalled());
+  openCaptureDialog();
   expect(start.mock.calls.at(-1)![0].combination).toEqual(scan.combination);
   expect(start.mock.calls.at(-1)![0].algorithms.map(a=>a.feature.id)).toEqual(scan.algorithms!.map(a=>a.feature.id));
   fireEvent.click(screen.getByRole('radio',{name:'先后补齐'}));
@@ -1012,7 +1030,7 @@ it('趋势证据+ 按角色独立组合，保存恢复不动主算法，捕捞�
   fireEvent.change(first('K 线周期'),{target:{value:'15m'}});
   tab('趋势指南针');
   expect(features()).toEqual(original);
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readFishAccountSettings()?.roles?.[0].evidence?.minimum).toBe(2));
   const saved=readFishAccountSettings()!;
   expect(saved.cards.map(c=>c.featureId)).toEqual(original);
@@ -1039,11 +1057,11 @@ it('趋势证据+ 删空后恢复无证据角色，停用全部时不参与计�
   fireEvent.click(screen.getByRole('button',{name:'趋势证据+'}));
   fireEvent.click(screen.getByRole('button',{name:'为嗅探 1 号增加证据'}));
   fireEvent.click(screen.getByLabelText('启用嗅探 1 号 证据 1'));
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readFishAccountSettings()?.roles?.[0].evidence?.cards[0].enabled).toBe(false));
   fireEvent.click(screen.getByRole('button',{name:'嗅探 1 号 证据 1 的更多操作'}));
   fireEvent.click(screen.getByRole('button',{name:'删除嗅探 1 号 证据 1'}));
-  fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readFishAccountSettings()?.roles?.[0]).not.toHaveProperty('evidence'));
 });
 
@@ -1051,7 +1069,7 @@ it('趋势证据+ 删空后恢复无证据角色，停用全部时不参与计�
 it('趋势证据+ 门槛为空自动定位，减少到不足 N 不降低要求，删除角色清除其证据', async()=>{
   render(panel());
   const click=(name:string)=>fireEvent.click(screen.getByRole('button',{name}));
-  const run=()=>screen.getByRole('button',{name:'开始捕捞'});
+  const run=()=>screen.getByRole('button',{name:'开始捕捞',hidden:true});
   const set=(name:string,value:string)=>fireEvent.change(screen.getByLabelText('嗅探 2 号 证据 '+name),{target:{value}});
   click('+ 嗅探角色');
   click('为嗅探 2 号增加算法');
@@ -1059,7 +1077,7 @@ it('趋势证据+ 门槛为空自动定位，减少到不足 N 不降低要求�
   click('为嗅探 2 号增加证据');
   click('趋势指南针');
   expect(run()).toBeDisabled();
-  click('保存捕捞设置');
+  click('保存设置');
   expect(screen.getByRole('button',{name:'趋势证据+',pressed:true})).toBeVisible();
   set('1 阈值','0.44');
   click('为嗅探 2 号增加证据');
@@ -1075,17 +1093,17 @@ it('趋势证据+ 门槛为空自动定位，减少到不足 N 不降低要求�
   expect(run()).toBeDisabled();
   fireEvent.click(first);
   expect(run()).toBeEnabled();
-  fireEvent.click(run());
+  startCapture();
   await waitFor(()=>expect(start).toHaveBeenCalledOnce());
   const settings=start.mock.calls[0][0].algorithms;
   expect(settings).toHaveLength(5);
   expect(settings[0].algorithm.trendEvidence).toBeUndefined();
   expect(settings[4].algorithm.trendEvidence).toMatchObject({mode:'at-least',required:2,algorithms:[{feature:{id:'state'}},{feature:{id:'bss'}}]});
-  click('趋势指南针');
+  openCaptureDialog();
   click('删除 嗅探 2 号');
   click('趋势证据+');
   expect(screen.queryByLabelText('启用嗅探 2 号 证据 1')).toBeNull();
-  fireEvent.click(run());
+  startCapture();
   await waitFor(()=>expect(start).toHaveBeenCalledTimes(2));
   for(const entry of start.mock.calls[1][0].algorithms)expect(entry.algorithm.trendEvidence).toBeUndefined();
 },30000);

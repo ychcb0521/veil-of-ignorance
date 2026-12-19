@@ -1,3 +1,4 @@
+import { startCapture } from './captureDialog';
 import {expect, it, vi} from 'vitest';
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {FishPanel, FISH_DEFAULT_ALGORITHMS} from '../FishPanel';
@@ -65,7 +66,7 @@ it('selects signed ADX from a frozen compass with the account catalog and runs t
     click('载入模板 自制核验');
     await waitFor(()=>expect(screen.queryByRole('dialog',{name:'捕捞模板'})).toBeNull());
     expect(screen.getByLabelText('捕捞阈值')).toHaveValue(4.25);
-    click('开始捕捞');
+    startCapture();
     await waitFor(()=>expect(start).toHaveBeenCalled());
     const {feature,algorithm}=start.mock.calls[0][0].algorithms[0];
     const plan=compileFishProgram(feature,algorithm);

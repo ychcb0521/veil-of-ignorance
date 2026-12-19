@@ -40,7 +40,7 @@ import { fishRuleText } from '@/lib/fishRule';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AUDITED_EXCHANGES, EXCHANGE_NAMES, type FishExchange } from '@/lib/fish/exchanges';
 import { Switch } from './ui/switch';
-import { Compass, ShieldCheck, X, Layers, Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings2, Square } from 'lucide-react';
+import { Compass, ShieldCheck, Layers, Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings2, Square } from 'lucide-react';
 import { fishInfoTrigger, fishSectionHeading, fishSubHeading } from './FishSection';
 import { FishQualityInfo, qualitySettingsAction } from './FishQualityModule';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
@@ -54,7 +54,7 @@ import { availableCapturePlans, fishCardPlans, compileFishPreference } from '@/l
 import { FishWickDetails } from '@/components/FishWickDetails';
 import { FishTurnoverSettingsFields } from './FishTurnoverSettings';
 import { FishWickSettings, wickDraftFrom, parseWickDraft, type WickDraft } from '@/components/FishWickSettings';
-import { FishCaptureBlacklist, type BlacklistEditor } from './FishCaptureBlacklist';
+import { FishCaptureBlacklist, type BlacklistDraft, type BlacklistEditor } from './FishCaptureBlacklist';
 import { CaptureFlowFields, CapturePreEntryChecks } from './CaptureFlowFields';
 import { A45_FULL_VERSION, A45_VERSION, A45_X3_VERSION, captureFlowFields, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
 import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
@@ -62,6 +62,9 @@ import './FishCaptureSettings.css';
 import './FishWorkspace.css';
 import { FishCaptureExclusions, useCaptureExclusionState, readSubmittedExclusions, rememberSubmittedExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
 import { readCaptureExclusions, validateCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
+import { Dialog } from './ui/dialog';
+import { FishConditionDialogContent, FishConditionSettings } from './FishConditionSettings';
+import { SettingsImageButton } from './SettingsImageExport';
 import { FishCaptureTemplates } from './FishCaptureTemplates';
 import { captureCardDefinition, type FishCaptureDefinition } from '@/lib/fish/captureDefinition';
 import { freezeFishCaptureTemplate, validateFishCaptureTemplate, type FishCaptureTemplateSettings } from '@/lib/fish/captureTemplates';
@@ -320,6 +323,7 @@ export function FishPanel(p: FishPanelProps) {
   const wickHint = !wickDraft.enabled ? '已关闭' : Number(wickDraft.duration) > 0 && Number(wickDraft.multiple) > 0
     ? `${wickDraft.duration} ${wickDraft.unit === 'hour' ? '小时' : '分钟'} · ${wickDraft.multiple} × ATR` : '待填写';
   const exclusionRows = draftExclusions ?? exclusionState.defaults;
+  const blacklistDraft = useMemo(() => ({current: null as BlacklistDraft | null}), [owner]);
   const blacklistEditor = useRef<BlacklistEditor>(null);
   // 方案 0：按旧版全局剃刀当前显示的数值汇总；账号算法条件尚未读完时不提供汇总，免得漏项。
   const legacyRazors=():LegacyRazorSource=>{
@@ -656,7 +660,7 @@ export function FishPanel(p: FishPanelProps) {
                   <Settings2 aria-hidden className="h-3 w-3"/>条件设置
                 </button>
               </PopoverTrigger>
-              <PopoverContent align="end" collisionPadding={12} aria-label="递进捕捞设置" className="w-56 rounded-xl p-1.5">
+              <PopoverContent align="end" collisionPadding={12} aria-label="递进捕捞设置" onCloseAutoFocus={event=>{if(open.settings)event.preventDefault();}} className="w-56 rounded-xl p-1.5">
                 {userId && <div className="mb-1 border-b px-2.5 py-1.5">
                   <label className="flex cursor-pointer items-center justify-between gap-3 text-sm font-medium">
                     启用本机捕捞
@@ -684,9 +688,30 @@ export function FishPanel(p: FishPanelProps) {
       <div className="fish-run-line relative">{scanning && x && x.total > 0 && <span role="progressbar" aria-label="捕捞进度" aria-valuemin={0} aria-valuemax={x.total} aria-valuenow={Math.min(x.done, x.total)} className="absolute bottom-0 left-0 h-[2px] rounded-r-full bg-primary transition-[width] duration-300" style={{ width: `${Math.min(100, (x.done / x.total) * 100)}%` }} />}</div>
       </header>
       <div id="fish-catching-content" hidden={!open.progressive}>
-    <section id="fish-capture-settings" aria-label="递进捕捞设置" hidden={!open.settings}
-      className="fish-capture-settings">
+    <Dialog open={open.settings} onOpenChange={settings=>setOpen({settings})}>
+      {open.settings && <FishConditionDialogContent onCloseAutoFocus={event=>{
+        event.preventDefault();
+        captureTrigger.current?.focus({preventScroll:true});
+      }}>
+        <FishConditionSettings dialog imageExport title={`递进捕捞 · ${captureChannels.find(item=>item.id===channel)?.name}`}
+          description="三个页面共用一套捕捞设置。另存为模板会创建副本，不影响当前设置。">
+    <section id="fish-capture-settings" aria-label="递进捕捞设置" className="fish-capture-settings">
       <fieldset disabled={savingParameters} className="min-w-0">
+      <FishCaptureTemplates key={owner} owner={userId} locked={running} snapshot={captureTemplate} apply={applyCaptureTemplate}
+        actions={<>
+          <SettingsImageButton/>
+          <button type="button" disabled={savingParameters} onClick={() => void saveParameters()}
+            className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-40">
+            {savingParameters ? '保存中…' : '保存设置'}
+          </button>
+        </>} status={<>
+        <div className="fish-capture-settings__status">
+          {saveError && <p role="alert" className="text-destructive">{saveError}</p>}
+          {!savingParameters && !saveError && savedNotice?.owner === owner && <p role="status" className="font-medium text-emerald-600 dark:text-emerald-400" data-testid="fish-save-success">{savedNotice.text}</p>}
+          {!savingParameters && pendingAlgorithmOwner === owner && <p role="status">上次提交的算法尚未确认，可再次保存当前卡片。{userId&&'确认前自动捕捞仍按账号里上次保存的设置运行；正在后台自动重试保存。'}</p>}
+        </div>
+        {(error||multiple.error&&!(p.onRecombine&&multiple.error==='请启用至少一个算法')) && <p role="alert" className="text-destructive">{error||multiple.error}</p>}
+        </>}>
       <header className="fish-capture-settings__header">
         <div role="group" aria-label="递进捕捞设置通道" className="fish-channel-tabs flex">
           {captureChannels.map(({ id, name, owner: role }) => (
@@ -696,24 +721,6 @@ export function FishPanel(p: FishPanelProps) {
               {name}
             </button>
           ))}
-        </div>
-        <div className="fish-capture-settings__actions">
-          {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
-            snapshot={captureTemplate} apply={applyCaptureTemplate}/>}
-          <button type="button" disabled={savingParameters} onClick={() => void saveParameters()}
-            className="min-h-[30px] rounded-md bg-primary px-3 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-            {savingParameters ? '保存中…' : '保存捕捞设置'}
-          </button>
-          <button type="button" aria-label="收起递进捕捞设置" title="收起递进捕捞设置"
-            className="inline-flex w-7 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
-            onClick={()=>{setOpen({settings:false});captureTrigger.current?.focus({preventScroll:true});}}>
-            <X aria-hidden className="size-3.5"/>
-          </button>
-        </div>
-        <div className="fish-capture-settings__status">
-          {saveError && <p role="alert" className="text-destructive">{saveError}</p>}
-          {!savingParameters && !saveError && savedNotice?.owner === owner && <p role="status" className="font-medium text-emerald-600 dark:text-emerald-400" data-testid="fish-save-success">{savedNotice.text}</p>}
-          {!savingParameters && pendingAlgorithmOwner === owner && <p role="status">上次提交的算法尚未确认，可再次保存当前卡片。{userId&&'确认前自动捕捞仍按账号里上次保存的设置运行；正在后台自动重试保存。'}</p>}
         </div>
       </header>
       <div className="fish-capture-settings__body">
@@ -808,7 +815,7 @@ export function FishPanel(p: FishPanelProps) {
           <FishCaptureSettingsSection title="向下插针" hint={wickHint + (fields.wick ? ' · 未保存' : '')}>
             <FishWickSettings draft={wickDraft} locked={running} onChange={wick => editFields({wick})}/>
           </FishCaptureSettingsSection>
-          <FishCaptureBlacklist key={owner} editorRef={blacklistEditor} userId={userId} locked={running}/>
+          <FishCaptureBlacklist key={owner} draftRef={blacklistDraft} editorRef={blacklistEditor} userId={userId} locked={running}/>
           <FishCaptureExclusions key={draftScope} state={exclusionState} draft={draftExclusions} locked={savingParameters}
             onDraft={exclusions => editFields({exclusions, fromPreset:!!exclusionState.defaults})}/>
         </section>
@@ -867,8 +874,12 @@ export function FishPanel(p: FishPanelProps) {
         </div>
       </details>
       </div>
+      </FishCaptureTemplates>
       </fieldset>
     </section>
+        </FishConditionSettings>
+      </FishConditionDialogContent>}
+    </Dialog>
     {!!x?.exclusionDetails?.length && <details className="px-3 text-[11px]">
       <summary className="cursor-pointer">命中后排除 {x.exclusionDetails.length} 个标的</summary>
       <ul className="max-h-48 overflow-auto">{x.exclusionDetails.map(row =>

@@ -1,3 +1,4 @@
+import { openCaptureDialog, startCapture } from './captureDialog';
 import {beforeEach,afterEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {FishPanel} from '@/components/FishPanel';
@@ -13,7 +14,7 @@ beforeEach(()=>{localStorage.clear();sessionStorage.clear();vi.clearAllMocks();}
 it('defaults to 1 hour, sends the custom hours to manual capture and restores them on reopen',async()=>{
  const h=render(<FishPanel {...props}/>);expect(screen.getByLabelText('扫描覆盖时间（小时）')).toHaveValue(1);
  fireEvent.change(screen.getByLabelText('扫描覆盖时间（小时）'),{target:{value:'10'}});fireEvent.blur(screen.getByLabelText('扫描覆盖时间（小时）'));
- expect(readFishLookback()).toBe(10);fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));await waitFor(()=>expect(props.onStart).toHaveBeenCalled());
+ expect(readFishLookback()).toBe(10);startCapture();await waitFor(()=>expect(props.onStart).toHaveBeenCalled());
  expect(props.onStart.mock.calls[0][0]).toMatchObject({lookbackHours:10});h.unmount();render(<FishPanel {...props}/>);expect(screen.getByLabelText('扫描覆盖时间（小时）')).toHaveValue(10);
 });
 it('persists a fixed five-minute coverage entered with the unit picker', async () => {
@@ -27,14 +28,14 @@ it('persists a fixed five-minute coverage entered with the unit picker', async (
  view.unmount();
  render(<FishPanel {...props}/>);
  expect(screen.getByRole('spinbutton',{name:'扫描覆盖时间（分钟）'})).toHaveValue(5);
- fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+ startCapture();
  await waitFor(()=>expect(props.onStart).toHaveBeenCalledWith(expect.objectContaining({lookbackHours:5/60})));
 });
 it('keeps each round frozen and allows entering the next coverage during a scan',()=>{
  const progress={...initialFishProgress(),lookbackHours:12,status:'complete' as const};const h=render(<FishPanel {...props} progress={progress}/>);
  fireEvent.change(screen.getByLabelText('扫描覆盖时间（小时）'),{target:{value:'2'}});fireEvent.blur(screen.getByLabelText('扫描覆盖时间（小时）'));
  expect(screen.getByTestId('fish-status')).toHaveAttribute('title',expect.stringContaining('本轮覆盖过去 12 小时'));expect(screen.getByTestId('fish-status')).toHaveAttribute('title',expect.stringContaining('覆盖时间改为过去 2 小时，下一轮生效'));
- fireEvent.change(screen.getByLabelText('扫描覆盖时间（小时）'),{target:{value:'0'}});fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));expect(props.onStart).not.toHaveBeenCalled();expect(screen.getByText('扫描覆盖时间须大于 0 且不超过 8784 小时')).toBeInTheDocument();
+ fireEvent.change(screen.getByLabelText('扫描覆盖时间（小时）'),{target:{value:'0'}});startCapture();expect(props.onStart).not.toHaveBeenCalled();expect(screen.getByText('扫描覆盖时间须大于 0 且不超过 8784 小时')).toBeInTheDocument();
  h.rerender(<FishPanel {...props} progress={{...progress,status:'running'}}/>);const next=screen.getByLabelText('扫描覆盖时间（小时）');
  expect(next).toBeEnabled(); fireEvent.change(next,{target:{value:'0.5'}});fireEvent.blur(next);
  expect(readFishLookback()).toBe(0.5);expect(progress.lookbackHours).toBe(12);
@@ -46,6 +47,7 @@ it('autosaves coverage over an older fixed account value without resetting algor
  localStorage.setItem('sim_coverage-user_'+FISH_ACCOUNT_SETTINGS_KEY,JSON.stringify(saved));
  const view=render(<FishPanel {...props}/>);
  expect(screen.getByLabelText('扫描覆盖时间（小时）')).toHaveValue(24);
+ openCaptureDialog();
  fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'0.9'}});
  fireEvent.change(screen.getByLabelText('扫描覆盖时间（小时）'),{target:{value:'1'}});
  fireEvent.blur(screen.getByLabelText('扫描覆盖时间（小时）'));

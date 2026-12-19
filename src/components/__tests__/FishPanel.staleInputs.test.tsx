@@ -1,3 +1,4 @@
+import { openCaptureDialog } from './captureDialog';
 // 【用户要求】2026-10-20「交集…合并到一起却捕捉不到」：根因之一是后台建议算完自动填阈值时，用了计算开始那一刻的旧输入，
 // 把之后才填的「时间」冲回空（空 = 现在），于是合并那次实际按当前时间捕捞。
 import {beforeEach,it,expect,vi} from 'vitest';
@@ -22,6 +23,7 @@ it('后台建议算完自动填阈值，不会把之后才填的捕捞时间冲�
  fireEvent.change(screen.getByLabelText('捕捞时间（UTC+8）'),{target:{value:'2026-04-09 23:03:00'}});
  const plan=suggest.mock.calls[0][0].plan;
  await act(async()=>{resolve({key:'k',algorithmKey:plan.algorithmKey,definitionKey:'',fingerprint:'',featureId:'cbi2',statistic:'结果',scale:1,unit:'',createdAt:0,seed:1,samples:stats(0.01,0.04),random:stats(0,0.02)});});
+ openCaptureDialog();
  await waitFor(()=>expect(screen.getByLabelText('捕捞阈值')).toHaveValue(0.01));
  expect(screen.getByLabelText('捕捞时间（UTC+8）')).toHaveValue('2026-04-09 23:03:00');
 });

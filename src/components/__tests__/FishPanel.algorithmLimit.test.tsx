@@ -1,3 +1,4 @@
+import { openCaptureDialog, startCapture } from './captureDialog';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FishPanel } from '@/components/FishPanel';
@@ -34,10 +35,11 @@ it('adds the 50th rule, blocks the 51st, restores all settings and sends all 50 
   cleanup(); render(panel());
   expect(screen.getByLabelText('算法 49 阈值')).toHaveValue(0.148);
   expect(screen.getByLabelText('算法 50 阈值')).toHaveValue(0.1);
-  fireEvent.click(screen.getByRole('button', { name: '开始捕捞' }));
+  startCapture();
   await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
   expect(start.mock.calls[0][0].algorithms).toHaveLength(50);
   expect(start.mock.calls[0][0].algorithms[48].algorithm.threshold).toBe(0.148);
+  openCaptureDialog();
   fireEvent.click(screen.getByRole('button', { name: '算法 50 的更多操作' }));
   fireEvent.click(screen.getByRole('button', { name: '删除算法 50' }));
   expect(screen.getByRole('button', { name: '+ 算法' })).toBeEnabled();

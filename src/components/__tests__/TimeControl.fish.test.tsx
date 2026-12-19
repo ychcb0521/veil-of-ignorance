@@ -1,3 +1,4 @@
+import { openCaptureDialog, closeCaptureDialog, startCapture } from './captureDialog';
 import { renderFishQuality as render } from '@/test/renderFishQuality';
 import { openSignalLibrary } from '@/test/openSignalLibrary';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -192,7 +193,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     const openTime=Date.UTC(2026,9,29,2),wick={symbol:'WICKUSDT',exchange:'binance' as const,cutoffMs:openTime+600000,openTime,open:100,high:101,low:91,close:92,drop:9,atr:2,rule:{enabled:true,hours:48,atrMultiple:3},candles:[{openTime,open:100,high:101,low:91,close:92}]};
     mocks.scan.mockImplementation(async o=>{const p={...initialFishProgress(),status:'complete' as const,wickSkipped:1,wickDetails:[wick]};o.onProgress(p);return p;});
     const jump=vi.fn(async()=>({ok:true as const}));render(control(jump));
-    fireEvent.click(screen.getByRole('button',{name:/^渔/}));fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    fireEvent.click(screen.getByRole('button',{name:/^渔/}));startCapture();
     fireEvent.click(await screen.findByRole('button',{name:'过滤详情'}));
     fireEvent.click(screen.getByRole('button',{name:'查看 WICKUSDT 币安 的触发 K 线'}));
     fireEvent.click(screen.getByRole('button',{name:'打开历史盘面'}));
@@ -244,15 +245,17 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
   it('扫描只在点击后开始，重复命中去重，可取消', async () => {
     render(control()); expect(mocks.scan).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button',{name:/^渔/}));
-    fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    startCapture();
     await waitFor(() => expect(within(screen.getByTestId('fish-catching')).getByText(/捕捞完成/)).toBeInTheDocument());
     expect(loadFishSignals()).toHaveLength(2);
     let aborted = false;
     mocks.scan.mockImplementation(async o => { o.onProgress(initialFishProgress()); await new Promise<void>(resolve => o.signal.addEventListener('abort',() => { aborted = true; resolve(); },{once:true})); const result = { ...initialFishProgress(), status:'cancelled' as const }; o.onProgress(result); return result; });
-    fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    startCapture();
     await waitFor(() => expect(screen.getByRole('button',{name:'取消'})).toBeEnabled());
     expect(screen.getByLabelText('捕捞时间（UTC+8）')).toBeDisabled();
+    openCaptureDialog();
     expect(screen.getByLabelText('捕捞阈值')).toBeDisabled();
+    closeCaptureDialog();
     fireEvent.click(screen.getByRole('button',{name:'取消'}));
     await waitFor(() => expect(aborted).toBe(true));
     expect(within(screen.getByTestId('fish-catching')).getByText(/已取消/)).toBeInTheDocument();
@@ -264,14 +267,18 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     const toggle = screen.getByRole('button',{name:/^渔/});
     fireEvent.click(toggle);
     fireEvent.change(screen.getByLabelText('捕捞时间（UTC+8）'), { target: { value: '2026-10-18 12:34:56' } });
+    openCaptureDialog();
     fireEvent.change(screen.getByLabelText('捕捞阈值'), { target: { value: '0.2' } });
+    closeCaptureDialog();
     fireEvent.click(toggle); fireEvent.click(toggle);
     expect(screen.getByLabelText('捕捞时间（UTC+8）')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('捕捞时间（UTC+8）'), { target: { value: '2026-10-18 12:34:56' } });
+    openCaptureDialog();
     expect(screen.getByLabelText('捕捞阈值')).toHaveValue(0.2);
+    closeCaptureDialog();
     fireEvent.click(screen.getByRole('radio',{name:'4 星'}));
     mocks.scan.mockImplementation(async o => { o.onSignal({ ...source, fish: { ...SIGNAL.fish, threshold: o.threshold, cutoffMs: o.anchorMs, average: 0.25 } }); const p = { ...initialFishProgress(), anchorMs: o.anchorMs, cutoffMs: o.anchorMs, threshold: o.threshold, status: 'complete' }; o.onProgress(p); return p; });
-    fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    startCapture();
     await waitFor(() => expect(mocks.scan).toHaveBeenCalledWith(expect.objectContaining({ anchorMs: Date.UTC(2026,9,18,4,34,56), threshold: 0.2 })));
     // 【用户要求】2026-10-21「整行完全重复时，只留一个」：同一信号只换了阈值，列表里显示一样——合并成一条，读数用这一轮的，评分沿用
     expect(loadFishSignals()).toHaveLength(2);
@@ -286,7 +293,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     fireEvent.keyDown(screen.getByRole('dialog',{name:'捕捞说明'}),{key:'Escape'});
     await waitFor(() => expect(screen.queryByRole('dialog',{name:'捕捞说明'})).not.toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('捕捞时间（UTC+8）'), { target: { value: '2026-02-30 12:00' } });
-    fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    startCapture();
     expect(screen.getByText(/捕捞时间无效/)).toHaveAttribute('role','alert');
     expect(mocks.scan).toHaveBeenCalledTimes(1);
   });
@@ -340,7 +347,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     render(control());
     fireEvent.click(screen.getByRole('button',{name:/^渔/}));
     expect(within(screen.getByTestId('fish-new')).getByRole('button',{name:/^新鱼/})).toHaveTextContent('0');
-    fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    startCapture();
     const newFish = within(screen.getByTestId('fish-new')).getByRole('button',{name:/^新鱼/});
     await waitFor(() => expect(newFish).toHaveTextContent('1'));
     if (newFish.getAttribute('aria-expanded') !== 'true') fireEvent.click(newFish);
@@ -349,7 +356,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     expect(loadFishSignals().filter(s => s.freshCatch).map(s => s.symbol)).toEqual(['BBBUSDT']);
     // 第二轮：命中 AAA（以前就有），BBB 归入鱼
     mocks.scan.mockImplementation(async o => { o.onSignal(SIGNAL); const p = { ...initialFishProgress(), status: 'complete' as const }; o.onProgress(p); return p; });
-    fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    startCapture();
     await waitFor(() => expect(loadFishSignals().filter(s => s.freshCatch).map(s => s.symbol)).toEqual(['AAAUSDT']));
     expect(loadFishSignals()).toHaveLength(3);
     expect(loadFishSignals().filter(s=>s.fishArchive)).toHaveLength(2);
@@ -376,7 +383,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     for(const name of ['Bybit','KuCoin 合约','MEXC 合约'])expect(screen.queryByRole('checkbox',{name})).not.toBeInTheDocument();
     expect(screen.getByRole('checkbox',{name:'含重复币'})).not.toBeChecked();
     fireEvent.click(screen.getByRole('checkbox',{name:'含重复币'}));
-    fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    startCapture();
     await waitFor(()=>expect(mocks.scan).toHaveBeenCalledWith(expect.objectContaining({exchanges:['binance','okx','bitget','gate'],includeDuplicates:true})));
     const library=screen.getByTestId('fish-old-panel');
     expect(within(library).getByText('Gate')).toBeInTheDocument();
@@ -394,7 +401,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     const records:TradeSignal[]=[{...SIGNAL,quality:1},{...SIGNAL,id:'fish-okx-AAAUSDT-123',exchange:'okx',binanceSymbol:'AAAUSDT',quality:3},{...SIGNAL,id:'fish-gate-AAAUSDT-123',exchange:'gate',binanceSymbol:'AAAUSDT',quality:5}];
     localStorage.setItem(FISH_STORAGE_KEY,JSON.stringify(records));
     mocks.scan.mockImplementation(async o=>{o.onSignal({...records[2],quality:undefined,fish:{...SIGNAL.fish!,average:.42}});const p={...initialFishProgress(),status:'complete' as const};o.onProgress(p);return p;});
-    render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));startCapture();
     await waitFor(()=>expect(loadFishSignals().filter(s=>s.freshCatch).map(s=>s.exchange)).toEqual(['gate']));
     const saved=loadFishSignals();expect(saved).toHaveLength(4);expect(saved[0]).toMatchObject({quality:1,fish:{average:.35}});expect(saved[1]).toMatchObject({quality:3,fish:{average:.35}});expect(saved[2]).toMatchObject({quality:5,fish:{average:.35}});expect(saved.find(s=>s.freshCatch)).toMatchObject({quality:5,fish:{average:.42}});
   });
@@ -403,13 +410,13 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     const venue=(status:ReturnType<typeof initialFishProgress>['status'],extra={})=>({...initialFishProgress(),status,total:10,done:10,...extra});
     mocks.scan.mockImplementation(async o=>{const p={...initialFishProgress(),status:'complete' as const,cutoffMs:123,total:10,done:10,counts:{...initialFishProgress().counts,hit:3},venues:{binance:venue('complete',{counts:{...initialFishProgress().counts,hit:3}}),okx:venue('skipped',{total:0,done:0,skippedReason:'历史成交只保留约 90 天'})}};o.onProgress(p);return p;});
     render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));
-    fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    startCapture();
     await waitFor(()=>expect(screen.getByTestId('fish-status')).toHaveTextContent('捕捞完成·命中 3·10 / 10'));
     expect(screen.queryByRole('button',{name:'捕捞明细'})).not.toBeInTheDocument();
     expect(screen.queryByText('历史成交只保留约 90 天')).not.toBeInTheDocument();
     expect(screen.queryByText(/未达标/)).not.toBeInTheDocument();
     mocks.scan.mockImplementation(async o=>{const p={...initialFishProgress(),status:'aborted' as const,error:'BTC参考K线不完整，整次扫描中止'};o.onProgress(p);return p;});
-    fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+    startCapture();
     await waitFor(()=>expect(screen.getByText('BTC参考K线不完整，整次扫描中止')).toBeInTheDocument());
   });
 });
@@ -420,15 +427,17 @@ it('默认只币安、不选美股；其他交易所与美股仅明确勾选后�
  fireEvent.click(screen.getByText('其他', {selector:'summary'}));
  expect(screen.getByRole('checkbox',{name:'币安'})).toBeChecked();
  for(const name of ['OKX','Bitget','Gate','美股'])expect(screen.getByRole('checkbox',{name})).not.toBeChecked();
- fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(1));
+ startCapture();await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(1));
  expect(mocks.scan.mock.calls[0][0]).toMatchObject({exchanges:['binance'],includeUsStocks:false});
  await waitFor(()=>expect(within(screen.getByTestId('fish-catching')).getByText(/捕捞完成/)).toBeInTheDocument());
+ openCaptureDialog();fireEvent.click(screen.getByText('其他',{selector:'summary'}));
  fireEvent.click(screen.getByRole('checkbox',{name:'Bitget'}));fireEvent.click(screen.getByRole('checkbox',{name:'美股'}));expect(mocks.scan).toHaveBeenCalledTimes(1);
- fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(2));
+ startCapture();await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(2));
  expect(mocks.scan.mock.calls[1][0]).toMatchObject({exchanges:['binance','bitget'],includeUsStocks:true});
  await waitFor(()=>expect(within(screen.getByTestId('fish-catching')).getByText(/捕捞完成/)).toBeInTheDocument());
+ openCaptureDialog();fireEvent.click(screen.getByText('其他',{selector:'summary'}));
  fireEvent.click(screen.getByRole('checkbox',{name:'币安'}));fireEvent.click(screen.getByRole('checkbox',{name:'美股'}));
- fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(3));
+ startCapture();await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(3));
  expect(mocks.scan.mock.calls[2][0]).toMatchObject({exchanges:['bitget'],includeUsStocks:false});
 },30000);
 // 【用户要求】2026-10-21「自动捕捉模式时，时间默认为现在（除非是手动输入了）」

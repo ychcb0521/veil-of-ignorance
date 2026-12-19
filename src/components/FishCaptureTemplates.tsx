@@ -1,5 +1,5 @@
 import { FishTemplateImport } from './FishTemplateImport';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bookmark, BookmarkPlus, Download, Trash2 } from 'lucide-react';
 import { downloadTextFile, safeExportFileName } from '@/lib/downloadTextFile';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -13,13 +13,26 @@ import { captureTemplateVersion, validateFishCaptureTemplate, readFishCaptureTem
 const action = 'inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border/60 px-2 py-1 hover:bg-muted disabled:opacity-40';
 
 interface Props {
-  owner: string;
+  owner: string | null;
+  children: ReactNode;
+  actions: ReactNode;
+  status: ReactNode;
   locked: boolean;
   snapshot(): FishCaptureTemplateSettings;
   apply(settings: FishCaptureTemplateSettings): Promise<void>;
 }
 
-export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) {
+const bar = 'sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5 text-[11px]';
+export function FishCaptureTemplates(props:Props) {
+  if(!props.owner) return <>{props.children}<div className={bar} data-settings-image-skip="">
+    {props.status}{props.actions}
+  </div></>;
+  return <AccountTemplates {...props} owner={props.owner}/>;
+}
+
+function AccountTemplates({ owner, locked, snapshot, apply, children, actions, status }: Props & {owner:string}) {
+  const [copyName,setCopyName]=useState<string|null>(null);
+  const [copyId,setCopyId]=useState('');
   const [open, setOpen] = useState(false);
   const dialogSession = useRef(0);
   const [draft, setDraft] = useState<{ id: string; settings: FishCaptureTemplateSettings }>();
@@ -39,12 +52,12 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
   }, [key, owner]);
 
   useEffect(() => {
-    if (!open || getUserId() !== owner) return;
+    if (getUserId() !== owner) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15_000);
     void hydrateSimState(owner, [FISH_CAPTURE_TEMPLATES_KEY], controller.signal).finally(() => clearTimeout(timeout));
     return () => { clearTimeout(timeout); controller.abort(); };
-  }, [open, owner]);
+  }, [owner]);
 
   async function perform(task: () => Promise<void>) {
     if (busy) return;
@@ -72,9 +85,61 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
     }
   };
   const entries = catalog.flatMap(row => 'settings' in row && !row.deleted ? [row] : []).sort((a, b) => b.updatedAt - a.updatedAt);
+  const persistCopy=async(id:string,title:string,settings:FishCaptureTemplateSettings)=>{
+    await persistFishAccountPreference(owner,FISH_CAPTURE_TEMPLATES_KEY,[
+      ...readFishCaptureTemplates(owner).filter(row=>row.id!==id),
+      {id,version:captureTemplateVersion(settings),name:title,updatedAt:Date.now(),settings}
+    ]);
+    setCatalog(readFishCaptureTemplates(owner));
+    setNotice('模板已同步到账号');
+  };
+  const load=async(row:typeof entries[number])=>{
+    if(row.version!==captureTemplateVersion(row.settings)) throw Error('当前版本无法核验此模板');
+    const session=dialogSession.current;
+    await apply(row.settings);
+    if(session===dialogSession.current){setOpen(false);}
+  };
+  const saveCopy=()=>void perform(async()=>{
+    const title=copyName?.trim();
+    if(!title) throw Error('请填写模板名称');
+    await persistCopy(copyId,title,snapshot());
+    setCopyName(null);
+  });
   return <>
-    <button type="button" className={action} onClick={() => reset(true)}><Bookmark aria-hidden className="h-3 w-3"/>捕捞模板</button>
-    {!open && error && <span role="alert" className="text-destructive">{error}</span>}
+    <div className="cook-template pb-2">
+      <label className="fish-template-picker">
+        <span className="font-medium">捕捞模板</span>
+        <select className="min-w-0 rounded-md border bg-background px-2 py-1.5" disabled={busy||locked||copyName!==null}
+          value="" onChange={event=>{
+            const row=entries.find(entry=>entry.id===event.target.value);
+            if(row && window.confirm(`载入「${row.name}」将替换并保存整套捕捞设置，继续吗？`)) void perform(()=>load(row));
+          }}>
+          <option disabled value="">选择要载入的模板</option>
+          {entries.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
+        </select>
+      </label>
+      <div data-settings-image-skip=""><button type="button" className={action} aria-label="捕捞模板" disabled={copyName!==null} onClick={() => reset(true)}><Bookmark aria-hidden className="h-3 w-3"/>捕捞模板库<span>{entries.length}</span></button></div>
+    </div>
+    {children}
+    <div className={bar} data-settings-image-skip="">
+      {status}
+      {!open && error && <span role="alert" className="mr-auto text-destructive">{error}</span>}
+      {!open && notice && <span role="status" className="mr-auto text-emerald-600">{notice}</span>}
+      {copyName!==null ? <>
+        <label className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="shrink-0">模板名称</span>
+          <input autoFocus className="min-w-0 w-full" maxLength={80} value={copyName} disabled={busy}
+            onChange={e=>{setCopyName(e.target.value);setError('');}}
+            onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();saveCopy();}}}/>
+        </label>
+        <button type="button" className="px-2 py-1" disabled={busy} onClick={()=>{setCopyName(null);setError('');}}>取消</button>
+        <button type="button" className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-40"
+          disabled={busy||!copyName.trim()} onClick={saveCopy}>{busy?'保存中…':'保存模板'}</button>
+      </> : <>
+        <button type="button" className={action} disabled={busy} onClick={()=>{setError('');setNotice('');setCopyId(crypto.randomUUID());setCopyName('');}}>另存为模板</button>
+        {actions}
+      </>}
+    </div>
     <Dialog open={open} onOpenChange={reset}>
       <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto p-4 text-xs sm:p-5"
         onKeyDown={event => {
@@ -104,13 +169,9 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
           void perform(async () => {
             const title = name.trim();
             if (!title) throw Error('请填写模板名称');
-            await persistFishAccountPreference(owner, FISH_CAPTURE_TEMPLATES_KEY, [
-              ...readFishCaptureTemplates(owner).filter(row => row.id !== draft.id),
-              { id: draft.id, version: captureTemplateVersion(draft.settings), name: title, updatedAt: Date.now(), settings: draft.settings },
-            ]);
+            await persistCopy(draft.id,title,draft.settings);
             setDraft(undefined);
             setName('');
-            setNotice('模板已同步到账号');
           });
         }}>
           <label className="min-w-0 flex-1 space-y-1">
@@ -133,12 +194,7 @@ export function FishCaptureTemplates({ owner, locked, snapshot, apply }: Props) 
           {entries.map(row => <li key={row.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5">
             <span className="min-w-0 flex-1 break-all">{row.name}</span>
             <button type="button" className={action} aria-label={`载入模板 ${row.name}`} disabled={locked || busy || !!draft}
-              onClick={() => void perform(async () => {
-                if (row.version !== captureTemplateVersion(row.settings)) throw Error('当前版本无法核验此模板');
-                const session = dialogSession.current;
-                await apply(row.settings);
-                if (session === dialogSession.current) setOpen(false);
-              })}>载入</button>
+              onClick={() => void perform(()=>load(row))}>载入</button>
             <button type="button" className={action} aria-label={`导出模板 ${row.name}`} title="下载完整捕捞模板 JSON"
               onClick={() => {
                 try {
