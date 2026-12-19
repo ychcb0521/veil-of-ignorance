@@ -132,6 +132,7 @@ it('加仓优先下空白轮次实际切换，跨轮继承差异项，连续和�
  expect(r.vetoStageSwitches?.map(s=>s.afterAdditions)).toEqual([1,2,3]);
  expect(r.activeVetoStage?.afterAdditions).toBe(3);
  expect(await run(g,5,await run(g,2,undefined,atrLoader()),atrLoader())).toEqual(r);
+ expect(await run(g,6,r,atrLoader())).toEqual(await run(g,6,undefined,atrLoader()));
 });
 import {additionFirstDraft} from '@/lib/fish/newWithdrawalDraft';
 import {holdingVetoDraft} from '@/lib/fish/qualityFilters';

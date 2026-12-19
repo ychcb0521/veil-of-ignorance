@@ -886,7 +886,7 @@ async function evaluateQualitySampleCore(sample:QualitySample,group:QualityGroup
      }
    }
    if(group.advantage){const next=count+1;if(next<=qualityAdditionRoundLimit(group.addition!)&&!boundaries.includes(next)){boundaries.push(next);boundaries.sort((a,b)=>a-b);}}
-   const selected=stages.filter(s=>s.afterAdditions<=count).at(-1),selectedVeto=vetoStages.filter(s=>s.afterAdditions<=count).at(-1),nextCount=boundaries.find(n=>n>count),phase={...qualityStagePlan(group,selected),holdingVetoes:stagedHoldingVetoes(group,count)};
+   const selected=stages.filter(s=>s.afterAdditions<=count).at(-1),selectedVeto=additionFirst?vetoSwitches.find(s=>s.afterAdditions===count):vetoStages.filter(s=>s.afterAdditions<=count).at(-1),nextCount=boundaries.find(n=>n>count),phase={...qualityStagePlan(group,selected),holdingVetoes:stagedHoldingVetoes(group,count)};
    const prior=state?{...state,key:keyFor(phase)}:undefined;
    let replay=await evaluateQualityPhase(sample,phase,observeHours,now,load,signal,prior,{initialNotional,initialPayoffRiskPct,pauseAfterAdditionCount:nextCount,trackVetoPath,liveAt,continueAfterMirrorMarker,entryVersion});
    // A discarded seller's later data cannot invalidate an earlier successful switch.
