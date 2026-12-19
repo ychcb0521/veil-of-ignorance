@@ -1,3 +1,4 @@
+import { DBL5_CAPTURE_LINES, isDbl5CaptureLine } from './dbl5Capture';
 import { requiredCount } from './triggerCount';
 import { B8_ID, B8_FORMULA } from './b8Capture';
 import { TREND_D_EACH_BAR_ID, trendDThresholds } from './trendD';
@@ -129,6 +130,11 @@ export interface FishProgram {
   stateHoldAlternatives?: { threshold: number; hours: number; samples: number }[];
 }
 export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorithmSettings, usage:'primary'|'evidence'='primary'): FishProgram {
+  const event=DBL5_CAPTURE_LINES.find(line=>line.id===def.id);
+  if(event && (def.formula!==event.formula || intervalOf(def)!=='5m' || def.scale!==1 ||
+      settings.range || settings.direction!=='>' || settings.threshold!==0 ||
+      !['结果','SIGNAL'].includes(settings.statistic??'结果')))
+    throw Error('DBL-5 出现信号须使用原版 5 分钟确认事件');
   if (def.id === B8_ID && (intervalOf(def) !== '5m' || def.formula !== B8_FORMULA))
     throw new Error('B8 三路互补须使用原版 5 分钟公式');
   if (def.id === TREND_D_EACH_BAR_ID && (intervalOf(def) !== '5m' || !trendDThresholds(def)))
@@ -245,6 +251,8 @@ export interface FishSnapshot {
 }
 export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:FishValues,cutoffMs:number,plan:FishProgram,countFrom?:number): {outcome:'hit'|'below'|'blocked'|'unknown'|'readings';signal?:TradeSignal;snapshot?:FishSnapshot;boundaryMs?:number;blockedBy?:number[]} {
   const end=bars.length-1,first=plan.warm-1;
+  const lineEvent=isDbl5CaptureLine(plan.def.id);
+  if(lineEvent && !r.DBL5_details?.at(-1)?.data_valid)return {outcome:'readings'};
   if(end<first||r.condition.length!==bars.length||!Number.isFinite(r.condition[end]))return {outcome:'readings'};
   if(!r.main[end])return {outcome:'below'};
   if(!r.condition[end])return {outcome:'blocked',blockedBy:r.constraints.map(c=>c[end]===0?1:0)};
@@ -252,15 +260,15 @@ export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:
     if(countFrom===undefined || !Number.isFinite(countFrom))return {outcome:'readings'};
     let hits=0;
     for(let i=end;i>=first && bars[i].openTime+plan.step>=countFrom;i--){
-      if(i===first||!Number.isFinite(r.condition[i-1]))return {outcome:'readings'};
-      if(r.condition[i]&&!r.condition[i-1]&&++hits>=requiredCount(plan.settings))break;
+      if(!lineEvent&&(i===first||!Number.isFinite(r.condition[i-1])))return {outcome:'readings'};
+      if(r.condition[i]&&(lineEvent||!r.condition[i-1])&&++hits>=requiredCount(plan.settings))break;
     }
     if(hits<requiredCount(plan.settings))return {outcome:'below'};
   }
   let k=end;
   let unknown=false;
   // The frozen D v2 and B8 SIGNAL is a per-close event. A run's first crossing is immaterial here.
-  if ((plan.def.id !== TREND_D_EACH_BAR_ID && plan.def.id !== B8_ID) || plan.settings.statistic !== 'SIGNAL') {
+  if (!lineEvent && ((plan.def.id !== TREND_D_EACH_BAR_ID && plan.def.id !== B8_ID) || plan.settings.statistic !== 'SIGNAL')) {
     while(k>first){const previous=r.condition[k-1];if(!Number.isFinite(previous)){unknown=true;break;}if(!previous)break;k--;}
     unknown ||= k===first;
   }
@@ -272,7 +280,7 @@ export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:
   const trace={t0:bars[idx[0]].openTime+plan.step,dt:every*plan.step,values:idx.map(i=>round5(r.average[i]))};
   let runExtreme=r.average[end],crossings=0;
   for(let i=k;i<=end;i++)runExtreme=settings.direction==='<'?Math.max(runExtreme,r.average[i]):Math.min(runExtreme,r.average[i]);
-  for(let i=first+1;i<=end;i++)if(r.condition[i-1]===0&&r.condition[i]===1)crossings++;
+  for(let i=first+1;i<=end;i++)if((lineEvent||r.condition[i-1]===0)&&r.condition[i]===1)crossings++;
   const process={trace,runExtreme:round5(runExtreme),crossings,aboveBars:end-k+1};
   const prsEvidence=r.PRS6H_details?.find(row=>row.PRS6H_at===bars[end].openTime+plan.step);
   const dblEvidence=r.DBL5_details?.find(row=>row.at===bars[end].openTime+plan.step);

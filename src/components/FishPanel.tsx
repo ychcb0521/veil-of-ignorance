@@ -1,3 +1,4 @@
+import { isDbl5CaptureLine } from '@/lib/fish/dbl5Capture';
 import { loadRazorBook } from '@/lib/fish/captureRazors';
 import { FishRazorPlans, useRazorEditor, parseRazors, type RazorDraft, type LegacyRazorSource } from './FishRazorPlans';
 import { savedBlacklist } from './FishRazorRows';
@@ -429,7 +430,7 @@ export function FishPanel(p: FishPanelProps) {
     } finally { clearTimeout(saveTimer); setSavingParameters(false); }
   };
 
-  const suggestionCompiled=useMemo(()=>{try{const definition=captureCardDefinition(firstCard,listedDef);if(!definition)return null;return compileFishPreference(definition,pref,pref.threshold.trim()?Number(pref.threshold):0);}catch{return null;}},[firstCard,listedDef,pref,savedRazors,roles]);
+  const suggestionCompiled=useMemo(()=>{try{if(isDbl5CaptureLine(firstCard.featureId))return null;const definition=captureCardDefinition(firstCard,listedDef);if(!definition)return null;return compileFishPreference(definition,pref,pref.threshold.trim()?Number(pref.threshold):0);}catch{return null;}},[firstCard,listedDef,pref,savedRazors,roles]);
   const library=p.librarySignals??[],suggestionKey=suggestionCompiled?fishSuggestionKey(suggestionCompiled,library):'';
   useEffect(()=>{const cached=readFishSuggestion(suggestionKey);setSuggestion(previous=>previous?.key===suggestionKey?previous:cached?{...cached,cacheHit:true}:previous?.featureId===def?.id?previous:def?latestFishSuggestion(def.id):null);},[suggestionKey,def?.id,owner]);
   const plan=compiled.plan??suggestionCompiled;
@@ -442,7 +443,7 @@ export function FishPanel(p: FishPanelProps) {
   /** 这次打开算出但没进缓存的结果（有临时失败时不缓存），也照样显示。 */
   const memResults=useRef(new Map<string,FishSuggestion>());
   const extraSuggest=useMemo(()=>extraCards.map(c=>{
-    try{const d=captureCardDefinition(c,defs.find(d=>d.id===c.featureId));if(!d||!c.enabled)return null;const plan=compileFishPreference(d,c.pref,0);if(plan.unavailable)return null;const key=fishSuggestionKey(plan,library);return {id:c.id,plan,key,cached:readFishSuggestion(key)??memResults.current.get(key)??null,queued:!RECORDED_RANGES[c.featureId]&&!autoTried.current.has(key)};}catch{return null;}
+    try{const d=captureCardDefinition(c,defs.find(d=>d.id===c.featureId));if(!d||!c.enabled||isDbl5CaptureLine(c.featureId))return null;const plan=compileFishPreference(d,c.pref,0);if(plan.unavailable)return null;const key=fishSuggestionKey(plan,library);return {id:c.id,plan,key,cached:readFishSuggestion(key)??memResults.current.get(key)??null,queued:!RECORDED_RANGES[c.featureId]&&!autoTried.current.has(key)};}catch{return null;}
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }),[extraCards,defs,library,suggestionVersion]);
   const calculateSuggestion=async(mode:'auto'|'manual'='manual',target:{id:string;plan:FishProgram}|null=null)=>{

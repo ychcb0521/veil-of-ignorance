@@ -1,3 +1,4 @@
+import { isDbl5CaptureLine } from './dbl5Capture';
 import { requiredCount } from './triggerCount';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { compileFishProgram, evaluateFishProgram, shortFishHash, type FishProgram, type TrendEvidenceResult, type TrendEvidenceSettings } from './algorithm';
@@ -43,7 +44,10 @@ async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstruct
         !!(p.compiled.usesDbl5||p.compiled.usesSbs5m||p.compiled.usesPrs6h||p.compiled.usesAti6h)].join('|');
       if(!windows.has(key))windows.set(key,load(hit,cut-size*p.step,cut,p,signal));
       const bars=await windows.get(key)!;
-      const series=evaluateFishProgram(bars,p).average;
+      const readings=evaluateFishProgram(bars,p);
+      const event=isDbl5CaptureLine(p.def.id);
+      if(event&&!readings.DBL5_details?.at(-1)?.data_valid)throw Error('DBL-5 行情或价格精度不可验证');
+      const series=readings.average;
       const raw=series.at(-1);
       if(raw===undefined||!Number.isFinite(raw))throw Error('读数不足');
       item.value=raw*p.scale;
@@ -52,7 +56,7 @@ async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstruct
         let hits=0;
         for(let i=bars.length-1;i>0&&bars[i].openTime+p.step>=from;i--){
           if(!Number.isFinite(series[i-1]))throw Error('次数统计读数不足');
-          if(withinCaptureLimit(series[i],p.settings,p.scale)&&!withinCaptureLimit(series[i-1],p.settings,p.scale))hits++;
+          if(withinCaptureLimit(series[i],p.settings,p.scale)&&(event||!withinCaptureLimit(series[i-1],p.settings,p.scale)))hits++;
         }
         item.ok=hits>=requiredCount(p.settings);
       }

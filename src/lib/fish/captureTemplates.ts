@@ -1,3 +1,4 @@
+import { isDbl5CaptureLine } from './dbl5Capture';
 import {captureCounts} from './accountSettings';
 import { normalizeSniffRoles, type FishSniffRole } from './sniffRoles';
 import { LEGACY_CONTINUITY_GAP_HOURS, validateContinuityGapHours } from './captureContinuity';
@@ -49,10 +50,12 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if(settings.cards?.some(card=>isDbl5CaptureLine(card?.featureId)) ||
+    settings.roles?.some(role=>role?.evidence?.cards?.some(card=>isDbl5CaptureLine(card?.featureId))))return 17;
   if(settings.countFingerprint!==undefined||captureCounts(settings).length)return 16;
   if (hasCaptureEvidence(settings.roles)) return 15;
   if (settings.continuityGapHours !== undefined || settings.continuityFingerprint !== undefined) return 14;

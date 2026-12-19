@@ -1107,3 +1107,19 @@ it('趋势证据+ 门槛为空自动定位，减少到不足 N 不降低要求�
   await waitFor(()=>expect(start).toHaveBeenCalledTimes(2));
   for(const entry of start.mock.calls[1][0].algorithms)expect(entry.algorithm.trendEvidence).toBeUndefined();
 },30000);
+
+it('递进捕捞可直接选两种 DBL-5 出现事件，无需输入价格或切换周期',async()=>{
+  render(panel());
+  const select=screen.getByLabelText<HTMLSelectElement>('捕捞算法',{selector:'select'});
+  for(const label of ['DBL-5支撑线','DBL-5急拉线']){
+    const option=Array.from(select.options).find(o=>o.label===label)!;
+    expect(option).toBeEnabled();
+    fireEvent.change(select,{target:{value:option.value}});
+    expect(screen.getByText('5m 收盘 · 新线出现')).toBeVisible();
+    expect(screen.queryByLabelText('捕捞下限')).toBeNull();
+  }
+  startCapture();
+  await waitFor(()=>expect(start.mock.calls[0]?.[0].algorithms[0]).toMatchObject({
+    feature:{short:'DBL-5急拉线',interval:'5m'},algorithm:{direction:'>',threshold:0}
+  }));
+});

@@ -108,7 +108,7 @@ import { collectQualityRepair } from '@/lib/fish/qualityRepair';
 import { AUDITED_EXCHANGES, US_STOCK_EXCHANGES, EXCHANGE_PRIORITY, EXCHANGE_NAMES, fishBase, isFishStablecoin, selectFishMarkets, type FishExchange, type FishMarket } from '@/lib/fish/exchanges';
 
 function planQuery(plan:FishProgram) {
-  return {interval:intervalOf(plan.def),count:plan.N,...(plan.compiled.usesPrs6h||plan.compiled.usesAti6h?{marketEvidence:true}:{})};
+  return {interval:intervalOf(plan.def),count:plan.N,...(plan.compiled.usesDbl5||plan.compiled.usesPrs6h||plan.compiled.usesAti6h?{marketEvidence:true}:{})};
 }
 const unavailableAt = (plan:FishProgram,exchange:FishExchange,anchor:number,now:number) =>
   plan.unavailable??fishRetentionReason(exchange,Math.floor(anchor/plan.step)*plan.step,now,plan.N,plan.step,plan.usesTaker,intervalOf(plan.def));

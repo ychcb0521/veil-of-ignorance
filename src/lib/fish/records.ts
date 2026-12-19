@@ -1,3 +1,4 @@
+import { isDbl5CaptureLine } from './dbl5Capture';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { stockCode } from '@/lib/signalMarket';
 import { signalDedupKey } from '@/lib/signalLibrary';
@@ -144,6 +145,7 @@ export function fishSourceLabel(a: Partial<FishSnapshot> | undefined): string {
   const id = a.featureId ?? parts?.[0];
   const state = id === 'state' || (id == null && a.featureShort === 'S');
   const short = state ? 'S' : a.featureShort || a.featureName || id || '—';
+  if(id&&isDbl5CaptureLine(id))return short;
   const H = a.H ?? (parts && parts[2] !== '=' ? Number(parts[2]) : undefined);
   const metric = savedFishMetric(a);
   const average = metric ? /^avg_(.+?)(?:_(\d+))?$/.exec(metric) : null;
