@@ -38,7 +38,8 @@ import {readFishPreference,saveFishPreference,withFishDefaultThreshold,type Fish
 import { fishRuleText } from '@/lib/fishRule';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AUDITED_EXCHANGES, EXCHANGE_NAMES, type FishExchange } from '@/lib/fish/exchanges';
-import { Layers, Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
+import { Switch } from './ui/switch';
+import { Compass, ShieldCheck, X, Layers, Radar, ChevronDown, ChevronRight, CircleHelp, Clock3, ListChecks, Play, Plus, Settings, Square } from 'lucide-react';
 import { fishInfoTrigger, fishSectionHeading, fishSubHeading } from './FishSection';
 import { FishQualityInfo } from './FishQualityModule';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
@@ -141,6 +142,8 @@ const STATUS: Record<FishProgress['status'], string> = { running: '捕捞中', c
 
 export function FishPanel(p: FishPanelProps) {
   const [error,setError]=useState(''),defs=useFishFeatures();
+  const [captureMenu,setCaptureMenu]=useState(false);
+  const captureTrigger=useRef<HTMLButtonElement>(null);
   const [channel, setChannel] = useState<CaptureChannel>('compass');
   const otherSettings = useRef<HTMLDetailsElement>(null);
   const [open, setOpenState] = useState(readOpen);
@@ -645,12 +648,31 @@ export function FishPanel(p: FishPanelProps) {
             </div>
           </div>
           <div className="fish-actions">
-            <button type="button" aria-expanded={open.settings} aria-controls="fish-capture-settings"
-              onClick={() => { setOpen({ settings: !open.settings }); }}
-              className="fish-action inline-flex items-center transition-colors">
-              <Settings aria-hidden className="h-3.5 w-3.5"/>递进捕捞设置
-              <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${open.settings ? 'rotate-180' : ''}`}/>
-            </button>
+            <Popover open={captureMenu} onOpenChange={setCaptureMenu}>
+              <PopoverTrigger asChild>
+                <button ref={captureTrigger} type="button" className="fish-action inline-flex items-center transition-colors">
+                  <Settings aria-hidden className="h-3.5 w-3.5"/>递进捕捞设置
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" collisionPadding={12} aria-label="递进捕捞设置" className="w-56 rounded-xl p-1.5">
+                {userId && <div className="mb-1 border-b px-2.5 py-1.5">
+                  <label className="flex cursor-pointer items-center justify-between gap-3 text-sm font-medium">
+                    启用本机捕捞
+                    <Switch checked={captureDevice.enabled} onCheckedChange={captureDevice.setEnabled}
+                      disabled={savingParameters} aria-label="启用本机捕捞"/>
+                  </label>
+                </div>}
+                {captureChannels.map(({id,name})=>{
+                  const Icon=id==='compass'?Compass:ShieldCheck;
+                  return <button key={id} type="button" aria-controls="fish-capture-settings"
+                    className="flex min-h-8 w-full items-center gap-2 rounded px-2.5 py-1 text-left text-xs outline-none hover:bg-muted focus-visible:bg-muted"
+                    onClick={()=>{setChannel(id);setOpen({settings:true});setCaptureMenu(false);}}>
+                    <Icon aria-hidden className="size-3.5 text-muted-foreground"/>{name}
+                    <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
+                  </button>;
+                })}
+              </PopoverContent>
+            </Popover>
             {running
               ?<button type="button" disabled={!scanning&&!suggesting} className="fish-action inline-flex items-center transition-colors disabled:opacity-40" onClick={()=>suggesting?suggestionController.current?.abort():p.onCancel()}><Square aria-hidden className="h-2.5 w-2.5 fill-current"/>取消</button>
               :<button type="button" className="fish-action fish-start inline-flex items-center transition-colors disabled:opacity-40" disabled={!captureDevice.enabled||running||!!multiple.error&&!(p.onRecombine&&multiple.error==='请启用至少一个算法')} onClick={()=>void start()}><Play aria-hidden className="h-2.5 w-2.5 fill-current"/>开始捕捞</button>}
@@ -673,18 +695,17 @@ export function FishPanel(p: FishPanelProps) {
             </button>
           ))}
         </div>
-        {userId && <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm font-medium">
-          <input type="checkbox" className="peer sr-only" checked={captureDevice.enabled}
-            onChange={e => captureDevice.setEnabled(e.target.checked)}/>
-          <span aria-hidden className="relative h-5 w-9 shrink-0 rounded-full bg-muted-foreground/50 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:bg-primary peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2"/>
-          启用本机捕捞
-        </label>}
         <div className="fish-capture-settings__actions">
           {userId && open.settings && <FishCaptureTemplates key={userId} owner={userId} locked={running}
             snapshot={captureTemplate} apply={applyCaptureTemplate}/>}
           <button type="button" disabled={savingParameters} onClick={() => void saveParameters()}
             className="min-h-[30px] rounded-md bg-primary px-3 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
             {savingParameters ? '保存中…' : '保存捕捞设置'}
+          </button>
+          <button type="button" aria-label="收起递进捕捞设置" title="收起递进捕捞设置"
+            className="inline-flex w-7 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+            onClick={()=>{setOpen({settings:false});captureTrigger.current?.focus({preventScroll:true});}}>
+            <X aria-hidden className="size-3.5"/>
           </button>
         </div>
         <div className="fish-capture-settings__status">

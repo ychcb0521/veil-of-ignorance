@@ -66,28 +66,36 @@ async function openSettings(razor = true) {
   const capture = screen.getByRole('button', { name: '捕捞' });
   if (capture.getAttribute('aria-expanded') === 'false') fireEvent.click(capture);
   const toggle = screen.getByRole('button', { name: '递进捕捞设置' });
-  if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
   const settings = within(await screen.findByRole('region', { name: '递进捕捞设置' }));
   if (razor) fireEvent.click(settings.getByRole('button', { name: '奥卡姆剃刀' }));
   if (razor) fireEvent.click(screen.getByText('其他',{selector:'summary'}));
   return settings;
 }
 
-it('本机捕捞置于操作栏且不重复显示设置标题，默认开启，切换通道和重新进入都保留手动关闭', async () => {
+it('递进捕捞设置菜单单独控制本机捕捞，重开和切换通道保留状态', async () => {
   localStorage.setItem('sb-test-auth-token', JSON.stringify({user:{id:'capture-device'}}));
   const view = render(<FishPanel {...props}/>);
-  const settings = await openSettings(false);
-  const device = settings.getByRole('checkbox', {name:'启用本机捕捞'});
-  expect(settings.queryByText('递进捕捞设置')).not.toBeInTheDocument();
-  expect(device.closest('header')).toContainElement(settings.getByRole('button', {name:'保存捕捞设置'}));
-  expect(device).toBeChecked();
-  fireEvent.click(device);
-  fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
-  expect(device).not.toBeChecked();
+  const menu=()=>{
+    fireEvent.click(screen.getByRole('button',{name:'递进捕捞设置'}));
+    return within(screen.getByRole('dialog',{name:'递进捕捞设置'}));
+  };
+  const device=()=>menu().getByRole('switch',{name:'启用本机捕捞'});
+  const toggle=device();
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'奥卡姆剃刀'}));
+  const settings=within(screen.getByRole('region',{name:'递进捕捞设置'}));
+  expect(settings.queryByText('启用本机捕捞')).toBeNull();
+  expect(settings.getByRole('button',{name:'奥卡姆剃刀'})).toHaveAttribute('aria-pressed','true');
+  expect(screen.getByRole('button',{name:'开始捕捞'})).toBeDisabled();
+  fireEvent.click(settings.getByRole('button',{name:'收起递进捕捞设置'}));
+  expect(screen.queryByRole('region',{name:'递进捕捞设置'})).toBeNull();
   view.unmount();
   render(<FishPanel {...props}/>);
-  expect((await openSettings(false)).getByRole('checkbox', {name:'启用本机捕捞'})).not.toBeChecked();
+  expect(device()).not.toBeChecked();
   expect(localStorage.getItem('veil.device-role.v1:capture-device:trade')).toBeNull();
 });
 

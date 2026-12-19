@@ -43,6 +43,7 @@ it('复原的评估与噪音标签只接收 Time Machine 旁的信号库，匹�
   expect(mocks.reconstruct).not.toHaveBeenCalled();
   const fish = within(screen.getByTestId('fish-panel'));
   fireEvent.click(fish.getByRole('button', { name: '递进捕捞设置' }));
+  fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
   expect(fish.queryByRole('button', { name: '复原' })).toBeNull();
   expect(fish.queryByTestId('fish-reconstruction-results')).toBeNull();
 
