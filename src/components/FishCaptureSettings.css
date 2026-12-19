@@ -60,7 +60,12 @@
 .fish-capture-settings [data-testid=fish-algorithm-section] > :not([hidden]) ~ :not([hidden]) { margin-top: 3px; }
 @container fish (max-width: 660px) {
   .fish-capture-settings__header { padding: 4px 6px; gap: 5px; }
-  .fish-capture-settings__header .fish-channel-tabs { flex-basis: 100%; flex-wrap: wrap; row-gap: 2px; }
+  .fish-condition-settings .fish-settings-body .fish-capture-settings__header .fish-channel-tabs {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    padding-right: 0;
+    gap: 2px clamp(6px, 3cqi, 16px);
+  }
   .fish-capture-settings__body { padding-inline: 6px; }
 }
 

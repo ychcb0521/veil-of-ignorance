@@ -173,20 +173,23 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     const toggle=screen.getByRole('button',{name:/^渔/});fireEvent.click(toggle);
     fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
-    fireEvent.click(screen.getByText('其他', {selector:'summary'}));
+    fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'0.123'}});
+    fireEvent.click(screen.getByRole('button',{name:'其他'}));
     expect(screen.getByRole('radio',{name:'自动'})).toHaveAttribute('aria-checked','true');
     expect(screen.getByLabelText('自动捕捞间隔')).toHaveValue(60);
-    fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'0.123'}});
     fireEvent.change(screen.getByLabelText('自动捕捞间隔'),{target:{value:'0.5'}});
     fireEvent.blur(screen.getByLabelText('自动捕捞间隔'));
     expect(screen.getByLabelText('扫描覆盖时间（分钟）')).toHaveValue(0.5);
-    fireEvent.click(toggle);fireEvent.click(toggle);
+    closeCaptureDialog();fireEvent.click(toggle);fireEvent.click(toggle);
+    openCaptureDialog('其他');
     expect(screen.getByLabelText('自动捕捞间隔')).toHaveValue(0.5);
     fireEvent.click(screen.getByRole('radio',{name:'手动'}));
-    fireEvent.click(toggle);fireEvent.click(toggle);
+    closeCaptureDialog();fireEvent.click(toggle);fireEvent.click(toggle);
+    openCaptureDialog('其他');
     expect(screen.getByRole('radio',{name:'手动'})).toHaveAttribute('aria-checked','true');
     fireEvent.click(screen.getByRole('radio',{name:'自动'}));
     expect(screen.getByLabelText('自动捕捞间隔')).toHaveValue(0.5);
+    fireEvent.click(screen.getByRole('button',{name:'趋势指南针'}));
     expect(screen.getByLabelText('捕捞阈值')).toHaveValue(.123);
   },90000);
   it('插针过滤详情打开历史盘面，不把被过滤标的加入鱼或信号库', async () => {
@@ -266,12 +269,14 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     render(control());
     const toggle = screen.getByRole('button',{name:/^渔/});
     fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button',{name:'设置捕捞时间'}));
     fireEvent.change(screen.getByLabelText('捕捞时间（UTC+8）'), { target: { value: '2026-10-18 12:34:56' } });
     openCaptureDialog();
     fireEvent.change(screen.getByLabelText('捕捞阈值'), { target: { value: '0.2' } });
     closeCaptureDialog();
     fireEvent.click(toggle); fireEvent.click(toggle);
     expect(screen.getByLabelText('捕捞时间（UTC+8）')).toHaveValue('');
+    fireEvent.click(screen.getByRole('button',{name:'设置捕捞时间'}));
     fireEvent.change(screen.getByLabelText('捕捞时间（UTC+8）'), { target: { value: '2026-10-18 12:34:56' } });
     openCaptureDialog();
     expect(screen.getByLabelText('捕捞阈值')).toHaveValue(0.2);
@@ -377,7 +382,7 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
     for(const name of ['捕捞范围','查单个币','邮件提醒','复原'])expect(screen.queryByRole('button',{name})).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
-    fireEvent.click(screen.getByText('其他', {selector:'summary'}));
+    fireEvent.click(screen.getByRole('button',{name:'其他'}));
     expect(screen.getByRole('checkbox',{name:'币安'})).toBeChecked();
     for(const name of ['OKX','Bitget','Gate']){expect(screen.getByRole('checkbox',{name})).not.toBeChecked();fireEvent.click(screen.getByRole('checkbox',{name}));}
     for(const name of ['Bybit','KuCoin 合约','MEXC 合约'])expect(screen.queryByRole('checkbox',{name})).not.toBeInTheDocument();
@@ -424,18 +429,18 @@ describe('TimeControl 渔入口与独立信号列表', { timeout: 30000 }, () =>
 it('默认只币安、不选美股；其他交易所与美股仅明确勾选后传入扫描',async()=>{
  render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
- fireEvent.click(screen.getByText('其他', {selector:'summary'}));
+ fireEvent.click(screen.getByRole('button',{name:'其他'}));
  expect(screen.getByRole('checkbox',{name:'币安'})).toBeChecked();
  for(const name of ['OKX','Bitget','Gate','美股'])expect(screen.getByRole('checkbox',{name})).not.toBeChecked();
  startCapture();await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(1));
  expect(mocks.scan.mock.calls[0][0]).toMatchObject({exchanges:['binance'],includeUsStocks:false});
  await waitFor(()=>expect(within(screen.getByTestId('fish-catching')).getByText(/捕捞完成/)).toBeInTheDocument());
- openCaptureDialog();fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+ openCaptureDialog('其他');
  fireEvent.click(screen.getByRole('checkbox',{name:'Bitget'}));fireEvent.click(screen.getByRole('checkbox',{name:'美股'}));expect(mocks.scan).toHaveBeenCalledTimes(1);
  startCapture();await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(2));
  expect(mocks.scan.mock.calls[1][0]).toMatchObject({exchanges:['binance','bitget'],includeUsStocks:true});
  await waitFor(()=>expect(within(screen.getByTestId('fish-catching')).getByText(/捕捞完成/)).toBeInTheDocument());
- openCaptureDialog();fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+ openCaptureDialog('其他');
  fireEvent.click(screen.getByRole('checkbox',{name:'币安'}));fireEvent.click(screen.getByRole('checkbox',{name:'美股'}));
  startCapture();await waitFor(()=>expect(mocks.scan).toHaveBeenCalledTimes(3));
  expect(mocks.scan.mock.calls[2][0]).toMatchObject({exchanges:['bitget'],includeUsStocks:false});
@@ -445,12 +450,11 @@ it('自动模式下打开时间框是「现在」（不恢复以前输过的）�
  sessionStorage.setItem('veil.fish.time','2025-04-23 01:26:00');
  saveFishAuto({mode:'auto',hours:1,lastRunAt:Date.now()});
  render(control());fireEvent.click(screen.getByRole('button',{name:/^渔/}));
- fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
-  fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
- fireEvent.click(screen.getByText('其他', {selector:'summary'}));
+ fireEvent.click(screen.getByRole('button',{name:'设置捕捞时间'}));
  const time=()=>screen.getByLabelText('捕捞时间（UTC+8）') as HTMLInputElement;
  expect(time().value).toBe('');expect(time()).toHaveAttribute('autocomplete','off');
  fireEvent.change(time(),{target:{value:'2026-10-18 12:34:56'}});expect(time().value).toBe('2026-10-18 12:34:56');
+ openCaptureDialog('其他');
  fireEvent.click(screen.getByRole('radio',{name:'手动'}));expect(time().value).toBe('2026-10-18 12:34:56');
  fireEvent.click(screen.getByRole('radio',{name:'自动'}));await waitFor(()=>expect(time().value).toBe(''));
 });
@@ -460,7 +464,7 @@ it('即使上次手动模式也恢复自动和现在',()=>{
  expect((screen.getByLabelText('捕捞时间（UTC+8）') as HTMLInputElement).value).toBe('');
  fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
- fireEvent.click(screen.getByText('其他', {selector:'summary'}));
+ fireEvent.click(screen.getByRole('button',{name:'其他'}));
  expect(screen.getByRole('radio',{name:'自动'})).toHaveAttribute('aria-checked','true');
 });
 

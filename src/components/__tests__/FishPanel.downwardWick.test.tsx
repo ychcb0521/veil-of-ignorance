@@ -72,14 +72,14 @@ async function openSettings(razor = true) {
   fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name:'趋势指南针'}));
   const settings = within(await screen.findByRole('region', { name: '递进捕捞设置' }));
   if (razor) fireEvent.click(settings.getByRole('button', { name: '奥卡姆剃刀' }));
-  if (razor) fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  if (razor) fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
   return settings;
 }
 
 it('三个入口共用消化吸收的设置卡片，底部可独立另存模板和保存设置',async()=>{
  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'capture-card'}}));
  render(<FishPanel {...props}/>);
- for(const name of ['趋势指南针','趋势证据+','奥卡姆剃刀']){
+ for(const name of ['趋势指南针','趋势证据+','奥卡姆剃刀','其他']){
    fireEvent.click(screen.getByRole('button',{name:'递进捕捞条件设置'}));
    fireEvent.click(within(screen.getByRole('dialog',{name:'递进捕捞设置'})).getByRole('button',{name}));
    const dialog=screen.getByRole('dialog',{name:'递进捕捞 · '+name});
@@ -118,14 +118,14 @@ it('递进捕捞设置菜单单独控制本机捕捞，重开和切换通道保�
   expect(localStorage.getItem('veil.device-role.v1:capture-device:trade')).toBeNull();
 });
 
-it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他独立折叠', async () => {
+it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他作为第四个入口', async () => {
   render(<FishPanel {...props}/>);
   const settings = await openSettings(false);
   const compass = settings.getByRole('button', {name:'趋势指南针', pressed:true});
   const razor = settings.getByRole('button', {name:'奥卡姆剃刀', pressed:false});
   const algorithms = settings.getByTestId('fish-algorithms');
   const filters = ['算法条件', '币种黑名单', '成交额门槛', '向下插针', '首仓过滤', '分路剃刀'].map(title => settings.getByText(title, {selector:'summary'}));
-  const other = settings.getByText('其他', {selector:'summary'});
+  const other = settings.getByText('全局过滤', {selector:'summary'});
   expect(compass).toHaveAttribute('title', '领航员');
   expect(razor).toHaveAttribute('title', '安检员');
   expect(algorithms).toBeVisible();
@@ -133,7 +133,7 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   expect(other.closest('details')).not.toHaveAttribute('open');
   expect(settings.getByText('来源市场')).not.toBeVisible();
   fireEvent.click(razor);
-  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
   expect(algorithms).not.toBeVisible();
   const group = settings.getByRole('region', {name:'指标排除'});
   expect(group.querySelectorAll(':scope > details')).toHaveLength(1);
@@ -143,9 +143,11 @@ it('捕捞设置默认显示趋势指南针，通道切换保留草稿，其他�
   }
   fireEvent.click(filters[3]);
   fireEvent.change(settings.getByLabelText('回看时长'), {target:{value:'17'}});
+  expect(settings.getByText('来源市场')).not.toBeVisible();
+  fireEvent.click(settings.getByRole('button',{name:'其他'}));
   expect(settings.getByText('来源市场')).toBeVisible();
   fireEvent.click(compass);
-  expect(settings.getByText('来源市场')).toBeVisible();
+  expect(settings.getByText('来源市场')).not.toBeVisible();
   expect(settings.getByLabelText('回看时长')).not.toBeVisible();
   expect(readFishDownwardWick().hours).toBe(48);
   fireEvent.click(razor);
@@ -167,7 +169,7 @@ it('奥卡姆剃刀直接展示三项买前检查，方案 A 保存和重载后�
   const settings = await openSettings(false);
   expect(settings.queryByRole('table', {name:'买前检查'})).toBeNull();
   fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
   const razor = within(settings.getByRole('region', {name:'全局过滤设置'}));
   const table = razor.getByRole('table', {name:'买前检查'});
   const rows = within(table).getAllByRole('row');
@@ -189,7 +191,7 @@ it('奥卡姆剃刀直接展示三项买前检查，方案 A 保存和重载后�
   fireEvent.click(settings.getByRole('button', {name:'趋势指南针'}));
   expect(table).not.toBeVisible();
   fireEvent.click(settings.getByRole('button', {name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
   const save = settings.getByRole('button', {name:'保存设置'});
   fireEvent.click(save);
   await waitFor(() => expect(save).toBeEnabled());

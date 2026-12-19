@@ -78,7 +78,12 @@ it('keeps scheduled real-time capture eligible while historical replay is runnin
 it.each(['playing','stopped'] as const)('never gives an explicit historical capture live eligibility when replay is %s',async status => {
   mount(status);
   fireEvent.click(screen.getByRole('button',{name:/^渔/}));
+  const clock=screen.getByRole('button',{name:'设置捕捞时间'});
+  fireEvent.click(clock);
   fireEvent.change(screen.getByLabelText('捕捞时间（UTC+8）'),{target:{value:'2026-10-18 12:34:56'}});
+  fireEvent.click(clock);
+  expect(clock).toHaveTextContent('2026-10-18 12:34:56');
+  expect(screen.getByLabelText('捕捞时间（UTC+8）')).not.toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
   await waitFor(() => expect(mocks.enqueue).toHaveBeenCalledWith(expect.objectContaining({symbol:'JTOUSDT'}),undefined));
   expect(mocks.scan).toHaveBeenCalledWith(expect.objectContaining({anchorMs:Date.UTC(2026,9,18,4,34,56)}));

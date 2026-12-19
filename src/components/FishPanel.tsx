@@ -125,6 +125,7 @@ const captureChannels = [
   { id: 'compass', name: '趋势指南针', owner: '领航员' },
   { id: 'evidence', name: '趋势证据+', owner: '领航员' },
   { id: 'razor', name: '奥卡姆剃刀', owner: '安检员' },
+  { id: 'other', name: '其他', owner: '来源市场、模式与频率、邮件提醒' },
 ] as const;
 type CaptureChannel = typeof captureChannels[number]['id'];
 type FishOpen = { progressive: boolean; settings: boolean; catching: boolean; cabin: boolean; algorithms: boolean };
@@ -150,7 +151,8 @@ export function FishPanel(p: FishPanelProps) {
   const [captureMenu,setCaptureMenu]=useState(false);
   const captureTrigger=useRef<HTMLButtonElement>(null);
   const [channel, setChannel] = useState<CaptureChannel>('compass');
-  const otherSettings = useRef<HTMLDetailsElement>(null);
+  const [showTime, setShowTime] = useState(false);
+  const timeId = useId();
   const [open, setOpenState] = useState(readOpen);
   const setOpen = (patch: Partial<FishOpen>) => setOpenState(o => {
     const next = { ...o, ...patch };
@@ -371,7 +373,7 @@ export function FishPanel(p: FishPanelProps) {
         throw new Error(checked.error);
       }
       if (!p.selection.exchanges.length) {
-        if (otherSettings.current) otherSettings.current.open = true;
+        setChannel('other');
         throw new Error('请至少选择一家交易所');
       }
       checkingFilters = true;
@@ -636,22 +638,17 @@ export function FishPanel(p: FishPanelProps) {
         {captureDevice.enabled && p.auto?.mode === 'auto' && <span className="fish-next" data-testid="fish-auto-next" title={p.auto.lastRunAt?`上次自动 / 手动捕捞：${formatUTC8(p.auto.lastRunAt).slice(0,16)}`:undefined}>{!p.auto.online?'等待联网':!scanning&&p.auto.cooldownUntil&&p.auto.cooldownUntil>Date.now()?`币安限频 · ${formatUTC8(p.auto.cooldownUntil).slice(11,19)} 后补扫`:p.auto.waiting?(p.auto.waitReason || '排队中'):p.auto.nextAt!==null&&p.auto.nextAt>Date.now()?`下次 ${formatUTC8(p.auto.nextAt).slice(5,19)}`:'即将开始'}</span>}
         <div id="fish-progressive-actions" className="fish-controls" hidden={!open.progressive}>
           <div className="fish-period">
-            <label className="fish-time flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-muted/50 px-2 transition-colors focus-within:border-ring/60 focus-within:bg-background hover:bg-muted" title={p.auto?.mode==='auto'?'自动捕捞始终按当前时间；这里的时间只用于手动点「开始捕捞」':'格式 YYYY-MM-DD HH:mm:ss（UTC+8）；留空 = 币安服务器当前时间'}>
-              <Clock3 aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground/60"/>
+            <button type="button" aria-label="设置捕捞时间" aria-expanded={showTime} aria-controls={timeId}
+              title={showTime?'收起捕捞时间':'设置捕捞时间（UTC+8）'}
+              className="inline-flex min-h-7 max-w-full items-center gap-1.5 rounded-md px-2 text-muted-foreground hover:bg-muted aria-expanded:bg-muted aria-expanded:text-primary"
+              onClick={()=>setShowTime(value=>!value)}>
+              <Clock3 aria-hidden className="size-3.5 shrink-0"/>
+              {!showTime && p.inputs.time.trim() && <span className="truncate font-mono text-[11px] text-primary">{p.inputs.time.trim()}</span>}
+            </button>
+            <label id={timeId} hidden={!showTime} className="fish-time flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-muted/50 px-2 transition-colors focus-within:border-ring/60 focus-within:bg-background hover:bg-muted" title={p.auto?.mode==='auto'?'自动捕捞始终按当前时间；这里的时间只用于手动点「开始捕捞」':'格式 YYYY-MM-DD HH:mm:ss（UTC+8）；留空 = 币安服务器当前时间'}>
               <input aria-label="捕捞时间（UTC+8）" autoComplete="off" spellCheck={false} placeholder="现在" className="w-[9.5rem] min-w-0 bg-transparent pt-0.5 font-mono tabular-nums text-foreground outline-none placeholder:text-muted-foreground/50 disabled:opacity-60" value={p.inputs.time} disabled={running} onChange={e=>{setError('');p.onInputsChange({...p.inputs,time:e.target.value});}}/>
               <span className="shrink-0 text-[9px] text-muted-foreground/60">UTC+8</span>
             </label>
-            <div className="fish-lookback inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-muted/50 px-2 text-muted-foreground" title="只收录起点在所选时长内、截止时仍满足条件的信号。自动捕捞默认随频率；手动修改后按回车或离开输入框保存。">最近
-              <input aria-label={units === 60 ? '扫描覆盖时间（分钟）' : '扫描覆盖时间（小时）'} type="number" min="0" max={8784 * units} step="any"
-                value={lookbackDraft?.value ?? String(lookbackHours * units)}
-                onChange={event => setLookbackDraft({ value: event.target.value, units })}
-                onBlur={applyLookback} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
-                className="h-6 w-12 rounded bg-transparent px-1 text-center font-mono tabular-nums text-foreground outline-none focus:bg-background disabled:opacity-40"/>
-              <select aria-label="扫描覆盖时间单位" className="rounded bg-transparent text-muted-foreground hover:text-foreground" value={units}
-                onChange={event => setPreferredUnits(Number(event.target.value))}>
-                <option value={60}>分钟</option><option value={1}>小时</option>
-              </select>
-            </div>
           </div>
           <div className="fish-actions">
             <Popover open={captureMenu} onOpenChange={setCaptureMenu}>
@@ -669,7 +666,7 @@ export function FishPanel(p: FishPanelProps) {
                   </label>
                 </div>}
                 {captureChannels.map(({id,name})=>{
-                  const Icon=id==='compass'?Compass:id==='evidence'?ListChecks:ShieldCheck;
+                  const Icon=id==='compass'?Compass:id==='evidence'?ListChecks:id==='razor'?ShieldCheck:Settings2;
                   return <button key={id} type="button" aria-controls="fish-capture-settings"
                     className="flex min-h-8 w-full items-center gap-2 rounded px-2.5 py-1 text-left text-xs outline-none hover:bg-muted focus-visible:bg-muted"
                     onClick={()=>{setChannel(id);setOpen({settings:true});setCaptureMenu(false);}}>
@@ -694,7 +691,7 @@ export function FishPanel(p: FishPanelProps) {
         captureTrigger.current?.focus({preventScroll:true});
       }}>
         <FishConditionSettings dialog imageExport title={`递进捕捞 · ${captureChannels.find(item=>item.id===channel)?.name}`}
-          description="三个页面共用一套捕捞设置。另存为模板会创建副本，不影响当前设置。">
+          description="四个页面共用一套捕捞设置。另存为模板会创建副本，不影响当前设置。">
     <section id="fish-capture-settings" aria-label="递进捕捞设置" className="fish-capture-settings">
       <fieldset disabled={savingParameters} className="min-w-0">
       <FishCaptureTemplates key={owner} owner={userId} locked={running} snapshot={captureTemplate} apply={applyCaptureTemplate}
@@ -795,10 +792,10 @@ export function FishPanel(p: FishPanelProps) {
         className="fish-capture-settings__surface fish-razor">
         <FishRazorPlans roles={roles} key={draftScope} cards={currentCards} editor={razorEditor} legacy={exclusionState.pending?undefined:legacyRazors}/>
       </section>
-      <details ref={otherSettings} className="fish-capture-settings__surface group/other">
+      <details hidden={channel !== 'razor'} className="fish-capture-settings__surface group/other">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium [&::-webkit-details-marker]:hidden">
           <ChevronRight aria-hidden className="h-3 w-3 text-muted-foreground group-open/other:rotate-90"/>
-          其他
+          全局过滤
         </summary>
         <section className="fish-razor" hidden={channel !== 'razor'} aria-label="全局过滤设置">
           <h3>买前检查</h3>
@@ -819,8 +816,10 @@ export function FishPanel(p: FishPanelProps) {
           <FishCaptureExclusions key={draftScope} state={exclusionState} draft={draftExclusions} locked={savingParameters}
             onDraft={exclusions => editFields({exclusions, fromPreset:!!exclusionState.defaults})}/>
         </section>
-        <div className="mt-3 space-y-3">
-          <div className={`grid gap-3 ${auto ? 'sm:grid-cols-2' : ''}`}>
+      </details>
+      <section id="fish-capture-other" hidden={channel !== 'other'} aria-label="其他" className="fish-capture-settings__surface">
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <fieldset className="min-w-0 rounded-md border border-border/60 px-3 pb-3">
               <legend className="px-1 font-medium">来源市场</legend>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
@@ -838,9 +837,10 @@ export function FishPanel(p: FishPanelProps) {
                 </label>
               </div>
             </fieldset>
-            {auto && <fieldset className="min-w-0 rounded-md border border-border/60 px-3 pb-3">
+            <fieldset className="min-w-0 rounded-md border border-border/60 px-3 pb-3">
               <legend className="px-1 font-medium">模式与频率</legend>
               <div className="flex flex-wrap items-center gap-2">
+                {auto && <>
                 <div role="radiogroup" aria-label="捕捞模式" className="inline-flex h-7 shrink-0 items-center rounded-md bg-muted/70 p-0.5">
                   {(['manual', 'auto'] as const).map(mode => <button key={mode} type="button" role="radio" aria-checked={auto.mode === mode}
                     onClick={() => saveSchedule(mode, auto.hours)}
@@ -860,19 +860,33 @@ export function FishPanel(p: FishPanelProps) {
                         catch (cause) { setError(cause instanceof Error ? cause.message : '扫描间隔无效'); }
                       }}/>分钟</label>
                 </span>}
+                </>}
+                <div className="fish-lookback inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-muted/50 px-2 text-muted-foreground" title="只收录起点在所选时长内、截止时仍满足条件的信号。自动捕捞默认随频率；手动修改后按回车或离开输入框保存。">最近
+                  <input aria-label={units === 60 ? '扫描覆盖时间（分钟）' : '扫描覆盖时间（小时）'} type="number" min="0" max={8784 * units} step="any"
+                    value={lookbackDraft?.value ?? String(lookbackHours * units)}
+                    onChange={event => setLookbackDraft({ value: event.target.value, units })}
+                    onBlur={applyLookback} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+                    className="h-6 w-12 rounded bg-transparent px-1 text-center font-mono tabular-nums text-foreground outline-none focus:bg-background disabled:opacity-40"/>
+                  <select aria-label="扫描覆盖时间单位" className="rounded bg-transparent text-muted-foreground hover:text-foreground" value={units}
+                    onChange={event => setPreferredUnits(Number(event.target.value))}>
+                    <option value={60}>分钟</option><option value={1}>小时</option>
+                  </select>
+                </div>
+                {auto && <>
                 {auto.mode === 'auto' && auto.hours <= 5/60 && <span className="text-[10.5px] text-muted-foreground">按已收盘 K 线捕捞，忙时顺延</span>}
                 {lookback.followsInterval
                   ? <span className="text-[10.5px] text-muted-foreground">自动捕捞覆盖时间随频率</span>
                   : <button type="button" onClick={() => void updateLookback(FISH_DEFAULT_LOOKBACK_HOURS, true)}
                       className="rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40">覆盖时间跟随频率</button>}
+                </>}
               </div>
-            </fieldset>}
+            </fieldset>
           </div>
           {p.notify && <FishCaptureSettingsSection title="邮件提醒">
             <div className="pt-2"><FishNotifySettings notify={p.notify} algorithms={emailAlgorithms}/></div>
           </FishCaptureSettingsSection>}
         </div>
-      </details>
+      </section>
       </div>
       </FishCaptureTemplates>
       </fieldset>

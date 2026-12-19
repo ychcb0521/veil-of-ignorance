@@ -90,15 +90,16 @@
     :is(button[aria-label$="说明"],button[aria-label^="关于"]):not([aria-expanded="true"]) { opacity: 0; }
 }
 .fish-controls { margin-left: auto; }
-.fish-period { gap: 6px; }
-.fish-workspace :is(.fish-time, .fish-lookback) {
+.fish-period { gap: 4px; max-width: 100%; }
+.fish-time[hidden] { display: none; }
+.fish-workspace .fish-time {
   height: var(--stage-height, 26px);
   font-size: 11px;
   border: 1px solid transparent;
   border-radius: 5px;
   color: hsl(var(--muted-foreground));
 }
-.fish-workspace :is(.fish-time, .fish-lookback):focus-within { border-color: hsl(var(--ring)); }
+.fish-workspace .fish-time:focus-within { border-color: hsl(var(--ring)); }
 .fish-time input::placeholder { color: hsl(var(--muted-foreground)); }
 .fish-time input { width: 9rem; color: hsl(var(--foreground)); font-size: 11px; }
 .fish-time span { font-size: 10px; color: hsl(var(--muted-foreground) / .78); }
@@ -240,22 +241,23 @@
 .fish-workspace .fish-research .fish-module-heading button { font-size: 12px; }
 .fish-workspace .fish-research .fish-module-tools button { min-height: 28px; }
 @container fish (max-width: 960px) {
-  .fish-controls { flex: 1 1 100%; justify-content: space-between; }
+  .fish-controls { flex: 1 1 100%; justify-content: flex-end; }
 }
 @container fish (max-width: 690px) {
   .fish-next { margin-left: auto; }
   .fish-workspace .fish-secondary { --pad: 4px; }
   .fish-stages { padding-inline: 4px; }
   .fish-stages__parts { --pad: 8px; --stage-space: 8px; --stage-height: 34px; margin-left: 3px; padding-left: 5px; }
-  .fish-stage .fish-actions, .fish-period { width: 100%; }
+  .fish-stage .fish-actions { width: 100%; }
+  .fish-period:has(.fish-time[hidden]) { margin-left: auto; }
+  .fish-period:has(.fish-time:not([hidden])) { width: 100%; }
   .fish-workspace .fish-time { flex: 1 1 160px; }
   .fish-time input { width: 100%; }
   .fish-lookback input { width: 4.25rem; padding: 0; }
   .fish-lookback input::-webkit-inner-spin-button { appearance: none; }
-  .fish-workspace .fish-lookback { flex: 1 1 auto; justify-content: space-between; }
   .fish-period { gap: 8px; }
   .fish-workspace .fish-action { min-height: 34px; padding-inline: 9px; }
-  .fish-workspace :is(.fish-time, .fish-lookback) { height: 34px; }
+  .fish-workspace .fish-time { height: 34px; }
 
   .fish-run-summary { flex-basis: 100%; }
   .fish-run-status { gap: 5px; }

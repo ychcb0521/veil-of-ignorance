@@ -26,7 +26,7 @@ const features=()=>[1,2,3,4,5,6].flatMap(i=>{const el=screen.queryByLabelText(i=
 beforeEach(()=>{localStorage.clear();sessionStorage.setItem('veil.fish.open', JSON.stringify({ settings: true }));start.mockClear();defs.list=fishFeatureDefinitions([CBI2_DEF,CBI_DEF,CBA_DEF,DRIFT_SPEED_Z_DEF,CDA_DEF,BSS_DEF,STATE_DEF]);});
 async function editCaptureExclusion() {
   fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
   fireEvent.click(screen.getByText('算法条件', {selector:'summary'}));
   const add = await screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   const adx = Array.from(add.options).find(option => option.value.startsWith('adx-v1:'))!;
@@ -354,7 +354,7 @@ it('邮件来源展示实际捕捞序列与已保存的额外来源，打开或�
  const source={key:JSON.stringify(['drift-speed-z','avg_a_2']),label:'DSP·a·avg₂'};
  const notify={config:{enabled:false,emails:[],serviceId:'',templateId:'',publicKey:'',sourceAlgorithms:[source],sourceCombination:'or' as const},status:null,sending:false,update:vi.fn(),send:vi.fn(),test:vi.fn()};
  render(panel({notify}));
- fireEvent.click(screen.getByText('其他', {selector:'summary'}));
+ fireEvent.click(screen.getByRole('button',{name:'其他'}));
  fireEvent.click(screen.getByText('邮件提醒', { selector: 'summary' }));
  fireEvent.click(screen.getByText(/来源算法 ·/));
  expect(screen.getByRole('checkbox',{name:'邮件来源：DSP·a·avg₂'})).toBeChecked();
@@ -407,7 +407,7 @@ it('keeps edited exclusion values available to retry when the account has not ac
   try {
     const first = render(panel());
     fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
     fireEvent.click(screen.getByText('算法条件', {selector:'summary'}));
     const add = await screen.findByLabelText('添加算法否决');
     for (const [i, [choice, direction, threshold]] of [
@@ -430,7 +430,7 @@ it('keeps edited exclusion values available to retry when the account has not ac
     localStorage.setItem(getUserPrefix()+'fish-capture-exclusions.v1','[]');
     render(panel());
     fireEvent.click(screen.getByRole('button', {name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
     const exclusions = screen.getByText('算法条件', {selector:'summary'});
     expect(exclusions).toHaveTextContent('已选 3 项 · 未保存');
     fireEvent.click(exclusions);
@@ -478,7 +478,7 @@ it('奥卡姆剃刀支持上下插针比，明确填写阈值后保存并恢复�
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
     fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
     return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   };
@@ -519,7 +519,7 @@ it('奥卡姆剃刀上下插针差值允许先输入负号，切换比值带入�
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
     fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
     return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   };
@@ -553,7 +553,7 @@ it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数�
   const view=render(panel());
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
     fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
     return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
   };
@@ -589,7 +589,7 @@ it('奥卡姆剃刀可分别编辑完整窗口的上针、下针及合计次数�
 
 async function showCaptureExclusions() {
   fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
-  fireEvent.click(screen.getByText('其他',{selector:'summary'}));
+  fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
   fireEvent.click(screen.getByText('算法条件',{selector:'summary'}));
   return screen.findByLabelText<HTMLSelectElement>('添加算法否决');
 }
@@ -742,7 +742,7 @@ it('分路方案同一列表加入短窗、成交额和指标区间，保存后�
   const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
   const open=async()=>{
     fireEvent.click(screen.getByRole('button',{name:'奥卡姆剃刀'}));
-    expect(screen.getByText('其他',{selector:'summary'}).closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByText('全局过滤',{selector:'summary'}).closest('details')).not.toHaveAttribute('open');
     fireEvent.click(screen.getByText('分路剃刀',{selector:'summary'}));
     return screen.findByText('＋ 新建方案');
   };
@@ -1003,7 +1003,7 @@ it('趋势证据+ 按角色独立组合，保存恢复不动主算法，捕捞�
   const opened=render(panel());
   const channels=()=>within(screen.getByRole('group',{name:'递进捕捞设置通道'}));
   const tab=(name:string)=>fireEvent.click(channels().getByRole('button',{name}));
-  expect(channels().getAllByRole('button').map(b=>b.textContent)).toEqual(['趋势指南针','趋势证据+','奥卡姆剃刀']);
+  expect(channels().getAllByRole('button').map(b=>b.textContent)).toEqual(['趋势指南针','趋势证据+','奥卡姆剃刀','其他']);
   fireEvent.click(screen.getByRole('button',{name:'+ 嗅探角色'}));
   fireEvent.click(screen.getByRole('button',{name:'为嗅探 2 号增加算法'}));
   const original=features();

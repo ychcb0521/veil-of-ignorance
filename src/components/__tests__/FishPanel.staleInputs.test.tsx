@@ -20,6 +20,7 @@ beforeEach(()=>{localStorage.clear();sessionStorage.clear();suggest.mockClear();
 it('后台建议算完自动填阈值，不会把之后才填的捕捞时间冲回空',async()=>{
  render(<Harness/>);
  await waitFor(()=>expect(suggest).toHaveBeenCalled(),{timeout:3000});
+ fireEvent.click(screen.getByRole('button',{name:'设置捕捞时间'}));
  fireEvent.change(screen.getByLabelText('捕捞时间（UTC+8）'),{target:{value:'2026-04-09 23:03:00'}});
  const plan=suggest.mock.calls[0][0].plan;
  await act(async()=>{resolve({key:'k',algorithmKey:plan.algorithmKey,definitionKey:'',fingerprint:'',featureId:'cbi2',statistic:'结果',scale:1,unit:'',createdAt:0,seed:1,samples:stats(0.01,0.04),random:stats(0,0.02)});});

@@ -38,4 +38,4 @@ describe('渔的通用算法设置',()=>{
  });
 });
 
-it('美股范围默认不勾选，用户可开启并传入冻结的本轮设置',()=>{render(<Harness/>);expect(screen.getByRole('checkbox',{name:'美股'})).not.toBeChecked();fireEvent.click(screen.getByRole('checkbox',{name:'美股'}));startCapture();expect(start).toHaveBeenCalledWith(expect.objectContaining({includeUsStocks:true}));});
+it('美股范围默认不勾选，用户可开启并传入冻结的本轮设置',()=>{render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'其他'}));expect(screen.getByRole('checkbox',{name:'美股'})).not.toBeChecked();fireEvent.click(screen.getByRole('checkbox',{name:'美股'}));startCapture();expect(start).toHaveBeenCalledWith(expect.objectContaining({includeUsStocks:true}));});
