@@ -74,33 +74,49 @@ export function nextCaptureSeen(seen: CaptureSeen | undefined, legacy: readonly 
 }
 
 /**
- * capture-continuity-192h-v1：同一标的两次命中之间间断不超过 192 小时（含整 192 小时），都算同一段连续捕捞，只记首次。
+ * capture-continuity-192h-v1：同一标的两次命中之间间断不超过设定时长（旧轮次 192 小时，含端点），都算同一段连续捕捞，只记首次。
  * 【用户要求】2026-12-17「断档不超过 96 小时都算连续（链式，每次命中重新计时，信号时间记首次命中）」；2026-12-18「96小时改成192小时」。
  * 96h 版未上线，直接定为 192h-v1，不保留 96h-v1。
  * 实时与批量共用 captureGapContinues 判定，计时都按扫描轮次时间（实时＝本轮开始时间，历史与批量＝锚点时间）。
  * 12h-v1 的实现与存档键原样保留：1194 及更早的页面、和 1194 开始的批量轮次仍按 12 小时。
  */
 export const CAPTURE_CONTINUITY_192H_VERSION = 'capture-continuity-192h-v1';
-export const CAPTURE_CONTINUITY_192H_GAP_MS = 192 * 60 * 60_000;
+/** 新入口显式传入 12 小时，未带间隔的 192h-v1 旧轮次和旧调用仍按 192 小时。 */
+export const DEFAULT_CONTINUITY_GAP_HOURS = 12;
+export const LEGACY_CONTINUITY_GAP_HOURS = 192;
+export const MAX_CONTINUITY_GAP_HOURS = 8784;
+export const CAPTURE_CONTINUITY_192H_GAP_MS = LEGACY_CONTINUITY_GAP_HOURS * 3_600_000;
+export function validateContinuityGapHours(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > MAX_CONTINUITY_GAP_HOURS)
+    throw new Error(`连续间隔请输入 0 至 ${MAX_CONTINUITY_GAP_HOURS} 之间的小时数`);
+  return value;
+}
 export type CaptureContinuityVersion = typeof CAPTURE_CONTINUITY_VERSION | typeof CAPTURE_CONTINUITY_192H_VERSION;
 export const CURRENT_CAPTURE_CONTINUITY: CaptureContinuityVersion = CAPTURE_CONTINUITY_192H_VERSION;
-export const captureContinuityGapMs = (version: CaptureContinuityVersion) =>
-  version === CAPTURE_CONTINUITY_192H_VERSION ? CAPTURE_CONTINUITY_192H_GAP_MS : CAPTURE_CONTINUITY_GAP_MS;
+export const captureContinuityGapMs = (version: CaptureContinuityVersion, gapHours?: number) =>
+  version === CAPTURE_CONTINUITY_192H_VERSION
+    ? validateContinuityGapHours(gapHours ?? LEGACY_CONTINUITY_GAP_HOURS) * 3_600_000
+    : CAPTURE_CONTINUITY_GAP_MS;
 /** 唯一的间断判定：距上次命中的轮次时间不超过间断上限（含端点）即仍连续。 */
 export const captureGapContinues = (last: number, at: number, gapMs: number) => Math.abs(at - last) <= gapMs;
-/** 按版本的「本轮仍算连续的标的」：与 continuousCaptureTargets 同一规则，只换间断上限。 */
-export function continuousTargetsFor(version: CaptureContinuityVersion, seen: CaptureSeen | undefined, legacy: readonly string[] | undefined, at: number): string[] {
-  const gap = captureContinuityGapMs(version), keys = new Set<string>();
+// 自定义间隔下，只有尚无时间记录时才从旧名单迁移。否则旧名单会让过期或已被持仓打断的命中复活。
+function legacyTargets(version: CaptureContinuityVersion, seen: CaptureSeen | undefined, legacy: readonly string[] | undefined, gapHours?: number) {
+  const custom = version === CAPTURE_CONTINUITY_192H_VERSION && (gapHours ?? LEGACY_CONTINUITY_GAP_HOURS) !== LEGACY_CONTINUITY_GAP_HOURS;
+  return custom && seen !== undefined ? [] : legacy ?? [];
+}
+export function continuousTargetsFor(version: CaptureContinuityVersion, seen: CaptureSeen | undefined, legacy: readonly string[] | undefined, at: number,
+  gapHours?: number): string[] {
+  const gap = captureContinuityGapMs(version, gapHours), keys = new Set<string>();
   for (const [key, last] of Object.entries(seen ?? {})) if (captureGapContinues(last, at, gap)) keys.add(key);
-  for (const key of legacy ?? []) keys.add(key);
+  for (const key of legacyTargets(version, seen, legacy, gapHours)) keys.add(key);
   return [...keys];
 }
 /** 按版本推进记录：命中的记为本轮时间；未命中（含缺数据、取消）保留原时间，超过上限的移除；确认持仓的打断。 */
 export function nextSeenFor(version: CaptureContinuityVersion, seen: CaptureSeen | undefined, legacy: readonly string[] | undefined, hits: Iterable<string>, at: number,
-  held: Iterable<string> = []): CaptureSeen {
-  const gap = captureContinuityGapMs(version), next: CaptureSeen = {};
+  held: Iterable<string> = [], gapHours?: number): CaptureSeen {
+  const gap = captureContinuityGapMs(version, gapHours), next: CaptureSeen = {};
   for (const [key, last] of Object.entries(seen ?? {})) if (captureGapContinues(last, at, gap)) next[key] = last;
-  for (const key of legacy ?? []) next[key] ??= at;
+  for (const key of legacyTargets(version, seen, legacy, gapHours)) next[key] ??= at;
   for (const key of hits) next[key] = at;
   for (const key of held) delete next[key];
   return next;
@@ -117,28 +133,55 @@ export function mergeCaptureSeen(a: CaptureSeen | undefined, b: CaptureSeen | un
  * 192h 实时记录：seen＝最近命中，breaks＝确认持仓打断的时刻。合并取两边较晚值，
  * 只有晚于打断时刻的命中才算数，这样另一台设备的旧记录不会把已打断的链复活。
  */
-export type CaptureChainStore = { version: typeof CAPTURE_CONTINUITY_192H_VERSION; seen: CaptureSeen; breaks: CaptureSeen };
+type LastSignals = Record<string, { roundAt: number; timeMs: number }>;
+export type CaptureChainStore = {
+  version: typeof CAPTURE_CONTINUITY_192H_VERSION;
+  seen: CaptureSeen;
+  breaks: CaptureSeen;
+  /** 分开保留本轮时间和原信号时间，防止短间隔反复派发同根；旧页面可忽略。 */
+  lastSignals?: LastSignals;
+};
+function latestSignals(breaks: CaptureSeen, ...sources: (LastSignals | undefined)[]): Pick<CaptureChainStore, 'lastSignals'> {
+  const lastSignals: LastSignals = {};
+  for (const source of sources) {
+    for (const [key, row] of Object.entries(source ?? {})) {
+      if (!Number.isFinite(row?.roundAt) || !Number.isFinite(row?.timeMs) || breaks[key] >= row.roundAt) continue;
+      if (!lastSignals[key] || row.roundAt > lastSignals[key].roundAt) lastSignals[key] = row;
+    }
+  }
+  return Object.keys(lastSignals).length ? { lastSignals } : {};
+}
 export function normalizeCaptureChainStore(value: unknown): CaptureChainStore | undefined {
   const v = value as Partial<CaptureChainStore> | null;
   if (!v || typeof v !== 'object' || v.version !== CAPTURE_CONTINUITY_192H_VERSION) return undefined;
-  return { version: CAPTURE_CONTINUITY_192H_VERSION, seen: normalizeCaptureSeen(v.seen) ?? {}, breaks: normalizeCaptureSeen(v.breaks) ?? {} };
+  const breaks = normalizeCaptureSeen(v.breaks) ?? {};
+  return { version: CAPTURE_CONTINUITY_192H_VERSION, seen: normalizeCaptureSeen(v.seen) ?? {}, breaks, ...latestSignals(breaks, v.lastSignals) };
 }
 /** 生效的最近命中：被同一标的更晚的打断覆盖的不算。 */
 export const activeCaptureSeen = (store: CaptureChainStore | undefined): CaptureSeen | undefined => store &&
   Object.fromEntries(Object.entries(store.seen).filter(([key, at]) => !(store.breaks[key] >= at)));
 export function nextCaptureChainStore(store: CaptureChainStore | undefined, legacy: readonly string[] | undefined, hits: Iterable<string>, at: number,
-  held: Iterable<string> = []): CaptureChainStore {
-  const heldKeys = [...held], gap = CAPTURE_CONTINUITY_192H_GAP_MS;
-  const seen = nextSeenFor(CAPTURE_CONTINUITY_192H_VERSION, activeCaptureSeen(store), legacy, hits, at, heldKeys);
+  held: Iterable<string> = [], gapHours?: number, signalTimes: CaptureSeen = {}): CaptureChainStore {
+  const heldKeys = [...held], hitKeys = [...hits];
+  // v3 与旧版共用。按本轮间隔判断是否连续，原时间及持仓打断至少保留 192 小时，切回旧版仍可接续。
+  const active = activeCaptureSeen(store);
+  const prior = legacyTargets(CAPTURE_CONTINUITY_192H_VERSION, active, legacy, gapHours);
+  const retentionHours = Math.max(LEGACY_CONTINUITY_GAP_HOURS, validateContinuityGapHours(gapHours ?? LEGACY_CONTINUITY_GAP_HOURS));
+  const retention = retentionHours * 3_600_000;
+  const seen = nextSeenFor(CAPTURE_CONTINUITY_192H_VERSION, active, prior, hitKeys, at, heldKeys, retentionHours);
   const breaks: CaptureSeen = {};
-  for (const [key, b] of Object.entries(store?.breaks ?? {})) if (captureGapContinues(b, at, gap)) breaks[key] = b;
+  for (const [key, b] of Object.entries(store?.breaks ?? {})) if (captureGapContinues(b, at, retention)) breaks[key] = b;
   for (const key of heldKeys) breaks[key] = Math.max(breaks[key] ?? -Infinity, at);
-  return { version: CAPTURE_CONTINUITY_192H_VERSION, seen, breaks };
+  const lastSignals: LastSignals = {};
+  for (const [key, row] of Object.entries(store?.lastSignals ?? {})) if (captureGapContinues(row.roundAt, at, retention)) lastSignals[key] = row;
+  for (const key of hitKeys) if (Number.isFinite(signalTimes[key])) lastSignals[key] = { roundAt: at, timeMs: signalTimes[key] };
+  return { version: CAPTURE_CONTINUITY_192H_VERSION, seen, breaks, ...latestSignals(breaks, lastSignals) };
 }
 export function mergeCaptureChainStores(local: unknown, remote: unknown): unknown {
   const a = normalizeCaptureChainStore(local), b = normalizeCaptureChainStore(remote);
   if (!a || !b) return a ?? b ?? local ?? remote;
-  return { version: CAPTURE_CONTINUITY_192H_VERSION, seen: mergeCaptureSeen(a.seen, b.seen)!, breaks: mergeCaptureSeen(a.breaks, b.breaks)! };
+  const breaks = mergeCaptureSeen(a.breaks, b.breaks)!;
+  return { version: CAPTURE_CONTINUITY_192H_VERSION, seen: mergeCaptureSeen(a.seen, b.seen)!, breaks, ...latestSignals(breaks, a.lastSignals, b.lastSignals) };
 }
 /** 192h 实时记录的逻辑键（不含账号前缀）；实时记录跟账号同步，历史回放只留本机。 */
 export const CAPTURE_CHAIN_LIVE_LOGICAL_KEY = 'fish-consecutive.v3.live';

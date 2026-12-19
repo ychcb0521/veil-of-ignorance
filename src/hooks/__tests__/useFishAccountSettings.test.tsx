@@ -31,7 +31,7 @@ import { readFishLookback, resolveFishCaptureLookback } from '@/lib/fish/lookbac
 import { resetFishAuto } from '@/lib/fish/autoScan';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick } from '@/lib/fish/downwardWick';
 import { ensureCaptureExclusionsReady } from '../useFishAccountSettings';
-import { FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
+import { FISH_ACCOUNT_CONTINUITY_KEY, FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
 import { FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_MONITOR_V2_KEY, readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V9_KEY, FISH_INSTANT_POSITION_V8_KEY, FISH_INSTANT_POSITION_V7_KEY, FISH_INSTANT_POSITION_V6_KEY, INSTANT_SETTLED_MIRROR_V5, INSTANT_REPORT_FLAT_V4, INSTANT_POSITIVE_NET_V3, INSTANT_MIRROR_WIN_V2, readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { useInstantPositionSettings } from '../useInstantPositionSettings';
@@ -46,6 +46,56 @@ const login=(id:string)=>localStorage.setItem('sb-test-auth-token',JSON.stringif
 const value:FishAccountSettings={version:1,cards:[{id:'first',featureId:'cbi2',enabled:true,pref:{statistic:'avg_CBI2_2',direction:'<',threshold:'0.987',constraints:[]}}],combination:'or',lookbackHours:24,downwardWick:{enabled:false,hours:12,atrMultiple:2},selection:{exchanges:['binance'],includeDuplicates:true},auto:{mode:'manual',hours:8}};
 beforeEach(()=>{localStorage.clear();__resetSimStateSyncForTests();cloud.rows.clear();cloud.reads.length=0;cloud.fail=false;cloud.writes=0;login('A');});
 afterEach(()=>__resetSimStateSyncForTests());
+it('keeps continuity hours in v9 across lookback changes, v8 writes, device restores and account changes', async () => {
+  const owner = 'continuity-owner';
+  login(owner);
+  const v8 = 'fish-account-settings.v8', v9 = 'fish-account-settings.v9';
+  await persistFishAccountPreference(owner, v8, value);
+  expect(readFishAccountSettings()).toEqual(value);
+  const view = renderHook(() => useFishAccountSettings());
+  const profile = { ...value, continuityGapHours: 0.5 };
+  await act(async () => view.result.current.save(profile));
+  expect(cloud.rows.get(owner+v9)?.value).toEqual(profile);
+  expect(cloud.rows.get(owner+v8)?.value).toEqual(value);
+  await act(async () => { await view.result.current.saveLookback(36); });
+  await act(async () => persistFishAccountPreference(owner, v8, { ...value, lookbackHours: 48 }));
+  expect(view.result.current.settings).toMatchObject({ lookbackHours: 36, continuityGapHours: 0.5 });
+  view.unmount();
+
+  localStorage.clear(); __resetSimStateSyncForTests(); login(owner);
+  await loadFishAccountPreferences(owner);
+  expect(readFishAccountSettings()).toMatchObject({ lookbackHours: 36, continuityGapHours: 0.5 });
+  const restored = renderHook(() => useFishAccountSettings());
+  cloud.rows.set(owner+v9, { key: v9, value: { ...value, continuityGapHours: 0 }, updated_at: '2000-01-01T00:00:00Z' });
+  await act(async () => { await hydrateSimState(owner,[v9]); });
+  expect(restored.result.current.settings?.continuityGapHours).toBe(0);
+  const key = getUserPrefix(owner) + v9;
+  localStorage.setItem(key, JSON.stringify(profile));
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key })); });
+  expect(restored.result.current.settings?.continuityGapHours).toBe(0.5);
+  // An older unacknowledged tab submission may be retried by the updated page.
+  await act(async () => restored.result.current.save(value));
+  expect(cloud.rows.get(owner+v9)?.value).toEqual(profile);
+  // Applying an old template explicitly restores the historical 192h default.
+  const reset = { ...value, continuityGapHours: 192 };
+  await act(async () => restored.result.current.save(reset));
+  expect(cloud.rows.get(owner+v9)?.value).toEqual(reset);
+  expect(restored.result.current.settings).toEqual(reset);
+  const saveA = restored.result.current.save;
+  login('B'); restored.rerender();
+  expect(restored.result.current.settings).toBeNull();
+  await expect(saveA(profile)).rejects.toThrow('账号已切换');
+  expect(cloud.rows.has('B'+v9)).toBe(false);
+  restored.unmount();
+});
+it.each([-1, 8785, Infinity, null, '12'])('rejects invalid continuity hours %s before saving or restoring a profile', async gap => {
+  const profile = { ...value, continuityGapHours: gap };
+  await expect(persistFishAccountPreference('A', FISH_ACCOUNT_SETTINGS_KEY, profile)).rejects.toThrow();
+  expect(cloud.writes).toBe(0);
+  expect(readFishAccountSettings()).toBeNull();
+  localStorage.setItem(getUserPrefix('A')+FISH_ACCOUNT_CONTINUITY_KEY, JSON.stringify(profile));
+  expect(readFishAccountSettings()).toBeNull();
+});
 it('confirms the default buy-after selection through the non-null account column and restores it on another device', async () => {
   const key = FISH_INSTANT_MONITOR_KEY;
   await persistFishAccountPreference('A', key, null);
@@ -112,10 +162,10 @@ it('preserves the adaptive position upsert through the production retry gateway'
   expect(request).toMatchObject({ method:'POST', body, cache:'no-store' });
   expect(new Headers(request?.headers).has(gateway.INSTANT_CAMPAIGN_HEADER)).toBe(false);
 });
-it.each([FISH_CAPTURE_EXCLUSIONS_KEY,FISH_ACCOUNT_SETTINGS_KEY,FISH_INSTANT_POSITION_V2_KEY,FISH_INSTANT_POSITION_V3_KEY,FISH_INSTANT_POSITION_V4_KEY,FISH_INSTANT_POSITION_V5_KEY,FISH_INSTANT_POSITION_V6_KEY])('confirms %s in the write response and retries an unconfirmed save', async key => {
+it.each([FISH_CAPTURE_EXCLUSIONS_KEY,FISH_ACCOUNT_SETTINGS_KEY,FISH_ACCOUNT_CONTINUITY_KEY,FISH_INSTANT_POSITION_V2_KEY,FISH_INSTANT_POSITION_V3_KEY,FISH_INSTANT_POSITION_V4_KEY,FISH_INSTANT_POSITION_V5_KEY,FISH_INSTANT_POSITION_V6_KEY])('confirms %s in the write response and retries an unconfirmed save', async key => {
   const {label,metric,snapshot} = makeQualityBuyFilter('adx-v1:ADX','<',25,true,[ADX_DEF]);
   const rules = [{kind:'indicator',enabled:true,indicator:{version:INDICATOR_ENTRY_VETO_VERSION,label,metric,snapshot,direction:'<=',threshold:25}}];
-  const submitted = key === FISH_ACCOUNT_SETTINGS_KEY ? value : key === FISH_INSTANT_POSITION_V6_KEY ? {...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_SETTLED_MIRROR_V5}} : key === FISH_INSTANT_POSITION_V5_KEY ? {...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_REPORT_FLAT_V4}} : key === FISH_INSTANT_POSITION_V4_KEY ? {...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_POSITIVE_NET_V3}} : key === FISH_INSTANT_POSITION_V3_KEY ? {...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_MIRROR_WIN_V2}} : key === FISH_INSTANT_POSITION_V2_KEY
+  const submitted = key === FISH_ACCOUNT_CONTINUITY_KEY ? { ...value, continuityGapHours: 8784 } : key === FISH_ACCOUNT_SETTINGS_KEY ? value : key === FISH_INSTANT_POSITION_V6_KEY ? {...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_SETTLED_MIRROR_V5}} : key === FISH_INSTANT_POSITION_V5_KEY ? {...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_REPORT_FLAT_V4}} : key === FISH_INSTANT_POSITION_V4_KEY ? {...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_POSITIVE_NET_V3}} : key === FISH_INSTANT_POSITION_V3_KEY ? {...DEFAULT_INSTANT_POSITION,adaptiveMargin:{...DEFAULT_ADAPTIVE_MARGIN,version:INSTANT_MIRROR_WIN_V2}} : key === FISH_INSTANT_POSITION_V2_KEY
     ? { ...DEFAULT_INSTANT_POSITION, adaptiveMargin: DEFAULT_ADAPTIVE_MARGIN } : rules;
   const origin = vi.spyOn(gateway,'productionAuthOrigin').mockReturnValue('https://veil-of-ignorance-ten.vercel.app');
   cloud.setHeader.mockClear();
@@ -132,8 +182,9 @@ it.each([FISH_CAPTURE_EXCLUSIONS_KEY,FISH_ACCOUNT_SETTINGS_KEY,FISH_INSTANT_POSI
     localStorage.clear();
     __resetSimStateSyncForTests();
     login('A');
-    if (key === FISH_ACCOUNT_SETTINGS_KEY) {
+    if (key === FISH_ACCOUNT_SETTINGS_KEY || key === FISH_ACCOUNT_CONTINUITY_KEY) {
       await hydrateSimState('A',[key]);
+      expect(readFishAccountSettings()).toEqual(submitted);
       expect(readFishCards()).toEqual(value.cards);
     } else if (key === FISH_INSTANT_POSITION_V2_KEY || key === FISH_INSTANT_POSITION_V3_KEY || key === FISH_INSTANT_POSITION_V4_KEY || key === FISH_INSTANT_POSITION_V5_KEY || key === FISH_INSTANT_POSITION_V6_KEY) {
       await hydrateSimState('A',[key]);

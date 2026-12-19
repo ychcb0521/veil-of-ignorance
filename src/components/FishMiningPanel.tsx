@@ -1,5 +1,6 @@
 import { CaptureFlowFields } from './CaptureFlowFields';
 import { FishThresholdFields } from './FishThresholdFields';
+import { CAPTURE_CONTINUITY_192H_VERSION, CAPTURE_CONTINUITY_GAP_MS, LEGACY_CONTINUITY_GAP_HOURS } from '@/lib/fish/captureContinuity';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
 import { captureLimit, captureLimitText } from '@/lib/fish/thresholdRange';
 import { FishMetricTimeFields } from './FishMetricTimeFields';
@@ -239,6 +240,9 @@ export function FishMiningPanel({ mining, sellFixed, campaignHref, onJump, canJu
   const caughtUp = !reached && !rangeComplete && s.cursorMs > now, share = Math.min(1, s.mined / s.target);
   const retryText=s.errorKind==='configuration'?'配置需修正后重新检查':s.retryAt?`${Math.max(0,Math.ceil((s.retryAt-clock)/1000))} 秒后原地重试（${short(s.retryAt)}）`:'2 分钟后原地重试';
   const hasStarted = !!(s.stopped || s.round || s.mined || s.anchorsDone || s.rules.length || s.lastError);
+  const roundGapHours = s.continuity === CAPTURE_CONTINUITY_192H_VERSION
+    ? s.continuityGapHours ?? LEGACY_CONTINUITY_GAP_HOURS
+    : CAPTURE_CONTINUITY_GAP_MS / 3_600_000;
   const activeAnchor = running && s.enabled && !rangeComplete && !reached && anchorMs === s.cursorMs ? anchorMs : null;
   const status = activeAnchor != null ? `正在挖 ${formatUTC8(activeAnchor)} 这一档${progress?.total ? `（${progress.done} / ${progress.total} 个标的）` : ''}`
     : s.stopped ? '本轮已手动停止。已完成的档位和捕捞记录已保留。'
@@ -259,7 +263,7 @@ export function FishMiningPanel({ mining, sellFixed, campaignHref, onJump, canJu
           <div className="space-y-2.5">
             <div className="space-y-1"><p className="font-medium">当前进度</p><p className="font-mono tabular-nums text-muted-foreground">已捕捞 {s.mined} / {s.target} 条 · 已扫 {s.anchorsDone} 档{s.lastAnchorMs != null ? ` · 扫到 ${short(s.lastAnchorMs)}` : ''}</p><p className={hasError ? 'text-destructive' : 'text-muted-foreground'}>{status}</p>{hasError&&s.retryCount?<p className="text-destructive">连续失败 {s.retryCount} 次{s.lastErrorAt?` · ${short(s.lastErrorAt)}`:''}</p>:null}{s.ruleRepairs?.length?<p className="text-muted-foreground" data-testid="mining-rule-repair">{s.ruleRepairs.at(-1)}</p>:null}</div>
             <div className="space-y-1 border-t border-border/50 pt-2.5"><p className="font-medium">当前批量捕捞算法 · {s.scan?.combination==='and'?'交集（全部满足）':'并集（任一满足即命中）'}</p><p className="text-muted-foreground">{rules.filter(rule=>rule.enabled!==false).map(ruleText).join(' · ')}</p><p className="text-muted-foreground">从 {short(s.startMs)} {s.endMs!=null?`至 ${short(s.endMs)}`:'起'}，每 {s.stepMs / 3_600_000} 小时一档。</p></div>
-            <div className="space-y-1.5 border-t border-border/50 pt-2.5 text-muted-foreground">{!sellFixed && <p className="text-amber-700 dark:text-amber-400">还没固定卖出方案：命中的信号会入舱并加入列表，在「持仓监测 → 条件设置」中固定一套方案后，才会按它比较各探测算法。</p>}<p>命中的信号直接进「鱼舱」（不算新鱼、不发邮件），同时加入鱼质量并自动勾选；点「开始过滤」或「开始监测」后，各自独立运行。</p><p>同一标的两次命中间断不超过 12 小时都算同一段，只记首档，以该档的历史时间模拟买入。并集换路仍算连续，漏一档后再命中重新记录。普通捕捞运行时，批量捕捞会等到空闲再继续。</p><p>暂停后可继续同一轮。点右侧 ▾ 里的「停止本轮」可结束扫描和自动重试，已完成的档位保留。</p><p>开始按钮右侧的 ▾ 中可选「重新开始」，设置起止时间后开始新一轮。捕捞库按 CDA、BSS、CBI-2 等算法家族分目录，目录使用组合表的形式。</p><a href={campaignHref} className="inline-flex items-center gap-0.5 text-primary hover:underline">在交易战役查看<ArrowUpRight aria-hidden className="h-3 w-3"/></a></div>
+            <div className="space-y-1.5 border-t border-border/50 pt-2.5 text-muted-foreground">{!sellFixed && <p className="text-amber-700 dark:text-amber-400">还没固定卖出方案：命中的信号会入舱并加入列表，在「持仓监测 → 条件设置」中固定一套方案后，才会按它比较各探测算法。</p>}<p>命中的信号直接进「鱼舱」（不算新鱼、不发邮件），同时加入鱼质量并自动勾选；点「开始过滤」或「开始监测」后，各自独立运行。</p><p>新一轮采用开始时已保存的捕捞连续间隔，暂停续跑沿用本轮设置。{(hasStarted || s.enabled) && <>本轮间隔为 {roundGapHours} 小时。</>}同一标的相邻命中档的时间差不超过该间隔就算连续，只记首档。并集换路仍算连续。普通捕捞运行时，批量捕捞会等到空闲再继续。</p><p>暂停后可继续同一轮。点右侧 ▾ 里的「停止本轮」可结束扫描和自动重试，已完成的档位保留。</p><p>开始按钮右侧的 ▾ 中可选「重新开始」，设置起止时间后开始新一轮。捕捞库按 CDA、BSS、CBI-2 等算法家族分目录，目录使用组合表的形式。</p><a href={campaignHref} className="inline-flex items-center gap-0.5 text-primary hover:underline">在交易战役查看<ArrowUpRight aria-hidden className="h-3 w-3"/></a></div>
           </div>
         </FishQualityInfo>
       </>} progress={!s.stopped && <div className="absolute inset-x-0 bottom-0 h-px overflow-hidden bg-border/60" role="progressbar" aria-label="批量捕捞进度" aria-valuemin={0} aria-valuemax={s.target} aria-valuenow={Math.min(s.mined, s.target)} aria-valuetext={`已捕捞 ${s.mined} 条，目标 ${s.target} 条`}><div className="h-full rounded-r-full bg-primary/70 transition-[width] duration-500" style={{ width: `${share * 100}%` }}/></div>}>
@@ -298,6 +302,7 @@ export function FishMiningPanel({ mining, sellFixed, campaignHref, onJump, canJu
               <dl className="grid gap-x-5 gap-y-1 sm:grid-cols-2 [&>div]:flex [&>div]:items-baseline [&>div]:gap-2 [&_dt]:shrink-0 [&_dt]:text-muted-foreground">
                 <div><dt>扫描起点</dt><dd><MiningTime ms={s.startMs}/></dd></div>
                 <div><dt>扫描结束</dt><dd>{s.endMs != null ? <MiningTime ms={s.endMs}/> : '持续扫描'}</dd></div>
+                <div><dt>连续间隔</dt><dd>{roundGapHours} 小时</dd></div>
                 <div><dt>已扫至</dt><dd>{s.lastAnchorMs != null ? <MiningTime ms={s.lastAnchorMs}/> : '尚未完成首档'}</dd></div>
                 {activeAnchor != null
                   ? <div><dt>正在扫</dt><dd><MiningTime ms={activeAnchor}/></dd></div>

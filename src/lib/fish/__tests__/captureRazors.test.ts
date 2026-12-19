@@ -35,6 +35,23 @@ it('版本 9 保留绑定和方案快照，重排、改门槛不串路，改绑�
   expect(boundRazor(razors,defs[0].id,metrics[1])?.id).toBe('B');
   expect(boundRazor(razors,'bss',metrics[1])).toBeUndefined();
 });
+it('同币连续间隔单独冻结，保留旧角色指纹，拒绝损坏或缺失的间隔',()=>{
+ const legacy=freezeFishCaptureTemplate({cards:[{id:'a',role:'one',enabled:true,featureId:defs[0].id,
+    pref:{statistic:metrics[0],threshold:'30',constraints:[],direction:'>'}}],
+    roles:[{id:'one',name:'1',combination:'or'}],combination:'or',selection:{exchanges:['binance'],includeDuplicates:false},
+    wick:{enabled:false,hours:12,atrMultiple:5},turnover:{enabled:false,floors:[{hours:1,min:600000},{hours:12,min:4000000},{hours:24,min:7000000}]},
+    lookback:{hours:120/3600,followsInterval:false}},defs);
+ const updated=freezeFishCaptureTemplate({...legacy,continuityGapHours:168},defs);
+ expect(captureTemplateVersion(updated)).toBe(14);
+ expect(captureTemplateVersion(legacy)).toBe(11);
+ expect(updated.roleFingerprint).toBe(legacy.roleFingerprint);
+ validateFishCaptureTemplate(JSON.parse(JSON.stringify(updated)));
+ expect(buildFishScanSettings({...updated,defs,time:''}).settings?.continuityGapHours).toBe(168);
+ for(const continuityGapHours of [undefined,-1,169,Infinity]) {
+   expect(()=>validateFishCaptureTemplate({...updated,continuityGapHours})).toThrow(/连续/);
+ }
+ expect(()=>validateFishCaptureTemplate({...updated,continuityFingerprint:undefined})).toThrow(/连续/);
+});
 it('拒绝悬空绑定、损坏规则和重名方案',()=>{
   expect(()=>makeRazors(plans,{[key]:'C'})).toThrow();
   expect(()=>makeRazors([...plans,{...plans[0],id:'X'}],{})).toThrow();

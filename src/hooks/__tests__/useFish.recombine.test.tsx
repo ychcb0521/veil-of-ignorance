@@ -407,3 +407,65 @@ it('指定顺序在已扫结果上调换两步会重新判定，不能沿用未�
  expect(fresh()).toEqual(['AAAUSDT']);
  expect(candleRequests).toBe(count);
 });
+
+it.each([true,false])('调整连续间隔从下一轮生效，零间隔跨空轮及重开不重复派发同根，实时 %s',async live=>{
+  const {captureChainStorageKey,saveCaptureChainStore,captureStorageKey,saveTargets,CAPTURE_CONTINUITY_192H_VERSION}=await import('@/lib/fish/captureContinuity');
+  const key='binance|crypto|AAAUSDT', at=(live?Date.now():cut)-13*3_600_000;
+  const onNewFish=vi.fn();
+  let hook=renderHook(()=>useFish(undefined,{onNewFish}));
+  const seed=()=>{
+    saveTargets(captureStorageKey(undefined,!live),[key]);
+    saveCaptureChainStore(captureChainStorageKey(undefined,!live),{version:CAPTURE_CONTINUITY_192H_VERSION,seen:{[key]:at},breaks:{}});
+  };
+  async function scan(continuityGapHours:number,threshold=100.8) {
+    await act(async()=>{await hook.result.current.start({feature:def,algorithm:{...a,threshold},includeDuplicates:true,
+      ...(live?{}:{anchorMs:cut}),continuityGapHours},live);});
+    expect(hook.result.current.progress?.status).toBe('complete');
+  }
+  seed();
+  await scan(192);
+  expect(onNewFish).not.toHaveBeenCalled();
+  seed();
+  await scan(12);
+  expect(onNewFish).toHaveBeenCalledOnce();
+  await ageCaptureSeen(undefined,1);
+  await scan(0);
+  expect(onNewFish).toHaveBeenCalledOnce();
+  expect(await hook.result.current.unionFish()).toHaveLength(0);
+  await ageCaptureSeen(undefined,1);
+  await scan(0,200);
+  hook.unmount();
+  hook=renderHook(()=>useFish(undefined,{onNewFish}));
+  await scan(0);
+  expect(onNewFish).toHaveBeenCalledOnce();
+  expect(await hook.result.current.unionFish()).toHaveLength(0);
+  hook.unmount();
+});
+
+it('连续间隔越界会在取数前终止，不锁住下一次捕捞',async()=>{
+  const {result}=renderHook(()=>useFish(undefined));
+  const settings={feature:def,algorithm:a,anchorMs:cut,includeDuplicates:true};
+  await act(async()=>{await result.current.start({...settings,continuityGapHours:-1});});
+  expect(result.current.progress?.status).toBe('aborted');
+  expect(candleRequests).toBe(0);
+  await act(async()=>{await result.current.start({...settings,continuityGapHours:0});});
+  expect(result.current.progress?.status).toBe('complete');
+  expect(candleRequests).toBeGreaterThan(0);
+});
+
+it('扫描中改间隔不改变本轮保留的命中时间，下一轮读取新值',async()=>{
+  const {captureChainStorageKey,readCaptureChainStore,saveCaptureChainStore,CAPTURE_CONTINUITY_192H_VERSION}=await import('@/lib/fish/captureContinuity');
+  const {result}=renderHook(()=>useFish(undefined));
+  const storage=captureChainStorageKey(undefined,true), seen={'binance|crypto|AAAUSDT':cut-220*3_600_000};
+  saveCaptureChainStore(storage,{version:CAPTURE_CONTINUITY_192H_VERSION,seen,breaks:{}});
+  const settings={feature:def,algorithm:{...a,threshold:200},anchorMs:cut,includeDuplicates:true,continuityGapHours:240};
+  let release!:()=>void, run!:Promise<void>;
+  gate=new Promise<void>(resolve=>{release=resolve;});
+  act(()=>{run=result.current.start(settings);});
+  await waitFor(()=>expect(candleRequests).toBeGreaterThan(0));
+  settings.continuityGapHours=12;
+  await act(async()=>{release();await run;});
+  expect(readCaptureChainStore(storage)?.seen).toEqual(seen);
+  await act(async()=>{await result.current.start(settings);});
+  expect(readCaptureChainStore(storage)?.seen).toEqual({});
+});

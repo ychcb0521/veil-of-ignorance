@@ -133,10 +133,21 @@ it('explains the plan, starts mining and keeps the library next to settings', ()
   expect(screen.getByText(/还没固定卖出方案/)).toBeVisible();
   expect(screen.getByRole('link', { name: /在交易战役查看/ })).toHaveAttribute('href', '/journal/campaigns?section=detect');
 });
+it.each([
+  { markers: { continuity: undefined }, expected: 12 },
+  { markers: {}, expected: 192 },
+  { markers: { continuityGapHours: 12 }, expected: 12 },
+  { markers: { continuityGapHours: 0 }, expected: 0 },
+])('shows the frozen interval of a resumed round ($expected h)', ({ markers, expected }) => {
+  const state = { ...markers, round: { id: 'shown', startedAt: 1 } };
+  render(<FishMiningPanel mining={api({}, state) as never} sellFixed campaignHref="#"/>);
+  fireEvent.click(screen.getByRole('button', { name: '批量捕捞说明与进度' }));
+  expect(screen.getByRole('dialog', { name: '批量捕捞说明与进度' })).toHaveTextContent(`本轮间隔为 ${expected} 小时`);
+});
 it('shows the running anchor, reached target, caught-up and error states', () => {
   const rules = currentDefaultRules();
   const anchorMs = MINING_START_MS + MINING_STEP_MS + 15_000;
-  const state = { enabled: true, rules, target: 50, mined: 27, anchorsDone: 1, cursorMs: anchorMs,
+  const state = { enabled: true, rules, continuityGapHours: 0, target: 50, mined: 27, anchorsDone: 1, cursorMs: anchorMs,
     lastAnchorMs: MINING_START_MS, endMs: MINING_START_MS + 3 * MINING_STEP_MS };
   const { rerender } = render(<FishMiningPanel mining={api({ running: true, anchorMs, progress: { done: 12, total: 300 } }, state) as never} sellFixed campaignHref="#"/>);
   expect(screen.getByRole('status')).toHaveTextContent('捕捞中27/50');
@@ -147,6 +158,7 @@ it('shows the running anchor, reached target, caught-up and error states', () =>
   fireEvent.click(screen.getByRole('button', { name: '批量捕捞设置' }));
   const progress = within(screen.getByRole('region', { name: '本轮捕捞进度' }));
   expect(progress.getByText('12/300')).toBeVisible();
+  expect(progress.getByText('连续间隔').parentElement).toHaveTextContent('0 小时');
   expect(within(progress.getByText('正在扫').parentElement!).getByText('2026-04-01 12:00:15')).toHaveAttribute('dateTime', '2026-04-01T04:00:15.000Z');
   expect(progress.getByText('已扫至').parentElement).toHaveTextContent('2026-04-01 00:00');
   expect(progress.getByText('扫描结束').parentElement).toHaveTextContent('2026-04-02 12:00');

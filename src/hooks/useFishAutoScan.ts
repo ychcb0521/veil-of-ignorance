@@ -83,7 +83,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
     const cards = loadFishCardsForScan(defsRef.current.map(d => d.id));
     const turnover = readCaptureTurnoverSettings();
     const capture = readFishAccountSettings();
-    const built = buildFishScanSettings({ razors:capture?.razors, flow:capture?.flow, roleJoin:capture?.roleJoin, cards, defs: defsRef.current, combination: readFishCaptureCombination(), roles: normalizeSniffRoles(capture?.roles), selection: latest.current.selection, time: '', lookbackHours: resolveFishCaptureLookback(readFishLookbackPreference(), fresh), turnoverFloors: turnover.enabled ? turnover.floors : [] });
+    const built = buildFishScanSettings({ continuityGapHours:capture?.continuityGapHours, razors:capture?.razors, flow:capture?.flow, roleJoin:capture?.roleJoin, cards, defs: defsRef.current, combination: readFishCaptureCombination(), roles: normalizeSniffRoles(capture?.roles), selection: latest.current.selection, time: '', lookbackHours: resolveFishCaptureLookback(readFishLookbackPreference(), fresh), turnoverFloors: turnover.enabled ? turnover.floors : [] });
     if (built.error !== undefined) { setError(`自动捕捞没开始：${built.error}`); retryAt.current = now + RETRY_MS; releaseFishAutoLease(owner.current); return; }
     setError(''); wait(''); runningRef.current = true;
     const account = latest.current.account, epoch = generation.current;
@@ -96,7 +96,7 @@ export function useFishAutoScan(o: { account?: string; selection: FishScanSelect
       try {
         const history = JSON.parse(localStorage.getItem(logKey) || '[]');
         const entry = {planned,started:now,finished:ended ? Date.now() : undefined,waitReason,hidden:document.hidden,
-          interval:Math.round(fresh.hours*HOUR_MS),lookback:built.settings.lookbackHours,retry:anchorMs,
+          interval:Math.round(fresh.hours*HOUR_MS),lookback:built.settings.lookbackHours,continuityGapHours:built.settings.continuityGapHours,retry:anchorMs,
           status:result?.status ?? (ended?'未完成':'扫描中'),anchor:result?.anchorMs,cutoff:result?.cutoffMs,
           total:result?.total,done:result?.done,counts:result?.counts,perRoute:result?.algorithmHits,
           blocked:result?.blocked,wick:result?.wickSkipped,thin:result?.thin,delivery:result?.delivery,

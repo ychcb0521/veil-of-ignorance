@@ -21,6 +21,7 @@ export interface FishMiningRun {
   /** 旧记录未填写时仍按原来的并集解释。 */
   combination?: 'and' | 'or' | 'all';
   scan?: FishMiningState['scan'];
+  continuityGapHours?: number;
   startMs: number; endMs?: number; stepMs: number; firstAt: number; updatedAt: number;
 }
 export interface FishMiningAnchor {
@@ -69,6 +70,7 @@ function withRun(library: FishMiningLibrary, state: FishMiningState, at: number,
     return { run, library: { ...library, runs: library.runs.map(r => r.id === run.id ? run : r) } };
   }
   const run: FishMiningRun = { id: `mine-run-${shortFishHash(signature)}`, signature, combination, rules: structuredClone(state.rules), ...(state.selection ? { selection: structuredClone(state.selection) } : {}),
+    ...(state.continuityGapHours !== undefined ? { continuityGapHours: state.continuityGapHours } : {}),
     ...(state.scan ? { scan: structuredClone(state.scan) } : {}), startMs: state.startMs, ...(state.endMs!=null?{endMs:state.endMs}:{}), stepMs: state.stepMs, firstAt: at, updatedAt: at };
   return { run, library: { ...library, runs: [...library.runs, run] } };
 }

@@ -2,7 +2,8 @@
 import { beforeEach, expect, it } from 'vitest';
 import { acceptMinedAnchor, currentDefaultRules, mergeMiningStates, miningCards, miningDueAnchor, miningKey, newMiningState, readMiningState, reconcileMiningWithFish, saveMiningState, MINING_START_MS, MINING_STEP_MS, type FishMiningState } from '@/lib/fish/mining';
 import { LEGACY_FISH_DEFAULT_RULES } from '@/lib/fish/cards';
-import { normalizeMiningState, MINING_ROUND_LOGICAL_KEY } from '@/lib/fish/miningState';
+import { normalizeMiningState, MINING_GAP_ROUND_KEY, MINING_ROUND_LOGICAL_KEY } from '@/lib/fish/miningState';
+import { emptyMiningLibrary, recordMinedAnchor } from '@/lib/fish/miningLibrary';
 import { fishCatchKey } from '@/lib/fish/records';
 import type { TradeSignal } from '@/lib/signalLibrary';
 
@@ -21,6 +22,45 @@ it('stores bounded rounds separately without rewriting the previous unlimited ro
 });
 const fish = (symbol: string, timeMs: number): TradeSignal => ({ id: `fish-${symbol}-${timeMs}`, symbol, timeMs, timeLabel: '', fallbackZone: '', freshCatch: true,
   fish: { featureId: 'cbi2', featureShort: 'CBI-2', statistic: '结果', algorithmKey: 'cbi2|结果|=|>|0.04|', cutoffMs: timeMs, threshold: .04, direction: '>', average: .1, cbi2: .1, startAverage: .1, previousAverage: 0, scale: 1 } as never });
+
+it('uses the frozen interval between adjacent hits, including zero, decimal hours and ORDI in April', () => {
+  const A = Date.parse('2026-04-08T13:40:18+08:00'), B = Date.parse('2026-04-15T18:11:30+08:00');
+  const run = (hours: number | undefined, next: number) => {
+    const first = acceptMinedAnchor({ ...newMiningState(), continuityGapHours: hours }, [fish('ORDIUSDT', A)], A, A);
+    return acceptMinedAnchor(first.state, [fish('ORDIUSDT', next)], next, next).added;
+  };
+  expect(run(undefined, B)).toHaveLength(0);
+  expect(run(192, B)).toHaveLength(0);
+  expect(run(12, B)).toHaveLength(1);
+  expect(run(96, B)).toHaveLength(1);
+  expect(run(1.5, A + 5_400_000)).toHaveLength(0);
+  expect(run(1.5, A + 5_400_001)).toHaveLength(1);
+  expect(run(0, A + 1)).toHaveLength(1);
+});
+it('stores the frozen zero gap in the library and deduplicates an identical signal from overlapping scans', () => {
+  const state = { ...newMiningState(), round: { id: 'same', startedAt: 1 }, continuityGapHours: 0 };
+  const hit = fish('ORDIUSDT', MINING_START_MS);
+  const first = acceptMinedAnchor(state, [hit], MINING_START_MS, MINING_START_MS);
+  const second = acceptMinedAnchor(first.state, [hit], MINING_START_MS + 1, MINING_START_MS + 1);
+  expect(second.added).toHaveLength(0);
+  const library = recordMinedAnchor(emptyMiningLibrary(), first.state, MINING_START_MS, 1, first.added, MINING_START_MS);
+  expect(library.runs[0]).toMatchObject({ continuityGapHours: 0 });
+});
+it('isolates custom rounds, preserves their gap on merge and ignores stale legacy writes', () => {
+  const prior = { ...newMiningState(), round: { id: 'prior', startedAt: 1 } };
+  saveMiningState(prior, 1);
+  const old = localStorage.getItem(miningKey(MINING_ROUND_LOGICAL_KEY));
+  const gap = { ...prior, round: { id: 'new', startedAt: 2 }, continuityGapHours: 0, savedAt: 2 };
+  saveMiningState(gap, 2);
+  expect(localStorage.getItem(miningKey(MINING_ROUND_LOGICAL_KEY))).toBe(old);
+  expect(localStorage.getItem(miningKey(MINING_GAP_ROUND_KEY))).not.toBeNull();
+  saveMiningState(prior, 3);
+  expect(readMiningState()).toMatchObject({ round: gap.round, continuityGapHours: 0 });
+  const incomplete = { ...gap, continuityGapHours: undefined, savedAt: 3 };
+  expect(mergeMiningStates(gap, incomplete)).toMatchObject({ continuityGapHours: 0 });
+  expect(mergeMiningStates(incomplete, gap)).toMatchObject({ continuityGapHours: 0 });
+  expect(normalizeMiningState({ ...gap, enabled: true, continuityGapHours: -1 })).toMatchObject({ enabled: false, errorKind: 'configuration' });
+});
 
 it('starts at 2026-04-01 00:00 UTC+8, steps half a day and targets 1000 signals by default', () => {
   expect(new Date(MINING_START_MS).toISOString()).toBe('2026-03-31T16:00:00.000Z');

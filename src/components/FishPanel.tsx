@@ -4,7 +4,8 @@ import { savedBlacklist } from './FishRazorRows';
 import { indicatorVetoDrafts, parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
 import { useFishAccountSettings } from '@/hooks/useFishAccountSettings';
-import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_SETTINGS_KEY, combinationFields, storedCombination, readFishAccountSettings, readSubmittedFishAccountProfile, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
+import { DEFAULT_CONTINUITY_GAP_HOURS, LEGACY_CONTINUITY_GAP_HOURS, MAX_CONTINUITY_GAP_HOURS, validateContinuityGapHours } from '@/lib/fish/captureContinuity';
+import { FISH_CAPTURE_OPEN_KEY, FISH_ACCOUNT_CONTINUITY_KEY, currentCaptureKey, FISH_ACCOUNT_SETTINGS_KEY, combinationFields, storedCombination, readFishAccountSettings, readSubmittedFishAccountProfile, readSubmittedFishAlgorithms, rememberFishAlgorithmSubmission, type FishAccountSettings } from '@/lib/fish/accountSettings';
 import { stableEntryJson } from '@/lib/fish/preEntryThreeStage';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
@@ -288,8 +289,11 @@ export function FishPanel(p: FishPanelProps) {
   },[selectionSignature,p.roundPlans]);
   const [captureCopyRevision, setCaptureCopyRevision] = useState(0);
   const draftScope = owner + ':' + captureCopyRevision;
-  type CaptureDraft = {razors?:RazorDraft;flow?:CaptureFlowSettings; wick?: WickDraft; turnover?: FishTurnoverSettings; exclusions?: IndicatorVetoDraft[]; fromPreset?: boolean};
-  const restored = useMemo<CaptureDraft>(() => ({flow:readSubmittedFishAccountProfile(owner)?.flow, exclusions:readSubmittedExclusions(owner)}), [owner, captureCopyRevision]);
+  type CaptureDraft = {continuityGap?:string; razors?:RazorDraft;flow?:CaptureFlowSettings; wick?: WickDraft; turnover?: FishTurnoverSettings; exclusions?: IndicatorVetoDraft[]; fromPreset?: boolean};
+  const restored = useMemo<CaptureDraft>(() => {
+    const submitted = readSubmittedFishAccountProfile(owner);
+    return {flow:submitted?.flow, continuityGap:submitted?.continuityGapHours?.toString(), exclusions:readSubmittedExclusions(owner)};
+  }, [owner, captureCopyRevision]);
   const [edited, setEdited] = useState<{scope:string; fields:CaptureDraft}>();
   const fields = edited?.scope === draftScope ? edited.fields : restored;
   const editFields = (patch: CaptureDraft) => setEdited(current => ({
@@ -300,6 +304,11 @@ export function FishPanel(p: FishPanelProps) {
   // A saved account list arriving late takes precedence over an unsubmitted preset, including an explicit [].
   const superseded = fields.fromPreset && exclusionState.raw !== null && !readSubmittedExclusions(owner);
   const draftExclusions = superseded ? undefined : fields.exclusions;
+  const savedGap = savedAccountSettings?.continuityGapHours;
+  const gapText = fields.continuityGap ?? String(savedGap ?? DEFAULT_CONTINUITY_GAP_HOURS);
+  const gapHours = gapText.trim() ? Number(gapText) : NaN;
+  const gapInvalid = !Number.isFinite(gapHours) || gapHours < 0 || gapHours > MAX_CONTINUITY_GAP_HOURS;
+  const continuityFields = () => ({continuityGapHours:validateContinuityGapHours(gapHours)});
   const flowDraft = fields.flow ?? savedAccountSettings?.flow ?? initialCaptureFlow;
   const flowHint = flowDraft.version===A45_FULL_VERSION ? '方案 A · 15% · 回撤不降档' : flowDraft.version===A45_X3_VERSION ? '方案 A · 15%' : flowDraft.version===A45_VERSION ? '方案 A' : [flowDraft.cba && (flowDraft.mode==='protect'?'联合 CBA':'短窗 CBA'),
     flowDraft.ctba && 'CTBA', flowDraft.crowd && '拥挤度'].filter(Boolean).join(' · ') || '已关闭';
@@ -341,7 +350,7 @@ export function FishPanel(p: FishPanelProps) {
     return()=>clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[userId,pendingAlgorithmOwner,owner,savingParameters,autoRetry]);
-  const parameterDraft=():FishAccountSettings=>({version:1,...captureFlowFields(flowDraft),...((fields.razors||savedRazors)?{razors:fields.razors?parseRazors(fields.razors):savedRazors}:{}),cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),...combinationFields(legacyRoleCombination(currentCards,roles)),roles,...(roleJoin==='and'?{roleJoin}:{}),lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
+  const parameterDraft=():FishAccountSettings=>({version:1,...continuityFields(),...captureFlowFields(flowDraft),...((fields.razors||savedRazors)?{razors:fields.razors?parseRazors(fields.razors):savedRazors}:{}),cards:currentCards.map(c=>({...c,pref:{...c.pref,lastSuggestion:undefined}})),...combinationFields(legacyRoleCombination(currentCards,roles)),roles,...(roleJoin==='and'?{roleJoin}:{}),lookbackHours:lookbackDraft?draftHours():lookback.hours,lookbackFollowsInterval:!lookbackDraft&&lookback.followsInterval,downwardWick:readLegacyFishDownwardWick(owner),selection:p.selection,captureScheduleRevision:savedAccountSettings?.captureScheduleRevision,...(p.auto?{auto:fishAutoAccountSchedule({mode:p.auto.mode,hours:p.auto.hours}, savedAccountSettings?.auto)}:{})});
   const saveParameters = async () => {
     setSavingParameters(true);
     setSaveError('');
@@ -398,7 +407,8 @@ export function FishPanel(p: FishPanelProps) {
       ]);
       if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
       if (!userId) {
-        const key = owner + FISH_ACCOUNT_SETTINGS_KEY;
+        const key = owner + (profile.continuityGapHours !== undefined
+          ? FISH_ACCOUNT_CONTINUITY_KEY : currentCaptureKey(owner, FISH_ACCOUNT_SETTINGS_KEY));
         if (!writePersistedStateRaw(key, JSON.stringify(profile))) throw new Error('本机未能保存捕捞参数');
         notifyPersistedStateHydrated(key);
       }
@@ -478,13 +488,13 @@ export function FishPanel(p: FishPanelProps) {
     if(fill!==null&&pref.lastSuggestion!==undefined&&mayFillFishThreshold(pref.threshold,pref.lastSuggestion)){const value=String(fill);update({...pref,direction,threshold:value,lastSuggestion:value});p.onInputsChange({...inputsRef.current,threshold:value});}
     else update({...pref,direction});
   };
-  const start=async()=>{try{const hours=draftHours();if(lookbackDraft)void updateLookback(hours);const settings=parseFishSettings(p.inputs.time,String(multiple.plans[0]?.settings.threshold??0));if(!exchanges.length)throw new Error('请至少选择一家交易所');if(multiple.error&&!(p.onRecombine&&multiple.error==='请启用至少一个算法'))throw new Error(multiple.error);if(p.onRecombine&&!pool.length)throw new Error('没有有效算法');setError('');
+  const start=async()=>{try{const continuity=continuityFields();const hours=draftHours();if(lookbackDraft)void updateLookback(hours);const settings=parseFishSettings(p.inputs.time,String(multiple.plans[0]?.settings.threshold??0));if(!exchanges.length)throw new Error('请至少选择一家交易所');if(multiple.error&&!(p.onRecombine&&multiple.error==='请启用至少一个算法'))throw new Error(multiple.error);if(p.onRecombine&&!pool.length)throw new Error('没有有效算法');setError('');
     // 后台的建议计算给捕捞让路：先停掉、等它收尾（共用同一个取数器），再开始
     const pending=suggestionRun.current;if(pending){suggestionController.current?.abort();await pending.done;}
     const currentTurnover = readCaptureTurnoverSettings(owner);
     const turnoverFloors = currentTurnover.enabled ? currentTurnover.floors : [];
     const plans=availableCapturePlans(p.onRecombine?pool:multiple.plans,multiple.plans,hours,turnoverFloors);
-    p.onStart({...settings,...captureFlowFields(savedAccountSettings?.flow),lookbackHours:hours,downwardWick:readFishDownwardWick(owner),feature:plans[0].def,algorithm:plans[0].settings,algorithms:plans.map(p=>({feature:p.def,algorithm:p.settings})),retainMembers:!!p.onRecombine,displayAlgorithmKeys:p.onRecombine?selectionKeys:undefined,combination,exchanges:[...exchanges],includeDuplicates,includeUsStocks,turnoverFloors});}catch(e){setError(e instanceof Error?e.message:String(e));}};
+    p.onStart({...settings,...continuity,...captureFlowFields(savedAccountSettings?.flow),lookbackHours:hours,downwardWick:readFishDownwardWick(owner),feature:plans[0].def,algorithm:plans[0].settings,algorithms:plans.map(p=>({feature:p.def,algorithm:p.settings})),retainMembers:!!p.onRecombine,displayAlgorithmKeys:p.onRecombine?selectionKeys:undefined,combination,exchanges:[...exchanges],includeDuplicates,includeUsStocks,turnoverFloors});}catch(e){setError(e instanceof Error?e.message:String(e));}};
   const windowAnchor=p.progress?.anchorMs,windowHours=p.progress?.lookbackHours;
   const scanWindow = windowAnchor != null && Number.isFinite(windowAnchor) && windowHours !== undefined
     ? { start: formatUTC8(windowAnchor - windowHours * 3_600_000), end: formatUTC8(windowAnchor) }
@@ -525,6 +535,7 @@ export function FishPanel(p: FishPanelProps) {
   const captureTemplate = () => {
     const draft = parameterDraft();
     return freezeFishCaptureTemplate({
+      continuityGapHours:draft.continuityGapHours,
       ...captureFlowFields(draft.flow), ...(draft.razors?{razors:draft.razors}:{}), cards: draft.cards, ...combinationFields(legacyRoleCombination(draft.cards,roles)), roles: draft.roles, ...(draft.roleJoin?{roleJoin:draft.roleJoin}:{}), selection: p.selection,
       lookback: { hours: draft.lookbackHours, followsInterval: draft.lookbackFollowsInterval },
       ...(auto && { schedule: { mode: auto.mode, hours: auto.hours } }),
@@ -567,6 +578,7 @@ export function FishPanel(p: FishPanelProps) {
     const { cards, selection, lookback, schedule, wick, turnover } = structuredClone(settings);
     const combination = storedCombination(settings)!;
     const profile: FishAccountSettings = {
+      continuityGapHours:settings.continuityGapHours ?? LEGACY_CONTINUITY_GAP_HOURS,
       version: 1, ...((settings.razors||savedRazors)?{razors:loadRazorBook(savedRazors,settings.razors)}:{}), ...captureFlowFields(structuredClone(settings.flow)), cards, ...combinationFields(combination), ...(settings.roleJoin?{roleJoin:settings.roleJoin}:{}), ...(settings.roles?{roles:structuredClone(settings.roles)}:{}), selection, lookbackHours: lookback.hours, lookbackFollowsInterval: lookback.followsInterval,
       downwardWick: readLegacyFishDownwardWick(owner),
       auto: schedule ? fishAutoAccountSchedule(schedule, savedAccountSettings?.auto) : savedAccountSettings?.auto,
@@ -689,6 +701,24 @@ export function FishPanel(p: FishPanelProps) {
         <div className="flex min-w-0 items-center gap-2"><button type="button" aria-expanded={open.algorithms} aria-controls="fish-algorithms-content" onClick={()=>setOpen({algorithms:!open.algorithms})} className={fishSubHeading}><ListChecks aria-hidden className="h-3 w-3 text-muted-foreground"/><span>算法</span><ChevronDown aria-hidden className={`h-3 w-3 text-muted-foreground/70 transition-transform ${open.algorithms?'rotate-180':''}`}/></button>
         {!open.algorithms&&<span className="min-w-0 truncate text-[10.5px] text-muted-foreground" title={ruleText}>{enabledCardNumbers.length} 个启用{enabledCardNumbers.length>1?` · ${isFishRoleSet(combination)?`${combination.roles.length} 个嗅探角色 · ${combination.roleJoin==='and'?'交集':'并集'}`:fishCombinationName(combination)}`:''}</span>}</div>
         <div id="fish-algorithms-content" hidden={!open.algorithms} className="space-y-1.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+          <label className="flex items-center gap-1.5 font-medium">
+            同币连续捕捞间隔
+            <input type="number" inputMode="decimal" min={0} max={MAX_CONTINUITY_GAP_HOURS} step="any"
+              aria-label="同币连续捕捞间隔（小时）" aria-describedby="fish-continuity-help" aria-invalid={gapInvalid}
+              disabled={running} value={gapText} onChange={e=>{
+                editFields({continuityGap:e.currentTarget.value});
+                setSavedNotice(null);
+              }} className="h-7 w-24 rounded-md border bg-background px-2 text-right tabular-nums disabled:opacity-60"/>
+            小时
+          </label>
+          <span id="fish-continuity-help" className={gapInvalid ? 'text-destructive' : 'text-muted-foreground'}>
+            {gapInvalid ? `请输入 0 至 ${MAX_CONTINUITY_GAP_HOURS} 小时` :
+              '同币相邻命中间隔不超过设定值，只留首次。每次命中重新计时，所有角色共用。'}
+          </span>
+          {!gapInvalid && gapHours !== (savedGap ?? DEFAULT_CONTINUITY_GAP_HOURS) &&
+            <span className="text-muted-foreground">保存后用于自动捕捞和新批次</span>}
+        </div>
         <div className="min-w-0 overflow-hidden rounded-lg border border-border/60" data-testid="fish-algorithms">
         {roles.length>1 && <div role="radiogroup" aria-label="角色之间" className="flex flex-wrap items-center gap-3 border-b border-border/50 px-3 py-1.5 text-[11px]">
           <span className="font-medium">角色之间</span>
@@ -720,7 +750,7 @@ export function FishPanel(p: FishPanelProps) {
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 bg-muted/20 px-2 py-1.5">
         <button type="button" aria-label="+ 算法" title={addBlocked ?? (roles.length>1 ? `在${roles[roles.length-1].name}末尾增加算法` : `添加一个算法（最多 ${FISH_MAX_ALGORITHMS} 个）`)} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={!!addBlocked} onClick={()=>addAlgorithm(roles[roles.length-1].id)}><Plus aria-hidden className="h-3 w-3"/>算法</button>
         <button type="button" aria-label="+ 嗅探角色" title={`新建一个嗅探角色（最多 ${FISH_MAX_SNIFF_ROLES} 个）；默认并集，可切换交集`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={running||roles.length>=FISH_MAX_SNIFF_ROLES} onClick={()=>setRoles([...roles,newSniffRole(roles)])}><Plus aria-hidden className="h-3 w-3"/>嗅探角色</button>
-        <Popover><PopoverTrigger asChild><button type="button" aria-label="组合说明" title="组合说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-[11px] leading-relaxed" aria-label="组合说明"><p className="font-medium">{isFishRoleSet(combination)?(combination.roleJoin==='and'?'角色交集：启用了算法的角色都命中才留下，信号时间取最后一个角色成立的时刻。':'角色并集：任一角色命中即留下，取最早命中时间。')+'同一个币只算 1 条，192 小时连续性跨角色共用':combination==='or'?'并集：任一算法命中即留下':combination==='all'?'先后补齐：各算法此刻都满足，且补齐在回看内新成立就留下；信号时间取最后补齐的那一刻':'交集：每个算法都命中才留下'}</p>{isFishRoleSet(combination)&&combination.roles.some(r=>r.mode==='ordered')&&<p>按指定顺序先后补齐时，从上到下触发，允许同一根 K 线补齐。任一步失效，从这一步起重新触发。信号时间取最后一步。</p>}<p className="break-words text-muted-foreground" data-testid="fish-rule">{ruleText}</p></PopoverContent></Popover>
+        <Popover><PopoverTrigger asChild><button type="button" aria-label="组合说明" title="组合说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-[11px] leading-relaxed" aria-label="组合说明"><p className="font-medium">{isFishRoleSet(combination)?(combination.roleJoin==='and'?'角色交集：启用了算法的角色都命中才留下，信号时间取最后一个角色成立的时刻。':'角色并集：任一角色命中即留下，取最早命中时间。')+'同一个币只算 1 条，连续捕捞间隔跨角色共用':combination==='or'?'并集：任一算法命中即留下':combination==='all'?'先后补齐：各算法此刻都满足，且补齐在回看内新成立就留下；信号时间取最后补齐的那一刻':'交集：每个算法都命中才留下'}</p>{isFishRoleSet(combination)&&combination.roles.some(r=>r.mode==='ordered')&&<p>按指定顺序先后补齐时，从上到下触发，允许同一根 K 线补齐。任一步失效，从这一步起重新触发。信号时间取最后一步。</p>}<p className="break-words text-muted-foreground" data-testid="fish-rule">{ruleText}</p></PopoverContent></Popover>
         </div>
         </div>
         {staleRound&&!running&&<p className="text-[10.5px] text-muted-foreground" data-testid="fish-stale-round">{staleText}</p>}

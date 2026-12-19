@@ -6,7 +6,7 @@ import type { FishDownwardWick } from './downwardWick';
 import type { FishTurnoverSettings } from './turnoverSettings';
 import type { AdditionMetricTime } from './qualityAdditionMetric';
 import { FISH_DEFAULT_RULES, MINING_PRESET_REVISION } from './defaultRules';
-import { CAPTURE_CONTINUITY_192H_VERSION, CAPTURE_CONTINUITY_VERSION, CURRENT_CAPTURE_CONTINUITY, mergeCaptureSeen, normalizeCaptureSeen, type CaptureContinuityVersion, type CaptureSeen } from './captureContinuity';
+import { CAPTURE_CONTINUITY_192H_VERSION, CAPTURE_CONTINUITY_VERSION, CURRENT_CAPTURE_CONTINUITY, validateContinuityGapHours, mergeCaptureSeen, normalizeCaptureSeen, type CaptureContinuityVersion, type CaptureSeen } from './captureContinuity';
 export const MINING_START_MS = Date.parse('2026-04-01T00:00:00+08:00');
 export const MINING_STEP_MS = 12 * 3_600_000;
 export const MINING_DEFAULT_TARGET = 1000;
@@ -42,6 +42,8 @@ export interface FishMiningState {
   lastSeen?: CaptureSeen;
   /** 本轮冻结的连续性口径；没有＝1194 起的 capture-continuity-12h-v1。新开的轮次为 capture-continuity-192h-v1。 */
   continuity?: CaptureContinuityVersion;
+  /** 在新一轮首次开始或重开时从捕捞设置冻结。旧轮次未设置时仍按原版本判定。 */
+  continuityGapHours?: number;
   /** capture-continuity-192h-v1：标的 → 最近命中的锚点时间。单独存放，旧页面按 12 小时修剪 lastSeen 时碰不到它。 */
   chainSeen?: CaptureSeen;
   /** 开始挖掘时冻结的默认算法与阈值；之后改默认不影响这一轮实验。 */
@@ -75,6 +77,13 @@ export const MINING_LINKED_ROUND_KEY = 'fish-mining.v6';
 export const MINING_BAND_ROUND_KEY = 'fish-mining.v9';
 export const MINING_RAZOR_ROUND_KEY = 'fish-mining.v8';
 export const MINING_EXCLUSION_ROUND_KEY = 'fish-mining.v7';
+// New rounds freeze the interval, including 12h by default. Older tabs must not advance them as 192h rounds.
+export const MINING_GAP_ROUND_KEY = 'fish-mining.v10';
+export const MINING_STATE_KEYS = [
+  MINING_GAP_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY,
+  MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY,
+  MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY,
+] as const;
 export const MINING_LEASE_LOGICAL_KEY = 'fish-mining-lease.v1';
 export const newMiningState = (): FishMiningState => ({ version: 1, enabled: false, startMs: MINING_START_MS, stepMs: MINING_STEP_MS, cursorMs: MINING_START_MS,
   target: MINING_DEFAULT_TARGET, mined: 0, anchorsDone: 0, minedKeys: [], rules: [], presetRevision: MINING_PRESET_REVISION, lastAnchorMs: null, lastRunAt: null, lastError: '', retryAt: null, retryCount: 0, lastErrorAt: null, continuity: CURRENT_CAPTURE_CONTINUITY });
@@ -96,6 +105,14 @@ export function normalizeMiningState(x: unknown): FishMiningState | null {
     retryCount: Number.isInteger(v.retryCount) && v.retryCount! > 0 ? Math.min(v.retryCount!,100) : 0,
     lastErrorAt: Number.isFinite(v.lastErrorAt) && v.lastErrorAt! > 0 ? v.lastErrorAt : null,
     errorKind: v.errorKind === 'configuration' || v.errorKind === 'transient' ? v.errorKind : undefined } as FishMiningState;
+  if (v.continuityGapHours !== undefined) {
+    try {
+      if (normalized.continuity !== CAPTURE_CONTINUITY_192H_VERSION) throw new Error();
+      validateContinuityGapHours(v.continuityGapHours);
+    } catch {
+      return { ...normalized, enabled: false, lastError: '本轮连续间隔无效，请重新开始批量捕捞', errorKind: 'configuration' };
+    }
+  }
   if(v.endMs!==undefined&&(!Number.isFinite(v.startMs)||!Number.isFinite(v.endMs)||v.endMs<=v.startMs!))return {...normalized,enabled:false,lastError:'批量捕捞的扫描区间无效，请重新设置起止时间',errorKind:'configuration'};
   if (!upgrade) return normalized;
   return { ...normalized, presetRevision: MINING_PRESET_REVISION, rules: FISH_DEFAULT_RULES.map(rule=>({...rule})),
@@ -123,7 +140,11 @@ export function mergeMiningStates(localRaw: unknown, remoteRaw: unknown): FishMi
   const minedKeys = [...new Set([...a.minedKeys, ...b.minedKeys])];
   const stopped = a.stopped || b.stopped;
   return { ...settings, ...(stopped ? {stopped, enabled: false} : {}), cursorMs: far.cursorMs, anchorsDone: Math.max(a.anchorsDone, b.anchorsDone), lastAnchorMs: far.lastAnchorMs, lastTargets: far.lastTargets, lastSeen: far.lastSeen ?? (far === a ? b : a).lastSeen,
-    // 192h 链：两台设备各自扫过的档都算，同一标的取较晚命中。
+    // 同一轮的间隔不随账号设置修改，缺字段的副本也不能覆盖已冻结的值。
+    ...(a.continuityGapHours !== undefined || b.continuityGapHours !== undefined
+      ? { continuity: CAPTURE_CONTINUITY_192H_VERSION, continuityGapHours: settings.continuityGapHours ?? a.continuityGapHours ?? b.continuityGapHours }
+      : {}),
+    // 两台设备各自扫过的档都算，同一标的取较晚命中。
     chainSeen: mergeCaptureSeen(a.chainSeen, b.chainSeen),
     lastRunAt: Math.max(a.lastRunAt ?? 0, b.lastRunAt ?? 0) || null, lastError: failure.lastError, retryAt: stopped ? null : failure.retryAt, retryCount: failure.retryCount, lastErrorAt: failure.lastErrorAt, errorKind: failure.errorKind,
     rules: settings.rules.length ? settings.rules : far.rules, selection: settings.selection ?? far.selection,

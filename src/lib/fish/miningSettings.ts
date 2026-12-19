@@ -14,7 +14,7 @@ import { readSavedFishHitRateSettings } from './hitRateSettings';
 import { FISH_DEFAULT_LOOKBACK_HOURS, readFishLookback, validateFishLookback } from './lookback';
 import { currentDefaultRules, miningCards, readMiningState } from './mining';
 import { MINING_COMBINATION } from './defaultRules';
-import { MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY, type FishMiningScanConfig, type FishMiningState } from './miningState';
+import { MINING_STATE_KEYS, type FishMiningScanConfig, type FishMiningState } from './miningState';
 import { buildFishScanSettings, type FishScanSelection } from './scanPlan';
 import { FISH_MAX_ALGORITHMS, FISH_TURNOVER_FLOORS } from './shared';
 import { captureFlowFields, validateCaptureFlow, type CaptureFlowSettings } from './captureFlowSettings';
@@ -89,7 +89,7 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
   await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY, MINING_RAZOR_SETTINGS_KEY, MINING_BAND_SETTINGS_KEY]);
   const saved = readMiningSettings(userId, true);
   if (saved) return saved;
-  await hydrate([MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY]);
+  await hydrate(MINING_STATE_KEYS);
   return readMiningSettings(userId, true) ?? initialMiningSettings(readMiningState({ userId, persistPresetUpgrade: false }), capture);
 }
 

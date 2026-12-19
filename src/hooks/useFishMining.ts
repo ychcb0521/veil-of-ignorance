@@ -1,4 +1,5 @@
-import { CURRENT_CAPTURE_CONTINUITY } from '@/lib/fish/captureContinuity';
+import { readFishAccountSettings } from '@/lib/fish/accountSettings';
+import { CURRENT_CAPTURE_CONTINUITY, DEFAULT_CONTINUITY_GAP_HOURS } from '@/lib/fish/captureContinuity';
 import { algorithmMetricMenu } from '@/lib/fish/algorithmMetricMenu';
 import { readBinanceCooldown } from '@/lib/binanceRateLimit';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
@@ -23,10 +24,17 @@ import { adoptMinedFish, recordMinedAnchor, recordMiningError } from '@/lib/fish
 import { MINING_COMBINATION } from '@/lib/fish/defaultRules';
 import { buildConfiguredMiningScan, continuousMiningSettings, miningAnchorLookbackHours, readMiningSettings, saveMiningSettings, type FishMiningSettings } from '@/lib/fish/miningSettings';
 import { updateMiningLibrary } from '@/lib/fish/miningLibraryStore';
-import { acceptMinedAnchor, resolveMiningRuleAliases, currentDefaultRules, miningCards, miningDueAnchor, miningKey, newMiningState, readMiningState, reconcileMiningWithFish, releaseMiningLease, saveMiningState, takeMiningLease, miningFailureState, MINING_STALL_MS, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, type FishMiningState } from '@/lib/fish/mining';
+import { acceptMinedAnchor, resolveMiningRuleAliases, currentDefaultRules, miningCards, miningDueAnchor, miningKey, newMiningState, readMiningState, reconcileMiningWithFish, releaseMiningLease, saveMiningState, takeMiningLease, miningFailureState, MINING_STALL_MS, MINING_STATE_KEYS, type FishMiningState } from '@/lib/fish/mining';
 
 const TICK_MS = 30_000;
-const MINING_STATE_KEYS = [MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_BAND_ROUND_KEY];
+// 只在新一轮读取账号设置。旧轮次续跑时，缺省的间隔仍由其冻结版本决定。
+function newMiningRound(startedAt = Date.now()) {
+  return {
+    round: { id: crypto.randomUUID(), startedAt },
+    continuity: CURRENT_CAPTURE_CONTINUITY,
+    continuityGapHours: readFishAccountSettings()?.continuityGapHours ?? DEFAULT_CONTINUITY_GAP_HOURS,
+  };
+}
 const hasMiningWork = (s: FishMiningState) => s.enabled && s.mined < s.target && (s.endMs == null || s.cursorMs <= s.endMs);
 type MiningRestart = Pick<FishMiningState, 'startMs' | 'target' | 'rules' | 'endMs'> & { settings?: FishMiningSettings };
 export interface FishMiningApi {
@@ -226,8 +234,7 @@ export function useFishMining(o: {
     if (saved) {
       try {
         const settings = continuousMiningSettings(saved);
-        // 空白状态开新一轮：冻结当前连续性口径（1195 及更早页面存下的空白状态没有标记，否则会沿用 12h）。
-        setState({ ...s, ...structuredClone(settings), enabled: true, continuity: CURRENT_CAPTURE_CONTINUITY, round: { id: crypto.randomUUID(), startedAt: Date.now() } });
+        setState({ ...s, ...structuredClone(settings), enabled: true, ...newMiningRound() });
         setTimeout(() => void tickRef.current(), 0);
       } catch (error) {
         setWaiting(error instanceof Error ? error.message : String(error));
@@ -235,7 +242,13 @@ export function useFishMining(o: {
       return;
     }
     // 第一次开始时冻结当前默认算法与阈值
-    setState({ ...s, enabled: true, rules: s.rules.length ? s.rules : currentDefaultRules(), selection: s.selection ?? { ...latest.current.selection, exchanges: [...latest.current.selection.exchanges] }, retryAt:null,errorKind:undefined }); setTimeout(() => void tickRef.current(), 0);
+    setState({
+      ...s, enabled: true, rules: s.rules.length ? s.rules : currentDefaultRules(),
+      ...(fresh ? newMiningRound() : {}),
+      selection: s.selection ?? { ...latest.current.selection, exchanges: [...latest.current.selection.exchanges] },
+      retryAt: null, errorKind: undefined,
+    });
+    setTimeout(() => void tickRef.current(), 0);
   }, [setState]);
   const pause = useCallback(() => { setState({ ...readMiningState(), enabled: false }); cancelScan(); }, [cancelScan, setState]);
   const stop = useCallback(() => {
@@ -250,17 +263,18 @@ export function useFishMining(o: {
     const previous = readMiningState();
     const startedAt = Math.max(Date.now(), (previous.round?.startedAt ?? 0) + 1);
     const configured = settings && continuousMiningSettings(settings);
+    const nextRound = newMiningRound(startedAt);
     cancelScan();
     setAnchorMs(null);
     setProgress(null);
-    if (previous.enabled && (!previous.round || (configured && (!previous.scan ||
-      configured.scan.linkedLookback&&!previous.scan.linkedLookback || configured.rules.some(rule=>Object.keys(rule.time??{}).length))))) saveMiningState({ ...previous, enabled: false });
+    // 关闭仍在运行的旧档，防止旧页面继续按原口径扫描；已暂停的旧档保持原样。
+    if (previous.enabled && previous.continuityGapHours === undefined) saveMiningState({ ...previous, enabled: false });
     if (configured) saveMiningSettings(configured);
     setState({
       ...newMiningState(), enabled: true, startMs, ...(endMs!=null?{endMs}:{}), cursorMs: startMs, target,
       rules: structuredClone(rules), selection: structuredClone(latest.current.selection),
       ...(configured ? structuredClone(configured) : {}),
-      round: { id: crypto.randomUUID(), startedAt },
+      ...nextRound,
     });
     setWaiting('');
     setTimeout(() => void tickRef.current(), 0);

@@ -10,6 +10,7 @@ import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { useState } from 'react';
 import { FISH_CAPTURE_EXCLUSIONS_KEY, FISH_ACCOUNT_SETTINGS_KEY, FISH_CAPTURE_TEMPLATES_KEY, readFishAccountSettings } from '@/lib/fish/accountSettings';
 import { buildFishScanSettings } from '@/lib/fish/scanPlan';
+import { captureTemplateVersion } from '@/lib/fish/captureTemplates';
 import { freezeCaptureDefinition } from '@/lib/fish/captureDefinition';
 import {beforeEach,it,expect,vi} from 'vitest';
 import {fireEvent,render,screen,cleanup,waitFor,within} from '@testing-library/react';
@@ -33,6 +34,33 @@ async function editCaptureExclusion() {
   fireEvent.click(screen.getByRole('button', {name:'趋势指南针'}));
 }
 const expectedExclusion = {enabled:true, indicator:{threshold:30,snapshot:{featureId:'adx-v1'}}};
+
+it('同币连续间隔默认 12，手动可改，保存后重载，空值不能覆盖存档或开跑',async()=>{
+  const view=render(panel());
+  const gap=()=>screen.getByLabelText('同币连续捕捞间隔（小时）');
+  const save=()=>fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+  const run=()=>fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
+  expect(gap()).toHaveValue(12);
+  run();
+  await waitFor(()=>expect(start.mock.calls[0][0].continuityGapHours).toBe(12));
+  start.mockClear();
+  fireEvent.change(gap(),{target:{value:'168'}});
+  save();
+  await waitFor(()=>expect(readFishAccountSettings()?.continuityGapHours).toBe(168));
+  view.unmount();
+  render(panel());
+  expect(gap()).toHaveValue(168);
+  run();
+  await waitFor(()=>expect(start.mock.calls[0][0].continuityGapHours).toBe(168));
+  fireEvent.change(gap(),{target:{value:''}});
+  save();
+  run();
+  expect(readFishAccountSettings()?.continuityGapHours).toBe(168);
+  expect(start).toHaveBeenCalledTimes(1);
+  fireEvent.change(gap(),{target:{value:'0'}});
+  run();
+  await waitFor(()=>expect(start.mock.calls[1][0].continuityGapHours).toBe(0));
+});
 
 it('移除未在本轮的绑定和旧版全局剃刀入口，保留存档',()=>{
  const bindings=Object.fromEntries(['avg_ADX_SIGNED_RETURN','avg_ADX_SIGNED_RETURN_2','ADX_SIGNED_RETURN'].map(s=>[razorRoute('adx-signed-return-v1',s),'zero']));
@@ -135,6 +163,50 @@ it('exports the local template and dismisses the dialog while cloud confirmation
     push.mockRestore();
   }
 });
+
+it('同币连续间隔随模板恢复，载入旧模板回到 192 小时且不改原快照', async()=>{
+  localStorage.setItem('sb-fixture-auth-token',JSON.stringify({user:{id:'gap-template-test'}}));
+  const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
+  const click=(name:string)=>fireEvent.click(screen.getByRole('button',{name}));
+  const gap=()=>screen.getByLabelText('同币连续捕捞间隔（小时）');
+  const storageKey=getUserPrefix()+FISH_CAPTURE_TEMPLATES_KEY;
+  const save=async(name:string)=>{
+    click('捕捞模板');
+    click('保存当前设置为模板');
+    fireEvent.change(screen.getByRole('textbox',{name:'模板名称'}),{target:{value:name}});
+    click('保存模板');
+    await waitFor(()=>expect(screen.getByRole('button',{name:'载入模板 '+name})).toBeEnabled());
+    click('关闭');
+  };
+  try {
+    const view=render(panel());
+    await save('默认');
+    const [saved]=JSON.parse(localStorage.getItem(storageKey)!);
+    expect(saved).toMatchObject({version:14,settings:{continuityGapHours:12}});
+    view.unmount();
+    const old=structuredClone(saved);
+    delete old.settings.continuityFingerprint;
+    delete old.settings.continuityGapHours;
+    old.version=captureTemplateVersion(old.settings);
+    old.name='旧版';
+    old.id='original-template';
+    localStorage.setItem(storageKey,JSON.stringify([old,saved]));
+    render(panel());
+    fireEvent.change(gap(),{target:{value:'168'}});
+    await save('七天');
+    const snapshot=localStorage.getItem(storageKey)!;
+    expect(JSON.parse(snapshot).find(r=>r.name==='七天')).toMatchObject({version:14,settings:{continuityGapHours:168}});
+    fireEvent.change(gap(),{target:{value:'4'}});
+    for (const [name,hours] of [['旧版',192],['七天',168],['默认',12]] as const) {
+      click('捕捞模板');
+      click('载入模板 '+name);
+      await waitFor(()=>expect(screen.queryByRole('dialog',{name:'捕捞模板'})).toBeNull());
+      expect(readFishAccountSettings()?.continuityGapHours).toBe(hours);
+      expect(gap()).toHaveValue(hours);
+      expect(localStorage.getItem(storageKey)).toBe(snapshot);
+    }
+  } finally { push.mockRestore(); }
+},30000);
 
 it('saves and reloads capture templates and runs the original formula after the catalog changes', async () => {
   const push = vi.spyOn(sync, 'pushSimStateImmediately').mockResolvedValue(true);

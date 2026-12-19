@@ -26,7 +26,7 @@ import { applyFishTombstones } from '@/lib/fish/tombstones';
 import {mergeFishLists} from '@/lib/fish/tombstones';
 import { mergeCabinImport } from '@/lib/fish/cabinTransfer';
 import {freshFishExpiresAt,fishSignalInRoundWindow,reconcileFreshFish,type FishRoundWindow} from '@/lib/fish/roundWindow';
-import { CAPTURE_CHAIN_LIVE_LOGICAL_KEY, CAPTURE_CONTINUITY_192H_VERSION, CURRENT_CAPTURE_CONTINUITY, activeCaptureSeen, captureChainStorageKey, captureSeenStorageKey, captureStorageKey, captureTarget, continuousTargetsFor, newOccurrence, nextCaptureChainStore, nextCaptureSeen, nextCaptureTargets, projectCaptures, readCaptureChainStore, readCaptureSeen, readTargets, saveCaptureChainStore, saveCaptureSeen, saveTargets, type CaptureChainStore, type CaptureSeen, type CaptureView } from '@/lib/fish/captureContinuity';
+import { CAPTURE_CHAIN_LIVE_LOGICAL_KEY, CAPTURE_CONTINUITY_192H_VERSION, CURRENT_CAPTURE_CONTINUITY, LEGACY_CONTINUITY_GAP_HOURS, activeCaptureSeen, captureChainStorageKey, captureSeenStorageKey, captureStorageKey, captureTarget, continuousTargetsFor, newOccurrence, nextCaptureChainStore, nextCaptureSeen, nextCaptureTargets, projectCaptures, readCaptureChainStore, readCaptureSeen, readTargets, saveCaptureChainStore, saveCaptureSeen, saveTargets, type CaptureChainStore, type CaptureSeen, type CaptureView } from '@/lib/fish/captureContinuity';
 import { signalDedupKey, signalTimeKey, type TradeSignal } from '@/lib/signalLibrary';
 import { subscribePersistedStateHydration } from '@/lib/persistedStateStorage';
 import { queueSimStatePush } from '@/lib/simStateSync';
@@ -230,6 +230,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
   const miningHistory = useRef<{key:string; book:CandidateHistory}>();
   const startWithProgress = useCallback(async (settings: FishScanSettings = {}, liveCapture = false, reportProgress?: (value: FishProgress) => void) => {
     if (controller.current || hitRateBusy.current || deviceRole(ownerRef.current,'capture') < 0) return;
+    const gapHours = settings.continuityGapHours ?? LEGACY_CONTINUITY_GAP_HOURS;
     // 持续挖掘让路：先打断这一档，等取数器空出来（这一档之后原地重扫）
     if (mineController.current) { mineController.current.abort(); await minePromise.current?.catch(() => undefined); if (controller.current || hitRateBusy.current) return; }
     if (deviceRole(ownerRef.current,'capture') < 0) return;
@@ -239,7 +240,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const scanStarted = performance.now();
     const storageKey=captureStorageKey(owner, settings.anchorMs!=null && !settings.automaticRetry);
     const last=readTargets(storageKey) ?? lastTargets.current.get(storageKey);
-    // capture-continuity-192h-v1：距上次命中不超过 192 小时都算同一段，只记首次（按本轮时间计）。
+    // capture-continuity-192h-v1：距上次命中不超过本轮设定间隔都算同一段，只记首次（按本轮时间计）。
     // 12h 记录（v2 键）照旧写给 1194 页面；本页只按 v3 链判定，升级边界时从 v2 接上。
     const roundAt=settings.anchorMs ?? Date.now();
     const historicalRound=settings.anchorMs!=null && !settings.automaticRetry;
@@ -248,14 +249,16 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     const chainKey=captureChainStorageKey(owner, historicalRound);
     const chainStore:CaptureChainStore|undefined=readCaptureChainStore(chainKey) ?? lastChain.current.get(chainKey)
       ?? (seen ? {version:CAPTURE_CONTINUITY_192H_VERSION,seen,breaks:{}} : undefined);
-    const continuous=continuousTargetsFor(CURRENT_CAPTURE_CONTINUITY,activeCaptureSeen(chainStore),last,roundAt);
-    const previous=new Set(continuous), hits=new Set<string>(), held=new Set<string>();
-    const view: CaptureView={previous:continuous, recaptured:[], token:crypto.randomUUID(),
-      historical:settings.anchorMs!=null && !settings.automaticRetry};
+    const hits=new Set<string>(), held=new Set<string>(), signalTimes:CaptureSeen={};
     const priorBySignal=new Map<string,TradeSignal[]>();
-    const history=new Set<string>();
+    // 复用鱼舱中的实时回执识别同一信号，手动历史记录不计为实时接手。
+    const history=new Map<string,number>();
     for(const s of signalsRef.current){
-      if (!s.mined || s.instantCapture || s.fishLiveCaughtAt) history.add(signalTimeKey(s));
+      const liveAt=Math.max(s.instantCapture?.at ?? 0,s.fishLiveCaughtAt ?? 0);
+      if (!s.mined || liveAt) {
+        const timeKey=signalTimeKey(s);
+        history.set(timeKey,Math.max(liveAt,history.get(timeKey) ?? 0));
+      }
       const key=signalDedupKey(s),rows=priorBySignal.get(key);
       if(rows)rows.push(s);else priorBySignal.set(key,[s]);
     }
@@ -270,6 +273,10 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
     let scanStartedThisRound = false;
     try {
       if ((owner ?? null) !== getUserId()) throw new Error('捕捞账号已切换');
+      const activeSeen=activeCaptureSeen(chainStore);
+      const continuous=continuousTargetsFor(CURRENT_CAPTURE_CONTINUITY,activeSeen,last,roundAt,gapHours);
+      const previous=new Set(continuous);
+      const view: CaptureView={previous:continuous, recaptured:[], token:crypto.randomUUID(), historical:historicalRound};
       const delayedHitTimes = new Map<string, number>();
       const showWaiting = (notice: string) => {
         if (!valid() || mine.signal.aborted) return;
@@ -285,7 +292,17 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         if (hits.has(key)) return;
         hits.add(key);
         if (previous.has(key)) return;
-        if ((last || chainStore) && history.has(signalTimeKey(raw))) {
+        // 间隔短于扫描步长时，同根可能仍在回看窗口内。只查本模式的派发记录，重排也不能重复入舱。
+        signalTimes[key]=raw.timeMs;
+        const timeKey=signalTimeKey(raw);
+        // 换卡后可能再次选到上上根。回执晚于持仓打断才算，避免挡住平仓后重新命中。
+        const received=!historicalRound && (history.get(timeKey) ?? 0) > (chainStore?.breaks[key] ?? 0);
+        if (gapHours!==LEGACY_CONTINUITY_GAP_HOURS && (received || chainStore?.lastSignals?.[key]?.timeMs===raw.timeMs)) {
+          previous.add(key);
+          view.previous.push(key);
+          return;
+        }
+        if ((last || chainStore) && history.has(timeKey)) {
           view.recaptured.push(key);
           return newOccurrence(raw,view.token);
         }
@@ -400,7 +417,7 @@ export function useFish(userId: string | undefined, options: { onNewFish?: (fish
         // later fails or the rest of this scan is cancelled.
         // Missing data or a cancelled scan is not a gap: unhit targets keep their last hit time until the gap limit passes.
         const nextSeen=nextCaptureSeen(seen,last,hits,roundAt,held);
-        const nextChain=nextCaptureChainStore(chainStore,last,hits,roundAt,held);
+        const nextChain=nextCaptureChainStore(chainStore,last,hits,roundAt,held,gapHours,signalTimes);
         // Old pages read only the plain list of the previous round, kept exactly as before.
         const next=nextCaptureTargets(last ?? [],hits,mine.signal.aborted ? {...result,status:'cancelled'} : result)
           .filter(key=>!held.has(key));

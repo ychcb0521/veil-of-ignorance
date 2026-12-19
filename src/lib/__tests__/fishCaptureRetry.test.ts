@@ -194,6 +194,49 @@ it.each([['收益 D',options],['普通四路并集',four],['普通单路',{...fo
     h.unmount();
   }
 );
+it('旧页面留下的实时回执能阻止零间隔重复派发，同根确有持仓打断后只重新派发一次',async()=>{
+  const {captureChainStorageKey,readCaptureChainStore,saveCaptureChainStore}=await import('@/lib/fish/captureContinuity');
+  const onNewFish=vi.fn(),h=renderHook(()=>useFish(owner,{onNewFish}));
+  const scan=async (occupied:boolean,continuityGapHours:number)=>{
+    held.mockResolvedValue(occupied);
+    await act(async()=>{await h.result.current.startWithProgress({...four,continuityGapHours},true);});
+    expect(h.result.current.progress?.status).toBe('complete');
+  };
+  await scan(false,192);
+  expect(onNewFish).toHaveBeenCalledOnce();
+  const storage=captureChainStorageKey(owner,false);
+  const {version,seen,breaks}=readCaptureChainStore(storage)!;
+  saveCaptureChainStore(storage,{version,seen,breaks});
+  await ageCaptureSeen(owner,1);
+  await scan(false,0);
+  expect(onNewFish).toHaveBeenCalledOnce();
+  await scan(true,0);
+  await scan(false,0);
+  await scan(false,0);
+  expect(onNewFish).toHaveBeenCalledTimes(2);
+  h.unmount();
+});
+
+it('零间隔同币 A → B → A，已有实时回执的 A 不因最后命中为 B 再次派发',async()=>{
+  const {captureChainStorageKey,readCaptureChainStore,saveCaptureChainStore}=await import('@/lib/fish/captureContinuity');
+  const onNewFish=vi.fn(),h=renderHook(()=>useFish(owner,{onNewFish}));
+  const scan=async()=>{
+    held.mockResolvedValue(false);
+    await act(async()=>{await h.result.current.startWithProgress({...four,continuityGapHours:0},true);});
+  };
+  await scan();
+  expect(onNewFish).toHaveBeenCalledOnce();
+  const storage=captureChainStorageKey(owner,false);
+  const store=readCaptureChainStore(storage)!;
+  // 同一币最后的命中记录已换成 B，先前的 A 仍有实时回执。
+  const [target,previous]=Object.entries(store.lastSignals!)[0];
+  saveCaptureChainStore(storage,{...store,lastSignals:{[target]:{...previous,timeMs:previous.timeMs+step}}});
+  await ageCaptureSeen(owner,1);
+  await scan();
+  expect(onNewFish).toHaveBeenCalledOnce();
+  h.unmount();
+});
+
 it('自动重试仍查持仓，手动历史锚点和批量回放不读取今天持仓',async()=>{
   const onNewFish=vi.fn(),h=renderHook(()=>useFish(owner,{onNewFish}));
   const fixed={...four,anchorMs:cut};

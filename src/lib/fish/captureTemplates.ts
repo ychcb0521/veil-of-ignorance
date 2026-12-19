@@ -1,4 +1,5 @@
 import { normalizeSniffRoles, type FishSniffRole } from './sniffRoles';
+import { LEGACY_CONTINUITY_GAP_HOURS, validateContinuityGapHours } from './captureContinuity';
 import { B8_ID } from './b8Capture';
 import { TREND_D_EACH_BAR_ID } from './trendD';
 import type { FishCard } from '@/components/FishAlgorithmCard';
@@ -25,6 +26,8 @@ export interface FishCaptureTemplateSettings {
   razors?: import('./captureRazors').RazorBook;
   flow?: CaptureFlowSettings;
   flowFingerprint?: string;
+  continuityGapHours?: number;
+  continuityFingerprint?: string;
   exclusions?: CaptureExclusions;
   cards: FishCard[];
   combination: 'or' | 'and';
@@ -44,10 +47,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.continuityGapHours !== undefined || settings.continuityFingerprint !== undefined) return 14;
   if (settings.roleJoin !== undefined) return 13;
   if (Array.isArray(settings.roles) && settings.roles.some(r=>r?.combination==='ordered')) return 12;
   if (settings.roles !== undefined || settings.roleFingerprint !== undefined) return 11;
@@ -73,9 +77,11 @@ export function readFishCaptureTemplates(owner: string): FishCaptureTemplate[] {
 
 const flowFingerprint = (flow:CaptureFlowSettings) => shortFishHash(stableEntryJson([FLOW_VERSION,flow]));
 
+const continuityFingerprint = (hours: number) => shortFishHash(stableEntryJson(['capture-continuity-gap-v1', hours]));
+
 const roleFingerprint = (s:FishCaptureTemplateSettings) => shortFishHash(stableEntryJson([
   ...(s.roleJoin==='and' ? ['roles-and-v1'] : []),
-  ...(captureTemplateVersion(s)>=12
+  ...(s.roleJoin!==undefined || s.roles?.some(r=>r.combination==='ordered')
     ? ['ordered-v1', s.roles, s.cards.map(c=>[c.id,c.role,c.enabled,c.featureId,c.pref,c.frozen])]
     : ['sniff-roles-v1', s.roles, s.cards.map(c=>[c.id,c.role,c.enabled])]),
   s.combination, s.intersection ?? null,
@@ -98,6 +104,10 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
         selection.exchanges.length !== 1 || selection.exchanges[0] !== 'binance' || selection.includeUsStocks)
       throw Error('B8 自带三路并集，请单独使用币安 5 分钟 SIGNAL > 0.5');
   }
+  if (settings.continuityGapHours !== undefined || settings.continuityFingerprint !== undefined) {
+    const gap = validateContinuityGapHours(settings.continuityGapHours);
+    if (settings.continuityFingerprint !== continuityFingerprint(gap)) throw Error('同币连续捕捞间隔或指纹不匹配');
+  }
   validateFishLookback(lookback.hours);
   validateFishDownwardWick(wick);
   validateFishTurnoverSettings(turnover);
@@ -114,7 +124,7 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
       throw Error('嗅探角色设置或指纹不匹配');
   }
   const built = buildFishScanSettings({
-    razors:settings.razors, cards, defs: [], combination, roles, roleJoin:settings.roleJoin, selection, time: '',
+    continuityGapHours:settings.continuityGapHours ?? LEGACY_CONTINUITY_GAP_HOURS, razors:settings.razors, cards, defs: [], combination, roles, roleJoin:settings.roleJoin, selection, time: '',
     lookbackHours: resolveFishCaptureLookback(lookback, schedule),
     downwardWick: wick, turnoverFloors: turnover.enabled ? turnover.floors : [],
   });
@@ -123,6 +133,9 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
 
 export function freezeFishCaptureTemplate(settings: FishCaptureTemplateSettings, defs: readonly DeepDigFeatureDef[]): FishCaptureTemplateSettings {
   const draft = structuredClone(settings);
+  if (draft.continuityGapHours !== undefined && draft.continuityFingerprint === undefined) {
+    draft.continuityFingerprint = continuityFingerprint(validateContinuityGapHours(draft.continuityGapHours));
+  }
   if (draft.flow && draft.flowFingerprint===undefined) draft.flowFingerprint=flowFingerprint(draft.flow);
   draft.cards = draft.cards.map((card, i) => {
     const definition = captureCardDefinition(card, defs.find(def => def.id === card.featureId));

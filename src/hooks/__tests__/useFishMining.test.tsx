@@ -3,8 +3,9 @@ import { noteBinanceRateLimit } from '@/lib/binanceRateLimit';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { initialMiningSettings, saveMiningSettings } from '@/lib/fish/miningSettings';
+import { FISH_ACCOUNT_CONTINUITY_KEY } from '@/lib/fish/accountSettings';
 import { useFishMining } from '@/hooks/useFishMining';
-import { MINING_START_MS, MINING_STEP_MS, MINING_STALL_MS, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, MINING_LINKED_ROUND_KEY, miningKey, saveMiningState, newMiningState, readMiningState } from '@/lib/fish/mining';
+import { miningCards, currentDefaultRules, MINING_BAND_ROUND_KEY, MINING_GAP_ROUND_KEY, MINING_START_MS, MINING_STEP_MS, MINING_STALL_MS, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, MINING_LINKED_ROUND_KEY, miningKey, saveMiningState, newMiningState, readMiningState } from '@/lib/fish/mining';
 import { BUILTIN_FEATURES } from '@/lib/deepDig/features';
 import { fishFeatureDefinitions } from '@/lib/fish/features';
 import type { TradeSignal } from '@/lib/signalLibrary';
@@ -19,7 +20,9 @@ it('scans both interval boundaries, stops permanently after its last anchor and 
  const {h,mine}=setup(),startMs=MINING_START_MS,endMs=startMs+MINING_STEP_MS;
  act(()=>h.result.current.restart({startMs,endMs,target:100,rules:currentDefaultRulesForRange()}));await flush(20);
  expect(mine.mock.calls.map(c=>c[0].anchorMs)).toEqual([startMs,endMs]);expect(h.result.current.state).toMatchObject({endMs,enabled:false,anchorsDone:2,cursorMs:endMs+MINING_STEP_MS});
- expect(readMiningState()).toMatchObject({endMs,anchorsDone:2});expect(localStorage.getItem(miningKey(MINING_RANGE_LOGICAL_KEY))).not.toBeNull();
+ expect(readMiningState()).toMatchObject({endMs,anchorsDone:2,continuityGapHours:12});
+ expect(localStorage.getItem(miningKey(MINING_GAP_ROUND_KEY))).not.toBeNull();
+ expect(localStorage.getItem(miningKey(MINING_RANGE_LOGICAL_KEY))).toBeNull();
  await flush(10*MINING_STEP_MS);expect(mine).toHaveBeenCalledTimes(2);
 });
 it('scans a partial final window without changing the preceding cadence or running beyond the end', async () => {
@@ -74,6 +77,75 @@ function setup(o: { mine?: (s: any) => Promise<TradeSignal[]>; busy?: () => bool
   return { h, mine, commit, list, onMined, stop };
 }
 
+it('starts with a frozen 12h interval in the new slot when the account has no explicit gap', async () => {
+  const { h } = setup({ mine: async ({ anchorMs }) => anchorMs === MINING_START_MS + MINING_STEP_MS ? [] : [sig('ORDIUSDT', anchorMs)] });
+  act(() => h.result.current.start());
+  await flush(20);
+  expect(readMiningState()).toMatchObject({ continuityGapHours: 12, mined: 2, anchorsDone: 3 });
+  expect(localStorage.getItem(miningKey(MINING_GAP_ROUND_KEY))).not.toBeNull();
+});
+it('keeps an existing v9 round on 192h, preserving it when the next round defaults to 12h', async () => {
+  const old = { ...newMiningState(), ...initialMiningSettings(newMiningState(), selection), round: { id: 'old-band', startedAt: 1 } };
+  const key = miningKey(MINING_BAND_ROUND_KEY);
+  localStorage.setItem(key, JSON.stringify(old));
+  const { h } = setup({ mine: async ({ anchorMs }) => anchorMs === MINING_START_MS + MINING_STEP_MS ? [] : [sig('ORDIUSDT', anchorMs)] });
+  act(() => h.result.current.start());
+  await flush(20);
+  expect(readMiningState()).toMatchObject({ round: old.round, mined: 1, anchorsDone: 3 });
+  expect(readMiningState().continuityGapHours).toBeUndefined();
+  act(() => h.result.current.pause());
+  const snapshot = localStorage.getItem(key);
+  act(() => h.result.current.restart({ startMs: MINING_START_MS, target: 100, rules: currentDefaultRulesForRange() }));
+  await flush(20);
+  expect(readMiningState()).toMatchObject({ continuityGapHours: 12, mined: 2, anchorsDone: 3 });
+  expect(localStorage.getItem(key)).toBe(snapshot);
+});
+
+const setCaptureGap = (continuityGapHours: number) => localStorage.setItem(miningKey(FISH_ACCOUNT_CONTINUITY_KEY), JSON.stringify({
+  version: 1, cards: miningCards(currentDefaultRules()), combination: 'or', selection,
+  lookbackHours: 12, downwardWick: { enabled: false, hours: 12, atrMultiple: 2 }, continuityGapHours,
+}));
+it.each([false, true])('freezes the saved gap at first start and refreshes it only on restart (configured %s)', async configured => {
+  setCaptureGap(0);
+  const { h } = setup({ mine: async ({ anchorMs }) => [sig('ORDIUSDT', anchorMs)] });
+  if (configured) {
+    const settings = initialMiningSettings(newMiningState(), selection);
+    settings.scan.lookbackHours = 12;
+    saveMiningSettings(settings);
+  }
+  act(() => h.result.current.start());
+  await flush(20);
+  expect(readMiningState()).toMatchObject({ continuityGapHours: 0, mined: 3 });
+  expect(localStorage.getItem(miningKey(MINING_GAP_ROUND_KEY))).not.toBeNull();
+  act(() => h.result.current.pause());
+  setCaptureGap(96);
+  act(() => h.result.current.start());
+  await flush(20);
+  expect(readMiningState()).toMatchObject({ continuityGapHours: 0, mined: 3 });
+  const opts = { startMs: MINING_START_MS, target: 100, rules: currentDefaultRulesForRange() };
+  act(() => h.result.current.restart(opts));
+  await flush(20);
+  expect(readMiningState()).toMatchObject({ continuityGapHours: 96, mined: 1 });
+  setCaptureGap(192);
+  act(() => h.result.current.restart(opts));
+  await flush(20);
+  expect(readMiningState()).toMatchObject({ continuityGapHours: 192, mined: 1 });
+});
+it.each([undefined, newMiningState().continuity])('resumes a paused legacy round unchanged and pauses its old slot on a custom restart (%s)', async continuity => {
+  saveMiningState({ ...newMiningState(), round: { id: 'older', startedAt: 1 }, continuity });
+  setCaptureGap(0);
+  const { h } = setup({ mine: async ({ anchorMs }) => [sig('ORDIUSDT', anchorMs)] });
+  act(() => h.result.current.start());
+  await flush(20);
+  expect(readMiningState().continuityGapHours).toBeUndefined();
+  expect(readMiningState().continuity).toBe(continuity);
+  expect(readMiningState().mined).toBe(1);
+  act(() => h.result.current.restart({ startMs: MINING_START_MS, target: 100, rules: currentDefaultRulesForRange() }));
+  await flush(20);
+  expect(readMiningState()).toMatchObject({ continuityGapHours: 0, mined: 3 });
+  expect(JSON.parse(localStorage.getItem(miningKey(MINING_ROUND_LOGICAL_KEY))!)).toMatchObject({ enabled: false, round: { id: 'older' } });
+});
+
 it('freezes independently saved conditions, automatically advances by the lookback, and resumes with the frozen conditions', async () => {
   const { h, mine } = setup();
   const settings = initialMiningSettings(newMiningState(), selection);
@@ -94,7 +166,8 @@ it('freezes independently saved conditions, automatically advances by the lookba
   expect(mine.mock.calls[0][0]).toMatchObject({ exchanges: ['okx'], includeDuplicates: true, lookbackHours: 3,
     combination: 'and', turnoverFloors: [], downwardWick: settings.scan.downwardWick, algorithm: { direction: '<' } });
   expect(readMiningState()).toMatchObject({ scan: { ...settings.scan, continuous: true }, stepMs, anchorsDone: 2 });
-  expect(localStorage.getItem(miningKey(MINING_LINKED_ROUND_KEY))).not.toBeNull();
+  expect(localStorage.getItem(miningKey(MINING_GAP_ROUND_KEY))).not.toBeNull();
+  expect(localStorage.getItem(miningKey(MINING_LINKED_ROUND_KEY))).toBeNull();
   act(() => h.result.current.pause());
   saveMiningSettings({ ...settings, stepMs: MINING_STEP_MS, selection, scan: { ...settings.scan, lookbackHours: 7 } });
   act(() => h.result.current.setTarget(3));
@@ -160,7 +233,7 @@ it('resumes after the last mined anchor found in the cabin even when the saved p
   const cabin = first.list.current;
   first.h.unmount();
   // 模拟进度被盖回最初的快照：开着，但游标回到起点
-  const key = Object.keys(localStorage).find(k => k.endsWith('fish-mining.v1'))!;
+  const key = miningKey(MINING_GAP_ROUND_KEY);
   localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), cursorMs: MINING_START_MS, anchorsDone: 0, mined: 0, minedKeys: [], lastAnchorMs: null }));
   vi.setSystemTime(MINING_START_MS + 3 * MINING_STEP_MS);
   const list = { current: cabin }, mine = vi.fn(async (s: any) => [sig(`B${s.anchorMs}USDT`, s.anchorMs)]);
@@ -326,7 +399,7 @@ it.each(['result', 'error'])('discards a previous round’s late %s even if anot
   await flush(10);
   expect(h.result.current.running).toBe(true);
   const rules = readMiningState().rules;
-  saveMiningState({ ...newMiningState(), enabled: true, rules, round: { id: 'other-tab', startedAt: Date.now() } });
+  saveMiningState({ ...newMiningState(), enabled: true, rules, continuityGapHours: 12, round: { id: 'other-tab', startedAt: Date.now() } });
   mine.mockImplementation(() => new Promise(() => {}));
 
   if (outcome === 'result') resolve([sig('OLDUSDT', MINING_START_MS)]);
@@ -340,6 +413,7 @@ it.each(['result', 'error'])('discards a previous round’s late %s even if anot
 it('cancels the running scan when restarting locally and starts the new round without waiting for its old result', async () => {
   let resolveOld!: (fish: TradeSignal[]) => void;
   const oldScan = new Promise<TradeSignal[]>(resolve => { resolveOld = resolve; });
+  saveMiningState({ ...newMiningState(), rules: currentDefaultRules(), selection }); // 正在续跑的 v1 轮次
   const { h, mine, stop, list } = setup({ mine: () => oldScan });
   act(() => h.result.current.start());
   await flush(10);
@@ -365,7 +439,7 @@ it('does not poll when unused and stops an in-flight anchor when another tab pau
  expect(scheduled).not.toHaveBeenCalled();
  act(()=>h.result.current.restart({startMs:MINING_START_MS,target:100,rules:currentDefaultRulesForRange()}));
  await flush(10);expect(mine).toHaveBeenCalledOnce();
- const running=readMiningState(),key=miningKey(MINING_ROUND_LOGICAL_KEY);
+ const running=readMiningState(),key=miningKey(MINING_GAP_ROUND_KEY);
  const update=(enabled:boolean)=>{
   const newValue=JSON.stringify({...running,enabled});
   localStorage.setItem(key,newValue);window.dispatchEvent(new StorageEvent('storage',{key,newValue}));
@@ -380,8 +454,8 @@ it('does not poll when unused and stops an in-flight anchor when another tab pau
  expect(mine.mock.calls[1][0].anchorMs).toBe(MINING_START_MS);
 });
 
-// 1 号复验缺口①：1195 及更早页面存下的空白挖掘状态没有连续性标记，第一次「开始」须冻结为当前口径，不能沿用 12h。
-it('空白挖掘状态（无连续性标记）第一次开始冻结为 capture-continuity-192h-v1', async () => {
+// 旧版空白挖掘状态没有连续性标记，第一次「开始」须冻结为当前口径。
+it('空白挖掘状态第一次开始采用当前链式算法并冻结 12 小时间隔', async () => {
   const { h } = setup();
   saveMiningState({ ...newMiningState(), continuity: undefined });
   expect(readMiningState().continuity).toBeUndefined();
@@ -391,6 +465,6 @@ it('空白挖掘状态（无连续性标记）第一次开始冻结为 capture-c
   await flush();
   act(() => h.result.current.start());
   await flush(20);
-  expect(readMiningState()).toMatchObject({ continuity: 'capture-continuity-192h-v1', enabled: expect.any(Boolean) });
+  expect(readMiningState()).toMatchObject({ continuity: 'capture-continuity-192h-v1', continuityGapHours: 12, enabled: expect.any(Boolean) });
   expect(readMiningState().round).toBeDefined();
 });

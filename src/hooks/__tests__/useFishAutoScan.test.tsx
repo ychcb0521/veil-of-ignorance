@@ -155,6 +155,25 @@ it('reads the confirmed entry filters on the next automatic run, including disab
   expect(start.mock.calls[2][0]).not.toHaveProperty('flow');
 });
 
+it('同币连续间隔在未设置时，自动扫描采用新默认 12 小时',async()=>{
+ const {start}=hook();
+ await flush();
+ expect(start.mock.calls[0][0]).toMatchObject({continuityGapHours:12});
+});
+
+it('同币连续间隔随定时捕捞每轮重新读取，零值有效',async()=>{
+ const profile={version:1,cards:[{id:'first',featureId:'cbi2',enabled:true,pref:{statistic:'结果',direction:'>',threshold:'0.04',constraints:[]}}],
+   combination:'and',lookbackHours:1,downwardWick:{enabled:false,hours:12,atrMultiple:2},selection};
+ const key=getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY;
+ writePersistedStateRaw(key,JSON.stringify({...profile,continuityGapHours:168}));
+ const {start}=hook();
+ await flush();
+ expect(start.mock.calls[0][0]).toMatchObject({continuityGapHours:168});
+ writePersistedStateRaw(key,JSON.stringify({...profile,continuityGapHours:0}));
+ await flush(HOUR);
+ expect(start.mock.calls[1][0]).toMatchObject({continuityGapHours:0});
+});
+
 it('定时捕捞读取角色间交集，只计启用角色，旧配置恢复并集',async()=>{
  const roles=['a','b','c'].map(id=>({id,name:id,combination:'or'}));
  const cards=roles.map(({id})=>({id,role:id,featureId:'cbi2',enabled:id!=='c',pref:{statistic:'结果',direction:'>',threshold:'0.04',constraints:[]}}));

@@ -50,6 +50,8 @@ import { activeCaptureFlow, type CaptureFlowSettings } from './fish/captureFlowS
 export interface FishScanSettings {
   /** A cooldown retry uses a fixed anchor but belongs to the live scan sequence. */
   automaticRetry?: boolean;
+  /** 同标的连续命中的最大间隔（小时），新入口传 12，未传时沿用旧版 192，0 仅同一轮次时间连续。 */
+  continuityGapHours?: number;
   flow?: CaptureFlowSettings;
   exclusions?: CaptureExclusions;
   /** Canonical base coins excluded from this capture across selected venues. */

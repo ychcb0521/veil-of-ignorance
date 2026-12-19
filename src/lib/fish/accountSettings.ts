@@ -1,3 +1,4 @@
+import { validateContinuityGapHours } from './captureContinuity';
 import type { FishCard } from '@/components/FishAlgorithmCard';
 import type { FishScanSelection } from './scanPlan';
 import type { FishDownwardWick } from './downwardWick';
@@ -14,22 +15,26 @@ export const FISH_ACCOUNT_SETTINGS_KEY = 'fish-account-settings.v1';
 // and editing their existing profile without changing the active A45 settings.
 export const FISH_ACCOUNT_X3_KEY = 'fish-account-settings.v3';
 export const FISH_ACCOUNT_FULL_KEY = 'fish-account-settings.v4';
+export const FISH_ACCOUNT_CONTINUITY_KEY = 'fish-account-settings.v9';
 export const FISH_ACCOUNT_BAND_KEY = 'fish-account-settings.v8';
 export const FISH_ACCOUNT_RAZOR_KEY = 'fish-account-settings.v7';
 export const FISH_ACCOUNT_B8_KEY = 'fish-account-settings.v6';
 export const FISH_ACCOUNT_LEVEL_KEY = 'fish-account-settings.v5';
+// Highest priority first. Use the same generations for reads, subscriptions and cloud sync.
+export const versionedCaptureProfileKeys: readonly string[] = [
+  FISH_ACCOUNT_CONTINUITY_KEY, FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY,
+  FISH_ACCOUNT_B8_KEY, FISH_ACCOUNT_LEVEL_KEY, FISH_ACCOUNT_FULL_KEY, FISH_ACCOUNT_X3_KEY,
+];
 export const captureNextKeys: Record<string,string> = {
   [FISH_ACCOUNT_SETTINGS_KEY]: 'fish-account-settings.v2',
   [FISH_CAPTURE_EXCLUSIONS_KEY]: 'fish-capture-exclusions.v2',
   'fish-capture-turnover.v1': 'fish-capture-turnover.v2',
 };
 export function currentCaptureKey(prefix:string, key:string) {
-  if (key === FISH_ACCOUNT_SETTINGS_KEY && readPersistedStateRaw(prefix+FISH_ACCOUNT_BAND_KEY)!==null) return FISH_ACCOUNT_BAND_KEY;
-  if (key === FISH_ACCOUNT_SETTINGS_KEY && readPersistedStateRaw(prefix+FISH_ACCOUNT_RAZOR_KEY)!==null) return FISH_ACCOUNT_RAZOR_KEY;
-  if (key === FISH_ACCOUNT_SETTINGS_KEY && readPersistedStateRaw(prefix+FISH_ACCOUNT_B8_KEY)!==null) return FISH_ACCOUNT_B8_KEY;
-  if (key === FISH_ACCOUNT_SETTINGS_KEY && readPersistedStateRaw(prefix+FISH_ACCOUNT_LEVEL_KEY)!==null) return FISH_ACCOUNT_LEVEL_KEY;
-  if (key === FISH_ACCOUNT_SETTINGS_KEY && readPersistedStateRaw(prefix+FISH_ACCOUNT_FULL_KEY)!==null) return FISH_ACCOUNT_FULL_KEY;
-  if (key === FISH_ACCOUNT_SETTINGS_KEY && readPersistedStateRaw(prefix+FISH_ACCOUNT_X3_KEY)!==null) return FISH_ACCOUNT_X3_KEY;
+  if (key === FISH_ACCOUNT_SETTINGS_KEY) {
+    const profile = versionedCaptureProfileKeys.find(k => readPersistedStateRaw(prefix+k) !== null);
+    if (profile) return profile;
+  }
   const next=captureNextKeys[key];
   return next && readPersistedStateRaw(prefix+next)!==null ? next : key;
 }
@@ -44,6 +49,8 @@ export interface FishAccountSettings {
   /** 嗅探角色（sniff-roles-v1）；没有＝全部卡属于嗅探 1 号，合并方式按 combination / intersection。旧页面不读。 */
   roleJoin?: 'and';
   roles?: import('./sniffRoles').FishSniffRole[];
+  /** 同币相邻命中的连续间隔。旧设置无此字段时沿用 192 小时。 */
+  continuityGapHours?: number;
   lookbackHours: number;
   lookbackFollowsInterval?: boolean;
   downwardWick: FishDownwardWick;
@@ -72,6 +79,7 @@ export function readFishAccountSettings(fullKey = getUserPrefix() + FISH_ACCOUNT
 function parseFishAccountSettings(raw: string | null): FishAccountSettings | null {
   try {
     const value = JSON.parse(raw ?? 'null');
+    if (value?.continuityGapHours !== undefined) validateContinuityGapHours(value.continuityGapHours);
     if (value?.version !== 1 || !Array.isArray(value.cards) || !value.cards.length
       || !value.cards.every((card: FishCard) => typeof card?.id === 'string' && typeof card.featureId === 'string'
         && typeof card.enabled === 'boolean' && typeof card.pref?.threshold === 'string'
@@ -87,7 +95,7 @@ function parseFishAccountSettings(raw: string | null): FishAccountSettings | nul
 }
 
 // Only a submitted form is kept in the tab. Automatic scans still read the account configuration.
-export function readSubmittedFishAlgorithms(prefix: string): Pick<FishAccountSettings,'cards'|'combination'|'intersection'|'roles'|'roleJoin'> | null {
+export function readSubmittedFishAlgorithms(prefix: string): Pick<FishAccountSettings,'cards'|'combination'|'intersection'|'roles'|'roleJoin'|'continuityGapHours'> | null {
   try { return parseFishAccountSettings(sessionStorage.getItem(prefix + FISH_ACCOUNT_SETTINGS_KEY)); }
   catch { return null; }
 }

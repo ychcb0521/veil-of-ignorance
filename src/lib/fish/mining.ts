@@ -17,11 +17,11 @@ import { getUserId, getUserPrefix } from '@/lib/userStoragePrefix';
 import { queueSimStatePush } from '@/lib/simStateSync';
 import { readPersistedStateRaw, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { FISH_DEFAULT_RULES } from './defaultRules';
-import { CAPTURE_CONTINUITY_192H_VERSION, CAPTURE_CONTINUITY_VERSION, captureTarget, continuousTargetsFor, newOccurrence, nextCaptureSeen, nextCaptureTargets, nextSeenFor } from './captureContinuity';
+import { CAPTURE_CONTINUITY_192H_VERSION, CAPTURE_CONTINUITY_VERSION, LEGACY_CONTINUITY_GAP_HOURS, captureTarget, continuousTargetsFor, newOccurrence, nextCaptureSeen, nextCaptureTargets, nextSeenFor } from './captureContinuity';
 import { signalTimeKey } from '@/lib/signalLibrary';
 import type { FishProgress } from '@/lib/fishScanner';
 import { fishCatchKey } from './records';
-import { MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LEASE_LOGICAL_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, normalizeMiningState, newMiningState, nextMiningAnchor, type FishMiningRule, type FishMiningState } from './miningState';
+import { MINING_STATE_KEYS, MINING_GAP_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LEASE_LOGICAL_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, normalizeMiningState, newMiningState, nextMiningAnchor, type FishMiningRule, type FishMiningState } from './miningState';
 export * from './miningState';
 
 export const miningKey = (logicalKey = MINING_LOGICAL_KEY) => `${getUserPrefix()}${logicalKey}`;
@@ -29,7 +29,7 @@ const leaseKey = () => `${getUserPrefix()}${MINING_LEASE_LOGICAL_KEY}`;
 export const currentDefaultRules = (): FishMiningRule[] => FISH_DEFAULT_RULES.map(r => ({ ...r }));
 
 export function readMiningState({ userId = getUserId(), persistPresetUpgrade = true } = {}): FishMiningState {
-  for (const logicalKey of [MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY]) {
+  for (const logicalKey of MINING_STATE_KEYS) {
     try {
       const raw = JSON.parse(readPersistedStateRaw(getUserPrefix(userId) + logicalKey) ?? 'null');
       const state = normalizeMiningState(raw);
@@ -43,7 +43,8 @@ export function readMiningState({ userId = getUserId(), persistPresetUpgrade = t
 }
 export function saveMiningState(state: FishMiningState, now = Date.now()): void {
   const value = { ...state, savedAt: now };
-  const logicalKey = state.scan && state.round ? (
+  const logicalKey = state.round && state.continuityGapHours !== undefined ? MINING_GAP_ROUND_KEY
+    : state.scan && state.round ? (
     state.scan.razors?.version==='capture-razors-v2' || readPersistedStateRaw(miningKey(MINING_BAND_ROUND_KEY))!=null ? MINING_BAND_ROUND_KEY :
     state.scan.razors || readPersistedStateRaw(miningKey(MINING_RAZOR_ROUND_KEY))!=null ? MINING_RAZOR_ROUND_KEY
     : state.scan.flow || state.scan.exclusions?.length || readPersistedStateRaw(miningKey(MINING_EXCLUSION_ROUND_KEY))!=null ? MINING_EXCLUSION_ROUND_KEY
@@ -90,10 +91,11 @@ export function miningCards(rules: readonly FishMiningRule[]): FishCard[] {
 export function acceptMinedAnchor(state: FishMiningState, found: readonly TradeSignal[], anchorMs: number, now: number, progress?: FishProgress): { state: FishMiningState; added: TradeSignal[] } {
   if ((state.lastAnchorMs != null && anchorMs <= state.lastAnchorMs) || (progress && progress.status !== 'complete'))
     return { state, added: [] };
-  // 按本轮冻结的口径：capture-continuity-192h-v1（新轮次）或 12h-v1（1194 起的旧轮次）；距上次命中的锚点不超过上限都算同一段，只记首次。
+  // 同一标的距上次命中锚点不超过本轮冻结上限时只记首档。
   const continuity = state.continuity ?? CAPTURE_CONTINUITY_VERSION, chain = continuity === CAPTURE_CONTINUITY_192H_VERSION;
   const seenNow = chain ? state.chainSeen : state.lastSeen;
-  const previous = new Set(continuousTargetsFor(continuity, seenNow, state.lastTargets, anchorMs)), hits = new Set<string>(), added: TradeSignal[] = [];
+  const gapHours = chain && state.continuityGapHours !== LEGACY_CONTINUITY_GAP_HOURS ? state.continuityGapHours : undefined;
+  const previous = new Set(continuousTargetsFor(continuity, seenNow, state.lastTargets, anchorMs, gapHours)), hits = new Set<string>(), added: TradeSignal[] = [];
   const history = new Set(state.minedKeys.map(k=>k.split('|',1)[0]));
   for (const raw of found) {
     const key = captureTarget(raw);
@@ -103,7 +105,8 @@ export function acceptMinedAnchor(state: FishMiningState, found: readonly TradeS
     // A legacy cursor has no previous set. Do not manufacture a repeated catch
     // at the upgrade boundary. After the first observation only adjacency counts.
     const repeated = history.has(signalTimeKey(raw));
-    if (repeated && !state.lastTargets && !seenNow) continue;
+    // 小间隔下，回看窗口重叠可能重复命中完全相同的信号时间，仍只入一次。
+    if (repeated && (gapHours !== undefined || (!state.lastTargets && !seenNow))) continue;
     const { freshCatch: _fresh, ...signal } = repeated ? newOccurrence(raw,'mine-'+anchorMs) : raw;
     const occurrence = state.round ? `${state.round.id}-${anchorMs}` : String(anchorMs);
     const mined = state.round ? { anchorMs, roundId: state.round.id } : { anchorMs };
@@ -112,7 +115,7 @@ export function acceptMinedAnchor(state: FishMiningState, found: readonly TradeS
   const cursorMs = nextMiningAnchor(state, anchorMs);
   // lastSeen 照 12 小时写，供仍在用 1194 的页面读；192h 轮次另写 chainSeen。
   const lastSeen = nextCaptureSeen(state.lastSeen, state.lastTargets, hits, anchorMs);
-  const chainSeen = chain ? nextSeenFor(continuity, state.chainSeen, state.lastTargets, hits, anchorMs) : state.chainSeen;
+  const chainSeen = chain ? nextSeenFor(continuity, state.chainSeen, state.lastTargets, hits, anchorMs, [], gapHours) : state.chainSeen;
   return { added, state: { ...state, ...(state.endMs != null && cursorMs > state.endMs ? { enabled: false } : {}), cursorMs, mined: state.mined + added.length, anchorsDone: state.anchorsDone + 1,
     // 旧页面只认上一档名单：照旧写本档命中（缺数据的市场沿用上一档）。
     lastSeen, chainSeen, lastTargets: nextCaptureTargets(state.lastTargets ?? [], hits, progress),
