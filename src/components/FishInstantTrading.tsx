@@ -18,6 +18,7 @@ import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
 import { FishPopoverContent } from './FishPopoverContent';
 import type { QualityGroup } from '@/lib/fish/quality';
 import { replaceQualitySellPlans } from '@/lib/fish/qualitySellPlans';
+import { FishSettingsHelp } from './FishSettingsHelp';
 import { TemplatePicker } from './FishQualitySellPlansEditor';
 import { FishInstantPositionSettings } from './FishInstantPositionSettings';
 import { FishConditionDialogContent, FishConditionSettings } from './FishConditionSettings';
@@ -131,13 +132,15 @@ function HoldingTemplateSettings({ state, done }: { state: FishQualityState; don
           {templates.map(t => <option key={t.id} value={t.id}>{t.formal?t.name:names?.names.get(t.id)?.name??t.name}</option>)}
         </select>
       </label>
+      {choiceName && choiceName.originalName !== choiceName.name && <FishSettingsHelp label="模板原名">
+        <p className="break-words">原名：{choiceName.originalName}</p>
+      </FishSettingsHelp>}
       <div data-settings-image-skip="">
         <TemplatePicker cooking actions={{owner:state.account,templates,includeBothHoldingEditions:true,
           restore:state.restorePlanTemplate}} disabled={saving} onUse={choose}/>
       </div>
     </div>
-    {choiceName && choiceName.originalName !== choiceName.name && <p className="break-words text-muted-foreground">原名：{choiceName.originalName}</p>}
-    <FishInstantPositionSettings control={state.instantPosition}/>
+    <FishInstantPositionSettings compact control={state.instantPosition}/>
     {choice ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3</label>
       : <p className="text-muted-foreground">5 分钟收盘时 CDA 原始值低于 −10 或 DBL-5 防守线断裂则卖出。下跌 5% 止损，上涨 2% 卖出原始数量的 71.5%。</p>}
     {liveCompat?.liveOpenBlockReason && (

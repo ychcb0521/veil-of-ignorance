@@ -24,7 +24,7 @@ function MarginPreview({ draft, liveBalance }: { draft: InstantPositionSettings;
   </div>;
 }
 
-function PositionEditor({ control, onApply }: { control: PositionControl; onApply?: (position: InstantPositionSettings) => void }) {
+function PositionEditor({ control, onApply, compact }: { compact?:boolean; control: PositionControl; onApply?: (position: InstantPositionSettings) => void }) {
   const instant = useScreenedInstantPositions();
   const calibration = instant?.balanceCalibration;
   const balance = calibration?.ready ? calibration.availableUsdt : undefined;
@@ -78,20 +78,24 @@ function PositionEditor({ control, onApply }: { control: PositionControl; onAppl
     finally { setSaving(false); }
   };
   const edit = () => { dirtyRef.current = true; setError(''); setNotice(''); };
+  const marginHelp = <>
+      <p className="text-xs text-muted-foreground">方案 D 只看入选前最近一笔已全平交易。该笔有镜像减仓成交，且全平净额大于零，才用高档。</p>
+      <p className="text-xs text-muted-foreground">报表持平和加仓不影响判断。没有镜像成交、净亏或净额为零均用低档。</p>
+      <p className="text-xs text-muted-foreground">没有已全平记录时用基础比例。镜像成交不单独算赢，连续盈亏不叠加。</p>
+      <p className="text-xs text-muted-foreground">使用币安校准资金时，实盘和模拟共用当前连接的实盘结果。纯模拟使用本机模拟结果。旧版页面继续使用原设置。</p>
+  </>;
   return <fieldset disabled={saving} className="mt-3 min-w-0 space-y-3">
     <label className="inline-flex items-center gap-2 font-medium">
       <input type="checkbox" checked={adaptive} onChange={e => { edit(); setAdaptive(e.target.checked); }}/>
       按上一笔盈亏调整首仓保证金
     </label>
+    {compact && <FishSettingsHelp label="方案 D 保证金说明">{marginHelp}</FishSettingsHelp>}
     {adaptive && <div className="space-y-2 rounded-md border border-primary/30 p-3">
       <div className="grid gap-3 sm:grid-cols-2">
         <label>镜像且净赚后保证金比例（%）<input className={inputStyle} type="number" min="0" max="100" step="any" value={winPct} onChange={e => { edit(); setWinPct(e.target.value); }}/></label>
         <label>其他全平后保证金比例（%）<input className={inputStyle} type="number" min="0" max="100" step="any" value={lossPct} onChange={e => { edit(); setLossPct(e.target.value); }}/></label>
       </div>
-      <p className="text-xs text-muted-foreground">方案 D 只看入选前最近一笔已全平交易。该笔有镜像减仓成交，且全平净额大于零，才用高档。</p>
-      <p className="text-xs text-muted-foreground">报表持平和加仓不影响判断。没有镜像成交、净亏或净额为零均用低档。</p>
-      <p className="text-xs text-muted-foreground">没有已全平记录时用基础比例。镜像成交不单独算赢，连续盈亏不叠加。</p>
-      <p className="text-xs text-muted-foreground">使用币安校准资金时，实盘和模拟共用当前连接的实盘结果。纯模拟使用本机模拟结果。旧版页面继续使用原设置。</p>
+      {!compact && marginHelp}
     </div>}
     <div className="grid gap-3 sm:grid-cols-3">
       <label>模拟可用资金（USDT）<input className={inputStyle} type="number" min="0" step="any" value={funds} onChange={e => { edit(); setFunds(e.target.value); }}/></label>
@@ -118,7 +122,7 @@ function PositionEditor({ control, onApply }: { control: PositionControl; onAppl
   </fieldset>;
 }
 
-export function FishInstantPositionSettings({ control, onApply }: { control?: PositionControl; onApply?: (position: InstantPositionSettings) => void }) {
+export function FishInstantPositionSettings({ control, onApply, compact }: { compact?:boolean; control?: PositionControl; onApply?: (position: InstantPositionSettings) => void }) {
   const [open, setOpen] = useState(false);
   const refresh = control?.refresh;
   useEffect(() => {
@@ -132,6 +136,6 @@ export function FishInstantPositionSettings({ control, onApply }: { control?: Po
         ? <>方案 D · 镜像且净赚后 {control.settings.adaptiveMargin.winPct}% · 其他全平后 {control.settings.adaptiveMargin.lossPct}% · 首笔 {control.settings.marginPct}%</>
         : <>{control.settings.adaptiveMargin.version === INSTANT_MIRROR_WIN_V2 ? '含镜像成交' : control.settings.adaptiveMargin.version === INSTANT_REPORT_FLAT_V4 ? '全平净额 · 报表持平用亏损档' : '仅全平净额'} · 盈利后 {control.settings.adaptiveMargin.winPct}% · {control.settings.adaptiveMargin.version === INSTANT_POSITIVE_NET_V3 || control.settings.adaptiveMargin.version === INSTANT_REPORT_FLAT_V4 ? '亏损或平手后' : '亏损后'} {control.settings.adaptiveMargin.lossPct}% · 基础 {control.settings.marginPct}%</>
       : <>币安可用余额 × {control.settings?.marginPct ?? '—'}%</>} · {control.settings?.leverage ?? '—'} 倍杠杆</span>
-    {open && <PositionEditor key={control.owner} control={control} onApply={onApply}/>}
+    {open && <PositionEditor compact={compact} key={control.owner} control={control} onApply={onApply}/>}
   </section>;
 }

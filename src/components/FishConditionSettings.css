@@ -212,12 +212,40 @@ div.fish-condition-scroll {
 .fish-condition-settings :is(input,select):not([type=checkbox]):enabled:hover { border-color: hsl(var(--muted-foreground) / .5); }
 .fish-condition-settings :is(input,select):not([type=checkbox]):focus-visible { border-color: hsl(var(--ring)); }
 .light .fish-condition-settings [role=status] :is(.text-amber-300,.text-amber-200) { color: hsl(var(--foreground)); color: color-mix(in srgb, hsl(var(--primary)), hsl(var(--foreground)) 40%); }
-.cook-rules { display: grid; grid-template-columns: minmax(0,1fr); }
 .cook-rules > div { min-width: 0; border-top: 1px solid hsl(var(--border) / .55); }
-.cook-rules > details, .cook-rules > div:has(details[open]) { grid-column: 1/-1; }
-@media (min-width: 1000px) {
-  .cook-rules { grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 24px; }
+.cook-rules > div > select:first-of-type { flex: 0 1 17rem; max-width: calc(100% - 4rem); }
+.cook-review { min-width: 0; max-width: 100%; }
+.cook-review > div > :is(label,div) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.cook-review > div > :is(label,div) > :not([hidden]) ~ :not([hidden]) { margin-top: 0; }
+.cook-review input { font-variant-numeric: tabular-nums; }
+@media (min-width: 921px) {
+  .cook-rules > div > button.ml-auto { order: 2; }
+  .cook-rules > div > details:not([open]) { width: auto; padding-left: 0; }
+  .cook-rules > div > details[open] { order: 3; }
 }
+.fish-after .fish-exit-panel > div > label.flex:has(> input[type="checkbox"]) { flex-basis: 100%; }
+.fish-after .fish-size-settings .grid,
+.fish-after .holding-inspection [data-testid="addition-continuation"],
+.fish-after .holding-inspection [data-testid="addition-position-choices"] { grid-template-columns: minmax(0,1fr); }
+.fish-after .fish-size-settings .grid > label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fish-after .fish-size-settings .grid > label > input { width: min(100%, 12rem); }
+@media (max-width: 920px) {
+  .cook-rules > div > select:first-of-type { flex-grow: 1; }
+  .cook-review { flex-basis: 100%; order: 1; padding-left: 22px; }
+}
+@media (max-width: 540px) {
+  .cook-review > div { flex-direction: column; align-items: stretch; }
+  .cook-review > div > :is(label,div) { justify-content: space-between; }
+}
+.cook-position-fields > div, .cook-stage-fields > label, .fish-after [data-testid="addition-impulse-positions"] label {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding-block: 3px;
+}
+.cook-position-fields > div > :first-child, .fish-after [data-testid="addition-impulse-positions"] label > span:first-child { flex: 0 0 10rem; }
+.cook-position-fields > div > select, .cook-stage-fields > label > select { width: min(100%, 24rem); }
+.fish-after [data-testid="addition-impulse-positions"] > div { display: block; }
+.cook-position-fields > div > :not([hidden]) ~ :not([hidden]) { margin-top: 0; }
+.fish-after .inspection-rules details fieldset > .grid,
+.fish-after [data-testid="addition-classified-impulse-settings"] fieldset > .grid { grid-template-columns: minmax(0,1fr); }
 .cook-template { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .cook-template .fish-template-picker { flex: 1 1 17rem; min-width: 0; }
 .cook-template .fish-template-picker > span { flex-shrink: 0; }
@@ -237,15 +265,12 @@ div.fish-condition-scroll {
 .fish-after .fish-channel-tabs button { padding-inline: 2px; }
 .fish-after .fish-channel-tabs button[aria-pressed=true] { font-weight: 600; }
 .fish-after fieldset, .fish-after select { min-width: 0; max-width: 100%; }
-@media (min-width: 860px) {
-  .fish-after { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; column-gap: 12px; }
-  .fish-after > * { grid-column: 1/-1; min-width: 0; }
-  .fish-after > .fish-size-settings:not(:has(fieldset)):has(+ label > input[type=checkbox]) { grid-column: 1; }
-  .fish-after > .fish-size-settings:not(:has(fieldset)) + label:has(input[type=checkbox]) { grid-column: 2; align-self: center; }
-}
-
 .fish-condition-settings .fish-exit-panel > div:has(> [data-testid=quality-native-stop]) {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
   column-gap: 18px;
+}
+
+.fish-condition-settings .fish-after .fish-exit-panel > div:has(> [data-testid=quality-native-stop]) {
+  grid-template-columns: minmax(0,1fr);
 }

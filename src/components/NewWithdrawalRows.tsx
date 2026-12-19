@@ -112,6 +112,7 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
       const periodic=d.choice===MIRROR_LOSS_REVIEW_KIND, deadline=d.choice===MIRROR_DEADLINE_KIND||periodic;
       const box=[BOX_STOP_KIND,BOX_BREAK_CHOICE,BOX_SECOND_BREAK_CHOICE,BOX_SECOND_EXIT_CHOICE].includes(d.choice);
       const label=labelPrefix+'持仓否决 '+(i+1);
+      const review=periodic && <FishMirrorLossReviewFields compact={compact} draft={d} label={label+' '} onChange={next=>patch(i,next)}/>;
       const rule=box ? d.boxStop??defaults(d.choice).boxStop : undefined;
       const editor=rule && <FishQualityBoxStopEditor afterMirror={afterMirror} rule={rule}
           onChange={boxStop=>patch(i,{boxStop})} disabled={!d.enabled} prefix={labelPrefix+'箱体止损 '+(i+1)+' '} definitions={definitions}/>;
@@ -170,18 +171,19 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
         {indices.length>1 && <span className="text-muted-foreground" title="修改或移除时同步处理所有相同条目">相同 ×{indices.length}</span>}
         {afterMirror&&!deadline&&<button type="button" className="text-[11px] text-primary" aria-label={'将镜像后条件 '+(i+1)+' 改为全程生效'}
           onClick={()=>patch(i,{activation:undefined,mirrorStage:undefined})}>移至通用</button>}
+        {compact && review}
         <button type="button" aria-label={labelPrefix+'删除持仓否决 '+(i+1)} className="ml-auto rounded p-1 text-muted-foreground hover:text-destructive"
           onClick={()=>change(i,()=>null)}><X className="h-3.5 w-3.5"/></button>
-        {periodic&&<FishMirrorLossReviewFields draft={d} label={label+' '} onChange={next=>patch(i,next)}/>}
+        {!compact && review}
         {deadline&&!periodic&&<label className="inline-flex flex-wrap items-center gap-1">持仓
           <input aria-label={label+' 镜像时限（小时）'} type="number" min={1/60} max={8784} step="any"
             className={field+' w-20'} value={d.threshold} onChange={e=>patch(i,{threshold:e.target.value})}/>小时未镜像即清仓
         </label>}
-        {(choice || d.saved?.snapshot) && <FishMetricTimeFields label={label} className="basis-full pl-4"
+        {(choice || d.saved?.snapshot) && <FishMetricTimeFields compactVeto={compact} label={label} className="basis-full pl-4"
           metric={d.saved?.metric ?? choice?.metric} definition={choice && metricDefinitions.get(choice.featureId)}
           snapshot={d.saved?.snapshot} time={d.time} onChange={time=>patch(i,{time})}/>}
         {boxEditor}
-        {addition&&<div className="flex w-full flex-wrap items-center gap-2">
+        {addition&&<div className={compact?"flex flex-wrap items-center gap-2":"flex w-full flex-wrap items-center gap-2"}>
           <label>几何仓位 ≥ <input aria-label={label+' 几何仓位倍数'} type="number" min="0" step="any" value={d.geometricMultiple??'100'}
             className={field+' w-20'} onChange={e=>patch(i,{geometricMultiple:e.target.value})}/> 倍</label>
           <label>且价格高出均衡价 ≥ <input aria-label={label+' 均衡价涨幅'} type="number" min="0" step="any" value={d.threshold}

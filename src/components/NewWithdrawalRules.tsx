@@ -1,3 +1,4 @@
+import {FishSettingsHelp} from './FishSettingsHelp';
 import {useState} from 'react';
 import type {HoldingVetoDraft} from '@/lib/fish/qualityFilters';
 import {type Scope,scopeOf,setRoundConditions} from '@/lib/fish/newWithdrawalDraft';
@@ -58,6 +59,7 @@ export function AfterMirrorRules({rows,update,stages,updateStages,maxRounds,enab
     stages.stages.find(stage => Number(stage.afterAdditions) === i)?.conditions ?? [];
   const label = (i:number) => i === 0 ? '未加仓' : '第 '+i+' 次加仓后';
   const configured = (i:number) => conditions(i).some(row => scopeOf(row)==='after');
+  const replacement=<p className="text-muted-foreground">与已有条件的关系按本方案的「{stages.mode==='replace'?'整组替换':'同类替换，其余并存'}」处理。{stages.mode==='replace' && '整组替换会同时替换其他阶段的条件，请检查通用预案。'}</p>;
   const outside = stages.stages.filter(s => Number(s.afterAdditions)>limit && s.conditions.some(r=>scopeOf(r)==='after'));
   return <div className="space-y-2 text-xs">
     {!mirrorEnabled && <p className="text-amber-700 dark:text-amber-400">镜像未启用，以下条件仅在镜像成交后生效。</p>}
@@ -72,9 +74,10 @@ export function AfterMirrorRules({rows,update,stages,updateStages,maxRounds,enab
           value={count} onChange={e=>setPicked(Number(e.target.value))}>
           {rounds.map(i=><option key={i} value={i}>{label(i)}{configured(i)?' · 已设置':''}</option>)}
         </select>}
+      {compact && count>0 && <FishSettingsHelp label="镜像后条件替换说明">{replacement}</FishSettingsHelp>}
     </div>
     {count>0 && !configured(count) && <p className="text-muted-foreground">本轮未单独设置。请核对上一轮条件与替换范围。</p>}
-    {count>0 && <p className="text-muted-foreground">与已有条件的关系按本方案的「{stages.mode==='replace'?'整组替换':'同类替换，其余并存'}」处理。{stages.mode==='replace' && '整组替换会同时替换其他阶段的条件，请检查通用预案。'}</p>}
+    {count>0 && !compact && replacement}
     <PeriodRules compact={compact} key={count} scope="after" label={'镜像后 '+label(count)+' '} rows={conditions(count)}
       update={next=>count===0 ? update(next) : updateStages(setRoundConditions(stages,count,next))}/>
   </div>;

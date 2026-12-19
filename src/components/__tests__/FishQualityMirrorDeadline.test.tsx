@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import {afterEach,expect,it} from 'vitest';
 import {cleanup,fireEvent,render,screen,within} from '@testing-library/react';
+import {NewWithdrawalRows} from '../NewWithdrawalRows';
 import {FishQualityHardStopStagesEditor} from '../FishQualityHardStopStagesEditor';
 import {holdingVetoDraft,parseHoldingVetoDraft,makeQualityHoldingVeto,type HoldingVetoDraft} from '@/lib/fish/qualityFilters';
 import {MIRROR_LOSS_REVIEW_KIND as KIND,MIRROR_LOSS_REVIEW_VERSION as V2,MIRROR_LOSS_THRESHOLD_VERSION as V3,MIRROR_REVIEW_SCHEDULE_VERSION as V4,MIRROR_PNL_THRESHOLD_VERSION as V6} from '@/lib/fish/qualityMirrorLossReview';
@@ -64,4 +65,31 @@ it('restores the v1 unconditional deadline without converting its parameters',()
  expect(screen.getByLabelText('持仓否决 1 指标')).toHaveValue(LEGACY_KIND);expect(screen.getByLabelText('持仓否决 1 镜像时限（小时）')).toHaveValue(1.5);
  fireEvent.click(screen.getByRole('button',{name:'保存时限'}));const restored=JSON.parse(document.querySelector('output')!.textContent!);
  expect(restored).toEqual(saved);expect(restored[0].mirrorDeadlineVersion).toBe(LEGACY_VERSION);expect(saved).toEqual(original);
+});
+
+it('烹小鲜只显示定时终止参数，问号按当前输入解释盈亏门槛与判断间隔',()=>{
+ function Settings(){
+  const [rows,update]=useState<HoldingVetoDraft[]>([]);
+  return <NewWithdrawalRows compact scope="before" rows={rows} update={update} labelPrefix="镜像前 "/>;
+ }
+ render(<Settings/>);
+ fireEvent.click(screen.getByText('添加条件'));
+ fireEvent.click(screen.getByRole('button',{name:'添加镜像限时终止'}));
+ const input=screen.getByLabelText('镜像前 持仓否决 1 盈亏门槛');
+ fireEvent.change(input,{target:{value:'1.5'}});
+ expect(input).toHaveValue('+1.5');
+ expect(screen.queryByTestId('mirror-review-positive-progress-note')).toBeNull();
+ expect(screen.queryByTestId('mirror-review-rule-summary')).toBeNull();
+ expect(screen.queryByText(/已镜像后结束本项/)).toBeNull();
+ const help=screen.getByRole('button',{name:'镜像前 持仓否决 1 百分比依据'});
+ fireEvent.click(help);
+ expect(screen.getByText(/正收益进度考核/)).toHaveTextContent('+1.5%');
+ expect(screen.getByTestId('mirror-review-rule-summary')).toHaveTextContent('每 0.5 小时判断');
+ fireEvent.keyDown(document,{key:'Escape'});
+ fireEvent.change(screen.getByLabelText('镜像前 持仓否决 1 判断间隔（小时）'),{target:{value:''}});
+ fireEvent.change(input,{target:{value:'-1.25'}});
+ fireEvent.keyDown(help,{key:'Enter'});
+ expect(screen.queryByText(/正收益进度考核/)).toBeNull();
+ expect(screen.getByTestId('mirror-review-rule-summary')).toHaveTextContent('只检查一次');
+ expect(screen.getByTestId('mirror-review-rule-summary')).toHaveTextContent('-1.25%');
 });

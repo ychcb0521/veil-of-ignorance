@@ -72,7 +72,7 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
   const panel='fish-exit-panel space-y-2 rounded-lg border border-border px-3 py-2.5 text-xs';
   const line='flex min-h-9 items-center gap-1.5 border-t border-border/50 py-1';
   const setting='grid min-w-0 flex-1 grid-cols-[7rem_minmax(0,1fr)] items-center gap-2 text-xs font-medium';
-  const flow=<FishFlowExitEditor value={draft.flowExit} onChange={flowExit=>setDraft({...draft,flowExit})}/>;
+  const flow=<FishFlowExitEditor compact={focused} value={draft.flowExit} onChange={flowExit=>setDraft({...draft,flowExit})}/>;
   return <div className="space-y-3" data-testid="quality-monitor-editor" data-plan-id={plan.id}>
     {displayName && <p className="text-xs font-medium">当前方案 · {displayName}</p>}
     {inspection ? (
@@ -162,7 +162,7 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
           </div>
         </div>
       </>}
-      {(round>0 || (imageCapture && limit>0)) && <NewAdditionSections inspection={false}
+      {(round>0 || (imageCapture && limit>0)) && <NewAdditionSections compact={focused} inspection={false}
         inspectionRound={[Math.max(0,round-1),i=>setSelected(i+1)]}
         draft={draft.addition} setDraft={addition=>setDraft({...draft,addition})}
         vetoStages={draft.vetoStages} setVetoStages={updateStages}/>}

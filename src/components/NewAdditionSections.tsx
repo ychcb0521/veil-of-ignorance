@@ -58,12 +58,11 @@ function InspectionPanel({compact,hidden,title,round,info,children}:{compact?:bo
  const veto=title==='否决';
  return <section hidden={hidden} aria-label={title} className="min-w-0 space-y-2 border-t border-border pt-2"
    data-testid={veto?'addition-vetoes':'addition-timing'}>
-   <header className="flex flex-wrap items-center gap-2">
+   <header className={compact?"float-right ml-1":"flex flex-wrap items-center gap-2"}>
      {!compact && <><span aria-hidden="true" className="rounded bg-primary/10 px-2 py-1 text-[11px] tabular-nums text-primary">{veto?'01':'02'}</span>
      <h3 className="text-sm font-semibold">{title}</h3></>}
-     {compact && <span className="text-muted-foreground">{veto?'任一条件命中，本轮不加仓':'方向全部满足且未被否决时检查位置'}</span>}
-     <FishSettingsHelp label={title+'说明'}>{info}</FishSettingsHelp>
-     <span className="ml-auto text-xs font-medium text-primary">第 {round} 次加仓</span>
+     <FishSettingsHelp label={title+'说明'}>{compact && <p>{veto?'任一条件命中，本轮不加仓。':'方向全部满足且未被否决时检查位置。'}</p>}{info}</FishSettingsHelp>
+     {!compact && <span className="ml-auto text-xs font-medium text-primary">第 {round} 次加仓</span>}
    </header>
    {!compact && <p className="text-[11px] text-muted-foreground">{veto?'任一启用条件命中，本轮不加仓。':'方向条件全部满足且未被否决时，按本轮位置判断是否加仓。'}</p>}
    {children}
@@ -189,6 +188,7 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
    nativeActive||d.impulse?'价格盘中碰到本次加仓的 K 即卖出全部持仓。':'',
   d.impulse1115?`${IMPULSE_1115_DISPLAY_NAME} 成交后，一根 5 分钟 K 线收盘严格低于本次 K 即确认卖出。`:'',
  ].join('');
+ const kExplanation=<> <p>{d.kStopVersion===ADDITION_K_TOUCH_VERSION?'低于或等于 K 即按 K 卖出全部余仓与加仓；开盘越线按开盘价。影线算，不等 1 分钟或 5 分钟收盘确认。':legacyStopNote}</p>{d.kStopVersion===ADDITION_K_TOUCH_VERSION&&<p className="text-[10px] text-primary">本次加仓成交后，K / K′ 采用即时触价。</p>}</>;
  return <section className={inspection?"holding-inspection space-y-2 text-xs":"space-y-2 border-t border-border/50 pt-2 text-xs"} data-testid="quality-addition-editor">
   {inspection ? <>
    <div className="flex flex-wrap items-center justify-between gap-2"><label className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"><input aria-label="启用条件加仓" type="checkbox" checked={d.enabled} onChange={e=>patch({enabled:e.target.checked})} className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"/>启用条件加仓</label>
@@ -298,14 +298,14 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
       <span className="min-w-0 [overflow-wrap:anywhere]">{IMPULSE_5M_DISPLAY_NAME}</span>
      </label>
     </div>
-    <div className={`grid items-start gap-2${nativeActive&&d.impulse1115&&!combined?' grid-cols-[minmax(0,3fr)_minmax(0,2fr)]':''}`}>
+    <div className={`grid items-start gap-2${!compact&&nativeActive&&d.impulse1115&&!combined?' grid-cols-[minmax(0,3fr)_minmax(0,2fr)]':''}`}>
     {nativeActive&&
     <div className="min-w-0 space-y-2 rounded border border-border/60 p-2">
    <h6 className="font-medium">{nativePositionName}参数</h6>
-   <div className={`grid items-start gap-3${combined?' grid-cols-[minmax(0,3fr)_minmax(0,2fr)]':''}`}>
+   <div className={`grid items-start gap-3${!compact&&combined?' grid-cols-[minmax(0,3fr)_minmax(0,2fr)]':''}`}>
    <div className="min-w-0 space-y-1 [container-type:inline-size]" data-testid="addition-defense-settings">
    {combined&&<h6 className="font-medium">防守线</h6>}
-   <div className="grid gap-x-3 gap-y-2 [@container(min-width:420px)]:grid-cols-2">
+   <div className={compact?"cook-position-fields":"grid gap-x-3 gap-y-2 [@container(min-width:420px)]:grid-cols-2"}>
     <PositionSetting label="位置算法">
     <select aria-label="加仓条件来源" disabled={!d.enabled||combined} value={d.source} className={field+' h-7 w-full'} onChange={e=>patch({source:e.target.value as AdditionDraft['source'],choice:d.choice||choices[0]?.key||'',...(e.target.value==='structure'?{structure:defaultStructureAddition(d.structure.algorithm,defs),structureBuffer:'0'}:{entryDistanceAtr:d.entryDistanceAtr||'2',supportOffsetAtr:d.supportOffsetAtr||'1.5'})})}><option value="structure">箱体 · DBL / SBS</option><option value="custom">指标 · S / T / K</option></select>
     </PositionSetting>
@@ -378,6 +378,7 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
        <FishSettingsHelp label="组合版急拉线说明">
      <p className="text-muted-foreground">{DBL5_GUARD_PLUS_PARAMS.pauseBars} 根 K 线紧凑整理后，观察接下来最多 {DBL5_GUARD_PLUS_PARAMS.windowBars} 根内的首次急拉和收盘突破。</p>
      <p className="text-muted-foreground">急拉参考＝起涨低点 − 所设倍数 × 急拉前的 5 分钟 ATR(14)。</p>
+         {compact&&<p>箱体事件与首次急拉都可触发。两条参考同时有效时，按较高参考的规则计算 K。</p>}
        </FishSettingsHelp>
      </div>
      <label className="grid grid-cols-1 gap-1">
@@ -393,14 +394,14 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
      <GuardPlusEvidence impulseBufferAtr={d.structure.guardPlusImpulseBufferAtr}/>
    </section>}
    </div>
-   {combined&&<p className="text-muted-foreground" data-testid="addition-combined-position-rule">箱体事件与首次急拉都可触发。同一时点两条参考均有效时取较高的参考，再按该参考的规则计算 K。</p>}
+   {!compact&&combined&&<p className="text-muted-foreground" data-testid="addition-combined-position-rule">箱体事件与首次急拉都可触发。同一时点两条参考均有效时取较高的参考，再按该参考的规则计算 K。</p>}
    </div>}
-   {d.impulse1115&&<FishQualityImpulsePositions impulse1115={d.impulse1115}
+   {d.impulse1115&&<FishQualityImpulsePositions compact={compact} impulse1115={d.impulse1115}
      inputClass={cell+' w-20 max-w-full'} disabled={!d.enabled} change={position=>patch(positions(d.impulse,position))}/>}
    </div>
-   {d.impulse&&<FishQualityImpulse5mSettings position={d.impulse} inputClass={cell+' w-20 max-w-full'}
+   {d.impulse&&<FishQualityImpulse5mSettings compact={compact} position={d.impulse} inputClass={cell+' w-20 max-w-full'}
      disabled={!d.enabled} change={position=>patch(positions(position,d.impulse1115))}/>}
-   {!!d.classified?.length&&<FishClassifiedImpulsePositions positions={d.classified} disabled={!d.enabled} change={next=>patch(positions(d.impulse,d.impulse1115,nativeActive,next))}/>}
+   {!!d.classified?.length&&<FishClassifiedImpulsePositions compact={compact} positions={d.classified} disabled={!d.enabled} change={next=>patch(positions(d.impulse,d.impulse1115,nativeActive,next))}/>}
    {positionExtra&&<details className="text-[11px]"><summary className="cursor-pointer text-muted-foreground">分类结果显示设置（本方案）</summary>{positionExtra}</details>}
 
    </div>
@@ -449,7 +450,7 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
    </div></FishSettingsHelp></div>
    <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-[11px]">
     <label className="flex items-center gap-2 whitespace-nowrap"><input type="checkbox" className="h-3.5 w-3.5 accent-[hsl(var(--primary))]" checked disabled aria-label="碰到K卖出"/><span className="font-medium">碰到 K</span></label>
-    <div className="space-y-1 text-muted-foreground" data-testid="addition-sell-k"><select aria-label="碰到K执行版本" className={field+' h-7 max-w-full'} disabled={!d.enabled} value={d.kStopVersion??'legacy'} onChange={e=>patch({kStopVersion:e.target.value===ADDITION_K_TOUCH_VERSION?ADDITION_K_TOUCH_VERSION:undefined})}><option value={ADDITION_K_TOUCH_VERSION}>即时触价新版 · 碰到 K 全仓卖出（最灵敏）</option><option value="legacy">保留原版执行方式</option></select><p>{d.kStopVersion===ADDITION_K_TOUCH_VERSION?'低于或等于 K 即按 K 卖出全部余仓与加仓；开盘越线按开盘价。影线算，不等 1 分钟或 5 分钟收盘确认。':legacyStopNote}</p>{d.kStopVersion===ADDITION_K_TOUCH_VERSION&&<p className="text-[10px] text-primary">本次加仓成交后，K / K′ 采用即时触价。</p>}</div>
+    <div className={compact?"flex min-w-0 items-center gap-1":"space-y-1 text-muted-foreground"} data-testid="addition-sell-k"><select aria-label="碰到K执行版本" className={field+' h-7 max-w-full'} disabled={!d.enabled} value={d.kStopVersion??'legacy'} onChange={e=>patch({kStopVersion:e.target.value===ADDITION_K_TOUCH_VERSION?ADDITION_K_TOUCH_VERSION:undefined})}><option value={ADDITION_K_TOUCH_VERSION}>即时触价新版 · 碰到 K 全仓卖出（最灵敏）</option><option value="legacy">保留原版执行方式</option></select>{compact ? <FishSettingsHelp label="碰到 K 执行说明">{kExplanation}</FishSettingsHelp> : kExplanation}</div>
    {(()=>{const cut:NonNullable<AdditionDraft['supportReduction']>=d.supportReduction??{enabled:false,minDropAtr:'0.5',maxPct:'80',exitEnabled:false,exitAfterDrops:'3',version:2},set=(next:Partial<typeof cut>)=>patch({supportReduction:{...cut,...next}});
     return <><label className="flex items-center gap-2 whitespace-nowrap"><input type="checkbox" className="h-3.5 w-3.5 accent-[hsl(var(--primary))]" aria-label="支撑线下移时减仓" disabled={!d.enabled} checked={cut.enabled} onChange={e=>set({enabled:e.target.checked})}/><span className={cut.enabled?'font-medium':'text-muted-foreground'}>支撑下移减仓</span></label>
      <div className={`flex flex-wrap items-center gap-1.5 text-muted-foreground ${cut.enabled?'':'opacity-55'}`} data-testid="addition-support-reduction">下移 ≥<input aria-label="支撑下移ATR倍数" type="number" min="0" step="any" disabled={!d.enabled||!cut.enabled} value={cut.minDropAtr} onChange={e=>set({minDropAtr:e.target.value})} className={cell+' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,cut.minDropAtr.length)}ch + 3.2rem)`,minWidth:'5.5rem'}}/>ATR<span className="px-0.5 text-muted-foreground/50">·</span>单次最多减<input aria-label="单次减仓上限" type="number" min="0" max="100" step="any" disabled={!d.enabled||!cut.enabled} value={cut.maxPct} onChange={e=>set({maxPct:e.target.value})} className={cell+' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,cut.maxPct.length)}ch + 3.2rem)`,minWidth:'5.5rem'}}/>%
@@ -478,8 +479,8 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
       const rows=vetoStages.stages.find(s=>Number(s.afterAdditions)===n)?.conditions??[];
       const update=(next:typeof rows)=>setVetoStages(setRoundConditions(vetoStages,n,next));
       return <div className="space-y-2">
-        <PeriodRules key={n} scope="general" label={'第 '+n+' 次加仓后 '} rows={rows} update={update}/>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <PeriodRules compact={compact} key={n} scope="general" label={'第 '+n+' 次加仓后 '} rows={rows} update={update}/>
+        <div className={compact?"cook-stage-fields":"grid gap-2 sm:grid-cols-2"}>
       <label className="space-y-1 text-[10px] text-muted-foreground">与已有条件（各次通用）<select aria-label="一票次数切换条件范围" className={field+' w-full'} value={vetoStages.mode} onChange={e=>setVetoStages({...vetoStages,mode:e.target.value as VetoStagesDraft['mode']})}><option value="overlay">同类替换，其余并存</option><option value="replace">整组替换</option></select></label>
       <label className="space-y-1 text-[10px] text-muted-foreground">回撤峰值（各次通用）<select aria-label="一票次数切换峰值口径" className={field+' w-full'} value={vetoStages.peakBasis} onChange={e=>setVetoStages({...vetoStages,peakBasis:e.target.value as VetoStagesDraft['peakBasis']})}><option value="stage">从本次加仓价重新记录</option><option value="holding">沿用持仓最高价</option></select></label>
         </div>
