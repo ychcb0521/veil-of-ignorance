@@ -27,6 +27,7 @@ it('adds the 50th rule, blocks the 51st, restores all settings and sends all 50 
   fireEvent.click(add);
   expect(screen.getByLabelText('算法 50 阈值')).toHaveValue(0.1);
   expect(add).toBeDisabled();
+  expect(screen.getByRole('button',{name:'为嗅探 1 号增加算法'})).toBeDisabled();
   fireEvent.click(add);
   expect(screen.queryByLabelText('算法 51 阈值')).toBeNull();
   expect(readFishCards()).toHaveLength(50);

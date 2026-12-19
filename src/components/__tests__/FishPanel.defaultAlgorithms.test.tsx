@@ -1,3 +1,4 @@
+import { initialFishProgress } from '@/lib/fishScanner';
 import { readCaptureExclusions } from '@/lib/fish/captureExclusions';
 import * as downloads from '@/lib/downloadTextFile';
 import * as sync from '@/lib/simStateSync';
@@ -735,6 +736,35 @@ it('先后补齐（原同时满足）：缺省补齐间隔 6 小时；账号存 
   const enabled=readFishAccountSettings()!.cards.filter(c=>c.enabled).length;
   expect(start.mock.calls.at(-1)![0].combination).toEqual({roles:[{name:'嗅探 1 号',mode:'all',members:[...Array(enabled).keys()],windowHours:8}]});
  }finally{push.mockRestore();}
+});
+
+it('按角色追加算法：空角色、非末角色、保存恢复及捕捞锁', async()=>{
+  localStorage.setItem('sb-test-auth-token',JSON.stringify({user:{id:'role-add-user'}}));
+  localStorage.setItem(getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY,'[]');
+  const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
+  try {
+    const view=render(panel());
+    const group=(n:number)=>within(screen.getByTestId('fish-sniff-role-'+n));
+    const add=(n:number)=>group(n).getByRole('button',{name:'为嗅探 '+n+' 号增加算法'});
+    fireEvent.click(screen.getByRole('button',{name:'+ 嗅探角色'}));
+    fireEvent.click(add(2));
+    fireEvent.click(add(1));
+    expect(group(2).getByLabelText('算法 5 阈值')).toBeInTheDocument();
+    expect(group(1).getByLabelText('算法 6 阈值')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
+    await waitFor(()=>expect(readFishAccountSettings()?.cards).toHaveLength(6));
+    const saved=readFishAccountSettings()!;
+    expect(saved.cards.slice(-2).map(c=>c.role)).toEqual([saved.roles![1].id,saved.roles![0].id]);
+    expect(new Set(saved.cards.map(c=>c.id)).size).toBe(6);
+    await waitFor(()=>expect(add(1)).toBeEnabled());
+    view.unmount();
+    const reopened=render(panel());
+    expect(group(2).getByLabelText('算法 5 阈值')).toBeInTheDocument();
+    expect(group(1).getByLabelText('算法 6 阈值')).toBeInTheDocument();
+    reopened.rerender(panel({progress:initialFishProgress()}));
+    expect(add(1)).toBeDisabled();
+    expect(add(2)).toBeDisabled();
+  } finally { push.mockRestore(); }
 });
 
 // 【用户要求】2026-12-18 嗅探角色：新建嗅探 2 号，把卡移过去，各角色自选合并方式；开始捕捞按角色组合并，保存后重开仍在

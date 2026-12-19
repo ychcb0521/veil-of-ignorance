@@ -505,6 +505,13 @@ export function FishPanel(p: FishPanelProps) {
       if(i===0 || j===0)p.onInputsChange({...p.inputs,threshold:next[0].pref.threshold});
     }}/>;
   };
+  const addBlocked = running ? (scanning ? '本轮捕捞结束后可增加算法' : '当前操作完成后可增加算法')
+    : currentCards.length >= FISH_MAX_ALGORITHMS ? `所有角色合计最多 ${FISH_MAX_ALGORITHMS} 个算法` : undefined;
+  const addAlgorithm = (role: string) => {
+    if (addBlocked) return;
+    const card = {...structuredClone(firstCard), id:crypto.randomUUID(), enabled:true, role};
+    setExtraCards(cards=>cards.length >= FISH_MAX_ALGORITHMS-1 ? cards : [...cards,card]);
+  };
   const deleteRole=(id:string)=>{const list=roles.filter(r=>r.id!==id);if(!list.length)return;const to=list[0].id;
     if(sniffRoleOf(firstCard,roles)===id)setFirstRole(to);setExtraCards(cs=>cs.map(c=>sniffRoleOf(c,roles)===id?{...c,role:to}:c));setRoles(list);};
   const ruleText = (scanning||staleRound)&&x?.rule?x.rule:extraCards.length===0?(firstEnabled?fishRuleText(def,pref.direction,pref.threshold,0,pref.statistic):''):joinRuleTexts(multiple.plans.map(p=>fishRuleText(p.def,p.settings.direction,p.settings.threshold,p.texts.length,p.settings.statistic,p.settings.range)),combination);
@@ -676,13 +683,14 @@ export function FishPanel(p: FishPanelProps) {
         return roles.map((role,k)=>{const idx=currentCards.flatMap((c,i)=>sniffRoleOf(c,roles)===role.id?[i]:[]);
           return <div key={role.id} className="divide-y divide-border/50" data-testid={`fish-sniff-role-${k+1}`}>
             <FishSniffRoleHeader role={role} cards={idx.map(i=>currentCards[i])} roleCount={roles.length} locked={running} modeLocked={running&&!(scanning&&p.onLiveCombination)} razor={razorEditor}
+              onAdd={()=>addAlgorithm(role.id)} addBlocked={addBlocked}
               onChange={next=>editRole(next)} onDelete={()=>deleteRole(role.id)}/>
             {idx.map(i=>nodes[i])}
           </div>;});})()}
         </div>
         <InactiveRazorBindings cards={currentCards} editor={razorEditor}/>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 bg-muted/20 px-2 py-1.5">
-        <button type="button" aria-label="+ 算法" title={`添加一个算法（最多 ${FISH_MAX_ALGORITHMS} 个）`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={running||extraCards.length>=FISH_MAX_ALGORITHMS-1} onClick={()=>setExtraCards(cs=>cs.length>=FISH_MAX_ALGORITHMS-1?cs:[...cs,{...structuredClone(firstCard),id:crypto.randomUUID(),enabled:true,role:roles[roles.length-1]?.id}])}><Plus aria-hidden className="h-3 w-3"/>算法</button>
+        <button type="button" aria-label="+ 算法" title={addBlocked ?? (roles.length>1 ? `在${roles[roles.length-1].name}末尾增加算法` : `添加一个算法（最多 ${FISH_MAX_ALGORITHMS} 个）`)} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={!!addBlocked} onClick={()=>addAlgorithm(roles[roles.length-1].id)}><Plus aria-hidden className="h-3 w-3"/>算法</button>
         <button type="button" aria-label="+ 嗅探角色" title={`新建一个嗅探角色（最多 ${FISH_MAX_SNIFF_ROLES} 个）；角色之间取并集，同一个币只算 1 条，信号时间取最早满足的角色`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={running||roles.length>=FISH_MAX_SNIFF_ROLES} onClick={()=>setRoles([...roles,newSniffRole(roles)])}><Plus aria-hidden className="h-3 w-3"/>嗅探角色</button>
         <Popover><PopoverTrigger asChild><button type="button" aria-label="组合说明" title="组合说明" className={fishInfoTrigger}><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-[11px] leading-relaxed" aria-label="组合说明"><p className="font-medium">{isFishRoleSet(combination)?'嗅探角色：各角色按自己的合并方式判定，角色之间取并集；同一个币只算 1 条，信号时间取最早满足的角色，192 小时连续性跨角色共用':combination==='or'?'并集：任一算法命中即留下':combination==='all'?'先后补齐：各算法此刻都满足，且补齐在回看内新成立就留下；信号时间取最后补齐的那一刻':'交集：每个算法都命中才留下'}</p>{isFishRoleSet(combination)&&combination.roles.some(r=>r.mode==='ordered')&&<p>按指定顺序先后补齐时，从上到下触发，允许同一根 K 线补齐。任一步失效，从这一步起重新触发。信号时间取最后一步。</p>}<p className="break-words text-muted-foreground" data-testid="fish-rule">{ruleText}</p></PopoverContent></Popover>
         </div>

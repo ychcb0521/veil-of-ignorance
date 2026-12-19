@@ -5,7 +5,7 @@
 import type { FishCard } from '@/components/FishAlgorithmCard';
 import { RoleRazorBinding, type RazorEditor } from '@/components/FishRazorPlans';
 import { FISH_ROLE_DEFAULT_WINDOW_HOURS, FISH_ROLE_WINDOW_MAX_HOURS, validRoleWindow, type FishSniffRole } from '@/lib/fish/sniffRoles';
-import { ChevronUp, ChevronDown } from 'lucide-react';
+import { ChevronUp, ChevronDown, Plus } from 'lucide-react';
 import type { FishSniffMode } from '@/lib/fish/intersection';
 
 export const FISH_ROLE_MODES: readonly (readonly [FishSniffMode, string, string])[] = [
@@ -15,8 +15,9 @@ export const FISH_ROLE_MODES: readonly (readonly [FishSniffMode, string, string]
   ['or', '并集', '角色内任一算法命中即算成立'],
 ];
 
-export function FishSniffRoleHeader({ role, cards, roleCount, locked, modeLocked, razor, onChange, onDelete }: {
+export function FishSniffRoleHeader({ role, cards, roleCount, locked, modeLocked, razor, onAdd, addBlocked, onChange, onDelete }: {
   role: FishSniffRole; cards: FishCard[]; roleCount: number; locked: boolean; modeLocked: boolean; razor: RazorEditor;
+  onAdd: () => void; addBlocked?: string;
   onChange: (next: FishSniffRole) => void; onDelete?: () => void;
 }) {
   const window = role.windowHours;
@@ -38,7 +39,10 @@ export function FishSniffRoleHeader({ role, cards, roleCount, locked, modeLocked
       小时
     </label>}
     <RoleRazorBinding editor={razor} cards={cards} label={role.name} rolePlan={role.razorId} onBind={razorId=>onChange({...role,razorId})}/>
-    {roleCount > 1 && onDelete && <button type="button" className="ml-auto h-6 rounded-md px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+    <button type="button" className="ml-auto inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 font-medium text-primary hover:bg-primary/10 disabled:opacity-40"
+      aria-label={`为${role.name}增加算法`} title={addBlocked ?? `在${role.name}末尾增加算法`}
+      disabled={locked || !!addBlocked} onClick={onAdd}><Plus aria-hidden className="h-3 w-3"/>算法</button>
+    {roleCount > 1 && onDelete && <button type="button" className="h-6 rounded-md px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
       aria-label={`删除 ${role.name}`} title="删除这个角色，它的卡移到第一个角色" disabled={locked} onClick={onDelete}>删除角色</button>}
   </div>;
 }
