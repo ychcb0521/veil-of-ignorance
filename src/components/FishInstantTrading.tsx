@@ -282,121 +282,123 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
       {automatic.storageIssue && <span role="alert" className="text-destructive">本机队列暂未保存，正在重试，请保留页面</span>}
       </>}
     </FishStatusLine>
-    <button type="button" data-paused={automatic?.paused} className={'fish-action fish-pause ' + (automatic?.paused ? qualityPrimaryAction : qualityPauseAction)} disabled={!automatic}
-      onClick={() => automatic?.setAutoPaused(!automatic.paused)}>
-      {automatic?.paused ? <><Play className="h-3 w-3"/>{direct ? '继续处理' : '继续筛选'}</> : <><Pause className="h-3 w-3"/>{direct ? '暂停处理' : '暂停筛选'}</>}
-    </button>
-    <Popover open={settingsView === 'menu' || settingsView === 'live' || settingsView === 'missed'} onOpenChange={open => open ? setSettingsView('menu') : closeSettings()}>
-      <PopoverTrigger asChild>
-        <button ref={settingsTrigger} type="button" aria-label="消化吸收条件设置" className={'fish-action fish-conditions ' + qualitySettingsAction}>
-          <Settings2 aria-hidden className="h-3 w-3"/>条件设置
-        </button>
-      </PopoverTrigger>
-      <FishPopoverContent align="start" collisionPadding={12}
-        aria-label={settingsView === 'missed' ? '最近未触发实盘' : settingsView === 'live' ? '币安 U 本位实盘' : '消化吸收条件设置'}
-        className={settingsView === 'missed' ? 'w-[36rem] max-w-[calc(100vw-24px)] p-3' : settingsView === 'live' ? 'w-80 rounded-xl p-1.5' : 'w-56 rounded-xl p-1.5'}
-        onCloseAutoFocus={event => { if (settingsDialog) event.preventDefault(); }}>
-        {settingsView === 'menu' && <>
-          {follow?.owner && <div className="mb-1 border-b px-2.5 py-1.5">
-            <label className="flex cursor-pointer items-center justify-between gap-3 text-sm font-medium">
-              本机消化吸收
-              <Switch checked={tradeRole.enabled} onCheckedChange={tradeRole.setEnabled} aria-label="本机消化吸收"/>
-            </label>
-            <div role="status" className="mt-1.5 space-y-0.5 text-[11px] leading-4 text-muted-foreground empty:hidden">
-              {automatic?.deviceStatus && <p>{automatic.deviceStatus}</p>}
-              {!tradeRole.enabled && <p>已有仓位仍按原方案管理</p>}
+    <div className="fish-actions">
+      <Popover open={settingsView === 'menu' || settingsView === 'live' || settingsView === 'missed'} onOpenChange={open => open ? setSettingsView('menu') : closeSettings()}>
+        <PopoverTrigger asChild>
+          <button ref={settingsTrigger} type="button" aria-label="消化吸收条件设置" className={'fish-action fish-conditions ' + qualitySettingsAction}>
+            <Settings2 aria-hidden className="h-3 w-3"/>条件设置
+          </button>
+        </PopoverTrigger>
+        <FishPopoverContent align="start" collisionPadding={12}
+          aria-label={settingsView === 'missed' ? '最近未触发实盘' : settingsView === 'live' ? '币安 U 本位实盘' : '消化吸收条件设置'}
+          className={settingsView === 'missed' ? 'w-[36rem] max-w-[calc(100vw-24px)] p-3' : settingsView === 'live' ? 'w-80 rounded-xl p-1.5' : 'w-56 rounded-xl p-1.5'}
+          onCloseAutoFocus={event => { if (settingsDialog) event.preventDefault(); }}>
+          {settingsView === 'menu' && <>
+            {follow?.owner && <div className="mb-1 border-b px-2.5 py-1.5">
+              <label className="flex cursor-pointer items-center justify-between gap-3 text-sm font-medium">
+                本机消化吸收
+                <Switch checked={tradeRole.enabled} onCheckedChange={tradeRole.setEnabled} aria-label="本机消化吸收"/>
+              </label>
+              <div role="status" className="mt-1.5 space-y-0.5 text-[11px] leading-4 text-muted-foreground empty:hidden">
+                {automatic?.deviceStatus && <p>{automatic.deviceStatus}</p>}
+                {!tradeRole.enabled && <p>已有仓位仍按原方案管理</p>}
+              </div>
+            </div>}
+            <button type="button" className={settingsItem} disabled={!state.instantMonitor}
+              title={state.instantMonitor?.settings?.name ?? '消化吸收默认规则'} onClick={() => setSettingsView('after')}>
+              <SlidersHorizontal aria-hidden className="size-3.5 text-muted-foreground"/>烹小鲜
+              <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
+            </button>
+            <button type="button" className={settingsItem} onClick={() => setSettingsView('extras')}>
+              <Shield aria-hidden className="size-3.5 shrink-0 text-muted-foreground"/>实盘附加
+              {follow?.accountBreaker?.tripped && <span className="ml-auto text-[11px] text-destructive">已熔断</span>}
+              <ChevronRight aria-hidden className={`size-3.5 text-muted-foreground ${follow?.accountBreaker?.tripped ? '' : 'ml-auto'}`}/>
+            </button>
+            {follow && <div className="mt-1 border-t pt-1">
+              <button type="button" className={settingsItem} onClick={() => { setPairCode(''); setPairIssue(''); setSettingsView('live'); }}>
+                <Zap aria-hidden className="size-3.5 shrink-0 text-muted-foreground"/>币安 U 本位
+                {(follow.paired || follow.manuallyDisconnected) && <span className="ml-auto text-[11px] text-muted-foreground">{followStatus}</span>}
+                <ChevronRight aria-hidden className={`size-3.5 text-muted-foreground ${follow.paired ? '' : 'ml-auto'}`}/>
+              </button>
+            </div>}
+          </>}
+          {settingsView === 'missed' && follow && <div className="space-y-2 text-xs">
+            <div className="flex items-center gap-2">
+              <button autoFocus type="button" aria-label="返回币安实盘设置" onClick={() => setSettingsView('live')} className="rounded p-1 hover:bg-muted"><ArrowLeft aria-hidden className="size-4"/></button>
+              <h3 className="font-medium">最近未触发实盘 · 最多 10 个标的</h3>
+            </div>
+            {!follow.connected && <p role="status" className="text-muted-foreground">执行器未连接，回报暂未更新。</p>}
+            <div className="max-h-[55vh] overflow-auto rounded border">
+              <table aria-label="最近未触发实盘的标的" className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-muted text-muted-foreground"><tr>{['标的', '未触发原因', '解决方案'].map(title => <th key={title} className="px-2 py-2 font-medium">{title}</th>)}</tr></thead>
+                <tbody>{follow.missedEntries?.length ? follow.missedEntries.map(row => <tr key={row.id} className="border-t align-top">
+                  <td className="px-2 py-2"><span className="font-medium">{row.symbol}</span>{row.at != null && <div className="mt-1 text-[10px] text-muted-foreground" title="北京时间">{new Date(row.at).toLocaleString('zh-CN', { timeZone:'Asia/Shanghai', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false })}</div>}</td>
+                  <td className="break-words px-2 py-2">{row.issue}<UsdtEntryTimeline trace={row.trace}/></td><td className="px-2 py-2">{row.solution}</td>
+                </tr>) : <tr><td colSpan={3} className="p-4 text-center text-muted-foreground">暂无已确认的未触发记录</td></tr>}</tbody>
+              </table>
             </div>
           </div>}
-          <button type="button" className={settingsItem} disabled={!state.instantMonitor}
-            title={state.instantMonitor?.settings?.name ?? '消化吸收默认规则'} onClick={() => setSettingsView('after')}>
-            <SlidersHorizontal aria-hidden className="size-3.5 text-muted-foreground"/>烹小鲜
-            <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
-          </button>
-          <button type="button" className={settingsItem} onClick={() => setSettingsView('extras')}>
-            <Shield aria-hidden className="size-3.5 shrink-0 text-muted-foreground"/>实盘附加
-            {follow?.accountBreaker?.tripped && <span className="ml-auto text-[11px] text-destructive">已熔断</span>}
-            <ChevronRight aria-hidden className={`size-3.5 text-muted-foreground ${follow?.accountBreaker?.tripped ? '' : 'ml-auto'}`}/>
-          </button>
-          {follow && <div className="mt-1 border-t pt-1">
-            <button type="button" className={settingsItem} onClick={() => { setPairCode(''); setPairIssue(''); setSettingsView('live'); }}>
-              <Zap aria-hidden className="size-3.5 shrink-0 text-muted-foreground"/>币安 U 本位
-              {(follow.paired || follow.manuallyDisconnected) && <span className="ml-auto text-[11px] text-muted-foreground">{followStatus}</span>}
-              <ChevronRight aria-hidden className={`size-3.5 text-muted-foreground ${follow.paired ? '' : 'ml-auto'}`}/>
+          {settingsView === 'live' && follow && <div ref={focusSettings} tabIndex={-1} className="text-xs outline-none">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2 border-b px-2.5 pb-3 pt-2">
+              <h3 className="text-sm font-semibold">币安 U 本位实盘</h3>
+              <span role="status" className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <span aria-hidden className={`size-1.5 rounded-full ${follow.connected && verifiedExecutor && !follow.paused && follow.handoff?.authorized !== false ? 'bg-emerald-500' : 'bg-amber-500'}`}/>
+                {follow.paired || follow.connected || follow.manuallyDisconnected ? followStatus : '未配对'}
+              </span>
+            </div>
+            {follow.connected && (follow.paused || !verifiedExecutor) && <p role="status" className="px-2.5 py-2 leading-5 text-muted-foreground">
+              {follow.paused ? '开仓和加仓已暂停，已有仓位继续减仓和平仓。' : '请更新本机执行端。开仓和加仓暂缓，已有仓位可继续减仓和平仓。'}
+            </p>}
+            {follow.connected && follow.handoff && !follow.handoff.authorized && <p role="status" data-testid="usdt-handoff-blocked" className="break-words px-2.5 py-2 leading-5 text-destructive">
+              {usdtHandoffBlockedText(follow.handoff)}
+            </p>}
+            {follow.paired && follow.issue && <p role="status" className={`break-words px-2.5 py-2 leading-5 ${follow.issue === USDT_LINK_RECHECK ? "text-muted-foreground" : "text-destructive"}`}>{follow.issue}</p>}
+            <button type="button" onClick={() => setSettingsView('missed')} className={settingsItem}>
+              <Clock3 aria-hidden className="size-3.5 text-muted-foreground"/>最近未触发实盘<ChevronRight aria-hidden className={detailArrow}/>
             </button>
-          </div>}
-        </>}
-        {settingsView === 'missed' && follow && <div className="space-y-2 text-xs">
-          <div className="flex items-center gap-2">
-            <button autoFocus type="button" aria-label="返回币安实盘设置" onClick={() => setSettingsView('live')} className="rounded p-1 hover:bg-muted"><ArrowLeft aria-hidden className="size-4"/></button>
-            <h3 className="font-medium">最近未触发实盘 · 最多 10 个标的</h3>
-          </div>
-          {!follow.connected && <p role="status" className="text-muted-foreground">执行器未连接，回报暂未更新。</p>}
-          <div className="max-h-[55vh] overflow-auto rounded border">
-            <table aria-label="最近未触发实盘的标的" className="w-full text-left text-xs">
-              <thead className="sticky top-0 bg-muted text-muted-foreground"><tr>{['标的', '未触发原因', '解决方案'].map(title => <th key={title} className="px-2 py-2 font-medium">{title}</th>)}</tr></thead>
-              <tbody>{follow.missedEntries?.length ? follow.missedEntries.map(row => <tr key={row.id} className="border-t align-top">
-                <td className="px-2 py-2"><span className="font-medium">{row.symbol}</span>{row.at != null && <div className="mt-1 text-[10px] text-muted-foreground" title="北京时间">{new Date(row.at).toLocaleString('zh-CN', { timeZone:'Asia/Shanghai', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false })}</div>}</td>
-                <td className="break-words px-2 py-2">{row.issue}<UsdtEntryTimeline trace={row.trace}/></td><td className="px-2 py-2">{row.solution}</td>
-              </tr>) : <tr><td colSpan={3} className="p-4 text-center text-muted-foreground">暂无已确认的未触发记录</td></tr>}</tbody>
-            </table>
-          </div>
-        </div>}
-        {settingsView === 'live' && follow && <div ref={focusSettings} tabIndex={-1} className="text-xs outline-none">
-          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 border-b px-2.5 pb-3 pt-2">
-            <h3 className="text-sm font-semibold">币安 U 本位实盘</h3>
-            <span role="status" className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span aria-hidden className={`size-1.5 rounded-full ${follow.connected && verifiedExecutor && !follow.paused && follow.handoff?.authorized !== false ? 'bg-emerald-500' : 'bg-amber-500'}`}/>
-              {follow.paired || follow.connected || follow.manuallyDisconnected ? followStatus : '未配对'}
-            </span>
-          </div>
-          {follow.connected && (follow.paused || !verifiedExecutor) && <p role="status" className="px-2.5 py-2 leading-5 text-muted-foreground">
-            {follow.paused ? '开仓和加仓已暂停，已有仓位继续减仓和平仓。' : '请更新本机执行端。开仓和加仓暂缓，已有仓位可继续减仓和平仓。'}
-          </p>}
-          {follow.connected && follow.handoff && !follow.handoff.authorized && <p role="status" data-testid="usdt-handoff-blocked" className="break-words px-2.5 py-2 leading-5 text-destructive">
-            {usdtHandoffBlockedText(follow.handoff)}
-          </p>}
-          {follow.paired && follow.issue && <p role="status" className={`break-words px-2.5 py-2 leading-5 ${follow.issue === USDT_LINK_RECHECK ? "text-muted-foreground" : "text-destructive"}`}>{follow.issue}</p>}
-          <button type="button" onClick={() => setSettingsView('missed')} className={settingsItem}>
-            <Clock3 aria-hidden className="size-3.5 text-muted-foreground"/>最近未触发实盘<ChevronRight aria-hidden className={detailArrow}/>
-          </button>
-          <details open={!follow.connected && !follow.paired} className="group">
-            <summary className={liveSummary}><Plug aria-hidden className="size-3.5 text-muted-foreground"/>本机配对<ChevronRight aria-hidden className={detailArrow}/></summary>
-            <div className="space-y-2 px-2.5 pb-2 pt-1">
-              <p className="text-[11px] leading-4 text-muted-foreground">账号 ID <span className="block select-all break-all font-mono">{follow.owner}</span></p>
-              <form className="flex items-center gap-2" onSubmit={async event => {
-                event.preventDefault();
-                if (pairSaving) return;
-                setPairSaving(true);
-                setPairIssue('');
-                try { await follow.connect(pairCode); setPairCode(''); }
-                catch (error) { setPairIssue(error instanceof Error ? error.message : '配对失败'); }
-                finally { setPairSaving(false); }
-              }}>
-                <input aria-label="本机配对码" placeholder="输入本机执行端生成的配对码" type="password" autoComplete="off" spellCheck={false} value={pairCode} disabled={pairSaving}
-                  onChange={event => setPairCode(event.target.value)} className="min-w-0 flex-1 rounded border bg-background px-2 py-1.5"/>
-                <button type="submit" disabled={!pairCode || pairSaving} className="rounded border px-2 py-1.5 disabled:opacity-40">{pairSaving ? '保存中…' : '连接'}</button>
-              </form>
-              {follow.paired && <button type="button" disabled={pairSaving} className="rounded border px-2 py-1"
-                title="停止本机网页自动重连；再次连接需输入配对码。Windows 执行器继续运行。"
-                onClick={async () => {
-                  setPairSaving(true); setPairIssue('');
-                  try { await follow.disconnect(); setPairCode(''); }
-                  catch (error) { setPairIssue(error instanceof Error ? error.message : '断开失败'); }
+            <details open={!follow.connected && !follow.paired} className="group">
+              <summary className={liveSummary}><Plug aria-hidden className="size-3.5 text-muted-foreground"/>本机配对<ChevronRight aria-hidden className={detailArrow}/></summary>
+              <div className="space-y-2 px-2.5 pb-2 pt-1">
+                <p className="text-[11px] leading-4 text-muted-foreground">账号 ID <span className="block select-all break-all font-mono">{follow.owner}</span></p>
+                <form className="flex items-center gap-2" onSubmit={async event => {
+                  event.preventDefault();
+                  if (pairSaving) return;
+                  setPairSaving(true);
+                  setPairIssue('');
+                  try { await follow.connect(pairCode); setPairCode(''); }
+                  catch (error) { setPairIssue(error instanceof Error ? error.message : '配对失败'); }
                   finally { setPairSaving(false); }
-                }}>断开本机连接</button>}
-              {pairIssue && <p role="alert" className="text-destructive">{pairIssue}</p>}
-            </div>
-          </details>
-          {follow.connected && <div className="mt-1 border-t pt-1">
-            <button type="button" className={settingsItem} disabled={follow.paused && (!verifiedExecutor || !!follow.accountBreaker?.tripped)}
-              title={follow.paused && follow.accountBreaker?.tripped ? '账户熔断中，请在「币安实盘持仓」的熔断栏解除' : undefined} onClick={follow.paused ? follow.resume : follow.pause}>
-              {follow.paused ? <Play aria-hidden className="size-3.5 text-muted-foreground"/> : <Pause aria-hidden className="size-3.5 text-muted-foreground"/>}
-              {follow.paused ? (follow.accountBreaker?.tripped ? '账户熔断中（已暂停开仓和加仓）' : '恢复开仓和加仓') : '暂停开仓和加仓'}
-            </button>
+                }}>
+                  <input aria-label="本机配对码" placeholder="输入本机执行端生成的配对码" type="password" autoComplete="off" spellCheck={false} value={pairCode} disabled={pairSaving}
+                    onChange={event => setPairCode(event.target.value)} className="min-w-0 flex-1 rounded border bg-background px-2 py-1.5"/>
+                  <button type="submit" disabled={!pairCode || pairSaving} className="rounded border px-2 py-1.5 disabled:opacity-40">{pairSaving ? '保存中…' : '连接'}</button>
+                </form>
+                {follow.paired && <button type="button" disabled={pairSaving} className="rounded border px-2 py-1"
+                  title="停止本机网页自动重连；再次连接需输入配对码。Windows 执行器继续运行。"
+                  onClick={async () => {
+                    setPairSaving(true); setPairIssue('');
+                    try { await follow.disconnect(); setPairCode(''); }
+                    catch (error) { setPairIssue(error instanceof Error ? error.message : '断开失败'); }
+                    finally { setPairSaving(false); }
+                  }}>断开本机连接</button>}
+                {pairIssue && <p role="alert" className="text-destructive">{pairIssue}</p>}
+              </div>
+            </details>
+            {follow.connected && <div className="mt-1 border-t pt-1">
+              <button type="button" className={settingsItem} disabled={follow.paused && (!verifiedExecutor || !!follow.accountBreaker?.tripped)}
+                title={follow.paused && follow.accountBreaker?.tripped ? '账户熔断中，请在「币安实盘持仓」的熔断栏解除' : undefined} onClick={follow.paused ? follow.resume : follow.pause}>
+                {follow.paused ? <Play aria-hidden className="size-3.5 text-muted-foreground"/> : <Pause aria-hidden className="size-3.5 text-muted-foreground"/>}
+                {follow.paused ? (follow.accountBreaker?.tripped ? '账户熔断中（已暂停开仓和加仓）' : '恢复开仓和加仓') : '暂停开仓和加仓'}
+              </button>
+            </div>}
           </div>}
-        </div>}
-      </FishPopoverContent>
-    </Popover>
+        </FishPopoverContent>
+      </Popover>
+      <button type="button" data-paused={automatic?.paused} className={'fish-action fish-pause ' + (automatic?.paused ? qualityPrimaryAction : qualityPauseAction)} disabled={!automatic}
+        onClick={() => automatic?.setAutoPaused(!automatic.paused)}>
+        {automatic?.paused ? <><Play className="h-3 w-3"/>{direct ? '继续处理' : '继续筛选'}</> : <><Pause className="h-3 w-3"/>{direct ? '暂停处理' : '暂停筛选'}</>}
+      </button>
+    </div>
     <Dialog open={settingsDialog} onOpenChange={open => { if (!open) closeSettings(); }}>
       {settingsDialog && <FishConditionDialogContent onCloseAutoFocus={event => {
         event.preventDefault();
