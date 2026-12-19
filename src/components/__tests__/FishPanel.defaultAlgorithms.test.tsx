@@ -189,7 +189,7 @@ it('默认四条规则全部勾选，开始捕捞使用截图的阈值、序列�
  expect(screen.getByLabelText('算法 4 统计量')).toHaveValue('avg_CBA');
  expect(screen.queryByTestId('fish-rule')).toBeNull();
  for(const i of [1,2,3,4])expect(screen.getByRole('button',{name:`算法 ${i} 说明`})).toBeVisible();
- expect(screen.getByRole('radio',{name:'交集'})).toHaveAttribute('aria-checked','true');
+ expect(screen.getByRole('radio',{name:'交集'})).toBeChecked();
  fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
  await vi.waitFor(()=>expect(start).toHaveBeenCalled());
  expect(start.mock.calls[0][0].combination).toBe('and');
@@ -206,7 +206,7 @@ it('重新打开保留手动增删、勾选、阈值和组合',()=>{
  expect(features()).toEqual(['cbi2','cba','cbi2','cbi2']);
  expect(screen.getByLabelText('启用算法 2',{selector:'input'})).not.toBeChecked();
  expect(screen.getByLabelText('算法 2 阈值')).toHaveValue(12);
- expect(screen.getByRole('radio',{name:'并集'})).toHaveAttribute('aria-checked','true');
+ expect(screen.getByRole('radio',{name:'并集'})).toBeChecked();
 });
 it('Deep dig 里删掉的算法跳过；不传 defaultAlgorithms 时仍恢复上次保存的卡片',()=>{
  defs.list=defs.list.filter(d=>d.id!=='cba');render(panel());expect(features()).toEqual(['cbi2','cbi2']);
@@ -292,7 +292,7 @@ it('保存参数提交整套账号配置，重开时忽略本机旧卡片和未�
  expect(start.mock.calls[0][0].exclusions).toBeUndefined();
   expect(readCaptureExclusions()).toMatchObject([expectedExclusion]);
  expect(screen.getByLabelText('算法 2 阈值')).toHaveValue(23);
- expect(screen.getByRole('radio',{name:'并集'})).toHaveAttribute('aria-checked','true');
+ expect(screen.getByRole('radio',{name:'并集'})).toBeChecked();
  push.mockRestore();
 });
 
@@ -722,8 +722,8 @@ it('先后补齐（原同时满足）：缺省补齐间隔 6 小时；账号存 
   const view=render(panel());
   const mode=()=>screen.getByRole('radiogroup',{name:'嗅探 1 号 合并方式'});
   fireEvent.click(within(mode()).getByRole('radio',{name:'先后补齐'}));
-  expect(within(mode()).getByRole('radio',{name:'先后补齐'})).toHaveAttribute('aria-checked','true');
-  expect(within(mode()).getByRole('radio',{name:'交集'})).toHaveAttribute('aria-checked','false');
+  expect(within(mode()).getByRole('radio',{name:'先后补齐'})).toBeChecked();
+  expect(within(mode()).getByRole('radio',{name:'交集'})).not.toBeChecked();
   expect(screen.getByLabelText('嗅探 1 号 补齐间隔小时')).toHaveValue(6);
   fireEvent.change(screen.getByLabelText('嗅探 1 号 补齐间隔小时'),{target:{value:'8'}});
   fireEvent.click(screen.getByRole('button',{name:'保存捕捞设置'}));
@@ -732,7 +732,7 @@ it('先后补齐（原同时满足）：缺省补齐间隔 6 小时；账号存 
   expect(readFishAccountSettings()?.roles).toMatchObject([{name:'嗅探 1 号',combination:'all',windowHours:8}]);
   await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
   view.unmount();render(panel());
-  expect(within(mode()).getByRole('radio',{name:'先后补齐'})).toHaveAttribute('aria-checked','true');
+  expect(within(mode()).getByRole('radio',{name:'先后补齐'})).toBeChecked();
   fireEvent.click(screen.getByRole('button',{name:'开始捕捞'}));
   await vi.waitFor(()=>expect(start).toHaveBeenCalled());
   const enabled=readFishAccountSettings()!.cards.filter(c=>c.enabled).length;
@@ -880,7 +880,7 @@ it('指定顺序可调换前两步，重新打开后手动与自动捕捞使用�
   await waitFor(()=>expect(readFishAccountSettings()?.roles?.[0].combination).toBe('ordered'));
   await waitFor(()=>expect(screen.getByRole('button',{name:'保存捕捞设置'})).toBeEnabled());
   view.unmount();render(panel());
-  expect(ordered()).toHaveAttribute('aria-checked','true');
+  expect(ordered()).toBeChecked();
   expect(features()).toEqual(swapped);
   const account=readFishAccountSettings()!;
   const scan=buildFishScanSettings({...account,defs:defs.list,time:''}).settings!;

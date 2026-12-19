@@ -2,7 +2,7 @@
  * 嗅探角色的标题行：名称、角色内合并方式（交集 / 先后补齐 / 按指定顺序先后补齐 / 并集）、先后补齐的补齐间隔、剃刀（绑到角色内每张卡）、删除。
  * 【用户要求】2026-12-18 嗅探角色，见 lib/fish/sniffRoles.ts。
  */
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { FishDetailsToggle } from './FishDetailsToggle';
 import type { FishCard } from '@/components/FishAlgorithmCard';
 import { RoleRazorBinding, type RazorEditor } from '@/components/FishRazorPlans';
@@ -22,6 +22,7 @@ export function FishSniffRoleHeader({ role, cards, roleCount, locked, modeLocked
   onAdd: () => void; addBlocked?: string;
   onChange: (next: FishSniffRole) => void; onDelete?: () => void;
 }) {
+  const modeGroup = useId();
   const [expanded,setExpanded] = useState(false);
   const window = role.windowHours;
   return <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-muted/30 px-2 py-1.5 text-[11px]" data-testid="fish-sniff-role" aria-label={role.name}>
@@ -29,10 +30,13 @@ export function FishSniffRoleHeader({ role, cards, roleCount, locked, modeLocked
       maxLength={48} disabled={locked} value={role.name} onChange={e => onChange({ ...role, name: e.target.value })}/>
     <span className="text-muted-foreground">{cards.filter(c => c.enabled).length} / {cards.length} 个启用</span>
     {cards.length > 1 && <div role="radiogroup" aria-label={`${role.name} 合并方式`} className="inline-flex flex-wrap items-center rounded-md bg-muted/70 p-0.5 text-[10.5px]">
-      {FISH_ROLE_MODES.map(([value, text, hint]) => <button key={value} type="button" role="radio" aria-checked={role.combination === value} title={hint}
-        disabled={modeLocked} onClick={() => { if (value === role.combination) return;
-          onChange({ ...role, combination: value, ...(value === 'all' || value === 'ordered' ? { windowHours: validRoleWindow(window) ? window : FISH_ROLE_DEFAULT_WINDOW_HOURS } : {}) }); }}
-        className={`h-5 rounded px-2 transition-colors disabled:opacity-50 ${role.combination === value ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>{text}</button>)}
+      {FISH_ROLE_MODES.map(([value, text, hint]) => <label key={value} title={hint}
+        className={`inline-flex h-5 items-center gap-1 rounded px-2 transition-colors ${modeLocked ? 'cursor-default opacity-50' : 'cursor-pointer'} ${role.combination === value ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+        <input type="radio" name={modeGroup} value={value} checked={role.combination === value} disabled={modeLocked}
+          className="m-0 h-3 w-3 shrink-0 cursor-inherit accent-primary"
+          onChange={() => onChange({ ...role, combination: value, ...(value === 'all' || value === 'ordered' ? { windowHours: validRoleWindow(window) ? window : FISH_ROLE_DEFAULT_WINDOW_HOURS } : {}) })}/>
+        {text}
+      </label>)}
     </div>}
     <FishDetailsToggle label={role.name} expanded={expanded} onToggle={()=>setExpanded(v=>!v)}/>
     <div hidden={!expanded} className={expanded?'contents':undefined}>
