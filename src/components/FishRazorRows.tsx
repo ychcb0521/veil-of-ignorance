@@ -1,4 +1,4 @@
-import {bandMode,gateLabels,isStarGateKind,starGateDefaults,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
+import {bandMode,gateLabels,isStarGateKind,starGateDefaults,WINDOW_MDD_HOURS,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
 import {readPersistedStateRaw} from '@/lib/persistedStateStorage';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {parseBlacklistText,decodeCaptureBlacklist,FISH_CAPTURE_BLACKLIST_KEY} from '@/lib/fish/captureBlacklist';
@@ -21,7 +21,7 @@ export function parseGate(d:GateDraft):RazorGate {
   const {kind,enabled}=d;
   if(isStarGateKind(kind))return {kind,enabled,limit:parseLimit(d)};
   if(kind==='blacklist')return {kind,enabled,bases:parseBlacklistText(d.text)};
-  if(kind==='crowd'||kind==='wick'||kind==='turnover')return {kind,enabled,window:number(d.window),limit:parseLimit(d)};
+  if(kind==='crowd'||kind==='wick'||kind==='turnover'||kind==='window-mdd-1m-v1')return {kind,enabled,window:number(d.window),limit:parseLimit(d)};
   return {kind,enabled};
 }
 /** 本账号已保存的旧版币种黑名单；读不到时为空。 */
@@ -35,6 +35,7 @@ export function newGate(kind:RazorGate['kind']):GateDraft {
     const {lower,enabled}=starGateDefaults[kind];
     return {...base,lower:String(lower),enabled};
   }
+  if(kind==='window-mdd-1m-v1')return {...base,enabled:false,window:'3',lower:'3'};
   if(kind==='turnover')return {...base,mode:'<',window:'1',lower:'600000'};
   if(kind==='crowd')return {...base,mode:'>=',window:'60',lower:'3'};
   if(kind==='wick')return {...base,window:'12',lower:'5'};
@@ -58,23 +59,44 @@ export function RazorLimitFields({label,value,disabled,onChange}:{
   </>;
 }
 
+const pinnedKinds=['window-mdd-1m-v1','day-gap-1m-v1','day-rise-1m-v1','day-vol-1m-v1'] as const;
+const displayKind=(kind:GateDraft['kind'])=>kind==='day-mdd-1m-v1'?'window-mdd-1m-v1':kind;
+
+// 只在界面补齐缺项。编辑时按原下标更新；旧方案的保存顺序、重复条件和指纹保持原样。
+function displayRows(gates:GateDraft[]){
+  const rows=gates.map((gate,index)=>({gate,index}));
+  const pinned=pinnedKinds.flatMap(kind=>{
+    const saved=rows.filter(({gate})=>displayKind(gate.kind)===kind);
+    return saved.length?saved:[{gate:{...newGate(kind),enabled:false},index:-1}];
+  });
+  return [...pinned,...rows.filter(({gate})=>!pinnedKinds.some(kind=>kind===displayKind(gate.kind)))];
+}
+
 export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:boolean;change:(rows:GateDraft[])=>void}) {
   const savedList=savedBlacklist;
-  return <>{gates.map((g,i)=>{
-    const label=gateLabels[g.kind]+' '+(i+1);
+  return <>{displayRows(gates).map(({gate:g,index:i},position)=>{
+    const kind=displayKind(g.kind);
+    const mdd=kind==='window-mdd-1m-v1';
+    const label=gateLabels[g.kind]+' '+((mdd||isStarGateKind(kind)?position:i)+1);
     const disabled=locked||!g.enabled;
-    const patch=(p:Partial<GateDraft>)=>change(gates.map((v,j)=>i===j?{...v,...p}:v));
-    return <div key={i} className="fish-razor-rule">
+    const patch=(p:Partial<GateDraft>)=>change(i<0?[...gates,{...g,...p}]:gates.map((v,j)=>i===j?{...v,...p}:v));
+    return <div key={position} className="fish-razor-rule">
       <input type="checkbox" aria-label={'启用'+label} checked={g.enabled} disabled={locked} onChange={e=>patch({enabled:e.target.checked})}/>
-      <span className="razor-label">{gateLabels[g.kind]}</span>
+      <span className="razor-label">{gateLabels[kind]}</span>
       {g.kind==='short'?'6 根偏弱':g.kind==='joint'?'12 根偏弱，且 6 根或 18 根偏弱':g.kind==='ctba'?'5 分钟原值 ≤ avg₂':
         g.kind==='blacklist'?<><input type="text" className="min-w-0 flex-1" aria-label={label+' 名单'} disabled={disabled}
           placeholder="币名或交易对，用空格或逗号分隔" value={g.text} onChange={e=>patch({text:e.target.value})}/>
           {!g.text.trim()&&<button type="button" className="shrink-0 text-primary disabled:opacity-40"
             disabled={disabled||!savedList().length} onClick={()=>patch({text:savedList().join(' ')})}>复制旧名单</button>}</>:
-        isStarGateKind(g.kind)?<>
+        mdd||isStarGateKind(g.kind)?<>
           <RazorLimitFields value={g} disabled={disabled} label={label} onChange={patch}/>
           <span className="razor-unit text-muted-foreground">%</span>
+          {mdd&&<label className="razor-window">回看
+            <select value={g.kind==='day-mdd-1m-v1'?'24':g.window} disabled={disabled}
+              aria-label={label+' 窗口'} onChange={e=>patch({kind:'window-mdd-1m-v1',window:e.target.value})}>
+              {WINDOW_MDD_HOURS.map(hours=><option key={hours}>{hours}</option>)}
+            </select>小时
+          </label>}
         </>:<>
           <RazorLimitFields value={g} disabled={disabled} label={label} onChange={patch}/>
           <span className="razor-unit text-muted-foreground">{g.kind==='crowd'?'币':g.kind==='wick'?'× ATR(14)':'USDT'}</span>
@@ -84,8 +106,8 @@ export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:bo
             <input type="number" step="any" value={g.window} aria-label={label+' 窗口'} disabled={disabled} onChange={e=>patch({window:e.target.value})}/>}
           <span>{g.kind==='crowd'?'分钟':'小时'}</span></label>
         </>}
-      <button type="button" className="ml-auto h-7 w-7 text-muted-foreground hover:text-destructive" disabled={locked}
-        aria-label={'移除'+label} onClick={()=>change(gates.filter((_,j)=>j!==i))}>×</button>
+      {i>=0&&<button type="button" className="ml-auto h-7 w-7 text-muted-foreground hover:text-destructive" disabled={locked}
+        aria-label={'移除'+label} onClick={()=>change(gates.filter((_,j)=>j!==i))}>×</button>}
     </div>;
   })}</>;
 }

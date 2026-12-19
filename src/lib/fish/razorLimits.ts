@@ -11,7 +11,10 @@ export type StarGateKind=keyof typeof starGateDefaults;
 export function isStarGateKind(kind:string):kind is StarGateKind {
   return Object.prototype.hasOwnProperty.call(starGateDefaults,kind);
 }
-export type RazorGate={enabled:boolean} & (
+// 24h 冻结模板仍使用 day-mdd-1m-v1，变更窗口时才使用新规则。
+export const WINDOW_MDD_HOURS=[1,3,6,12,24] as const;
+export type WindowMddGate={kind:'window-mdd-1m-v1'; enabled:boolean; window:number; limit:RazorLimit};
+export type RazorGate=WindowMddGate | {enabled:boolean} & (
   {kind:'short'|'joint'|'ctba'} |
   {kind:'blacklist'; bases:string[]} |
   {kind:StarGateKind; limit:RazorLimit} |
@@ -20,13 +23,22 @@ export type RazorGate={enabled:boolean} & (
 export function isStarGate(gate:RazorGate):gate is Extract<RazorGate,{kind:StarGateKind}> {
   return isStarGateKind(gate.kind);
 }
+export function isWindowMddGate(gate:RazorGate):gate is WindowMddGate {
+  return gate.kind==='window-mdd-1m-v1';
+}
+export type MinuteGate=Extract<RazorGate,{kind:StarGateKind}>|WindowMddGate;
+export function isMinuteGate(gate:RazorGate):gate is MinuteGate {
+  return isStarGate(gate)||isWindowMddGate(gate);
+}
 export const gateLabels={
+  'window-mdd-1m-v1':'最大回撤',
   short:'短窗 CBA', joint:'联合 CBA', ctba:'CTBA', crowd:'市场拥挤度',
   turnover:'成交额',wick:'向下插针',blacklist:'币种黑名单',
   'day-mdd-1m-v1':'24 小时最大回撤','day-gap-1m-v1':'距 24 小时最高价',
   'day-rise-1m-v1':'24 小时涨幅','day-vol-1m-v1':'24 小时实现波动率',
 };
-export const gateNames=Object.keys(gateLabels) as (keyof typeof gateLabels)[];
+// 由原有最大回撤行选择周期，下拉菜单中不重复列出。
+export const gateNames=Object.keys(gateLabels).filter(k=>k!=='window-mdd-1m-v1') as (keyof typeof gateLabels)[];
 export const bandMode=(mode:string):mode is BandMode=>mode==='inside'||mode==='outside';
 
 export function checkLimit(limit:RazorLimit, intervalOnly=false) {
@@ -47,11 +59,15 @@ export function rejects(limit:RazorLimit,value:number) {
   }
 }
 export function validateGate(gate:RazorGate) {
-  if(typeof gate?.enabled!=='boolean'||!gateNames.includes(gate.kind)) throw Error('无法识别剃刀条件');
+  if(typeof gate?.enabled!=='boolean'||(!isWindowMddGate(gate)&&!gateNames.includes(gate.kind))) throw Error('无法识别剃刀条件');
   if(isStarGate(gate)){
     if('window' in gate)throw Error('星标剃刀固定回看 24 小时');
     checkLimit(gate.limit);
     if(gate.kind!=='day-rise-1m-v1' && gate.limit.lower<0)throw Error(gateLabels[gate.kind]+'门槛须为非负数');
+  } else if(isWindowMddGate(gate)){
+    if(!WINDOW_MDD_HOURS.some(hours=>hours===gate.window))throw Error('最大回撤回看时长须为 1、3、6、12 或 24 小时');
+    checkLimit(gate.limit);
+    if(gate.limit.lower<0)throw Error('最大回撤门槛须为非负数');
   } else if(gate.kind==='blacklist'){
     if(!Array.isArray(gate.bases)||gate.bases.some(v=>typeof v!=='string'||!v.trim()) ||
       (gate.enabled&&!gate.bases.length)) throw Error('请填写剃刀黑名单');

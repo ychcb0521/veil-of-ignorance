@@ -7,8 +7,8 @@ import { captureSymbolAllowed } from './captureBlacklist';
 import { CandidateHistory } from './captureFlowCheck';
 import { FLOW_BARS,FLOW_STEP,flowPlan,captureFlowReadings } from './turingFlow';
 import { findFishDownwardWick,fishWickWindowBars } from './downwardWick';
-import { gateLabels,isStarGate,rejects } from './razorLimits';
-import { STAR_BARS, STAR_MINUTE, starReadings, rejectsStar } from './starRazor';
+import { gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck } from './shared';
 
 export function routeCrowd(settings:{algorithm?:FishProgram['settings'];algorithms?:{algorithm:FishProgram['settings']}[]}) {
@@ -23,6 +23,12 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
   const indicators=razor.rules.some(r=>r.enabled)
     ? createCaptureExclusionCheck(validateCaptureExclusions(razor.rules),load,signal,razor.bands) : undefined;
   if(!gates.length&&!indicators) return;
+  // 按本方案启用的分钟条件只申请一次最长窗口，仍按原顺序逐条判断。
+  const minuteCount=gates.filter(isMinuteGate).reduce((count,g)=>{
+    if(!isWindowMddGate(g))return STAR_BARS;
+    validateGate(g);
+    return Math.max(count,g.window*60);
+  },0);
   const crowds=gates.map((g,i)=>g.kind==='crowd'?(history??new CandidateHistory()).branch(JSON.stringify([plan.algorithmKey,i])):undefined);
   return async (exchange:FishExchange, market:FishMarket, anchor:number, hit:number, indicatorTime:number, window?:CaptureWindow)=>{
     const source={exchange,symbol:market.symbol,market:market.market,base:market.base,underlying:market.underlying};
@@ -30,7 +36,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     // Count raw observations once per route, independently of the order of the vetoes.
     const counts=gates.map((g,i)=>g.kind==='crowd'?crowds[i]?.observe(source,hit,g.window,anchor,lookback):undefined);
     let flow:ReturnType<typeof captureFlowReadings>;
-    let star:ReturnType<typeof starReadings>|undefined;
+    let readMinute:ReturnType<typeof minuteGateReader>|undefined;
     const five=Math.floor(anchor/FLOW_STEP)*FLOW_STEP;
     // Reuse the exact closed core window for turnover. Wick uses fixed 5m bars.
     const price=flowPlan();
@@ -45,20 +51,21 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     };
     for(const [i,g] of gates.entries()){
       if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-      if(isStarGate(g)){
-        if(!star){
+      if(isMinuteGate(g)){
+        if(!readMinute){
           const cut=Math.floor(hit/STAR_MINUTE)*STAR_MINUTE;
-          const bars=window?.step===STAR_MINUTE&&window.cut===cut&&window.count>=STAR_BARS
-            ?(await window.bars).slice(-STAR_BARS)
-            :await load({...row,timeMs:hit},cut-STAR_BARS*STAR_MINUTE,cut,{
-              ...price,step:STAR_MINUTE,N:STAR_BARS,def:{...price.def,interval:'1m'},
+          const minuteBars=window?.step===STAR_MINUTE&&window.cut===cut&&window.count>=minuteCount
+            ?(await window.bars).slice(-minuteCount)
+            :await load({...row,timeMs:hit},cut-minuteCount*STAR_MINUTE,cut,{
+              ...price,step:STAR_MINUTE,N:minuteCount,def:{...price.def,interval:'1m'},
               usesTaker:false,compiled:{...price.compiled,usesAmounts:false},
             },signal);
           if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-          star=starReadings(bars,cut);
+          readMinute=minuteGateReader(minuteBars,cut,minuteCount);
         }
-        const value=star[g.kind];
-        if(rejectsStar(g.limit,value))return gateLabels[g.kind]+' · '+value+'%';
+        const value=readMinute(g);
+        const label=isWindowMddGate(g)?g.window+' 小时最大回撤':gateLabels[g.kind];
+        if(rejectsStar(g.limit,value))return label+' · '+value+'%';
       } else if(g.kind==='blacklist'){
         if(!captureSymbolAllowed(source,g.bases))return '币种黑名单';
       } else if(g.kind==='crowd'){

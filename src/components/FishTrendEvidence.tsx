@@ -4,7 +4,7 @@ import {freezeCaptureDefinition} from '@/lib/fish/captureDefinition';
 import {CircleHelp, Plus} from 'lucide-react';
 import {Popover, PopoverTrigger} from './ui/popover';
 import {FishPopoverContent} from './FishPopoverContent';
-import {FishAlgorithmCard, type FishCard} from './FishAlgorithmCard';
+import {FishAlgorithmCard, FishCheck, type FishCard} from './FishAlgorithmCard';
 import type {DeepDigFeatureDef} from '@/lib/deepDig/features';
 import {readFishPreference, type FishPreference} from '@/lib/fish/preferences';
 import {FISH_MAX_ALGORITHMS} from '@/lib/fish/shared';
@@ -38,9 +38,8 @@ function EvidenceGroup({role, name, defs, locked, full, onChange}: Omit<Props,'r
     onChange(next.cards.length ? {...base, evidence:next} : base);
   };
   const replace = (next: FishCard[]) => change({mode, ...(mode==='at-least' ? {minimum} : {}), cards:next});
-  const add = () => {
-    const def = defs.find(d=>d.id==='state') ?? defs.find(d=>!isStarEvidence(d.id)) ?? defs[0];
-    if (!def || full) return;
+  const add = (def:DeepDigFeatureDef|undefined) => {
+    if (!def || locked || full) return;
     replace([...cards, {id:crypto.randomUUID(), featureId:def.id, enabled:true, pref:initialPreference(def.id),
       ...(isStarEvidence(def.id)?{frozen:freezeCaptureDefinition(def)}:{})}]);
   };
@@ -80,13 +79,24 @@ function EvidenceGroup({role, name, defs, locked, full, onChange}: Omit<Props,'r
       <button type="button" aria-label={'为'+name+'增加证据'} disabled={locked || full || !defs.length}
         title={full?`所有角色合计最多 ${FISH_MAX_ALGORITHMS} 条证据`:'为'+name+'增加证据'}
         className="ml-auto inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 font-medium text-primary hover:bg-primary/10 disabled:opacity-40"
-        onClick={add}><Plus aria-hidden className="h-3 w-3"/>证据</button>
+        onClick={()=>add(defs.find(d=>d.id==='state') ?? defs.find(d=>!isStarEvidence(d.id)) ?? defs[0])}><Plus aria-hidden className="h-3 w-3"/>证据</button>
       {invalid && <span role="alert" className="basis-full text-destructive">已启用 {enabled} 项，请调整 N 或启用更多证据。</span>}
     </div>
     {cards.map((card,i)=><FishAlgorithmCard key={card.id} card={card} defs={defs} index={i+1}
       evidenceLabel={name+' 证据 '+(i+1)} locked={locked} initialPreference={initialPreference}
       onChange={next=>replace(cards.map(c=>c.id===card.id?next:c))}
       onDelete={()=>replace(cards.filter(c=>c.id!==card.id))}/>)}
+    {/* 旧角色仅显示缺少的入口，勾选后才新增证据，避免改变已保存的组合和指纹。 */}
+    {STAR_EVIDENCE_DEFS.map(def=>{
+      if (cards.some(c=>c.featureId===def.id)) return null;
+      const pref=initialPreference(def.id);
+      return <label key={def.id} title={full?`所有角色合计最多 ${FISH_MAX_ALGORITHMS} 条证据`:def.definition}
+        className={`flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1 text-[11px] ${locked||full?'cursor-default':'cursor-pointer hover:bg-muted/20'}`}>
+        <FishCheck aria-label={'启用'+name+' '+def.name} disabled={locked||full} checked={false} onChange={()=>add(def)}/>
+        <span className="w-32 font-medium">{def.name}</span>
+        <span className="text-muted-foreground tabular-nums">{pref.direction} {pref.threshold} {def.unit}</span>
+      </label>;
+    })}
   </div>;
 }
 

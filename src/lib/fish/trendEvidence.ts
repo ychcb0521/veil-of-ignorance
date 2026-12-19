@@ -1,4 +1,4 @@
-import { isStarGate } from './razorLimits';
+import { isMinuteGate } from './razorLimits';
 import { STAR_VOLUME_ID } from './starEvidence';
 import type { CaptureWindow } from './captureExclusionCheck';
 import { isDbl5CaptureLine } from './dbl5Capture';
@@ -97,7 +97,7 @@ export function createTrendEvidenceCheck(plans:readonly FishProgram[],load:FishR
   const checks=plans.map(p=>{
     const spec=p.settings.trendEvidence;
     if(!spec)return;
-    if(!spec.algorithms.length && !p.settings.razor?.gates?.some(g=>g.enabled&&isStarGate(g)))
+    if(!spec.algorithms.length && !p.settings.razor?.gates?.some(g=>g.enabled&&isMinuteGate(g)))
       throw Error('缺少角色的趋势证据或星标剃刀');
     if(!compiled.has(spec.fingerprint))compiled.set(spec.fingerprint,validate(spec));
     return createRazorCheck(p,load,signal,history,hours);

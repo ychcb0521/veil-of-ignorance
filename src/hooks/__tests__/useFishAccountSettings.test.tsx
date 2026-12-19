@@ -791,3 +791,22 @@ it('仅含星标剃刀时也保护 v12，不允许角色关联损坏后忽略剃
   await expect(persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,broken)).rejects.toThrow();
   expect(readFishAccountSettings()).toEqual(star);
 });
+
+it('可变回撤使用独立 v13，旧 v12 写入无法改动勾选状态或周期',async()=>{
+  const star:FishAccountSettings={...value,cards:[{...value.cards[0],role:'a'}],
+    roles:[{id:'a',name:'A',combination:'and',razorId:'r'}],razors:makeRazors([{
+      id:'r',name:'R',rules:[],gates:[{kind:'day-mdd-1m-v1',enabled:true,limit:{mode:'>',lower:12}}]
+    }],{})};
+  await persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,star);
+  const variable:FishAccountSettings={...star,razors:makeRazors([{
+    id:'r',name:'R',rules:[],gates:[{kind:'window-mdd-1m-v1',enabled:false,window:6,limit:{mode:'>',lower:3}}]
+  }],{})};
+  await persistFishAccountPreference('A',FISH_ACCOUNT_SETTINGS_KEY,variable);
+  expect(cloud.rows.get('Afish-account-settings.v13')?.value).toEqual(variable);
+  expect(cloud.rows.get('Afish-account-settings.v12')?.value).toEqual(star);
+  await persistFishAccountPreference('A','fish-account-settings.v12',star);
+  expect(readFishAccountSettings()).toEqual(variable);
+  localStorage.clear();__resetSimStateSyncForTests();login('A');
+  expect(await loadFishAccountPreferences('A')).toBe(true);
+  expect(readFishAccountSettings()).toEqual(variable);
+});

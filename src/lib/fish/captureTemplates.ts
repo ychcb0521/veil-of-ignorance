@@ -9,7 +9,7 @@ import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { validFishInterval, type FishAutoSchedule } from './autoScan';
-import { captureCounts, FISH_CAPTURE_TEMPLATES_KEY, hasCaptureEvidence, hasStarCapture, validateCaptureEvidence } from './accountSettings';
+import { captureCounts, FISH_CAPTURE_TEMPLATES_KEY, hasCaptureEvidence, hasStarCapture, hasWindowMdd, validateCaptureEvidence } from './accountSettings';
 import { captureCardDefinition, freezeCaptureDefinition } from './captureDefinition';
 import { validateFishDownwardWick, type FishDownwardWick } from './downwardWick';
 import { AUDITED_EXCHANGES } from './exchanges';
@@ -50,10 +50,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (hasWindowMdd(settings)) return 19;
   if (hasStarCapture(settings)) return 18;
   if(settings.cards?.some(card=>isDbl5CaptureLine(card?.featureId)) ||
     settings.roles?.some(role=>role?.evidence?.cards?.some(card=>isDbl5CaptureLine(card?.featureId))))return 17;

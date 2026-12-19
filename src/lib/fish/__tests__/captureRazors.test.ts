@@ -191,3 +191,20 @@ it('趋势证据+ v15 独立冻结同指标不同门槛和未启用卡，保留 
    expect(()=>freezeFishCaptureTemplate(copy,fishFeatureDefinitions([DIRECTIONAL_ADX_DEF,STATE_DEF]))).toThrow();
  }
 });
+
+it('仅可变周期最大回撤切换至 v19，停用时保留其时长，冻结后拒绝修改周期',()=>{
+  const gate={kind:'window-mdd-1m-v1' as const,enabled:false,window:3,limit:{mode:'>' as const,lower:3}};
+  expect(captureTemplateVersion({razors:{plans:[{gates:[gate]}]}} as never)).toBe(19);
+  const settings=freezeFishCaptureTemplate({
+    cards:[{id:'first',enabled:true,featureId:defs[0].id,pref:{statistic:metrics[1],threshold:'50',direction:'>',constraints:[]}}],
+    combination:'or',selection:{exchanges:['binance'],includeDuplicates:false},
+    wick:{enabled:false,hours:12,atrMultiple:2},turnover:{enabled:false,floors:[{hours:1,min:600000},{hours:12,min:4000000},{hours:24,min:7000000}]},
+    lookback:{hours:120/3600,followsInterval:false},
+    razors:makeRazors([{...plans[1],gates:[gate]}],{[key]:'B'}),
+  },defs);
+  const loaded=JSON.parse(JSON.stringify(settings));
+  validateFishCaptureTemplate(loaded);
+  expect(freezeFishCaptureTemplate(loaded,[])).toEqual(settings);
+  loaded.razors.plans[0].gates[0].window=6;
+  expect(()=>validateFishCaptureTemplate(loaded)).toThrow(/指纹/);
+});
