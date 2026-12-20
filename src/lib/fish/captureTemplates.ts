@@ -51,10 +51,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.cards?.some(c=>c?.pref?.originCrossing?.version==='fish-origin-crossing-v2')) return 22;
   if (settings.cards?.some(c=>c?.pref?.originCrossing!==undefined)) return 21;
   if (settings.crossingFingerprint!==undefined || settings.cards?.some(c=>c?.pref?.crossing!==undefined)) return 20;
   if (hasWindowMdd(settings)) return 19;

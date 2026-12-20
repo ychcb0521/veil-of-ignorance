@@ -1,6 +1,6 @@
 import { DBL5_CAPTURE_LINES, isDbl5CaptureLine } from './dbl5Capture';
 import { STAR_EVIDENCE_DEFS, refineStarReadings, isStarEvidence } from './starEvidence';
-import { originSeries, validateOrigin, type OriginCrossing, type OriginTrace, crossingEvents, validateCrossing, type Crossing } from './crossing';
+import { ORIGIN_AGE_VERSION, originPassesAt, originSeries, validateOrigin, type OriginCrossing, type OriginTrace, crossingEvents, validateCrossing, type Crossing } from './crossing';
 import { requiredCount } from './triggerCount';
 import { B8_ID, B8_FORMULA } from './b8Capture';
 import { TREND_D_EACH_BAR_ID, trendDThresholds } from './trendD';
@@ -220,9 +220,9 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   if(crossing && span<1)throw Error('累计时长不能短于一根 K 线的周期');
   const warm=span+Math.max(programHistoryBars(program,params,step/60000)+1,star?0:Math.ceil(featureWindowMs(windowDef)/step),convergenceHistory(program,params,step/60000)+1);
   const origin=settings.originCrossing;
-  const extra=origin ? Math.ceil(((origin.maxHours??origin.minHours??0)+(origin.priorHours??0))*3600000/step)+1 : 0;
+  const extra=origin ? Math.ceil((Math.max(origin.maxHours??origin.minHours??0,origin.ageEnabled?origin.ageHours!:0)+(origin.priorHours??0))*3600000/step)+1 : 0;
   const N=warm+546+extra, constraintKey=constraintFingerprint(texts);
-  return {usesTaker:inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (origin ? ':'+JSON.stringify([origin.version,origin.start,origin.minHours,origin.maxHours,origin.priorHours,origin.priorExtreme,origin.allowPullback,origin.retain]) : '') + (crossing ? ':'+crossing.version+':'+crossing.start+':'+crossing.hours : '') + (settings.triggerCount ? ':'+settings.triggerCount.version+':'+settings.triggerCount.n : '') + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
+  return {usesTaker:inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (origin ? ':'+JSON.stringify([origin.version,origin.start,origin.minHours,origin.maxHours,origin.priorHours,origin.priorExtreme,origin.allowPullback,origin.retain,...(origin.version===ORIGIN_AGE_VERSION?[origin.ageEnabled,origin.ageEnabled?origin.ageHours:null,origin.requireTarget]:[])]) : '') + (crossing ? ':'+crossing.version+':'+crossing.start+':'+crossing.hours : '') + (settings.triggerCount ? ':'+settings.triggerCount.version+':'+settings.triggerCount.n : '') + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
 }
 export interface FishValues { originTraces?:Array<OriginTrace|undefined>; DBL5C_details?:import('../impulse1115Classification').Impulse1115ClassificationRow[]; DBL5_details?:import('../dbl5m').Dbl5Row[]; DBL5P_details?:Dbl5GuardPlusRow[]; SBS5M_details?:import('../sbs5m').SbsRow[]; PRS6H_details?:import('../prs6h').PrsRow[]; value: Float64Array; average: Float64Array; main: Float64Array; constraints: Float64Array[]; condition: Float64Array }
 export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgram, inputs?: Parameters<typeof evaluateOnBars>[4]): FishValues {
@@ -298,6 +298,22 @@ export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:
     unknown ||= k===first;
   }
   const {def,settings}=plan,timeMs=bars[k].openTime+plan.step;
+  const rule=settings.originCrossing;
+  let originTrace=r.originTraces?.[end];
+  if(rule?.version===ORIGIN_AGE_VERSION){
+    if(!originTrace)return {outcome:'readings'};
+    // 首次达标只决定补齐顺序。保留之后的目标状态变化，迟扫时按实际信号时刻查询。
+    if(rule.requireTarget){
+      const targetChanges:number[]=[];
+      const target=settings.threshold/plan.scale;
+      const passes=(i:number)=>settings.direction==='>' ? r.average[i]>=target : r.average[i]<=target;
+      for(let i=end;i>first && bars[i].openTime+plan.step>originTrace.reachedMs;i--){
+        if(passes(i)!==passes(i-1))targetChanges.push(bars[i].openTime+plan.step);
+      }
+      originTrace={...originTrace,targetChanges:targetChanges.reverse()};
+    }
+    if(!originPassesAt(rule,originTrace,timeMs))return {outcome:'below'};
+  }
   // 捕捞过程：起点前 36 根到截止的轨迹（最多约 60 个点，必含截止那根），这一轮的极值、越线次数
   const traceFrom=Math.max(first,k-36),every=Math.max(1,Math.ceil((end-traceFrom+1)/60)),idx:number[]=[];
   for(let i=end;i>=traceFrom;i-=every)idx.unshift(i);
@@ -310,7 +326,7 @@ export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:
   const prsEvidence=r.PRS6H_details?.find(row=>row.PRS6H_at===bars[end].openTime+plan.step);
   const dblEvidence=r.DBL5_details?.find(row=>row.at===bars[end].openTime+plan.step);
   const sbsEvidence=r.SBS5M_details?.find(row=>row.at===bars[end].openTime+plan.step);
-  const fish:FishSnapshot={...(settings.originCrossing?{originCrossing:{...settings.originCrossing},originTrace:r.originTraces?.[end]}:{}),...(settings.crossing?{crossing:{...settings.crossing}}:{}),...(dblEvidence?{DBL5_evidence:dblEvidence}:{}),...(sbsEvidence?{SBS5M_evidence:sbsEvidence}:{}),...(prsEvidence?{PRS6H_evidence:prsEvidence}:{}),statistic:settings.statistic??'结果',featureId:def.id,featureName:def.name,featureShort:def.short,definitionKey:definitionKey(def),interval:intervalOf(def),direction:settings.direction,threshold:settings.threshold,thresholdRaw:settings.threshold/plan.scale,...(settings.range?{range:{...settings.range}}:{}),scale:plan.scale,unit:plan.unit,constraints:plan.texts,constraintKey:plan.constraintKey,algorithmKey:plan.algorithmKey,average:r.average[end],value:r.value[end],cbi2:r.value[end],startAverage:r.average[k],previousAverage:r.average[k-1],cutoffMs,startIndex:k,cutoffIndex:end,startConstraints:r.constraints.map(c=>c[k]?1:0),cutoffConstraints:r.constraints.map(c=>c[end]?1:0)};
+  const fish:FishSnapshot={...(settings.originCrossing?{originCrossing:{...settings.originCrossing},originTrace}:{}),...(settings.crossing?{crossing:{...settings.crossing}}:{}),...(dblEvidence?{DBL5_evidence:dblEvidence}:{}),...(sbsEvidence?{SBS5M_evidence:sbsEvidence}:{}),...(prsEvidence?{PRS6H_evidence:prsEvidence}:{}),statistic:settings.statistic??'结果',featureId:def.id,featureName:def.name,featureShort:def.short,definitionKey:definitionKey(def),interval:intervalOf(def),direction:settings.direction,threshold:settings.threshold,thresholdRaw:settings.threshold/plan.scale,...(settings.range?{range:{...settings.range}}:{}),scale:plan.scale,unit:plan.unit,constraints:plan.texts,constraintKey:plan.constraintKey,algorithmKey:plan.algorithmKey,average:r.average[end],value:r.value[end],cbi2:r.value[end],startAverage:r.average[k],previousAverage:r.average[k-1],cutoffMs,startIndex:k,cutoffIndex:end,startConstraints:r.constraints.map(c=>c[k]?1:0),cutoffConstraints:r.constraints.map(c=>c[end]?1:0)};
   const guardPlus=r.DBL5P_details?.find(row=>row.at===bars[end].openTime+plan.step);
   if(guardPlus)fish.DBL5P_evidence=guardPlus;
   const classification=r.DBL5C_details?.find(row=>row.at===bars[end].openTime+plan.step);

@@ -25,6 +25,7 @@ import { readCaptureTurnoverSettings, validateFishTurnoverSettings } from './tur
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const MINING_SETTINGS_KEY = 'fish-mining-settings.v1';
+const MINING_AGE_SETTINGS_KEY = 'fish-mining-settings.v8';
 const MINING_ORIGIN_SETTINGS_KEY = 'fish-mining-settings.v7';
 const MINING_CROSSING_SETTINGS_KEY = 'fish-mining-settings.v6';
 const MINING_COUNT_SETTINGS_KEY = 'fish-mining-settings.v5';
@@ -36,12 +37,16 @@ export type FishMiningSettings = Pick<FishMiningState, 'rules' | 'target' | 'ste
   scan: FishMiningScanConfig;
 };
 
+const originFields={start:z.string(),minHours:z.string(),maxHours:z.string(),priorHours:z.string(),priorExtreme:z.string(),retain:z.boolean(),allowPullback:z.boolean()};
 const schema = z.object({
   target: z.number().int().positive(),
   stepMs: z.number().int().min(MINUTE_MS).max(8784 * HOUR_MS),
   rules: z.array(z.object({
     id: z.string(), featureId: z.string(), statistic: z.string(), threshold: z.string(),
-    originCrossing:z.object({version:z.literal('fish-origin-crossing-v1'),start:z.string(),minHours:z.string(),maxHours:z.string(),priorHours:z.string(),priorExtreme:z.string(),retain:z.boolean(),allowPullback:z.boolean()}).optional(),
+    originCrossing:z.discriminatedUnion('version',[
+      z.object({version:z.literal('fish-origin-crossing-v1'),...originFields}),
+      z.object({version:z.literal('fish-origin-crossing-v2'),...originFields,ageEnabled:z.boolean(),ageHours:z.string(),requireTarget:z.boolean()}),
+    ]).optional(),
     crossing:z.object({version:z.literal('fish-crossing-v1'),start:z.string(),hours:z.string()}).optional(),count:z.string().optional(),
     direction: z.enum(['>', '<']).optional(), enabled: z.boolean().optional(),
     time: z.object({interval:z.enum(RESEARCH_INTERVALS).optional(),window:z.string().optional(),avgh:z.string().optional(),hl:z.string().optional()}).optional(),
@@ -71,7 +76,7 @@ const schema = z.object({
 
 export function readMiningSettings(userId = getUserId(), strict = false): FishMiningSettings | null {
   const prefix = getUserPrefix(userId);
-  const raw = readPersistedStateRaw(prefix + MINING_ORIGIN_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_CROSSING_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_COUNT_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_SETTINGS_KEY);
+  const raw = readPersistedStateRaw(prefix + MINING_AGE_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_ORIGIN_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_CROSSING_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_COUNT_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_SETTINGS_KEY);
   if (raw == null) return null;
   try {
     const result = schema.parse(JSON.parse(raw));
@@ -91,7 +96,7 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
     if (result.status !== 'hydrated' && result.status !== 'empty') throw new Error('无法读取账号的批量捕捞设置');
   };
 
-  await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY, MINING_RAZOR_SETTINGS_KEY, MINING_BAND_SETTINGS_KEY, MINING_COUNT_SETTINGS_KEY, MINING_CROSSING_SETTINGS_KEY, MINING_ORIGIN_SETTINGS_KEY]);
+  await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY, MINING_RAZOR_SETTINGS_KEY, MINING_BAND_SETTINGS_KEY, MINING_COUNT_SETTINGS_KEY, MINING_CROSSING_SETTINGS_KEY, MINING_ORIGIN_SETTINGS_KEY, MINING_AGE_SETTINGS_KEY]);
   const saved = readMiningSettings(userId, true);
   if (saved) return saved;
   await hydrate(MINING_STATE_KEYS);
@@ -100,7 +105,8 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
 
 export function saveMiningSettings(settings: FishMiningSettings, userId = getUserId()) {
   const prefix = getUserPrefix(userId);
-  const key = settings.rules.some(r=>r.originCrossing) || readPersistedStateRaw(prefix+MINING_ORIGIN_SETTINGS_KEY)!==null ? MINING_ORIGIN_SETTINGS_KEY
+  const key = settings.rules.some(r=>r.originCrossing?.version==='fish-origin-crossing-v2') || readPersistedStateRaw(prefix+MINING_AGE_SETTINGS_KEY)!==null ? MINING_AGE_SETTINGS_KEY
+    : settings.rules.some(r=>r.originCrossing) || readPersistedStateRaw(prefix+MINING_ORIGIN_SETTINGS_KEY)!==null ? MINING_ORIGIN_SETTINGS_KEY
     : settings.rules.some(r=>r.crossing) || readPersistedStateRaw(prefix+MINING_CROSSING_SETTINGS_KEY)!==null ? MINING_CROSSING_SETTINGS_KEY
     : usesMiningCounts(settings) || readPersistedStateRaw(prefix+MINING_COUNT_SETTINGS_KEY)!==null ? MINING_COUNT_SETTINGS_KEY : settings.scan.razors?.version==='capture-razors-v2' || readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) !== null
     ? MINING_BAND_SETTINGS_KEY : settings.scan.razors || readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) !== null

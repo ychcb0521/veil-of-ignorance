@@ -1,4 +1,4 @@
-import { CROSSING_VERSION, ORIGIN_CROSSING_VERSION, type Crossing, type OriginCrossing } from '@/lib/fish/crossing';
+import { CROSSING_VERSION, ORIGIN_AGE_VERSION, type Crossing, type OriginCrossing } from '@/lib/fish/crossing';
 import { encodeFishRange, fishRangeFields, type CaptureDirection } from '@/lib/fish/thresholdRange';
 
 interface Props {
@@ -20,6 +20,9 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
   const changeRange = (lo: string, hi: string) => onChange(lo && !hi ? '>' : hi && !lo ? '<' : direction, encodeFishRange(lo, hi));
   const field = 'h-7 min-w-0 rounded bg-muted/60 px-1.5 text-[11px] focus-visible:outline-ring';
   const up = direction === '>';
+  const changeAge=(patch:Partial<OriginCrossing<string>>)=>{
+    if(origin && onOrigin)onOrigin(direction,value,{ageEnabled:false,ageHours:'3',requireTarget:false,...origin,version:ORIGIN_AGE_VERSION,...patch});
+  };
   const originField = (key: 'start'|'end'|'minHours'|'maxHours'|'priorHours'|'priorExtreme', name:string, suffix='') => {
     if (!origin || !onOrigin) return null;
     const text = key === 'end' ? value : origin[key];
@@ -40,7 +43,7 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
         const dir=mode==='origin-up'?'>':'<';
         const end=range ? (dir==='>'?max:min) : value;
         const start=crossing?.start??(range?(dir==='>'?min:max)||'0':'0');
-        onOrigin?.(dir,end,origin ?? {version:ORIGIN_CROSSING_VERSION,start,minHours:'',maxHours:'',priorHours:'',priorExtreme:'',allowPullback:true,retain:true});
+        onOrigin?.(dir,end,origin ?? {version:ORIGIN_AGE_VERSION,ageEnabled:true,ageHours:'3',requireTarget:true,start,minHours:'',maxHours:'',priorHours:'',priorExtreme:'',allowPullback:true,retain:true});
       } else if (mode==='cross-up'||mode==='cross-down') {
         const dir=mode==='cross-up'?'>':'<';
         const end=range ? (dir==='>'?max:min) : value;
@@ -56,6 +59,20 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
       {originField('start','起点',up?' ≥':' ≤')}
       {originField('end','终点',up?' ≥':' ≤')}
       <span className="col-span-full flex basis-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border/60 p-2">
+        <span className="flex basis-full flex-wrap items-center gap-2">
+          <label className="inline-flex items-center gap-1">
+            <input type="checkbox" aria-label={label('趋势年龄')} checked={!!origin.ageEnabled}
+              onChange={e=>changeAge({ageEnabled:e.target.checked})}/>趋势年龄 ≤
+          </label>
+          <input aria-label={label('趋势年龄上限')} type="number" step="any" min="0" disabled={!origin.ageEnabled}
+            value={origin.ageHours??'3'} className={field+' font-mono disabled:opacity-50'}
+            style={{width:'calc('+Math.max(5,origin.ageHours?.length??0)+'ch + 2.25rem)'}}
+            onChange={e=>changeAge({ageHours:e.target.value})}/>小时
+          <label className="inline-flex items-center gap-1">
+            <input type="checkbox" aria-label={label('当前值仍须满足目标')} checked={!!origin.requireTarget}
+              onChange={e=>changeAge({requireTarget:e.target.checked})}/>当前值仍须满足目标
+          </label>
+        </span>
         {originField('minHours','最短积累')}
         {originField('maxHours','最长积累')}
         {originField('priorHours','此前连续时长',' ≥')}
@@ -70,7 +87,7 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
           })}
         </span>
         <span className="basis-full text-[11px] leading-relaxed text-muted-foreground">
-          须先{up?'低于':'高于'}起点，从{up?'上穿':'下穿'}起点的收盘到首次达标计时。{up?'跌回起点以下':'升回起点以上'}重新计算。
+          勾选项在核心条件全部补齐时核验。趋势年龄从起点算到补齐，积累时间只算到首次达标。须先{up?'低于':'高于'}起点。{up?'跌回起点以下':'升回起点以上'}重新计算。
           {origin.retain?'达标后可等待后续算法补齐。':'只在首次达标当根有效。'}留空不限，历史不足以确认起源时不入选。
         </span>
       </span>

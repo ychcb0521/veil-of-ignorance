@@ -19,6 +19,7 @@ export const FISH_ACCOUNT_SETTINGS_KEY = 'fish-account-settings.v1';
 // and editing their existing profile without changing the active A45 settings.
 export const FISH_ACCOUNT_X3_KEY = 'fish-account-settings.v3';
 export const FISH_ACCOUNT_FULL_KEY = 'fish-account-settings.v4';
+export const FISH_ACCOUNT_AGE_KEY = 'fish-account-settings.v16';
 export const FISH_ACCOUNT_ORIGIN_KEY = 'fish-account-settings.v15';
 export const FISH_ACCOUNT_CROSSING_KEY = 'fish-account-settings.v14';
 export const FISH_ACCOUNT_WINDOW_MDD_KEY = 'fish-account-settings.v13';
@@ -32,7 +33,7 @@ export const FISH_ACCOUNT_B8_KEY = 'fish-account-settings.v6';
 export const FISH_ACCOUNT_LEVEL_KEY = 'fish-account-settings.v5';
 // Highest priority first. Use the same generations for reads, subscriptions and cloud sync.
 export const protectedCaptureProfileKeys: readonly string[] = [
-  FISH_ACCOUNT_ORIGIN_KEY, FISH_ACCOUNT_CROSSING_KEY, FISH_ACCOUNT_WINDOW_MDD_KEY, FISH_ACCOUNT_STAR_KEY, FISH_ACCOUNT_COUNT_KEY, FISH_ACCOUNT_EVIDENCE_KEY,
+  FISH_ACCOUNT_AGE_KEY, FISH_ACCOUNT_ORIGIN_KEY, FISH_ACCOUNT_CROSSING_KEY, FISH_ACCOUNT_WINDOW_MDD_KEY, FISH_ACCOUNT_STAR_KEY, FISH_ACCOUNT_COUNT_KEY, FISH_ACCOUNT_EVIDENCE_KEY,
 ];
 export const versionedCaptureProfileKeys: readonly string[] = [
   ...protectedCaptureProfileKeys, FISH_ACCOUNT_CONTINUITY_KEY, FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY,
@@ -88,7 +89,7 @@ export function hasWindowMdd(settings: Pick<FishAccountSettings, 'razors'>): boo
 }
 
 const strictRoleKey = (key: string) => key.endsWith(FISH_ACCOUNT_EVIDENCE_KEY) ||
-  key.endsWith(FISH_ACCOUNT_STAR_KEY) || key.endsWith(FISH_ACCOUNT_WINDOW_MDD_KEY) || key.endsWith(FISH_ACCOUNT_CROSSING_KEY) || key.endsWith(FISH_ACCOUNT_ORIGIN_KEY);
+  key.endsWith(FISH_ACCOUNT_STAR_KEY) || key.endsWith(FISH_ACCOUNT_WINDOW_MDD_KEY) || key.endsWith(FISH_ACCOUNT_CROSSING_KEY) || key.endsWith(FISH_ACCOUNT_ORIGIN_KEY) || key.endsWith(FISH_ACCOUNT_AGE_KEY);
 
 /** 证据按角色绑定。损坏的关联不能降级成无证据的旧版捕捞。 */
 export function validateCaptureEvidence(profile: Pick<FishAccountSettings, 'cards'|'roles'|'roleJoin'>, evidenceProfile = false) {
@@ -131,6 +132,7 @@ export function captureProfileKey(prefix: string, profile: FishAccountSettings, 
   const star = current === FISH_ACCOUNT_STAR_KEY || hasStarCapture(profile);
   validateCaptureEvidence(profile, origin || crossing || windowMdd || star || strictRoleKey(current));
   const hasCounts = captureCounts(profile).length > 0;
+  if (current===FISH_ACCOUNT_AGE_KEY || profile.cards.some(card=>card.pref.originCrossing?.version==='fish-origin-crossing-v2')) return FISH_ACCOUNT_AGE_KEY;
   if (origin) return FISH_ACCOUNT_ORIGIN_KEY;
   if (crossing) return FISH_ACCOUNT_CROSSING_KEY;
   if (windowMdd) return FISH_ACCOUNT_WINDOW_MDD_KEY;

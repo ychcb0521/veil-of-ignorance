@@ -9,7 +9,7 @@ import {CBI2_DEF} from '../../deepDig/features';
 import {classifyFishProgram,evaluateFishProgram} from '../algorithm';
 import {compileFishPreference} from '../scanPlan';
 import {fishTightenable} from '../refilter';
-import {roleCandidate} from '../intersection';
+import {roleCandidate,roleFishResults} from '../intersection';
 import {limitFishLookback} from '../lookback';
 import type {FishPreference} from '../preferences';
 
@@ -59,6 +59,13 @@ it('趋势起源 · 模板保存并锁定起点、终点和时长',()=>{
     lookback:{hours:1,followsInterval:false}},defs);
  const copy=JSON.parse(JSON.stringify(frozen));
  expect(captureTemplateVersion(copy)).toBe(21);
+ const v2=freezeFishCaptureTemplate({cards:[{...cards[0],pref:{...adx,originCrossing:ageRule}}],combination:'or',
+   selection:frozen.selection,wick:frozen.wick,turnover:frozen.turnover,lookback:frozen.lookback},defs);
+ const restored=JSON.parse(JSON.stringify(v2));
+ expect(captureTemplateVersion(restored)).toBe(22);
+ validateFishCaptureTemplate(restored);
+ restored.cards[0].pref.originCrossing.ageHours='4';
+ expect(()=>validateFishCaptureTemplate(restored)).toThrow();
  validateFishCaptureTemplate(copy);
  expect(copy.cards[0].pref.originCrossing).toEqual(origin);
  copy.cards[0].pref.originCrossing.retain=false;
@@ -95,3 +102,77 @@ it('账号隔离，批量还原，以及非连续数据不得借用旧起点',()
   [1,2,3,5,6,7,8,9].map(k=>({openTime:k*step})),step,1,'>',10,plan.settings.originCrossing!,1);
  expect(Array.from(series.main)).toEqual([0,0,0,0,0,0,0,1]);
 });
+
+const ageRule={...origin,version:'fish-origin-crossing-v2' as const,ageEnabled:true,ageHours:'3',requireTarget:true};
+const agePref={...p,originCrossing:ageRule};
+const lastPref={...pref,crossing:undefined,threshold:'50'};
+function completion(ageMinutes:number,atTarget=true,lag=0,rule=ageRule) {
+ const a={...p,originCrossing:rule};
+ const values=[-3,0,...Array(11).fill(5),10,...Array(ageMinutes/5-12).fill(10)];
+ if(!atTarget)values[values.length-1]=5;
+ const rows=[run([...values,...Array(lag).fill(atTarget?5:10)],a),run([0,...Array(1+lag).fill(60)],lastPref)];
+ return roleCandidate(rows,[a,lastPref].map(x=>compileFishPreference(def,x)),{name:'A',mode:'ordered',members:[0,1]});
+}
+it('按补齐时刻判龄，迟扫不追溯否决，也不借用事后重新达标',()=>{
+ expect(completion(300).signal).toBeUndefined();
+ expect(completion(180,true,1).signal?.timeMs).toBe(cut-step);
+ expect(completion(180,false,1).signal).toBeUndefined();
+ expect(completion(185).signal).toBeUndefined();
+ expect(completion(180,false,1,{...ageRule,requireTarget:false}).signal).toBeDefined();
+ expect(completion(300,true,0,{...ageRule,ageEnabled:false}).signal).toBeDefined();
+ expect(completion(95,true,0,{...ageRule,ageHours:'1.5'}).signal).toBeUndefined();
+ expect(completion(90,true,0,{...ageRule,ageHours:'1.5'}).signal).toBeDefined();
+});
+it('角色交集重验并集中的有效路线，排除已过期或尚未触发的替代路线',()=>{
+ const rows=[run([-1,0,...Array(11).fill(4),...Array(49).fill(10)],agePref),
+   run([0,...Array(37).fill(60)],lastPref),run([0,60],lastPref)];
+ const plans=[agePref,lastPref,lastPref].map(x=>compileFishPreference(def,x));
+ const check=(mode:'or'|'ordered')=>roleFishResults(rows,plans,{roleJoin:'and',roles:[
+   {mode,name:'A',members:[0,1]},{mode:'or',name:'B',members:[2]}]});
+ expect(check('or').signal?.fish?.hitAlgorithms).toEqual([2,3]);
+ expect(check('ordered').signal).toBeUndefined();
+ rows[1]=run([0,60],lastPref);
+ rows[2]=run([0,60,60],lastPref);
+ expect(check('or').signal).toBeUndefined();
+});
+it('趋势年龄与当前目标各自独立，重过目标不续期，跌回起点外才重启',()=>{
+ const a=run([-1,0,10,4,10],agePref);
+ expect(a.signal?.timeMs).toBe(cut-2*step);
+ expect(a.signal?.fish?.originTrace?.originMs).toBe(cut-3*step);
+ expect(run([-1,0,10,4,-1,0,10],agePref).signal?.fish?.originTrace?.originMs).toBe(cut-step);
+ expect(run([2,0,-5,-10],{...agePref,threshold:'-10',direction:'<'}).signal).toBeDefined();
+ for(const ageHours of ['','0','-1','NaN','Infinity']){
+   expect(()=>compileFishPreference(def,{...agePref,originCrossing:{...ageRule,ageHours}})).toThrow();
+ }
+ expect(compileFishPreference(def,agePref).algorithmKey).not.toBe(compileFishPreference(def,p).algorithmKey);
+});
+it('真实扫描路径与指定历史锚点一致，15分钟起源卡按5分钟补齐时刻核验',async()=>{
+ const {FishScanner}=await import('../../fishScanner');
+ const start=cut-3*3600000;
+ let serverTime=cut+60000;
+ const request:typeof fetch=async input=>{
+   const url=new URL(String(input));
+   if(url.pathname.endsWith('/time'))return Response.json({serverTime});
+   if(url.pathname.endsWith('/exchangeInfo'))return Response.json({symbols:[{symbol:'AAAUSDT',baseAsset:'AAA',contractType:'PERPETUAL',quoteAsset:'USDT',status:'TRADING',filters:[{filterType:'PRICE_FILTER',tickSize:'0.01'}]}]});
+   if(!url.pathname.endsWith('/klines'))throw Error('unexpected '+url.pathname);
+   const rows=[],dt=url.searchParams.get('interval')==='15m'?3*step:step;
+   for(let t=Number(url.searchParams.get('startTime'));t<=Number(url.searchParams.get('endTime'));t+=dt){
+     const at=t+dt;
+     const price=dt===step?(at>=serverTime-60000?160:100):at<start?95:at<start+3600000?101:110;
+     rows.push([t,price,price,price,price,100,t+dt-1,10000,12,60,6000,0]);
+   }
+   return Response.json(rows);
+ };
+ const slow={...def,interval:'15m' as const};
+ const algorithms=[{feature:slow,algorithm:compileFishPreference(slow,agePref).settings},
+   {feature:def,algorithm:compileFishPreference(def,lastPref).settings}];
+ for(const after of [0,step])for(const replay of [false,true]){
+   serverTime=cut+after+60000;
+   const found:number[]=[];
+   const report=await new FishScanner(request).scan({algorithms,combination:{roles:[{mode:'ordered',name:'A',members:[0,1]}]},
+     signal:new AbortController().signal,lookbackHours:1,...(replay?{anchorMs:serverTime}:{}),
+     onProgress:()=>{},onSignal:s=>{found.push(s.timeMs);}});
+   expect(report.status).toBe('complete');
+   expect(found,JSON.stringify(report).slice(0,600)).toEqual(after?[]:[cut]);
+ }
+},30000);

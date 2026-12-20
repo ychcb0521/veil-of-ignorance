@@ -78,6 +78,7 @@ export const MINING_BAND_ROUND_KEY = 'fish-mining.v9';
 export const MINING_RAZOR_ROUND_KEY = 'fish-mining.v8';
 export const MINING_EXCLUSION_ROUND_KEY = 'fish-mining.v7';
 // New rounds freeze the interval, including 12h by default. Older tabs must not advance them as 192h rounds.
+export const MINING_AGE_ROUND_KEY = 'fish-mining.v14';
 export const MINING_ORIGIN_ROUND_KEY = 'fish-mining.v13';
 export const MINING_CROSSING_ROUND_KEY = 'fish-mining.v12';
 export const MINING_COUNT_ROUND_KEY = 'fish-mining.v11';
@@ -87,7 +88,7 @@ export function usesMiningCounts(state:Pick<FishMiningState,'rules'|'scan'>) {
 }
 export const MINING_GAP_ROUND_KEY = 'fish-mining.v10';
 export const MINING_STATE_KEYS = [
-  MINING_ORIGIN_ROUND_KEY, MINING_CROSSING_ROUND_KEY, MINING_COUNT_ROUND_KEY, MINING_GAP_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY,
+  MINING_AGE_ROUND_KEY, MINING_ORIGIN_ROUND_KEY, MINING_CROSSING_ROUND_KEY, MINING_COUNT_ROUND_KEY, MINING_GAP_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY,
   MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY,
   MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY,
 ] as const;

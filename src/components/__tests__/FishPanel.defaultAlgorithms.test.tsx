@@ -70,7 +70,12 @@ it('趋势起源可独立保存、重开、复制至批量并按原参数启动'
   change('此前连续时长','1');
   change('此前最低值','-3');
   fireEvent.click(screen.getByLabelText('捕捞允许中途回落'));
-  const rule={version:'fish-origin-crossing-v1',start:'0',minHours:'0.5',maxHours:'6',priorHours:'1',priorExtreme:'-3',allowPullback:false,retain:true};
+  expect(screen.getByLabelText('捕捞趋势年龄')).toBeChecked();
+  expect(screen.getByLabelText('捕捞趋势年龄上限')).toHaveValue(3);
+  expect(screen.getByLabelText('捕捞当前值仍须满足目标')).toBeChecked();
+  change('趋势年龄上限','2.5');
+  fireEvent.click(screen.getByLabelText('捕捞当前值仍须满足目标'));
+  const rule={version:'fish-origin-crossing-v2',ageEnabled:true,ageHours:'2.5',requireTarget:false,start:'0',minHours:'0.5',maxHours:'6',priorHours:'1',priorExtreme:'-3',allowPullback:false,retain:true};
   fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readFishAccountSettings()?.cards[0].pref.originCrossing).toEqual(rule));
   view.unmount();
@@ -83,7 +88,7 @@ it('趋势起源可独立保存、重开、复制至批量并按原参数启动'
   expect(miningCards(readMiningSettings()!.rules)[0].pref.originCrossing).toEqual(rule);
   startCapture();
   await waitFor(()=>expect(start).toHaveBeenCalled());
-  expect(start.mock.calls[0][0].algorithms[0].algorithm.originCrossing).toEqual({...rule,start:0,minHours:.5,maxHours:6,priorHours:1,priorExtreme:-3});
+  expect(start.mock.calls[0][0].algorithms[0].algorithm.originCrossing).toEqual({...rule,ageHours:2.5,start:0,minHours:.5,maxHours:6,priorHours:1,priorExtreme:-3});
 });
 
 const expectedExclusion = {enabled:true, indicator:{threshold:30,snapshot:{featureId:'adx-v1'}}};

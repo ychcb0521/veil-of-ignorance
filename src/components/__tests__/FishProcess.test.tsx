@@ -83,3 +83,11 @@ it('趋势起源保留首次达标时间，目标以下回落不显示为始终�
  expect(d).toHaveTextContent('等待 20 分钟');
  expect(d).not.toHaveTextContent('没有回落到门槛另一侧');
 });
+it('趋势年龄按最终组合信号时间计算，首次达标用时单列',()=>{
+ const m={...fish,originCrossing:{version:'fish-origin-crossing-v2' as const,start:0,minHours:undefined,maxHours:undefined,priorHours:undefined,priorExtreme:undefined,allowPullback:true,retain:true,ageEnabled:true,ageHours:3,requireTarget:true},originTrace:{originMs:start-6*step,reachedMs:start,elapsedHours:0.5,priorHours:2,priorExtreme:-3,priorTruncated:true,targetChanges:[]}};
+ render(<FishProcessDetail signal={{...signal,timeMs:start+4*step,fish:{...fish,algorithms:[m],combination:'all'}}}/>);
+ const d=screen.getByTestId('fish-process-detail');
+ expect(d).toHaveTextContent('积累 30 分钟');
+ expect(d).toHaveTextContent('趋势年龄 50 分钟');
+ expect(d).not.toHaveTextContent('等待 20 分钟');
+});
