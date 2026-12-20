@@ -112,6 +112,8 @@ export interface DeepDigFeatureDef extends MbiParams, Mbi2Params {
   btcFreeSourceId?: string;
   /** The independent raw series, including seller-sensitive variants. */
   chartCore?: string;
+  /** 六段独立公式对应的原始指标。 */
+  sixSourceId?: string;
   /** Independent closed-bar research/display window; computation additionally loads formula prehistory. */
   researchWindowHours?: number;
   retentionSourceId?: string;
@@ -195,6 +197,7 @@ export function featureParams(d:ParamDef):Record<string,number> {
   return {...original,MBI2_T_HOURS:mbi2HoursOf(d,minutes),MBI2_N:mbi2NOf(d,minutes),MBI2_Z0:mbi2Z0Of(d),MBI2_BAND:mbi2BandOf(d),MBI2_CONFIRM:mbi2ConfirmOf(d)};
 }
 
+export const sixBlockOutput = /\nSIX24_* = if\(bars\(0\.75\) \* BAR_MINUTES == 45,/;
 /**
  * 观察窗长度：进场前多长时间的 K 线。至少 48 小时（与原研究一致）；半衰期长时放到 8 个半衰期，让平滑「热起来」；
  * 平均时长长时放到「平均时长 + 4 个半衰期」（最后一段平滑用到的每根都有足够的过去可平均）；周期粗时至少 50 根。
@@ -202,6 +205,9 @@ export function featureParams(d:ParamDef):Record<string,number> {
  */
 export function featureWindowMs(d: ParamDef): number {
   const H = 3_600_000;
+  // definitionKey removes comments when reconstructing an interval override.
+  const sixStart=d.formula?.search(sixBlockOutput);
+  if(sixStart!==undefined && sixStart>=0)return 24*H+featureWindowMs({...d,formula:d.formula!.slice(0,sixStart)});
   const dbl5=dbl5ProfileForFeature(featureTemplateId(d));
   if(dbl5?.timeframe==='5m')return Math.max(24,(d.DBL5_config?.window_minutes??360)/60)*H;
   if(dbl5)return Math.max(288*dbl5.minutes,d.DBL5_config?.window_minutes??72*dbl5.minutes)*60_000;
@@ -1224,7 +1230,7 @@ export function ensureFeatureCopies(saved:readonly DeepDigFeatureDef[]):DeepDigF
   let next=ensureSellerRetentionCopies(saved);
   const byId=new Map(next.map(d=>[d.id,d]));
   const sources=[...ORIGINAL_BUILTIN_FEATURES.map(d=>byId.get(d.id)??d),...next.filter(d=>!ORIGINAL_BUILTIN_FEATURES.some(b=>b.id===d.id))]
-    .filter(d=>!d.btcFreeSourceId&&!d.focusVersion&&!d.focusSourceId&&(d.id==='state'||Object.prototype.hasOwnProperty.call(ORIGINAL_SELLER_CORES,d.id)||Object.values(ORIGINAL_SELLER_CORES).includes(d.chartCore??'')||Object.prototype.hasOwnProperty.call(ORIGINAL_SELLER_CORES,featureTemplateId(d)??'')));
+    .filter(d=>!d.sixSourceId&&!d.btcFreeSourceId&&!d.focusVersion&&!d.focusSourceId&&(d.id==='state'||Object.prototype.hasOwnProperty.call(ORIGINAL_SELLER_CORES,d.id)||Object.values(ORIGINAL_SELLER_CORES).includes(d.chartCore??'')||Object.prototype.hasOwnProperty.call(ORIGINAL_SELLER_CORES,featureTemplateId(d)??'')));
   for(const source of sources){
     const id=Object.prototype.hasOwnProperty.call(FOCUS_SOURCE_CORES,source.id)?source.id+'-v2':'seller-focus-v2--'+source.id;
     if(next.some(d=>d.id===id||d.focusSourceId===source.id))continue;
@@ -1303,7 +1309,7 @@ function restoreFeatureVisibility(def: DeepDigFeatureDef): DeepDigFeatureDef {
 }
 export function removedBuiltins(saved: readonly DeepDigFeatureDef[]): DeepDigFeatureDef[] {
   const removed = new Set(saved.map(restoreFeatureVisibility).filter(d => d.removed).map(d => d.id));
-  return [...BUILTIN_FEATURES.filter(b => removed.has(b.id)),...saved.filter(d=>d.focusVersion===2&&d.removed&&!BUILTIN_FEATURES.some(b=>b.id===d.id)).map(d=>({...d,builtin:true}))];
+  return [...BUILTIN_FEATURES.filter(b => removed.has(b.id)),...saved.filter(d=>(d.focusVersion===2||d.sixSourceId)&&d.removed&&!BUILTIN_FEATURES.some(b=>b.id===d.id)).map(d=>({...d,builtin:true}))];
 }
 
 /** 影响运行结果的部分：改了这些，旧结果就不再对应当前定义。 */

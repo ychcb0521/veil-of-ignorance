@@ -1,3 +1,4 @@
+import { withSixBlockFeatures } from '@/lib/featureSource';
 import { groupDeepDigFeatures } from '@/lib/customIndicatorGroups';
 /**
  * /journal/deep-dig — Deep dig：按特征值深挖（复盘中心里「规则」正下方）。
@@ -81,7 +82,7 @@ export default function JournalDeepDigPage() {
   const [excludedMap, setExcludedMap] = usePersistedState<Record<string, string[]>>(EXCLUDED_KEY, {});
   const excludedOf = (id: string) => (Array.isArray(excludedMap?.[id]) ? excludedMap[id] : []);
   const [commandsMap, setCommandsMap] = usePersistedState<Record<string, string>>(COMMANDS_KEY, {});
-  const defs = useMemo(() => mergeFeatureDefs(Array.isArray(savedDefs) ? savedDefs : []), [savedDefs]);
+  const defs = useMemo(() => withSixBlockFeatures(mergeFeatureDefs(Array.isArray(savedDefs) ? savedDefs : [])).filter(d=>!d.removed), [savedDefs]);
   useEffect(()=>{setSavedDefs(prev=>ensureFeatureCopies(Array.isArray(prev)?prev:[]));},[setSavedDefs]);
   const def = slug ? defs.find(d => d.id === slug) : undefined;
 

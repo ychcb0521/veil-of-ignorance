@@ -1,6 +1,6 @@
 import { backgroundDefinitionKey, readBackgroundConfig, type BackgroundConfig } from './backgroundRegistry';
 import { usesHourlyCda } from '@/lib/cdaPeriods';
-import { ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ATR_PRICE_PCT_DEF, compileFeatureFormula, definitionKey, intervalOf, type CompiledFeature, type DeepDigFeatureDef } from '@/lib/deepDig/features';
+import { sixBlockOutput, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ATR_PRICE_PCT_DEF, compileFeatureFormula, definitionKey, intervalOf, type CompiledFeature, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { RESEARCH_INTERVALS } from '@/lib/deepRsa/marketData';
 import type { ResearchInterval } from '@/lib/deepRsa/marketData';
 import { shortFishHash, type FishSnapshot } from './algorithm';
@@ -91,7 +91,8 @@ export function metricIntervalOptions(definition: DeepDigFeatureDef) {
   if (usesHourlyCda(definition)) return ['1h' as const];
   const compiled = compileFeatureFormula(definition.formula);
   if (compiled.usesDbl5 || compiled.usesSbs5m) return ['5m' as const];
-  const intervals = RESEARCH_INTERVALS.filter(interval => intervalOf({ ...definition, interval }) === interval);
+  const six=definition.sixSourceId || definition.id.startsWith('six24-v1--') || sixBlockOutput.test(definition.formula);
+  const intervals = RESEARCH_INTERVALS.filter(interval => (!six||['1m','3m','5m','15m'].includes(interval)) && intervalOf({ ...definition, interval }) === interval);
   return intervals.length ? intervals : [intervalOf(definition)];
 }
 

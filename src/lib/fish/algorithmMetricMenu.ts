@@ -4,6 +4,7 @@ import { compileFeatureFormula } from '@/lib/deepDig/features';
 import { researchIndicatorForFeature, researchSeriesNames } from '@/lib/researchIndicators';
 
 export function algorithmMetricMenu(def: DeepDigFeatureDef, available: readonly {name:string;label:string}[]) {
+  if(def.sixSourceId)return [{name:'结果',label:'六段等权'}];
   try {
     const item=researchIndicatorForFeature(def),names=researchSeriesNames(item,def.formula);
     const candidates=[{name:names.core,label:'原值'},...(!item.rawOnly?[{name:names.avg,label:'avg'},{name:names.avg2,label:'avg_2'}]:[])];

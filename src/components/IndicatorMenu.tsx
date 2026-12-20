@@ -394,7 +394,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
       return def ? { ...entry, nameZh: def.short !== builtin?.short ? def.short : item.nameZh, fullName: def.name !== builtin?.name ? def.name : item.fullName, description: spec?.core==='DBL5C'?IMPULSE_1115_CLASSIFICATION_DESCRIPTION:def.definition, detail: spec?.core==='DBL5C'?IMPULSE_1115_CLASSIFICATION_DESCRIPTION:def.formula !== builtin?.formula ? def.definition : item.detail ?? def.definition } : entry;
     }),
     ...researchItems.filter(item => item.id.startsWith('FEATURE_')).map(item => ({
-      id: item.id, nameZh: item.short, fullName: item.name, nameEn: item.name, isOverlay:item.priceOverlay??false, ...(item.templateId?.startsWith('DBL5_1H')?{fixedInterval:'1h' as const}:{}),fixedPeriod:item.rawOnly&&(item.featureId.startsWith('sbs_5m')||item.templateId?.startsWith('DBL5')), defaultPeriod: researchDefaultPeriod(item),
+      id: item.id, nameZh: item.short, fullName: item.name, nameEn: item.name, isOverlay:item.priceOverlay??false, ...(item.templateId?.startsWith('DBL5_1H')?{fixedInterval:'1h' as const}:{}),fixedPeriod:item.rawOnly&&(item.featureId.startsWith('six24-v1--')||item.featureId.startsWith('sbs_5m')||item.templateId?.startsWith('DBL5')), defaultPeriod: researchDefaultPeriod(item),
       rawOnly:item.rawOnly,avgDefault:item.rawOnly?undefined:supportsAverageWindow(item)?24:undefined,avgHint:supportsAverageWindow(item)?'普通 avg 与分段加权 avg₂ 的总窗口 N；均值仅用于盘面展示。':undefined,color: item.seller ? '#F6465D' : '#0ECB81', category: 'custom' as const, periodHint: '使用 Deep Dig 保存的公式和参数；保存后同步更新', periodUnit:item.parameterUnit??(['MBI','MBI_BEAR','CTBA','CTBA_BEAR','CTBA_12H','CTBA_12H_BEAR'].includes(item.templateId??'')?'根':'h'),
       description: item.core==='DBL5C'?IMPULSE_1115_CLASSIFICATION_DESCRIPTION:definitions.find(def => def.id === item.featureId)?.definition,classificationColors:item.core==='DBL5C',
       guardVersionSelect:supportsDbl5GuardVersion(item),
@@ -481,7 +481,8 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
   const oscillators = filtered.filter(i => !i.isOverlay);
   const customGroups = categoryFilter === 'custom' ? [
     ...CUSTOM_INDICATOR_GROUPS.map(group => ({ ...group, items: group.ids.flatMap(id => filtered.filter(item => item.id === id)) })),
-    { key: 'account', title: '自定义与副本', note: '独立保存的特征值，公式和参数与 Deep Dig 同步。', items: filtered.filter(item => item.id.startsWith('FEATURE_')&&!CUSTOM_INDICATOR_GROUPS.some(group=>(group.ids as readonly string[]).includes(item.id))) },
+    { key: 'six24', title:'24小时六段等权', note:'每段占 1/6。需完整 24 小时，适用 1、3、5、15 分钟图，原指标限 5 分钟的仍限 5 分钟。', items:filtered.filter(item=>item.id.startsWith('FEATURE_six24-v1--')) },
+    { key: 'account', title: '自定义与副本', note: '独立保存的特征值，公式和参数与 Deep Dig 同步。', items: filtered.filter(item => item.id.startsWith('FEATURE_')&&!item.id.startsWith('FEATURE_six24-v1--')&&!CUSTOM_INDICATOR_GROUPS.some(group=>(group.ids as readonly string[]).includes(item.id))) },
   ].filter(group => group.items.length > 0) : null;
   const categories = ['custom', 'trend', 'momentum', 'volatility', 'volume', 'other'];
   const supportedCount = availableCatalog.filter(i => isSupported(i.id)).length;
@@ -689,7 +690,7 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
           <>
             {item.fixedPeriod?<span className="text-[10px] text-muted-foreground"
               title={item.id===IMPULSE_5M_ID?IMPULSE_5M_VERSION:plainFiveMinute?item.description:'在 Deep Dig 的定义参数中设置'}>
-              {plainFiveMinute?'5m':`${item.fixedInterval??'5m'} · 定义参数`}
+              {item.id.startsWith('FEATURE_six24-v1--')?'24h · 六段':plainFiveMinute?'5m':`${item.fixedInterval??'5m'} · 定义参数`}
             </span>:<ParamInput
               value={active.period}
               parse={v => { const n = accountResearchIndicators().some(r => r.id === item.id) ? Number(v) : parseInt(v); return Number.isFinite(n) && n > 0 && (!['MBI','MBI_BEAR','CTBA','CTBA_BEAR','CTBA_12H', 'CTBA_12H_BEAR'].includes(item.id) || Number.isSafeInteger(n)) ? n : null; }}

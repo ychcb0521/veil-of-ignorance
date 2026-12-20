@@ -1,3 +1,4 @@
+import {withSixBlockFeatures} from '@/lib/featureSource';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
@@ -40,6 +41,19 @@ it('offers only the three primary series while retaining a saved result alias an
  expect(onChange).toHaveBeenCalledWith({...card,pref:{...card.pref,threshold:'0.05',lastSuggestion:undefined}});
 });
 
+it('六段曲线单独选择，统计量为结果，不显示辅助量或重复均值',()=>{
+  const defs=withSixBlockFeatures([ADX_DEF]);
+  function Harness(){
+    const [card,setCard]=useState<FishCard>({id:'first',featureId:ADX_DEF.id,enabled:true,pref:{direction:'>',threshold:'1',constraints:[]}});
+    return <FishAlgorithmCard card={card} defs={defs} locked={false} index={1} onChange={setCard} onDelete={vi.fn()}/>;
+  }
+  render(<Harness/>);
+  const selector=screen.getByLabelText('捕捞算法') as HTMLSelectElement;
+  fireEvent.change(selector,{target:{value:defs[1].id}});
+  expect(selector.selectedOptions[0].label).toContain('24小时六段等权');
+  const metrics=screen.getByLabelText('捕捞统计量') as HTMLSelectElement;
+  expect(Array.from(metrics.options,o=>[o.value,o.label])).toEqual([['结果','六段等权']]);
+});
 it('hides no-BTC choices but keeps the exact selection and threshold on a saved card', () => {
   const noBtc = BTC_FREE_FEATURES.find(def => def.btcFreeSourceId === CBI2_DEF.id)!;
   const ordinary = {...CBI2_DEF, formula:'CBI2 = C\navg_CBI2 = avg(CBI2, 24)'};

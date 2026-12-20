@@ -196,6 +196,16 @@ describe('自制区的十个特征值', () => {
       expect(pane.minValue).toBe(0);
     });
   });
+  it('独立添加六段单线，保留旧均值和现有配置',()=>{
+    const change=vi.fn();
+    render(<IndicatorMenu open indicators={[]} onClose={()=>{}} onIndicatorsChange={change}/>);
+    const group=screen.getByRole('region',{name:'24小时六段等权'});
+    const id='FEATURE_six24-v1--adx-v1';
+    fireEvent.click(within(group).getByText('ADX · 24小时六段等权'));
+    expect(change.mock.lastCall![0][0]).toMatchObject({type:id,enabled:true});
+    expect(visibleIndicatorCompanions(change.mock.lastCall![0][0])).toEqual([]);
+    expect(registered.has(CUSTOM_INDICATOR_MAP[id])).toBe(true);
+  });
   it('adds the six-block 5m direction curve as a single pane', () => {
     const change = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={()=>{}} onIndicatorsChange={change}/>);
@@ -312,7 +322,8 @@ describe('自制区的十个特征值', () => {
       for (const id of group.ids) expect(within(section).getByText(name(id))).toBeInTheDocument();
     }
     fireEvent.change(screen.getByPlaceholderText('搜索指标 (MACD / RSI / BOLL ...)'), { target: { value: 'DSS' } });
-    expect(screen.getAllByRole('region')).toHaveLength(3);
+    expect(screen.getAllByRole('region')).toHaveLength(4);
+    expect(screen.getByRole('region',{name:'24小时六段等权'})).toHaveTextContent('DSS');
     expect(screen.getByRole('region',{name:'空方特征 · 版本2（近2小时加权）'})).toBeInTheDocument();
     expect(screen.getByRole('region',{name:'卖方成果保留（独立副本）'})).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '与过去24 小时相比' })).toBeInTheDocument();

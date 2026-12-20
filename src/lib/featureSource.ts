@@ -8,7 +8,7 @@ import {savePrsCheckpoint} from '@/lib/prs6hPersistence';
 import {PRS6H_ID} from '@/lib/prs6h';
 import {ati6hDependencyOf} from '@/lib/deepDig/features';
 import {peekAti6hTickSize,ati6hMarketVersion} from '@/lib/ati6hMarketData';
-import { featureTemplateId, featureUsesMbi, featureUsesMbi2, featureUsesMbiFamily } from '@/lib/deepDig/features';
+import { intervalOf, featureTemplateId, featureUsesMbi, featureUsesMbi2, featureUsesMbiFamily } from '@/lib/deepDig/features';
 /**
  * 特征值的唯一来源：K 线图指标、渔、Deep dig 都读同一份定义（Deep dig 里账号保存的那份，没改过就是内置的）。
  * 【用户要求】2026-10-19「公式要统一。指标类标、捕鱼算法、dig 中的要保持一致。尤其是 avg，不能重复 avg」
@@ -83,7 +83,7 @@ export function accountFeatureDefs(): DeepDigFeatureDef[] {
   if (cache && cache.prefix === prefix && cache.raw === raw) return cache.defs;
   let saved: DeepDigFeatureDef[] = [];
   try { const x = JSON.parse(raw ?? '[]'); if (Array.isArray(x)) saved = x; } catch { saved = []; }
-  const defs = mergeFeatureDefs(saved).filter(d => !d.removed);
+  const defs = withSixBlockFeatures(mergeFeatureDefs(saved)).filter(d => !d.removed);
   cache = { prefix, raw, defs };
   return defs;
 }
@@ -146,6 +146,39 @@ export function namedChartFormula(formula: string): string {
   return save(formula + '\n' + name + ' = ' + render(program.statements.at(-1)!.expr));
 }
 
+// These are additional selectable definitions. Never append a statement to the original or its frozen snapshot.
+export function withSixBlockFeatures(defs: readonly DeepDigFeatureDef[]): DeepDigFeatureDef[] {
+  const ids=new Set(defs.map(d=>d.id));
+  const result=defs.map(d=>d.sixSourceId && d.id.startsWith('six24-v1--') ? {...d,builtin:true} : d);
+  for(const d of defs){
+    const id='six24-v1--'+d.id, template=featureTemplateId(d);
+    if(ids.has(id)||d.sixSourceId||d.removed||d.id==='directional-adx-v1'||d.id==='directional-adx-six-24h-v1'||
+       template==='directional-adx-six-24h-v1'||45%(intervalMs(intervalOf(d))/60000)!==0)continue;
+    try{
+      const source=namedChartFormula(d.formula);
+      const compiled=compileFeatureFormula(source);
+      if(compiled.usesSbs5m || compiled.usesDbl5 || compiled.usesDbl5GuardPlus || compiled.usesImpulse1115Classification)continue;
+      const names=new Set(compiled.program.statements.map(s=>s.name));
+      const core=d.chartCore && names.has(d.chartCore)?d.chartCore:featureCoreName(compiled.program);
+      if(!core || !(evaluateOnBars([],compiled,d).vars.get(core) instanceof Float64Array))continue;
+      let output='SIX24';
+      while(names.has(output))output+='_';
+      // Capture the clock before any user assignment to T. A hole or duplicate timestamp invalidates the whole window.
+      let clock='_sixClock';
+      while(names.has(clock))clock+='_';
+      const segments=[12,6,3,1.5,0.75].map(h=>'ago(avg('+core+', '+h+'), '+h+')');
+      segments.push('avg('+core+', 0.75)');
+      const valid='full(if('+clock+' - prev('+clock+', 1) == BAR_MINUTES * 60000, 1, 0 / 0), bars(24) - 1)';
+      const formula=clock+' = T\n'+source+'\n# six24-v1\n'+output+' = if(bars(0.75) * BAR_MINUTES == 45, 0 * full('+core+', bars(24)) + 0 * '+valid+' + ('+segments.join(' + ')+') / 6, 0 / 0)';
+      const suffix=' · 24小时六段等权';
+      result.push({...d,id,sixSourceId:d.id,builtin:true,chartTemplate:template,chartCore:output,formula,
+        short:d.short+suffix,name:d.name+suffix,definition:d.short+' 原值由远到近分 12 小时、6 小时、3 小时、90 分钟、45 分钟、45 分钟。各段均值占 1/6，需完整连续 24 小时。'});
+      ids.add(id);
+    }catch{ /* Keep the original editable if its formula is invalid. */ }
+  }
+  return result;
+}
+
 const compiledCache = new Map<string, { compiled: CompiledFeature; core: string | null }>();
 function compileFor(formula: string, constant: string | null, value: number | null) {
   const key = `${constant ?? ''}=${value ?? ''}\n${formula}`;
@@ -191,7 +224,7 @@ export function chartFeatureHistoryBars(featureId: string, period: number, formu
     return warm+rolling;
   }
   const usesMbi = featureUsesMbi(def), usesMbi2=featureUsesMbi2(def);
-  if(usesMbi2&&!def.retentionSourceId)return Math.ceil(48*60/barMinutes)+5*mbi2NOf({...def,MBI2_T_HOURS:period},barMinutes);
+  if(usesMbi2&&!def.retentionSourceId)return Math.ceil((def.sixSourceId?72:48)*60/barMinutes)+5*mbi2NOf({...def,MBI2_T_HOURS:period},barMinutes);
   const binding = CHART_PARAM[featureTemplateId(def) ?? featureId];
   const constant = binding && 'constant' in binding ? binding.constant : null;
   const program = compileFor(formula, constant, constant ? period : null).compiled.program;
@@ -201,7 +234,7 @@ export function chartFeatureHistoryBars(featureId: string, period: number, formu
   const cached = historyBarsCache.get(key);
   if (cached != null) return cached;
   const params = { ...featureParams(def), BAR_MINUTES:barMinutes, hl, avgh, 半衰期: hl, 平均时长: avgh, ...(usesMbi ? { MBI_N: period } : {}) };
-  const calendarHours = def.retentionSourceId || usesHourlyCda(def);
+  const calendarHours = def.sixSourceId || def.retentionSourceId || usesHourlyCda(def);
   const bars = usesMbi
     ? Math.max(programHistoryBars(program, params, barMinutes) + 1, Math.ceil(48 * 60 / barMinutes) + Math.max(5 * period, programHistoryBars(program, params, barMinutes, true)))
     : programHistoryBars(program, params, calendarHours ? barMinutes : 5) + Math.ceil(32 * hl * (calendarHours ? 60 / barMinutes : 12)) + 2;
@@ -233,6 +266,10 @@ export function chartFeatureSeries(dataList: KLineData[], featureId: string, per
   const dbl5=dbl5ProfileForFeature(templateId);
   const hourlyCda = usesHourlyCda(def);
   const marketEvidence=!!dbl5||['ati6h','prs6h','sbs_5m'].includes(templateId??'');
+  if(def.sixSourceId){
+    const minutes=inferResearchMinutes(dataList);
+    if(![1,3,5,15].includes(minutes) || (['cba-2','ctba'].includes(templateId??'') && minutes!==5))return null;
+  }
   if ((dbl5||hourlyCda||['ctba','sbs_5m'].includes(templateId??'')) && dataList.length > 1) {
     // A missing first candle must not classify an otherwise 5m series as 10m.
     let cadence = Infinity;
@@ -269,11 +306,11 @@ export function chartFeatureSeries(dataList: KLineData[], featureId: string, per
   if(templateId==='sbs_5m'){const symbol=dataList.find(b=>typeof b.researchSymbol==='string')?.researchSymbol as string|undefined;Object.assign(params,{id:def.id,chartTemplate:'sbs_5m',formula:def.formula,interval:'5m',SBS5M_config:def.SBS5M_config,SBS5M_dimension:def.SBS5M_dimension,SBS5M_symbol:symbol,SBS5M_tick_size:typeof dataList[0]?.PRS6H_tick_size==='number'?dataList[0].PRS6H_tick_size:symbol?peekAti6hTickSize(symbol):null});}
   if(templateId==='prs6h'){const minutes=inferResearchMinutes(dataList),symbol=dataList.find(b=>typeof b.researchSymbol==='string')?.researchSymbol as string|undefined;Object.assign(params,{id:def.id,chartTemplate:'prs6h',formula:def.formula,interval:RESEARCH_INTERVALS.find(i=>intervalMs(i)===minutes*60000)??def.interval??'5m',PRS6H_config:{...def.PRS6H_config,...(has?{evidenceHalfLifeMinutes:p*60}:{})},PRS6H_symbol:symbol,PRS6H_tick_size:typeof dataList[0]?.PRS6H_tick_size==='number'?dataList[0].PRS6H_tick_size:symbol?peekAti6hTickSize(symbol):null});}
   if(templateId==='ati6h'){const minutes=inferResearchMinutes(dataList),symbol=dataList.find(b=>typeof b.researchSymbol==='string')?.researchSymbol as string|undefined;Object.assign(params,{id:def.id,chartTemplate:'ati6h',formula:def.formula,interval:RESEARCH_INTERVALS.find(i=>intervalMs(i)===minutes*60000)??def.interval??'5m',ATI6H_parameters:def.ATI6H_parameters,ATI6H_volume_mode:def.ATI6H_volume_mode,ATI6H_dependency:ati6hDependencyOf(def),ATI6H_tick_size:typeof dataList[0]?.ATI6H_tick_size==='number'?dataList[0].ATI6H_tick_size:symbol?peekAti6hTickSize(symbol):null});}
-  if(def.retentionSourceId){const minutes=inferResearchMinutes(dataList);Object.assign(params,{interval:RESEARCH_INTERVALS.find(i=>intervalMs(i)===minutes*60000)??def.interval??'5m'});}
+  if(def.sixSourceId||def.retentionSourceId){const minutes=inferResearchMinutes(dataList);Object.assign(params,{interval:RESEARCH_INTERVALS.find(i=>intervalMs(i)===minutes*60000)??def.interval??'5m'});}
   let refSig = '';
   if (refClose) { let n = 0, sum = 0; for (const r of refClose) if (r != null) { n++; sum += r; } refSig = `${n}:${sum}`; }
   const mbi2Key=marketEvidence?`|${JSON.stringify(params)}|${ati6hMarketVersion()}`:usesMbi2?`|${JSON.stringify(params)}`:'';
-  const mbiKey = (usesMbi ? `|${params.MBI_N}|${params.MBI_Z0}|${params.interval}` : mbi2Key)+(def.retentionSourceId?`|retention:${params.interval}`:'');
+  const mbiKey = (usesMbi ? `|${params.MBI_N}|${params.MBI_Z0}|${params.interval}` : mbi2Key)+(def.sixSourceId||def.retentionSourceId?`|retention:${params.interval}`:'');
   const key = `${featureId}|${p}|${params.halfLifeHours}|${params.avgHours}|${refSig}|${options.revision ?? ''}|${def.scale}|${def.unit}|${formula}${mbiKey}`;
   const context = `${featureId}|${p}|${params.halfLifeHours}|${params.avgHours}|${def.scale}|${def.unit}|${formula}|${options.variables?.join(',') ?? '*'}${mbiKey}`;
   // Live formula calculations share the worker; its packet preserves the same closed-candle masks.

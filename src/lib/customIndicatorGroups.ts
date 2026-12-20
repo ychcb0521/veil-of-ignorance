@@ -22,11 +22,16 @@ export const CUSTOM_INDICATOR_GROUPS = [
 
 export function groupDeepDigFeatures(defs: readonly DeepDigFeatureDef[]) {
   const visible = defs.filter(d => !d.removed), assigned = new Set<string>();
-  const groups = CUSTOM_INDICATOR_GROUPS.map(g => ({ key:g.key, title:g.title, items:g.featureIds.flatMap(id => {
+  const groups: {key:string;title:string;items:DeepDigFeatureDef[]}[] = CUSTOM_INDICATOR_GROUPS.map(g => ({ key:g.key, title:g.title, items:g.featureIds.flatMap(id => {
     const def = visible.find(d => d.id === id);
     if (!def) return [];
     assigned.add(id); return [def];
   }) })).filter(g => g.items.length);
+  const six=visible.filter(d=>d.sixSourceId&&!assigned.has(d.id));
+  if(six.length){
+    groups.push({key:'six24',title:'24小时六段等权',items:six});
+    six.forEach(d=>assigned.add(d.id));
+  }
   const focus=groups.find(g=>g.key==='seller-focus-v2');
   const extraFocus=visible.filter(d=>d.focusVersion===2&&!assigned.has(d.id));
   if(extraFocus.length){if(focus)focus.items.push(...extraFocus);else groups.push({key:'seller-focus-v2',title:'空方特征 · 版本2（近2小时加权）',items:extraFocus});extraFocus.forEach(d=>assigned.add(d.id));}

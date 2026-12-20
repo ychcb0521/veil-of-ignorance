@@ -134,7 +134,7 @@ export function researchIndicatorForFeature(def: DeepDigFeatureDef): ResearchInd
   const dbl5=dbl5ProfileForFeature(featureTemplateId(def));
   const standardOldName=dbl5?.timeframe==='5m'&&def.id===DBL5_ID&&def.short==='DBL-5';
   const useTemplateTitle = !def.focusVersion && !def.btcFreeSourceId;
-  return { ...(template?.id === 'ADX_SIX' ? {rawOnly:true} : {}), ...(dbl5?{rawOnly:true,priceOverlay:(def.DBL5_dimension??'price')==='price'}:{}), ...(featureTemplateId(def)===SBS5M_ID?{rawOnly:true,priceOverlay:(def.SBS5M_dimension??'price')==='price'}:{}), ...((dbl5||['ati6h','prs6h',SBS5M_ID].includes(featureTemplateId(def)??''))?{marketEvidence:true}:{}), id: direct?.id ?? accountIndicatorId(def.id), featureId: def.id, core, short: standardOldName?DBL5_PROFILES['5m'].label:useTemplateTitle && def.short === builtin?.short ? template?.short ?? def.short : def.short, name: standardOldName?DBL5_PROFILES['5m'].label+' 防守线':useTemplateTitle && def.name === builtin?.name ? template?.name ?? def.name : def.name,
+  return { ...(def.sixSourceId || template?.id === 'ADX_SIX' ? {rawOnly:true} : {}), ...(dbl5?{rawOnly:true,priceOverlay:(def.DBL5_dimension??'price')==='price'}:{}), ...(featureTemplateId(def)===SBS5M_ID?{rawOnly:true,priceOverlay:(def.SBS5M_dimension??'price')==='price'}:{}), ...((dbl5||['ati6h','prs6h',SBS5M_ID].includes(featureTemplateId(def)??''))?{marketEvidence:true}:{}), id: direct?.id ?? accountIndicatorId(def.id), featureId: def.id, core, short: standardOldName?DBL5_PROFILES['5m'].label:useTemplateTitle && def.short === builtin?.short ? template?.short ?? def.short : def.short, name: standardOldName?DBL5_PROFILES['5m'].label+' 防守线':useTemplateTitle && def.name === builtin?.name ? template?.name ?? def.name : def.name,
     period: chartFeaturePeriod(def, template?.period ?? 6), parameter: template?.parameter ?? '半衰期', neutral: template?.neutral ?? 0,
     min: template?.min ?? 0, max: template?.max ?? 0, seller: template?.seller ?? false,
     ...('avgNeutral' in (template ?? {}) ? { avgNeutral: (template as ResearchIndicator).avgNeutral } : {}),
@@ -150,7 +150,7 @@ export function accountResearchIndicators(definitions: readonly DeepDigFeatureDe
   const items: ResearchIndicator[] = [...CUSTOM_RESEARCH_INDICATORS.map(item => {
     const def = definitions.find(d => d.id === item.featureId);
     return def ? researchIndicatorForFeature(def) : item;
-  }), ...definitions.filter(def => def.focusVersion || def.btcFreeSourceId || !BUILTIN_FEATURES.some(item => item.id === def.id)).map(researchIndicatorForFeature), GUARD_1115_CHART, IMPULSE_1115_CHART, GUARD_PLUS_0_CHART, researchIndicatorForFeature(definitions.find(d=>d.id===IMPULSE_1115_CLASSIFICATION_VERSION)??IMPULSE_1115_CLASSIFICATION_DEF)];
+  }), ...definitions.filter(def => def.sixSourceId || def.focusVersion || def.btcFreeSourceId || !BUILTIN_FEATURES.some(item => item.id === def.id)).map(researchIndicatorForFeature), GUARD_1115_CHART, IMPULSE_1115_CHART, GUARD_PLUS_0_CHART, researchIndicatorForFeature(definitions.find(d=>d.id===IMPULSE_1115_CLASSIFICATION_VERSION)??IMPULSE_1115_CLASSIFICATION_DEF)];
   items.push(...BACKGROUND_INDICATORS);
   accountRegistryCache.set(definitions, items);
   return items;
@@ -387,6 +387,7 @@ function calculateChartSeries(data: KLineData[], item: ResearchIndicator, period
   const empty = () => ({ core: data.map(() => null as number | null), avg: data.map(() => null as number | null), avg2: data.map(() => null as number | null) });
   const def = accountFeatureDef(item.featureId);
   if (!def || (item.id === 'ADX_SIX' && chartInterval(data) !== 300_000)) return empty();
+  if(def.sixSourceId && 2700000%chartInterval(data)!==0)return empty();
   if(def.retentionSourceId)item={...item,components:retentionComponents(def.retentionPrefix)};
   const hourlyCda = usesHourlyCda(def);
   const defaultAverage = researchAverageHours(item);
@@ -407,7 +408,7 @@ function calculateChartSeries(data: KLineData[], item: ResearchIndicator, period
   if (data.length) {
     const step = chartInterval(data);
     const dblStart=dbl5?(def.DBL5_initialization_start??data[0]?.DBL5_initialization_start as number|undefined):undefined;
-    const wanted=dblStart===undefined?chartFeatureHistoryBars(item.featureId,period,formula,featureUsesMbiFamily(def)||item.marketEvidence||hourlyCda?step/60000:5):Math.max(0,(data[0].timestamp-dblStart)/step);
+    const wanted=dblStart===undefined?chartFeatureHistoryBars(item.featureId,period,formula,def.sixSourceId||featureUsesMbiFamily(def)||item.marketEvidence||hourlyCda?step/60000:5):Math.max(0,(data[0].timestamp-dblStart)/step);
     const namespace=item.marketEvidence?featureTemplateId(def):featureUsesMbi2(def)||item.featureId==='ctba_12h-bear'?item.featureId:undefined;
     const fetched = options.fetchReference !== false ? chartPrehistory(data,wanted,step,namespace) : EMPTY_HISTORY;
     if(dbl5&&options.fetchReference!==false&&!chartPrehistoryReady(data,wanted,step,namespace))return {...empty(),pending:true};
