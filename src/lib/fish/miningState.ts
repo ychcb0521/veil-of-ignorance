@@ -10,8 +10,10 @@ import { CAPTURE_CONTINUITY_192H_VERSION, CAPTURE_CONTINUITY_VERSION, CURRENT_CA
 export const MINING_START_MS = Date.parse('2026-04-01T00:00:00+08:00');
 export const MINING_STEP_MS = 12 * 3_600_000;
 export const MINING_DEFAULT_TARGET = 1000;
-export interface FishMiningRule { originCrossing?:import('./crossing').OriginCrossing<string>; crossing?:import('./crossing').Crossing<string>; count?:string; id: string; featureId: string; statistic: string; threshold: string; direction?: '>' | '<'; enabled?: boolean; time?:AdditionMetricTime }
+export interface FishMiningRule { role?:string; originCrossing?:import('./crossing').OriginCrossing<string>; crossing?:import('./crossing').Crossing<string>; count?:string; id: string; featureId: string; statistic: string; threshold: string; direction?: '>' | '<'; enabled?: boolean; time?:AdditionMetricTime }
 export interface FishMiningScanConfig {
+  roles?:import('./sniffRoles').FishSniffRole[];
+  roleJoin?:'and';
   razors?: import('./captureRazors').RazorBook;
   flow?: import('./captureFlowSettings').CaptureFlowSettings;
   exclusions?: import('./captureExclusions').CaptureExclusions;
@@ -78,6 +80,7 @@ export const MINING_BAND_ROUND_KEY = 'fish-mining.v9';
 export const MINING_RAZOR_ROUND_KEY = 'fish-mining.v8';
 export const MINING_EXCLUSION_ROUND_KEY = 'fish-mining.v7';
 // New rounds freeze the interval, including 12h by default. Older tabs must not advance them as 192h rounds.
+export const MINING_ADX_ROUND_KEY = 'fish-mining.v15';
 export const MINING_AGE_ROUND_KEY = 'fish-mining.v14';
 export const MINING_ORIGIN_ROUND_KEY = 'fish-mining.v13';
 export const MINING_CROSSING_ROUND_KEY = 'fish-mining.v12';
@@ -88,7 +91,7 @@ export function usesMiningCounts(state:Pick<FishMiningState,'rules'|'scan'>) {
 }
 export const MINING_GAP_ROUND_KEY = 'fish-mining.v10';
 export const MINING_STATE_KEYS = [
-  MINING_AGE_ROUND_KEY, MINING_ORIGIN_ROUND_KEY, MINING_CROSSING_ROUND_KEY, MINING_COUNT_ROUND_KEY, MINING_GAP_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY,
+  MINING_ADX_ROUND_KEY, MINING_AGE_ROUND_KEY, MINING_ORIGIN_ROUND_KEY, MINING_CROSSING_ROUND_KEY, MINING_COUNT_ROUND_KEY, MINING_GAP_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY,
   MINING_LINKED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY,
   MINING_RANGE_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_LOGICAL_KEY,
 ] as const;

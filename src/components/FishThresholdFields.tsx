@@ -1,4 +1,4 @@
-import { CROSSING_VERSION, ORIGIN_AGE_VERSION, type Crossing, type OriginCrossing } from '@/lib/fish/crossing';
+import { CROSSING_VERSION, ORIGIN_AGE_VERSION, ORIGIN_STRICT_VERSION, type Crossing, type OriginCrossing } from '@/lib/fish/crossing';
 import { encodeFishRange, fishRangeFields, type CaptureDirection } from '@/lib/fish/thresholdRange';
 
 interface Props {
@@ -21,7 +21,7 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
   const field = 'h-7 min-w-0 rounded bg-muted/60 px-1.5 text-[11px] focus-visible:outline-ring';
   const up = direction === '>';
   const changeAge=(patch:Partial<OriginCrossing<string>>)=>{
-    if(origin && onOrigin)onOrigin(direction,value,{ageEnabled:false,ageHours:'3',requireTarget:false,...origin,version:ORIGIN_AGE_VERSION,...patch});
+    if(origin && onOrigin)onOrigin(direction,value,{ageEnabled:false,ageHours:'3',requireTarget:false,...origin,version:origin.strictTarget?ORIGIN_STRICT_VERSION:ORIGIN_AGE_VERSION,...patch});
   };
   const originField = (key: 'start'|'end'|'minHours'|'maxHours'|'priorHours'|'priorExtreme', name:string, suffix='') => {
     if (!origin || !onOrigin) return null;
@@ -57,7 +57,12 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
     </select>
     {origin && onOrigin ? <>
       {originField('start','起点',up?' ≥':' ≤')}
-      {originField('end','终点',up?' ≥':' ≤')}
+      {originField('end','终点',origin.strictTarget?(up?' >':' <'):(up?' ≥':' ≤'))}
+      <label className="inline-flex items-center gap-1">
+        <input type="checkbox" aria-label={label('严格目标')} checked={!!origin.strictTarget}
+          onChange={e=>changeAge(e.target.checked?{version:ORIGIN_STRICT_VERSION,strictTarget:true}:{version:ORIGIN_AGE_VERSION,strictTarget:undefined})}/>
+        严格目标（不含等于）
+      </label>
       <span className="col-span-full flex basis-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border/60 p-2">
         <span className="flex basis-full flex-wrap items-center gap-2">
           <label className="inline-flex items-center gap-1">

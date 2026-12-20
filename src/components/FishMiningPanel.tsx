@@ -161,12 +161,13 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
     </label>}{restart&&<label className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">扫描结束（北京时间）<input type="datetime-local" aria-label="扫描结束（北京时间）" value={endTime} min={startTime} max={short(Date.now()).replace(' ','T')} onChange={e=>setEndTime(e.target.value)} className="h-7 max-w-full rounded-md border border-border/60 bg-muted/50 px-2 font-mono"/></label>}<label className="flex items-center justify-between gap-3 text-muted-foreground">目标条数<span className="inline-flex items-center gap-2"><input aria-label="批量捕捞目标条数" type="number" min="1" step="100" value={target} onChange={e=>setTarget(e.target.value)} style={{width:`calc(${Math.max(8, String(target).length)}ch + 2.5rem)`}} className="h-7 max-w-full rounded-md border border-border/60 bg-muted/50 px-2 font-mono tabular-nums outline-none focus-visible:border-ring"/>条</span></label></div>
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pb-3" data-testid="mining-rule-scroll">
       <div className="flex flex-wrap items-center justify-between gap-2">
+        {settings.scan.roles?.length?<span>沿用捕捞角色和剃刀 · {settings.scan.roles.map(r=>r.name).join('、')}</span>:
         <label className="flex items-center gap-2 font-medium">算法组合
           <select className="h-7 rounded-md border border-border/60 bg-muted/40 px-2" value={settings.scan.combination}
             onChange={event => setSettings({ ...settings, scan: { ...settings.scan, combination: event.target.value as 'and' | 'or' } })}>
             <option value="and">交集</option><option value="or">并集</option>
           </select>
-        </label>
+        </label>}
         <div role="group" aria-label="复制设置" className="flex flex-wrap items-center gap-1.5">
           <button type="button" className="rounded-md border border-border/70 px-2 py-1 hover:bg-muted"
             onClick={copySettings}>复制已保存的捕捞条件</button>
@@ -207,7 +208,7 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
       <fieldset className="space-y-2 rounded-md border border-border/60 px-3 pb-3">
         <legend className="px-1 font-medium">排除模块</legend>
         <p className="text-muted-foreground">按每档捕捞时刻的已收盘指标判断。任一启用条件命中或读数缺失，本档跳过该标的。</p>
-        {settings.scan.razors && <p className="text-[11px] text-muted-foreground">已复制分路剃刀 · {Object.keys(settings.scan.razors.bindings).length} 项绑定。修改后需重新从捕捞复制。</p>}
+        {settings.scan.razors && <p className="text-[11px] text-muted-foreground">已复制分路剃刀 · {settings.scan.roles?.filter(r=>r.razorId).length??Object.keys(settings.scan.razors.bindings).length} 项绑定。修改后需重新从捕捞复制。</p>}
         <CaptureExclusionFields rows={exclusionDraft ?? indicatorVetoDrafts(settings.scan.exclusions) ?? []}
           onChange={setExclusionDraft} enabled/>
       </fieldset>

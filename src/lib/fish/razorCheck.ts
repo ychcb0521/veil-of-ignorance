@@ -7,9 +7,10 @@ import { captureSymbolAllowed } from './captureBlacklist';
 import { CandidateHistory } from './captureFlowCheck';
 import { FLOW_BARS,FLOW_STEP,flowPlan,captureFlowReadings } from './turingFlow';
 import { findFishDownwardWick,fishWickWindowBars } from './downwardWick';
-import { gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import {signedAdx} from '../signedAdx';
+import { ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
 import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
-import { FishError,fishTurnoverCheck } from './shared';
+import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
 
 export function routeCrowd(settings:{algorithm?:FishProgram['settings'];algorithms?:{algorithm:FishProgram['settings']}[]}) {
   const active=(s?:FishProgram['settings'])=>s?.razor?.gates?.some(g=>g.enabled&&g.kind==='crowd');
@@ -36,6 +37,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     // Count raw observations once per route, independently of the order of the vetoes.
     const counts=gates.map((g,i)=>g.kind==='crowd'?crowds[i]?.observe(source,hit,g.window,anchor,lookback):undefined);
     let flow:ReturnType<typeof captureFlowReadings>;
+    let signedScore:number|undefined;
     let readMinute:ReturnType<typeof minuteGateReader>|undefined;
     const five=Math.floor(anchor/FLOW_STEP)*FLOW_STEP;
     // Reuse the exact closed core window for turnover. Wick uses fixed 5m bars.
@@ -51,7 +53,20 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     };
     for(const [i,g] of gates.entries()){
       if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-      if(isMinuteGate(g)){
+      if(g.kind===ADX_RAZOR){
+        validateGate(g);
+        if(signedScore===undefined){
+          // 固定 5m 的 Wilder 双重平滑收敛历史，与 14 根 signed_adx 捕捞预热相同。
+          const count=628, cut=Math.floor(hit/FLOW_STEP)*FLOW_STEP;
+          const bars=await fetchBars(cut,count,FLOW_STEP,false);
+          validateFishBars(bars,cut,count,FLOW_STEP);
+          if(bars.some(b=>![b.high,b.low,b.close].every(v=>Number.isFinite(v)&&v>0)))
+            throw new FishError('ADX-自制 · 缺少完整的 5 分钟价格','readings');
+          signedScore=signedAdx(bars.map(b=>b.high),bars.map(b=>b.low),bars.map(b=>b.close),14,10).at(-1);
+          if(!Number.isFinite(signedScore))throw new FishError('ADX-自制读数不完整','readings');
+        }
+        if(signedScore!<g.limit.lower)return 'ADX-自制 · '+signedScore+' < '+g.limit.lower;
+      } else if(isMinuteGate(g)){
         if(!readMinute){
           const cut=Math.floor(hit/STAR_MINUTE)*STAR_MINUTE;
           const minuteBars=window?.step===STAR_MINUTE&&window.cut===cut&&window.count>=minuteCount

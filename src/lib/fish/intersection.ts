@@ -1,4 +1,4 @@
-import { ORIGIN_AGE_VERSION, originPassesAt } from './crossing';
+import { hasOriginAge, originPassesAt } from './crossing';
 import { definitionKey, intervalOf, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { shortFishHash, type FishAlgorithmSettings, type FishProgram, type FishSnapshot } from './algorithm';
 import { isTrendDBarReading } from './trendD';
@@ -149,7 +149,7 @@ export function roleFishResults(rows: readonly (FishMemberResult|undefined)[], p
     const hits=role.mode==='or'&&role.members.length>1
       ? (fish?.hitAlgorithms??[]).map(j=>role.members[j-1]) : role.members;
     // 跨角色取交集时，按最后一个角色补齐的收盘时间重验。并集只需一条已成立且未失效的路线。
-    if(requireAll && role.members.some(i=>plans[i].settings?.originCrossing?.version===ORIGIN_AGE_VERSION)){
+    if(requireAll && role.members.some(i=>hasOriginAge(plans[i].settings?.originCrossing?.version))){
       const valid=hits.filter(i=>(role.mode!=='or'||(rows[i]?.signal?.timeMs??Infinity)<=start)
         && originPassesForRow(rows[i],plans[i],start));
       if(!valid.length || (role.mode!=='or' && valid.length!==hits.length))return {outcome:'below'};
@@ -167,9 +167,9 @@ export function roleFishResults(rows: readonly (FishMemberResult|undefined)[], p
 }
 function originPassesForRow(row:FishMemberResult|undefined,plan:FishProgram,at:number){
   const rule=plan.settings?.originCrossing;
-  if(rule?.version!==ORIGIN_AGE_VERSION)return true;
+  if(!rule || !hasOriginAge(rule.version))return true;
   const snap=row?.signal?.fish??row?.snapshot;
-  return snap?.originCrossing?.version===ORIGIN_AGE_VERSION && at<snap.cutoffMs+plan.step
+  return snap?.originCrossing?.version===rule.version && at<snap.cutoffMs+plan.step
     && originPassesAt(rule,snap.originTrace,at);
 }
 function originsPassAt(rows:MemberRows,plans:readonly FishProgram[],at:number){

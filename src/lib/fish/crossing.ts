@@ -13,9 +13,10 @@ export function crossingFields(pref:FishPreference) {
       if(typeof s!=='string')throw Error('趋势起源参数缺失');
       return s.trim()?Number(s):undefined;
     };
-    if(c.version===ORIGIN_AGE_VERSION && typeof c.ageHours!=='string')throw Error('趋势年龄参数缺失');
+    if(c.version!==ORIGIN_STRICT_VERSION && c.strictTarget!==undefined)throw Error('趋势起源版本不匹配');
+    if(hasOriginAge(c.version) && typeof c.ageHours!=='string')throw Error('趋势年龄参数缺失');
     if(c.version===ORIGIN_CROSSING_VERSION && (c.ageEnabled!==undefined || c.requireTarget!==undefined || c.ageHours!==undefined))throw Error('趋势起源版本不匹配');
-    const originCrossing={...(c.version===ORIGIN_AGE_VERSION?{ageEnabled:c.ageEnabled,ageHours:Number(c.ageHours),requireTarget:c.requireTarget}:{}),version:c.version,start:Number(c.start),minHours:optional(c.minHours),maxHours:optional(c.maxHours),
+    const originCrossing={...(c.version===ORIGIN_STRICT_VERSION?{strictTarget:c.strictTarget}:{}),...(hasOriginAge(c.version)?{ageEnabled:c.ageEnabled,ageHours:Number(c.ageHours),requireTarget:c.requireTarget}:{}),version:c.version,start:Number(c.start),minHours:optional(c.minHours),maxHours:optional(c.maxHours),
       priorHours:optional(c.priorHours),priorExtreme:optional(c.priorExtreme),allowPullback:c.allowPullback,retain:c.retain};
     validateOrigin({originCrossing,direction:pref.direction,threshold:Number(pref.threshold)});
     return {originCrossing};
@@ -64,9 +65,12 @@ export function crossingEvents(values:Float64Array,bars:readonly {openTime:numbe
 
 export const ORIGIN_CROSSING_VERSION='fish-origin-crossing-v1';
 export const ORIGIN_AGE_VERSION='fish-origin-crossing-v2';
+export const ORIGIN_STRICT_VERSION='fish-origin-crossing-v3';
+export function hasOriginAge(version?:string){return version===ORIGIN_AGE_VERSION||version===ORIGIN_STRICT_VERSION;}
 type Limit<T> = T extends number ? number | undefined : T;
 export type OriginCrossing<T=number>={
-  version:typeof ORIGIN_CROSSING_VERSION | typeof ORIGIN_AGE_VERSION;
+  version:typeof ORIGIN_CROSSING_VERSION | typeof ORIGIN_AGE_VERSION | typeof ORIGIN_STRICT_VERSION;
+  strictTarget?:boolean;
   ageEnabled?:boolean; ageHours?:T; requireTarget?:boolean;
   start:T; minHours:Limit<T>; maxHours:Limit<T>; priorHours:Limit<T>; priorExtreme:Limit<T>;
   allowPullback:boolean; retain:boolean;
@@ -78,7 +82,7 @@ export interface OriginTrace {
   priorHours:number; priorExtreme:number; priorTruncated:boolean;
 }
 export function originPassesAt(rule:OriginCrossing, trace:OriginTrace|undefined, at:number) {
-  if(rule.version!==ORIGIN_AGE_VERSION)return true;
+  if(!hasOriginAge(rule.version))return true;
   if(!trace || !(trace.originMs<=trace.reachedMs && trace.reachedMs<=at))return false;
   if(rule.ageEnabled && (at-trace.originMs)/3600000>rule.ageHours!)return false;
   if(!rule.requireTarget)return true;
@@ -91,11 +95,12 @@ export function originPassesAt(rule:OriginCrossing, trace:OriginTrace|undefined,
   return passed;
 }
 export function validateOrigin({originCrossing:c,direction,threshold,range,crossing}:Pick<FishAlgorithmSettings,'originCrossing'|'direction'|'threshold'|'range'|'crossing'>) {
-  if(c?.version===ORIGIN_AGE_VERSION){
+  if(c && (c.version===ORIGIN_STRICT_VERSION ? c.strictTarget!==true : c.strictTarget!==undefined))throw Error('严格目标版本不匹配');
+  if(c && hasOriginAge(c.version)){
     if(typeof c.ageEnabled!=='boolean'||typeof c.requireTarget!=='boolean'||!Number.isFinite(c.ageHours)||
       (c.ageEnabled && (c.ageHours??0)<=0))throw Error('趋势年龄须为正数小时');
   }else if(c && (c.ageEnabled!==undefined||c.requireTarget!==undefined||c.ageHours!==undefined))throw Error('趋势起源版本不匹配');
-  if(!c || (c.version!==ORIGIN_CROSSING_VERSION && c.version!==ORIGIN_AGE_VERSION) || range || crossing || typeof c.retain!=='boolean' ||
+  if(!c || (c.version!==ORIGIN_CROSSING_VERSION && !hasOriginAge(c.version)) || range || crossing || typeof c.retain!=='boolean' ||
      typeof c.allowPullback!=='boolean'||!Number.isFinite(c.start)||!Number.isFinite(threshold))throw Error('趋势起源参数或版本无效');
   const up=direction==='>';
   if(up?threshold<=c.start:threshold>=c.start)throw Error('起点与目标方向不符');
@@ -106,7 +111,7 @@ export function validateOrigin({originCrossing:c,direction,threshold,range,cross
 }
 export function originCrossingText(direction:string,end:string|number,c:OriginCrossing<string|number>){
   const up=direction==='>',filled=(v:unknown)=>v!==undefined&&String(v).trim()!=='';
-  return ['趋势起源', (up?'< ':'> ')+c.start+' 转至 '+(up?'≥ ':'≤ ')+c.start+' 后首次达到 '+(up?'≥ ':'≤ ')+end,
+  return ['趋势起源', (up?'< ':'> ')+c.start+' 转至 '+(up?'≥ ':'≤ ')+c.start+' 后首次达到 '+(c.strictTarget?(up?'> ':'< '):(up?'≥ ':'≤ '))+end,
     c.ageEnabled&&'趋势年龄 ≤ '+c.ageHours+' 小时',c.requireTarget&&'补齐时仍须满足目标',
     filled(c.minHours)&&'积累 ≥ '+c.minHours+' 小时',filled(c.maxHours)&&'积累 ≤ '+c.maxHours+' 小时',
     filled(c.priorHours)&&'前段 ≥ '+c.priorHours+' 小时',filled(c.priorExtreme)&&'前段极值 '+(up?'≤ ':'≥ ')+c.priorExtreme,
@@ -132,7 +137,7 @@ export function originSeries(values:Float64Array,bars:readonly {openTime:number}
     } else {
       if(previous<axis)origin=i;
       if(origin>=0&&!c.allowPullback&&x<previous)origin=-1;
-      if(origin>=0&&x>=target){
+      if(origin>=0&&(c.strictTarget?x>target:x>=target)){
         const originMs=bars[origin].openTime+step,reachedMs=bars[i].openTime+step;
         const elapsedHours=(reachedMs-originMs)/3600000,priorHours=negative*step/3600000;
         if((!c.ageEnabled || elapsedHours<=c.ageHours!) && elapsedHours>=(c.minHours??0)&&elapsedHours<=(c.maxHours??Infinity)&&priorHours>=(c.priorHours??0)

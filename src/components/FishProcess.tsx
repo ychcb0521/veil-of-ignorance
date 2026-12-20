@@ -63,7 +63,7 @@ function OriginEvidence({ fish, signalTime }: {fish:FishSnapshot;signalTime?:num
     <li>此前连续{up?'低于':'高于'} {rule.start}，持续{trace.priorTruncated?'至少 ':''}{minutes(trace.priorHours)} 分钟，
       {trace.priorTruncated?'可见区间内':''}{up?'最低':'最高'} {trace.priorExtreme}。</li>
     <li>{t(trace.originMs)} {up?'上穿':'下穿'}起点，{t(trace.reachedMs)} 首次达标，积累 <b>{minutes(trace.elapsedHours)} 分钟</b>。</li>
-    {rule.version==='fish-origin-crossing-v2' && signalTime!=null && signalTime>=trace.reachedMs &&
+    {rule.version!=='fish-origin-crossing-v1' && signalTime!=null && signalTime>=trace.reachedMs &&
       <li>{t(signalTime)} 核心条件补齐，趋势年龄 <b>{Math.round((signalTime-trace.originMs)/60000)} 分钟</b>
         {rule.ageEnabled && <>（上限 {rule.ageHours} 小时）</>}。{rule.requireTarget && '补齐时仍满足目标。'}</li>}
     <li>{rule.retain?'达标状态保留至'+(up?'跌回起点以下':'升回起点以上'):'仅达标当根有效'}。
@@ -81,7 +81,7 @@ function HitEvidence({ fish, signalTime, combinedAt }: { fish: FishSnapshot; sig
   if ((fish as { outcome?: string }).outcome === 'unknown') return <p className="text-muted-foreground">这一算法在截止时满足（{captureLimitText(dir,thr,fish.range)}），但从可用区间开头起就一直满足，找不到这一轮的起点。</p>;
   return <div className="space-y-1">
     <ol className="list-decimal space-y-0.5 pl-4">
-      {fish.originCrossing ? <OriginEvidence fish={fish} signalTime={combinedAt??(fish.originCrossing.version==='fish-origin-crossing-v2'?signalTime:undefined)}/> : isTrendDBarReading(fish) ? <li>逐根复查按这根 5 分钟线的收盘时间判定，上一根达标时也可再次入选。</li> : <>
+      {fish.originCrossing ? <OriginEvidence fish={fish} signalTime={combinedAt??(fish.originCrossing.version!=='fish-origin-crossing-v1'?signalTime:undefined)}/> : isTrendDBarReading(fish) ? <li>逐根复查按这根 5 分钟线的收盘时间判定，上一根达标时也可再次入选。</li> : <>
       {fish.crossing ? <li>区间穿越 · {crossingText(dir,thr,fish.crossing)}，{start!=null?t(start):'—'} 完成，读数 <b>{num(fish.startAverage*scale)}</b>。</li> : <li>越线：{start != null ? <>前一根（{t(start - step)}）读数 <b>{num(fish.previousAverage * scale)}</b>，{fish.stateHold?'尚未同时满足当前门槛与持续时间条件':fish.range?'在区间外':`还${dir === '>' ? '不到' : '不低于'}门槛`}；{t(start)} 这一根读数 <b>{num(fish.startAverage * scale)}</b>，{fish.stateHold?'开始同时满足两项条件':<>{fish.range?'进入区间':'越过门槛'} {captureLimitText(dir,thr,fish.range)}</>}。</> : '—'}</li>}
       <li>保持：{bars != null ? <>此后连续 {bars} 根（约 {((bars * step) / 3600000).toFixed(1)} 小时）一直满足，这一轮里{dir === '>' ? '最低' : '最高'} {num((fish.runExtreme ?? NaN) * scale)}，没有回落到门槛另一侧。</> : '—'}</li>
       </>}

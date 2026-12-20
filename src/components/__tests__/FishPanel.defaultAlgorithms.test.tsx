@@ -56,7 +56,7 @@ it('区间穿越保存重开、启动与复制到批量捕捞保持一致',async
   expect(start.mock.calls[0][0].algorithms[0].algorithm.crossing).toEqual({...crossing,start:0,hours:1});
 });
 
-it('趋势起源可独立保存、重开、复制至批量并按原参数启动',async()=>{
+it.each([true,false])('趋势起源可独立保存、重开、复制至批量并按原参数启动，严格目标 %s',async(strict)=>{
   const view=render(panel());
   const change=(name:string,value:string)=>fireEvent.change(screen.getByLabelText('捕捞'+name),{target:{value}});
   change('方向','origin-up');
@@ -73,15 +73,18 @@ it('趋势起源可独立保存、重开、复制至批量并按原参数启动'
   expect(screen.getByLabelText('捕捞趋势年龄')).toBeChecked();
   expect(screen.getByLabelText('捕捞趋势年龄上限')).toHaveValue(3);
   expect(screen.getByLabelText('捕捞当前值仍须满足目标')).toBeChecked();
+  expect(screen.getByLabelText('捕捞严格目标')).not.toBeChecked();
+  if(strict)fireEvent.click(screen.getByLabelText('捕捞严格目标'));
   change('趋势年龄上限','2.5');
   fireEvent.click(screen.getByLabelText('捕捞当前值仍须满足目标'));
-  const rule={version:'fish-origin-crossing-v2',ageEnabled:true,ageHours:'2.5',requireTarget:false,start:'0',minHours:'0.5',maxHours:'6',priorHours:'1',priorExtreme:'-3',allowPullback:false,retain:true};
+  const rule={...(strict?{version:'fish-origin-crossing-v3',strictTarget:true}:{version:'fish-origin-crossing-v2'}),ageEnabled:true,ageHours:'2.5',requireTarget:false,start:'0',minHours:'0.5',maxHours:'6',priorHours:'1',priorExtreme:'-3',allowPullback:false,retain:true};
   fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(readFishAccountSettings()?.cards[0].pref.originCrossing).toEqual(rule));
   view.unmount();
   render(panel());
   expect(screen.getByLabelText('捕捞方向')).toHaveValue('origin-up');
   expect(screen.getByLabelText('捕捞此前最低值')).toHaveValue(-3);
+  expect((screen.getByLabelText('捕捞严格目标') as HTMLInputElement).checked).toBe(strict);
   expect(screen.getByLabelText('捕捞允许中途回落')).not.toBeChecked();
   const selection=readFishAccountSettings()!.selection;
   saveMiningSettings(copyCaptureToMining(initialMiningSettings(newMiningState(),selection),selection));

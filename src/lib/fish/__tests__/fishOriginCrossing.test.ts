@@ -176,3 +176,15 @@ it('真实扫描路径与指定历史锚点一致，15分钟起源卡按5分钟�
    expect(found,JSON.stringify(report).slice(0,600)).toEqual(after?[]:[cut]);
  }
 },30000);
+it('严格目标原值等于门槛不能触发或保留，旧版仍含等号',()=>{
+ const strict={...agePref,originCrossing:{...ageRule,version:'fish-origin-crossing-v3' as const,strictTarget:true}};
+ expect(run([-1,0,10],agePref).signal).toBeDefined();
+ expect(run([-1,0,10],strict).signal).toBeUndefined();
+ expect(run([-1,0,10,11],strict).signal?.timeMs).toBe(cut);
+ expect(run([1,0,-10],{...strict,threshold:'-10',direction:'<'}).signal).toBeUndefined();
+ const plans=[strict,lastPref].map(x=>compileFishPreference(def,x));
+ const role={name:'严格',mode:'ordered' as const,members:[0,1]};
+ expect(roleCandidate([run([-1,11,10],strict),run([0,60],lastPref)],plans,role).signal).toBeUndefined();
+ expect(roleCandidate([run([-1,11,10,12],strict),run([0,60],lastPref)],plans,role).signal).toBeDefined();
+ expect(()=>compileFishPreference(def,{...strict,originCrossing:{...strict.originCrossing,strictTarget:false}})).toThrow();
+});

@@ -57,7 +57,7 @@ it('opens with the last saved profile after hydration and preserves a draft thro
   const form = within(screen.getByRole('dialog'));
   expect(form.getByRole('status')).toHaveTextContent('正在读取上次保存的批量捕捞设置');
   expect(form.queryByLabelText('批量捕捞目标条数')).toBeNull();
-  expect(hydrate).toHaveBeenCalledWith(account, ['fish-mining-settings.v1','fish-mining-settings.v2','fish-mining-settings.v3','fish-mining-settings.v4','fish-mining-settings.v5','fish-mining-settings.v6','fish-mining-settings.v7','fish-mining-settings.v8'], expect.any(AbortSignal));
+  expect(hydrate).toHaveBeenCalledWith(account, ['fish-mining-settings.v1','fish-mining-settings.v2','fish-mining-settings.v3','fish-mining-settings.v4','fish-mining-settings.v5','fish-mining-settings.v6','fish-mining-settings.v7','fish-mining-settings.v8','fish-mining-settings.v9'], expect.any(AbortSignal));
   await act(async () => finish());
   expect(form.getByLabelText('批量捕捞目标条数')).toHaveValue(50);
   expect(form.getByLabelText('每档回看（小时）')).toHaveValue(1);

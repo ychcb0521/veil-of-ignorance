@@ -1,5 +1,5 @@
 import { isStarEvidence, STAR_EVIDENCE_DEFS } from './starEvidence';
-import { isMinuteGate } from './razorLimits';
+import { isSignalGate } from './razorLimits';
 import { crossingFields } from './crossing';
 import { triggerFields } from './triggerCount';
 import { boundRazor,validateRazors,type RazorBook } from './captureRazors';
@@ -40,7 +40,7 @@ export function compileEvidencePreference(def:DeepDigFeatureDef,pref:FishPrefere
 
 function usesStarGates(role:FishSniffRole, razors?:RazorBook) {
   const plan=role.razorId && razors?.plans.find(p=>p.id===role.razorId);
-  return !!(plan && plan.gates?.some(g=>g.enabled && isMinuteGate(g)));
+  return !!(plan && plan.gates?.some(g=>g.enabled && isSignalGate(g)));
 }
 
 function compileEvidence(role:FishSniffRole, defs:readonly DeepDigFeatureDef[], razors?:RazorBook):TrendEvidenceSettings|undefined {

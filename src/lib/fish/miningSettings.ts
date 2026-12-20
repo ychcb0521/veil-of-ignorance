@@ -1,3 +1,5 @@
+import {normalizeSniffRoles,type FishSniffRole} from './sniffRoles';
+import {hasAdxRazor} from './razorLimits';
 import { validateRazors,type RazorBook } from './captureRazors';
 import { z } from 'zod';
 import type { FishCard } from '@/components/FishAlgorithmCard';
@@ -25,6 +27,7 @@ import { readCaptureTurnoverSettings, validateFishTurnoverSettings } from './tur
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const MINING_SETTINGS_KEY = 'fish-mining-settings.v1';
+const MINING_ADX_SETTINGS_KEY = 'fish-mining-settings.v9';
 const MINING_AGE_SETTINGS_KEY = 'fish-mining-settings.v8';
 const MINING_ORIGIN_SETTINGS_KEY = 'fish-mining-settings.v7';
 const MINING_CROSSING_SETTINGS_KEY = 'fish-mining-settings.v6';
@@ -42,9 +45,10 @@ const schema = z.object({
   target: z.number().int().positive(),
   stepMs: z.number().int().min(MINUTE_MS).max(8784 * HOUR_MS),
   rules: z.array(z.object({
-    id: z.string(), featureId: z.string(), statistic: z.string(), threshold: z.string(),
+    role:z.string().optional(), id: z.string(), featureId: z.string(), statistic: z.string(), threshold: z.string(),
     originCrossing:z.discriminatedUnion('version',[
       z.object({version:z.literal('fish-origin-crossing-v1'),...originFields}),
+      z.object({version:z.literal('fish-origin-crossing-v3'),...originFields,ageEnabled:z.boolean(),ageHours:z.string(),requireTarget:z.boolean(),strictTarget:z.literal(true)}),
       z.object({version:z.literal('fish-origin-crossing-v2'),...originFields,ageEnabled:z.boolean(),ageHours:z.string(),requireTarget:z.boolean()}),
     ]).optional(),
     crossing:z.object({version:z.literal('fish-crossing-v1'),start:z.string(),hours:z.string()}).optional(),count:z.string().optional(),
@@ -56,6 +60,8 @@ const schema = z.object({
     includeDuplicates: z.boolean(), includeUsStocks: z.boolean().optional(),
   }),
   scan: z.object({
+    roles:z.custom<FishSniffRole[]>(v=>!!normalizeSniffRoles(v)).optional(),
+    roleJoin:z.literal('and').optional(),
     combination: z.enum(['and', 'or']),
     downwardWick: z.object({ enabled: z.boolean(), hours: z.number(), atrMultiple: z.number() }),
     turnover: z.object({ enabled: z.boolean(), floors: z.array(z.object({ hours: z.number(), min: z.number() })) }),
@@ -76,7 +82,7 @@ const schema = z.object({
 
 export function readMiningSettings(userId = getUserId(), strict = false): FishMiningSettings | null {
   const prefix = getUserPrefix(userId);
-  const raw = readPersistedStateRaw(prefix + MINING_AGE_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_ORIGIN_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_CROSSING_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_COUNT_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_SETTINGS_KEY);
+  const raw = readPersistedStateRaw(prefix + MINING_ADX_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_AGE_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_ORIGIN_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_CROSSING_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_COUNT_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_SETTINGS_KEY);
   if (raw == null) return null;
   try {
     const result = schema.parse(JSON.parse(raw));
@@ -96,7 +102,7 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
     if (result.status !== 'hydrated' && result.status !== 'empty') throw new Error('无法读取账号的批量捕捞设置');
   };
 
-  await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY, MINING_RAZOR_SETTINGS_KEY, MINING_BAND_SETTINGS_KEY, MINING_COUNT_SETTINGS_KEY, MINING_CROSSING_SETTINGS_KEY, MINING_ORIGIN_SETTINGS_KEY, MINING_AGE_SETTINGS_KEY]);
+  await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY, MINING_RAZOR_SETTINGS_KEY, MINING_BAND_SETTINGS_KEY, MINING_COUNT_SETTINGS_KEY, MINING_CROSSING_SETTINGS_KEY, MINING_ORIGIN_SETTINGS_KEY, MINING_AGE_SETTINGS_KEY, MINING_ADX_SETTINGS_KEY]);
   const saved = readMiningSettings(userId, true);
   if (saved) return saved;
   await hydrate(MINING_STATE_KEYS);
@@ -105,7 +111,8 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
 
 export function saveMiningSettings(settings: FishMiningSettings, userId = getUserId()) {
   const prefix = getUserPrefix(userId);
-  const key = settings.rules.some(r=>r.originCrossing?.version==='fish-origin-crossing-v2') || readPersistedStateRaw(prefix+MINING_AGE_SETTINGS_KEY)!==null ? MINING_AGE_SETTINGS_KEY
+  const key = hasAdxRazor(settings.scan.razors) || settings.rules.some(r=>r.originCrossing?.version==='fish-origin-crossing-v3') || readPersistedStateRaw(prefix+MINING_ADX_SETTINGS_KEY)!==null ? MINING_ADX_SETTINGS_KEY
+    : settings.rules.some(r=>r.originCrossing?.version==='fish-origin-crossing-v2') || readPersistedStateRaw(prefix+MINING_AGE_SETTINGS_KEY)!==null ? MINING_AGE_SETTINGS_KEY
     : settings.rules.some(r=>r.originCrossing) || readPersistedStateRaw(prefix+MINING_ORIGIN_SETTINGS_KEY)!==null ? MINING_ORIGIN_SETTINGS_KEY
     : settings.rules.some(r=>r.crossing) || readPersistedStateRaw(prefix+MINING_CROSSING_SETTINGS_KEY)!==null ? MINING_CROSSING_SETTINGS_KEY
     : usesMiningCounts(settings) || readPersistedStateRaw(prefix+MINING_COUNT_SETTINGS_KEY)!==null ? MINING_COUNT_SETTINGS_KEY : settings.scan.razors?.version==='capture-razors-v2' || readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) !== null
@@ -136,11 +143,16 @@ function miningRulesFromCards(cards: readonly FishCard[]): FishMiningSettings['r
 }
 
 export function copyCaptureToMining(settings: FishMiningSettings, selection: FishScanSelection): FishMiningSettings {
-  const rules = miningRulesFromCards(readFishCards());
-  const razors=readFishAccountSettings()?.razors;
+  const cards=readFishCards(), profile=readFishAccountSettings(), razors=profile?.razors;
+  const rules = miningRulesFromCards(cards);
+  // 批量旧版只带逐卡绑定。使用新增剃刀的角色必须一并复制，否则会漏掉信号时刻的拦截。
+  const roles=profile?.roles?.some(role=>role.razorId && razors?.plans.some(plan=>
+    plan.id===role.razorId && hasAdxRazor({plans:[plan]}))) ? structuredClone(profile.roles) : undefined;
+  if(roles)rules.forEach((rule,i)=>{rule.role=cards[i].role??roles[0].id;});
   return {
     ...settings, selection: structuredClone(selection), rules: rules.length ? rules : settings.rules,
     scan: {
+      ...(roles?{roles,...(profile?.roleJoin?{roleJoin:profile.roleJoin}:{})}:{}),
       combination: readFishCombination(), downwardWick: readFishDownwardWick(),
       ...(razors?{razors:structuredClone(razors)}:{}),
       ...captureFlowFields(readFishAccountSettings()?.flow), exclusions: readCaptureExclusions(), turnover: readCaptureTurnoverSettings(), lookbackHours: readFishLookback(),
@@ -190,7 +202,7 @@ export function buildConfiguredMiningScan(settings: FishMiningSettings, defs: re
   const missing = enabled.find(rule => !defs.some(def => def.id === rule.featureId));
   if (missing) throw new Error(`挖掘算法 ${missing.featureId} 已不可用`);
   const result = buildFishScanSettings({
-    razors:settings.scan.razors, flow:settings.scan.flow, cards: miningCards(enabled), defs, combination: settings.scan.combination, selection: settings.selection, time: '',
+    roles:settings.scan.roles, roleJoin:settings.scan.roleJoin, razors:settings.scan.razors, flow:settings.scan.flow, cards: miningCards(enabled), defs, combination: settings.scan.combination, selection: settings.selection, time: '',
     lookbackHours, downwardWick, turnoverFloors: turnover.enabled ? turnover.floors : [],
   });
   if (!result.settings) throw new Error(result.error);
