@@ -5,6 +5,19 @@ export const CROSSING_VERSION='fish-crossing-v1';
 export type Crossing<T=number>={version:typeof CROSSING_VERSION;start:T;hours:T};
 
 export function crossingFields(pref:FishPreference) {
+  if(pref.originCrossing!==undefined) {
+    if(pref.crossing!==undefined)throw Error('趋势起源与限时穿越不可同时启用');
+    const c=pref.originCrossing;
+    if(!pref.threshold?.trim() || !c || typeof c.start!=='string' || !c.start.trim()) throw Error('请填写趋势起源起点和终点');
+    const optional=(s:string)=>{
+      if(typeof s!=='string')throw Error('趋势起源参数缺失');
+      return s.trim()?Number(s):undefined;
+    };
+    const originCrossing={version:c.version,start:Number(c.start),minHours:optional(c.minHours),maxHours:optional(c.maxHours),
+      priorHours:optional(c.priorHours),priorExtreme:optional(c.priorExtreme),allowPullback:c.allowPullback,retain:c.retain};
+    validateOrigin({originCrossing,direction:pref.direction,threshold:Number(pref.threshold)});
+    return {originCrossing};
+  }
   const c=pref.crossing;
   if (c===undefined) return {};
   if (!pref.threshold?.trim()) throw Error('请填写区间穿越终点');
@@ -45,4 +58,68 @@ export function crossingEvents(values:Float64Array,bars:readonly {openTime:numbe
     }
   }
   return events;
+}
+
+export const ORIGIN_CROSSING_VERSION='fish-origin-crossing-v1';
+type Limit<T> = T extends number ? number | undefined : T;
+export type OriginCrossing<T=number>={
+  version:typeof ORIGIN_CROSSING_VERSION;
+  start:T; minHours:Limit<T>; maxHours:Limit<T>; priorHours:Limit<T>; priorExtreme:Limit<T>;
+  allowPullback:boolean; retain:boolean;
+};
+export interface OriginTrace {
+  originMs:number; reachedMs:number; elapsedHours:number;
+  priorHours:number; priorExtreme:number; priorTruncated:boolean;
+}
+export function validateOrigin({originCrossing:c,direction,threshold,range,crossing}:Pick<FishAlgorithmSettings,'originCrossing'|'direction'|'threshold'|'range'|'crossing'>) {
+  if(!c || c.version!==ORIGIN_CROSSING_VERSION || range || crossing || typeof c.retain!=='boolean' ||
+     typeof c.allowPullback!=='boolean'||!Number.isFinite(c.start)||!Number.isFinite(threshold))throw Error('趋势起源参数或版本无效');
+  const up=direction==='>';
+  if(up?threshold<=c.start:threshold>=c.start)throw Error('起点与目标方向不符');
+  if([c.minHours,c.maxHours,c.priorHours].some(x=>x!==undefined&&(!Number.isFinite(x)||x<0||x>8784))||
+    c.maxHours!==undefined && (c.maxHours<=0||c.maxHours<(c.minHours??0)))throw Error('趋势起源时长范围无效');
+  if(c.priorExtreme!==undefined && (!Number.isFinite(c.priorExtreme)||(up?c.priorExtreme>=c.start:c.priorExtreme<=c.start)))
+    throw Error('前段极值必须位于起点外侧');
+}
+export function originCrossingText(direction:string,end:string|number,c:OriginCrossing<string|number>){
+  const up=direction==='>',filled=(v:unknown)=>v!==undefined&&String(v).trim()!=='';
+  return ['趋势起源', (up?'< ':'> ')+c.start+' 转至 '+(up?'≥ ':'≤ ')+c.start+' 后首次达到 '+(up?'≥ ':'≤ ')+end,
+    filled(c.minHours)&&'积累 ≥ '+c.minHours+' 小时',filled(c.maxHours)&&'积累 ≤ '+c.maxHours+' 小时',
+    filled(c.priorHours)&&'前段 ≥ '+c.priorHours+' 小时',filled(c.priorExtreme)&&'前段极值 '+(up?'≤ ':'≥ ')+c.priorExtreme,
+    (c.allowPullback?'允许':'不允许')+(up?'回落':'反弹'),c.retain?'保持至回到起点外侧':'仅达标当根'].filter(Boolean).join(' · ');
+}
+
+// 仅使用预热完成后的收盘值。方向归一后，负侧记录一段证据，跨轴开始计时，首次达到即消耗本段。
+export function originSeries(values:Float64Array,bars:readonly {openTime:number}[],step:number,scale:number,
+  direction:string,end:number,c:OriginCrossing,first:number){
+  const main=new Float64Array(values.length),traces:Array<OriginTrace|undefined>=[];
+  const sign=direction==='>'?1:-1,axis=sign*c.start/scale,target=sign*end/scale;
+  let previous=NaN,negative=0,extreme=Infinity,truncated=false,origin=-1,held:OriginTrace|undefined;
+  for(let i=first;i<values.length;i++){
+    const x=sign*values[i];
+    if(!Number.isFinite(x)||i>first&&bars[i].openTime-bars[i-1].openTime!==step){
+      negative=0;held=undefined;origin=-1;previous=NaN;
+      if(!Number.isFinite(x)){main[i]=NaN;continue;}
+    }
+    if(x<axis){
+      if(!(previous<axis)){negative=0;extreme=Infinity;truncated=!Number.isFinite(previous);}
+      negative++;extreme=Math.min(extreme,x);
+      origin=-1;held=undefined;
+    } else {
+      if(previous<axis)origin=i;
+      if(origin>=0&&!c.allowPullback&&x<previous)origin=-1;
+      if(origin>=0&&x>=target){
+        const originMs=bars[origin].openTime+step,reachedMs=bars[i].openTime+step;
+        const elapsedHours=(reachedMs-originMs)/3600000,priorHours=negative*step/3600000;
+        if(elapsedHours>=(c.minHours??0)&&elapsedHours<=(c.maxHours??Infinity)&&priorHours>=(c.priorHours??0)
+           &&(c.priorExtreme===undefined||extreme<=sign*c.priorExtreme/scale)){
+          held={originMs,reachedMs,elapsedHours,priorHours,priorExtreme:sign*extreme*scale,priorTruncated:truncated};
+        }
+        origin=-1;
+      }
+      if(held){traces[i]=held;main[i]=1;if(!c.retain)held=undefined;}
+    }
+    previous=x;
+  }
+  return {main,traces};
 }

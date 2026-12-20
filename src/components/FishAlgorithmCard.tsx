@@ -2,7 +2,7 @@ import { isDbl5CaptureLine } from '@/lib/fish/dbl5Capture';
 import { isStarEvidence } from '@/lib/fish/starEvidence';
 import { TriggerCountField } from './TriggerCountField';
 import { FishDetailsToggle } from './FishDetailsToggle';
-import { crossingText } from '@/lib/fish/crossing';
+import { crossingText, originCrossingText } from '@/lib/fish/crossing';
 import { TREND_D_EACH_BAR_ID } from '@/lib/fish/trendD';
 import { B8_ID } from '@/lib/fish/b8Capture';
 import { FishTrendDConditions } from './FishTrendDConditions';
@@ -89,7 +89,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  let def=card.frozen?.definition??currentDef;
  const update=(patch:Partial<FishPreference>)=>onChange({...card,pref:{...p,...patch,constraints:[]}});
  // A card added before a shared suggestion finishes must also consume that cached result.
- useEffect(()=>{if(p.crossing||lineEvent||locked||!card.enabled||!suggestion||!mayFillFishThreshold(p.threshold,p.lastSuggestion))return;const value=suggestedFishThreshold(suggestion,p.direction);if(value!==null&&String(value)!==p.threshold)update({threshold:String(value),lastSuggestion:String(value)});},[p.crossing,lineEvent,suggestion,p.threshold,p.lastSuggestion,p.direction,locked,card.enabled,onChange]);
+ useEffect(()=>{if(p.originCrossing||p.crossing||lineEvent||locked||!card.enabled||!suggestion||!mayFillFishThreshold(p.threshold,p.lastSuggestion))return;const value=suggestedFishThreshold(suggestion,p.direction);if(value!==null&&String(value)!==p.threshold)update({threshold:String(value),lastSuggestion:String(value)});},[p.originCrossing,p.crossing,lineEvent,suggestion,p.threshold,p.lastSuggestion,p.direction,locked,card.enabled,onChange]);
  let verifiedDef: DeepDigFeatureDef | undefined;
  let stats:ReturnType<typeof fishStatistics>=[],error='';try{def=captureCardDefinition(card,currentDef);if(!def)throw Error('特征值已不存在');stats=fishStatistics(def);verifiedDef=def;if(card.enabled){const plan=evidenceLabel ? compileEvidencePreference(def,p) : compileFishPreference(def,p);error=plan.unavailable??'';}}catch(e){error=e instanceof Error?e.message:String(e);}
  const menuStats=def?algorithmMetricMenu(def,stats):[];
@@ -122,6 +122,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  const suggestionText=footer??<>{suggestion?<span className="text-[10px] text-muted-foreground" data-testid={`fish-suggestion-${index}`} title={fishSuggestionTitle(suggestion)}>{suggestion.samples.p25===null?'信号库暂无有效建议':`信号库建议 ${Number(suggestion.samples.p25.toPrecision(6))} ~ ${Number(suggestion.samples.p75!.toPrecision(6))}`}（{suggestion.samples.n} / {librarySize} 条）</span>:computing?<span className="text-[10px] text-muted-foreground/70" data-testid={`fish-suggestion-auto-${index}`}>信号库建议计算中 {computing}</span>:queued&&card.enabled&&librarySize>0?<span className="text-[10px] text-muted-foreground/50">信号库建议排队中</span>:null}</>;
  const chevron=<ChevronDown aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60"/>;
  const unit=p.statistic&&p.statistic!=='结果'?'原值':def?.unit;
+ const canCross=!evidenceLabel && card.featureId!==B8_ID && !(card.featureId===TREND_D_EACH_BAR_ID&&p.statistic==='SIGNAL');
  const stateHold=!evidenceLabel && fishStateHold(card.featureId,p.statistic,p.direction);
  const footerHasContent=isValidElement<{children?:ReactNode}>(footer)&&footer.type===Fragment?Children.toArray(footer.props.children).length>0:!!footer;
  const hasReference=!lineEvent&&(recorded||footerHasContent||suggestion||computing||(queued&&card.enabled&&librarySize>0)||(onRecalculate&&!recalculateDisabled));
@@ -156,10 +157,12 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  <span className={`relative w-32 shrink-0 ${dim}`}><select aria-label={label('统计量')} title={stats.find(s=>s.name===(p.statistic??'结果'))?.label} className={cls} value={p.statistic??'结果'} onChange={e=>{const next=withFishDefaultThreshold(card.featureId,{...p,statistic:e.target.value,threshold:'',lastSuggestion:undefined});update({statistic:next.statistic,threshold:next.threshold,lastSuggestion:undefined,time:undefined});}}>{!menuStats.some(s=>s.name===(p.statistic??'结果'))&&<option hidden disabled value={p.statistic??'结果'}>已保存指标：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</option>}{menuStats.map(s=><option key={s.name} value={s.name}>{s.label}</option>)}</select>{chevron}</span>
  }
  <FishThresholdFields direction={p.direction} value={p.threshold} label={label} unit={unit} crossing={p.crossing}
-   onCrossing={evidenceLabel||card.featureId===B8_ID||card.featureId===TREND_D_EACH_BAR_ID&&p.statistic==='SIGNAL' ? undefined :
-     (direction,threshold,crossing)=>update({crossing,direction,threshold,lastSuggestion:undefined})}
+   originCrossing={p.originCrossing}
+   onOrigin={!canCross ? undefined : (direction,threshold,originCrossing)=>update({originCrossing,crossing:undefined,direction,threshold,lastSuggestion:undefined})}
+   onCrossing={!canCross ? undefined :
+     (direction,threshold,crossing)=>update({originCrossing:undefined,crossing,direction,threshold,lastSuggestion:undefined})}
    onChange={(direction,threshold)=>{
-   if(p.crossing){update({crossing:undefined,direction,threshold,lastSuggestion:undefined});return;}
+   if(p.originCrossing||p.crossing){update({originCrossing:undefined,crossing:undefined,direction,threshold,lastSuggestion:undefined});return;}
    const fill=direction!==p.direction&&!fishRangeFields(p.threshold)&&!fishRangeFields(threshold)&&suggestion?suggestedFishThreshold(suggestion,direction):null;
    if(fill!==null&&p.lastSuggestion!==undefined&&mayFillFishThreshold(p.threshold,p.lastSuggestion))update({direction,threshold:String(fill),lastSuggestion:String(fill)});
    else update({direction,threshold,lastSuggestion:undefined});
@@ -168,7 +171,8 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  <TriggerCountField label={cardLabel} value={p.count} disabled={locked} onChange={count=>update({count:count==='1'?undefined:count})}/>
  <Popover><PopoverTrigger asChild><button type="button" aria-label={`${cardLabel} 说明`} title="算法说明" className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/30 transition-colors hover:bg-muted/50 hover:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" sideOffset={6} aria-label={`${cardLabel} 说明`} className="max-h-[min(60dvh,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-2rem)] space-y-2.5 overflow-y-auto p-3 text-[11px] leading-relaxed">
  <p className="font-medium text-foreground">{selectedName||`算法 ${index}`} · 说明</p>
- <div className="space-y-1 text-muted-foreground"><p>所选序列：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</p><p>当前门槛：<span className="font-mono text-foreground/80">{p.crossing?crossingText(p.direction,p.threshold||'—',p.crossing):captureLimitText(p.direction,p.threshold||'—')}</span>{unit?`（${unit}）`:''}，以已收盘读数判定。</p></div>
+ <div className="space-y-1 text-muted-foreground"><p>所选序列：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</p><p>当前门槛：<span className="font-mono text-foreground/80">{p.originCrossing?originCrossingText(p.direction,p.threshold||'—',p.originCrossing):p.crossing?crossingText(p.direction,p.threshold||'—',p.crossing):captureLimitText(p.direction,p.threshold||'—')}</span>{unit?`（${unit}）`:''}，以已收盘读数判定。</p></div>
+ {p.originCrossing&&<p className="text-muted-foreground">积累时长从穿过起点的收盘算起，直接跳到终点记 0 小时。此前连续时长按起点另一侧的连续收盘根数乘以周期计算。关闭中途波动后，达标前任何反向变化都会取消本轮。</p>}
  {p.crossing&&<p className="text-muted-foreground">从最近一次满足起点条件的收盘开始计时，中途允许波动。首次到达终点只触发一次，重新满足起点条件后才能再次触发。</p>}
  {stateHold&&<div className="space-y-1.5 border-t border-border/50 pt-2 text-muted-foreground"><p className="font-medium text-foreground/80">持续条件，满足任一条即可</p><p>{FISH_STATE_HOLD_TEXT}</p><p>两条路径分别从首次高于各自门槛的收盘时刻计时；回到对应门槛或以下，该路径重新计时。当前读数还须满足所设数值条件，不要求整个持续期间都高于 0.7。</p></div>}
  {def?.definition&&<p className="border-t border-border/50 pt-2 text-muted-foreground">{def.definition}</p>}

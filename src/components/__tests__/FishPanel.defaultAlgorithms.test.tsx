@@ -56,6 +56,36 @@ it('区间穿越保存重开、启动与复制到批量捕捞保持一致',async
   expect(start.mock.calls[0][0].algorithms[0].algorithm.crossing).toEqual({...crossing,start:0,hours:1});
 });
 
+it('趋势起源可独立保存、重开、复制至批量并按原参数启动',async()=>{
+  const view=render(panel());
+  const change=(name:string,value:string)=>fireEvent.change(screen.getByLabelText('捕捞'+name),{target:{value}});
+  change('方向','origin-up');
+  expect(screen.getByLabelText('捕捞最短积累')).toHaveValue(null);
+  expect(screen.getByLabelText('捕捞最长积累')).toHaveValue(null);
+  expect(screen.getByLabelText('捕捞允许中途回落')).toBeChecked();
+  expect(screen.getByLabelText('捕捞达标后保持有效')).toBeChecked();
+  change('终点','10');
+  change('最短积累','0.5');
+  change('最长积累','6');
+  change('此前连续时长','1');
+  change('此前最低值','-3');
+  fireEvent.click(screen.getByLabelText('捕捞允许中途回落'));
+  const rule={version:'fish-origin-crossing-v1',start:'0',minHours:'0.5',maxHours:'6',priorHours:'1',priorExtreme:'-3',allowPullback:false,retain:true};
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+  await waitFor(()=>expect(readFishAccountSettings()?.cards[0].pref.originCrossing).toEqual(rule));
+  view.unmount();
+  render(panel());
+  expect(screen.getByLabelText('捕捞方向')).toHaveValue('origin-up');
+  expect(screen.getByLabelText('捕捞此前最低值')).toHaveValue(-3);
+  expect(screen.getByLabelText('捕捞允许中途回落')).not.toBeChecked();
+  const selection=readFishAccountSettings()!.selection;
+  saveMiningSettings(copyCaptureToMining(initialMiningSettings(newMiningState(),selection),selection));
+  expect(miningCards(readMiningSettings()!.rules)[0].pref.originCrossing).toEqual(rule);
+  startCapture();
+  await waitFor(()=>expect(start).toHaveBeenCalled());
+  expect(start.mock.calls[0][0].algorithms[0].algorithm.originCrossing).toEqual({...rule,start:0,minHours:.5,maxHours:6,priorHours:1,priorExtreme:-3});
+});
+
 const expectedExclusion = {enabled:true, indicator:{threshold:30,snapshot:{featureId:'adx-v1'}}};
 
 it('同币连续间隔默认 12，手动可改，保存后重载，空值不能覆盖存档或开跑',async()=>{

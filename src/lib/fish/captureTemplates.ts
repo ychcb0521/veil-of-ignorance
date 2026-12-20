@@ -51,10 +51,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.cards?.some(c=>c?.pref?.originCrossing!==undefined)) return 21;
   if (settings.crossingFingerprint!==undefined || settings.cards?.some(c=>c?.pref?.crossing!==undefined)) return 20;
   if (hasWindowMdd(settings)) return 19;
   if (hasStarCapture(settings)) return 18;
@@ -89,8 +90,8 @@ export function readFishCaptureTemplates(owner: string): FishCaptureTemplate[] {
 const flowFingerprint = (flow:CaptureFlowSettings) => shortFishHash(stableEntryJson([FLOW_VERSION,flow]));
 
 function crossingFingerprint(cards: FishCard[]) {
-  const rows=cards.filter(c=>c.pref.crossing!==undefined).map(c=>
-    [c.id,c.featureId,c.pref.statistic,c.pref.direction,c.pref.threshold,c.pref.crossing,c.pref.time??null,c.pref.count??'1']);
+  const rows=cards.filter(c=>c.pref.crossing!==undefined||c.pref.originCrossing!==undefined).map(c=>
+    [c.id,c.featureId,c.pref.statistic,c.pref.direction,c.pref.threshold,c.pref.crossing,...(c.pref.originCrossing!==undefined?[c.pref.originCrossing]:[]),c.pref.time??null,c.pref.count??'1']);
   return rows.length ? shortFishHash(stableEntryJson(rows)) : undefined;
 }
 const continuityFingerprint = (hours: number) => shortFishHash(stableEntryJson(['capture-continuity-gap-v1', hours]));

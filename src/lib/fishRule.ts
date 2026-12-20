@@ -4,7 +4,7 @@
  * 2026-10-19 又要求「把渔这里的最外层的 avg 算法去除」：所选序列直接与阈值比较，规则写成「序列名 > 阈值」。
  */
 import { compileFeatureFormula, RESULT_VAR, type DeepDigFeatureDef } from '@/lib/deepDig/features';
-import {crossingText, type Crossing} from './fish/crossing';
+import {originCrossingText,type OriginCrossing,crossingText, type Crossing} from './fish/crossing';
 import {captureLimitText,type FishRange} from './fish/thresholdRange';
 import { fishStateHold, FISH_STATE_HOLD_TEXT } from '@/lib/fish/algorithm';
 
@@ -22,9 +22,9 @@ export function fishStatisticName(def: Pick<DeepDigFeatureDef, 'formula' | 'shor
 }
 
 /** 规则文字：<序列名> > 阈值 单位 [且 n 条约束]。 */
-export function fishRuleText(def: (Pick<DeepDigFeatureDef, 'formula' | 'short' | 'unit'> & { id?: string }) | undefined, direction: string, threshold: string | number, constraints = 0, statistic = RESULT_VAR,range?:FishRange,crossing?:Crossing<string|number>): string {
+export function fishRuleText(def: (Pick<DeepDigFeatureDef, 'formula' | 'short' | 'unit'> & { id?: string }) | undefined, direction: string, threshold: string | number, constraints = 0, statistic = RESULT_VAR,range?:FishRange,crossing?:Crossing<string|number>,originCrossing?:OriginCrossing<string|number>): string {
   const unit = statistic === RESULT_VAR ? def?.unit : '原值';
   const t = String(threshold).trim() || '—';
   const hold=fishStateHold(def?.id??'',statistic,direction),other=hold?Math.max(0,constraints-1):constraints;
-  return `${fishStatisticName(def, statistic)} ${crossing?crossingText(direction,t,crossing):captureLimitText(direction,t,range)}${unit ? ` ${unit}` : ''}${hold?` 且 ${FISH_STATE_HOLD_TEXT}`:''}${other ? ` 且 ${other} 条约束` : ''}`;
+  return `${fishStatisticName(def, statistic)} ${originCrossing?originCrossingText(direction,t,originCrossing):crossing?crossingText(direction,t,crossing):captureLimitText(direction,t,range)}${unit ? ` ${unit}` : ''}${hold?` 且 ${FISH_STATE_HOLD_TEXT}`:''}${other ? ` 且 ${other} 条约束` : ''}`;
 }

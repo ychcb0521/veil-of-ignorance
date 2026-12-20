@@ -1,6 +1,6 @@
 import { fishRolesText } from '@/lib/fish/sniffRoles';
 import { isTrendDBarReading } from '@/lib/fish/trendD';
-import { crossingText } from '@/lib/fish/crossing';
+import { crossingText, originCrossingText } from '@/lib/fish/crossing';
 import { captureLimitText, rangeLabel } from '@/lib/fish/thresholdRange';
 /**
  * 「捕捞过程」：点开一条鱼，看它凭什么被击中、这一轮其它币为什么没进来。
@@ -34,7 +34,7 @@ function Trace({ fish }: { fish: FishSnapshot }) {
   if (!tr || tr.values.length < 2) return null;
   const scale = fish.scale ?? 1, raw = fish.thresholdRaw ?? (fish.threshold / scale);
   const values = tr.values.map(v => v * scale), thr = raw * scale;
-  const bounds = fish.crossing ? [fish.crossing.start,thr] : fish.range ? [fish.range.min,fish.range.max].filter((n):n is number=>n!==undefined) : [thr];
+  const bounds = fish.originCrossing ? [fish.originCrossing.start,thr] : fish.crossing ? [fish.crossing.start,thr] : fish.range ? [fish.range.min,fish.range.max].filter((n):n is number=>n!==undefined) : [thr];
   const finite = [...values.filter(Number.isFinite), ...bounds];
   const lo = Math.min(...finite), hi = Math.max(...finite), span = hi - lo || 1;
   const W = 520, H = 72, x = (i: number) => (i / (values.length - 1)) * W, y = (v: number) => H - 4 - ((v - lo) / span) * (H - 8);
@@ -49,21 +49,36 @@ function Trace({ fish }: { fish: FishSnapshot }) {
       <polyline points={path} fill="none" className="stroke-primary" strokeWidth={1.5} />
       <circle cx={x(values.length - 1)} cy={y(values[values.length - 1])} r={2.5} className="fill-primary" />
     </svg>
-    <figcaption className="flex justify-between text-[9.5px] text-muted-foreground"><span>{t(tr.t0)}</span><span>虚线 = 门槛 {fish.range?rangeLabel(fish.range):num(thr)} · 竖线 = 起点</span><span>{t(tr.t0 + tr.dt * (tr.values.length - 1))}</span></figcaption>
+    <figcaption className="flex justify-between text-[9.5px] text-muted-foreground"><span>{t(tr.t0)}</span><span>虚线 = 门槛 {fish.range?rangeLabel(fish.range):num(thr)} · 竖线 = {fish.originCrossing?'首次达标':'起点'}</span><span>{t(tr.t0 + tr.dt * (tr.values.length - 1))}</span></figcaption>
   </figure>;
 }
 
+function OriginEvidence({ fish, signalTime }: {fish:FishSnapshot;signalTime?:number}) {
+  const rule=fish.originCrossing, trace=fish.originTrace;
+  if(!rule || !trace) return <li>缺少起源记录，无法还原积累过程。</li>;
+  const up=fish.direction==='>';
+  const minutes=(hours:number)=>Math.round(hours*60);
+  const wait=signalTime==null?null:Math.round((signalTime-trace.reachedMs)/60000);
+  return <>
+    <li>此前连续{up?'低于':'高于'} {rule.start}，持续{trace.priorTruncated?'至少 ':''}{minutes(trace.priorHours)} 分钟，
+      {trace.priorTruncated?'可见区间内':''}{up?'最低':'最高'} {trace.priorExtreme}。</li>
+    <li>{t(trace.originMs)} {up?'上穿':'下穿'}起点，{t(trace.reachedMs)} 首次达标，积累 <b>{minutes(trace.elapsedHours)} 分钟</b>。</li>
+    <li>{rule.retain?'达标状态保留至'+(up?'跌回起点以下':'升回起点以上'):'仅达标当根有效'}。
+      {wait!=null && wait>0 && <>达标后等待 {wait} 分钟形成组合信号。</>}</li>
+  </>;
+}
+
 /** 一个算法的命中依据。 */
-function HitEvidence({ fish, signalTime }: { fish: FishSnapshot; signalTime?: number }) {
+function HitEvidence({ fish, signalTime, combinedAt }: { fish: FishSnapshot; signalTime?: number; combinedAt?:number }) {
   const scale = fish.scale ?? 1, dir = fish.direction ?? '>', thr = fish.threshold;
   const step = stepOf(fish);
   const start = signalTime ?? (fish.trace && fish.startIndex != null && fish.cutoffIndex != null ? fish.cutoffMs - (fish.cutoffIndex - fish.startIndex) * step : undefined);
   const bars = fish.aboveBars ?? (fish.startIndex != null && fish.cutoffIndex != null ? fish.cutoffIndex - fish.startIndex + 1 : undefined);
-  const margin = !fish.range && Number.isFinite(fish.average) ? (fish.average * scale - thr) * (dir === '<' ? -1 : 1) : NaN;
+  const margin = !fish.originCrossing && !fish.range && Number.isFinite(fish.average) ? (fish.average * scale - thr) * (dir === '<' ? -1 : 1) : NaN;
   if ((fish as { outcome?: string }).outcome === 'unknown') return <p className="text-muted-foreground">这一算法在截止时满足（{captureLimitText(dir,thr,fish.range)}），但从可用区间开头起就一直满足，找不到这一轮的起点。</p>;
   return <div className="space-y-1">
     <ol className="list-decimal space-y-0.5 pl-4">
-      {isTrendDBarReading(fish) ? <li>逐根复查按这根 5 分钟线的收盘时间判定，上一根达标时也可再次入选。</li> : <>
+      {fish.originCrossing ? <OriginEvidence fish={fish} signalTime={combinedAt}/> : isTrendDBarReading(fish) ? <li>逐根复查按这根 5 分钟线的收盘时间判定，上一根达标时也可再次入选。</li> : <>
       {fish.crossing ? <li>区间穿越 · {crossingText(dir,thr,fish.crossing)}，{start!=null?t(start):'—'} 完成，读数 <b>{num(fish.startAverage*scale)}</b>。</li> : <li>越线：{start != null ? <>前一根（{t(start - step)}）读数 <b>{num(fish.previousAverage * scale)}</b>，{fish.stateHold?'尚未同时满足当前门槛与持续时间条件':fish.range?'在区间外':`还${dir === '>' ? '不到' : '不低于'}门槛`}；{t(start)} 这一根读数 <b>{num(fish.startAverage * scale)}</b>，{fish.stateHold?'开始同时满足两项条件':<>{fish.range?'进入区间':'越过门槛'} {captureLimitText(dir,thr,fish.range)}</>}。</> : '—'}</li>}
       <li>保持：{bars != null ? <>此后连续 {bars} 根（约 {((bars * step) / 3600000).toFixed(1)} 小时）一直满足，这一轮里{dir === '>' ? '最低' : '最高'} {num((fish.runExtreme ?? NaN) * scale)}，没有回落到门槛另一侧。</> : '—'}</li>
       </>}
@@ -78,12 +93,12 @@ function HitEvidence({ fish, signalTime }: { fish: FishSnapshot; signalTime?: nu
 /** 本轮为什么只进来这几个：其余币卡在哪一步、本币排第几、本币此前越线次数。 */
 function NoiseEvidence({ fish, round, identity, label }: { fish: FishSnapshot; round: FishRoundSummary | null; identity: string; label?: string }) {
   const scale = fish.scale ?? 1;
-  const crossings = isTrendDBarReading(fish) ? undefined : fish.crossings;
+  const crossings = fish.originCrossing || isTrendDBarReading(fish) ? undefined : fish.crossings;
   return <div className="space-y-1">
     {round ? <>
       <p>{label ?? '本轮'}共判定 <b>{round.total}</b> 个币，只有 <b>{round.counts.hit ?? 0}</b> 个命中（{pct(round.counts.hit ?? 0, round.total)}）{round.partial && '（这一轮中途取消，只覆盖了一部分币）'}。其余：</p>
       <ul className="list-disc space-y-0.5 pl-4">{ORDER.filter(k => round.counts[k]).map(k => <li key={k}>{OUTCOME[k]}：{round.counts[k]} 个</li>)}</ul>
-      {round.quantiles && Number.isFinite(round.threshold) && <p>本轮截止读数（{round.valid} 个可读）：中位数 {num(round.quantiles.p50 * scale)}、P90 {num(round.quantiles.p90 * scale)}、P99 {num(round.quantiles.p99 * scale)}、{round.direction === '>' ? '最高' : '最低'} {num((round.direction === '>' ? round.quantiles.max : round.quantiles.min) * scale)}；捕捞条件 {captureLimitText(round.direction,round.threshold,round.range)}。</p>}
+      {round.quantiles && Number.isFinite(round.threshold) && <p>本轮截止读数（{round.valid} 个可读）：中位数 {num(round.quantiles.p50 * scale)}、P90 {num(round.quantiles.p90 * scale)}、P99 {num(round.quantiles.p99 * scale)}、{round.direction === '>' ? '最高' : '最低'} {num((round.direction === '>' ? round.quantiles.max : round.quantiles.min) * scale)}；捕捞条件 {fish.originCrossing?originCrossingText(fish.direction,fish.threshold,fish.originCrossing):captureLimitText(round.direction,round.threshold,round.range)}。</p>}
       {round.ranks[identity] != null && <p>本币截止读数在 {round.valid} 个可读的币里排第 <b>{round.ranks[identity]}</b>（前 {pct(round.ranks[identity], round.valid)}）。</p>}
       {!!round.top.length && Number.isFinite(round.threshold) && <details><summary className="cursor-pointer text-muted-foreground">本轮读数最靠前的 {round.top.length} 个币</summary>
         <table className="mt-1 w-full text-left font-mono text-[10px] tabular-nums"><tbody>{round.top.map(r => <tr key={fishRoundIdentity(r)} className={fishRoundIdentity(r) === identity ? 'text-primary' : ''}><td className="pr-2">{r.symbol}{r.exchange && r.exchange !== 'binance' ? ` · ${r.exchange}` : ''}</td><td className="pr-2">{num(r.reading * scale)}</td><td className="font-sans">{OUTCOME[r.outcome] ?? r.outcome}</td></tr>)}</tbody></table>
@@ -109,7 +124,7 @@ export function FishProcessDetail({ signal, hideTitle = false }: { signal: Trade
     {old && <p className="text-muted-foreground">这条是较早捕到的，当时没有记下过程数据；下面只列快照里有的读数。重新捕捞后会有完整过程。</p>}
     {!multi ? <>
       <section className="space-y-1.5 border-t border-border/50 pt-3 first:border-t-0 first:pt-0"><h4 className="text-xs font-medium">凭什么击中</h4>
-        <p className="text-muted-foreground">规则：{fishSourceLabel({ ...fish, featureShort: fish.featureShort ?? 'CBI-2' })} 的「{fishMetricLabel(fish)}」{captureLimitText(fish.direction??'>',fish.threshold,fish.range)}{fish.unit ? ` ${fish.unit}` : ''}{isTrendDBarReading(fish) ? '。每根收盘重新判定，已持仓跳过。' : '；截止时满足，并且是在可用区间里刚越线、一直保持到截止的这一轮。'}</p>
+        <p className="text-muted-foreground">规则：{fishSourceLabel({ ...fish, featureShort: fish.featureShort ?? 'CBI-2' })} 的「{fishMetricLabel(fish)}」{fish.originCrossing?originCrossingText(fish.direction,fish.threshold,fish.originCrossing):captureLimitText(fish.direction??'>',fish.threshold,fish.range)}{fish.unit ? ` ${fish.unit}` : ''}{fish.originCrossing?'。':isTrendDBarReading(fish) ? '。每根收盘重新判定，已持仓跳过。' : '；截止时满足，并且是在可用区间里刚越线、一直保持到截止的这一轮。'}</p>
         <HitEvidence fish={fish} signalTime={signal.timeMs} />
       </section>
       <section className="space-y-1.5 border-t border-border/50 pt-3 first:border-t-0 first:pt-0"><h4 className="text-xs font-medium">为什么避开了其他噪音</h4><NoiseEvidence fish={fish} round={round} identity={identity} /></section>
@@ -118,8 +133,8 @@ export function FishProcessDetail({ signal, hideTitle = false }: { signal: Trade
         {fish.roles?.length ? <p className="text-muted-foreground" data-testid="fish-roles-evidence">{fishRolesText(fish, formatUTC8)}</p> : null}
         <p className="text-muted-foreground">{fish.roles?.some(r=>r.combination==='ordered') ? '指定顺序的角色以最后一步补齐为准，允许同根触发，前面的步骤必须持续满足。' : fish.roles?.length ? `命中的是算法 ${(fish.hitAlgorithms ?? []).join('、')}。` : fish.combination === 'or' ? `命中的是算法 ${(fish.hitAlgorithms ?? []).join('、')}；信号时间取命中算法里最早的起点。` : fish.combination === 'all' ? `各算法在截止时都满足；信号时间是全部补齐的那一刻，由算法 ${(fish.lastAlgorithms ?? []).join('、')} 最后补齐。其余算法在此之前已连续满足，起点可早于回看。` : '每个算法都在截止时满足；信号时间取各算法起点里最晚的那个（从那一刻起全部同时成立）。'}</p>
         {members.map((m, i) => <div key={i} className="space-y-1 border-l border-border/60 pl-2">
-          <p className="font-medium">算法 {i + 1} · {fishSourceLabel(m)} · {fishMetricLabel(m)} {captureLimitText(m.direction??'>',num(m.threshold),m.range)}{(fish.roles?.length || fish.combination === 'or') && !(fish.hitAlgorithms ?? []).includes(i + 1) ? <span className="ml-1 font-normal text-muted-foreground">（这一算法没命中：{OUTCOME[(m as { outcome?: string }).outcome ?? ''] ?? '—'}）</span> : null}</p>
-          {(fish.combination !== 'or' || (fish.hitAlgorithms ?? []).includes(i + 1)) && <HitEvidence fish={m} />}
+          <p className="font-medium">算法 {i + 1} · {fishSourceLabel(m)} · {fishMetricLabel(m)} {m.originCrossing?originCrossingText(m.direction,m.threshold,m.originCrossing):captureLimitText(m.direction??'>',num(m.threshold),m.range)}{(fish.roles?.length || fish.combination === 'or') && !(fish.hitAlgorithms ?? []).includes(i + 1) ? <span className="ml-1 font-normal text-muted-foreground">（这一算法没命中：{OUTCOME[(m as { outcome?: string }).outcome ?? ''] ?? '—'}）</span> : null}</p>
+          {(fish.combination !== 'or' || (fish.hitAlgorithms ?? []).includes(i + 1)) && <HitEvidence fish={m} combinedAt={signal.timeMs} />}
         </div>)}
       </section>
       <section className="space-y-1.5 border-t border-border/50 pt-3 first:border-t-0 first:pt-0"><h4 className="text-xs font-medium">为什么避开了其他噪音</h4>

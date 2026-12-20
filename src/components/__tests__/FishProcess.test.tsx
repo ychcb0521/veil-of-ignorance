@@ -73,3 +73,13 @@ it('单算法的结果也展开为捕获时的指标；旧记录缺少公式时�
  view.rerender(<FishProcessDetail signal={{...signal,fish:{...fish,statistic:'结果',definitionKey:undefined}}}/>);
  expect(screen.getByTestId('fish-process-detail')).toHaveTextContent('结果（指标未记录）');
 });
+
+it('趋势起源保留首次达标时间，目标以下回落不显示为始终高于目标',()=>{
+ const m={...fish,originCrossing:{version:'fish-origin-crossing-v1' as const,start:0,minHours:undefined,maxHours:undefined,priorHours:undefined,priorExtreme:undefined,allowPullback:true,retain:true},originTrace:{originMs:start-6*step,reachedMs:start,elapsedHours:0.5,priorHours:2,priorExtreme:-3,priorTruncated:true},average:0.04};
+ render(<FishProcessDetail signal={{...signal,timeMs:start+4*step,fish:{...fish,algorithms:[m],combination:'all'}}}/>);
+ const d=screen.getByTestId('fish-process-detail');
+ expect(d).toHaveTextContent('至少 120 分钟');
+ expect(d).toHaveTextContent('积累 30 分钟');
+ expect(d).toHaveTextContent('等待 20 分钟');
+ expect(d).not.toHaveTextContent('没有回落到门槛另一侧');
+});

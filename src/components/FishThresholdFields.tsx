@@ -1,4 +1,4 @@
-import { CROSSING_VERSION, type Crossing } from '@/lib/fish/crossing';
+import { CROSSING_VERSION, ORIGIN_CROSSING_VERSION, type Crossing, type OriginCrossing } from '@/lib/fish/crossing';
 import { encodeFishRange, fishRangeFields, type CaptureDirection } from '@/lib/fish/thresholdRange';
 
 interface Props {
@@ -7,30 +7,74 @@ interface Props {
   label: (field: string) => string;
   scalarLabel?: string;
   unit?: string;
+  originCrossing?: OriginCrossing<string>;
+  onOrigin?: (direction:CaptureDirection,end:string,settings:OriginCrossing<string>)=>void;
   crossing?: Crossing<string>;
   onCrossing?: (direction:CaptureDirection,end:string,settings:Crossing<string>)=>void;
   onChange: (direction: CaptureDirection, value: string) => void;
 }
 
-export function FishThresholdFields({ direction, value, label, scalarLabel = '阈值', unit, onChange, crossing, onCrossing }: Props) {
+export function FishThresholdFields({ direction, value, label, scalarLabel = '阈值', unit, onChange, crossing, onCrossing, originCrossing: origin, onOrigin }: Props) {
   const range = fishRangeFields(value);
   const [min, max] = range ?? (direction === '>' ? [value, ''] : ['', value]);
   const changeRange = (lo: string, hi: string) => onChange(lo && !hi ? '>' : hi && !lo ? '<' : direction, encodeFishRange(lo, hi));
   const field = 'h-7 min-w-0 rounded bg-muted/60 px-1.5 text-[11px] focus-visible:outline-ring';
+  const up = direction === '>';
+  const originField = (key: 'start'|'end'|'minHours'|'maxHours'|'priorHours'|'priorExtreme', name:string, suffix='') => {
+    if (!origin || !onOrigin) return null;
+    const text = key === 'end' ? value : origin[key];
+    const hours = key.endsWith('Hours');
+    return <label className="inline-flex max-w-full flex-wrap items-center gap-1 whitespace-nowrap text-muted-foreground">
+      {name}{suffix}
+      <input aria-label={label(name)} type="number" step="any" min={hours?0:undefined}
+        placeholder={key==='start'||key==='end'?'必填':'不限'} value={text}
+        className={field+' max-w-full font-mono text-foreground'} style={{flex:'0 0 auto',width:'calc('+Math.max(5,text.length)+'ch + 2.25rem)'}}
+        onChange={e=>key==='end'?onOrigin(direction,e.target.value,origin):onOrigin(direction,value,{...origin,[key]:e.target.value})}/>
+      {hours && '小时'}
+    </label>;
+  };
   return <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1">
-    <select className={field} aria-label={label('方向')} value={crossing ? direction==='>'?'cross-up':'cross-down' : range ? 'range' : direction} onChange={e => {
+    <select className={field} style={origin||crossing?{minWidth:'8rem'}:undefined} aria-label={label('方向')} value={origin ? up?'origin-up':'origin-down' : crossing ? direction==='>'?'cross-up':'cross-down' : range ? 'range' : direction} onChange={e => {
       const mode = e.target.value;
-      if (mode==='cross-up'||mode==='cross-down') {
+      if (mode==='origin-up'||mode==='origin-down') {
+        const dir=mode==='origin-up'?'>':'<';
+        const end=range ? (dir==='>'?max:min) : value;
+        const start=crossing?.start??(range?(dir==='>'?min:max)||'0':'0');
+        onOrigin?.(dir,end,origin ?? {version:ORIGIN_CROSSING_VERSION,start,minHours:'',maxHours:'',priorHours:'',priorExtreme:'',allowPullback:true,retain:true});
+      } else if (mode==='cross-up'||mode==='cross-down') {
         const dir=mode==='cross-up'?'>':'<';
         const end=range ? (dir==='>'?max:min) : value;
-        onCrossing?.(dir,end,crossing??{version:CROSSING_VERSION,start:range?(dir==='>'?min:max)||'0':'0',hours:'1'});
+        onCrossing?.(dir,end,crossing??{version:CROSSING_VERSION,start:origin?.start??(range?(dir==='>'?min:max)||'0':'0'),hours:'1'});
       } else if (mode === 'range') changeRange(min, max);
       else onChange(mode as CaptureDirection, range ? (mode === '>' ? min : max) : value);
     }}>
       <option value=">">&gt;</option><option value="<">&lt;</option><option value="range">区间（含边界）</option>
       {onCrossing && <><option value="cross-up">区间穿越 · 上穿</option><option value="cross-down">区间穿越 · 下穿</option></>}
+      {onOrigin && <><option value="origin-up">趋势起源 · 上穿</option><option value="origin-down">趋势起源 · 下穿</option></>}
     </select>
-    {crossing && onCrossing ? <>
+    {origin && onOrigin ? <>
+      {originField('start','起点',up?' ≥':' ≤')}
+      {originField('end','终点',up?' ≥':' ≤')}
+      <span className="col-span-full flex basis-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border/60 p-2">
+        {originField('minHours','最短积累')}
+        {originField('maxHours','最长积累')}
+        {originField('priorHours','此前连续时长',' ≥')}
+        {originField('priorExtreme',up?'此前最低值':'此前最高值',up?' ≤':' ≥')}
+        <span className="flex basis-full flex-wrap gap-x-4 gap-y-1">
+          {(['allowPullback','retain'] as const).map(key=>{
+            const name=key==='retain'?'达标后保持有效':up?'允许中途回落':'允许中途反弹';
+            return <label key={key} className="inline-flex items-center gap-1">
+              <input type="checkbox" className="accent-primary" aria-label={label(name)} checked={origin[key]}
+                onChange={e=>onOrigin(direction,value,{...origin,[key]:e.target.checked})}/>{name}
+            </label>;
+          })}
+        </span>
+        <span className="basis-full text-[11px] leading-relaxed text-muted-foreground">
+          须先{up?'低于':'高于'}起点，从{up?'上穿':'下穿'}起点的收盘到首次达标计时。{up?'跌回起点以下':'升回起点以上'}重新计算。
+          {origin.retain?'达标后可等待后续算法补齐。':'只在首次达标当根有效。'}留空不限，历史不足以确认起源时不入选。
+        </span>
+      </span>
+    </> : crossing && onCrossing ? <>
       {(['起点','终点','累计时长'] as const).map(name=>{
         const duration=name==='累计时长';
         const text=duration?crossing.hours:name==='起点'?crossing.start:value;

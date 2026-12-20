@@ -852,7 +852,7 @@ export class FishScanner {
     try {
       if(options.algorithms!.length>FISH_MAX_ALGORITHMS)throw new Error(`最多 ${FISH_MAX_ALGORITHMS} 个算法`);
       const plans=options.algorithms!.map(a=>fishProgramForLookback(compileFishProgram(a.feature,a.algorithm),options.lookbackHours,options.turnoverFloors));
-      const algorithmRules = plans.map(plan => fishRuleText(plan.def, plan.settings.direction, plan.settings.threshold, plan.texts.length, plan.settings.statistic,plan.settings.range,plan.settings.crossing));
+      const algorithmRules = plans.map(plan => fishRuleText(plan.def, plan.settings.direction, plan.settings.threshold, plan.texts.length, plan.settings.statistic,plan.settings.range,plan.settings.crossing,plan.settings.originCrossing));
       const clock = { serverTime: await market.onlineClock() };
       const anchorMs=options.anchorMs??clock.serverTime;
       const startMode:FishCombination=options.combination??'and',currentMode=()=>options.combinationRef?.current??startMode;
@@ -1181,7 +1181,7 @@ export class FishScanner {
     const razor=plan.settings.trendEvidence?undefined:plan.settings.razor;
     const routeCheck=razor && createRazorCheck(plan,createFishReconstructionLoader(market.adapters,market.onlineClock),
       options.signal,options.candidateHistory,options.lookbackHours);
-    const rule = fishRuleText(plan.def, plan.settings.direction, threshold, plan.texts.length, plan.settings.statistic,plan.settings.range,plan.settings.crossing);
+    const rule = fishRuleText(plan.def, plan.settings.direction, threshold, plan.texts.length, plan.settings.statistic,plan.settings.range,plan.settings.crossing,plan.settings.originCrossing);
     let completed = new Map<string, FishMemberResult>();
     const wicks=new WickProgress();
     const unresolvedMarkets=new Set<string>();

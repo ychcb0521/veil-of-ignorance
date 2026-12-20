@@ -6,7 +6,7 @@ import { isSellerFeature, SELLER_FEATURE_CORES, compileFeatureFormula } from '@/
 import { accountFeatureDef } from '@/lib/featureSource';
 import type { AdditionMetricTime } from './qualityAdditionMetric';
 /** 旧设置里的 H（外层 avg 小时数）读到也不再用：渔已去掉外层 avg。 */
-export interface FishPreference { crossing?:import('./crossing').Crossing<string>; count?:string; sellerSignVersion?:1; thresholdDefaultsVersion?:number; statistic?:string; lastSuggestion?:string; direction:'>'|'<';threshold:string;constraints:FishConstraint[]; time?:AdditionMetricTime }
+export interface FishPreference { originCrossing?:import('./crossing').OriginCrossing<string>; crossing?:import('./crossing').Crossing<string>; count?:string; sellerSignVersion?:1; thresholdDefaultsVersion?:number; statistic?:string; lastSuggestion?:string; direction:'>'|'<';threshold:string;constraints:FishConstraint[]; time?:AdditionMetricTime }
 export const fishPreferenceKey=(id:string)=>`${getUserPrefix()}fish-algorithm-settings.v1:${id}`;
 /** 用户截图指定的「结果 · avg_X」默认门槛，按显示单位填写。 */
 export const FISH_DEFAULTS_VERSION=1;

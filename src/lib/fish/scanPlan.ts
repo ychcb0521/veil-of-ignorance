@@ -32,7 +32,7 @@ export const compileFishPreference = (def: DeepDigFeatureDef, pref: FishPreferen
 };
 
 export function compileEvidencePreference(def:DeepDigFeatureDef,pref:FishPreference):FishProgram {
-  if(pref.crossing!==undefined)throw Error('区间穿越仅用于趋势指南针的核心算法');
+  if(pref.originCrossing!==undefined||pref.crossing!==undefined)throw Error('区间穿越仅用于趋势指南针的核心算法');
   const {statistic='结果',time,threshold,direction}=pref;
   return compileFishProgram(withFishDefinitionTime(def,statistic,time),
     {statistic,...triggerFields(pref.count),...captureLimit(threshold,direction),constraints:[]},'evidence');
