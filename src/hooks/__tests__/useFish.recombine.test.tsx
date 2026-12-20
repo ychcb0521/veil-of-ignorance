@@ -571,3 +571,15 @@ it.each([3,192])('间隔 %i 小时过期后，重看旧根不重派、不重启�
     expect(t.onNewFish).toHaveBeenCalledTimes(2);
   } finally {t.close();}
 });
+
+it('区间穿越 · 两分钟扫描同一根 5m 收盘只派发一次，持续在终点上方不再触发',async()=>{
+  const t=await rollingFixture(15,500);
+  try {
+    for(const offset of [0,2,4,6,8,10]){
+      await t.scan(offset,{feature:{...def,interval:'5m'},continuityGapHours:0,
+        algorithm:{...a,threshold:101,crossing:{version:'fish-crossing-v1',start:100,hours:1}}});
+      expect(t.onNewFish).toHaveBeenCalledOnce();
+    }
+    expect(t.onNewFish.mock.calls[0][0].timeMs).toBe(ten);
+  } finally {t.close();}
+});

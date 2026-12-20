@@ -1,5 +1,6 @@
 import { isStarEvidence, STAR_EVIDENCE_DEFS } from './starEvidence';
 import { isMinuteGate } from './razorLimits';
+import { crossingFields } from './crossing';
 import { triggerFields } from './triggerCount';
 import { boundRazor,validateRazors,type RazorBook } from './captureRazors';
 import { evidenceRequired, normalizeSniffRoles, sniffRoleCombination, type FishSniffRole } from './sniffRoles';
@@ -27,10 +28,11 @@ export interface FishScanSelection { exchanges: FishExchange[]; includeDuplicate
 export const compileFishPreference = (def: DeepDigFeatureDef, pref: FishPreference, fallback?:number, razors?:RazorBook, rolePlan?:string, trendEvidence?:TrendEvidenceSettings) => {
   if(isStarEvidence(def.id))throw Error('分钟量比和区间涨幅仅用于趋势证据+');
   const razor=boundRazor(razors,def.id,pref.statistic,rolePlan);
-  return compileFishProgram(withFishDefinitionTime(def, pref.statistic ?? '结果', pref.time), { statistic:pref.statistic ?? '结果', ...triggerFields(pref.count),...captureLimit(pref.threshold.trim()||String(fallback??''),pref.direction), constraints:[], ...(trendEvidence?{trendEvidence}:{}), ...(razor ? {razor} : {}) });
+  return compileFishProgram(withFishDefinitionTime(def, pref.statistic ?? '结果', pref.time), { statistic:pref.statistic ?? '结果', ...triggerFields(pref.count),...crossingFields(pref),...captureLimit(pref.threshold.trim()||String(fallback??''),pref.direction), constraints:[], ...(trendEvidence?{trendEvidence}:{}), ...(razor ? {razor} : {}) });
 };
 
 export function compileEvidencePreference(def:DeepDigFeatureDef,pref:FishPreference):FishProgram {
+  if(pref.crossing!==undefined)throw Error('区间穿越仅用于趋势指南针的核心算法');
   const {statistic='结果',time,threshold,direction}=pref;
   return compileFishProgram(withFishDefinitionTime(def,statistic,time),
     {statistic,...triggerFields(pref.count),...captureLimit(threshold,direction),constraints:[]},'evidence');

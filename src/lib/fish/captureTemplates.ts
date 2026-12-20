@@ -38,6 +38,7 @@ export interface FishCaptureTemplateSettings {
   /** 嗅探角色（sniff-roles-v1），见 sniffRoles.ts；没有＝整篮按 combination。 */
   roles?: FishSniffRole[];
   roleJoin?: 'and';
+  crossingFingerprint?:string;
   countFingerprint?:string;
   roleFingerprint?: string;
   selection: FishScanSelection;
@@ -50,10 +51,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.crossingFingerprint!==undefined || settings.cards?.some(c=>c?.pref?.crossing!==undefined)) return 20;
   if (hasWindowMdd(settings)) return 19;
   if (hasStarCapture(settings)) return 18;
   if(settings.cards?.some(card=>isDbl5CaptureLine(card?.featureId)) ||
@@ -86,6 +88,11 @@ export function readFishCaptureTemplates(owner: string): FishCaptureTemplate[] {
 
 const flowFingerprint = (flow:CaptureFlowSettings) => shortFishHash(stableEntryJson([FLOW_VERSION,flow]));
 
+function crossingFingerprint(cards: FishCard[]) {
+  const rows=cards.filter(c=>c.pref.crossing!==undefined).map(c=>
+    [c.id,c.featureId,c.pref.statistic,c.pref.direction,c.pref.threshold,c.pref.crossing,c.pref.time??null,c.pref.count??'1']);
+  return rows.length ? shortFishHash(stableEntryJson(rows)) : undefined;
+}
 const continuityFingerprint = (hours: number) => shortFishHash(stableEntryJson(['capture-continuity-gap-v1', hours]));
 
 const roleFingerprint = (s:FishCaptureTemplateSettings) => shortFishHash(stableEntryJson([
@@ -114,6 +121,7 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
         selection.exchanges.length !== 1 || selection.exchanges[0] !== 'binance' || selection.includeUsStocks)
       throw Error('B8 自带三路并集，请单独使用币安 5 分钟 SIGNAL > 0.5');
   }
+  if (crossingFingerprint(cards)!==settings.crossingFingerprint) throw Error('区间穿越参数与指纹不匹配');
   const counts=captureCounts(settings);
   if ((counts.length?shortFishHash(stableEntryJson(counts)):undefined)!==settings.countFingerprint)throw Error('捕捞触发次数与指纹不匹配');
   if (settings.continuityGapHours !== undefined || settings.continuityFingerprint !== undefined) {
@@ -177,6 +185,8 @@ export function freezeFishCaptureTemplate(settings: FishCaptureTemplateSettings,
     }
   }
   if (draft.roles && draft.roleFingerprint===undefined) draft.roleFingerprint=roleFingerprint(draft);
+  const crossing=crossingFingerprint(draft.cards);
+  if(crossing && draft.crossingFingerprint===undefined)draft.crossingFingerprint=crossing;
   const counts=captureCounts(draft);
   if(counts.length&&draft.countFingerprint===undefined)draft.countFingerprint=shortFishHash(stableEntryJson(counts));
   validateFishCaptureTemplate(draft);

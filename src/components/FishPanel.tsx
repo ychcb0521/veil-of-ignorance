@@ -264,7 +264,7 @@ export function FishPanel(p: FishPanelProps) {
   // 【用户要求】2026-10-19「保证内在统一」：渔与 K 线图、Deep dig 读同一份定义，没有「内置 / Deep dig」之分
   const def=firstFrozen?.definition??listedDef;
   useEffect(()=>{if(!firstFrozen&&def&&selected!==def.id){setSelected(def.id);setPref(cleanPreference(readFishPreference(def.id)));}},[def?.id,selected,firstFrozen]);
-  const update=(next:FishPreference)=>{if(!def)return;setPref(next);if(!firstFrozen)saveFishPreference(def.id,next);setError('');};
+  const update=(next:FishPreference)=>{if(!def)return;setPref(next);if(!firstFrozen&&!next.crossing)saveFishPreference(def.id,next);setError('');};
   const [autoSuggesting,setAutoSuggesting]=useState(false);
   const {exchanges,includeDuplicates,includeUsStocks=false}=p.selection,suggesting=suggestionProgress?.status==='running'&&!autoSuggesting,running=savingParameters||p.progress?.status==='running'||suggesting||!!p.reconstructionRunning;
   const savedRazors=savedAccountSettings?.razors;
@@ -287,6 +287,7 @@ export function FishPanel(p: FishPanelProps) {
     for(const [j,plan] of multiple.plans.entries()){
       const bases=(p.roundPlans??[]).filter(b=>sameFamily(b,plan));
       if(!bases.length||bases.some(b=>fishTightenable(b,plan)))continue;
+      if(plan.settings.crossing||bases.some(b=>b.settings.crossing))return '区间穿越设置已变更，请重新捕捞。';
       if(plan.settings.range||bases.some(b=>b.settings.range))return `算法 ${enabledCardNumbers[j]??j+1} 的新数值范围超出了上轮已扫范围，请重新捕捞以覆盖新增区间。`;
       const d=plan.settings.direction,edge=d==='>'?Math.min(...bases.map(b=>b.settings.threshold)):Math.max(...bases.map(b=>b.settings.threshold));
       return `算法 ${enabledCardNumbers[j]??j+1} 本轮按 ${d} ${edge} 扫过：阈值${d==='>'?'调大':'调小'}（${d==='>'?'≥':'≤'} ${edge}）可即时过滤，${d==='>'?'调小':'调大'}要重新捕捞。下面仍是上一轮的结果。`;
@@ -430,7 +431,7 @@ export function FishPanel(p: FishPanelProps) {
     } finally { clearTimeout(saveTimer); setSavingParameters(false); }
   };
 
-  const suggestionCompiled=useMemo(()=>{try{if(isDbl5CaptureLine(firstCard.featureId))return null;const definition=captureCardDefinition(firstCard,listedDef);if(!definition)return null;return compileFishPreference(definition,pref,pref.threshold.trim()?Number(pref.threshold):0);}catch{return null;}},[firstCard,listedDef,pref,savedRazors,roles]);
+  const suggestionCompiled=useMemo(()=>{try{if(pref.crossing||isDbl5CaptureLine(firstCard.featureId))return null;const definition=captureCardDefinition(firstCard,listedDef);if(!definition)return null;return compileFishPreference(definition,pref,pref.threshold.trim()?Number(pref.threshold):0);}catch{return null;}},[firstCard,listedDef,pref,savedRazors,roles]);
   const library=p.librarySignals??[],suggestionKey=suggestionCompiled?fishSuggestionKey(suggestionCompiled,library):'';
   useEffect(()=>{const cached=readFishSuggestion(suggestionKey);setSuggestion(previous=>previous?.key===suggestionKey?previous:cached?{...cached,cacheHit:true}:previous?.featureId===def?.id?previous:def?latestFishSuggestion(def.id):null);},[suggestionKey,def?.id,owner]);
   const plan=compiled.plan??suggestionCompiled;
@@ -443,7 +444,7 @@ export function FishPanel(p: FishPanelProps) {
   /** 这次打开算出但没进缓存的结果（有临时失败时不缓存），也照样显示。 */
   const memResults=useRef(new Map<string,FishSuggestion>());
   const extraSuggest=useMemo(()=>extraCards.map(c=>{
-    try{const d=captureCardDefinition(c,defs.find(d=>d.id===c.featureId));if(!d||!c.enabled||isDbl5CaptureLine(c.featureId))return null;const plan=compileFishPreference(d,c.pref,0);if(plan.unavailable)return null;const key=fishSuggestionKey(plan,library);return {id:c.id,plan,key,cached:readFishSuggestion(key)??memResults.current.get(key)??null,queued:!RECORDED_RANGES[c.featureId]&&!autoTried.current.has(key)};}catch{return null;}
+    try{const d=captureCardDefinition(c,defs.find(d=>d.id===c.featureId));if(!d||!c.enabled||c.pref.crossing||isDbl5CaptureLine(c.featureId))return null;const plan=compileFishPreference(d,c.pref,0);if(plan.unavailable)return null;const key=fishSuggestionKey(plan,library);return {id:c.id,plan,key,cached:readFishSuggestion(key)??memResults.current.get(key)??null,queued:!RECORDED_RANGES[c.featureId]&&!autoTried.current.has(key)};}catch{return null;}
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }),[extraCards,defs,library,suggestionVersion]);
   const calculateSuggestion=async(mode:'auto'|'manual'='manual',target:{id:string;plan:FishProgram}|null=null)=>{
@@ -463,11 +464,11 @@ export function FishPanel(p: FishPanelProps) {
       // 阈值为空、或仍是上次自动填的建议值时填入；手动改过的不覆盖
       if(target){
         if(mode==='auto'&&savedAccountSettings){setSuggestionProgress(null);return;}
-        setExtraCards(cs=>cs.map(c=>{if(c.id!==target.id)return c;const t=suggestedFishThreshold(result,c.pref.direction);if(t===null||!mayFillFishThreshold(c.pref.threshold,c.pref.lastSuggestion))return c;return {...c,pref:{...c.pref,threshold:String(t),lastSuggestion:String(t)}};}));
+        setExtraCards(cs=>cs.map(c=>{if(c.id!==target.id||c.pref.crossing)return c;const t=suggestedFishThreshold(result,c.pref.direction);if(t===null||!mayFillFishThreshold(c.pref.threshold,c.pref.lastSuggestion))return c;return {...c,pref:{...c.pref,threshold:String(t),lastSuggestion:String(t)}};}));
         setSuggestionProgress(null);return;
       }
       const current=prefRef.current,threshold=suggestedFishThreshold(result,current.direction);
-      if((mode==='manual'||!savedAccountSettings)&&threshold!==null&&mayFillFishThreshold(current.threshold,current.lastSuggestion)){const value=String(threshold);update({...current,threshold:value,lastSuggestion:value});p.onInputsChange({...inputsRef.current,threshold:value});}
+      if(!current.crossing&&(mode==='manual'||!savedAccountSettings)&&threshold!==null&&mayFillFishThreshold(current.threshold,current.lastSuggestion)){const value=String(threshold);update({...current,threshold:value,lastSuggestion:value});p.onInputsChange({...inputsRef.current,threshold:value});}
       setSuggestion(result);setSuggestionProgress(value=>value?{...value,status:'complete'}:null);
     }catch(e){if(suggestionController.current===mine){setSuggestionProgress(value=>value?{...value,status:mine.signal.aborted?'cancelled':'aborted'}:null);if(!mine.signal.aborted&&mode==='manual')setError(e instanceof Error?e.message:String(e));}}
     finally{if(suggestionController.current===mine)suggestionController.current=null;if(suggestionRun.current?.done===done){suggestionRun.current=null;setAutoSuggesting(false);}}})();
@@ -543,7 +544,7 @@ export function FishPanel(p: FishPanelProps) {
     if(saveError.includes('趋势证据'))setSaveError('');
     const to=list[0].id;
     if(sniffRoleOf(firstCard,roles)===id)setFirstRole(to);setExtraCards(cs=>cs.map(c=>sniffRoleOf(c,roles)===id?{...c,role:to}:c));setRoles(list);};
-  const ruleText = (scanning||staleRound)&&x?.rule?x.rule:extraCards.length===0?(firstEnabled?fishRuleText(def,pref.direction,pref.threshold,0,pref.statistic):''):joinRuleTexts(multiple.plans.map(p=>fishRuleText(p.def,p.settings.direction,p.settings.threshold,p.texts.length,p.settings.statistic,p.settings.range)),combination);
+  const ruleText = (scanning||staleRound)&&x?.rule?x.rule:extraCards.length===0?(firstEnabled?fishRuleText(def,pref.direction,pref.threshold,0,pref.statistic,undefined,pref.crossing):''):joinRuleTexts(multiple.plans.map(p=>fishRuleText(p.def,p.settings.direction,p.settings.threshold,p.texts.length,p.settings.statistic,p.settings.range,p.settings.crossing)),combination);
   const captureTemplate = () => {
     const draft = parameterDraft();
     return freezeFishCaptureTemplate({
@@ -764,7 +765,7 @@ export function FishPanel(p: FishPanelProps) {
         {suggestion&&<span className="text-[10px] text-muted-foreground" data-testid="fish-suggestion" title={fishSuggestionTitle(suggestion)}>{suggestion.samples.p25===null?'信号库暂无有效建议':`信号库建议 ${Number(suggestion.samples.p25.toPrecision(6))} ~ ${Number(suggestion.samples.p75!.toPrecision(6))}`}（{suggestion.samples.n} / {suggestionStale?suggestion.samples.attempted:library.length} 条）{suggestionStale?(autoSuggesting?' · 更新中':' · 已过期'):''}</span>}
         {!suggestion&&suggestionProgress?.status==='running'&&suggestionRun.current?.target==='first'&&suggestionProgress&&<span className="text-[10px] text-muted-foreground/70" data-testid="fish-suggestion-auto">信号库建议计算中 {suggestionProgress.done} / {suggestionProgress.total||library.length}</span>}
         </>}
-        onChange={next=>{setFirstEnabled(next.enabled);if(next.frozen===firstFrozen&&next.featureId===selected&&next.pref.direction!==pref.direction&&!fishRangeFields(next.pref.threshold)&&!fishRangeFields(pref.threshold)){changeDirection(next.pref.direction);return;}setSelected(next.featureId);setFirstFrozen(next.frozen);setPref(cleanPreference(next.pref));if(!next.frozen)saveFishPreference(next.featureId,cleanPreference(next.pref));setError('');p.onInputsChange({...p.inputs,threshold:next.pref.threshold});}}
+        onChange={next=>{setFirstEnabled(next.enabled);if(!next.pref.crossing&&!pref.crossing&&next.frozen===firstFrozen&&next.featureId===selected&&next.pref.direction!==pref.direction&&!fishRangeFields(next.pref.threshold)&&!fishRangeFields(pref.threshold)){changeDirection(next.pref.direction);return;}setSelected(next.featureId);setFirstFrozen(next.frozen);setPref(cleanPreference(next.pref));if(!next.frozen&&!next.pref.crossing)saveFishPreference(next.featureId,cleanPreference(next.pref));setError('');p.onInputsChange({...p.inputs,threshold:next.pref.threshold});}}
         onDelete={()=>replaceCards(extraCards)}/>,
         ...extraCards.map((card,i)=><FishAlgorithmCard key={card.id} order={orderControls(card)} binding={<FishCardRoleSelect card={card} roles={roles} locked={running} onMove={role=>setExtraCards(cs=>cs.map(c=>c.id===card.id?{...c,role}:c))}/>} card={card} defs={defs} index={i+2} locked={running} onRecalculate={()=>{const target=extraSuggest[i];if(target)void calculateSuggestion('manual',{id:target.id,plan:target.plan});}} recalculateDisabled={running||!p.onSuggest||!extraSuggest[i]} recalculating={suggestionProgress?.status==='running'&&suggestionRun.current?.target===card.id} suggestion={extraSuggest[i]?.cached??null} queued={!!extraSuggest[i]?.queued} librarySize={library.length} computing={suggestionProgress?.status==='running'&&suggestionRun.current?.target===card.id&&suggestionProgress?`${suggestionProgress.done} / ${suggestionProgress.total||library.length}`:''} onChange={next=>setExtraCards(cs=>cs.map(c=>c.id===next.id?next:c))} onDelete={()=>setExtraCards(cs=>cs.filter(c=>c.id!==card.id))}/>)];
         return roles.map((role,k)=>{const idx=currentCards.flatMap((c,i)=>sniffRoleOf(c,roles)===role.id?[i]:[]);

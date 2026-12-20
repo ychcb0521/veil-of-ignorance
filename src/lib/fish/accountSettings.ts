@@ -19,6 +19,7 @@ export const FISH_ACCOUNT_SETTINGS_KEY = 'fish-account-settings.v1';
 // and editing their existing profile without changing the active A45 settings.
 export const FISH_ACCOUNT_X3_KEY = 'fish-account-settings.v3';
 export const FISH_ACCOUNT_FULL_KEY = 'fish-account-settings.v4';
+export const FISH_ACCOUNT_CROSSING_KEY = 'fish-account-settings.v14';
 export const FISH_ACCOUNT_WINDOW_MDD_KEY = 'fish-account-settings.v13';
 export const FISH_ACCOUNT_STAR_KEY = 'fish-account-settings.v12';
 export const FISH_ACCOUNT_COUNT_KEY = 'fish-account-settings.v11';
@@ -30,7 +31,7 @@ export const FISH_ACCOUNT_B8_KEY = 'fish-account-settings.v6';
 export const FISH_ACCOUNT_LEVEL_KEY = 'fish-account-settings.v5';
 // Highest priority first. Use the same generations for reads, subscriptions and cloud sync.
 export const protectedCaptureProfileKeys: readonly string[] = [
-  FISH_ACCOUNT_WINDOW_MDD_KEY, FISH_ACCOUNT_STAR_KEY, FISH_ACCOUNT_COUNT_KEY, FISH_ACCOUNT_EVIDENCE_KEY,
+  FISH_ACCOUNT_CROSSING_KEY, FISH_ACCOUNT_WINDOW_MDD_KEY, FISH_ACCOUNT_STAR_KEY, FISH_ACCOUNT_COUNT_KEY, FISH_ACCOUNT_EVIDENCE_KEY,
 ];
 export const versionedCaptureProfileKeys: readonly string[] = [
   ...protectedCaptureProfileKeys, FISH_ACCOUNT_CONTINUITY_KEY, FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY,
@@ -86,7 +87,7 @@ export function hasWindowMdd(settings: Pick<FishAccountSettings, 'razors'>): boo
 }
 
 const strictRoleKey = (key: string) => key.endsWith(FISH_ACCOUNT_EVIDENCE_KEY) ||
-  key.endsWith(FISH_ACCOUNT_STAR_KEY) || key.endsWith(FISH_ACCOUNT_WINDOW_MDD_KEY);
+  key.endsWith(FISH_ACCOUNT_STAR_KEY) || key.endsWith(FISH_ACCOUNT_WINDOW_MDD_KEY) || key.endsWith(FISH_ACCOUNT_CROSSING_KEY);
 
 /** 证据按角色绑定。损坏的关联不能降级成无证据的旧版捕捞。 */
 export function validateCaptureEvidence(profile: Pick<FishAccountSettings, 'cards'|'roles'|'roleJoin'>, evidenceProfile = false) {
@@ -123,10 +124,12 @@ export function captureCounts(profile:Pick<FishAccountSettings,'cards'|'roles'|'
 }
 export function captureProfileKey(prefix: string, profile: FishAccountSettings, key = FISH_ACCOUNT_SETTINGS_KEY) {
   const current = currentCaptureKey(prefix, key);
+  const crossing=current===FISH_ACCOUNT_CROSSING_KEY || profile.cards.some(card=>card.pref.crossing!==undefined);
   const windowMdd = current === FISH_ACCOUNT_WINDOW_MDD_KEY || hasWindowMdd(profile);
   const star = current === FISH_ACCOUNT_STAR_KEY || hasStarCapture(profile);
-  validateCaptureEvidence(profile, windowMdd || star || strictRoleKey(current));
+  validateCaptureEvidence(profile, crossing || windowMdd || star || strictRoleKey(current));
   const hasCounts = captureCounts(profile).length > 0;
+  if (crossing) return FISH_ACCOUNT_CROSSING_KEY;
   if (windowMdd) return FISH_ACCOUNT_WINDOW_MDD_KEY;
   if (star) return FISH_ACCOUNT_STAR_KEY;
   if (hasCounts || current===FISH_ACCOUNT_COUNT_KEY) return FISH_ACCOUNT_COUNT_KEY;

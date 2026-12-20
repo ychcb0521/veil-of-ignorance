@@ -1,5 +1,6 @@
 import { fishRolesText } from '@/lib/fish/sniffRoles';
 import { isTrendDBarReading } from '@/lib/fish/trendD';
+import { crossingText } from '@/lib/fish/crossing';
 import { captureLimitText, rangeLabel } from '@/lib/fish/thresholdRange';
 /**
  * 「捕捞过程」：点开一条鱼，看它凭什么被击中、这一轮其它币为什么没进来。
@@ -33,7 +34,7 @@ function Trace({ fish }: { fish: FishSnapshot }) {
   if (!tr || tr.values.length < 2) return null;
   const scale = fish.scale ?? 1, raw = fish.thresholdRaw ?? (fish.threshold / scale);
   const values = tr.values.map(v => v * scale), thr = raw * scale;
-  const bounds = fish.range ? [fish.range.min,fish.range.max].filter((n):n is number=>n!==undefined) : [thr];
+  const bounds = fish.crossing ? [fish.crossing.start,thr] : fish.range ? [fish.range.min,fish.range.max].filter((n):n is number=>n!==undefined) : [thr];
   const finite = [...values.filter(Number.isFinite), ...bounds];
   const lo = Math.min(...finite), hi = Math.max(...finite), span = hi - lo || 1;
   const W = 520, H = 72, x = (i: number) => (i / (values.length - 1)) * W, y = (v: number) => H - 4 - ((v - lo) / span) * (H - 8);
@@ -63,7 +64,7 @@ function HitEvidence({ fish, signalTime }: { fish: FishSnapshot; signalTime?: nu
   return <div className="space-y-1">
     <ol className="list-decimal space-y-0.5 pl-4">
       {isTrendDBarReading(fish) ? <li>逐根复查按这根 5 分钟线的收盘时间判定，上一根达标时也可再次入选。</li> : <>
-      <li>越线：{start != null ? <>前一根（{t(start - step)}）读数 <b>{num(fish.previousAverage * scale)}</b>，{fish.stateHold?'尚未同时满足当前门槛与持续时间条件':fish.range?'在区间外':`还${dir === '>' ? '不到' : '不低于'}门槛`}；{t(start)} 这一根读数 <b>{num(fish.startAverage * scale)}</b>，{fish.stateHold?'开始同时满足两项条件':<>{fish.range?'进入区间':'越过门槛'} {captureLimitText(dir,thr,fish.range)}</>}。</> : '—'}</li>
+      {fish.crossing ? <li>区间穿越 · {crossingText(dir,thr,fish.crossing)}，{start!=null?t(start):'—'} 完成，读数 <b>{num(fish.startAverage*scale)}</b>。</li> : <li>越线：{start != null ? <>前一根（{t(start - step)}）读数 <b>{num(fish.previousAverage * scale)}</b>，{fish.stateHold?'尚未同时满足当前门槛与持续时间条件':fish.range?'在区间外':`还${dir === '>' ? '不到' : '不低于'}门槛`}；{t(start)} 这一根读数 <b>{num(fish.startAverage * scale)}</b>，{fish.stateHold?'开始同时满足两项条件':<>{fish.range?'进入区间':'越过门槛'} {captureLimitText(dir,thr,fish.range)}</>}。</> : '—'}</li>}
       <li>保持：{bars != null ? <>此后连续 {bars} 根（约 {((bars * step) / 3600000).toFixed(1)} 小时）一直满足，这一轮里{dir === '>' ? '最低' : '最高'} {num((fish.runExtreme ?? NaN) * scale)}，没有回落到门槛另一侧。</> : '—'}</li>
       </>}
       <li>截止：{t(fish.cutoffMs)} 读数 <b>{num(fish.average * scale)}</b>{Number.isFinite(margin) && <>，比门槛{dir === '>' ? '高' : '低'} {num(margin)}</>}。</li>

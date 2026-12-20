@@ -51,7 +51,7 @@ export function compactMinedSignal(s: TradeSignal): TradeSignal {
   return { ...rest, fish: { ...fish, ...(fish.algorithms ? { algorithms: fish.algorithms.map(({ trace: _t, ...a }) => a) } : {}) } };
 }
 const runSignature = (s: Pick<FishMiningState, 'rules' | 'selection' | 'startMs' | 'stepMs'>) => JSON.stringify([
-  [...s.rules].map(r => [r.featureId, r.statistic, r.threshold,...(r.count?[["independent-trigger-v1",r.count]]:[]), ...(r.direction === '<' ? ['<'] : []), ...(r.enabled === false ? ['disabled'] : [])]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+  [...s.rules].map(r => [r.featureId, r.statistic, r.threshold,...(r.crossing?[r.crossing]:[]),...(r.count?[["independent-trigger-v1",r.count]]:[]), ...(r.direction === '<' ? ['<'] : []), ...(r.enabled === false ? ['disabled'] : [])]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
   s.selection ? [[...s.selection.exchanges].sort(), !!s.selection.includeDuplicates, !!s.selection.includeUsStocks] : null, s.startMs, s.stepMs,
 ]);
 function withRun(library: FishMiningLibrary, state: FishMiningState, at: number, combination: 'and'|'or'|'all' = 'and'): { library: FishMiningLibrary; run: FishMiningRun } {

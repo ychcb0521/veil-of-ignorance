@@ -1,3 +1,6 @@
+import {copyCaptureToMining,initialMiningSettings,readMiningSettings,saveMiningSettings} from '@/lib/fish/miningSettings';
+import {newMiningState} from '@/lib/fish/miningState';
+import {miningCards} from '@/lib/fish/mining';
 import { openCaptureDialog, closeCaptureDialog, startCapture } from './captureDialog';
 import { makeRazors, razorRoute } from '@/lib/fish/captureRazors';
 import { initialFishProgress } from '@/lib/fishScanner';
@@ -34,6 +37,25 @@ async function editCaptureExclusion() {
   fireEvent.change(screen.getByLabelText('算法否决 1 阈值'), {target:{value:'30'}});
   fireEvent.click(screen.getByRole('button', {name:'趋势指南针'}));
 }
+it('区间穿越保存重开、启动与复制到批量捕捞保持一致',async()=>{
+  const view=render(panel());
+  fireEvent.change(screen.getByLabelText('捕捞方向'),{target:{value:'cross-up'}});
+  fireEvent.change(screen.getByLabelText('捕捞终点'),{target:{value:'10'}});
+  const crossing={version:'fish-crossing-v1',start:'0',hours:'1'};
+  fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+  await waitFor(()=>expect(readFishAccountSettings()?.cards[0].pref.crossing).toEqual(crossing));
+  view.unmount();
+  render(panel());
+  expect(screen.getByLabelText('捕捞方向')).toHaveValue('cross-up');
+  expect(screen.getByLabelText('捕捞终点')).toHaveValue(10);
+  const selection=readFishAccountSettings()!.selection;
+  saveMiningSettings(copyCaptureToMining(initialMiningSettings(newMiningState(),selection),selection));
+  expect(miningCards(readMiningSettings()!.rules)[0].pref.crossing).toEqual(crossing);
+  startCapture();
+  await waitFor(()=>expect(start).toHaveBeenCalled());
+  expect(start.mock.calls[0][0].algorithms[0].algorithm.crossing).toEqual({...crossing,start:0,hours:1});
+});
+
 const expectedExclusion = {enabled:true, indicator:{threshold:30,snapshot:{featureId:'adx-v1'}}};
 
 it('同币连续间隔默认 12，手动可改，保存后重载，空值不能覆盖存档或开跑',async()=>{
