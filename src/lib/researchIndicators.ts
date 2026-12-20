@@ -14,7 +14,7 @@ import {ati6hMarketVersion,requestAti6hTickSize} from '@/lib/ati6hMarketData';
 import {ati6hDependencyOf} from '@/lib/deepDig/features';
 import { SELLER_RETENTION_SPECS, retentionComponents } from '@/lib/sellerRetention';
 import { accountFeatureDefs, chartFeaturePeriod, featureCoreName, namedChartFormula, hasSavedFeatureDefinition } from '@/lib/featureSource';
-import { featureTemplateId, featureUsesMbi, featureUsesMbi2, featureUsesMbiFamily, BUILTIN_FEATURES, BSS_COMPONENT_FEATURES, IMPULSE_1115_CLASSIFICATION_DEF, type DeepDigFeatureDef } from '@/lib/deepDig/features';
+import { featureTemplateId, featureUsesMbi, featureUsesMbi2, featureUsesMbiFamily, BUILTIN_FEATURES, ADX_SIX_DEF, BSS_COMPONENT_FEATURES, IMPULSE_1115_CLASSIFICATION_DEF, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { CTBA_DEFAULTS, CTBA_ABSOLUTE_BOUND } from '@/lib/ctba';
 /** Deep dig chart features: raw value and the two named averages share one formula. */
 import { BACKGROUND_INDICATORS, backgroundChartSeries, isBackgroundIndicator } from './fish/backgroundIndicators';
@@ -64,6 +64,9 @@ export const IMPULSE_1115_CLASSIFICATION_CHART: ResearchIndicator = {
   rawOnly:true,priceOverlay:true,components:[...IMPULSE_1115_CLASSIFICATION_FIELDS.filter(n=>n!=='DBL5C'),...IMPULSE_1115_CLASSIFICATION_RENDER_FIELDS],
 };
 export const RESEARCH_INDICATORS = [
+  { id: 'ADX_SIX', featureId: ADX_SIX_DEF.id, core: ADX_SIX_DEF.chartCore,
+    short: ADX_SIX_DEF.short, name: ADX_SIX_DEF.name, rawOnly: true,
+    period: 14, parameter: '方向周期', neutral: 0, min: -100, max: 100, seller: false },
   ...BSS_COMPONENT_FEATURES.map(def => ({
     id: def.chartCore.toUpperCase(), featureId: def.id, core: def.chartCore, short: def.short, name: def.name,
     period: 1, parameter: '近期窗口', neutral: 0, avgNeutral: 0, min: -1, max: 1, avgRange: [-1, 1] as const, seller: false,
@@ -131,7 +134,7 @@ export function researchIndicatorForFeature(def: DeepDigFeatureDef): ResearchInd
   const dbl5=dbl5ProfileForFeature(featureTemplateId(def));
   const standardOldName=dbl5?.timeframe==='5m'&&def.id===DBL5_ID&&def.short==='DBL-5';
   const useTemplateTitle = !def.focusVersion && !def.btcFreeSourceId;
-  return { ...(dbl5?{rawOnly:true,priceOverlay:(def.DBL5_dimension??'price')==='price'}:{}), ...(featureTemplateId(def)===SBS5M_ID?{rawOnly:true,priceOverlay:(def.SBS5M_dimension??'price')==='price'}:{}), ...((dbl5||['ati6h','prs6h',SBS5M_ID].includes(featureTemplateId(def)??''))?{marketEvidence:true}:{}), id: direct?.id ?? accountIndicatorId(def.id), featureId: def.id, core, short: standardOldName?DBL5_PROFILES['5m'].label:useTemplateTitle && def.short === builtin?.short ? template?.short ?? def.short : def.short, name: standardOldName?DBL5_PROFILES['5m'].label+' 防守线':useTemplateTitle && def.name === builtin?.name ? template?.name ?? def.name : def.name,
+  return { ...(template?.id === 'ADX_SIX' ? {rawOnly:true} : {}), ...(dbl5?{rawOnly:true,priceOverlay:(def.DBL5_dimension??'price')==='price'}:{}), ...(featureTemplateId(def)===SBS5M_ID?{rawOnly:true,priceOverlay:(def.SBS5M_dimension??'price')==='price'}:{}), ...((dbl5||['ati6h','prs6h',SBS5M_ID].includes(featureTemplateId(def)??''))?{marketEvidence:true}:{}), id: direct?.id ?? accountIndicatorId(def.id), featureId: def.id, core, short: standardOldName?DBL5_PROFILES['5m'].label:useTemplateTitle && def.short === builtin?.short ? template?.short ?? def.short : def.short, name: standardOldName?DBL5_PROFILES['5m'].label+' 防守线':useTemplateTitle && def.name === builtin?.name ? template?.name ?? def.name : def.name,
     period: chartFeaturePeriod(def, template?.period ?? 6), parameter: template?.parameter ?? '半衰期', neutral: template?.neutral ?? 0,
     min: template?.min ?? 0, max: template?.max ?? 0, seller: template?.seller ?? false,
     ...('avgNeutral' in (template ?? {}) ? { avgNeutral: (template as ResearchIndicator).avgNeutral } : {}),
@@ -383,7 +386,7 @@ function calculateChartSeries(data: KLineData[], item: ResearchIndicator, period
   if(item.marketEvidence&&options.fetchReference!==false&&typeof data[0]?.researchSymbol==='string')requestAti6hTickSize(data[0].researchSymbol);
   const empty = () => ({ core: data.map(() => null as number | null), avg: data.map(() => null as number | null), avg2: data.map(() => null as number | null) });
   const def = accountFeatureDef(item.featureId);
-  if (!def) return empty();
+  if (!def || (item.id === 'ADX_SIX' && chartInterval(data) !== 300_000)) return empty();
   if(def.retentionSourceId)item={...item,components:retentionComponents(def.retentionPrefix)};
   const hourlyCda = usesHourlyCda(def);
   const defaultAverage = researchAverageHours(item);

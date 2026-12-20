@@ -1632,7 +1632,7 @@ export function registerCustomIndicators() {
             return {name:label,calcParamsText:ctbaChartParameterText(item.featureId,indicator.calcParams[0])+` · 参数版本 ${researchDefinitionVersion(item).toString(16)}`,icons:defaultStyles.tooltip.icons,
               values:[{title:label+': ',value:{text:format(row?.value,2),color:vColor(row?.value)}},...['T','M','F'].map(name=>({title:name+': ',value:{text:format(row?.[name],5),color:vColor(row?.[name])}}))]};
           }
-          return {name:label+(chartFeatureDef(item.featureId)?.unit?`(${chartFeatureDef(item.featureId)!.unit})`:''),calcParamsText:'('+indicator.calcParams[0]+(['MBI_BEAR','CTBA_BEAR'].includes(item.id)?'根':'h')+')',icons:defaultStyles.tooltip.icons,values:undefined as never};
+          return {name:label+(chartFeatureDef(item.featureId)?.unit?`(${chartFeatureDef(item.featureId)!.unit})`:''),calcParamsText:'('+indicator.calcParams[0]+(['MBI_BEAR','CTBA_BEAR','ADX_SIX'].includes(item.id)?'根':'h')+')',icons:defaultStyles.tooltip.icons,values:undefined as never};
         },
         figures: [{ key: 'value', title: `${label}: `, type: 'line', styles: data => {
           const value = (data.next?.indicatorData as { value?: number } | undefined)?.value ?? (data.current.indicatorData as { value?: number } | undefined)?.value;

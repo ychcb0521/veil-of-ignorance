@@ -114,6 +114,7 @@ export function hasSavedFeatureDefinition(id: string): boolean {
 }
 /** A scalar in the saved formula is authoritative until the chart is manually overridden. */
 export function chartFeaturePeriod(def: DeepDigFeatureDef, fallback = 6): number {
+  if (featureTemplateId(def) === 'directional-adx-six-24h-v1') return 14;
   if(dbl5ProfileForFeature(featureTemplateId(def)))return def.DBL5_config?.n??3;
 
   if(featureTemplateId(def)==='sbs_5m')return def.SBS5M_config?.active_box_max_age??6;

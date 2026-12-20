@@ -12,7 +12,7 @@ const registered = vi.hoisted(() => new Map<string, any>());
 vi.mock('klinecharts', () => ({ registerIndicator: (template: any) => registered.set(template.name, template) }));
 registerCustomIndicators();
 beforeEach(() => localStorage.clear());
-const ids = ['DSP_VA', 'BSS', 'CBA', 'DSP_Z', 'CBI2', 'MBI', 'CTBA', 'BSS_MZ', 'BSS_VD', 'BSS_A', 'DBL5', 'DBL5_1H', 'DBL5_GUARD_PLUS', 'DBL5_DISTANCE', 'DBL5_WIDTH', 'DBL5_AGE', 'DBL5_1H_DISTANCE', 'DBL5_1H_WIDTH', 'DBL5_1H_AGE', 'SBS5M', 'SBS5M_QUALITY', 'SBS5M_DISTANCE', 'SBS5M_STEP', 'PRS6H', 'ATI6H', 'STATE', 'STATE2', 'CDI2', 'SELLER_CONTROL', 'DSS', 'CDA', 'CDA_1H', 'MBI_BEAR', 'CTBA_BEAR', 'MBI2', 'CTBA_12H', 'MBI2_BEAR', 'CTBA_12H_BEAR', ...SELLER_RETENTION_SPECS.map(s=>s.chartId)];
+const ids = ['DSP_VA', 'BSS', 'CBA', 'DSP_Z', 'CBI2', 'MBI', 'CTBA', 'ADX_SIX', 'BSS_MZ', 'BSS_VD', 'BSS_A', 'DBL5', 'DBL5_1H', 'DBL5_GUARD_PLUS', 'DBL5_DISTANCE', 'DBL5_WIDTH', 'DBL5_AGE', 'DBL5_1H_DISTANCE', 'DBL5_1H_WIDTH', 'DBL5_1H_AGE', 'SBS5M', 'SBS5M_QUALITY', 'SBS5M_DISTANCE', 'SBS5M_STEP', 'PRS6H', 'ATI6H', 'STATE', 'STATE2', 'CDI2', 'SELLER_CONTROL', 'DSS', 'CDA', 'CDA_1H', 'MBI_BEAR', 'CTBA_BEAR', 'MBI2', 'CTBA_12H', 'MBI2_BEAR', 'CTBA_12H_BEAR', ...SELLER_RETENTION_SPECS.map(s=>s.chartId)];
 const name = (id: string) => INDICATOR_CATALOG.find(item => item.id === id)?.nameZh??accountResearchIndicators().find(item=>item.id===id)!.short;
 
 describe('自制区的十个特征值', () => {
@@ -196,6 +196,13 @@ describe('自制区的十个特征值', () => {
       expect(pane.minValue).toBe(0);
     });
   });
+  it('adds the six-block 5m direction curve as a single pane', () => {
+    const change = vi.fn();
+    render(<IndicatorMenu open indicators={[]} onClose={()=>{}} onIndicatorsChange={change}/>);
+    fireEvent.click(within(screen.getByRole('region', {name:'趋势强度'})).getByText('带方向的 ADX · 24小时六段等权'));
+    expect(change.mock.lastCall![0][0]).toMatchObject({type:'ADX_SIX',period:14,enabled:true});
+    expect(visibleIndicatorCompanions(change.mock.lastCall![0][0])).toEqual([]);
+  });
   it('adds the single-line ADX from the trend strength group', () => {
     const change = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={()=>{}} onIndicatorsChange={change}/>);
@@ -344,7 +351,7 @@ describe('自制区的十个特征值', () => {
     const changed = vi.fn();
     function Menu() { const [items,setItems] = useState<IndicatorConfig[]>(initial); return <IndicatorMenu open indicators={items} onClose={() => {}} onIndicatorsChange={next => {setItems(next);changed(next)}}/>; }
     render(<Menu />); fireEvent.click(screen.getByRole('button',{name:'自制区'}));
-    for(const id of ids.filter(id=>!id.startsWith('SBS5M')&&!id.startsWith('DBL5'))){
+    for(const id of ids.filter(id=>id!=='ADX_SIX'&&!id.startsWith('SBS5M')&&!id.startsWith('DBL5'))){
       const ind=initial.find(i=>i.type===id)!;
       expect(visibleIndicatorCompanions(ind).some(c=>c.kcName.includes('_AVG_CUSTOM'))).toBe(false);
       expect(visibleIndicatorCompanions(ind).some(c=>c.kcName.includes('_AVG2_CUSTOM'))).toBe(true);

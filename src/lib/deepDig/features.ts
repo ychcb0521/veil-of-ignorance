@@ -1160,7 +1160,21 @@ export const ATR_PRICE_PCT_DEF: DeepDigFeatureDef = {
   positive: DEFAULT_POSITIVE, control: DEFAULT_CONTROL, builtin: true,
 };
 
-export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF];
+export const ADX_SIX_DEF = {
+  ...ADX_DEF, id: 'directional-adx-six-24h-v1', name: '带方向的 ADX · 24小时六段等权', short: '带方向的 ADX · 24小时六段等权',
+  chartCore: 'ADX_SIX',
+  definition: '5 分钟图，14 根带方向的 ADX。最近 24 小时从远到近分为 12 小时、6 小时、3 小时、90 分钟、45 分钟、45 分钟，各段均值占 1/6。正值向上，负值向下。',
+  formula: `_direction = signed_adx(H, L, C, 14, 0)
+_far12 = ago(avg(_direction, 12), 12)
+_far6 = ago(avg(_direction, 6), 6)
+_far3 = ago(avg(_direction, 3), 3)
+_far90m = ago(avg(_direction, 1.5), 1.5)
+_far45m = ago(avg(_direction, 0.75), 0.75)
+_near45m = avg(_direction, 0.75)
+ADX_SIX = 0 * full(_direction, 288) + (_far12 + _far6 + _far3 + _far90m + _far45m + _near45m) / 6`,
+} satisfies DeepDigFeatureDef;
+
+export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF];
 
 /** 新增特征值的模板。 */
 export function newFeatureTemplate(now: number): DeepDigFeatureDef {

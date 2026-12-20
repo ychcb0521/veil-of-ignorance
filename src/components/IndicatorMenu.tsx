@@ -28,7 +28,7 @@ import { CBI2_DEFINITION, CBI2_STEPS } from '@/lib/cbi2';
 import { MBI_N, MBI_TOOLTIP } from '@/lib/mbi';
 import { RESEARCH_INDICATORS, CUSTOM_RESEARCH_INDICATORS, researchDefaultPeriod } from '@/lib/researchIndicators';
 import { AVG_HIGHLIGHT_SPECS } from '@/lib/avgHighlight';
-import { SELLER_CONTROL_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
+import { SELLER_CONTROL_DEF, ADX_SIX_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
 import { BUILD_STAMP } from '@/lib/buildStamp';
 import {CLEAN_ACCELERATION_1116_COLOR,CLEAN_ACCELERATION_1116_DESCRIPTION,CLEAN_ACCELERATION_1116_ID,CLEAN_ACCELERATION_1116_NAME} from '@/lib/cleanAcceleration1116Chart';
 import { IMPULSE_5M_DISPLAY_NAME, IMPULSE_5M_ID, IMPULSE_5M_VERSION } from '@/lib/impulse5mChart';
@@ -239,9 +239,9 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
   { id:'CTBA',nameZh:'CTBA｜趋势买方优势',nameEn:'Covel Trend-Based Buyer Advantage',isOverlay:false,defaultPeriod:CTBA_DEFAULTS.N,color:'#0ECB81',category:'custom',periodUnit:'根',periodHint:'固定5m；N、f、s、m、λ、ε、α、β、γ 在 Deep Dig 公式开头集中配置',description:CTBA_DESCRIPTION },
   ...RESEARCH_INDICATORS.map(item => ({
     id: item.id, nameZh: item.name, nameEn: 'rawOnly' in item&&item.rawOnly===true?`${item.short} · ${item.name}`:`${item.short} · avg_${item.core} · avg_${item.core}_2`,
-    ...((item.id.startsWith('DBL5_1H') || item.id === CDA_HOURLY_CHART_ID)?{fixedInterval:'1h' as const}:{}),fixedPeriod:(item.id.startsWith('SBS5M')||item.id.startsWith('DBL5')),rawOnly:'rawOnly' in item&&item.rawOnly===true,avgDefault:item.id === CDA_HOURLY_CHART_ID ? CDA_HOURLY_AVERAGE_HOURS : 'rawOnly' in item&&item.rawOnly?undefined:supportsAverageWindow(item)?24:undefined,avgHint:supportsAverageWindow(item)?'普通 avg 与分段加权 avg₂ 的总窗口 N；均值仅用于盘面展示。':undefined, isOverlay:'priceOverlay' in item&&item.priceOverlay===true, defaultPeriod: item.period, color: item.seller ? '#F6465D' : '#0ECB81', category: 'custom' as const,
-    periodHint: item.id === CDA_HOURLY_CHART_ID ? '半衰期（小时），在 1 小时图使用原生 1 小时 K 线计算。' : 'marketEvidence' in item?'证据半衰期（小时）；原值、avg、avg₂独立副图，均值仅用于盘面展示。':`${item.parameter}（单位见参数框）。原值、均值和分段加权均值均读 Deep dig 当前公式。`, periodUnit: 'parameterUnit' in item ? item.parameterUnit : ['MBI_BEAR', 'CTBA_BEAR', 'CTBA_12H', 'CTBA_12H_BEAR'].includes(item.id) ? '根' : 'h',
-    description:(item.id.startsWith('SBS5M')||item.id.startsWith('DBL5'))?item.id.startsWith('DBL5')?`仅${item.id.startsWith('DBL5_1H')?'1h':'5m'}已收盘；确认后冻结上下轨，破坏、到期或缺口时断线。参数在Deep Dig定义中设置。`:'仅5m已收盘；参数在 Deep Dig 定义中设置。主值为价格；证据分、距离与台阶幅度独立显示。':item.id === 'SELLER_CONTROL' ? SELLER_CONTROL_DEF.definition : '原值、均值、近端加权均值，各一个副图。',
+    ...((item.id.startsWith('DBL5_1H') || item.id === CDA_HOURLY_CHART_ID)?{fixedInterval:'1h' as const}:{}),fixedPeriod:(item.id === 'ADX_SIX' || item.id.startsWith('SBS5M')||item.id.startsWith('DBL5')),rawOnly:'rawOnly' in item&&item.rawOnly===true,avgDefault:item.id === CDA_HOURLY_CHART_ID ? CDA_HOURLY_AVERAGE_HOURS : 'rawOnly' in item&&item.rawOnly?undefined:supportsAverageWindow(item)?24:undefined,avgHint:supportsAverageWindow(item)?'普通 avg 与分段加权 avg₂ 的总窗口 N；均值仅用于盘面展示。':undefined, isOverlay:'priceOverlay' in item&&item.priceOverlay===true, defaultPeriod: item.period, color: item.seller ? '#F6465D' : '#0ECB81', category: 'custom' as const,
+    periodHint: item.id === 'ADX_SIX' ? ADX_SIX_DEF.definition : item.id === CDA_HOURLY_CHART_ID ? '半衰期（小时），在 1 小时图使用原生 1 小时 K 线计算。' : 'marketEvidence' in item?'证据半衰期（小时）；原值、avg、avg₂独立副图，均值仅用于盘面展示。':`${item.parameter}（单位见参数框）。原值、均值和分段加权均值均读 Deep dig 当前公式。`, periodUnit: item.id === 'ADX_SIX' ? '根' : 'parameterUnit' in item ? item.parameterUnit : ['MBI_BEAR', 'CTBA_BEAR', 'CTBA_12H', 'CTBA_12H_BEAR'].includes(item.id) ? '根' : 'h',
+    description:item.id === 'ADX_SIX' ? ADX_SIX_DEF.definition : (item.id.startsWith('SBS5M')||item.id.startsWith('DBL5'))?item.id.startsWith('DBL5')?`仅${item.id.startsWith('DBL5_1H')?'1h':'5m'}已收盘；确认后冻结上下轨，破坏、到期或缺口时断线。参数在Deep Dig定义中设置。`:'仅5m已收盘；参数在 Deep Dig 定义中设置。主值为价格；证据分、距离与台阶幅度独立显示。':item.id === 'SELLER_CONTROL' ? SELLER_CONTROL_DEF.definition : '原值、均值、近端加权均值，各一个副图。',
   })),
   { id: 'MFI',    nameZh: '资金流量指数',            nameEn: 'Money Flow Index (MFI)',       isOverlay: false, defaultPeriod: 14, color: '#22D3EE', category: 'volume' },
   { id: 'NV',     nameZh: '净成交量',                nameEn: 'Net Volume',                  isOverlay: false, defaultPeriod: 1,  color: '#2DD4BF', category: 'volume' },
@@ -635,7 +635,7 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
   const custom = item.category === 'custom';
   const [descriptionOpen, setDescriptionOpen] = useState(false);
 
-  const plainFiveMinute = [CLEAN_ACCELERATION_1116_ID, IMPULSE_5M_ID, IMPULSE_1115_CHART_ID, IMPULSE_1115_CLASSIFICATION_CHART_ID, GUARD_1115_CHART_ID, GUARD_PLUS_0_CHART_ID].includes(item.id);
+  const plainFiveMinute = ['ADX_SIX', CLEAN_ACCELERATION_1116_ID, IMPULSE_5M_ID, IMPULSE_1115_CHART_ID, IMPULSE_1115_CLASSIFICATION_CHART_ID, GUARD_1115_CHART_ID, GUARD_PLUS_0_CHART_ID].includes(item.id);
   return (
     <div
       ref={ref}

@@ -69,7 +69,7 @@ it.each(['BSS_MZ','BSS_VD','BSS_A'])('%s uses the selected lookback for both cha
 const dblIds=['DBL5','DBL5_DISTANCE','DBL5_WIDTH','DBL5_AGE'];
 const hourlyDblIds=['DBL5_1H','DBL5_1H_DISTANCE','DBL5_1H_WIDTH','DBL5_1H_AGE'];
 const sbsIds=['SBS5M','SBS5M_QUALITY','SBS5M_DISTANCE','SBS5M_STEP'];
-const rawOnly=new Set([...dblIds,...hourlyDblIds,'DBL5_GUARD_PLUS',...sbsIds]);
+const rawOnly=new Set(['ADX_SIX',...dblIds,...hourlyDblIds,'DBL5_GUARD_PLUS',...sbsIds]);
 const hourly=new Set([...hourlyDblIds,'CDA_1H']);
 const overlayKeys:Record<string,string[]>={
   DBL5:['value','DBL5_upper','_DBL5_guard'],
@@ -231,7 +231,7 @@ describe('Deep dig 公式、原值图层与均值副图', () => {
       ...group(['BSS_MZ','BSS_VD','BSS_A'],1),
       ...group([...dblIds,...hourlyDblIds,'DBL5_GUARD_PLUS'],3),
       ...group(sbsIds,6),
-      PRS6H:3.5, ATI6H:3.5,
+      ADX_SIX:14, PRS6H:3.5, ATI6H:3.5,
       STATE:18.5, STATE2:18.5, CDI2:18.5, SELLER_CONTROL:3.5, DSS:2.5, CDA:3.5, CDA_1H:3.5,
       MBI_BEAR:25, CTBA_BEAR:576, MBI2:25*5/60, CTBA_12H:144, MBI2_BEAR:25*5/60, CTBA_12H_BEAR:144,
       CDI2_RETAIN:18.5, SELLER_CONTROL_RETAIN:3.5, DSS_RETAIN:1, MBI_BEAR_RETAIN:25,
