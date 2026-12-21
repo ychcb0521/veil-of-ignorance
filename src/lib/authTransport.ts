@@ -1,5 +1,5 @@
 /** Bound auth connection + body reads. Other database/storage requests retain their existing behavior. */
-import {authGatewayUrl,instantCampaignGatewayUrl,INSTANT_CAMPAIGN_HEADER,INSTANT_SNAPSHOT_SYNC,productionAuthOrigin} from './authGateway';
+import {authGatewayUrl,settingsReadGatewayUrl,instantCampaignGatewayUrl,INSTANT_CAMPAIGN_HEADER,INSTANT_SNAPSHOT_SYNC,productionAuthOrigin} from './authGateway';
 import {authServiceFailure} from './authErrorText';
 import {fetchLibraryRead} from './libraryReadTransport';
 /** The installed SDK serializes a 5xx Response itself instead of reading its
@@ -50,6 +50,10 @@ export function createAuthFetch(fetcher:typeof fetch=(input,init)=>fetch(input,i
     const capturePreferenceRead = parsed.searchParams.getAll('key').some(filter => /^in\.\(("?)(?:fish-capture-blacklist|fish-capture-exclusions)\.v1\1\)$/.test(filter));
     const libraryRead=methodName==='GET' && (capturePreferenceRead || /idb:(?:fish-(?:quality|mining-library|mining-deletions|library-browse)|pre-entry-(?:monitor|table-clears))/.test(keys));
     const instantHeaders = parsed.pathname === '/rest/v1/user_sim_state' ? new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)) : undefined;
+    if (methodName === 'GET' && instantHeaders && !instantHeaders.has(INSTANT_CAMPAIGN_HEADER)) {
+      const settings = settingsReadGatewayUrl(parsed, siteOrigin);
+      if (settings) return fetchLibraryRead(fetcher, input, {...init, headers:instantHeaders}, settings, 'settings');
+    }
     if (instantHeaders && (libraryRead || instantHeaders.has(INSTANT_CAMPAIGN_HEADER))) {
       const headers = instantHeaders;
       const snapshot = headers.get(INSTANT_CAMPAIGN_HEADER) === INSTANT_SNAPSHOT_SYNC;

@@ -7,13 +7,14 @@ import { LiveExtrasSettings } from './LiveExtrasSettings';
 import { UsdtEntryTimeline } from './UsdtEntryTimeline';
 import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import type {QualityTemplateName} from '@/lib/fish/qualityTemplateNames';
+import { instantDraftStorage, type InstantDraftFields } from './instantMonitorLocalDraft';
 import { SettingsDraftOnly } from '@/contexts/SettingsDraftOnly';
 import { stableEntryJson } from '@/lib/fish/preEntryThreeStage';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, BriefcaseBusiness, ChevronRight, Clock3, Filter, Pause, Pickaxe, Play, Plug, Settings2, Shield, SlidersHorizontal, Zap } from 'lucide-react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
-import { instantMonitorTemplateIssue, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
+import { instantMonitorTemplateIssue, type InstantMonitorPlanChoice, type InstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { assessUsdtLiveCompatibility } from '@/lib/fish/usdtLiveCompatibility';
 import { activeQualityPlanTemplates, mergeQualityPlanTemplates, qualityTemplateKind } from '@/lib/fish/qualityPlanTemplates';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
@@ -34,32 +35,80 @@ import { Switch } from './ui/switch';
 import { USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
 import { usdtHandoffBlockedText } from '@/lib/fish/usdtHandoffNotice';
 
-function InstantHoldingPlanEditor({ plan, save, templateName, saving, draftOnly, error, saveTemplate, account, onDirtyChange }: {
+function InstantHoldingPlanEditor({ plan, applied, templateId, recovery, setRecovery, save, templateName, saving, draftOnly, error, saveTemplate, account, onDirtyChange }: {
+  applied?:InstantMonitorSettings; templateId:string; recovery:boolean; setRecovery:(value:boolean)=>void;
   saveTemplate: FishQualityState['saveHoldingTemplate']; account?:string; onDirtyChange:(dirty:boolean)=>void;
-  plan: QualityGroup; save: (plan?: QualityGroup) => Promise<void>; templateName?: QualityTemplateName;
+  plan: QualityGroup; save: (plan?: QualityGroup) => Promise<boolean>; templateName?: QualityTemplateName;
   saving: boolean; draftOnly: boolean; error: string;
 }) {
   const study = useMemo(() => ({ version: 1 as const, startedAt: 0, entryMode: 'signal' as const, observeHours: 0, tracking: false,
     groups: [], samples: [], results: [], sellPlans: [plan] }), [plan]);
   const [problem, setProblem] = useState('');
+  const [storage] = useState(() => account ? instantDraftStorage(account, applied, templateId, plan) : undefined);
+  const [local,setLocal] = useState(() => {
+    try { return {saved:storage?.read(),issue:''}; }
+    catch { return {saved:undefined,issue:'无法读取本机草稿，原方案未改动。'}; }
+  });
+  const [restored,setRestored] = useState<InstantDraftFields>();
+  const [notice,setNotice] = useState('');
+  const [usingLocal,setUsingLocal] = useState(false);
+  const saveLocal = (readFields:()=>InstantDraftFields, validate:()=>void) => {
+    if (!storage || saving) return;
+    setProblem('');
+    setNotice('');
+    if (local.saved && !usingLocal && !window.confirm('覆盖当前原方案已有的本机草稿？')) return;
+    try {
+      const saved=storage.write({...readFields(),recovery},local.saved);
+      setLocal({saved,issue:''});
+      setUsingLocal(true);
+    } catch {
+      setProblem('本机草稿保存失败。请检查浏览器存储或其他窗口的修改，当前编辑仍保留。');
+      return;
+    }
+    // 草稿允许未完成的输入。写入确认后再单独检查，提醒用户正式应用的缺项。
+    let hint='';
+    try { validate(); }
+    catch (cause) { hint = cause instanceof Error ? cause.message : '请核对监测条件。'; }
+    setNotice('本机草稿已保存，未应用。'+hint);
+  };
+  const apply = async (next?:QualityGroup) => {
+    if (draftOnly || saving || !await save(next)) return;
+    if (usingLocal && local.saved) {
+      try { storage?.remove(local.saved); } catch { /* 正式设置已保存，本机草稿仍按原方案隔离。 */ }
+    }
+  };
   const saveCopy = (plans: QualityGroup[]) => {
     if (draftOnly) return;
     if (plans.length !== 1 || plans[0].id !== plan.id) throw Error('监测模板已变更，请重新选择');
     const next = replaceQualitySellPlans(study, plans).sellPlans?.[0];
     if (!next) throw Error('未找到持仓监测工作副本');
-    void save(next);
+    void apply(next);
   };
-  return <fieldset disabled={saving} className="min-w-0">
-    <NewHoldingSettings plans={study.sellPlans} saveDraft={saveCopy} saveTemplate={saveTemplate} account={account} instant={{ templateName, onDirtyChange, renderActions: view =>
+  return <fieldset disabled={saving} className="min-w-0" onChangeCapture={()=>setNotice('')} onClickCapture={event=>{
+    if ((event.target as HTMLElement).closest('button')) setNotice('');
+  }}>
+    <NewHoldingSettings key={restored ? "restored" : "original"} plans={study.sellPlans} saveDraft={saveCopy} saveTemplate={saveTemplate} account={account} instant={{ templateName, onDirtyChange, restored, renderActions: (view,readFields) =>
       <>
         {(problem || view.error || error) && <p role="alert" className="w-full break-words text-destructive">{problem || view.error || error}</p>}
-        {view.dirty && <span className="order-first mr-auto text-xs text-muted-foreground">工作副本有未保存的修改</span>}
+        {local.issue && <p role="alert" className="w-full text-destructive">{local.issue}</p>}
+        {notice ? <span role="status" className="order-first mr-auto text-xs text-primary">{notice}</span>
+          : view.dirty && <span className="order-first mr-auto text-xs text-muted-foreground">工作副本有未保存的修改</span>}
+        {local.saved && !usingLocal && <button type="button" className="rounded-md border px-2 py-1.5" onClick={()=>{
+          if (!local.saved || (view.dirty && !window.confirm('恢复本机草稿将替换当前未保存的编辑，继续？'))) return;
+          setRestored(local.saved.fields);
+          setRecovery(!!local.saved.fields.recovery);
+          setUsingLocal(true);
+          setProblem('');
+          setNotice('已恢复本机草稿，未应用。');
+        }}>恢复本机草稿</button>}
+        {storage && <button type="button" className="rounded-md border border-primary/50 px-2 py-1.5 text-primary"
+          onClick={()=>saveLocal(readFields,()=>{if(view.dirty) view.build(undefined,plan.id);})}>保存本机草稿</button>}
         {!draftOnly && <SettingsImageButton/>}
         <button type="button" className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-40"
           disabled={saving || draftOnly} onClick={() => {
             setProblem('');
             // 未编辑时直接保留所选模板快照。异步写入失败也不清除表单的修改标记。
-            if (!view.dirty) { void save(); return; }
+            if (!view.dirty) { void apply(); return; }
             try { saveCopy(view.build(undefined, plan.id)); }
             catch (cause) { setProblem(cause instanceof Error ? cause.message : '监测条件无效'); }
           }}>{saving ? '保存中…' : '保存设置'}</button>
@@ -123,15 +172,17 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
   const issue = choice && instantMonitorTemplateIssue(choice);
   const liveCompat = useMemo(() => choice && !issue ? assessUsdtLiveCompatibility(choice.plan) : undefined, [choice, issue]);
   const save = async (plan?: QualityGroup) => {
-    if (draftOnly || !monitor || id && !choice || issue) return;
+    if (draftOnly || !monitor || id && !choice || issue) return false;
     setError('');
     setSaving(true);
     try {
       const next=plan && choice ? { ...choice, plan, name: plan.label } : choice;
       if(recovery && next) await monitor.save(next,'paper-recovery-v3'); else await monitor.save(next);
       if (mounted.current) done();
+      return true;
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : '持仓监测设置保存失败');
+      return false;
     } finally {
       if (mounted.current) setSaving(false);
     }
@@ -142,7 +193,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
     {preview}
   </FishConditionSettings>;
   return <FishConditionSettings dialog imageExport={!!editable} title="消化吸收 · 烹小鲜"
-    description={draftOnly ? editable ? '本机草稿 · 核对一致后才能保存，关闭即丢弃' : '本机副本 · 只读' : '保存设置仅影响新持仓'}>
+    description={draftOnly ? editable ? '本机草稿 · 可保存到本机，核对一致后才能应用' : '本机副本 · 只读' : '保存设置仅影响新持仓'}>
     {preview}
     {changed && edited && !preview && !saving && <div role="alert" className="mb-2 space-y-1 text-xs">
       <p>账号设置与草稿原方案不一致。已保留草稿，不能覆盖账号设置。</p>
@@ -186,7 +237,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
         {liveCompat.liveOpenBlockReason && <p className="font-medium text-amber-300">币安实盘提示：{liveCompat.liveOpenBlockReason}</p>}
       </div>
     )}
-    {editable ? <InstantHoldingPlanEditor key={revision} plan={editable.plan} save={save} templateName={choiceName}
+    {editable ? <InstantHoldingPlanEditor key={revision} plan={editable.plan} applied={selected} templateId={editable.id} recovery={recovery} setRecovery={setRecovery} save={save} templateName={choiceName}
       saving={saving} draftOnly={draftOnly} error={error} saveTemplate={draftOnly ? undefined : state.saveHoldingTemplate} account={state.account} onDirtyChange={setDirty}/> : <>
     {choice && !issue && isLegacyQualityPlan(choice.plan) && <details className="rounded-lg border p-3">
       <summary className="cursor-pointer text-xs">历史引擎 · 查看原持仓监测条件（只读）</summary>

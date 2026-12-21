@@ -7,7 +7,7 @@ import { useSettingsImageCapture } from './SettingsImageExport';
 import { prepareQualityRouterDraft } from '@/lib/fish/qualityRouterDraft';
 import { isRaceRouter, raceAttackFromRound, routerNextOrdinal, routerOrdinal, routerPrefixText } from '@/lib/fish/qualityPlanRouter';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
-import { FishQualitySellPlansEditor, type SellPlansDraftView } from './FishQualitySellPlansEditor';
+import { FishQualitySellPlansEditor, type SellPlansDraftView, type LocalSellFields } from './FishQualitySellPlansEditor';
 import { validateQualitySellStages } from '@/lib/fish/qualitySellStages';
 import type { VetoStagesDraft } from './FishQualityVetoStagesEditor';
 import { validateQualityVetoStages } from '@/lib/fish/qualityVetoStages';
@@ -125,12 +125,19 @@ function monitorDraftKey(draft:MonitorDraft){
   return JSON.stringify({...draft,mirror});
 }
 
-type RouterDraftHandle = { build: () => import('@/lib/fish/qualityPlanRouter').QualityPlanRouter };
+export interface LocalRouterFields {
+  threshold: string;
+  attackFrom: string;
+  monitors: Record<'structure'|'attack',MonitorDraft>;
+  sells: Partial<Record<'structure'|'attack',LocalSellFields>>;
+}
+type RouterDraftHandle = { localFields: () => LocalRouterFields; build: () => import('@/lib/fish/qualityPlanRouter').QualityPlanRouter };
 
 export function useMonitorDrafts(plans: readonly QualityGroup[], definitions: Parameters<typeof parseAdditionDraft>[1],
-  newSimulationSize?: Parameters<typeof positionManagementDraft>[0], cooking=false) {
+  newSimulationSize?: Parameters<typeof positionManagementDraft>[0], cooking=false, initial?:MonitorDraft) {
   const [positions, setPositions] = useState<Record<string, PositionManagementDraft>>({});
-  const [drafts,setDrafts]=useState<Record<string,{base:string;draft:MonitorDraft}>>({});
+  const [drafts,setDrafts]=useState<Record<string,{base:string;draft:MonitorDraft}>>(() => initial && plans.length===1
+    ? {[plans[0].id]:{base:monitorBaseKey(plans[0]),draft:initial}} : {});
   const baselines=useRef(new Map<string,{base:string;draft:MonitorDraft;serialized:string}>());
   const baselineFor=(p:QualityGroup)=>{
     const base=monitorBaseKey(p),old=baselines.current.get(p.id);
@@ -176,9 +183,9 @@ export function useMonitorDrafts(plans: readonly QualityGroup[], definitions: Pa
 
 const field = 'h-7 min-w-0 rounded-md border border-transparent bg-muted/50 px-2 text-[11px] outline-none hover:bg-muted focus-visible:border-ring/60';
 /** Keep both branch forms mounted so raw edits survive tab switches and are saved atomically. */
-export function EditableQualityRouter({ plan, ready, controller, onDirtyChange, inspection = true,
+export function EditableQualityRouter({ plan, ready, controller, onDirtyChange, inspection = true, localRouter,
   Editor = FishQualitySellPlansEditor, renderBranch }: {
-  inspection?: boolean;
+  inspection?: boolean; localRouter?: LocalRouterFields;
   Editor?: ComponentType<ComponentProps<typeof FishQualitySellPlansEditor>>;
   renderBranch: (view: SellPlansDraftView, draft: MonitorDraft, setDraft: (draft: MonitorDraft) => void) => ReactNode;
   plan: QualityGroup; ready: boolean; controller: { current: RouterDraftHandle | null }; onDirtyChange: (id: string, dirty: boolean) => void;
@@ -186,22 +193,26 @@ export function EditableQualityRouter({ plan, ready, controller, onDirtyChange, 
   const imageCapture=useSettingsImageCapture();
   const router = plan.router!, definitions = useFeatureDefinitions();
   const [branch, setBranch] = useState<'structure' | 'attack'>('structure');
-  const [visited, setVisited] = useState({ structure: true, attack: false });
+  const [visited, setVisited] = useState({ structure: true, attack: !!localRouter });
   const branchPlans = useMemo(() => ({ structure: [router.structure], attack: [router.attack] }), [router]);
   const branchDirtyCallbacks = useMemo(() => ({
     structure: (value: boolean) => setDirtyBranches(old => old.structure === value ? old : { ...old, structure: value }),
     attack: (value: boolean) => setDirtyBranches(old => old.attack === value ? old : { ...old, attack: value }),
   }), []);
-  const [threshold, setThreshold] = useState(String(router.threshold));
+  const [threshold, setThreshold] = useState(localRouter?.threshold ?? String(router.threshold));
   // 【用户要求】2026-11-06 结构开局：每轮分流时进攻分支从第几次加仓起参与竞速（1＝每一次）
-  const [attackFrom, setAttackFrom] = useState(String(raceAttackFromRound(router)));
-  const [drafts, setDrafts] = useState(() => ({ structure: monitorDraftOf(router.structure), attack: monitorDraftOf(router.attack) }));
+  const [attackFrom, setAttackFrom] = useState(localRouter?.attackFrom ?? String(raceAttackFromRound(router)));
+  const [drafts, setDrafts] = useState(() => localRouter?.monitors ?? { structure: monitorDraftOf(router.structure), attack: monitorDraftOf(router.attack) });
   const [dirtyBranches, setDirtyBranches] = useState({ structure: false, attack: false });
   const views = useRef<Partial<Record<'structure' | 'attack', SellPlansDraftView>>>({});
   const dirty = threshold !== String(router.threshold) || isRaceRouter(router) && attackFrom !== String(raceAttackFromRound(router)) || dirtyBranches.structure || dirtyBranches.attack;
   useEffect(() => { onDirtyChange(plan.id, dirty); }, [plan.id, dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(plan.id, false), [plan.id, onDirtyChange]);
-  controller.current = { build: () => {
+  controller.current = {
+    localFields: () => ({threshold, attackFrom, monitors:drafts, sells:{
+      structure:views.current.structure?.localSellFields?.(), attack:views.current.attack?.localSellFields?.(),
+    }}),
+    build: () => {
     if (!threshold.trim()) throw Error('请填写分支状态 S 门槛');
     if (isRaceRouter(router) && !attackFrom.trim()) throw Error('请填写进攻分支从第几次加仓起参与');
     const buildBranch = (key: 'structure' | 'attack') => {
@@ -230,7 +241,7 @@ export function EditableQualityRouter({ plan, ready, controller, onDirtyChange, 
       const original = router[key], monitorDirty = monitorDraftKey(drafts[key]) !== monitorDraftKey(monitorDraftOf(original));
       return <div key={key} hidden={branch !== key} data-settings-image-include="" data-testid={`router-branch-${key}`}>
         {imageCapture&&<h3 hidden data-settings-image-include="">{key==='structure'?'结构分支':'进攻分支'}</h3>}
-        <Editor plans={branchPlans[key]} ready={ready} embedded onSave={() => {}} extraDirty={monitorDirty}
+        <Editor plans={branchPlans[key]} localSellFields={localRouter?.sells[key]} ready={ready} embedded onSave={() => {}} extraDirty={monitorDirty}
           onDirtyChange={branchDirtyCallbacks[key]}
           prepare={plans => monitorDirty ? plans.map(p => ({ ...p, ...parseChangedMonitorDraft(original, drafts[key], definitions) })) : plans}
           renderHolding={view => {

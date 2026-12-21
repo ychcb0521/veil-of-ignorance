@@ -3,6 +3,7 @@ import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext'
 import { beijingTemplateDay, nextQualityPlanName } from '@/lib/fish/qualityTemplateNames';
 import type { QualityPlanTemplate } from '@/lib/fish/qualityPlanTemplates';
 import { freezeSavedPlans, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
+import type { InstantDraftFields } from './instantMonitorLocalDraft';
 import { SettingsDraftOnly } from '@/contexts/SettingsDraftOnly';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { BackgroundInvestigation } from './BackgroundInvestigation';
@@ -313,7 +314,8 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
   instant?: {
     templateName?: ComponentProps<typeof FishQualitySellPlansEditor>['templateName'];
     onDirtyChange?: (dirty:boolean)=>void;
-    renderActions: (view: SellPlansDraftView) => ReactNode;
+    restored?: InstantDraftFields;
+    renderActions: (view: SellPlansDraftView, readFields:()=>InstantDraftFields) => ReactNode;
   };
   plans: QualityGroup[];
   saveDraft:(plans:QualityGroup[], copies?:QualityGroup[])=>void;
@@ -337,7 +339,7 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
     onSelect(id);
   };
   const { positions, setPositions, setDrafts, forPlan, changed, controllers, setRouterDirtyFlag,
-    extraDirty, merge, copyDrafts } = useMonitorDrafts(plans, definitions, undefined, !!instant);
+    extraDirty, merge, copyDrafts } = useMonitorDrafts(plans, definitions, undefined, !!instant, instant?.restored?.monitor);
   const [inspection,setInspection]=useState(false);
   return <Cooking.Provider value={!!instant}><InvestigationEnabled.Provider value={inspection}><Inspection.Provider value={inspection}>
     <div role="group" aria-label="新版持仓监测通道" className="fish-channel-tabs mb-2 flex border-b border-border">
@@ -346,7 +348,7 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
         className="border-b-2 border-transparent px-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary">{name}</button>)}
     </div>
   <div className="contents" onChangeCapture={() => setReceipt(undefined)}>
-  <PlanFields onDirtyChange={instant?.onDirtyChange} plans={plans} ready singlePlan={!!instant} templateName={instant?.templateName} onSave={next=>{
+  <PlanFields localSellFields={instant?.restored?.sell} onDirtyChange={instant?.onDirtyChange} plans={plans} ready singlePlan={!!instant} templateName={instant?.templateName} onSave={next=>{
     setReceipt(undefined);
     saveDraft(next, [...templateCopies.current.values()]);
     templateCopies.current.clear();
@@ -382,7 +384,7 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
           onChange={isLegacyQualityPlan(active) ? undefined : draft => setPositions(current => ({ ...current, [active.id]: draft }))}/>
       </div>}
       {view.plans.filter(p=>p.router&&(imageCapture||active?.id===p.id||visitedPlans.has(p.id))).map(p=><div key={p.id+':'+JSON.stringify(p.router)} hidden={active?.id!==p.id} data-settings-image-include="">
-        <EditableQualityRouter inspection={inspection} Editor={PlanFields} plan={p} ready controller={controllers.current[p.id]??(controllers.current[p.id]={current:null})} onDirtyChange={setRouterDirtyFlag} renderBranch={(view, draft, setDraft) =>
+        <EditableQualityRouter localRouter={instant?.restored?.router} inspection={inspection} Editor={PlanFields} plan={p} ready controller={controllers.current[p.id]??(controllers.current[p.id]={current:null})} onDirtyChange={setRouterDirtyFlag} renderBranch={(view, draft, setDraft) =>
           <HoldingMonitorEditor plan={view.plans[0]} displayName={view.displayName(view.plans[0])} draft={draft} setDraft={setDraft}/>}/>
       </div>)}
       {active&&isLegacyQualityPlan(active)?<div className="space-y-3" data-testid="quality-monitor-legacy" data-plan-id={active.id}>
@@ -392,7 +394,10 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
         draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}/>:null}
       {inspection && instant && !draftOnly && <BackgroundInvestigation/>}
       {active ? <div className="contents" data-testid={active.router ? 'quality-monitor-router-settings' : undefined}>
-        <HoldingSaveActions instantActions={instant?.renderActions(view)} addMonitor={addMonitor} key={active.id} view={view} active={active} plans={[...plans,...templateCopies.current.values()]} account={account}
+        <HoldingSaveActions instantActions={instant?.renderActions(view, () => ({
+          sell:view.localSellFields?.(),
+          ...(active.router ? {router:controllers.current[active.id]?.current?.localFields()} : {monitor:forPlan(active)}),
+        }))} addMonitor={addMonitor} key={active.id} view={view} active={active} plans={[...plans,...templateCopies.current.values()]} account={account}
           allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))}
           saveTemplate={saveTemplate} draftSaved={draftSaved && !view.algorithmsDirty} receipt={receipt} setReceipt={setReceipt}/>
       </div> : <p className="pb-3 text-[11px] text-muted-foreground">请在消防通道新增方案，再设置条件。<SettingsImageButton className="ml-2"/></p>}

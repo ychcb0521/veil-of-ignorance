@@ -1,5 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest';
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {USDT_LIST_SUPERSEDED} from '@/lib/fish/usdtIssueText';
 import {FishInstantTrading} from '../FishInstantTrading';
 import type {FishQualityState} from '@/hooks/useFishQuality';
@@ -9,7 +9,10 @@ import {TooltipProvider} from '../ui/tooltip';
 import {InstantPositionsContext} from '@/contexts/FishQualityContext';
 import type {ComponentProps} from 'react';
 import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
-import {DIRECTIONAL_TWO_ADX_DEF} from '@/lib/deepDig/features';
+import {additionDraft, parseAdditionDraft} from '../FishQualityAdditionEditor';
+import {QUALITY_ROUTER_RACE_VERSION} from '@/lib/fish/qualityPlanRouter';
+import {parseHoldingVetoDraft} from '@/lib/fish/qualityFilters';
+import {DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF} from '@/lib/deepDig/features';
 import {crossFields} from '@/lib/fish/qualityDownCross';
 import {freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
 import {STATIC_DRAWDOWN_SELL_CHOICE} from '@/lib/fish/qualityStaticDrawdownSell';
@@ -133,11 +136,10 @@ function cachedPlan(threshold:number) {
   return freezeQualityPlan(seller);
 }
 
-function cachedMonitor() {
-  const plan = cachedPlan(5);
+function cachedMonitor(plan = cachedPlan(5), account='owner') {
   const settings = {templateId:'cached',name:'监测_20261221_B',plan};
   const monitor = {restoreStatus:'ready' as const,settings,save:vi.fn().mockResolvedValue(undefined),pendingCloud:false};
-  const state = setup({account:'owner',instantPreferenceStatus:'error',instantMonitor:monitor as never,saveHoldingTemplate:vi.fn()});
+  const state = setup({account,instantPreferenceStatus:'error',instantMonitor:monitor as never,saveHoldingTemplate:vi.fn()});
   const page = render(view(state));
   openAfter();
   return {state,monitor,page};
@@ -240,6 +242,124 @@ it('冻结内容不匹配的本机方案保留只读保护', () => {
   expect(screen.getByText('模板缺少可核验的原执行版本')).toBeVisible();
   expect(screen.queryByLabelText('启用镜像平衡减仓策略')).toBeNull();
   expect(screen.getByText('保存设置')).toBeDisabled();
+});
+
+function editMirrorScreenshot() {
+  const set=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}});
+  fireEvent.click(screen.getByLabelText('算法 / 指标事件'));
+  fireEvent.click(screen.getByLabelText('启用镜像平衡减仓策略'));
+  for(const [n,def,metric] of [[1,DIRECTIONAL_TWO_ADX_DEF,'DIRECTIONAL_TWO_ADX'],[2,TWO_ADX_RETURN_DEF,'TWO_ADX_RETURN']] as const) {
+    fireEvent.click(screen.getByText('＋ 添加镜像指标'));
+    set('镜像指标 '+n,def.id);
+    set('镜像读数 '+n,def.id+':'+metric);
+    set('镜像门槛 '+n,'0');
+  }
+  set('卖出算法 1 终点','7');
+}
+const clearLocalDrafts=()=>Object.keys(localStorage).filter(k=>k.startsWith('veil:instant-draft:')).forEach(k=>localStorage.removeItem(k));
+afterEach(()=>{vi.restoreAllMocks();clearLocalDrafts();});
+
+it('烹小鲜本机保存完整事件条件，不写正式设置，重开显式恢复，同账号同原方案核验后可手动应用', async () => {
+  const plan=freezeQualityPlan({...cachedPlan(5),holdingVetoes:parseHoldingVetoDraft([{choice:'static-drawdown',direction:'>=',threshold:'8',enabled:true}])});
+  const source=JSON.stringify(plan);
+  const {state,monitor,page}=cachedMonitor(plan);
+  editMirrorScreenshot();
+  const before=new Set(Object.keys(localStorage));
+  fireEvent.click(screen.getByText('保存本机草稿'));
+  expect(screen.getByText(/本机草稿已保存.*未应用/)).toBeVisible();
+  expect(Object.keys(localStorage).filter(k=>!before.has(k))).toEqual([expect.stringMatching(/^veil:instant-draft:/)]);
+  expect(monitor.save).not.toHaveBeenCalled();
+  expect(state.saveHoldingTemplate).not.toHaveBeenCalled();
+  page.unmount();
+  const other=cachedMonitor(plan,'other');
+  expect(screen.queryByText('恢复本机草稿')).toBeNull();
+  other.page.unmount();
+  const changed=cachedMonitor(cachedPlan(6));
+  expect(screen.queryByText('恢复本机草稿')).toBeNull();
+  changed.page.unmount();
+  const again=render(view(state));
+  openAfter();
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();
+  fireEvent.click(screen.getByText('恢复本机草稿'));
+  expect(screen.getByLabelText('卖出算法 1 终点')).toHaveValue(7);
+  expect(screen.getByLabelText('镜像指标 2')).toHaveValue(TWO_ADX_RETURN_DEF.id);
+  expect(screen.getByLabelText('镜像门槛 2')).toHaveValue(0);
+  expect(screen.getByText('保存设置')).toBeDisabled();
+  again.rerender(view({...state,instantPreferenceStatus:'ready'}));
+  expect(monitor.save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('保存设置'));
+  await waitFor(()=>expect(monitor.save).toHaveBeenCalledOnce());
+  expect(monitor.save.mock.calls[0][0].plan).toMatchObject({rule:{threshold:7},mirrorTakeProfit:{enabled:true,event:{breakGuard:true,stop:'static',match:'any',
+    indicators:['DIRECTIONAL_TWO_ADX','TWO_ADX_RETURN'].map(metric=>({rule:{metric,direction:'<',threshold:0}}))}}});
+  expect(JSON.stringify(plan)).toBe(source);
+  await waitFor(()=>expect(Object.keys(localStorage).filter(k=>k.startsWith('veil:instant-draft:'))).toHaveLength(0));
+},30000);
+
+it('本机草稿可保留缺参考线的原始表单，不默认添加止损，不跳过正式校验', () => {
+  const {state,monitor,page}=cachedMonitor();
+  editMirrorScreenshot();
+  fireEvent.click(screen.getByText('保存本机草稿'));
+  expect(screen.getByText(/本机草稿已保存.*未应用/)).toBeVisible();
+  expect(screen.getByText(/事件镜像须启用镜像后有效的自由静态最大回撤/)).toBeVisible();
+  expect(screen.getByLabelText('镜像定量参考线')).toHaveValue('static');
+  page.unmount();
+  render(view({...state,instantPreferenceStatus:'ready'}));
+  openAfter();
+  fireEvent.click(screen.getByText('恢复本机草稿'));
+  fireEvent.click(screen.getByText('保存设置'));
+  expect(screen.getByText(/事件镜像须启用镜像后有效的自由静态最大回撤/)).toBeVisible();
+  expect(screen.getByLabelText('镜像门槛 1')).toHaveValue(0);
+  expect(monitor.save).not.toHaveBeenCalled();
+},30000);
+
+it('本机草稿写入失败需提示并保留编辑，不能显示成功', () => {
+  const {monitor}=cachedMonitor();
+  fireEvent.click(screen.getByLabelText('启用镜像平衡减仓策略'));
+  vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw Error('full');});
+  fireEvent.click(screen.getByText('保存本机草稿'));
+  expect(screen.getByText(/本机草稿保存失败/)).toBeVisible();
+  expect(screen.queryByText(/本机草稿已保存/)).toBeNull();
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).toBeChecked();
+  expect(monitor.save).not.toHaveBeenCalled();
+});
+
+it('本机草稿分开恢复两条条件分支各自的未完成编辑', () => {
+  const addition=parseAdditionDraft(additionDraft({enabled:true,source:'detector',stricterPct:10,quantityMode:'calculator',maxRounds:2}),[]);
+  const p=freezeQualityPlan({...cachedPlan(5),addition});
+  const plan=freezeQualityPlan({...p,router:{version:QUALITY_ROUTER_RACE_VERSION,afterAdditions:0,threshold:0.7,structure:p,attack:p}});
+  const {state,monitor,page}=cachedMonitor(plan);
+  const branch=(name:string)=>within(screen.getByTestId('router-branch-'+name));
+  fireEvent.click(branch('structure').getByLabelText('启用镜像平衡减仓策略'));
+  fireEvent.click(screen.getByRole('tab',{name:'进攻分支'}));
+  fireEvent.click(branch('attack').getByLabelText('算法 / 指标事件'));
+  fireEvent.click(branch('attack').getByLabelText('启用镜像平衡减仓策略'));
+  fireEvent.click(branch('attack').getByText('＋ 添加镜像指标'));
+  fireEvent.click(screen.getByText('保存本机草稿'));
+  page.unmount();
+  render(view(state));openAfter();
+  fireEvent.click(screen.getByText('恢复本机草稿'));
+  expect(branch('structure').getByLabelText('启用镜像平衡减仓策略')).toBeChecked();
+  expect(branch('structure').getByLabelText('算法 / 指标事件')).not.toBeChecked();
+  fireEvent.click(screen.getByRole('tab',{name:'进攻分支'}));
+  expect(branch('attack').getByLabelText('算法 / 指标事件')).toBeChecked();
+  expect(branch('attack').getByLabelText('镜像门槛 1')).toHaveValue(null);
+  expect(monitor.save).not.toHaveBeenCalled();
+},30000);
+
+it('拒绝覆盖其他窗口较新的草稿，即使存储写入未抛错也需读回确认', () => {
+  const {monitor}=cachedMonitor();
+  fireEvent.click(screen.getByLabelText('启用镜像平衡减仓策略'));
+  const silent=vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{});
+  fireEvent.click(screen.getByText('保存本机草稿'));
+  expect(screen.getByText(/本机草稿保存失败/)).toBeVisible();
+  silent.mockRestore();
+  fireEvent.click(screen.getByText('保存本机草稿'));
+  const key=Object.keys(localStorage).find(k=>k.startsWith('veil:instant-draft:'))!;
+  localStorage.setItem(key,'另一个窗口');
+  fireEvent.click(screen.getByText('保存本机草稿'));
+  expect(screen.getByText(/本机草稿保存失败/)).toBeVisible();
+  expect(localStorage.getItem(key)).toBe('另一个窗口');
+  expect(monitor.save).not.toHaveBeenCalled();
 });
 
 it('exposes a retry without an editable default when instant settings could not be read', () => {

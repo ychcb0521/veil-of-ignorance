@@ -10,7 +10,7 @@ function readTimeout(input: RequestInfo | URL) {
   return fullValue && /#\d+/.test(url.searchParams.get('key') ?? '') ? SHARD_ROUTE_TIMEOUT_MS : ROUTE_TIMEOUT_MS;
 }
 
-export async function fetchLibraryRead(fetcher:typeof fetch,input:RequestInfo|URL,init:RequestInit|undefined,gateway:string):Promise<Response> {
+export async function fetchLibraryRead(fetcher:typeof fetch,input:RequestInfo|URL,init:RequestInit|undefined,gateway:string, kind: 'library' | 'settings' = 'library'):Promise<Response> {
   const timeoutMs = readTimeout(input);
   const external=init?.signal??(input instanceof Request?input.signal:undefined);
   const read=async(target:RequestInfo|URL)=>{
@@ -32,6 +32,18 @@ export async function fetchLibraryRead(fetcher:typeof fetch,input:RequestInfo|UR
         const response=await fetcher(request,{...init,signal:controller.signal,cache:'no-store',credentials:'omit'});
         // Bound the body as well as the connection; headers alone are not a completed read.
         const body=await response.arrayBuffer();
+        // A successful settings SELECT must return a JSON array, even when empty.
+        // Do not let a dropped body masquerade as a confirmed empty account.
+        if (kind === 'settings' && response.ok) {
+          const bytes = new Uint8Array(body);
+          let start = 0, end = bytes.length - 1;
+          while (start <= end && bytes[start] <= 32) start++;
+          while (end >= start && bytes[end] <= 32) end--;
+          // Leave parsing of large JSON payloads to the SDK.
+          if (response.status !== 200 || bytes[start] !== '['.charCodeAt(0) || bytes[end] !== ']'.charCodeAt(0)) {
+            throw Error('设置读取未返回完整列表');
+          }
+        }
         return new Response(body.byteLength?body:null,{status:response.status,statusText:response.statusText,headers:response.headers});
       })(),stopped]);
     } finally {

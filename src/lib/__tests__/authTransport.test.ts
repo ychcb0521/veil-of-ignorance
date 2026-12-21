@@ -28,6 +28,63 @@ it.each(['fish-capture-blacklist.v1','fish-capture-exclusions.v1'])('reads %s th
  expect(fetcher.mock.calls.map(([target])=>String(target))).toEqual([origin+'/instant-campaign-api'+new URL(url).search,url]);
 });
 
+const settingsSite = 'https://www.veilofignorance.tech';
+const settingsDb = 'https://elynuzxnvjzypjgzkemc.supabase.co/rest/v1/user_sim_state';
+const monitorKeys = 'fish-instant-monitor-settings.v2,fish-instant-monitor-settings.v1';
+const settingRead = (keys: string) => settingsDb + '?select=key%2Cvalue%2Cupdated_at&key=not.like.idb%3A%25&user_id=eq.owner&key=in.(' + keys + ')';
+it.each([monitorKeys,'fish-account-settings.v1,fish_notify_v1,fish_mail_transport_v1'])('正式域名跨域取不到 %s 时能从站内核对，保留账号和两条 key 过滤', async keys => {
+  const upstream = settingRead(keys);
+  const gateway = settingsSite + '/instant-campaign-api' + new URL(upstream).search;
+  const row = {key:keys.split(',')[0],value:{plan:{label:'监测_20261221_B'}}};
+  const fetcher = vi.fn<typeof fetch>(async input => {
+    if (String(input) !== gateway) throw new TypeError('Failed to fetch');
+    return Response.json([row]);
+  });
+  const result = await createAuthFetch(fetcher,undefined,settingsSite)(upstream, {headers:{Authorization:'Bearer fixture'}});
+  expect(await result.json()).toEqual([row]);
+  const [,init] = fetcher.mock.calls[0];
+  expect(init).toMatchObject({cache:'no-store',credentials:'omit'});
+  expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture');
+});
+it('设置核对遇到网页或超时切回直连，拒绝和外部取消不重放',async()=>{
+  const upstream = settingRead(monitorKeys);
+  const gateway = settingsSite + '/instant-campaign-api' + new URL(upstream).search;
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('<html>',{headers:{'content-type':'text/html'}}))
+    .mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json({}, {status:401}));
+  const read = createAuthFetch(fetcher,undefined,settingsSite);
+  expect(await (await read(upstream)).json()).toEqual([]);
+  expect((await read(upstream)).status).toBe(401);
+  await expect(read(upstream,{signal:AbortSignal.abort()})).rejects.toMatchObject({name:'AbortError'});
+  expect(fetcher.mock.calls.map(([input])=>input)).toEqual([gateway,upstream,gateway]);
+  vi.useFakeTimers();
+  fetcher.mockImplementationOnce(()=>new Promise(()=>{})).mockResolvedValueOnce(Response.json([]));
+  const pending = read(upstream);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(await (await pending).json()).toEqual([]);
+  expect(fetcher.mock.calls.slice(3).map(([input])=>input)).toEqual([gateway,upstream]);
+});
+it('设置读取空响应体不等于核对通过，本站缺失正文后回源，只有 JSON 空列表才表示没有设置', async()=>{
+  const upstream = settingRead(monitorKeys);
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null,{status:200}))
+    .mockResolvedValueOnce(Response.json([])).mockImplementation(async()=>new Response(null,{status:204}));
+  const read = createAuthFetch(fetcher,undefined,settingsSite);
+  expect(await (await read(upstream)).json()).toEqual([]);
+  await expect(read(upstream)).rejects.toThrow('设置');
+  expect(fetcher).toHaveBeenCalledTimes(4);
+});
+it('仅指定生产项目、域名与持仓或整批设置 GET 可走站内读取',async()=>{
+  const url = settingRead(monitorKeys);
+  const fetcher = vi.fn<typeof fetch>(async()=>Response.json([]));
+  for(const [site,target,method] of [
+    [settingsSite,url,'POST'],[settingsSite,url,'PATCH'],[settingsSite,settingRead('other'),'GET'],
+    [settingsSite,url.replace('elynuzxnvjzypjgzkemc','other'),'GET'],[settingsSite+'.example.net',url,'GET'],
+    [settingsSite,url.replace('user_id=eq.owner&',''),'GET'],
+  ]){
+    await createAuthFetch(fetcher,undefined,site)(target,{method});
+    expect(fetcher.mock.calls.at(-1)?.[0]).toBe(target);
+  }
+  expect(fetcher).toHaveBeenCalledTimes(6);
+});
 it('ends SDK steps that never settle and clears timers after success',async()=>{
  vi.useFakeTimers();const request=boundedAuthAction(()=>new Promise(()=>{}),100),assertion=expect(request).rejects.toBeInstanceOf(AuthActionTimeout);
  await vi.advanceTimersByTimeAsync(100);await assertion;

@@ -2,6 +2,22 @@
 export const AUTH_BACKEND_ORIGIN='https://elynuzxnvjzypjgzkemc.supabase.co';
 export const INSTANT_CAMPAIGN_HEADER = 'x-veil-instant-campaign';
 export const INSTANT_SNAPSHOT_SYNC = 'snapshot-sync';
+// Only these two account reads use the production site's private rewrite.
+// Do not extend the auth, order or snapshot routes to additional origins.
+export function settingsReadGatewayUrl(target: URL, siteOrigin?: string): string | null {
+  if (siteOrigin !== 'https://www.veilofignorance.tech' && siteOrigin !== 'https://veil-of-ignorance-ten.vercel.app') return null;
+  if (target.origin !== AUTH_BACKEND_ORIGIN || target.pathname !== '/rest/v1/user_sim_state') return null;
+  const query = target.searchParams;
+  if (!query.get('user_id')?.match(/^eq\.[a-zA-Z0-9_-]+$/) || query.get('select') !== 'key,value,updated_at') return null;
+  const filters = query.getAll('key');
+  // The first filter excludes IDB rows. The second names the requested keys.
+  const selected = filters.find(item => item.startsWith('in.(') && item.endsWith(')'));
+  if (!selected) return null;
+  const keys = selected.slice(4, -1).split(',').map(key => key.replace(/^"|"$/g, ''));
+  const monitor = keys.length === 2 && keys.includes('fish-instant-monitor-settings.v2') && keys.includes('fish-instant-monitor-settings.v1');
+  const account = keys.includes('fish-account-settings.v1') && keys.includes('fish_notify_v1') && keys.includes('fish_mail_transport_v1');
+  return monitor || account ? siteOrigin + '/instant-campaign-api' + target.search : null;
+}
 export function instantCampaignGatewayUrl(url: string, siteOrigin?: string): string | null {
   if (!siteOrigin) return null;
   const target = new URL(url), site = new URL(siteOrigin);

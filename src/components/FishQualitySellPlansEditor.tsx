@@ -68,7 +68,8 @@ const draftOf = (plan: QualityGroup): Draft => ({ id: plan.id, original: plan, l
   afterTime: plan.combo && additionMetricTime(plan.combo.after.snapshot),
   afterDirection: plan.combo?.after.rule.direction ?? '<', afterThreshold: plan.combo ? String(plan.combo.after.rule.threshold) : '', switchPct: String(plan.combo?.switchPct ?? 5.1) });
 
-export interface SellPlansDraftView { fromTemplate?: (template: PlanTemplateActions['templates'][number]) => void; plans: QualityGroup[]; displayName: (plan:QualityGroup)=>string; dirty: boolean; algorithmsDirty: boolean; error: string; clearError?: () => void; build: (after?: (plans: QualityGroup[]) => QualityGroup[], onlyId?:string) => QualityGroup[]; save: (after?: (plans: QualityGroup[]) => QualityGroup[]) => boolean }
+export type LocalSellFields = Omit<Draft,'original'>;
+export interface SellPlansDraftView { localSellFields?: () => LocalSellFields | undefined; fromTemplate?: (template: PlanTemplateActions['templates'][number]) => void; plans: QualityGroup[]; displayName: (plan:QualityGroup)=>string; dirty: boolean; algorithmsDirty: boolean; error: string; clearError?: () => void; build: (after?: (plans: QualityGroup[]) => QualityGroup[], onlyId?:string) => QualityGroup[]; save: (after?: (plans: QualityGroup[]) => QualityGroup[]) => boolean }
 /** 【用户要求】2026-11-02 模板：方案卡片「存为模板」、顶部「从模板新建」；模板保存的是已保存的整套设置。 */
 export interface PlanTemplateActions { owner?:string;restore?:(t:QualityPlanTemplate)=>void | Promise<void>; templates: readonly (QualityPlanTemplate & { plan: QualityGroup })[]; save: (planId: string, name: string) => void; remove: (id: string) => void;
   /** 反事实法有自己的模拟方案，选模板时读取两个版本。 */
@@ -166,7 +167,8 @@ export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allow
     <FishQualityTemplateArchive owner={actions.owner} purpose={purpose} restore={browseOnly?undefined:restore}/>
   </PopoverContent></Popover>;
 }
-export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extraDirty = false, renderHolding, onSelectPlan, onCopyPlan, templates, recoverablePlans,readOnly = false, embedded = false, onDirtyChange, purpose = 'sell', singlePlan = false, cookingChannel, templateName }: {
+export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extraDirty = false, renderHolding, onSelectPlan, onCopyPlan, templates, recoverablePlans,readOnly = false, embedded = false, onDirtyChange, purpose = 'sell', singlePlan = false, cookingChannel, templateName, localSellFields }: {
+  localSellFields?: LocalSellFields;
   purpose?: 'sell' | 'entry';
   singlePlan?: boolean;
   /** 烹小鲜只编辑当前工作副本，不显示方案管理工具。 */
@@ -187,7 +189,14 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
   const definitions = useFeatureDefinitions();
   const choices = useMemo(() => qualityFilterMenuChoices(definitions), [definitions]);
   const metricDefinitions = useMemo(() => qualityFilterDefinitions(definitions), [definitions]);
-  const [drafts, setDrafts] = useState(() => plans.map(draftOf)), [dirty, setDirty] = useState(false), [error, setError] = useState('');
+  const restore = plans.length === 1 && localSellFields?.id === plans[0].id ? localSellFields : undefined;
+  const [drafts, setDrafts] = useState<Draft[]>(() => restore ? [{...restore, original:plans[0]}] : plans.map(draftOf));
+  const [dirty, setDirty] = useState(!!restore), [error, setError] = useState('');
+  const readLocalFields = () => {
+    if (!dirty || drafts.length !== 1) return;
+    const {original: _original,...fields} = drafts[0];
+    return fields;
+  };
   const draftPlanIds=useRef(new Set(plans.map(p=>p.id)));
   const cleanDraftSource = useRef<typeof plans | undefined>(plans);
   useEffect(() => {
@@ -492,5 +501,5 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     {!readOnly && !embedded && !(singlePlan && renderHolding) && <div className="flex flex-wrap items-center gap-2"><button type="button" disabled={!ready || !(dirty || extraDirty)} onClick={() => apply()} className="h-7 rounded-md border border-primary/30 bg-primary/10 px-2.5 text-[11px] text-primary disabled:opacity-40">{renderHolding ? '保存全部方案' : `保存${action}算法`}</button>
       <span className="text-[10px] text-muted-foreground">{purpose === 'entry' ? '每套筛选方案须填写门槛；确认条件可选，启用后须与筛选算法同时满足。' : '未填普通门槛时，可单独使用该方案的加仓、镜像平衡减仓或持仓否决。'}</span></div>}
     {error && !renderHolding && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
-  </section></fieldset>}{renderHolding?.({ plans: preview, fromTemplate, displayName, dirty: dirty || extraDirty, algorithmsDirty: dirty, error, clearError: () => setError(''), build, save: apply })}</>;
+  </section></fieldset>}{renderHolding?.({ plans: preview, localSellFields: readLocalFields, fromTemplate, displayName, dirty: dirty || extraDirty, algorithmsDirty: dirty, error, clearError: () => setError(''), build, save: apply })}</>;
 }
