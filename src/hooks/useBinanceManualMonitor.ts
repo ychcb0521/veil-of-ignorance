@@ -109,6 +109,7 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
             const next = binanceManualAdvance(position, base, result);
             if (next?.decision?.kind === 'add' && input.current.executionSafety !== USDT_EXECUTION_SAFETY) continue;
             // Retry from the original closed checkpoint while the first trade is unavailable.
+            if (position.followBasis && !next?.decision && result.openingEventPending) continue;
             if (position.followBasis && !next?.decision && result.openingAdditionPreview?.at===end && result.openingAdditionPreview.price==null) continue;
             if (next) {
               await advanceManualMonitor(id, position.revision, next.checkpoint, next.decision, signal, position.planEpoch);

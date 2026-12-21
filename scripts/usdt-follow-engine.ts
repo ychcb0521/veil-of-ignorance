@@ -5,8 +5,8 @@ import { hasIndependentEntryStopRule, independentEntryStop, persistentStaticStop
 import { LIVE_ADDITION_V1_WINDOW_MS, LIVE_ADDITION_V2_WINDOW_MS, lateAdditionPriceValid, wantsLiveAdditionV2 } from '../src/lib/fish/usdtLiveAddition.ts';
 import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION, tightestNativeStop, wantsTemplateLineNativeStop, wantsTightestNativeStop, type NativeStopCandidate } from '../src/lib/fish/usdtNativeStop.ts';
 import { calculateAdditionFloor, freezeAdditionFloor } from './usdt-addition-floor.ts';
-import { sizeFeeMirror } from './usdt-fee-mirror.ts';
-import { wantsFeeMirror, feeMirrorDrawdown, liveFreeStaticDrawdown, nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
+import { sizeFeeMirror, sizeEventMirror } from './usdt-fee-mirror.ts';
+import { wantsEventMirror, wantsFeeMirror, feeMirrorDrawdown, liveFreeStaticDrawdown, nativeMirrorTakeProfitRule, resolveLiveAdditionRound } from '../src/lib/fish/usdtLiveCompatibility.ts';
 import type { createUsdtPositionControls } from './usdt-position-controls.ts';
 import { frozenLimitedStopPct, FROZEN_PHASE_STOP } from './usdt-frozen-phase-stop.ts';
 import { DEFAULT_LIVE_SEAT_LIMIT, FULL_LIVE_SEATS, validSeatLimit, type LiveSeatConfig, type LiveSeatStatus } from '../src/lib/fish/liveSeatLimit.ts';
@@ -703,6 +703,11 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
           || action.fraction !== decision.evidence?.fraction || action.at !== decision.evidence.at)) {
         throw Error('手动托管减仓比例或时点未通过核对');
       }
+      if(decision.kind==='mirror' && (wantsEventMirror(managed.monitor.plan) || decision.evidence?.event)){
+        if(!wantsEventMirror(managed.monitor.plan) || !decision.evidence?.event || managed.checkpoint?.mirrorFill ||
+            Object.values(row.orders).some(order=>order.role==='mirror' && order.fills?.length))
+          throw Error('事件镜像方案、触发证据或实际成交状态不符');
+      }
       if (checkpoint.endTime! > action.at) throw Error('手动托管动作早于已确认进度');
       if (managed.exchangeMirror && decision.kind === 'mirror') {
         // Older pages can still report a candle touch. The native order keeps its identity.
@@ -1046,11 +1051,32 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     return report;
   }
 
+  // Warm fee inputs after the opening fills settle. Do not delay entry protection or
+  // share fees between positions. A failed lookup never substitutes a configured rate.
+  const prewarmedEventFees=new WeakSet<UsdtOrder>();
+  const eventFees=new WeakMap<UsdtOrder,{at:number;read:ReturnType<UsdtExchange['mirrorFees']>}>();
+  function readEventFees(open:UsdtOrder,symbol:string) {
+    const cached=eventFees.get(open);
+    if(cached && Date.now()-cached.at<300_000)return cached.read;
+    const read=exchange.mirrorFees(symbol,open.fills!);
+    const item={at:Date.now(),read};
+    eventFees.set(open,item);
+    read.catch(()=>{if(eventFees.get(open)===item)eventFees.delete(open);});
+    return read;
+  }
+
   async function maintainMirror(row: UsdtCampaignLedger, market: UsdtMarket) {
     const open = row.orders.open;
     if (!nativeProtection || !row.nativeStop || !open?.terminal || !open.fills?.length || row.orders.mirror ||
         row.nativeStop.exitAt || !market.priceTick || balance(row).held <= 0) return;
     const plan = row.managed?.monitor.plan ?? row.campaign.frozenMonitor?.admission.round.instantMonitor?.plan;
+    if(wantsEventMirror(plan)){
+      if(!row.managed?.checkpoint?.mirrorFill && !row.managed?.pending && !prewarmedEventFees.has(open)){
+        prewarmedEventFees.add(open);
+        void readEventFees(open,market.symbol);
+      }
+      return;
+    }
     const rule = nativeMirrorTakeProfitRule(plan);
     const guards = row.entryGuards?.open;
     if (!guards || !rule) return;
@@ -1471,7 +1497,8 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       && !(row.entryExecution===LIVE_FIRST_IOC && action.action==='open' && other.managed && !other.managed.followBasis && !other.managed.pending && !Object.values(other.orders).some(o=>!o.terminal))
       && (balance(other).held > 0 || Object.keys(other.entryGuards ?? {}).length > 0 || Object.values(other.orders).some(order => !order.terminal)));
     if (pendingOther) throw Error('同一合约已有另一笔实盘战役');
-    const book = action.action === 'close' ? undefined : await exchange.book(market.symbol, side);
+    const eventSale=action.action==='mirror' && wantsEventMirror(livePlan(row));
+    const book = action.action === 'close' || eventSale ? undefined : await exchange.book(market.symbol, side);
     // Legacy increases retain their frozen sizing rule. Strict first orders also budget for the enforceable IOC cap.
     if (side === 'BUY' && !market.priceTick) throw Error('无法核对币安最小价格单位');
     const sizingPrice = side === 'BUY'
@@ -1591,7 +1618,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       }
     }
     const stepSize = Number(market.step);
-    const desired = action.action === 'close' ? current.held
+    const desired = eventSale ? 0 : action.action === 'close' ? current.held
       : 'fraction' in action ? Math.floor((action.action === 'mirror'
         ? row.managed?.followBasis ? Math.round(row.managed.followBasis.quantity / stepSize) : baselineUnits : current.held) * action.fraction + 1e-9)
       : Math.floor(notional / price / stepSize + 1e-9);
@@ -1616,9 +1643,9 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
       }
     }
     const units = Math.min(desired, market.max, limit);
-    const quantity = formatQuantity(units, market.step);
-    if (units < market.min || (side === 'BUY' && Number(quantity) * price < market.minNotional)
-      || (side === 'SELL' && action.action !== 'close' && Number(quantity) * price < market.minNotional)) {
+    let quantity = formatQuantity(units, market.step);
+    if (!eventSale && (units < market.min || (side === 'BUY' && Number(quantity) * price < market.minNotional)
+      || (side === 'SELL' && action.action !== 'close' && Number(quantity) * price < market.minNotional))) {
       row.skipped.push(action.id);
       row.status.state = opened ? 'tracking' : 'ignored';
       if (action.action === 'close') row.status.state = 'blocked';
@@ -1738,17 +1765,45 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const fastClose = action.action === 'close';
     // live-close-fastlane-v1: a close reuses this step's reconciled fills (check() rereads the live position quantity and entry);
     // without one, the fill history is read alongside check() instead of after it.
-    // live-addition-fastlane-v1: an addition does the same; mirrors and other actions keep the sequential reread.
+    // live-addition-fastlane-v1: an addition does the same; event mirrors share that path. Existing price mirrors keep the sequential reread.
     const fastAdd = action.action === 'add';
-    const reread = action.action === 'open' || fastClose && reuseStep(closeReuseMs) || fastAdd && reuseStep(stepReuseMs)
-      ? undefined : fastClose || fastAdd ? readOriginalPosition(row, market) : undefined;
+    const reuseVerified = fastAdd || eventSale;
+    const reread = action.action === 'open' || fastClose && reuseStep(closeReuseMs) || reuseVerified && reuseStep(stepReuseMs)
+      ? undefined : fastClose || reuseVerified ? readOriginalPosition(row, market) : undefined;
     reread?.catch(() => undefined);
     const executionLeverage = await checking;
     if (action.action === 'open' && executionLeverage) row.status.executionLeverage = executionLeverage;
-    if (action.action !== 'open' && (!fastClose && !fastAdd || reread)) {
+    if (action.action !== 'open' && (!fastClose && !reuseVerified || reread)) {
       const actual = await (reread ?? readOriginalPosition(row, market));
       if (row !== rows.get(campaign.id) || reconcileExit(row, actual, market)) return;
       if (quantityUnits(actual.quantity, market.step) !== current.held) throw Error('币安首仓已核实，实际余仓仍待对账');
+    }
+    let eventMirror:UsdtOrder['eventMirror'];
+    if(eventSale){
+      const plan=livePlan(row);
+      const event=(plan?.router?.structure??plan)?.mirrorTakeProfit?.event;
+      const evidence=decision?.kind==='mirror'?decision.evidence.event:undefined;
+      const live=()=>rows.get(campaign.id)===row && !row.nativeStop?.exitAt && row.managed?.pending===decision &&
+        !row.orders[action.id] && !row.managed?.checkpoint?.mirrorFill;
+      if(!live())return;
+      try {
+        if(!event||!evidence||!opened?.terminal||!opened.fills?.length||!row.managed?.followBasis||
+            current.held!==current.initial||Object.values(row.orders).some(o=>o!==opened && o.fills?.length))
+          throw Error('首仓或事件证据不完整，不能按网页比例卖出');
+        if(paperExit(row.paperFollow) && !switchedFromPaper(row))throw Error('模拟盘全平优先');
+        const fees=await readEventFees(opened,market.symbol);
+        const bid=Number(await exchange.book(market.symbol,'SELL'));
+        if(!live())return;
+        if(paperExit(row.paperFollow) && !switchedFromPaper(row))throw Error('模拟盘全平优先');
+        eventMirror=sizeEventMirror(market,opened.fills,fees,bid,event,evidence,liveFreeStaticDrawdown(plan,0));
+        quantity=eventMirror.quantity;
+      } catch(error) {
+        if(!live())return;
+        row.skipped.push(action.id);
+        row.status.issue='本次事件镜像未委托，'+(error instanceof Error?error.message:'定量失败');
+        skipManagedAction(row,market,action,current);
+        return write(row);
+      }
     }
     if (side === 'BUY' && !maySendBuy()) return;
     const attempts = Object.entries(row.orders).filter(([key]) => key === closing?.id || key.startsWith(closing?.id + ':'));
@@ -1780,6 +1835,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const priorCloses = attempts.length;
     const key = action.action === 'close' && priorCloses ? action.id + ':' + priorCloses : action.id;
     const order: UsdtOrder = { id: usdtOrderId(owner, campaign.id, key), side, quantity,...(cap?{entryExecution:LIVE_FIRST_IOC,limitPrice:cap}:{}), heldBefore: formatQuantity(guarded&&row.manualOpening?row.manualOpening.quantity:current.held, market.step), terminal: false, sentAt: Date.now() };
+    if(eventMirror)order.eventMirror=eventMirror;
     if(lossGate && action.action==='close' && action.id!=='mirror'){
       const cp=row.managed?.checkpoint??campaign.frozenMonitor?.checkpoint, cause=cp?.exitSnapshot?.cause;
       const linked=row.managed?.pending?.kind==='close' && row.managed.pending.action.id===action.id;
@@ -1989,6 +2045,7 @@ export function createUsdtFollower(store: Store, exchange: UsdtExchange, owner: 
     const price = order.fills.reduce((sum,f) => sum + f.price*f.quantity,0) / units;
     const minute = Math.floor(first / MANAGED_MINUTE) * MANAGED_MINUTE;
     const fill = {at:minute,executedAt:first,atOpen:first === minute,price,
+      ...(order.eventMirror?{event:order.eventMirror.event}:{}),
       fraction:Math.min(1,Number(formatQuantity(units,market.step))/managed.entryQuantity),gainPct:(price/managed.entryPrice-1)*100};
     const transition = row.status.mirrorTransitions?.find(t => t.orderId === order.exchangeId);
     if (transition && transition.stageSwitchedAt == null) transition.stageSwitchedAt = Date.now();

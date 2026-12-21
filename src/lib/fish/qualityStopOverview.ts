@@ -438,7 +438,7 @@ function detectStageLoosening(stages: readonly StopOverviewStage[], warnings: St
 function analyzeMirrorLossReviews(plan: StopOverviewPlanInput, warnings: StopOverviewWarning[]) {
   const reviews = (plan.holdingVetoes ?? []).filter(v => v.enabled && v.kind === MIRROR_LOSS_REVIEW_KIND);
   if (!reviews.length) return;
-  const mirrorGain = plan.mirrorTakeProfit?.enabled && Number.isFinite(plan.mirrorTakeProfit.gainPct)
+  const mirrorGain = plan.mirrorTakeProfit?.enabled && !plan.mirrorTakeProfit.event && Number.isFinite(plan.mirrorTakeProfit.gainPct)
     ? plan.mirrorTakeProfit.gainPct
     : undefined;
 

@@ -1,3 +1,4 @@
+import {EVENT_MIRROR_MODE,mirrorLabel} from './qualityMirror';
 /**
  * 【用户要求】2026-11-02 持仓监测的组合算法可以存成模板：算法是一套套试出来的，试出好组合要能整套保存、以后一键新建。
  * 模板＝整套方案的完整快照（组合算法、半仓镜像、加仓细节、硬性终止、一票条件切换等全部参数），存在鱼质量总表里随账号同步。
@@ -120,7 +121,7 @@ export function qualityPlanTemplateSummary(plan: QualityGroup): string {
   if(plan.router)return routerTemplateSummary(plan.router);
   const sell = plan.combo && plan.rule ? `${qualityExitAlgorithmLabel(plan.rule,plan.combo.beforeLabel)} ${qualityExitThresholdText(plan.rule)} → 涨 ${plan.combo.switchPct}% 后 ${qualityExitAlgorithmLabel(plan.combo.after.rule,plan.combo.after.label)} ${qualityExitThresholdText(plan.combo.after.rule)}`
     : plan.rule ? `${qualityExitAlgorithmLabel(plan.rule,plan.snapshot.featureShort ?? plan.label)} ${qualityExitThresholdText(plan.rule)}` : '无普通卖出门槛';
-  const mirror = plan.mirrorTakeProfit?.enabled ? `镜像 ${plan.mirrorTakeProfit.gainPct}% 卖 ${plan.mirrorTakeProfit.sellPct}%` : '镜像关';
+  const mirror = plan.mirrorTakeProfit?.enabled && plan.mirrorTakeProfit.mode===EVENT_MIRROR_MODE ? mirrorLabel(plan.mirrorTakeProfit) : plan.mirrorTakeProfit?.enabled ? `镜像 ${plan.mirrorTakeProfit.gainPct}% 卖 ${plan.mirrorTakeProfit.sellPct}%` : '镜像关';
   const addition = plan.addition?.enabled ? `加仓最多 ${plan.addition.maxRounds ?? (plan.addition.repeat === false ? 1 : '多')} 次` : '加仓关';
   const stops = activeHoldingVetoes(plan.holdingVetoes).length;
   return [sell,...flowExitSummary(plan), mirror, addition, `硬性终止 ${stops} 条`].join(' · ');
@@ -136,7 +137,7 @@ export function qualityPlanTemplateSummaryParts(plan: QualityGroup): {label: str
   return [
     ...(plan.positionManagement ? [{label: '首仓', value: `名义 ${Number(plan.positionManagement.notional.toFixed(2))} USDT · ${plan.positionManagement.leverage} 倍`}] : []),
     {label: '卖出', value: [sell,...flowExitSummary(plan)].join(' · ')},
-    {label: '镜像', value: plan.mirrorTakeProfit?.enabled ? `涨 ${plan.mirrorTakeProfit.gainPct}% 卖 ${plan.mirrorTakeProfit.sellPct}%` : '关'},
+    {label: '镜像', value: plan.mirrorTakeProfit?.enabled && plan.mirrorTakeProfit.mode===EVENT_MIRROR_MODE ? mirrorLabel(plan.mirrorTakeProfit) : plan.mirrorTakeProfit?.enabled ? `涨 ${plan.mirrorTakeProfit.gainPct}% 卖 ${plan.mirrorTakeProfit.sellPct}%` : '关'},
     {label: '加仓', value: plan.addition?.enabled ? `最多 ${plan.addition.maxRounds ?? (plan.addition.repeat === false ? 1 : '多')} 次${stages ? ` · 一票条件切换 ${stages} 段` : ''}` : '关'},
     {label: '硬性终止', value: `${activeHoldingVetoes(plan.holdingVetoes).length} 条`},
   ];

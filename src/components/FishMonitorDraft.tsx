@@ -1,3 +1,4 @@
+import {eventDrawdown} from '@/lib/fish/qualityMirrorEvent';
 import type { ComponentType, ComponentProps } from "react";
 import {additionExitKeys,additionExitForRound,buildRoundExits,validateQualityAddition} from '@/lib/fish/qualityAddition';
 import {validateHoldingImpulse1115Rule,type HoldingImpulse1115Rule} from '@/lib/fish/holdingImpulse1115Classification';
@@ -27,11 +28,14 @@ const monitorDraftOf = (plan: QualityGroup): MonitorDraft => ({ ...(plan.flowExi
 export const monitorBaseKey = (plan: QualityGroup) => JSON.stringify([...(plan.flowExit?[plan.flowExit]:[]),plan.payoffRiskVersion,plan.nativeStopVersion??null,plan.liveAdditionVersion??null,plan.liveEntryVersion??null,plan.holdingVetoes,plan.mirrorTakeProfit,plan.addition,plan.sellStages,plan.vetoStages,plan.vetoStageMode,plan.vetoPeakBasis,...(plan.impulse1115Classification?[plan.impulse1115Classification]:[])]);
 function parseMonitorDraft(draft: MonitorDraft, definitions: Parameters<typeof parseAdditionDraft>[1]) {
   if(draft.impulse1115Classification)validateHoldingImpulse1115Rule(draft.impulse1115Classification);
-  const holdingVetoes = parseHoldingVetoDraft(draft.vetoes,definitions), mirrorTakeProfit = parseMirrorDraft(draft.mirror), addition = parseAdditionDraft(draft.addition,definitions), sellStages = parseAdditionSellStages(draft.addition,definitions);
+  const holdingVetoes = parseHoldingVetoDraft(draft.vetoes,definitions), mirrorTakeProfit = parseMirrorDraft(draft.mirror,definitions), addition = parseAdditionDraft(draft.addition,definitions), sellStages = parseAdditionSellStages(draft.addition,definitions);
   const vetoStages=draft.vetoStages.enabled?draft.vetoStages.stages.map(s=>({afterAdditions:s.afterAdditions.trim()?Number(s.afterAdditions):NaN,conditions:parseHoldingVetoDraft(s.conditions,definitions)})).sort((a,b)=>a.afterAdditions-b.afterAdditions):undefined;
   if(draft.vetoStages.enabled&&!vetoStages?.length)throw Error('请添加至少一个一票条件切换阶段');
   const staged={vetoStages,vetoStageMode:draft.vetoStages.mode,vetoPeakBasis:draft.vetoStages.peakBasis};validateQualityVetoStages({...staged,addition});
-  validateQualitySellStages({sellStages,addition});validateQualityMirror(mirrorTakeProfit); return { flowExit:draft.flowExit,payoffRiskVersion:draft.payoffRiskVersion, nativeStopVersion:draft.nativeStopVersion, liveAdditionVersion:draft.liveAdditionVersion, liveEntryVersion:draft.liveEntryVersion, holdingVetoes, mirrorTakeProfit, addition, sellStages,...staged,impulse1115Classification:draft.impulse1115Classification };
+  validateQualitySellStages({sellStages,addition});validateQualityMirror(mirrorTakeProfit);
+  if(mirrorTakeProfit.event && mirrorTakeProfit.event.stop!=='dbl5' && eventDrawdown(holdingVetoes??[])==null)
+    throw Error('事件镜像须启用镜像后有效的自由静态最大回撤');
+  return { flowExit:draft.flowExit,payoffRiskVersion:draft.payoffRiskVersion, nativeStopVersion:draft.nativeStopVersion, liveAdditionVersion:draft.liveAdditionVersion, liveEntryVersion:draft.liveEntryVersion, holdingVetoes, mirrorTakeProfit, addition, sellStages,...staged,impulse1115Classification:draft.impulse1115Classification };
 }
 /** Editing one section must not rebuild the frozen formulas/settings in the other sections. */
 function parseChangedMonitorDraft(plan: QualityGroup, draft: MonitorDraft, definitions: Parameters<typeof parseAdditionDraft>[1]) {

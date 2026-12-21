@@ -14,6 +14,7 @@ export interface UsdtFill {
   realized: number;
 }
 export interface UsdtOrder {
+  eventMirror?:ReturnType<typeof import('./usdt-fee-mirror.ts').sizeEventMirror>;
   lossExitBasis?:'free-static'|'unverified';
   historicalActionId?: string;
   id: string;

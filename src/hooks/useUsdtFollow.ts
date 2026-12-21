@@ -14,7 +14,7 @@ import type { UsdtCampaignBatch, UsdtLiveCampaign } from '@/lib/fish/usdtLiveCam
 import type { BinanceManualAnchor, BinanceManualDecision, BinanceManualState } from '@/lib/fish/binanceManualMonitor';
 import type { InstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { instantPositionInput } from '@/lib/fish/instantCampaign';
-import { wantsFeeMirror } from '@/lib/fish/usdtLiveCompatibility';
+import { wantsEventMirror, wantsFeeMirror } from '@/lib/fish/usdtLiveCompatibility';
 import { USDT_FOLLOW_MONITOR_BASIS } from '@/lib/fish/usdtFollowMonitorBasis';
 import type { QualityResult } from '@/lib/fish/quality';
 import type { UsdtPositionControlRequest, UsdtPositionControlResult } from '@/lib/fish/usdtPositionControls';
@@ -68,6 +68,7 @@ interface FollowState {
   positionControls?: 1;
   orderDesk?: 1;
   feeMirrorSizing?: number;
+  eventMirrorSizing?: number;
   executionSafety?: number;
   simulatedExitAudit?: {due:number; last?:number; running:boolean; issue?:string; watching:number; closed:number; ids:string[]};
   nativeExitAudit?: {due:number; last?:number; result?:string; running:boolean; issue?:string};
@@ -111,7 +112,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
   latest.current = campaigns;
   const wake = useRef<() => void>();
   const commandPending = useRef<{ kind: 'pause' | 'resume'; revision?: number }>();
-  const control = useRef<{ atrRejectExit?:number; marginRejectExit?:number; executionSafety?: number; controlRevision?: number }>({});
+  const control = useRef<{ eventMirrorSizing?:number; atrRejectExit?:number; marginRejectExit?:number; executionSafety?: number; controlRevision?: number }>({});
   const pairingChannel = useRef<BroadcastChannel>();
   const pairingWrite = useRef(0);
   useEffect(() => {
@@ -169,6 +170,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     }
     const forgotten=new Set<string>();
     const savedFull = new Set<string>(), writingFull=new Set<string>();
+    let supportsEventMirror = false;
     let supportsFeeMirror = false;
     let supportsGuardPlus = false;
     let supportsHandoff = false;
@@ -202,7 +204,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           && row.admittedAt >= startedAt && now - row.admittedAt <= liveEntryRuleOf(row.liveEntry).windowMs
           && allowsNew(row))
         .flatMap(row => {
-          const campaign = currentUsdtFollowCampaign(row, supportsGuardPlus, now);
+          const campaign = currentUsdtFollowCampaign(row, supportsGuardPlus, now, supportsEventMirror && supportsHandoff);
           if (!campaign || campaign.liveEntry?.version === 2 && !supportsFeeMirror) return [];
           const { frozenMonitor, ...legacy } = campaign;
           const safe = supportsHandoff ? campaign : legacy;
@@ -288,7 +290,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         if (command === 'status' && !connectedOnce && payload.executionSafety === USDT_EXECUTION_SAFETY) pending = true;
         connectedOnce = payload.executionSafety === USDT_EXECUTION_SAFETY;
         if (command === 'pause' && !connectedOnce) legacyPaused = true;
-        control.current = { atrRejectExit:payload.atrRejectExit, marginRejectExit:payload.marginRejectExit, executionSafety: payload.executionSafety, controlRevision: payload.controlRevision };
+        control.current = { eventMirrorSizing:payload.eventMirrorSizing, atrRejectExit:payload.atrRejectExit, marginRejectExit:payload.marginRejectExit, executionSafety: payload.executionSafety, controlRevision: payload.controlRevision };
         supportsSeatLimit = payload.instantSeatLimit === 6;
         if(payload.cooldown && payload.cooldown.revision!==cooldownStatus?.revision){
           const skipped=new Set<string>(payload.cooldown.periods.flatMap(p=>p.captures.map(c=>c.id)));
@@ -317,6 +319,8 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         startedAt = payload.startedAt;
         const capabilityChanged=supportsGuardPlus!==(payload.guardPlusAdditions===1);
         supportsGuardPlus=payload.guardPlusAdditions===1;
+        if (supportsEventMirror !== (payload.eventMirrorSizing === 1)) pending = true;
+        supportsEventMirror = payload.eventMirrorSizing === 1;
         if (supportsFeeMirror !== (payload.feeMirrorSizing === 1)) pending = true;
         supportsFeeMirror = payload.feeMirrorSizing === 1;
         if(capabilityChanged)pending=true;
@@ -408,6 +412,10 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
   const readMirror = useCallback(async <T,>(content:Record<string,unknown>, signal:AbortSignal, timeout:number, safe = false, ordersOnly = false):Promise<T> => {
     if (!owner || !token) throw Error('请先连接本机 U 本位执行端');
     const monitor = content.monitor as InstantMonitorSettings | undefined;
+    const decision=content.decision as BinanceManualDecision|undefined;
+    if (decision?.kind==='mirror' && decision.evidence?.event && control.current.eventMirrorSizing!==1)
+      throw Error('执行器不支持事件镜像动态定量，未提交减仓');
+    if (wantsEventMirror(monitor?.plan)) throw Error('事件镜像须从新战役首仓开始使用');
     if (wantsFeeMirror(monitor?.plan)) throw Error('手续费保本镜像需从新战役首仓开始使用');
     if (monitor?.plan.addition?.atrRejectExit && control.current.atrRejectExit !== 1)
       throw Error('该模板已启用真实波动率否决后的卖出设置，请先更新本机实盘执行器');
@@ -547,7 +555,9 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       const open = campaign.actions[0];
       const admission = campaign.frozenMonitor?.admission;
       const capture = admission?.record.sample.source.instantCapture;
-      if (!reported.has(campaign.id) && campaign.liveEntry?.version === 2 && data.connected && data.feeMirrorSizing !== 1) {
+      if (!reported.has(campaign.id) && wantsEventMirror(admission?.round.instantMonitor?.plan) && data.connected && data.eventMirrorSizing !== 1) {
+        rows.push({id:campaign.id,symbol:campaign.source.symbol,issue:'本机执行器尚不支持事件镜像动态定量，未提交首仓',orderId:undefined});
+      } else if (!reported.has(campaign.id) && campaign.liveEntry?.version === 2 && data.connected && data.feeMirrorSizing !== 1) {
         rows.push({id:campaign.id,symbol:campaign.source.symbol,issue:'本机执行器尚不支持手续费保本镜像，未提交首仓',orderId:undefined});
       } else if (!reported.has(campaign.id) && capture && admission.round.liveConfirmedAt !== undefined && !campaign.liveEntry &&
           admission.round.liveConfirmedAt - capture.at > liveEntryRule(liveEntryVersionOf(admission.round.instantMonitor?.plan)).maxConfirmMs) {
@@ -566,7 +576,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
       }
     }
     return rows;
-  }, [campaigns, data.statuses, data.connected, data.feeMirrorSizing, data.handoff?.authorized]);
+  }, [campaigns, data.statuses, data.connected, data.eventMirrorSizing, data.feeMirrorSizing, data.handoff?.authorized]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
   return { ...data, openingAlgorithms, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, readSeatLimit, configureSeatLimit, releaseCooldown, configureLossPause, readWatchdogBinding, verifyWatchdog, configureWatchdog, configureTakeover, configureBreaker, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, selectManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };

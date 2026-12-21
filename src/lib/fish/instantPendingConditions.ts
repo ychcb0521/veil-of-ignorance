@@ -1,6 +1,6 @@
 import { instantOpeningNotional, instantPositionValuation, type InstantPositionFill } from './instantCampaign';
 import type { QualityGroup, QualityResult } from './quality';
-import { DBL5_MIRROR_MODE, type QualityMirrorFill } from './qualityMirror';
+import { EVENT_MIRROR_MODE, type QualityMirrorFill } from './qualityMirror';
 import { BOX_STOP_CHANNEL_LABELS, boxStopLabel, boxStopRuleEntries, isBoxBreak, type BoxStopRule } from './qualityBoxStop';
 import { isDbl5Sell } from './qualityDbl5Sell';
 import { mirrorHardStopActive, mirrorHardStopStageLabel, type MirrorHardStopStage } from './qualityMirrorHardStopStages';
@@ -97,11 +97,11 @@ export function instantPendingConditions(position: InstantPositionFill, result?:
   const tp = plan ? plan.mirrorTakeProfit : SCREENED_MIRROR;
   const order=result ? result.paperRecovery?.order : position.paperMirrorOrder;
   const symbol=position.source.binanceSymbol??position.source.symbol;
-  if (tp?.enabled && !held.mirror && order?.id===position.id+':tp' && order.symbol===symbol
+  if (tp?.enabled && !held.mirror && !('mode' in tp && tp.mode === EVENT_MIRROR_MODE) && order?.id===position.id+':tp' && order.symbol===symbol
     && order.effectiveAt>=position.buyAt && positive(order.trigger) && positive(order.quantity)){
     rows.push({ ...base, at:order.effectiveAt, key:position.id+':mirror',kind:'mirror',
       label:'模拟预挂 · 按合约成交价触发',price:order.trigger,quantity:Math.min(held.remainingQuantity,order.quantity),mirrorSource:'pre-armed' });
-  } else if (tp?.enabled && !held.mirror && !('mode' in tp && tp.mode === DBL5_MIRROR_MODE)) {
+  } else if (tp?.enabled && !held.mirror && !('mode' in tp && tp.mode)) {
     const price = held.entryPrice * (1 + tp.gainPct / 100);
     const originalQuantity = instantOpeningNotional(position) / held.entryPrice;
     const quantity = tp.sellPct === 100 ? held.remainingQuantity : Math.min(held.remainingQuantity, originalQuantity * tp.sellPct / 100);

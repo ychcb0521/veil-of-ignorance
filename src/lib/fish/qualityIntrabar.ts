@@ -1,3 +1,5 @@
+import {eventReader,type MirrorObservation} from './qualityMirrorEvent';
+import {EVENT_MIRROR_MODE} from './qualityMirror';
 import {HoldingCompassTracker} from './holdingCompassTracker';
 import {compassIdentity,type HoldingCompass} from './holdingCompass';
 import {DownCrossTracker,type CrossEvidence,type DownCross} from './qualityDownCross';
@@ -64,6 +66,7 @@ export function minuteTransport(plan: FishProgram): FishProgram {
 }
 
 export interface QualityIntrabarCondition {
+  eventIndex?:number;
   mirrorStage?:MirrorHardStopStage;
   activation?:typeof POST_MIRROR_PROTECTION_VERSION;
   /** Opt-in pre-entry v4: a match excludes admission instead of confirming it. */
@@ -88,6 +91,7 @@ export async function findQualityIntrabarExit(o: {
   entry: number; since: number; end: number; resumed: boolean; load: FishReconstructionLoader; signal: AbortSignal;
   holdingStartedAt?:number;
   /** Real positions may count only exchange-reconciled checkpoint fills. */
+  priorMirrorEvent?:MirrorObservation;
   actualMirrorFillOnly?:boolean;
   continueAfterMirrorMarker?: boolean;
   mirror?: QualityMirrorTakeProfit; mirrorFill?: QualityMirrorFill;
@@ -106,13 +110,15 @@ export async function findQualityIntrabarExit(o: {
   sellerPeak?:number;
   /** Ordinary sellers only: hard vetoes never wait for this overlay. */
   confirmOrdinary?: (at:number, seller:string, met:boolean) => Promise<{ confirmed:boolean; evidence:import('./qualityAdvantage').QualityAdvantageState }>;
-}): Promise<{ openingBlock?: (price:number)=>Promise<string|undefined>; openingBoxBreak?: (price:number)=>Promise<QualityTrigger|undefined>; trigger?: QualityTrigger; prices: ResearchBar[]; mirrorFill?: QualityMirrorFill; mirrorMissed?: QualityMirrorMissed;boxStopStates?:Record<string,BoxStopState>;boxStopStateAt?:(at:number)=>Record<string,BoxStopState> }> {
+}): Promise<{ mirrorObservation?:MirrorObservation; openingEvent?:(price:number)=>Promise<QualityMirrorFill|undefined>; openingBlock?: (price:number)=>Promise<string|undefined>; openingBoxBreak?: (price:number)=>Promise<QualityTrigger|undefined>; trigger?: QualityTrigger; prices: ResearchBar[]; mirrorFill?: QualityMirrorFill; mirrorMissed?: QualityMirrorMissed;boxStopStates?:Record<string,BoxStopState>;boxStopStateAt?:(at:number)=>Record<string,BoxStopState> }> {
   const {signal}=o;
   if (o.entryGate && o.matchMode !== 'all') throw Error('买前否决只用于全部条件同时满足的动态筛选');
   const waitForTrade = o.zeroTradePolicy === 'wait' && o.matchMode === 'all' && isTuringCupSymbol(o.row.symbol);
   // Check all conditions on the SAME chronological observations. Never search one
   // condition to the end and accidentally overlook an earlier veto from another.
   const inputs:QualityIntrabarCondition[]=[...[...(o.conditions??[])].sort((a,b)=>(a.cause?.id??'').localeCompare(b.cause?.id??'')),...(o.rule?[{plan:o.plan,scale:o.scale,rule:o.rule,stage:o.ruleStage,closeOnly:o.ruleCloseOnly}]:[])];
+  const event=o.mirror?.enabled&&o.mirror.mode===EVENT_MIRROR_MODE&&o.mirror.event&&!o.mirrorFill
+    ?eventReader(o.mirror.event,o.priorMirrorEvent,o):undefined;
   const compassTracker=o.compassTracker??new HoldingCompassTracker();
   const crossings=o.crossings??new DownCrossTracker();
   const counts = o.counts ?? new TriggerCounts();
@@ -239,10 +245,11 @@ export async function findQualityIntrabarExit(o: {
     const matches: QualityTrigger[] = [], readings: NonNullable<QualityTrigger['readings']> = [];
     const after=switched();
     for(const s of streams) {
+      if(s.eventIndex!=null && (!event||mirrorFill||at<checkFrom))continue;
       const activationAt=s.activation?postMirrorProtectionAt(mirrorFill):undefined;
       if(!mirrorHardStopActive(s,mirrorFill,at))continue;
       if(o.conditionsUntil!=null&&at>o.conditionsUntil)continue;
-      if(!s.cause&&o.ordinaryUntil!=null&&at>o.ordinaryUntil)continue;
+      if(s.eventIndex==null&&!s.cause&&o.ordinaryUntil!=null&&at>o.ordinaryUntil)continue;
       if(s.stage==='before'&&after||s.stage==='after'&&!after)continue;
       if(s.closeOnly && (at<=o.entry || at%s.plan.step!==0))continue;
       if(!s.initialized)await initializeStream(s,at);
@@ -257,6 +264,11 @@ export async function findQualityIntrabarExit(o: {
           continue;
         }
         error??=`盘中指标存在缺失读数：${o.row.symbol}，入场 ${formatUTC8(o.entry)}，观测 ${formatUTC8(at)}；不能越过缺口判断成交`;continue;
+      }
+      if(s.eventIndex!=null){
+        event!.observe(s.eventIndex,at,reading,s.plan.step);
+        s.previous={at,reading};
+        continue;
       }
       // A confirmed veto closes immediately; later conditions need not also qualify or finish evaluating.
       const cross=s.rule.downCross && at>=checkFrom
@@ -326,7 +338,7 @@ export async function findQualityIntrabarExit(o: {
   };
   let activationTrade:Awaited<ReturnType<typeof paperActivationTrade>>;
   const mirrorAt=(minute:ResearchBar,openingOnly:boolean):QualityTrigger|undefined=>{
-    if(!o.mirror?.enabled || mirrorFill || !holding || minute.openTime<o.since)return;
+    if(!o.mirror?.enabled || o.mirror.mode===EVENT_MIRROR_MODE || mirrorFill || !holding || minute.openTime<o.since)return;
     const active=o.paperRecovery?.order;
     if(active){
       if(active.symbol!==(o.row.binanceSymbol??o.row.symbol))throw Error('模拟委托币种与仓位不符');
@@ -404,7 +416,12 @@ export async function findQualityIntrabarExit(o: {
         if(boxTrigger?.atOpen){prices.push(minute);return {trigger:boxTrigger,prices,mirrorFill,mirrorMissed,...boxState()};}
         const openSeller = staticSellAt(minute, true);
         if (openSeller) { prices.push(minute); return { trigger: openSeller, prices, mirrorFill,mirrorMissed, ...boxState() }; }
-        const hadMirror=!!mirrorFill,openProfit=mirrorAt(minute,true);
+        const hadMirror=!!mirrorFill;
+        if(event&&!hadMirror&&minute.openTime>=(o.paperRecovery?.recoveryAt??0)){
+          mirrorFill=await event.fill(minute,holding.entry);
+          if(mirrorFill&&enabled.some(v=>v.mirrorStage?.stage==='before'))boxReader.deactivateBefore(postMirrorProtectionAt(mirrorFill)!);
+        }
+        const openProfit=mirrorAt(minute,true);
         if(openProfit) {prices.push(minute);return {trigger:openProfit,prices,mirrorFill,mirrorMissed};}
         if(!hadMirror&&mirrorFill&&enabled.some(v=>v.mirrorStage)){
           if(boxTrigger?.cause?.mirrorStage?.stage==='before')boxTrigger=undefined;
@@ -480,5 +497,10 @@ export async function findQualityIntrabarExit(o: {
     const box=await boxReader.read(tick,{openingOnly:true});
     return box?.cause?.boxBreakEvidence && box.at===o.end ? box : undefined;
   };
-  return {prices,mirrorFill,mirrorMissed,...boxState(),openingBlock,openingBoxBreak};
+  const openingEvent=event&&!mirrorFill&&holding ? async(price:number)=>{
+    const tick={openTime:o.end,open:price,high:price,low:price,close:price,volume:0,takerBuyVolume:null};
+    const candidate=await event.fill(tick,holding!.entry);
+    return candidate && !await openingBlock(price)?candidate:undefined;
+  }:undefined;
+  return {prices,mirrorFill,mirrorMissed,...boxState(),openingBlock,openingBoxBreak,openingEvent,mirrorObservation:event?.snapshot()};
 }

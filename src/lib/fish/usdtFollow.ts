@@ -1,5 +1,5 @@
 import {shortFishHash} from './algorithm';
-import { wantsFeeMirror } from './usdtLiveCompatibility';
+import { wantsEventMirror, wantsFeeMirror } from './usdtLiveCompatibility';
 import { instantMonitorSize } from './instantMonitorExecution';
 import { instantPositionInput } from './instantCampaign';
 import { qualityAdditionFills, type QualityAdditionFill } from './qualityAddition';
@@ -143,7 +143,9 @@ function followCampaign({ record, round }: ScreenedFishAdmission, tracking: Fish
     } catch { /* Invalid historical template data cannot authorize a live entry. */ }
   }
   const actions: UsdtFollowAction[] = [{ id: 'open', at: openAt, action: 'open' }];
-  if (mirror) actions.push({ id: 'mirror', at: mirror.at, ...(mirror.fraction === 1
+  // An event in the paper ledger must never be turned into a fixed-fraction live sale.
+  // Only the actual-position monitor can submit its event and the executor sizes it.
+  if (mirror && !mirror.event && !wantsEventMirror(frozen?.plan)) actions.push({ id: 'mirror', at: mirror.at, ...(mirror.fraction === 1
     ? { action: 'close' as const } : { action: 'mirror' as const, fraction: mirror.fraction, atOpen: mirror.atOpen }) });
   const opening=!sale && !manual && mirror?.fraction!==1 ? openingImpulseFill(monitor) : undefined;
   const fills=qualityAdditionFills(monitor ?? {});
@@ -178,7 +180,12 @@ function followCampaign({ record, round }: ScreenedFishAdmission, tracking: Fish
   return validUsdtLiveEntry({ ...campaign, liveEntry }) ? { ...campaign, liveEntry } : campaign;
 }
 
-export function currentUsdtFollowCampaign(campaign:UsdtFollowCampaign, supportsGuardPlus:boolean, now:number):UsdtFollowCampaign|undefined {
+export function requiresEventMirror(campaign:UsdtFollowCampaign) {
+  return wantsEventMirror(campaign.frozenMonitor?.admission.round.instantMonitor?.plan);
+}
+
+export function currentUsdtFollowCampaign(campaign:UsdtFollowCampaign, supportsGuardPlus:boolean, now:number, eventMirrorSizing=false):UsdtFollowCampaign|undefined {
+  if(!eventMirrorSizing && requiresEventMirror(campaign))return;
   if(campaign.requiresGuardPlus&&!supportsGuardPlus)return;
   if(!campaign.requiresGuardPlus)return campaign;
   return {...campaign,actions:campaign.actions.filter(action=>action.action!=='add'||action.impulseFreshUntil===undefined||

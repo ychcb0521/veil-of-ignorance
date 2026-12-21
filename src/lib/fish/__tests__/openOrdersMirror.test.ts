@@ -63,6 +63,9 @@ it('counts only priced protections and selects the first full-position stop a fa
   expect(instantPendingConditions(position,{...result, peakPct:20})[0].price).toBeCloseTo(2.16);
   const onlySignals = {...position, monitor:{...position.monitor!,plan:{...position.monitor!.plan,holdingVetoes:[]}}};
   expect(instantPendingConditions(onlySignals,result)).toEqual([]);
+  const event={...onlySignals,monitor:{...onlySignals.monitor,plan:{...onlySignals.monitor.plan,
+    mirrorTakeProfit:{enabled:true,mode:'event-mirror-v1',gainPct:5,sellPct:50}}}} as unknown as InstantPositionFill;
+  expect(instantPendingConditions(event,result)).toEqual([]);
 });
 
 it('amends only the selected limit order and rejects a stale revision before a write', async () => {

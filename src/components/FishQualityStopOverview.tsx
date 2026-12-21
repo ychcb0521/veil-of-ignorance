@@ -140,7 +140,7 @@ export function stopOverviewInputFromDraft(
   draft: {
     vetoes: readonly HoldingVetoDraft[];
     vetoStages: VetoStagesDraft;
-    mirror?: { enabled: boolean; gainPct: string; sellPct: string };
+    mirror?: { event?:unknown; enabled: boolean; gainPct: string; sellPct: string };
     addition: { enabled: boolean; maxRounds: string; repeat: boolean };
   },
 ): StopOverviewPlanInput {
@@ -164,7 +164,7 @@ export function stopOverviewInputFromDraft(
     vetoStages,
     vetoStageMode: draft.vetoStages.mode,
     vetoPeakBasis: draft.vetoStages.peakBasis,
-    mirrorTakeProfit: draft.mirror && Number.isFinite(mirrorGain)
+    mirrorTakeProfit: draft.mirror && !draft.mirror.event && Number.isFinite(mirrorGain)
       ? { enabled: draft.mirror.enabled, gainPct: mirrorGain, sellPct: Number.isFinite(mirrorSell) ? mirrorSell : 50 }
       : undefined,
     addition: plan.addition

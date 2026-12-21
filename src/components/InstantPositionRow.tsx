@@ -79,7 +79,7 @@ export function InstantPositionRow({ position, mirror, monitor, manual, live, ma
   const plan = position.monitor?.plan;
   const effective = plan && monitor ? effectiveQualitySellPlan(routedQualityPlan(plan, monitor), monitor) : plan;
   const target = effective ? effective.mirrorTakeProfit : SCREENED_MIRROR;
-  const automaticTp = held.mirror || !target?.enabled ? undefined : held.entryPrice * (1 + target.gainPct / 100);
+  const automaticTp = held.mirror || !target?.enabled || 'event' in target && target.event ? undefined : held.entryPrice * (1 + target.gainPct / 100);
   const orders = manual?.orders;
   const riskTitle = '模拟风险参考。持仓按止盈止损或持仓监测条件退出。';
   const campaignPath = '/journal/campaigns/' + encodeURIComponent(position.id) + '?section=instant';

@@ -109,7 +109,7 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   if(!evidence)return k+profitRule.atr*atr;
   return structureAdditionK({...evidence,basePrice:k,buffer:profitRule.atr,bufferUnit:'atr'},atr,'above')?.k;
  };
- let after=Math.max(o.entry,o.since-MINUTE,independent?o.entry:halfMirror!.at,fills.at(-1)?.at??o.entry);const readAtr=atrReader(o),readStructure=createStructureAdditionReader(o),prerequisiteReaders=new Map<readonly AdditionCandidate[],(at:number)=>Promise<import('./qualityAddition').QualityAdditionObservation[]|undefined>>();
+ let after=Math.max(o.entry,o.since-MINUTE,independent&&!halfMirror?.event?o.entry:halfMirror!.at,fills.at(-1)?.at??o.entry);const readAtr=atrReader(o),readStructure=createStructureAdditionReader(o),prerequisiteReaders=new Map<readonly AdditionCandidate[],(at:number)=>Promise<import('./qualityAddition').QualityAdditionObservation[]|undefined>>();
  const readIncrease=createAdditionIncreaseReader(o);
  const indicatorReaders=new Map<readonly QualityAdditionEntryVeto[],ReturnType<typeof createIndicatorEntryVetoReader>>();
  let readImpulse:ReturnType<typeof createImpulseAdditionReader>|undefined;

@@ -4,7 +4,7 @@ import type { TradeCampaign } from '@/types/journal';
 /** Presentation of frozen monitor results; never infer a fill from a price peak. */
 import type { QualityGroup, QualityResult } from './quality';
 import type { QualityMirrorFill, QualityMirrorTakeProfit } from './qualityMirror';
-import { mirrorFillGainPct } from './qualityMirror';
+import { mirrorFillGainPct, mirrorLabel } from './qualityMirror';
 import { formatUTC8 } from '@/lib/timeFormat';
 import { initialLimitedDrawdownPct, timedDrawdownPayoffPct } from './qualityStaticDrawdownSell';
 import { isSelectedL0, L0_DBL5, payoffStopL0Pct } from './qualityVeto';
@@ -81,7 +81,7 @@ type MirrorResult = Pick<QualityResult,'status'|'returnPct'|'entryPrice'|'initia
 export function halfMirrorSummary(rule:QualityMirrorTakeProfit|undefined,result?:MirrorResult):HalfMirrorSummary {
  const filled=result?.mirrorFill;
  if(!filled && !rule?.enabled)return {state:'disabled',label:'未启用',value:null,text:'未启用',detail:'本轮未启用镜像平衡减仓，历史结果不套用当前设置。'};
- const config=rule?.enabled?`涨幅 ≥ ${rule.gainPct}%，卖出初始币数 ${rule.sellPct}%`:'镜像平衡减仓历史成交';
+ const config=rule?.enabled&&rule.event?mirrorLabel(rule)+(filled?.event?' · '+filled.event.label+' · 参考线 '+filled.event.stopLine:''):rule?.enabled?`涨幅 ≥ ${rule.gainPct}%，卖出初始币数 ${rule.sellPct}%`:'镜像平衡减仓历史成交';
  const strategyReturn=result && ['open','closed'].includes(result.status) && Number.isFinite(result.returnPct)?result.returnPct!:null;
  if(result?.status==='error')return {state:'error',label:'缺数据',value:null,text:'缺数据',detail:`${config}；本次评估缺数据，不能确认镜像平衡减仓结果。`};
  if(!result || !['open','closed'].includes(result.status))return {state:'pending',label:'待评估',value:null,text:'待评估',detail:`${config}；尚无有效持仓评估结果。`};
@@ -93,7 +93,7 @@ export function halfMirrorSummary(rule:QualityMirrorTakeProfit|undefined,result?
  const remainingPnl=result.remainingPnl??(strategyReturn!=null && mirrorPnl!=null?notional*strategyReturn/100-mirrorPnl:null);
  const amounts=mirrorPnl!=null && remainingPnl!=null?`镜像平衡减仓盈亏 ${mirrorPnl.toFixed(2)} USDT + 余仓${result.status==='open'?'估值':''}盈亏 ${remainingPnl.toFixed(2)} USDT = 合计 ${(mirrorPnl+remainingPnl).toFixed(2)} USDT；除以${result.marginUsdt ? '初始保证金' : '开仓总金额'} ${(result.marginUsdt ?? notional).toFixed(2)} USDT。`:'';
  const coins=result.entryPrice && result.entryPrice>0?`；已卖 ${(notional/result.entryPrice*filled.fraction).toPrecision(8)} 币`:'';
- return {state:'filled',label,value,text:value==null?`${label} · 开仓价缺失`:`${pct(value)} · ${label}`,detail:`显示的是开仓至镜像平衡减仓成交时的实际涨幅 =（成交价 ÷ 开仓价 − 1）× 100%，不按卖出比例折算。${config}；${formatUTC8(filled.at)} 按 ${filled.price.toPrecision(9)} 成交${coins}。${amounts}${strategyReturn!=null?`整笔交易${result.status==='open'?'估值':''}回报率 ${pct(strategyReturn)}。`:''}总盈亏 = 镜像平衡减仓已兑现盈亏 + 余仓盈亏；投资回报率 = 总盈亏 ÷ ${result.marginUsdt ? '初始保证金' : '开仓总金额'}。已全部卖出时为最终收益，仍持有的余仓按本次价格估值。按实际设置比例计算，每笔持仓仅触发一次。`};
+ return {state:'filled',label,value,text:value==null?`${label} · 开仓价缺失`:`${pct(value)} · ${label}`,detail:`显示的是开仓至镜像平衡减仓成交时的实际涨幅 =（成交价 ÷ 开仓价 − 1）× 100%，不按卖出比例折算。${config}；${formatUTC8(filled.at)} 按 ${filled.price.toPrecision(9)} 成交${coins}。${amounts}${strategyReturn!=null?`整笔交易${result.status==='open'?'估值':''}回报率 ${pct(strategyReturn)}。`:''}总盈亏 = 镜像平衡减仓已兑现盈亏 + 余仓盈亏；投资回报率 = 总盈亏 ÷ ${result.marginUsdt ? '初始保证金' : '开仓总金额'}。已全部卖出时为最终收益，仍持有的余仓按本次价格估值。${filled.event?"按触发时价格动态定量":"按实际设置比例计算"}，每笔持仓仅触发一次。`};
 }
 export const qualityHalfMirror = (plan:QualityGroup,result?:QualityResult)=>halfMirrorSummary(plan.mirrorTakeProfit,result);
 

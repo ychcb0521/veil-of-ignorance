@@ -28,7 +28,7 @@ import { BUILD_STAMP } from './usdt-executor-build.ts';
 import type { UsdtFollowCampaign } from '../src/lib/fish/usdtFollow.ts';
 import { binanceManualId, type BinanceManualAnchor, type BinanceManualDecision } from '../src/lib/fish/binanceManualMonitor.ts';
 import type { InstantMonitorSettings } from '../src/lib/fish/instantMonitorSettings.ts';
-import { wantsFeeMirror } from '../src/lib/fish/usdtLiveCompatibility.ts';
+import { wantsEventMirror, wantsFeeMirror } from '../src/lib/fish/usdtLiveCompatibility.ts';
 import type { QualityResult } from '../src/lib/fish/quality.ts';
 import { matchesManualAnchor } from './usdt-managed-execution.ts';
 import { createUsdtPositionControls } from './usdt-position-controls.ts';
@@ -110,7 +110,8 @@ function manualAnchor(value: BinanceManualAnchor, now: number) {
     openingTradeId: value.openingTradeId, openingOrderId: value.openingOrderId };
 }
 
-function manualMonitor(value: InstantMonitorSettings) {
+function manualMonitor(value: InstantMonitorSettings, original=false) {
+  if (!original && wantsEventMirror(value?.plan)) throw Error('事件镜像须从新战役首仓开始使用');
   if (wantsFeeMirror(value?.plan)) throw Error('手续费保本镜像需从新战役首仓开始使用');
   if (!value || value.version !== 'instant-template-monitor-v1' || typeof value.templateId !== 'string' ||
     typeof value.name !== 'string' || value.name.length > 200 || typeof value.plan?.id !== 'string' ||
@@ -240,7 +241,7 @@ export function serveUsdtFollower({
     (watchId, at, reason) => follower.notePaperExit(paperFollowId(watchId), at, reason));
   // instantSeatLimit is also the v1 capability handshake for already-open web clients.
   const snapshot = () => ({ liveSeatLimit:(!handoff || handoff.describe().authorized)?follower.seatStatus():undefined, cooldown:cooldown?.describe(), lossPause:loss?.describe(), mirrorSeatRelease:1, instantSeatLimit:6, pooledLiveEntry:1, connected: true, paused: follower.paused, startedAt: follower.entryAfter, statuses: follower.statuses(),
-    ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), paperExitFollow: PAPER_EXIT_FOLLOW, paperLiveConsistency: PAPER_LIVE_CONSISTENCY, manualStopPriority: MANUAL_EXCHANGE_STOP_PRIORITY_VERSION, preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', entryStopFallback: ENTRY_PCT_FALLBACK, watchdog: watchdog.describe(), exitTakeover: takeover.describe(), ...(breaker ? { accountBreaker: breaker.describe() } : {}), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
+    ...(audit ? {nativeExitAudit:audit.describe()} : {}), ...(simAudit ? {simulatedExitAudit:simAudit.describe()} : {}), paperExitFollow: PAPER_EXIT_FOLLOW, paperLiveConsistency: PAPER_LIVE_CONSISTENCY, manualStopPriority: MANUAL_EXCHANGE_STOP_PRIORITY_VERSION, preBuyProtection: 'long-stop-before-buy-v1', fullStopHandoff: 'confirm-close-all-v1', liveFillProtection: 'exchange-mirror-fill-v1', entryOrderType: 'market-v1', entryPrewarm: 'entry-prewarm-v1', entryStopFallback: ENTRY_PCT_FALLBACK, watchdog: watchdog.describe(), exitTakeover: takeover.describe(), ...(breaker ? { accountBreaker: breaker.describe() } : {}), closeFastlane: 'live-close-fastlane-v1', additionFastlane: 'live-addition-fastlane-v1', unfilledOpeningRetire: 'unfilled-opening-retire-v1', feeMirrorSizing: 1, ...(readManaged && controls && handoff ? {eventMirrorSizing: 1} : {}), guardPlusAdditions: 1, executionSafety: USDT_EXECUTION_SAFETY, controlRevision: store.controlRevision(),
     ...(readOrders ? { openOrderMirror: 1, openOrderControls: 1 } : {}), ...(positionReader ? { positionMirror: 1 } : {}), ...(campaignReader ? { campaignMirror: 1 } : {}),
     ...(readManaged ? { manualMonitor: 1, manualMonitorFrom, monitorSwitch: 1, marginRejectExit: 1, atrRejectExit: 1 } : {}), ...(controls ? { positionControls: 1 } : {}),
     ...(readManaged && controls ? { followMonitorSwitch: USDT_FOLLOW_MONITOR_BASIS } : {}),
@@ -387,7 +388,7 @@ export function serveUsdtFollower({
             || !Number.isSafeInteger(content.planEpoch) || content.planEpoch < 0) throw Error('请逐笔确认跟单持仓的新方案');
           const anchor = manualAnchor(content.anchor, managedClock());
           const monitor = manualMonitor(content.monitor);
-          const original = content.original && manualMonitor(content.original);
+          const original = content.original && manualMonitor(content.original,true);
           const position = await follower.runPositionControl(() => follower.switchFollowMonitor(content.id, anchor,
             content.planEpoch, monitor, original, content.followSample));
           return json(res, 200, { position });

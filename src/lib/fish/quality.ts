@@ -1,3 +1,5 @@
+import {EVENT_MIRROR_MODE} from './qualityMirror';
+import type {MirrorObservation} from './qualityMirrorEvent';
 import {HoldingCompassTracker,type CompassState} from './holdingCompassTracker';
 import {holdingThresholdText} from './holdingCompass';
 import { DownCrossTracker, sellThresholdText, type DownCross, type CrossState, type CrossEvidence } from './qualityDownCross';
@@ -152,6 +154,8 @@ export interface QualitySample {
 }
 export interface QualityResult {
   holdingCompassState?:CompassState;
+  mirrorObservation?:MirrorObservation;
+  openingEventPending?:true;
   sellCrossState?:CrossState;
   triggerCounts?: import('./triggerCount').TriggerState;
   paperRecovery?:QualitySample['paperRecovery'];
@@ -1037,6 +1041,9 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     let openingBoxBreak: ((price:number)=>Promise<QualityTrigger|undefined>)|undefined;
     let replayedPrices: ResearchBar[] | undefined;
     let mirrorFill = prior?.mirrorFill;
+    let mirrorObservation:MirrorObservation|undefined;
+    let openingEvent:((price:number)=>Promise<QualityMirrorFill|undefined>)|undefined;
+    const event=group.mirrorTakeProfit?.enabled&&group.mirrorTakeProfit.mode===EVENT_MIRROR_MODE?group.mirrorTakeProfit.event:undefined;
     let mirrorMissed = prior?.mirrorMissed;
     let boxStopStates=prior?.boxStopStates;
     let boxStopStateAt:((at:number)=>Record<string,import('./qualityBoxStop').BoxStopState>)|undefined;
@@ -1068,8 +1075,14 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         }
         const conditions:QualityIntrabarCondition[]=vetoes.filter(v=>v.kind==='indicator').map(v=>({...qualityMetricPlan(v.snapshot!,v.metric),...(v.activation?{activation:v.activation}:{}),...(v.mirrorStage?{mirrorStage:v.mirrorStage}:{}),rule:{direction:v.direction,threshold:v.threshold,triggerCount:v.triggerCount,...(v.compass?{compass:v.compass}:{})},cause:{...(v.compass?{compass:v.compass}:{}),id:v.id,label:holdingVetoName(v),kind:v.kind,direction:v.direction,threshold:v.threshold}}));
         if (combo && !afterStaticSell && !afterBoxSell) conditions.push({ ...qualityMetricPlan(combo.after.snapshot, combo.after.rule.metric), rule: combo.after.rule, stage: 'after' as const });
-        const replay = await findQualityIntrabarExit({ compassTracker,crossings,counts,countStage:prior?.activeSellStage?.afterAdditions, revisedBoundaries:revisedBoundaries(group), flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
+        if(event&&!mirrorFill&&!sample.exitAudit)event.indicators.forEach(({snapshot,rule},eventIndex)=>{
+          validateQualityExitRule(snapshot,rule);
+          conditions.push({...qualityMetricPlan(snapshot,rule.metric),rule,eventIndex,closeOnly:true});
+        });
+        const replay = await findQualityIntrabarExit({ priorMirrorEvent:prior?.mirrorObservation,compassTracker,crossings,counts,countStage:prior?.activeSellStage?.afterAdditions, revisedBoundaries:revisedBoundaries(group), flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:event?(sample.exitAudit?undefined:group.mirrorTakeProfit):sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
+        openingEvent=replay.openingEvent;
+        mirrorObservation=replay.mirrorObservation;
         openingBlock = replay.openingBlock; openingBoxBreak = replay.openingBoxBreak;
         trigger = replay.trigger; boxStopStates = replay.boxStopStates; boxStopStateAt = replay.boxStopStateAt; replayedPrices = replay.prices; mirrorFill = replay.mirrorFill; mirrorMissed = replay.mirrorMissed;
       } else if (indicatorRule) {
@@ -1120,6 +1133,15 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       const hit=await openingBoxBreak(open??prices.at(-1)!.close);
       if(hit){const {fillPrice:_fill,fillPeak:_peak,...rest}=hit;trigger={...rest,atOpen:true,...(open!=null?{fillPrice:open,fillPeak:open}:{})};}
     }
+    let openingEventPending=false;
+    const possibleEvent=(event?.breakGuard && end%300_000===0) ||
+      (mirrorObservation?.at===end && mirrorObservation.rows.some(v=>v.matched));
+    if(!trigger && possibleEvent && openingEvent && liveAt!=null && !sample.exitAudit &&
+        load.currentMinuteOpen && prices.at(-1)?.openTime===end-QUALITY_MINUTE){
+      const open=await load.currentMinuteOpen?.(end);
+      if(open!=null&&open>0&&Number.isFinite(open))mirrorFill=await openingEvent(open);
+      else openingEventPending=true;
+    }
     let exitBar = trigger ? prices.find(b => b.openTime === trigger.at) : undefined;
     let closed = !!exitBar, finalTime = closed ? exitBar!.openTime : end;
     // 回撤止损盘中触及：按止损价成交；其余按卖出分钟的开盘价
@@ -1139,7 +1161,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     const carriedAdditions=prior?.followBasis?.carriedAdditions??0;
     if(group.addition?.enabled && ((!additionFill&&!carriedAdditions)||group.addition.quantityMode==='calculator')) {
       const config=group.addition;
-      if(config.positionVersion!==HOLDING_LEDGER_ADDITION_VERSION&&config.quantityMode&&!isPartialMirror(mirrorFill)){
+      if((event||config.positionVersion!==HOLDING_LEDGER_ADDITION_VERSION&&config.quantityMode)&&!isPartialMirror(mirrorFill)){
         additionNote=!group.mirrorTakeProfit?.enabled?'首次加仓须先启用镜像止盈':group.mirrorTakeProfit.sellPct>=100?'镜像止盈卖出 100% 后没有余仓，不能加仓':'等待镜像止盈实际成交后再加仓';
       }else{
         const buildAdditionCandidates=(condition:QualityAdditionRoundRule)=>{
@@ -1201,7 +1223,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
             if(mirrorFill&&(mirrorFill.at>stop.at||mirrorFill.at===stop.at&&(stop.atOpen||!mirrorFill.atOpen)))mirrorFill=undefined;
           }
         }else if (!sample.exitAudit || sample.paperRecovery){
-          const opts:Parameters<typeof findQualityAddition>[0]={entryVetoes:config.entryVetoes,candidates,required,row,entry,end:Math.min(additionEnd,additionsBlockedAt??Infinity),...(config.minGainPct!=null?{priceGate:{referencePrice:entryPrice,thresholdPct:config.minGainPct,basis:'real-average'}}:{}),...(prior?.simulatedSkippedThrough ? {after:prior.simulatedSkippedThrough} : {}),...(config.quantityMode?{after:Math.max(mirrorFill!.at,prior?.simulatedSkippedThrough ?? 0),quantity:config.quantityMode==='entry'?initialNotional/entryPrice*(1-mirrorFill!.fraction):config.quantity}:{notional:config.amountMode==='entry'?initialNotional:config.amountUsdt}),load,signal};
+          const opts:Parameters<typeof findQualityAddition>[0]={entryVetoes:config.entryVetoes,candidates,required,row,entry,end:Math.min(additionEnd,additionsBlockedAt??Infinity),...(config.minGainPct!=null?{priceGate:{referencePrice:entryPrice,thresholdPct:config.minGainPct,basis:'real-average'}}:{}),...(prior?.simulatedSkippedThrough ? {after:prior.simulatedSkippedThrough} : {}),...(event&&!config.quantityMode?{after:Math.max(mirrorFill!.at,prior?.simulatedSkippedThrough??0)}:{}),...(config.quantityMode?{after:Math.max(mirrorFill!.at,prior?.simulatedSkippedThrough ?? 0),quantity:config.quantityMode==='entry'?initialNotional/entryPrice*(1-mirrorFill!.fraction):config.quantity}:{notional:config.amountMode==='entry'?initialNotional:config.amountUsdt}),load,signal};
           if(sample.exitAudit){
             try{const hit=await findQualityAddition({...opts,after:Math.max(opts.after??0,since-1)});if(hit)noteMissed(1,hit);}
             catch(error){if(signal.aborted)throw error;missedPaperDetails='本段离线加仓时点或数量缺少可核验读数';}
@@ -1282,6 +1304,8 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       ...(openingImpulseDecision?{openingImpulseDecision}:{}),
       ...(!closed&&!trigger&&openingAdditionPreview?.at===finalTime?{openingAdditionPreview}:{}),
       ...(additionGuardPlus&&additionGuardPlus.at<=finalTime?{additionGuardPlus}:{}),
+      ...(openingEventPending && !trigger && !closed ? {openingEventPending:true as const}:{}),
+      ...(mirrorObservation&&!mirrorFill&&!closed?{mirrorObservation}:{}),
       ...(mirrorMissed && !mirrorFill && !closed ? {mirrorMissed} : {}),
       ...(mirrorFill ? {mirrorFill,remainingFraction:closed?0:1-mirrorFill.fraction,mirrorRealizedPnl:breakdown.mirrorPnl,remainingPnl:breakdown.remainingPnl,initialNotional,realizedPnl:breakdown.mirrorPnl+(closed?breakdown.remainingPnl:0)} : {}),
       ...(position&&(additionFill||trackLedger||hasRejectedRound||guardSales?.length) ? {additionFill,...(group.addition?.quantityMode==='calculator'||prior?.instantMonitorSwitches?{additionFills}:{}),totalInvested:position.totalInvested,averageEntryPrice:position.averageEntryPrice,remainingQuantity:position.remainingQuantity,remainingCost:position.remainingCost,

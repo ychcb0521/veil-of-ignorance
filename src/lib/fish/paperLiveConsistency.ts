@@ -35,12 +35,19 @@ export interface PaperFollowSnapshot {
 /** 模拟盘这一笔的动作摘要（网页每次同步时送来）。 */
 export function paperFollowSnapshot(campaign: UsdtFollowCampaign, now: number): PaperFollowSnapshot {
   const frozen = campaign.frozenMonitor;
+  // Event mirror receipts are for comparison only, never a real fixed-size sell request.
+  const receipt = frozen?.mirror ?? frozen?.checkpoint?.mirrorFill;
+  const actions:PaperFollowSnapshot['actions']=campaign.actions.map(action => ({ id: action.id, action: action.action, at: action.at,
+    ...('fraction' in action && typeof action.fraction === 'number' ? { fraction: action.fraction } : {}) }));
+  if(receipt?.event && !actions.some(a=>a.id==='mirror')){
+    actions.push({id:'mirror',action:'mirror',at:receipt.at,fraction:receipt.fraction});
+    actions.sort((a,b)=>a.at-b.at);
+  }
   const detail = (frozen?.sale?.evidence as { detail?: unknown } | undefined)?.detail;
   const reason = typeof detail === 'string' && detail ? detail : frozen?.checkpoint?.status === 'closed' ? frozen.checkpoint.reason : undefined;
   return {
     version: PAPER_LIVE_CONSISTENCY, receivedAt: now,
-    actions: campaign.actions.map(action => ({ id: action.id, action: action.action, at: action.at,
-      ...('fraction' in action && typeof action.fraction === 'number' ? { fraction: action.fraction } : {}) })),
+    actions,
     ...(typeof reason === 'string' && reason ? { exitReason: reason.slice(0, 200) } : {}),
   };
 }

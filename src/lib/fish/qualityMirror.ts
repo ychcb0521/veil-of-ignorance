@@ -1,3 +1,37 @@
+import {checkDownCross,sellThresholdText} from './qualityDownCross';
+import type {QualityGroup,QualityExitRule} from './quality';
+import type {BoxStopRule} from './qualityBoxStop';
+
+export const EVENT_MIRROR_MODE='event-mirror-v1' as const;
+export const eventStopLabels={static:'镜像后自由静态回撤线',dbl5:'最新 DBL-5 防守线',higher:'两者取高'} as const;
+export interface MirrorEvent {
+  stop:keyof typeof eventStopLabels;
+  feePct:number;
+  match:'any'|'all';
+  minGainPct?:number;
+  breakGuard?:boolean;
+  box?:BoxStopRule;
+  indicators:{snapshot:QualityGroup['snapshot'];label:string;rule:QualityExitRule}[];
+}
+export function eventLabel(e:MirrorEvent) {
+  const conditions=[...(e.breakGuard?['DBL-5 防守线断裂']:[]),...e.indicators.map(v=>v.label+' '+sellThresholdText(v.rule))];
+  return (e.minGainPct!=null?'涨幅 ≥ '+e.minGainPct+'% 且 ':'')+'（'+conditions.join(e.match==='all'?' 且 ':' 或 ')+'） · '+eventStopLabels[e.stop]+' · 动态保本减仓（模拟单边 '+e.feePct+'%）';
+}
+
+/** Only an achievable partial sale counts. A missing source never switches stop modes. */
+export function eventMirrorFill(e:MirrorEvent,at:number,cost:number,price:number,label:string,drawdown?:number,guard?:number):QualityMirrorFill|undefined {
+  const staticLine=drawdown!=null&&drawdown>0&&drawdown<100?cost*(1-drawdown/100):undefined;
+  if(e.stop!=='static'&&!(guard!>0&&Number.isFinite(guard)))return;
+  if(e.stop!=='dbl5'&&!(staticLine!>0))return;
+  const stopLine=e.stop==='static'?staticLine!:e.stop==='dbl5'?guard!:Math.max(staticLine!,guard!);
+  const fee=e.feePct/100, breakEven=cost*(1+fee)/(1-fee);
+  if(!(price>breakEven && breakEven>stopLine && price>=cost*(1+(e.minGainPct??0)/100)))return;
+  const fraction=(breakEven-stopLine)/(price-stopLine);
+  if(!(fraction>0&&fraction<1))return;
+  return {at,price,fraction,gainPct:(price/cost-1)*100,atOpen:true,event:{label,referencePrice:price,stopLine,
+    ...(guard!=null?{guard}:{}),...(staticLine!=null?{staticLine}:{})}};
+}
+
 export const DBL5_MIRROR_MODE = 'mirror-dbl5-breakeven-v1' as const;
 
 export const LIVE_FEE_MIRROR = 'mirror-live-fee-breakeven-v1' as const;
@@ -22,14 +56,31 @@ export function mirrorCatchUpFraction(cost: number, stopLine: number | undefined
 export interface QualityMirrorMissed { at: number; target: number }
 
 /** One limit take-profit per paper position, measured from its original entry. */
-export interface QualityMirrorTakeProfit { enabled: boolean; gainPct: number; sellPct: number; mode?: typeof DBL5_MIRROR_MODE; liveSizing?: typeof LIVE_FEE_MIRROR; catchUp?: typeof MIRROR_CATCHUP_V1 }
-export interface QualityMirrorFill { estimate?:NonNullable<ReturnType<typeof import('./paperRecoveryPolicy').estimatePaperMirror>>['estimate'] | ReturnType<typeof import('./paperRecoveryPolicy').activationEstimate>['estimate']; at: number; price: number; fraction: number; gainPct: number; atOpen: boolean; /** Exchange execution timestamp, separate from the original strategy observation. */ executedAt?:number;
+export interface QualityMirrorTakeProfit { enabled: boolean; gainPct: number; sellPct: number; mode?: typeof DBL5_MIRROR_MODE | typeof EVENT_MIRROR_MODE; event?:MirrorEvent; liveSizing?: typeof LIVE_FEE_MIRROR; catchUp?: typeof MIRROR_CATCHUP_V1 }
+export interface QualityMirrorFill { event?:{stopLine:number;referencePrice:number;label:string;guard?:number;staticLine?:number}; estimate?:NonNullable<ReturnType<typeof import('./paperRecoveryPolicy').estimatePaperMirror>>['estimate'] | ReturnType<typeof import('./paperRecoveryPolicy').activationEstimate>['estimate']; at: number; price: number; fraction: number; gainPct: number; atOpen: boolean; /** Exchange execution timestamp, separate from the original strategy observation. */ executedAt?:number;
   /** 错过后按现价补卖：原触价时间、原镜像价与补卖时采用的止损线。 */
   catchUp?: { version: typeof MIRROR_CATCHUP_V1; missedAt: number; target: number; stopLine?: number } }
 export const defaultQualityMirror = (): QualityMirrorTakeProfit => ({ enabled: true, gainPct: 5, sellPct: 50 });
-export const mirrorIdentity = (rule?: QualityMirrorTakeProfit): unknown[] => rule?.enabled ? [...(rule.mode === DBL5_MIRROR_MODE ? [DBL5_MIRROR_MODE, rule.sellPct] : ['mirror-limit-v1', rule.gainPct, rule.sellPct, ...(rule.liveSizing ? [rule.liveSizing] : [])]), ...(rule.catchUp ? [rule.catchUp] : [])] : [];
+export const mirrorIdentity = (rule?: QualityMirrorTakeProfit): unknown[] => rule?.enabled && rule.mode===EVENT_MIRROR_MODE ? [EVENT_MIRROR_MODE,JSON.stringify(rule.event,(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)
+  ?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value)] : rule?.enabled ? [...(rule.mode === DBL5_MIRROR_MODE ? [DBL5_MIRROR_MODE, rule.sellPct] : ['mirror-limit-v1', rule.gainPct, rule.sellPct, ...(rule.liveSizing ? [rule.liveSizing] : [])]), ...(rule.catchUp ? [rule.catchUp] : [])] : [];
 export function validateQualityMirror(rule?: QualityMirrorTakeProfit): void {
   if (!rule?.enabled) return;
+  if(rule.mode===EVENT_MIRROR_MODE){
+    const e=rule.event;
+    if(!e || !Object.prototype.hasOwnProperty.call(eventStopLabels,e.stop)||!['any','all'].includes(e.match)||!Array.isArray(e.indicators)||(!e.breakGuard&&!e.indicators.length))
+      throw Error('请设置镜像触发事件及保本参考线');
+    if(e.stop!=='static'&&e.breakGuard&&(!e.indicators.length||e.match==='all'))
+      throw Error('断裂时原防守线已失效，请改用镜像后自由静态回撤线，或仅用指标触发');
+    if(rule.catchUp||rule.liveSizing||rule.sellPct!==0||rule.gainPct!==0)throw Error('事件镜像仅按触发时价格动态定量');
+    if(!Number.isFinite(e.feePct)||e.feePct<0||e.feePct>=100)throw Error('请填写有效的模拟单边手续费百分比');
+    if(e.minGainPct!==undefined&&(!Number.isFinite(e.minGainPct)||e.minGainPct<0))throw Error('事件镜像最低涨幅须为非负数');
+    if((e.breakGuard||e.stop!=='static')&&!e.box)throw Error('事件镜像缺少冻结的 DBL-5 算法');
+    for(const {rule:r,snapshot} of e.indicators){
+      if(!r.metric||!snapshot?.definitionKey||!['<','>'].includes(r.direction)||!Number.isFinite(r.threshold)||r.triggerCount||r.version&&!r.downCross)throw Error('请核对事件镜像指标和门槛');
+      checkDownCross(r);
+    }
+    return;
+  }
   if (rule.liveSizing !== undefined && (rule.liveSizing !== LIVE_FEE_MIRROR || rule.mode || rule.sellPct === 100))
     throw Error('实盘手续费保本适用于固定涨幅的部分镜像减仓');
   if (rule.mode !== DBL5_MIRROR_MODE && (!Number.isFinite(rule.gainPct) || rule.gainPct <= 0)) throw new Error('镜像平衡减仓的涨幅须为大于 0 的有限数字');
@@ -37,7 +88,7 @@ export function validateQualityMirror(rule?: QualityMirrorTakeProfit): void {
   if (rule.catchUp !== undefined && (rule.catchUp !== MIRROR_CATCHUP_V1 || rule.sellPct === 100))
     throw new Error('错过镜像后按现价补卖只适用于部分卖出的镜像');
 }
-export const mirrorLabel = (rule?: QualityMirrorTakeProfit) => rule?.enabled ? (rule.mode === DBL5_MIRROR_MODE ? `镜像平衡减仓：DBL-5 反推触发价，卖出初始币数 ${rule.sellPct}%` : `镜像平衡减仓：涨幅 ≥ ${rule.gainPct}% 卖出初始币数 ${rule.sellPct}%`) + (rule.catchUp ? '；' + MIRROR_CATCHUP_LABEL : '') : '';
+export const mirrorLabel = (rule?: QualityMirrorTakeProfit) => rule?.enabled && rule.mode===EVENT_MIRROR_MODE && rule.event ? "事件镜像："+eventLabel(rule.event) : rule?.enabled ? (rule.mode === DBL5_MIRROR_MODE ? `镜像平衡减仓：DBL-5 反推触发价，卖出初始币数 ${rule.sellPct}%` : `镜像平衡减仓：涨幅 ≥ ${rule.gainPct}% 卖出初始币数 ${rule.sellPct}%`) + (rule.catchUp ? '；' + MIRROR_CATCHUP_LABEL : '') : '';
 /** Actual price gain at the saved execution, independent of allocation and final ROI. */
 export function mirrorFillGainPct(entry: number | undefined, fill?: QualityMirrorFill): number | null {
   return entry != null && Number.isFinite(entry) && entry > 0 && fill && Number.isFinite(fill.price) && fill.price > 0

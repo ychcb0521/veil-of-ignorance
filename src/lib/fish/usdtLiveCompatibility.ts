@@ -1,7 +1,7 @@
 import type { QualityGroup } from './quality';
 import type { QualityAdditionFill, QualityAdditionRoundRule, QualityAdditionRule } from './qualityAddition';
 import { HOLDING_LEDGER_ADDITION_VERSION } from './qualityHoldingLedger';
-import { DBL5_MIRROR_MODE, type QualityMirrorTakeProfit } from './qualityMirror';
+import { EVENT_MIRROR_MODE, DBL5_MIRROR_MODE, type QualityMirrorTakeProfit } from './qualityMirror';
 import { canonicalRouterJson, isRaceRouter, mergedRacePlan, validateQualityRouter, type QualityRouteDecision } from './qualityPlanRouter';
 import { hasIndependentEntryStopRule, persistentStaticStopPct } from './qualityStaticDrawdownSell';
 
@@ -11,6 +11,12 @@ import { LIVE_FEE_MIRROR } from './qualityMirror';
 import { wantsTemplateLineNativeStop, wantsTightestNativeStop } from './usdtNativeStop';
 import { wantsLiveAdditionV2 } from './usdtLiveAddition';
 import { LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, liveEntryVersionOf } from './usdtLiveEntryV2';
+
+export function wantsEventMirror(plan?: QualityGroup): boolean {
+  if (!plan) return false;
+  if (plan.router) return wantsEventMirror(plan.router.structure) || wantsEventMirror(plan.router.attack);
+  return !!plan.mirrorTakeProfit?.enabled && plan.mirrorTakeProfit.mode === EVENT_MIRROR_MODE;
+}
 
 export function wantsFeeMirror(plan?: QualityGroup): boolean {
   if (!plan) return false;
@@ -235,6 +241,9 @@ export function assessUsdtLiveCompatibility(plan: QualityGroup, executorBuild?: 
   if (mirror) {
     if (nativeMirrorTakeProfitRule(plan)) {
       mirrorMode = 'exchange-native';
+    } else if (mirror.mode === EVENT_MIRROR_MODE) {
+      mirrorMode = 'web-triggered';
+      warnings.push('事件镜像需网页在线，并从支持动态定量的执行器新开首仓。触发后按买一价和实际手续费计算，不能预挂。选线仅用于计算减仓量，不会新增止损单。');
     } else if (mirror.mode === DBL5_MIRROR_MODE) {
       mirrorMode = 'web-triggered';
       warnings.push('DBL-5 反推镜像止盈价格随 5 分钟线动态变化，无法预先挂在币安交易所，需保持网页在线实时触发。');

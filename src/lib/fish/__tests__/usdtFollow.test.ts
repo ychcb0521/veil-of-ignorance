@@ -4,7 +4,10 @@ import {hasMergedSeat,mergedSeatLots} from '../../../../scripts/usdt-seat-quanti
 import {defaultQualityAddition} from '../qualityAddition';
 import { createNativeExitAudit } from '../../../../scripts/usdt-exit-audit';
 import { EXIT_AUDIT_PERIOD } from '../usdtExitAudit';
-import { sizeFeeMirror, readMirrorFees } from '../../../../scripts/usdt-fee-mirror';
+import {paperFollowSnapshot} from '../paperLiveConsistency';
+import {defaultBoxBreak} from '../qualityBoxStop';
+import {currentUsdtFollowCampaign} from '../usdtFollow';
+import { sizeEventMirror, sizeFeeMirror, readMirrorFees } from '../../../../scripts/usdt-fee-mirror';
 import { LIVE_FEE_MIRROR, mirrorIdentity } from '../qualityMirror';
 import { feeMirrorDrawdown } from '../usdtLiveCompatibility';
 import { once } from 'node:events';
@@ -1446,6 +1449,83 @@ it.each([true,false])('uses only the opted-in fee mirror and retains protection 
     runner.ingest([signal],at+1); await runner.tick(at+5_001);
     expect(venue.order.mock.calls.filter(([, ,o,send])=>send && o.side==='SELL')).toHaveLength(0);
   }
+});
+
+it('event mirror requires an upgraded executor and keeps paper receipts out of the live action queue',()=>{
+  const at=Date.now(),incoming=campaign(at);
+  const frozen=incoming.frozenMonitor!;
+  frozen.admission.round.instantMonitor!.plan.mirrorTakeProfit={enabled:true,mode:'event-mirror-v1',gainPct:0,sellPct:0,
+    event:{stop:'static',feePct:.05,match:'any',breakGuard:true,box:defaultBoxBreak(),indicators:[]}};
+  frozen.mirror={at,price:105,gainPct:5,atOpen:true,fraction:.4,event:{stopLine:98,referencePrice:105,label:'测试'}};
+  expect(currentUsdtFollowCampaign(incoming,true,at)).toBeUndefined();
+  expect(currentUsdtFollowCampaign(incoming,true,at,true)).toBe(incoming);
+  expect(paperFollowSnapshot(incoming,at).actions.at(-1)).toMatchObject({action:'mirror',fraction:.4});
+  expect(incoming.actions).toHaveLength(1);
+});
+
+it('event mirror respects market lots, minimums, and never rounds a partial sale into a close',()=>{
+  const fills=[{id:'1',quantity:100000,price:100,at:1,commission:5,commissionAsset:'USDT',realized:0}];
+  const fees={openingFeeUsdt:5,takerRate:.0005};
+  const rule={stop:'higher' as const,feePct:0,match:'any' as const,indicators:[]};
+  const quote={label:'ADX',stopLine:1,guard:97,referencePrice:999};
+  const size=(bid:number,lot:string,minNotional=5)=>sizeEventMirror({...market,marketStep:lot,minNotional},fills,fees,bid,rule,quote,2);
+  expect(size(103,'0.001')).toMatchObject({quantity:'42.002',exitPrice:98});
+  expect(size(103,'0.1').quantity).toBe('42.1');
+  expect(size(103,'0.1',5000).quantity).toBe('48.6');
+  expect(()=>size(103,'100')).toThrow();
+  expect(()=>size(100.01,'0.001')).toThrow();
+  expect(()=>sizeEventMirror(market,fills,fees,103,{...rule,minGainPct:4},quote,2)).toThrow();
+});
+
+it.each(['static','dbl5','higher','loss','missing','fee-error'] as const)('event mirror sizes at the live bid and never falls back to the page percentage (%s)', async variant=>{
+  const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
+  armedSignal(signal,at);
+  const plan=signal.frozenMonitor!.admission.round.instantMonitor!.plan;
+  const stop=variant==='loss'||variant==='fee-error'?'static':variant==='missing'?'higher':variant;
+  plan.mirrorTakeProfit={enabled:true,mode:'event-mirror-v1',event:{stop,feePct:.05,match:'any',box:defaultBoxBreak(),
+    indicators:[{label:'ADX',snapshot:plan.snapshot,rule:{metric:'raw',direction:'<',threshold:20}}]},gainPct:0,sellPct:0};
+  plan.holdingVetoes!.push({id:'free',label:'自由静态最大回撤',enabled:true,kind:'static-drawdown',direction:'>=',threshold:5});
+  const guard={guardFollowPosition:vi.fn(async ()=>'covered' as const),entryGuard:vi.fn(async (_symbol,_leg,_guard,_op)=>{})};
+  let clock=at;
+  const wall=vi.spyOn(Date,'now').mockImplementation(()=>clock);
+  onTestFinished(()=>wall.mockRestore());
+  if(variant==='fee-error')venue.mirrorFees.mockRejectedValue(Error('费率待核验'));
+  const runner=createUsdtFollower(store,venue,owner,'hedge',at,venue.readCampaign,()=>clock,undefined,
+    async()=>({observedAt:clock,positions:[]}),undefined,guard);
+  runner.ingest([signal],at);
+  await runner.tick(at);
+  const before=store.readAll()[0], managed=before.managed!, prior=managed.checkpoint!;
+  expect(managed.exchangeMirror).toBeUndefined();
+  expect(guard.entryGuard.mock.calls.some(([, ,g])=>g.type==='TAKE_PROFIT_MARKET')).toBe(false);
+  clock=prior.endTime!+60_000;
+  const bid=variant==='loss'?4:4.5;
+  venue.book.mockResolvedValue(String(bid));
+  const mirror={at:clock,price:5,fraction:.5,gainPct:20,atOpen:true,
+    event:{stopLine:stop==='static'?4.043*.95:3.9,guard:variant==='missing'?undefined:3.9,referencePrice:5,label:'ADX'}};
+  const advance=binanceManualAdvance(managed,prior,{...prior,endTime:clock,mirrorFill:mirror})!;
+  const invalid=structuredClone(advance.decision);
+  if(invalid?.kind==='mirror')delete invalid.evidence.event;
+  expect(()=>runner.updateManaged(signal.id,managed.revision,advance.checkpoint,invalid,0,USDT_FOLLOW_MONITOR_BASIS)).toThrow('触发证据');
+  runner.updateManaged(signal.id,managed.revision,advance.checkpoint,advance.decision,0,USDT_FOLLOW_MONITOR_BASIS);
+  await runner.tick(clock);
+  const sales=venue.order.mock.calls.filter(([, ,o,send])=>send && o.side==='SELL');
+  const after=store.readAll()[0];
+  if(variant==='loss'||variant==='missing'||variant==='fee-error'){
+    expect(sales).toHaveLength(0);
+    expect(after.managed!.checkpoint!.mirrorFill).toBeUndefined();
+    expect(after.status.issue).toBeTruthy();
+    expect(after.managed!.pending).toBeUndefined();
+    return;
+  }
+  expect(sales,after.status.issue).toHaveLength(1);
+  const line=stop==='static'?4.043*.95:3.9;
+  const q=managed.entryQuantity;
+  const expected=Math.ceil((q*4.043+.02-q*line*.9995)/((bid-line)*.9995)*1000)/1000;
+  expect(Number(sales[0][2].quantity)).toBe(expected);
+  expect(after.managed!.checkpoint!.mirrorFill).toMatchObject({price:4.003,fraction:expect.closeTo(expected/q,8),
+    event:{stopLine:expect.closeTo(line,8),referencePrice:bid}});
+  await runner.tick(clock+1);
+  expect(venue.order.mock.calls.filter(([, ,o,send])=>send && o.side==='SELL')).toHaveLength(1);
 });
 
 it('switches on the first native mirror trade and uses the real remaining position after restart', async () => {

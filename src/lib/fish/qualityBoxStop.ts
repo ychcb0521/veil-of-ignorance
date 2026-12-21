@@ -182,7 +182,7 @@ export function createBoxStopReader(o:{vetoes:readonly QualityHoldingVeto[];row:
   const history=new Map(rules.map(r=>[r.v.id,[{at:o.since,state:{...r.state}}]]));
   const record=(id:string,at:number,state:BoxStopState)=>{const list=history.get(id)!;if(JSON.stringify(list.at(-1)!.state)!==JSON.stringify(state))list.push({at,state:{...state}});};
   const statesAt=(at:number)=>Object.fromEntries(rules.map(r=>[r.v.id,{...history.get(r.v.id)!.filter(p=>p.at<=at).at(-1)?.state}]));
-  const read=async (minute:ResearchBar, options?:{openingOnly?:boolean;observeNativeClose?:boolean;onlyActivated?:boolean;onRawReference?:(line:number,atr:number,buffer:number, confirmedAt:number, id:string)=>void}):Promise<QualityTrigger|undefined>=>{
+  const read=async (minute:ResearchBar, options?:{onNativeGuard?:(at:number,guard:number|undefined,broken:boolean)=>void;openingOnly?:boolean;observeNativeClose?:boolean;onlyActivated?:boolean;onRawReference?:(line:number,atr:number,buffer:number, confirmedAt:number, id:string)=>void}):Promise<QualityTrigger|undefined>=>{
     const candidates:QualityTrigger[]=[];
     for(const r of rules){
       const after=!!r.v.activation||r.v.mirrorStage?.stage==='after',boundary=o.activationAt?.();
@@ -232,6 +232,8 @@ export function createBoxStopReader(o:{vetoes:readonly QualityHoldingVeto[];row:
           // Older history initializes the box/ATR, never moves an already saved stop backwards.
           if(at<Math.floor(ruleSince/r.step)*r.step || (r.state.confirmedAt!=null&&at<=r.state.confirmedAt))return;
           if(isBoxBreak(r.rule)){
+            const native=row as Dbl5Row;
+            options?.onNativeGuard?.(at,native.darvas_5m_guard_broken?undefined:native.darvas_5m_guard??undefined,!!native.darvas_5m_guard_broken);
             // Warmup breaks are historical. An unavailable/newly absent line is not a red cross.
             if(at>ruleEntry&&at>=ruleSince&&(row as Dbl5Row).darvas_5m_guard_broken&&breakAt==null){breakAt=at;brokenBar=bars[i].openTime;r.state.confirmedAt=at;}
             return;

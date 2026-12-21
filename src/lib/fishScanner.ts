@@ -27,6 +27,7 @@ import type { OnScreenedCdaRead, ScreenedCdaTask } from '@/lib/fish/screenedCda'
 import { readScreenedPositionExit } from '@/lib/fish/screenedPriceExit';
 import { evaluateInstantMonitor, instantMonitorSample } from '@/lib/fish/instantMonitorExecution';
 import type { QualityResult, QualitySample } from '@/lib/fish/quality';
+import { wantsEventMirror } from '@/lib/fish/usdtLiveCompatibility';
 import type { InstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { freezeInstantCampaign, freezeInstantPosition, readInstantMark, instantPricePlan, type InstantCampaignInput, type InstantPositionInput } from '@/lib/fish/instantCampaign';
 import { fishRetentionReason } from '@/lib/fish/retention';
@@ -414,7 +415,7 @@ export class FishScanner {
         load.liveAdditionVeto = this.liveVetoCache.poll(positionKey, closedMinute, signal);
       }
       if (!historical && !sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance' && !isTuringCupSymbol(symbol)
-        && (!sample.binanceEntry || previous?.followBasis) && end === closedMinute && end % 300_000 === 0) {
+        && (!sample.binanceEntry || previous?.followBasis) && end === closedMinute && (end % 300_000 === 0 || wantsEventMirror(monitor.plan))) {
         let opening: Promise<number | undefined> | undefined;
         load.currentMinuteOpen = at => {
           if (at !== closedMinute) return Promise.resolve(undefined);

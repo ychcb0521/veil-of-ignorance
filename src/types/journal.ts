@@ -451,7 +451,7 @@ export interface TradeCampaign {
       downCross?: import('@/lib/fish/qualityDownCross').CrossEvidence;
       executedAt?: number;
       triggerAtOpen?:boolean;
-      mirrorTakeProfit?: {enabled:boolean;gainPct:number;sellPct:number};
+      mirrorTakeProfit?: import('@/lib/fish/qualityMirror').QualityMirrorTakeProfit;
       addition?: QualityAdditionRule; additionFill?: QualityAdditionFill; additionFills?: QualityAdditionFill[]; totalInvested?: number; averageEntryPrice?: number;
       additionGuardPlus?:import('@/lib/dbl5GuardPlus').Dbl5GuardPlusRow;
       impulse1115Classification?:import('@/lib/fish/holdingImpulse1115Classification').HoldingImpulse1115Reading;

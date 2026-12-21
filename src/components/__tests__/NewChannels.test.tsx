@@ -236,3 +236,31 @@ it('keeps one toggle per inspection rule and restores the same round values afte
   expect(toggle()).not.toBeChecked();
   expect(panel.queryByLabelText(param)).toBeNull();
 },30000);
+
+it('消防通道真实草稿保存事件镜像并恢复两因素ADX与参考线，原模板不变',()=>{
+  const plan=sample(),original=JSON.stringify(plan);
+  const saveDraft=vi.fn<(next:QualityGroup[])=>void>();
+  const view=render(<NewHoldingSettings plans={[plan]} saveDraft={saveDraft}/>);
+  fireEvent.click(screen.getByLabelText('启用镜像平衡减仓策略'));
+  change('镜像平衡减仓触发方式','event-mirror-v1');
+  change('镜像定量参考线','dbl5');
+  const save=()=>fireEvent.click(screen.getByRole('button',{name:/保存新版草稿到/}));
+  save();
+  expect(saveDraft).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('DBL-5 防守线断裂'));
+  click('＋ 添加镜像指标');
+  change('镜像指标 1','directional-two-adx-v1');
+  change('镜像判断 1','point');
+  change('镜像门槛 1','23');
+  save();
+  expect(saveDraft,screen.queryAllByRole('alert').map(x=>x.textContent).join(',')).toHaveBeenCalledOnce();
+  const saved=saveDraft.mock.calls[0][0][0];
+  expect(saved.mirrorTakeProfit?.event?.indicators[0]).toMatchObject({snapshot:{featureId:'directional-two-adx-v1'},rule:{threshold:23,downCross:{mode:'point'}}});
+  expect(saved.mirrorTakeProfit?.event?.stop).toBe('dbl5');
+  expect(JSON.stringify(plan)).toBe(original);
+  view.unmount();
+  render(<NewHoldingSettings plans={[saved]} saveDraft={saveDraft}/>);
+  expect(screen.getByLabelText('镜像定量参考线')).toHaveValue('dbl5');
+  expect(screen.getByLabelText('镜像门槛 1')).toHaveValue(23);
+  expect(screen.getByLabelText('镜像判断 1')).toHaveValue('point');
+},90000);

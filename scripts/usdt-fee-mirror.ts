@@ -1,3 +1,4 @@
+import type { MirrorEvent, QualityMirrorFill } from '../src/lib/fish/qualityMirror.ts';
 import Decimal from 'decimal.js-light';
 import type { UsdtFill } from './usdt-follow-store.ts';
 import type { UsdtMarket, UsdtRequest } from './usdt-exchange.ts';
@@ -60,4 +61,46 @@ export function sizeFeeMirror(fills: UsdtFill[], market: UsdtMarket, gainPct: nu
     throw Error('手续费保本量超出可用的部分减仓范围');
   return {quantity:sold.toFixed(step.split('.')[1]?.length ?? 0), percent:sold.div(quantity).times(100).toNumber(),
     openingFeeUsdt, takerRate, exitPrice:exit.toNumber()};
+}
+
+/** No fixed-size fallback. Use the verified opening lots and the bid read after reconciliation. */
+export function sizeEventMirror(
+  market:UsdtMarket, fills:UsdtFill[], fees:{openingFeeUsdt:number;takerRate:number}, bid:number,
+  rule:MirrorEvent, evidence:NonNullable<QualityMirrorFill['event']>, drawdown?:number,
+) {
+  const {openingFeeUsdt,takerRate}=fees;
+  if (!Number.isFinite(openingFeeUsdt) || !(takerRate>=0 && takerRate<1) || !Number.isFinite(bid) || bid<=0 ||
+      !fills.length || !['static','dbl5','higher'].includes(rule.stop) || !Number.isFinite(rule.minGainPct??0) || (rule.minGainPct??0)<0)
+    throw Error('事件镜像缺少有效价格、费率或定量参数');
+  const step=new Decimal(market.step);
+  let cost=new Decimal(0), held=new Decimal(0);
+  for(const fill of fills) {
+    if(!Number.isSafeInteger(fill.quantity)||fill.quantity<=0||!Number.isFinite(fill.price)||fill.price<=0)throw Error('事件镜像首仓成交不完整');
+    const amount=step.times(fill.quantity);
+    held=held.plus(amount);
+    cost=cost.plus(amount.times(fill.price));
+  }
+  const entry=cost.div(held);
+  const fixed=drawdown!=null && drawdown>0 && drawdown<100 ? entry.times(new Decimal(1).minus(new Decimal(drawdown).div(100))) : undefined;
+  const guard=Number.isFinite(evidence.guard) && evidence.guard!>0 ? new Decimal(evidence.guard!) : undefined;
+  if(rule.stop!=='static' && !guard)throw Error('事件镜像缺少有效的 DBL-5 防守线');
+  if(rule.stop!=='dbl5' && !fixed)throw Error('事件镜像缺少镜像后自由静态回撤线');
+  const line=rule.stop==='static'?fixed!:rule.stop==='dbl5'?guard!:fixed!.gt(guard!)?fixed!:guard!;
+  const retained=new Decimal(1).minus(takerRate);
+  const deficit=cost.plus(openingFeeUsdt).minus(held.times(line).times(retained));
+  const spread=new Decimal(bid).minus(line).times(retained);
+  if(deficit.lte(0)||spread.lte(0)||spread.times(held).lte(deficit)||
+      entry.times(new Decimal(rule.minGainPct??0).div(100).plus(1)).gt(bid))
+    throw Error('当前买一价与参考线无法满足事件镜像的部分保本减仓条件');
+  const lot=market.marketStep && Number(market.marketStep)>0 ? market.marketStep : market.step;
+  let required=deficit.div(spread);
+  for(const min of [step.times(market.min),new Decimal(market.minNotional).div(bid)])
+    if(required.lt(min))required=min;
+  const sold=required.div(lot).toDecimalPlaces(0,Decimal.ROUND_CEIL).times(lot);
+  if(sold.gte(held) || sold.gt(step.times(market.max)) || !sold.div(step).isInteger() || sold.times(spread).lt(deficit))
+    throw Error('事件镜像保本量不符合部分减仓或合约数量限制');
+  return {quantity:sold.toFixed(lot.split('.')[1]?.length??0),percent:sold.div(held).times(100).toNumber(),
+    openingFeeUsdt,takerRate,exitPrice:line.toNumber(),
+    event:{label:evidence.label,referencePrice:bid,stopLine:line.toNumber(),
+      ...(guard?{guard:guard.toNumber()}:{}),...(fixed?{staticLine:fixed.toNumber()}:{})}};
 }
