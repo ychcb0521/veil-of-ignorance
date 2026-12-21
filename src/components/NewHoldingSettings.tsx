@@ -48,7 +48,7 @@ function PlanFields({renderHolding,...props}:ComponentProps<typeof FishQualitySe
   const cooking=useContext(Cooking);
   const [slot,setSlot]=useState<HTMLDivElement|null>(null);
   if(cooking && !props.embedded)
-    return <FishQualitySellPlansEditor {...props} holdingOnly renderHolding={renderHolding}/>;
+    return <FishQualitySellPlansEditor {...props} cookingChannel={inspection ? 'inspection' : 'fire'} renderHolding={renderHolding}/>;
   return <>
     <div hidden={inspection}>
       <details open={!props.plans.length} className="mb-2 text-xs">

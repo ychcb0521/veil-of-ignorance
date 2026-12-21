@@ -81,7 +81,7 @@ div.fish-condition-scroll {
 .fish-condition-settings .screening-settings .screening-stage-note,
 .fish-condition-settings .screening-settings .screening-footer-meta { font-size: 11px; }
 .fish-condition-settings .fish-settings-body > :first-child > .space-y-4 > :not([hidden]) ~ :not([hidden]) { margin-top: 7px; }
-.fish-condition-settings .fish-plan-condition { grid-template-columns: minmax(0,1fr) 3rem minmax(7rem,max-content); }
+.fish-condition-settings .fish-plan-condition { grid-template-columns: minmax(0,1fr) 6rem minmax(7rem,max-content); }
 .fish-condition-settings .fish-plan-header { flex-wrap: wrap; }
 .fish-condition-settings .fish-plan-header > input { flex: 1 1 12rem; min-width: 0; }
 .fish-condition-settings .fish-static-condition { display: grid; grid-template-columns: 14px minmax(0,1fr) 3rem max-content auto; padding: 6px; border: 1px solid hsl(var(--border)); border-radius: 5px; background: hsl(var(--muted) / .18); }

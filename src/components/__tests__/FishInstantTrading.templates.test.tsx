@@ -3,7 +3,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FishInstantTrading } from '@/components/FishInstantTrading';
 import { QualityTemplateNamesContext } from '@/contexts/QualityTemplateNamesContext';
 import { makeDbl5Sell } from '@/lib/fish/qualityDbl5Sell';
-import { SIGNED_ADX_DEF } from '@/lib/deepDig/features';
+import { makeQualitySellPlan } from '@/lib/fish/qualitySellPlans';
+import { withMetricSnapshotTime } from '@/lib/fish/qualityAdditionMetric';
+import { crossFields } from '@/lib/fish/qualityDownCross';
+import { DIRECTIONAL_TWO_ADX_DEF, SIGNED_ADX_DEF } from '@/lib/deepDig/features';
 import { parseHoldingVetoDraft } from '@/lib/fish/qualityFilters';
 import { mirrorHardStopStage } from '@/lib/fish/qualityMirrorHardStopStages';
 import { freezeQualityPlan, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
@@ -25,6 +28,61 @@ function makeMonitorTemplate(id: string, name: string, savedAt: number): Quality
 }
 
 describe('FishInstantTrading holding template selector', () => {
+  it('烹小鲜直接呈现主卖出算法，改终点后重开保留下穿和未启用的回撤', async () => {
+    const metric = 'avg_DIRECTIONAL_TWO_ADX_2';
+    const choice = DIRECTIONAL_TWO_ADX_DEF.id + ':' + metric;
+    const seller = makeQualitySellPlan(choice, '<', 5, [DIRECTIONAL_TWO_ADX_DEF]);
+    Object.assign(seller.rule!, crossFields({mode:'point'}, 5));
+    const plan = freezeQualityPlan({
+      ...withMetricSnapshotTime(seller, {interval:'5m', adxBars:'28', smoothBars:'1', window:'24'}),
+      holdingVetoes: parseHoldingVetoDraft([{choice:'static-drawdown', direction:'>=', threshold:'10', enabled:false}]),
+    });
+    const template = {id:'two-adx', name:'监测_20261221_A', savedAt:1, updatedAt:1, plan};
+    const source = JSON.stringify(template);
+    const save = vi.fn().mockResolvedValue(undefined);
+    const click = (name:string) => fireEvent.click(screen.getByRole('button',{name}));
+    const open = (applied?: typeof plan) => {
+      const state = {
+        study:{...newQualityStudy(),planTemplates:[template]}, instantPreferenceStatus:'ready',
+        instantMonitor:{save,settings:applied && {templateId:template.id,name:template.name,plan:applied}},
+      } as unknown as FishQualityState;
+      const view = render(<FishInstantTrading state={state}>{null}</FishInstantTrading>);
+      click('消化吸收条件设置');
+      click('烹小鲜');
+      if (!applied) fireEvent.change(screen.getByLabelText('持仓监测模板'), {target:{value:template.id}});
+      return view;
+    };
+    const field = (label:string) => screen.getByLabelText('卖出算法 1 '+label);
+    const first = open();
+    expect(field('指标')).toBeVisible();
+    expect(field('指标')).toHaveValue(choice);
+    expect(field('方向')).toHaveDisplayValue('单点下穿');
+    expect(field('终点')).toHaveValue(5);
+    expect(field('触发次数')).toHaveValue(1);
+    expect(field('周期参数')).toHaveTextContent('5m · 28 根 · 平滑 1 · 均值 24h');
+    fireEvent.click(screen.getByRole('button',{name:/展开未启用条件/}));
+    expect(screen.getByLabelText('通用 启用持仓否决 1')).not.toBeChecked();
+    expect(screen.getByLabelText('通用 持仓否决 1 阈值')).toHaveValue(10);
+    fireEvent.change(field('终点'), {target:{value:'6'}});
+    click('安检通道');
+    expect(screen.queryByRole('region',{name:'主卖出条件'})).toBeNull();
+    click('消防通道');
+    expect(field('终点')).toHaveValue(6);
+    click('保存设置');
+    await waitFor(()=>expect(save).toHaveBeenCalledOnce());
+    const copy = JSON.parse(JSON.stringify(save.mock.calls[0][0].plan)) as typeof plan;
+    expect(copy.rule).toEqual({...plan.rule,threshold:6});
+    expect(copy.snapshot.definitionKey).toBe(plan.snapshot.definitionKey);
+    expect(copy.holdingVetoes).toEqual(plan.holdingVetoes);
+    expect(copy.addition?.enabled).toBeFalsy();
+    expect(planVersionChanges(copy)).toEqual([]);
+    expect(JSON.stringify(template)).toBe(source);
+    first.unmount();
+    open(copy);
+    expect(field('终点')).toHaveValue(6);
+    expect(field('方向')).toHaveDisplayValue('单点下穿');
+  }, 30000);
+
   it('烹小鲜消防通道逐条设置指标触发次数，保存工作副本后重开保留，旧模板不变', async () => {
     const template = makeMonitorTemplate('cook', '独立次数', 3);
     const adx = 'adx-signed-return-v1:ADX_SIGNED_RETURN';

@@ -38,7 +38,7 @@ it('烹小鲜首次打开只初始化一次，编辑中保留草稿，保存后�
     <button onClick={()=>view.fromTemplate!(template)}>复制</button>
     <button onClick={()=>view.save()}>保存</button>
   </>);
-  const editor = (plans:typeof plan[]) => <FishQualitySellPlansEditor holdingOnly ready plans={plans} renderHolding={holding} onSave={save}/>;
+  const editor = (plans:typeof plan[]) => <FishQualitySellPlansEditor cookingChannel="fire" ready plans={plans} renderHolding={holding} onSave={save}/>;
   const page = render(editor([plan]));
   expect(holding).toHaveBeenCalledTimes(1);
   const updated = [{...plan,label:'更新后'}];
