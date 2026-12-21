@@ -24,6 +24,7 @@ import { ctbaFormula, CTBA_DESCRIPTION, CTBA_12H_DEFAULTS } from '@/lib/ctba';
 import { CBA2_DEFINITION, CBA2_FORMULA } from '@/lib/cba2';
 import { MBI2_Z0, MBI2_TOOLTIP, mbi2HoursOf, mbi2NOf, mbi2Z0Of, mbi2BandOf, mbi2ConfirmOf, validateMbi2Params, type Mbi2Params } from '@/lib/mbi2';
 import { MBI_N, MBI_Z0, MBI_TOOLTIP, mbiNOf, mbiZ0Of, validateMbiParams, type MbiParams } from '@/lib/mbi';
+import { PRICE_VADX } from '../priceVadx';
 import { VOLUME_ADX, volumeAdxFormula, indicatorQuote, isVolumeQuoteOnly, isSmoothAdx } from '../volumeAdx';
 import { appendResearchAverages } from '@/lib/researchAverageFormula';
 import {FOCUS_BASE_ARITIES} from '@/lib/recentFocusMath';
@@ -261,6 +262,7 @@ export const SERIES_VARIABLES: readonly { name: string; label: string }[] = [
   { name: 'O', label: '开盘价' },
   { name: 'H', label: '最高价' },
   { name: 'L', label: '最低价' },
+  { name: 'BASE_VOLUME', label: '基础成交量（成交币数）' },
   { name: 'Q', label: '成交额（USDT）= B + S' },
   { name: 'B', label: '主动买入成交额（USDT）' },
   { name: 'S', label: '主动卖出成交额（USDT）= Q − B' },
@@ -1188,6 +1190,13 @@ export const [DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIO
   };
 });
 
+export const PRICE_VADX_DEF: DeepDigFeatureDef = {
+  ...ADX_DEF, id:PRICE_VADX.id, chartCore:PRICE_VADX.core, name:PRICE_VADX.name, short:PRICE_VADX.name,
+  definition:'按成交币数与 N 根前的差除以两者之和再乘 100，双零计 0。同期收盘上涨取原分，下跌仅对放量扣分，平收计 0。最近 N 对取算术平均，再按 S 根 Wilder 平滑。默认 5 分钟，N 为 14，S 独立为 3，设为 1 时直通。范围 −100～100。',
+  formula:appendResearchAverages('PRICE_VADX = price_vadx(C, BASE_VOLUME, 14, 3)',new Set(['PRICE_VADX']),
+    {core:'PRICE_VADX',avg:'avg_PRICE_VADX',avg2:'avg_PRICE_VADX_2'})+'\nPRICE_VADX = PRICE_VADX',
+};
+
 export const DIRECTIONAL_ADX_DEF: DeepDigFeatureDef = {
   ...ADX_DEF, id: 'directional-adx-v1', name: '带方向的 ADX', short: '带方向的 ADX', chartCore: 'DIRECTIONAL_ADX',
   definition: 'Wilder 平滑的带符号方向分，范围 −100 至 +100，正值向上、负值向下。默认 5 分钟 K 线、14 根周期，涨跌幅权重固定为 0。',
@@ -1217,7 +1226,7 @@ _near45m = avg(_direction, 0.75)
 ADX_SIX = 0 * full(_direction, 288) + (_far12 + _far6 + _far3 + _far90m + _far45m + _near45m) / 6`,
 } satisfies DeepDigFeatureDef;
 
-export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF];
+export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, PRICE_VADX_DEF];
 
 /** 新增特征值的模板。 */
 export function newFeatureTemplate(now: number): DeepDigFeatureDef {
@@ -1555,8 +1564,10 @@ export function evaluateOnBars(bars: readonly ResearchBar[], compiled: CompiledF
   if(compiled.usesMbi2||featureUsesMbi2(params))validateMbi2Params(params,intervalMs(intervalOf(params))/60000);
   const shared = cache || !round ? barInputs(bars,cache) : round(bars);
   // Never write the independent quote column into a shared round or legacy evaluation cache.
+  const withVolume = compiled.program.inputs.has('BASE_VOLUME')
+    ? {...shared,BASE_VOLUME:Float64Array.from(bars,b=>b.volume??NaN)} : shared;
   const input = isVolumeQuoteOnly(featureTemplateId(params)) && bars.some(b=>b.quoteVolume==null)
-    ? {...shared,Q:Float64Array.from(bars,b=>indicatorQuote(params,b)??NaN)} : shared;
+    ? {...withVolume,Q:Float64Array.from(bars,b=>indicatorQuote(params,b)??NaN)} : withVolume;
   let DBL5_details:Dbl5Row[]|undefined,DBL5_checkpoint:Dbl5Checkpoint|undefined;
   let DBL5P_details:Dbl5GuardPlusRow[]|undefined, DBL5P_checkpoint:Dbl5GuardPlusCheckpoint|undefined;
   let DBL5C_details:Impulse1115ClassificationRow[]|undefined, DBL5C_checkpoint:Impulse1115ClassificationCheckpoint|undefined;

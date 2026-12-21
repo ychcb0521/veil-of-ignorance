@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { FishAlgorithmCard, type FishCard } from '@/components/FishAlgorithmCard';
 afterEach(cleanup);
-import { BTC_FREE_FEATURES, CBI2_DEF, ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_DEF } from '@/lib/deepDig/features';
+import { BTC_FREE_FEATURES, CBI2_DEF, ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, PRICE_VADX_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_DEF } from '@/lib/deepDig/features';
 
 it('changes the visible indicator tag with the selected subtype and resolves the result alias', () => {
   const def={...CBI2_DEF,formula:'CBI2=C\navg_CBI2=avg(CBI2,24)\navg_CBI2_2=avg(CBI2,12)\navg_CBI2_3=avg(CBI2,6)'};
@@ -77,7 +77,7 @@ it('hides no-BTC choices but keeps the exact selection and threshold on a saved 
 it('selects signed ADX with its own period, weight and average in the fishing dropdown', () => {
   function Harness() {
     const [card,setCard]=useState<FishCard>({id:'first',featureId:ADX_DEF.id,enabled:true,pref:{statistic:'ADX',direction:'>',threshold:'0',constraints:[]}});
-    return <FishAlgorithmCard card={card} defs={[ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_DEF]} locked={false} index={1} onChange={setCard} onDelete={vi.fn()}/>;
+    return <FishAlgorithmCard card={card} defs={[ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, PRICE_VADX_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_DEF]} locked={false} index={1} onChange={setCard} onDelete={vi.fn()}/>;
   }
   render(<Harness/>);
   const select = screen.getByLabelText('捕捞算法') as HTMLSelectElement;
@@ -104,12 +104,20 @@ it('selects signed ADX with its own period, weight and average in the fishing dr
   fireEvent.change(select,{target:{value:atr[2].value}});
   expect(screen.getByLabelText('捕捞统计量')).toHaveValue('avg_DIRECTIONAL_ADX_ATR_2');
   expect(screen.getByLabelText(/带方向的 ADX（ATR版） 周期/)).toHaveAttribute('placeholder','14');
-  for(const def of [DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF,DIRECTIONAL_ADX_ATR_VD_DEF]){
+  for(const def of [PRICE_VADX_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF,DIRECTIONAL_ADX_ATR_VD_DEF]){
     const opts=Array.from(select.options).filter(o=>o.dataset.featureId===def.id);
     expect(opts.map(o=>o.label)).toEqual([def.short,def.short+'·avg',def.short+'·avg₂']);
     fireEvent.change(select,{target:{value:opts[2].value}});
     expect(screen.getByLabelText('捕捞统计量')).toHaveValue('avg_'+def.chartCore+'_2');
     expect(screen.getByLabelText(new RegExp(def.short+' 周期'))).toHaveAttribute('placeholder','14');
+    if(def===PRICE_VADX_DEF){
+      const input=screen.getByLabelText(/平滑根数/);
+      expect(input).toHaveAttribute('placeholder','3');
+      fireEvent.change(screen.getByLabelText(new RegExp(def.short+' 周期')),{target:{value:'9'}});
+      expect(input).toHaveAttribute('placeholder','3');
+      fireEvent.change(input,{target:{value:'1'}});
+      expect(input).toHaveValue(1);
+    }
     if(def.id.includes('smooth')){
       const input=screen.getByLabelText(/平滑根数/);
       fireEvent.change(input,{target:{value:'14'}});

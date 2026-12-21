@@ -12,6 +12,7 @@
  *   - 算不出来（除以 0、ln 负数、序列开头没有前一根……）记为「空」：空参与运算结果还是空，nz() 可以把空换成 0。
  */
 
+import { priceVadx, priceVadxHistory } from '../priceVadx';
 import { smoothAdxHistory } from '../smoothAdxHistory';
 import { signedAdxAtrReturn } from '../signedAdxAtrReturn';
 import { signedAdxAtr } from '@/lib/signedAdxAtr';
@@ -73,6 +74,7 @@ const ORIGINAL_FUNCTIONS: readonly FunctionSpec[] = [
   { name: 'msum', min: 2, max: 2, usage: 'msum(x, n)', help: '最近 n 根（含当根）的和：空值跳过，一个都没有记空（sum 要求 n 根都有值）' },
   { name: 'beta', min: 3, max: 3, usage: 'beta(y, x, h)', help: '过去 h 小时（含当根）y 对 x 的回归斜率：两个都有值的根才算，少于 2 根记空' },
   { name: 'clip', min: 3, max: 3, usage: 'clip(x, lo, hi)', help: '截断到 lo ~ hi' },
+  { name:'price_vadx', min:4, max:4, usage:'price_vadx(C, BASE_VOLUME, 14, 3)', help:'带价格方向的VADX。收盘价与成交币数隔 N 根逐对比较，先按价格赋方向，最近 N 对取均值，最后按 S 根 Wilder 平滑。' },
   { name:'smooth_volume_adx', min:5, max:6, usage:'smooth_volume_adx(H, L, C, Q, N[, S])', help:'两因素 ADX（平滑版）。方向与成交量共用 N 根，成交量按 S 根 Wilder 平滑，省略 S 跟随 N。' },
   { name:'smooth_volume_adx3', min:6, max:7, usage:'smooth_volume_adx3(H, L, C, Q, B, N[, S])', help:'三因素 ADX（平滑版）。方向、成交量和主动成交额共用 N 根，后两项分别按 S 根 Wilder 平滑，省略 S 跟随 N。' },
   { name: 'signed_adx_atr_return', min: 5, max: 5, usage: 'signed_adx_atr_return(H, L, C, n, weight)', help: 'ADX-自制（ATR版）。ATR 方向分加上权重乘以最近 n 根收盘涨跌幅（百分点），不截断。' },
@@ -191,6 +193,7 @@ export function programHistoryBars(program: Program, params: Record<string, numb
     else if (n.name === 'ago') extra = barsForHours(arg(1), barMinutes);
     else if (n.name === 'beta') extra = barsForHours(arg(2), barMinutes) - 1;
     else if (n.name === 'adx' || n.name === 'signed_adx' || n.name === 'signed_adx_atr' || n.name === 'signed_adx_atr_return') extra = 2 * arg(3) - 1;
+    else if (n.name === 'price_vadx') extra=priceVadxHistory(arg(2),arg(3));
     else if (n.name === 'smooth_volume_adx' || n.name === 'smooth_volume_adx3') {
       const index=n.name==='smooth_volume_adx'?4:5;
       extra=smoothAdxHistory(arg(index),arg(index+1,arg(index)),barMinutes);
@@ -682,7 +685,7 @@ function binary(op: string, a: Value, b: Value, resume?: SeriesResume): Value {
   }
 }
 
-interface CallMemo {ctba:{key:Value[];out:ReturnType<typeof computeCtbaSeries>}[]}
+interface CallMemo {times?:Float64Array;ctba:{key:Value[];out:ReturnType<typeof computeCtbaSeries>}[]}
 function memoCtba(args:Value[],focus:RecentFocus|undefined,memo?:CallMemo){
   const key=[...args.slice(0,16),focus?.bars??0,focus?.weight??1];
   const prior=memo?.ctba.find(entry=>entry.key.every((v,i)=>Object.is(v,key[i])));if(prior)return prior.out;
@@ -872,6 +875,11 @@ function call(name: string, args: Value[], line: number, barMinutes: number, res
       if (!isSeries(x)) { let t = 0; for (let j = 0; j < n; j++) t += 2 ** (-j / h); return x * t; }
       return wsumBars(x, h, n, resume);
     }
+    case 'price_vadx': {
+      const n=scalarArg(z,name,'周期',line),s=scalarArg(args[3],name,'平滑根数',line);
+      if (![n,s].every(k=>Number.isSafeInteger(k)&&k>0)) throw new FormulaError('周期和平滑根数须为正整数',line);
+      return isSeries(x)&&isSeries(y)?priceVadx(x,y,n,s,memo?.times,barMinutes*60000):NaN;
+    }
     case 'smooth_volume_adx': case 'smooth_volume_adx3': {
       const index=name==='smooth_volume_adx'?4:5;
       const n=scalarArg(args[index],name,'周期',line);
@@ -1038,7 +1046,7 @@ export function evaluateProgramVars(program: Program, inputs: Readonly<Record<st
   const env = new Map<string, Value>(Object.entries(inputs));
   const vars = new Map<string, Value>();
   const barMinutes = options.barMinutes ?? FORMULA_BAR_MINUTES;
-  let last: Value = Number.NaN;const memo:CallMemo={ctba:[]};
+  let last: Value = Number.NaN;const memo:CallMemo={ctba:[],times:inputs.T instanceof Float64Array?inputs.T:undefined};
   for (const s of program.statements) {
     last = evaluateNode(s.expr, env, barMinutes, reuse,memo);
     if (s.name) { env.set(s.name, last); vars.set(s.name, last); }

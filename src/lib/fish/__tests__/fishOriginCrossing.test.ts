@@ -2,7 +2,7 @@ import {captureProfileKey, FISH_ACCOUNT_ORIGIN_KEY, FISH_ACCOUNT_CROSSING_KEY, t
 import {miningCards} from '../mining';
 import {originSeries} from '../crossing';
 import { freezeFishCaptureTemplate,validateFishCaptureTemplate,captureTemplateVersion } from '../captureTemplates';
-import {SIGNED_ADX_ATR_DEF,DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF,DIRECTIONAL_ADX_ATR_VD_DEF,DIRECTIONAL_ADX_ATR_DEF,DIRECTIONAL_ADX_DEF} from '../../deepDig/features';
+import {PRICE_VADX_DEF,SIGNED_ADX_ATR_DEF,DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF,DIRECTIONAL_ADX_ATR_VD_DEF,DIRECTIONAL_ADX_ATR_DEF,DIRECTIONAL_ADX_DEF} from '../../deepDig/features';
 import {fishFeatureDefinitions} from '../features';
 import {expect,it} from 'vitest';
 import {CBI2_DEF} from '../../deepDig/features';
@@ -50,8 +50,8 @@ it('门槛、首次到达、下穿倍率',()=>{
  expect(()=>compileFishPreference(def,{...p,crossing:pref.crossing})).toThrow();
  expect(fishTightenable(compileFishPreference(def,p),compileFishPreference(def,p))).toBe(false);
 });
-it.each([SIGNED_ADX_ATR_DEF,DIRECTIONAL_ADX_DEF,DIRECTIONAL_ADX_ATR_DEF,DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF,DIRECTIONAL_ADX_ATR_VD_DEF])('趋势起源 · $short 模板保存并锁定起点、终点和时长',feature=>{
- const adx={...p,statistic:'avg_'+feature.chartCore+'_2',time:{interval:'5m' as const,window:'1'}};
+it.each([PRICE_VADX_DEF,SIGNED_ADX_ATR_DEF,DIRECTIONAL_ADX_DEF,DIRECTIONAL_ADX_ATR_DEF,DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF,DIRECTIONAL_ADX_ATR_VD_DEF])('趋势起源 · $short 模板保存并锁定起点、终点和时长',feature=>{
+ const adx={...p,statistic:'avg_'+feature.chartCore+'_2',time:{interval:'5m' as const,window:'1',...(feature===PRICE_VADX_DEF?{adxBars:'12',smoothBars:'5'}:{})}};
  const defs=fishFeatureDefinitions([feature]);
  const cards=[{id:'a',featureId:feature.id,enabled:true,pref:adx}];
  const frozen=freezeFishCaptureTemplate({cards,combination:'or',selection:{exchanges:['binance'],includeDuplicates:false},
@@ -67,6 +67,12 @@ it.each([SIGNED_ADX_ATR_DEF,DIRECTIONAL_ADX_DEF,DIRECTIONAL_ADX_ATR_DEF,DIRECTIO
  restored.cards[0].pref.originCrossing.ageHours='4';
  expect(()=>validateFishCaptureTemplate(restored)).toThrow();
  validateFishCaptureTemplate(copy);
+ if(feature===PRICE_VADX_DEF){
+   expect(copy.cards[0].pref.time).toMatchObject({adxBars:'12',smoothBars:'5'});
+   const tampered=JSON.parse(JSON.stringify(copy));
+   tampered.cards[0].pref.time.smoothBars='6';
+   expect(()=>validateFishCaptureTemplate(tampered)).toThrow();
+ }
  expect(copy.cards[0].pref.originCrossing).toEqual(origin);
  copy.cards[0].pref.originCrossing.retain=false;
  expect(()=>validateFishCaptureTemplate(copy)).toThrow();
