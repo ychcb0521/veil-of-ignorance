@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-const registered = vi.hoisted(() => new Map<string, { draw?: (args: unknown) => boolean; maxValue?: number }>());
+const registered = vi.hoisted(() => new Map<string, { calc?: (data: unknown[], indicator: unknown) => unknown; draw?: (args: unknown) => boolean; minValue?: number; maxValue?: number; figures?: {type?: string}[] }>());
 vi.mock('klinecharts', () => ({ registerIndicator: (def: { name: string }) => { registered.set(def.name, def as never); } }));
 import { AVG_HIGHLIGHT_SPECS } from '@/lib/avgHighlight';
 import { researchKcName } from '@/lib/researchIndicators';
@@ -28,7 +28,7 @@ describe('副图橘色线按指标区分方向参考与经验门槛', () => {
   it('CBI-2 与 CBA 的黄线为 0', () => {
     registerCustomIndicators();
     expect(orange('CBI2_CUSTOM')).toEqual([0]);
-    expect(orange('CBA_CUSTOM')).toEqual([0]);expect(registered.get('CBA_CUSTOM')!.maxValue).toBe(0);
+    expect(orange('CBA_CUSTOM')).toEqual([0]);
   });
   it('a / avg_a：普通版和归一化版的方向参考线均为 0', () => {
     registerCustomIndicators();
@@ -50,35 +50,38 @@ describe('副图橘色线按指标区分方向参考与经验门槛', () => {
   });
 });
 
-// 【用户要求】2026-10-22「为啥没有横线？要加上横线」：读数离线很远时纵轴也要包含橘色线
-describe('纵轴总是包含橘色线', () => {
-  const k = Array.from({ length: 400 }, (_, i) => { const close = 100 + i / 50 + 2 * Math.sin(i / 9), q = 10000 + 3000 * Math.cos(i / 7); return { timestamp: i * 300000, open: close - .1, high: close + 1, low: close - 1, close, volume: q / close, turnover: q, takerBuyTurnover: q * (.5 + .3 * Math.sin(i / 13)) }; });
-  const bounds = (name: string, calcParams: unknown[]) => { const reg: any = registered.get(name); const ind: any = { calcParams }; reg.calc(k, ind); return [ind.minValue, ind.maxValue]; };
-  it('avg_a / avg_a_2：普通版及归一化版均包含 0，不再强行包含 15', () => {
+describe('副图自适应纵轴', () => {
+  it('所有折线按可见数据定界，DSP 柱形图保留真实零基线', () => {
     registerCustomIndicators();
-    expect(bounds('DSP_V_AVG_CUSTOM', [6, 24, 1])).toEqual([0, 0]);expect(bounds('DSP_V_AVG_CUSTOM', [6, 24, 0])).toEqual([0, 0]);
-    expect(bounds('DSP_V_AVG2_CUSTOM', [6, 1, 0])).toEqual([0, 0]);
-    expect(bounds('DSP_Z_V_AVG_CUSTOM', [6, 24, 1])).toEqual([0, 0]);
-    // 原始 a 副图保留「总包含 0」，归一化版也只保留 0
-    expect(bounds('DSP_V_CUSTOM', [6, 1])).toEqual([0, 0]);
-  });
-  it('CBI-2 / CBA / BSS 均值包含零线；原值不强制扩展到上下限', () => {
-    registerCustomIndicators();
-    expect(bounds('CBI2_AVG_CUSTOM', [24, 0, 0])).toEqual([0, 0]);
-    expect(bounds('CBA_AVG2_CUSTOM', [6, 0, 0])).toEqual([0, 0]);
-    expect(bounds('BSS_AVG_CUSTOM', [1, 24])).toEqual([0, 0]);
-    for (const spec of AVG_HIGHLIGHT_SPECS) {
-      const threshold = ['STATE', 'STATE2'].includes(spec.id) ? 0.6 : 0;
-      expect(bounds(researchKcName(spec.id), [24, 0])).toEqual([threshold, threshold]);
+    for (const [name, template] of registered) {
+      if (!template.figures?.some(figure => figure.type === 'line')) continue;
+      expect([template.minValue, template.maxValue], name).toEqual([undefined, undefined]);
+    }
+    for (const name of ['DSP_A_CUSTOM', 'DSP_Z_A_CUSTOM']) {
+      expect(registered.get(name), name).toMatchObject({ minValue: 0, maxValue: 0 });
     }
   });
-  it('四项卖方原值及均值均包含零方向线', () => {
+  it('零线在视窗外时不贴边，进入视窗后仍按真实位置绘制', () => {
     registerCustomIndicators();
-    for(const [id,raw,avg] of [['CDI2',0,0],['SELLER_CONTROL',0,0],['DSS',0,0],['CDA',0,0]] as const){
-      for(const [suffix,line] of [['',raw],['_AVG',avg],['_AVG2',avg]] as const){
-        const name=`${id}${suffix}_CUSTOM`,reg:any=registered.get(name),ind:any={calcParams:[6,0,0]};
-        reg.calc([],ind);expect(ind.minValue).toBeLessThanOrEqual(line);expect(ind.maxValue).toBeGreaterThanOrEqual(line);
-        expect(orange(name)).toEqual([line]);
+    for (const name of ['DSP_V_CUSTOM', 'CBI2_CUSTOM', 'BSS_CUSTOM', 'CBA_CUSTOM', 'DIRECTIONAL_ADX_ATR']) {
+      const stroke = vi.fn();
+      const ctx = { stroke, save() {}, restore() {}, setLineDash() {}, beginPath() {}, moveTo() {}, lineTo() {}, fillText() {} };
+      for (const offset of [150, -50, 50]) {
+        registered.get(name)!.draw!({ ctx, bounding: { width: 300, height: 100 }, yAxis: { convertToPixel: (v: number) => offset - v } });
+        expect(stroke, name).toHaveBeenCalledTimes(offset === 50 ? 1 : 0);
+      }
+    }
+  });
+  it('卖方原值与均值保留零方向线，计算结果不重新锁轴', () => {
+    registerCustomIndicators();
+    for (const id of ['CDI2', 'SELLER_CONTROL', 'DSS', 'CDA']) {
+      for (const level of [0, 1, 2]) {
+        const name = researchKcName(id, level);
+        const reg = registered.get(name)!;
+        const indicator = { calcParams: [6, 24], minValue: null, maxValue: null };
+        reg.calc!([], indicator);
+        expect([indicator.minValue, indicator.maxValue], name).toEqual([null, null]);
+        expect(orange(name)).toEqual([0]);
       }
     }
   });

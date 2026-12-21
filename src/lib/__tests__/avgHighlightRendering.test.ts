@@ -50,12 +50,11 @@ describe('calibrated custom average panes', () => {
       expect(indicatorCalcParams(name, { period: 6, avgHours: 48 }).slice(0, 2)).toEqual([6, 48]);
       const indicator = { calcParams: [6, 24], minValue: undefined as number | undefined, maxValue: undefined as number | undefined };
       template.calc([], indicator);
-      expect(indicator.minValue).toBe(spec.center - .1);
-      expect(indicator.maxValue).toBe(spec.center + .1);
+      expect([indicator.minValue, indicator.maxValue]).toEqual([undefined, undefined]);
       const lines: { value: number; color: string }[] = [];
       let color = '';
       const ctx = { save() {}, restore() {}, beginPath() {}, lineTo() {}, fillRect() {}, stroke() {}, setLineDash() {}, set lineWidth(_width: number) {}, set strokeStyle(value: string) { color = value; }, moveTo(_x: number, y: number) { lines.push({ value: (1000 - Math.floor(y)) / 100, color }); } };
-      template.draw({ ctx, bounding: { width: 300, height: 2000 }, yAxis: { convertToPixel: (v: number) => 1000 - 100 * v }, indicator: { ...indicator, result: [{ _avgLower: indicator.minValue, _avgUpper: indicator.maxValue }] } });
+      template.draw({ ctx, bounding: { width: 300, height: 2000 }, yAxis: { convertToPixel: (v: number) => 1000 - 100 * v }, indicator: { ...indicator, result: [{ _avgLower: spec.center - .1, _avgUpper: spec.center + .1 }] } });
       expect(lines.map(line => line.color)).toEqual(['rgba(14,203,129,0.5)', 'rgba(246,70,93,0.5)', ORANGE_DASH_LINE.color]);
       expect(lines[0].value).toBeCloseTo(spec.center + .1);
       expect(lines[1].value).toBeCloseTo(spec.center - .1);

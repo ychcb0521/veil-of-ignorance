@@ -401,7 +401,6 @@ export function registerAccountFeatureIndicators(definitions: readonly DeepDigFe
       const color=(v:number|undefined)=>item.templateId!=='STATE'?vColor(v):v==null?'#F0B90B':level===0&&v>=.5&&v<=.6?'#FFD600':v>item.neutral?'#0ECB81':v===item.neutral?'#F0B90B':'#F6465D';
       registerIndicator({
         name: researchKcName(item.id, level), shortName: label, calcParams: supportsAverageWindow(item)&&level>0?[researchDefaultPeriod(item),AVG_DEFAULT_HOURS,0,0]:[researchDefaultPeriod(item),0,0], precision: 8,
-        ...(item.min < item.max ? { minValue: item.min, maxValue: item.max } : {}),
         draw: zeroLine(ORANGE_DASH_LINE, item.neutral,item.neutralLabel),
         createTooltipDataSource: ({ defaultStyles,indicator,crosshair }) => {
           const def=chartFeatureDef(item.featureId);
@@ -593,16 +592,7 @@ function averageReferenceMarks({ ctx, bounding, yAxis }: LineArgs, lower: number
 }
 const CBI2_ACTION_LINE = zeroLine(ORANGE_DASH_LINE, ACTION_LEVELS.cbi2);
 const CBA_ACTION_LINE = zeroLine(ORANGE_DASH_LINE, ACTION_LEVELS.cba);
-/** DSP a / az and their averages use zero as the net-force direction boundary.
- * Displayed az = 100 * EMA(f * G * R / sd(R)): neither az nor its averages have unit variance.
- * A fixed +15 or standard-score ±1/±2 cutoff cannot be derived from this formula.
- */
-/** avg_BSS 副图只保留橘色 0 参考线。 */
-/**
- * 橘色线必须看得见：纵轴至少包含这条线（读数离线很远时线也在图里，不再落到图外）。
- * 【用户要求】2026-10-22「为啥没有横线？要加上横线」——avg_a 读数只到 7.7，纵轴到不了 15，线在图外。
- * DSP 的普通版和波动率归一化版都画 0 方向参考线。返回 null = 这个副图没有橘色线。
- */
+/** 参考线只在可见范围内绘制，不参与纵轴定界。 */
 export function axisLineLevel(name: string, _p: readonly unknown[] | undefined): number | null {
   const averaged = calibratedAverageForName(name);
   if (averaged) return averaged.spec.center;
@@ -646,7 +636,7 @@ function registerIndicator(template: IndicatorTemplate): void {
   if (averaged) {
     const { item, spec, kind } = averaged;
     const key = template.figures?.[0]?.key ?? 'value';
-    const definition: IndicatorTemplate = { ...template, minValue: undefined, maxValue: undefined,
+    const definition: IndicatorTemplate = { ...template,
       calcParams: [item.period, researchAverageHours(item), 0, 0, 0],
       createTooltipDataSource: ({ indicator, defaultStyles }) => {
         const context = avgCalibrationContext(item.featureId, indicator.calcParams[0], indicator.calcParams[1], kind);
@@ -672,7 +662,6 @@ function registerIndicator(template: IndicatorTemplate): void {
         const hours = validHours(indicator.calcParams[1], researchAverageHours(item));
         const context = avgCalibrationContext(item.featureId, indicator.calcParams[0], hours, kind);
         const limits = context.limits;
-        indicator.minValue = limits?.lower ?? spec.center; indicator.maxValue = limits?.upper ?? spec.center;
         const values = researchChartSeries(data, item, indicator.calcParams[0], { averageHours: hours })[kind];
         return indicatorRows(indicator, values, key, { lower: limits?.lower ?? NaN, upper: limits?.upper ?? NaN });
       },
@@ -684,27 +673,14 @@ function registerIndicator(template: IndicatorTemplate): void {
   if (raw) {
     const threshold = axisLineLevel(template.name, template.calcParams)!;
     template = { ...template,
-      // Auto-fit actual values while always keeping the single threshold visible.
-      minValue: threshold,
-      maxValue: threshold,
       draw: args => {
         zeroLine(ORANGE_DASH_LINE, threshold)(args);
         return template.figures?.length === 1 ? drawChartLine(args, template.figures[0]) : false;
       },
     };
   }
-  const calc = template.calc;
-  if (!calc || axisLineLevel(template.name, template.calcParams) == null) { registerKcIndicator(template); return; }
-  const baseMin = template.minValue, baseMax = template.maxValue;
-  registerKcIndicator({ ...template, calc: (data, indicator) => {
-    const level = axisLineLevel(template.name, indicator.calcParams);
-    if (level != null) {
-      const ind = indicator as { minValue?: number | null; maxValue?: number | null };
-      ind.minValue = Math.min(typeof baseMin === 'number' ? baseMin : level, level);
-      ind.maxValue = Math.max(typeof baseMax === 'number' ? baseMax : level, level);
-    }
-    return calc(data, indicator);
-  } });
+  // KLineCharts 会在平移和缩放后按可见的 figures 重算范围。仅柱形图需要保留零基线。
+  registerKcIndicator(template);
 }
 const avgBssLines = V_ZERO_LINE;
 
@@ -803,7 +779,7 @@ export function registerCustomIndicators() {
     const smooth = isSmoothAdx(volume?.core);
     const defaults = smooth ? [14,14] : directional ? [14] : [14, 10];
     registerIndicator({
-      name, shortName: label, minValue: atrVersion ? -100 : 0, maxValue: atrVersion ? 100 : 0,
+      name, shortName: label,
       calcParams: kind === 'raw' ? defaults : [...defaults, AVG_DEFAULT_HOURS],
       figures: [{ key: 'value', title: label + ': ', type: 'line',
         styles: data => ({ color: averageAreaColor(data.current.indicatorData?.value ?? NaN, signedScale), size: 2 }) }],
@@ -836,7 +812,7 @@ export function registerCustomIndicators() {
     const name = kind === 'raw' ? 'ADX_CUSTOM' : kind === 'avg' ? 'ADX_AVG_CUSTOM' : 'ADX_AVG2_CUSTOM';
     const label = kind === 'raw' ? 'ADX' : kind === 'avg' ? 'ADX avg' : 'ADX avg₂';
     registerIndicator({
-      name, shortName: label, minValue: 25, maxValue: 25,
+      name, shortName: label,
       calcParams: kind === 'raw' ? [14] : [14, AVG_DEFAULT_HOURS],
       figures: [{ key: 'adx', title: label + ': ', type: 'line',
         styles: data => ({color: averageAreaColor(data.current.indicatorData?.adx ?? NaN, adxScale), size: 2}) }],
@@ -1399,9 +1375,6 @@ export function registerCustomIndicators() {
     calcParams: [DSP_DEFAULTS.halfLifeHours, 0],
     createTooltipDataSource: dspATooltip('a'),
     precision: 3,
-    // 纵轴总是包含 0（多空平衡线）：klinecharts 取 min(minValue, 数据最小)、max(maxValue, 数据最大)
-    minValue: 0,
-    maxValue: 0,
     draw: V_ZERO_LINE,
     figures: [
       {
@@ -1462,9 +1435,6 @@ export function registerCustomIndicators() {
     createTooltipDataSource: ({ indicator, defaultStyles }) => ({ name: 'BSS', calcParamsText: `(${indicator.calcParams[0]}h)`, icons: defaultStyles.tooltip.icons, values: undefined as never }),
     calcParams: [BSS_DEFAULTS.recentHours],
     precision: 2,
-    // 纵轴固定包含 −1 ~ 1（BSS 的取值范围），参考线始终画得出来
-    minValue: -1,
-    maxValue: 1,
     draw: V_ZERO_LINE,
     figures: [
       {
@@ -1483,8 +1453,6 @@ export function registerCustomIndicators() {
     createTooltipDataSource: ({ indicator, defaultStyles }) => ({ name: 'CBA', calcParamsText: `(${indicator.calcParams[0]}h)`, icons: defaultStyles.tooltip.icons, values: undefined as never }),
     calcParams: [CBA_DEFAULTS.halfLifeHours],
     precision: 1,
-    minValue: 0,
-    maxValue: ACTION_LEVELS.cba, // 纵轴总是包含 0 与橘色线
     draw: CBA_ACTION_LINE,
     figures: [
       {
@@ -1500,7 +1468,7 @@ export function registerCustomIndicators() {
 
   registerIndicator({
     name: 'CBA2_CUSTOM', shortName: 'CBA-2', calcParams: [6], precision: 2,
-    minValue: 0, maxValue: 0, draw: V_ZERO_LINE,
+    draw: V_ZERO_LINE,
     figures: [
       { key: 'cba2', title: 'CBA-2: ', type: 'line', styles: data => ({ color: vColor((data.current.indicatorData as { cba2?: number } | undefined)?.cba2), size: 1.5 }) },
       { key: 'invalid', title: '失效（1=是）: ', type: 'circle', styles: () => ({ color: '#F6465D', size: 3 }) },
@@ -1523,8 +1491,6 @@ export function registerCustomIndicators() {
     shortName: 'CBI',
     calcParams: [CBI_DEFAULTS.h],
     precision: 3,
-    minValue: -1,
-    maxValue: 1,
     draw: V_ZERO_LINE,
     figures: [
       {
@@ -1545,8 +1511,6 @@ export function registerCustomIndicators() {
     shortName: 'CBI-2',
     calcParams: [CBI2_DEFAULTS.baseHours, 0],
     precision: 3,
-    minValue: -1,
-    maxValue: 1,
     draw: CBI2_ACTION_LINE,
     // 括号里只写基线小时，不写 BTC 版本号；图例数值照默认
     createTooltipDataSource: ({ indicator, defaultStyles }) => ({
@@ -1568,13 +1532,13 @@ export function registerCustomIndicators() {
 
   // 【用户要求】avg_BSS = avg(BSS, N)：独立副图，紧挨在 BSS 副图下面。参数 [近期窗口 n, 均线时长 N]；参考线、着色与 BSS 副图相同
   registerIndicator({
-    name:'CTBA_CUSTOM',shortName:'CTBA',calcParams:[CTBA_DEFAULTS.N,0,0],precision:2,minValue:-100,maxValue:100,draw:V_ZERO_LINE,
+    name:'CTBA_CUSTOM',shortName:'CTBA',calcParams:[CTBA_DEFAULTS.N,0,0],precision:2,draw:V_ZERO_LINE,
     figures:[{key:'ctba',title:'CTBA: ',type:'line',styles:data=>({color:vColor((data.current.indicatorData as {ctba?:number}|undefined)?.ctba),size:1.5})}],
     calc:(data,indicator)=>buyerSeries(data,'CTBA',indicator.calcParams[0]).core.map(ctba=>ctba==null?{}:{ctba}),
   });
   registerIndicator({
     name: 'MBI_CUSTOM', shortName: 'MBI', calcParams: [MBI_N, 0, 0], precision: 2,
-    minValue: -1, maxValue: 1, draw: V_ZERO_LINE,
+    draw: V_ZERO_LINE,
     createTooltipDataSource: ({ indicator, defaultStyles }) => ({ name: 'MBI', calcParamsText: `(${indicator.calcParams[0]}根)`, icons: defaultStyles.tooltip.icons, values: undefined as never }),
     figures: [{ key: 'mbi', title: 'MBI: ', type: 'line', styles: data => ({
       color: vColor((data.next?.indicatorData as { mbi?: number } | undefined)?.mbi ?? (data.current.indicatorData as { mbi?: number } | undefined)?.mbi), size: 1.5,
@@ -1648,8 +1612,6 @@ export function registerCustomIndicators() {
       registerIndicator({
         name: researchKcName(item.id, level), shortName: label,
         calcParams: supportsAverageWindow(item)&&level>0?[item.period,AVG_DEFAULT_HOURS,0,0]:[item.period,0,0], precision: level === 0 ? (item.id === 'CDA' || item.id === CDA_HOURLY_CHART_ID ? 2 : 3) : 8,
-        // Fixed-range averages retain their reference bounds; other averages use visible values.
-        ...(level === 0 ? ((item.id.startsWith('SBS5M')||item.id.startsWith('DBL5'))&&item.min===item.max?{}:{ minValue: item.min, maxValue: item.max }) : 'avgRange' in item ? { minValue: item.avgRange[0], maxValue: item.avgRange[1] } : {}),
         draw: args => {
           if (item.seller) A_ZERO_LINE(args);
           return zeroLine(ORANGE_DASH_LINE, line, 'neutralLabel' in item ? item.neutralLabel : undefined)(args);

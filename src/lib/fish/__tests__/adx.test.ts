@@ -68,7 +68,7 @@ it.each([
   const bars = Array.from({length:100}, (_, i) => {
     const close = 110 + 7 * Math.cos(i / 4);
     return {openTime:i * 3600000, open:close, high:close+1, low:close-1, close, volume:1, quoteVolume:close,
-      takerBuyVolume:null, takerBuyQuoteVolume:[ DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF ].includes(feature)?close*0.53:null, refClose:null};
+      takerBuyVolume:null, takerBuyQuoteVolume:(feature === DIRECTIONAL_ADX_ATR_VD_A_DEF || feature === DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF)?close*0.53:null, refClose:null};
   });
   const volume=VOLUME_ADX.find(s=>s.id===feature.id);
   const raw = volume?volumeAdxValues(volume,3,60,bars):(feature === SIGNED_ADX_ATR_DEF ? signedAdxAtrReturn : feature === DIRECTIONAL_ADX_ATR_DEF ? signedAdxAtr : signedAdx)(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, weight);

@@ -54,7 +54,7 @@ describe('自制区的十个特征值', () => {
     const core=spec.core;
     for(const [i,key] of [core,core+'_AVG',core+'_AVG2'].entries()){
       const pane=registered.get(key);
-      expect(pane).toMatchObject({minValue:-100,maxValue:100});
+      expect([pane.minValue, pane.maxValue]).toEqual([undefined, undefined]);
       const params=indicatorCalcParams(key,config);
       expect(params).toEqual([7,...(core.endsWith('_SMOOTH')?[7]:[]),...(i?[12]:[])]);
       const actual=pane.calc(chartBars,{calcParams:params});
@@ -157,7 +157,7 @@ describe('自制区的十个特征值', () => {
         const params=indicatorCalcParams(line.kcName,{...initial,avgHours:h});
         const chart=registered.get(line.kcName);
         expect(chart.calc(data,{calcParams:params}).at(-1).adx).toBeCloseTo(index?weighted:mean(window),9);
-        expect(chart.minValue).toBe(25);expect(chart.maxValue).toBe(25);
+        expect([chart.minValue, chart.maxValue]).toEqual([undefined, undefined]);
       }
     }
   });
@@ -234,7 +234,10 @@ describe('自制区的十个特征值', () => {
       .map(([high,low,close], i)=>({high,low,close,timestamp:i*3600000}));
     const line = registered.get(CUSTOM_INDICATOR_MAP[type]);
     if (type==='DIRECTIONAL_ADX_ATR') {
-      for(const key of [type,type+'_AVG',type+'_AVG2']) expect(registered.get(key)).toMatchObject({minValue:-100,maxValue:100});
+      for (const key of [type, type+'_AVG', type+'_AVG2']) {
+        const pane = registered.get(key);
+        expect([pane.minValue, pane.maxValue], key).toEqual([undefined, undefined]);
+      }
     }
     const rows = line.calc(bars, {calcParams:indicatorCalcParams(type,config)});
     expect(rows[3].value).toBeCloseTo(value);
@@ -282,7 +285,7 @@ describe('自制区的十个特征值', () => {
       expect(rows[firstValue - 1]).toEqual({});
       expect(rows[firstValue].value).toEqual(expect.any(Number));
       expect(rows.at(-1).value).toBeCloseTo(i === 0 ? expectedAvg : expectedWeighted, 9);
-      expect(pane.minValue).toBe(0);
+      expect([pane.minValue, pane.maxValue]).toEqual([undefined, undefined]);
     });
   });
   it('独立添加六段单线，保留旧均值和现有配置',()=>{
@@ -364,21 +367,23 @@ describe('自制区的十个特征值', () => {
     expect(rows.map((row:Record<string,number>) => row.impulse5mConfirmedAt)).toEqual(standalone.map((point:{confirmedAt?:number}) => point.confirmedAt));
     expect(calc(bars.map(bar => ({ ...bar, timestamp: bar.timestamp * 3 }))).every(point => point.value == null)).toBe(true);
   });
-  it.each([['ATI-6H','ATI6H',1,1],['PRS-6H','PRS6H',.5,100]] as const)('%s 与 CDA 一样能添加原值、avg、avg₂并独立开关',(label,id,period,max)=>{
+  it.each([['ATI-6H','ATI6H',1],['PRS-6H','PRS6H',.5]] as const)('%s 与 CDA 一样能添加原值、avg、avg₂并独立开关',(label,id,period)=>{
     const changed=vi.fn();function Menu(){const [items,setItems]=useState<IndicatorConfig[]>([]);return <IndicatorMenu open indicators={items} onClose={()=>{}} onIndicatorsChange={next=>{setItems(next);changed(next);}}/>;}
     render(<Menu/>);fireEvent.change(screen.getByPlaceholderText('搜索指标 (MACD / RSI / BOLL ...)'),{target:{value:label}});
     fireEvent.click(screen.getByText(label));expect(changed.mock.lastCall![0]).toMatchObject([{type:id,period,enabled:true}]);
     expect(visibleIndicatorCompanions(changed.mock.lastCall![0][0]).map(p=>p.key)).toEqual([id+'#AVG2']);expect(screen.getByRole('button',{name:label+' 显示 avg_x_2'})).toHaveAttribute('aria-pressed','true');
     fireEvent.click(screen.getByRole('button',{name:label+' 显示 avg_x'}));expect(visibleIndicatorCompanions(changed.mock.lastCall![0][0])).toHaveLength(2);
     fireEvent.change(screen.getByLabelText(label+' 均线时长 N（小时）'),{target:{value:'12'}});fireEvent.blur(screen.getByLabelText(label+' 均线时长 N（小时）'));expect(changed.mock.lastCall![0][0].avgHours).toBe(12);
-    expect(registered.get(id+'_CUSTOM')).toMatchObject({minValue:0,maxValue:max});expect(registered.has(id+'_AVG_CUSTOM')).toBe(true);expect(registered.get(id+'_AVG_CUSTOM').calcParams[1]).toBe(24);expect(registered.get(id+'_AVG2_CUSTOM').calcParams[1]).toBe(24);
+    const pane = registered.get(id+'_CUSTOM');
+    expect([pane.minValue, pane.maxValue]).toEqual([undefined, undefined]);
+    expect(registered.has(id+'_AVG_CUSTOM')).toBe(true);expect(registered.get(id+'_AVG_CUSTOM').calcParams[1]).toBe(24);expect(registered.get(id+'_AVG2_CUSTOM').calcParams[1]).toBe(24);
   });
-  it('状态S版本2只出现在近2小时加权分组，独立添加并保留0–1范围及原S颜色',()=>{
+  it('状态S版本2只出现在近2小时加权分组，独立添加并自适应纵轴，保留原S颜色',()=>{
     const changed=vi.fn();render(<IndicatorMenu open indicators={[]} onClose={()=>{}} onIndicatorsChange={changed}/>);
     const group=screen.getByRole('region',{name:'空方特征 · 版本2（近2小时加权）'});
     expect(screen.getAllByText('状态 S·版本2')).toHaveLength(1);fireEvent.click(within(group).getByText('状态 S·版本2'));
     expect(changed.mock.lastCall![0].at(-1)).toMatchObject({type:'FEATURE_state-v2',period:24,enabled:true});
-    const reg=registered.get(CUSTOM_INDICATOR_MAP['FEATURE_state-v2']);expect(reg).toMatchObject({minValue:0,maxValue:1});
+    const reg=registered.get(CUSTOM_INDICATOR_MAP['FEATURE_state-v2']);expect([reg.minValue, reg.maxValue]).toEqual([undefined, undefined]);
     for(const [value,color] of [[.2,'#F6465D'],[.55,'#FFD600'],[.8,'#0ECB81']] as const)expect(reg.figures[0].styles({current:{indicatorData:{value}}}).color).toBe(color);
     const tooltip=reg.createTooltipDataSource({indicator:{result:[{value:.2}],calcParams:[24]},crosshair:{dataIndex:0},defaultStyles:{tooltip:{icons:[]}}});
     expect(tooltip.calcParamsText).toContain('近2h ×3');expect(tooltip.values[0].value.color).toBe('#F6465D');

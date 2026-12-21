@@ -67,8 +67,8 @@ it('ATR 剃刀独立冻结，拒绝篡改和挪用旧版身份',()=>{
  const rows=[legacy,saved].map((settings,i)=>({id:'template'+i,name:'原版和ATR版'+i,updatedAt:anchor,version:captureTemplateVersion(settings),settings}));
  localStorage.setItem(getUserPrefix(owner)+FISH_CAPTURE_TEMPLATES_KEY,JSON.stringify(rows));
  const stored=readFishCaptureTemplates(owner);
- expect(stored.map(row=>!row.deleted&&row.version)).toEqual([23,24]);
- stored.forEach(row=>{if(!row.deleted)validateFishCaptureTemplate(row.settings);});
+ expect(stored.map(row=>row.deleted !== true && row.version)).toEqual([23,24]);
+ stored.forEach(row=>{if(row.deleted !== true)validateFishCaptureTemplate(row.settings);});
  const copy=JSON.parse(JSON.stringify(saved));
  validateFishCaptureTemplate(copy);
  expect(freezeFishCaptureTemplate(copy,[])).toEqual(saved);

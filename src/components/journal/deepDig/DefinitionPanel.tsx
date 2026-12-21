@@ -452,7 +452,7 @@ export function FormulaEditor({ def, complete = def.formula, onSave }: { def: De
   );
 }
 
-type ParamValue = Mbi2Params & { id?: string; formula?: string; chartTemplate?: string; interval: ResearchInterval; halfLifeHours: number; avgHours: number; MBI_N?: number; MBI_Z0?: number };
+type ParamValue = Mbi2Params & Pick<DeepDigFeatureDef, 'sixSourceId'> & { id?: string; formula?: string; chartTemplate?: string; interval: ResearchInterval; halfLifeHours: number; avgHours: number; MBI_N?: number; MBI_Z0?: number };
 const paramsOf = (d: DeepDigFeatureDef): ParamValue => ({ id: d.id, formula: d.formula, chartTemplate: d.chartTemplate, interval: intervalOf(d), halfLifeHours: halfLifeOf(d), avgHours: avgHoursOf(d), ...(featureUsesMbi2(d)?{MBI2_T_HOURS:d.MBI2_T_HOURS,MBI2_Z0:d.MBI2_Z0,MBI2_BAND:d.MBI2_BAND,MBI2_CONFIRM:d.MBI2_CONFIRM}:{}), ...(featureUsesMbi(d) ? { MBI_N: mbiNOf(d), MBI_Z0: mbiZ0Of(d) } : {}) });
 /** 默认值不写进定义（旧定义没有这几项）。 */
 const paramPatch = (v: ParamValue): Pick<DeepDigFeatureDef, 'interval' | 'halfLifeHours' | 'avgHours' | 'MBI_N' | 'MBI_Z0' | 'MBI2_T_HOURS' | 'MBI2_Z0' | 'MBI2_BAND' | 'MBI2_CONFIRM'> => ({

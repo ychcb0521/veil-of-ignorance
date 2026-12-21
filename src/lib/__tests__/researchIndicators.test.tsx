@@ -53,7 +53,10 @@ it.each(['BSS100','BSS_MZ','BSS_VD','BSS_A'])('%s uses the selected lookback for
     return mock.registered.get(name).calc(bars, {calcParams:params}).map((row:{value?:number}) => row.value);
   };
   if (id === 'BSS100') {
-    for (const level of [0,1,2]) expect(mock.registered.get(researchKcName(id,level))).toMatchObject({ minValue:-100, maxValue:100 });
+    for (const level of [0,1,2]) {
+      const reg = mock.registered.get(researchKcName(id,level));
+      expect([reg.minValue, reg.maxValue]).toEqual([undefined, undefined]);
+    }
   }
   const raw = renderLine(0, 24);
   for (const hours of [12, 24, 48]) {
@@ -174,13 +177,12 @@ describe('Deep dig 公式、原值图层与均值副图', () => {
     }
   });
 
-  it('校准均值自动适配可见范围，固定范围的副图保留界限，纯原值图不注册均值', () => {
+  it('所有均值副图自动适配可见范围，纯原值图不注册均值', () => {
     for (const name of ['BSS_AVG_CUSTOM', 'DSP_V_AVG_CUSTOM', 'DSP_Z_V_AVG_CUSTOM']) {
       const reg = mock.registered.get(name);
       expect(reg.minValue).toBeUndefined(); expect(reg.maxValue).toBeUndefined();
       expect(reg.precision).toBeGreaterThanOrEqual(8);
     }
-    const calibrated = new Set(['STATE','STATE2','CDI2','SELLER_CONTROL','DSS','CDA','CDA_1H']);
     for (const item of RESEARCH_INDICATORS) {
       for (const level of [1, 2]) {
         const reg = mock.registered.get(researchKcName(item.id, level));
@@ -188,8 +190,7 @@ describe('Deep dig 公式、原值图层与均值副图', () => {
           expect(reg).toBeUndefined();
           continue;
         }
-        const bounds=calibrated.has(item.id)?[undefined,undefined]:[item.min,item.max];
-        expect([reg.minValue,reg.maxValue],item.id).toEqual(bounds);
+        expect([reg.minValue, reg.maxValue], item.id).toEqual([undefined, undefined]);
         expect(reg.precision).toBeGreaterThanOrEqual(8);
       }
     }
@@ -277,9 +278,8 @@ describe('Deep dig 公式、原值图层与均值副图', () => {
     fireEvent.change(screen.getByLabelText(item.short + ' 参数'), { target: { value: '12' } });
     expect(changed.mock.lastCall![0][0].period).toBe(12);
     fireEvent.click(screen.getByText(item.short)); expect(changed.mock.lastCall![0]).toEqual([]);
-    // The raw State S axis includes the 0.6 direction line, independent of average calibration.
-    expect(mock.registered.get(researchKcName('STATE')).minValue).toBe(0.6);
-    expect(mock.registered.get(researchKcName('STATE')).maxValue).toBe(0.6);
+    const rawState = mock.registered.get(researchKcName('STATE'));
+    expect([rawState.minValue, rawState.maxValue]).toEqual([undefined, undefined]);
     const pixel = vi.fn(() => 40);
     const ctx = Object.fromEntries(['save', 'restore', 'setLineDash', 'beginPath', 'moveTo', 'lineTo', 'stroke', 'fillRect'].map(k => [k, vi.fn()]));
     for (const state of [true, false]) {
@@ -290,10 +290,9 @@ describe('Deep dig 公式、原值图层与均值副图', () => {
   });
 });
 
-it('CTBA-12H fixes a symmetric zero axis, displays real T/M/F and preserves missing values and stored precision', () => {
+it('CTBA-12H auto-scales the visible range, displays real T/M/F and preserves missing values and stored precision', () => {
   const item = RESEARCH_INDICATORS.find(d => d.id === 'CTBA_12H')!, reg = mock.registered.get(researchKcName(item.id)), k = klines();
-  expect(reg.minValue).toBe(-reg.maxValue);
-  expect(reg.maxValue).toBeCloseTo(100*Math.tanh(1),12);
+  expect([reg.minValue, reg.maxValue]).toEqual([undefined, undefined]);
   const series = researchChartSeries(k,item,144,{fetchReference:false});
   const result = reg.calc(k,{calcParams:[144,0,0]});
   for(const name of ['T','M','F']) expect(result.at(-1)[name]).toBe(series.components![name].at(-1));
@@ -309,11 +308,12 @@ it('CTBA-12H fixes a symmetric zero axis, displays real T/M/F and preserves miss
   expect(convertToPixel).toHaveBeenCalledWith(0); expect(ctx.fillText).toHaveBeenCalledWith('0｜综合均衡基准',8,46.5);
 });
 
-it.each(['MBI2_BEAR','CTBA_12H_BEAR'])('%s registers raw/avg/avg2, a fixed zero and its own component tooltips',id=>{
+it.each(['MBI2_BEAR','CTBA_12H_BEAR'])('%s registers raw/avg/avg2, an adaptive axis and its own component tooltips',id=>{
   const item=RESEARCH_INDICATORS.find(i=>i.id===id)!,k=klines(1500),series=researchChartSeries(k,item,item.period,{fetchReference:false});
   if(!('components' in item))throw Error('Expected component metadata for '+id);
   for(const level of [0,1,2]){
-    const reg=mock.registered.get(researchKcName(id,level));expect(reg.minValue).toBe(-reg.maxValue);
+    const reg=mock.registered.get(researchKcName(id,level));
+    expect([reg.minValue, reg.maxValue]).toEqual([undefined, undefined]);
     const result=reg.calc(k,{calcParams:[item.period,0,0]});
     for(const name of item.components!)expect(result.at(-1)[name]).toBe(series.components![name].at(-1));
     const before=structuredClone(result.at(-1)),tooltip=reg.createTooltipDataSource({indicator:{result,calcParams:[item.period,0,0]},defaultStyles:{tooltip:{icons:[]}},crosshair:{dataIndex:k.length-1}});

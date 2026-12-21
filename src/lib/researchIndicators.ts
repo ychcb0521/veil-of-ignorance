@@ -56,7 +56,7 @@ export const GUARD_PLUS_0_CHART: ResearchIndicator = {
   name: 'DBL-5-防守线+急拉线-0',
 };
 
-// avgRange：均值副图固定纵轴（有固定范围的指标）。【用户要求】2026-10-22「把有固定范围的指标的均值副图纵轴也固定住：状态 S 0–1，CDI2 和 DSS ±1，CDA ±100」
+// avgRange 保留指标定义的数值范围，图表纵轴独立按可见读数缩放。
 export const IMPULSE_1115_CLASSIFICATION_CHART: ResearchIndicator = {
   id:IMPULSE_1115_CLASSIFICATION_CHART_ID,featureId:IMPULSE_1115_CLASSIFICATION_VERSION,core:'DBL5C',
   short:IMPULSE_1115_CLASSIFICATION_LABEL,name:IMPULSE_1115_CLASSIFICATION_LABEL,
