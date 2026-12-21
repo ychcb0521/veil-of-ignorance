@@ -29,7 +29,8 @@ import { MBI_N, MBI_TOOLTIP } from '@/lib/mbi';
 import { RESEARCH_INDICATORS, CUSTOM_RESEARCH_INDICATORS, researchDefaultPeriod } from '@/lib/researchIndicators';
 import { AVG_HIGHLIGHT_SPECS } from '@/lib/avgHighlight';
 import { isSmoothAdx } from '@/lib/volumeAdx';
-import { PRICE_VADX_DEF, SELLER_CONTROL_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, ADX_SIX_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
+import { hasVadxComponent } from '@/lib/directionalTwoAdx';
+import { DIRECTIONAL_TWO_ADX_DEF, PRICE_VADX_DEF, SELLER_CONTROL_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, ADX_SIX_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
 import { BUILD_STAMP } from '@/lib/buildStamp';
 import {CLEAN_ACCELERATION_1116_COLOR,CLEAN_ACCELERATION_1116_DESCRIPTION,CLEAN_ACCELERATION_1116_ID,CLEAN_ACCELERATION_1116_NAME} from '@/lib/cleanAcceleration1116Chart';
 import { IMPULSE_5M_DISPLAY_NAME, IMPULSE_5M_ID, IMPULSE_5M_VERSION } from '@/lib/impulse5mChart';
@@ -214,6 +215,9 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
   { id:'PRICE_VADX', nameZh:PRICE_VADX_DEF.short, nameEn:'Price-directed VADX', isOverlay:false,
     defaultPeriod:14, periodUnit:'根', color:'#0ECB81', category:'custom', avgDefault:AVG_DEFAULT_HOURS,
     avgHint:'普通均值和四段加权均值的总时长（小时）', periodHint:'比较间隔与最近配对数 N（根）', description:PRICE_VADX_DEF.definition },
+  { id:'DIRECTIONAL_TWO_ADX', nameZh:DIRECTIONAL_TWO_ADX_DEF.short, nameEn:'Directional ADX + VADX', isOverlay:false,
+    defaultPeriod:14, periodUnit:'根', color:'#0ECB81', category:'custom', avgDefault:AVG_DEFAULT_HOURS,
+    avgHint:'合成后普通均值和四段加权均值的总时长（小时）', periodHint:'ATR 方向分和 VADX 共用的周期 N（根）', description:DIRECTIONAL_TWO_ADX_DEF.definition },
   { id: 'AROON',  nameZh: '阿隆指标',                nameEn: 'Aroon',                       isOverlay: false, defaultPeriod: 25, color: '#06B6D4', category: 'trend' },
   { id: 'VORTEX', nameZh: '旋涡指标',                nameEn: 'Vortex Indicator',            isOverlay: false, defaultPeriod: 14, color: '#D946EF', category: 'trend' },
   { id: 'TII',    nameZh: '趋势强度指数',            nameEn: 'Trend Intensity Index',       isOverlay: false, defaultPeriod: 30, color: '#34D399', category: 'trend' },
@@ -451,7 +455,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
     const mbi2Feature=item.id==='MBI2'?'mbi2':item.id==='MBI2_BEAR'?'mbi2-bear':null;
     const mbi2Auto=!!mbi2Feature&&definitions.find(d=>d.id===mbi2Feature)?.MBI2_T_HOURS==null;
     const defaultPeriod = mbi2Auto?25*mbi2ChartMinutes/60:research ? researchDefaultPeriod(research) : legacyDef ? chartFeaturePeriod(legacyDef, item.defaultPeriod) : item.defaultPeriod;
-    onIndicatorsChange([...kept, { type: item.id, ...(item.id==='PRICE_VADX'?{smoothBars:3}:{}), ...(['ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR'].includes(item.id) ? {returnWeight: replaced?.returnWeight ?? 10} : {}), period: replaced?.period ?? defaultPeriod, ...(['MBI2','MBI2_BEAR'].includes(item.id)?{mbi2AutoHours:mbi2Auto}:{}), ...(avgHours == null ? {} : { avgHours }), ...(zscore ? { zscore } : {}), ...(guardVersion ? {guardVersion} : {}), color: item.color, enabled: true }]);
+    onIndicatorsChange([...kept, { type: item.id, ...(hasVadxComponent(item.id)?{smoothBars:3}:{}), ...(['ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR'].includes(item.id) ? {returnWeight: replaced?.returnWeight ?? 10} : {}), period: replaced?.period ?? defaultPeriod, ...(['MBI2','MBI2_BEAR'].includes(item.id)?{mbi2AutoHours:mbi2Auto}:{}), ...(avgHours == null ? {} : { avgHours }), ...(zscore ? { zscore } : {}), ...(guardVersion ? {guardVersion} : {}), color: item.color, enabled: true }]);
   };
 
   const updateGuardVersion = (item: IndicatorCatalogItem, guardVersion?: Dbl5GuardVersion) => {
@@ -720,14 +724,14 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
               {item.id.startsWith('FEATURE_six24-v1--')?'24h · 六段':plainFiveMinute?'5m':`${item.fixedInterval??'5m'} · 定义参数`}
             </span>:<ParamInput
               value={active.period}
-              parse={v => { if(item.id==='PRICE_VADX'||isSmoothAdx(item.id)) return positiveBars(v); const n = accountResearchIndicators().some(r => r.id === item.id) ? Number(v) : parseInt(v); return Number.isFinite(n) && n > 0 && (!['MBI','MBI_BEAR','CTBA','CTBA_BEAR','CTBA_12H', 'CTBA_12H_BEAR'].includes(item.id) || Number.isSafeInteger(n)) ? n : null; }}
+              parse={v => { if(hasVadxComponent(item.id)||isSmoothAdx(item.id)) return positiveBars(v); const n = accountResearchIndicators().some(r => r.id === item.id) ? Number(v) : parseInt(v); return Number.isFinite(n) && n > 0 && (!['MBI','MBI_BEAR','CTBA','CTBA_BEAR','CTBA_12H', 'CTBA_12H_BEAR'].includes(item.id) || Number.isSafeInteger(n)) ? n : null; }}
               onCommit={n => onUpdatePeriod(item.id, n)}
               title={item.periodHint}
               label={`${item.nameZh} 参数`}
             />}
             {!item.fixedPeriod&&item.periodUnit && <span className="-ml-1 text-[10px] text-muted-foreground">{item.periodUnit}</span>}
-            {item.id==='PRICE_VADX' && <>
-              <span className="text-[10px] text-muted-foreground">平滑 S</span>
+            {hasVadxComponent(item.id) && <>
+              <span className="text-[10px] text-muted-foreground">{item.id==='DIRECTIONAL_TWO_ADX'?'VADX 平滑 S':'平滑 S'}</span>
               <ParamInput value={active.smoothBars??3} label={item.nameZh+' 平滑根数'}
                 parse={positiveBars} onCommit={s=>onUpdateSmoothBars(item.id,s)} title="独立的 Wilder 平滑根数，默认 3，1 表示直通"/>
             </>}

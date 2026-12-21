@@ -1,3 +1,4 @@
+import { directionalTwoAdxHistory } from '../directionalTwoAdx';
 import { priceVadxHistory } from '../priceVadx';
 import { smoothAdxHistory } from '../smoothAdxHistory';
 import { DBL5_CAPTURE_LINES, isDbl5CaptureLine } from './dbl5Capture';
@@ -109,6 +110,7 @@ function convergenceHistory(program: Program,params: Record<string,number>,minut
     else if(n.name==='beta')extra=hours(2)-1;
     else if(n.name==='retain')extra=(n.args.length===6?Math.max(1,Math.ceil(48*60/minutes)):hours(4,48))-1;
     else if(n.name==='ema')extra=32*hours(1);
+    else if(n.name==='directional_two_adx')extra=directionalTwoAdxHistory(arg(4),arg(5));
     else if(n.name==='price_vadx')extra=priceVadxHistory(arg(2),arg(3));
     else if(n.name==='smooth_volume_adx'||n.name==='smooth_volume_adx3'){
       const index=n.name==='smooth_volume_adx'?4:5;

@@ -1,3 +1,4 @@
+import {directionalTwoAdx} from '../../directionalTwoAdx';
 import {priceVadx} from '../../priceVadx';
 import { VOLUME_ADX, volumeAdxValues } from '../../volumeAdx';
 import { signedAdxAtrReturn } from '../../signedAdxAtrReturn';
@@ -6,7 +7,7 @@ import { signedAdx } from '@/lib/signedAdx';
 import { displayAverage } from '@/lib/avgHighlight';
 import { expect, it } from 'vitest';
 import { ADX } from 'technicalindicators';
-import { PRICE_VADX_DEF, ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
+import { DIRECTIONAL_TWO_ADX_DEF, PRICE_VADX_DEF, ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
 import { compileFishProgram, evaluateFishProgram } from '../algorithm';
 import { qualityMetricPlan } from '../quality';
 import { additionMetricTime, withMetricSnapshotTime } from '../qualityAdditionMetric';
@@ -49,6 +50,7 @@ it.each([['5m', 14, 300000], ['1h', 7, 3600000]] as const)('restores and execute
 });
 
 it.each([
+  {feature: DIRECTIONAL_TWO_ADX_DEF, weight:0},
   {feature: PRICE_VADX_DEF, weight:0},
   {feature: SIGNED_ADX_DEF, weight: 2.5},
   {feature: SIGNED_ADX_ATR_DEF, weight: 2.5},
@@ -69,14 +71,15 @@ it.each([
   }
   const bars = Array.from({length:100}, (_, i) => {
     const close = 110 + 7 * Math.cos(i / 4);
-    return {openTime:i * 3600000, open:close, high:close+1, low:close-1, close, volume:feature===PRICE_VADX_DEF?220-close:1, quoteVolume:close,
+    return {openTime:i * 3600000, open:close, high:close+1, low:close-1, close, volume:(feature===PRICE_VADX_DEF||feature===DIRECTIONAL_TWO_ADX_DEF)?220-close:1, quoteVolume:close,
       takerBuyVolume:null, takerBuyQuoteVolume:(feature === DIRECTIONAL_ADX_ATR_VD_A_DEF || feature === DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF)?close*0.53:null, refClose:null};
   });
   const volume=VOLUME_ADX.find(s=>s.id===feature.id);
-  const raw = feature===PRICE_VADX_DEF ? priceVadx(bars.map(b=>b.close),bars.map(b=>b.volume),3,5) : volume?volumeAdxValues(volume,3,60,bars):(feature === SIGNED_ADX_ATR_DEF ? signedAdxAtrReturn : feature === DIRECTIONAL_ADX_ATR_DEF ? signedAdxAtr : signedAdx)(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, weight);
+  const raw = feature===DIRECTIONAL_TWO_ADX_DEF ? directionalTwoAdx(bars.map(b=>b.high),bars.map(b=>b.low),bars.map(b=>b.close),bars.map(b=>b.volume),3,5)
+    : feature===PRICE_VADX_DEF ? priceVadx(bars.map(b=>b.close),bars.map(b=>b.volume),3,5) : volume?volumeAdxValues(volume,3,60,bars):(feature === SIGNED_ADX_ATR_DEF ? signedAdxAtrReturn : feature === DIRECTIONAL_ADX_ATR_DEF ? signedAdxAtr : signedAdx)(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, weight);
   for (const [i, metric] of metrics.entries()) {
     const key = feature.id + ':' + metric;
-    const time = {interval:'1h' as const, adxBars:'3', ...(feature===PRICE_VADX_DEF?{smoothBars:'5'}:{}), ...(weight ? {returnWeight:String(weight)} : {}), ...(i ? {window:'8'} : {})};
+    const time = {interval:'1h' as const, adxBars:'3', ...((feature===PRICE_VADX_DEF||feature===DIRECTIONAL_TWO_ADX_DEF)?{smoothBars:'5'}:{}), ...(weight ? {returnWeight:String(weight)} : {}), ...(i ? {window:'8'} : {})};
     const buy = makeQualityBuyFilter(key,'>',0,true,defs);
     const frozenBase = JSON.stringify(buy.snapshot);
     const snapshots = [buy, makeQualitySellPlan(key,'<',0,defs), makeQualitySignalMetrics([key],defs)[0]]

@@ -12,24 +12,24 @@ it('worker results match full calculations across partial updates and new candle
  }
  vi.unstubAllGlobals();
 });
-it('VADX worker preserves traded coins without quote or taker and recalculates a changed last volume',async()=>{
+it.each(['PRICE_VADX_DEF','DIRECTIONAL_TWO_ADX_DEF'] as const)('%s worker preserves traded coins without quote or taker and recalculates a changed last volume',async key=>{
  vi.resetModules();
  const messages:any[]=[],target={postMessage:(m:any)=>messages.push(m),onmessage:undefined as any};
  vi.stubGlobal('self',target);
  try {
   await import('../chartCompute.worker');
-  const {PRICE_VADX_DEF:def}=await import('../deepDig/features');
+  const def=(await import('../deepDig/features'))[key], core=def.chartCore!;
   const {mbiBars}=await import('../deepDig/__tests__/fixtures/mbiBars');
   const compiled=compileFeatureFormula(def.formula),bars=mbiBars(120);
   for(const from of [0,119]){
    if(from)bars[from].volume*=3;
    const packet=new Float64Array((bars.length-from)*10);
    bars.slice(from).forEach((b,i)=>packet.set([b.openTime,b.open,b.high,b.low,b.close,b.volume,NaN,NaN,NaN,1],i*10));
-   target.onmessage({data:{id:42,length:bars.length,from,packet:packet.buffer,compiled:from?undefined:compiled,params:def,variables:['PRICE_VADX']}});
+   target.onmessage({data:{id:42,length:bars.length,from,packet:packet.buffer,compiled:from?undefined:compiled,params:def,variables:[core]}});
    const expected=evaluateOnBars(bars,compiled,def).last;
-   expect(messages.at(-1).vars.PRICE_VADX).toEqual(expected);
+   expect(messages.at(-1).vars[core]).toEqual(expected);
   }
-  expect(messages[0].vars.PRICE_VADX.at(-1)).not.toBe(messages[1].vars.PRICE_VADX.at(-1));
+  expect(messages[0].vars[core].at(-1)).not.toBe(messages[1].vars[core].at(-1));
  } finally { vi.unstubAllGlobals(); }
 });
 it('bounds heavy formula state while leaving completed output intact',async()=>{
