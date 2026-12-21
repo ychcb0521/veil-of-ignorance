@@ -28,7 +28,7 @@ import { CBI2_DEFINITION, CBI2_STEPS } from '@/lib/cbi2';
 import { MBI_N, MBI_TOOLTIP } from '@/lib/mbi';
 import { RESEARCH_INDICATORS, CUSTOM_RESEARCH_INDICATORS, researchDefaultPeriod } from '@/lib/researchIndicators';
 import { AVG_HIGHLIGHT_SPECS } from '@/lib/avgHighlight';
-import { SELLER_CONTROL_DEF, ADX_SIX_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
+import { SELLER_CONTROL_DEF, DIRECTIONAL_ADX_ATR_DEF, ADX_SIX_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
 import { BUILD_STAMP } from '@/lib/buildStamp';
 import {CLEAN_ACCELERATION_1116_COLOR,CLEAN_ACCELERATION_1116_DESCRIPTION,CLEAN_ACCELERATION_1116_ID,CLEAN_ACCELERATION_1116_NAME} from '@/lib/cleanAcceleration1116Chart';
 import { IMPULSE_5M_DISPLAY_NAME, IMPULSE_5M_ID, IMPULSE_5M_VERSION } from '@/lib/impulse5mChart';
@@ -197,6 +197,10 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
     defaultPeriod: 14, periodUnit: '根', color: '#0ECB81', category: 'custom',
     avgDefault: AVG_DEFAULT_HOURS, avgHint: '普通均值和分段加权均值的总回看时长（小时）',
     periodHint: '方向扩展量和方向分的 Wilder 平滑周期（根）', description: '向上扩展占优为正，向下占优为负。取值 −100 至 +100，零轴上绿下红。' },
+  { id: 'DIRECTIONAL_ADX_ATR', nameZh: DIRECTIONAL_ADX_ATR_DEF.short, nameEn: 'Directional ADX (ATR)', isOverlay: false,
+    defaultPeriod: 14, periodUnit: '根', color: '#0ECB81', category: 'custom',
+    avgDefault: AVG_DEFAULT_HOURS, avgHint: '普通均值和分段加权均值的总回看时长（小时）',
+    periodHint: '方向扩展量、TR 和 DI 差值的 Wilder 平滑周期（根）', description: DIRECTIONAL_ADX_ATR_DEF.definition },
   { id: 'AROON',  nameZh: '阿隆指标',                nameEn: 'Aroon',                       isOverlay: false, defaultPeriod: 25, color: '#06B6D4', category: 'trend' },
   { id: 'VORTEX', nameZh: '旋涡指标',                nameEn: 'Vortex Indicator',            isOverlay: false, defaultPeriod: 14, color: '#D946EF', category: 'trend' },
   { id: 'TII',    nameZh: '趋势强度指数',            nameEn: 'Trend Intensity Index',       isOverlay: false, defaultPeriod: 30, color: '#34D399', category: 'trend' },

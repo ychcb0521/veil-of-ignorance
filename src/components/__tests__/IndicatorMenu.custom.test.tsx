@@ -44,7 +44,7 @@ describe('自制区的十个特征值', () => {
       const close = 100 + Math.sin(i / 10);
       return {timestamp: i * step, researchSymbol:'STARUSDT', high:close+1, low:close-1, close};
     });
-    for (const type of ['DIRECTIONAL_ADX','ADX_SIGNED_RETURN','ADX']) {
+    for (const type of ['DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','ADX_SIGNED_RETURN','ADX']) {
       for (const name of [CUSTOM_INDICATOR_MAP[type], ...INDICATOR_COMPANIONS[type].map(c=>c.kcName)]) {
         const chart = registered.get(name);
         const calcParams = chart.calcParams;
@@ -138,21 +138,26 @@ describe('自制区的十个特征值', () => {
     expect(color(-10)).toContain('246,70,93');
     expect(color(0)).toContain('132,142,156');
   });
-  it('plots directional ADX without the return term and keeps both average windows configurable', () => {
-    const type = 'DIRECTIONAL_ADX';
+  it.each([
+    ['DIRECTIONAL_ADX','带方向的 ADX',6.666666667],
+    ['DIRECTIONAL_ADX_ATR','带方向的 ADX（ATR版）',4.166666667],
+  ] as const)('plots %s without the return term and keeps both average windows configurable', (type,label,value) => {
     const config = {type, period:2, enabled:true, avgHours:4, showAverage:true};
     render(<IndicatorMenu open indicators={[config]} onClose={()=>{}} onIndicatorsChange={vi.fn()}/>);
-    expect(screen.getByLabelText('带方向的 ADX 均线时长 N（小时）')).toHaveValue(4);
+    expect(screen.getByLabelText(label+' 均线时长 N（小时）')).toHaveValue(4);
     expect(screen.queryByLabelText(/涨跌幅权重/)).toBeNull();
     const bars = [[101,99,100],[103,100,100],[102,99,101],[101,98,98],[100,97,97],[99,96,96],[98,95,95]]
       .map(([high,low,close], i)=>({high,low,close,timestamp:i*3600000}));
     const line = registered.get(CUSTOM_INDICATOR_MAP[type]);
+    if (type==='DIRECTIONAL_ADX_ATR') {
+      for(const key of [type,type+'_AVG',type+'_AVG2']) expect(registered.get(key)).toMatchObject({minValue:-100,maxValue:100});
+    }
     const rows = line.calc(bars, {calcParams:indicatorCalcParams(type,config)});
-    expect(rows[3].value).toBeCloseTo(6.666666667);
+    expect(rows[3].value).toBeCloseTo(value);
     expect(rows[6].value).toBeLessThan(0);
     const tail = rows.slice(-4).map((row:{value:number})=>row.value);
     const panes = visibleIndicatorCompanions(config);
-    expect(panes.map(p=>p.kcName)).toEqual(['DIRECTIONAL_ADX_AVG','DIRECTIONAL_ADX_AVG2']);
+    expect(panes.map(p=>p.kcName)).toEqual([type+'_AVG',type+'_AVG2']);
     panes.forEach(({kcName},i)=>{
       const params = indicatorCalcParams(kcName,config);
       expect(params).toEqual([2,4]);
@@ -302,7 +307,7 @@ describe('自制区的十个特征值', () => {
     expect(within(group).getByText('5m · 定义参数')).toBeInTheDocument();expect(registered.has('SBS5M_CUSTOM')).toBe(true);
   });
   it('按 Deep dig 图示的顺序集中列出十项，均可添加；成交量分类不再混入这些特征值', () => {
-    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'DIRECTIONAL_ADX', ...ids]);
+    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', ...ids]);
     const changed = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={() => {}} onIndicatorsChange={changed} />);
     expect(screen.getByRole('button', { name: '自制区' })).toHaveAttribute('aria-pressed', 'true');

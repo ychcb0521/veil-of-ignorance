@@ -2,7 +2,7 @@ import {captureProfileKey, FISH_ACCOUNT_ORIGIN_KEY, FISH_ACCOUNT_CROSSING_KEY, t
 import {miningCards} from '../mining';
 import {originSeries} from '../crossing';
 import { freezeFishCaptureTemplate,validateFishCaptureTemplate,captureTemplateVersion } from '../captureTemplates';
-import {DIRECTIONAL_ADX_DEF} from '../../deepDig/features';
+import {DIRECTIONAL_ADX_ATR_DEF,DIRECTIONAL_ADX_DEF} from '../../deepDig/features';
 import {fishFeatureDefinitions} from '../features';
 import {expect,it} from 'vitest';
 import {CBI2_DEF} from '../../deepDig/features';
@@ -50,10 +50,10 @@ it('门槛、首次到达、下穿倍率',()=>{
  expect(()=>compileFishPreference(def,{...p,crossing:pref.crossing})).toThrow();
  expect(fishTightenable(compileFishPreference(def,p),compileFishPreference(def,p))).toBe(false);
 });
-const adx={...p,statistic:'avg_DIRECTIONAL_ADX_2',time:{interval:'5m' as const,window:'1'}};
-it('趋势起源 · 模板保存并锁定起点、终点和时长',()=>{
- const defs=fishFeatureDefinitions([DIRECTIONAL_ADX_DEF]);
- const cards=[{id:'a',featureId:DIRECTIONAL_ADX_DEF.id,enabled:true,pref:adx}];
+it.each([DIRECTIONAL_ADX_DEF,DIRECTIONAL_ADX_ATR_DEF])('趋势起源 · $short 模板保存并锁定起点、终点和时长',feature=>{
+ const adx={...p,statistic:'avg_'+feature.chartCore+'_2',time:{interval:'5m' as const,window:'1'}};
+ const defs=fishFeatureDefinitions([feature]);
+ const cards=[{id:'a',featureId:feature.id,enabled:true,pref:adx}];
  const frozen=freezeFishCaptureTemplate({cards,combination:'or',selection:{exchanges:['binance'],includeDuplicates:false},
     wick:{enabled:false,hours:12,atrMultiple:5},turnover:{enabled:false,floors:[{hours:1,min:600000},{hours:12,min:4000000},{hours:24,min:7000000}]},
     lookback:{hours:1,followsInterval:false}},defs);

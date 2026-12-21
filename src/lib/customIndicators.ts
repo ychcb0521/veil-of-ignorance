@@ -1,3 +1,4 @@
+import { signedAdxAtr } from '@/lib/signedAdxAtr';
 import { signedAdx } from '@/lib/signedAdx';
 import { CDA_HOURLY_CHART_ID } from '@/lib/cdaPeriods';
 import { researchAverageHours, supportsAverageWindow } from '@/lib/researchIndicators';
@@ -315,7 +316,7 @@ export function bssPoints(dataList: KLineData[], recentHours: number | undefined
  */
 export const AVG_DEFAULT_HOURS = 24;
 /** 均线副图（第二个参数 = 均线时长 N）。 */
-export const AVG_PARAM_INDICATORS = new Set(['DIRECTIONAL_ADX_AVG', 'DIRECTIONAL_ADX_AVG2', 'ADX_AVG_CUSTOM', 'ADX_AVG2_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
+export const AVG_PARAM_INDICATORS = new Set(['DIRECTIONAL_ADX_AVG', 'DIRECTIONAL_ADX_AVG2', 'DIRECTIONAL_ADX_ATR_AVG', 'DIRECTIONAL_ADX_ATR_AVG2', 'ADX_AVG_CUSTOM', 'ADX_AVG2_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
 
 const validHours = (h: unknown, fallback: number) => {
   const n = Number(h);
@@ -356,6 +357,10 @@ export const INDICATOR_COMPANIONS: Record<string, { key: string; kcName: string 
   DIRECTIONAL_ADX: [
     { key: 'DIRECTIONAL_ADX#AVG', kcName: 'DIRECTIONAL_ADX_AVG' },
     { key: 'DIRECTIONAL_ADX#AVG2', kcName: 'DIRECTIONAL_ADX_AVG2' },
+  ],
+  DIRECTIONAL_ADX_ATR: [
+    { key: 'DIRECTIONAL_ADX_ATR#AVG', kcName: 'DIRECTIONAL_ADX_ATR_AVG' },
+    { key: 'DIRECTIONAL_ADX_ATR#AVG2', kcName: 'DIRECTIONAL_ADX_ATR_AVG2' },
   ],
   ADX_SIGNED_RETURN: [
     { key: 'ADX_SIGNED_RETURN#AVG', kcName: 'ADX_SIGNED_RETURN_AVG' },
@@ -423,6 +428,9 @@ const adxPanes: Readonly<Record<string, { type: string; visibility: CustomPaneVi
   DIRECTIONAL_ADX: { type: 'DIRECTIONAL_ADX', visibility: 'showRaw' },
   DIRECTIONAL_ADX_AVG: { type: 'DIRECTIONAL_ADX', visibility: 'showAverage' },
   DIRECTIONAL_ADX_AVG2: { type: 'DIRECTIONAL_ADX', visibility: 'showAverage2' },
+  DIRECTIONAL_ADX_ATR: { type: 'DIRECTIONAL_ADX_ATR', visibility: 'showRaw' },
+  DIRECTIONAL_ADX_ATR_AVG: { type: 'DIRECTIONAL_ADX_ATR', visibility: 'showAverage' },
+  DIRECTIONAL_ADX_ATR_AVG2: { type: 'DIRECTIONAL_ADX_ATR', visibility: 'showAverage2' },
   ADX_SIGNED_RETURN: { type: 'ADX_SIGNED_RETURN', visibility: 'showRaw' },
   ADX_SIGNED_RETURN_AVG: { type: 'ADX_SIGNED_RETURN', visibility: 'showAverage' },
   ADX_SIGNED_RETURN_AVG2: { type: 'ADX_SIGNED_RETURN', visibility: 'showAverage2' },
@@ -754,14 +762,18 @@ export function registerCustomIndicators() {
     ['raw', 'DIRECTIONAL_ADX', '带方向的 ADX'],
     ['avg', 'DIRECTIONAL_ADX_AVG', '带方向的 ADX avg'],
     ['avg2', 'DIRECTIONAL_ADX_AVG2', '带方向的 ADX avg₂'],
+    ['raw', 'DIRECTIONAL_ADX_ATR', '带方向的 ADX（ATR版）'],
+    ['avg', 'DIRECTIONAL_ADX_ATR_AVG', '带方向的 ADX（ATR版） avg'],
+    ['avg2', 'DIRECTIONAL_ADX_ATR_AVG2', '带方向的 ADX（ATR版） avg₂'],
     ['raw', 'ADX_SIGNED_RETURN', 'ADX-自制'],
     ['avg', 'ADX_SIGNED_RETURN_AVG', 'ADX-自制 avg'],
     ['avg2', 'ADX_SIGNED_RETURN_AVG2', 'ADX-自制 avg₂'],
   ] as const) {
-    const directional = adxPanes[name].type === 'DIRECTIONAL_ADX';
+    const atrVersion = adxPanes[name]?.type === 'DIRECTIONAL_ADX_ATR';
+    const directional = atrVersion || adxPanes[name]?.type === 'DIRECTIONAL_ADX';
     const defaults = directional ? [14] : [14, 10];
     registerIndicator({
-      name, shortName: label, minValue: 0, maxValue: 0,
+      name, shortName: label, minValue: atrVersion ? -100 : 0, maxValue: atrVersion ? 100 : 0,
       calcParams: kind === 'raw' ? defaults : [...defaults, AVG_DEFAULT_HOURS],
       figures: [{ key: 'value', title: label + ': ', type: 'line',
         styles: data => ({ color: averageAreaColor(data.current.indicatorData?.value ?? NaN, signedScale), size: 2 }) }],
@@ -775,7 +787,8 @@ export function registerCustomIndicators() {
         const [period = 14] = indicator.calcParams;
         const weight = directional ? 0 : (indicator.calcParams[1] ?? 10);
         const hours = indicator.calcParams[directional ? 1 : 2] ?? AVG_DEFAULT_HOURS;
-        const raw = signedAdx(highs(bars), lows(bars), closes(bars), period, weight);
+        const raw = atrVersion ? signedAdxAtr(highs(bars), lows(bars), closes(bars), period)
+          : signedAdx(highs(bars), lows(bars), closes(bars), period, weight);
         let values: Float64Array = raw;
         if (kind !== 'raw') {
           const intervalMs = inferIntervalMs(bars.map(bar => ({ time: bar.timestamp }))) ?? DSP_BASE_INTERVAL_MS;
@@ -1688,6 +1701,7 @@ export const CUSTOM_INDICATOR_MAP: Record<string, string> = {
   MFI: 'MFI_CUSTOM',
   ADX: 'ADX_CUSTOM',
   DIRECTIONAL_ADX: 'DIRECTIONAL_ADX',
+  DIRECTIONAL_ADX_ATR: 'DIRECTIONAL_ADX_ATR',
   ADX_SIGNED_RETURN: 'ADX_SIGNED_RETURN',
   VWAP: 'VWAP_CUSTOM',
   ICH: 'ICH_CUSTOM',

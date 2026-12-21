@@ -1,8 +1,9 @@
+import { signedAdxAtr } from '@/lib/signedAdxAtr';
 import { signedAdx } from '@/lib/signedAdx';
 import { displayAverage } from '@/lib/avgHighlight';
 import { expect, it } from 'vitest';
 import { ADX } from 'technicalindicators';
-import { ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
+import { ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
 import { compileFishProgram, evaluateFishProgram } from '../algorithm';
 import { qualityMetricPlan } from '../quality';
 import { additionMetricTime, withMetricSnapshotTime } from '../qualityAdditionMetric';
@@ -47,6 +48,7 @@ it.each([['5m', 14, 300000], ['1h', 7, 3600000]] as const)('restores and execute
 it.each([
   {feature: SIGNED_ADX_DEF, weight: 2.5},
   {feature: DIRECTIONAL_ADX_DEF, weight: 0},
+  {feature: DIRECTIONAL_ADX_ATR_DEF, weight: 0},
 ])('restores all three $feature.short series across algorithm selectors', ({feature, weight}) => {
   const defs = mergeFeatureDefs([]).filter(d => d.id === ADX_DEF.id || d.id === feature.id);
   const core = feature.chartCore!;
@@ -61,7 +63,7 @@ it.each([
     return {openTime:i * 3600000, open:close, high:close+1, low:close-1, close, volume:1, quoteVolume:close,
       takerBuyVolume:null, takerBuyQuoteVolume:null, refClose:null};
   });
-  const raw = signedAdx(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, weight);
+  const raw = (feature === DIRECTIONAL_ADX_ATR_DEF ? signedAdxAtr : signedAdx)(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, weight);
   for (const [i, metric] of metrics.entries()) {
     const key = feature.id + ':' + metric;
     const time = {interval:'1h' as const, adxBars:'3', ...(weight ? {returnWeight:String(weight)} : {}), ...(i ? {window:'8'} : {})};

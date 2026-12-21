@@ -12,7 +12,7 @@ import { algorithmMetricMenu } from '@/lib/fish/algorithmMetricMenu';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import {compileFishProgram,fishStatistics,fishStateHold,FISH_STATE_HOLD_TEXT} from '@/lib/fish/algorithm';
 import {fishSourceLabel} from '@/lib/fish/records';
-import {ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, type DeepDigFeatureDef} from '@/lib/deepDig/features';
+import {ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_DEF, type DeepDigFeatureDef} from '@/lib/deepDig/features';
 import {readFishPreference,withFishDefaultThreshold,type FishPreference} from '@/lib/fish/preferences';
 import {Children,Fragment,isValidElement,useMemo,useEffect,useState,type InputHTMLAttributes,type ReactNode} from 'react';
 import {fishSuggestionTitle,mayFillFishThreshold,suggestedFishThreshold,type FishSuggestion} from '@/lib/fish/suggestions';
@@ -43,7 +43,7 @@ interface FishAlgorithmOption {
 
 const isBtcFreeOption = (def: DeepDigFeatureDef) =>
   Boolean(def.btcFreeSourceId) || /-no-btc(?:-|$)/i.test(def.id) || /无\s*BTC/i.test(def.short + ' ' + def.name);
-const isAdx = (def: DeepDigFeatureDef) => def.id === ADX_DEF.id || def.id === SIGNED_ADX_DEF.id || def.id === DIRECTIONAL_ADX_DEF.id;
+const isAdx = (def: DeepDigFeatureDef) => def.id === ADX_DEF.id || def.id === SIGNED_ADX_DEF.id || def.id === DIRECTIONAL_ADX_DEF.id || def.id === DIRECTIONAL_ADX_ATR_DEF.id;
 const optionCache = new WeakMap<DeepDigFeatureDef[], FishAlgorithmOption[]>();
 function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] {
   const cached = optionCache.get(defs);

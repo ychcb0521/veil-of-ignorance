@@ -1161,6 +1161,13 @@ export const SIGNED_ADX_DEF: DeepDigFeatureDef = {
     { core: 'ADX_SIGNED_RETURN', avg: 'avg_ADX_SIGNED_RETURN', avg2: 'avg_ADX_SIGNED_RETURN_2' }) + '\nADX_SIGNED_RETURN = ADX_SIGNED_RETURN',
 };
 
+export const DIRECTIONAL_ADX_ATR_DEF: DeepDigFeatureDef = {
+  ...ADX_DEF, id: 'directional-adx-atr-v1', name: '带方向的 ADX（ATR版）', short: '带方向的 ADX（ATR版）', chartCore: 'DIRECTIONAL_ADX_ATR',
+  definition: '按 Wilder 平滑 +DI 与 −DI 的差值，分母采用 ATR。范围 −100～100，正值向上，负值向下。默认 5 分钟、14 根，不叠加涨跌幅。',
+  formula: appendResearchAverages('DIRECTIONAL_ADX_ATR = signed_adx_atr(H, L, C, 14)', new Set(['DIRECTIONAL_ADX_ATR']),
+    { core: 'DIRECTIONAL_ADX_ATR', avg: 'avg_DIRECTIONAL_ADX_ATR', avg2: 'avg_DIRECTIONAL_ADX_ATR_2' }) + '\nDIRECTIONAL_ADX_ATR = DIRECTIONAL_ADX_ATR',
+};
+
 export const DIRECTIONAL_ADX_DEF: DeepDigFeatureDef = {
   ...ADX_DEF, id: 'directional-adx-v1', name: '带方向的 ADX', short: '带方向的 ADX', chartCore: 'DIRECTIONAL_ADX',
   definition: 'Wilder 平滑的带符号方向分，范围 −100 至 +100，正值向上、负值向下。默认 5 分钟 K 线、14 根周期，涨跌幅权重固定为 0。',
@@ -1190,7 +1197,7 @@ _near45m = avg(_direction, 0.75)
 ADX_SIX = 0 * full(_direction, 288) + (_far12 + _far6 + _far3 + _far90m + _far45m + _near45m) / 6`,
 } satisfies DeepDigFeatureDef;
 
-export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF];
+export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF];
 
 /** 新增特征值的模板。 */
 export function newFeatureTemplate(now: number): DeepDigFeatureDef {
