@@ -1137,6 +1137,16 @@ export const BSS_COMPONENT_FEATURES = [
     chartCore: core, definition, formula: formula + '\n' + core + ' = ' + core };
 });
 
+// Independent feature identity: old BSS definitions and saved thresholds stay on the unit scale.
+const bss100Core = BSS_FORMULA
+  .replace(/^# BSS = .+$/m, '# BSS100 = BSS × 100，−100～100；保留原版量价方向与成交攻击性权重')
+  .replace(/^BSS = (.+)$/m, 'BSS100 = ($1) * 100');
+export const BSS100_DEF = {
+  ...BSS_DEF, id: 'bss-100-v1', name: '买卖强度综合分 BSS×100', short: 'BSS×100', chartCore: 'BSS100',
+  definition: '原值、AVG 和 AVG2 均为同参数 BSS 的 100 倍，范围 −100～100。新门槛按原值乘 100，例如 0.71 对应 71。旧 BSS 和冻结模板保持原刻度。',
+  formula: bss100Core,
+};
+
 export const ADX_DEF: DeepDigFeatureDef = {
   id: 'adx-v1', name: '平均趋向指数 ADX', short: 'ADX', chartCore: 'ADX',
   definition: '以 Wilder 平滑衡量趋势强度，取值 0–100。默认使用 5 分钟 K 线和 14 根周期。',
@@ -1180,7 +1190,7 @@ _near45m = avg(_direction, 0.75)
 ADX_SIX = 0 * full(_direction, 288) + (_far12 + _far6 + _far3 + _far90m + _far45m + _near45m) / 6`,
 } satisfies DeepDigFeatureDef;
 
-export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF];
+export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF];
 
 /** 新增特征值的模板。 */
 export function newFeatureTemplate(now: number): DeepDigFeatureDef {

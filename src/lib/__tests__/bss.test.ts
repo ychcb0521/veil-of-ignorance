@@ -5,6 +5,7 @@ import { evaluateProgram, parseFormula, rollingZScore } from '@/lib/deepDig/form
 import { mulberry32 } from '@/lib/deepRsa/grouping';
 import { BAR_MS, type ObservationWindow, type ResearchBar } from '@/lib/deepRsa/window';
 
+import { fishFeatureDefinitions } from '@/lib/fish/features';
 import { mergeFeatureDefs } from '@/lib/deepDig/features';
 import { compileFishProgram, evaluateFishProgram } from '@/lib/fish/algorithm';
 import { qualityMetricPlan } from '@/lib/fish/quality';
@@ -30,12 +31,30 @@ const windowOf = (b: ResearchBar[], barMs = BAR_MS): ObservationWindow => ({
 });
 
 describe('【用户要求】BSS 买卖强度综合分', () => {
+  it('BSS×100 scales each old signal and preserves gaps, old thresholds and saved definitions', () => {
+    const defs = fishFeatureDefinitions(mergeFeatureDefs([JSON.parse(JSON.stringify(BSS_DEF))]));
+    const old = defs.find(d => d.id === 'bss')!;
+    const next = defs.find(d => d.id === 'bss-100-v1')!;
+    expect(next).toBeDefined();
+    expect(old.formula.startsWith(BSS_FORMULA)).toBe(true);
+    const sample = bars(2100, 7, BAR_MS, 1031);
+    for (const key of ['BSS', 'avg_BSS', 'avg_BSS_2', '结果']) {
+      const series = (def: typeof old, statistic: string, threshold: number) =>
+        evaluateFishProgram(sample, compileFishProgram(def, {statistic, threshold, direction:'>', constraints:[]})).value;
+      const a = series(old, key, 0.12);
+      const b = series(next, key.replace('BSS','BSS100'), 12);
+      expect(a.some(Number.isFinite)).toBe(true);
+      expect(Array.from(b, (v,i)=>Number.isFinite(a[i]) ? Math.abs(v-100*a[i]) < 1e-9 && (v>12)===(a[i]>0.12) : Number.isNaN(v)).every(Boolean)).toBe(true);
+    }
+  });
+
   it('offers and restores component readings across fishing, entry, exit and monitoring', () => {
     const defs = mergeFeatureDefs([]);
     const sample = bars(576, 7);
-    for (const def of BSS_COMPONENT_FEATURES) {
+    for (const base of [...BSS_COMPONENT_FEATURES, defs.find(d => d.id === 'bss-100-v1')!]) {
+      const [def] = fishFeatureDefinitions([base]);
       const readings = evaluateOnBars(sample, compileFeatureFormula(def.formula), def);
-      for (const metric of [def.chartCore, 'avg_' + def.chartCore, 'avg_' + def.chartCore + '_2']) {
+      for (const metric of [def.chartCore!, 'avg_' + def.chartCore, 'avg_' + def.chartCore + '_2']) {
         const key = def.id + ':' + metric;
         for (const original of [true, false]) {
           expect(qualityFilterMenuChoices([def], original).some(choice => choice.key === key)).toBe(true);

@@ -8,7 +8,7 @@ import {GUARD_1115_CHART_ID,GUARD_PLUS_0_CHART_ID,IMPULSE_1115_CHART_ID} from '@
 /** Shared presentation groups for the custom indicator menu and Deep dig directory. */
 export const CUSTOM_INDICATOR_GROUPS = [
   { key: 'balance', featureIds: ['cbi2', 'mbi', 'mbi2', 'mbi2-bear', 'mbi-bear', 'ctba', 'ctba_12h', 'ctba_12h-bear', 'ctba-bear', 'cdi2', 'drift-speed', 'drift-speed-z', 'seller-control', 'state', 'state2'], title: '当下的多空平衡', ids: ['CBI2', 'MBI', 'MBI2', 'MBI2_BEAR', 'MBI_BEAR', 'CTBA', 'CTBA_12H', 'CTBA_12H_BEAR', 'CTBA_BEAR', 'CDI2', 'DSP_VA', 'DSP_Z', 'SELLER_CONTROL', 'STATE', 'STATE2'], note: '0：模型多空方向分界；状态 S / S2 使用 0–1 刻度。' },
-  { key: 'history', featureIds: ['bss', 'bss-mz-v1', 'bss-vd-v1', 'bss-a-v1', 'dss'], title: '与过去24 小时相比', ids: ['BSS', 'BSS_MZ', 'BSS_VD', 'BSS_A', 'DSS'], note: '0：相对历史与主动性的综合中性点。', detail: '动量与相对量分量以过去 24 小时为基线标准化，并叠加主动买卖分量；0 不等于各分量都与过去完全相同。' },
+  { key: 'history', featureIds: ['bss', 'bss-100-v1', 'bss-mz-v1', 'bss-vd-v1', 'bss-a-v1', 'dss'], title: '与过去24 小时相比', ids: ['BSS', 'BSS100', 'BSS_MZ', 'BSS_VD', 'BSS_A', 'DSS'], note: '0：相对历史与主动性的综合中性点。', detail: '动量与相对量分量以过去 24 小时为基线标准化，并叠加主动买卖分量；0 不等于各分量都与过去完全相同。' },
   {key:'trend-strength', featureIds:['adx-v1','adx-signed-return-v1','directional-adx-v1','directional-adx-six-24h-v1'], ids:['ADX', 'ADX_SIGNED_RETURN', 'DIRECTIONAL_ADX','ADX_SIX'], title:'趋势强度', note:'ADX 衡量趋势强度。带方向的 ADX 和 ADX-自制以零区分正负方向。'},
   {key:'price-action',featureIds:[],ids:[CLEAN_ACCELERATION_1116_ID],title:'上涨形态',note:'请切换到 5 分钟周期查看。'},
   {key:'darvas-box-hourly',featureIds:['darvas_1h_lower','darvas_1h_distance_bps','darvas_1h_width_bps','darvas_1h_age_minutes'],ids:['DBL5_1H','DBL5_1H_DISTANCE','DBL5_1H_WIDTH','DBL5_1H_AGE'],title:'达瓦斯箱体 · 1h',note:'按已收盘的 1 小时 K 线计算，可在 1 小时图上查看。'},

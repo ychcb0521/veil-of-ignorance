@@ -44,7 +44,7 @@ function MiningTime({ ms }: { ms: number }) {
   </time>;
 }
 
-const RULE_NAMES: Record<string, string> = { cbi2: 'CBI-2', state: 'S', cba: 'CBA', 'drift-speed': 'DSP·a', 'drift-speed-z': 'az', bss: 'BSS' };
+const RULE_NAMES: Record<string, string> = { cbi2: 'CBI-2', state: 'S', cba: 'CBA', 'drift-speed': 'DSP·a', 'drift-speed-z': 'az', bss: 'BSS', 'bss-100-v1': 'BSS×100' };
 const ruleText = (r: FishMiningRule) => `${RULE_NAMES[r.featureId] ?? r.featureId}${r.statistic === '结果' ? '' : ` ${r.statistic.replace(/^avg_.*_2$/, 'avg₂').replace(/^avg_[^_]+$/, 'avg')}`} ${captureLimitText(r.direction??'>',r.threshold)}`;
 type MiningEditorProps = { mining: FishMiningApi; close: () => void; restart?: boolean };
 

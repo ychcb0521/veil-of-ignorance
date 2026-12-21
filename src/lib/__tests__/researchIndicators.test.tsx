@@ -45,13 +45,16 @@ const accountFormula = (formula: string, x: string) => `${formula}\navg_${x} = a
 
 beforeEach(() => { localStorage.clear(); mock.request.mockClear(); mock.version = 0; });
 registerCustomIndicators();
-it.each(['BSS_MZ','BSS_VD','BSS_A'])('%s uses the selected lookback for both chart averages', id => {
+it.each(['BSS100','BSS_MZ','BSS_VD','BSS_A'])('%s uses the selected lookback for both chart averages', id => {
   const bars = klines();
   const renderLine = (level: number, hours: number) => {
     const name = researchKcName(id, level);
     const params = indicatorCalcParams(name, {type:id, period:3, avgHours:hours});
     return mock.registered.get(name).calc(bars, {calcParams:params}).map((row:{value?:number}) => row.value);
   };
+  if (id === 'BSS100') {
+    for (const level of [0,1,2]) expect(mock.registered.get(researchKcName(id,level))).toMatchObject({ minValue:-100, maxValue:100 });
+  }
   const raw = renderLine(0, 24);
   for (const hours of [12, 24, 48]) {
     expect(renderLine(0, hours)).toEqual(raw);
@@ -228,7 +231,7 @@ describe('Deep dig 公式、原值图层与均值副图', () => {
     // Check by ID: the catalog can be sorted independently from the saved bindings.
     const group=(ids:string[],period:number)=>Object.fromEntries(ids.map(id=>[id,period]));
     const expected={
-      ...group(['BSS_MZ','BSS_VD','BSS_A'],1),
+      ...group(['BSS100','BSS_MZ','BSS_VD','BSS_A'],1),
       ...group([...dblIds,...hourlyDblIds,'DBL5_GUARD_PLUS'],3),
       ...group(sbsIds,6),
       ADX_SIX:14, PRS6H:3.5, ATI6H:3.5,

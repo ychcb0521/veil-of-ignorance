@@ -35,8 +35,11 @@ describe('【用户要求】K 线图指标菜单：BSS 买卖强度综合分（�
     const onChange = vi.fn();
     render(<IndicatorMenu open indicators={[]} onIndicatorsChange={onChange} onClose={() => {}} />);
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'BSS' } });
-    expect(screen.getByText(/BSS 买卖强度综合分（−1 ~ 1）/)).toHaveAttribute('title', expect.stringContaining('BSS = 0.45·M标准化 + 0.25·Vd + 0.30·A'));
-    fireEvent.click(screen.getByText('买卖强度综合分 BSS'));
+    fireEvent.click(screen.getByLabelText('BSS 说明'));
+    expect(screen.getByText(/进场前最后一根 K 线上的买卖强度/)).toHaveAttribute('title', expect.stringContaining('BSS = 0.45·M标准化 + 0.25·Vd + 0.30·A'));
+    fireEvent.click(screen.getByText('BSS×100'));
+    expect(onChange).toHaveBeenCalledWith([expect.objectContaining({ type: 'BSS100', period: 1, enabled: true })]);
+    fireEvent.click(screen.getByText('BSS'));
     expect(onChange).toHaveBeenCalledWith([expect.objectContaining({ type: 'BSS', period: 1, enabled: true })]);
   });
 });

@@ -14,7 +14,7 @@ import {ati6hMarketVersion,requestAti6hTickSize} from '@/lib/ati6hMarketData';
 import {ati6hDependencyOf} from '@/lib/deepDig/features';
 import { SELLER_RETENTION_SPECS, retentionComponents } from '@/lib/sellerRetention';
 import { accountFeatureDefs, chartFeaturePeriod, featureCoreName, namedChartFormula, hasSavedFeatureDefinition } from '@/lib/featureSource';
-import { featureTemplateId, featureUsesMbi, featureUsesMbi2, featureUsesMbiFamily, BUILTIN_FEATURES, ADX_SIX_DEF, BSS_COMPONENT_FEATURES, IMPULSE_1115_CLASSIFICATION_DEF, type DeepDigFeatureDef } from '@/lib/deepDig/features';
+import { featureTemplateId, featureUsesMbi, featureUsesMbi2, featureUsesMbiFamily, BUILTIN_FEATURES, ADX_SIX_DEF, BSS100_DEF, BSS_COMPONENT_FEATURES, IMPULSE_1115_CLASSIFICATION_DEF, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { CTBA_DEFAULTS, CTBA_ABSOLUTE_BOUND } from '@/lib/ctba';
 /** Deep dig chart features: raw value and the two named averages share one formula. */
 import { BACKGROUND_INDICATORS, backgroundChartSeries, isBackgroundIndicator } from './fish/backgroundIndicators';
@@ -67,6 +67,8 @@ export const RESEARCH_INDICATORS = [
   { id: 'ADX_SIX', featureId: ADX_SIX_DEF.id, core: ADX_SIX_DEF.chartCore,
     short: ADX_SIX_DEF.short, name: ADX_SIX_DEF.name, rawOnly: true,
     period: 14, parameter: '方向周期', neutral: 0, min: -100, max: 100, seller: false },
+  { id: 'BSS100', featureId: BSS100_DEF.id, core: BSS100_DEF.chartCore, short: BSS100_DEF.short, name: BSS100_DEF.name,
+    period: 1, parameter: '近期窗口', neutral: 0, avgNeutral: 0, min: -100, max: 100, avgRange: [-100, 100] as const, seller: false },
   ...BSS_COMPONENT_FEATURES.map(def => ({
     id: def.chartCore.toUpperCase(), featureId: def.id, core: def.chartCore, short: def.short, name: def.name,
     period: 1, parameter: '近期窗口', neutral: 0, avgNeutral: 0, min: -1, max: 1, avgRange: [-1, 1] as const, seller: false,
@@ -114,7 +116,7 @@ export interface ResearchIndicator {
   neutral: number; min: number; max: number; seller: boolean; avgNeutral?: number; avgRange?: readonly [number, number];
   priceOverlay?:boolean; rawOnly?:boolean; marketEvidence?:boolean; templateId?: string; neutralLabel?: string; components?: readonly string[]; parameterUnit?: string;
 }
-const bssComponentCharts = new Set(BSS_COMPONENT_FEATURES.map(def => def.chartCore.toUpperCase()));
+const bssComponentCharts = new Set([BSS100_DEF, ...BSS_COMPONENT_FEATURES].map(def => def.chartCore.toUpperCase()));
 export const supportsAverageWindow = (item: Pick<ResearchIndicator, 'id' | 'templateId' | 'marketEvidence'>) =>
   !!item.marketEvidence || bssComponentCharts.has(item.templateId ?? item.id);
 export const researchAverageHours = (item: Pick<ResearchIndicator, 'featureId' | 'templateId'>) =>

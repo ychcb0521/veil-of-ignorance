@@ -1,8 +1,8 @@
 import {beforeEach,it,expect} from 'vitest';
 import {readFishPreference,saveFishPreference,withFishDefaultThreshold,fishPreferenceKey,FISH_DEFAULTS_VERSION,fishDefaultThresholdVersion} from '@/lib/fish/preferences';
 beforeEach(()=>localStorage.clear());
-it('四个截图门槛默认填入，其他算法仍为空；手动修改、零值和中间量保持原样',()=>{
- for(const [id,value] of Object.entries({cbi2:'0.04',cba:'8',bss:'0.12','drift-speed-z':'15'})){
+it('四个截图门槛及 BSS×100 对应值默认填入，其他算法仍为空；手动修改、零值和中间量保持原样',()=>{
+ for(const [id,value] of Object.entries({cbi2:'0.04',cba:'8',bss:'0.12','bss-100-v1':'12','drift-speed-z':'15'})){
   expect(readFishPreference(id)).toMatchObject({statistic:'结果',threshold:value});
   saveFishPreference(id,{...readFishPreference(id),threshold:'12.34'});expect(readFishPreference(id).threshold).toBe('12.34');
   saveFishPreference(id,{...readFishPreference(id),threshold:'0'});expect(readFishPreference(id).threshold).toBe('0');
