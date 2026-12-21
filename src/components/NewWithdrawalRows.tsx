@@ -1,3 +1,4 @@
+import {HoldingCompassFields} from './HoldingCompassFields';
 import { makeDbl5Sell } from '@/lib/fish/qualityDbl5Sell';
 import {MIRROR_LOSS_REVIEW_KIND,MIRROR_PNL_THRESHOLD_VERSION,MIRROR_REVIEW_SCHEDULE_VERSION} from '@/lib/fish/qualityMirrorLossReview';
 import {MIRROR_DEADLINE_KIND,MIRROR_DEADLINE_DEFAULT_HOURS} from '@/lib/fish/qualityMirrorDeadline';
@@ -137,7 +138,7 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
         <select aria-label={label+' 指标'} className={field+' flex-[1_1_10rem]'} value={d.choice}
           onChange={e=>{
             const next=e.target.value;
-            change(i,row=>stage({choice:next,enabled:row.enabled,direction:row.direction,threshold:row.threshold,
+            change(i,row=>stage({choice:next,enabled:row.enabled,direction:row.direction,threshold:row.threshold.startsWith('[')?'':row.threshold,
               mirrorStage:row.mirrorStage,...defaults(next)}));
           }}>
           {d.choice.includes(':')&&!choice&&<option disabled value={d.choice}>已保存指标 · {d.saved?.label??d.choice}</option>}
@@ -162,7 +163,8 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
           </optgroup>
           {indicatorOptions}
         </select>
-        {!addition&&!box&&!deadline&&<div className="flex items-center gap-1.5">
+        {indicator&&<HoldingCompassFields row={d} label={label} patch={p=>patch(i,p)}/>}
+        {!indicator&&!addition&&!box&&!deadline&&<div className="flex items-center gap-1.5">
           <select aria-label={label+' 方向'} className={field+' w-14'} value={d.direction} disabled={risk||payoff}
             onChange={e=>patch(i,{direction:e.target.value as QualityOperator})}>
             {(risk||payoff?['>=']:['>=','>','<=','<']).map(v=><option key={v} value={v}>{v==='>='?'≥':v==='<='?'≤':v}</option>)}

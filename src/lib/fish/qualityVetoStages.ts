@@ -1,3 +1,4 @@
+import {holdingThresholdText} from './holdingCompass';
 import {holdingVetoIdentity,holdingVetoName,validateHoldingVeto,type QualityHoldingVeto,type QualityHoldingPath} from './qualityVeto';
 import {isBoxBreak,isBoxSecondBreak,isBoxSecondBreakExitOnly} from './qualityBoxStop';
 import type {QualityGroup,QualityResult} from './quality';
@@ -74,4 +75,4 @@ export function beginVetoStagePath(g:QualityGroup,r:QualityResult):QualityHoldin
  return {entry,peak,minimum:price,dynamic:0};
 }
 
-export const qualityVetoStagesLabel=(g:Pick<QualityGroup,'vetoStages'>)=>orderedVetoStages(g).map(s=>`第 ${s.afterAdditions} 次加仓后：${s.conditions.map(v=>`${holdingVetoName(v)} ${v.direction} ${v.threshold}${['indicator','box-stop'].includes(v.kind)?'':'%'}${v.enabled?'':'（停用）'}`).join(' 或 ')}`).join('；');
+export const qualityVetoStagesLabel=(g:Pick<QualityGroup,'vetoStages'>)=>orderedVetoStages(g).map(s=>`第 ${s.afterAdditions} 次加仓后：${s.conditions.map(v=>`${holdingVetoName(v)} ${holdingThresholdText(v)}${['indicator','box-stop'].includes(v.kind)?'':'%'}${v.enabled?'':'（停用）'}`).join(' 或 ')}`).join('；');

@@ -1,3 +1,4 @@
+import {holdingThresholdText} from './holdingCompass';
 import {sellThresholdText} from '@/lib/fish/qualityDownCross';
 import {effectiveQualitySellPlan} from './qualitySellStages';
 import {holdingVetoLabel} from './qualityVeto';
@@ -87,7 +88,7 @@ export function buildMonitorSheets(records: readonly QualityMonitorRecord[], set
         ...(s.plan.sellStages??[]).map(stage=>({type:'次数切换卖出',label:`第 ${stage.afterAdditions} 次加仓后 · ${stage.label} ${sellThresholdText(stage.rule)}`,snapshot:stage.snapshot})),
         ...(s.plan.vetoStages??[]).flatMap(stage=>stage.conditions.filter(v=>v.snapshot).map(v=>({type:'次数切换一票条件',label:`第 ${stage.afterAdditions} 次加仓后 · ${holdingVetoLabel(v)}`,snapshot:v.snapshot!}))),
         ...(s.plan.buyFilters ?? []).map(f => ({ type: '买前过滤', label: `${f.label} ${f.direction} ${f.threshold}`, snapshot: f.snapshot })),
-        ...activeHoldingVetoes(s.plan.holdingVetoes).filter(v => v.snapshot).map(v => ({ type: '持仓否决', label: `${v.label} ${v.direction} ${v.threshold}`, snapshot: v.snapshot! })),
+        ...activeHoldingVetoes(s.plan.holdingVetoes).filter(v => v.snapshot).map(v => ({ type: '持仓否决', label: `${v.label} ${holdingThresholdText(v)}`, snapshot: v.snapshot! })),
         ...(s.plan.addition?.enabled && (s.plan.addition.source==='custom'||s.plan.addition.rounds?.some(r=>r.source==='custom')) ? (s.plan.addition.rounds??[s.plan.addition]).flatMap((round,i)=>round.source==='custom'?qualityAdditionConditions(round).map(f=>({type:'加仓',label:`第 ${i+1} 次 · ${f.label}`,snapshot:f.snapshot})):[]) : []),
         ...s.detectors.map(g => ({ type: '探测', label: monitorDetectorLabel(g), snapshot: g.snapshot }))];
       return snapshots.map(g => [s.id, qualityVersionedRuleLabel(s.plan), monitorBuying(s), monitorVetoes(s), monitorDetectors(s), s.observeHours, s.notional, s.leverage, g.type, g.label, formula(g.snapshot), JSON.stringify(g.snapshot)]);

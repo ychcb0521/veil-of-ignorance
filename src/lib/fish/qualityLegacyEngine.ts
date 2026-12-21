@@ -47,6 +47,8 @@ export function legacyParamsFingerprint(plan: QualityGroup): string {
   return '参数 #' + shortFishHash(stable(params));
 }
 function rejectUnsupportedSeller(plan:QualityGroup){
+  if([...(plan.holdingVetoes??[]),...(plan.vetoStages??[]).flatMap(s=>s.conditions)].some(v=>v.compass!==undefined))
+    throw Error('旧引擎不支持持仓指南针，请保留原模板并用当前引擎新建方案');
   if([plan.rule,plan.combo?.after.rule,...(plan.sellStages??[]).map(s=>s.rule)].some(r=>r?.downCross||r?.version==='sell-down-cross-v1'))
     throw Error('旧引擎不支持卖出下穿，请保留原模板并用当前引擎新建方案');
 }

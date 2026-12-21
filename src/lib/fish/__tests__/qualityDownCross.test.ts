@@ -67,3 +67,54 @@ it('rejects crossing in legacy engine, holds qualifying evidence only for confir
   expect(read(6,110)).toBeUndefined();expect(read(8,104)).toBeUndefined();
  }
 });
+
+import {HOLDING_COMPASS_VERSION as compassVersion,type HoldingCompass} from '../holdingCompass';
+import {CROSSING_VERSION,ORIGIN_AGE_VERSION} from '../crossing';
+function cooking(compass:HoldingCompass,direction:'<'|'>'='<',n=1):QualityGroup{
+ const g=plan();
+ return {...g,rule:undefined,holdingVetoes:[{kind:'indicator',id:'v1',label:'avg_2',enabled:true,metric:'raw',snapshot:g.snapshot,
+  direction,threshold:105,compass,...(n>1?{triggerCount:{version:'independent-trigger-v1',n}}:{})}]};
+}
+const point={version:compassVersion,mode:'point'} as const;
+const interval={version:compassVersion,mode:'cross',crossing:{version:CROSSING_VERSION,start:110,hours:3/60}} as const;
+const origin={version:compassVersion,mode:'origin',originCrossing:{version:ORIGIN_AGE_VERSION,ageEnabled:true,ageHours:2/60,
+  requireTarget:true,start:110,minHours:1/60,maxHours:3/60,priorHours:1/60,priorExtreme:111,allowPullback:true,retain:true}} as const;
+it.each([
+ ['already low',cooking(point),[100,101,103,102],null],
+ ['first down',cooking(point),[102,105,105,104,101],4],
+ ['first up',cooking(point,'>'),[102,105,106,107],3],
+ ['two down',cooking(point,'<',2),[106,104,102,105,103,102],5],
+ ['touch',cooking(interval),[110,105,111,107,109,105,103],6],
+ ['expired',cooking(interval),[111,110,108,107,105,104],null],
+ ['origin',cooking(origin),[111,110,109,105,104],4],
+ ['too early',cooking(origin),[111,105,104,103],null],
+ ['range',cooking({version:compassVersion,mode:'range',range:{min:104,max:105}},'<',2),[105,104,107,105,104],4],
+] as [string,QualityGroup,number[],number|null][])('holding compass %s',async(_,g,seq,expected)=>{
+ const check=(result:QualityResult)=>{
+   expect(result.status,result.reason).toBe(expected==null?'open':'closed');
+   if(expected!=null){
+     expect(result.endTime).toBe(T+expected*M);
+     expect(result.exitSnapshot?.cause?.compass).toEqual(g.holdingVetoes![0].compass);
+   }
+ };
+ check(await run(g,seq));
+ for(let split=1;split<seq.length;split++){
+   const prior=await run(g,seq,split);
+   expect(prior.status).toBe('open');
+   check(await run(g,seq,seq.length,JSON.parse(JSON.stringify(prior))));
+ }
+});
+it('separates main, simultaneous vetoes and frozen plan versions',async()=>{
+ const g=cooking(interval);
+ g.rule=plan(119).rule;
+ g.holdingVetoes!.push({...cooking(point,'<',2).holdingVetoes![0],id:'v2'});
+ const saved=freezeQualityPlan(g);
+ const copy=structuredClone(saved);
+ delete copy.holdingVetoes![0].compass;
+ expect(planVersionChanges(saved)).toEqual([]);
+ expect(planVersionChanges(copy).length).toBeGreaterThan(0);
+ expect(qualityResultKey(sample,g,0)).not.toBe(qualityResultKey(sample,copy,0));
+ const result=await run(g,[106,102,107,104,102]);
+ expect(result.exitSnapshot?.cause?.id).toBe('v2');
+ expect(result.reason).toContain('单点下穿');
+});

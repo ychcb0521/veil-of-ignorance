@@ -1,3 +1,4 @@
+import {compassDraft,compassIdentity,parseCompass,type HoldingCompass,type HoldingCompassDraft} from './holdingCompass';
 import { triggerFields } from './triggerCount';
 import { backgroundChoices, backgroundSnapshot, defaultBackgroundConfig } from './backgroundRegistry';
 import {MIRROR_HARD_STOP_STAGES_VERSION,type MirrorHardStopStage} from './qualityMirrorHardStopStages';
@@ -134,18 +135,18 @@ export function makeQualityHoldingVeto(choiceKey:string,direction:QualityOperato
   validateHoldingVeto(v);return v;
 }
 
-export type HoldingVetoDraft={count?:string;reviewSchedule?:{version:typeof MIRROR_REVIEW_SCHEDULE_VERSION;intervalHours:string;endHours:12};lossThreshold?:{version:MirrorLossThreshold['version'];unit:MirrorLossThreshold['unit'];value:string};choice:string;direction:QualityOperator;threshold:string;enabled:boolean;activation?:typeof POST_MIRROR_PROTECTION_VERSION;mirrorStage?:MirrorHardStopStage;geometricMultiple?:string;boxStop?:BoxStopRule;time?:AdditionMetricTime;saved?:QualityHoldingVeto};
+export type HoldingVetoDraft=HoldingCompassDraft & {count?:string;reviewSchedule?:{version:typeof MIRROR_REVIEW_SCHEDULE_VERSION;intervalHours:string;endHours:12};lossThreshold?:{version:MirrorLossThreshold['version'];unit:MirrorLossThreshold['unit'];value:string};choice:string;direction:QualityOperator;threshold:string;enabled:boolean;activation?:typeof POST_MIRROR_PROTECTION_VERSION;mirrorStage?:MirrorHardStopStage;geometricMultiple?:string;boxStop?:BoxStopRule;time?:AdditionMetricTime;saved?:QualityHoldingVeto};
 /** 【用户要求】2026-11-03 每套卖出算法的硬性终止框都默认带一条「盈亏比止盈」（不勾选、预填 5000R），用不用由用户选。 */
 export const PAYOFF_STOP_DEFAULT_R='5000';
 const withPayoffRow=(rows:HoldingVetoDraft[]):HoldingVetoDraft[]=>rows.some(r=>r.choice===PAYOFF_STOP_KIND)?rows:[...rows,{choice:PAYOFF_STOP_KIND,direction:'>=',threshold:PAYOFF_STOP_DEFAULT_R,enabled:false}];
-export const holdingVetoDraft=(saved:QualityHoldingVeto[]=[]):HoldingVetoDraft[]=>(saved.length?saved.map(v=>({...(v.triggerCount?{count:String(v.triggerCount.n)}:{}),choice:isLimitedStaticDrawdownVeto(v)?LIMITED_STATIC_DRAWDOWN_CHOICE:v.kind===BOX_STOP_KIND&&v.boxStop?boxStopChoice(v.boxStop):v.kind==='indicator'?`${v.snapshot?.featureId}:${v.metric}`:v.kind,direction:v.direction,threshold:String(v.threshold),enabled:v.enabled,...(v.mirrorStage?{mirrorStage:structuredClone(v.mirrorStage)}:{}),...(v.activation?{activation:v.activation}:{}),...(v.snapshot&&v.kind==='indicator'?{saved:v,time:additionMetricTime(v.snapshot)}:{}),...((v.kind===MIRROR_DEADLINE_KIND||v.kind===MIRROR_LOSS_REVIEW_KIND)?{saved:structuredClone(v)}:{}),...(v.mirrorLossThreshold?{lossThreshold:{...v.mirrorLossThreshold,value:String(v.mirrorLossThreshold.value)}}:{}),...(v.mirrorReviewSchedule?{reviewSchedule:{...v.mirrorReviewSchedule,version:MIRROR_REVIEW_SCHEDULE_VERSION,intervalHours:String(v.mirrorReviewSchedule.intervalHours??'')}}:{}),...(v.boxStop?{boxStop:structuredClone(v.boxStop)}:{}),...(v.kind===ADDITION_PROFIT_KIND?{geometricMultiple:String(v.geometricMultiple??100)}:{})})):
+export const holdingVetoDraft=(saved:QualityHoldingVeto[]=[]):HoldingVetoDraft[]=>(saved.length?saved.map(v=>({...(v.triggerCount?{count:String(v.triggerCount.n)}:{}),choice:isLimitedStaticDrawdownVeto(v)?LIMITED_STATIC_DRAWDOWN_CHOICE:v.kind===BOX_STOP_KIND&&v.boxStop?boxStopChoice(v.boxStop):v.kind==='indicator'?`${v.snapshot?.featureId}:${v.metric}`:v.kind,direction:v.direction,...compassDraft(v),enabled:v.enabled,...(v.mirrorStage?{mirrorStage:structuredClone(v.mirrorStage)}:{}),...(v.activation?{activation:v.activation}:{}),...(v.snapshot&&v.kind==='indicator'?{saved:v,time:additionMetricTime(v.snapshot)}:{}),...((v.kind===MIRROR_DEADLINE_KIND||v.kind===MIRROR_LOSS_REVIEW_KIND)?{saved:structuredClone(v)}:{}),...(v.mirrorLossThreshold?{lossThreshold:{...v.mirrorLossThreshold,value:String(v.mirrorLossThreshold.value)}}:{}),...(v.mirrorReviewSchedule?{reviewSchedule:{...v.mirrorReviewSchedule,version:MIRROR_REVIEW_SCHEDULE_VERSION,intervalHours:String(v.mirrorReviewSchedule.intervalHours??'')}}:{}),...(v.boxStop?{boxStop:structuredClone(v.boxStop)}:{}),...(v.kind===ADDITION_PROFIT_KIND?{geometricMultiple:String(v.geometricMultiple??100)}:{})})):
   [{choice:'static-drawdown',direction:'>=',threshold:'',enabled:false},{choice:'dynamic-drawdown',direction:'>=',threshold:'',enabled:false}]);
 /** 方案的硬性终止框（不含各次加仓后的否决）：默认多一条不勾选的盈亏比止盈。 */
 export const planHoldingVetoDraft=(saved:QualityHoldingVeto[]=[]):HoldingVetoDraft[]=>withPayoffRow(holdingVetoDraft(saved));
 // 保存时按 id 去重，改阈值、周期与改次数必须保留相同的计数维度。
-function editedIndicatorVetoId(d:HoldingVetoDraft, threshold:number, snapshot:QualityHoldingVeto['snapshot'], count:QualityHoldingVeto['triggerCount']) {
+function editedIndicatorVetoId(d:HoldingVetoDraft, threshold:number, snapshot:QualityHoldingVeto['snapshot'], count:QualityHoldingVeto['triggerCount'], compass?:HoldingCompass) {
   return 'veto-'+shortFishHash(JSON.stringify([
-    d.choice,d.direction,threshold,snapshot?.definitionKey,snapshot?.interval,...(count?[count]:[]),
+    d.choice,d.direction,threshold,snapshot?.definitionKey,snapshot?.interval,...(count?[count]:[]),...compassIdentity(compass),
   ]));
 }
 
@@ -154,9 +155,18 @@ export function parseHoldingVetoDraft(draft:HoldingVetoDraft[], definitions?:rea
   const gated=(v:QualityHoldingVeto,d:HoldingVetoDraft):QualityHoldingVeto=>{const {activation:_,mirrorStage:__,...base}=v;if((d.activation||d.mirrorStage)&&base.boxStop)base.id='veto-box-'+shortFishHash(JSON.stringify(holdingBoxStopIdentity({...base,...(d.activation?{activation:d.activation}:{}),...(d.mirrorStage?{mirrorStage:d.mirrorStage}:{})})));const stageSuffix=new RegExp('-'+MIRROR_HARD_STOP_STAGES_VERSION+'-(before|after)$');base.id=base.id.replace(stageSuffix,'');const suffix='-'+POST_MIRROR_PROTECTION_VERSION;if(base.id.endsWith(suffix))base.id=base.id.slice(0,-suffix.length);const rule=d.activation?{...base,activation:d.activation,id:base.id+'-'+d.activation}:base;const staged=d.mirrorStage?{...rule,mirrorStage:structuredClone(d.mirrorStage),id:rule.id+'-'+d.mirrorStage.version+'-'+d.mirrorStage.stage}:rule;validateHoldingVeto(staged);return staged;};
   const boxes=draft.filter(d=>boxChoice(d.choice)).map(d=>{validateBoxStop(d.boxStop);if(d.choice!==boxStopChoice(d.boxStop))throw Error('支撑断裂与触价条件的执行版本不符');return gated({id:'veto-box-'+shortFishHash(JSON.stringify(boxStopIdentity(d.boxStop))),label:boxStopLabel(d.boxStop),kind:BOX_STOP_KIND,direction:'<=' as const,threshold:0,enabled:d.enabled,boxStop:freezeBoxStop(structuredClone(d.boxStop))},d);});
   draft=draft.filter(d=>!boxChoice(d.choice));
-  if(draft.some(d=>(d.enabled||d.threshold.trim())&&(!d.threshold.trim()||!Number.isFinite(Number(d.threshold)))))throw new Error('请为启用的否决条件填写有限数字阈值');
+  const prepared=draft.map(d=>{
+    const compass=parseCompass(d);
+    if(compass&&!d.choice.includes(':'))throw Error('仅指标条件支持持仓指南针');
+    if(compass?.mode==='range'){
+      const value=d.direction==='>'?compass.range.min:compass.range.max;
+      return {d:{...d,threshold:String(value)},compass};
+    }
+    return {d,compass};
+  });
+  if(prepared.some(({d})=>(d.enabled||d.threshold.trim())&&(!d.threshold.trim()||!Number.isFinite(Number(d.threshold)))))throw new Error('请为启用的否决条件填写有限数字阈值');
   // 没勾选、还是默认 5000R 的那条盈亏比止盈只是预留位，不存进方案（下次打开会自动补上）
-  const rules = draft.filter(d => (d.enabled || d.threshold.trim()) && !(d.choice === PAYOFF_STOP_KIND && !d.enabled && d.threshold.trim() === PAYOFF_STOP_DEFAULT_R)).map(d => {
+  const rules = prepared.filter(({d}) => (d.enabled || d.threshold.trim()) && !(d.choice === PAYOFF_STOP_KIND && !d.enabled && d.threshold.trim() === PAYOFF_STOP_DEFAULT_R)).map(({d,compass}) => {
     const build=():QualityHoldingVeto=>{const threshold = Number(d.threshold);
     if(d.lossThreshold&&(!d.lossThreshold.value.trim()||!Number.isFinite(Number(d.lossThreshold.value))||(d.lossThreshold.version===MIRROR_LOSS_THRESHOLD_VERSION&&Number(d.lossThreshold.value)<0)))throw Error('盈亏门槛须为有限数字，旧版亏损门槛须大于或等于 0');
     if(d.lossThreshold&&d.choice!==MIRROR_LOSS_REVIEW_KIND)throw Error('亏损门槛只适用于未镜像定时检查，不能套用到其他条件');
@@ -184,10 +194,11 @@ export function parseHoldingVetoDraft(draft:HoldingVetoDraft[], definitions?:rea
     };
     const veto=build();
     if(veto.kind!=='indicator') return gated(veto,d);
-    const {triggerCount:old,...plain}=veto;
+    const {triggerCount:old,compass:previous,...plain}=veto;
     const counted=triggerFields(d.count);
-    if(old?.n===counted.triggerCount?.n)return gated(veto,d);
-    return gated({...plain,...counted,id:editedIndicatorVetoId(d,veto.threshold,veto.snapshot,counted.triggerCount)},d);
+    if(old?.n===counted.triggerCount?.n && !previous && !compass)return gated(veto,d);
+    if(veto.id===d.saved?.id && old?.n===counted.triggerCount?.n && JSON.stringify(compassIdentity(previous))===JSON.stringify(compassIdentity(compass)))return gated(veto,d);
+    return gated({...plain,...counted,...(compass?{compass}:{}),id:editedIndicatorVetoId(d,veto.threshold,veto.snapshot,counted.triggerCount,compass)},d);
   });
   return [...boxes, ...new Map(rules.map(v => [v.id, v])).values()];
 }

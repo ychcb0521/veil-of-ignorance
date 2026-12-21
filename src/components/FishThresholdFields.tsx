@@ -1,7 +1,9 @@
 import { CROSSING_VERSION, ORIGIN_AGE_VERSION, ORIGIN_STRICT_VERSION, type Crossing, type OriginCrossing } from '@/lib/fish/crossing';
 import { encodeFishRange, fishRangeFields, type CaptureDirection } from '@/lib/fish/thresholdRange';
 
+type HoldingOperator = CaptureDirection | '>=' | '<=';
 interface Props {
+  holding?: { operator:HoldingOperator; point:boolean; change:(operator:HoldingOperator,value:string,point:boolean)=>void };
   direction: CaptureDirection;
   value: string;
   label: (field: string) => string;
@@ -15,11 +17,12 @@ interface Props {
   onChange: (direction: CaptureDirection, value: string) => void;
 }
 
-export function FishThresholdFields({ direction, value, label, scalarLabel = '阈值', unit, onChange, crossing, onCrossing, originCrossing: origin, onOrigin, showOriginShortcut }: Props) {
+export function FishThresholdFields({ holding, direction, value, label, scalarLabel = '阈值', unit, onChange, crossing, onCrossing, originCrossing: origin, onOrigin, showOriginShortcut }: Props) {
   const range = fishRangeFields(value);
   const [min, max] = range ?? (direction === '>' ? [value, ''] : ['', value]);
   const changeRange = (lo: string, hi: string) => onChange(lo && !hi ? '>' : hi && !lo ? '<' : direction, encodeFishRange(lo, hi));
   const field = 'h-7 min-w-0 rounded bg-muted/60 px-1.5 text-[11px] focus-visible:outline-ring';
+  const selected = origin ? 'origin' : crossing ? 'cross' : holding?.point ? 'point' : undefined;
   const up = direction === '>';
   const enableOrigin=(dir:CaptureDirection, shortcut=false)=>{
     const rising=dir==='>';
@@ -50,7 +53,7 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
     </label>;
   };
   return <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1">
-    <select className={field} style={origin||crossing?{minWidth:'8rem'}:undefined} aria-label={label('方向')} value={origin ? up?'origin-up':'origin-down' : crossing ? direction==='>'?'cross-up':'cross-down' : range ? 'range' : direction} onChange={e => {
+    <select className={field} style={holding?.point?{width:'5.75rem'}:selected||range?{minWidth:'8rem'}:holding?{width:'3.5rem'}:undefined} aria-label={label('方向')} value={selected ? selected+(up?'-up':'-down') : range ? 'range' : holding?.operator??direction} onChange={e => {
       const mode = e.target.value;
       if (mode==='origin-up'||mode==='origin-down') {
         enableOrigin(mode==='origin-up'?'>':'<');
@@ -59,9 +62,14 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
         const end=range ? (dir==='>'?max:min) : value;
         onCrossing?.(dir,end,crossing??{version:CROSSING_VERSION,start:origin?.start??(range?(dir==='>'?min:max)||'0':'0'),hours:'1'});
       } else if (mode === 'range') changeRange(min, max);
-      else onChange(mode as CaptureDirection, range ? (mode === '>' ? min : max) : value);
+      else if(holding){
+        const point=mode.startsWith('point-');
+        const op=point?(mode==='point-up'?'>':'<'):mode as HoldingOperator;
+        holding.change(op,range?(op.startsWith('>')?min||max:max||min):value,point);
+      } else onChange(mode as CaptureDirection, range ? (mode === '>' ? min : max) : value);
     }}>
-      <option value=">">&gt;</option><option value="<">&lt;</option><option value="range">区间（含边界）</option>
+      {holding&&<option value=">=">≥</option>}<option value=">">&gt;</option>{holding&&<option value="<=">≤</option>}<option value="<">&lt;</option>
+      {holding&&<><option value="point-up">单点上穿</option><option value="point-down">单点下穿</option></>}<option value="range">区间（含边界）</option>
       {onCrossing && <><option value="cross-up">区间穿越 · 上穿</option><option value="cross-down">区间穿越 · 下穿</option></>}
       {onOrigin && <><option value="origin-up">趋势起源 · 上穿</option><option value="origin-down">趋势起源 · 下穿</option></>}
     </select>
@@ -102,8 +110,8 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
           })}
         </span>
         <span className="basis-full text-[11px] leading-relaxed text-muted-foreground">
-          勾选项在核心条件全部补齐时核验。趋势年龄从起点算到补齐，积累时间只算到首次达标。须先{up?'低于':'高于'}起点。{up?'跌回起点以下':'升回起点以上'}重新计算。
-          {origin.retain?'达标后可等待后续算法补齐。':'只在首次达标当根有效。'}留空不限，历史不足以确认起源时不入选。
+          {holding?'消防条件独立触发，首次达标时核验趋势年龄，保持期间不重复计次。':'勾选项在核心条件全部补齐时核验。趋势年龄从起点算到补齐，积累时间只算到首次达标。'}须先{up?'低于':'高于'}起点。{up?'跌回起点以下':'升回起点以上'}重新计算。
+          {origin.retain?holding?'':'达标后可等待后续算法补齐。':'只在首次达标当根有效。'}留空不限，历史不足以确认起源时不入选。
         </span>
       </span>
     </> : crossing && onCrossing ? <>
@@ -121,6 +129,11 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
           {duration && '小时'}
         </label>;
       })}
+    </> : holding && !range ? <>
+      <input aria-label={label(scalarLabel)} placeholder="阈值" type="number" step="any" value={value}
+        className={field+' max-w-full text-right font-mono'} style={{width:'calc('+Math.max(6,value.length)+'ch + 2.25rem)'}}
+        onChange={e=>holding.change(holding.operator,e.target.value,holding.point)}/>
+      {holding.point&&<span className="text-muted-foreground">{up?'前值 ≤，当前 >':'前值 ≥，当前 <'}</span>}
     </> : (['下限', '上限'] as const).map((name, index) => {
       const primary = !range && index === (direction === '>' ? 0 : 1);
       return <label key={name} className="inline-flex max-w-full items-center gap-1 whitespace-nowrap text-muted-foreground">{name}

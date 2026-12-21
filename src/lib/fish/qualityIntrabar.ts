@@ -1,3 +1,5 @@
+import {HoldingCompassTracker} from './holdingCompassTracker';
+import {compassIdentity,type HoldingCompass} from './holdingCompass';
 import {DownCrossTracker,type CrossEvidence,type DownCross} from './qualityDownCross';
 import { TriggerCounts } from './triggerCount';
 import {estimatePaperMirror,activationEstimate,paperActivationTrade} from './paperRecoveryPolicy';
@@ -66,7 +68,7 @@ export interface QualityIntrabarCondition {
   activation?:typeof POST_MIRROR_PROTECTION_VERSION;
   /** Opt-in pre-entry v4: a match excludes admission instead of confirming it. */
   entryVeto?: boolean;
-  plan: FishProgram; scale: number; rule: {downCross?:DownCross;triggerCount?: import('./triggerCount').Counted['triggerCount']; direction:QualityOperator;threshold:number}; cause?:QualityExitCause;
+  plan: FishProgram; scale: number; rule: {compass?:HoldingCompass;downCross?:DownCross;triggerCount?: import('./triggerCount').Counted['triggerCount']; direction:QualityOperator;threshold:number}; cause?:QualityExitCause;
   /** 组合卖出的分段：before 只在涨幅未过分水岭时生效，after 只在之后生效；缺省 = 全程（持仓否决）。 */
   stage?: 'before' | 'after';
   closeOnly?: boolean;
@@ -80,7 +82,7 @@ export async function findQualityIntrabarExit(o: {
   onObservation?: (at: number, observation?: { waitingForTrade: boolean; entryBlocked?: string; entryPending?: string; readings?: QualityTrigger['readings'] }) => void;
   /** Only new entry rounds supply this gate; existing holding/entry rules are unchanged. */
   entryGate?: (at: number, minute?: ResearchBar) => Promise<{ blocked?: string; pending?: string }>;
-  row: TradeSignal; plan: FishProgram; scale: number; countStage?:number; crossings?:DownCrossTracker; counts?:TriggerCounts; rule?: { downCross?:DownCross;triggerCount?: import('./triggerCount').Counted['triggerCount']; direction:QualityOperator;threshold:number };
+  row: TradeSignal; plan: FishProgram; scale: number; countStage?:number; compassTracker?:HoldingCompassTracker; crossings?:DownCrossTracker; counts?:TriggerCounts; rule?: { downCross?:DownCross;triggerCount?: import('./triggerCount').Counted['triggerCount']; direction:QualityOperator;threshold:number };
   boxSell?: QualityHoldingVeto; afterBoxSell?: QualityHoldingVeto;
   staticSell?: StaticDrawdownSellRule; afterStaticSell?: StaticDrawdownSellRule;
   entry: number; since: number; end: number; resumed: boolean; load: FishReconstructionLoader; signal: AbortSignal;
@@ -111,6 +113,7 @@ export async function findQualityIntrabarExit(o: {
   // Check all conditions on the SAME chronological observations. Never search one
   // condition to the end and accidentally overlook an earlier veto from another.
   const inputs:QualityIntrabarCondition[]=[...[...(o.conditions??[])].sort((a,b)=>(a.cause?.id??'').localeCompare(b.cause?.id??'')),...(o.rule?[{plan:o.plan,scale:o.scale,rule:o.rule,stage:o.ruleStage,closeOnly:o.ruleCloseOnly}]:[])];
+  const compassTracker=o.compassTracker??new HoldingCompassTracker();
   const crossings=o.crossings??new DownCrossTracker();
   const counts = o.counts ?? new TriggerCounts();
   const streams=[];
@@ -129,7 +132,9 @@ export async function findQualityIntrabarExit(o: {
     if(!deferred(c)&&from<0) throw new Error('盘中复原的公式预热历史不足');
     const history=!deferred(c)&&from<start?[...await o.load(o.row,from,start,c.plan,signal)]:[];
     if(!deferred(c)&&from<start)validateFishBars(history,start,(start-from)/c.plan.step,c.plan.step);
-    streams.push({...c,crossKey:JSON.stringify([o.countStage,c.stage]),countKey:c.rule.triggerCount ? JSON.stringify([c.cause?.id??'ordinary',c.cause?undefined:o.countStage,c.stage,c.rule.direction,c.rule.threshold,c.rule.triggerCount.n,c.plan.def.id,c.plan.averageName,c.mirrorStage?.stage,c.activation]) : '',start,history,initialized:!deferred(c),cache:createFormulaEvaluationCache(),partial:undefined as ResearchBar|undefined,previous:undefined as QualityTrigger['previous']});
+    const compassKey=c.rule.compass?JSON.stringify([c.cause?.id,c.rule.direction,c.rule.threshold,c.rule.triggerCount?.n,
+      ...compassIdentity(c.rule.compass),c.mirrorStage?.stage,c.activation,c.plan.def.id,c.plan.averageName,c.plan.step]):'';
+    streams.push({...c,compassKey,crossKey:JSON.stringify([o.countStage,c.stage]),countKey:c.rule.triggerCount ? JSON.stringify([c.cause?.id??'ordinary',c.cause?undefined:o.countStage,c.stage,c.rule.direction,c.rule.threshold,c.rule.triggerCount.n,c.plan.def.id,c.plan.averageName,c.mirrorStage?.stage,c.activation]) : '',start,history,initialized:!deferred(c),cache:createFormulaEvaluationCache(),partial:undefined as ResearchBar|undefined,previous:undefined as QualityTrigger['previous']});
   }
   let mirrorMissed=o.mirrorMissed;
   let holding=o.holding, mirrorFill=o.mirrorFill,sellerPeak=o.sellerPeak??holding?.peak??0;
@@ -256,7 +261,9 @@ export async function findQualityIntrabarExit(o: {
       // A confirmed veto closes immediately; later conditions need not also qualify or finish evaluating.
       const cross=s.rule.downCross && at>=checkFrom
         ? crossings.read(s.rule,s.crossKey,at,reading,s.closeOnly?s.plan.step:MINUTE,!!o.confirmOrdinary):undefined;
-      const met=s.rule.downCross?!!cross?.evidence:(!s.rule.triggerCount||at>=checkFrom)&&counts.met(s.rule,s.countKey,at,qualityConditionMet(reading,s.rule.direction,s.rule.threshold));
+      const compass=s.rule.compass && at>=checkFrom
+        ? compassTracker.read({...s.rule,compass:s.rule.compass},s.compassKey,at,reading,s.closeOnly?s.plan.step:MINUTE):undefined;
+      const met=s.rule.compass?!!compass?.met:s.rule.downCross?!!cross?.evidence:(!s.rule.triggerCount||at>=checkFrom)&&counts.met(s.rule,s.countKey,at,qualityConditionMet(reading,s.rule.direction,s.rule.threshold));
       const confirmation=!s.cause&&o.confirmOrdinary&&at>=checkFrom
         ? await o.confirmOrdinary(at,JSON.stringify([s.plan.def,s.rule,s.stage,...(s.rule.downCross?[o.countStage]:[])]),met) : undefined;
       readings.push({id:s.cause?.id??'primary',at,value:reading});
@@ -267,7 +274,7 @@ export async function findQualityIntrabarExit(o: {
       }
       if(at>=checkFrom&&met&&(!confirmation||confirmation.confirmed)) {
         const cause=s.cause?{...s.cause,...(s.activation?{activation:s.activation,activationAt}:{}),...(s.mirrorStage?{mirrorStage:s.mirrorStage,...(postMirrorProtectionAt(mirrorFill)!=null?{mirrorStageBoundary:postMirrorProtectionAt(mirrorFill)}:{})}:{})}:undefined;
-        const trigger:QualityTrigger={at,reading,barOpenTime:s.partial?.openTime??s.history.at(-1)!.openTime,previous:cross?cross.previous:s.previous,...(cross?.evidence?{downCross:cross.evidence}:{}),cause,...(s.stage?{stage:s.stage}:{}),...(confirmation?{advantage:confirmation.evidence}:{})};
+        const trigger:QualityTrigger={at,reading,barOpenTime:s.partial?.openTime??s.history.at(-1)!.openTime,previous:compass?compass.previous:cross?cross.previous:s.previous,...(cross?.evidence?{downCross:cross.evidence}:{}),cause,...(s.stage?{stage:s.stage}:{}),...(confirmation?{advantage:confirmation.evidence}:{})};
         if(!markOnly(cause)) {
           if(o.matchMode!=='all')return trigger;
           matches.push(trigger);

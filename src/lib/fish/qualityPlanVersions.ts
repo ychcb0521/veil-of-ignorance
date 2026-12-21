@@ -1,3 +1,4 @@
+import {HOLDING_COMPASS_VERSION,validateHoldingCompass,compassIdentity} from './holdingCompass';
 import {DOWN_CROSS_VERSION,checkDownCross,sellThresholdText} from './qualityDownCross';
 import { COUNT_VERSION,requiredCount } from './triggerCount';
 import { BOUNDARY_VERSION, hasBoundaryRules, revisedBoundaries } from './qualityBoundaries';
@@ -115,6 +116,14 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
       version:DOWN_CROSS_VERSION+' · 参数 #'+shortFishHash(stableEntryJson([slot,rule,plan.execution,plan.combo?.switchPct])),
       summary:'同阶段先观察起点，严格低于终点才计一次。区间从最近一次达到起点计时，重新达到起点后才能再触发。'});
   }
+  const compassRows=[['initial',plan.holdingVetoes??[]] as const,...(plan.vetoStages??[]).map(s=>[s.afterAdditions,s.conditions] as const)]
+    .flatMap(([slot,rows])=>rows.filter(v=>v.compass!==undefined).map(v=>{
+      validateHoldingCompass(v);
+      return [slot,v.enabled,v.direction,v.threshold,v.snapshot?.definitionKey,v.metric,v.activation,v.mirrorStage,compassIdentity(v.compass)];
+    }));
+  if(compassRows.length)out.push({key:'holding-compass',part:'硬性终止',name:'指标穿越与区间',
+    version:HOLDING_COMPASS_VERSION+' · 参数 #'+shortFishHash(stableEntryJson(compassRows)),
+    summary:'按持仓期间已完成的分钟复原各指标。单点须严格越过，区间穿越从起点外侧到触及终点。趋势起源按首次达标核验。'});
   const counted: [string,number][]=[];
   function collect(value:unknown,path:string) {
     if(!value || typeof value!=='object')return;
