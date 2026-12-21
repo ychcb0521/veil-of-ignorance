@@ -1,7 +1,7 @@
 import { backgroundDefinitionKey, readBackgroundConfig, type BackgroundConfig } from './backgroundRegistry';
 import { usesHourlyCda } from '@/lib/cdaPeriods';
 import { VOLUME_ADX } from '../volumeAdx';
-import { sixBlockOutput, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_DEF, ATR_PRICE_PCT_DEF, compileFeatureFormula, definitionKey, intervalOf, type CompiledFeature, type DeepDigFeatureDef } from '@/lib/deepDig/features';
+import { sixBlockOutput, ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_DEF, ATR_PRICE_PCT_DEF, compileFeatureFormula, definitionKey, intervalOf, type CompiledFeature, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { RESEARCH_INTERVALS } from '@/lib/deepRsa/marketData';
 import type { ResearchInterval } from '@/lib/deepRsa/marketData';
 import { shortFishHash, type FishSnapshot } from './algorithm';
@@ -22,11 +22,13 @@ const adxCall = /^(\s*ADX\s*=\s*adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*\))/
 const directionalAdxAtrCall = /^(\s*DIRECTIONAL_ADX_ATR\s*=\s*signed_adx_atr\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*\))/m;
 const directionalAdxCall = /^(\s*DIRECTIONAL_ADX\s*=\s*signed_adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*,\s*0\s*\))/m;
 const signedAdxCall = /^(\s*ADX_SIGNED_RETURN\s*=\s*signed_adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(\s*,\s*)((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
+const signedAdxAtrReturnCall = /^(\s*ADX_SIGNED_RETURN_ATR\s*=\s*signed_adx_atr_return\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(\s*,\s*)((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
 export function metricBarPeriod(def: DeepDigFeatureDef) {
   const spec = def.id === ADX_DEF.id ? { name:'ADX', key:'adxBars' as const, call:adxCall }
     : VOLUME_ADX.some(s=>s.id===def.id) ? { name:def.short, key:'adxBars' as const, call:directionalAdxAtrCall }
     : def.id === DIRECTIONAL_ADX_ATR_DEF.id ? { name:DIRECTIONAL_ADX_ATR_DEF.short, key:'adxBars' as const, call:directionalAdxAtrCall }
     : def.id === DIRECTIONAL_ADX_DEF.id ? { name:'带方向的 ADX', key:'adxBars' as const, call:directionalAdxCall }
+    : def.id === SIGNED_ADX_ATR_DEF.id ? { name:SIGNED_ADX_ATR_DEF.short, key:'adxBars' as const, call:signedAdxAtrReturnCall }
     : def.id === SIGNED_ADX_DEF.id ? { name:'ADX-自制', key:'adxBars' as const, call:signedAdxCall }
     : def.id === ATR_PRICE_PCT_DEF.id ? { name:'ATR', key:'atrBars' as const, call:atrPriceCall } : undefined;
   const match = spec?.call.exec(def.formula);

@@ -12,6 +12,7 @@
  *   - 算不出来（除以 0、ln 负数、序列开头没有前一根……）记为「空」：空参与运算结果还是空，nz() 可以把空换成 0。
  */
 
+import { signedAdxAtrReturn } from '../signedAdxAtrReturn';
 import { signedAdxAtr } from '@/lib/signedAdxAtr';
 import { signedAdx } from '../signedAdx';
 import { ADX } from 'technicalindicators';
@@ -71,6 +72,7 @@ const ORIGINAL_FUNCTIONS: readonly FunctionSpec[] = [
   { name: 'msum', min: 2, max: 2, usage: 'msum(x, n)', help: '最近 n 根（含当根）的和：空值跳过，一个都没有记空（sum 要求 n 根都有值）' },
   { name: 'beta', min: 3, max: 3, usage: 'beta(y, x, h)', help: '过去 h 小时（含当根）y 对 x 的回归斜率：两个都有值的根才算，少于 2 根记空' },
   { name: 'clip', min: 3, max: 3, usage: 'clip(x, lo, hi)', help: '截断到 lo ~ hi' },
+  { name: 'signed_adx_atr_return', min: 5, max: 5, usage: 'signed_adx_atr_return(H, L, C, n, weight)', help: 'ADX-自制（ATR版）。ATR 方向分加上权重乘以最近 n 根收盘涨跌幅（百分点），不截断。' },
   { name: 'signed_adx_atr', min: 4, max: 4, usage: 'signed_adx_atr(H, L, C, n)', help: '带方向的 ADX（ATR版）。用真实波幅归一化方向扩展量，按 Wilder 平滑 +DI 与 −DI 之差。' },
   { name: 'signed_adx', min: 5, max: 5, usage: 'signed_adx(H, L, C, n, weight)', help: 'ADX-自制。带符号的 Wilder 方向分加上 n 根收盘涨跌幅（百分数）乘以权重。' },
   { name: 'adx', min: 4, max: 4, usage: 'adx(H, L, C, n)', help: 'Wilder 平均趋向指数，周期以 K 线根数计算。' },
@@ -185,7 +187,7 @@ export function programHistoryBars(program: Program, params: Record<string, numb
     else if (n.name === 'prev') extra = arg(1, 1);
     else if (n.name === 'ago') extra = barsForHours(arg(1), barMinutes);
     else if (n.name === 'beta') extra = barsForHours(arg(2), barMinutes) - 1;
-    else if (n.name === 'adx' || n.name === 'signed_adx' || n.name === 'signed_adx_atr') extra = 2 * arg(3) - 1;
+    else if (n.name === 'adx' || n.name === 'signed_adx' || n.name === 'signed_adx_atr' || n.name === 'signed_adx_atr_return') extra = 2 * arg(3) - 1;
     else if (n.name === 'atr') extra = arg(3);
     else if (n.name === 'ctba') extra = Math.max(arg(7), 5*arg(9),arg(10)) + 1;
     else if (n.name === 'mbiz' || n.name === 'mbiz2') extra = 5 * arg(1);
@@ -832,6 +834,13 @@ function call(name: string, args: Value[], line: number, barMinutes: number, res
       const period = scalarArg(args[3], name, '根数', line);
       if (!Number.isSafeInteger(period) || period < 1) throw new FormulaError('带方向的 ADX（ATR版）周期须为正整数', line);
       return isSeries(x) && isSeries(y) && isSeries(z) ? signedAdxAtr(x, y, z, period) : NaN;
+    }
+    case 'signed_adx_atr_return': {
+      const period = scalarArg(args[3], name, '根数', line);
+      const weight = scalarArg(args[4], name, '涨跌幅权重', line);
+      if (!Number.isSafeInteger(period) || period < 1) throw new FormulaError('ADX-自制（ATR版）的周期须为正整数', line);
+      if (!Number.isFinite(weight) || weight < 0) throw new FormulaError('ADX-自制（ATR版）的涨跌幅权重须为非负有限数', line);
+      return isSeries(x) && isSeries(y) && isSeries(z) ? signedAdxAtrReturn(x, y, z, period, weight) : NaN;
     }
     case 'signed_adx': {
       const period = scalarArg(args[3], name, '根数', line);

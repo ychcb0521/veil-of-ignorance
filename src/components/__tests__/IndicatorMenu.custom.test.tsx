@@ -71,7 +71,7 @@ describe('自制区的十个特征值', () => {
       const close = 100 + Math.sin(i / 10);
       return {timestamp: i * step, researchSymbol:'STARUSDT', high:close+1, low:close-1, close,turnover:200+i%91,takerBuyTurnover:97};
     });
-    for (const type of ['DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','ADX_SIGNED_RETURN','ADX']) {
+    for (const type of ['DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR','ADX']) {
       for (const name of [CUSTOM_INDICATOR_MAP[type], ...INDICATOR_COMPANIONS[type].map(c=>c.kcName)]) {
         const chart = registered.get(name);
         const calcParams = chart.calcParams;
@@ -128,6 +128,32 @@ describe('自制区的十个特征值', () => {
         expect(chart.calc(data,{calcParams:params}).at(-1).adx).toBeCloseTo(index?weighted:mean(window),9);
         expect(chart.minValue).toBe(25);expect(chart.maxValue).toBe(25);
       }
+    }
+  });
+  it('retains zero weight after adding ATR return alongside the original and restoring the chart',()=>{
+    const original={type:'ADX_SIGNED_RETURN',period:14,returnWeight:2.5,enabled:true};
+    const change=vi.fn();
+    const menu=(indicators:IndicatorConfig[])=><IndicatorMenu open indicators={indicators} onClose={()=>{}} onIndicatorsChange={change}/>;
+    const view=render(menu([original]));
+    fireEvent.click(within(screen.getByRole('region',{name:'趋势强度'})).getByText('ADX-自制（ATR版）'));
+    const configs=change.mock.lastCall![0];
+    expect(configs).toMatchObject([original,{type:'ADX_SIGNED_RETURN_ATR',period:14,returnWeight:10}]);
+    view.rerender(menu(configs));
+    const weight=screen.getByLabelText('ADX-自制（ATR版） 涨跌幅权重');
+    fireEvent.change(weight,{target:{value:'0'}});
+    fireEvent.blur(weight);
+    const restored=JSON.parse(JSON.stringify(change.mock.lastCall![0]));
+    expect(restored[0]).toEqual(original);
+    expect(restored[1].returnWeight).toBe(0);
+    view.rerender(menu(restored));
+    expect(screen.getByLabelText('ADX-自制（ATR版） 涨跌幅权重')).toHaveValue(0);
+    const bars=mbiBars(500).map(b=>({...b,timestamp:b.openTime}));
+    for(const suffix of ['','_AVG','_AVG2']){
+      const key=restored[1].type+suffix;
+      const params=indicatorCalcParams(key,restored[1]);
+      expect(params[1]).toBe(0);
+      expect(registered.get(key).calc(bars,{calcParams:params})).toEqual(
+        registered.get('DIRECTIONAL_ADX_ATR'+suffix).calc(bars,{calcParams:suffix?[14,24]:[14]}));
     }
   });
   it('edits signed ADX independently and scores the return in percentage points', () => {
@@ -192,22 +218,22 @@ describe('自制区的十个特征值', () => {
       expect(registered.get(kcName).calc(bars,{calcParams:params}).at(-1).value).toBeCloseTo(expected,8);
     });
   });
-  it('averages the signed scores in separate panes using the chart interval and return weight', () => {
-    const signed = { type: 'ADX_SIGNED_RETURN', period: 3, returnWeight: 2.5, enabled: true };
+  it.each([['ADX_SIGNED_RETURN','ADX-自制'],['ADX_SIGNED_RETURN_ATR','ADX-自制（ATR版）']])('averages %s using the chart interval and return weight', (type,title) => {
+    const signed = { type, period: 3, returnWeight: 2.5, enabled: true };
     const change = vi.fn();
     render(<IndicatorMenu open indicators={[signed]} onClose={()=>{}} onIndicatorsChange={change}/>);
-    const hours = screen.getByLabelText('ADX-自制 均线时长 N（小时）');
+    const hours = screen.getByLabelText(title+' 均线时长 N（小时）');
     expect(hours).toHaveValue(24);
     fireEvent.change(hours, {target:{value:'2'}});
     fireEvent.blur(hours);
     const configured = change.mock.lastCall![0][0];
     expect(configured).toEqual({...signed, avgHours:2});
     for (const [label, flag, value] of [['原值','showRaw',false], ['avg_x','showAverage',true], ['avg_x_2','showAverage2',false]] as const) {
-      fireEvent.click(screen.getByLabelText('ADX-自制 显示 ' + label));
+      fireEvent.click(screen.getByLabelText(title+' 显示 ' + label));
       expect(change.mock.lastCall![0][0]).toEqual({...signed, [flag]:value});
     }
     const companions = visibleIndicatorCompanions({...configured, showAverage:true});
-    expect(companions.map(p => p.key)).toEqual(['ADX_SIGNED_RETURN#AVG', 'ADX_SIGNED_RETURN#AVG2']);
+    expect(companions.map(p => p.key)).toEqual([type+'#AVG', type+'#AVG2']);
     const bars = Array.from({length:30}, (_, i) => {
       const close = 100 + 5 * Math.sin(i / 2);
       return { timestamp:i * 15 * 60000, open:close, high:close+1, low:close-1, close };
@@ -334,7 +360,7 @@ describe('自制区的十个特征值', () => {
     expect(within(group).getByText('5m · 定义参数')).toBeInTheDocument();expect(registered.has('SBS5M_CUSTOM')).toBe(true);
   });
   it('按 Deep dig 图示的顺序集中列出十项，均可添加；成交量分类不再混入这些特征值', () => {
-    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD', ...ids]);
+    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'ADX_SIGNED_RETURN_ATR', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD', ...ids]);
     const changed = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={() => {}} onIndicatorsChange={changed} />);
     expect(screen.getByRole('button', { name: '自制区' })).toHaveAttribute('aria-pressed', 'true');

@@ -46,7 +46,7 @@ it('方案 0 打开即显示四个未勾选项，未操作不写回，不挪动�
   const draft=editRazors(old),gates=draft.plans[0].gates,change=vi.fn();
   const {container,rerender}=render(<RazorGateRows gates={gates} locked change={change}/>);
   expect([...container.querySelectorAll('.razor-label')].map(e=>e.textContent)).toEqual([
-    '最大回撤','距 24 小时最高价','24 小时涨幅','24 小时实现波动率','ADX-自制','短窗 CBA','成交额',
+    '最大回撤','距 24 小时最高价','24 小时涨幅','24 小时实现波动率','ADX-自制','ADX-自制（ATR版）','短窗 CBA','成交额',
   ]);
   expect(screen.getByLabelText(/最大回撤.*窗口/)).toHaveValue('3');
   expect(screen.getAllByLabelText(/阈值/).slice(0,4).map(e=>(e as HTMLInputElement).value)).toEqual(['3','5','40','20']);
@@ -105,7 +105,7 @@ it('旧模板中多个最大回撤条件不合并或新增，切换窗口时只�
     {kind:'day-mdd-1m-v1',enabled:false,limit:{mode:'>',lower:11}},
   ]);
 });
-it('ADX-自制快捷行默认关闭且小于25，修改不影响旧方案',()=>{
+it.each([['ADX-自制','adx-signed-return-5m-v1'],['ADX-自制（ATR版）','adx-signed-return-atr-5m-v1']])('%s 快捷行默认关闭且小于25，修改不影响旧方案',(name,kind)=>{
   const old=makeRazors([{id:'a',name:'A',rules:[]}],{});
   let active=editRazors(old);
   function Panel(){
@@ -116,11 +116,11 @@ it('ADX-自制快捷行默认关闭且小于25，修改不影响旧方案',()=>{
   }
   render(<Panel/>);
   expect(parseRazors(active)).toEqual(old);
-  expect(screen.getByLabelText(/ADX-自制.*阈值/)).toHaveValue(25);
-  expect(screen.getByLabelText(/启用ADX-自制/)).not.toBeChecked();
-  fireEvent.click(screen.getByLabelText(/启用ADX-自制/));
-  fireEvent.change(screen.getByLabelText(/ADX-自制.*阈值/),{target:{value:'29.5'}});
+  expect(screen.getByLabelText(new RegExp(name+' .*阈值'))).toHaveValue(25);
+  expect(screen.getByLabelText(new RegExp('启用'+name+' '))).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText(new RegExp('启用'+name+' ')));
+  fireEvent.change(screen.getByLabelText(new RegExp(name+' .*阈值')),{target:{value:'29.5'}});
   const book=parseRazors(active);
-  expect(book.plans[0].gates).toEqual([{kind:'adx-signed-return-5m-v1',enabled:true,limit:{mode:'<',lower:29.5}}]);
+  expect(book.plans[0].gates).toEqual([{kind,enabled:true,limit:{mode:'<',lower:29.5}}]);
   expect(parseRazors(editRazors(JSON.parse(JSON.stringify(book))))).toEqual(book);
 });

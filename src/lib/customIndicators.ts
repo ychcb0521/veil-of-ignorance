@@ -1,4 +1,5 @@
 import { VOLUME_ADX, volumeAdxValues } from './volumeAdx';
+import { signedAdxAtrReturn } from './signedAdxAtrReturn';
 import { signedAdxAtr } from '@/lib/signedAdxAtr';
 import { signedAdx } from '@/lib/signedAdx';
 import { CDA_HOURLY_CHART_ID } from '@/lib/cdaPeriods';
@@ -370,6 +371,10 @@ export const INDICATOR_COMPANIONS: Record<string, { key: string; kcName: string 
     { key: 'ADX_SIGNED_RETURN#AVG', kcName: 'ADX_SIGNED_RETURN_AVG' },
     { key: 'ADX_SIGNED_RETURN#AVG2', kcName: 'ADX_SIGNED_RETURN_AVG2' },
   ],
+  ADX_SIGNED_RETURN_ATR: [
+    { key: 'ADX_SIGNED_RETURN_ATR#AVG', kcName: 'ADX_SIGNED_RETURN_ATR_AVG' },
+    { key: 'ADX_SIGNED_RETURN_ATR#AVG2', kcName: 'ADX_SIGNED_RETURN_ATR_AVG2' },
+  ],
   ADX: [{ key: 'ADX#AVG', kcName: 'ADX_AVG_CUSTOM' }, { key: 'ADX#AVG2', kcName: 'ADX_AVG2_CUSTOM' }],
   BSS: [{ key: 'BSS#AVG', kcName: 'BSS_AVG_CUSTOM' }, { key: 'BSS#AVG2', kcName: 'BSS_AVG2_CUSTOM' }],
   CBA: [{ key: 'CBA#AVG', kcName: 'CBA_AVG_CUSTOM' }, { key: 'CBA#AVG2', kcName: 'CBA_AVG2_CUSTOM' }],
@@ -441,6 +446,9 @@ const adxPanes: Readonly<Record<string, { type: string; visibility: CustomPaneVi
   ADX_SIGNED_RETURN: { type: 'ADX_SIGNED_RETURN', visibility: 'showRaw' },
   ADX_SIGNED_RETURN_AVG: { type: 'ADX_SIGNED_RETURN', visibility: 'showAverage' },
   ADX_SIGNED_RETURN_AVG2: { type: 'ADX_SIGNED_RETURN', visibility: 'showAverage2' },
+  ADX_SIGNED_RETURN_ATR: { type: 'ADX_SIGNED_RETURN_ATR', visibility: 'showRaw' },
+  ADX_SIGNED_RETURN_ATR_AVG: { type: 'ADX_SIGNED_RETURN_ATR', visibility: 'showAverage' },
+  ADX_SIGNED_RETURN_ATR_AVG2: { type: 'ADX_SIGNED_RETURN_ATR', visibility: 'showAverage2' },
 };
 export function customIndicatorPane(name: string) {
   const pane = adxPanes[name];
@@ -471,9 +479,10 @@ const nativeSmoothing: Record<string, number[]> = {
 
 export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
   if (nativeSmoothing[kcName]) return [ind.period, ...nativeSmoothing[kcName]];
-  if (adxPanes[kcName]?.type === 'ADX_SIGNED_RETURN') {
+  const adxType = adxPanes[kcName]?.type;
+  if (adxType === 'ADX_SIGNED_RETURN' || adxType === 'ADX_SIGNED_RETURN_ATR') {
     const params = [ind.period, ind.returnWeight ?? 10];
-    if (kcName !== 'ADX_SIGNED_RETURN') params.push(validHours(ind.avgHours, AVG_DEFAULT_HOURS));
+    if (kcName !== adxType) params.push(validHours(ind.avgHours, AVG_DEFAULT_HOURS));
     return params;
   }
   const averaged = calibratedAverageForName(kcName);
@@ -778,8 +787,12 @@ export function registerCustomIndicators() {
     ['raw', 'ADX_SIGNED_RETURN', 'ADX-自制'],
     ['avg', 'ADX_SIGNED_RETURN_AVG', 'ADX-自制 avg'],
     ['avg2', 'ADX_SIGNED_RETURN_AVG2', 'ADX-自制 avg₂'],
+    ['raw', 'ADX_SIGNED_RETURN_ATR', 'ADX-自制（ATR版）'],
+    ['avg', 'ADX_SIGNED_RETURN_ATR_AVG', 'ADX-自制（ATR版） avg'],
+    ['avg2', 'ADX_SIGNED_RETURN_ATR_AVG2', 'ADX-自制（ATR版） avg₂'],
   ] as const) {
     const volume = VOLUME_ADX.find(s=>s.core===adxPanes[name]?.type);
+    const weighted = adxPanes[name]?.type === 'ADX_SIGNED_RETURN_ATR' ? signedAdxAtrReturn : signedAdx;
     const atrVersion = !!volume || adxPanes[name]?.type === 'DIRECTIONAL_ADX_ATR';
     const directional = atrVersion || adxPanes[name]?.type === 'DIRECTIONAL_ADX';
     const defaults = directional ? [14] : [14, 10];
@@ -804,7 +817,7 @@ export function registerCustomIndicators() {
           quoteVolume:b.turnover ?? (b.volumeAdxQuote as number | undefined) ?? (b.ATI6H_quoteVolume as number | undefined),
           takerBuyQuoteVolume:b.takerBuyTurnover as number | undefined,
         }))) : atrVersion ? signedAdxAtr(highs(bars), lows(bars), closes(bars), period)
-          : signedAdx(highs(bars), lows(bars), closes(bars), period, weight);
+          : weighted(highs(bars), lows(bars), closes(bars), period, weight);
         const values = kind === 'raw' ? raw : displayAverage(raw, hours, kind, intervalMs / 60000);
         return Array.from(values.subarray(bars.length - visible.length), value => Number.isFinite(value) ? { value } : {});
       },
@@ -1716,6 +1729,7 @@ export const CUSTOM_INDICATOR_MAP: Record<string, string> = {
   DIRECTIONAL_ADX_ATR: 'DIRECTIONAL_ADX_ATR',
   ...Object.fromEntries(VOLUME_ADX.map(s=>[s.core,s.core])),
   ADX_SIGNED_RETURN: 'ADX_SIGNED_RETURN',
+  ADX_SIGNED_RETURN_ATR: 'ADX_SIGNED_RETURN_ATR',
   VWAP: 'VWAP_CUSTOM',
   ICH: 'ICH_CUSTOM',
   STOCH_RSI: 'STOCH_RSI_CUSTOM',

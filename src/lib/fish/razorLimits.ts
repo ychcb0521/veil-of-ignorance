@@ -1,3 +1,4 @@
+export const ADX_ATR_RAZOR='adx-signed-return-atr-5m-v1';
 export const ADX_RAZOR='adx-signed-return-5m-v1';
 export type BandMode='inside'|'outside';
 export type RazorBand={mode:BandMode; lower:number; upper:number};
@@ -18,7 +19,7 @@ export type WindowMddGate={kind:'window-mdd-1m-v1'; enabled:boolean; window:numb
 export type RazorGate=WindowMddGate | {enabled:boolean} & (
   {kind:'short'|'joint'|'ctba'} |
   {kind:'blacklist'; bases:string[]} |
-  {kind:typeof ADX_RAZOR;limit:{mode:'<';lower:number}} |
+  {kind:typeof ADX_RAZOR|typeof ADX_ATR_RAZOR;limit:{mode:'<';lower:number}} |
   {kind:StarGateKind; limit:RazorLimit} |
   {kind:'turnover'|'wick'|'crowd'; window:number; limit:RazorLimit}
 );
@@ -32,12 +33,16 @@ export type MinuteGate=Extract<RazorGate,{kind:StarGateKind}>|WindowMddGate;
 export function isMinuteGate(gate:RazorGate):gate is MinuteGate {
   return isStarGate(gate)||isWindowMddGate(gate);
 }
-export function isSignalGate(gate:RazorGate){return gate.kind===ADX_RAZOR||isMinuteGate(gate);}
+export function isSignalGate(gate:RazorGate){return gate.kind===ADX_RAZOR||gate.kind===ADX_ATR_RAZOR||isMinuteGate(gate);}
+export function hasAdxAtrRazor(book?:{plans:{gates?:RazorGate[]}[]}){
+  return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_ATR_RAZOR));
+}
 export function hasAdxRazor(book?:{plans:{gates?:RazorGate[]}[]}){
-  return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_RAZOR));
+  return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_RAZOR||g?.kind===ADX_ATR_RAZOR));
 }
 export const gateLabels={
   [ADX_RAZOR]:'ADX-自制',
+  [ADX_ATR_RAZOR]:'ADX-自制（ATR版）',
   'window-mdd-1m-v1':'最大回撤',
   short:'短窗 CBA', joint:'联合 CBA', ctba:'CTBA', crowd:'市场拥挤度',
   turnover:'成交额',wick:'向下插针',blacklist:'币种黑名单',
@@ -67,8 +72,8 @@ export function rejects(limit:RazorLimit,value:number) {
 }
 export function validateGate(gate:RazorGate) {
   if(typeof gate?.enabled!=='boolean'||(!isWindowMddGate(gate)&&!gateNames.includes(gate.kind))) throw Error('无法识别剃刀条件');
-  if(gate.kind===ADX_RAZOR){
-    if(gate.limit?.mode!=='<'||!Number.isFinite(gate.limit.lower)||'window' in gate||'upper' in gate.limit)throw Error('ADX-自制剃刀仅支持小于指定阈值');
+  if(gate.kind===ADX_RAZOR||gate.kind===ADX_ATR_RAZOR){
+    if(gate.limit?.mode!=='<'||!Number.isFinite(gate.limit.lower)||'window' in gate||'upper' in gate.limit)throw Error(gateLabels[gate.kind]+'剃刀仅支持小于指定阈值');
   } else if(isStarGate(gate)){
     if('window' in gate)throw Error('星标剃刀固定回看 24 小时');
     checkLimit(gate.limit);

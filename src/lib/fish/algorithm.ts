@@ -107,7 +107,7 @@ function convergenceHistory(program: Program,params: Record<string,number>,minut
     else if(n.name==='beta')extra=hours(2)-1;
     else if(n.name==='retain')extra=(n.args.length===6?Math.max(1,Math.ceil(48*60/minutes)):hours(4,48))-1;
     else if(n.name==='ema')extra=32*hours(1);
-    else if(n.name==='atr'||n.name==='adx'||n.name==='signed_adx'||n.name==='signed_adx_atr'){
+    else if(n.name==='atr'||n.name==='adx'||n.name==='signed_adx'||n.name==='signed_adx_atr'||n.name==='signed_adx_atr_return'){
       const size=arg(3), warm=size+(size===1?0:Math.ceil(32*-Math.LN2/Math.log1p(-1/size)));
       extra=n.name==='atr'?warm:2*warm-1;
     }

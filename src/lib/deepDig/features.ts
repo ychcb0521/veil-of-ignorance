@@ -1162,6 +1162,13 @@ export const SIGNED_ADX_DEF: DeepDigFeatureDef = {
     { core: 'ADX_SIGNED_RETURN', avg: 'avg_ADX_SIGNED_RETURN', avg2: 'avg_ADX_SIGNED_RETURN_2' }) + '\nADX_SIGNED_RETURN = ADX_SIGNED_RETURN',
 };
 
+export const SIGNED_ADX_ATR_DEF: DeepDigFeatureDef = {
+  ...ADX_DEF, id: 'adx-signed-return-atr-v1', name: 'ADX-自制（ATR版）', short: 'ADX-自制（ATR版）', chartCore: 'ADX_SIGNED_RETURN_ATR',
+  definition: '带方向的 ADX（ATR版）加上权重乘以最近 N 根收盘涨跌幅（百分点）。默认 5 分钟、14 根、权重 10。权重为 0 时等同带方向的 ADX（ATR版），加权后不限定在 ±100。',
+  formula: appendResearchAverages('ADX_SIGNED_RETURN_ATR = signed_adx_atr_return(H, L, C, 14, 10)', new Set(['ADX_SIGNED_RETURN_ATR']),
+    { core: 'ADX_SIGNED_RETURN_ATR', avg: 'avg_ADX_SIGNED_RETURN_ATR', avg2: 'avg_ADX_SIGNED_RETURN_ATR_2' }) + '\nADX_SIGNED_RETURN_ATR = ADX_SIGNED_RETURN_ATR',
+};
+
 export const DIRECTIONAL_ADX_ATR_DEF: DeepDigFeatureDef = {
   ...ADX_DEF, id: 'directional-adx-atr-v1', name: '带方向的 ADX（ATR版）', short: '带方向的 ADX（ATR版）', chartCore: 'DIRECTIONAL_ADX_ATR',
   definition: '按 Wilder 平滑 +DI 与 −DI 的差值，分母采用 ATR。范围 −100～100，正值向上，负值向下。默认 5 分钟、14 根，不叠加涨跌幅。',
@@ -1208,7 +1215,7 @@ _near45m = avg(_direction, 0.75)
 ADX_SIX = 0 * full(_direction, 288) + (_far12 + _far6 + _far3 + _far90m + _far45m + _near45m) / 6`,
 } satisfies DeepDigFeatureDef;
 
-export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF];
+export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, SIGNED_ADX_ATR_DEF];
 
 /** 新增特征值的模板。 */
 export function newFeatureTemplate(now: number): DeepDigFeatureDef {

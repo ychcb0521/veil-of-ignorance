@@ -28,7 +28,7 @@ import { CBI2_DEFINITION, CBI2_STEPS } from '@/lib/cbi2';
 import { MBI_N, MBI_TOOLTIP } from '@/lib/mbi';
 import { RESEARCH_INDICATORS, CUSTOM_RESEARCH_INDICATORS, researchDefaultPeriod } from '@/lib/researchIndicators';
 import { AVG_HIGHLIGHT_SPECS } from '@/lib/avgHighlight';
-import { SELLER_CONTROL_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, ADX_SIX_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
+import { SELLER_CONTROL_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, ADX_SIX_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
 import { BUILD_STAMP } from '@/lib/buildStamp';
 import {CLEAN_ACCELERATION_1116_COLOR,CLEAN_ACCELERATION_1116_DESCRIPTION,CLEAN_ACCELERATION_1116_ID,CLEAN_ACCELERATION_1116_NAME} from '@/lib/cleanAcceleration1116Chart';
 import { IMPULSE_5M_DISPLAY_NAME, IMPULSE_5M_ID, IMPULSE_5M_VERSION } from '@/lib/impulse5mChart';
@@ -193,6 +193,10 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
     defaultPeriod: 14, periodUnit: '根', color: '#0ECB81', category: 'custom',
     avgDefault: AVG_DEFAULT_HOURS, avgHint: '普通均值和分段加权均值的总回看时长（小时）',
     periodHint: '方向平滑与收盘涨跌幅共用的 K 线根数', description: '带符号的 Wilder 方向分 + 涨跌幅权重 × 最近 N 根收盘涨跌幅（按百分数）。' },
+  { id: 'ADX_SIGNED_RETURN_ATR', nameZh: SIGNED_ADX_ATR_DEF.short, nameEn: 'Signed ADX (ATR) with Return', isOverlay: false,
+    defaultPeriod: 14, periodUnit: '根', color: '#0ECB81', category: 'custom',
+    avgDefault: AVG_DEFAULT_HOURS, avgHint: '普通均值和分段加权均值的总回看时长（小时）',
+    periodHint: 'ATR 方向平滑与收盘涨跌幅共用的 K 线根数', description: SIGNED_ADX_ATR_DEF.definition },
   { id: 'DIRECTIONAL_ADX', nameZh: '带方向的 ADX', nameEn: 'Directional ADX', isOverlay: false,
     defaultPeriod: 14, periodUnit: '根', color: '#0ECB81', category: 'custom',
     avgDefault: AVG_DEFAULT_HOURS, avgHint: '普通均值和分段加权均值的总回看时长（小时）',
@@ -443,7 +447,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
     const mbi2Feature=item.id==='MBI2'?'mbi2':item.id==='MBI2_BEAR'?'mbi2-bear':null;
     const mbi2Auto=!!mbi2Feature&&definitions.find(d=>d.id===mbi2Feature)?.MBI2_T_HOURS==null;
     const defaultPeriod = mbi2Auto?25*mbi2ChartMinutes/60:research ? researchDefaultPeriod(research) : legacyDef ? chartFeaturePeriod(legacyDef, item.defaultPeriod) : item.defaultPeriod;
-    onIndicatorsChange([...kept, { type: item.id, ...(item.id === 'ADX_SIGNED_RETURN' ? {returnWeight: replaced?.returnWeight ?? 10} : {}), period: replaced?.period ?? defaultPeriod, ...(['MBI2','MBI2_BEAR'].includes(item.id)?{mbi2AutoHours:mbi2Auto}:{}), ...(avgHours == null ? {} : { avgHours }), ...(zscore ? { zscore } : {}), ...(guardVersion ? {guardVersion} : {}), color: item.color, enabled: true }]);
+    onIndicatorsChange([...kept, { type: item.id, ...(['ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR'].includes(item.id) ? {returnWeight: replaced?.returnWeight ?? 10} : {}), period: replaced?.period ?? defaultPeriod, ...(['MBI2','MBI2_BEAR'].includes(item.id)?{mbi2AutoHours:mbi2Auto}:{}), ...(avgHours == null ? {} : { avgHours }), ...(zscore ? { zscore } : {}), ...(guardVersion ? {guardVersion} : {}), color: item.color, enabled: true }]);
   };
 
   const updateGuardVersion = (item: IndicatorCatalogItem, guardVersion?: Dbl5GuardVersion) => {
@@ -708,9 +712,9 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
               label={`${item.nameZh} 参数`}
             />}
             {!item.fixedPeriod&&item.periodUnit && <span className="-ml-1 text-[10px] text-muted-foreground">{item.periodUnit}</span>}
-            {item.id === 'ADX_SIGNED_RETURN' && <>
+            {['ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR'].includes(item.id) && <>
               <span className="text-[10px] text-muted-foreground">涨跌幅权重</span>
-              <ParamInput value={active.returnWeight ?? 10} label="ADX-自制 涨跌幅权重"
+              <ParamInput value={active.returnWeight ?? 10} label={item.nameZh+' 涨跌幅权重'}
                 title="区间每涨跌 1% 对应的加减分，可设为 0"
                 parse={raw => raw.trim() && Number.isFinite(Number(raw)) && Number(raw) >= 0 ? Number(raw) : null}
                 onCommit={weight => onUpdateReturnWeight(item.id, weight)} />

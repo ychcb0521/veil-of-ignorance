@@ -10,6 +10,7 @@ import {
 } from 'technicalindicators';
 import { VOLUME_ADX, volumeAdxValues } from '@/lib/volumeAdx';
 import { inferIntervalMs } from '@/lib/dynamicSchellingPoint';
+import { signedAdxAtrReturn } from '@/lib/signedAdxAtrReturn';
 import { signedAdxAtr } from '@/lib/signedAdxAtr';
 import { signedAdx } from '@/lib/signedAdx';
 import type { KlineData } from './useBinanceData';
@@ -435,6 +436,7 @@ export const INDICATOR_PRESETS: {
   { type: 'DIRECTIONAL_ADX', label: '带方向的 ADX', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
   { type: 'DIRECTIONAL_ADX_ATR', label: '带方向的 ADX（ATR版）', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
   ...VOLUME_ADX.map(s=>({type:s.core,label:s.name,defaultPeriod:14,isOverlay:false,color:'#0ECB81'})),
+  { type: 'ADX_SIGNED_RETURN_ATR', label: 'ADX-自制（ATR版）', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
   { type: 'ADX_SIGNED_RETURN', label: 'ADX-自制', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
   { type: 'ADX',  label: '平均趋向指数 (ADX)',     defaultPeriod: 14, isOverlay: false, color: '#FB923C' },
   { type: 'CCI',  label: '顺势指标 (CCI)',         defaultPeriod: 20, isOverlay: false, color: '#94A3B8' },
@@ -518,10 +520,11 @@ export function calculateIndicator(type: string, data: KlineData[], period: numb
       }
       case 'DIRECTIONAL_ADX_ATR':
       case 'DIRECTIONAL_ADX':
+      case 'ADX_SIGNED_RETURN_ATR':
       case 'ADX_SIGNED_RETURN': {
         const scores = type === 'DIRECTIONAL_ADX_ATR'
           ? signedAdxAtr(data.map(b => b.high), data.map(b => b.low), data.map(b => b.close), period)
-          : signedAdx(data.map(b => b.high), data.map(b => b.low), data.map(b => b.close), period, type === 'DIRECTIONAL_ADX' ? 0 : 10);
+          : (type==='ADX_SIGNED_RETURN_ATR'?signedAdxAtrReturn:signedAdx)(data.map(b => b.high), data.map(b => b.low), data.map(b => b.close), period, type === 'DIRECTIONAL_ADX' ? 0 : 10);
         return { kind: 'line', data: data.flatMap((b, i) => Number.isFinite(scores[i]) ? [{time:b.time, value:scores[i]}] : []) };
       }
       case 'ADX': return { kind: 'dmi', data: calcADX(data, period) };

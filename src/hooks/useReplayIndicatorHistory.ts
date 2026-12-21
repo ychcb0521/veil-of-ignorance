@@ -20,7 +20,7 @@ export function replayIndicatorBars(raw: string | null, step: number) {
 }
 
 export function isChartAdx(item: IndicatorConfig) {
-  return ['ADX','DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','ADX_SIGNED_RETURN'].includes(item.type);
+  return ['ADX','DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR'].includes(item.type);
 }
 
 function indicatorBars(settings: IndicatorConfig[], step: number) {

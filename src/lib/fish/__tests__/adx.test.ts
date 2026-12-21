@@ -1,10 +1,11 @@
 import { VOLUME_ADX, volumeAdxValues } from '../../volumeAdx';
+import { signedAdxAtrReturn } from '../../signedAdxAtrReturn';
 import { signedAdxAtr } from '@/lib/signedAdxAtr';
 import { signedAdx } from '@/lib/signedAdx';
 import { displayAverage } from '@/lib/avgHighlight';
 import { expect, it } from 'vitest';
 import { ADX } from 'technicalindicators';
-import { ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
+import { ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
 import { compileFishProgram, evaluateFishProgram } from '../algorithm';
 import { qualityMetricPlan } from '../quality';
 import { additionMetricTime, withMetricSnapshotTime } from '../qualityAdditionMetric';
@@ -48,6 +49,7 @@ it.each([['5m', 14, 300000], ['1h', 7, 3600000]] as const)('restores and execute
 
 it.each([
   {feature: SIGNED_ADX_DEF, weight: 2.5},
+  {feature: SIGNED_ADX_ATR_DEF, weight: 2.5},
   {feature: DIRECTIONAL_ADX_DEF, weight: 0},
   {feature: DIRECTIONAL_ADX_ATR_DEF, weight: 0},
   {feature: DIRECTIONAL_ADX_ATR_VD_DEF, weight: 0},
@@ -67,7 +69,7 @@ it.each([
       takerBuyVolume:null, takerBuyQuoteVolume:feature===DIRECTIONAL_ADX_ATR_VD_A_DEF?close*0.53:null, refClose:null};
   });
   const volume=VOLUME_ADX.find(s=>s.id===feature.id);
-  const raw = volume?volumeAdxValues(volume,3,60,bars):(feature === DIRECTIONAL_ADX_ATR_DEF ? signedAdxAtr : signedAdx)(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, weight);
+  const raw = volume?volumeAdxValues(volume,3,60,bars):(feature === SIGNED_ADX_ATR_DEF ? signedAdxAtrReturn : feature === DIRECTIONAL_ADX_ATR_DEF ? signedAdxAtr : signedAdx)(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, weight);
   for (const [i, metric] of metrics.entries()) {
     const key = feature.id + ':' + metric;
     const time = {interval:'1h' as const, adxBars:'3', ...(weight ? {returnWeight:String(weight)} : {}), ...(i ? {window:'8'} : {})};

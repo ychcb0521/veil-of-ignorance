@@ -1,4 +1,4 @@
-import {ADX_RAZOR,bandMode,gateLabels,isStarGateKind,starGateDefaults,WINDOW_MDD_HOURS,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
+import {ADX_ATR_RAZOR,ADX_RAZOR,bandMode,gateLabels,isStarGateKind,starGateDefaults,WINDOW_MDD_HOURS,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
 import {readPersistedStateRaw} from '@/lib/persistedStateStorage';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {parseBlacklistText,decodeCaptureBlacklist,FISH_CAPTURE_BLACKLIST_KEY} from '@/lib/fish/captureBlacklist';
@@ -19,7 +19,7 @@ export function gateDraft(g:RazorGate):GateDraft {
 }
 export function parseGate(d:GateDraft):RazorGate {
   const {kind,enabled}=d;
-  if(kind===ADX_RAZOR)return {kind,enabled,limit:{mode:'<',lower:number(d.lower)}};
+  if(kind===ADX_RAZOR||kind===ADX_ATR_RAZOR)return {kind,enabled,limit:{mode:'<',lower:number(d.lower)}};
   if(isStarGateKind(kind))return {kind,enabled,limit:parseLimit(d)};
   if(kind==='blacklist')return {kind,enabled,bases:parseBlacklistText(d.text)};
   if(kind==='crowd'||kind==='wick'||kind==='turnover'||kind==='window-mdd-1m-v1')return {kind,enabled,window:number(d.window),limit:parseLimit(d)};
@@ -36,7 +36,7 @@ export function newGate(kind:RazorGate['kind']):GateDraft {
     const {lower,enabled}=starGateDefaults[kind];
     return {...base,lower:String(lower),enabled};
   }
-  if(kind===ADX_RAZOR)return {...base,enabled:false,mode:'<',lower:'25'};
+  if(kind===ADX_RAZOR||kind===ADX_ATR_RAZOR)return {...base,enabled:false,mode:'<',lower:'25'};
   if(kind==='window-mdd-1m-v1')return {...base,enabled:false,window:'3',lower:'3'};
   if(kind==='turnover')return {...base,mode:'<',window:'1',lower:'600000'};
   if(kind==='crowd')return {...base,mode:'>=',window:'60',lower:'3'};
@@ -61,7 +61,7 @@ export function RazorLimitFields({label,value,disabled,onChange}:{
   </>;
 }
 
-const pinnedKinds=['window-mdd-1m-v1','day-gap-1m-v1','day-rise-1m-v1','day-vol-1m-v1',ADX_RAZOR] as const;
+const pinnedKinds=['window-mdd-1m-v1','day-gap-1m-v1','day-rise-1m-v1','day-vol-1m-v1',ADX_RAZOR,ADX_ATR_RAZOR] as const;
 const displayKind=(kind:GateDraft['kind'])=>kind==='day-mdd-1m-v1'?'window-mdd-1m-v1':kind;
 
 // 只在界面补齐缺项。编辑时按原下标更新；旧方案的保存顺序、重复条件和指纹保持原样。
@@ -79,7 +79,7 @@ export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:bo
   return <>{displayRows(gates).map(({gate:g,index:i},position)=>{
     const kind=displayKind(g.kind);
     const mdd=kind==='window-mdd-1m-v1';
-    const label=gateLabels[g.kind]+' '+((mdd||kind===ADX_RAZOR||isStarGateKind(kind)?position:i)+1);
+    const label=gateLabels[g.kind]+' '+((mdd||kind===ADX_RAZOR||kind===ADX_ATR_RAZOR||isStarGateKind(kind)?position:i)+1);
     const disabled=locked||!g.enabled;
     const patch=(p:Partial<GateDraft>)=>change(i<0?[...gates,{...g,...p}]:gates.map((v,j)=>i===j?{...v,...p}:v));
     return <div key={position} className="fish-razor-rule">
@@ -90,7 +90,7 @@ export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:bo
           placeholder="币名或交易对，用空格或逗号分隔" value={g.text} onChange={e=>patch({text:e.target.value})}/>
           {!g.text.trim()&&<button type="button" className="shrink-0 text-primary disabled:opacity-40"
             disabled={disabled||!savedList().length} onClick={()=>patch({text:savedList().join(' ')})}>复制旧名单</button>}</>:
-        g.kind===ADX_RAZOR?<><span>原值 &lt;</span>
+        (g.kind===ADX_RAZOR||g.kind===ADX_ATR_RAZOR)?<><span>原值 &lt;</span>
           <input type="number" step="any" aria-label={label+' 阈值'} disabled={disabled} value={g.lower}
             onChange={e=>patch({lower:e.target.value})}/>
           <span>剔除</span><span className="text-muted-foreground">信号时已收盘 5m · 14 根 · 权重 10</span></>:

@@ -9,7 +9,7 @@ import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { readPersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { validFishInterval, type FishAutoSchedule } from './autoScan';
-import {hasAdxRazor} from './razorLimits';
+import {hasAdxAtrRazor,hasAdxRazor} from './razorLimits';
 import { captureCounts, FISH_CAPTURE_TEMPLATES_KEY, hasCaptureEvidence, hasStarCapture, hasWindowMdd, validateCaptureEvidence } from './accountSettings';
 import { captureCardDefinition, freezeCaptureDefinition } from './captureDefinition';
 import { validateFishDownwardWick, type FishDownwardWick } from './downwardWick';
@@ -52,10 +52,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (hasAdxAtrRazor(settings.razors)) return 24;
   if (hasAdxRazor(settings.razors) || settings.cards?.some(c=>c?.pref?.originCrossing?.version==='fish-origin-crossing-v3'))return 23;
   if (settings.cards?.some(c=>c?.pref?.originCrossing?.version==='fish-origin-crossing-v2')) return 22;
   if (settings.cards?.some(c=>c?.pref?.originCrossing!==undefined)) return 21;
