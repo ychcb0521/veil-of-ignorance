@@ -28,7 +28,8 @@ import { CBI2_DEFINITION, CBI2_STEPS } from '@/lib/cbi2';
 import { MBI_N, MBI_TOOLTIP } from '@/lib/mbi';
 import { RESEARCH_INDICATORS, CUSTOM_RESEARCH_INDICATORS, researchDefaultPeriod } from '@/lib/researchIndicators';
 import { AVG_HIGHLIGHT_SPECS } from '@/lib/avgHighlight';
-import { SELLER_CONTROL_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, ADX_SIX_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
+import { isSmoothAdx } from '@/lib/volumeAdx';
+import { SELLER_CONTROL_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, ADX_SIX_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
 import { BUILD_STAMP } from '@/lib/buildStamp';
 import {CLEAN_ACCELERATION_1116_COLOR,CLEAN_ACCELERATION_1116_DESCRIPTION,CLEAN_ACCELERATION_1116_ID,CLEAN_ACCELERATION_1116_NAME} from '@/lib/cleanAcceleration1116Chart';
 import { IMPULSE_5M_DISPLAY_NAME, IMPULSE_5M_ID, IMPULSE_5M_VERSION } from '@/lib/impulse5mChart';
@@ -205,10 +206,10 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
     defaultPeriod: 14, periodUnit: '根', color: '#0ECB81', category: 'custom',
     avgDefault: AVG_DEFAULT_HOURS, avgHint: '普通均值和分段加权均值的总回看时长（小时）',
     periodHint: '方向扩展量、TR 和 DI 差值的 Wilder 平滑周期（根）', description: DIRECTIONAL_ADX_ATR_DEF.definition },
-  ...[DIRECTIONAL_ADX_ATR_VD_A_DEF,DIRECTIONAL_ADX_ATR_VD_DEF].map((def):IndicatorCatalogItem=>({
+  ...[DIRECTIONAL_ADX_ATR_VD_A_DEF,DIRECTIONAL_ADX_ATR_VD_DEF,DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF,DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF].map((def):IndicatorCatalogItem=>({
     id:def.chartCore, nameZh:def.short, nameEn:def.chartCore, isOverlay:false,
     defaultPeriod:14, periodUnit:'根', color:'#0ECB81', category:'custom', avgDefault:AVG_DEFAULT_HOURS,
-    avgHint:'合成后普通均值和四段加权均值的总回看时长（小时）', periodHint:'ATR版 ADX 的 Wilder 平滑周期（根）', description:def.definition,
+    avgHint:'合成后普通均值和四段加权均值的总回看时长（小时）', periodHint:isSmoothAdx(def.chartCore)?'方向、涨跌与近期成交额共用的周期 N（根）':'ATR版 ADX 的 Wilder 平滑周期（根）', description:def.definition,
   })),
   { id: 'AROON',  nameZh: '阿隆指标',                nameEn: 'Aroon',                       isOverlay: false, defaultPeriod: 25, color: '#06B6D4', category: 'trend' },
   { id: 'VORTEX', nameZh: '旋涡指标',                nameEn: 'Vortex Indicator',            isOverlay: false, defaultPeriod: 14, color: '#D946EF', category: 'trend' },
@@ -467,6 +468,15 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
   const updatePeriod = (id: string, period: number) => {
     onIndicatorsChange(indicators.map(i => i.type === id ? { ...i, period, ...(['MBI2','MBI2_BEAR'].includes(id)?{mbi2AutoHours:false}:{}) } : i));
   };
+  const updateSmoothBars = (id:string, smoothBars?:number) => {
+    onIndicatorsChange(indicators.map(i=>{
+      if (i.type!==id) return i;
+      const next={...i};
+      if (smoothBars===undefined) delete next.smoothBars;
+      else next.smoothBars=smoothBars;
+      return next;
+    }));
+  };
   const updateReturnWeight = (id: string, returnWeight: number) => {
     onIndicatorsChange(indicators.map(i => i.type === id ? { ...i, returnWeight } : i));
   };
@@ -585,7 +595,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
               主图叠加 · Overlays ({overlays.length})
             </div>
             {overlays.map(item => (
-              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />
+              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateSmoothBars={updateSmoothBars} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />
             ))}
           </>
         )}
@@ -596,7 +606,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
               <div className="text-[11px] font-semibold text-foreground">{group.title} <span className="text-muted-foreground">({group.items.length})</span></div>
               <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground" title={'detail' in group ? group.detail : group.note}>{group.note}</p>
             </div>
-            {group.items.map(item => <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />)}
+            {group.items.map(item => <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateSmoothBars={updateSmoothBars} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />)}
           </section>
         ))}
         {!customGroups && INDICATOR_CATALOG?.length > 0 && oscillators.length > 0 && (
@@ -605,7 +615,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
               副图指标 · Sub-pane ({oscillators.length})
             </div>
             {oscillators.map(item => (
-              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />
+              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateSmoothBars={updateSmoothBars} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />
             ))}
           </>
         )}
@@ -638,12 +648,13 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
   indicators: IndicatorConfig[];
   onToggle: (item: IndicatorCatalogItem) => void;
   onUpdatePeriod: (id: string, period: number) => void;
+  onUpdateSmoothBars: (id:string, smoothBars?:number) => void;
   onUpdateReturnWeight: (id: string, weight: number) => void;
   onUpdateAvgHours: (id: string, avgHours: number) => void;
   onToggleZ: (id: string) => void;
   onTogglePane: (id: string, visibility: CustomPaneVisibility) => void;
   onUpdateGuardVersion: (item: IndicatorCatalogItem, version?: Dbl5GuardVersion) => void;
-}>(function IndicatorRow({ item, indicators, onToggle, onUpdatePeriod, onUpdateAvgHours, onUpdateReturnWeight, onToggleZ, onTogglePane, onUpdateGuardVersion }, ref) {
+}>(function IndicatorRow({ item, indicators, onToggle, onUpdatePeriod, onUpdateAvgHours, onUpdateSmoothBars, onUpdateReturnWeight, onToggleZ, onTogglePane, onUpdateGuardVersion }, ref) {
   const active = indicators.find(i => i.type === item.id);
   const supported = isSupported(item.id);
   const custom = item.category === 'custom';
@@ -706,12 +717,21 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
               {item.id.startsWith('FEATURE_six24-v1--')?'24h · 六段':plainFiveMinute?'5m':`${item.fixedInterval??'5m'} · 定义参数`}
             </span>:<ParamInput
               value={active.period}
-              parse={v => { const n = accountResearchIndicators().some(r => r.id === item.id) ? Number(v) : parseInt(v); return Number.isFinite(n) && n > 0 && (!['MBI','MBI_BEAR','CTBA','CTBA_BEAR','CTBA_12H', 'CTBA_12H_BEAR'].includes(item.id) || Number.isSafeInteger(n)) ? n : null; }}
+              parse={v => { if(isSmoothAdx(item.id)) return positiveBars(v); const n = accountResearchIndicators().some(r => r.id === item.id) ? Number(v) : parseInt(v); return Number.isFinite(n) && n > 0 && (!['MBI','MBI_BEAR','CTBA','CTBA_BEAR','CTBA_12H', 'CTBA_12H_BEAR'].includes(item.id) || Number.isSafeInteger(n)) ? n : null; }}
               onCommit={n => onUpdatePeriod(item.id, n)}
               title={item.periodHint}
               label={`${item.nameZh} 参数`}
             />}
             {!item.fixedPeriod&&item.periodUnit && <span className="-ml-1 text-[10px] text-muted-foreground">{item.periodUnit}</span>}
+            {isSmoothAdx(item.id) && <>
+              <label className="inline-flex items-center gap-1 text-[10px]">
+                <input type="checkbox" aria-label={item.nameZh+' 平滑跟随周期'} checked={active.smoothBars==null}
+                  onChange={e=>onUpdateSmoothBars(item.id,e.target.checked?undefined:active.period)}/>
+                平滑跟随周期
+              </label>
+              {active.smoothBars!=null && <ParamInput value={active.smoothBars} label={item.nameZh+' 平滑根数'}
+                parse={positiveBars} onCommit={s=>onUpdateSmoothBars(item.id,s)} title="成交量分项的 Wilder 平滑根数 S，1 表示直通"/>}
+            </>}
             {['ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR'].includes(item.id) && <>
               <span className="text-[10px] text-muted-foreground">涨跌幅权重</span>
               <ParamInput value={active.returnWeight ?? 10} label={item.nameZh+' 涨跌幅权重'}
@@ -776,6 +796,8 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
 });
 
 IndicatorRow.displayName = 'IndicatorRow';
+
+function positiveBars(v:string) { const n=Number(v); return Number.isSafeInteger(n)&&n>0?n:null; }
 
 /**
  * 参数框：输入过程中保留草稿（清空、打到一半不会被弹回默认值），是有效数字才生效；失焦时复原为当前生效的值。

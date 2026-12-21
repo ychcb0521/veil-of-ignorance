@@ -1,3 +1,5 @@
+import { smoothAdxHistory } from '@/lib/smoothAdxHistory';
+import { isSmoothAdx } from '@/lib/volumeAdx';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { chartAmountFields, type KlineData } from './useBinanceData';
 import { useReplayKlines } from './useReplayKlines';
@@ -20,7 +22,7 @@ export function replayIndicatorBars(raw: string | null, step: number) {
 }
 
 export function isChartAdx(item: IndicatorConfig) {
-  return ['ADX','DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR'].includes(item.type);
+  return isSmoothAdx(item.type) || ['ADX','DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR'].includes(item.type);
 }
 
 function indicatorBars(settings: IndicatorConfig[], step: number) {
@@ -33,7 +35,7 @@ function indicatorBars(settings: IndicatorConfig[], step: number) {
     const averaged = item.showAverage || (item.showAverage2 !== false && (adx || item.avgHours != null || item.showAverage2));
     const window = averaged ? Math.ceil(hours * 3600000 / (adx ? step : Math.min(step,300000))) + 2 : 0;
     // A 24h rolling volume baseline feeds a second 24h z-score, before any chart average.
-    const volumeHistory = item.type.startsWith('DIRECTIONAL_ADX_ATR_VD') ? 2*Math.ceil(86400000/step) : 0;
+    const volumeHistory = isSmoothAdx(item.type) ? smoothAdxHistory(period,item.smoothBars??period,step/60000) : item.type.startsWith('DIRECTIONAL_ADX_ATR_VD') ? 2*Math.ceil(86400000/step) : 0;
     bars = Math.max(bars, window + Math.max(volumeHistory,Math.ceil(period * (adx ? 24 : 2))));
   }
   return bars;

@@ -1,6 +1,6 @@
 import { backgroundDefinitionKey, readBackgroundConfig, type BackgroundConfig } from './backgroundRegistry';
 import { usesHourlyCda } from '@/lib/cdaPeriods';
-import { VOLUME_ADX } from '../volumeAdx';
+import { VOLUME_ADX, isSmoothAdx } from '../volumeAdx';
 import { sixBlockOutput, ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_DEF, ATR_PRICE_PCT_DEF, compileFeatureFormula, definitionKey, intervalOf, type CompiledFeature, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { RESEARCH_INTERVALS } from '@/lib/deepRsa/marketData';
 import type { ResearchInterval } from '@/lib/deepRsa/marketData';
@@ -15,9 +15,10 @@ const BASE_FIELD = 'addition-base=';
 const BASE_LABEL_FIELD = 'addition-label=';
 const BASE_INTERVAL_FIELD = 'base-interval=';
 type TimeField = 'window' | 'avgh' | 'hl';
-export type AdditionMetricTime = Partial<Record<TimeField, string>> & { background?: BackgroundConfig; interval?: ResearchInterval; atrBars?: string; adxBars?: string; returnWeight?: string };
+export type AdditionMetricTime = Partial<Record<TimeField, string>> & { background?: BackgroundConfig; interval?: ResearchInterval; atrBars?: string; adxBars?: string; returnWeight?: string; smoothBars?: string };
 const atrPriceCall = /^(\s*ATRP\s*=\s*atr\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*\))/m;
 
+const smoothCall = /^(\s*DIRECTIONAL_ADX_ATR_VD(?:_A)?_SMOOTH\s*=\s*smooth_volume_adx3?\(\s*H\s*,\s*L\s*,\s*C\s*,\s*Q\s*,\s*(?:B\s*,\s*)?)(\d+)(?:\s*,\s*(\d+))?(?=\s*\))/m;
 const adxCall = /^(\s*ADX\s*=\s*adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*\))/m;
 const directionalAdxAtrCall = /^(\s*DIRECTIONAL_ADX_ATR\s*=\s*signed_adx_atr\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*\))/m;
 const directionalAdxCall = /^(\s*DIRECTIONAL_ADX\s*=\s*signed_adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*,\s*0\s*\))/m;
@@ -25,6 +26,7 @@ const signedAdxCall = /^(\s*ADX_SIGNED_RETURN\s*=\s*signed_adx\(\s*H\s*,\s*L\s*,
 const signedAdxAtrReturnCall = /^(\s*ADX_SIGNED_RETURN_ATR\s*=\s*signed_adx_atr_return\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(\s*,\s*)((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
 export function metricBarPeriod(def: DeepDigFeatureDef) {
   const spec = def.id === ADX_DEF.id ? { name:'ADX', key:'adxBars' as const, call:adxCall }
+    : VOLUME_ADX.some(s=>isSmoothAdx(s.core)&&(def.id===s.id||def.id==='six24-v1--'+s.id)) ? { name:def.short, key:'adxBars' as const, call:smoothCall }
     : VOLUME_ADX.some(s=>s.id===def.id) ? { name:def.short, key:'adxBars' as const, call:directionalAdxAtrCall }
     : def.id === DIRECTIONAL_ADX_ATR_DEF.id ? { name:DIRECTIONAL_ADX_ATR_DEF.short, key:'adxBars' as const, call:directionalAdxAtrCall }
     : def.id === DIRECTIONAL_ADX_DEF.id ? { name:'带方向的 ADX', key:'adxBars' as const, call:directionalAdxCall }
@@ -32,7 +34,7 @@ export function metricBarPeriod(def: DeepDigFeatureDef) {
     : def.id === SIGNED_ADX_DEF.id ? { name:'ADX-自制', key:'adxBars' as const, call:signedAdxCall }
     : def.id === ATR_PRICE_PCT_DEF.id ? { name:'ATR', key:'atrBars' as const, call:atrPriceCall } : undefined;
   const match = spec?.call.exec(def.formula);
-  return spec && match ? {...spec, bars:Number(match[2]), returnWeight:match[4] === undefined ? undefined : Number(match[4])} : undefined;
+  return spec && match ? {...spec, bars:Number(match[2]), smooth:spec.call===smoothCall, smoothBars:spec.call===smoothCall && match[3] ? Number(match[3]):undefined, returnWeight:match[4] === undefined ? undefined : Number(match[4])} : undefined;
 }
 type Expression = CompiledFeature['program']['statements'][number]['expr'];
 
@@ -133,7 +135,7 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
     const id = 'buy-'+shortFishHash(JSON.stringify([snapshot.featureId+':'+base.metric,base.direction,base.threshold,definitionKey]));
     return {...base,id,snapshot:{...snapshot,definitionKey}};
   }
-  if ((['interval','window','avgh','hl','atrBars','adxBars','returnWeight'] as const).every(field => time[field] === originalTime[field])) return base;
+  if ((['interval','window','avgh','hl','atrBars','adxBars','returnWeight','smoothBars'] as const).every(field => time[field] === originalTime[field])) return base;
   const key = JSON.parse(snapshot.definitionKey!) as unknown[];
   // The original key lets future edits start from the same frozen account formula.
   const original = key.slice(4).find((item): item is string => typeof item === 'string' && item.startsWith(BASE_FIELD));
@@ -163,17 +165,20 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
   const weight = originalWeight !== undefined && time.returnWeight?.trim() ? Number(time.returnWeight) : originalWeight;
   const weightChanged = weight !== originalWeight;
   if (weightChanged && (!Number.isFinite(weight) || weight < 0)) throw Error('涨跌幅权重须为非负有限数');
-  if ((barsChanged || weightChanged) && barPeriod) {
+  const smoothBars=barPeriod?.smooth && time.smoothBars?.trim()?Number(time.smoothBars):barPeriod?.smoothBars;
+  const smoothChanged=smoothBars!==barPeriod?.smoothBars;
+  if (smoothChanged && (!Number.isSafeInteger(smoothBars) || smoothBars<1)) throw Error('平滑根数须为正整数');
+  if ((barsChanged || weightChanged || smoothChanged) && barPeriod) {
     if (!Number.isSafeInteger(bars) || bars < 1) throw Error(barPeriod.name + ' 周期须为正整数根 K 线');
     parts[0] = parts[0].replace(barPeriod.call, (_, prefix: string, _period: string, separator: string) =>
-      prefix + bars + (originalWeight === undefined ? '' : separator + weight));
+      prefix + bars + (smoothBars===undefined?'':', '+smoothBars) + (originalWeight === undefined ? '' : separator + weight));
   }
-  const configured = periodChanged || barsChanged || weightChanged || selected.length > 0;
+  const configured = periodChanged || barsChanged || weightChanged || smoothChanged || selected.length > 0;
   if (configured) {
     const statements = compileFeatureFormula(parts[0]).program.statements;
     const names = new Set(statements.flatMap(s => s.name ? [s.name] : []));
     const metric = base.metric === '结果' ? statements.at(-1)?.name ?? base.metric : base.metric;
-    if (barsChanged || weightChanged || selected.length && (base.metric === '结果' || averageSeries(metric,names) && selected.some(([field])=>field!=='window'))) {
+    if (barsChanged || weightChanged || smoothChanged || selected.length && (base.metric === '结果' || averageSeries(metric,names) && selected.some(([field])=>field!=='window'))) {
       parts.push(INDICATOR_FORMULA_TIME_VERSION);
     }
     for (const [field, hours] of selected) {
@@ -195,6 +200,7 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
     }
     const timeRecord: AdditionMetricTime = Object.fromEntries(selected.map(([field,hours]) => [field, String(hours)]));
     if (barsChanged && barPeriod) timeRecord[barPeriod.key] = String(bars);
+    if (smoothChanged) timeRecord.smoothBars = String(smoothBars);
     if (weightChanged) timeRecord.returnWeight = String(weight);
     if (periodChanged) {
       const index = parts.findIndex((value, i) => i >= 4 && typeof value === 'string' && /^\d+[mhdwM]$/.test(value));
@@ -206,7 +212,7 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
     parts.push(ADDITION_INDICATOR_TIME_VERSION, TIME_FIELD + JSON.stringify(timeRecord), BASE_FIELD + baseKey, BASE_LABEL_FIELD + baseLabel);
   }
   const definitionKey = configured ? JSON.stringify(parts) : baseKey;
-  const label = [baseLabel, ...(periodChanged ? [interval] : []), ...(barsChanged ? [`${barPeriod?.name} ${bars} 根`] : []), ...(weightChanged ? [`涨跌幅权重 ${weight}`] : []), ...selected.map(([field,hours]) => `${labels[field]} ${hours} 小时`)].join(' · ');
+  const label = [baseLabel, ...(periodChanged ? [interval] : []), ...(barsChanged ? [`${barPeriod?.name} ${bars} 根`] : []), ...(smoothChanged ? ['平滑 '+smoothBars+' 根'] : []), ...(weightChanged ? [`涨跌幅权重 ${weight}`] : []), ...selected.map(([field,hours]) => `${labels[field]} ${hours} 小时`)].join(' · ');
   const next = { ...snapshot, definitionKey, ...(periodChanged || originalTime.interval ? { interval } : {}) };
   if (configured) qualityMetricPlan(next, base.metric);
   const choice = snapshot.featureId + ':' + base.metric;

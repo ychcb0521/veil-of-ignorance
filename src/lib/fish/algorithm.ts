@@ -1,3 +1,4 @@
+import { smoothAdxHistory } from '../smoothAdxHistory';
 import { DBL5_CAPTURE_LINES, isDbl5CaptureLine } from './dbl5Capture';
 import { STAR_EVIDENCE_DEFS, refineStarReadings, isStarEvidence } from './starEvidence';
 import { hasOriginAge, originPassesAt, originSeries, validateOrigin, type OriginCrossing, type OriginTrace, crossingEvents, validateCrossing, type Crossing } from './crossing';
@@ -107,6 +108,10 @@ function convergenceHistory(program: Program,params: Record<string,number>,minut
     else if(n.name==='beta')extra=hours(2)-1;
     else if(n.name==='retain')extra=(n.args.length===6?Math.max(1,Math.ceil(48*60/minutes)):hours(4,48))-1;
     else if(n.name==='ema')extra=32*hours(1);
+    else if(n.name==='smooth_volume_adx'||n.name==='smooth_volume_adx3'){
+      const index=n.name==='smooth_volume_adx'?4:5;
+      extra=smoothAdxHistory(arg(index),arg(index+1,arg(index)),minutes);
+    }
     else if(n.name==='atr'||n.name==='adx'||n.name==='signed_adx'||n.name==='signed_adx_atr'||n.name==='signed_adx_atr_return'){
       const size=arg(3), warm=size+(size===1?0:Math.ceil(32*-Math.LN2/Math.log1p(-1/size)));
       extra=n.name==='atr'?warm:2*warm-1;

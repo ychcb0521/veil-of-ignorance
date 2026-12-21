@@ -24,7 +24,7 @@ import { ctbaFormula, CTBA_DESCRIPTION, CTBA_12H_DEFAULTS } from '@/lib/ctba';
 import { CBA2_DEFINITION, CBA2_FORMULA } from '@/lib/cba2';
 import { MBI2_Z0, MBI2_TOOLTIP, mbi2HoursOf, mbi2NOf, mbi2Z0Of, mbi2BandOf, mbi2ConfirmOf, validateMbi2Params, type Mbi2Params } from '@/lib/mbi2';
 import { MBI_N, MBI_Z0, MBI_TOOLTIP, mbiNOf, mbiZ0Of, validateMbiParams, type MbiParams } from '@/lib/mbi';
-import { VOLUME_ADX, volumeAdxFormula, indicatorQuote } from '../volumeAdx';
+import { VOLUME_ADX, volumeAdxFormula, indicatorQuote, isVolumeQuoteOnly, isSmoothAdx } from '../volumeAdx';
 import { appendResearchAverages } from '@/lib/researchAverageFormula';
 import {FOCUS_BASE_ARITIES} from '@/lib/recentFocusMath';
 export { MBI_N, MBI_Z0 };
@@ -1176,12 +1176,14 @@ export const DIRECTIONAL_ADX_ATR_DEF: DeepDigFeatureDef = {
     { core: 'DIRECTIONAL_ADX_ATR', avg: 'avg_DIRECTIONAL_ADX_ATR', avg2: 'avg_DIRECTIONAL_ADX_ATR_2' }) + '\nDIRECTIONAL_ADX_ATR = DIRECTIONAL_ADX_ATR',
 };
 
-export const [DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF] = VOLUME_ADX.map(spec => {
+export const [DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF] = VOLUME_ADX.map(spec => {
   const {id,core,name,three}=spec;
   const mix=three?'25% × 方向成交量 Vd × 100 + 25% × 成交攻击性 A × 100':'50% × 方向成交量 Vd × 100';
   return {
     ...ADX_DEF, id, chartCore:core, short:name, name,
-    definition:'50% × 带方向的 ADX（ATR版） + '+mix+'。默认 5 分钟、14 根，BSS 近期 1 小时、基准 24 小时。先逐根合成再算均值，范围 −100～100。'+(three?'需要主动成交额。':'无需主动成交额。'),
+    definition:isSmoothAdx(core)
+      ? '50% × 带方向的 ADX（ATR版） + '+(three?'25% × 平滑方向成交量 + 25% × 平滑成交攻击性':'50% × 平滑方向成交量')+'。默认 5 分钟，方向、涨跌和近期成交额共用 N 根（默认 14），成交额基准和标准化各 24 小时。Vd、A 放大 100 倍后分别按 S 根做 Wilder 平滑，S 留空跟随 N，填值固定。合成后计算均值，范围 −100～100。'+(three?'需要主动成交额。':'无需主动成交额。')
+      : '50% × 带方向的 ADX（ATR版） + '+mix+'。默认 5 分钟、14 根，BSS 近期 1 小时、基准 24 小时。先逐根合成再算均值，范围 −100～100。'+(three?'需要主动成交额。':'无需主动成交额。'),
     formula:appendResearchAverages(volumeAdxFormula(spec),new Set([core]),{core,avg:'avg_'+core,avg2:'avg_'+core+'_2'})+'\n'+core+' = '+core,
   };
 });
@@ -1215,7 +1217,7 @@ _near45m = avg(_direction, 0.75)
 ADX_SIX = 0 * full(_direction, 288) + (_far12 + _far6 + _far3 + _far90m + _far45m + _near45m) / 6`,
 } satisfies DeepDigFeatureDef;
 
-export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, SIGNED_ADX_ATR_DEF];
+export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF];
 
 /** 新增特征值的模板。 */
 export function newFeatureTemplate(now: number): DeepDigFeatureDef {
@@ -1432,9 +1434,9 @@ export function computeFeatureValues(
   if (!compiled.usesAti6h && !compiled.usesPrs6h && !compiled.usesSbs5m && !compiled.usesDbl5 && window.coverage < MIN_WINDOW_COVERAGE) return none();
   if (compiled.usesAmounts && !compiled.usesAti6h && !compiled.usesPrs6h && !compiled.usesSbs5m && !compiled.usesDbl5) {
     // Keep the historical paired-amount coverage rule for all older definitions.
-    const quoteOnly = featureTemplateId(params)===DIRECTIONAL_ADX_ATR_VD_DEF.id &&
+    const quoteOnly = isVolumeQuoteOnly(featureTemplateId(params)) &&
       !compiled.program.inputs.has('B') && !compiled.program.inputs.has('S') &&
-      compiled.program.statements.some(s=>s.name===DIRECTIONAL_ADX_ATR_VD_DEF.chartCore);
+      compiled.program.statements.some(s=>s.name===VOLUME_ADX.find(spec=>spec.id===featureTemplateId(params))?.core);
     const withAmounts = bars.filter(b => indicatorQuote(params,b) != null && (quoteOnly || b.takerBuyQuoteVolume != null)).length;
     if (withAmounts < MIN_AMOUNT_COVERAGE * bars.length) return none();
   }
@@ -1553,7 +1555,7 @@ export function evaluateOnBars(bars: readonly ResearchBar[], compiled: CompiledF
   if(compiled.usesMbi2||featureUsesMbi2(params))validateMbi2Params(params,intervalMs(intervalOf(params))/60000);
   const shared = cache || !round ? barInputs(bars,cache) : round(bars);
   // Never write the independent quote column into a shared round or legacy evaluation cache.
-  const input = featureTemplateId(params)===DIRECTIONAL_ADX_ATR_VD_DEF.id && bars.some(b=>b.quoteVolume==null)
+  const input = isVolumeQuoteOnly(featureTemplateId(params)) && bars.some(b=>b.quoteVolume==null)
     ? {...shared,Q:Float64Array.from(bars,b=>indicatorQuote(params,b)??NaN)} : shared;
   let DBL5_details:Dbl5Row[]|undefined,DBL5_checkpoint:Dbl5Checkpoint|undefined;
   let DBL5P_details:Dbl5GuardPlusRow[]|undefined, DBL5P_checkpoint:Dbl5GuardPlusCheckpoint|undefined;

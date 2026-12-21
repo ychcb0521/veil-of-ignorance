@@ -1,4 +1,4 @@
-import { VOLUME_ADX, volumeAdxValues } from './volumeAdx';
+import { VOLUME_ADX, volumeAdxValues, isSmoothAdx } from './volumeAdx';
 import { signedAdxAtrReturn } from './signedAdxAtrReturn';
 import { signedAdxAtr } from '@/lib/signedAdxAtr';
 import { signedAdx } from '@/lib/signedAdx';
@@ -477,9 +477,14 @@ const nativeSmoothing: Record<string, number[]> = {
   DMI:[6], TRIX:[9], EMV:[9], AO:[34], COPP_CUSTOM:[11,10],
 };
 
-export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
+export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; smoothBars?:number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
   if (nativeSmoothing[kcName]) return [ind.period, ...nativeSmoothing[kcName]];
   const adxType = adxPanes[kcName]?.type;
+  if (isSmoothAdx(adxType)) {
+    const params=[ind.period,ind.smoothBars??ind.period];
+    if(kcName!==adxType)params.push(validHours(ind.avgHours,AVG_DEFAULT_HOURS));
+    return params;
+  }
   if (adxType === 'ADX_SIGNED_RETURN' || adxType === 'ADX_SIGNED_RETURN_ATR') {
     const params = [ind.period, ind.returnWeight ?? 10];
     if (kcName !== adxType) params.push(validHours(ind.avgHours, AVG_DEFAULT_HOURS));
@@ -795,7 +800,8 @@ export function registerCustomIndicators() {
     const weighted = adxPanes[name]?.type === 'ADX_SIGNED_RETURN_ATR' ? signedAdxAtrReturn : signedAdx;
     const atrVersion = !!volume || adxPanes[name]?.type === 'DIRECTIONAL_ADX_ATR';
     const directional = atrVersion || adxPanes[name]?.type === 'DIRECTIONAL_ADX';
-    const defaults = directional ? [14] : [14, 10];
+    const smooth = isSmoothAdx(volume?.core);
+    const defaults = smooth ? [14,14] : directional ? [14] : [14, 10];
     registerIndicator({
       name, shortName: label, minValue: atrVersion ? -100 : 0, maxValue: atrVersion ? 100 : 0,
       calcParams: kind === 'raw' ? defaults : [...defaults, AVG_DEFAULT_HOURS],
@@ -810,13 +816,13 @@ export function registerCustomIndicators() {
         const bars = withChartHistory(visible, indicator.extendData);
         const [period = 14] = indicator.calcParams;
         const weight = directional ? 0 : (indicator.calcParams[1] ?? 10);
-        const hours = indicator.calcParams[directional ? 1 : 2] ?? AVG_DEFAULT_HOURS;
+        const hours = indicator.calcParams[directional && !smooth ? 1 : 2] ?? AVG_DEFAULT_HOURS;
         const intervalMs = volume || kind !== 'raw' ? inferIntervalMs(bars.map(bar=>({time:bar.timestamp}))) ?? DSP_BASE_INTERVAL_MS : DSP_BASE_INTERVAL_MS;
         const raw = volume ? volumeAdxValues(volume,period,intervalMs/60000,bars.map(b=>({
           high:b.high,low:b.low,close:b.close,
           quoteVolume:b.turnover ?? (b.volumeAdxQuote as number | undefined) ?? (b.ATI6H_quoteVolume as number | undefined),
           takerBuyQuoteVolume:b.takerBuyTurnover as number | undefined,
-        }))) : atrVersion ? signedAdxAtr(highs(bars), lows(bars), closes(bars), period)
+        })),smooth?indicator.calcParams[1]:undefined) : atrVersion ? signedAdxAtr(highs(bars), lows(bars), closes(bars), period)
           : weighted(highs(bars), lows(bars), closes(bars), period, weight);
         const values = kind === 'raw' ? raw : displayAverage(raw, hours, kind, intervalMs / 60000);
         return Array.from(values.subarray(bars.length - visible.length), value => Number.isFinite(value) ? { value } : {});

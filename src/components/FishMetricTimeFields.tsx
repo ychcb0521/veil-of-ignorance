@@ -86,6 +86,18 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
         }}/>
       根
     </label>}
+    {barPeriod?.smooth && <label className="inline-flex items-center gap-1">
+      平滑 S
+      <input aria-label={label+' 平滑根数'} type="number" min="1" step="1" disabled={disabled}
+        value={time?.smoothBars ?? ''} placeholder={String(barPeriod.smoothBars ?? time?.adxBars ?? barPeriod.bars)}
+        className={field+' w-24 font-mono tabular-nums'} onChange={event=>{
+          const next={...time};
+          if (event.target.value) next.smoothBars=event.target.value;
+          else delete next.smoothBars;
+          onChange(next);
+        }}/>
+      根（留空{barPeriod.smoothBars?'沿用公式':'跟随周期'}）
+    </label>}
     {barPeriod?.returnWeight !== undefined && <label className="inline-flex items-center gap-1">
       涨跌幅权重
       <input aria-label={`${label} 涨跌幅权重`} type="number" min="0" step="any" disabled={disabled}
@@ -127,6 +139,7 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
   const summary = [
     interval,
     barPeriod && (time?.[barPeriod.key] || barPeriod.bars) + ' 根',
+    barPeriod?.smooth && '平滑 ' + (time?.smoothBars || barPeriod.smoothBars || '跟随周期'),
     barPeriod?.returnWeight !== undefined && '权重 ' + (time?.returnWeight || barPeriod.returnWeight),
     ...hours.map(key => time?.[key] &&
       (key === 'window' ? '均值 ' : key === 'avgh' ? '回看 ' : '半衰期 ') + time[key] + 'h'),

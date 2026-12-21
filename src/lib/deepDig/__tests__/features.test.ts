@@ -146,7 +146,7 @@ describe('【用户要求】Deep dig 分组标准：按用户写的条件划分�
       ...SELLER_FOCUS_FEATURES.map(d=>d.id),
       'cbi2-no-btc-v1', 'cdi2-no-btc-v1', 'state-no-btc-v1', 'state2-no-btc-v1',
       'cdi2-retain-no-btc-v1', 'cdi2-v2-no-btc-v1', 'cdi2-retain-v2-no-btc-v1', 'state-v2-no-btc-v1',
-      'atr-price-pct-v1', 'bss-mz-v1', 'bss-vd-v1', 'bss-a-v1', 'adx-v1', 'adx-signed-return-v1', 'directional-adx-v1', 'directional-adx-six-24h-v1', 'bss-100-v1', 'directional-adx-atr-v1', 'directional-adx-atr-vd-a-v1', 'directional-adx-atr-vd-v1', 'adx-signed-return-atr-v1',
+      'atr-price-pct-v1', 'bss-mz-v1', 'bss-vd-v1', 'bss-a-v1', 'adx-v1', 'adx-signed-return-v1', 'directional-adx-v1', 'directional-adx-six-24h-v1', 'bss-100-v1', 'directional-adx-atr-v1', 'directional-adx-atr-vd-a-v1', 'directional-adx-atr-vd-v1', 'adx-signed-return-atr-v1', 'directional-adx-atr-vd-a-smooth-v1','directional-adx-atr-vd-smooth-v1',
     ];
     expect(merged.map(d => d.id)).toEqual([...expected, b.id, a.id]);
     expect(merged[0]).toMatchObject({ name: '改过的名字', builtin: true });

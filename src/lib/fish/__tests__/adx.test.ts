@@ -5,7 +5,7 @@ import { signedAdx } from '@/lib/signedAdx';
 import { displayAverage } from '@/lib/avgHighlight';
 import { expect, it } from 'vitest';
 import { ADX } from 'technicalindicators';
-import { ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
+import { ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, mergeFeatureDefs } from '@/lib/deepDig/features';
 import { compileFishProgram, evaluateFishProgram } from '../algorithm';
 import { qualityMetricPlan } from '../quality';
 import { additionMetricTime, withMetricSnapshotTime } from '../qualityAdditionMetric';
@@ -54,6 +54,8 @@ it.each([
   {feature: DIRECTIONAL_ADX_ATR_DEF, weight: 0},
   {feature: DIRECTIONAL_ADX_ATR_VD_DEF, weight: 0},
   {feature: DIRECTIONAL_ADX_ATR_VD_A_DEF, weight: 0},
+  {feature: DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, weight: 0},
+  {feature: DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, weight: 0},
 ])('restores all three $feature.short series across algorithm selectors', ({feature, weight}) => {
   const defs = mergeFeatureDefs([]).filter(d => d.id === ADX_DEF.id || d.id === feature.id);
   const core = feature.chartCore!;
@@ -66,7 +68,7 @@ it.each([
   const bars = Array.from({length:100}, (_, i) => {
     const close = 110 + 7 * Math.cos(i / 4);
     return {openTime:i * 3600000, open:close, high:close+1, low:close-1, close, volume:1, quoteVolume:close,
-      takerBuyVolume:null, takerBuyQuoteVolume:feature===DIRECTIONAL_ADX_ATR_VD_A_DEF?close*0.53:null, refClose:null};
+      takerBuyVolume:null, takerBuyQuoteVolume:[ DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF ].includes(feature)?close*0.53:null, refClose:null};
   });
   const volume=VOLUME_ADX.find(s=>s.id===feature.id);
   const raw = volume?volumeAdxValues(volume,3,60,bars):(feature === SIGNED_ADX_ATR_DEF ? signedAdxAtrReturn : feature === DIRECTIONAL_ADX_ATR_DEF ? signedAdxAtr : signedAdx)(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, weight);
@@ -96,4 +98,16 @@ it.each([
     expect(additionMetricTime(zero.snapshot)).toEqual({returnWeight:'0'});
     expect(withMetricSnapshotTime(zero, {}).snapshot.definitionKey).toBe(buy.snapshot.definitionKey);
   }
+});
+
+it.each([DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF,DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF])('freezes explicit S=N and restores follow mode ($short)',def=>{
+  const base = makeQualityBuyFilter(def.id+':'+def.chartCore,'>',0,true,[def]);
+  const locked = withMetricSnapshotTime(base,{smoothBars:'14'});
+  expect(locked.snapshot.definitionKey).not.toBe(base.snapshot.definitionKey);
+  expect(additionMetricTime(locked.snapshot)).toEqual({smoothBars:'14'});
+  const changed = withMetricSnapshotTime(locked,{adxBars:'7',smoothBars:'14'});
+  expect(qualityMetricPlan(changed.snapshot,base.metric).plan.def.formula).toContain(', 7, 14)');
+  expect(withMetricSnapshotTime(locked,{}).snapshot.definitionKey).toBe(base.snapshot.definitionKey);
+  for(const smoothBars of ['0','-1','1.5','bad'])
+    expect(()=>withMetricSnapshotTime(base,{smoothBars})).toThrow();
 });

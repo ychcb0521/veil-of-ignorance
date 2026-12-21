@@ -490,7 +490,7 @@ export type CalcResult =
   | { kind: 'ichimoku'; data: IchimokuResult[] }
   | { kind: 'boll'; data: BollBand[] };
 
-export function calculateIndicator(type: string, data: KlineData[], period: number): CalcResult | null {
+export function calculateIndicator(type: string, data: KlineData[], period: number, smoothBars?: number): CalcResult | null {
   try {
     switch (type) {
       case 'MA': return { kind: 'line', data: calcSMA(data, period) };
@@ -512,10 +512,12 @@ export function calculateIndicator(type: string, data: KlineData[], period: numb
       case 'RSI': return { kind: 'line', data: calcRSI(data, period) };
       case 'MACD': return { kind: 'macd', data: calcMACD(data, period) };
       case 'ATR': return { kind: 'line', data: calcATR(data, period) };
+      case 'DIRECTIONAL_ADX_ATR_VD_A_SMOOTH':
+      case 'DIRECTIONAL_ADX_ATR_VD_SMOOTH':
       case 'DIRECTIONAL_ADX_ATR_VD_A':
       case 'DIRECTIONAL_ADX_ATR_VD': {
         const spec=VOLUME_ADX.find(s=>s.core===type)!;
-        const scores=volumeAdxValues(spec,period,(inferIntervalMs(data)??300000)/60000,data.map(b=>({...b,quoteVolume:b.quoteVolume??b.ATI6H_quoteVolume})));
+        const scores=volumeAdxValues(spec,period,(inferIntervalMs(data)??300000)/60000,data.map(b=>({...b,quoteVolume:b.quoteVolume??b.ATI6H_quoteVolume})),smoothBars);
         return { kind:'line', data:data.flatMap((b,i)=>Number.isFinite(scores[i])?[{time:b.time,value:scores[i]}]:[]) };
       }
       case 'DIRECTIONAL_ADX_ATR':

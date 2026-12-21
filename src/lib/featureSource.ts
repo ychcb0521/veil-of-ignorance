@@ -343,7 +343,7 @@ export function chartFeatureSeries(dataList: KLineData[], featureId: string, per
       b.close = (def.retentionSourceId || usesMbi || usesMbi2 || marketEvidence || templateId === 'ctba') && (d.cba2Closed === false || d.timestamp + intervalMs(params.interval) > Date.now()) ? NaN : d.close;
       b.volume = typeof d.volume === 'number' ? d.volume : NaN; b.takerBuyVolume = null;
       b.quoteVolume = marketEvidence&&typeof d.ATI6H_quoteVolume==='number'?d.ATI6H_quoteVolume:typeof d.turnover === 'number' ? d.turnover : null;
-      if (templateId==='directional-adx-atr-vd-v1' && b.quoteVolume==null) b.quoteVolume=typeof d.volumeAdxQuote==='number'?d.volumeAdxQuote:typeof d.ATI6H_quoteVolume==='number'?d.ATI6H_quoteVolume:null;
+      if ((templateId==='directional-adx-atr-vd-v1' || templateId==='directional-adx-atr-vd-smooth-v1') && b.quoteVolume==null) b.quoteVolume=typeof d.volumeAdxQuote==='number'?d.volumeAdxQuote:typeof d.ATI6H_quoteVolume==='number'?d.ATI6H_quoteVolume:null;
       b.takerBuyQuoteVolume = marketEvidence&&typeof d.ATI6H_takerBuyQuoteVolume==='number'?d.ATI6H_takerBuyQuoteVolume:typeof d.takerBuyTurnover === 'number' ? d.takerBuyTurnover as number : null;
       if ((def.retentionSourceId || templateId === 'ctba') && !Number.isFinite(b.close)) {
         // Components must also hide forming VWAP/flow, not only the final score.

@@ -12,6 +12,7 @@
  *   - 算不出来（除以 0、ln 负数、序列开头没有前一根……）记为「空」：空参与运算结果还是空，nz() 可以把空换成 0。
  */
 
+import { smoothAdxHistory } from '../smoothAdxHistory';
 import { signedAdxAtrReturn } from '../signedAdxAtrReturn';
 import { signedAdxAtr } from '@/lib/signedAdxAtr';
 import { signedAdx } from '../signedAdx';
@@ -72,6 +73,8 @@ const ORIGINAL_FUNCTIONS: readonly FunctionSpec[] = [
   { name: 'msum', min: 2, max: 2, usage: 'msum(x, n)', help: '最近 n 根（含当根）的和：空值跳过，一个都没有记空（sum 要求 n 根都有值）' },
   { name: 'beta', min: 3, max: 3, usage: 'beta(y, x, h)', help: '过去 h 小时（含当根）y 对 x 的回归斜率：两个都有值的根才算，少于 2 根记空' },
   { name: 'clip', min: 3, max: 3, usage: 'clip(x, lo, hi)', help: '截断到 lo ~ hi' },
+  { name:'smooth_volume_adx', min:5, max:6, usage:'smooth_volume_adx(H, L, C, Q, N[, S])', help:'两因素 ADX（平滑版）。方向与成交量共用 N 根，成交量按 S 根 Wilder 平滑，省略 S 跟随 N。' },
+  { name:'smooth_volume_adx3', min:6, max:7, usage:'smooth_volume_adx3(H, L, C, Q, B, N[, S])', help:'三因素 ADX（平滑版）。方向、成交量和主动成交额共用 N 根，后两项分别按 S 根 Wilder 平滑，省略 S 跟随 N。' },
   { name: 'signed_adx_atr_return', min: 5, max: 5, usage: 'signed_adx_atr_return(H, L, C, n, weight)', help: 'ADX-自制（ATR版）。ATR 方向分加上权重乘以最近 n 根收盘涨跌幅（百分点），不截断。' },
   { name: 'signed_adx_atr', min: 4, max: 4, usage: 'signed_adx_atr(H, L, C, n)', help: '带方向的 ADX（ATR版）。用真实波幅归一化方向扩展量，按 Wilder 平滑 +DI 与 −DI 之差。' },
   { name: 'signed_adx', min: 5, max: 5, usage: 'signed_adx(H, L, C, n, weight)', help: 'ADX-自制。带符号的 Wilder 方向分加上 n 根收盘涨跌幅（百分数）乘以权重。' },
@@ -188,6 +191,10 @@ export function programHistoryBars(program: Program, params: Record<string, numb
     else if (n.name === 'ago') extra = barsForHours(arg(1), barMinutes);
     else if (n.name === 'beta') extra = barsForHours(arg(2), barMinutes) - 1;
     else if (n.name === 'adx' || n.name === 'signed_adx' || n.name === 'signed_adx_atr' || n.name === 'signed_adx_atr_return') extra = 2 * arg(3) - 1;
+    else if (n.name === 'smooth_volume_adx' || n.name === 'smooth_volume_adx3') {
+      const index=n.name==='smooth_volume_adx'?4:5;
+      extra=smoothAdxHistory(arg(index),arg(index+1,arg(index)),barMinutes);
+    }
     else if (n.name === 'atr') extra = arg(3);
     else if (n.name === 'ctba') extra = Math.max(arg(7), 5*arg(9),arg(10)) + 1;
     else if (n.name === 'mbiz' || n.name === 'mbiz2') extra = 5 * arg(1);
@@ -683,6 +690,41 @@ function memoCtba(args:Value[],focus:RecentFocus|undefined,memo?:CallMemo){
   const out=computeCtbaSeries({C:args[0] as Float64Array,H:args[1] as Float64Array,L:args[2] as Float64Array,E:args[3] as Float64Array,B:args[4] as Float64Array,S:args[5] as Float64Array,time:args[6] as Float64Array},{N,f,s,m,lambda,epsilon,alpha,beta,gamma},focus);
   memo?.ctba.push({key,out});return out;
 }
+function wilderComponent(values:Float64Array, size:number) {
+  if (size===1) return values;
+  let count=0, sum=0, mean=NaN;
+  return values.map(value=>{
+    if (!Number.isFinite(value)) { count=0; sum=0; mean=NaN; }
+    else if (count<size) {
+      sum+=value;
+      if (++count===size) mean=sum/size;
+    } else mean+=(value-mean)/size;
+    return mean;
+  });
+}
+
+function smoothVolumeAdx([high,low,close,quote,buy]:Float64Array[], n:number, s:number, minutes:number) {
+  const direction=signedAdxAtr(high,low,close,n);
+  const day=barsForHours(24,minutes);
+  const recent=rollingMean(quote,n), baseline=rollingMean(quote,day);
+  const ratio=recent.map((v,i)=>baseline[i]>0?v/baseline[i]:NaN);
+  const z=rollingZScore(ratio,day);
+  let runQ=0, runB=0;
+  const vd=wilderComponent(close.map((price,i)=>{
+    runQ=Number.isFinite(quote[i])?runQ+1:0;
+    if (runQ<n || !(close[i-n]>0) || !Number.isFinite(price)) return NaN;
+    const change=price/close[i-n]-1, vz=Math.tanh(z[i]);
+    return 100*(change>0?vz:change<0?Math.min(-vz,0):0);
+  }),s);
+  if (!buy) return direction.map((d,i)=>0.5*d+0.5*vd[i]);
+  const buys=rollingMean(buy,n), sells=rollingMean(quote.map((v,i)=>v-buy[i]),n);
+  const attack=wilderComponent(buy.map((v,i)=>{
+    runB=Number.isFinite(v)&&Number.isFinite(quote[i])?runB+1:0;
+    return runB>=n && recent[i]>0?100*((buys[i]-sells[i])/recent[i]):NaN;
+  }),s);
+  return direction.map((d,i)=>0.5*d+0.25*vd[i]+0.25*attack[i]);
+}
+
 function call(name: string, args: Value[], line: number, barMinutes: number, resume?: SeriesResume,memo?:CallMemo): Value {
   const arities=FOCUS_BASE_ARITIES[name];
   if(arities?.some(n=>n+2===args.length)){
@@ -829,6 +871,14 @@ function call(name: string, args: Value[], line: number, barMinutes: number, res
       if (!Number.isInteger(n) || n < 1) throw new FormulaError('wsum 的根数要是正整数', line);
       if (!isSeries(x)) { let t = 0; for (let j = 0; j < n; j++) t += 2 ** (-j / h); return x * t; }
       return wsumBars(x, h, n, resume);
+    }
+    case 'smooth_volume_adx': case 'smooth_volume_adx3': {
+      const index=name==='smooth_volume_adx'?4:5;
+      const n=scalarArg(args[index],name,'周期',line);
+      const s=args.length>index+1?scalarArg(args[index+1],name,'平滑根数',line):n;
+      if (![n,s].every(k=>Number.isSafeInteger(k)&&k>0)) throw new FormulaError('周期和平滑根数须为正整数',line);
+      const inputs=args.slice(0,index);
+      return inputs.every(isSeries)?smoothVolumeAdx(inputs,n,s,barMinutes):NaN;
     }
     case 'signed_adx_atr': {
       const period = scalarArg(args[3], name, '根数', line);

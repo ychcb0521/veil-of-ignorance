@@ -1,7 +1,7 @@
 import { chartAmountFields } from '@/hooks/useBinanceData';
 import { replayIndicatorBars } from '@/hooks/useReplayIndicatorHistory';
 import { VOLUME_ADX } from '@/lib/volumeAdx';
-import { DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF } from '@/lib/deepDig/features';
+import { DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF } from '@/lib/deepDig/features';
 import { compileFishPreference } from '@/lib/fish/scanPlan';
 import { evaluateFishProgram } from '@/lib/fish/algorithm';
 import { mbiBars } from '@/lib/deepDig/__tests__/fixtures/mbiBars';
@@ -50,13 +50,13 @@ describe('自制区的十个特征值', () => {
     const chartBars=bars.map(b=>({...b,timestamp:b.openTime,...chartAmountFields({quoteVolume:b.quoteVolume!,takerBuyQuoteVolume:b.takerBuyQuoteVolume??undefined},1,true)}));
     const config={type:spec.core,enabled:true,period:7,avgHours:12};
     expect(replayIndicatorBars(JSON.stringify([config]),60000)).toBeGreaterThanOrEqual(60*60);
-    const def=spec.three?DIRECTIONAL_ADX_ATR_VD_A_DEF:DIRECTIONAL_ADX_ATR_VD_DEF;
+    const def=spec.core.endsWith('_SMOOTH')?(spec.three?DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF:DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF):spec.three?DIRECTIONAL_ADX_ATR_VD_A_DEF:DIRECTIONAL_ADX_ATR_VD_DEF;
     const core=spec.core;
     for(const [i,key] of [core,core+'_AVG',core+'_AVG2'].entries()){
       const pane=registered.get(key);
       expect(pane).toMatchObject({minValue:-100,maxValue:100});
       const params=indicatorCalcParams(key,config);
-      expect(params).toEqual(i?[7,12]:[7]);
+      expect(params).toEqual([7,...(core.endsWith('_SMOOTH')?[7]:[]),...(i?[12]:[])]);
       const actual=pane.calc(chartBars,{calcParams:params});
       const plan=compileFishPreference(def,{statistic:[core,'avg_'+core,'avg_'+core+'_2'][i],direction:'>',threshold:'0',constraints:[],time:{adxBars:'7',...(i?{window:'12'}:{})}});
       const expected=evaluateFishProgram(bars,plan).value;
@@ -71,7 +71,7 @@ describe('自制区的十个特征值', () => {
       const close = 100 + Math.sin(i / 10);
       return {timestamp: i * step, researchSymbol:'STARUSDT', high:close+1, low:close-1, close,turnover:200+i%91,takerBuyTurnover:97};
     });
-    for (const type of ['DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR','ADX']) {
+    for (const type of ['DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','DIRECTIONAL_ADX_ATR_VD_A_SMOOTH','DIRECTIONAL_ADX_ATR_VD_SMOOTH','ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR','ADX']) {
       for (const name of [CUSTOM_INDICATOR_MAP[type], ...INDICATOR_COMPANIONS[type].map(c=>c.kcName)]) {
         const chart = registered.get(name);
         const calcParams = chart.calcParams;
@@ -86,6 +86,37 @@ describe('自制区的十个特征值', () => {
             expect(calc({...history,...invalid})[0]).toEqual({});
         }
       }
+    }
+  });
+  it.each(VOLUME_ADX.slice(2))('locks and releases chart smoothing for $name',spec=>{
+    const change=vi.fn(),initial={type:spec.core,period:14,enabled:true};
+    const shown=(item:typeof initial)=><IndicatorMenu open indicators={[item]} onClose={()=>{}} onIndicatorsChange={change}/>;
+    const {rerender}=render(shown(initial));
+    const toggle=()=>fireEvent.click(screen.getByLabelText(spec.name+' 平滑跟随周期'));
+    toggle();
+    expect(change.mock.lastCall![0][0]).toEqual({...initial,smoothBars:14});
+    rerender(shown(change.mock.lastCall![0][0]));
+    fireEvent.change(screen.getByLabelText(spec.name+' 参数'),{target:{value:'7'}});
+    expect(change.mock.lastCall![0][0]).toEqual({...initial,period:7,smoothBars:14});
+    rerender(shown(change.mock.lastCall![0][0]));
+    fireEvent.change(screen.getByLabelText(spec.name+' 平滑根数'),{target:{value:'1'}});
+    const changed=change.mock.lastCall![0][0];
+    expect(indicatorCalcParams(spec.core,changed)).toEqual([7,1]);
+    rerender(shown(changed));
+    toggle();
+    expect(change.mock.lastCall![0][0]).toEqual({...initial,period:7});
+  });
+  it.each(VOLUME_ADX.slice(2))('uses enough 1m volume and RMA history for $name',spec=>{
+    const config={type:spec.core,period:19,smoothBars:31,enabled:true,avgHours:24};
+    const size=replayIndicatorBars(JSON.stringify([config]),60000);
+    expect(size).toBeGreaterThan(3*1440+600);
+    const all=mbiBars(size+1300,60000).map(b=>({...b,timestamp:b.openTime,researchSymbol:'STARUSDT',
+      turnover:b.quoteVolume,takerBuyTurnover:b.takerBuyQuoteVolume}));
+    for(const key of [spec.core,spec.core+'_AVG',spec.core+'_AVG2']){
+      const pane=registered.get(key),calcParams=indicatorCalcParams(key,config);
+      const history={symbol:'STARUSDT',step:60000,bars:all.slice(1000,1000+size)};
+      const actual=pane.calc(all.slice(1000+size),{calcParams,extendData:history});
+      expect(actual[0].value).toBeCloseTo(pane.calc(all,{calcParams})[1000+size].value,7);
     }
   });
   it('toggles ADX panes independently and applies the configured hours to both areas', () => {
@@ -360,7 +391,7 @@ describe('自制区的十个特征值', () => {
     expect(within(group).getByText('5m · 定义参数')).toBeInTheDocument();expect(registered.has('SBS5M_CUSTOM')).toBe(true);
   });
   it('按 Deep dig 图示的顺序集中列出十项，均可添加；成交量分类不再混入这些特征值', () => {
-    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'ADX_SIGNED_RETURN_ATR', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD', ...ids]);
+    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'ADX_SIGNED_RETURN_ATR', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','DIRECTIONAL_ADX_ATR_VD_A_SMOOTH','DIRECTIONAL_ADX_ATR_VD_SMOOTH', ...ids]);
     const changed = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={() => {}} onIndicatorsChange={changed} />);
     expect(screen.getByRole('button', { name: '自制区' })).toHaveAttribute('aria-pressed', 'true');
