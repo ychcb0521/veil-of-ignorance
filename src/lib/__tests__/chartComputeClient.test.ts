@@ -6,6 +6,33 @@ beforeEach(()=>{vi.useFakeTimers();vi.resetModules();fake.messages=[];fake.frame
 const data=()=>[{timestamp:1000,open:1,high:2,low:1,close:1,volume:10,turnover:10,takerBuyTurnover:5},{timestamp:2000,open:1,high:3,low:1,close:2,volume:10,turnover:20,takerBuyTurnover:10}];
 const request=(bars:ReturnType<typeof data>,signature:string)=>({data:bars,signature,compiled:compileFeatureFormula('X=C'),params:{interval:'5m' as const},variables:['X'],core:'X',def:{id:'test',formula:'X=C',scale:1} as any});
 const reply=(job:any,first:number,last:number,values:number[])=>fake.worker.onmessage({data:{id:job.id,first,last,vars:{X:Float64Array.from(values)},packet:job.packet}});
+it.each(['directional-adx-atr-vd-v1','directional-adx-atr-vd-a-v1'])('passes six-block inputs and recovers %s on worker failure',async source=>{
+  const c=await import('../chartComputeClient'), r=await import('../researchIndicators');
+  const defs=await import('../featureSource'), features=await import('../deepDig/features');
+  const {mbiBars}=await import('../deepDig/__tests__/fixtures/mbiBars');
+  const def=defs.accountFeatureDefs().find(d=>d.sixSourceId===source)!;
+  const item=r.accountResearchIndicators().find(d=>d.featureId===def.id)!;
+  const two=source==='directional-adx-atr-vd-v1';
+  const sample=mbiBars(1000);
+  const bars=sample.map(b=>({timestamp:b.openTime,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume,
+    ...(two?{volumeAdxQuote:b.quoteVolume}:{turnover:b.quoteVolume!,takerBuyTurnover:b.takerBuyQuoteVolume!})}));
+  const expected=features.evaluateOnBars(sample,features.compileFeatureFormula(def.formula),def).last as Float64Array;
+  const listener=vi.fn(), unsubscribe=c.subscribeChartComputation(listener);
+  c.enableChartComputation(bars);
+  const read=()=>r.researchChartSeries(bars,item,14,{fetchReference:false}).core.at(-1);
+  expect(read()).toBeNull();
+  const packet=new Float64Array(fake.messages[0].packet);
+  const quote=packet[6],buy=packet[7];
+  fake.worker.onerror(new Error('unavailable'));
+  fake.frames.shift()!(0);
+  expect(listener).toHaveBeenCalled();
+  expect(c.isChartComputationEnabled(bars)).toBe(false);
+  expect(read()).toBeCloseTo(expected.at(-1)!,9);
+  expect(quote).toBe(sample[0].quoteVolume);
+  if(two)expect(buy).toBeNaN();
+  else expect(buy).toBe(sample[0].takerBuyQuoteVolume);
+  unsubscribe();
+});
 it('keeps only the latest pending snapshot and repaints without blocking price updates',async()=>{
  const c=await import('../chartComputeClient'),bars=data();c.enableChartComputation(bars);expect(c.isChartComputationEnabled(bars)).toBe(true);
  expect(c.requestChartComputation('X',request(bars,'a'))).toBeNull();bars[1].close=2.1;c.requestChartComputation('X',request(bars,'b'));bars[1].close=2.2;c.requestChartComputation('X',request(bars,'c'));expect(fake.messages).toHaveLength(1);

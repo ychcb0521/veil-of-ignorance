@@ -111,7 +111,8 @@ async function pump() {
     values[at+3] = number(b.low);
     values[at+4] = forming && hideFormingClose ? NaN : number(b.close);
     values[at+5] = forming && hideFormingAmounts ? NaN : number(b.volume);
-    values[at+6] = forming && hideFormingAmounts ? NaN : number(usesEvidenceVolume ? b.ATI6H_quoteVolume ?? b.turnover : b.turnover);
+    const quote = template === 'directional-adx-atr-vd-v1' ? b.turnover ?? b.volumeAdxQuote ?? b.ATI6H_quoteVolume : b.turnover;
+    values[at+6] = forming && hideFormingAmounts ? NaN : number(usesEvidenceVolume ? b.ATI6H_quoteVolume ?? b.turnover : quote);
     values[at+7] = forming && hideFormingAmounts ? NaN : number(usesEvidenceVolume ? b.ATI6H_takerBuyQuoteVolume ?? b.takerBuyTurnover : b.takerBuyTurnover);
     values[at+8] = number(r.refs?.[i]);
     values[at+9] = forming ? 0 : 1;
