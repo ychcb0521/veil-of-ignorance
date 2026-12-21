@@ -251,6 +251,11 @@ it('消防通道真实草稿保存事件镜像并恢复两因素ADX与参考线�
   fireEvent.click(screen.getByText('DBL-5 防守线断裂'));
   click('＋ 添加镜像指标');
   change('镜像指标 1','directional-two-adx-v1');
+  change('镜像读数 1','directional-two-adx-v1:avg_DIRECTIONAL_TWO_ADX_2');
+  fireEvent.click(screen.getByLabelText('镜像指标 1 周期参数'));
+  fireEvent.change(screen.getByLabelText(/镜像指标 1 .* 周期（根）/),{target:{value:'28'}});
+  change('镜像指标 1 平滑根数','1');
+  change('镜像指标 1 均值窗口（小时）','24');
   change('镜像判断 1','point');
   change('镜像门槛 1','23');
   save();
@@ -264,4 +269,6 @@ it('消防通道真实草稿保存事件镜像并恢复两因素ADX与参考线�
   expect(screen.getByLabelText('镜像定量参考线')).toHaveValue('dbl5');
   expect(screen.getByLabelText('镜像门槛 1')).toHaveValue(23);
   expect(screen.getByLabelText('镜像判断 1')).toHaveValue('point');
+  expect(screen.getByLabelText('镜像指标 1 周期参数')).toHaveTextContent('5m · 28 根 · 平滑 1 · 均值 24h');
+  expect(saved.snapshot).toEqual(plan.snapshot);
 },90000);

@@ -1,14 +1,16 @@
+import {FishMetricTimeFields} from './FishMetricTimeFields';
+import {additionMetricTime,withMetricSnapshotTime,type AdditionMetricTime} from '@/lib/fish/qualityAdditionMetric';
 import {useMemo} from 'react';
 import {useFeatureDefinitions} from '@/hooks/useFeatureDefinitions';
 import {eventStopLabels,type MirrorEvent} from '@/lib/fish/qualityMirror';
-import {qualityFilterMenuChoices} from '@/lib/fish/qualityFilters';
+import {qualityFilterDefinitions,qualityFilterMenuChoices} from '@/lib/fish/qualityFilters';
 import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
 import {defaultBoxBreak} from '@/lib/fish/qualityBoxStop';
 import {crossDraft,crossFields,type DownCrossDraft} from '@/lib/fish/qualityDownCross';
 import type {DeepDigFeatureDef} from '@/lib/deepDig/features';
 
 type Indicator=MirrorEvent['indicators'][number];
-interface Row {choice:string; threshold:string; direction:'<'|'>'; cross?:DownCrossDraft; saved?:Indicator}
+interface Row {time?:AdditionMetricTime; choice:string; threshold:string; direction:'<'|'>'; cross?:DownCrossDraft; saved?:Indicator}
 export interface EventDraft {
   stop:MirrorEvent['stop']; match:MirrorEvent['match']; fee:string; minGain:string;
   breakGuard:boolean; box?:MirrorEvent['box']; rows:Row[];
@@ -17,7 +19,7 @@ export function eventDraft(e?:MirrorEvent):EventDraft {
   return {stop:e?.stop??'static',match:e?.match??'any',fee:String(e?.feePct??.05),minGain:e?.minGainPct?.toString()??'',
     breakGuard:e?!!e.breakGuard:true,box:e?.box,rows:e?.indicators.map(saved=>({
       choice:saved.snapshot.featureId+':'+saved.rule.metric,threshold:String(saved.rule.threshold),direction:saved.rule.direction==='>'?'>':'<',
-      cross:crossDraft(saved.rule.downCross),saved,
+      time:additionMetricTime(saved.snapshot),cross:crossDraft(saved.rule.downCross),saved,
     }))??[]};
 }
 export function parseEvent(d:EventDraft,defs:readonly DeepDigFeatureDef[]):MirrorEvent{
@@ -25,11 +27,13 @@ export function parseEvent(d:EventDraft,defs:readonly DeepDigFeatureDef[]):Mirro
     ...(d.minGain.trim()?{minGainPct:Number(d.minGain)}:{}),
     ...(d.breakGuard?{breakGuard:true}:{}),
     ...(d.breakGuard||d.stop!=='static'?{box:d.box??defaultBoxBreak(defs)}:{}),
-    indicators:d.rows.map(({choice,threshold:raw,direction,cross,saved})=>{
+    indicators:d.rows.map(({choice,threshold:raw,direction,cross,saved,time})=>{
       const threshold=raw.trim()?Number(raw):NaN;
       if(!Number.isFinite(threshold))throw Error('请填写事件镜像的指标门槛');
       const source=saved&&choice===saved.snapshot.featureId+':'+saved.rule.metric?saved:makeQualitySellPlan(choice,direction,threshold,defs);
-      return {label:source.label,snapshot:{...source.snapshot,direction,threshold},rule:{metric:source.rule!.metric,direction,threshold,...crossFields(cross,threshold)}};
+      const metric=source.rule!.metric;
+      const {label,snapshot}=withMetricSnapshotTime({metric,label:source.label,snapshot:{...source.snapshot,direction,threshold}},time);
+      return {label,snapshot,rule:{metric,direction,threshold,...crossFields(cross,threshold)}};
     })};
 }
 const field='h-7 min-w-0 max-w-full rounded-md bg-muted/60 px-1.5 text-foreground tabular-nums';
@@ -37,6 +41,7 @@ const num=field+' w-24 text-right';
 export function MirrorEventEditor({draft:d,update}:{draft:EventDraft;update:(draft:EventDraft)=>void}){
   const defs=useFeatureDefinitions();
   const choices=useMemo(()=>qualityFilterMenuChoices(defs),[defs]);
+  const definitions=useMemo(()=>qualityFilterDefinitions(defs),[defs]);
   const features=new Map(choices.map(c=>[c.featureId,c.group]));
   const set=(patch:Partial<EventDraft>)=>update({...d,...patch});
   const first=choices.find(c=>c.featureId==='directional-two-adx-v1')??choices[0];
@@ -49,10 +54,12 @@ export function MirrorEventEditor({draft:d,update}:{draft:EventDraft;update:(dra
       <button type="button" className="text-primary" disabled={!first} onClick={()=>set({rows:[...d.rows,{choice:first.key,threshold:'',direction:'<'}]})}>＋ 添加镜像指标</button>
     </div>
     {d.rows.map((row,i)=>{
-      const feature=choices.find(c=>c.key===row.choice)?.featureId??row.saved?.snapshot.featureId;
+      const selected=choices.find(c=>c.key===row.choice);
+      const feature=selected?.featureId??row.saved?.snapshot.featureId;
+      const snapshot=row.saved&&row.choice===row.saved.snapshot.featureId+':'+row.saved.rule.metric?row.saved.snapshot:undefined;
       const change=(patch:Partial<Row>)=>set({rows:d.rows.map((item,j)=>j===i?{...item,...patch}:item)});
       return <div className="flex min-w-0 flex-wrap items-center gap-1.5" key={i}>
-        <select aria-label={'镜像指标 '+(i+1)} className={field} value={feature} onChange={e=>change({choice:choices.find(c=>c.featureId===e.target.value)!.key})}>
+        <select aria-label={'镜像指标 '+(i+1)} className={field} value={feature} onChange={e=>change({choice:choices.find(c=>c.featureId===e.target.value)!.key,time:undefined})}>
           {!features.has(feature!)&&<option value={feature}>已存指标 {row.saved?.label}</option>}
           {[...features].map(([id,name])=><option key={id} value={id}>{name}</option>)}
         </select>
@@ -67,6 +74,11 @@ export function MirrorEventEditor({draft:d,update}:{draft:EventDraft;update:(dra
         <input aria-label={'镜像门槛 '+(i+1)} placeholder={row.cross?'终点':'门槛'} className={num} type="number" step="any" value={row.threshold} onChange={e=>change({threshold:e.target.value})}/>
         {row.cross?.mode==='range'&&<label>时限 <input aria-label={'镜像时限 '+(i+1)} type="number" min="0" step="any" className={num} placeholder="不限" value={row.cross.hours??''} onChange={e=>change({cross:{...row.cross!,hours:e.target.value}})}/> 小时</label>}
         <button type="button" aria-label={'移除镜像指标 '+(i+1)} onClick={()=>set({rows:d.rows.filter((_,j)=>i!==j)})}>移除</button>
+        <div className="min-w-0 basis-full">
+          <FishMetricTimeFields compactVeto label={'镜像指标 '+(i+1)} metric={selected?.metric??row.saved?.rule.metric}
+            definition={feature?definitions.get(feature):undefined} snapshot={snapshot}
+            time={row.time} onChange={time=>change({time})}/>
+        </div>
       </div>;
     })}
     <div className="flex flex-wrap items-center gap-2">

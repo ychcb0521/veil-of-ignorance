@@ -1,3 +1,10 @@
+import {eventDraft,parseEvent} from '../MirrorEventEditor';
+import {DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF,evaluateOnBars} from '@/lib/deepDig/features';
+import {qualityMetricPlan,evaluateQualitySample,qualityResultKey,type QualitySample} from '@/lib/fish/quality';
+import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
+import {freezeQualityPlan,planVersionChanges} from '@/lib/fish/qualityPlanVersions';
+import type {FishReconstructionLoader} from '@/lib/fish/reconstruction';
+import {additionMetricTime} from '@/lib/fish/qualityAdditionMetric';
 import {useState} from 'react';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
@@ -66,4 +73,102 @@ it.each([NewMirrorTrigger,FishQualityMirrorEditor])('只读副本能看见事件
  expect(event).toBeVisible();expect(event).toBeDisabled();
  expect(screen.getByLabelText('启用镜像平衡减仓策略')).toBeDisabled();
  expect(setDraft).not.toHaveBeenCalled();
+});
+
+it.each([NewMirrorTrigger,FishQualityMirrorEditor])('镜像各行使用主卖出的周期、平滑、均值编辑器，保存后可独立还原',Editor=>{
+ let current:MirrorDraft;
+ const defs=[DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF],original=JSON.stringify(defs);
+ function Test({initial}:{initial:MirrorDraft}){
+   const [draft,setDraft]=useState(initial);
+   current=draft;
+   return <TooltipProvider><Editor draft={draft} setDraft={setDraft} additionEnabled={false} holdingLedger={false}/></TooltipProvider>;
+ }
+ const page=render(<Test initial={{enabled:true,gainPct:'5',sellPct:'50'}}/>);
+ const change=(label:string|RegExp,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}});
+ fireEvent.click(screen.getByRole('radio',{name:'算法 / 指标事件'}));
+ fireEvent.click(screen.getByText('DBL-5 防守线断裂'));
+ for(const i of [1,2]){
+   fireEvent.click(screen.getByText('＋ 添加镜像指标'));
+   change('镜像门槛 '+i,'5');
+   change('镜像读数 '+i,'directional-two-adx-v1:avg_DIRECTIONAL_TWO_ADX'+(i===1?'_2':''));
+   fireEvent.click(screen.getByLabelText('镜像指标 '+i+' 周期参数'));
+ }
+ change('镜像判断 1','point');
+ change(/镜像指标 1 .* 周期（根）/,'28');change('镜像指标 1 平滑根数','1');change('镜像指标 1 均值窗口（小时）','24');
+ change('镜像指标 2 K 线周期','15m');change('镜像指标 2 平滑根数','7');change('镜像指标 2 均值窗口（小时）','6');
+ const saved=parseMirrorDraft(current!,defs), [a,b]=saved.event!.indicators;
+ expect(a.rule).toMatchObject({threshold:5,downCross:{mode:'point'}});
+ expect(additionMetricTime(a.snapshot)).toEqual({adxBars:'28',smoothBars:'1',window:'24'});
+ expect(additionMetricTime(b.snapshot)).toEqual({interval:'15m',smoothBars:'7',window:'6'});
+ expect(parseMirrorDraft(mirrorDraft(saved),[])).toEqual(saved);
+ page.unmount();
+ render(<Test initial={mirrorDraft(saved)}/>);
+ expect(screen.getByLabelText('镜像指标 1 周期参数')).toHaveTextContent('5m · 28 根 · 平滑 1 · 均值 24h');
+ expect(screen.getByLabelText('镜像指标 2 周期参数')).toHaveTextContent('15m · 14 根 · 平滑 7 · 均值 6h');
+ change('镜像指标 1 平滑根数','0');
+ expect(()=>parseMirrorDraft(current!,defs)).toThrow(/平滑根数/);
+ expect(JSON.stringify(defs)).toBe(original);
+});
+
+it('平滑跟随与显式相同值独立保存，后续修改周期只带动跟随项',()=>{
+ const def=DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF,choice=def.id+':'+def.chartCore;
+ const event=parseEvent({...eventDraft(),breakGuard:false,rows:[
+   {choice,direction:'<',threshold:'1',time:{adxBars:'18'}},
+   {choice,direction:'<',threshold:'1',time:{adxBars:'18',smoothBars:'18'}},
+ ]},[def]);
+ const restored=eventDraft(event);
+ restored.rows.forEach(r=>{r.time={...r.time,adxBars:'21'};});
+ const [follow,fixed]=parseEvent(restored,[]).indicators;
+ expect(additionMetricTime(follow.snapshot)).toEqual({adxBars:'21'});
+ expect(additionMetricTime(fixed.snapshot)).toEqual({adxBars:'21',smoothBars:'18'});
+ expect(JSON.parse(follow.snapshot.definitionKey!)[0]).toContain('Q, 21)');
+ expect(JSON.parse(fixed.snapshot.definitionKey!)[0]).toContain('Q, 21, 18)');
+});
+it.each(['DIRECTIONAL_TWO_ADX','avg_DIRECTIONAL_TWO_ADX','avg_DIRECTIONAL_TWO_ADX_2'])('镜像 %s 真实读数使用自身参数，改变门槛前后独立触发，不污染同指标主卖出',async metric=>{
+ const defs=[DIRECTIONAL_TWO_ADX_DEF],choice='directional-two-adx-v1:'+metric;
+ const main=makeQualitySellPlan(choice,'<',-101,defs);
+ const row={choice,direction:'>' as const,threshold:'-101'};
+ const make=(time?:{adxBars:string;smoothBars:string;window?:string})=>freezeQualityPlan({...main,
+   holdingVetoes:[{id:'s',label:'静态回撤',kind:'static-drawdown',direction:'>=',threshold:5,enabled:true}],
+   mirrorTakeProfit:{enabled:true,mode:EVENT_MIRROR_MODE,sellPct:0,gainPct:0,
+     event:parseEvent({...eventDraft(),breakGuard:false,rows:[{...row,time}]},defs)}});
+ const original=make(),frozen=JSON.stringify(original);
+ const tuned=make({adxBars:'28',smoothBars:'1',...(metric.startsWith('avg_')?{window:'24'}:{})});
+ expect(planVersionChanges(tuned)).toEqual([]);
+ expect(tuned.snapshot).toEqual(main.snapshot);
+ const {snapshot}=tuned.mirrorTakeProfit!.event!.indicators[0];
+ const {plan}=qualityMetricPlan(snapshot,metric);
+ const M=60000,T=Date.UTC(2026,11,21);
+ const sample:QualitySample={id:'test',enteredAt:T,basis:'capture',importedAt:T,groups:[],source:{id:'s',symbol:'AAAUSDT',timeMs:T,timeLabel:'',fallbackZone:''}};
+ const bar=(t:number,step:number)=>{
+   const i=(t-T)/(5*M),price=i<0?100+Math.cos(i/8)*3+Math.sin(i*1.7):i<1?100:110;
+   return {openTime:t,open:price,high:price+1,low:price-1,close:price,volume:(i<0?5+Math.sin(i):1)*step/M,takerBuyVolume:null};
+ };
+ const load:FishReconstructionLoader=async(_row,from,end,p)=>Array.from({length:(end-from)/p.step},(_,i)=>bar(from+i*p.step,p.step));
+ const bars=await load(sample.source,T-plan.warm*plan.step,T+plan.step,plan,new AbortController().signal);
+ const series=evaluateOnBars([...bars],plan.compiled,plan.def).vars.get(plan.averageName)!;
+ const expected=typeof series==='number'?series:series[bars.length-1];
+ const run=(group:typeof tuned,minutes:number)=>evaluateQualitySample(sample,group,0,T+minutes*M,load,new AbortController().signal);
+ const checkpoint=await run(tuned,5),old=await run(original,5);
+ const changed=checkpoint.mirrorObservation?.rows[0].value;
+ expect(changed,checkpoint.reason).toBeCloseTo(expected,9);
+ expect(old.mirrorObservation?.rows[0].value).not.toBeCloseTo(expected,5);
+ expect(qualityResultKey(sample,tuned,0)).not.toEqual(qualityResultKey(sample,original,0));
+ const split=(expected+old.mirrorObservation!.rows[0].value!)/2;
+ const withSplit=(group:typeof tuned)=>{
+   const copy=structuredClone(group);
+   const row=copy.mirrorTakeProfit!.event!.indicators[0];
+   const direction=expected>split?'>' as const:'<' as const;
+   row.rule={...row.rule,threshold:split,direction};row.snapshot={...row.snapshot,threshold:split,direction};
+   return freezeQualityPlan(copy);
+ };
+ const filled=await run(withSplit(tuned),6),control=await run(withSplit(original),6);
+ expect(filled.mirrorFill,filled.reason).toMatchObject({at:T+5*M,price:110});
+ expect(control.status).toBe('open');expect(control.mirrorFill).toBeUndefined();
+ const settings=structuredClone(tuned);
+ settings.mirrorTakeProfit!.event!.indicators[0].rule.threshold=expected+1;
+ expect(planVersionChanges(settings)).not.toEqual([]);
+ const blocked=await run(freezeQualityPlan(settings),6);
+ expect(blocked.status).toBe('open');expect(blocked.mirrorFill).toBeUndefined();
+ expect(JSON.stringify(original)).toBe(frozen);
 });
