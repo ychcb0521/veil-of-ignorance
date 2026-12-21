@@ -20,7 +20,7 @@ export function replayIndicatorBars(raw: string | null, step: number) {
 }
 
 export function isChartAdx(item: IndicatorConfig) {
-  return ['ADX','DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','ADX_SIGNED_RETURN'].includes(item.type);
+  return ['ADX','DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','ADX_SIGNED_RETURN'].includes(item.type);
 }
 
 function indicatorBars(settings: IndicatorConfig[], step: number) {
@@ -32,7 +32,9 @@ function indicatorBars(settings: IndicatorConfig[], step: number) {
     const hours = item.avgHours && Number.isFinite(item.avgHours) && item.avgHours > 0 ? item.avgHours : 24;
     const averaged = item.showAverage || (item.showAverage2 !== false && (adx || item.avgHours != null || item.showAverage2));
     const window = averaged ? Math.ceil(hours * 3600000 / (adx ? step : Math.min(step,300000))) + 2 : 0;
-    bars = Math.max(bars, window + Math.ceil(period * (adx ? 24 : 2)));
+    // A 24h rolling volume baseline feeds a second 24h z-score, before any chart average.
+    const volumeHistory = item.type.startsWith('DIRECTIONAL_ADX_ATR_VD') ? 2*Math.ceil(86400000/step) : 0;
+    bars = Math.max(bars, window + Math.max(volumeHistory,Math.ceil(period * (adx ? 24 : 2))));
   }
   return bars;
 }
@@ -56,7 +58,7 @@ export function useTechnicalHistory(symbol: string, before: number, step: number
     if (!need || prefix.loading || prefix.error) return null;
     const bars = normalizeReplayKlines(prefix.klines.filter(b=>b.time>=from && b.time<before))
       .map(b=>({timestamp:b.time,open:b.open,high:b.high,low:b.low,close:b.close,
-        volume:b.volume,...chartAmountFields(b)}));
+        volume:b.volume,...chartAmountFields(b, 1, true)}));
     return {symbol, step, bars};
   },[need,prefix.loading,prefix.error,prefix.klines,from,before,symbol,step]);
   return {history, loading:need && prefix.loading, error:need && prefix.error, retry:prefix.reload};

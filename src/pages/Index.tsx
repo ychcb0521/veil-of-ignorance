@@ -844,7 +844,7 @@ const Index = () => {
             low: c.low,
             close: c.close,
             volume: c.volume,
-            ...chartAmountFields(c),
+            ...chartAmountFields(c, 1, true),
           });
         }
         // 一帧越过多根（高倍速）时让 React 立即补齐其余，与倒放策略一致
@@ -889,7 +889,7 @@ const Index = () => {
             low: Math.min(matchLow, displayClose),
             close: displayClose,
             volume: candle.volume * progress,
-            ...chartAmountFields(candle, progress),
+            ...chartAmountFields(candle, progress, true),
             cba2Closed: progress >= 1,
           });
           // 闸门与撮合必须同源，而「同源」的口径是**这根收线时撮合会用的区间**，
@@ -983,7 +983,7 @@ const Index = () => {
           runConditionalMatchingForSymbol(sym, c, Math.max(simTime, c.time));
           if (i <= loIdx + 2) {
             const m = mirrorSettledBar(c, cap);
-            api.updateData({ timestamp: m.time, open: m.open, high: m.high, low: m.low, close: m.close, volume: m.volume, ...chartAmountFields(m) });
+            api.updateData({ timestamp: m.time, open: m.open, high: m.high, low: m.low, close: m.close, volume: m.volume, ...chartAmountFields(m, 1, true) });
           }
         }
         if (crossed > 3) lastReactFlushRef.current = 0;
@@ -1011,7 +1011,7 @@ const Index = () => {
             low: Math.min(partial.low, displayClose),
             close: displayClose,
             volume: partial.volume,
-            ...chartAmountFields(partial),
+            ...chartAmountFields(partial, 1, true),
             cba2Closed: false,
           });
           // 与正放同源：倒放越过这根时撮合用的是整根 high/low，闸门必须看到同一个区间。

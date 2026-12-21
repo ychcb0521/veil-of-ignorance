@@ -1,3 +1,4 @@
+import { indicatorQuote } from '@/lib/volumeAdx';
 import type { FishExchange, FishMarket } from './exchanges';
 import { createIndicatorEntryVetoReader } from './qualityIndicatorEntryVeto';
 import type { FishReconstructionLoader } from './reconstruction';
@@ -26,7 +27,7 @@ export function createCaptureExclusionCheck(rules: CaptureExclusions, load: Fish
           const count = (cut - from) / plan.step;
           const bars = (await capture.bars).slice(-count);
           validateFishBars(bars, cut, count, plan.step);
-          if (!plan.compiled.usesAmounts || bars.every(bar => Number.isFinite(bar.quoteVolume))) return bars;
+          if (!plan.compiled.usesAmounts || bars.every(bar => Number.isFinite(indicatorQuote(plan.def,bar)))) return bars;
         } catch { /* A short or failed positive window cannot decide the common exclusion. */ }
       }
       return load(source, from, cut, plan, cancel);

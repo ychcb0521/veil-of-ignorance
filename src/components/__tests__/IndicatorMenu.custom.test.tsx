@@ -1,3 +1,10 @@
+import { chartAmountFields } from '@/hooks/useBinanceData';
+import { replayIndicatorBars } from '@/hooks/useReplayIndicatorHistory';
+import { VOLUME_ADX } from '@/lib/volumeAdx';
+import { DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF } from '@/lib/deepDig/features';
+import { compileFishPreference } from '@/lib/fish/scanPlan';
+import { evaluateFishProgram } from '@/lib/fish/algorithm';
+import { mbiBars } from '@/lib/deepDig/__tests__/fixtures/mbiBars';
 import {CLEAN_ACCELERATION_1116_ID,CLEAN_ACCELERATION_1116_NAME} from '@/lib/cleanAcceleration1116Chart';
 import { SELLER_RETENTION_SPECS } from '@/lib/sellerRetention';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,13 +45,33 @@ describe('自制区的十个特征值', () => {
     expect(indicatorCalcParams('COPP_CUSTOM',{period:14})).toEqual([14,11,10]);
     expect(indicatorCalcParams('KDJ',{period:11})).toEqual([11,3,3]);
   });
+  it.each(VOLUME_ADX)('keeps $name and both averages aligned with the scanner under period changes',spec=>{
+    const bars=mbiBars(1350).map(b=>({...b,takerBuyQuoteVolume:spec.three?b.takerBuyQuoteVolume:null}));
+    const chartBars=bars.map(b=>({...b,timestamp:b.openTime,...chartAmountFields({quoteVolume:b.quoteVolume!,takerBuyQuoteVolume:b.takerBuyQuoteVolume??undefined},1,true)}));
+    const config={type:spec.core,enabled:true,period:7,avgHours:12};
+    expect(replayIndicatorBars(JSON.stringify([config]),60000)).toBeGreaterThanOrEqual(60*60);
+    const def=spec.three?DIRECTIONAL_ADX_ATR_VD_A_DEF:DIRECTIONAL_ADX_ATR_VD_DEF;
+    const core=spec.core;
+    for(const [i,key] of [core,core+'_AVG',core+'_AVG2'].entries()){
+      const pane=registered.get(key);
+      expect(pane).toMatchObject({minValue:-100,maxValue:100});
+      const params=indicatorCalcParams(key,config);
+      expect(params).toEqual(i?[7,12]:[7]);
+      const actual=pane.calc(chartBars,{calcParams:params});
+      const plan=compileFishPreference(def,{statistic:[core,'avg_'+core,'avg_'+core+'_2'][i],direction:'>',threshold:'0',constraints:[],time:{adxBars:'7',...(i?{window:'12'}:{})}});
+      const expected=evaluateFishProgram(bars,plan).value;
+      expect(Number.isFinite(expected.at(-1))).toBe(true);
+      expect(actual.at(-1).value).toBeCloseTo(expected.at(-1)!,8);
+      if(spec.three)expect(pane.calc(chartBars.map(b=>({...b,takerBuyTurnover:undefined})),{calcParams:params}).at(-1)).toEqual({});
+    }
+  });
   it('uses hidden ADX history from the first candle without shifting the visible rows', () => {
     const step = 300000;
     const all = Array.from({length: 1350}, (_, i) => {
       const close = 100 + Math.sin(i / 10);
-      return {timestamp: i * step, researchSymbol:'STARUSDT', high:close+1, low:close-1, close};
+      return {timestamp: i * step, researchSymbol:'STARUSDT', high:close+1, low:close-1, close,turnover:200+i%91,takerBuyTurnover:97};
     });
-    for (const type of ['DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','ADX_SIGNED_RETURN','ADX']) {
+    for (const type of ['DIRECTIONAL_ADX','DIRECTIONAL_ADX_ATR','DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','ADX_SIGNED_RETURN','ADX']) {
       for (const name of [CUSTOM_INDICATOR_MAP[type], ...INDICATOR_COMPANIONS[type].map(c=>c.kcName)]) {
         const chart = registered.get(name);
         const calcParams = chart.calcParams;
@@ -307,7 +334,7 @@ describe('自制区的十个特征值', () => {
     expect(within(group).getByText('5m · 定义参数')).toBeInTheDocument();expect(registered.has('SBS5M_CUSTOM')).toBe(true);
   });
   it('按 Deep dig 图示的顺序集中列出十项，均可添加；成交量分类不再混入这些特征值', () => {
-    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', ...ids]);
+    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD', ...ids]);
     const changed = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={() => {}} onIndicatorsChange={changed} />);
     expect(screen.getByRole('button', { name: '自制区' })).toHaveAttribute('aria-pressed', 'true');

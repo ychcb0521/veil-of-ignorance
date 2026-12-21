@@ -8,6 +8,8 @@ import {
   Stochastic, StochasticRSI, WilliamsR, MFI, OBV, VWAP, ROC,
   TRIX, ForceIndex, IchimokuCloud, PSAR, KeltnerChannels,
 } from 'technicalindicators';
+import { VOLUME_ADX, volumeAdxValues } from '@/lib/volumeAdx';
+import { inferIntervalMs } from '@/lib/dynamicSchellingPoint';
 import { signedAdxAtr } from '@/lib/signedAdxAtr';
 import { signedAdx } from '@/lib/signedAdx';
 import type { KlineData } from './useBinanceData';
@@ -432,6 +434,7 @@ export const INDICATOR_PRESETS: {
   { type: 'ATR',  label: '真实波动幅度 (ATR)',     defaultPeriod: 14, isOverlay: false, color: '#EF4444' },
   { type: 'DIRECTIONAL_ADX', label: '带方向的 ADX', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
   { type: 'DIRECTIONAL_ADX_ATR', label: '带方向的 ADX（ATR版）', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
+  ...VOLUME_ADX.map(s=>({type:s.core,label:s.name,defaultPeriod:14,isOverlay:false,color:'#0ECB81'})),
   { type: 'ADX_SIGNED_RETURN', label: 'ADX-自制', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
   { type: 'ADX',  label: '平均趋向指数 (ADX)',     defaultPeriod: 14, isOverlay: false, color: '#FB923C' },
   { type: 'CCI',  label: '顺势指标 (CCI)',         defaultPeriod: 20, isOverlay: false, color: '#94A3B8' },
@@ -507,6 +510,12 @@ export function calculateIndicator(type: string, data: KlineData[], period: numb
       case 'RSI': return { kind: 'line', data: calcRSI(data, period) };
       case 'MACD': return { kind: 'macd', data: calcMACD(data, period) };
       case 'ATR': return { kind: 'line', data: calcATR(data, period) };
+      case 'DIRECTIONAL_ADX_ATR_VD_A':
+      case 'DIRECTIONAL_ADX_ATR_VD': {
+        const spec=VOLUME_ADX.find(s=>s.core===type)!;
+        const scores=volumeAdxValues(spec,period,(inferIntervalMs(data)??300000)/60000,data.map(b=>({...b,quoteVolume:b.quoteVolume??b.ATI6H_quoteVolume})));
+        return { kind:'line', data:data.flatMap((b,i)=>Number.isFinite(scores[i])?[{time:b.time,value:scores[i]}]:[]) };
+      }
       case 'DIRECTIONAL_ADX_ATR':
       case 'DIRECTIONAL_ADX':
       case 'ADX_SIGNED_RETURN': {

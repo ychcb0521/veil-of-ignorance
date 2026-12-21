@@ -29,9 +29,10 @@ export interface KlineData {
  * 图表的每一条喂数路径（整批 setData 的 toKLineData、回放逐根 updateData）都必须用它，
  * 否则逐根推进的 K 线没有金额，动态谢林点要等下一次整批刷新才算得出来（看上去「滞后出现」）。
  */
-export function chartAmountFields(d: Pick<KlineData, 'quoteVolume' | 'takerBuyQuoteVolume' | 'ATI6H_quoteVolume' | 'ATI6H_takerBuyQuoteVolume'>, progress = 1): { turnover?: number; takerBuyTurnover?: number; ATI6H_quoteVolume?:number; ATI6H_takerBuyQuoteVolume?:number } {
+export function chartAmountFields(d: Pick<KlineData, 'quoteVolume' | 'takerBuyQuoteVolume' | 'ATI6H_quoteVolume' | 'ATI6H_takerBuyQuoteVolume'>, progress = 1, includeVolumeAdx = false): { volumeAdxQuote?:number; turnover?: number; takerBuyTurnover?: number; ATI6H_quoteVolume?:number; ATI6H_takerBuyQuoteVolume?:number } {
   const raw={...(d.ATI6H_quoteVolume!==undefined?{ATI6H_quoteVolume:d.ATI6H_quoteVolume*progress}:{}),...(d.ATI6H_takerBuyQuoteVolume!==undefined?{ATI6H_takerBuyQuoteVolume:d.ATI6H_takerBuyQuoteVolume*progress}:{})};
-  return {...(d.quoteVolume!=null&&d.takerBuyQuoteVolume!=null?{turnover:d.quoteVolume*progress,takerBuyTurnover:d.takerBuyQuoteVolume*progress}:{}),...raw};
+  const volumeAdx = includeVolumeAdx && d.quoteVolume!=null && d.takerBuyQuoteVolume==null ? {volumeAdxQuote:d.quoteVolume*progress} : {};
+  return {...volumeAdx,...(d.quoteVolume!=null&&d.takerBuyQuoteVolume!=null?{turnover:d.quoteVolume*progress,takerBuyTurnover:d.takerBuyQuoteVolume*progress}:{}),...raw};
 }
 
 /** 币安 K 线数组的两列金额（第 8 列成交额、第 11 列主动买入额）；缺失或非法就不带这两个字段。 */

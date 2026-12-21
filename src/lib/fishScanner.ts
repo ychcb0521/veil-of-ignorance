@@ -1,3 +1,4 @@
+import { indicatorQuote } from '@/lib/volumeAdx';
 import { createTrendEvidenceCheck, pendingEvidence } from './fish/trendEvidence';
 import {createRazorCheck} from './fish/razorCheck';
 import { B8_ID, b8PoolMember } from './fish/b8Capture';
@@ -604,7 +605,7 @@ export class FishScanner {
       const {adapter,market,query,exchange}=await load(row,cut,signal,plan);
       const raw=await adapter.candles(market,cut,signal,query);validateFishBars(raw,cut,plan.N,plan.step);
       const bars=plan.usesTaker?await adapter.taker(market,raw,signal,query):raw;
-      if(bars.some(b=>plan.compiled.usesAmounts&&(b.quoteVolume==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null))))throw new FishError('成交额读数不全','readings');
+      if(bars.some(b=>plan.compiled.usesAmounts&&(indicatorQuote(plan.def,b)==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null))))throw new FishError('成交额读数不全','readings');
       if(!plan.compiled.usesBtc)return bars;
       // 用到 CB 时取同一家的 BTC 永续（与捕捞相同）；币安直接按名字取，其它家合约列表上面已经拉过
       const btcMarket:FishMarket=exchange==='binance'?{symbol:'BTCUSDT',instrument:'BTCUSDT',base:'BTC',multiplier:1}:adapter.btc();
@@ -1387,7 +1388,7 @@ export class FishScanner {
                   await finishMarket(p);continue;
                 }
                 const bars=plan.compiled.usesBtc?source.map(b=>({...b,refClose:btcClose.get(b.openTime)!})):source;
-                if(bars.length!==plan.N||(plan.compiled.usesAmounts||plan.compiled.usesBtc)&&bars.some(b=>(plan.compiled.usesAmounts&&(b.quoteVolume==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null)))||(plan.compiled.usesBtc&&!(b.refClose!>0))))throw new FishError('成交额或BTC读数不全','readings');
+                if(bars.length!==plan.N||(plan.compiled.usesAmounts||plan.compiled.usesBtc)&&bars.some(b=>(plan.compiled.usesAmounts&&(indicatorQuote(plan.def,b)==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null)))||(plan.compiled.usesBtc&&!(b.refClose!>0))))throw new FishError('成交额或BTC读数不全','readings');
                 const thinAt = (at:number, readings?:ReturnType<typeof evaluateFishProgram>) => {
                   if(!options.turnoverFloors?.length)return false;
                   const reusable = source === raw && at === cut && window;

@@ -38,6 +38,8 @@ export interface ResearchBar {
   /** 主动买入成交量（基础币）；数据源没有这一列时为 null，绝不补 0。 */
   takerBuyVolume: number | null;
   /** 成交额（USDT，第 8 列）与主动买入成交额（USDT，第 11 列）：动态谢林点只用金额；缺失为 null / 不带。 */
+  // Preserve separately for the quote-only ADX. Older formulas retain their paired fields.
+  volumeAdxQuote?: number;
   quoteVolume?: number | null;
   takerBuyQuoteVolume?: number | null;
   /** 同一根 K 线（同开盘时间）的对照币收盘价（Deep dig 公式里的 CB = BTCUSDT）；用到时流水线才另取、合进来，取不到为 null。 */
@@ -71,6 +73,7 @@ export function parseBinanceKlineRow(row: readonly unknown[]): ResearchBar | nul
     ...turingReplayFields(row),
     DBL5_prices:{open:String(row[1]),high:String(row[2]),low:String(row[3]),close:String(row[4])},
     takerBuyVolume: Number.isFinite(tb) && tb >= 0 && tb <= bar.volume * (1 + 1e-9) ? tb : null,
+    ...(!amountsOk && Number.isFinite(qv) && qv >= 0 ? {volumeAdxQuote:qv} : {}),
     quoteVolume: amountsOk ? qv : null,
     takerBuyQuoteVolume: amountsOk ? Math.min(tbq, qv) : null,
   };

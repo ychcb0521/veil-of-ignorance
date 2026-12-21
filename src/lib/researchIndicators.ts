@@ -234,7 +234,7 @@ export function invalidateResearchChartData(data: KLineData[], from = 0) {
   chartDataChanges.set(data, changes);
 }
 const chartDataCache = new WeakMap<KLineData[], { values: Float64Array; revision: number; generation?: number }>();
-const DATA_FIELDS = ['timestamp', 'open', 'high', 'low', 'close', 'volume', 'turnover', 'takerBuyTurnover', 'cba2Closed','ATI6H_quoteVolume','ATI6H_takerBuyQuoteVolume'] as const;
+const DATA_FIELDS = ['timestamp', 'open', 'high', 'low', 'close', 'volume', 'turnover', 'takerBuyTurnover', 'volumeAdxQuote', 'cba2Closed','ATI6H_quoteVolume','ATI6H_takerBuyQuoteVolume'] as const;
 /** Compare mutable candles without allocating thousands of row arrays each frame. */
 function dataRevision(data: KLineData[]): number {
   const generation = chartDataGenerations.get(data), cached = chartDataCache.get(data);

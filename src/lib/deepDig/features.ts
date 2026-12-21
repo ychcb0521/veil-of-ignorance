@@ -24,6 +24,7 @@ import { ctbaFormula, CTBA_DESCRIPTION, CTBA_12H_DEFAULTS } from '@/lib/ctba';
 import { CBA2_DEFINITION, CBA2_FORMULA } from '@/lib/cba2';
 import { MBI2_Z0, MBI2_TOOLTIP, mbi2HoursOf, mbi2NOf, mbi2Z0Of, mbi2BandOf, mbi2ConfirmOf, validateMbi2Params, type Mbi2Params } from '@/lib/mbi2';
 import { MBI_N, MBI_Z0, MBI_TOOLTIP, mbiNOf, mbiZ0Of, validateMbiParams, type MbiParams } from '@/lib/mbi';
+import { VOLUME_ADX, volumeAdxFormula, indicatorQuote } from '../volumeAdx';
 import { appendResearchAverages } from '@/lib/researchAverageFormula';
 import {FOCUS_BASE_ARITIES} from '@/lib/recentFocusMath';
 export { MBI_N, MBI_Z0 };
@@ -1168,6 +1169,16 @@ export const DIRECTIONAL_ADX_ATR_DEF: DeepDigFeatureDef = {
     { core: 'DIRECTIONAL_ADX_ATR', avg: 'avg_DIRECTIONAL_ADX_ATR', avg2: 'avg_DIRECTIONAL_ADX_ATR_2' }) + '\nDIRECTIONAL_ADX_ATR = DIRECTIONAL_ADX_ATR',
 };
 
+export const [DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF] = VOLUME_ADX.map(spec => {
+  const {id,core,name,three}=spec;
+  const mix=three?'25% × 方向成交量 Vd × 100 + 25% × 成交攻击性 A × 100':'50% × 方向成交量 Vd × 100';
+  return {
+    ...ADX_DEF, id, chartCore:core, short:name, name,
+    definition:'50% × 带方向的 ADX（ATR版） + '+mix+'。默认 5 分钟、14 根，BSS 近期 1 小时、基准 24 小时。先逐根合成再算均值，范围 −100～100。'+(three?'需要主动成交额。':'无需主动成交额。'),
+    formula:appendResearchAverages(volumeAdxFormula(spec),new Set([core]),{core,avg:'avg_'+core,avg2:'avg_'+core+'_2'})+'\n'+core+' = '+core,
+  };
+});
+
 export const DIRECTIONAL_ADX_DEF: DeepDigFeatureDef = {
   ...ADX_DEF, id: 'directional-adx-v1', name: '带方向的 ADX', short: '带方向的 ADX', chartCore: 'DIRECTIONAL_ADX',
   definition: 'Wilder 平滑的带符号方向分，范围 −100 至 +100，正值向上、负值向下。默认 5 分钟 K 线、14 根周期，涨跌幅权重固定为 0。',
@@ -1197,7 +1208,7 @@ _near45m = avg(_direction, 0.75)
 ADX_SIX = 0 * full(_direction, 288) + (_far12 + _far6 + _far3 + _far90m + _far45m + _near45m) / 6`,
 } satisfies DeepDigFeatureDef;
 
-export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF];
+export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF];
 
 /** 新增特征值的模板。 */
 export function newFeatureTemplate(now: number): DeepDigFeatureDef {
@@ -1413,7 +1424,11 @@ export function computeFeatureValues(
   // 这个周期的观察窗缺太多 K 线：不算（5m 观察窗在流水线里已按同一标准筛过）
   if (!compiled.usesAti6h && !compiled.usesPrs6h && !compiled.usesSbs5m && !compiled.usesDbl5 && window.coverage < MIN_WINDOW_COVERAGE) return none();
   if (compiled.usesAmounts && !compiled.usesAti6h && !compiled.usesPrs6h && !compiled.usesSbs5m && !compiled.usesDbl5) {
-    const withAmounts = bars.filter(b => b.quoteVolume != null && b.takerBuyQuoteVolume != null).length;
+    // Keep the historical paired-amount coverage rule for all older definitions.
+    const quoteOnly = featureTemplateId(params)===DIRECTIONAL_ADX_ATR_VD_DEF.id &&
+      !compiled.program.inputs.has('B') && !compiled.program.inputs.has('S') &&
+      compiled.program.statements.some(s=>s.name===DIRECTIONAL_ADX_ATR_VD_DEF.chartCore);
+    const withAmounts = bars.filter(b => indicatorQuote(params,b) != null && (quoteOnly || b.takerBuyQuoteVolume != null)).length;
     if (withAmounts < MIN_AMOUNT_COVERAGE * bars.length) return none();
   }
   try {
@@ -1529,7 +1544,10 @@ export function evaluateOnBars(bars: readonly ResearchBar[], compiled: CompiledF
 } = {}, cache?: FormulaEvaluationCache, round?: ReturnType<typeof roundBarInputs>, stream?: {engine?: Dbl5Engine}) {
   if (compiled.usesMbi || params.id === 'mbi') validateMbiParams(mbiNOf(params), mbiZ0Of(params));
   if(compiled.usesMbi2||featureUsesMbi2(params))validateMbi2Params(params,intervalMs(intervalOf(params))/60000);
-  const input = cache || !round ? barInputs(bars,cache) : round(bars);
+  const shared = cache || !round ? barInputs(bars,cache) : round(bars);
+  // Never write the independent quote column into a shared round or legacy evaluation cache.
+  const input = featureTemplateId(params)===DIRECTIONAL_ADX_ATR_VD_DEF.id && bars.some(b=>b.quoteVolume==null)
+    ? {...shared,Q:Float64Array.from(bars,b=>indicatorQuote(params,b)??NaN)} : shared;
   let DBL5_details:Dbl5Row[]|undefined,DBL5_checkpoint:Dbl5Checkpoint|undefined;
   let DBL5P_details:Dbl5GuardPlusRow[]|undefined, DBL5P_checkpoint:Dbl5GuardPlusCheckpoint|undefined;
   let DBL5C_details:Impulse1115ClassificationRow[]|undefined, DBL5C_checkpoint:Impulse1115ClassificationCheckpoint|undefined;

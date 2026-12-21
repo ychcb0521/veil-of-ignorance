@@ -1,3 +1,4 @@
+import { indicatorQuote } from '@/lib/volumeAdx';
 import { attachBackgroundFunding } from './backgroundFunding';
 import { intervalOf } from '@/lib/deepDig/features';
 import type { ResearchBar } from '@/lib/deepRsa/window';
@@ -43,7 +44,7 @@ const loadTuringWindow: FishReconstructionLoader = async (row, from, cut, plan, 
     }
     throw error;
   }
-  if (bars.some(bar => (plan.compiled.usesAmounts && !Number.isFinite(bar.quoteVolume)) ||
+  if (bars.some(bar => (plan.compiled.usesAmounts && !Number.isFinite(indicatorQuote(plan.def,bar))) ||
       (plan.usesTaker && !Number.isFinite(bar.takerBuyQuoteVolume)))) {
     throw new FishError('图灵杯离线数据缺少本指标所需的成交额或主动买入额', 'readings');
   }
@@ -121,7 +122,7 @@ export function createFishReconstructionLoader(
     validateFishBars(raw, cut, count, plan.step);
     const bars = plan.usesTaker ? bounded(await adapter.taker(market, raw, signal, query)) : raw;
     validateFishBars(bars, cut, count, plan.step);
-    if (bars.some(b => plan.compiled.usesAmounts && (!Number.isFinite(b.quoteVolume) ||
+    if (bars.some(b => plan.compiled.usesAmounts && (!Number.isFinite(indicatorQuote(plan.def,b)) ||
         (plan.usesTaker && !Number.isFinite(b.takerBuyQuoteVolume))))) throw new FishError('成交额读数不全', 'readings');
     if (!plan.compiled.usesBtc) return bars;
     const btcMarket = exchange === 'binance'
