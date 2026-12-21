@@ -1242,6 +1242,7 @@ it('saving an unrelated holding stop does not enable an absent mirror or rewrite
  render(<FishQuality state={s}/>);
  openOriginalMonitor();
  expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();
+ fireEvent.click(screen.getByLabelText('算法 / 指标事件'));
  fireEvent.change(screen.getByLabelText('持仓否决 1 阈值'),{target:{value:'15'}});
  fireEvent.click(screen.getByRole('button',{name:/^保存到/}));
  expect(s.setSellPlans).toHaveBeenCalledOnce();

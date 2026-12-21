@@ -108,12 +108,20 @@ it('烹小鲜读取失败时只读展示同账号本机副本，核验后使用�
   openAfter();
   expect(requestMonitorPreferences).toHaveBeenCalledOnce();
   expect(screen.getByText(/本机副本.*只读/)).toBeVisible();
+  const event=screen.getByLabelText('算法 / 指标事件');
+  expect(event).toBeVisible();expect(event).toBeDisabled();
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();
   expect(screen.getByLabelText('持仓监测模板')).toBeDisabled();
   expect(screen.getByRole('button',{name:'保存设置'})).toBeDisabled();
   expect(screen.getByRole('button',{name:'重试读取'})).toBeEnabled();
   expect(monitor.save).not.toHaveBeenCalled();
   page.rerender(view({...state,instantPreferenceStatus:'ready',instantMonitor:{...monitor,settings:{...monitor.settings,templateId:'cloud',name:'核验方案'}} as never}));
   expect(screen.getByLabelText('持仓监测模板')).toHaveValue('applied:cloud');
+  fireEvent.click(screen.getByLabelText('算法 / 指标事件'));
+  expect(screen.getByLabelText('算法 / 指标事件')).toBeChecked();
+  expect(screen.queryByText('工作副本有未保存的修改')).toBeNull();
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();
+  expect(monitor.save).not.toHaveBeenCalled();
   expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
 });
 

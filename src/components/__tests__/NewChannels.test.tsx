@@ -241,8 +241,9 @@ it('消防通道真实草稿保存事件镜像并恢复两因素ADX与参考线�
   const plan=sample(),original=JSON.stringify(plan);
   const saveDraft=vi.fn<(next:QualityGroup[])=>void>();
   const view=render(<NewHoldingSettings plans={[plan]} saveDraft={saveDraft}/>);
+  fireEvent.click(screen.getByRole('radio',{name:'算法 / 指标事件'}));
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();
   fireEvent.click(screen.getByLabelText('启用镜像平衡减仓策略'));
-  change('镜像平衡减仓触发方式','event-mirror-v1');
   change('镜像定量参考线','dbl5');
   const save=()=>fireEvent.click(screen.getByRole('button',{name:/保存新版草稿到/}));
   save();

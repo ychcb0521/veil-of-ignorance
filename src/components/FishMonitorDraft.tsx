@@ -46,7 +46,8 @@ function parseChangedMonitorDraft(plan: QualityGroup, draft: MonitorDraft, defin
     if(plan.impulse1115Classification)parsed.impulse1115Classification=plan.impulse1115Classification;
     else delete parsed.impulse1115Classification;
   }
-  if (same(draft.mirror, original.mirror)) parsed.mirrorTakeProfit = plan.mirrorTakeProfit;
+  const {previewMode:_,...mirror}=draft.mirror;
+  if (same(mirror, original.mirror)) parsed.mirrorTakeProfit = plan.mirrorTakeProfit;
   if (same(draft.vetoes, original.vetoes)) parsed.holdingVetoes = plan.holdingVetoes;
   if (same(draft.vetoStages, original.vetoStages)) {
     parsed.vetoStages = plan.vetoStages; parsed.vetoStageMode = plan.vetoStageMode; parsed.vetoPeakBasis = plan.vetoPeakBasis;
@@ -117,6 +118,13 @@ function parseChangedMonitorDraft(plan: QualityGroup, draft: MonitorDraft, defin
   return parsed;
 }
 
+// Preselecting a mode before enabling mirror must not mark the plan or either branch dirty.
+function monitorDraftKey(draft:MonitorDraft){
+  if(draft.mirror.previewMode===undefined)return JSON.stringify(draft);
+  const {previewMode:_,...mirror}=draft.mirror;
+  return JSON.stringify({...draft,mirror});
+}
+
 type RouterDraftHandle = { build: () => import('@/lib/fish/qualityPlanRouter').QualityPlanRouter };
 
 export function useMonitorDrafts(plans: readonly QualityGroup[], definitions: Parameters<typeof parseAdditionDraft>[1],
@@ -129,13 +137,13 @@ export function useMonitorDrafts(plans: readonly QualityGroup[], definitions: Pa
     if(old?.base===base)return old;
     const draft=monitorDraftOf(p);
     if(cooking && !p.frozenVersions && !p.vetoStageMode && !p.vetoStages?.length)draft.vetoStages.mode='addition-first-v2';
-    const value={base,draft,serialized:JSON.stringify(draft)};
+    const value={base,draft,serialized:monitorDraftKey(draft)};
     baselines.current.set(p.id,value);return value;
   };
   const forPlan=(p:QualityGroup)=>{const baseline=baselineFor(p);return drafts[p.id]?.base===baseline.base?drafts[p.id].draft:baseline.draft;};
   const changed = (p: QualityGroup) => {
     const base = baselineFor(p), edit = drafts[p.id];
-    return edit?.base === base.base && JSON.stringify(edit.draft) !== base.serialized;
+    return edit?.base === base.base && monitorDraftKey(edit.draft) !== base.serialized;
   };
   const controllers=useRef<Record<string,{current:RouterDraftHandle|null}>>({});
   const [routerDirty,setRouterDirty]=useState<Record<string,boolean>>({});
@@ -219,7 +227,7 @@ export function EditableQualityRouter({ plan, ready, controller, onDirtyChange, 
     <div role="tablist" aria-label="编辑条件分支" className="flex gap-2">{(['structure', 'attack'] as const).map(key => <button type="button" role="tab" aria-selected={branch === key} key={key} onClick={() => { setBranch(key); setVisited(old => ({ ...old, [key]: true })); }} className={`rounded px-2 py-1 ${branch === key ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}>{key === 'structure' ? '结构分支' : '进攻分支'}</button>)}</div>
     {(['structure', 'attack'] as const).map(key => {
       if (!visited[key] && !imageCapture) return null;
-      const original = router[key], monitorDirty = JSON.stringify(drafts[key]) !== JSON.stringify(monitorDraftOf(original));
+      const original = router[key], monitorDirty = monitorDraftKey(drafts[key]) !== monitorDraftKey(monitorDraftOf(original));
       return <div key={key} hidden={branch !== key} data-settings-image-include="" data-testid={`router-branch-${key}`}>
         {imageCapture&&<h3 hidden data-settings-image-include="">{key==='structure'?'结构分支':'进攻分支'}</h3>}
         <Editor plans={branchPlans[key]} ready={ready} embedded onSave={() => {}} extraDirty={monitorDirty}

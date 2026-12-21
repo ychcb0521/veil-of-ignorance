@@ -19,7 +19,7 @@ it.each([NewMirrorTrigger,FishQualityMirrorEditor])('镜像事件可编辑、恢
  }
  render(<Test/>);
  const change=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}});
- change('镜像平衡减仓触发方式',EVENT_MIRROR_MODE);
+ fireEvent.click(screen.getByRole('radio',{name:'算法 / 指标事件'}));
  expect(screen.queryByLabelText('镜像平衡减仓卖出百分比')).toBeNull();
  fireEvent.click(screen.getByText('＋ 添加镜像指标'));
  fireEvent.click(screen.getByText('DBL-5 防守线断裂'));
@@ -33,6 +33,37 @@ it.each([NewMirrorTrigger,FishQualityMirrorEditor])('镜像事件可编辑、恢
  expect(saved.event).toMatchObject({stop:'higher',indicators:[{rule:{metric:avg.metric,threshold:35,downCross:{mode:'range',start:60}}}]});
  expect(()=>validateQualityMirror(saved)).not.toThrow();
  expect(parseMirrorDraft(mirrorDraft(saved),[])).toEqual(saved);
- change('镜像平衡减仓触发方式','');
+ fireEvent.click(screen.getByRole('radio',{name:'固定涨幅'}));
  expect(screen.getByLabelText('镜像平衡减仓卖出百分比')).toHaveValue(50);
+});
+
+it.each([NewMirrorTrigger,FishQualityMirrorEditor])('未勾选也展示全部触发方式，预选事件须显式勾选才启用',Editor=>{
+ let current:MirrorDraft;
+ function Test(){
+   const [draft,setDraft]=useState<MirrorDraft>({enabled:false,gainPct:'7',sellPct:'35'});
+   current=draft;
+   return <TooltipProvider><Editor draft={draft} setDraft={setDraft} additionEnabled={false} holdingLedger={false}/></TooltipProvider>;
+ }
+ render(<Test/>);
+ const enable=screen.getByLabelText('启用镜像平衡减仓策略');
+ for(const name of ['固定涨幅','DBL-5 反推触发价','算法 / 指标事件'])expect(screen.getByRole('radio',{name})).toBeVisible();
+ fireEvent.click(screen.getByRole('radio',{name:'算法 / 指标事件'}));
+ expect(screen.getByRole('radio',{name:'算法 / 指标事件'})).toBeChecked();
+ expect(enable).not.toBeChecked();
+ expect(screen.queryByLabelText('镜像定量参考线')).toBeNull();
+ expect(parseMirrorDraft(current!)).toEqual({enabled:false,gainPct:7,sellPct:35});
+ fireEvent.click(enable);
+ expect(screen.getByLabelText('镜像定量参考线')).toBeEnabled();
+ expect(parseMirrorDraft(current!)).toMatchObject({enabled:true,mode:EVENT_MIRROR_MODE});
+ fireEvent.click(screen.getByRole('radio',{name:'固定涨幅'}));
+ expect(screen.getByLabelText('镜像平衡减仓涨幅')).toHaveValue(7);
+ expect(screen.getByLabelText('镜像平衡减仓卖出百分比')).toHaveValue(35);
+});
+it.each([NewMirrorTrigger,FishQualityMirrorEditor])('只读副本能看见事件选项，不能切换或启用',Editor=>{
+ const setDraft=vi.fn();
+ render(<TooltipProvider><fieldset disabled><Editor draft={{enabled:false,gainPct:'5',sellPct:'50'}} setDraft={setDraft} additionEnabled={false} holdingLedger={false}/></fieldset></TooltipProvider>);
+ const event=screen.getByRole('radio',{name:'算法 / 指标事件'});
+ expect(event).toBeVisible();expect(event).toBeDisabled();
+ expect(screen.getByLabelText('启用镜像平衡减仓策略')).toBeDisabled();
+ expect(setDraft).not.toHaveBeenCalled();
 });

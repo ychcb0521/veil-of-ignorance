@@ -1,7 +1,8 @@
+import {MirrorTriggerChoices,mirrorSelection,toggleMirror} from './MirrorTriggerChoices';
 import {EVENT_MIRROR_MODE} from '@/lib/fish/qualityMirror';
-import {MirrorEventEditor,eventDraft,parseEvent,type EventDraft} from './MirrorEventEditor';
+import {MirrorEventEditor,eventDraft} from './MirrorEventEditor';
 import { FishSettingsHelp } from './FishSettingsHelp';
-import { DBL5_MIRROR_MODE, LIVE_FEE_MIRROR, MIRROR_CATCHUP_LABEL, MIRROR_CATCHUP_V1 } from '@/lib/fish/qualityMirror';
+import { LIVE_FEE_MIRROR, MIRROR_CATCHUP_LABEL, MIRROR_CATCHUP_V1 } from '@/lib/fish/qualityMirror';
 import type { MirrorDraft } from './FishQualityMirrorEditor';
 
 const field='h-7 w-16 rounded-md bg-muted/60 px-1.5 text-right tabular-nums disabled:opacity-50';
@@ -12,13 +13,13 @@ export function NewMirrorTrigger({draft,setDraft,additionEnabled,holdingLedger}:
   return <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/50 pt-2 text-xs">
     <div className="flex items-center gap-1">
       <label className="inline-flex min-h-7 items-center gap-2 font-medium">
-        <input type="checkbox" aria-label="启用镜像平衡减仓策略" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>
+        <input type="checkbox" aria-label="启用镜像平衡减仓策略" checked={draft.enabled} onChange={e=>setDraft(toggleMirror(draft,e.target.checked))}/>
         镜像平衡减仓
       </label>
         <FishSettingsHelp label="镜像平衡减仓说明">
-          {draft.mode===EVENT_MIRROR_MODE?<p>事件确认后按最新价格动态定量，实际盈亏受成交价格和费用影响。</p>:<>
+          {mirrorSelection(draft)===EVENT_MIRROR_MODE?<p>事件确认后按最新价格动态定量，实际盈亏受成交价格和费用影响。</p>:<>
           <p>上涨时兑现一部分，余仓继续监测。每笔持仓仅触发一次。</p>
-          {draft.mode && <p>建仓时取最近的 DBL-5 防守线或急拉线。新线确认后，以新线和原开仓价重新计算触发价。</p>}
+          {mirrorSelection(draft) && <p>建仓时取最近的 DBL-5 防守线或急拉线。新线确认后，以新线和原开仓价重新计算触发价。</p>}
           <p>模拟按止盈限价成交，跳空高开超过门槛时按开盘价成交。同一分钟触及止损和止盈且先后不明时，按止损先成交。</p>
           <p>卖出比例按初始币数计算，设为 100% 时全部卖出。余仓沿用原卖出算法、确认周期、否决条件、买入价和阈值。</p>
           {draft.enabled && !draft.mode && <p>启用手续费保本量减仓时，币安实盘按镜像后的自由静态回撤计算减仓量，模拟仍用填写的卖出比例。</p>}
@@ -27,10 +28,8 @@ export function NewMirrorTrigger({draft,setDraft,additionEnabled,holdingLedger}:
           <p>设置应用后生效，历史结果保留。</p></>}
         </FishSettingsHelp>
     </div>
+      <MirrorTriggerChoices draft={draft} setDraft={setDraft}/>
     {draft.enabled && <>
-      <select className="h-7 rounded-md bg-muted/60 px-2" aria-label="镜像平衡减仓触发方式" value={draft.mode??''} onChange={e=>setDraft({...draft,mode:e.target.value as MirrorDraft["mode"]||undefined,...(e.target.value===EVENT_MIRROR_MODE?{event:draft.event??eventDraft(),catchUp:undefined,liveSizing:undefined}:draft.mode===EVENT_MIRROR_MODE?{gainPct:"5",sellPct:"50"}:{})})}>
-        <option value="">固定涨幅</option><option value={DBL5_MIRROR_MODE}>DBL-5 反推触发价</option><option value={EVENT_MIRROR_MODE}>算法 / 指标事件</option>
-      </select>
       {!draft.mode && <label className="inline-flex items-center gap-2 text-muted-foreground">上涨
         <input aria-label="镜像平衡减仓涨幅" type="number" min="0" step="any" value={draft.gainPct} onChange={e=>setDraft({...draft,gainPct:e.target.value})} className={field+' text-foreground'}/> %
       </label>}
