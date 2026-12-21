@@ -448,6 +448,7 @@ export interface TradeCampaign {
       interval: string; halfLifeHours: number; avgHours: number; source: 'account' | 'historical';
       direction?: '<' | '>' | '>='; threshold?: number; reading?: number; confirmedAt?: number;
       execution?: 'intrabar-1m'; barOpenAt?: number; previousAt?: number; previousReading?: number;
+      downCross?: import('@/lib/fish/qualityDownCross').CrossEvidence;
       executedAt?: number;
       triggerAtOpen?:boolean;
       mirrorTakeProfit?: {enabled:boolean;gainPct:number;sellPct:number};

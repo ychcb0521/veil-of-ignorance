@@ -47,7 +47,9 @@ export function staticDrawdownSellSnapshot(threshold: number): FishSnapshot {
     threshold, average: 0, cbi2: 0, startAverage: 0, previousAverage: 0, cutoffMs: 0, scale: 1, unit: '%' };
 }
 
+import { checkDownCross, sellThresholdText } from './qualityDownCross';
 export function validateQualityExitRule(snapshot: FishSnapshot, rule?: QualityExitRule) {
+  if(rule)checkDownCross(rule);
   if (isDbl5SellLine(snapshot.featureId) || isDbl5Sell(rule)) { validateDbl5Sell(snapshot, rule); return; }
   if (isStaticDrawdownSellSnapshot(snapshot) || isStaticDrawdownSell(rule)) {
     if (!isStaticDrawdownSell(rule) || !isStaticDrawdownSellSnapshot(snapshot)
@@ -65,13 +67,13 @@ export function validateQualityExitRule(snapshot: FishSnapshot, rule?: QualityEx
       : rule.bandThresholds !== undefined) {
       throw Error('分时回撤需要五个大于 0、低于 100% 的门槛');
     }
-  } else if (rule && (rule.version != null || !Number.isFinite(rule.threshold) || !['<', '>'].includes(rule.direction))) {
+  } else if (rule && ((rule.version != null && !rule.downCross) || !Number.isFinite(rule.threshold) || !['<', '>'].includes(rule.direction))) {
     throw Error('卖出门槛必须是有限数字');
   }
 }
 
 export const qualityExitThresholdText = (rule: QualityExitRule) =>
-  isDbl5Sell(rule) ? rule.boxSell.channels ? `防守线 ${rule.threshold} ATR 或急拉线 ${rule.boxSell.channels.impulse.rule.structure.buffer} ATR` : `冗余 ${rule.threshold} ATR` : isStaticDrawdownSell(rule) ? rule.bandThresholds ? rule.bandThresholds.map((value, i) => `${DRAWDOWN_BAND_LABELS[i]} 分钟 ≥ ${value}%`).join(' / ') : `≥ ${rule.threshold}%` : `${rule.direction} ${rule.threshold}`;
+  isDbl5Sell(rule) ? rule.boxSell.channels ? `防守线 ${rule.threshold} ATR 或急拉线 ${rule.boxSell.channels.impulse.rule.structure.buffer} ATR` : `冗余 ${rule.threshold} ATR` : isStaticDrawdownSell(rule) ? rule.bandThresholds ? rule.bandThresholds.map((value, i) => `${DRAWDOWN_BAND_LABELS[i]} 分钟 ≥ ${value}%`).join(' / ') : `≥ ${rule.threshold}%` : sellThresholdText(rule);
 
 export const qualityExitAlgorithmLabel = (rule: QualityExitRule | undefined, label: string) =>
   isStaticDrawdownSell(rule) && label === ORIGINAL_STATIC_DRAWDOWN_SELL_LABEL ? STATIC_DRAWDOWN_SELL_LABEL : label;

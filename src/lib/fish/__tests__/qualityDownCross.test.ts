@@ -1,0 +1,69 @@
+import {expect,it} from 'vitest';
+import {definitionKey} from '../../deepDig/features';
+import {evaluateQualitySample, qualityResultKey, type QualityGroup, type QualitySample, type QualityResult} from '../quality';
+import {freezeQualityPlan,planVersionChanges} from '../qualityPlanVersions';
+import {validateQualityExitRule} from '../qualityStaticDrawdownSell';
+
+const M=60000,T=Date.UTC(2026,3,2,17);
+const sample={id:'a',enteredAt:T,basis:'capture',importedAt:T,groups:['g'],source:{id:'a',symbol:'AAAUSDT',timeMs:T,timeLabel:'',fallbackZone:''}} as QualitySample;
+const def={id:'cross-test',name:'test',short:'test',formula:'raw = C',scale:1,unit:'',definition:'',positive:'1',control:'0',interval:'5m' as const};
+const version='sell-down-cross-v1' as const;
+function plan(start?:number,hours?:number,n=1):QualityGroup{
+  return {id:'g',label:'test',metric:'raw',execution:'intrabar-1m',snapshot:{featureId:def.id,definitionKey:definitionKey(def),statistic:'raw',interval:'5m',scale:1,threshold:105,direction:'<',average:0,cbi2:0,startAverage:0,previousAverage:0,cutoffMs:T},
+    rule:{metric:'raw',direction:'<',threshold:105,downCross:start==null?{version,mode:'point'}:{version,mode:'range',start,...(hours==null?{}:{hours})},
+      ...(n>1?{triggerCount:{version:'independent-trigger-v1',n}}:{})}};
+}
+function run(g:QualityGroup,seq:number[],k=seq.length,prior?:QualityResult){
+ return evaluateQualitySample(sample,g,0,T+k*M,async(_row,a,b,p)=>Array.from({length:(b-a)/p.step},(_,i)=>{
+  const openTime=a+i*p.step,j=(openTime+p.step-T)/M-1,close=seq[j]??100,open=seq[j-1]??100;
+  return {openTime,open,close,high:Math.max(close,open),low:Math.min(close,open),volume:1,quoteVolume:100,takerBuyVolume:.5,takerBuyQuoteVolume:50,refClose:100};
+ }),new AbortController().signal,prior);
+}
+it.each([
+ ['below from entry',plan(),[103,104,102,99,99],null],
+ ['strict end',plan(),[103,105,105,104,104],4],
+ ['arm once',plan(110),[106,110,108,105,104,108],5],
+ ['timeout',plan(110,3/60),[110,108,107,105,103,98],null],
+ ['latest start',plan(110,3/60),[110,108,110,107,105,103,98],6],
+ ['must rearm',plan(110,undefined,2),[110,103,102,104,108,102,103],null],
+ ['second',plan(110,undefined,2),[110,103,102,104,108,102,110,103,101],8],
+ ['resume long',plan(110),[110,...Array(76).fill(106),104,103],78],
+ ['closed', {...plan(110),execution:undefined},[100,100,100,100,110,100,100,100,100,104,105],10],
+] as [string,QualityGroup,number[],number|null][])('%s one-shot and resumed',async(_,g,seq,expected)=>{
+  const check=(r:QualityResult)=>{
+    expect(r.status,r.reason).toBe(expected==null?'open':'closed');
+    if(expected!=null)expect(r.endTime).toBe(T+expected*M);
+  };
+  check(await run(g,seq));
+  for(const split of new Set([1,Math.floor(seq.length/2),seq.length-1])){
+    const prior=await run(g,seq,split);
+    expect(prior.status).toBe('open');
+    check(await run(g,seq,seq.length,JSON.parse(JSON.stringify(prior))));
+  }
+});
+it('locks the cross in version and result identities, rejects invalid rules',()=>{
+ const frozen=freezeQualityPlan(plan(110));
+ expect(planVersionChanges(frozen)).toEqual([]);
+ const copy=structuredClone(frozen);delete copy.rule!.downCross;
+ expect(planVersionChanges(copy).length).toBeGreaterThan(0);
+ expect(qualityResultKey(sample,frozen,0)).not.toBe(qualityResultKey(sample,copy,0));
+ for(const bad of [plan(105),plan(104),plan(110,0),plan(110,-1),plan(110,NaN)])expect(()=>validateQualityExitRule(bad.snapshot,bad.rule)).toThrow();
+});
+
+it('rejects crossing in legacy engine, holds qualifying evidence only for confirmation',async()=>{
+ const {DownCrossTracker,crossFields}=await import('../qualityDownCross');
+ const {withLegacyEngine}=await import('../qualityLegacyEngine');
+ const g=plan(110);Object.assign(g.rule!,crossFields({mode:'range',start:'110'},105));
+ expect(()=>withLegacyEngine(g)).toThrow('旧引擎');
+ const stage={afterAdditions:1,label:g.label,metric:g.metric,rule:g.rule!,snapshot:g.snapshot};
+ const saved=freezeQualityPlan({...g,rule:undefined,sellStages:[stage]});
+ expect(planVersionChanges(saved)).toEqual([]);
+ expect(saved.frozenVersions!.some(x=>x.key==='sell-down-cross-addition-1')).toBe(true);
+ for(const confirm of [true,false]){
+  const tracker=new DownCrossTracker();
+  const read=(t:number,x:number)=>tracker.read(g.rule!,'a',t,x,1,confirm).evidence;
+  expect(read(1,110)).toBeUndefined();expect(read(2,103)).toBeDefined();
+  expect(!!read(3,101)).toBe(confirm);expect(read(4,105)).toBeUndefined();expect(read(5,103)).toBeUndefined();
+  expect(read(6,110)).toBeUndefined();expect(read(8,104)).toBeUndefined();
+ }
+});

@@ -59,7 +59,7 @@ export function buildQualityCampaignData(
   const detectorNote = detectorSummary.detectors.map(d => d.label).join('；') || (savedDetectors ? '未记录' : '无');
   const effective=effectiveQualitySellPlan(plan,r);
   const after = effective.combo?.after;
-  const active = r.exitSnapshot?.stage === 'after' && after && (isStaticDrawdownSell(after.rule) || isStaticDrawdownSell(effective.rule) || isDbl5Sell(after.rule) || isDbl5Sell(effective.rule)) ? after : effective;
+  const active = r.exitSnapshot?.stage === 'after' && after && (after.rule.downCross || effective.rule?.downCross || isStaticDrawdownSell(after.rule) || isStaticDrawdownSell(effective.rule) || isDbl5Sell(after.rule) || isDbl5Sell(effective.rule)) ? after : effective;
   const definition = qualityDefinition(active.snapshot), staticSell = isStaticDrawdownSell(active.rule), dbl5Sell = isDbl5Sell(active.rule);
   const opening: CampaignEvent = {
     id: `${id}-entry`, timestamp: iso(entry), event_type: 'main_opened', leg_role: 'main_open', journal_id: legId,
@@ -104,6 +104,7 @@ export function buildQualityCampaignData(
         ...(r.boxMarketRepair ? { boxMarketRepair: r.boxMarketRepair } : {}),
         execution: effective.execution,barOpenAt:r.exitSnapshot?.barOpenTime,
         executedAt:closed ? r.endTime : undefined,
+        ...(r.exitSnapshot?.downCross?{downCross:r.exitSnapshot.downCross}:{}),
         previousAt:r.exitSnapshot?.previous?.at,previousReading:r.exitSnapshot?.previous?.reading,
         mirrorTakeProfit:plan.mirrorTakeProfit,mirrorFill:r.mirrorFill,addition:plan.addition,additionFill:r.additionFill,additionFills:r.additionFills,...(r.additionVetoes?.length?{additionVetoes:r.additionVetoes}:{}),...(r.additionSkips?.length?{additionSkips:r.additionSkips}:{}),...(r.additionSkipsFrom!=null?{additionSkipsFrom:r.additionSkipsFrom}:{}),...(r.impulseTimingAuditFrom!=null?{impulseTimingAuditFrom:r.impulseTimingAuditFrom}:{}),...(r.additionGuardPlus?{additionGuardPlus:r.additionGuardPlus}:{}),...(r.impulse1115Classification?{impulse1115Classification:r.impulse1115Classification}:{}),totalInvested:r.totalInvested,averageEntryPrice:r.averageEntryPrice,
         triggerCause:r.exitSnapshot?.cause??r.pendingExit?.cause,triggerAtOpen:r.exitSnapshot?.atOpen,holdingVetoes:activeHoldingVetoes(effective.holdingVetoes).map(v=>({id:v.id,label:v.label,kind:v.kind,direction:v.direction,threshold:v.threshold,...(v.kind==='addition-geometric-profit'?{geometricMultiple:v.geometricMultiple??100}:{}),formula:v.snapshot?qualityDefinition(v.snapshot).formula:undefined})),

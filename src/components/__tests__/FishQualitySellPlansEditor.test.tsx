@@ -304,3 +304,20 @@ it('persists two independently buffered DBL-5 channels selected as an OR seller'
   expect(screen.getByLabelText(feature)).toHaveValue('sell-dbl5-guard-range+impulse0');
   expect(screen.getByLabelText('急拉线冗余 ATR')).toHaveValue(1.25);
 });
+
+it('round trips independent down-cross modes and clears them on standard operators',()=>{
+ const save=vi.fn(),plan=initial()[2];
+ const change=(label:string,value:string)=>fireEvent.change(screen.getByLabelText('卖出算法 1 '+label),{target:{value}});
+ const draw=(p:QualityGroup)=>render(<FishQualitySellPlansEditor plans={[p]} ready onSave={save}/>);
+ const view=draw(plan);
+ change('方向','point');change('终点','-1');change('后段方向','range');change('后段终点','-3');change('后段 起点','2');change('后段 时限（小时）','.25');
+ fireEvent.click(screen.getByRole('button',{name:'保存卖出算法'}));
+ const p=save.mock.calls[0][0][0];
+ expect(p.rule).toMatchObject({threshold:-1,version:'sell-down-cross-v1',downCross:{mode:'point'}});
+ expect(p.combo.after.rule).toMatchObject({threshold:-3,version:'sell-down-cross-v1',downCross:{mode:'range',start:2,hours:.25}});
+ view.unmount();draw(JSON.parse(JSON.stringify(p)));
+ expect(screen.getByLabelText('卖出算法 1 后段 起点')).toHaveValue(2);
+ change('方向','>');change('后段方向','<');fireEvent.click(screen.getByRole('button',{name:'保存卖出算法'}));
+ const reset=save.mock.calls[1][0][0];
+ expect(reset.rule.downCross).toBeUndefined();expect(reset.combo.after.rule.version).toBeUndefined();
+});

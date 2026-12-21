@@ -1,3 +1,4 @@
+import {sellThresholdText} from '@/lib/fish/qualityDownCross';
 import { staticTimeSample } from './qualityFilterTime';
 import { mirrorLabel } from './qualityMirror';
 import { qualityTradeHours } from './qualityStatisticsMath';
@@ -58,7 +59,7 @@ export function qualityStatisticsSeries(study: FishQualityStudy, rows: readonly 
   if (category === 'sell') return plans.map(plan => build(plan, rows, {
     // 组合卖出是独立的一类（主体指标与 CDA 相同，但不能并进 CDA）
     id: plan.id, variableId: plan.combo ? `combo:${plan.id}` : qualityVariableKey(plan.snapshot, plan.metric), variable: plan.label,
-    level: plan.combo ? qualityRuleText(plan) : plan.rule ? `${plan.rule.direction} ${plan.rule.threshold}` : plan.mirrorTakeProfit?.enabled ? '镜像止盈' : '仅持仓否决 / 未设条件',
+    level: plan.combo ? qualityRuleText(plan) : plan.rule ? `${sellThresholdText(plan.rule)}` : plan.mirrorTakeProfit?.enabled ? '镜像止盈' : '仅持仓否决 / 未设条件',
     context: `${plan.snapshot.interval ?? '5m'} · ${plan.execution === 'intrabar-1m' ? '盘中复原' : '收盘确认'} · 买入过滤 ${activeBuyFilters(study, plan).length} 条 · 持仓否决 ${activeHoldingVetoes(plan.holdingVetoes).length} 条${mirrorLabel(plan.mirrorTakeProfit) ? ` · ${mirrorLabel(plan.mirrorTakeProfit)}` : ''}`,
   }));
   if (!fixed) return [];

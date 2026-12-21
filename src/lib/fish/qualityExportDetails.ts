@@ -3,6 +3,7 @@
  * - 「组合算法」：每套方案一段，逐项写出卖出、组合切换、镜像、硬性终止、加仓（每一次的方向 / 否决 / 位置 / 卖出）与版本；
  * - 「买入·加仓·卖出」：选中的每条信号 × 每套方案一行，写明买入、镜像平衡减仓、每次加仓、卖出及原因与各项结果。
  */
+import {sellThresholdText} from '@/lib/fish/qualityDownCross';
 import { QUALITY_ADVANTAGE_EXPLANATION, qualityAdvantageFingerprint } from './qualityAdvantage';
 import type { XlsxCell, XlsxSheet } from '@/lib/xlsxWorkbook';
 import type { QualityGroup, QualityResult, QualitySample } from './quality';
@@ -49,7 +50,7 @@ export function qualityPlanDetailSheet(plans: readonly QualityGroup[]): XlsxShee
       : '—';
     const gainText = (r: QualityAdditionRoundRule) => `${legacy || r.gainBasis === 'average' ? '相对持仓均价' : '相对最新成本线 S'} 上涨 ≥ ${r.minGainPct}%`;
     add(plan, '卖出', '卖出算法', qualityRuleText(plan), versions.get('sell')?.version ?? '');
-    if (plan.combo) add(plan, '卖出', '组合切换', `涨幅 ≥ ${plan.combo.switchPct}% 后改用 ${plan.combo.after.label} ${plan.combo.after.rule.direction} ${plan.combo.after.rule.threshold}`, versions.get('combo')?.version ?? '');
+    if (plan.combo) add(plan, '卖出', '组合切换', `涨幅 ≥ ${plan.combo.switchPct}% 后改用 ${plan.combo.after.label} ${sellThresholdText(plan.combo.after.rule)}`, versions.get('combo')?.version ?? '');
     add(plan, '卖出', '执行方式', plan.execution === 'intrabar-1m' ? '盘中达标 · 1 分钟复原' : '5 分钟收盘确认', versions.get('execution')?.version ?? '');
     add(plan, '镜像', '镜像平衡减仓', mirrorLabel(plan.mirrorTakeProfit) || '未启用', versions.get('mirror')?.version ?? '');
     const stops = activeHoldingVetoes(plan.holdingVetoes);
@@ -83,7 +84,7 @@ export function qualityPlanDetailSheet(plans: readonly QualityGroup[]): XlsxShee
           writeExits(n,exit);
         }
         const stage = plan.vetoStages?.find(s => s.afterAdditions === i + 1), sell = plan.sellStages?.find(s => s.afterAdditions === i + 1);
-        add(plan, n, '卖出', ['碰到 K 卖出全部持仓', ...(stage ? [`否决：${stage.conditions.filter(c => c.enabled).map(c => holdingVetoLabel(c)).join(' 或 ')}`] : []), ...(sell ? [`改用 ${sell.label} ${sell.rule.direction} ${sell.rule.threshold}`] : [])].join('；'));
+        add(plan, n, '卖出', ['碰到 K 卖出全部持仓', ...(stage ? [`否决：${stage.conditions.filter(c => c.enabled).map(c => holdingVetoLabel(c)).join(' 或 ')}`] : []), ...(sell ? [`改用 ${sell.label} ${sellThresholdText(sell.rule)}`] : [])].join('；'));
       }
     }
     if (plan.vetoStages?.length) add(plan, '加仓后切换', '否决条件', qualityVetoStagesLabel(plan), versions.get('veto-stages')?.version ?? '');

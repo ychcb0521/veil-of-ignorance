@@ -1,3 +1,5 @@
+import { SellDownCrossFields,sellDirection } from './SellDownCrossFields';
+import { crossDraft,crossFields,type DownCrossDraft } from '@/lib/fish/qualityDownCross';
 import { TriggerCountField } from './TriggerCountField';
 import { triggerFields } from '@/lib/fish/triggerCount';
 import { FishSettingsHelp } from './FishSettingsHelp';
@@ -48,7 +50,7 @@ import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
  * 「本次加仓后改用的卖出算法」就是方案的 sellStages（afterAdditions = 第几次）。
  */
 interface MetricDraft { choice: string; time?: AdditionMetricTime }
-interface ConditionDraft extends MetricDraft {count?:string;direction:'<'|'>';threshold:string;savedCondition?:QualityBuyFilter;savedStage?:QualitySellStage}
+interface ConditionDraft extends MetricDraft {downCross?:DownCrossDraft;count?:string;direction:'<'|'>';threshold:string;savedCondition?:QualityBuyFilter;savedStage?:QualitySellStage}
 export interface SellSwitchDraft extends ConditionDraft {enabled:boolean}
 /** 加仓否决的编辑草稿：四条各自的开关与参数（字符串，保存时校验）。 */
 interface DetectorPreDraft {enabled:boolean;featureId:string;stricterPct:string}
@@ -101,7 +103,7 @@ const conditionDraft=(f?:QualityBuyFilter):ConditionDraft=>f
  ? {count:f.triggerCount?.n.toString(),choice:f.snapshot.featureId+':'+f.metric,direction:f.direction,threshold:String(f.threshold),time:additionMetricTime(f.snapshot),savedCondition:structuredClone(f)}
  : {choice:'',direction:'>',threshold:''};
 const sellSwitchDraft=(stage?:QualitySellStage):SellSwitchDraft=>stage
- ? {enabled:true,count:stage.rule.triggerCount?.n.toString(),choice:stage.snapshot.featureId+':'+stage.metric,direction:stage.rule.direction === '>=' ? '>' : stage.rule.direction,threshold:String(stage.rule.threshold),time:additionMetricTime(stage.snapshot),savedStage:structuredClone(stage)}
+ ? {enabled:true,downCross:crossDraft(stage.rule.downCross),count:stage.rule.triggerCount?.n.toString(),choice:stage.snapshot.featureId+':'+stage.metric,direction:stage.rule.direction === '>=' ? '>' : stage.rule.direction,threshold:String(stage.rule.threshold),time:additionMetricTime(stage.snapshot),savedStage:structuredClone(stage)}
  : {enabled:false,choice:'',direction:'<',threshold:''};
 /**
  * 【用户要求】2026-11-01 位置只用箱体算法（DBL / SBS），下方一行 K = 旧C − n×ATR。
@@ -238,13 +240,14 @@ export function parseAdditionSellStages(d:AdditionDraft,defs:readonly DeepDigFea
   const threshold=s.threshold.trim()?Number(s.threshold):NaN;
   if(!s.choice||!Number.isFinite(threshold))throw new Error(`第 ${i+1} 次加仓：改用的卖出算法须选择指标并填写有限数字门槛`);
   const saved=s.savedStage;
-  if(saved&&saved.rule.triggerCount?.n===triggerFields(s.count).triggerCount?.n&&saved.rule.direction===s.direction&&saved.rule.threshold===threshold&&JSON.stringify(s.time??{})===JSON.stringify(additionMetricTime(saved.snapshot))){
+  const crossing=crossFields(s.downCross,threshold);
+  if(saved&&JSON.stringify(crossDraft(saved.rule.downCross))===JSON.stringify(crossDraft(crossing.downCross))&&saved.rule.triggerCount?.n===triggerFields(s.count).triggerCount?.n&&saved.rule.direction===s.direction&&saved.rule.threshold===threshold&&JSON.stringify(s.time??{})===JSON.stringify(additionMetricTime(saved.snapshot))){
    stages.push(saved.afterAdditions===i+1?saved:{...saved,afterAdditions:i+1});continue;
   }
   const plan=saved??makeQualitySellPlan(s.choice,s.direction,threshold,defs);
   const filter=withAdditionMetricTime({id:s.choice,label:plan.label,metric:plan.metric,direction:s.direction,threshold,enabled:true,
    snapshot:{...plan.snapshot,direction:s.direction,threshold}},s.time);
-  stages.push({afterAdditions:i+1,label:filter.label,metric:filter.metric,snapshot:filter.snapshot,rule:{...triggerFields(s.count),metric:filter.metric,direction:s.direction,threshold}});
+  stages.push({afterAdditions:i+1,label:filter.label,metric:filter.metric,snapshot:filter.snapshot,rule:{...crossing,...triggerFields(s.count),metric:filter.metric,direction:s.direction,threshold}});
  }
  const all=[...stages,...(d.laterSellStages??[])];
  return all.length?all.sort((a,b)=>a.afterAdditions-b.afterAdditions):undefined;
@@ -331,13 +334,14 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
   const feature=choices.find(c=>c.key===row.choice)?.featureId??row.choice.split(':')[0];
   const saved = row.savedStage ?? row.savedCondition;
   const select = (choice: string) => update({choice,time:undefined,savedCondition:undefined,savedStage:undefined});
+  const seller=row===d.sellSwitch;
   const columns=compact?'grid-cols-2 [@container(min-width:420px)]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]':'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]';
-  return <div className="space-y-1.5"><div className={`grid gap-1.5 ${columns}`}>
+  return <div className="space-y-1.5"><div className={`grid gap-1.5 ${seller?'grid-cols-2':columns}`}>
    <select aria-label={label.replace('{x}','特征值')} disabled={disabled} value={feature} className={field} onChange={e=>select(choices.find(c=>c.featureId===e.target.value)!.key)}><option value="" disabled>选择特征值</option>{features.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
    <select aria-label={label.replace('{x}','指标变量')} disabled={disabled} value={row.choice} className={field} onChange={e=>select(e.target.value)}><option value="" disabled>选择变量</option>{row.choice&&!choices.some(c=>c.key===row.choice)&&<option hidden disabled value={row.choice}>已保存指标：{row.choice}</option>}{choices.filter(c=>c.featureId===feature).map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select>
-   <select aria-label={label.replace('{x}','方向')} className={field} disabled={disabled} value={row.direction} onChange={e=>update({direction:e.target.value as '<'|'>'})}><option value=">">&gt;</option><option value="<">&lt;</option></select>
-   <input aria-label={label.replace('{x}','指标门槛')} className={field} disabled={disabled} type="number" step="any" placeholder="门槛" value={row.threshold} onChange={e=>update({threshold:e.target.value})}/>
-  </div><TriggerCountField label={label.replace('{x}','').trim()} value={row.count} disabled={disabled} onChange={count=>update({count})}/>{timeControls(row,label.replace('{x}','').trim(),disabled,time=>update({time}),saved?.snapshot,saved?.metric)}</div>;
+   <select aria-label={label.replace('{x}','方向')} className={field} disabled={disabled} value={row.downCross?.mode??row.direction} onChange={e=>update(seller?sellDirection(e.target.value):{direction:e.target.value as '<'|'>'})}>{seller&&<><option value="point">单点下穿</option><option value="range">区间下穿</option></>}<option value=">">&gt;</option><option value="<">&lt;</option></select>
+   <input aria-label={label.replace('{x}',row.downCross?'终点':'指标门槛')} className={field} disabled={disabled} type="number" step="any" placeholder={row.downCross?'终点':'门槛'} value={row.threshold} onChange={e=>update({threshold:e.target.value})}/>
+  </div>{seller&&row.downCross&&<SellDownCrossFields label={label.replace('{x}','').trim()} value={row.downCross} disabled={disabled} onChange={downCross=>update({downCross})}/>}<TriggerCountField label={label.replace('{x}','').trim()} value={row.count} disabled={disabled} onChange={count=>update({count})}/>{timeControls(row,label.replace('{x}','').trim(),disabled,time=>update({time}),saved?.snapshot,saved?.metric)}</div>;
  };
  const prerequisiteRow=(row:ConditionDraft,i:number)=><div key={i} className="flex items-center gap-1.5" data-testid="addition-prerequisite">
   <div className="min-w-0 flex-1">{indicator(row,`加仓方向条件 ${i+1} {x}`,change=>patch({extraConditions:d.extraConditions.map((item,j)=>j===i?{...item,...change}:item)}))}</div>

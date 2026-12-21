@@ -1,3 +1,4 @@
+import {sellThresholdText} from '@/lib/fish/qualityDownCross';
 import { shortFishHash, type FishSnapshot } from './algorithm';
 import { type QualityBuyFilter, type QualityGroup } from './quality';
 
@@ -19,5 +20,5 @@ export function qualityVariables<T extends QualityGroup | QualityBuyFilter>(item
 }
 export function qualityLevelText(item: QualityGroup | QualityBuyFilter) {
   if ('enabled' in item) return `${item.direction} ${item.threshold}`;
-  return item.rule ? `${item.rule.direction} ${item.rule.threshold}` : `${item.snapshot.direction ?? '>'} ${item.snapshot.threshold}`;
+  return item.rule ? `${sellThresholdText(item.rule)}` : `${item.snapshot.direction ?? '>'} ${item.snapshot.threshold}`;
 }

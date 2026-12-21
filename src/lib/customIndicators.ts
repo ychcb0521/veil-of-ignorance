@@ -479,7 +479,7 @@ const nativeSmoothing: Record<string, number[]> = {
   DMI:[6], TRIX:[9], EMV:[9], AO:[34], COPP_CUSTOM:[11,10],
 };
 
-export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; smoothBars?:number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
+export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; volumeWeight?: number; smoothBars?:number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
   if (nativeSmoothing[kcName]) return [ind.period, ...nativeSmoothing[kcName]];
   const adxType = adxPanes[kcName]?.type;
   if (isSmoothAdx(adxType) || hasVadxComponent(adxType)) {

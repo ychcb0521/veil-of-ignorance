@@ -32,7 +32,7 @@ export function rebaseInstantMonitorCheckpoint(current: QualityResult, initialNo
     instantMonitorSwitches: [...current.instantMonitorSwitches ?? [], { at, effectiveAt, from, to,
       ...(!current.instantMonitorSwitches?.length && current.selectedL0Pct !== undefined ? { openingSelectedL0Pct: current.selectedL0Pct } : {}) }],
     routeDecision: undefined, activeSellStage: undefined, sellStageSwitches: undefined, activeVetoStage: undefined,
-    vetoStageSwitches: undefined, vetoPath: undefined, advantageState: undefined, boxStopStates: undefined,
+    ...(current.sellCrossState?{sellCrossState:undefined}:{}), vetoStageSwitches: undefined, vetoPath: undefined, advantageState: undefined, boxStopStates: undefined,
     ...(current.impulse1115Classification?{impulse1115Classification:undefined}:{}),
     ...(current.selectedL0Pct!==undefined ? {selectedL0Pct:undefined} : {}),
     ...(current.openingImpulseDecision ? { openingImpulseDecision: undefined } : {}),

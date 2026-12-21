@@ -544,3 +544,17 @@ it('preserves the original draft when margin rejection exits are switched back o
  fireEvent.click(option);
  expect(save()).toEqual(original);
 });
+
+it('saves and restores a range down-cross only in post-addition seller',()=>{
+ render(<Editor/>);fireEvent.click(screen.getByLabelText('启用条件加仓'));
+ fireEvent.click(screen.getByLabelText('第 1 次加仓后改用卖出算法'));
+ const change=(label:string,value:string)=>fireEvent.change(screen.getByLabelText('第 1 次加仓后卖出 '+label),{target:{value}});
+ change('特征值','cda');change('方向','range');change('起点','5');change('终点','-2');
+ fireEvent.click(screen.getByRole('button',{name:'验证保存'}));
+ const stages=JSON.parse(document.querySelector('[data-stages]')!.textContent!),rule=JSON.parse(document.querySelector('output')!.textContent!);
+ expect(stages[0].rule).toMatchObject({threshold:-2,version:'sell-down-cross-v1',downCross:{mode:'range',start:5}});
+ const restored=additionDraft(rule,stages);
+ expect(parseAdditionSellStages(restored,BUILTIN_FEATURES)).toEqual(stages);
+ restored.sellSwitch.downCross!.start='7';
+ expect(parseAdditionSellStages(restored,BUILTIN_FEATURES)![0].rule.downCross).toMatchObject({start:7});
+});

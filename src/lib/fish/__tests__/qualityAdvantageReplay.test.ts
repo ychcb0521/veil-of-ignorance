@@ -67,6 +67,18 @@ it('a seller stage switch resets confirmation but a confirmed same-open exit blo
  const g=group();g.rule!.threshold=.5;g.sellStages=[{afterAdditions:1,label:'切换',metric:'raw',snapshot,rule:{metric:'raw',direction:'>',threshold:1.5}}];
  const r=await run(g);expect(r).toMatchObject({status:'closed',endTime:T+3*M,exitSnapshot:{advantage:{count:2}}});expect(r.additionFills).toHaveLength(2);
 });
+it('starts a fresh crossing after addition, retains soft confirmations and never delays a hard exit',async()=>{
+ const g=group(),version='sell-down-cross-v1';
+ g.rule={metric:'raw',direction:'<',threshold:1.5,version,downCross:{version,mode:'range',start:2}};
+ g.sellStages=[{afterAdditions:1,label:'下穿',metric:'raw',snapshot,rule:structuredClone(g.rule)}];
+ const load=loader(m=>({...rising(m),takerBuyQuoteVolume:[2,1,1,2,1,1,1][m]??1}));
+ const r=await run(g,7,undefined,load);
+ expect(r).toMatchObject({status:'closed',endTime:T+6*M,exitSnapshot:{advantage:{count:2},downCross:{hits:1,start:{at:T+4*M},end:{at:T+5*M}}}});
+ for(const n of [2,4,5,6])expect(await run(g,7,await run(g,n,undefined,load),load)).toEqual(r);
+ g.holdingVetoes=[makeQualityHoldingVeto('static-drawdown','>=',5)];g.vetoFill='stop';
+ const stopped=await run(g,4,undefined,loader(m=>bar(T+m*M,100,1,90,101)));
+ expect(stopped).toMatchObject({status:'closed',endTime:T,endPrice:95});expect(stopped.exitSnapshot?.downCross).toBeUndefined();
+});
 it('turning all overlay switches off preserves original trading outcomes',async()=>{
  const g=group();Object.assign(g.advantage!,{screenWeak:false,beforeFirst:false,afterAddition:false});
  mock.read.mockResolvedValue({at:T,grade:'W',structureValid:true});

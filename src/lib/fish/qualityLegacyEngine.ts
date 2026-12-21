@@ -46,7 +46,12 @@ export function legacyParamsFingerprint(plan: QualityGroup): string {
   const { id: _id, label: _label, frozenVersions: _frozen, ...params } = plan;
   return '参数 #' + shortFishHash(stable(params));
 }
+function rejectUnsupportedSeller(plan:QualityGroup){
+  if([plan.rule,plan.combo?.after.rule,...(plan.sellStages??[]).map(s=>s.rule)].some(r=>r?.downCross||r?.version==='sell-down-cross-v1'))
+    throw Error('旧引擎不支持卖出下穿，请保留原模板并用当前引擎新建方案');
+}
 export function legacyPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
+  rejectUnsupportedSeller(plan);
   return [
     { key: 'engine', part: '计算引擎', name: LEGACY_ENGINE_LABEL, version: `${LEGACY_QUALITY_ENGINE} · ${LEGACY_ENGINE_COMMIT}`,
       summary: '冻结的 10-31 引擎：加仓按自选指标＋入场距离 T ≥ S＋n×ATR、K＝T−m×ATR，涨幅门槛相对持仓均价' },
@@ -67,6 +72,7 @@ export function withLegacyEngine(plan: QualityGroup): QualityGroup {
  */
 export async function evaluateLegacyQualitySample(sample: QualitySample, group: QualityGroup, observeHours: number, now: number,
   load: FishReconstructionLoader, signal: AbortSignal, key: string): Promise<QualityResult> {
+  rejectUnsupportedSeller(group);
   const engine = await import('./legacy/qualityEngine20261031.js');
   const result = await engine.evaluateQualitySample(sample, group, observeHours, now, load, signal);
   return { ...result, key };

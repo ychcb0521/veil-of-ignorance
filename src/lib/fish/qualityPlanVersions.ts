@@ -1,3 +1,4 @@
+import {DOWN_CROSS_VERSION,checkDownCross,sellThresholdText} from './qualityDownCross';
 import { COUNT_VERSION,requiredCount } from './triggerCount';
 import { BOUNDARY_VERSION, hasBoundaryRules, revisedBoundaries } from './qualityBoundaries';
 import {flowExitIdentity} from './qualityFlow';
@@ -107,6 +108,13 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   // 【用户要求】2026-11-03 旧引擎方案：整套交给冻结的 10-31 引擎，版本＝引擎＋全部参数指纹
   if (isLegacyQualityPlan(plan)) return legacyPlanVersions(plan);
   const out: PlanVersionEntry[] = [...initialization];
+  const sellers=[['main',plan.rule],['after',plan.combo?.after.rule],...(plan.sellStages??[]).map(s=>['addition-'+s.afterAdditions,s.rule] as const)] as const;
+  for (const [slot,rule] of sellers)if(rule?.downCross!==undefined){
+    checkDownCross(rule);
+    out.push({key:'sell-down-cross-'+slot,part:'卖出算法',name:sellThresholdText(rule),
+      version:DOWN_CROSS_VERSION+' · 参数 #'+shortFishHash(stableEntryJson([slot,rule,plan.execution,plan.combo?.switchPct])),
+      summary:'同阶段先观察起点，严格低于终点才计一次。区间从最近一次达到起点计时，重新达到起点后才能再触发。'});
+  }
   const counted: [string,number][]=[];
   function collect(value:unknown,path:string) {
     if(!value || typeof value!=='object')return;
@@ -204,7 +212,7 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
     `W 同步走弱筛选${plan.advantage.screenWeak?'开':'关'}；首加前确认${plan.advantage.beforeFirst?'开':'关'}，加仓后 A 级确认${plan.advantage.afterAddition?'开':'关'}，${plan.advantage.confirmations} 根已完成 1 分钟；其余单次，原定量/K/硬止损不变；候选未验证收益。`);
   if (isStaticDrawdownSell(plan.rule)) add('sell', '卖出算法', `${STATIC_DRAWDOWN_SELL_LABEL} ${qualityExitThresholdText(plan.rule)}`,
     `${plan.rule.version} · 参数 #${shortFishHash(JSON.stringify(plan.rule))}`, '按首仓买入价计算止损线，按分钟行情触价或跳空开盘价成交。');
-  else if (plan.rule || plan.combo) add('sell', '卖出算法', `${s.featureShort ?? plan.label} ${plan.rule ? `${plan.rule.direction} ${plan.rule.threshold}` : ''}`.trim(), formulaFingerprint(s),
+  else if (plan.rule || plan.combo) add('sell', '卖出算法', `${s.featureShort ?? plan.label} ${plan.rule ? sellThresholdText(plan.rule) : ''}`.trim(), formulaFingerprint(s),
     `${plan.definitionSource === 'account' ? '账号公式（保存时冻结全文）' : '历史公式'} · ${s.interval ?? '5m'}`);
   for (const [key, configured] of [['sell-dbl5',plan.rule],['sell-after-dbl5',plan.combo?.after.rule]] as const) {
     if (isDbl5Sell(configured)) add(key, 'DBL-5 价线卖出', qualityExitThresholdText(configured),

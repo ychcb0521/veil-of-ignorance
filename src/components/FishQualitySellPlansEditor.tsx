@@ -1,3 +1,5 @@
+import { SellDownCrossFields,sellDirection } from './SellDownCrossFields';
+import { crossDraft,crossFields,type DownCrossDraft } from '@/lib/fish/qualityDownCross';
 import { TriggerCountField } from './TriggerCountField';
 import { triggerFields } from '@/lib/fish/triggerCount';
 import { FishSettingsHelp } from './FishSettingsHelp';
@@ -44,6 +46,7 @@ interface Draft {
   fromMonitorTemplate?: boolean;
   bands?: string[]; afterBands?: string[];
   advantageOptions?: QualityAdvantageOptions;
+  downCross?:DownCrossDraft; afterDownCross?:DownCrossDraft;
   id: string; original?: QualityGroup; label: string; choice: string; direction: '<' | '>' | '>='; threshold: string;
   count?:string; afterCount?:string;
   combo: boolean; afterChoice: string; afterDirection: '<' | '>' | '>='; afterThreshold: string; switchPct: string;
@@ -52,6 +55,7 @@ interface Draft {
   impulseAtr?: string; afterImpulseAtr?: string;
 }
 const draftOf = (plan: QualityGroup): Draft => ({ id: plan.id, original: plan, label: plan.label, advantageOptions: plan.advantage ? { screenWeak:plan.advantage.screenWeak,beforeFirst:plan.advantage.beforeFirst,afterAddition:plan.advantage.afterAddition,confirmations:plan.advantage.confirmations } : undefined,
+  downCross:crossDraft(plan.rule?.downCross),afterDownCross:crossDraft(plan.combo?.after.rule.downCross),
   choice: plan.snapshot.featureId + ':' + plan.metric, direction: plan.rule?.direction ?? plan.snapshot.direction ?? '<',
   impulseAtr: plan.rule?.boxSell?.channels?.impulse.rule.structure.buffer.toString(),
   afterImpulseAtr: plan.combo?.after.rule.boxSell?.channels?.impulse.rule.structure.buffer.toString(),
@@ -203,7 +207,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     return Number(value);
   };
   const baseOf = (d: Draft) => plans.find(p => p.id === d.id) ?? d.original;
-  const algorithmFields = (d: Draft) => JSON.stringify([d.choice,d.direction,d.threshold,d.count,d.afterCount,d.bands,d.impulseAtr,!!d.preMirrorStatic,d.time??{},d.combo,...(d.combo?[d.afterChoice,d.afterDirection,d.afterThreshold,d.afterBands,d.afterImpulseAtr,d.switchPct,d.afterTime??{}]:[])]);
+  const algorithmFields = (d: Draft) => JSON.stringify([d.choice,d.direction,d.downCross,d.threshold,d.count,d.afterCount,d.bands,d.impulseAtr,!!d.preMirrorStatic,d.time??{},d.combo,...(d.combo?[d.afterChoice,d.afterDirection,d.afterDownCross,d.afterThreshold,d.afterBands,d.afterImpulseAtr,d.switchPct,d.afterTime??{}]:[])]);
   const labelOf = (d: Draft, base?: QualityGroup) => d.original && d.label === d.original.label ? base?.label ?? d.label : d.label.trim() || (d.choice === STATIC_DRAWDOWN_SELL_CHOICE ? STATIC_DRAWDOWN_SELL_LABEL : choices.find(c=>c.key===d.choice)?.label) || base?.label || `新${action}算法`;
   const duplicate = (source: Draft, index: number) => {
     const base = structuredClone(baseOf(source)!);
@@ -282,7 +286,8 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
           ? { ...structuredClone(base), snapshot:{ ...structuredClone(base.snapshot), direction:d.direction, threshold:threshold ?? 0 },
               rule:threshold == null ? undefined : {metric:base.metric,direction:d.direction,threshold} }
           : makeQualitySellPlan(d.choice, d.direction, threshold, definitions, base, d.id, isParallelDbl5Sell(dbl5SellChoiceLine(d.choice)) ? number(d.impulseAtr ?? '0') : undefined);
-        if(plan.rule&&!plan.rule.version)Object.assign(plan.rule,triggerFields(d.count));
+        if(d.downCross&&!plan.rule)throw Error('下穿须填写终点');
+        if(plan.rule&&!plan.rule.version)Object.assign(plan.rule,triggerFields(d.count),crossFields(d.downCross,threshold));
         applyBands(plan, d.bands);
         if (d.preMirrorStatic && isStaticDrawdownSell(plan.rule)) plan.rule.mirrorScopeVersion = PRE_MIRROR_STATIC_SELL_VERSION;
         const timed = d.choice === STATIC_DRAWDOWN_SELL_CHOICE || dbl5SellChoiceLine(d.choice) ? plan : withMetricSnapshotTime(plan, d.time);
@@ -300,7 +305,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
                 boxAfter && base?.combo ? {...base,...base.combo.after} : undefined, undefined,
                 isParallelDbl5Sell(dbl5SellChoiceLine(d.afterChoice)) ? number(d.afterImpulseAtr ?? '0') : undefined);
           applyBands(after, d.afterBands);
-          if(after.rule&&!('version' in after.rule))Object.assign(after.rule,triggerFields(d.afterCount));
+          if(after.rule&&!('version' in after.rule))Object.assign(after.rule,triggerFields(d.afterCount),crossFields(d.afterDownCross,afterThreshold));
           if (d.preMirrorStatic && isStaticDrawdownSell(after.rule)) after.rule.mirrorScopeVersion = PRE_MIRROR_STATIC_SELL_VERSION;
           const timedAfter = d.afterChoice === STATIC_DRAWDOWN_SELL_CHOICE || boxAfter ? after : withMetricSnapshotTime(after,d.afterTime);
           const switchPct = number(d.switchPct)!;
@@ -373,13 +378,14 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     </div>;
   };
   const sellerFields = (label: string, choice: string, direction: Draft['direction'], threshold: string, time: AdditionMetricTime | undefined,
-    snapshot: QualityGroup['snapshot'] | undefined, set: (choice: string, direction: Draft['direction'], threshold: string, time?: AdditionMetricTime) => void, after = false, bands?: string[], setBands?: (values?: string[]) => void) => {
+    snapshot: QualityGroup['snapshot'] | undefined, cross: DownCrossDraft|undefined, patchSeller: (choice: string, direction: Draft['direction'], threshold: string, time?: AdditionMetricTime,cross?:DownCrossDraft) => void, after = false, bands?: string[], setBands?: (values?: string[]) => void) => {
+    const set=(key:string,dir:Draft['direction'],value:string,t?:AdditionMetricTime)=>patchSeller(key,dir,value,t,key===STATIC_DRAWDOWN_SELL_CHOICE||dbl5SellChoiceLine(key)?undefined:cross);
     const priceStop = choice === STATIC_DRAWDOWN_SELL_CHOICE;
     const boxSell = !!dbl5SellChoiceLine(choice);
     const heading = label + (after ? ' 后段' : '');
     const fieldLabel = (name: string) => heading + (after ? '' : ' ') + name;
     return <>
-      <div className={`fish-plan-condition grid gap-1.5 ${priceStop ? 'grid-cols-[minmax(0,1fr)_3rem_minmax(9rem,max-content)]' : boxSell ? 'grid-cols-[minmax(0,1fr)_3rem_minmax(10rem,max-content)]' : 'grid-cols-[minmax(0,1fr)_3rem_minmax(6rem,max-content)]'}`}>
+      <div className={`fish-plan-condition grid gap-1.5 ${priceStop ? 'grid-cols-[minmax(0,1fr)_3rem_minmax(9rem,max-content)]' : boxSell ? 'grid-cols-[minmax(0,1fr)_3rem_minmax(10rem,max-content)]' : 'grid-cols-[minmax(0,1fr)_6rem_minmax(6rem,max-content)]'}`}>
         <div className="flex min-w-0 items-center gap-1">
           {select(choice, fieldLabel('指标'), next => set(next, next === STATIC_DRAWDOWN_SELL_CHOICE ? '>=' : priceStop || boxSell || dbl5SellChoiceLine(next) ? '<' : direction,
             next === STATIC_DRAWDOWN_SELL_CHOICE && !priceStop ? String(DEFAULT_STATIC_DRAWDOWN_SELL_PCT) : dbl5SellChoiceLine(next) ? boxSell ? threshold : '0' : (priceStop && next !== STATIC_DRAWDOWN_SELL_CHOICE || boxSell) ? '' : threshold))}
@@ -389,17 +395,18 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
             {priceStop && bands && <p>从首仓计时，到达分界点立即使用下一段门槛。加仓及卖出算法切换不重置计时。</p>}
           </FishSettingsHelp>}
         </div>
-        <select aria-label={fieldLabel('方向')} className={field} disabled={priceStop || boxSell} value={direction}
-          onChange={event => set(choice, event.target.value as Draft['direction'], threshold, time)}>
-          {priceStop ? <option value=">=">≥</option> : boxSell ? <option value="<">≤</option> : <><option value="<">&lt;</option><option value=">">&gt;</option></>}
+        <select aria-label={fieldLabel('方向')} className={field} disabled={priceStop || boxSell} value={cross?.mode??direction}
+          onChange={event => {const selected=sellDirection(event.target.value);patchSeller(choice,selected.direction,threshold,time,selected.downCross)}}>
+          {priceStop ? <option value=">=">≥</option> : boxSell ? <option value="<">≤</option> : <><option value="<">&lt;</option><option value=">">&gt;</option>{purpose==='sell'&&<><option value="point">单点下穿</option><option value="range">区间下穿</option></>}</>}
         </select>
         <div className="flex min-w-0 items-center gap-1">
-          {(!bands || !priceStop) && <><input aria-label={fieldLabel(boxSell ? '冗余 ATR' : '门槛')} className={field + ' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,threshold.length)}ch + 3.5rem)`,minWidth:'5.5rem'}} type="number" step="any" min={priceStop || boxSell ? 0 : undefined}
-            max={priceStop ? 100 : undefined} placeholder={priceStop ? '填百分比' : '未设置'} value={threshold}
+          {(!bands || !priceStop) && <><input aria-label={fieldLabel(boxSell ? '冗余 ATR' : cross?'终点':'门槛')} className={field + ' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,threshold.length)}ch + 3.5rem)`,minWidth:'5.5rem'}} type="number" step="any" min={priceStop || boxSell ? 0 : undefined}
+            max={priceStop ? 100 : undefined} placeholder={priceStop ? '填百分比' : cross?'终点':'未设置'} value={threshold}
             onChange={event => set(choice, direction, event.target.value, time)}/>
           {priceStop && <span className="text-[10px]">%</span>}{boxSell && <span className="text-[10px] whitespace-nowrap">{isParallelDbl5Sell(dbl5SellChoiceLine(choice)) ? '防守线冗余 ATR' : '冗余 ATR'}</span>}</>}
         </div>
       </div>
+      {cross&&<SellDownCrossFields label={heading} value={cross} disabled={readOnly} onChange={v=>patchSeller(choice,'<',threshold,time,v)}/>}
       {priceStop && setBands && <div className="space-y-2">
         <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" checked={!!bands}
           onChange={event => setBands(event.target.checked ? DRAWDOWN_BAND_LABELS.map(() => threshold) : undefined)}/> 按持仓时长设置</label>
@@ -447,12 +454,12 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
       {alias&&!readOnly&&<p className="text-[10.5px] text-muted-foreground">原名：{alias.originalName}</p>}
       {baseOf(d)?.router ? <p className="text-[10.5px] text-muted-foreground">条件分支方案：在下方修改两个分支的卖出、镜像、加仓与止损设置。</p> : <fieldset disabled={isLegacyQualityPlan(baseOf(d))} className="contents">
       {d.choice!==STATIC_DRAWDOWN_SELL_CHOICE&&!dbl5SellChoiceLine(d.choice)&&<TriggerCountField label={`${action}算法 ${i+1}`} value={d.count} disabled={readOnly} onChange={count=>patch(d.id,{count})}/>}
-      {sellerFields(`${action}算法 ${i+1}`, d.choice, d.direction, d.threshold, d.time, mainSnapshot,
-        (choice, direction, threshold, time) => patch(d.id, { choice, direction, threshold, time, bands: choice === d.choice ? d.bands : undefined }), false, d.bands, bands => patch(d.id, {bands}))}
+      {sellerFields(`${action}算法 ${i+1}`, d.choice, d.direction, d.threshold, d.time, mainSnapshot,d.downCross,
+        (choice, direction, threshold, time,downCross) => patch(d.id, { choice, direction, threshold, time,downCross, bands: choice === d.choice ? d.bands : undefined }), false, d.bands, bands => patch(d.id, {bands}))}
       {parallelAtrField(d.choice,d.impulseAtr,impulseAtr=>patch(d.id,{impulseAtr}))}
       {d.combo && <div className="space-y-1.5 border-t border-border/40 pt-1.5"><label className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">相对买入价上涨<input aria-label={`${action}算法 ` + (i + 1) + ' 切换涨幅'} type="number" step="any" className={field + ' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,d.switchPct.length)}ch + 3.5rem)`,minWidth:'5.5rem'}} value={d.switchPct} onChange={e => patch(d.id, { switchPct: e.target.value })} />% 后切换为</label>
-        {sellerFields(`${action}算法 ${i+1}`, d.afterChoice, d.afterDirection, d.afterThreshold, d.afterTime, afterSnapshot,
-          (afterChoice, afterDirection, afterThreshold, afterTime) => patch(d.id, { afterChoice, afterDirection, afterThreshold, afterTime, afterBands: afterChoice === d.afterChoice ? d.afterBands : undefined }), true, d.afterBands, afterBands => patch(d.id, {afterBands}))}
+        {sellerFields(`${action}算法 ${i+1}`, d.afterChoice, d.afterDirection, d.afterThreshold, d.afterTime, afterSnapshot,d.afterDownCross,
+          (afterChoice, afterDirection, afterThreshold, afterTime,afterDownCross) => patch(d.id, { afterChoice, afterDirection, afterThreshold, afterTime,afterDownCross, afterBands: afterChoice === d.afterChoice ? d.afterBands : undefined }), true, d.afterBands, afterBands => patch(d.id, {afterBands}))}
         {d.afterChoice!==STATIC_DRAWDOWN_SELL_CHOICE&&!dbl5SellChoiceLine(d.afterChoice)&&<TriggerCountField label={`${action}算法 ${i+1} 后段`} value={d.afterCount} disabled={readOnly} onChange={afterCount=>patch(d.id,{afterCount})}/>}
         {parallelAtrField(d.afterChoice,d.afterImpulseAtr,afterImpulseAtr=>patch(d.id,{afterImpulseAtr}))}
       </div>}
