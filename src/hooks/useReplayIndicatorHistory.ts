@@ -1,4 +1,4 @@
-import { DIRECTIONAL_TWO_ADX, directionalTwoAdxHistory, hasVadxComponent } from '@/lib/directionalTwoAdx';
+import { TWO_ADX_RETURN, DIRECTIONAL_TWO_ADX, directionalTwoAdxHistory, hasVadxComponent } from '@/lib/directionalTwoAdx';
 import { priceVadxHistory } from '@/lib/priceVadx';
 import { smoothAdxHistory } from '@/lib/smoothAdxHistory';
 import { isSmoothAdx } from '@/lib/volumeAdx';
@@ -38,7 +38,7 @@ function indicatorBars(settings: IndicatorConfig[], step: number) {
     const window = averaged ? Math.ceil(hours * 3600000 / (adx ? step : Math.min(step,300000))) + 2 : 0;
     // A 24h rolling volume baseline feeds a second 24h z-score, before any chart average.
     if (hasVadxComponent(item.type)) {
-      const history=item.type===DIRECTIONAL_TWO_ADX.core?directionalTwoAdxHistory:priceVadxHistory;
+      const history=(item.type===DIRECTIONAL_TWO_ADX.core||item.type===TWO_ADX_RETURN.core)?directionalTwoAdxHistory:priceVadxHistory;
       bars=Math.max(bars,window+history(period,item.smoothBars??3)+1);
       continue;
     }

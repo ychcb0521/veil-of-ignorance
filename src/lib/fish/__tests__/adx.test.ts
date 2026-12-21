@@ -1,3 +1,5 @@
+import {twoAdxReturn} from '../../directionalTwoAdx';
+import {TWO_ADX_RETURN_DEF} from '../../deepDig/features';
 import {directionalTwoAdx} from '../../directionalTwoAdx';
 import {priceVadx} from '../../priceVadx';
 import { VOLUME_ADX, volumeAdxValues } from '../../volumeAdx';
@@ -50,6 +52,7 @@ it.each([['5m', 14, 300000], ['1h', 7, 3600000]] as const)('restores and execute
 });
 
 it.each([
+  {feature:TWO_ADX_RETURN_DEF,weight:2.5},
   {feature: DIRECTIONAL_TWO_ADX_DEF, weight:0},
   {feature: PRICE_VADX_DEF, weight:0},
   {feature: SIGNED_ADX_DEF, weight: 2.5},
@@ -71,15 +74,16 @@ it.each([
   }
   const bars = Array.from({length:100}, (_, i) => {
     const close = 110 + 7 * Math.cos(i / 4);
-    return {openTime:i * 3600000, open:close, high:close+1, low:close-1, close, volume:(feature===PRICE_VADX_DEF||feature===DIRECTIONAL_TWO_ADX_DEF)?220-close:1, quoteVolume:close,
+    return {openTime:i * 3600000, open:close, high:close+1, low:close-1, close, volume:(feature===PRICE_VADX_DEF||feature===DIRECTIONAL_TWO_ADX_DEF||feature===TWO_ADX_RETURN_DEF)?220-close:1, quoteVolume:close,
       takerBuyVolume:null, takerBuyQuoteVolume:(feature === DIRECTIONAL_ADX_ATR_VD_A_DEF || feature === DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF)?close*0.53:null, refClose:null};
   });
   const volume=VOLUME_ADX.find(s=>s.id===feature.id);
-  const raw = feature===DIRECTIONAL_TWO_ADX_DEF ? directionalTwoAdx(bars.map(b=>b.high),bars.map(b=>b.low),bars.map(b=>b.close),bars.map(b=>b.volume),3,5)
+  const raw = feature===TWO_ADX_RETURN_DEF ? twoAdxReturn(bars.map(b=>b.high),bars.map(b=>b.low),bars.map(b=>b.close),bars.map(b=>b.volume),3,5,weight,0.3)
+    : feature===DIRECTIONAL_TWO_ADX_DEF ? directionalTwoAdx(bars.map(b=>b.high),bars.map(b=>b.low),bars.map(b=>b.close),bars.map(b=>b.volume),3,5)
     : feature===PRICE_VADX_DEF ? priceVadx(bars.map(b=>b.close),bars.map(b=>b.volume),3,5) : volume?volumeAdxValues(volume,3,60,bars):(feature === SIGNED_ADX_ATR_DEF ? signedAdxAtrReturn : feature === DIRECTIONAL_ADX_ATR_DEF ? signedAdxAtr : signedAdx)(bars.map(b=>b.high), bars.map(b=>b.low), bars.map(b=>b.close), 3, weight);
   for (const [i, metric] of metrics.entries()) {
     const key = feature.id + ':' + metric;
-    const time = {interval:'1h' as const, adxBars:'3', ...((feature===PRICE_VADX_DEF||feature===DIRECTIONAL_TWO_ADX_DEF)?{smoothBars:'5'}:{}), ...(weight ? {returnWeight:String(weight)} : {}), ...(i ? {window:'8'} : {})};
+    const time = {interval:'1h' as const, adxBars:'3', ...((feature===PRICE_VADX_DEF||feature===DIRECTIONAL_TWO_ADX_DEF||feature===TWO_ADX_RETURN_DEF)?{smoothBars:'5'}:{}), ...(feature===TWO_ADX_RETURN_DEF?{volumeWeight:'0.3'}:{}), ...(weight ? {returnWeight:String(weight)} : {}), ...(i ? {window:'8'} : {})};
     const buy = makeQualityBuyFilter(key,'>',0,true,defs);
     const frozenBase = JSON.stringify(buy.snapshot);
     const snapshots = [buy, makeQualitySellPlan(key,'<',0,defs), makeQualitySignalMetrics([key],defs)[0]]

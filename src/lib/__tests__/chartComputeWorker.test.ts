@@ -12,7 +12,7 @@ it('worker results match full calculations across partial updates and new candle
  }
  vi.unstubAllGlobals();
 });
-it.each(['PRICE_VADX_DEF','DIRECTIONAL_TWO_ADX_DEF'] as const)('%s worker preserves traded coins without quote or taker and recalculates a changed last volume',async key=>{
+it.each(['PRICE_VADX_DEF','DIRECTIONAL_TWO_ADX_DEF','TWO_ADX_RETURN_DEF'] as const)('%s worker preserves traded coins without quote or taker and recalculates a changed last volume',async key=>{
  vi.resetModules();
  const messages:any[]=[],target={postMessage:(m:any)=>messages.push(m),onmessage:undefined as any};
  vi.stubGlobal('self',target);

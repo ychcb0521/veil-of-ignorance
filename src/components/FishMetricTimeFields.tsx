@@ -109,6 +109,17 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
           onChange(updated);
         }}/>
     </label>}
+    {barPeriod?.volumeWeight !== undefined && <label className="inline-flex items-center gap-1">
+      成交量权重
+      <input aria-label={`${label} 成交量权重`} type="number" min="0" step="any" disabled={disabled}
+        value={time?.volumeWeight ?? ''} placeholder={String(barPeriod.volumeWeight)} className={field + ' w-24 font-mono tabular-nums'}
+        onChange={event => {
+          const updated = { ...time };
+          if (event.target.value) updated.volumeWeight = event.target.value;
+          else delete updated.volumeWeight;
+          onChange(updated);
+        }}/>
+    </label>}
     {hours.map(key => {
       const name = key === 'window' ? '均值窗口' : key === 'avgh' ? '公式回看' : '半衰期';
       const value = time?.[key] ?? '';
@@ -140,6 +151,7 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
     interval,
     barPeriod && (time?.[barPeriod.key] || barPeriod.bars) + ' 根',
     barPeriod?.smooth && '平滑 ' + (time?.smoothBars || barPeriod.smoothBars || '跟随周期'),
+    barPeriod?.volumeWeight !== undefined && '成交量权重 ' + (time?.volumeWeight || barPeriod.volumeWeight),
     barPeriod?.returnWeight !== undefined && '权重 ' + (time?.returnWeight || barPeriod.returnWeight),
     ...hours.map(key => time?.[key] &&
       (key === 'window' ? '均值 ' : key === 'avgh' ? '回看 ' : '半衰期 ') + time[key] + 'h'),

@@ -1,4 +1,4 @@
-import { DIRECTIONAL_TWO_ADX, directionalTwoAdx, hasVadxComponent } from './directionalTwoAdx';
+import { TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx, hasVadxComponent } from './directionalTwoAdx';
 import { PRICE_VADX, priceVadx } from './priceVadx';
 import { VOLUME_ADX, volumeAdxValues, isSmoothAdx } from './volumeAdx';
 import { signedAdxAtrReturn } from './signedAdxAtrReturn';
@@ -320,7 +320,7 @@ export function bssPoints(dataList: KLineData[], recentHours: number | undefined
  */
 export const AVG_DEFAULT_HOURS = 24;
 /** 均线副图（第二个参数 = 均线时长 N）。 */
-const volumeAdxPanes = [...VOLUME_ADX, PRICE_VADX, DIRECTIONAL_TWO_ADX];
+const volumeAdxPanes = [...VOLUME_ADX, PRICE_VADX, DIRECTIONAL_TWO_ADX, TWO_ADX_RETURN];
 export const AVG_PARAM_INDICATORS = new Set(['DIRECTIONAL_ADX_AVG', 'DIRECTIONAL_ADX_AVG2', 'DIRECTIONAL_ADX_ATR_AVG', 'DIRECTIONAL_ADX_ATR_AVG2', ...volumeAdxPanes.flatMap(s=>[s.core+'_AVG',s.core+'_AVG2']), 'ADX_AVG_CUSTOM', 'ADX_AVG2_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
 
 const validHours = (h: unknown, fallback: number) => {
@@ -484,6 +484,7 @@ export function indicatorCalcParams(kcName: string, ind: { type?: string; period
   const adxType = adxPanes[kcName]?.type;
   if (isSmoothAdx(adxType) || hasVadxComponent(adxType)) {
     const params=[ind.period,ind.smoothBars??(hasVadxComponent(adxType)?3:ind.period)];
+    if(adxType===TWO_ADX_RETURN.core)params.push(ind.returnWeight??10,ind.volumeWeight??0.1);
     if(kcName!==adxType)params.push(validHours(ind.avgHours,AVG_DEFAULT_HOURS));
     return params;
   }
@@ -776,13 +777,14 @@ export function registerCustomIndicators() {
     ['avg2', 'ADX_SIGNED_RETURN_ATR_AVG2', 'ADX-自制（ATR版） avg₂'],
   ] as const) {
     const vadx = hasVadxComponent(adxPanes[name]?.type);
+    const withReturns = adxPanes[name]?.type===TWO_ADX_RETURN.core;
     const twoAdx = adxPanes[name]?.type===DIRECTIONAL_TWO_ADX.core;
     const volume = VOLUME_ADX.find(s=>s.core===adxPanes[name]?.type);
     const weighted = adxPanes[name]?.type === 'ADX_SIGNED_RETURN_ATR' ? signedAdxAtrReturn : signedAdx;
     const atrVersion = !!volume || adxPanes[name]?.type === 'DIRECTIONAL_ADX_ATR';
     const directional = atrVersion || adxPanes[name]?.type === 'DIRECTIONAL_ADX';
     const smooth = isSmoothAdx(volume?.core);
-    const defaults = vadx ? [14,3] : smooth ? [14,14] : directional ? [14] : [14, 10];
+    const defaults = withReturns ? [14,3,10,0.1] : vadx ? [14,3] : smooth ? [14,14] : directional ? [14] : [14, 10];
     registerIndicator({
       name, shortName: label,
       calcParams: kind === 'raw' ? defaults : [...defaults, AVG_DEFAULT_HOURS],
@@ -797,9 +799,11 @@ export function registerCustomIndicators() {
         const bars = withChartHistory(visible, indicator.extendData);
         const [period = 14] = indicator.calcParams;
         const weight = directional ? 0 : (indicator.calcParams[1] ?? 10);
-        const hours = indicator.calcParams[directional && !smooth ? 1 : 2] ?? AVG_DEFAULT_HOURS;
+        const hours = indicator.calcParams[withReturns ? 4 : directional && !smooth ? 1 : 2] ?? AVG_DEFAULT_HOURS;
         const intervalMs = vadx || volume || kind !== 'raw' ? inferIntervalMs(bars.map(bar=>({time:bar.timestamp}))) ?? DSP_BASE_INTERVAL_MS : DSP_BASE_INTERVAL_MS;
-        const raw = twoAdx ? directionalTwoAdx(highs(bars),lows(bars),closes(bars),bars.map(b=>b.volume??NaN),
+        const raw = withReturns ? twoAdxReturn(highs(bars),lows(bars),closes(bars),bars.map(b=>b.volume??NaN),
+          period,indicator.calcParams[1],indicator.calcParams[2],indicator.calcParams[3],bars.map(b=>b.timestamp),intervalMs)
+          : twoAdx ? directionalTwoAdx(highs(bars),lows(bars),closes(bars),bars.map(b=>b.volume??NaN),
           period,indicator.calcParams[1]??3,bars.map(b=>b.timestamp),intervalMs)
           : vadx ? priceVadx(closes(bars),bars.map(b=>b.volume??NaN),period,indicator.calcParams[1]??3,
           bars.map(b=>b.timestamp),intervalMs) : volume ? volumeAdxValues(volume,period,intervalMs/60000,bars.map(b=>({
