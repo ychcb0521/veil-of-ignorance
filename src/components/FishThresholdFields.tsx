@@ -5,6 +5,7 @@ interface Props {
   direction: CaptureDirection;
   value: string;
   label: (field: string) => string;
+  showOriginShortcut?: boolean;
   scalarLabel?: string;
   unit?: string;
   originCrossing?: OriginCrossing<string>;
@@ -14,12 +15,24 @@ interface Props {
   onChange: (direction: CaptureDirection, value: string) => void;
 }
 
-export function FishThresholdFields({ direction, value, label, scalarLabel = '阈值', unit, onChange, crossing, onCrossing, originCrossing: origin, onOrigin }: Props) {
+export function FishThresholdFields({ direction, value, label, scalarLabel = '阈值', unit, onChange, crossing, onCrossing, originCrossing: origin, onOrigin, showOriginShortcut }: Props) {
   const range = fishRangeFields(value);
   const [min, max] = range ?? (direction === '>' ? [value, ''] : ['', value]);
   const changeRange = (lo: string, hi: string) => onChange(lo && !hi ? '>' : hi && !lo ? '<' : direction, encodeFishRange(lo, hi));
   const field = 'h-7 min-w-0 rounded bg-muted/60 px-1.5 text-[11px] focus-visible:outline-ring';
   const up = direction === '>';
+  const enableOrigin=(dir:CaptureDirection, shortcut=false)=>{
+    const rising=dir==='>';
+    const end=range ? (rising?max:min) : value;
+    const from=crossing?.start??(range?(rising?min:max)||'0':'0');
+    const strict=shortcut && !range && !crossing;
+    // Do not invent a start below a negative target (or above a positive short target).
+    const start=shortcut && end && (rising?Number(from)>=Number(end):Number(from)<=Number(end))?'':from;
+    onOrigin?.(dir,end,origin ?? {
+      version:strict?ORIGIN_STRICT_VERSION:ORIGIN_AGE_VERSION,...(strict?{strictTarget:true}:{}),
+      ageEnabled:true,ageHours:'3',requireTarget:true,start,minHours:'',maxHours:'',priorHours:'',priorExtreme:'',allowPullback:true,retain:true,
+    });
+  };
   const changeAge=(patch:Partial<OriginCrossing<string>>)=>{
     if(origin && onOrigin)onOrigin(direction,value,{ageEnabled:false,ageHours:'3',requireTarget:false,...origin,version:origin.strictTarget?ORIGIN_STRICT_VERSION:ORIGIN_AGE_VERSION,...patch});
   };
@@ -40,10 +53,7 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
     <select className={field} style={origin||crossing?{minWidth:'8rem'}:undefined} aria-label={label('方向')} value={origin ? up?'origin-up':'origin-down' : crossing ? direction==='>'?'cross-up':'cross-down' : range ? 'range' : direction} onChange={e => {
       const mode = e.target.value;
       if (mode==='origin-up'||mode==='origin-down') {
-        const dir=mode==='origin-up'?'>':'<';
-        const end=range ? (dir==='>'?max:min) : value;
-        const start=crossing?.start??(range?(dir==='>'?min:max)||'0':'0');
-        onOrigin?.(dir,end,origin ?? {version:ORIGIN_AGE_VERSION,ageEnabled:true,ageHours:'3',requireTarget:true,start,minHours:'',maxHours:'',priorHours:'',priorExtreme:'',allowPullback:true,retain:true});
+        enableOrigin(mode==='origin-up'?'>':'<');
       } else if (mode==='cross-up'||mode==='cross-down') {
         const dir=mode==='cross-up'?'>':'<';
         const end=range ? (dir==='>'?max:min) : value;
@@ -123,5 +133,11 @@ export function FishThresholdFields({ direction, value, label, scalarLabel = '�
           }}/>
       </label>;
     })}
+    {showOriginShortcut && onOrigin && !origin && <button type="button" aria-label={label('启用趋势起源')}
+      className="inline-flex min-h-7 max-w-full flex-wrap items-center gap-x-2 rounded-md border border-border/60 px-2 text-[11px] text-muted-foreground enabled:hover:bg-muted enabled:hover:text-foreground disabled:opacity-60"
+      title="切换到趋势起源模式，按起点、终点和趋势年龄判断，替代当前条件"
+      onClick={()=>enableOrigin(direction,true)}>
+      <span className="text-primary">启用趋势起源</span><span>起点 · 终点 · 趋势年龄</span>
+    </button>}
   </span>;
 }

@@ -158,6 +158,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  <span className={`relative w-32 shrink-0 ${dim}`}><select aria-label={label('统计量')} title={stats.find(s=>s.name===(p.statistic??'结果'))?.label} className={cls} value={p.statistic??'结果'} onChange={e=>{const next=withFishDefaultThreshold(card.featureId,{...p,statistic:e.target.value,threshold:'',lastSuggestion:undefined});update({statistic:next.statistic,threshold:next.threshold,lastSuggestion:undefined,time:undefined});}}>{!menuStats.some(s=>s.name===(p.statistic??'结果'))&&<option hidden disabled value={p.statistic??'结果'}>已保存指标：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</option>}{menuStats.map(s=><option key={s.name} value={s.name}>{s.label}</option>)}</select>{chevron}</span>
  }
  <FishThresholdFields direction={p.direction} value={p.threshold} label={label} unit={unit} crossing={p.crossing}
+   showOriginShortcut={menuStats.some(s=>s.name===p.statistic && (s.label==='avg'||s.label==='avg_2'))}
    originCrossing={p.originCrossing}
    onOrigin={!canCross ? undefined : (direction,threshold,originCrossing)=>update({originCrossing,crossing:undefined,direction,threshold,lastSuggestion:undefined})}
    onCrossing={!canCross ? undefined :

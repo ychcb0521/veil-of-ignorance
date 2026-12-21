@@ -1,3 +1,7 @@
+import {fishFeatureDefinitions} from '@/lib/fish/features';
+import {mergeFeatureDefs} from '@/lib/deepDig/features';
+import {fishStatistics} from '@/lib/fish/algorithm';
+import {algorithmMetricMenu} from '@/lib/fish/algorithmMetricMenu';
 import {withSixBlockFeatures} from '@/lib/featureSource';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -130,3 +134,54 @@ it('selects signed ADX with its own period, weight and average in the fishing dr
   }
   expect(screen.queryByLabelText(/涨跌幅权重/)).toBeNull();
 });
+
+it.each([
+ [DIRECTIONAL_TWO_ADX_DEF,'avg_DIRECTIONAL_TWO_ADX_2','>','-1',''],
+ [PRICE_VADX_DEF,'avg_PRICE_VADX','<','-4','0'],
+ [fishFeatureDefinitions([CBI2_DEF])[0],'avg_CBI2','>','10','0'],
+] as const)('均值行直接显示起点、终点和年龄，启用后保留目标及方向 #$#', (def,statistic,direction,threshold,start)=>{
+ const changed=vi.fn();
+ function Harness({locked}:{locked:boolean}){
+   const [card,set]=useState<FishCard>({id:'a',enabled:true,featureId:def.id,pref:{statistic,direction,threshold,constraints:[]}});
+   return <FishAlgorithmCard defs={[def]} index={1} locked={locked} card={card} onDelete={vi.fn()} onChange={c=>{changed(c);set(c)}}/>;
+ }
+ const ui=render(<Harness locked/>);
+ const shortcut=screen.getByLabelText('捕捞启用趋势起源');
+ expect(shortcut).toBeDisabled();
+ expect(shortcut).toHaveTextContent(/起点.*终点.*趋势年龄/);
+ ui.rerender(<Harness locked={false}/>);
+ expect(changed).not.toHaveBeenCalled();
+ fireEvent.click(shortcut);
+ expect(screen.getByLabelText('捕捞起点')).toHaveValue(start?Number(start):null);
+ expect(screen.getByLabelText('捕捞终点')).toHaveValue(Number(threshold));
+ expect(screen.getByLabelText('捕捞严格目标')).toBeChecked();
+ expect(screen.getByLabelText('捕捞趋势年龄上限')).toHaveValue(3);
+ fireEvent.change(screen.getByLabelText('捕捞起点'),{target:{value:direction==='>'?'-2':'2'}});
+ fireEvent.change(screen.getByLabelText('捕捞趋势年龄上限'),{target:{value:'1.5'}});
+ expect(changed.mock.calls.at(-1)?.[0].pref).toMatchObject({direction,threshold,statistic,originCrossing:{ageHours:'1.5',strictTarget:true}});
+ fireEvent.click(screen.getByLabelText('捕捞趋势年龄'));
+ expect(screen.getByLabelText('捕捞趋势年龄上限')).toBeDisabled();
+ fireEvent.change(screen.getByLabelText('捕捞方向'),{target:{value:direction}});
+ expect(screen.getByLabelText('捕捞阈值')).toHaveValue(Number(threshold));
+ expect(screen.getByLabelText('捕捞启用趋势起源')).toBeEnabled();
+});
+
+it('每个内置数值算法的 avg 和 avg_2 能从当前行启用趋势起源',()=>{
+ let total=0;
+ for(const def of fishFeatureDefinitions(mergeFeatureDefs([]))){
+  for(const {name,label} of algorithmMetricMenu(def,fishStatistics(def))){
+   if(label!=='avg'&&label!=='avg_2')continue;
+   const card:FishCard={id:'a',enabled:true,featureId:def.id,pref:{statistic:name,direction:'>',threshold:'10',constraints:[]}};
+   const changed=vi.fn();
+   const ui=render(<FishAlgorithmCard card={card} defs={[def]} locked={false} index={1} onChange={changed} onDelete={vi.fn()}/>);
+   const button=ui.queryByLabelText('捕捞启用趋势起源');
+   expect(button,def.id+' '+name).toBeInTheDocument();
+   fireEvent.click(button!);
+   expect(changed.mock.calls[0][0].pref).toMatchObject({statistic:name,threshold:'10',originCrossing:{start:'0',ageEnabled:true,ageHours:'3'}});
+   ui.unmount();
+   total++;
+  }
+ }
+ console.log('tested average options',total);
+ expect(total).toBeGreaterThan(20);
+},30000);
