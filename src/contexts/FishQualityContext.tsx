@@ -66,9 +66,14 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
     let pending = false;
     let delay = 2_000;
     let timer: ReturnType<typeof setTimeout>;
+    let monitorTimer: ReturnType<typeof setTimeout>;
+    let monitorPending = false;
+    let monitorChecked = false;
+    let monitorDelay = 2_000;
     const finish = (ready: boolean) => {
       if (!active || confirmed) return;
       confirmed = ready;
+      if (ready) clearTimeout(monitorTimer);
       clearTimeout(timer);
       setPreferences({owner, ready});
       if (!ready) {
@@ -76,20 +81,34 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
         delay = Math.min(15_000, delay * 2);
       }
     };
-    // An open during retry backoff can recheck only the editor. It shares the
-    // in-flight batch read, but cannot confirm the screening / trading gate.
+    // A stalled account batch must not delay recovery of the editor. Only
+    // the batch can release screening/trading, even after the editor recovers.
     function readMonitor() {
-      if (!active || confirmed || !owner) return;
-      void loadInstantMonitorPreferences(owner).then(ok => {
-        if (active && ok) setMonitorOwner(owner);
+      if (!active || confirmed || monitorPending || monitorChecked || !owner) return;
+      clearTimeout(monitorTimer);
+      monitorPending = true;
+      void loadInstantMonitorPreferences(owner).catch(() => false).then(ok => {
+        monitorPending = false;
+        if (!active || confirmed) return;
+        if (ok) {
+          monitorChecked = true;
+          setMonitorOwner(owner);
+        } else {
+          monitorTimer = setTimeout(readMonitor, monitorDelay);
+          monitorDelay = Math.min(15_000, monitorDelay * 2);
+        }
       });
     }
-    requestMonitor.current = readMonitor;
+    requestMonitor.current = () => {
+      monitorDelay = 2_000;
+      readMonitor();
+    };
     function read() {
-      if (confirmed || pending || !active) return;
+      if (confirmed || !active) return;
+      readMonitor();
+      if (pending) return;
       clearTimeout(timer);
       pending = true;
-      readMonitor();
       void loadFishAccountPreferences(owner!).then(finish, () => finish(false)).finally(() => { pending = false; });
     }
     const unsubscribe = onFishAccountPreferencesConfirmed(id => { if (id === owner) finish(true); });
@@ -99,6 +118,7 @@ export function FishQualityProvider({ owner, children, run = runPageFishQuality 
       active = false;
       requestMonitor.current = undefined;
       clearTimeout(timer);
+      clearTimeout(monitorTimer);
       unsubscribe();
       window.removeEventListener('online', read);
     };

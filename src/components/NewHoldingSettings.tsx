@@ -3,6 +3,7 @@ import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext'
 import { beijingTemplateDay, nextQualityPlanName } from '@/lib/fish/qualityTemplateNames';
 import type { QualityPlanTemplate } from '@/lib/fish/qualityPlanTemplates';
 import { freezeSavedPlans, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
+import { SettingsDraftOnly } from '@/contexts/SettingsDraftOnly';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { BackgroundInvestigation } from './BackgroundInvestigation';
 import {createContext,useContext,type ReactNode,type ComponentProps} from 'react';
@@ -323,6 +324,7 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
   draftSaved?:boolean;
 }) {
   const imageCapture=useSettingsImageCapture();
+  const draftOnly=useContext(SettingsDraftOnly);
   const definitions=useFeatureDefinitions();
   const [activeId,onSelect]=useState<string|null>(null);
   const [receipt, setReceipt] = useState<QualityPlanTemplate>();
@@ -388,7 +390,7 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
         {inspection ? <p className="text-xs">此历史方案只读，请在消防通道转为可编辑副本。</p> : <fieldset disabled className="min-w-0"><FishQualityMonitorSettingsView plan={active} holdingOnly showSize={false}/></fieldset>}
       </div>:active && !active.router ? <HoldingMonitorEditor key={active.id} plan={active}
         draft={forPlan(active)} setDraft={draft=>setDrafts(current=>({...current,[active.id]:{base:monitorBaseKey(active),draft}}))}/>:null}
-      {inspection && instant && <BackgroundInvestigation/>}
+      {inspection && instant && !draftOnly && <BackgroundInvestigation/>}
       {active ? <div className="contents" data-testid={active.router ? 'quality-monitor-router-settings' : undefined}>
         <HoldingSaveActions instantActions={instant?.renderActions(view)} addMonitor={addMonitor} key={active.id} view={view} active={active} plans={[...plans,...templateCopies.current.values()]} account={account}
           allDirty={view.algorithmsDirty || view.plans.some(p=>p.id!==active.id&&changed(p))}

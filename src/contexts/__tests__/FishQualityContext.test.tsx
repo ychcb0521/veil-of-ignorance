@@ -99,6 +99,46 @@ it('烹小鲜可单独重试，迟到的旧账号结果不解锁，也不提前�
   } finally { view.unmount();vi.restoreAllMocks(); }
 });
 
+it('烹小鲜在整批设置仍在加载时自动重试，只解锁编辑器且不重复请求', async () => {
+  const monitor = vi.spyOn(preferences, 'loadInstantMonitorPreferences')
+    .mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
+  const all = vi.spyOn(preferences, 'loadFishAccountPreferences').mockReturnValue(new Promise<boolean>(() => {}));
+  function Status() {
+    const state = usePageFishQuality(EMPTY, EMPTY, EMPTY, false, false);
+    return <button onClick={state.requestMonitorPreferences}>{state.instantPreferenceStatus}/{state.monitorPreferencesReady ? 'verified' : 'pending'}</button>;
+  }
+  const view = render(<MemoryRouter><FishQualityProvider owner="delayed"><Status/></FishQualityProvider></MemoryRouter>);
+  try {
+    await flush();
+    fireEvent.click(screen.getByText('loading/pending'));
+    await flush(1_999);
+    expect(monitor).toHaveBeenCalledTimes(2);
+    await flush(1);
+    expect(screen.getByText('loading/verified')).toBeVisible();
+    await flush(30_000);
+    expect(monitor).toHaveBeenCalledTimes(3);
+    expect(all).toHaveBeenCalledOnce();
+  } finally { view.unmount(); vi.restoreAllMocks(); }
+});
+
+it('持仓核对失败后联网立即重试，切换账号后清理原重试', async () => {
+  const monitor = vi.spyOn(preferences, 'loadInstantMonitorPreferences').mockRejectedValue(new Error('offline'));
+  const all = vi.spyOn(preferences, 'loadFishAccountPreferences').mockReturnValue(new Promise<boolean>(() => {}));
+  const page = (owner: string) => <MemoryRouter><FishQualityProvider owner={owner}><span/></FishQualityProvider></MemoryRouter>;
+  const view = render(page('offline'));
+  try {
+    await flush();
+    act(() => { window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('online')); });
+    await flush();
+    expect(monitor).toHaveBeenCalledTimes(2);
+    expect(all).toHaveBeenCalledOnce();
+    monitor.mockResolvedValue(true);
+    view.rerender(page('other'));
+    await flush(30_000);
+    expect(monitor.mock.calls.map(([owner]) => owner)).toEqual(['offline', 'offline', 'other']);
+  } finally { view.unmount(); vi.restoreAllMocks(); }
+});
+
 it('retries a failed account read and accepts recovery only for the active account', async () => {
   let confirm!: (owner: string) => void;
   const unsubscribe = vi.fn();

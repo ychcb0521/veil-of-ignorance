@@ -9,6 +9,8 @@ import {TooltipProvider} from '../ui/tooltip';
 import {InstantPositionsContext} from '@/contexts/FishQualityContext';
 import type {ComponentProps} from 'react';
 import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
+import {DIRECTIONAL_TWO_ADX_DEF} from '@/lib/deepDig/features';
+import {crossFields} from '@/lib/fish/qualityDownCross';
 import {freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
 import {STATIC_DRAWDOWN_SELL_CHOICE} from '@/lib/fish/qualityStaticDrawdownSell';
 
@@ -99,7 +101,7 @@ it('烹小鲜独立确认持仓方案后即使捕捞设置报错也可编辑，�
   expect(screen.getByRole('button',{name:'镜像前'})).toHaveAttribute('aria-pressed','true');
 });
 
-it('烹小鲜读取失败时只读展示同账号本机副本，核验后使用新方案', () => {
+it('烹小鲜读取失败时展示同账号本机草稿，未编辑时核验后直接使用新方案', () => {
   const plan = freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'cache'));
   const monitor = {restoreStatus:'ready' as const,settings:{templateId:'local',name:'本机方案',plan},save:vi.fn(),pendingCloud:false};
   const requestMonitorPreferences=vi.fn();
@@ -107,9 +109,9 @@ it('烹小鲜读取失败时只读展示同账号本机副本，核验后使用�
   const page = render(view(state));
   openAfter();
   expect(requestMonitorPreferences).toHaveBeenCalledOnce();
-  expect(screen.getByText(/本机副本.*只读/)).toBeVisible();
+  expect(screen.getByText(/本机草稿.*核对/)).toBeVisible();
   const event=screen.getByLabelText('算法 / 指标事件');
-  expect(event).toBeVisible();expect(event).toBeDisabled();
+  expect(event).toBeVisible();expect(event).toBeEnabled();
   expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();
   expect(screen.getByLabelText('持仓监测模板')).toBeDisabled();
   expect(screen.getByRole('button',{name:'保存设置'})).toBeDisabled();
@@ -123,6 +125,121 @@ it('烹小鲜读取失败时只读展示同账号本机副本，核验后使用�
   expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();
   expect(monitor.save).not.toHaveBeenCalled();
   expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
+});
+
+function cachedPlan(threshold:number) {
+  const seller = makeQualitySellPlan(DIRECTIONAL_TWO_ADX_DEF.id+':avg_DIRECTIONAL_TWO_ADX_2','<',threshold,[DIRECTIONAL_TWO_ADX_DEF],undefined,'same-plan');
+  Object.assign(seller.rule!,crossFields({mode:'point'},threshold));
+  return freezeQualityPlan(seller);
+}
+
+function cachedMonitor() {
+  const plan = cachedPlan(5);
+  const settings = {templateId:'cached',name:'监测_20261221_B',plan};
+  const monitor = {restoreStatus:'ready' as const,settings,save:vi.fn().mockResolvedValue(undefined),pendingCloud:false};
+  const state = setup({account:'owner',instantPreferenceStatus:'error',instantMonitor:monitor as never,saveHoldingTemplate:vi.fn()});
+  const page = render(view(state));
+  openAfter();
+  return {state,monitor,page};
+}
+
+it('烹小鲜读取失败和重试时可改事件镜像，核对同方案后仍需显式保存', async () => {
+  const write = vi.spyOn(Storage.prototype,'setItem');
+  const {state,monitor,page} = cachedMonitor();
+  const source=JSON.stringify(monitor.settings);
+  const field=(name:string)=>screen.getByLabelText(name);
+  const click=(name:string)=>fireEvent.click(field(name));
+  const change=(name:string,value:string)=>fireEvent.change(field(name),{target:{value}});
+  click('算法 / 指标事件');
+  click('启用镜像平衡减仓策略');
+  expect(field('算法 / 指标事件')).toBeChecked();
+  fireEvent.click(screen.getByText('DBL-5 防守线断裂'));
+  change('镜像定量参考线','dbl5');
+  fireEvent.click(screen.getByText('＋ 添加镜像指标'));
+  change('镜像读数 1',DIRECTIONAL_TWO_ADX_DEF.id+':avg_DIRECTIONAL_TWO_ADX_2');
+  change('镜像门槛 1','8');
+  click('镜像指标 1 周期参数');
+  change('镜像指标 1 平滑根数','7');
+  expect(screen.getByText('工作副本有未保存的修改')).toBeVisible();
+  expect(field('新模拟仓使用离线恢复 v3')).toBeDisabled();
+  expect(screen.queryByText('另存为模板')).toBeNull();
+  fireEvent.click(screen.getByText('保存设置'));
+  page.rerender(view({...state,instantPreferenceStatus:'loading',instantMonitor:{...monitor,settings:undefined} as never}));
+  expect(field('镜像指标 1 平滑根数')).toHaveValue(7);
+  expect(screen.getByText('保存设置')).toBeDisabled();
+  fireEvent.click(screen.getByText('安检通道'));
+  expect(screen.queryByText('背景调查')).toBeNull();
+  fireEvent.click(screen.getByText('消防通道'));
+  expect(write).not.toHaveBeenCalled();
+  write.mockRestore();
+  const {plan,name,templateId}=structuredClone(monitor.settings);
+  page.rerender(view({...state,monitorPreferencesReady:true,instantMonitor:{...monitor,settings:{plan,name,templateId}} as never}));
+  expect(field('启用镜像平衡减仓策略')).toBeChecked();
+  expect(field('镜像指标 1 平滑根数')).toHaveValue(7);
+  expect(field('卖出算法 1 终点')).toHaveValue(5);
+  expect(monitor.save).not.toHaveBeenCalled();
+  expect(state.saveHoldingTemplate).not.toHaveBeenCalled();
+  expect(screen.getByText('保存设置')).toBeEnabled();
+  fireEvent.click(screen.getByText('保存设置'));
+  await waitFor(()=>expect(monitor.save).toHaveBeenCalledOnce());
+  expect(monitor.save.mock.calls[0][0].plan.mirrorTakeProfit).toMatchObject({enabled:true,event:{stop:'dbl5',indicators:[{rule:{threshold:8}}]}});
+  expect(JSON.stringify(monitor.settings)).toBe(source);
+},30000);
+
+it('同名同编号但账号条件不同保留草稿并拦截保存，显式放弃后才切换', () => {
+  const {state,monitor,page}=cachedMonitor();
+  fireEvent.click(screen.getByLabelText('启用镜像平衡减仓策略'));
+  const settings=structuredClone(monitor.settings);
+  settings.plan=cachedPlan(6);
+  page.rerender(view({...state,instantPreferenceStatus:'ready',instantMonitor:{...monitor,settings} as never}));
+  expect(screen.getByText(/账号设置与.*不一致/)).toBeVisible();
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).toBeChecked();
+  expect(screen.getByLabelText('卖出算法 1 终点')).toHaveValue(5);
+  expect(screen.getByLabelText('持仓监测模板')).toBeDisabled();
+  expect(screen.getByText('保存设置')).toBeDisabled();
+  expect(screen.queryByText('另存为模板')).toBeNull();
+  fireEvent.click(screen.getByText('放弃草稿并载入账号设置'));
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();
+  expect(screen.getByLabelText('卖出算法 1 终点')).toHaveValue(6);
+  expect(screen.getByText('保存设置')).toBeEnabled();
+  expect(monitor.save).not.toHaveBeenCalled();
+  expect(state.saveHoldingTemplate).not.toHaveBeenCalled();
+},30000);
+
+it('账号整批设置先就绪也须等持仓备份恢复，期间仅可编辑草稿', () => {
+  const {state,monitor,page} = cachedMonitor();
+  fireEvent.click(screen.getByLabelText('启用镜像平衡减仓策略'));
+  for (const restoreStatus of ['loading','error'] as const) {
+    page.rerender(view({...state,instantPreferenceStatus:'ready',instantMonitor:{...monitor,restoreStatus} as never}));
+    expect(screen.getByLabelText('启用镜像平衡减仓策略')).toBeChecked();
+    expect(screen.getByText('保存设置')).toBeDisabled();
+    expect(screen.getByText(restoreStatus==='error' ? /本机持仓备份读取失败.*自动重试/ : /正在核对本机持仓备份/)).toBeVisible();
+  }
+  page.rerender(view({...state,instantPreferenceStatus:'ready'}));
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).toBeChecked();
+  expect(screen.getByText('保存设置')).toBeEnabled();
+  expect(monitor.save).not.toHaveBeenCalled();
+});
+
+it('切换账号时不复用原账号未保存的镜像草稿', () => {
+  const {state,monitor,page} = cachedMonitor();
+  fireEvent.click(screen.getByLabelText('启用镜像平衡减仓策略'));
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).toBeChecked();
+  page.rerender(view({...state,account:'other',instantPreferenceStatus:'ready'}));
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();
+  expect(monitor.save).not.toHaveBeenCalled();
+});
+
+it('冻结内容不匹配的本机方案保留只读保护', () => {
+  const plan=cachedPlan(5);
+  plan.rule!.threshold=6;
+  const monitor={settings:{templateId:'invalid',name:'需核对',plan},save:vi.fn()};
+  render(view(setup({instantPreferenceStatus:'error',instantMonitor:monitor as never})));
+  openAfter();
+  expect(screen.getByText('本机副本 · 只读')).toBeVisible();
+  expect(screen.getByText('模板缺少可核验的原执行版本')).toBeVisible();
+  expect(screen.queryByLabelText('启用镜像平衡减仓策略')).toBeNull();
+  expect(screen.getByText('保存设置')).toBeDisabled();
 });
 
 it('exposes a retry without an editable default when instant settings could not be read', () => {

@@ -7,6 +7,7 @@ import { STATIC_DRAWDOWN_SELL_CHOICE } from '@/lib/fish/qualityStaticDrawdownSel
 import { FISH_INSTANT_MONITOR_V2_KEY, readInstantMonitorSettings, FISH_INSTANT_MONITOR_KEY } from '@/lib/fish/instantMonitorSettings';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import { pushSimStateImmediately } from '@/lib/simStateSync';
+import * as preferences from '@/lib/fish/fishPreferencesDb';
 import { useInstantMonitorSettings } from '../useInstantMonitorSettings';
 
 vi.mock('@/lib/simStateSync', async importOriginal => ({
@@ -20,8 +21,27 @@ afterEach(() => {
   cleanup();
   localStorage.removeItem(key);
   localStorage.removeItem(getUserPrefix(owner) + FISH_INSTANT_MONITOR_V2_KEY);
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it('本机持仓备份首次读取失败，15 秒后自动恢复就绪且不回写账号', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('indexedDB', {});
+  const read = vi.spyOn(preferences, 'readFishPreferences')
+    .mockRejectedValueOnce(Error('暂不可用')).mockResolvedValueOnce([undefined,undefined]);
+  const push = vi.mocked(pushSimStateImmediately).mockClear();
+  const { result } = renderHook(() => useInstantMonitorSettings(owner));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(result.current.restoreStatus).toBe('error');
+  await act(() => vi.advanceTimersByTimeAsync(14_999));
+  expect(read).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(result.current.restoreStatus).toBe('ready');
+  expect(push).not.toHaveBeenCalled();
+  expect(localStorage.getItem(key)).toBeNull();
 });
 
 it('acknowledges local persistence before the cloud replies and keeps syncing', async () => {
