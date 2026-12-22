@@ -1,7 +1,7 @@
 import { directionalTwoAdxHistory } from '../directionalTwoAdx';
 import { priceVadxHistory } from '../priceVadx';
 import { smoothAdxHistory } from '../smoothAdxHistory';
-import { DBL5_CAPTURE_LINES, isDbl5CaptureLine } from './dbl5Capture';
+import { dbl5CaptureLines, isDbl5CaptureLine } from './dbl5Capture';
 import { STAR_EVIDENCE_DEFS, refineStarReadings, isStarEvidence } from './starEvidence';
 import { hasOriginAge, originPassesAt, originSeries, validateOrigin, type OriginCrossing, type OriginTrace, crossingEvents, validateCrossing, type Crossing } from './crossing';
 import { requiredCount } from './triggerCount';
@@ -151,7 +151,7 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   if(star && (def.formula!==star.formula || intervalOf(def)!=='1m' || def.scale!==1 ||
       def.unit!==star.unit || (settings.statistic??'结果')!=='结果' || settings.constraints.some(c=>c.enabled)))
     throw Error('星标趋势证据须使用原版 1 分钟公式和结果');
-  const event=DBL5_CAPTURE_LINES.find(line=>line.id===def.id);
+  const event=dbl5CaptureLines().find(line=>line.id===def.id);
   if(event && (def.formula!==event.formula || intervalOf(def)!=='5m' || def.scale!==1 ||
       settings.range || settings.direction!=='>' || settings.threshold!==0 ||
       !['结果','SIGNAL'].includes(settings.statistic??'结果')))

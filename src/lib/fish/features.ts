@@ -1,4 +1,4 @@
-import { DBL5_CAPTURE_LINES,isDbl5CaptureLine } from './dbl5Capture';
+import { dbl5CaptureLines,isDbl5CaptureLine } from './dbl5Capture';
 import { CDA_HOURLY_ID } from '@/lib/cdaPeriods';
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { researchIndicatorForFeature, researchChartFormula } from '@/lib/researchIndicators';
@@ -17,5 +17,5 @@ export function fishFeatureDefinitions(defs: readonly DeepDigFeatureDef[]): Deep
       const formula = researchChartFormula(indicator, def.formula);
       return formula === def.formula ? def : { ...def, formula };
     } catch { return def; } // Keep invalid account formulas editable in the panel.
-  }).concat(DBL5_CAPTURE_LINES);
+  }).concat(dbl5CaptureLines());
 }

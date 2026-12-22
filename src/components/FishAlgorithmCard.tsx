@@ -143,6 +143,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  <fieldset disabled={locked} className={`relative min-w-0 py-1 pl-2 ${details?'pr-16':'pr-8'} text-[11px] transition-colors hover:bg-muted/20`} aria-label={cardLabel}>
  <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
  <label className="flex w-8 shrink-0 items-center gap-1.5 pl-0.5" title={cardLabel}><FishCheck aria-label={`启用${cardLabel}`} checked={card.enabled} onChange={e=>onChange({...card,enabled:e.target.checked})}/><span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">{index}</span></label>
+ {order}
  <span className={`relative ${lineEvent?'w-40':fixedEvidence?'w-32':'w-24'} shrink-0 ${dim}`}>
    <select aria-label={label('特征值')} title={def?.name} className={`${cls} font-medium`} value={card.frozen && !fixedEvidence ? 'frozen' : selectedOption?.value ?? card.featureId} onChange={e => selectAlgorithm(e.target.value)}>
      {!card.frozen && !currentDef && <option disabled value={card.featureId} data-feature-id={card.featureId}>{card.featureId} · 等待算法定义</option>}
@@ -187,7 +188,6 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  {canDelete&&<Popover><PopoverTrigger asChild><button type="button" aria-label={`${cardLabel} 的更多操作`} title="更多操作" className="absolute right-1 top-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/30 transition-colors hover:bg-muted hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"><Ellipsis className="h-3.5 w-3.5"/></button></PopoverTrigger><PopoverContent align="end" className="w-auto max-w-[calc(100vw-2rem)] p-2 text-[10px] leading-5">
  <button type="button" aria-label={`删除${cardLabel}`} className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left text-muted-foreground hover:bg-accent hover:text-destructive" onClick={onDelete}><X className="h-3 w-3"/>{evidenceLabel?'删除这条证据':'删除这个算法'}</button>
  </PopoverContent></Popover>}
- {order}
  {binding && <span hidden={collapsed} className={expanded?'contents':undefined}>{binding}</span>}
  </div>
  <div hidden={collapsed} className={collapsed?undefined:'contents'}>

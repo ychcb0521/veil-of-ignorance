@@ -518,17 +518,22 @@ export function FishPanel(p: FishPanelProps) {
   const editRole=(next:FishSniffRole)=>{const list=roles.map(r=>r.id===next.id?next:r);setRoles(list);if(scanning)p.onLiveCombination?.(sniffRoleCombination(currentCards,list,roleJoin));};
   const orderControls = (card: FishCard) => {
     const role = roles.find(r=>r.id===sniffRoleOf(card,roles));
-    if(!card.enabled || role?.combination!=='ordered')return null;
-    const indices=currentCards.flatMap((c,i)=>c.enabled && sniffRoleOf(c,roles)===role.id?[i]:[]);
-    if(indices.length<2)return null;
-    const i=currentCards.indexOf(card), step=indices.indexOf(i);
-    return <FishOrderControls step={step+1} count={indices.length} locked={running} move={delta=>{
-      // 调换同一角色的两个启用项。保留槽位 ID（首张固定为 first），公式、统计量、门槛随卡片移动。
-      const j=indices[step+delta], next=[...currentCards];
-      next[i]={...currentCards[j],id:card.id};
-      next[j]={...card,id:currentCards[j].id};
+    if(role?.combination!=='ordered')return null;
+    // Only include the chosen card and the active slots of this role. Selecting a
+    // step on an unchecked card joins it without disturbing other inactive slots.
+    const slots=currentCards.flatMap((c,i)=>(c===card||c.enabled)&&sniffRoleOf(c,roles)===role.id?[i]:[]);
+    const index=currentCards.indexOf(card);
+    const step=slots.indexOf(index)+1;
+    return <FishOrderControls index={index+1} step={card.enabled?step:0} count={slots.length} locked={running} move={target=>{
+      if(running||target<1||target>slots.length||!Number.isInteger(target))return;
+      const ordered=slots.map(i=>currentCards[i]);
+      ordered.splice(step-1,1);
+      ordered.splice(target-1,0,{...card,enabled:true});
+      // Slot IDs stay fixed (particularly "first"). Preferences and frozen formulas travel together.
+      const next=[...currentCards];
+      slots.forEach((slot,k)=>{next[slot]={...ordered[k],id:currentCards[slot].id};});
       replaceCards(next);
-      if(i===0 || j===0)p.onInputsChange({...p.inputs,threshold:next[0].pref.threshold});
+      if(slots[0]===0&&ordered[0]!==currentCards[0])p.onInputsChange({...p.inputs,threshold:next[0].pref.threshold});
     }}/>;
   };
   const addBlocked = running ? (scanning ? '本轮捕捞结束后可增加算法' : '当前操作完成后可增加算法')
@@ -771,7 +776,7 @@ export function FishPanel(p: FishPanelProps) {
         ...extraCards.map((card,i)=><FishAlgorithmCard key={card.id} order={orderControls(card)} binding={<FishCardRoleSelect card={card} roles={roles} locked={running} onMove={role=>setExtraCards(cs=>cs.map(c=>c.id===card.id?{...c,role}:c))}/>} card={card} defs={defs} index={i+2} locked={running} onRecalculate={()=>{const target=extraSuggest[i];if(target)void calculateSuggestion('manual',{id:target.id,plan:target.plan});}} recalculateDisabled={running||!p.onSuggest||!extraSuggest[i]} recalculating={suggestionProgress?.status==='running'&&suggestionRun.current?.target===card.id} suggestion={extraSuggest[i]?.cached??null} queued={!!extraSuggest[i]?.queued} librarySize={library.length} computing={suggestionProgress?.status==='running'&&suggestionRun.current?.target===card.id&&suggestionProgress?`${suggestionProgress.done} / ${suggestionProgress.total||library.length}`:''} onChange={next=>setExtraCards(cs=>cs.map(c=>c.id===next.id?next:c))} onDelete={()=>setExtraCards(cs=>cs.filter(c=>c.id!==card.id))}/>)];
         return roles.map((role,k)=>{const idx=currentCards.flatMap((c,i)=>sniffRoleOf(c,roles)===role.id?[i]:[]);
           return <div key={role.id} className="divide-y divide-border/50" data-testid={`fish-sniff-role-${k+1}`}>
-            <FishSniffRoleHeader role={role} cards={idx.map(i=>currentCards[i])} roleCount={roles.length} locked={running} modeLocked={running&&!(scanning&&p.onLiveCombination)} razor={razorEditor}
+            <FishSniffRoleHeader role={role} cards={idx.map(i=>currentCards[i])} roleCount={roles.length} locked={running} scanning={scanning} modeLocked={running&&!(scanning&&p.onLiveCombination)} razor={razorEditor}
               onAdd={()=>addAlgorithm(role.id)} addBlocked={addBlocked}
               onChange={next=>editRole(next)} onDelete={()=>deleteRole(role.id)}/>
             {idx.map(i=>nodes[i])}

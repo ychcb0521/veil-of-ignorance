@@ -1193,3 +1193,67 @@ it('本轮详情分开显示实际扫描续时与行情覆盖时间',()=>{
   expect(screen.getByTitle('AAAUSDT')).toHaveTextContent('本轮扫描 10:04:00 · 续时 1 个');
   expect(screen.getByTestId('fish-scan-window')).toHaveTextContent('10:00:00');
 });
+
+it('指定顺序只启用一个算法也显示第 1 步，未参与的可按指定位置启用，捕捞中只读',()=>{
+ const view=render(panel({defaultAlgorithms:FISH_DEFAULT_ALGORITHMS.slice(0,2)}));
+ const step=(n:number)=>screen.getByLabelText('算法 '+n+' 补齐步骤');
+ const flag=(n:number)=>screen.getByLabelText('启用算法 '+n,{selector:'input'});
+ const original=features();
+ fireEvent.click(flag(2));
+ fireEvent.click(screen.getByRole('radio',{name:'按指定顺序先后补齐'}));
+ expect(step(1)).toHaveDisplayValue('第 1 步');
+ expect(step(2)).toHaveDisplayValue('未参与');
+ expect(screen.getByLabelText('嗅探 1 号 补齐间隔小时')).toBeVisible();
+ view.rerender(panel({defaultAlgorithms:FISH_DEFAULT_ALGORITHMS.slice(0,2),progress:initialFishProgress()}));
+ expect(step(1)).toBeVisible();
+ expect(step(2)).toBeDisabled();
+ expect(screen.getByText(/本轮捕捞结束后可调整步骤/)).toBeVisible();
+ view.rerender(panel({defaultAlgorithms:FISH_DEFAULT_ALGORITHMS.slice(0,2)}));
+ fireEvent.change(step(2),{target:{value:'1'}});
+ expect(features()).toEqual([...original].reverse());
+ expect(flag(1)).toBeChecked();
+ expect(flag(2)).toBeChecked();
+ expect(step(2)).toHaveDisplayValue('第 2 步');
+ fireEvent.click(flag(1));
+ expect(step(2)).toHaveDisplayValue('第 1 步');
+ expect(step(1)).toHaveDisplayValue('未参与');
+});
+it('直接选择第几步只移动同一角色的启用卡，跳过未勾选卡且其余步骤相对顺序不变',()=>{
+ render(panel());
+ const original=features();
+ fireEvent.click(screen.getByLabelText('启用算法 2',{selector:'input'}));
+ fireEvent.click(screen.getByRole('radio',{name:'按指定顺序先后补齐'}));
+ fireEvent.change(screen.getByLabelText('算法 4 补齐步骤'),{target:{value:'1'}});
+ expect(features()).toEqual([original[3],original[1],original[0],original[2]]);
+ expect(screen.getByLabelText('算法 2 补齐步骤')).toHaveDisplayValue('未参与');
+ expect(screen.getByLabelText('算法 4 补齐步骤')).toHaveDisplayValue('第 3 步');
+});
+
+it('指定步骤移动同一特征的不同统计量时，保留另一角色、冻结公式和首卡位置，保存后按实际顺序运行',async()=>{
+ const role='sniff-1',other='sniff-2';
+ const cards=[
+  {id:'first',featureId:'cbi2',role,enabled:true,frozen:freezeCaptureDefinition(defs.list.find(d=>d.id==='cbi2')!),pref:{statistic:'avg_CBI2_2',direction:'>',threshold:'0.1',constraints:[]}},
+  {id:'other',featureId:'cba',role:other,enabled:true,pref:{statistic:'avg_CBA',direction:'>',threshold:'7',constraints:[]}},
+  {id:'third',featureId:'cbi2',role,enabled:false,pref:{statistic:'avg_CBI2',direction:'>',threshold:'0.2',constraints:[]}},
+ ];
+ const account={version:1,cards,roles:[{id:role,name:'嗅探 1 号',combination:'ordered',windowHours:4},{id:other,name:'嗅探 2 号',combination:'and'}],
+  combination:'and',lookbackHours:1,downwardWick:{enabled:false,hours:48,atrMultiple:3},selection:{exchanges:['binance'],includeDuplicates:false}};
+ localStorage.setItem(getUserPrefix()+FISH_ACCOUNT_SETTINGS_KEY,JSON.stringify(account));
+ const view=render(panel());
+ expect(screen.queryByLabelText('算法 2 补齐步骤')).toBeNull();
+ fireEvent.change(screen.getByLabelText('算法 3 补齐步骤'),{target:{value:'1'}});
+ fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled());
+ expect(screen.getByLabelText('捕捞统计量')).toHaveValue('avg_CBI2');
+ expect(readFishAccountSettings()?.cards[0].pref.statistic).toBe('avg_CBI2');
+ const saved=readFishAccountSettings()!;
+ expect(saved.cards.map(c=>c.id)).toEqual(['first','other','third']);
+ expect(saved.cards[1]).toMatchObject(cards[1]);
+ expect(saved.cards[2]).toMatchObject({...cards[0],id:'third'});
+ expect(saved.cards[0].enabled).toBe(true);
+ view.unmount();render(panel());
+ expect(screen.getByLabelText('算法 3 补齐步骤')).toHaveDisplayValue('第 2 步');
+ const scan=buildFishScanSettings({...saved,defs:defs.list,time:''}).settings!;
+ expect(scan.combination).toMatchObject({roles:[{mode:'ordered',members:[0,2],windowHours:4},{mode:'and',members:[1]}]});
+ expect(scan.algorithms!.map(a=>a.algorithm.statistic)).toEqual(['avg_CBI2','avg_CBA','avg_CBI2_2']);
+});
