@@ -321,3 +321,19 @@ it('round trips independent down-cross modes and clears them on standard operato
  const reset=save.mock.calls[1][0][0];
  expect(reset.rule.downCross).toBeUndefined();expect(reset.combo.after.rule.version).toBeUndefined();
 });
+
+it('主卖出持续时间和后段可独立修改，保存并重开',()=>{
+ const save=vi.fn(),plan=initial()[2];
+ const change=(label:string,value:string)=>fireEvent.change(screen.getByLabelText('卖出算法 1 '+label),{target:{value}});
+ const draw=(p:QualityGroup)=>render(<FishQualitySellPlansEditor plans={[p]} ready onSave={save}/>);
+ const view=draw(plan);
+ change('方向','duration-down');change('门槛','0');change('持续时间','1');
+ change('后段方向','duration-up');change('后段门槛','-3');change('后段 持续时间','0.25');
+ fireEvent.click(screen.getByRole('button',{name:'保存卖出算法'}));
+ const p=save.mock.calls[0][0][0];
+ expect(p.rule).toMatchObject({threshold:0,direction:'<',version:'sell-duration-v1',downCross:{mode:'duration-down',hours:1}});
+ expect(p.combo.after.rule).toMatchObject({threshold:-3,direction:'>',downCross:{mode:'duration-up',hours:.25}});
+ view.unmount();draw(JSON.parse(JSON.stringify(p)));
+ expect(screen.getByLabelText('卖出算法 1 持续时间')).toHaveValue(1);
+ expect(screen.getByLabelText('卖出算法 1 后段 持续时间')).toHaveValue(.25);
+});

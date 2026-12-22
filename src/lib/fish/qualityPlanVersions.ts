@@ -1,5 +1,5 @@
-import {HOLDING_COMPASS_VERSION,validateHoldingCompass,compassIdentity} from './holdingCompass';
-import {DOWN_CROSS_VERSION,checkDownCross,sellThresholdText} from './qualityDownCross';
+import {HOLDING_DURATION_VERSION,HOLDING_COMPASS_VERSION,validateHoldingCompass,compassIdentity} from './holdingCompass';
+import {SELL_DURATION_VERSION,checkDownCross,sellThresholdText} from './qualityDownCross';
 import { COUNT_VERSION,requiredCount } from './triggerCount';
 import { BOUNDARY_VERSION, hasBoundaryRules, revisedBoundaries } from './qualityBoundaries';
 import {flowExitIdentity} from './qualityFlow';
@@ -113,17 +113,19 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   for (const [slot,rule] of sellers)if(rule?.downCross!==undefined){
     checkDownCross(rule);
     out.push({key:'sell-down-cross-'+slot,part:'卖出算法',name:sellThresholdText(rule),
-      version:DOWN_CROSS_VERSION+' · 参数 #'+shortFishHash(stableEntryJson([slot,rule,plan.execution,plan.combo?.switchPct])),
-      summary:'同阶段先观察起点，严格低于终点才计一次。区间从最近一次达到起点计时，重新达到起点后才能再触发。'});
+      version:rule.downCross.version+' · 参数 #'+shortFishHash(stableEntryJson([slot,rule,plan.execution,plan.combo?.switchPct])),
+      summary:rule.downCross.version===SELL_DURATION_VERSION?'同一卖出阶段从首次满足的读数起连续计时，严格超过时长计一次，回到阈值或中断后重新计时。':'同阶段先观察起点，严格低于终点才计一次。区间从最近一次达到起点计时，重新达到起点后才能再触发。'});
   }
+  let timed=false;
   const compassRows=[['initial',plan.holdingVetoes??[]] as const,...(plan.vetoStages??[]).map(s=>[s.afterAdditions,s.conditions] as const)]
     .flatMap(([slot,rows])=>rows.filter(v=>v.compass!==undefined).map(v=>{
       validateHoldingCompass(v);
+      if(v.compass?.mode==='duration')timed=true;
       return [slot,v.enabled,v.direction,v.threshold,v.snapshot?.definitionKey,v.metric,v.activation,v.mirrorStage,compassIdentity(v.compass)];
     }));
-  if(compassRows.length)out.push({key:'holding-compass',part:'硬性终止',name:'指标穿越与区间',
-    version:HOLDING_COMPASS_VERSION+' · 参数 #'+shortFishHash(stableEntryJson(compassRows)),
-    summary:'按持仓期间已完成的分钟复原各指标。单点须严格越过，区间穿越从起点外侧到触及终点。趋势起源按首次达标核验。'});
+  if(compassRows.length)out.push({key:'holding-compass',part:'硬性终止',name:timed?'指标持续时间与穿越':'指标穿越与区间',
+    version:(timed?HOLDING_DURATION_VERSION:HOLDING_COMPASS_VERSION)+' · 参数 #'+shortFishHash(stableEntryJson(compassRows)),
+    summary:timed?'从持仓条件生效后首次严格满足的分钟读数起计时。首次超过指定时长计一次，等于门槛、反向或断档重新计时。':'按持仓期间已完成的分钟复原各指标。单点须严格越过，区间穿越从起点外侧到触及终点。趋势起源按首次达标核验。'});
   const counted: [string,number][]=[];
   function collect(value:unknown,path:string) {
     if(!value || typeof value!=='object')return;
@@ -242,7 +244,8 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
     plan.execution === 'intrabar-1m' ? (periodSnapshots.length || hourlyCda.length ? '用 1 分钟线复原所选周期指标，盘中达标即卖' : '用 1 分钟线复原 5 分钟指标，盘中达标即卖') : '只认 '+(closePeriod??'5 分钟')+'收盘读数');
   const mirror = [...versionTags(mirrorIdentity(plan.mirrorTakeProfit)), ...versionTags(mirrorExecutionIdentity(plan))];
   if(plan.mirrorTakeProfit?.enabled && plan.mirrorTakeProfit.mode===EVENT_MIRROR_MODE){
-    add('mirror','镜像平衡减仓',mirrorLabel(plan.mirrorTakeProfit), EVENT_MIRROR_MODE+' · 参数 #'+shortFishHash(stableEntryJson(mirrorIdentity(plan.mirrorTakeProfit))),
+    const duration=plan.mirrorTakeProfit.event?.indicators.some(v=>v.rule.downCross?.version===SELL_DURATION_VERSION);
+    add('mirror','镜像平衡减仓',mirrorLabel(plan.mirrorTakeProfit), EVENT_MIRROR_MODE+(duration?' · '+SELL_DURATION_VERSION:'')+' · 参数 #'+shortFishHash(stableEntryJson(mirrorIdentity(plan.mirrorTakeProfit))),
       '原生断裂或指标收盘确认，按事件后开盘价与所选止损线计算含费保本减仓比例，每笔一次。');
   } else if (plan.mirrorTakeProfit?.enabled) add('mirror', '镜像平衡减仓', plan.mirrorTakeProfit.mode===DBL5_MIRROR_MODE ? `DBL-5 反推触发价 · 卖 ${plan.mirrorTakeProfit.sellPct}%` : `涨 ${plan.mirrorTakeProfit.gainPct}% 卖 ${plan.mirrorTakeProfit.sellPct}%`, join(mirror), (plan.mirrorTakeProfit.liveSizing ? '模拟按固定比例，币安实盘按开仓实付费用和合约吃单费率计算镜像数量' : '限价镜像止盈，只卖一次') + (plan.mirrorTakeProfit.catchUp ? '。错过触价（读到时已超过 2 分钟）后，回放到实时分钟若开盘价仍高于镜像价，按（成本 − 止损线）÷（现价 − 止损线）市价补卖，不超过原定比例；已回落则不补' : ''));
   if (isSelectedL0(plan.payoffRiskVersion)) add('payoff-initial-risk','L0 选择',plan.payoffRiskVersion===L0_DBL5?'DBL-5 线':'限制静态最大回撤',plan.payoffRiskVersion,'首仓风险同时用于盈亏比止盈和结算盈亏比。');

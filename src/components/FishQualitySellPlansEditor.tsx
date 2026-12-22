@@ -1,4 +1,4 @@
-import { SellDownCrossFields,sellDirection } from './SellDownCrossFields';
+import { SellDurationOptions, SellDownCrossFields,sellDirection } from './SellDownCrossFields';
 import { crossDraft,crossFields,type DownCrossDraft } from '@/lib/fish/qualityDownCross';
 import { TriggerCountField } from './TriggerCountField';
 import { triggerFields } from '@/lib/fish/triggerCount';
@@ -295,7 +295,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
           ? { ...structuredClone(base), snapshot:{ ...structuredClone(base.snapshot), direction:d.direction, threshold:threshold ?? 0 },
               rule:threshold == null ? undefined : {metric:base.metric,direction:d.direction,threshold} }
           : makeQualitySellPlan(d.choice, d.direction, threshold, definitions, base, d.id, isParallelDbl5Sell(dbl5SellChoiceLine(d.choice)) ? number(d.impulseAtr ?? '0') : undefined);
-        if(d.downCross&&!plan.rule)throw Error('下穿须填写终点');
+        if(d.downCross&&!plan.rule)throw Error(d.downCross.mode.startsWith('duration-')?'持续条件须填写门槛':'下穿须填写终点');
         if(plan.rule&&!plan.rule.version)Object.assign(plan.rule,triggerFields(d.count),crossFields(d.downCross,threshold));
         applyBands(plan, d.bands);
         if (d.preMirrorStatic && isStaticDrawdownSell(plan.rule)) plan.rule.mirrorScopeVersion = PRE_MIRROR_STATIC_SELL_VERSION;
@@ -406,16 +406,16 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
         </div>
         <select aria-label={fieldLabel('方向')} className={field} disabled={priceStop || boxSell} value={cross?.mode??direction}
           onChange={event => {const selected=sellDirection(event.target.value);patchSeller(choice,selected.direction,threshold,time,selected.downCross)}}>
-          {priceStop ? <option value=">=">≥</option> : boxSell ? <option value="<">≤</option> : <><option value="<">&lt;</option><option value=">">&gt;</option>{purpose==='sell'&&<><option value="point">单点下穿</option><option value="range">区间下穿</option></>}</>}
+          {priceStop ? <option value=">=">≥</option> : boxSell ? <option value="<">≤</option> : <><option value="<">&lt;</option><option value=">">&gt;</option>{purpose==='sell'&&<><SellDurationOptions/><option value="point">单点下穿</option><option value="range">区间下穿</option></>}</>}
         </select>
         <div className="flex min-w-0 items-center gap-1">
-          {(!bands || !priceStop) && <><input aria-label={fieldLabel(boxSell ? '冗余 ATR' : cross?'终点':'门槛')} className={field + ' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,threshold.length)}ch + 3.5rem)`,minWidth:'5.5rem'}} type="number" step="any" min={priceStop || boxSell ? 0 : undefined}
-            max={priceStop ? 100 : undefined} placeholder={priceStop ? '填百分比' : cross?'终点':'未设置'} value={threshold}
+          {(!bands || !priceStop) && <><input aria-label={fieldLabel(boxSell ? '冗余 ATR' : cross&&!cross.mode.startsWith('duration-')?'终点':'门槛')} className={field + ' shrink-0 font-mono tabular-nums'} style={{width:`calc(${Math.max(4,threshold.length)}ch + 3.5rem)`,minWidth:'5.5rem'}} type="number" step="any" min={priceStop || boxSell ? 0 : undefined}
+            max={priceStop ? 100 : undefined} placeholder={priceStop ? '填百分比' : cross&&!cross.mode.startsWith('duration-')?'终点':'未设置'} value={threshold}
             onChange={event => set(choice, direction, event.target.value, time)}/>
           {priceStop && <span className="text-[10px]">%</span>}{boxSell && <span className="text-[10px] whitespace-nowrap">{isParallelDbl5Sell(dbl5SellChoiceLine(choice)) ? '防守线冗余 ATR' : '冗余 ATR'}</span>}</>}
         </div>
       </div>
-      {cross&&<SellDownCrossFields label={heading} value={cross} disabled={readOnly} onChange={v=>patchSeller(choice,'<',threshold,time,v)}/>}
+      {cross&&<SellDownCrossFields label={heading} value={cross} disabled={readOnly} onChange={v=>patchSeller(choice,direction,threshold,time,v)}/>}
       {priceStop && setBands && <div className="space-y-2">
         <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" checked={!!bands}
           onChange={event => setBands(event.target.checked ? DRAWDOWN_BAND_LABELS.map(() => threshold) : undefined)}/> 按持仓时长设置</label>

@@ -40,6 +40,11 @@ it.each([NewMirrorTrigger,FishQualityMirrorEditor])('镜像事件可编辑、恢
  expect(saved.event).toMatchObject({stop:'higher',indicators:[{rule:{metric:avg.metric,threshold:35,downCross:{mode:'range',start:60}}}]});
  expect(()=>validateQualityMirror(saved)).not.toThrow();
  expect(parseMirrorDraft(mirrorDraft(saved),[])).toEqual(saved);
+ change('镜像判断 1','duration-down');change('镜像门槛 1','0');change('镜像指标 1 持续时间','1');
+ const timed=parseMirrorDraft(current!,defs);
+ expect(timed.event?.indicators[0].rule).toMatchObject({direction:'<',threshold:0,downCross:{mode:'duration-down',hours:1}});
+ expect(()=>validateQualityMirror(timed)).not.toThrow();
+ expect(parseMirrorDraft(mirrorDraft(timed),[])).toEqual(timed);
  fireEvent.click(screen.getByRole('radio',{name:'固定涨幅'}));
  expect(screen.getByLabelText('镜像平衡减仓卖出百分比')).toHaveValue(50);
 });

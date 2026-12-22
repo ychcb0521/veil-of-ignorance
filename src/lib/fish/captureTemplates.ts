@@ -1,4 +1,4 @@
-import { POINT_CROSSING_VERSION } from './crossing';
+import { DURATION_VERSION, POINT_CROSSING_VERSION } from './crossing';
 import { isDbl5CaptureLine } from './dbl5Capture';
 import { STAR_EVIDENCE_DEFS } from './starEvidence';
 import { normalizeSniffRoles, type FishSniffRole } from './sniffRoles';
@@ -53,10 +53,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.cards?.some(c=>c?.pref?.crossing?.version===DURATION_VERSION)) return 26;
   if (settings.cards?.some(c=>c?.pref?.crossing?.version===POINT_CROSSING_VERSION)) return 25;
   if (hasAdxAtrRazor(settings.razors)) return 24;
   if (hasAdxRazor(settings.razors) || settings.cards?.some(c=>c?.pref?.originCrossing?.version==='fish-origin-crossing-v3'))return 23;

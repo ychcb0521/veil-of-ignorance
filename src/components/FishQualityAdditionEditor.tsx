@@ -1,4 +1,4 @@
-import { SellDownCrossFields,sellDirection } from './SellDownCrossFields';
+import { SellDurationOptions, SellDownCrossFields,sellDirection } from './SellDownCrossFields';
 import { crossDraft,crossFields,type DownCrossDraft } from '@/lib/fish/qualityDownCross';
 import { TriggerCountField } from './TriggerCountField';
 import { triggerFields } from '@/lib/fish/triggerCount';
@@ -339,8 +339,8 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
   return <div className="space-y-1.5"><div className={`grid gap-1.5 ${seller?'grid-cols-2':columns}`}>
    <select aria-label={label.replace('{x}','特征值')} disabled={disabled} value={feature} className={field} onChange={e=>select(choices.find(c=>c.featureId===e.target.value)!.key)}><option value="" disabled>选择特征值</option>{features.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
    <select aria-label={label.replace('{x}','指标变量')} disabled={disabled} value={row.choice} className={field} onChange={e=>select(e.target.value)}><option value="" disabled>选择变量</option>{row.choice&&!choices.some(c=>c.key===row.choice)&&<option hidden disabled value={row.choice}>已保存指标：{row.choice}</option>}{choices.filter(c=>c.featureId===feature).map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select>
-   <select aria-label={label.replace('{x}','方向')} className={field} disabled={disabled} value={row.downCross?.mode??row.direction} onChange={e=>update(seller?sellDirection(e.target.value):{direction:e.target.value as '<'|'>'})}>{seller&&<><option value="point">单点下穿</option><option value="range">区间下穿</option></>}<option value=">">&gt;</option><option value="<">&lt;</option></select>
-   <input aria-label={label.replace('{x}',row.downCross?'终点':'指标门槛')} className={field} disabled={disabled} type="number" step="any" placeholder={row.downCross?'终点':'门槛'} value={row.threshold} onChange={e=>update({threshold:e.target.value})}/>
+   <select aria-label={label.replace('{x}','方向')} className={field} disabled={disabled} value={row.downCross?.mode??row.direction} onChange={e=>update(seller?sellDirection(e.target.value):{direction:e.target.value as '<'|'>'})}>{seller&&<><SellDurationOptions/><option value="point">单点下穿</option><option value="range">区间下穿</option></>}<option value=">">&gt;</option><option value="<">&lt;</option></select>
+   <input aria-label={label.replace('{x}',row.downCross&&!row.downCross.mode.startsWith('duration-')?'终点':'指标门槛')} className={field} disabled={disabled} type="number" step="any" placeholder={row.downCross&&!row.downCross.mode.startsWith('duration-')?'终点':'门槛'} value={row.threshold} onChange={e=>update({threshold:e.target.value})}/>
   </div>{seller&&row.downCross&&<SellDownCrossFields label={label.replace('{x}','').trim()} value={row.downCross} disabled={disabled} onChange={downCross=>update({downCross})}/>}<TriggerCountField label={label.replace('{x}','').trim()} value={row.count} disabled={disabled} onChange={count=>update({count})}/>{timeControls(row,label.replace('{x}','').trim(),disabled,time=>update({time}),saved?.snapshot,saved?.metric)}</div>;
  };
  const prerequisiteRow=(row:ConditionDraft,i:number)=><div key={i} className="flex items-center gap-1.5" data-testid="addition-prerequisite">

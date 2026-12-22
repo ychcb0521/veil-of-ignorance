@@ -1,4 +1,4 @@
-import { CROSSING_VERSION, POINT_CROSSING_VERSION, ORIGIN_AGE_VERSION, ORIGIN_STRICT_VERSION, type Crossing, type OriginCrossing } from '@/lib/fish/crossing';
+import { DURATION_VERSION, CROSSING_VERSION, POINT_CROSSING_VERSION, ORIGIN_AGE_VERSION, ORIGIN_STRICT_VERSION, type Crossing, type OriginCrossing } from '@/lib/fish/crossing';
 import { encodeFishRange, fishRangeFields, type CaptureDirection } from '@/lib/fish/thresholdRange';
 
 type HoldingOperator = CaptureDirection | '>=' | '<=';
@@ -23,7 +23,8 @@ export function FishThresholdFields({ holding, direction, value, label, scalarLa
   const changeRange = (lo: string, hi: string) => onChange(lo && !hi ? '>' : hi && !lo ? '<' : direction, encodeFishRange(lo, hi));
   const field = 'h-7 min-w-0 rounded bg-muted/60 px-1.5 text-[11px] focus-visible:outline-ring';
   const single=crossing?.version===POINT_CROSSING_VERSION;
-  const selected = origin ? 'origin' : single || holding?.point ? 'point' : crossing ? 'cross' : undefined;
+  const timed=crossing?.version===DURATION_VERSION;
+  const selected = timed ? 'duration' : origin ? 'origin' : single || holding?.point ? 'point' : crossing ? 'cross' : undefined;
   const up = direction === '>';
   const enableOrigin=(dir:CaptureDirection, shortcut=false)=>{
     const rising=dir==='>';
@@ -58,6 +59,9 @@ export function FishThresholdFields({ holding, direction, value, label, scalarLa
       const mode = e.target.value;
       if (mode==='origin-up'||mode==='origin-down') {
         enableOrigin(mode==='origin-up'?'>':'<');
+      } else if (mode==='duration-down'||mode==='duration-up') {
+        const dir=mode==='duration-up'?'>':'<';
+        onCrossing?.(dir,range?(dir==='>'?min||max:max||min):value,{version:DURATION_VERSION,hours:timed?crossing.hours:'1'});
       } else if (!holding && (mode==='point-up'||mode==='point-down')) {
         const dir=mode==='point-up'?'>':'<';
         onCrossing?.(dir,range?(dir==='>'?min||max:max||min):value,{version:POINT_CROSSING_VERSION});
@@ -73,6 +77,7 @@ export function FishThresholdFields({ holding, direction, value, label, scalarLa
       } else onChange(mode as CaptureDirection, range ? (mode === '>' ? min : max) : value);
     }}>
       {holding&&<option value=">=">≥</option>}<option value=">">&gt;</option>{holding&&<option value="<=">≤</option>}<option value="<">&lt;</option>
+      {onCrossing&&<><option value="duration-down">持续低于</option><option value="duration-up">持续高于</option></>}
       {(holding||onCrossing)&&<><option value="point-up">单点上穿</option><option value="point-down">单点下穿</option></>}<option value="range">区间（含边界）</option>
       {onCrossing && <><option value="cross-up">区间穿越 · 上穿</option><option value="cross-down">区间穿越 · 下穿</option></>}
       {onOrigin && <><option value="origin-up">趋势起源 · 上穿</option><option value="origin-down">趋势起源 · 下穿</option></>}
@@ -118,6 +123,18 @@ export function FishThresholdFields({ holding, direction, value, label, scalarLa
           {origin.retain?holding?'':'达标后可等待后续算法补齐。':'只在首次达标当根有效。'}留空不限，历史不足以确认起源时不入选。
         </span>
       </span>
+    </> : timed && onCrossing ? <>
+      <input aria-label={label(scalarLabel)} type="number" step="any" placeholder="阈值" value={value} title={unit}
+        className={field+' max-w-full text-right font-mono'} style={{width:'calc('+Math.max(6,value.length)+'ch + 2.25rem)'}}
+        onChange={e=>onCrossing(direction,e.target.value,crossing)}/>
+      <label className="inline-flex max-w-full items-center gap-1 text-muted-foreground">
+        超过
+        <input aria-label={label('持续时间')} type="number" min="0" max="8784" step="any" placeholder="必填" value={crossing.hours}
+          className={field+' text-right font-mono text-foreground'} style={{width:'calc('+Math.max(4,crossing.hours.length)+'ch + 2.25rem)'}}
+          onChange={e=>onCrossing(direction,value,{...crossing,hours:e.target.value})}/>
+        小时
+      </label>
+      <span className="text-muted-foreground">{holding?'按分钟':'按收盘'}连续计时，{up?'≤':'≥'} 阈值重计</span>
     </> : crossing && !single && onCrossing ? <>
       {(['起点','终点','累计时长'] as const).map(name=>{
         const duration=name==='累计时长';

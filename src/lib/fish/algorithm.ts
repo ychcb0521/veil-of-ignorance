@@ -3,7 +3,7 @@ import { priceVadxHistory } from '../priceVadx';
 import { smoothAdxHistory } from '../smoothAdxHistory';
 import { dbl5CaptureLines, isDbl5CaptureLine } from './dbl5Capture';
 import { STAR_EVIDENCE_DEFS, refineStarReadings, isStarEvidence } from './starEvidence';
-import { POINT_CROSSING_VERSION, hasOriginAge, originPassesAt, originSeries, validateOrigin, type OriginCrossing, type OriginTrace, crossingEvents, validateCrossing, type Crossing } from './crossing';
+import { DURATION_VERSION, durationMs, POINT_CROSSING_VERSION, hasOriginAge, originPassesAt, originSeries, validateOrigin, type OriginCrossing, type OriginTrace, crossingEvents, validateCrossing, type Crossing } from './crossing';
 import { requiredCount } from './triggerCount';
 import { B8_ID, B8_FORMULA } from './b8Capture';
 import { TREND_D_EACH_BAR_ID, trendDThresholds } from './trendD';
@@ -225,13 +225,15 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   const windowDef=end<full.program.statements.length?{...frozen,formula:frozen.formula.split(/\r?\n/).slice(0,full.program.statements[end-1].line).join('\n')}:frozen;
   // 两项分钟证据只需公式指明的整段历史，不附加研究默认的 48 小时预热。
   const crossing=settings.crossing;
-  const span=crossing?.version===POINT_CROSSING_VERSION?1:crossing?Math.floor(crossing.hours*3600000/step):0;
+  // 多取首次满足前一根，避免把滚动历史窗口的左边界误当作计时起点。
+  const span=crossing?.version===DURATION_VERSION ? Math.floor(durationMs(crossing.hours)/step)+2 :
+    crossing?.version===POINT_CROSSING_VERSION?1:crossing?Math.floor(crossing.hours*3600000/step):0;
   if(crossing && span<1)throw Error('累计时长不能短于一根 K 线的周期');
   const warm=span+Math.max(programHistoryBars(program,params,step/60000)+1,star?0:Math.ceil(featureWindowMs(windowDef)/step),convergenceHistory(program,params,step/60000)+1);
   const origin=settings.originCrossing;
   const extra=origin ? Math.ceil((Math.max(origin.maxHours??origin.minHours??0,origin.ageEnabled?origin.ageHours!:0)+(origin.priorHours??0))*3600000/step)+1 : 0;
   const N=warm+546+extra, constraintKey=constraintFingerprint(texts);
-  return {usesTaker:inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (origin ? ':'+JSON.stringify([origin.version,origin.start,origin.minHours,origin.maxHours,origin.priorHours,origin.priorExtreme,origin.allowPullback,origin.retain,...(hasOriginAge(origin.version)?[origin.ageEnabled,origin.ageEnabled?origin.ageHours:null,origin.requireTarget]:[])]) : '') + (crossing?.version===POINT_CROSSING_VERSION ? ':'+crossing.version : crossing ? ':'+crossing.version+':'+crossing.start+':'+crossing.hours : '') + (settings.triggerCount ? ':'+settings.triggerCount.version+':'+settings.triggerCount.n : '') + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
+  return {usesTaker:inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (origin ? ':'+JSON.stringify([origin.version,origin.start,origin.minHours,origin.maxHours,origin.priorHours,origin.priorExtreme,origin.allowPullback,origin.retain,...(hasOriginAge(origin.version)?[origin.ageEnabled,origin.ageEnabled?origin.ageHours:null,origin.requireTarget]:[])]) : '') + (crossing?.version===DURATION_VERSION ? ':'+crossing.version+':'+crossing.hours : crossing?.version===POINT_CROSSING_VERSION ? ':'+crossing.version : crossing ? ':'+crossing.version+':'+crossing.start+':'+crossing.hours : '') + (settings.triggerCount ? ':'+settings.triggerCount.version+':'+settings.triggerCount.n : '') + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
 }
 export interface FishValues { originTraces?:Array<OriginTrace|undefined>; DBL5C_details?:import('../impulse1115Classification').Impulse1115ClassificationRow[]; DBL5_details?:import('../dbl5m').Dbl5Row[]; DBL5P_details?:Dbl5GuardPlusRow[]; SBS5M_details?:import('../sbs5m').SbsRow[]; PRS6H_details?:import('../prs6h').PrsRow[]; value: Float64Array; average: Float64Array; main: Float64Array; constraints: Float64Array[]; condition: Float64Array }
 export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgram, inputs?: Parameters<typeof evaluateOnBars>[4]): FishValues {

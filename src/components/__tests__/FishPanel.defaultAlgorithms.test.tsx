@@ -1284,3 +1284,23 @@ it('指南针单点从趋势起源切换后只保存一个阈值，重开、批�
  await waitFor(()=>expect(start).toHaveBeenCalled());
  expect(start.mock.calls[0][0].algorithms[0].algorithm).toMatchObject({crossing,direction:'<',threshold:-2.5});
 });
+
+it('持续时间从指南针保存重开、复制到批量、发起捕捞均保留小时和方向',async()=>{
+ const view=render(panel());
+ const change=(name:string,value:string)=>fireEvent.change(screen.getByLabelText('捕捞'+name),{target:{value}});
+ change('方向','duration-down');change('阈值','0');change('持续时间','1.5');
+ fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+ const crossing={version:'fish-duration-v1',hours:'1.5'};
+ await waitFor(()=>expect(readFishAccountSettings()?.cards[0].pref.crossing).toEqual(crossing));
+ expect(localStorage.getItem(getUserPrefix()+'fish-account-settings.v20')).toBeTruthy();
+ view.unmount();render(panel());
+ expect(screen.getByLabelText('捕捞方向')).toHaveValue('duration-down');
+ expect(screen.getByLabelText('捕捞持续时间')).toHaveValue(1.5);
+ const selection=readFishAccountSettings()!.selection;
+ saveMiningSettings(copyCaptureToMining(initialMiningSettings(newMiningState(),selection),selection));
+ expect(localStorage.getItem(getUserPrefix()+'fish-mining-settings.v12')).toBeTruthy();
+ expect(miningCards(readMiningSettings()!.rules)[0].pref).toMatchObject({crossing,direction:'<',threshold:'0'});
+ startCapture();
+ await waitFor(()=>expect(start).toHaveBeenCalled());
+ expect(start.mock.calls[0][0].algorithms[0].algorithm).toMatchObject({crossing:{...crossing,hours:1.5},direction:'<',threshold:0});
+});

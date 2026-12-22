@@ -2,7 +2,7 @@ import { isDbl5CaptureLine } from '@/lib/fish/dbl5Capture';
 import { isStarEvidence } from '@/lib/fish/starEvidence';
 import { TriggerCountField } from './TriggerCountField';
 import { FishDetailsToggle } from './FishDetailsToggle';
-import { POINT_CROSSING_VERSION, crossingText, originCrossingText } from '@/lib/fish/crossing';
+import { DURATION_VERSION, POINT_CROSSING_VERSION, crossingText, originCrossingText } from '@/lib/fish/crossing';
 import { TREND_D_EACH_BAR_ID } from '@/lib/fish/trendD';
 import { B8_ID } from '@/lib/fish/b8Capture';
 import { FishTrendDConditions } from './FishTrendDConditions';
@@ -176,7 +176,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  <p className="font-medium text-foreground">{selectedName||`算法 ${index}`} · 说明</p>
  <div className="space-y-1 text-muted-foreground"><p>所选序列：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</p><p>当前门槛：<span className="font-mono text-foreground/80">{p.originCrossing?originCrossingText(p.direction,p.threshold||'—',p.originCrossing):p.crossing?crossingText(p.direction,p.threshold||'—',p.crossing):captureLimitText(p.direction,p.threshold||'—')}</span>{unit?`（${unit}）`:''}，以已收盘读数判定。</p></div>
  {p.originCrossing&&<p className="text-muted-foreground">积累时长从穿过起点的收盘算起，直接跳到终点记 0 小时。此前连续时长按起点另一侧的连续收盘根数乘以周期计算。关闭中途波动后，达标前任何反向变化都会取消本轮。</p>}
- {p.crossing?.version===POINT_CROSSING_VERSION?<p className="text-muted-foreground">只在相邻两根收盘读数越过阈值的当根触发，停留在同一侧不重复计次。</p>:p.crossing&&<p className="text-muted-foreground">从最近一次满足起点条件的收盘开始计时，中途允许波动。首次到达终点只触发一次，重新满足起点条件后才能再次触发。</p>}
+ {p.crossing?.version===DURATION_VERSION?<p className="text-muted-foreground">首次满足的收盘开始计时，连续超过指定时长才触发一次。等于阈值、反向或断档重新计时。</p>:p.crossing?.version===POINT_CROSSING_VERSION?<p className="text-muted-foreground">只在相邻两根收盘读数越过阈值的当根触发，停留在同一侧不重复计次。</p>:p.crossing&&<p className="text-muted-foreground">从最近一次满足起点条件的收盘开始计时，中途允许波动。首次到达终点只触发一次，重新满足起点条件后才能再次触发。</p>}
  {stateHold&&<div className="space-y-1.5 border-t border-border/50 pt-2 text-muted-foreground"><p className="font-medium text-foreground/80">持续条件，满足任一条即可</p><p>{FISH_STATE_HOLD_TEXT}</p><p>两条路径分别从首次高于各自门槛的收盘时刻计时；回到对应门槛或以下，该路径重新计时。当前读数还须满足所设数值条件，不要求整个持续期间都高于 0.7。</p></div>}
  {def?.definition&&<p className="border-t border-border/50 pt-2 text-muted-foreground">{def.definition}</p>}
  {hasReference&&<div className="space-y-1 border-t border-border/50 pt-2 text-muted-foreground">

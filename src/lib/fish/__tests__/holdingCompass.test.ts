@@ -39,3 +39,15 @@ it('only carries evidence through the actual cutoff and never bridges a gap',()=
  expect(new HoldingCompassTracker(prior).read(rule,'a',2,4,1).met).toBe(true);
  expect(new HoldingCompassTracker(prior).read(rule,'a',3,4,1).met).toBe(false);
 });
+
+it('持续时间在 0 的两侧按独立条件计时，缺失分钟和阶段中断后重新开始',()=>{
+ const step=60000,rule={direction:'<' as const,threshold:0,compass:{version:'holding-compass-v2',mode:'duration',hours:1} as const};
+ const tracker=new HoldingCompassTracker();
+ for(let i=0;i<=60;i++)expect(tracker.read(rule,'A',i*step,-1,step).met).toBe(false);
+ expect(tracker.read(rule,'B',61*step,-1,step).met).toBe(false);
+ expect(tracker.read(rule,'A',62*step,-1,step).met).toBe(false);
+ const resume=new HoldingCompassTracker(JSON.parse(JSON.stringify(tracker.snapshot(62*step).holdingCompassState)));
+ for(let i=63;i<=122;i++)expect(resume.read(rule,'A',i*step,-1,step).met).toBe(false);
+ expect(resume.read(rule,'A',123*step,-1,step).met).toBe(true);
+ expect(resume.read(rule,'A',124*step,-1,step).met).toBe(false);
+});

@@ -134,3 +134,20 @@ it('自制两因素 ADX avg_2 仅在下穿 5 的收盘入选',()=>{
    expect(result.signal?.timeMs).toBe(k===j?at:undefined);
  }
 });
+
+it('持续时间使用独立的连续收盘窗口，等于、缺数重算，超时当根才触发',()=>{
+ for(const sign of [1,-1]){
+   const p:FishPreference={...single,direction:sign>0?'>':'<',threshold:'0',crossing:{version:'fish-duration-v1',hours:'1'}};
+   const values=Array(14).fill(sign);
+   const event=(xs:number[],count='1')=>run(xs,{...p,count}).signal?.timeMs;
+   expect(event(values.slice(1))).toBeUndefined();
+   expect(event(values)).toBe(cut);
+   expect(event([...values,sign])).toBeUndefined();
+   expect(event([sign,0,...values.slice(1)])).toBeUndefined();
+   expect(event([sign,NaN,...values.slice(1)])).toBeUndefined();
+   expect(event([...values,0,...values],'2')).toBeUndefined(); // 第一次已在一小时计次窗口外
+   const twice={...p,count:'2',crossing:{version:'fish-duration-v1',hours:'0.1'} as const};
+   expect(run([sign,sign,sign,0,sign,sign,sign],twice).signal?.timeMs).toBe(cut);
+   for(const hours of ['','0','-1','Infinity','8785'])expect(()=>compileFishPreference(def,{...p,crossing:{version:'fish-duration-v1',hours}})).toThrow();
+ }
+});

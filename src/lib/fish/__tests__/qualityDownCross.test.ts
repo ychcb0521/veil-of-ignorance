@@ -118,3 +118,78 @@ it('separates main, simultaneous vetoes and frozen plan versions',async()=>{
  expect(result.exitSnapshot?.cause?.id).toBe('v2');
  expect(result.reason).toContain('单点下穿');
 });
+
+const duration={version:'holding-compass-v2',mode:'duration',hours:1} as const;
+it('持续时间严格超过一小时才退出，持仓前不累计，恢复计时与整段一致',async()=>{
+ const g=cooking(duration);
+ const seq=[106,...Array(63).fill(103)];
+ const prior=await run(g,seq,62);
+ expect(prior.status,prior.reason).toBe('open');
+ for(const result of [await run(g,seq),await run(g,seq,64,JSON.parse(JSON.stringify(prior)))]){
+   expect(result.status,result.reason).toBe('closed');
+   expect(result.endTime).toBe(T+63*M);
+   expect(result.reason).toContain('持续低于 105');
+   expect(result.exitSnapshot?.cause?.compass).toEqual(duration);
+ }
+ const frozen=freezeQualityPlan(g);
+ expect(planVersionChanges(frozen)).toEqual([]);
+ const changed=structuredClone(frozen);
+ changed.holdingVetoes![0].compass={...duration,hours:2};
+ expect(planVersionChanges(changed).length).toBeGreaterThan(0);
+ expect(qualityResultKey(sample,g,0)).not.toBe(qualityResultKey(sample,changed,0));
+});
+it('持续时间回到阈值重算，每段只计一次',async()=>{
+ const g=cooking({...duration,hours:1/60},'>',2);
+ const seq=[107,106,105,106,106,106,106,107,105,107,107,107,107];
+ const prior=await run(g,seq,11);
+ expect(prior.status,prior.reason).toBe('open');
+ const result=await run(g,seq,13,JSON.parse(JSON.stringify(prior)));
+ expect(result.status,result.reason).toBe('closed');
+ expect(result.endTime).toBe(T+12*M);
+});
+
+it('主卖出持续时间分段恢复，退出证据包含起止时间，按指定方向核验',async()=>{
+ const {crossFields}=await import('../qualityDownCross');
+ for(const sign of [1,-1]){
+   const direction=sign>0?'>' as const:'<' as const;
+   const g=plan();
+   g.rule={metric:'raw',direction,threshold:105,...crossFields({mode:sign>0?'duration-up':'duration-down',hours:'1'},105)};
+   const seq=[105,...Array(63).fill(105+sign)];
+   const prior=await run(g,seq,62);
+   expect(prior.status,prior.reason).toBe('open');
+   for(const r of [await run(g,seq),await run(g,seq,64,JSON.parse(JSON.stringify(prior))) ]){
+     expect(r.status,r.reason).toBe('closed');
+     expect(r.endTime).toBe(T+63*M);
+     expect(r.exitSnapshot?.downCross).toMatchObject({start:{at:T+2*M},end:{at:T+63*M},hits:1});
+   }
+   const frozen=freezeQualityPlan(g);
+   expect(planVersionChanges(frozen)).toEqual([]);
+   expect(()=>validateQualityExitRule(g.snapshot,{...g.rule,direction:direction==='>'?'<':'>'})).toThrow();
+ }
+});
+
+it('带方向的两因素 ADX avg_2 持续低于 0 超过一小时才卖出，主卖出和消防独立复核',async()=>{
+ const {DIRECTIONAL_TWO_ADX_DEF}=await import('../../deepDig/features');
+ const {makeQualitySellPlan}=await import('../qualitySellPlans');
+ const {crossFields}=await import('../qualityDownCross');
+ const base=makeQualitySellPlan('directional-two-adx-v1:avg_DIRECTIONAL_TWO_ADX_2','<',0,[DIRECTIONAL_TWO_ADX_DEF]);
+ const main:QualityGroup={...base,execution:'intrabar-1m',rule:{...base.rule!,...crossFields({mode:'duration-down',hours:'1'},0)}};
+ const fire:QualityGroup={...base,execution:'intrabar-1m',rule:undefined,holdingVetoes:[{
+   kind:'indicator',id:'duration',label:base.label,enabled:true,metric:base.metric,snapshot:base.snapshot,direction:'<',threshold:0,compass:duration
+ }]};
+ const load:Parameters<typeof evaluateQualitySample>[4]=async(_row,from,end,p)=>Array.from({length:(end-from)/p.step},(_,i)=>{
+   const openTime=from+i*p.step,open=100-(openTime-T)/M*.01,close=open-p.step/M*.01;
+   return {openTime,open,close,high:open+.01,low:close-.01,volume:10*p.step/M,takerBuyVolume:null};
+ });
+ for(const g of [main,fire]){
+   const frozen=freezeQualityPlan(g);
+   const read=(minutes:number,prior?:QualityResult)=>evaluateQualitySample(sample,frozen,0,T+minutes*M,load,new AbortController().signal,prior);
+   const partial=await read(60);
+   expect(partial.status,partial.reason).toBe('open');
+   for(const r of [await read(62),await read(62,JSON.parse(JSON.stringify(partial)))]){
+     expect(r.status,r.reason).toBe('closed');
+     expect(r.exitSnapshot?.observedAt).toBe(T+61*M);
+     expect(r.reason).toContain('持续低于 0');
+   }
+ }
+});

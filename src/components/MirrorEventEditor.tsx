@@ -1,3 +1,4 @@
+import {SellDurationOptions,SellDownCrossFields,sellDirection} from './SellDownCrossFields';
 import {FishMetricTimeFields} from './FishMetricTimeFields';
 import {additionMetricTime,withMetricSnapshotTime,type AdditionMetricTime} from '@/lib/fish/qualityAdditionMetric';
 import {useMemo} from 'react';
@@ -68,10 +69,11 @@ export function MirrorEventEditor({draft:d,update}:{draft:EventDraft;update:(dra
           {choices.filter(c=>c.featureId===feature).map(c=><option value={c.key} key={c.key}>{c.label.slice(c.group.length).trim()||c.metric}</option>)}
         </select>
         <select aria-label={'镜像判断 '+(i+1)} className={field} value={row.cross?.mode??row.direction} onChange={e=>{
-          const mode=e.target.value;change({direction:mode==='>'?'>':'<',cross:mode==='point'||mode==='range'?{mode}:undefined});
-        }}><option value="<">&lt;</option><option value=">">&gt;</option><option value="point">单点下穿</option><option value="range">区间下穿</option></select>
+          const {direction,downCross}=sellDirection(e.target.value);change({direction,cross:downCross});
+        }}><option value="<">&lt;</option><option value=">">&gt;</option><SellDurationOptions/><option value="point">单点下穿</option><option value="range">区间下穿</option></select>
         {row.cross?.mode==='range'&&<><input aria-label={'镜像起点 '+(i+1)} type="number" step="any" placeholder="起点" className={num} value={row.cross.start??''} onChange={e=>change({cross:{...row.cross!,start:e.target.value}})}/>→</>}
-        <input aria-label={'镜像门槛 '+(i+1)} placeholder={row.cross?'终点':'门槛'} className={num} type="number" step="any" value={row.threshold} onChange={e=>change({threshold:e.target.value})}/>
+        <input aria-label={'镜像门槛 '+(i+1)} placeholder={row.cross&&!row.cross.mode.startsWith('duration-')?'终点':'门槛'} className={num} type="number" step="any" value={row.threshold} onChange={e=>change({threshold:e.target.value})}/>
+        {row.cross?.mode.startsWith('duration-')&&<SellDownCrossFields label={'镜像指标 '+(i+1)} value={row.cross} onChange={cross=>change({cross})}/>}
         {row.cross?.mode==='range'&&<label>时限 <input aria-label={'镜像时限 '+(i+1)} type="number" min="0" step="any" className={num} placeholder="不限" value={row.cross.hours??''} onChange={e=>change({cross:{...row.cross!,hours:e.target.value}})}/> 小时</label>}
         <button type="button" aria-label={'移除镜像指标 '+(i+1)} onClick={()=>set({rows:d.rows.filter((_,j)=>i!==j)})}>移除</button>
         <div className="min-w-0 basis-full">

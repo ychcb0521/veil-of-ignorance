@@ -1,3 +1,4 @@
+import {durationMs,firstDurationHit} from './crossing';
 import {requiredCount,type Counted} from './triggerCount';
 import {withinCaptureLimit} from './thresholdRange';
 import type {HoldingCompass} from './holdingCompass';
@@ -5,7 +6,7 @@ import type {QualityOperator} from './qualityVeto';
 
 type Reading={at:number;reading:number};
 type State=Reading & {
-  hits:number; active?:boolean; anchor?:Reading;
+  since?:number; hits:number; active?:boolean; anchor?:Reading;
   originAt?:number; priorBars?:number; extreme?:number;
 };
 export type CompassState=Record<string,State>;
@@ -27,7 +28,12 @@ export class HoldingCompassTracker {
     const x=sign*reading, target=sign*rule.threshold;
     const c=rule.compass;
     let hit=false;
-    if(c.mode==='point'){
+    if(c.mode==='duration'){
+      if(Number.isFinite(x) && x>target){
+        next.since=prev?.since??at;
+        hit=firstDurationHit(next.since,at,step,durationMs(c.hours));
+      }
+    }else if(c.mode==='point'){
       hit=!!prev && sign*prev.reading<=target && x>target;
     }else if(c.mode==='range'){
       next.active=withinCaptureLimit(reading,{range:c.range,direction:'>',threshold:0},1);
