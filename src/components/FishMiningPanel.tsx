@@ -1,3 +1,4 @@
+import { ROLLING_RETURN_ID,returnLabel } from '@/lib/fish/rollingReturn';
 import { TriggerCountField } from './TriggerCountField';
 import {triggerFields} from '@/lib/fish/triggerCount';
 import { CaptureFlowFields } from './CaptureFlowFields';
@@ -181,7 +182,7 @@ function MiningRuleEditor({ mining, close, restart = false, loaded }: MiningEdit
       <FishCheck aria-label={`启用批量捕捞算法 ${i+1}`} checked={rule.enabled!==false}
         onChange={event=>setDraft(draft.map((r,j)=>i===j?{...r,enabled:event.target.checked}:r))}/>
       <select aria-label={`批量捕捞算法 ${i+1} 特征值`} className="h-7 w-28 min-w-0 rounded bg-muted px-2" value={rule.featureId} onChange={e=>{setError('');setDraft(draft.map((r,j)=>i===j?{...r,featureId:e.target.value,time:undefined,originCrossing:undefined,crossing:undefined,statistic:choices.find(c=>c.featureId===e.target.value)?.menuStatistics?.[0]?.name??'结果',threshold:''}:r));}}>
-        {!choices.some(c=>c.featureId===rule.featureId)&&<option value={rule.featureId}>{rule.featureId}（已失效）</option>}{choices.map(c=><option key={c.featureId} value={c.featureId}>{c.label}</option>)}
+        {!choices.some(c=>c.featureId===rule.featureId)&&<option value={rule.featureId}>{rule.featureId}（已失效）</option>}{choices.map(c=><option key={c.featureId} value={c.featureId}>{c.featureId===ROLLING_RETURN_ID&&rule.featureId===c.featureId?returnLabel(Number(rule.time?.avgh||24)):c.label}</option>)}
       </select>
       <select aria-label={`批量捕捞算法 ${i+1} 统计量`} className="h-7 min-w-32 flex-1 rounded bg-muted px-2" value={rule.statistic} onChange={e=>setDraft(draft.map((r,j)=>i===j?{...r,statistic:e.target.value,time:undefined}:r))}>{!menu.some(s=>s.name===rule.statistic)&&<option hidden disabled value={rule.statistic}>{rule.statistic}（{valid?'已保存指标':'已失效'}）</option>}{menu.map(s=><option key={s.name} value={s.name}>{s.label}</option>)}</select><FishThresholdFields label={field=>`批量捕捞算法 ${i+1} ${field}`} scalarLabel="门槛" crossing={rule.crossing} originCrossing={rule.originCrossing}
         onOrigin={rule.originCrossing?(direction,threshold,originCrossing)=>setDraft(draft.map((r,j)=>i===j?{...r,direction,threshold,originCrossing}:r)):undefined}

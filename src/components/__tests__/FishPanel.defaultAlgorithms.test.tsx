@@ -1304,3 +1304,26 @@ it('持续时间从指南针保存重开、复制到批量、发起捕捞均保�
  await waitFor(()=>expect(start).toHaveBeenCalled());
  expect(start.mock.calls[0][0].algorithms[0].algorithm).toMatchObject({crossing:{...crossing,hours:1.5},direction:'<',threshold:0});
 });
+
+it('可调涨幅保存重开并复制到批量捕捞',async()=>{
+ const view=render(panel());
+ const select=screen.getByLabelText('捕捞算法',{selector:'select'}) as HTMLSelectElement;
+ const opt=Array.from(select.options).find(o=>o.label.includes('24小时涨幅'));
+ expect(opt).toBeDefined();
+ fireEvent.change(select,{target:{value:opt!.value}});
+ const hours=()=>screen.getByLabelText('捕捞算法 涨幅周期（小时）');
+ expect(hours()).toBeVisible();
+ fireEvent.change(hours(),{target:{value:'6'}});
+ expect(select.selectedOptions[0].label).toContain('6小时涨幅');
+ fireEvent.change(screen.getByLabelText('捕捞阈值'),{target:{value:'5'}});
+ fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+ await waitFor(()=>expect(readFishAccountSettings()?.cards[0].pref.time?.avgh).toBe('6'));
+ view.unmount();render(panel());
+ expect(hours()).toHaveValue(6);
+ const selection=readFishAccountSettings()!.selection;
+ saveMiningSettings(copyCaptureToMining(initialMiningSettings(newMiningState(),selection),selection));
+ expect(miningCards(readMiningSettings()!.rules)[0].pref.time?.avgh).toBe('6');
+ startCapture();
+ await waitFor(()=>expect(start).toHaveBeenCalled());
+ expect(start.mock.calls[0][0].algorithms[0].feature.avgHours).toBe(6);
+});

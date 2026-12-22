@@ -1,3 +1,4 @@
+import { ROLLING_RETURN_ID, returnLabel } from './rollingReturn';
 import { directionalTwoAdxHistory } from '../directionalTwoAdx';
 import { priceVadxHistory } from '../priceVadx';
 import { smoothAdxHistory } from '../smoothAdxHistory';
@@ -223,12 +224,18 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   evaluateOnBars([],compiled,frozen);
   const params=featureParams(frozen);
   const windowDef=end<full.program.statements.length?{...frozen,formula:frozen.formula.split(/\r?\n/).slice(0,full.program.statements[end-1].line).join('\n')}:frozen;
-  // 两项分钟证据只需公式指明的整段历史，不附加研究默认的 48 小时预热。
+  if(frozen.id===ROLLING_RETURN_ID){
+    const hours=avgHoursOf(frozen);
+    const bars=hours*3600000/step;
+    if(!Number.isInteger(bars)||bars<1)throw Error('涨幅周期须对应完整的 K 线根数，请调整小时数或 K 线周期');
+    frozen.short=frozen.name=returnLabel(hours);
+  }
   const crossing=settings.crossing;
   // 多取首次满足前一根，避免把滚动历史窗口的左边界误当作计时起点。
   const span=crossing?.version===DURATION_VERSION ? Math.floor(durationMs(crossing.hours)/step)+2 :
     crossing?.version===POINT_CROSSING_VERSION?1:crossing?Math.floor(crossing.hours*3600000/step):0;
   if(crossing && span<1)throw Error('累计时长不能短于一根 K 线的周期');
+  // 两项分钟证据只需公式指明的整段历史，不附加研究默认的 48 小时预热。
   const warm=span+Math.max(programHistoryBars(program,params,step/60000)+1,star?0:Math.ceil(featureWindowMs(windowDef)/step),convergenceHistory(program,params,step/60000)+1);
   const origin=settings.originCrossing;
   const extra=origin ? Math.ceil((Math.max(origin.maxHours??origin.minHours??0,origin.ageEnabled?origin.ageHours!:0)+(origin.priorHours??0))*3600000/step)+1 : 0;

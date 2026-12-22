@@ -1,3 +1,4 @@
+import { ROLLING_RETURN_ID } from '@/lib/fish/rollingReturn';
 import { isDbl5CaptureLine } from '@/lib/fish/dbl5Capture';
 import { loadRazorBook } from '@/lib/fish/captureRazors';
 import { FishRazorPlans, useRazorEditor, parseRazors, type RazorDraft, type LegacyRazorSource } from './FishRazorPlans';
@@ -550,7 +551,7 @@ export function FishPanel(p: FishPanelProps) {
     if(saveError.includes('趋势证据'))setSaveError('');
     const to=list[0].id;
     if(sniffRoleOf(firstCard,roles)===id)setFirstRole(to);setExtraCards(cs=>cs.map(c=>sniffRoleOf(c,roles)===id?{...c,role:to}:c));setRoles(list);};
-  const ruleText = (scanning||staleRound)&&x?.rule?x.rule:extraCards.length===0?(firstEnabled?fishRuleText(def,pref.direction,pref.threshold,0,pref.statistic,undefined,pref.crossing,pref.originCrossing):''):joinRuleTexts(multiple.plans.map(p=>fishRuleText(p.def,p.settings.direction,p.settings.threshold,p.texts.length,p.settings.statistic,p.settings.range,p.settings.crossing,p.settings.originCrossing)),combination);
+  const ruleText = (scanning||staleRound)&&x?.rule?x.rule:extraCards.length===0?(firstEnabled?fishRuleText(def?.id===ROLLING_RETURN_ID?multiple.plans[0]?.def??def:def,pref.direction,pref.threshold,0,pref.statistic,undefined,pref.crossing,pref.originCrossing):''):joinRuleTexts(multiple.plans.map(p=>fishRuleText(p.def,p.settings.direction,p.settings.threshold,p.texts.length,p.settings.statistic,p.settings.range,p.settings.crossing,p.settings.originCrossing)),combination);
   const captureTemplate = () => {
     const draft = parameterDraft();
     return freezeFishCaptureTemplate({

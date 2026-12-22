@@ -1,3 +1,4 @@
+import { ROLLING_RETURN_ID } from '@/lib/fish/rollingReturn';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { BackgroundConfigFields } from './BackgroundConfigFields';
 import { BACKGROUND_ALGORITHMS, defaultBackgroundConfig, fullWindowPinHelp, PIN_RATIO_METRIC } from '@/lib/fish/backgroundRegistry';
@@ -121,7 +122,7 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
         }}/>
     </label>}
     {hours.map(key => {
-      const name = key === 'window' ? '均值窗口' : key === 'avgh' ? '公式回看' : '半衰期';
+      const name = key === 'window' ? '均值窗口' : key === 'avgh' ? (base.id===ROLLING_RETURN_ID?'涨幅周期':'公式回看') : '半衰期';
       const value = time?.[key] ?? '';
       const set = (value: string) => {
         const next = { ...time };
@@ -140,6 +141,9 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
           小时
         </label>
         <datalist id={presetId}>{(key === 'hl' ? HALF_LIFE_PRESETS : AVG_HOURS_PRESETS).map(hours => <option key={hours} value={hours * timeScale}/>)}</datalist>
+        {base.id===ROLLING_RETURN_ID && key==='avgh' && [1,6,12,24,48].map(h=><button key={h} type="button" disabled={disabled}
+          aria-pressed={Number(value||avgHoursOf(base))===h} className="rounded border px-1 py-0.5 aria-pressed:border-primary/60 aria-pressed:text-primary"
+          onClick={()=>set(String(h))}>{h}h</button>)}
         {key === 'window' && [1, 24].map(hours => String(hours * timeScale)).map(preset => <button key={preset} type="button" disabled={disabled}
           aria-label={`${label} ${name} ${preset} 小时`} aria-pressed={value !== '' && Number(value) === Number(preset)}
           onClick={() => set(preset)} className="h-6 rounded border border-border/60 px-1.5 hover:text-foreground aria-pressed:border-primary/50 aria-pressed:text-primary disabled:opacity-40">{preset}h</button>)}

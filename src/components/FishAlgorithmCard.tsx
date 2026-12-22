@@ -1,3 +1,4 @@
+import { ROLLING_RETURN_ID, returnLabel } from '@/lib/fish/rollingReturn';
 import { isDbl5CaptureLine } from '@/lib/fish/dbl5Capture';
 import { isStarEvidence } from '@/lib/fish/starEvidence';
 import { TriggerCountField } from './TriggerCountField';
@@ -127,7 +128,9 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  const stateHold=!evidenceLabel && fishStateHold(card.featureId,p.statistic,p.direction);
  const footerHasContent=isValidElement<{children?:ReactNode}>(footer)&&footer.type===Fragment?Children.toArray(footer.props.children).length>0:!!footer;
  const hasReference=!lineEvent&&(recorded||footerHasContent||suggestion||computing||(queued&&card.enabled&&librarySize>0)||(onRecalculate&&!recalculateDisabled));
- const selectedName=fixedEvidence?def?.name:def?fishSourceLabel({featureId:def.id,featureShort:def.short,statistic:p.statistic??'结果',definitionKey:JSON.stringify([def.formula])}):undefined;
+ const rolling=card.featureId===ROLLING_RETURN_ID;
+ const periodName=rolling?returnLabel(Number(p.time?.avgh||def?.avgHours||24)):undefined;
+ const selectedName=periodName??(fixedEvidence?def?.name:def?fishSourceLabel({featureId:def.id,featureShort:def.short,statistic:p.statistic??'结果',definitionKey:JSON.stringify([def.formula])}):undefined);
  const dim=`transition-opacity ${card.enabled?'':'opacity-40'}`;
  const lineOptions=options.filter(option=>isDbl5CaptureLine(option.def.id));
  const adxOptions = options.filter(option => isAdx(option.def));
@@ -145,7 +148,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  <label className="flex w-8 shrink-0 items-center gap-1.5 pl-0.5" title={cardLabel}><FishCheck aria-label={`启用${cardLabel}`} checked={card.enabled} onChange={e=>onChange({...card,enabled:e.target.checked})}/><span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">{index}</span></label>
  {order}
  <span className={`relative ${lineEvent?'w-40':fixedEvidence?'w-32':'w-24'} shrink-0 ${dim}`}>
-   <select aria-label={label('特征值')} title={def?.name} className={`${cls} font-medium`} value={card.frozen && !fixedEvidence ? 'frozen' : selectedOption?.value ?? card.featureId} onChange={e => selectAlgorithm(e.target.value)}>
+   <select aria-label={label('特征值')} title={periodName??def?.name} className={`${cls} font-medium`} value={card.frozen && !fixedEvidence ? 'frozen' : selectedOption?.value ?? card.featureId} onChange={e => selectAlgorithm(e.target.value)}>
      {!card.frozen && !currentDef && <option disabled value={card.featureId} data-feature-id={card.featureId}>{card.featureId} · 等待算法定义</option>}
      {card.frozen && !fixedEvidence && <option value="frozen" data-feature-id={card.featureId} label={`${selectedName ?? card.featureId} · 模板`}>{selectedName ?? card.featureId} · 模板公式</option>}
      {def && isBtcFreeOption(def) && <option hidden disabled value={def.id} label={selectedName} data-feature-id={def.id}>{selectedName}</option>}
@@ -190,7 +193,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  </PopoverContent></Popover>}
  {binding && <span hidden={collapsed} className={expanded?'contents':undefined}>{binding}</span>}
  </div>
- <div hidden={collapsed} className={collapsed?undefined:'contents'}>
+ <div hidden={collapsed&&!rolling} className={collapsed&&!rolling?undefined:'contents'}>
  {!lineEvent&&!fixedEvidence&&<FishMetricTimeFields label={evidenceLabel ?? (index===1?'捕捞算法':cardLabel)} metric={p.statistic??'结果'} definition={def}
    time={p.time} onChange={time=>update({time,lastSuggestion:undefined})} disabled={locked} className="fish-algorithm-time mt-1 pl-8"/>}
  </div>
