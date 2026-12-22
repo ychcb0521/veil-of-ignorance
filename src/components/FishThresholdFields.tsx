@@ -1,4 +1,4 @@
-import { CROSSING_VERSION, ORIGIN_AGE_VERSION, ORIGIN_STRICT_VERSION, type Crossing, type OriginCrossing } from '@/lib/fish/crossing';
+import { CROSSING_VERSION, POINT_CROSSING_VERSION, ORIGIN_AGE_VERSION, ORIGIN_STRICT_VERSION, type Crossing, type OriginCrossing } from '@/lib/fish/crossing';
 import { encodeFishRange, fishRangeFields, type CaptureDirection } from '@/lib/fish/thresholdRange';
 
 type HoldingOperator = CaptureDirection | '>=' | '<=';
@@ -22,7 +22,8 @@ export function FishThresholdFields({ holding, direction, value, label, scalarLa
   const [min, max] = range ?? (direction === '>' ? [value, ''] : ['', value]);
   const changeRange = (lo: string, hi: string) => onChange(lo && !hi ? '>' : hi && !lo ? '<' : direction, encodeFishRange(lo, hi));
   const field = 'h-7 min-w-0 rounded bg-muted/60 px-1.5 text-[11px] focus-visible:outline-ring';
-  const selected = origin ? 'origin' : crossing ? 'cross' : holding?.point ? 'point' : undefined;
+  const single=crossing?.version===POINT_CROSSING_VERSION;
+  const selected = origin ? 'origin' : single || holding?.point ? 'point' : crossing ? 'cross' : undefined;
   const up = direction === '>';
   const enableOrigin=(dir:CaptureDirection, shortcut=false)=>{
     const rising=dir==='>';
@@ -57,10 +58,13 @@ export function FishThresholdFields({ holding, direction, value, label, scalarLa
       const mode = e.target.value;
       if (mode==='origin-up'||mode==='origin-down') {
         enableOrigin(mode==='origin-up'?'>':'<');
+      } else if (!holding && (mode==='point-up'||mode==='point-down')) {
+        const dir=mode==='point-up'?'>':'<';
+        onCrossing?.(dir,range?(dir==='>'?min||max:max||min):value,{version:POINT_CROSSING_VERSION});
       } else if (mode==='cross-up'||mode==='cross-down') {
         const dir=mode==='cross-up'?'>':'<';
         const end=range ? (dir==='>'?max:min) : value;
-        onCrossing?.(dir,end,crossing??{version:CROSSING_VERSION,start:origin?.start??(range?(dir==='>'?min:max)||'0':'0'),hours:'1'});
+        onCrossing?.(dir,end,crossing?.version===CROSSING_VERSION?crossing:{version:CROSSING_VERSION,start:origin?.start??(range?(dir==='>'?min:max)||'0':'0'),hours:'1'});
       } else if (mode === 'range') changeRange(min, max);
       else if(holding){
         const point=mode.startsWith('point-');
@@ -69,7 +73,7 @@ export function FishThresholdFields({ holding, direction, value, label, scalarLa
       } else onChange(mode as CaptureDirection, range ? (mode === '>' ? min : max) : value);
     }}>
       {holding&&<option value=">=">≥</option>}<option value=">">&gt;</option>{holding&&<option value="<=">≤</option>}<option value="<">&lt;</option>
-      {holding&&<><option value="point-up">单点上穿</option><option value="point-down">单点下穿</option></>}<option value="range">区间（含边界）</option>
+      {(holding||onCrossing)&&<><option value="point-up">单点上穿</option><option value="point-down">单点下穿</option></>}<option value="range">区间（含边界）</option>
       {onCrossing && <><option value="cross-up">区间穿越 · 上穿</option><option value="cross-down">区间穿越 · 下穿</option></>}
       {onOrigin && <><option value="origin-up">趋势起源 · 上穿</option><option value="origin-down">趋势起源 · 下穿</option></>}
     </select>
@@ -114,7 +118,7 @@ export function FishThresholdFields({ holding, direction, value, label, scalarLa
           {origin.retain?holding?'':'达标后可等待后续算法补齐。':'只在首次达标当根有效。'}留空不限，历史不足以确认起源时不入选。
         </span>
       </span>
-    </> : crossing && onCrossing ? <>
+    </> : crossing && !single && onCrossing ? <>
       {(['起点','终点','累计时长'] as const).map(name=>{
         const duration=name==='累计时长';
         const text=duration?crossing.hours:name==='起点'?crossing.start:value;
@@ -129,11 +133,11 @@ export function FishThresholdFields({ holding, direction, value, label, scalarLa
           {duration && '小时'}
         </label>;
       })}
-    </> : holding && !range ? <>
+    </> : (holding || single) && !range ? <>
       <input aria-label={label(scalarLabel)} placeholder="阈值" type="number" step="any" value={value}
         className={field+' max-w-full text-right font-mono'} style={{width:'calc('+Math.max(6,value.length)+'ch + 2.25rem)'}}
-        onChange={e=>holding.change(holding.operator,e.target.value,holding.point)}/>
-      {holding.point&&<span className="text-muted-foreground">{up?'前值 ≤，当前 >':'前值 ≥，当前 <'}</span>}
+        onChange={e=>holding?holding.change(holding.operator,e.target.value,holding.point):onCrossing?.(direction,e.target.value,crossing!)}/>
+      {(holding?.point||single)&&<span className="text-muted-foreground">{up?'前值 ≤，当前 >':'前值 ≥，当前 <'}</span>}
     </> : (['下限', '上限'] as const).map((name, index) => {
       const primary = !range && index === (direction === '>' ? 0 : 1);
       return <label key={name} className="inline-flex max-w-full items-center gap-1 whitespace-nowrap text-muted-foreground">{name}

@@ -1257,3 +1257,30 @@ it('指定步骤移动同一特征的不同统计量时，保留另一角色、�
  expect(scan.combination).toMatchObject({roles:[{mode:'ordered',members:[0,2],windowHours:4},{mode:'and',members:[1]}]});
  expect(scan.algorithms!.map(a=>a.algorithm.statistic)).toEqual(['avg_CBI2','avg_CBA','avg_CBI2_2']);
 });
+
+it('指南针单点从趋势起源切换后只保存一个阈值，重开、批量和启动保持方向',async()=>{
+ const view=render(panel());
+ const change=(field:string,value:string)=>fireEvent.change(screen.getByLabelText('捕捞'+field),{target:{value}});
+ change('方向','origin-up');
+ change('终点','10');
+ expect(within(screen.getByLabelText('捕捞方向')).getByText('单点上穿')).toBeTruthy();
+ change('方向','point-up');
+ expect(screen.getByLabelText('捕捞阈值')).toHaveValue(10);
+ expect(screen.queryByLabelText('捕捞起点')).toBeNull();
+ change('方向','point-down');
+ change('阈值','-2.5');
+ fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+ const crossing={version:'fish-point-crossing-v1'};
+ await waitFor(()=>expect(readFishAccountSettings()?.cards[0].pref.crossing).toEqual(crossing));
+ expect(localStorage.getItem(getUserPrefix()+'fish-account-settings.v19')).toBeTruthy();
+ view.unmount();render(panel());
+ expect(screen.getByLabelText('捕捞方向')).toHaveValue('point-down');
+ expect(screen.getByLabelText('捕捞阈值')).toHaveValue(-2.5);
+ const selection=readFishAccountSettings()!.selection;
+ saveMiningSettings(copyCaptureToMining(initialMiningSettings(newMiningState(),selection),selection));
+ expect(localStorage.getItem(getUserPrefix()+'fish-mining-settings.v11')).toBeTruthy();
+ expect(miningCards(readMiningSettings()!.rules)[0].pref).toMatchObject({crossing,direction:'<',threshold:'-2.5'});
+ startCapture();
+ await waitFor(()=>expect(start).toHaveBeenCalled());
+ expect(start.mock.calls[0][0].algorithms[0].algorithm).toMatchObject({crossing,direction:'<',threshold:-2.5});
+});

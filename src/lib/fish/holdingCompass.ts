@@ -1,10 +1,10 @@
-import {crossingFields,crossingText,originCrossingText,validateCrossing,validateOrigin,type Crossing,type OriginCrossing} from './crossing';
+import {CROSSING_VERSION,POINT_CROSSING_VERSION,type IntervalCrossing,crossingFields,crossingText,originCrossingText,validateCrossing,validateOrigin,type Crossing,type OriginCrossing} from './crossing';
 import {captureLimit,encodeFishRange,fishRangeFields,rangeLabel,validateFishRange,type FishRange} from './thresholdRange';
 import type {QualityHoldingVeto,QualityOperator} from './qualityVeto';
 
 export const HOLDING_COMPASS_VERSION='holding-compass-v1';
 export type HoldingCompass={version:typeof HOLDING_COMPASS_VERSION} & (
-  {mode:'point'} | {mode:'range';range:FishRange} | {mode:'cross';crossing:Crossing} | {mode:'origin';originCrossing:OriginCrossing}
+  {mode:'point'} | {mode:'range';range:FishRange} | {mode:'cross';crossing:IntervalCrossing} | {mode:'origin';originCrossing:OriginCrossing}
 );
 export type HoldingCompassDraft={point?:true;crossing?:Crossing<string>;originCrossing?:OriginCrossing<string>};
 type Rule=Pick<QualityHoldingVeto,'direction'|'threshold'|'compass'>;
@@ -13,6 +13,7 @@ export function validateHoldingCompass({direction,threshold,compass:c,kind}:Rule
   if(c===undefined)return;
   if(!c||kind!=='indicator'||c.version!==HOLDING_COMPASS_VERSION||!Number.isFinite(threshold)||
     (direction!=='>'&&direction!=='<'))throw Error('持仓指南针仅支持数值指标和有效版本');
+  if(c.mode==='cross' && c.crossing?.version!==CROSSING_VERSION)throw Error('持仓单点须使用单点模式');
   if(c.mode==='cross')return validateCrossing({direction,threshold,crossing:c.crossing});
   if(c.mode==='origin')return validateOrigin({direction,threshold,originCrossing:c.originCrossing});
   if(c.mode==='range'){
@@ -47,6 +48,7 @@ export function parseCompass(d:HoldingCompassDraft & {direction:QualityOperator;
   if(range)return {version,mode:'range',range:captureLimit(threshold,direction).range!};
   if(d.point)return {version,mode:'point'};
   const fields=crossingFields({...d,direction,constraints:[]});
+  if(fields.crossing?.version===POINT_CROSSING_VERSION)throw Error('持仓单点须使用单点模式');
   if(fields.crossing)return {version,mode:'cross',crossing:fields.crossing};
   return {version,mode:'origin',originCrossing:fields.originCrossing!};
 }

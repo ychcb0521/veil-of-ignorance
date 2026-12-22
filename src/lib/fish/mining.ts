@@ -1,3 +1,4 @@
+import { POINT_CROSSING_VERSION } from './crossing';
 /**
  * 「比较探测」的持续挖掘：按默认探测算法与阈值（开始时冻结），从 2026-04-01 00:00（UTC+8）起每半天扫一档，
  * 挖到的鱼直接入「鱼舱」并进「鱼质量」。先挖到目标条数（默认 1000）为止；追上现在之后，每过半天自动再扫一档。
@@ -22,7 +23,7 @@ import { signalTimeKey } from '@/lib/signalLibrary';
 import type { FishProgress } from '@/lib/fishScanner';
 import { fishCatchKey } from './records';
 import {hasAdxAtrRazor,hasAdxRazor} from './razorLimits';
-import { MINING_ADX_ATR_ROUND_KEY, MINING_ADX_ROUND_KEY, MINING_AGE_ROUND_KEY, MINING_ORIGIN_ROUND_KEY, MINING_CROSSING_ROUND_KEY, MINING_COUNT_ROUND_KEY, usesMiningCounts, MINING_STATE_KEYS, MINING_GAP_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LEASE_LOGICAL_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, normalizeMiningState, newMiningState, nextMiningAnchor, type FishMiningRule, type FishMiningState } from './miningState';
+import { MINING_POINT_ROUND_KEY, MINING_ADX_ATR_ROUND_KEY, MINING_ADX_ROUND_KEY, MINING_AGE_ROUND_KEY, MINING_ORIGIN_ROUND_KEY, MINING_CROSSING_ROUND_KEY, MINING_COUNT_ROUND_KEY, usesMiningCounts, MINING_STATE_KEYS, MINING_GAP_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LEASE_LOGICAL_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, normalizeMiningState, newMiningState, nextMiningAnchor, type FishMiningRule, type FishMiningState } from './miningState';
 export * from './miningState';
 
 export const miningKey = (logicalKey = MINING_LOGICAL_KEY) => `${getUserPrefix()}${logicalKey}`;
@@ -44,7 +45,8 @@ export function readMiningState({ userId = getUserId(), persistPresetUpgrade = t
 }
 export function saveMiningState(state: FishMiningState, now = Date.now()): void {
   const value = { ...state, savedAt: now };
-  const logicalKey = state.round && (hasAdxAtrRazor(state.scan?.razors)||readPersistedStateRaw(miningKey(MINING_ADX_ATR_ROUND_KEY))!=null) ? MINING_ADX_ATR_ROUND_KEY
+  const logicalKey = state.round && (state.rules.some(r=>r.crossing?.version===POINT_CROSSING_VERSION)||readPersistedStateRaw(miningKey(MINING_POINT_ROUND_KEY))!=null) ? MINING_POINT_ROUND_KEY
+    : state.round && (hasAdxAtrRazor(state.scan?.razors)||readPersistedStateRaw(miningKey(MINING_ADX_ATR_ROUND_KEY))!=null) ? MINING_ADX_ATR_ROUND_KEY
     : state.round && (hasAdxRazor(state.scan?.razors)||state.rules.some(r=>r.originCrossing?.version==='fish-origin-crossing-v3')||readPersistedStateRaw(miningKey(MINING_ADX_ROUND_KEY))!=null) ? MINING_ADX_ROUND_KEY
     : state.round && (state.rules.some(r=>r.originCrossing?.version==='fish-origin-crossing-v2')||readPersistedStateRaw(miningKey(MINING_AGE_ROUND_KEY))!=null) ? MINING_AGE_ROUND_KEY
     : state.round && (state.rules.some(r=>r.originCrossing)||readPersistedStateRaw(miningKey(MINING_ORIGIN_ROUND_KEY))!=null) ? MINING_ORIGIN_ROUND_KEY

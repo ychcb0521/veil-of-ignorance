@@ -1,3 +1,4 @@
+import { POINT_CROSSING_VERSION } from './crossing';
 import { isDbl5CaptureLine } from './dbl5Capture';
 import { STAR_EVIDENCE_DEFS } from './starEvidence';
 import { normalizeSniffRoles, type FishSniffRole } from './sniffRoles';
@@ -52,10 +53,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if (settings.cards?.some(c=>c?.pref?.crossing?.version===POINT_CROSSING_VERSION)) return 25;
   if (hasAdxAtrRazor(settings.razors)) return 24;
   if (hasAdxRazor(settings.razors) || settings.cards?.some(c=>c?.pref?.originCrossing?.version==='fish-origin-crossing-v3'))return 23;
   if (settings.cards?.some(c=>c?.pref?.originCrossing?.version==='fish-origin-crossing-v2')) return 22;
@@ -126,7 +128,7 @@ export function validateFishCaptureTemplate(settings: FishCaptureTemplateSetting
         selection.exchanges.length !== 1 || selection.exchanges[0] !== 'binance' || selection.includeUsStocks)
       throw Error('B8 自带三路并集，请单独使用币安 5 分钟 SIGNAL > 0.5');
   }
-  if (crossingFingerprint(cards)!==settings.crossingFingerprint) throw Error('区间穿越参数与指纹不匹配');
+  if (crossingFingerprint(cards)!==settings.crossingFingerprint) throw Error('穿越参数与指纹不匹配');
   const counts=captureCounts(settings);
   if ((counts.length?shortFishHash(stableEntryJson(counts)):undefined)!==settings.countFingerprint)throw Error('捕捞触发次数与指纹不匹配');
   if (settings.continuityGapHours !== undefined || settings.continuityFingerprint !== undefined) {

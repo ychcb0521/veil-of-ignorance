@@ -288,7 +288,7 @@ export function FishPanel(p: FishPanelProps) {
       const bases=(p.roundPlans??[]).filter(b=>sameFamily(b,plan));
       if(!bases.length||bases.some(b=>fishTightenable(b,plan)))continue;
       if(plan.settings.originCrossing||bases.some(b=>b.settings.originCrossing))return '趋势起源设置已变更，请重新捕捞。';
-      if(plan.settings.crossing||bases.some(b=>b.settings.crossing))return '区间穿越设置已变更，请重新捕捞。';
+      if(plan.settings.crossing||bases.some(b=>b.settings.crossing))return '穿越设置已变更，请重新捕捞。';
       if(plan.settings.range||bases.some(b=>b.settings.range))return `算法 ${enabledCardNumbers[j]??j+1} 的新数值范围超出了上轮已扫范围，请重新捕捞以覆盖新增区间。`;
       const d=plan.settings.direction,edge=d==='>'?Math.min(...bases.map(b=>b.settings.threshold)):Math.max(...bases.map(b=>b.settings.threshold));
       return `算法 ${enabledCardNumbers[j]??j+1} 本轮按 ${d} ${edge} 扫过：阈值${d==='>'?'调大':'调小'}（${d==='>'?'≥':'≤'} ${edge}）可即时过滤，${d==='>'?'调小':'调大'}要重新捕捞。下面仍是上一轮的结果。`;

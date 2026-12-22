@@ -1,6 +1,6 @@
 import { fishRolesText } from '@/lib/fish/sniffRoles';
 import { isTrendDBarReading } from '@/lib/fish/trendD';
-import { crossingText, originCrossingText } from '@/lib/fish/crossing';
+import { POINT_CROSSING_VERSION, crossingText, originCrossingText } from '@/lib/fish/crossing';
 import { captureLimitText, rangeLabel } from '@/lib/fish/thresholdRange';
 /**
  * 「捕捞过程」：点开一条鱼，看它凭什么被击中、这一轮其它币为什么没进来。
@@ -34,7 +34,7 @@ function Trace({ fish }: { fish: FishSnapshot }) {
   if (!tr || tr.values.length < 2) return null;
   const scale = fish.scale ?? 1, raw = fish.thresholdRaw ?? (fish.threshold / scale);
   const values = tr.values.map(v => v * scale), thr = raw * scale;
-  const bounds = fish.originCrossing ? [fish.originCrossing.start,thr] : fish.crossing ? [fish.crossing.start,thr] : fish.range ? [fish.range.min,fish.range.max].filter((n):n is number=>n!==undefined) : [thr];
+  const bounds = fish.originCrossing ? [fish.originCrossing.start,thr] : fish.crossing && fish.crossing.version!==POINT_CROSSING_VERSION ? [fish.crossing.start,thr] : fish.range ? [fish.range.min,fish.range.max].filter((n):n is number=>n!==undefined) : [thr];
   const finite = [...values.filter(Number.isFinite), ...bounds];
   const lo = Math.min(...finite), hi = Math.max(...finite), span = hi - lo || 1;
   const W = 520, H = 72, x = (i: number) => (i / (values.length - 1)) * W, y = (v: number) => H - 4 - ((v - lo) / span) * (H - 8);
@@ -81,7 +81,9 @@ function HitEvidence({ fish, signalTime, combinedAt }: { fish: FishSnapshot; sig
   if ((fish as { outcome?: string }).outcome === 'unknown') return <p className="text-muted-foreground">这一算法在截止时满足（{captureLimitText(dir,thr,fish.range)}），但从可用区间开头起就一直满足，找不到这一轮的起点。</p>;
   return <div className="space-y-1">
     <ol className="list-decimal space-y-0.5 pl-4">
-      {fish.originCrossing ? <OriginEvidence fish={fish} signalTime={combinedAt??(fish.originCrossing.version!=='fish-origin-crossing-v1'?signalTime:undefined)}/> : isTrendDBarReading(fish) ? <li>逐根复查按这根 5 分钟线的收盘时间判定，上一根达标时也可再次入选。</li> : <>
+      {fish.originCrossing ? <OriginEvidence fish={fish} signalTime={combinedAt??(fish.originCrossing.version!=='fish-origin-crossing-v1'?signalTime:undefined)}/> : fish.crossing?.version===POINT_CROSSING_VERSION ?
+        <li>{crossingText(dir,thr,fish.crossing)}，前一根读数 <b>{num(fish.previousAverage*scale)}</b>，{start!=null?t(start):'—'} 收盘读数 <b>{num(fish.startAverage*scale)}</b>，仅本根触发。</li>
+        : isTrendDBarReading(fish) ? <li>逐根复查按这根 5 分钟线的收盘时间判定，上一根达标时也可再次入选。</li> : <>
       {fish.crossing ? <li>区间穿越 · {crossingText(dir,thr,fish.crossing)}，{start!=null?t(start):'—'} 完成，读数 <b>{num(fish.startAverage*scale)}</b>。</li> : <li>越线：{start != null ? <>前一根（{t(start - step)}）读数 <b>{num(fish.previousAverage * scale)}</b>，{fish.stateHold?'尚未同时满足当前门槛与持续时间条件':fish.range?'在区间外':`还${dir === '>' ? '不到' : '不低于'}门槛`}；{t(start)} 这一根读数 <b>{num(fish.startAverage * scale)}</b>，{fish.stateHold?'开始同时满足两项条件':<>{fish.range?'进入区间':'越过门槛'} {captureLimitText(dir,thr,fish.range)}</>}。</> : '—'}</li>}
       <li>保持：{bars != null ? <>此后连续 {bars} 根（约 {((bars * step) / 3600000).toFixed(1)} 小时）一直满足，这一轮里{dir === '>' ? '最低' : '最高'} {num((fish.runExtreme ?? NaN) * scale)}，没有回落到门槛另一侧。</> : '—'}</li>
       </>}
@@ -109,7 +111,7 @@ function NoiseEvidence({ fish, round, identity, label }: { fish: FishSnapshot; r
         <p className="mt-1 text-muted-foreground">读数更靠前却没进来的币，多半是「早已在门槛之上、找不到起点」——它们不是这一轮刚越线的。</p>}
       </details>}
     </> : <p className="text-muted-foreground">没有找到这一轮的记录（本机只保存最近 40 轮；更早的捕捞或换了浏览器时看不到）。</p>}
-    {crossings != null && <p>本币在可用区间里越线 {crossings} 次：{crossings <= 1 ? '只有这一次，不是在门槛附近来回穿越。' : `此前还越线过 ${crossings - 1} 次又回落，记的是最近、并且一直保持到截止的这一次。`}</p>}
+    {fish.crossing?.version===POINT_CROSSING_VERSION ? <p>可用区间内同方向穿越 {crossings} 次。</p> : crossings != null && <p>本币在可用区间里越线 {crossings} 次：{crossings <= 1 ? '只有这一次，不是在门槛附近来回穿越。' : `此前还越线过 ${crossings - 1} 次又回落，记的是最近、并且一直保持到截止的这一次。`}</p>}
   </div>;
 }
 

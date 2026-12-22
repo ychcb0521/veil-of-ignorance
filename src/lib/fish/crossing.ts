@@ -2,7 +2,11 @@ import type {FishPreference} from './preferences';
 import type {FishAlgorithmSettings} from './algorithm';
 
 export const CROSSING_VERSION='fish-crossing-v1';
-export type Crossing<T=number>={version:typeof CROSSING_VERSION;start:T;hours:T};
+export const POINT_CROSSING_VERSION='fish-point-crossing-v1';
+export type IntervalCrossing<T=number>={version:typeof CROSSING_VERSION;start:T;hours:T};
+export type Crossing<T=number>=
+  | IntervalCrossing<T>
+  | {version:typeof POINT_CROSSING_VERSION;start?:never;hours?:never};
 
 export function crossingFields(pref:FishPreference) {
   if(pref.originCrossing!==undefined) {
@@ -23,6 +27,13 @@ export function crossingFields(pref:FishPreference) {
   }
   const c=pref.crossing;
   if (c===undefined) return {};
+  if(c?.version===POINT_CROSSING_VERSION){
+    if(!pref.threshold?.trim())throw Error('请填写单点穿越阈值');
+    const crossing={version:POINT_CROSSING_VERSION} as const;
+    if('start' in c || 'hours' in c)throw Error('单点穿越只需一个阈值');
+    validateCrossing({crossing,direction:pref.direction,threshold:Number(pref.threshold)});
+    return {crossing};
+  }
   if (!pref.threshold?.trim()) throw Error('请填写区间穿越终点');
   if (!c || c.version!==CROSSING_VERSION || typeof c.start!=='string' || !c.start.trim() ||
       typeof c.hours!=='string' || !c.hours.trim()) throw Error('请填写区间穿越的起点和累计时长');
@@ -32,6 +43,11 @@ export function crossingFields(pref:FishPreference) {
 }
 
 export function validateCrossing({crossing:c,direction,threshold,range}:Pick<FishAlgorithmSettings,'crossing'|'direction'|'threshold'|'range'>) {
+  if(c?.version===POINT_CROSSING_VERSION){
+    if(range || !Number.isFinite(threshold) || (direction!=='>'&&direction!=='<') || 'start' in c || 'hours' in c)
+      throw Error('单点穿越须设置方向和一个数值阈值');
+    return;
+  }
   if (!c || c.version!==CROSSING_VERSION || range || !Number.isFinite(c.start) || !Number.isFinite(threshold))
     throw Error('区间穿越须设置数值起点和终点');
   if (!Number.isFinite(c.hours) || c.hours<=0 || c.hours>8784) throw Error('累计时长须大于 0 且不超过 8784 小时');
@@ -40,6 +56,7 @@ export function validateCrossing({crossing:c,direction,threshold,range}:Pick<Fis
 }
 
 export function crossingText(direction:string,end:string|number,c:Crossing<string|number>) {
+  if(c.version===POINT_CROSSING_VERSION)return (direction==='>'?'单点上穿 ':'单点下穿 ')+end;
   return direction==='>' ? c.hours+' 小时内从 < '+c.start+' 上穿至 ≥ '+end
     : c.hours+' 小时内从 > '+c.start+' 下穿至 ≤ '+end;
 }
@@ -48,7 +65,20 @@ export function crossingText(direction:string,end:string|number,c:Crossing<strin
 export function crossingEvents(values:Float64Array,bars:readonly {openTime:number}[],step:number,
   scale:number,direction:string,end:number,c:Crossing) {
   const events=new Float64Array(values.length);
-  const up=direction==='>',start=c.start/scale,target=end/scale,span=c.hours*3600000;
+  const up=direction==='>',target=end/scale;
+  if(c.version===POINT_CROSSING_VERSION){
+    // 单点只比较相邻收盘，前值可等于阈值，当前值必须严格越过。
+    for(let i=0;i<values.length;i++){
+      const prev=values[i-1],now=values[i];
+      if(!i || !Number.isFinite(prev) || !Number.isFinite(now) || bars[i].openTime-bars[i-1].openTime!==step){
+        events[i]=NaN;
+        continue;
+      }
+      events[i]=Number(up ? prev<=target && now>target : prev>=target && now<target);
+    }
+    return events;
+  }
+  const start=c.start/scale,span=c.hours*3600000;
   let armed:number|undefined;
   for(let i=0;i<values.length;i++){
     const x=values[i],t=bars[i].openTime;
