@@ -1,4 +1,4 @@
-import {STRENGTH_ID,strengthDefinition} from './strengthDefinition';
+import {isStrength,marketDefinitions,strengthDefinition} from './strengthDefinition';
 import { rollingReturn, ROLLING_RETURN_ID } from './rollingReturn';
 import { dbl5CaptureLines,isDbl5CaptureLine } from './dbl5Capture';
 import { CDA_HOURLY_ID } from '@/lib/cdaPeriods';
@@ -12,12 +12,12 @@ const PREPARED = new Set(['cbi2', 'mbi', 'mbi-bear', 'ctba', 'ctba-bear', 'state
  * Existing account series are preserved verbatim; no research definition is saved.
  */
 export function fishFeatureDefinitions(defs: readonly DeepDigFeatureDef[]): DeepDigFeatureDef[] {
-  return defs.filter(def=>!isDbl5CaptureLine(def.id) && def.id!==ROLLING_RETURN_ID && def.id!==STRENGTH_ID).map(def => {
+  return defs.filter(def=>!isDbl5CaptureLine(def.id) && def.id!==ROLLING_RETURN_ID && !isStrength(def.id)).map(def => {
     if (!PREPARED.has(def.id) && def.builtin) return def;
     const indicator = researchIndicatorForFeature(def);
     try {
       const formula = researchChartFormula(indicator, def.formula);
       return formula === def.formula ? def : { ...def, formula };
     } catch { return def; } // Keep invalid account formulas editable in the panel.
-  }).concat(rollingReturn, strengthDefinition, dbl5CaptureLines());
+  }).concat(rollingReturn, strengthDefinition,...marketDefinitions, dbl5CaptureLines());
 }

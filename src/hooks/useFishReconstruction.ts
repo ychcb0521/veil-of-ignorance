@@ -1,4 +1,4 @@
-import {STRENGTH_ID} from '@/lib/fish/strengthDefinition';
+import {isStrength} from '@/lib/fish/strengthDefinition';
 import {withFishDefinitionTime} from '@/lib/fish/qualityAdditionMetric';
 import { fishRangeFields, savedCaptureLimit } from '@/lib/fish/thresholdRange';
 import { reconstructionDirection } from '@/lib/fish/reconstruction';
@@ -40,7 +40,7 @@ export function useFishReconstruction(account: string | undefined, signals: read
       const plans = cards.map((c, i) => {
         const def = captureCardDefinition(c, defs.find(d => d.id === c.featureId));
         if (!def) throw Error(`算法 ${i + 1} 的定义已不存在`);
-        const strength=def.id===STRENGTH_ID;
+        const strength=isStrength(def.id);
         const statistic=strength?c.pref.statistic??'结果':'结果';
         const limit=savedCaptureLimit(c.pref.threshold,strength||fishRangeFields(c.pref.threshold)?c.pref.direction:reconstructionDirection(def.id));
         if (!limit) throw Error(`请先填写算法 ${i + 1} 的当前阈值`);

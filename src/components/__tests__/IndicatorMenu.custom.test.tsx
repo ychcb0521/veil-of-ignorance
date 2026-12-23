@@ -23,6 +23,25 @@ const ids = ['DSP_VA', 'BSS', 'CBA', 'DSP_Z', 'CBI2', 'MBI', 'CTBA', 'ADX_SIX', 
 const name = (id: string) => INDICATOR_CATALOG.find(item => item.id === id)?.nameZh??accountResearchIndicators().find(item=>item.id===id)!.short;
 
 describe('自制区的十个特征值', () => {
+  it('大盘与相对强度可同时开启，分别设定权重和窗口',()=>{
+    let saved:IndicatorConfig[]=[];
+    function Menu(){
+      const [items,set]=useState<IndicatorConfig[]>([]);
+      return <IndicatorMenu open indicators={items} onClose={()=>{}} onIndicatorsChange={next=>{saved=next;set(next);}}/>;
+    }
+    render(<Menu/>);
+    const title='大盘带方向的两因素 ADX';
+    const set=(name:string,value:string)=>fireEvent.change(screen.getByLabelText(name),{target:{value}});
+    fireEvent.click(screen.getByText(title));
+    fireEvent.click(screen.getByText('相对大盘强度'));
+    set(title+' 大盘加权','quote');
+    set(title+' 副图读数','MKT_NET');
+    set(title+' 净累积小时','12');
+    set('相对大盘强度 副图读数','avg_MKT_ADX_2');
+    set('相对大盘强度 大盘均值小时','6');
+    expect(saved.find(i=>i.type==='fish-market-adx-v1')?.strength).toMatchObject({marketMetric:'MKT_NET',time:{strength:{hours:'12',market:{weight:'quote'}}}});
+    expect(saved.find(i=>i.type==='fish-relative-adx-v1')?.strength).toMatchObject({marketMetric:'avg_MKT_ADX_2',time:{strength:{compareHours:'6',market:{weight:'equal'}}}});
+  });
   it('累积强度默认百分位，四个副图开关和源指标可独立编辑',()=>{
     let saved:IndicatorConfig[]=[];
     function Menu(){
@@ -462,7 +481,7 @@ describe('自制区的十个特征值', () => {
     expect(within(group).getByText('5m · 定义参数')).toBeInTheDocument();expect(registered.has('SBS5M_CUSTOM')).toBe(true);
   });
   it('按 Deep dig 图示的顺序集中列出十项，均可添加；成交量分类不再混入这些特征值', () => {
-    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual(['CUMULATIVE_STRENGTH',CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'ADX_SIGNED_RETURN_ATR', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','DIRECTIONAL_ADX_ATR_VD_A_SMOOTH','DIRECTIONAL_ADX_ATR_VD_SMOOTH','PRICE_VADX','DIRECTIONAL_TWO_ADX','TWO_ADX_RETURN', ...ids]);
+    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual(['fish-market-adx-v1','fish-relative-adx-v1','CUMULATIVE_STRENGTH',CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'ADX_SIGNED_RETURN_ATR', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','DIRECTIONAL_ADX_ATR_VD_A_SMOOTH','DIRECTIONAL_ADX_ATR_VD_SMOOTH','PRICE_VADX','DIRECTIONAL_TWO_ADX','TWO_ADX_RETURN', ...ids]);
     const changed = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={() => {}} onIndicatorsChange={changed} />);
     expect(screen.getByRole('button', { name: '自制区' })).toHaveAttribute('aria-pressed', 'true');

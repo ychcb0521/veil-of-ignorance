@@ -8,8 +8,9 @@ import { accountResearchIndicators, IMPULSE_1115_CLASSIFICATION_CHART, GUARD_111
 import { DBL5_GUARD_VERSION, DBL5_RETEST_GUARD_VERSION, type Dbl5GuardVersion } from '@/lib/dbl5m';
 import { boxAlgorithmVersion } from '@/lib/fish/boxAlgorithmVersions';
 import { CTBA_DEFAULTS, CTBA_DESCRIPTION } from '@/lib/ctba';
-import {STRENGTH_CHART,strengthLines,selectedStrengthLines,type StrengthChartConfig} from '@/lib/strengthChart';
-import {strengthDefinition} from '@/lib/fish/strengthDefinition';
+import {marketLines,STRENGTH_CHART,strengthLines,selectedStrengthLines,type StrengthChartConfig} from '@/lib/strengthChart';
+import {isMarketAdx,marketChoices} from '@/lib/fish/marketAdx';
+import {marketDefinitions,strengthDefinition} from '@/lib/fish/strengthDefinition';
 import {FishMetricTimeFields} from './FishMetricTimeFields';
 import { CUSTOM_INDICATOR_GROUPS } from '@/lib/customIndicatorGroups';
 import { CBA2_DEFINITION, CBA2_STEPS } from '@/lib/cba2';
@@ -85,6 +86,9 @@ function shortCustomNames(items: IndicatorCatalogItem[]): IndicatorCatalogItem[]
 }
 
 export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
+  ...marketLines.map(l=>({id:l.id,nameZh:l.title,nameEn:'Market ADX · '+l.title,category:'custom' as const,
+    color:l.color,isOverlay:false,fixedPeriod:true,rawOnly:true,defaultPeriod:14,
+    description:marketDefinitions.find(d=>d.id===l.id)!.definition})),
   {id:STRENGTH_CHART,nameZh:'累积强度',nameEn:'累积强度排名 · 百分位 · 绝对排名 · 排名变化',category:'custom',
     color:'#0d9488',isOverlay:false,fixedPeriod:true,rawOnly:true,defaultPeriod:24,
     description:'选择累积指标和时间，每个读数独立显示副图。绝对排名越小越靠前，排名变化为正表示上升。'},
@@ -467,7 +471,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
     onIndicatorsChange([...kept, { type: item.id, ...(hasVadxComponent(item.id)?{smoothBars:3}:{}), ...(item.id==='TWO_ADX_RETURN'?{volumeWeight:0.1}:{}), ...(['ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR','TWO_ADX_RETURN'].includes(item.id) ? {returnWeight: replaced?.returnWeight ?? 10} : {}), period: replaced?.period ?? defaultPeriod, ...(['MBI2','MBI2_BEAR'].includes(item.id)?{mbi2AutoHours:mbi2Auto}:{}), ...(avgHours == null ? {} : { avgHours }), ...(zscore ? { zscore } : {}), ...(guardVersion ? {guardVersion} : {}), color: item.color, enabled: true }]);
   };
 
-  const updateStrength=(strength:StrengthChartConfig)=>onIndicatorsChange(indicators.map(i=>i.type===STRENGTH_CHART?{...i,strength}:i));
+  const updateStrength=(strength:StrengthChartConfig)=>onIndicatorsChange(indicators.map(i=>i.type===(strength.marketId??STRENGTH_CHART)?{...i,strength}:i));
   const updateGuardVersion = (item: IndicatorCatalogItem, guardVersion?: Dbl5GuardVersion) => {
     if (!indicators.some(i => i.type === item.id)) {
       toggleIndicator(item,guardVersion);
@@ -730,7 +734,7 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
         </select>}
         {active ? (
           <>
-            {item.id===STRENGTH_CHART?null:item.fixedPeriod?<span className="text-[10px] text-muted-foreground"
+            {item.id===STRENGTH_CHART||isMarketAdx(item.id)?null:item.fixedPeriod?<span className="text-[10px] text-muted-foreground"
               title={item.id===IMPULSE_5M_ID?IMPULSE_5M_VERSION:plainFiveMinute?item.description:'在 Deep Dig 的定义参数中设置'}>
               {item.id.startsWith('FEATURE_six24-v1--')?'24h · 六段':plainFiveMinute?'5m':`${item.fixedInterval??'5m'} · 定义参数`}
             </span>:<ParamInput
@@ -811,6 +815,18 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
           <Plus className="w-3.5 h-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
         )}
       </div>
+      {active && isMarketAdx(item.id)&&<div className="basis-full min-w-0 space-y-2 cursor-default py-1" onClick={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()}>
+        <label className="flex items-center gap-2 text-xs">副图读数
+          <select aria-label={item.nameZh+' 副图读数'} className="rounded border bg-background px-2 py-1"
+            value={active.strength?.marketMetric??'MKT_ADX'}
+            onChange={e=>onStrength({...active.strength,marketId:item.id,marketMetric:e.target.value})}>
+            {marketChoices(item.id).map(m=><option key={m.name} value={m.name}>{m.label}</option>)}
+          </select>
+        </label>
+        <FishMetricTimeFields label={item.nameZh} definition={marketDefinitions.find(d=>d.id===item.id)}
+          metric={active.strength?.marketMetric??'MKT_ADX'} time={active.strength?.time}
+          onChange={time=>onStrength({...active.strength,marketId:item.id,time})}/>
+      </div>}
       {active && item.id===STRENGTH_CHART && <div className="basis-full min-w-0 cursor-default py-1 space-y-2"
         onClick={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()}>
         <div className="flex flex-wrap gap-2 text-xs">

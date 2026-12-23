@@ -1,3 +1,4 @@
+import {isMarketAdx} from './marketAdx';
 import {STRENGTH_ID} from './strengthDefinition';
 import {HOLDING_DURATION_VERSION,HOLDING_COMPASS_VERSION,validateHoldingCompass,compassIdentity} from './holdingCompass';
 import {SELL_DURATION_VERSION,checkDownCross,sellThresholdText} from './qualityDownCross';
@@ -206,6 +207,11 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   if(strengthSnapshots.length)add('cumulative-strength','自选指标','累积强度与排名变化',
     join([STRENGTH_ID,...new Set(strengthSnapshots.map(formulaFingerprint))]),
     '按已收盘周期小时加权，冻结源公式、读数、参数和窗口。按同期同交易所有效标的排名，旧名次减当前名次。');
+  const marketSnapshots=[...allSnapshots,...(plan.mirrorTakeProfit?.event?.indicators??[]).map(v=>v.snapshot)]
+    .filter(snapshot=>isMarketAdx(snapshot?.featureId));
+  if(marketSnapshots.length)add('market-adx-v1','自选指标','大盘带方向的两因素 ADX 与相对大盘强度',
+    join(['market-adx-v1',...new Set(marketSnapshots.map(formulaFingerprint))]),
+    '同期同交易所已收盘读数，等权或当根成交额加权，个币减大盘。冻结源公式、权重、均值与净累积窗口。');
   const backgroundSnapshots = allSnapshots.filter(snapshot=>readBackgroundConfig(snapshot));
   if (backgroundSnapshots.length) add('background-risk','安检通道','纵向背景调查 · 5m',
     join([...new Set(backgroundSnapshots.map(s=>readBackgroundConfig(s)!.version+' #'+formulaFingerprint(s)))]),

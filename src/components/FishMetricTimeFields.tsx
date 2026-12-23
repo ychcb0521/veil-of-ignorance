@@ -1,4 +1,4 @@
-import { rankingFields, readStrength, STRENGTH_ID } from '@/lib/fish/strengthDefinition';
+import { rankingFields, readStrength, isStrength } from '@/lib/fish/strengthDefinition';
 import { fishFeatureDefinitions } from '@/lib/fish/features';
 import { fishStatistics } from '@/lib/fish/algorithm';
 import { accountFeatureDefs } from '@/lib/featureSource';
@@ -10,7 +10,7 @@ import { BackgroundConfigFields } from './BackgroundConfigFields';
 import { BACKGROUND_ALGORITHMS, defaultBackgroundConfig, fullWindowPinHelp, PIN_RATIO_METRIC } from '@/lib/fish/backgroundRegistry';
 import { CDA_HOURLY_TIME_SCALE, usesHourlyCda } from '@/lib/cdaPeriods';
 import { useContext, useId, useMemo } from 'react';
-import { AVG_HOURS_PRESETS, HALF_LIFE_PRESETS, avgHoursOf, halfLifeOf, intervalOf, type DeepDigFeatureDef } from '@/lib/deepDig/features';
+import { DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF,AVG_HOURS_PRESETS, HALF_LIFE_PRESETS, avgHoursOf, halfLifeOf, intervalOf, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { additionMetricBaseDefinition, additionMetricTime, additionMetricTimeFields, metricBarPeriod, metricIntervalOptions, type AdditionMetricTime } from '@/lib/fish/qualityAdditionMetric';
 import type { FishSnapshot } from '@/lib/fish/algorithm';
 
@@ -61,7 +61,7 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
   if (!options) return null;
   const { base, periods, hours } = options;
   const time = draftTime ?? (snapshot && additionMetricTime(snapshot));
-  if (base.id === STRENGTH_ID) {
+  if (isStrength(base.id)) {
     const saved = readStrength(base)!;
     const draft = time?.strength ?? {...saved,hours:String(saved.hours),compareHours:String(saved.compareHours)};
     return <StrengthFields label={label} draft={draft} change={strength=>onChange({strength})}
@@ -191,7 +191,7 @@ function StrengthFields({label,draft,change,disabled,className,metric}:{
   disabled?:boolean; className:string; metric?:string;
 }) {
   const defs = useMemo(()=>fishFeatureDefinitions(accountFeatureDefs()).flatMap(source=>{
-    if (source.id === STRENGTH_ID) return [];
+    if (isStrength(source.id)) return [];
     try {
       const metrics=sourceMetrics(source);
       return metrics.length ? [{source,metrics}] : [];
@@ -201,6 +201,35 @@ function StrengthFields({label,draft,change,disabled,className,metric}:{
   const stats=useMemo(()=>sourceMetrics(source),[source]);
   const update=(patch:Partial<StrengthDraft>)=>change({...draft,...patch});
   const input=field+' w-20 font-mono';
+  if(draft.market){
+    const market=draft.market;
+    return <div className={'min-w-0 space-y-1 text-[11px] text-muted-foreground '+className}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <select aria-label={label+' 计算指标'} value={source.id} disabled={disabled} className={field+' max-w-full'}
+          onChange={e=>{
+            const next=e.target.value===TWO_ADX_RETURN_DEF.id?TWO_ADX_RETURN_DEF:DIRECTIONAL_TWO_ADX_DEF;
+            update({source:next,metric:next.chartCore!,sourceTime:sourceTime?{interval:sourceTime.interval,
+              adxBars:sourceTime.adxBars,smoothBars:sourceTime.smoothBars}:undefined});
+          }}>
+          <option value={DIRECTIONAL_TWO_ADX_DEF.id}>带方向的两因素 ADX</option>
+          <option value={TWO_ADX_RETURN_DEF.id}>带方向的两因素 ADX－自制</option>
+        </select>
+        <select aria-label={label+' 大盘加权'} value={market.weight} disabled={disabled} className={field}
+          onChange={e=>update({market:{...market,weight:e.target.value==='quote'?'quote':'equal'}})}>
+          <option value="equal">等权</option><option value="quote">成交额加权</option>
+        </select>
+        {metric?.startsWith('avg_')&&<label>均值 <input type="number" min="0" step="any" disabled={disabled}
+          aria-label={label+' 大盘均值小时'} className={input} value={draft.compareHours}
+          onChange={e=>update({compareHours:e.target.value})}/> 小时</label>}
+        {metric==='MKT_NET'&&<label>净累积 <input type="number" min="0" step="any" disabled={disabled}
+          aria-label={label+' 净累积小时'} className={input} value={draft.hours}
+          onChange={e=>update({hours:e.target.value})}/> 小时</label>}
+      </div>
+      <FishMetricTimeFields label={label+' 源指标'} metric={draft.metric} definition={source}
+        time={sourceTime} onChange={sourceTime=>update({sourceTime})} disabled={disabled}/>
+      <p>{market.relative?'个币读数减去同期大盘。':'正负占比按有效标的数计算，零值计入分母。'}同交易所同类标的，按收盘计算。成交额取当根。缺同期名单时留空。</p>
+    </div>;
+  }
   return <div className={'min-w-0 space-y-1 text-[11px] text-muted-foreground '+className}>
     <div className="flex flex-wrap items-center gap-1.5">
       <label className="inline-flex max-w-full items-center gap-1">累积指标

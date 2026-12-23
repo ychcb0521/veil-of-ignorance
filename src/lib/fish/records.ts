@@ -1,3 +1,4 @@
+import {isMarketAdx,marketFields} from './marketAdx';
 import { isDbl5CaptureLine } from './dbl5Capture';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { stockCode } from '@/lib/signalMarket';
@@ -146,6 +147,7 @@ export function fishSourceLabel(a: Partial<FishSnapshot> | undefined): string {
   const state = id === 'state' || (id == null && a.featureShort === 'S');
   const short = state ? 'S' : a.featureShort || a.featureName || id || '—';
   if(id&&isDbl5CaptureLine(id))return short;
+  if(isMarketAdx(id))return short+' · '+fishMetricLabel(a);
   if(id==='fish-cumulative-strength-v1') {
     return short;
   }
@@ -162,6 +164,7 @@ export function fishSourceLabel(a: Partial<FishSnapshot> | undefined): string {
 }
 /** 捕捞过程显示捕获时实际比较的序列；「结果」只从保存的公式解析，不读当前账号定义。 */
 export function fishMetricLabel(a: Partial<FishSnapshot>): string {
+  if(isMarketAdx(a.featureId))return marketFields.find(c=>c.name===a.statistic)?.label??'原值';
   if (a.featureId==='fish-cumulative-strength-v1') return ({
     STRENGTH_RANK:'全市场名次',STRENGTH_TOTAL:'有效标的数',STRENGTH_PERCENTILE:'市场百分位',STRENGTH_CHANGE:'排名变化',
   } as Record<string,string>)[a.statistic??''] ?? '累积值';

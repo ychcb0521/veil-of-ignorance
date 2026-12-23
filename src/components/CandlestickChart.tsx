@@ -4,8 +4,9 @@ import { ACCELERATION_DISPLAY_STEP, ACCELERATION_MINUTE, ACCELERATION_WARMUP_MIN
 import { IMPULSE_5M_DISPLAY_NAME, IMPULSE_5M_ID } from '@/lib/impulse5mChart';
 import {subscribeAti6hMarketData} from '@/lib/ati6hMarketData';
 import { mbi2MinutesOf } from '@/lib/mbi2';
+import {shareMarketChartLoads} from '@/lib/fish/strengthChartLoader';
 import {useStrengthChart} from '@/hooks/useStrengthChart';
-import {STRENGTH_CHART,selectedStrengthLines,strengthLines,type StrengthChartConfig} from '@/lib/strengthChart';
+import {marketLines,STRENGTH_CHART,selectedStrengthLines,strengthLines,type StrengthChartConfig} from '@/lib/strengthChart';
 import { useCleanAccelerationMinutes, type AccelerationMarketSource } from '@/hooks/useCleanAccelerationMinutes';
 import { useFeatureDefinitions } from "@/hooks/useFeatureDefinitions";
 import { registerAccountFeatureIndicators } from "@/lib/customIndicators";
@@ -618,6 +619,7 @@ function CandlestickChartComponent({
     const independent = new Set(accountResearchIndicators(featureDefinitions).map(item=>item.id));
     independent.add(CLEAN_ACCELERATION_1116_ID);
     independent.add(STRENGTH_CHART);
+    for(const line of marketLines)independent.add(line.id);
     return indicators.filter(item=>item.enabled && !independent.has(item.type));
   }, [indicators, featureDefinitions]);
   const technicalHistory = useTechnicalHistory(displayTimestampTransform || data.length < 2 ? '' : rawSymbol ?? symbol,
@@ -631,9 +633,17 @@ function CandlestickChartComponent({
   const chartStep=mbi2ChartMinutes*60000;
   const strengthEnd=(lastSampleCandle?.time??0)+chartStep;
   const strengthClock=accelerationClock??(lastSampleCandle?.cba2Closed===false?lastSampleCandle.time:strengthEnd);
-  const strengthChart=useStrengthChart(strengthIndicator?(strengthIndicator.strength??{}):undefined,
-    displayTimestampTransform||data.length<2?'':rawSymbol??symbol,data[0]?.time??0,
-    Math.floor(Math.min(strengthClock,strengthEnd,Date.now())/60000)*60000,chartStep,accelerationSource);
+  const chartArgs=[displayTimestampTransform||data.length<2?'':rawSymbol??symbol,data[0]?.time??0,
+    Math.floor(Math.min(strengthClock,strengthEnd,Date.now())/60000)*60000,chartStep,accelerationSource] as const;
+  const strengthChart=useStrengthChart(strengthIndicator?(strengthIndicator.strength??{}):undefined,...chartArgs);
+  const marketConfig=(marketId:string)=>{
+    const saved=indicators.find(i=>i.enabled&&i.type===marketId);
+    return saved?{...saved.strength,marketId}:undefined;
+  };
+  const sharedMarket=useMemo(()=>shareMarketChartLoads(),[]);
+  const broadChart=useStrengthChart(marketConfig(marketLines[0].id),...chartArgs,sharedMarket);
+  const relativeChart=useStrengthChart(marketConfig(marketLines[1].id),...chartArgs,sharedMarket);
+  const marketCharts=[broadChart,relativeChart];
   const accelerationThrough = Math.floor(Math.min(clock,chartEnd,Date.now())/ACCELERATION_MINUTE)*ACCELERATION_MINUTE;
   const accelerationFrom = Math.max(0,(data[0]?.time??0)-ACCELERATION_WARMUP_MINUTES*ACCELERATION_MINUTE);
   const accelerationInput = useCleanAccelerationMinutes(
@@ -2158,6 +2168,15 @@ function CandlestickChartComponent({
     for (const ind of indicators) {
       if (!ind.enabled || (ind.type === CLEAN_ACCELERATION_1116_ID && !fiveMinuteAcceleration)) continue;
       if (ind.type.startsWith('FEATURE_') && !accountResearchIndicators(featureDefinitions).some(item => item.id === ind.type)) continue;
+      const marketIndex=marketLines.findIndex(l=>l.id===ind.type);
+      if(marketIndex!==-1){
+        const line=marketLines[marketIndex];
+        currentActive.add(ind.type);
+        if(!activeIndicatorPanes.current.has(ind.type))
+          activeIndicatorPanes.current.set(ind.type,chart.createIndicator({name:line.name,
+            extendData:marketCharts[marketIndex].data??null},false,{height:85}));
+        continue;
+      }
       if(ind.type===STRENGTH_CHART){
         for(const line of selectedStrengthLines(ind.strength)){
           currentActive.add(line.name);
@@ -2248,11 +2267,12 @@ function CandlestickChartComponent({
     for (const [key, paneId] of activeIndicatorPanes.current) {
       const name = COMPANION_KC_NAME[key] ?? KLINE_INDICATOR_MAP[key];
       const strengthLine=strengthLines.find(l=>l.name===key);
-      const pane = strengthLine?{type:STRENGTH_CHART,visibility:'showRaw' as const}:customIndicatorPane(name);
+      const marketLine=marketLines.find(l=>l.id===key);
+      const pane = marketLine?{type:key,visibility:'showRaw' as const}:strengthLine?{type:STRENGTH_CHART,visibility:'showRaw' as const}:customIndicatorPane(name);
       const root = paneId ? chart.getDom?.(paneId, DomPosition.Main) : null;
       if (!pane || !root) continue;
       if (pane.visibility === "showRaw" && researchItems.some(item => item.id === pane.type && item.priceOverlay)) continue;
-      const label = strengthLine?'累积强度 · '+strengthLine.title:`${accountResearchIndicators(featureDefinitions).find(item => item.id === pane.type)?.short ?? INDICATOR_CHIP_LABEL[pane.type] ?? pane.type} · ${pane.visibility === 'showRaw' ? '原值' : pane.visibility === 'showAverage' ? 'avg' : 'avg₂'}`;
+      const label = marketLine?marketLine.title:strengthLine?'累积强度 · '+strengthLine.title:`${accountResearchIndicators(featureDefinitions).find(item => item.id === pane.type)?.short ?? INDICATOR_CHIP_LABEL[pane.type] ?? pane.type} · ${pane.visibility === 'showRaw' ? '原值' : pane.visibility === 'showAverage' ? 'avg' : 'avg₂'}`;
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = '×';
@@ -2264,6 +2284,7 @@ function CandlestickChartComponent({
       button.addEventListener('mousedown', event => event.stopPropagation());
       button.addEventListener('click', event => {
         event.stopPropagation();
+        if(marketLine){setIndicators(previous=>previous.filter(i=>i.type!==key));return;}
         setIndicators(previous => migrateResearchIndicators(previous).map(ind => ind.type !== pane.type ? ind : strengthLine ? {...ind,strength:{...ind.strength,lines:{...ind.strength?.lines,[strengthLine.key]:false}}} : { ...ind, [pane.visibility]: false }));
       });
       root.appendChild(button);
@@ -2276,6 +2297,11 @@ function CandlestickChartComponent({
     for(const line of strengthLines)if(activeIndicatorPanes.current.has(line.name))
       chartRef.current?.overrideIndicator({name:line.name,extendData:strengthChart.data??null});
   },[strengthChart.data]);
+  useEffect(()=>{
+    marketLines.forEach((l,i)=>{
+      if(activeIndicatorPanes.current.has(l.id))chartRef.current?.overrideIndicator({name:l.name,extendData:marketCharts[i].data??null});
+    });
+  },[broadChart.data,relativeChart.data]);
 
   useEffect(()=>{
     if (!activeIndicatorPanes.current.has(CLEAN_ACCELERATION_1116_ID)) return;
@@ -2458,6 +2484,11 @@ function CandlestickChartComponent({
 
   return (
     <div data-chart-indicator-host className="relative flex h-full min-h-0 min-w-0 flex-col bg-card">
+      {marketCharts.map((chart,i)=>chart.notice?<button key={i} type="button" style={{bottom:52+i*24}}
+        className="absolute left-2 z-20 max-w-[85%] truncate rounded bg-card/95 px-2 py-1 text-[11px] text-muted-foreground"
+        title={chart.notice} disabled={chart.notice==='计算中…'} onClick={chart.retry}>
+        {marketLines[i].title} · {chart.notice}{chart.notice!=='计算中…'?' · 重试':''}
+      </button>:null)}
       {strengthIndicator&&strengthChart.notice&&<button type="button"
         className="absolute bottom-6 left-2 z-20 max-w-[85%] truncate rounded bg-card/95 px-2 py-1 text-[11px] text-muted-foreground"
         title={strengthChart.notice} disabled={strengthChart.notice==='计算中…'} onClick={strengthChart.retry}>

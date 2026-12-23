@@ -1,4 +1,4 @@
-import {STRENGTH_CHART,strengthLines,strengthPlot} from './strengthChart';
+import {marketLines,STRENGTH_CHART,strengthLines,strengthPlot} from './strengthChart';
 import { TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx, hasVadxComponent } from './directionalTwoAdx';
 import { PRICE_VADX, priceVadx } from './priceVadx';
 import { VOLUME_ADX, volumeAdxValues, isSmoothAdx } from './volumeAdx';
@@ -721,9 +721,13 @@ export function registerCustomIndicators() {
 
   try {
 
-  for(const line of strengthLines){
+  for(const line of [...strengthLines,...marketLines]){
     registerKcIndicator<{value?:number}>({
-      name:line.name,shortName:'累积强度 · '+line.title,calcParams:[],
+      name:line.name,shortName:'id' in line?line.title:'累积强度 · '+line.title,calcParams:[],
+      ...('id' in line?{createTooltipDataSource:({indicator,defaultStyles}:IndicatorCreateTooltipDataSourceParams)=>({
+        name:line.title,calcParamsText:' · '+(indicator.extendData?.label??'原值'),
+        icons:defaultStyles.tooltip.icons,values:undefined as never,
+      })}:{}),
       precision:line.key==='value'?4:line.key==='percentile'?2:0,
       figures:[{key:'value',title:line.unit?line.unit+': ': '值: ',type:'line',styles:()=>({color:line.color,size:2})}],
       calc:(bars,indicator)=>strengthPlot(bars,line.key,indicator.extendData),
@@ -1703,6 +1707,7 @@ export function registerCustomIndicators() {
  * Returns null if no mapping exists (will use fallback).
  */
 export const CUSTOM_INDICATOR_MAP: Record<string, string> = {
+  ...Object.fromEntries(marketLines.map(l=>[l.id,l.name])),
   [STRENGTH_CHART]:strengthLines[0].name,
   [CLEAN_ACCELERATION_1116_ID]: CLEAN_ACCELERATION_1116_INDICATOR,
   [IMPULSE_5M_ID]: IMPULSE_5M_INDICATOR,

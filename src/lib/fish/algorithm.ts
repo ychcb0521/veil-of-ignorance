@@ -1,3 +1,4 @@
+import {marketSeries,marketUnit,isMarketAdx,type MarketAdxSettings} from './marketAdx';
 import {rankingLimits,readStrength,STRENGTH_ID,strengthLabel} from './strengthDefinition';
 import {cumulativeStrength,rankChange,type StrengthMode,type StrengthRank} from './cumulativeStrength';
 import { ROLLING_RETURN_ID, returnLabel } from './rollingReturn';
@@ -134,7 +135,7 @@ function convergenceHistory(program: Program,params: Record<string,number>,minut
 }
 export interface StrengthEvidence extends StrengthRank {key:string;value:number}
 export interface FishProgram {
-  strength?:{source:FishProgram;hours:number;mode:StrengthMode;lag:number;ranked:boolean;tail:Program;key:string};
+  strength?:{market?:MarketAdxSettings;avgHours?:number;source:FishProgram;hours:number;mode:StrengthMode;lag:number;ranked:boolean;tail:Program;key:string};
   /** Native 5m state reader. The compiled price transport cannot be used as an indicator. */
   background?: {config: import('./backgroundRegistry').BackgroundConfig; metric: string};
   /** Request verified quote precision and native market amounts for a direct price reader. */
@@ -168,8 +169,8 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   if(!Number.isFinite(settings.threshold))throw new Error('请填写有限数字阈值');
   if(!['>','<'].includes(settings.direction))throw new Error('方向只能选择 > 或 <');
   if(!(Number.isFinite(def.scale)&&def.scale>0))throw new Error('特征值显示倍率必须是有限正数');
-  const statistic=settings.statistic??'结果',scale=statistic==='结果'?def.scale:1;
-  const unit = def.id===STRENGTH_ID ? (statistic==='STRENGTH_PERCENTILE'?'%':statistic==='STRENGTH_TOTAL'?'个':
+  const statistic=isMarketAdx(def.id)&&(!settings.statistic||settings.statistic==='结果')?'MKT_ADX':settings.statistic??'结果',scale=statistic==='结果'?def.scale:1;
+  const unit = isMarketAdx(def.id)?marketUnit(statistic):def.id===STRENGTH_ID ? (statistic==='STRENGTH_PERCENTILE'?'%':statistic==='STRENGTH_TOTAL'?'个':
     statistic==='STRENGTH_RANK'||statistic==='STRENGTH_CHANGE'?'名':'指标值·小时') : statistic === '结果' || def.id === ATR_PRICE_PCT_DEF.id ? def.unit
     : guardPlusFieldUnit(statistic) ?? (dbl5ProfileForFeature(def.chartTemplate) ? dbl5FieldUnit(statistic) ?? '原值' : '原值');
   if(!fishStatistics(def).some(v=>v.name===statistic))throw new Error('所选统计量已不存在或不是序列，请重新选择');
@@ -253,15 +254,17 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   let strength:FishProgram['strength'];
   if(configStrength){
     const {source:definition,metric,hours,mode,compareHours}=configStrength;
-    frozen.short=frozen.name=(configStrength.ranking?'累积强度排名 · ':'累积强度 · ')+strengthLabel(configStrength,statistic);
+    frozen.short=frozen.name=(configStrength.market?(configStrength.market.relative?'相对大盘强度 · ':'大盘带方向的两因素 ADX · '):configStrength.ranking?'累积强度排名 · ':'累积强度 · ')+strengthLabel(configStrength,statistic);
     const source=compileFishProgram(definition,{statistic:metric,direction:'>',threshold:0,constraints:[]},'evidence');
-    const ranked=[...needed].some(n=>n.startsWith('STRENGTH_'));
+    const ranked=!!configStrength.market||[...needed].some(n=>n.startsWith('STRENGTH_'));
     const lag=needed.has('STRENGTH_CHANGE')?Math.ceil(Math.round(compareHours*3600000)/step):0;
     const key=shortFishHash(definitionKey(frozen));
-    strength={source,mode,hours,lag,ranked,tail,key};
+    strength={source,mode,hours,lag,ranked,tail,key,...(configStrength.market?{market:configStrength.market,avgHours:compareHours}:{})};
     compiled.usesBtc ||= source.compiled.usesBtc;
     compiled.usesAmounts ||= source.compiled.usesAmounts;
-    warm=span+source.warm+Math.ceil(Math.round(hours*3600000)/step)-1+lag+
+    const windowHours=configStrength.market?Math.max(needed.has('MKT_NET')?hours:0,
+      needed.has('avg_MKT_ADX')||needed.has('avg_MKT_ADX_2')?compareHours:0):hours;
+    warm=span+source.warm+Math.max(1,Math.ceil(Math.round(windowHours*3600000)/step))-1+lag+
       Math.max(programHistoryBars(program,params,step/60000),convergenceHistory(program,params,step/60000));
   }
   const origin=settings.originCrossing;
@@ -286,10 +289,18 @@ export function strengthValues(bars:readonly ResearchBar[],strength:NonNullable<
     }
     start=end;
   }
+  if(strength.market)return input;
   return cumulativeStrength(input,source.step,hours,mode,bars.map(b=>b.openTime+source.step));
 }
 function strengthResult(bars:readonly ResearchBar[],plan:FishProgram,inputs?:Parameters<typeof evaluateOnBars>[4]){
   const spec=plan.strength!;
+  if(spec.market){
+    const named=marketSeries(bars,spec.key,spec.market.relative,plan.step,spec.avgHours!,spec.hours);
+    const evaluated=evaluateProgramVars(spec.tail,{...(inputs??roundBarInputs())(bars),...featureParams(plan.def),
+      ...named},{barMinutes:plan.step/60000});
+    for(const [name,series] of Object.entries(named))evaluated.vars.set(name,series);
+    return evaluated;
+  }
   const values=strengthValues(bars,spec);
   const series=()=>new Float64Array(bars.length).fill(NaN);
   const STRENGTH=series(),STRENGTH_RANK=series(),STRENGTH_TOTAL=series(),STRENGTH_PERCENTILE=series(),STRENGTH_CHANGE=series();
@@ -417,7 +428,7 @@ export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:
   const dblEvidence=r.DBL5_details?.find(row=>row.at===bars[end].openTime+plan.step);
   const sbsEvidence=r.SBS5M_details?.find(row=>row.at===bars[end].openTime+plan.step);
   const fish:FishSnapshot={...(settings.originCrossing?{originCrossing:{...settings.originCrossing},originTrace}:{}),...(settings.crossing?{crossing:{...settings.crossing}}:{}),...(dblEvidence?{DBL5_evidence:dblEvidence}:{}),...(sbsEvidence?{SBS5M_evidence:sbsEvidence}:{}),...(prsEvidence?{PRS6H_evidence:prsEvidence}:{}),statistic:settings.statistic??'结果',featureId:def.id,featureName:def.name,featureShort:def.short,definitionKey:definitionKey(def),interval:intervalOf(def),direction:settings.direction,threshold:settings.threshold,thresholdRaw:settings.threshold/plan.scale,...(settings.range?{range:{...settings.range}}:{}),scale:plan.scale,unit:plan.unit,constraints:plan.texts,constraintKey:plan.constraintKey,algorithmKey:plan.algorithmKey,average:r.average[end],value:r.value[end],cbi2:r.value[end],startAverage:r.average[k],previousAverage:r.average[k-1],cutoffMs,startIndex:k,cutoffIndex:end,startConstraints:r.constraints.map(c=>c[k]?1:0),cutoffConstraints:r.constraints.map(c=>c[end]?1:0)};
-  if (plan.strength?.ranked) {
+  if (plan.strength?.ranked && !plan.strength.market) {
     const {key,lag}=plan.strength;
     const evidenceAt=(i:number)=>(bars[i] as (ResearchBar & {strengthRank?:StrengthEvidence})|undefined)?.strengthRank;
     fish.strengthEvidence=(k===end?[end]:[k,end]).flatMap(i=>{

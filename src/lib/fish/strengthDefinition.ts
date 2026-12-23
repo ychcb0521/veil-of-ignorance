@@ -1,4 +1,5 @@
-import { DIRECTIONAL_TWO_ADX_DEF, intervalOf, type DeepDigFeatureDef } from '../deepDig/features';
+import {MARKET_ADX_ID,RELATIVE_ADX_ID,isMarketAdx,marketChoices,type MarketAdxSettings} from './marketAdx';
+import { DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF, intervalOf, type DeepDigFeatureDef } from '../deepDig/features';
 import type { StrengthMode } from './cumulativeStrength';
 
 export const STRENGTH_ID = 'fish-cumulative-strength-v1';
@@ -26,6 +27,7 @@ export function rankingLimits(rules:RankRules){
   });
 }
 export interface StrengthSettings {
+  market?:MarketAdxSettings;
   ranking?:RankRules;
   source: DeepDigFeatureDef;
   metric: string;
@@ -45,8 +47,13 @@ function encode(settings: StrengthSettings) {
   return btoa(raw).replace(/\+/g,'_a').replace(/\//g,'_b').replace(/=/g,'_c');
 }
 function check(s: StrengthSettings) {
+  if(s?.market){
+    if(s.ranking||s.mode!=='net'||typeof s.market.relative!=='boolean'||!['equal','quote'].includes(s.market.weight)||
+      ![DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF].some(d=>d.id===s.source?.id&&s.metric===d.chartCore))
+      throw Error('大盘指标须使用带方向的两因素 ADX 或自制版原值');
+  }
   if(s?.ranking) rankingLimits(s.ranking);
-  if (!s?.source?.id || !s.source.formula || s.source.id === STRENGTH_ID || !s.metric?.trim() ||
+  if (!s?.source?.id || !s.source.formula || isStrength(s.source.id) || !s.metric?.trim() ||
       !['net','positive','absolute'].includes(s.mode)) throw Error('累积强度的源指标、读数或累积方式无效');
   for (const hours of [s.hours,s.compareHours]) {
     const span = Math.round(hours*3_600_000);
@@ -58,6 +65,8 @@ const metadata = {
   definition:'按已收盘 K 线覆盖的小时数累积。同值同名次，百分位包含并列。排名变化为过去名次减当前名次，正数表示上升。',
 };
 export function strengthLabel(s:StrengthSettings,metric:string) {
+  if(s.market)return [s.source.short,intervalOf(s.source),s.market.weight==='quote'?'当根成交额加权':'等权',
+    ...(metric==='MKT_NET'?[s.hours+' 小时净累积']:metric.startsWith('avg_')?[s.compareHours+' 小时均值']:[])].join(' · ');
   const mode={net:'净累积',positive:'正向累积',absolute:'绝对值累积'}[s.mode];
   const type=s.metric.startsWith('avg_') ? (s.metric.endsWith('_2')?'AVG2':'AVG') :
     s.metric==='结果'||s.metric===s.source.chartCore?'原值':s.metric;
@@ -66,22 +75,43 @@ export function strengthLabel(s:StrengthSettings,metric:string) {
     ...(metric==='STRENGTH_CHANGE'||s.ranking?.change.enabled?['对比 '+s.compareHours+' 小时前']:[])].join(' · ');
 }
 const series = outputs.map(name=>name+' = C / 0').join('\n');
+export const isStrength=(id?:string)=>id===STRENGTH_ID||isMarketAdx(id);
+const marketMeta=(relative:boolean)=>{
+  const name=relative?'相对大盘强度':'大盘带方向的两因素 ADX';
+  return {...metadata,id:relative?RELATIVE_ADX_ID:MARKET_ADX_ID,name,short:name,
+    definition:relative?'个币带方向的两因素 ADX 减去同期大盘值':'同交易所同类标的按已收盘读数等权或当根成交额加权，保留正负号'};
+};
+function marketPreset(relative:boolean):DeepDigFeatureDef{
+  let formula:string|undefined;
+  return {...marketMeta(relative),interval:'5m',get formula(){
+    return formula??=makeStrengthDefinition({source:DIRECTIONAL_TWO_ADX_DEF,metric:'DIRECTIONAL_TWO_ADX',
+      mode:'net',hours:24,compareHours:24,market:{relative,weight:'equal'}}).formula;
+  }};
+}
+export const marketDefinitions=[marketPreset(false),marketPreset(true)];
+const marketSeriesText=(id:string)=>marketChoices(id).map(c=>c.name+' = C / 0').join('\n');
 export function makeStrengthDefinition(s: StrengthSettings): DeepDigFeatureDef {
   check(s);
+  if(s.market){
+    const meta=marketMeta(s.market.relative);
+    return {...meta,interval:intervalOf(s.source),formula:'MarketADXv1_'+encode(s)+' = 0\n'+marketSeriesText(meta.id)};
+  }
   return {
     ...metadata,interval:intervalOf(s.source),
     formula:(s.ranking?'CSrank1_':'CSv1_')+encode(s)+' = 0\n'+series,
   };
 }
 export function readStrength(def: DeepDigFeatureDef): StrengthSettings | undefined {
-  if (def.id !== STRENGTH_ID) return;
+  if (!isStrength(def.id)) return;
   try {
     const [head,...rest]=def.formula.split('\n');
-    const code=/^(?:CSv1|CSrank1)_(\w+) = 0$/.exec(head)?.[1];
-    if (!code || rest.join('\n') !== series) throw Error();
+    const code=/^(?:CSv1|CSrank1|MarketADXv1)_(\w+) = 0$/.exec(head)?.[1];
+    if (!code || rest.join('\n') !== (isMarketAdx(def.id)?marketSeriesText(def.id):series)) throw Error();
     const raw=atob(code.replace(/_a/g,'+').replace(/_b/g,'/').replace(/_c/g,'='));
     const s=JSON.parse(new TextDecoder().decode(Uint8Array.from(raw,c=>c.charCodeAt(0)))) as StrengthSettings;
     check(s);
+    if(!!s.market!==isMarketAdx(def.id)||head.startsWith('MarketADXv1_')!==!!s.market||
+      (s.market && marketMeta(s.market.relative).id!==def.id))throw Error();
     if(head.startsWith("CSrank1_")!==!!s.ranking)throw Error();
     if (intervalOf(def)!==intervalOf(s.source)) throw Error();
     return s;

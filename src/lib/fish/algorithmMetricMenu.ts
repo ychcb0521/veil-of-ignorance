@@ -1,3 +1,4 @@
+import {isMarketAdx,marketChoices} from './marketAdx';
 import {STRENGTH_ID} from './strengthDefinition';
 export const strengthChoices = [
   {name:'STRENGTH',label:'累积值'}, {name:'STRENGTH_RANK',label:'全市场名次'},
@@ -10,6 +11,7 @@ import { compileFeatureFormula } from '@/lib/deepDig/features';
 import { researchIndicatorForFeature, researchSeriesNames } from '@/lib/researchIndicators';
 
 export function algorithmMetricMenu(def: DeepDigFeatureDef, available: readonly {name:string;label:string}[]) {
+  if(isMarketAdx(def.id))return marketChoices(def.id).filter(c=>available.some(a=>a.name===c.name));
   if(def.id===STRENGTH_ID)return strengthChoices.filter(c=>available.some(a=>a.name===c.name));
   if(def.sixSourceId)return [{name:'结果',label:'六段等权'}];
   try {

@@ -1,13 +1,13 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {selectedStrengthLines,type StrengthChartConfig,type StrengthChartData} from '@/lib/strengthChart';
-import {loadStrengthChart,strengthChartPlan} from '@/lib/fish/strengthChartLoader';
+import {loadStrengthChart,strengthChartPlan,type shareMarketChartLoads} from '@/lib/fish/strengthChartLoader';
 import type {AccelerationMarketSource} from './useCleanAccelerationMinutes';
 import type {FishScanner} from '@/lib/fishScanner';
 
 type Result={key:string;identity:string;data?:StrengthChartData;notice:string};
 export function useStrengthChart(config:StrengthChartConfig|undefined,symbol:string,from:number,through:number,
-    chartStep:number,source?:AccelerationMarketSource){
+    chartStep:number,source?:AccelerationMarketSource,share?:ReturnType<typeof shareMarketChartLoads>){
   const [result,setResult]=useState<Result>();
   const [attempt,retry]=useState(0);
   const scanner=useRef<FishScanner>();
@@ -32,7 +32,8 @@ export function useStrengthChart(config:StrengthChartConfig|undefined,symbol:str
         scanner.current??=new FishScanner();
         const row={id:'strength-chart',timeLabel:'',fallbackZone:'',...source,symbol:source?.symbol||symbol,timeMs:cut};
         const raw=selectedStrengthLines(config).some(l=>l.key==='value');
-        const output=await loadStrengthChart(scanner.current.strengthChartLoader(),row,first,chartStep,plan,raw,signal);
+        const load=scanner.current.strengthChartLoader();
+        const output=await loadStrengthChart(share?share(load,getUserPrefix()):load,row,first,chartStep,plan,raw,signal);
         if(!signal.aborted)setResult({key,identity,...output});
       }catch(error){
         if(!signal.aborted)setResult({key,identity,notice:error instanceof Error?error.message:'加载失败'});

@@ -1,4 +1,4 @@
-import { makeStrengthDefinition, strengthLabel, readStrength, STRENGTH_ID, type StrengthSettings } from './strengthDefinition';
+import { makeStrengthDefinition, strengthLabel, readStrength, isStrength, type StrengthSettings } from './strengthDefinition';
 import { backgroundDefinitionKey, readBackgroundConfig, type BackgroundConfig } from './backgroundRegistry';
 import { usesHourlyCda } from '@/lib/cdaPeriods';
 import { VOLUME_ADX, isSmoothAdx } from '../volumeAdx';
@@ -139,7 +139,7 @@ export function withMetricSnapshotTime<T extends Pick<QualityBuyFilter, 'label' 
 export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMetricTime = {}): QualityBuyFilter {
   const snapshot = base.snapshot;
   const originalTime = additionMetricTime(snapshot);
-  if (snapshot.featureId === STRENGTH_ID) {
+  if (isStrength(snapshot.featureId)) {
     const draft = time.strength;
     if (!draft && !originalTime.strength) return base;
     const def = additionMetricBaseDefinition(snapshot);
@@ -147,9 +147,11 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
     const config = draft ? {
       source:withFishDefinitionTime(draft.source,draft.metric,draft.sourceTime),
       metric:draft.metric,hours:Number(draft.hours),compareHours:draft.ranking&&!draft.ranking.change.enabled?6:Number(draft.compareHours),mode:draft.mode,
+      ...(draft.market?{market:draft.market}:{}),
       ...(draft.ranking?{ranking:draft.ranking}:{}),
     } : initial;
     const next = makeStrengthDefinition(config);
+    if(next.id!==snapshot.featureId)throw Error('大盘指标与已选算法不一致');
     const originalKey = timedDefinitionFields(snapshot).find(v=>v.startsWith(BASE_FIELD))?.slice(BASE_FIELD.length) ?? snapshot.definitionKey!;
     const label = timedDefinitionFields(snapshot).find(v=>v.startsWith(BASE_LABEL_FIELD))?.slice(BASE_LABEL_FIELD.length) ?? base.label;
     const suffix = ' · '+strengthLabel(initial,base.metric);
