@@ -628,6 +628,9 @@ export class FishScanner {
       return adapter.candles(market,cut,signal,query);
     }));
   }
+  strengthChartLoader(){
+    return createFishReconstructionLoader(this.adapters,signal=>this.serverTime(signal));
+  }
   reconstruct(options:FishReconstructionOptions) {
     return this.exclusive(()=>collectFishReconstruction(options,createFishReconstructionLoader(this.adapters,async signal=>{
       const now=await this.serverTime(signal);

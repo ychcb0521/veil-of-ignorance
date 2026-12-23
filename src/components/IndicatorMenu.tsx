@@ -8,6 +8,9 @@ import { accountResearchIndicators, IMPULSE_1115_CLASSIFICATION_CHART, GUARD_111
 import { DBL5_GUARD_VERSION, DBL5_RETEST_GUARD_VERSION, type Dbl5GuardVersion } from '@/lib/dbl5m';
 import { boxAlgorithmVersion } from '@/lib/fish/boxAlgorithmVersions';
 import { CTBA_DEFAULTS, CTBA_DESCRIPTION } from '@/lib/ctba';
+import {STRENGTH_CHART,strengthLines,selectedStrengthLines,type StrengthChartConfig} from '@/lib/strengthChart';
+import {strengthDefinition} from '@/lib/fish/strengthDefinition';
+import {FishMetricTimeFields} from './FishMetricTimeFields';
 import { CUSTOM_INDICATOR_GROUPS } from '@/lib/customIndicatorGroups';
 import { CBA2_DEFINITION, CBA2_STEPS } from '@/lib/cba2';
 /**
@@ -82,6 +85,9 @@ function shortCustomNames(items: IndicatorCatalogItem[]): IndicatorCatalogItem[]
 }
 
 export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
+  {id:STRENGTH_CHART,nameZh:'累积强度',nameEn:'累积强度排名 · 百分位 · 绝对排名 · 排名变化',category:'custom',
+    color:'#0d9488',isOverlay:false,fixedPeriod:true,rawOnly:true,defaultPeriod:24,
+    description:'选择累积指标和时间，每个读数独立显示副图。绝对排名越小越靠前，排名变化为正表示上升。'},
   { id: CLEAN_ACCELERATION_1116_ID, nameZh: CLEAN_ACCELERATION_1116_NAME, nameEn: 'Clean Acceleration 1116',
     isOverlay: true, defaultPeriod: 5, color: CLEAN_ACCELERATION_1116_COLOR, category: 'custom', fixedPeriod: true, rawOnly: true,
     description: CLEAN_ACCELERATION_1116_DESCRIPTION },
@@ -461,6 +467,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
     onIndicatorsChange([...kept, { type: item.id, ...(hasVadxComponent(item.id)?{smoothBars:3}:{}), ...(item.id==='TWO_ADX_RETURN'?{volumeWeight:0.1}:{}), ...(['ADX_SIGNED_RETURN','ADX_SIGNED_RETURN_ATR','TWO_ADX_RETURN'].includes(item.id) ? {returnWeight: replaced?.returnWeight ?? 10} : {}), period: replaced?.period ?? defaultPeriod, ...(['MBI2','MBI2_BEAR'].includes(item.id)?{mbi2AutoHours:mbi2Auto}:{}), ...(avgHours == null ? {} : { avgHours }), ...(zscore ? { zscore } : {}), ...(guardVersion ? {guardVersion} : {}), color: item.color, enabled: true }]);
   };
 
+  const updateStrength=(strength:StrengthChartConfig)=>onIndicatorsChange(indicators.map(i=>i.type===STRENGTH_CHART?{...i,strength}:i));
   const updateGuardVersion = (item: IndicatorCatalogItem, guardVersion?: Dbl5GuardVersion) => {
     if (!indicators.some(i => i.type === item.id)) {
       toggleIndicator(item,guardVersion);
@@ -605,7 +612,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
               主图叠加 · Overlays ({overlays.length})
             </div>
             {overlays.map(item => (
-              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateSmoothBars={updateSmoothBars} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />
+              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateSmoothBars={updateSmoothBars} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} onStrength={updateStrength} />
             ))}
           </>
         )}
@@ -616,7 +623,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
               <div className="text-[11px] font-semibold text-foreground">{group.title} <span className="text-muted-foreground">({group.items.length})</span></div>
               <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground" title={'detail' in group ? group.detail : group.note}>{group.note}</p>
             </div>
-            {group.items.map(item => <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateSmoothBars={updateSmoothBars} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />)}
+            {group.items.map(item => <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateSmoothBars={updateSmoothBars} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} onStrength={updateStrength} />)}
           </section>
         ))}
         {!customGroups && INDICATOR_CATALOG?.length > 0 && oscillators.length > 0 && (
@@ -625,7 +632,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
               副图指标 · Sub-pane ({oscillators.length})
             </div>
             {oscillators.map(item => (
-              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateSmoothBars={updateSmoothBars} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} />
+              <IndicatorRow key={item.id} item={item} indicators={indicators} onToggle={toggleIndicator} onUpdatePeriod={updatePeriod} onUpdateAvgHours={updateAvgHours} onUpdateSmoothBars={updateSmoothBars} onUpdateReturnWeight={updateReturnWeight} onToggleZ={toggleZ} onTogglePane={togglePane} onUpdateGuardVersion={updateGuardVersion} onStrength={updateStrength} />
             ))}
           </>
         )}
@@ -663,8 +670,9 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
   onUpdateAvgHours: (id: string, avgHours: number) => void;
   onToggleZ: (id: string) => void;
   onTogglePane: (id: string, visibility: CustomPaneVisibility) => void;
+  onStrength:(config:StrengthChartConfig)=>void;
   onUpdateGuardVersion: (item: IndicatorCatalogItem, version?: Dbl5GuardVersion) => void;
-}>(function IndicatorRow({ item, indicators, onToggle, onUpdatePeriod, onUpdateAvgHours, onUpdateSmoothBars, onUpdateReturnWeight, onToggleZ, onTogglePane, onUpdateGuardVersion }, ref) {
+}>(function IndicatorRow({ item, onStrength, indicators, onToggle, onUpdatePeriod, onUpdateAvgHours, onUpdateSmoothBars, onUpdateReturnWeight, onToggleZ, onTogglePane, onUpdateGuardVersion }, ref) {
   const active = indicators.find(i => i.type === item.id);
   const supported = isSupported(item.id);
   const custom = item.category === 'custom';
@@ -722,7 +730,7 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
         </select>}
         {active ? (
           <>
-            {item.fixedPeriod?<span className="text-[10px] text-muted-foreground"
+            {item.id===STRENGTH_CHART?null:item.fixedPeriod?<span className="text-[10px] text-muted-foreground"
               title={item.id===IMPULSE_5M_ID?IMPULSE_5M_VERSION:plainFiveMinute?item.description:'在 Deep Dig 的定义参数中设置'}>
               {item.id.startsWith('FEATURE_six24-v1--')?'24h · 六段':plainFiveMinute?'5m':`${item.fixedInterval??'5m'} · 定义参数`}
             </span>:<ParamInput
@@ -803,6 +811,23 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
           <Plus className="w-3.5 h-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
         )}
       </div>
+      {active && item.id===STRENGTH_CHART && <div className="basis-full min-w-0 cursor-default py-1 space-y-2"
+        onClick={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()}>
+        <div className="flex flex-wrap gap-2 text-xs">
+          {strengthLines.map(line=>{
+            const checked=selectedStrengthLines(active.strength).includes(line);
+            return <label key={line.key} className="inline-flex items-center gap-1">
+              <input type="checkbox" aria-label={'累积强度 '+line.title} checked={checked} style={{accentColor:line.color}}
+                onChange={()=>onStrength({...active.strength,lines:{...active.strength?.lines,[line.key]:!checked}})}/>
+              {line.title}
+            </label>;
+          })}
+        </div>
+        {!selectedStrengthLines(active.strength).length&&<p className="text-xs text-muted-foreground">请选择要显示的副图</p>}
+        <FishMetricTimeFields label="累积强度" definition={strengthDefinition}
+          metric={active.strength?.lines?.change?'STRENGTH_CHANGE':selectedStrengthLines(active.strength).some(l=>l.key!=='value')?'STRENGTH_PERCENTILE':'STRENGTH'}
+          time={active.strength?.time} onChange={time=>onStrength({...active.strength,time})}/>
+      </div>}
       {custom && descriptionOpen && (
         <div
           className="basis-full pl-[18px] pr-1 pt-1 text-[10px] leading-4 text-muted-foreground cursor-text"

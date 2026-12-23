@@ -23,6 +23,31 @@ const ids = ['DSP_VA', 'BSS', 'CBA', 'DSP_Z', 'CBI2', 'MBI', 'CTBA', 'ADX_SIX', 
 const name = (id: string) => INDICATOR_CATALOG.find(item => item.id === id)?.nameZh??accountResearchIndicators().find(item=>item.id===id)!.short;
 
 describe('自制区的十个特征值', () => {
+  it('累积强度默认百分位，四个副图开关和源指标可独立编辑',()=>{
+    let saved:IndicatorConfig[]=[];
+    function Menu(){
+      const [items,set]=useState<IndicatorConfig[]>([]);
+      return <IndicatorMenu open indicators={items} onClose={()=>{}} onIndicatorsChange={next=>{saved=next;set(next);}}/>;
+    }
+    render(<Menu/>);
+    fireEvent.click(screen.getByText('累积强度'));
+    const field=(n:string)=>screen.getByLabelText('累积强度 '+n);
+    expect(field('排名百分位')).toBeChecked();
+    for(const name of ['累积值','绝对排名','排名变化']){
+      expect(field(name)).not.toBeChecked();fireEvent.click(field(name));
+    }
+    fireEvent.change(field('排名对比（小时前）'),{target:{value:'3'}});
+    fireEvent.change(field('累积时长（小时）'),{target:{value:'12'}});
+    fireEvent.change(field('源指标 平滑根数'),{target:{value:'7'}});
+    fireEvent.click(field('排名百分位'));
+    expect(saved[0].strength).toMatchObject({lines:{percentile:false,value:true,rank:true,change:true},
+      time:{strength:{compareHours:'3',hours:'12'}}});
+    for(const name of ['CS_VALUE','CS_RANK','CS_PERCENTILE','CS_CHANGE']){
+      const result=registered.get(name).calc([{timestamp:0},{timestamp:5}],{extendData:{through:10,step:5,chartStep:5,
+        points:{5:{value:-2,percentile:97,rank:3,change:5}}}});
+      expect(result).toEqual([{value:({CS_VALUE:-2,CS_PERCENTILE:97,CS_RANK:3,CS_CHANGE:5} as Record<string,number>)[name]},{}]);
+    }
+  });
   it('keeps the three BSS averaging windows independent of each other and the raw periods', () => {
     const changed = vi.fn();
     const ids = ['BSS_MZ', 'BSS_VD', 'BSS_A'];
@@ -437,7 +462,7 @@ describe('自制区的十个特征值', () => {
     expect(within(group).getByText('5m · 定义参数')).toBeInTheDocument();expect(registered.has('SBS5M_CUSTOM')).toBe(true);
   });
   it('按 Deep dig 图示的顺序集中列出十项，均可添加；成交量分类不再混入这些特征值', () => {
-    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual([CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'ADX_SIGNED_RETURN_ATR', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','DIRECTIONAL_ADX_ATR_VD_A_SMOOTH','DIRECTIONAL_ADX_ATR_VD_SMOOTH','PRICE_VADX','DIRECTIONAL_TWO_ADX','TWO_ADX_RETURN', ...ids]);
+    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual(['CUMULATIVE_STRENGTH',CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'ADX_SIGNED_RETURN_ATR', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','DIRECTIONAL_ADX_ATR_VD_A_SMOOTH','DIRECTIONAL_ADX_ATR_VD_SMOOTH','PRICE_VADX','DIRECTIONAL_TWO_ADX','TWO_ADX_RETURN', ...ids]);
     const changed = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={() => {}} onIndicatorsChange={changed} />);
     expect(screen.getByRole('button', { name: '自制区' })).toHaveAttribute('aria-pressed', 'true');

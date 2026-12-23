@@ -1,3 +1,4 @@
+import {STRENGTH_CHART,strengthLines,strengthPlot} from './strengthChart';
 import { TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx, hasVadxComponent } from './directionalTwoAdx';
 import { PRICE_VADX, priceVadx } from './priceVadx';
 import { VOLUME_ADX, volumeAdxValues, isSmoothAdx } from './volumeAdx';
@@ -719,6 +720,25 @@ export function registerCustomIndicators() {
   if (registered) return;
 
   try {
+
+  for(const line of strengthLines){
+    registerKcIndicator<{value?:number}>({
+      name:line.name,shortName:'累积强度 · '+line.title,calcParams:[],
+      precision:line.key==='value'?4:line.key==='percentile'?2:0,
+      figures:[{key:'value',title:line.unit?line.unit+': ': '值: ',type:'line',styles:()=>({color:line.color,size:2})}],
+      calc:(bars,indicator)=>strengthPlot(bars,line.key,indicator.extendData),
+      draw:({ctx,indicator,visibleRange,xAxis,yAxis})=>{
+        const points=indicator.result;
+        ctx.save();ctx.fillStyle=line.color;
+        for(let i=Math.max(0,visibleRange.from);i<Math.min(visibleRange.to,points.length);i++){
+          const value=points[i]?.value;
+          if(value==null||points[i-1]?.value!=null||points[i+1]?.value!=null)continue;
+          ctx.beginPath();ctx.arc(xAxis.convertToPixel(i),yAxis.convertToPixel(value),2.5,0,Math.PI*2);ctx.fill();
+        }
+        ctx.restore();return false;
+      },
+    });
+  }
 
   // ─── HV 历史波动率（对数收益的滚动方差 → 年化 σ%） ───
   registerIndicator({
@@ -1683,6 +1703,7 @@ export function registerCustomIndicators() {
  * Returns null if no mapping exists (will use fallback).
  */
 export const CUSTOM_INDICATOR_MAP: Record<string, string> = {
+  [STRENGTH_CHART]:strengthLines[0].name,
   [CLEAN_ACCELERATION_1116_ID]: CLEAN_ACCELERATION_1116_INDICATOR,
   [IMPULSE_5M_ID]: IMPULSE_5M_INDICATOR,
   [IMPULSE_1115_CHART_ID]: researchKcName(IMPULSE_1115_CHART_ID),

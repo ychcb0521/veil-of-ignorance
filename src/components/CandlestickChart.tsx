@@ -4,6 +4,8 @@ import { ACCELERATION_DISPLAY_STEP, ACCELERATION_MINUTE, ACCELERATION_WARMUP_MIN
 import { IMPULSE_5M_DISPLAY_NAME, IMPULSE_5M_ID } from '@/lib/impulse5mChart';
 import {subscribeAti6hMarketData} from '@/lib/ati6hMarketData';
 import { mbi2MinutesOf } from '@/lib/mbi2';
+import {useStrengthChart} from '@/hooks/useStrengthChart';
+import {STRENGTH_CHART,selectedStrengthLines,strengthLines,type StrengthChartConfig} from '@/lib/strengthChart';
 import { useCleanAccelerationMinutes, type AccelerationMarketSource } from '@/hooks/useCleanAccelerationMinutes';
 import { useFeatureDefinitions } from "@/hooks/useFeatureDefinitions";
 import { registerAccountFeatureIndicators } from "@/lib/customIndicators";
@@ -169,6 +171,7 @@ const OVERLAY_MAP: Record<string, string> = {
 };
 
 export interface IndicatorConfig {
+  strength?:StrengthChartConfig;
   mbi2AutoHours?:boolean;
   type: string;
   period: number;
@@ -614,6 +617,7 @@ function CandlestickChartComponent({
   const technicalIndicators = useMemo(() => {
     const independent = new Set(accountResearchIndicators(featureDefinitions).map(item=>item.id));
     independent.add(CLEAN_ACCELERATION_1116_ID);
+    independent.add(STRENGTH_CHART);
     return indicators.filter(item=>item.enabled && !independent.has(item.type));
   }, [indicators, featureDefinitions]);
   const technicalHistory = useTechnicalHistory(displayTimestampTransform || data.length < 2 ? '' : rawSymbol ?? symbol,
@@ -623,6 +627,13 @@ function CandlestickChartComponent({
   const lastSampleCandle = data.at(-1);
   const chartEnd = (lastSampleCandle?.time??0) + ACCELERATION_DISPLAY_STEP;
   const clock = accelerationClock ?? (lastSampleCandle?.cba2Closed===false ? lastSampleCandle.time : chartEnd);
+  const strengthIndicator=indicators.find(i=>i.enabled&&i.type===STRENGTH_CHART);
+  const chartStep=mbi2ChartMinutes*60000;
+  const strengthEnd=(lastSampleCandle?.time??0)+chartStep;
+  const strengthClock=accelerationClock??(lastSampleCandle?.cba2Closed===false?lastSampleCandle.time:strengthEnd);
+  const strengthChart=useStrengthChart(strengthIndicator?(strengthIndicator.strength??{}):undefined,
+    displayTimestampTransform||data.length<2?'':rawSymbol??symbol,data[0]?.time??0,
+    Math.floor(Math.min(strengthClock,strengthEnd,Date.now())/60000)*60000,chartStep,accelerationSource);
   const accelerationThrough = Math.floor(Math.min(clock,chartEnd,Date.now())/ACCELERATION_MINUTE)*ACCELERATION_MINUTE;
   const accelerationFrom = Math.max(0,(data[0]?.time??0)-ACCELERATION_WARMUP_MINUTES*ACCELERATION_MINUTE);
   const accelerationInput = useCleanAccelerationMinutes(
@@ -2147,6 +2158,16 @@ function CandlestickChartComponent({
     for (const ind of indicators) {
       if (!ind.enabled || (ind.type === CLEAN_ACCELERATION_1116_ID && !fiveMinuteAcceleration)) continue;
       if (ind.type.startsWith('FEATURE_') && !accountResearchIndicators(featureDefinitions).some(item => item.id === ind.type)) continue;
+      if(ind.type===STRENGTH_CHART){
+        for(const line of selectedStrengthLines(ind.strength)){
+          currentActive.add(line.name);
+          if(!activeIndicatorPanes.current.has(line.name)){
+            const pane=chart.createIndicator({name:line.name,extendData:strengthChart.data??null},false,{height:85});
+            activeIndicatorPanes.current.set(line.name,pane);
+          }
+        }
+        continue;
+      }
       const rawVisible = !classifiedImpulseReplacesReference(ind.type,indicators,researchItems)&&(!customIndicatorPane(KLINE_INDICATOR_MAP[ind.type]) || ind.showRaw !== false);
       if (rawVisible && !COMPANION_ONLY.has(ind.type)) currentActive.add(ind.type);
 
@@ -2205,7 +2226,7 @@ function CandlestickChartComponent({
       if (!currentActive.has(type)) {
         try {
           const isOverlay = OVERLAY_INDICATOR_IDS.has(type)||accountResearchIndicators(featureDefinitions).some(item=>item.id===type&&item.priceOverlay);
-          let kcName = COMPANION_KC_NAME[type] ?? KLINE_INDICATOR_MAP[type];
+          let kcName = strengthLines.find(l=>l.name===type)?.name ?? COMPANION_KC_NAME[type] ?? KLINE_INDICATOR_MAP[type];
           if (!kcName) kcName = isOverlay ? "FALLBACK_OVERLAY" : "FALLBACK_OSCILLATOR";
           if (paneId) {
             chart.removeIndicator(paneId, kcName);
@@ -2226,11 +2247,12 @@ function CandlestickChartComponent({
     const closeButtons: HTMLButtonElement[] = [];
     for (const [key, paneId] of activeIndicatorPanes.current) {
       const name = COMPANION_KC_NAME[key] ?? KLINE_INDICATOR_MAP[key];
-      const pane = customIndicatorPane(name);
+      const strengthLine=strengthLines.find(l=>l.name===key);
+      const pane = strengthLine?{type:STRENGTH_CHART,visibility:'showRaw' as const}:customIndicatorPane(name);
       const root = paneId ? chart.getDom?.(paneId, DomPosition.Main) : null;
       if (!pane || !root) continue;
       if (pane.visibility === "showRaw" && researchItems.some(item => item.id === pane.type && item.priceOverlay)) continue;
-      const label = `${accountResearchIndicators(featureDefinitions).find(item => item.id === pane.type)?.short ?? INDICATOR_CHIP_LABEL[pane.type] ?? pane.type} · ${pane.visibility === 'showRaw' ? '原值' : pane.visibility === 'showAverage' ? 'avg' : 'avg₂'}`;
+      const label = strengthLine?'累积强度 · '+strengthLine.title:`${accountResearchIndicators(featureDefinitions).find(item => item.id === pane.type)?.short ?? INDICATOR_CHIP_LABEL[pane.type] ?? pane.type} · ${pane.visibility === 'showRaw' ? '原值' : pane.visibility === 'showAverage' ? 'avg' : 'avg₂'}`;
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = '×';
@@ -2242,13 +2264,18 @@ function CandlestickChartComponent({
       button.addEventListener('mousedown', event => event.stopPropagation());
       button.addEventListener('click', event => {
         event.stopPropagation();
-        setIndicators(previous => migrateResearchIndicators(previous).map(ind => ind.type === pane.type ? { ...ind, [pane.visibility]: false } : ind));
+        setIndicators(previous => migrateResearchIndicators(previous).map(ind => ind.type !== pane.type ? ind : strengthLine ? {...ind,strength:{...ind.strength,lines:{...ind.strength?.lines,[strengthLine.key]:false}}} : { ...ind, [pane.visibility]: false }));
       });
       root.appendChild(button);
       closeButtons.push(button);
     }
     return () => { closeButtons.forEach(button => button.remove()); };
   }, [indicators, featureDefinitions, setIndicators, scheduleViewportReflow, fiveMinuteAcceleration]);
+
+  useEffect(()=>{
+    for(const line of strengthLines)if(activeIndicatorPanes.current.has(line.name))
+      chartRef.current?.overrideIndicator({name:line.name,extendData:strengthChart.data??null});
+  },[strengthChart.data]);
 
   useEffect(()=>{
     if (!activeIndicatorPanes.current.has(CLEAN_ACCELERATION_1116_ID)) return;
@@ -2431,6 +2458,11 @@ function CandlestickChartComponent({
 
   return (
     <div data-chart-indicator-host className="relative flex h-full min-h-0 min-w-0 flex-col bg-card">
+      {strengthIndicator&&strengthChart.notice&&<button type="button"
+        className="absolute bottom-6 left-2 z-20 max-w-[85%] truncate rounded bg-card/95 px-2 py-1 text-[11px] text-muted-foreground"
+        title={strengthChart.notice} disabled={strengthChart.notice==='计算中…'} onClick={strengthChart.retry}>
+        累积强度 · {strengthChart.notice}{strengthChart.notice!=='计算中…'?' · 重试':''}
+      </button>}
       {technicalHistory.error && !loadingOlder && (
         <button type="button" className="absolute top-1 left-1/2 -translate-x-1/2 z-30 rounded bg-card px-2 text-xs text-primary"
           title={technicalHistory.error} onClick={technicalHistory.retry}>指标历史加载失败，点击重试</button>
