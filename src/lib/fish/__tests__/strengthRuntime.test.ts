@@ -149,6 +149,23 @@ it('版本只随新指标启用，改动窗口后不能冒充已冻结卖出和�
     .find(v=>v.key==='cumulative-strength')).toEqual(label);
 });
 
+it('排名组合同时检查百分位、绝对名次和升幅，复原扫描仍遵守附加条件',async()=>{
+  const {load}=runtime();
+  for(const min of [3,2]){
+    const feature=makeStrengthDefinition({...readStrength(def)!,ranking:{
+      percentile:{enabled:true,value:'95'},rank:{enabled:true,value:'1'},change:{enabled:true,value:String(min)}}});
+    const plan=compileFishProgram(feature,{statistic:'STRENGTH_PERCENTILE',direction:'>',threshold:95,range:{min:95},constraints:[]});
+    const sample=bars(plan.N).map((b,i)=>({...b,strengthRank:{key:plan.strength!.key,total:100,
+      rank:i===plan.N-1?1:3,percentile:i===plan.N-1?100:98,value:12}}));
+    expect(evaluateFishProgram(sample,plan).condition.at(-1)).toBe(min===2?1:0);
+    sample[plan.N-4].strengthRank.key='missing';
+    expect(evaluateFishProgram(sample,plan).condition.at(-1)).toBeNaN();
+    const result=await collectFishReconstruction({plans:[plan],signals:[{...row,timeMs:close-step},{...row,timeMs:close}],
+      signal,onProgress:()=>{}},load);
+    expect(result.algorithms[0].perSignal.at(-1)?.current?.active).toBe(min===2);
+  }
+});
+
 it('连续两次信号复原各自截断，不能回落为默认积分或跳过预热',async()=>{
   const {load}=runtime();
   const change=compile('STRENGTH_CHANGE');

@@ -151,7 +151,7 @@
     column-gap: 4px;
   }
   :is(#fish-algorithms-content, #fish-capture-evidence) .fish-algorithm-time > label input { width: 3.25rem; }
-  :is(#fish-algorithms-content, #fish-capture-evidence) .fish-algorithm-time > div input { width: 4.75rem; }
+  :is(#fish-algorithms-content, #fish-capture-evidence) .fish-algorithm-time > div input:not([type=checkbox]) { width: 4.75rem; }
   :is(#fish-algorithms-content, #fish-capture-evidence) fieldset > :not(div:first-child, .fish-algorithm-time) { flex-basis: 100%; }
 }
 

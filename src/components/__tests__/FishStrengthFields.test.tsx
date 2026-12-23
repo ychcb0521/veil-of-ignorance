@@ -39,6 +39,35 @@ import {STRENGTH_ID} from '@/lib/fish/strengthDefinition';
 import {afterEach,vi} from 'vitest';
 import {cleanup} from '@testing-library/react';
 afterEach(cleanup);
+import {compileFishPreference} from '@/lib/fish/scanPlan';
+it('折叠角色卡直接配置排名，可组合、取消、恢复，完全不需要累积值阈值',()=>{
+  let saved:FishCard;
+  function Card(){
+    const [card,set]=useState<FishCard>({id:'4',featureId:DIRECTIONAL_TWO_ADX_DEF.id,enabled:true,
+      pref:{statistic:'DIRECTIONAL_TWO_ADX',direction:'>',threshold:'0',constraints:[]}});
+    saved=card;
+    return <FishAlgorithmCard card={card} binding={<span>第3步</span>} index={4} locked={false}
+      defs={[DIRECTIONAL_TWO_ADX_DEF,strengthDefinition]} onChange={set} onDelete={()=>{}}/>;
+  }
+  render(<Card/>);
+  const field=(n:string)=>screen.getByLabelText('算法 4 '+n);
+  const plan=()=>compileFishPreference(strengthDefinition,JSON.parse(JSON.stringify(saved.pref)));
+  fireEvent.change(field('特征值'),{target:{value:'strength-ranking-v1'}});
+  expect(field('累积时长（小时）')).toBeVisible();
+  expect(screen.queryByLabelText('算法 4 统计量')).toBeNull();
+  expect(plan().settings.range).toEqual({min:95});
+  fireEvent.click(field('启用绝对排名'));
+  fireEvent.click(field('启用排名变化'));
+  fireEvent.change(field('排名对比（小时前）'),{target:{value:'3'}});
+  expect(plan().strength?.lag).toBe(36);
+  expect(plan().texts).toHaveLength(2);
+  fireEvent.click(field('启用排名百分位'));
+  expect(plan().settings.range).toEqual({max:30});
+  fireEvent.click(field('启用绝对排名'));
+  expect(plan().settings.range).toEqual({min:20});
+  fireEvent.click(field('启用排名变化'));
+  expect(()=>plan()).toThrow(/至少启用/);
+});
 
 it('捕捞卡切换到全市场排名变化后保留累积时间，且对比时间可以独立编辑',()=>{
   function Card() {

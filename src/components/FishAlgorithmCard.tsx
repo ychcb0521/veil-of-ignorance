@@ -9,7 +9,7 @@ import { B8_ID } from '@/lib/fish/b8Capture';
 import { FishTrendDConditions } from './FishTrendDConditions';
 import { FishThresholdFields } from './FishThresholdFields';
 import { captureLimitText, fishRangeFields } from '@/lib/fish/thresholdRange';
-import { STRENGTH_ID } from '@/lib/fish/strengthDefinition';
+import { RANK_OPTION,initialRanking,rankingFields,readStrength,STRENGTH_ID } from '@/lib/fish/strengthDefinition';
 import { algorithmMetricMenu } from '@/lib/fish/algorithmMetricMenu';
 import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverContent';
 import {compileFishProgram,fishStatistics,fishStateHold,FISH_STATE_HOLD_TEXT} from '@/lib/fish/algorithm';
@@ -63,7 +63,7 @@ function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] 
     let statistics: ReturnType<typeof fishStatistics>;
     try { statistics = fishStatistics(def); } catch { return [base]; }
     const menu = algorithmMetricMenu(def, statistics);
-    if (def.id === STRENGTH_ID) return [{...base,statistic:'STRENGTH',reason:reason('STRENGTH')}];
+    if (def.id === STRENGTH_ID) return [{...base,value:RANK_OPTION,label:'累积强度排名',reason:reason('STRENGTH_PERCENTILE')},{...base,statistic:'STRENGTH',reason:reason('STRENGTH')}];
     // Direct selection of the raw ADX must not restore a remembered average or its bounds.
     const core = isAdx(def) && menu.find(metric => metric.label === '原值');
     if (core) {
@@ -103,9 +103,23 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  const cls=`${field} appearance-none pl-2 pr-6`;
  const options = useMemo(() => fishAlgorithmOptions(defs), [defs]);
  const selectedOption = options.find(option => option.def.id === card.featureId && option.statistic != null && option.statistic === p.statistic);
+ const ranking=card.featureId===STRENGTH_ID && !!p.time?.strength?.ranking;
+ const rankingPref=(time:NonNullable<FishPreference['time']>):FishPreference=>{
+   const rules=time.strength!.ranking!;
+   const first=rankingFields.find(f=>rules[f.key].enabled)??rankingFields[0];
+   const max=first.key==='rank', value=rules[first.key].value;
+   return {time,statistic:first.metric,direction:max?'<':'>',threshold:max?'[,'+value+']':'['+value+',]',constraints:[],count:p.count};
+ };
  const selectAlgorithm = (value: string) => {
    const option = options.find(choice => choice.value === value);
    if (!option || option.reason) return;
+   if(value===RANK_OPTION){
+     const saved=readStrength(option.def)!;
+     const strength=card.featureId===STRENGTH_ID&&p.time?.strength?p.time.strength:
+       {...saved,hours:String(saved.hours),compareHours:String(saved.compareHours)};
+     onChange({...card,featureId:STRENGTH_ID,frozen:undefined,pref:rankingPref({strength:{...strength,ranking:initialRanking()}})});
+     return;
+   }
    if(evidenceLabel && isStarEvidence(option.def.id)){
      // 专属证据不在主算法目录，随证据卡保存原版公式，供手动、定时及模板恢复。
      onChange({...card,featureId:option.def.id,pref:initialPreference(option.def.id),frozen:freezeCaptureDefinition(option.def)});
@@ -130,16 +144,16 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  const canCross=!evidenceLabel && card.featureId!==B8_ID && !(card.featureId===TREND_D_EACH_BAR_ID&&p.statistic==='SIGNAL');
  const stateHold=!evidenceLabel && fishStateHold(card.featureId,p.statistic,p.direction);
  const footerHasContent=isValidElement<{children?:ReactNode}>(footer)&&footer.type===Fragment?Children.toArray(footer.props.children).length>0:!!footer;
- const hasReference=!lineEvent&&(recorded||footerHasContent||suggestion||computing||(queued&&card.enabled&&librarySize>0)||(onRecalculate&&!recalculateDisabled));
+ const hasReference=!ranking&&!lineEvent&&(recorded||footerHasContent||suggestion||computing||(queued&&card.enabled&&librarySize>0)||(onRecalculate&&!recalculateDisabled));
  const rolling=card.featureId===ROLLING_RETURN_ID;
  const periodName=rolling?returnLabel(Number(p.time?.avgh||def?.avgHours||24)):undefined;
- const selectedName=strength?'累积强度':periodName??(fixedEvidence?def?.name:def?fishSourceLabel({featureId:def.id,featureShort:def.short,statistic:p.statistic??'结果',definitionKey:JSON.stringify([def.formula])}):undefined);
+ const selectedName=ranking?'累积强度排名':strength?'累积强度':periodName??(fixedEvidence?def?.name:def?fishSourceLabel({featureId:def.id,featureShort:def.short,statistic:p.statistic??'结果',definitionKey:JSON.stringify([def.formula])}):undefined);
  const dim=`transition-opacity ${card.enabled?'':'opacity-40'}`;
  const lineOptions=options.filter(option=>isDbl5CaptureLine(option.def.id));
  const adxOptions = options.filter(option => isAdx(option.def));
  const renderOption = (option: FishAlgorithmOption) => {
    const {def: item, value, label: optionLabel, reason} = option;
-   const baseSelected = !selectedOption && value === item.id && item.id === card.featureId;
+   const baseSelected = !ranking && !selectedOption && value === item.id && item.id === card.featureId;
    const savedAlias = baseSelected && options.some(choice => choice.def.id === item.id && choice.value !== item.id && choice.label === selectedName);
    const display = baseSelected ? (selectedName ?? optionLabel) + (savedAlias ? ' · 已保存' : '') : optionLabel;
    const fullLabel = `${optionLabel} · ${item.name}${reason ? `（${reason}）` : ''}`;
@@ -150,8 +164,8 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
  <label className="flex w-8 shrink-0 items-center gap-1.5 pl-0.5" title={cardLabel}><FishCheck aria-label={`启用${cardLabel}`} checked={card.enabled} onChange={e=>onChange({...card,enabled:e.target.checked})}/><span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">{index}</span></label>
  {order}
- <span className={`relative ${lineEvent?'w-40':fixedEvidence?'w-32':'w-24'} shrink-0 ${dim}`}>
-   <select aria-label={label('特征值')} title={periodName??def?.name} className={`${cls} font-medium`} value={card.frozen && !fixedEvidence ? 'frozen' : selectedOption?.value ?? card.featureId} onChange={e => selectAlgorithm(e.target.value)}>
+ <span className={`relative ${lineEvent?'w-40':ranking?'w-32':fixedEvidence?'w-32':'w-24'} shrink-0 ${dim}`}>
+   <select aria-label={label('特征值')} title={ranking?'累积强度排名':periodName??def?.name} className={`${cls} font-medium`} value={card.frozen && !fixedEvidence ? 'frozen' : ranking ? RANK_OPTION : selectedOption?.value ?? card.featureId} onChange={e => selectAlgorithm(e.target.value)}>
      {!card.frozen && !currentDef && <option disabled value={card.featureId} data-feature-id={card.featureId}>{card.featureId} · 等待算法定义</option>}
      {card.frozen && !fixedEvidence && <option value="frozen" data-feature-id={card.featureId} label={`${selectedName ?? card.featureId} · 模板`}>{selectedName ?? card.featureId} · 模板公式</option>}
      {def && isBtcFreeOption(def) && <option hidden disabled value={def.id} label={selectedName} data-feature-id={def.id}>{selectedName}</option>}
@@ -160,7 +174,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
      {options.filter(option => !isAdx(option.def)&&!isDbl5CaptureLine(option.def.id)).map(renderOption)}
    </select>{chevron}
  </span>
- {lineEvent?<span className="inline-flex h-7 items-center rounded-md bg-muted/50 px-2 text-xs text-foreground">5m 收盘 · 新线出现</span>:<>
+ {ranking?<span className="text-muted-foreground">勾选的排名条件须同时满足</span>:lineEvent?<span className="inline-flex h-7 items-center rounded-md bg-muted/50 px-2 text-xs text-foreground">5m 收盘 · 新线出现</span>:<>
  {fixedEvidence?<span className="text-muted-foreground">1m 收盘 · {unit}</span>:
  <span className={`relative w-32 shrink-0 ${dim}`}><select aria-label={label('统计量')} title={stats.find(s=>s.name===(p.statistic??'结果'))?.label} className={cls} value={p.statistic??'结果'} onChange={e=>{const next=withFishDefaultThreshold(card.featureId,{...p,statistic:e.target.value,threshold:'',lastSuggestion:undefined});update({statistic:next.statistic,threshold:strength&&next.statistic==='STRENGTH_PERCENTILE'?'[95,]':next.threshold,lastSuggestion:undefined,time:strength?p.time:undefined});}}>{!menuStats.some(s=>s.name===(p.statistic??'结果'))&&<option hidden disabled value={p.statistic??'结果'}>已保存指标：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</option>}{menuStats.map(s=><option key={s.name} value={s.name}>{s.label}</option>)}</select>{chevron}</span>
  }
@@ -196,9 +210,9 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  </PopoverContent></Popover>}
  {binding && <span hidden={collapsed} className={expanded?'contents':undefined}>{binding}</span>}
  </div>
- <div hidden={collapsed&&!rolling} className={collapsed&&!rolling?undefined:'contents'}>
+ <div hidden={collapsed&&!rolling&&!strength} className={collapsed&&!rolling&&!strength?undefined:'contents'}>
  {!lineEvent&&!fixedEvidence&&<FishMetricTimeFields label={evidenceLabel ?? (index===1?'捕捞算法':cardLabel)} metric={p.statistic??'结果'} definition={def}
-   time={p.time} onChange={time=>update({time,lastSuggestion:undefined})} disabled={locked} className="fish-algorithm-time mt-1 pl-8"/>}
+   time={p.time} onChange={time=>time?.strength?.ranking?onChange({...card,pref:rankingPref(time)}):update({time,lastSuggestion:undefined})} disabled={locked} className="fish-algorithm-time mt-1 pl-8"/>}
  </div>
  {verifiedDef?.id === B8_ID && <details className="ml-8 mt-1 max-w-prose text-[11px] leading-relaxed">
    <summary className="cursor-pointer font-medium">B8 三路互补 · 查看各路筛选条件</summary>

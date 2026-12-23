@@ -1,4 +1,4 @@
-import { readStrength, STRENGTH_ID } from '@/lib/fish/strengthDefinition';
+import { rankingFields, readStrength, STRENGTH_ID } from '@/lib/fish/strengthDefinition';
 import { fishFeatureDefinitions } from '@/lib/fish/features';
 import { fishStatistics } from '@/lib/fish/algorithm';
 import { accountFeatureDefs } from '@/lib/featureSource';
@@ -224,13 +224,34 @@ function StrengthFields({label,draft,change,disabled,className,metric}:{
       </select>
       <label>过去 <input aria-label={label+' 累积时长（小时）'} type="number" min="0" step="any" className={input}
         value={draft.hours} disabled={disabled} onChange={e=>update({hours:e.target.value})}/> 小时</label>
-      {metric==='STRENGTH_CHANGE' && <label>对比 <input aria-label={label+' 排名对比（小时前）'} type="number" min="0" step="any"
+      {!draft.ranking && metric==='STRENGTH_CHANGE' && <label>对比 <input aria-label={label+' 排名对比（小时前）'} type="number" min="0" step="any"
         className={input} disabled={disabled} value={draft.compareHours}
         onChange={e=>update({compareHours:e.target.value})}/> 小时前，正数表示上升</label>}
       {metric==='STRENGTH_PERCENTILE' && <span>前 5% 可设百分位 ≥ 95，含边界并列</span>}
     </div>
+    {draft.ranking && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border px-2 py-1.5">
+      {rankingFields.map(({key,name,op})=>{
+        const ranking=draft.ranking!,rule=ranking[key];
+        const patch=(value:Partial<typeof rule>)=>update({ranking:{...ranking,[key]:{...rule,...value}}});
+        return <div key={key} className="inline-flex flex-wrap items-center gap-1">
+          <label className="inline-flex items-center gap-1 text-foreground">
+            <input type="checkbox" className="accent-primary" aria-label={label+' 启用'+name} checked={rule.enabled} disabled={disabled}
+              onChange={e=>patch({enabled:e.target.checked})}/>{name}
+          </label>
+          {key==='change'&&<>对比<input type="number" className={input} disabled={disabled||!rule.enabled}
+            aria-label={label+' 排名对比（小时前）'} min="0" step="any" value={draft.compareHours}
+            onChange={e=>update({compareHours:e.target.value})}/>小时前</>}
+          {op==='>='?'≥':'≤'}
+          <input aria-label={label+' '+name} type="number" min={key==='rank'?1:key==='percentile'?0:undefined}
+            max={key==='percentile'?100:undefined} step={key==='percentile'?'any':1} className={input}
+            disabled={disabled||!rule.enabled} value={rule.value} onChange={e=>patch({value:e.target.value})}/>
+          {key==='percentile'?'%':'名'}
+        </div>;
+      })}
+    </div>}
+    {draft.ranking?.change.enabled && <p>名次上升为正数。两个时点均须有排名，按对比时点最近已收盘值计算。</p>}
     {metric?.startsWith('STRENGTH_') && <p>
-      同交易所、同类标的按已收盘数据排名。缺少同期名单时无排名{metric==='STRENGTH_CHANGE'?'，需两个时点均有名次，按对比时点最近已收盘值计算':''}。
+      同交易所、同类标的按已收盘数据排名。缺少同期名单时无排名{!draft.ranking&&metric==='STRENGTH_CHANGE'?'，需两个时点均有名次，按对比时点最近已收盘值计算':''}。
     </p>}
     <FishMetricTimeFields label={label+' 源指标'} metric={draft.metric} definition={source}
       time={sourceTime} onChange={sourceTime=>update({sourceTime})} disabled={disabled}/>

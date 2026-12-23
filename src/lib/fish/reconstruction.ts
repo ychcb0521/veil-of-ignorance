@@ -79,6 +79,7 @@ function uncovered(from:number,to:number,covered:readonly Interval[]):Interval[]
 interface Sample {
   row:TradeSignal; split:'train'|'test'; cut:number; coin:string;
   skip?:FishReconstructionSkip; reason?:string; raw?:Float64Array; times?:number[];
+  gates?:Uint8Array;currentGates?:Uint8Array;
   currentRaw?:Float64Array; currentTimes?:number[]; reading?:number;
 }
 interface RangeCache { bars:Map<number,ResearchBar>; covered:Interval[]; coin:string; step:number; count:number }
@@ -87,22 +88,32 @@ function quantile(values:readonly number[],q:number):number {
   const a=[...values].sort((x,y)=>x-y),at=(a.length-1)*q,lo=Math.floor(at),weight=at-lo;
   return weight===0?a[lo]:a[lo]*(1-weight)+a[lo+1]*weight;
 }
-function crossingTimes(raw:Float64Array,times:readonly number[],matches:(value:number)=>boolean):number[] {
+// A reconstruction sweep varies only the primary bound. Keep all other rank rules fixed.
+function rankGates(values:Float64Array[],first:number){
+  if(!values.length)return;
+  const gates=new Uint8Array(values[0].length-first).fill(1);
+  for(const series of values)for(let i=first;i<series.length;i++){
+    if(!Number.isFinite(series[i]))throw new FishError('缺少排名对比数据','readings');
+    if(!series[i])gates[i-first]=0;
+  }
+  return gates;
+}
+function crossingTimes(raw:Float64Array,times:readonly number[],matches:(value:number,index:number)=>boolean):number[] {
   const result:number[]=[];
-  for(let i=1;i<raw.length;i++)if(Number.isFinite(raw[i-1])&&Number.isFinite(raw[i])&&!matches(raw[i-1])&&matches(raw[i]))result.push(times[i]);
+  for(let i=1;i<raw.length;i++)if(Number.isFinite(raw[i-1])&&Number.isFinite(raw[i])&&!matches(raw[i-1],i-1)&&matches(raw[i],i))result.push(times[i]);
   return result;
 }
-function candidatePredicate(plan:FishProgram,threshold:number){
+function candidatePredicate(plan:FishProgram,threshold:number,gates?:Uint8Array){
   const limit={...plan.settings,threshold,range:plan.settings.range?rangeAtThreshold(plan.settings.range,threshold,plan.settings.direction):undefined};
-  return (raw:number)=>withinCaptureLimit(raw,limit,plan.scale);
+  return (raw:number,index:number)=>gates?.[index]!==0&&withinCaptureLimit(raw,limit,plan.scale);
 }
 function match(sample:Sample,threshold:number,plan:FishProgram):FishReconstructionMatch|null {
   if(sample.skip||!sample.currentRaw?.length)return null;
   const raw=sample.currentRaw,times=sample.currentTimes!,last=raw.length-1;
-  const hit=candidatePredicate(plan,threshold);
-  const active=hit(raw[last]);let start:number|null=null;
-  if(active){let i=last;while(i>0&&Number.isFinite(raw[i-1])&&hit(raw[i-1]))i--;
-    if(i>0&&Number.isFinite(raw[i-1])&&!hit(raw[i-1]))start=times[i];}
+  const hit=candidatePredicate(plan,threshold,sample.currentGates);
+  const active=hit(raw[last],last);let start:number|null=null;
+  if(active){let i=last;while(i>0&&Number.isFinite(raw[i-1])&&hit(raw[i-1],i-1))i--;
+    if(i>0&&Number.isFinite(raw[i-1])&&!hit(raw[i-1],i-1))start=times[i];}
   return {reading:sample.reading!,start,active,unknown:active&&start===null,
     strict:start!==null&&start>=sample.row.timeMs-plan.step&&start<=sample.row.timeMs,
     loose:start!==null&&start>=sample.row.timeMs-HOUR&&start<=sample.row.timeMs};
@@ -116,7 +127,7 @@ function metrics(samples:readonly Sample[],threshold:number,plan:FishProgram,lab
     const m=match(sample,threshold,plan)!;if(m.strict)out.strictHits++;if(m.loose)out.looseHits++;
     const windows=exposure.get(sample.coin)??[];windows.push([sample.cut-LOOKBACK,sample.cut]);exposure.set(sample.coin,windows);
     const points=starts.get(sample.coin)??new Set<number>();
-    for(const time of crossingTimes(sample.raw!,sample.times!,candidatePredicate(plan,threshold)))if(time>sample.cut-LOOKBACK&&time<=sample.cut)points.add(time);
+    for(const time of crossingTimes(sample.raw!,sample.times!,candidatePredicate(plan,threshold,sample.gates)))if(time>sample.cut-LOOKBACK&&time<=sample.cut)points.add(time);
     starts.set(sample.coin,points);
   }
   for(const windows of exposure.values())out.coinDays+=union(windows).reduce((n,[a,b])=>n+b-a,0)/DAY;
@@ -173,6 +184,10 @@ export async function collectFishReconstruction(options:FishReconstructionOption
         validateFishBars(bars,cut,count,plan.step);check(signal);
         // Extended history supplies the three-day noise window. Re-evaluate the last N for exactly the scanner's cutoff reading and episode (including smoothing seeds).
         const history=evaluateFishProgram(bars,plan),currentBars=bars.slice(-plan.N),current=evaluateFishProgram(currentBars,plan),first=plan.warm-1;
+        if(plan.strength && plan.constraintNames.length){
+          sample.gates=rankGates(history.constraints,first);
+          sample.currentGates=rankGates(current.constraints,first);
+        }
         sample.raw=history.average.slice(first);sample.times=bars.slice(first).map(b=>b.openTime+plan.step);
         sample.currentRaw=current.average.slice(first);sample.currentTimes=currentBars.slice(first).map(b=>b.openTime+plan.step);
         sample.reading=current.average.at(-1)!*plan.scale;

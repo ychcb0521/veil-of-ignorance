@@ -1,4 +1,4 @@
-import {readStrength,STRENGTH_ID,strengthLabel} from './strengthDefinition';
+import {rankingLimits,readStrength,STRENGTH_ID,strengthLabel} from './strengthDefinition';
 import {cumulativeStrength,rankChange,type StrengthMode,type StrengthRank} from './cumulativeStrength';
 import { ROLLING_RETURN_ID, returnLabel } from './rollingReturn';
 import { directionalTwoAdxHistory } from '../directionalTwoAdx';
@@ -178,7 +178,14 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   requiredCount(settings);
   const frozen=structuredClone(def), config:FishAlgorithmSettings={...rest,statistic}, full=compileFeatureFormula(frozen.formula);
   // Preserve the shared core by default, while explicitly selected/named constraint series remain available.
-  const needed=new Set([statistic,...config.constraints.filter(c=>c.enabled).flatMap(c=>[...parseFishConstraint(frozen,c.text).inputs].filter(n=>n!=='X'))]);
+  const configStrength=readStrength(frozen);
+  const enabled=config.constraints.filter(c=>c.enabled);
+  if(configStrength?.ranking){
+    const [primary,...secondary]=rankingLimits(configStrength.ranking);
+    if(primary.metric!==statistic)throw Error('累积强度排名与所选条件不一致');
+    for(const field of secondary)enabled.push({id:field.key,enabled:true,text:field.metric+' '+field.op+' '+field.value});
+  }
+  const needed=new Set([statistic,...enabled.flatMap(c=>[...parseFishConstraint(frozen,c.text).inputs].filter(n=>n!=='X'))]);
   let end=coreProgram(full.program).statements.length;
   full.program.statements.forEach((s,i)=>{if(s.name&&needed.has(s.name))end=Math.max(end,i+1);});
   // 「结果」= 公式最后一句（与 Deep dig 的结果同一个量，末尾写了均值行就是那条均值）
@@ -198,7 +205,7 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   // 主条件：所选序列本身与阈值比较；__A 只是它的别名（快照里的 average 字段沿用旧名）
   const tail=parseFormula(`${displayName} = ${result} * ${def.scale}\n${averageName} = ${statisticName}\n${mainName} = ${captureLimitExpression(averageName,settings,scale)}`,known);
   const inputs=new Set([...base.program.inputs,...tail.inputs].filter(n=>!used.has(n)));
-  const enabled=config.constraints.filter(c=>c.enabled),texts=enabled.map(c=>normalizeConstraint(c.text));
+  const texts=enabled.map(c=>normalizeConstraint(c.text));
   const constraintNames=enabled.map(c=>{
     const p=parseFishConstraint(frozen,c.text),n=name('__c'+used.size);
     for(const input of p.inputs)if(input!=='X'&&!used.has(input))inputs.add(input);
@@ -242,11 +249,11 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   if(crossing && span<1)throw Error('累计时长不能短于一根 K 线的周期');
   // 两项分钟证据只需公式指明的整段历史，不附加研究默认的 48 小时预热。
   let warm=span+Math.max(programHistoryBars(program,params,step/60000)+1,star?0:Math.ceil(featureWindowMs(windowDef)/step),convergenceHistory(program,params,step/60000)+1);
-  const configStrength=readStrength(frozen);
+
   let strength:FishProgram['strength'];
   if(configStrength){
     const {source:definition,metric,hours,mode,compareHours}=configStrength;
-    frozen.short=frozen.name='累积强度 · '+strengthLabel(configStrength,statistic);
+    frozen.short=frozen.name=(configStrength.ranking?'累积强度排名 · ':'累积强度 · ')+strengthLabel(configStrength,statistic);
     const source=compileFishProgram(definition,{statistic:metric,direction:'>',threshold:0,constraints:[]},'evidence');
     const ranked=[...needed].some(n=>n.startsWith('STRENGTH_'));
     const lag=needed.has('STRENGTH_CHANGE')?Math.ceil(Math.round(compareHours*3600000)/step):0;

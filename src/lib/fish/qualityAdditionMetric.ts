@@ -146,7 +146,8 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
     const initial = readStrength(def)!;
     const config = draft ? {
       source:withFishDefinitionTime(draft.source,draft.metric,draft.sourceTime),
-      metric:draft.metric,hours:Number(draft.hours),compareHours:Number(draft.compareHours),mode:draft.mode,
+      metric:draft.metric,hours:Number(draft.hours),compareHours:draft.ranking&&!draft.ranking.change.enabled?6:Number(draft.compareHours),mode:draft.mode,
+      ...(draft.ranking?{ranking:draft.ranking}:{}),
     } : initial;
     const next = makeStrengthDefinition(config);
     const originalKey = timedDefinitionFields(snapshot).find(v=>v.startsWith(BASE_FIELD))?.slice(BASE_FIELD.length) ?? snapshot.definitionKey!;
