@@ -1,3 +1,5 @@
+import {createStrengthMarket} from '@/lib/fish/strengthMarket';
+import {strengthAccess} from '@/lib/fish/adapters';
 import { indicatorQuote } from '@/lib/volumeAdx';
 import { createTrendEvidenceCheck, pendingEvidence } from './fish/trendEvidence';
 import {createRazorCheck} from './fish/razorCheck';
@@ -111,7 +113,7 @@ import { collectQualityRepair } from '@/lib/fish/qualityRepair';
 import { AUDITED_EXCHANGES, US_STOCK_EXCHANGES, EXCHANGE_PRIORITY, EXCHANGE_NAMES, fishBase, isFishStablecoin, selectFishMarkets, type FishExchange, type FishMarket } from '@/lib/fish/exchanges';
 
 function planQuery(plan:FishProgram) {
-  return {interval:intervalOf(plan.def),count:plan.N,...(plan.compiled.usesDbl5||plan.compiled.usesPrs6h||plan.compiled.usesAti6h?{marketEvidence:true}:{})};
+  return {interval:intervalOf(plan.def),count:plan.N,...(plan.requiresMarketEvidence||plan.compiled.usesDbl5||plan.compiled.usesPrs6h||plan.compiled.usesAti6h?{marketEvidence:true}:{})};
 }
 const unavailableAt = (plan:FishProgram,exchange:FishExchange,anchor:number,now:number) =>
   plan.unavailable??fishRetentionReason(exchange,Math.floor(anchor/plan.step)*plan.step,now,plan.N,plan.step,plan.usesTaker,intervalOf(plan.def));
@@ -507,7 +509,7 @@ export class FishScanner {
     const adapters=new Map(this.adapters);
     const binance=adapters.get('binance');
     if(onWaiting && binance)adapters.set('binance',{
-      exchange:'binance',btc:()=>binance.btc(),
+      ...strengthAccess(binance),exchange:'binance',btc:()=>binance.btc(),
       list:s=>retry(()=>binance.list(s)),
       candles:(...args)=>retry(()=>binance.candles(...args)),
       taker:(...args)=>retry(()=>binance.taker(...args)),
@@ -601,19 +603,21 @@ export class FishScanner {
   }
 
   suggest(options:FishSuggestionOptions) {
+    const strengthMarket=createStrengthMarket();
     const load=this.sampleLoader();
     return this.exclusive(()=>collectFishSuggestion(options,async(row,cut,plan,signal)=>{
       const {adapter,market,query,exchange}=await load(row,cut,signal,plan);
       const raw=await adapter.candles(market,cut,signal,query);validateFishBars(raw,cut,plan.N,plan.step);
       const bars=plan.usesTaker?await adapter.taker(market,raw,signal,query):raw;
-      if(bars.some(b=>plan.compiled.usesAmounts&&(indicatorQuote(plan.def,b)==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null))))throw new FishError('成交额读数不全','readings');
-      if(!plan.compiled.usesBtc)return bars;
+      if(bars.some(b=>plan.compiled.usesAmounts&&(indicatorQuote(plan.strength?.source.def??plan.def,b)==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null))))throw new FishError('成交额读数不全','readings');
+      if(!plan.compiled.usesBtc)return plan.strength?.ranked?[...await strengthMarket(adapter,market,bars,plan,signal)]:bars;
       // 用到 CB 时取同一家的 BTC 永续（与捕捞相同）；币安直接按名字取，其它家合约列表上面已经拉过
       const btcMarket:FishMarket=exchange==='binance'?{symbol:'BTCUSDT',instrument:'BTCUSDT',base:'BTC',multiplier:1}:adapter.btc();
       const btc=await adapter.candles(btcMarket,cut,signal,query);
       validateFishBars(btc,cut,plan.N,plan.step);const closes=new Map(btc.map(b=>[b.openTime,b.close]));
       if(btc.some(b=>!(b.close>0)))throw new FishError('BTC参考收盘价无效','readings');
-      return bars.map(b=>({...b,refClose:closes.get(b.openTime)}));
+      const referenced=bars.map(b=>({...b,refClose:closes.get(b.openTime)}));
+      return plan.strength?.ranked?[...await strengthMarket(adapter,market,referenced,plan,signal)]:referenced;
     }));
   }
   turnover(options:SignalTurnoverOptions) {
@@ -806,6 +810,10 @@ export class FishScanner {
       const checks = fishTurnoverCheck(bars, cut, plan.step, options.turnoverFloors);
       if (checks === null) return { outcome: 'readings', cutoffMs: cut, lines: [head, `${name}：成交额读数不全或 K 线不够覆盖 24 小时，无法判断成交额门槛`] };
       if (checks.some(c => !c.ok)) return { outcome: 'skipped', cutoffMs: cut, lines: [head, `${name}：截止前${describeTurnoverMiss(checks)} USDT，没达到成交额门槛，不判定（成不了鱼）`] };
+    }
+    if(plan.strength?.ranked){
+      try{bars=[...await createStrengthMarket()(adapter,market,bars,plan,options.signal)];}
+      catch(error){return {outcome:'readings',cutoffMs:cut,lines:[head,error instanceof Error?error.message:String(error)]};}
     }
     const r = evaluateFishProgram(bars, plan), result = limitFishLookback(classifyFishProgram(market.symbol, bars, r, cut, plan,(options.anchorMs??clock.serverTime!)-(options.lookbackHours??1)*3600000),options.anchorMs??clock.serverTime!,options.lookbackHours,cut);
     const end = bars.length - 1, first = plan.warm - 1, scale = plan.scale;
@@ -1285,6 +1293,7 @@ export class FishScanner {
         publish();
         if(selected.every(e=>venues[e]!.status==='skipped'))throw new Error(selected.map(e=>`${EXCHANGE_NAMES[e]}：${venues[e]!.skippedReason}`).join('；'));
       }
+      const strengthMarket=createStrengthMarket();
       const runVenue=async(exchange:FishExchange)=>{
         const p=venues[exchange]!,adapter=market.adapters.get(exchange)!;
         if(p.status==='skipped'){publish();return;}
@@ -1388,8 +1397,8 @@ export class FishScanner {
                   reportResult(memberKey,member);
                   await finishMarket(p);continue;
                 }
-                const bars=plan.compiled.usesBtc?source.map(b=>({...b,refClose:btcClose.get(b.openTime)!})):source;
-                if(bars.length!==plan.N||(plan.compiled.usesAmounts||plan.compiled.usesBtc)&&bars.some(b=>(plan.compiled.usesAmounts&&(indicatorQuote(plan.def,b)==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null)))||(plan.compiled.usesBtc&&!(b.refClose!>0))))throw new FishError('成交额或BTC读数不全','readings');
+                let bars=plan.compiled.usesBtc?source.map(b=>({...b,refClose:btcClose.get(b.openTime)!})):source;
+                if(bars.length!==plan.N||(plan.compiled.usesAmounts||plan.compiled.usesBtc)&&bars.some(b=>(plan.compiled.usesAmounts&&(indicatorQuote(plan.strength?.source.def??plan.def,b)==null||(plan.usesTaker&&b.takerBuyQuoteVolume==null)))||(plan.compiled.usesBtc&&!(b.refClose!>0))))throw new FishError('成交额或BTC读数不全','readings');
                 const thinAt = (at:number, readings?:ReturnType<typeof evaluateFishProgram>) => {
                   if(!options.turnoverFloors?.length)return false;
                   const reusable = source === raw && at === cut && window;
@@ -1413,6 +1422,7 @@ export class FishScanner {
                 };
                 if(thinAt(cut)){await finishMarket(p);continue;}
                 stage=`${plan.def.short}计算`;
+                if(plan.strength?.ranked)bars=[...await strengthMarket(adapter,market,bars,plan,local.signal)];
                 let readings=evaluateFishProgram(bars,plan,inputs);
                 // Optional numerical fixture injection used by transport tests; production always evaluates the composed program.
                 if(this.calculate){const r=this.calculate(bars);const main=Float64Array.from(r.average,a=>!Number.isFinite(a)?NaN:withinCaptureLimit(a,plan.settings,plan.scale)?1:0);readings={...readings,value:r.cbi2,average:r.average,main,condition:main};}

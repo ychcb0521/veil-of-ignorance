@@ -1,0 +1,54 @@
+export type StrengthMode = 'net' | 'positive' | 'absolute';
+export interface StrengthRank {rank:number;total:number;percentile:number}
+
+/** Integral in indicator-hours, ending at each supplied closed bar. No forward fill. */
+export function cumulativeStrength(
+  values:readonly (number|null|undefined)[], intervalMs:number, hours:number, mode:StrengthMode,
+  closeTimes?:readonly number[],
+):(number|null)[] {
+  const result = new Array<number|null>(values.length).fill(null);
+  const span = Math.round(hours * 3_600_000);
+  if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0 || !Number.isSafeInteger(span) || span <= 0 ||
+      (closeTimes && closeTimes.length !== values.length)) return result;
+  const full = Math.floor(span / intervalMs), partial = span % intervalMs;
+  const needed = full + Number(partial > 0);
+  const transform = (v:number) => mode === 'net' ? v : mode === 'positive' ? Math.max(v,0) : Math.abs(v);
+  let sum = 0, correction = 0, length = 0;
+  // Compensate both insertions and removals so large expired values don't erase smaller observations.
+  function add(x:number) {
+    const next = sum + x;
+    correction += Math.abs(sum) >= Math.abs(x) ? (sum-next)+x : (x-next)+sum;
+    sum = next;
+  }
+  for (let i=0;i<values.length;i++) {
+    const v = values[i];
+    if (v == null || !Number.isFinite(v) || (closeTimes && !Number.isFinite(closeTimes[i]))) {
+      sum = correction = length = 0;
+      continue;
+    }
+    if (closeTimes && length && closeTimes[i] - closeTimes[i-1] !== intervalMs) sum = correction = length = 0;
+    if (full) {
+      if (length >= full) add(-transform(values[i-full]!));
+      add(transform(v));
+    }
+    if (++length < needed) continue;
+    const edge = partial ? transform(values[i-full]!) * partial : 0;
+    const value = ((sum + correction)*intervalMs + edge)/3_600_000;
+    if (Number.isFinite(value)) result[i] = value;
+  }
+  return result;
+}
+
+/** One market and closed timestamp per call. Equal values share the highest tied rank. */
+export function rankStrength(values:ReadonlyMap<string,number>):Map<string,StrengthRank> {
+  const entries = [...values].filter(([,v])=>Number.isFinite(v)).sort((a,b)=>b[1]-a[1]);
+  const total = entries.length, ranks = new Map<string,StrengthRank>();
+  let first = 0;
+  for (let i=0;i<total;i++) {
+    if (i && entries[i][1] !== entries[i-1][1]) first = i;
+    ranks.set(entries[i][0],{rank:first+1,total,percentile:100*(total-first)/total});
+  }
+  return ranks;
+}
+
+export function rankChange(previous:number,current:number) { return previous-current; }

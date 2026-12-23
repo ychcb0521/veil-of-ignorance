@@ -19,7 +19,7 @@ import { evaluateOnBars } from '@/lib/deepDig/features';
 import { createFormulaEvaluationCache } from '@/lib/deepDig/formula';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { TradeSignal } from '@/lib/signalLibrary';
-import { compileFishProgram, type FishProgram } from './algorithm';
+import { compileFishProgram, evaluateFishProgram, type FishProgram } from './algorithm';
 import type { FishReconstructionLoader } from './reconstruction';
 import { fishDelay, validateFishBars } from './shared';
 import { loadQualityScanChunk } from './qualityScanChunk';
@@ -132,15 +132,33 @@ export async function findQualityIntrabarExit(o: {
     if(start<at){const minutes=await o.load(o.row,start,at,minuteTransport(s.plan),signal);validateFishBars(minutes,at,(at-start)/MINUTE,MINUTE);for(const b of minutes)s.partial=aggregateQualityMinute(s.partial,b,s.plan.step);}
     s.initialized=true;
   };
+  // Strength is observed only on the frozen source period's close. Use the
+  // reconstruction loader (and its timestamped universe), never a partial minute bar.
+  const strengthReader=(plan:FishProgram)=>{
+    let batch:{from:number;cut:number;bars:readonly ResearchBar[];values:Float64Array}|undefined;
+    return async (at:number)=>{
+      const {step}=plan;
+      if(!batch||at>batch.cut||at<=batch.from){
+        const cursor=at-step,from=qualityHistoryFrom(o.load,cursor-plan.warm*step,step);
+        const until=Math.min(Math.floor(o.end/step)*step,cursor+500*step);
+        const {bars,cut}=await loadQualityScanChunk(o.load,o.row,from,cursor,until,plan,signal);
+        batch={from,cut,bars,values:evaluateFishProgram(bars,plan).average};
+      }
+      const length=(at-batch.from)/step;
+      return {bars:batch.bars.slice(0,length),out:batch.values.subarray(0,length)};
+    };
+  };
   for(const c of inputs) {
     if (!(c.plan.step>=MINUTE) || c.plan.step%MINUTE!==0) throw new Error('盘中复原要求指标周期为整数分钟');
     const start=Math.floor(o.since/c.plan.step)*c.plan.step,from=qualityHistoryFrom(o.load,start-c.plan.warm*c.plan.step,c.plan.step);
     if(!deferred(c)&&from<0) throw new Error('盘中复原的公式预热历史不足');
-    const history=!deferred(c)&&from<start?[...await o.load(o.row,from,start,c.plan,signal)]:[];
-    if(!deferred(c)&&from<start)validateFishBars(history,start,(start-from)/c.plan.step,c.plan.step);
+    const strength=c.plan.strength?strengthReader(c.plan):undefined;
+    const history=!strength&&!deferred(c)&&from<start?[...await o.load(o.row,from,start,c.plan,signal)]:[];
+    if(!strength&&!deferred(c)&&from<start)validateFishBars(history,start,(start-from)/c.plan.step,c.plan.step);
+    const strengthKey=c.plan.strength?[c.plan.strength.key,c.plan.statisticName]:[];
     const compassKey=c.rule.compass?JSON.stringify([c.cause?.id,c.rule.direction,c.rule.threshold,c.rule.triggerCount?.n,
-      ...compassIdentity(c.rule.compass),c.mirrorStage?.stage,c.activation,c.plan.def.id,c.plan.averageName,c.plan.step]):'';
-    streams.push({...c,compassKey,crossKey:JSON.stringify([o.countStage,c.stage]),countKey:c.rule.triggerCount ? JSON.stringify([c.cause?.id??'ordinary',c.cause?undefined:o.countStage,c.stage,c.rule.direction,c.rule.threshold,c.rule.triggerCount.n,c.plan.def.id,c.plan.averageName,c.mirrorStage?.stage,c.activation]) : '',start,history,initialized:!deferred(c),cache:createFormulaEvaluationCache(),partial:undefined as ResearchBar|undefined,previous:undefined as QualityTrigger['previous']});
+      ...compassIdentity(c.rule.compass),c.mirrorStage?.stage,c.activation,c.plan.def.id,c.plan.averageName,c.plan.step,...strengthKey]):'';
+    streams.push({...c,strength,closeOnly:!!strength||c.closeOnly,compassKey,crossKey:JSON.stringify([o.countStage,c.stage,...strengthKey]),countKey:c.rule.triggerCount ? JSON.stringify([c.cause?.id??'ordinary',c.cause?undefined:o.countStage,c.stage,c.rule.direction,c.rule.threshold,c.rule.triggerCount.n,c.plan.def.id,c.plan.averageName,c.mirrorStage?.stage,c.activation,...strengthKey]) : '',start,history,initialized:!deferred(c),cache:createFormulaEvaluationCache(),partial:undefined as ResearchBar|undefined,previous:undefined as QualityTrigger['previous']});
   }
   let mirrorMissed=o.mirrorMissed;
   let holding=o.holding, mirrorFill=o.mirrorFill,sellerPeak=o.sellerPeak??holding?.peak??0;
@@ -252,9 +270,10 @@ export async function findQualityIntrabarExit(o: {
       if(s.eventIndex==null&&!s.cause&&o.ordinaryUntil!=null&&at>o.ordinaryUntil)continue;
       if(s.stage==='before'&&after||s.stage==='after'&&!after)continue;
       if(s.closeOnly && (at<=o.entry || at%s.plan.step!==0))continue;
-      if(!s.initialized)await initializeStream(s,at);
-      const bars=s.partial?[...s.history,s.partial]:s.history;
-      const out=evaluateOnBars(bars,s.plan.compiled,s.plan.def,s.cache).vars.get(s.plan.averageName);
+      if(!s.strength&&!s.initialized)await initializeStream(s,at);
+      const closed=s.strength?await s.strength(at):undefined;
+      const bars=closed?.bars??(s.partial?[...s.history,s.partial]:s.history);
+      const out=closed?.out??evaluateOnBars(bars,s.plan.compiled,s.plan.def,s.cache).vars.get(s.plan.averageName);
       const reading=(typeof out==='number'?out:out?.[bars.length-1]??NaN)*s.scale;
       if(!Number.isFinite(reading)) {
         const values = typeof out === 'number' ? [out] : out ?? [], index = typeof out === 'number' ? 0 : bars.length - 1;
@@ -286,7 +305,7 @@ export async function findQualityIntrabarExit(o: {
       }
       if(at>=checkFrom&&met&&(!confirmation||confirmation.confirmed)) {
         const cause=s.cause?{...s.cause,...(s.activation?{activation:s.activation,activationAt}:{}),...(s.mirrorStage?{mirrorStage:s.mirrorStage,...(postMirrorProtectionAt(mirrorFill)!=null?{mirrorStageBoundary:postMirrorProtectionAt(mirrorFill)}:{})}:{})}:undefined;
-        const trigger:QualityTrigger={at,reading,barOpenTime:s.partial?.openTime??s.history.at(-1)!.openTime,previous:compass?compass.previous:cross?cross.previous:s.previous,...(cross?.evidence?{downCross:cross.evidence}:{}),cause,...(s.stage?{stage:s.stage}:{}),...(confirmation?{advantage:confirmation.evidence}:{})};
+        const trigger:QualityTrigger={at,reading,barOpenTime:bars.at(-1)!.openTime,previous:compass?compass.previous:cross?cross.previous:s.previous,...(cross?.evidence?{downCross:cross.evidence}:{}),cause,...(s.stage?{stage:s.stage}:{}),...(confirmation?{advantage:confirmation.evidence}:{})};
         if(!markOnly(cause)) {
           if(o.matchMode!=='all')return trigger;
           matches.push(trigger);
@@ -388,8 +407,9 @@ export async function findQualityIntrabarExit(o: {
       cause:{id:'mirror-take-profit',label:'镜像止盈',kind:'mirror-take-profit',direction:'>=',threshold:gainPct}};
   };
   const transport=minuteTransport(o.plan);
-  transport.usesTaker=streams.some(s=>s.plan.usesTaker);
-  transport.compiled={...transport.compiled,usesBtc:streams.some(s=>s.plan.compiled.usesBtc),usesAmounts:streams.some(s=>s.plan.compiled.usesAmounts)};
+  const partialStreams=streams.filter(s=>!s.strength);
+  transport.usesTaker=partialStreams.some(s=>s.plan.usesTaker);
+  transport.compiled={...transport.compiled,usesBtc:partialStreams.some(s=>s.plan.compiled.usesBtc),usesAmounts:partialStreams.some(s=>s.plan.compiled.usesAmounts)};
   for(let cursor=start;cursor<o.end;) {
     if(signal.aborted)throw new DOMException('已暂停','AbortError');
     const {cut,bars:minutes}=await loadQualityScanChunk(o.load,o.row,cursor,cursor,Math.min(o.end,cursor+500*MINUTE),transport,signal);
@@ -458,6 +478,7 @@ export async function findQualityIntrabarExit(o: {
       if(mirrorTrigger) {prices.push(minute);return {trigger:mirrorTrigger,prices,mirrorFill,mirrorMissed};}
       if(boxTrigger?.cause?.mirrorStage?.stage==='before'&&!mirrorHardStopActive(boxTrigger.cause,mirrorFill,boxTrigger.at))boxTrigger=undefined;
       for(const s of streams){
+        if(s.strength)continue;
         if(deferred(s)){if(!mirrorHardStopActive(s,mirrorFill,minute.openTime+MINUTE))continue;if(!s.initialized)await initializeStream(s,minute.openTime);}
         if(minute.openTime>=s.start)s.partial=aggregateQualityMinute(s.partial,minute,s.plan.step);
       }

@@ -1,3 +1,4 @@
+import {createStrengthMarket} from './strengthMarket';
 import { indicatorQuote } from '@/lib/volumeAdx';
 import { attachBackgroundFunding } from './backgroundFunding';
 import { intervalOf } from '@/lib/deepDig/features';
@@ -7,7 +8,7 @@ import { EXCHANGE_NAMES, type FishExchange, type FishMarket } from './exchanges'
 import type { FishReconstructionLoader } from './reconstruction';
 import { fishRetentionReason } from './retention';
 import { FishError, validateFishBars } from './shared';
-import { fetchResearchKlines } from '@/lib/deepRsa/marketData';
+import { fetchResearchKlines,intervalMs } from '@/lib/deepRsa/marketData';
 import { readTuringCupTickSize } from '@/lib/turingCupMarketData';
 import { isTuringCupSymbol, turingCupSymbol, turingCupTicker } from '@/lib/turingCupSymbol';
 import { loadTuringReplayArchive, TURING_REPLAY_MINUTE_MS } from '@/lib/turingCupReplayArchive';
@@ -44,11 +45,11 @@ const loadTuringWindow: FishReconstructionLoader = async (row, from, cut, plan, 
     }
     throw error;
   }
-  if (bars.some(bar => (plan.compiled.usesAmounts && !Number.isFinite(indicatorQuote(plan.def,bar))) ||
+  if (bars.some(bar => (plan.compiled.usesAmounts && !Number.isFinite(indicatorQuote(plan.strength?.source.def??plan.def,bar))) ||
       (plan.usesTaker && !Number.isFinite(bar.takerBuyQuoteVolume)))) {
     throw new FishError('图灵杯离线数据缺少本指标所需的成交额或主动买入额', 'readings');
   }
-  const marketEvidence = plan.compiled.usesDbl5 || plan.compiled.usesSbs5m || plan.compiled.usesPrs6h || plan.compiled.usesAti6h;
+  const marketEvidence = plan.requiresMarketEvidence || plan.compiled.usesDbl5 || plan.compiled.usesSbs5m || plan.compiled.usesPrs6h || plan.compiled.usesAti6h;
   const tick = marketEvidence ? await readTuringCupTickSize(row.symbol, signal) : null;
   const btc = plan.compiled.usesBtc ? await read(turingCupSymbol('BTCUSDT')) : null;
   if (btc) validateFishBars(btc, cut, count, plan.step);
@@ -70,6 +71,8 @@ export function createFishReconstructionLoader(
 ): FishReconstructionLoader {
   let clock: Promise<number> | undefined;
   const lists = new Map<FishExchange, Promise<FishMarket[]>>();
+  const strengthMarket=createStrengthMarket();
+  let turing:FishDataAdapter|undefined;
   const fetchWindow: FishReconstructionLoader = async (row, from, cut, plan, signal) => {
     if (signal.aborted) throw new DOMException('已取消', 'AbortError');
     const count = (cut - from) / plan.step;
@@ -79,7 +82,31 @@ export function createFishReconstructionLoader(
         cut > Math.floor(row.timeMs / plan.step) * plan.step) {
       throw new FishError('复原取数必须止于信号时刻之前已收盘的 K 线', 'readings');
     }
-    if (isTuringCupSymbol(row.symbol)) return loadTuringWindow(row, from, cut, plan, signal);
+    if (isTuringCupSymbol(row.symbol)) {
+      const data=await loadTuringWindow(row,from,cut,plan,signal);
+      if(!plan.strength?.ranked)return data;
+      // The local competition archive is its own universe. A ticker can
+      // participate only once its own history is warm at the requested close.
+      const archive=await loadTuringReplayArchive();
+      if(!archive)throw new FishError('缺少图灵杯同期全市场行情，无法核验排名','history');
+      const asMarket=(symbol:string)=>({symbol,instrument:symbol,base:turingCupTicker(symbol).replace(/USDT$/,''),multiplier:1});
+      const markets=Object.keys(archive.markets).map(t=>asMarket(turingCupSymbol(t)));
+      turing??={
+        exchange:'binance',btc:()=>asMarket(turingCupSymbol('BTCUSDT')),list:async()=>markets,
+        strengthHistory:async()=>[{at:archive.anchorMs,markets}],
+        candles:async(m,end,s,q)=>{
+          const step=intervalMs(q!.interval);
+          const start=end-q!.count*step;
+          const raw=await fetchResearchKlines(m.symbol,start,end,undefined,s,q!.interval,true);
+          if(!q?.marketEvidence)return raw;
+          const tick=await readTuringCupTickSize(m.symbol,s);
+          return raw.map(bar=>({...bar,DBL5_tick_size:tick,SBS5M_tick_size:tick,ATI6H_tick_size:tick,PRS6H_tick_size:tick,
+            PRS6H_symbol:m.symbol,PRS6H_data_source:'turing-cup',ATI6H_quoteVolume:bar.quoteVolume,ATI6H_takerBuyQuoteVolume:bar.takerBuyQuoteVolume}));
+        },
+        taker:async(_m,b)=>b,
+      };
+      return strengthMarket(turing,asMarket(row.symbol),data,plan,signal);
+    }
     // Retention is relative to a freshly sampled clock, including when all signals are historical.
     clock ??= serverClock(signal);
     const now = await clock;
@@ -122,9 +149,10 @@ export function createFishReconstructionLoader(
     validateFishBars(raw, cut, count, plan.step);
     const bars = plan.usesTaker ? bounded(await adapter.taker(market, raw, signal, query)) : raw;
     validateFishBars(bars, cut, count, plan.step);
-    if (bars.some(b => plan.compiled.usesAmounts && (!Number.isFinite(indicatorQuote(plan.def,b)) ||
+    if (bars.some(b => plan.compiled.usesAmounts && (!Number.isFinite(indicatorQuote(plan.strength?.source.def??plan.def,b)) ||
         (plan.usesTaker && !Number.isFinite(b.takerBuyQuoteVolume))))) throw new FishError('成交额读数不全', 'readings');
-    if (!plan.compiled.usesBtc) return bars;
+    const complete=(data:ResearchBar[])=>plan.strength?.ranked?strengthMarket(adapter,market!,data,plan,signal):data;
+    if (!plan.compiled.usesBtc) return complete(bars);
     const btcMarket = exchange === 'binance'
       ? { symbol: 'BTCUSDT', instrument: 'BTCUSDT', base: 'BTC', multiplier: 1 }
       : adapter.btc();
@@ -132,7 +160,7 @@ export function createFishReconstructionLoader(
     validateFishBars(btc, cut, count, plan.step);
     if (btc.some(b => !(b.close > 0) || !Number.isFinite(b.close))) throw new FishError('BTC参考收盘价无效', 'readings');
     const closes = new Map(btc.map(b => [b.openTime, b.close]));
-    return bars.map(b => ({ ...b, refClose: closes.get(b.openTime)! }));
+    return complete(bars.map(b => ({ ...b, refClose: closes.get(b.openTime)! })));
   };
   // As in fishing, a banned venue stops issuing requests for this run. Other venues still work.
   const banned = new Map<FishExchange, FishError>();

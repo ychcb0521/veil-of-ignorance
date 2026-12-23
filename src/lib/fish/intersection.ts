@@ -1,3 +1,4 @@
+import {strengthAccess} from '@/lib/fish/adapters';
 import { hasOriginAge, originPassesAt } from './crossing';
 import { definitionKey, intervalOf, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { shortFishHash, type FishAlgorithmSettings, type FishProgram, type FishSnapshot } from './algorithm';
@@ -226,7 +227,7 @@ export function intersectFishResults(rows: readonly FishMemberResult[], plans: r
 }
 /** Request once per venue/instrument/period, then give each program exactly its own trailing N. */
 export function sharedFishAdapters(adapters: Map<FishExchange,FishDataAdapter>, plans: readonly FishProgram[], anchorMs:number, eligible?: (exchange:FishExchange,p:FishProgram)=>boolean, fiveMinuteMinimum = 0, reuseWindows = false): Partial<Record<FishExchange,FishDataAdapter>> {
-  const evidence = plans.some(p => p.compiled.usesDbl5 || p.compiled.usesSbs5m || p.compiled.usesPrs6h || p.compiled.usesAti6h);
+  const evidence = plans.some(p => p.requiresMarketEvidence || p.compiled.usesDbl5 || p.compiled.usesSbs5m || p.compiled.usesPrs6h || p.compiled.usesAti6h);
   return Object.fromEntries([...adapters].map(([exchange,adapter])=>{
     const windows = new Map<string, ResearchBar[]>();
     const candles=new Map<string,Promise<ResearchBar[]>>(),takers=new Map<string,Promise<ResearchBar[]>>();let universe:ReturnType<FishDataAdapter['list']>|undefined;
@@ -237,7 +238,7 @@ export function sharedFishAdapters(adapters: Map<FishExchange,FishDataAdapter>, 
       if (!eligible || eligible(exchange,plan)) sizes.set(interval,Math.max(sizes.get(interval)??0,plan.N));
     }
     const countFor=(interval:string,minimum:number)=>Math.max(minimum,sizes.get(interval)??0);
-    return [exchange,{exchange,btc:()=>adapter.btc(),list:(signal:AbortSignal)=>universe??=adapter.list(signal),
+    return [exchange,{...strengthAccess(adapter),exchange,btc:()=>adapter.btc(),list:(signal:AbortSignal)=>universe??=adapter.list(signal),
       candles:(market,cut,signal,query)=>{
         const count=countFor(query.interval,query.count),key=`${market.instrument}|${query.interval}|${cut}`;
         if(!candles.has(key))candles.set(key,adapter.candles(market,cut,signal,{...query,count,allowPartial:true,...(evidence?{marketEvidence:true}:{})}));

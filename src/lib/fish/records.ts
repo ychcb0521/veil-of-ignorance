@@ -146,6 +146,9 @@ export function fishSourceLabel(a: Partial<FishSnapshot> | undefined): string {
   const state = id === 'state' || (id == null && a.featureShort === 'S');
   const short = state ? 'S' : a.featureShort || a.featureName || id || '—';
   if(id&&isDbl5CaptureLine(id))return short;
+  if(id==='fish-cumulative-strength-v1') {
+    return short;
+  }
   const H = a.H ?? (parts && parts[2] !== '=' ? Number(parts[2]) : undefined);
   const metric = savedFishMetric(a);
   const average = metric ? /^avg_(.+?)(?:_(\d+))?$/.exec(metric) : null;
@@ -159,6 +162,9 @@ export function fishSourceLabel(a: Partial<FishSnapshot> | undefined): string {
 }
 /** 捕捞过程显示捕获时实际比较的序列；「结果」只从保存的公式解析，不读当前账号定义。 */
 export function fishMetricLabel(a: Partial<FishSnapshot>): string {
+  if (a.featureId==='fish-cumulative-strength-v1') return ({
+    STRENGTH_RANK:'全市场名次',STRENGTH_TOTAL:'有效标的数',STRENGTH_PERCENTILE:'市场百分位',STRENGTH_CHANGE:'排名变化',
+  } as Record<string,string>)[a.statistic??''] ?? '累积值';
   const key = a.algorithmKey?.split('|');
   const parts = key?.length === 6 ? key : undefined;
   const metric = savedFishMetric(a);

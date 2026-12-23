@@ -1,3 +1,4 @@
+import {strengthChoices} from './algorithmMetricMenu';
 import { encodeFishRange, rangeAtThreshold, withinCaptureLimit, type FishRange } from '@/lib/fish/thresholdRange';
 /** Browser-only reconstruction. No signal mutation or persistence takes place in this module. */
 import type { TradeSignal } from '@/lib/signalLibrary';
@@ -53,7 +54,13 @@ export type FishReconstructionLoader = ((row:TradeSignal,from:number,cut:number,
 const coinKey = (row:TradeSignal) => `${row.exchange??'binance'}|${row.market??'crypto'}|${row.symbol}`;
 export const reconstructionSignalKey = (row:TradeSignal) => `${coinKey(row)}@${row.timeMs}`;
 export const reconstructionDirection = (id:string):'>'|'<' => isSellerFeature(id)?'<':'>';
-export const reconstructionAlgorithmKey = (plan:FishProgram) => shortFishHash(JSON.stringify([plan.def.id,definitionKey(plan.def),plan.def.scale,plan.def.unit,'结果',plan.settings.range?plan.settings.direction:reconstructionDirection(plan.def.id),plan.settings.threshold,...(plan.settings.range?[encodeFishRange(plan.settings.range.min,plan.settings.range.max)]:[])]));
+const statisticFor=(plan:FishProgram)=>plan.strength?plan.statisticName:'结果';
+const directionFor=(plan:FishProgram)=>plan.strength||plan.settings.range?plan.settings.direction:reconstructionDirection(plan.def.id);
+const labelFor=(plan:FishProgram)=>{
+  if(!plan.strength)return plan.def.short||plan.def.name;
+  return plan.def.short+' · '+strengthChoices.find(c=>c.name===plan.statisticName)?.label;
+};
+export const reconstructionAlgorithmKey = (plan:FishProgram) => shortFishHash(JSON.stringify([plan.def.id,definitionKey(plan.def),plan.def.scale,plan.def.unit,statisticFor(plan),directionFor(plan),plan.settings.threshold,...(plan.settings.range?[encodeFishRange(plan.settings.range.min,plan.settings.range.max)]:[])]));
 const check = (signal:AbortSignal) => { if(signal.aborted)throw new DOMException('已取消','AbortError'); };
 const skipReason = (error:unknown):FishReconstructionSkip => error instanceof FishError ? error.kind==='skipped'?'retention':['gap','history','readings'].includes(error.kind)?error.kind as FishReconstructionSkip:'failed':'failed';
 type Interval = [number,number];
@@ -75,7 +82,7 @@ interface Sample {
   currentRaw?:Float64Array; currentTimes?:number[]; reading?:number;
 }
 interface RangeCache { bars:Map<number,ResearchBar>; covered:Interval[]; coin:string; step:number; count:number }
-const rangeGroup = (plan:FishProgram) => `${plan.step}|${plan.usesTaker}|${plan.compiled.usesBtc}`;
+const rangeGroup = (plan:FishProgram) => `${plan.strength?.ranked?plan.strength.key:""}|${plan.step}|${plan.usesTaker}|${plan.compiled.usesBtc}`;
 function quantile(values:readonly number[],q:number):number {
   const a=[...values].sort((x,y)=>x-y),at=(a.length-1)*q,lo=Math.floor(at),weight=at-lo;
   return weight===0?a[lo]:a[lo]*(1-weight)+a[lo+1]*weight;
@@ -124,7 +131,7 @@ function metrics(samples:readonly Sample[],threshold:number,plan:FishProgram,lab
 /** Chronological requests never prefetch a later signal's tail. Every evaluated input is clipped again at that signal's cutoff. */
 export async function collectFishReconstruction(options:FishReconstructionOptions,load:FishReconstructionLoader):Promise<FishReconstructionResult> {
   const {signal,onProgress}=options;
-  const plans=options.plans.map(p=>compileFishProgram(p.def,{statistic:'结果',direction:p.settings.range?p.settings.direction:reconstructionDirection(p.def.id),range:p.settings.range,threshold:p.settings.threshold,constraints:[]}));
+  const plans=options.plans.map(p=>compileFishProgram(p.def,{statistic:statisticFor(p),direction:directionFor(p),range:p.settings.range,threshold:p.settings.threshold,constraints:[]}));
   const ordered=options.signals.map((row,index)=>({row,index})).sort((a,b)=>a.row.timeMs-b.row.timeMs||reconstructionSignalKey(a.row).localeCompare(reconstructionSignalKey(b.row))||a.index-b.index);
   const boundary=ordered.length?Math.max(1,Math.floor(ordered.length*.7)):0;
   const trainingLabels=ordered.slice(0,boundary).map(x=>x.row),allLabels=ordered.map(x=>x.row);
@@ -147,6 +154,9 @@ export async function collectFishReconstruction(options:FishReconstructionOption
         const count=plan.N+Math.ceil(LOOKBACK/plan.step),from=cut-count*plan.step;
         const group=rangeGroup(plan),key=`${sample.coin}|${group}`;
         const cache:RangeCache=ranges.get(key)??{bars:new Map<number,ResearchBar>(),covered:[],coin:sample.coin,step:plan.step,count:maximumCounts.get(group)!};ranges.set(key,cache);
+        // A ranked tail needs the same warm-up history for every peer. Raw
+        // range-cache fragments alone cannot rebuild a complete cross section.
+        if(plan.strength?.ranked){cache.covered=[];cache.bars.clear();}
         for(const [a,b] of uncovered(from,cut,cache.covered)){
           check(signal);let fetched:readonly ResearchBar[];
           try{fetched=await load(row,a,b,plan,signal);}catch(error){
@@ -197,7 +207,7 @@ export async function collectFishReconstruction(options:FishReconstructionOption
       const best=[...scan].filter(s=>s.train.valid>0).sort((a,b)=>(b.train.f1??-1)-(a.train.f1??-1)||(a.train.noiseRate??Infinity)-(b.train.noiseRate??Infinity)||(plan.settings.direction==='<'?b.threshold-a.threshold:a.threshold-b.threshold))[0];
       const fallback=scan.find(s=>s.threshold===plan.settings.threshold)!;
       const unavailable=(m:FishReconstructionMetrics):FishReconstructionMetrics=>({...m,strictHits:0,looseHits:0,strictRate:null,looseRate:null,noiseStarts:0,matchedStarts:0,totalStarts:0,noiseRate:null,precision:null,f1:null});
-      algorithms.push({key:reconstructionAlgorithmKey(plan),algorithmKey:plan.algorithmKey,featureId:plan.def.id,direction:plan.settings.direction,label:plan.def.short||plan.def.name,statistic:'结果',unit:plan.unit,step:plan.step,...(plan.settings.range?{range:plan.settings.range}:{}),currentThreshold:plan.settings.threshold,bestThreshold:best?.threshold??null,train:best?.train??unavailable(fallback.train),test:best?.test??unavailable(fallback.test),scan,
+      algorithms.push({key:reconstructionAlgorithmKey(plan),algorithmKey:plan.algorithmKey,featureId:plan.def.id,direction:plan.settings.direction,label:labelFor(plan),statistic:statisticFor(plan),unit:plan.unit,step:plan.step,...(plan.settings.range?{range:plan.settings.range}:{}),currentThreshold:plan.settings.threshold,bestThreshold:best?.threshold??null,train:best?.train??unavailable(fallback.train),test:best?.test??unavailable(fallback.test),scan,
         perSignal:rows.map(s=>({id:s.row.id,key:reconstructionSignalKey(s.row),symbol:s.row.symbol,timeMs:s.row.timeMs,split:s.split,skip:s.skip,reason:s.reason,reading:s.reading??null,best:best?match(s,best.threshold,plan):null,current:match(s,plan.settings.threshold,plan)}))});
     }
     check(signal);progress.status='complete';progress.current='';publish();

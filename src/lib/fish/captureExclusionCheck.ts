@@ -22,7 +22,7 @@ export function createCaptureExclusionCheck(rules: CaptureExclusions, load: Fish
     const read: FishReconstructionLoader = async (source, from, cut, plan, cancel) => {
       const needsExtraData = plan.usesTaker || plan.compiled.usesBtc || plan.requiresMarketEvidence
         || plan.compiled.usesDbl5 || plan.compiled.usesSbs5m || plan.compiled.usesPrs6h || plan.compiled.usesAti6h;
-      if (capture && !plan.background && !needsExtraData && capture.step === plan.step && capture.cut === cut && from >= cut - capture.count * plan.step) {
+      if (capture && !plan.strength?.ranked && !plan.background && !needsExtraData && capture.step === plan.step && capture.cut === cut && from >= cut - capture.count * plan.step) {
         try {
           const count = (cut - from) / plan.step;
           const bars = (await capture.bars).slice(-count);

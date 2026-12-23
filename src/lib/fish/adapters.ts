@@ -1,3 +1,4 @@
+import {recordStrengthUniverse} from './strengthUniverse';
 import {ArrayLruCache} from '../arrayLruCache';
 import {ati6hTickSize, peekAti6hTickSize} from '@/lib/ati6hMarketData';
 import { assertBinancePublicAllowed, noteBinanceRateLimit, publicRateLimitDeadline, BinanceRateLimitError } from '@/lib/binanceRateLimit';
@@ -81,6 +82,8 @@ function applySums(bars: readonly ResearchBar[], sums: Map<number,{buy:number;se
 }
 export interface FishBarQuery { marketEvidence?:boolean; /** Reconstruction drops out-of-window upstream rows before parsing. */ beforeCutoff?: boolean; allowPartial?: boolean; interval: ResearchInterval; count: number }
 export interface FishDataAdapter {
+  readonly strengthLive?:boolean;
+  strengthHistory?(from:number,cut:number,signal:AbortSignal):Promise<readonly {at:number;markets:readonly FishMarket[]}[]>;
   readonly exchange: FishExchange;
   /** Only online adapters opt in. Offline replay never fetches missing funding. */
   backgroundFunding?(symbol:string, from:number, cut:number, signal:AbortSignal):Promise<{fundingTime:number;rate:number}[]>;
@@ -89,7 +92,11 @@ export interface FishDataAdapter {
   candles(market: FishMarket, cut: number, signal: AbortSignal, query?: FishBarQuery): Promise<ResearchBar[]>;
   taker(market: FishMarket, bars: ResearchBar[], signal: AbortSignal, query?: FishBarQuery): Promise<ResearchBar[]>;
 }
+export function strengthAccess(adapter:FishDataAdapter) {
+  return {strengthLive:adapter.strengthLive,strengthHistory:adapter.strengthHistory?.bind(adapter)};
+}
 export class FishAdapter implements FishDataAdapter {
+  readonly strengthLive=true;
   private cache = new ArrayLruCache<ResearchBar>(30_000);
   private remember(key:string,bars:ResearchBar[]):void {
     const byTime=new Map((this.cache.get(key)??[]).map(b=>[b.openTime,b]));for(const b of bars)byTime.set(b.openTime,b);
@@ -179,6 +186,7 @@ export class FishAdapter implements FishDataAdapter {
     } else throw new FishError('该交易所尚未通过数据核实','failed');
     if(markets.some(m=>!m.symbol||!m.base||!(m.multiplier>0)||(m.market==='us_stock'&&!m.underlying))) throw new FishError('合约面值无效','readings');
     this.markets=[...new Map(markets.map(m=>[m.instrument,m])).values()].sort((a,b)=>a.symbol.localeCompare(b.symbol));
+    void recordStrengthUniverse(this.exchange,this.markets,Date.now());
     return this.markets;
   }
   btc(): FishMarket {

@@ -1,3 +1,4 @@
+import {STRENGTH_ID} from './strengthDefinition';
 /**
  * Local-only reconstruction cache. Never use sim_* keys or persisted-state/cloud writers here.
  * 【用户要求】2026-10-20「复原扫描的这个结果能保存吗？」——结果约 1 MB，localStorage（整站共用约 5 MB）满了就存不下，刷新即丢。
@@ -19,6 +20,7 @@ export function reconstructionCacheKey(account: string | undefined, cards: reado
     const d = c.frozen?.definition ?? defs.find(d => d.id === c.featureId);
     return [c.featureId, c.enabled, c.pref.statistic ?? '结果', c.pref.direction, c.pref.threshold,
       d ? definitionKey(d) : null, d?.scale, d?.unit, '结果', isSellerFeature(c.featureId)?'<':'>',
+      ...(c.featureId===STRENGTH_ID?[STRENGTH_ID,c.pref.time]:[]),
       ...(c.frozen ? [c.frozen.version, c.frozen.fingerprint] : [])];
   });
   // Include identity/source fields used by adapters, not ratings or UI-only notes.

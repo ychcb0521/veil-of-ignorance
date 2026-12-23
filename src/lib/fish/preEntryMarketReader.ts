@@ -30,14 +30,44 @@ export async function createPreEntryMarketReader(o:{condition:EntryMarketConditi
   if(plan.unavailable)throw Error(plan.unavailable);
   const start=Math.floor(o.since/plan.step)*plan.step,from=qualityHistoryFrom(o.load,start-plan.warm*plan.step,plan.step);
   if(from<0)throw Error(c.label+'：指标预热历史不足');
-  let history=from<start?[...await o.load(o.row,from,start,plan,o.signal)]:[];
-  if(from<start)validateFishBars(history,start,(start-from)/plan.step,plan.step);
+  // The strength evaluator also needs the contemporaneous cross section.
+  // Read whole closed bars once per scan chunk and index only up to each decision.
+  let strength: {from:number; cut:number; output:ReturnType<typeof evaluateFishProgram>} | undefined;
+  async function preload(until:number) {
+    if (!plan.strength) return;
+    const cut=Math.floor(until/plan.step)*plan.step;
+    if (cut<start || strength && cut<=strength.cut) return;
+    const begin=o.load.turingInitialization ? from : Math.max(from,(strength?.cut??start)-(plan.warm+1)*plan.step);
+    if (begin>=cut) return;
+    const bars=await o.load(o.row,begin,cut,plan,o.signal);
+    validateFishBars(bars,cut,(cut-begin)/plan.step,plan.step);
+    strength={from:begin,cut,output:evaluateFishProgram(bars,plan)};
+  }
+  let history=!plan.strength&&from<start?[...await o.load(o.row,from,start,plan,o.signal)]:[];
+  if(!plan.strength&&from<start)validateFishBars(history,start,(start-from)/plan.step,plan.step);
   let partial:ResearchBar|undefined,cache=createFormulaEvaluationCache(),hadValue=false,observationOrigin=o.origin??o.since;
   // Reuse only the finite scalar until history changes. The current minute,
   // zero-volume rule and origin-dependent constraints are evaluated on every read.
   let closedValue: number | undefined;
   let counts=new TriggerCounts();
   const read=(at:number,minute:ResearchBar):EntryConditionReading=>{
+    if (plan.strength) {
+      const close=Math.floor(at/plan.step)*plan.step;
+      if (!strength || close>strength.cut || close<=strength.from) return {id:c.id,at,pending:'等待已收盘的累积强度数据'};
+      const i=(close-strength.from)/plan.step-1;
+      const output=strength.output;
+      const value=output.average[i]*scale;
+      if (!Number.isFinite(value) || output.constraints.some(x=>!Number.isFinite(x[i]))) {
+        return {id:c.id,at,pending:'累积窗口或同期市场排名数据不足'};
+      }
+      if(isTuringCupSymbol(o.row.symbol)&&completeZeroTradeBar(minute))return {id:c.id,at,value,pending:'零成交分钟暂不准入',zeroTrade:true};
+      let met=c.range ? withinCaptureLimit(value,{range:c.range,direction:'>',threshold:0},1) : qualityConditionMet(value,c.direction,c.threshold);
+      if (c.originalDetector) {
+        if (c.snapshot.range) met=withinCaptureLimit(value,{direction:c.snapshot.direction??'>',threshold:c.snapshot.threshold,range:c.snapshot.range},1)&&(c.originalDetector.useOriginalRange||met);
+        if (output.constraints.some(x=>!x[i])) met=false;
+      }
+      return {id:c.id,at,value,met:counts.met(c,c.id,close,met)};
+    }
     const bars=c.timing==='closed'?history:partial?[...history,partial]:history;
     if(!bars.length)return {id:c.id,at,pending:'等待指标首根已收盘数据'};
     let value = closedValue;
@@ -73,8 +103,8 @@ export async function createPreEntryMarketReader(o:{condition:EntryMarketConditi
     }
     return {id:c.id,at,value,met:counts.met(c,c.id,at,met)};
   };
-  return {condition:c,plan,start,resetObservationOrigin(at:number){observationOrigin=at;counts=new TriggerCounts();},push(minute:ResearchBar){
-    if(minute.openTime<start||o.load.turingInitialization?.version===TURING_SCREENING_INITIALIZATION_VERSION&&minute.openTime<from)return;
+  return {condition:c,plan,start,preload,resetObservationOrigin(at:number){observationOrigin=at;counts=new TriggerCounts();},push(minute:ResearchBar){
+    if(plan.strength||minute.openTime<start||o.load.turingInitialization?.version===TURING_SCREENING_INITIALIZATION_VERSION&&minute.openTime<from)return;
     partial=aggregateQualityMinute(partial,minute,plan.step);
     const at=minute.openTime+60000;
     // Closed-only conditions observe the just-closed candle at its boundary.

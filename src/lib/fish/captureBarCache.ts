@@ -1,3 +1,4 @@
+import {strengthAccess} from '@/lib/fish/adapters';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { FishDataAdapter } from './adapters';
 
@@ -51,7 +52,7 @@ export class CaptureBarCache {
       }
       return bars;
     };
-    return {exchange:adapter.exchange,list:s=>adapter.list(s),btc:()=>adapter.btc(),taker:(...args)=>adapter.taker(...args),candles};
+    return {...strengthAccess(adapter),exchange:adapter.exchange,list:s=>adapter.list(s),btc:()=>adapter.btc(),taker:(...args)=>adapter.taker(...args),candles};
   }
 
   private remove(key:string) {

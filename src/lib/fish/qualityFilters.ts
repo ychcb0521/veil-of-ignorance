@@ -1,3 +1,6 @@
+import {DIRECTIONAL_TWO_ADX_DEF} from '@/lib/deepDig/features';
+import {readStrength,STRENGTH_ID,strengthDefinition,strengthLabel} from './strengthDefinition';
+import {strengthChoices} from './algorithmMetricMenu';
 import {compassDraft,compassIdentity,parseCompass,type HoldingCompass,type HoldingCompassDraft} from './holdingCompass';
 import { triggerFields } from './triggerCount';
 import { backgroundChoices, backgroundSnapshot, defaultBackgroundConfig } from './backgroundRegistry';
@@ -21,9 +24,20 @@ import type { QualityHoldingVeto, QualityOperator } from './qualityVeto';
 import { LIMITED_STATIC_DRAWDOWN_CHOICE, LIMITED_STATIC_DRAWDOWN_LABEL, LIMITED_STATIC_DRAWDOWN_VETO_VERSION, isLimitedStaticDrawdownVeto, holdingBoxStopIdentity, validateHoldingVeto, isHoldingPriceChoice, holdingPriceLabels, ADDITION_PROFIT_KIND, ADDITION_PROFIT_LABEL, PAYOFF_STOP_KIND, PAYOFF_STOP_LABEL } from './qualityVeto';
 import { additionMetricTime, withAdditionMetricTime, type AdditionMetricTime } from './qualityAdditionMetric';
 export interface QualityFilterChoice { key: string; featureId: string; metric: string; label: string; group: string }
+// Keep explicit restricted menus restricted. The regular account catalog
+// includes the default source, and frozen strength selections remain readable.
+const withStrength=(defs:readonly DeepDigFeatureDef[],explicit=false)=>
+  defs.some(d=>d.id===STRENGTH_ID)||(!explicit&&!defs.some(d=>d.id===DIRECTIONAL_TWO_ADX_DEF.id))
+    ?defs:[...defs,strengthDefinition];
 function build(definitions: readonly DeepDigFeatureDef[], originalPeriod = false) {
   const choices: QualityFilterChoice[] = [], defs = new Map<string,DeepDigFeatureDef>();
-  for (const def of definitions) {
+  for (const def of withStrength(definitions)) {
+    if(def.id===STRENGTH_ID){
+      defs.set(def.id,def);
+      for(const {name:metric,label} of strengthChoices)
+        choices.push({key:def.id+':'+metric,featureId:def.id,metric,label:def.short+' '+label,group:def.short});
+      continue;
+    }
     const item = researchIndicatorForFeature(def);
     try {
       const formula = item ? researchChartFormula(item,def.formula) : def.formula;
@@ -43,7 +57,7 @@ export const qualityFilterChoices = (definitions: readonly DeepDigFeatureDef[] =
 const catalogs = new Map<boolean, ReturnType<typeof compileCatalog>>();
 function compileCatalog(definitions: readonly DeepDigFeatureDef[], originalPeriod: boolean, key: string) {
   const {choices,defs}=build(definitions,originalPeriod);
-  const menu = definitions.flatMap(def=>{
+  const menu = withStrength(definitions).flatMap(def=>{
     const compiled=defs.get(def.id);if(!compiled)return [];
     const own=choices.filter(c=>c.featureId===def.id);
     return algorithmMetricMenu(originalPeriod ? def : compiled,own.map(c=>({name:c.metric,label:c.label}))).flatMap(metric=>{
@@ -65,7 +79,7 @@ function catalog(definitions: readonly DeepDigFeatureDef[], originalPeriod: bool
 export function qualityFilterDefinitions(definitions: readonly DeepDigFeatureDef[], originalPeriod = false) {
   const {rules} = catalog(definitions, originalPeriod);
   const result = new Map<string,DeepDigFeatureDef>();
-  for (const def of definitions) {
+  for (const def of withStrength(definitions)) {
     // Legacy duplicate IDs may end in an invalid definition. Preserve build's last valid row.
     if (result.has(def.id)) return build(definitions, originalPeriod).defs;
     const rule = rules.get(def.id);
@@ -86,6 +100,10 @@ export const inspectionMetricChoices = (definitions:readonly DeepDigFeatureDef[]
     return c;
   })];
 
+function metricLabel(choice:QualityFilterChoice, def:DeepDigFeatureDef){
+  const config=readStrength(def);
+  return config?choice.label+' · '+strengthLabel(config,choice.metric):choice.label;
+}
 export function makeQualityBuyFilter(choiceKey: string, direction: '<' | '>', threshold: number, enabled = true, definitions: readonly DeepDigFeatureDef[] = accountFeatureDefs()): QualityBuyFilter {
   const background = backgroundChoices.find(item=>item.key===choiceKey);
   if (background) {
@@ -94,10 +112,10 @@ export function makeQualityBuyFilter(choiceKey: string, direction: '<' | '>', th
     return {id:'buy-'+shortFishHash(JSON.stringify([choiceKey,direction,threshold,snapshot.definitionKey])),
       label:background.label,metric:background.metric,direction,threshold,enabled,snapshot};
   }
-  const {choices,defs}=build(definitions),choice=choices.find(c=>c.key===choiceKey),def=choice&&defs.get(choice.featureId);
+  const {choices,defs}=build(withStrength(definitions,choiceKey.startsWith(STRENGTH_ID+':'))),choice=choices.find(c=>c.key===choiceKey),def=choice&&defs.get(choice.featureId);
   if (!choice || !def) throw new Error('未知的过滤指标，请检查账号公式');
   if (!Number.isFinite(threshold)) throw new Error('过滤阈值须为有限数字');
-  return { id:`buy-${shortFishHash(JSON.stringify([choiceKey,direction,threshold]))}`,label:choice.label,metric:choice.metric,direction,threshold,enabled,
+  return { id:`buy-${shortFishHash(JSON.stringify([choiceKey,direction,threshold]))}`,label:metricLabel(choice,def),metric:choice.metric,direction,threshold,enabled,
     snapshot:metricSnapshot(choice,def,threshold,direction) };
 }
 function metricSnapshot(choice: QualityFilterChoice, def: DeepDigFeatureDef, threshold: number, direction: '<' | '>'): QualityBuyFilter['snapshot'] {
@@ -105,7 +123,7 @@ function metricSnapshot(choice: QualityFilterChoice, def: DeepDigFeatureDef, thr
 }
 export function makeQualitySignalMetrics(choiceKeys: readonly string[], definitions: readonly DeepDigFeatureDef[]): QualitySignalMetric[] {
   if (!choiceKeys.length) return [];
-  const {choices, defs} = build(definitions, true);
+  const {choices, defs} = build(withStrength(definitions,choiceKeys.some(k=>k.startsWith(STRENGTH_ID+':'))), true);
   return choiceKeys.map(key => {
     const distance = guardDistanceSignalChoices.find(choice => choice.key === key);
     const choice = distance ?? choices.find(choice => choice.key === key);
@@ -114,7 +132,7 @@ export function makeQualitySignalMetrics(choiceKeys: readonly string[], definiti
     if (!choice || !def) throw Error('未知的读数算法，请检查账号公式');
     const snapshot = metricSnapshot(choice, def, 0, '>');
     if (distance) snapshot.unit = 'ATR';
-    return {id:shortFishHash(JSON.stringify([key,snapshot.definitionKey,snapshot.interval])),label:choice.label,metric:choice.metric,snapshot};
+    return {id:shortFishHash(JSON.stringify([key,snapshot.definitionKey,snapshot.interval])),label:metricLabel(choice,def),metric:choice.metric,snapshot};
   });
 }
 export const qualityFilterChoiceKey = <T extends Pick<QualityBuyFilter, 'snapshot' | 'metric'>>(f: T) => `${f.snapshot.featureId}:${f.metric}`;

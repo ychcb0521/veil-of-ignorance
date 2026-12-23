@@ -1,3 +1,5 @@
+import {STRENGTH_ID} from '@/lib/fish/strengthDefinition';
+import {withFishDefinitionTime} from '@/lib/fish/qualityAdditionMetric';
 import { fishRangeFields, savedCaptureLimit } from '@/lib/fish/thresholdRange';
 import { reconstructionDirection } from '@/lib/fish/reconstruction';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -38,9 +40,11 @@ export function useFishReconstruction(account: string | undefined, signals: read
       const plans = cards.map((c, i) => {
         const def = captureCardDefinition(c, defs.find(d => d.id === c.featureId));
         if (!def) throw Error(`算法 ${i + 1} 的定义已不存在`);
-        const limit=savedCaptureLimit(c.pref.threshold,fishRangeFields(c.pref.threshold)?c.pref.direction:reconstructionDirection(def.id));
+        const strength=def.id===STRENGTH_ID;
+        const statistic=strength?c.pref.statistic??'结果':'结果';
+        const limit=savedCaptureLimit(c.pref.threshold,strength||fishRangeFields(c.pref.threshold)?c.pref.direction:reconstructionDirection(def.id));
         if (!limit) throw Error(`请先填写算法 ${i + 1} 的当前阈值`);
-        const plan = compileFishProgram(def, { statistic: '结果', ...limit, constraints: [] });
+        const plan = compileFishProgram(strength?withFishDefinitionTime(def,statistic,c.pref.time):def, { statistic, ...limit, constraints: [] });
         if (plan.unavailable) throw Error(`算法 ${i + 1}：${plan.unavailable}`);
         return plan;
       });

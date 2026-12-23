@@ -1,3 +1,4 @@
+import {STRENGTH_ID} from './strengthDefinition';
 import {validateHoldingImpulse1115Rule} from './holdingImpulse1115Classification';
 import {validateQualityVetoStages} from './qualityVetoStages';
 import {validateQualitySellStages} from './qualitySellStages';
@@ -34,7 +35,7 @@ export function makeQualitySellPlan(choice: string, direction: '<' | '>' | '>=',
   if (direction === '>=') throw Error('请选择有效的卖出方向');
   const filter = makeQualityBuyFilter(choice, direction, threshold ?? 0, true, definitions);
   const def = definitions.find(d => d.id === filter.snapshot.featureId)!;
-  if (filter.metric === '结果' || compileFeatureFormula(def.formula).program.statements.some(s => s.name === filter.metric)) {
+  if (filter.snapshot.featureId!==STRENGTH_ID && (filter.metric === '结果' || compileFeatureFormula(def.formula).program.statements.some(s => s.name === filter.metric))) {
     filter.snapshot.definitionKey = definitionKey({ ...def, interval: filter.snapshot.interval === '1h' ? '1h' : '5m' });
   }
   return { ...original, id: original?.id ?? id, label: filter.label, metric: filter.metric, snapshot: filter.snapshot,

@@ -81,6 +81,10 @@ function HitEvidence({ fish, signalTime, combinedAt }: { fish: FishSnapshot; sig
   if ((fish as { outcome?: string }).outcome === 'unknown') return <p className="text-muted-foreground">这一算法在截止时满足（{captureLimitText(dir,thr,fish.range)}），但从可用区间开头起就一直满足，找不到这一轮的起点。</p>;
   return <div className="space-y-1">
     <ol className="list-decimal space-y-0.5 pl-4">
+      {fish.strengthEvidence?.map(x=><li key={x.at}>
+        {t(x.at)} 累积强度 <b>{num(x.value)}</b>，全市场第 <b>{x.rank}</b> 名（共 {x.total} 个有效标的），百分位 {num(x.percentile)}%
+        {x.change!=null && x.previousAt!=null && <>，对比 {t(x.previousAt)} 第 {x.previousRank} 名，{x.change===0?'持平':(x.change>0?'上升 ':'下降 ')+Math.abs(x.change)+' 名'}</>}
+      </li>)}
       {fish.originCrossing ? <OriginEvidence fish={fish} signalTime={combinedAt??(fish.originCrossing.version!=='fish-origin-crossing-v1'?signalTime:undefined)}/> : fish.crossing?.version===DURATION_VERSION ?
         <li>{crossingText(dir,thr,fish.crossing)}，{start!=null?t(start):'—'} 收盘读数 <b>{num(fish.startAverage*scale)}</b>，本段首次超过持续时间。</li>
         : fish.crossing?.version===POINT_CROSSING_VERSION ?

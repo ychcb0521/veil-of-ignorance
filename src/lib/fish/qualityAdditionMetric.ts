@@ -1,3 +1,4 @@
+import { makeStrengthDefinition, strengthLabel, readStrength, STRENGTH_ID, type StrengthSettings } from './strengthDefinition';
 import { backgroundDefinitionKey, readBackgroundConfig, type BackgroundConfig } from './backgroundRegistry';
 import { usesHourlyCda } from '@/lib/cdaPeriods';
 import { VOLUME_ADX, isSmoothAdx } from '../volumeAdx';
@@ -15,7 +16,10 @@ const BASE_FIELD = 'addition-base=';
 const BASE_LABEL_FIELD = 'addition-label=';
 const BASE_INTERVAL_FIELD = 'base-interval=';
 type TimeField = 'window' | 'avgh' | 'hl';
-export type AdditionMetricTime = Partial<Record<TimeField, string>> & { background?: BackgroundConfig; interval?: ResearchInterval; atrBars?: string; adxBars?: string; returnWeight?: string; volumeWeight?: string; smoothBars?: string };
+export type StrengthDraft = Omit<StrengthSettings,'hours'|'compareHours'> & {
+  hours:string; compareHours:string; sourceTime?:AdditionMetricTime;
+};
+export type AdditionMetricTime = Partial<Record<TimeField, string>> & { strength?: StrengthDraft; background?: BackgroundConfig; interval?: ResearchInterval; atrBars?: string; adxBars?: string; returnWeight?: string; volumeWeight?: string; smoothBars?: string };
 const atrPriceCall = /^(\s*ATRP\s*=\s*atr\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*\))/m;
 
 const twoReturnCall = /^(\s*TWO_ADX_RETURN\s*=\s*two_adx_return\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
@@ -135,6 +139,29 @@ export function withMetricSnapshotTime<T extends Pick<QualityBuyFilter, 'label' 
 export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMetricTime = {}): QualityBuyFilter {
   const snapshot = base.snapshot;
   const originalTime = additionMetricTime(snapshot);
+  if (snapshot.featureId === STRENGTH_ID) {
+    const draft = time.strength;
+    if (!draft && !originalTime.strength) return base;
+    const def = additionMetricBaseDefinition(snapshot);
+    const initial = readStrength(def)!;
+    const config = draft ? {
+      source:withFishDefinitionTime(draft.source,draft.metric,draft.sourceTime),
+      metric:draft.metric,hours:Number(draft.hours),compareHours:Number(draft.compareHours),mode:draft.mode,
+    } : initial;
+    const next = makeStrengthDefinition(config);
+    const originalKey = timedDefinitionFields(snapshot).find(v=>v.startsWith(BASE_FIELD))?.slice(BASE_FIELD.length) ?? snapshot.definitionKey!;
+    const label = timedDefinitionFields(snapshot).find(v=>v.startsWith(BASE_LABEL_FIELD))?.slice(BASE_LABEL_FIELD.length) ?? base.label;
+    const suffix = ' · '+strengthLabel(initial,base.metric);
+    const prefix = label.endsWith(suffix) ? label.slice(0,-suffix.length) : label;
+    const parts = JSON.parse(definitionKey(next));
+    if (draft) parts.push(ADDITION_INDICATOR_TIME_VERSION, TIME_FIELD + JSON.stringify({strength:draft}),
+      BASE_FIELD + originalKey, BASE_INTERVAL_FIELD + intervalOf(def), BASE_LABEL_FIELD + label);
+    const key = draft ? JSON.stringify(parts) : originalKey;
+    if (key === snapshot.definitionKey) return base;
+    const id = 'buy-'+shortFishHash(JSON.stringify([snapshot.featureId+':'+base.metric,base.direction,base.threshold,key]));
+    return {...base,id,label:draft ? prefix+' · '+strengthLabel(config,base.metric) : label,
+      snapshot:{...snapshot,definitionKey:key,interval:intervalOf(next)}};
+  }
   if (originalTime.background) {
     if (time.interval && time.interval!=='5m') throw Error('背景调查只支持 5 分钟 K 线');
     const definitionKey = backgroundDefinitionKey(time.background ?? originalTime.background);
@@ -224,11 +251,11 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
     }
     parts.push(ADDITION_INDICATOR_TIME_VERSION, TIME_FIELD + JSON.stringify(timeRecord), BASE_FIELD + baseKey, BASE_LABEL_FIELD + baseLabel);
   }
-  const definitionKey = configured ? JSON.stringify(parts) : baseKey;
+  const finalKey = configured ? JSON.stringify(parts) : baseKey;
   const label = [baseLabel, ...(periodChanged ? [interval] : []), ...(barsChanged ? [`${barPeriod?.name} ${bars} 根`] : []), ...(smoothChanged ? ['平滑 '+smoothBars+' 根'] : []), ...(volumeChanged ? [`成交量权重 ${volumeWeight}`] : []), ...(weightChanged ? [`涨跌幅权重 ${weight}`] : []), ...selected.map(([field,hours]) => `${labels[field]} ${hours} 小时`)].join(' · ');
-  const next = { ...snapshot, definitionKey, ...(periodChanged || originalTime.interval ? { interval } : {}) };
+  const next = { ...snapshot, definitionKey:finalKey, ...(periodChanged || originalTime.interval ? { interval } : {}) };
   if (configured) qualityMetricPlan(next, base.metric);
   const choice = snapshot.featureId + ':' + base.metric;
-  const id = 'buy-' + shortFishHash(JSON.stringify([choice, base.direction, base.threshold, ...(configured ? [definitionKey] : [])]));
+  const id = 'buy-' + shortFishHash(JSON.stringify([choice, base.direction, base.threshold, ...(configured ? [finalKey] : [])]));
   return { ...base, id, label, snapshot: next };
 }

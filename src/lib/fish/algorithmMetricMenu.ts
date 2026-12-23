@@ -1,9 +1,16 @@
+import {STRENGTH_ID} from './strengthDefinition';
+export const strengthChoices = [
+  {name:'STRENGTH',label:'累积值'}, {name:'STRENGTH_RANK',label:'全市场名次'},
+  {name:'STRENGTH_TOTAL',label:'有效总数'}, {name:'STRENGTH_PERCENTILE',label:'百分位（%）'},
+  {name:'STRENGTH_CHANGE',label:'排名变化（正数上升）'},
+];
 /** UI choices only. Execution and saved formulas retain their complete statistic registry. */
 import type { DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { compileFeatureFormula } from '@/lib/deepDig/features';
 import { researchIndicatorForFeature, researchSeriesNames } from '@/lib/researchIndicators';
 
 export function algorithmMetricMenu(def: DeepDigFeatureDef, available: readonly {name:string;label:string}[]) {
+  if(def.id===STRENGTH_ID)return strengthChoices.filter(c=>available.some(a=>a.name===c.name));
   if(def.sixSourceId)return [{name:'结果',label:'六段等权'}];
   try {
     const item=researchIndicatorForFeature(def),names=researchSeriesNames(item,def.formula);

@@ -1,3 +1,5 @@
+import {readStrength,STRENGTH_ID,strengthLabel} from './strengthDefinition';
+import {cumulativeStrength,rankChange,type StrengthMode,type StrengthRank} from './cumulativeStrength';
 import { ROLLING_RETURN_ID, returnLabel } from './rollingReturn';
 import { directionalTwoAdxHistory } from '../directionalTwoAdx';
 import { priceVadxHistory } from '../priceVadx';
@@ -12,8 +14,8 @@ import { dbl5ProfileForFeature } from '@/lib/dbl5m';
 import {dbl5FieldUnit} from '@/lib/dbl5m';
 import {guardPlusFieldUnit,type Dbl5GuardPlusRow} from '@/lib/dbl5GuardPlus';
 /** Fishing composes a program; all numerical evaluation stays in Deep dig's engine. */
-import { ATR_PRICE_PCT_DEF, compileFeatureFormula, evaluateOnBars, featureWindowMs, intervalOf, halfLifeOf, avgHoursOf, featureParams, definitionKey, SERIES_VARIABLES, PARAM_VARIABLES, type DeepDigFeatureDef, type CompiledFeature } from '@/lib/deepDig/features';
-import { parseFormula, programHistoryBars, evaluateProgram, type Program, type Value } from '@/lib/deepDig/formula';
+import { roundBarInputs, ATR_PRICE_PCT_DEF, compileFeatureFormula, evaluateOnBars, featureWindowMs, intervalOf, halfLifeOf, avgHoursOf, featureParams, definitionKey, SERIES_VARIABLES, PARAM_VARIABLES, type DeepDigFeatureDef, type CompiledFeature } from '@/lib/deepDig/features';
+import { evaluateProgramVars, parseFormula, programHistoryBars, evaluateProgram, type Program, type Value } from '@/lib/deepDig/formula';
 import { intervalMs } from '@/lib/deepRsa/marketData';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { TradeSignal } from '@/lib/signalLibrary';
@@ -130,7 +132,9 @@ function convergenceHistory(program: Program,params: Record<string,number>,minut
   for(const st of program.statements){const d=depth(st.expr);maximum=Math.max(maximum,d);if(st.name){history.set(st.name,d);constants[st.name]=scalar(st.expr);}}
   return maximum;
 }
+export interface StrengthEvidence extends StrengthRank {key:string;value:number}
 export interface FishProgram {
+  strength?:{source:FishProgram;hours:number;mode:StrengthMode;lag:number;ranked:boolean;tail:Program;key:string};
   /** Native 5m state reader. The compiled price transport cannot be used as an indicator. */
   background?: {config: import('./backgroundRegistry').BackgroundConfig; metric: string};
   /** Request verified quote precision and native market amounts for a direct price reader. */
@@ -165,7 +169,8 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   if(!['>','<'].includes(settings.direction))throw new Error('方向只能选择 > 或 <');
   if(!(Number.isFinite(def.scale)&&def.scale>0))throw new Error('特征值显示倍率必须是有限正数');
   const statistic=settings.statistic??'结果',scale=statistic==='结果'?def.scale:1;
-  const unit = statistic === '结果' || def.id === ATR_PRICE_PCT_DEF.id ? def.unit
+  const unit = def.id===STRENGTH_ID ? (statistic==='STRENGTH_PERCENTILE'?'%':statistic==='STRENGTH_TOTAL'?'个':
+    statistic==='STRENGTH_RANK'||statistic==='STRENGTH_CHANGE'?'名':'指标值·小时') : statistic === '结果' || def.id === ATR_PRICE_PCT_DEF.id ? def.unit
     : guardPlusFieldUnit(statistic) ?? (dbl5ProfileForFeature(def.chartTemplate) ? dbl5FieldUnit(statistic) ?? '原值' : '原值');
   if(!fishStatistics(def).some(v=>v.name===statistic))throw new Error('所选统计量已不存在或不是序列，请重新选择');
   if(!Number.isFinite(settings.threshold/scale))throw new Error('换算后的阈值超出有效范围');
@@ -236,16 +241,73 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
     crossing?.version===POINT_CROSSING_VERSION?1:crossing?Math.floor(crossing.hours*3600000/step):0;
   if(crossing && span<1)throw Error('累计时长不能短于一根 K 线的周期');
   // 两项分钟证据只需公式指明的整段历史，不附加研究默认的 48 小时预热。
-  const warm=span+Math.max(programHistoryBars(program,params,step/60000)+1,star?0:Math.ceil(featureWindowMs(windowDef)/step),convergenceHistory(program,params,step/60000)+1);
+  let warm=span+Math.max(programHistoryBars(program,params,step/60000)+1,star?0:Math.ceil(featureWindowMs(windowDef)/step),convergenceHistory(program,params,step/60000)+1);
+  const configStrength=readStrength(frozen);
+  let strength:FishProgram['strength'];
+  if(configStrength){
+    const {source:definition,metric,hours,mode,compareHours}=configStrength;
+    frozen.short=frozen.name='累积强度 · '+strengthLabel(configStrength,statistic);
+    const source=compileFishProgram(definition,{statistic:metric,direction:'>',threshold:0,constraints:[]},'evidence');
+    const ranked=[...needed].some(n=>n.startsWith('STRENGTH_'));
+    const lag=needed.has('STRENGTH_CHANGE')?Math.ceil(Math.round(compareHours*3600000)/step):0;
+    const key=shortFishHash(definitionKey(frozen));
+    strength={source,mode,hours,lag,ranked,tail,key};
+    compiled.usesBtc ||= source.compiled.usesBtc;
+    compiled.usesAmounts ||= source.compiled.usesAmounts;
+    warm=span+source.warm+Math.ceil(Math.round(hours*3600000)/step)-1+lag+
+      Math.max(programHistoryBars(program,params,step/60000),convergenceHistory(program,params,step/60000));
+  }
   const origin=settings.originCrossing;
   const extra=origin ? Math.ceil((Math.max(origin.maxHours??origin.minHours??0,origin.ageEnabled?origin.ageHours!:0)+(origin.priorHours??0))*3600000/step)+1 : 0;
   const N=warm+546+extra, constraintKey=constraintFingerprint(texts);
-  return {usesTaker:inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (origin ? ':'+JSON.stringify([origin.version,origin.start,origin.minHours,origin.maxHours,origin.priorHours,origin.priorExtreme,origin.allowPullback,origin.retain,...(hasOriginAge(origin.version)?[origin.ageEnabled,origin.ageEnabled?origin.ageHours:null,origin.requireTarget]:[])]) : '') + (crossing?.version===DURATION_VERSION ? ':'+crossing.version+':'+crossing.hours : crossing?.version===POINT_CROSSING_VERSION ? ':'+crossing.version : crossing ? ':'+crossing.version+':'+crossing.start+':'+crossing.hours : '') + (settings.triggerCount ? ':'+settings.triggerCount.version+':'+settings.triggerCount.n : '') + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
+  const source=strength?.source.compiled;
+  return {...(strength?{strength,requiresMarketEvidence:!!(source?.usesDbl5||source?.usesSbs5m||source?.usesPrs6h||source?.usesAti6h)}:{}),
+    usesTaker:!!strength?.source.usesTaker||inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (strength?':'+strength.key:'') + (origin ? ':'+JSON.stringify([origin.version,origin.start,origin.minHours,origin.maxHours,origin.priorHours,origin.priorExtreme,origin.allowPullback,origin.retain,...(hasOriginAge(origin.version)?[origin.ageEnabled,origin.ageEnabled?origin.ageHours:null,origin.requireTarget]:[])]) : '') + (crossing?.version===DURATION_VERSION ? ':'+crossing.version+':'+crossing.hours : crossing?.version===POINT_CROSSING_VERSION ? ':'+crossing.version : crossing ? ':'+crossing.version+':'+crossing.start+':'+crossing.hours : '') + (settings.triggerCount ? ':'+settings.triggerCount.version+':'+settings.triggerCount.n : '') + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
 }
 export interface FishValues { originTraces?:Array<OriginTrace|undefined>; DBL5C_details?:import('../impulse1115Classification').Impulse1115ClassificationRow[]; DBL5_details?:import('../dbl5m').Dbl5Row[]; DBL5P_details?:Dbl5GuardPlusRow[]; SBS5M_details?:import('../sbs5m').SbsRow[]; PRS6H_details?:import('../prs6h').PrsRow[]; value: Float64Array; average: Float64Array; main: Float64Array; constraints: Float64Array[]; condition: Float64Array }
+// The same frozen source is used for the local integral and every peer.
+// Restart the warm-up after a gap, including for recursive smoothers.
+export function strengthValues(bars:readonly ResearchBar[],strength:NonNullable<FishProgram['strength']>) {
+  const {source,hours,mode}=strength;
+  const input=new Array<number>(bars.length).fill(NaN);
+  for(let start=0;start<bars.length;){
+    let end=start+1;
+    while(end<bars.length&&bars[end].openTime-bars[end-1].openTime===source.step)end++;
+    if(end-start>=source.warm){
+      const raw=evaluateFishProgram(bars.slice(start,end),source).average;
+      for(let j=source.warm-1;j<raw.length;j++)input[start+j]=raw[j]*source.scale;
+    }
+    start=end;
+  }
+  return cumulativeStrength(input,source.step,hours,mode,bars.map(b=>b.openTime+source.step));
+}
+function strengthResult(bars:readonly ResearchBar[],plan:FishProgram,inputs?:Parameters<typeof evaluateOnBars>[4]){
+  const spec=plan.strength!;
+  const values=strengthValues(bars,spec);
+  const series=()=>new Float64Array(bars.length).fill(NaN);
+  const STRENGTH=series(),STRENGTH_RANK=series(),STRENGTH_TOTAL=series(),STRENGTH_PERCENTILE=series(),STRENGTH_CHANGE=series();
+  bars.forEach((bar:ResearchBar & {strengthRank?:StrengthEvidence},i)=>{
+    STRENGTH[i]=values[i]??NaN;
+    const r=bar.strengthRank;
+    if(!r||r.key!==spec.key||values[i]==null)return;
+    STRENGTH[i]=r.value;
+    STRENGTH_RANK[i]=r.rank;
+    STRENGTH_TOTAL[i]=r.total;
+    STRENGTH_PERCENTILE[i]=r.percentile;
+    const j=i-spec.lag;
+    if(spec.lag&&j>=0&&bar.openTime-bars[j].openTime===spec.lag*plan.step)
+      STRENGTH_CHANGE[i]=rankChange(STRENGTH_RANK[j],r.rank);
+  });
+  const named={STRENGTH,STRENGTH_RANK,STRENGTH_TOTAL,STRENGTH_PERCENTILE,STRENGTH_CHANGE};
+  const evaluated=evaluateProgramVars(spec.tail,{...(inputs??roundBarInputs())(bars),...featureParams(plan.def),
+    ...named},{barMinutes:plan.step/60000});
+  for(const [name,series] of Object.entries(named))evaluated.vars.set(name,series);
+  return evaluated;
+}
 export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgram, inputs?: Parameters<typeof evaluateOnBars>[4]): FishValues {
   if (plan.background) throw new Error('背景调查只可用已收盘的专用 5 分钟读数');
-  const out=evaluateOnBars(bars,plan.compiled,plan.def,undefined,inputs),n=bars.length;
+  const out:ReturnType<typeof evaluateOnBars>=plan.strength?strengthResult(bars,plan,inputs)
+    :evaluateOnBars(bars,plan.compiled,plan.def,undefined,inputs),n=bars.length;
   const series=(name:string)=>{const x=out.vars.get(name)??NaN;return typeof x==='number'?new Float64Array(n).fill(x):x;};
   const value=series(plan.statisticName),average=series(plan.averageName);
   const origin=plan.settings.originCrossing;
@@ -267,6 +329,7 @@ export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgr
   return {value,average,main,constraints,condition,...(result?{originTraces:result.traces}:{}),...(out.DBL5C_details?{DBL5C_details:out.DBL5C_details}:{}),...(out.DBL5_details?{DBL5_details:out.DBL5_details}:{}),...(out.DBL5P_details?{DBL5P_details:out.DBL5P_details}:{}),...(out.SBS5M_details?{SBS5M_details:out.SBS5M_details}:{}),...(out.PRS6H_details?{PRS6H_details:out.PRS6H_details}:{})};
 }
 export interface FishSnapshot {
+  strengthEvidence?: (StrengthRank & {at:number;value:number;previousRank?:number;previousAt?:number;change?:number})[];
   originCrossing?:OriginCrossing; originTrace?:OriginTrace;
   crossing?:Crossing;
   trendEvidence?:TrendEvidenceResult;
@@ -347,6 +410,19 @@ export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:
   const dblEvidence=r.DBL5_details?.find(row=>row.at===bars[end].openTime+plan.step);
   const sbsEvidence=r.SBS5M_details?.find(row=>row.at===bars[end].openTime+plan.step);
   const fish:FishSnapshot={...(settings.originCrossing?{originCrossing:{...settings.originCrossing},originTrace}:{}),...(settings.crossing?{crossing:{...settings.crossing}}:{}),...(dblEvidence?{DBL5_evidence:dblEvidence}:{}),...(sbsEvidence?{SBS5M_evidence:sbsEvidence}:{}),...(prsEvidence?{PRS6H_evidence:prsEvidence}:{}),statistic:settings.statistic??'结果',featureId:def.id,featureName:def.name,featureShort:def.short,definitionKey:definitionKey(def),interval:intervalOf(def),direction:settings.direction,threshold:settings.threshold,thresholdRaw:settings.threshold/plan.scale,...(settings.range?{range:{...settings.range}}:{}),scale:plan.scale,unit:plan.unit,constraints:plan.texts,constraintKey:plan.constraintKey,algorithmKey:plan.algorithmKey,average:r.average[end],value:r.value[end],cbi2:r.value[end],startAverage:r.average[k],previousAverage:r.average[k-1],cutoffMs,startIndex:k,cutoffIndex:end,startConstraints:r.constraints.map(c=>c[k]?1:0),cutoffConstraints:r.constraints.map(c=>c[end]?1:0)};
+  if (plan.strength?.ranked) {
+    const {key,lag}=plan.strength;
+    const evidenceAt=(i:number)=>(bars[i] as (ResearchBar & {strengthRank?:StrengthEvidence})|undefined)?.strengthRank;
+    fish.strengthEvidence=(k===end?[end]:[k,end]).flatMap(i=>{
+      const item=evidenceAt(i);
+      if (item?.key!==key) return [];
+      const previous=lag>0?evidenceAt(i-lag):undefined;
+      const {rank,total,percentile,value}=item;
+      return [{at:bars[i].openTime+plan.step,rank,total,percentile,value,
+        ...(previous?.key===key && bars[i].openTime-bars[i-lag].openTime===lag*plan.step
+          ? {previousRank:previous.rank,previousAt:bars[i-lag].openTime+plan.step,change:rankChange(previous.rank,rank)} : {})}];
+    });
+  }
   const guardPlus=r.DBL5P_details?.find(row=>row.at===bars[end].openTime+plan.step);
   if(guardPlus)fish.DBL5P_evidence=guardPlus;
   const classification=r.DBL5C_details?.find(row=>row.at===bars[end].openTime+plan.step);

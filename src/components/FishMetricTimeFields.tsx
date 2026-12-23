@@ -1,3 +1,9 @@
+import { readStrength, STRENGTH_ID } from '@/lib/fish/strengthDefinition';
+import { fishFeatureDefinitions } from '@/lib/fish/features';
+import { fishStatistics } from '@/lib/fish/algorithm';
+import { accountFeatureDefs } from '@/lib/featureSource';
+import { algorithmMetricMenu } from '@/lib/fish/algorithmMetricMenu';
+import type { StrengthDraft } from '@/lib/fish/qualityAdditionMetric';
 import { ROLLING_RETURN_ID } from '@/lib/fish/rollingReturn';
 import { InvestigationEnabled } from './InvestigationEnabled';
 import { BackgroundConfigFields } from './BackgroundConfigFields';
@@ -55,6 +61,12 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
   if (!options) return null;
   const { base, periods, hours } = options;
   const time = draftTime ?? (snapshot && additionMetricTime(snapshot));
+  if (base.id === STRENGTH_ID) {
+    const saved = readStrength(base)!;
+    const draft = time?.strength ?? {...saved,hours:String(saved.hours),compareHours:String(saved.compareHours)};
+    return <StrengthFields label={label} draft={draft} change={strength=>onChange({strength})}
+      disabled={disabled} className={className} metric={metric}/>;
+  }
   const interval = time?.interval ?? intervalOf(base);
   const barPeriod = metricBarPeriod(base);
   const hourly = usesHourlyCda(base);
@@ -166,4 +178,61 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
     </summary>
     {fields}
   </details>;
+}
+
+function sourceMetrics(def:DeepDigFeatureDef) {
+  const stats = fishStatistics(def);
+  const preferred = algorithmMetricMenu(def,stats);
+  return preferred.length ? preferred : stats;
+}
+
+function StrengthFields({label,draft,change,disabled,className,metric}:{
+  label:string; draft:StrengthDraft; change:(next:StrengthDraft)=>void;
+  disabled?:boolean; className:string; metric?:string;
+}) {
+  const defs = useMemo(()=>fishFeatureDefinitions(accountFeatureDefs()).flatMap(source=>{
+    if (source.id === STRENGTH_ID) return [];
+    try {
+      const metrics=sourceMetrics(source);
+      return metrics.length ? [{source,metrics}] : [];
+    } catch { return []; }
+  }),[]);
+  const {source,sourceTime}=draft;
+  const stats=useMemo(()=>sourceMetrics(source),[source]);
+  const update=(patch:Partial<StrengthDraft>)=>change({...draft,...patch});
+  const input=field+' w-20 font-mono';
+  return <div className={'min-w-0 space-y-1 text-[11px] text-muted-foreground '+className}>
+    <div className="flex flex-wrap items-center gap-1.5">
+      <label className="inline-flex max-w-full items-center gap-1">累积指标
+        <select aria-label={label+' 累积指标'} value={source.id} disabled={disabled} className={field+' max-w-56'}
+          onChange={e=>{
+            const selected=defs.find(x=>x.source.id===e.target.value);
+            if (selected) update({source:selected.source,metric:selected.metrics[0].name,sourceTime:undefined});
+          }}>
+          {!defs.some(x=>x.source.id===source.id) && <option value={source.id}>{source.name}</option>}
+          {defs.map(({source:s})=><option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      </label>
+      <select aria-label={label+' 累积读数'} disabled={disabled} className={field+' max-w-40'} value={draft.metric}
+        onChange={e=>update({metric:e.target.value})}>
+        {!stats.some(x=>x.name===draft.metric) && <option value={draft.metric}>{draft.metric}</option>}
+        {stats.map(m=><option key={m.name} value={m.name}>{m.label}</option>)}
+      </select>
+      <select aria-label={label+' 累积方式'} disabled={disabled} className={field} value={draft.mode}
+        onChange={e=>update({mode:e.target.value as StrengthDraft['mode']})}>
+        <option value="net">净累积</option><option value="positive">正向累积</option><option value="absolute">绝对值累积</option>
+      </select>
+      <label>过去 <input aria-label={label+' 累积时长（小时）'} type="number" min="0" step="any" className={input}
+        value={draft.hours} disabled={disabled} onChange={e=>update({hours:e.target.value})}/> 小时</label>
+      {metric==='STRENGTH_CHANGE' && <label>对比 <input aria-label={label+' 排名对比（小时前）'} type="number" min="0" step="any"
+        className={input} disabled={disabled} value={draft.compareHours}
+        onChange={e=>update({compareHours:e.target.value})}/> 小时前，正数表示上升</label>}
+      {metric==='STRENGTH_PERCENTILE' && <span>前 5% 可设百分位 ≥ 95，含边界并列</span>}
+    </div>
+    {metric?.startsWith('STRENGTH_') && <p>
+      同交易所、同类标的按已收盘数据排名。缺少同期名单时无排名{metric==='STRENGTH_CHANGE'?'，需两个时点均有名次，按对比时点最近已收盘值计算':''}。
+    </p>}
+    <FishMetricTimeFields label={label+' 源指标'} metric={draft.metric} definition={source}
+      time={sourceTime} onChange={sourceTime=>update({sourceTime})} disabled={disabled}/>
+  </div>;
 }

@@ -1,3 +1,4 @@
+import {STRENGTH_ID} from './strengthDefinition';
 import {HOLDING_DURATION_VERSION,HOLDING_COMPASS_VERSION,validateHoldingCompass,compassIdentity} from './holdingCompass';
 import {SELL_DURATION_VERSION,checkDownCross,sellThresholdText} from './qualityDownCross';
 import { COUNT_VERSION,requiredCount } from './triggerCount';
@@ -198,8 +199,14 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
     ...(screening?.sellRules??[]).flatMap(rule=>expressionConditions(rule.expression).map(condition=>condition.snapshot)),
     ...(screening?.hardVetoes??[]).map(rule=>rule.snapshot),
   ].filter((snapshot):snapshot is FishSnapshot=>!!snapshot);
-  const backgroundSnapshots = [...metricSnapshots, ...[...(plan.firstEntryVetoes??[]),...indicators]
-    .flatMap(v=>v.indicator ? [v.indicator.snapshot] : [])].filter(snapshot=>readBackgroundConfig(snapshot));
+  const allSnapshots=[...metricSnapshots,...[...(plan.firstEntryVetoes??[]),...indicators]
+    .flatMap(v=>v.indicator ? [v.indicator.snapshot] : [])];
+  const strengthSnapshots=[...allSnapshots,...(plan.mirrorTakeProfit?.event?.indicators??[]).map(v=>v.snapshot)]
+    .filter(snapshot=>snapshot?.featureId===STRENGTH_ID);
+  if(strengthSnapshots.length)add('cumulative-strength','自选指标','累积强度与排名变化',
+    join([STRENGTH_ID,...new Set(strengthSnapshots.map(formulaFingerprint))]),
+    '按已收盘周期小时加权，冻结源公式、读数、参数和窗口。按同期同交易所有效标的排名，旧名次减当前名次。');
+  const backgroundSnapshots = allSnapshots.filter(snapshot=>readBackgroundConfig(snapshot));
   if (backgroundSnapshots.length) add('background-risk','安检通道','纵向背景调查 · 5m',
     join([...new Set(backgroundSnapshots.map(s=>readBackgroundConfig(s)!.version+' #'+formulaFingerprint(s)))]),
     '冻结调查对象、横截面对照池、方向、回看窗口、风险参数与各条件使用的变量。');

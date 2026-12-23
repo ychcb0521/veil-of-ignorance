@@ -29,7 +29,7 @@ export async function readQualityMetricAt(source: TradeSignal, snapshot: FishSna
   mode: QualityEntryReading['mode'] | 'signal', load: FishReconstructionLoader, now: number, signal: AbortSignal, label = '买入') {
   if (signal.aborted) throw new DOMException('已取消','AbortError');
   const {plan,scale} = qualityMetricPlan(snapshot,metric);
-  const closed = mode === 'closed' || mode === 'signal' && (researchReadsClosedOnly(plan.def) || plan.compiled.usesDbl5 || plan.compiled.usesSbs5m || plan.compiled.usesPrs6h);
+  const closed = !!plan.strength || mode === 'closed' || mode === 'signal' && (researchReadsClosedOnly(plan.def) || plan.compiled.usesDbl5 || plan.compiled.usesSbs5m || plan.compiled.usesPrs6h);
   const minute = Math.floor(time/60000)*60000;
   if (!Number.isFinite(time) || time <= 0) throw Error(`缺少有效${label}时间`);
   if (minute>Math.floor(now/60000)*60000) throw Error(`${label}时刻尚未到达，不能提前读取`);

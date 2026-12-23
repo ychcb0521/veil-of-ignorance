@@ -107,6 +107,7 @@ async function readSignalGate(row: TradeSignal, signalAt: number, required: Entr
   let minute: ResearchBar | undefined;
   for (let cursor = from; cursor < at;) {
     const chunk = await loadQualityScanChunk(load, row, cursor, cursor, Math.min(at, cursor + 500 * M), transport, signal);
+    await Promise.all(readers.filter(r=>r.plan.strength).map(r=>r.preload(chunk.cut)));
     for (const bar of chunk.bars) {
       for (const reader of readers) {
         reader.push(bar);
@@ -272,7 +273,12 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
         // One slow OR branch must not postpone a ready guard/other algorithm.
         // Construct its reader only when the required history is in the past.
         let active:Awaited<ReturnType<typeof createPreEntryMarketReader>>|undefined,origin=record.startTime;
-        return {condition,plan,start:available,async prepare(at:number){if(!active&&at>=available)active=await createPreEntryMarketReader({condition,metricPlan,row,since:available,origin,load,signal});},push(minute:Parameters<NonNullable<typeof active>['push']>[0]){active?.push(minute);},read(at:number,minute:Parameters<NonNullable<typeof active>['read']>[1]):EntryConditionReading{return active?.read(at,minute)??{id:condition.id,at,pending:'等待准入算法预热'};},trim(){active?.trim();},resetObservationOrigin(at:number){origin=at;active?.resetObservationOrigin(at);}};
+        return {condition,plan,start:available,preload:(cut:number)=>active?.preload(cut),async prepare(at:number,cut:number){
+          if(!active&&at>=available) {
+            active=await createPreEntryMarketReader({condition,metricPlan,row,since:available,origin,load,signal});
+            await active.preload(cut);
+          }
+        },push(minute:Parameters<NonNullable<typeof active>['push']>[0]){active?.push(minute);},read(at:number,minute:Parameters<NonNullable<typeof active>['read']>[1]):EntryConditionReading{return active?.read(at,minute)??{id:condition.id,at,pending:'等待准入算法预热'};},trim(){active?.trim();},resetObservationOrigin(at:number){origin=at;active?.resetObservationOrigin(at);}};
       }));
       const firstGate=exclusionEnabled ? createPreEntryGate({conditions:firstConfig,start:record.startTime,row,load,signal,availableStart:start,allowEmptyObservation:fixedMinute!=null}) : undefined;
       const secondGate=exclusionEnabled ? createPreEntryGate({conditions:secondConfig,start:record.startTime,row,load,signal,latchHardStops:signalGate,allowEmptyObservation:fixedMinute!=null}) : undefined;
@@ -314,13 +320,14 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
             requestedCut=cursor+Math.max(1,Math.floor((requestedCut-cursor)/M/2))*M;
           }
         }
+        await Promise.all(readers.filter(r=>r.plan.strength).map(r=>r.preload(chunk.cut)));
         for(const minute of chunk.bars){
           // Resume replays used to bypass the paint/yield branch below. Yield
           // independently of publishing, including warmup and already-saved time.
           const pause=timeSlice();if(pause)await pause;
           if(signal.aborted)throw new DOMException('已暂停','AbortError');
           const at=minute.openTime+M;
-          if (deferred.length) await Promise.all(deferred.map(r => r.prepare!(at)));
+          if (deferred.length) await Promise.all(deferred.map(r => r.prepare!(at,chunk.cut)));
           readers.forEach(r=>r.push(minute));
           if (fixedMinute != null && at < fixedMinute) {
             for(const reader of readers)if(reader.condition.triggerCount&&at>=(conditionStarts.get(reader.condition.id)??fixedMinute)-23*(reader.condition.timing==='closed'?reader.plan.step:M))reader.read(at,minute);
