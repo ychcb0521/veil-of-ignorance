@@ -818,7 +818,7 @@ export class FishScanner {
       try{bars=[...await createStrengthMarket()(adapter,market,bars,plan,options.signal)];}
       catch(error){return {outcome:'readings',cutoffMs:cut,lines:[head,error instanceof Error?error.message:String(error)]};}
     }
-    const r = evaluateFishProgram(bars, plan), result = limitFishLookback(classifyFishProgram(market.symbol, bars, r, cut, plan,(options.anchorMs??clock.serverTime!)-(options.lookbackHours??1)*3600000),options.anchorMs??clock.serverTime!,options.lookbackHours,cut);
+    const r = evaluateFishProgram(bars, plan,undefined,market), result = limitFishLookback(classifyFishProgram(market.symbol, bars, r, cut, plan,(options.anchorMs??clock.serverTime!)-(options.lookbackHours??1)*3600000),options.anchorMs??clock.serverTime!,options.lookbackHours,cut);
     const end = bars.length - 1, first = plan.warm - 1, scale = plan.scale;
     const avgName = fishStatisticName(plan.def, plan.settings.statistic);
     const fmt = (v: number) => Number.isFinite(v) ? (v * scale).toFixed(4) : '—';
@@ -1394,7 +1394,7 @@ export class FishScanner {
                   const member:FishMemberResult={outcome:'wick',wick:evidence};
                   // The independent pool is counted before the downward-wick veto.
                   if (plan.def.id === B8_ID && fishTurnoverCheck(source,cut,plan.step,options.turnoverFloors ?? [])?.every(r=>r.ok)) {
-                    const value = evaluateFishProgram(source,plan,inputs).average.at(-1);
+                    const value = evaluateFishProgram(source,plan,inputs,market).average.at(-1);
                     if (b8PoolMember(value)) member.b8PoolClose = cut;
                   }
                   reportResult(memberKey,member);
@@ -1426,7 +1426,7 @@ export class FishScanner {
                 if(thinAt(cut)){await finishMarket(p);continue;}
                 stage=`${plan.def.short}计算`;
                 if(plan.strength?.ranked)bars=[...await strengthMarket(adapter,market,bars,plan,local.signal)];
-                let readings=evaluateFishProgram(bars,plan,inputs);
+                let readings=evaluateFishProgram(bars,plan,inputs,market);
                 // Optional numerical fixture injection used by transport tests; production always evaluates the composed program.
                 if(this.calculate){const r=this.calculate(bars);const main=Float64Array.from(r.average,a=>!Number.isFinite(a)?NaN:withinCaptureLimit(a,plan.settings,plan.scale)?1:0);readings={...readings,value:r.cbi2,average:r.average,main,condition:main};}
                 const classified=classifyFishProgram(market.symbol,bars,readings,cut,plan,node-(options.lookbackHours??1)*3600000);

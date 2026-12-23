@@ -1,3 +1,4 @@
+import {isPhase} from '@/lib/fish/entryPhases';
 import { TriggerCountField } from './TriggerCountField';
 import { gateNames,gateLabels,bandMode,type RazorGate } from '@/lib/fish/razorLimits';
 import { RazorLimitFields } from './FishRazorRows';
@@ -46,6 +47,10 @@ export function FishIndicatorEntryVetoFields({rows, definitions, enabled, onChan
         <input type="checkbox" aria-label={'启用'+label} checked={row.enabled} disabled={!enabled} onChange={e=>patch({enabled:e.target.checked})}/>
         <select className={inspection || razor ? field+' w-[17rem] max-w-[calc(100%-2rem)]' : field} aria-label={label+' 指标'} value={key} disabled={disabled} onChange={e=>{
           const next=newRow(e.target.value);
+          if(isPhase(next.base.snapshot.featureId)){
+            patch({base:{...next.base,direction:'>'},threshold:'0',time:undefined,band:undefined});
+            return;
+          }
           const switchSide=investigation && (defaultsToPinBelow(e.target.value)!==defaultsToPinBelow(key)
             || isFullWindowPinChoice(key) || isFullWindowPinChoice(e.target.value));
           patch({base:{...next.base,direction:switchSide?next.base.direction:row.base.direction},time:investigation && row.time?.background && next.base.snapshot.featureId===row.base.snapshot.featureId ? row.time : undefined,

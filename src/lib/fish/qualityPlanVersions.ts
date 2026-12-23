@@ -1,3 +1,4 @@
+import {isPhase} from './entryPhases';
 import {isMarketAdx} from './marketAdx';
 import {STRENGTH_ID} from './strengthDefinition';
 import {HOLDING_DURATION_VERSION,HOLDING_COMPASS_VERSION,validateHoldingCompass,compassIdentity} from './holdingCompass';
@@ -202,6 +203,10 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   ].filter((snapshot):snapshot is FishSnapshot=>!!snapshot);
   const allSnapshots=[...metricSnapshots,...[...(plan.firstEntryVetoes??[]),...indicators]
     .flatMap(v=>v.indicator ? [v.indicator.snapshot] : [])];
+  const phases=[...allSnapshots,...(plan.mirrorTakeProfit?.event?.indicators??[]).map(v=>v.snapshot)].filter(s=>isPhase(s?.featureId));
+  if(phases.length)add('entry-period-v1','自选指标','进场期与退场期',
+    join(['entry-period-v1',...new Set(phases.map(formulaFingerprint))]),
+    '按信号库开始与结束时间判断当前标的或 BTC 阶段，刚切换仅命中切换时刻。');
   const strengthSnapshots=[...allSnapshots,...(plan.mirrorTakeProfit?.event?.indicators??[]).map(v=>v.snapshot)]
     .filter(snapshot=>snapshot?.featureId===STRENGTH_ID);
   if(strengthSnapshots.length)add('cumulative-strength','自选指标','累积强度与排名变化',

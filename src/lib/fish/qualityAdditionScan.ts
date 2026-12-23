@@ -29,7 +29,7 @@ function satisfiesCandidate(candidate:AdditionCandidate, reading:number) {
 function observation(candidate:AdditionCandidate,bars:readonly ResearchBar[],values:ReturnType<typeof evaluateFishProgram>,i:number,entry:number,load:FishReconstructionLoader):QualityAdditionObservation|undefined{
  const {plan}=candidate,at=bars[i].openTime+plan.step,first=Math.floor(entry/plan.step)*plan.step+plan.step,reading=values.average[i]*candidate.scale;
  const missing=[...(!Number.isFinite(reading)?[values.average]:[]),...values.constraints.filter(c=>!Number.isFinite(c[i]))];
- if(missing.length){if(missing.every(v=>qualityInitializationPending(load,v,i)))return;throw Error('加仓探测存在缺失读数，不能越过缺口判断加仓');}
+ if(missing.length){if(plan.phase)return;if(missing.every(v=>qualityInitializationPending(load,v,i)))return;throw Error('加仓探测存在缺失读数，不能越过缺口判断加仓');}
  const prsEvidence=values.PRS6H_details?.find(r=>r.PRS6H_at===at);
  if(plan.compiled.usesPrs6h&&!prsEvidence?.PRS6H_event)return;
  if(candidate.captureRange&&!withinCaptureLimit(reading,{range:candidate.captureRange,threshold:candidate.threshold,direction:candidate.direction},1))return;
@@ -58,7 +58,7 @@ function constraintReader(candidate:AdditionCandidate,o:ScanOptions){
    const from=qualityHistoryFrom(o.load,barAt-plan.warm*plan.step,plan.step),to=Math.min(Math.floor(o.end/plan.step)*plan.step,barAt+500*plan.step);
    if(from<0)throw Error('加仓探测公式预热历史不足');
    const bars=await o.load(o.row,from,to,plan,o.signal);validateFishBars(bars,to,(to-from)/plan.step,plan.step);
-   cache={from,to,bars,values:evaluateFishProgram(bars,plan)};
+   cache={from,to,bars,values:evaluateFishProgram(bars,plan,undefined,o.row)};
   }
   return observation(candidate,cache.bars,cache.values,Math.round((barAt-cache.from)/plan.step),o.entry,o.load);
  };
@@ -105,7 +105,7 @@ export async function findQualityAdditionTrigger(o:ScanOptions):Promise<Omit<Qua
    if(from<0)throw Error('加仓探测公式预热历史不足');
    const bars=plan.background&&!o.priceGate?[]:await o.load(o.row,from,cut,plan,o.signal);
    if(!plan.background||o.priceGate)validateFishBars(bars,cut,(cut-from)/plan.step,plan.step);
-   const values=plan.background?undefined:evaluateFishProgram(bars,plan);
+   const values=plan.background?undefined:evaluateFishProgram(bars,plan,undefined,o.row);
    for(let i=0;i<(plan.background?1:bars.length);i++){
     const at=plan.background?cut:bars[i].openTime+plan.step;
     if(at<=o.entry||at<=cursor||at>=o.end||best&&at>=best.at)continue;

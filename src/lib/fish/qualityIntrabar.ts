@@ -142,7 +142,7 @@ export async function findQualityIntrabarExit(o: {
         const cursor=at-step,from=qualityHistoryFrom(o.load,cursor-plan.warm*step,step);
         const until=Math.min(Math.floor(o.end/step)*step,cursor+500*step);
         const {bars,cut}=await loadQualityScanChunk(o.load,o.row,from,cursor,until,plan,signal);
-        batch={from,cut,bars,values:evaluateFishProgram(bars,plan).average};
+        batch={from,cut,bars,values:evaluateFishProgram(bars,plan,undefined,o.row).average};
       }
       const length=(at-batch.from)/step;
       return {bars:batch.bars.slice(0,length),out:batch.values.subarray(0,length)};
@@ -152,10 +152,10 @@ export async function findQualityIntrabarExit(o: {
     if (!(c.plan.step>=MINUTE) || c.plan.step%MINUTE!==0) throw new Error('盘中复原要求指标周期为整数分钟');
     const start=Math.floor(o.since/c.plan.step)*c.plan.step,from=qualityHistoryFrom(o.load,start-c.plan.warm*c.plan.step,c.plan.step);
     if(!deferred(c)&&from<0) throw new Error('盘中复原的公式预热历史不足');
-    const strength=c.plan.strength?strengthReader(c.plan):undefined;
+    const strength=c.plan.phase||c.plan.strength?strengthReader(c.plan):undefined;
     const history=!strength&&!deferred(c)&&from<start?[...await o.load(o.row,from,start,c.plan,signal)]:[];
     if(!strength&&!deferred(c)&&from<start)validateFishBars(history,start,(start-from)/c.plan.step,c.plan.step);
-    const strengthKey=c.plan.strength?[c.plan.strength.key,c.plan.statisticName]:[];
+    const strengthKey=c.plan.phase?[c.plan.def.id,c.plan.statisticName]:c.plan.strength?[c.plan.strength.key,c.plan.statisticName]:[];
     const compassKey=c.rule.compass?JSON.stringify([c.cause?.id,c.rule.direction,c.rule.threshold,c.rule.triggerCount?.n,
       ...compassIdentity(c.rule.compass),c.mirrorStage?.stage,c.activation,c.plan.def.id,c.plan.averageName,c.plan.step,...strengthKey]):'';
     streams.push({...c,strength,closeOnly:!!strength||c.closeOnly,compassKey,crossKey:JSON.stringify([o.countStage,c.stage,...strengthKey]),countKey:c.rule.triggerCount ? JSON.stringify([c.cause?.id??'ordinary',c.cause?undefined:o.countStage,c.stage,c.rule.direction,c.rule.threshold,c.rule.triggerCount.n,c.plan.def.id,c.plan.averageName,c.mirrorStage?.stage,c.activation,...strengthKey]) : '',start,history,initialized:!deferred(c),cache:createFormulaEvaluationCache(),partial:undefined as ResearchBar|undefined,previous:undefined as QualityTrigger['previous']});
@@ -276,6 +276,7 @@ export async function findQualityIntrabarExit(o: {
       const out=closed?.out??evaluateOnBars(bars,s.plan.compiled,s.plan.def,s.cache).vars.get(s.plan.averageName);
       const reading=(typeof out==='number'?out:out?.[bars.length-1]??NaN)*s.scale;
       if(!Number.isFinite(reading)) {
+        if(s.plan.phase&&!s.entryVeto){s.previous=undefined;continue;}
         const values = typeof out === 'number' ? [out] : out ?? [], index = typeof out === 'number' ? 0 : bars.length - 1;
         if(waitForTrade && s.plan.compiled.usesAmounts && zeroTradeReadingPending(bars,values,index)) { waitingForTrade = true; continue; }
         if(!s.previous&&qualityInitializationPending(o.load,values,index)) {

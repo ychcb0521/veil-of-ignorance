@@ -1,3 +1,4 @@
+import {isPhase} from '@/lib/fish/entryPhases';
 import { ROLLING_RETURN_ID, returnLabel } from '@/lib/fish/rollingReturn';
 import { isDbl5CaptureLine } from '@/lib/fish/dbl5Capture';
 import { isStarEvidence } from '@/lib/fish/starEvidence';
@@ -64,6 +65,7 @@ function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] 
     let statistics: ReturnType<typeof fishStatistics>;
     try { statistics = fishStatistics(def); } catch { return [base]; }
     const menu = algorithmMetricMenu(def, statistics);
+    if(isPhase(def.id))return [{...base,statistic:"EP_SELF_SWITCH",reason:reason("EP_SELF_SWITCH")}];
     if(isMarketAdx(def.id))return [{...base,statistic:'MKT_ADX',reason:reason('MKT_ADX')}];
     if (def.id === STRENGTH_ID) return [{...base,value:RANK_OPTION,label:'累积强度排名',reason:reason('STRENGTH_PERCENTILE')},{...base,statistic:'STRENGTH',reason:reason('STRENGTH')}];
     // Direct selection of the raw ADX must not restore a remembered average or its bounds.
@@ -89,16 +91,17 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  const details=!!binding || (!!evidenceLabel && !fixedEvidence);
  const collapsed=details && !expanded;
  const cardLabel=evidenceLabel ?? `算法 ${index}`;
+ const phase=isPhase(card.featureId);
  const lineEvent=isDbl5CaptureLine(card.featureId);
  const p=card.pref,recorded=RECORDED_RANGES[card.featureId];
  const currentDef=defs.find(d=>d.id===card.featureId);
  let def=card.frozen?.definition??currentDef;
  const update=(patch:Partial<FishPreference>)=>onChange({...card,pref:{...p,...patch,constraints:[]}});
  // A card added before a shared suggestion finishes must also consume that cached result.
- useEffect(()=>{if(p.originCrossing||p.crossing||lineEvent||locked||!card.enabled||!suggestion||!mayFillFishThreshold(p.threshold,p.lastSuggestion))return;const value=suggestedFishThreshold(suggestion,p.direction);if(value!==null&&String(value)!==p.threshold)update({threshold:String(value),lastSuggestion:String(value)});},[p.originCrossing,p.crossing,lineEvent,suggestion,p.threshold,p.lastSuggestion,p.direction,locked,card.enabled,onChange]);
+ useEffect(()=>{if(p.originCrossing||p.crossing||phase||lineEvent||locked||!card.enabled||!suggestion||!mayFillFishThreshold(p.threshold,p.lastSuggestion))return;const value=suggestedFishThreshold(suggestion,p.direction);if(value!==null&&String(value)!==p.threshold)update({threshold:String(value),lastSuggestion:String(value)});},[p.originCrossing,p.crossing,lineEvent,suggestion,p.threshold,p.lastSuggestion,p.direction,locked,card.enabled,onChange]);
  let verifiedDef: DeepDigFeatureDef | undefined;
  let stats:ReturnType<typeof fishStatistics>=[],error='';try{def=captureCardDefinition(card,currentDef);if(!def)throw Error('特征值已不存在');stats=fishStatistics(def);verifiedDef=def;if(card.enabled){const plan=evidenceLabel ? compileEvidencePreference(def,p) : compileFishPreference(def,p);error=plan.unavailable??'';}}catch(e){error=e instanceof Error?e.message:String(e);}
- const menuStats=def?algorithmMetricMenu(def,stats):[];
+ const menuStats=def?algorithmMetricMenu(def,stats).filter(s=>!phase||s.name.endsWith("_SWITCH")):[];
  // 【用户要求】2026-10-20「渔的界面要完全按照最高级别的审美标准来设计，既简洁又美观又具备功能性」：
  // 每行只保留操作字段；条件、单位、区间和计算状态统一收进淡色说明入口。
  const field='h-7 min-w-0 w-full rounded-md border border-transparent bg-muted/50 text-[11px] text-foreground outline-none transition-colors hover:bg-muted focus-visible:border-ring/60 focus-visible:bg-background';
@@ -115,6 +118,10 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  const selectAlgorithm = (value: string) => {
    const option = options.find(choice => choice.value === value);
    if (!option || option.reason) return;
+   if(isPhase(option.def.id)){
+     onChange({...card,featureId:option.def.id,frozen:undefined,pref:{statistic:'EP_SELF_SWITCH',direction:'>',threshold:'0',constraints:[]}});
+     return;
+   }
    if(value===RANK_OPTION){
      const saved=readStrength(option.def)!;
      const strength=card.featureId===STRENGTH_ID&&p.time?.strength?p.time.strength:
@@ -147,7 +154,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  const canCross=!evidenceLabel && card.featureId!==B8_ID && !(card.featureId===TREND_D_EACH_BAR_ID&&p.statistic==='SIGNAL');
  const stateHold=!evidenceLabel && fishStateHold(card.featureId,p.statistic,p.direction);
  const footerHasContent=isValidElement<{children?:ReactNode}>(footer)&&footer.type===Fragment?Children.toArray(footer.props.children).length>0:!!footer;
- const hasReference=!ranking&&!lineEvent&&(recorded||footerHasContent||suggestion||computing||(queued&&card.enabled&&librarySize>0)||(onRecalculate&&!recalculateDisabled));
+ const hasReference=!phase&&!ranking&&!lineEvent&&(recorded||footerHasContent||suggestion||computing||(queued&&card.enabled&&librarySize>0)||(onRecalculate&&!recalculateDisabled));
  const rolling=card.featureId===ROLLING_RETURN_ID;
  const periodName=rolling?returnLabel(Number(p.time?.avgh||def?.avgHours||24)):undefined;
  const selectedName=marketAdx?def?.short:ranking?'累积强度排名':strength?'累积强度':periodName??(fixedEvidence?def?.name:def?fishSourceLabel({featureId:def.id,featureShort:def.short,statistic:p.statistic??'结果',definitionKey:JSON.stringify([def.formula])}):undefined);
@@ -179,9 +186,9 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  </span>
  {ranking?<span className="text-muted-foreground">勾选的排名条件须同时满足</span>:lineEvent?<span className="inline-flex h-7 items-center rounded-md bg-muted/50 px-2 text-xs text-foreground">5m 收盘 · 新线出现</span>:<>
  {fixedEvidence?<span className="text-muted-foreground">1m 收盘 · {unit}</span>:
- <span className={`relative w-32 shrink-0 ${dim}`}><select aria-label={label('统计量')} title={stats.find(s=>s.name===(p.statistic??'结果'))?.label} className={cls} value={p.statistic??'结果'} onChange={e=>{const next=withFishDefaultThreshold(card.featureId,{...p,statistic:e.target.value,threshold:'',lastSuggestion:undefined});update({statistic:next.statistic,threshold:strength&&next.statistic==='STRENGTH_PERCENTILE'?'[95,]':next.threshold,lastSuggestion:undefined,time:strength||marketAdx?p.time:undefined});}}>{!menuStats.some(s=>s.name===(p.statistic??'结果'))&&<option hidden disabled value={p.statistic??'结果'}>已保存指标：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</option>}{menuStats.map(s=><option key={s.name} value={s.name}>{s.label}</option>)}</select>{chevron}</span>
+ <span className={`relative w-32 shrink-0 ${dim}`}><select aria-label={label('统计量')} title={stats.find(s=>s.name===(p.statistic??'结果'))?.label} className={cls} value={p.statistic??'结果'} onChange={e=>{const next=withFishDefaultThreshold(card.featureId,{...p,statistic:e.target.value,threshold:'',lastSuggestion:undefined});update({statistic:next.statistic,threshold:phase?"0":strength&&next.statistic==='STRENGTH_PERCENTILE'?'[95,]':next.threshold,lastSuggestion:undefined,time:strength||marketAdx?p.time:undefined});}}>{!menuStats.some(s=>s.name===(p.statistic??'结果'))&&<option hidden disabled value={p.statistic??'结果'}>已保存指标：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</option>}{menuStats.map(s=><option key={s.name} value={s.name}>{s.label}</option>)}</select>{chevron}</span>
  }
- <FishThresholdFields direction={p.direction} value={p.threshold} label={label} unit={unit} crossing={p.crossing}
+ {phase?<span className="text-muted-foreground">信号库 · 仅切换时触发一次</span>:<FishThresholdFields direction={p.direction} value={p.threshold} label={label} unit={unit} crossing={p.crossing}
    showOriginShortcut={menuStats.some(s=>s.name===p.statistic && (s.label==='avg'||s.label==='avg_2'))}
    originCrossing={p.originCrossing}
    onOrigin={!canCross ? undefined : (direction,threshold,originCrossing)=>update({originCrossing,crossing:undefined,direction,threshold,lastSuggestion:undefined})}
@@ -192,9 +199,9 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
    const fill=direction!==p.direction&&!fishRangeFields(p.threshold)&&!fishRangeFields(threshold)&&suggestion?suggestedFishThreshold(suggestion,direction):null;
    if(fill!==null&&p.lastSuggestion!==undefined&&mayFillFishThreshold(p.threshold,p.lastSuggestion))update({direction,threshold:String(fill),lastSuggestion:String(fill)});
    else update({direction,threshold,lastSuggestion:undefined});
- }}/>
+ }}/>}
  </>}
- <TriggerCountField label={cardLabel} value={p.count} disabled={locked} onChange={count=>update({count:count==='1'?undefined:count})}/>
+ {!phase&&<TriggerCountField label={cardLabel} value={p.count} disabled={locked} onChange={count=>update({count:count==='1'?undefined:count})}/>}
  <Popover><PopoverTrigger asChild><button type="button" aria-label={`${cardLabel} 说明`} title="算法说明" className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/30 transition-colors hover:bg-muted/50 hover:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" sideOffset={6} aria-label={`${cardLabel} 说明`} className="max-h-[min(60dvh,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-2rem)] space-y-2.5 overflow-y-auto p-3 text-[11px] leading-relaxed">
  <p className="font-medium text-foreground">{selectedName||`算法 ${index}`} · 说明</p>
  <div className="space-y-1 text-muted-foreground"><p>所选序列：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</p><p>当前门槛：<span className="font-mono text-foreground/80">{p.originCrossing?originCrossingText(p.direction,p.threshold||'—',p.originCrossing):p.crossing?crossingText(p.direction,p.threshold||'—',p.crossing):captureLimitText(p.direction,p.threshold||'—')}</span>{unit?`（${unit}）`:''}，以已收盘读数判定。</p></div>
@@ -214,7 +221,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  {binding && <span hidden={collapsed} className={expanded?'contents':undefined}>{binding}</span>}
  </div>
  <div hidden={collapsed&&!rolling&&!strength&&!marketAdx} className={collapsed&&!rolling&&!strength&&!marketAdx?undefined:'contents'}>
- {!lineEvent&&!fixedEvidence&&<FishMetricTimeFields label={evidenceLabel ?? (index===1?'捕捞算法':cardLabel)} metric={p.statistic??'结果'} definition={def}
+ {!phase&&!lineEvent&&!fixedEvidence&&<FishMetricTimeFields label={evidenceLabel ?? (index===1?'捕捞算法':cardLabel)} metric={p.statistic??'结果'} definition={def}
    time={p.time} onChange={time=>time?.strength?.ranking?onChange({...card,pref:rankingPref(time)}):update({time,lastSuggestion:undefined})} disabled={locked} className="fish-algorithm-time mt-1 pl-8"/>}
  </div>
  {verifiedDef?.id === B8_ID && <details className="ml-8 mt-1 max-w-prose text-[11px] leading-relaxed">

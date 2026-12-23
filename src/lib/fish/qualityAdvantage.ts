@@ -95,7 +95,7 @@ export function createQualityAdvantageReader(rule: QualityAdvantageRule, o: { ro
         history.push(...bars); cursor = to;
       }
       const visible = history.filter(b => b.openTime + STEP <= cut);
-      const values = evaluateFishProgram(visible, plan).average;
+      const values = evaluateFishProgram(visible, plan,undefined,o.row).average;
       let valid: boolean | undefined;
       try {
         // Establish the native reader without treating any event as an addition.

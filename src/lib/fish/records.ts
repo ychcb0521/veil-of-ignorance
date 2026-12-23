@@ -1,3 +1,4 @@
+import {isPhase,phaseChoices} from './entryPhases';
 import {isMarketAdx,marketFields} from './marketAdx';
 import { isDbl5CaptureLine } from './dbl5Capture';
 import type { TradeSignal } from '@/lib/signalLibrary';
@@ -147,6 +148,7 @@ export function fishSourceLabel(a: Partial<FishSnapshot> | undefined): string {
   const state = id === 'state' || (id == null && a.featureShort === 'S');
   const short = state ? 'S' : a.featureShort || a.featureName || id || '—';
   if(id&&isDbl5CaptureLine(id))return short;
+  if(isPhase(id))return short+' · '+(phaseChoices.find(c=>c.name===a.statistic)?.label??'信号库');
   if(isMarketAdx(id))return short+' · '+fishMetricLabel(a);
   if(id==='fish-cumulative-strength-v1') {
     return short;

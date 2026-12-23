@@ -1,3 +1,4 @@
+import {isPhase,phaseChoices} from './entryPhases';
 import {isMarketAdx,marketChoices} from './marketAdx';
 import {STRENGTH_ID} from './strengthDefinition';
 export const strengthChoices = [
@@ -12,6 +13,7 @@ import { researchIndicatorForFeature, researchSeriesNames } from '@/lib/research
 
 export function algorithmMetricMenu(def: DeepDigFeatureDef, available: readonly {name:string;label:string}[]) {
   if(isMarketAdx(def.id))return marketChoices(def.id).filter(c=>available.some(a=>a.name===c.name));
+  if(isPhase(def.id))return phaseChoices.filter(c=>available.some(a=>a.name===c.name));
   if(def.id===STRENGTH_ID)return strengthChoices.filter(c=>available.some(a=>a.name===c.name));
   if(def.sixSourceId)return [{name:'结果',label:'六段等权'}];
   try {

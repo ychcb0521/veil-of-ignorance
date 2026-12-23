@@ -39,7 +39,12 @@ export function buildBtcPhaseLookup(signals: readonly TradeSignal[]) {
     // Older imports may omit the market for a BTC/USDT ticker.
     if (entryPeriod.market !== 'crypto' && entryPeriod.market !== 'unknown') return [];
     return [{ start: timeMs, end: entryPeriod.endTimeMs }];
-  }).sort((a, b) => a.start - b.start || Number(a.end !== undefined) - Number(b.end !== undefined));
+  });
+  return phaseLookup(periods);
+}
+
+export function phaseLookup(periods: {start:number;end?:number}[]) {
+  periods.sort((a, b) => a.start - b.start || Number(a.end !== undefined) - Number(b.end !== undefined));
 
   return (timeMs: number): BtcPhase => {
     if (!Number.isFinite(timeMs)) return '—';

@@ -44,7 +44,7 @@ async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstruct
     items.push(item);
     try{
       const size=p.warm+(p.settings.triggerCount?Math.max(1,Math.floor((cut-from)/p.step)+1):0);
-      const key=[p.strength?.ranked?p.strength.key:undefined,p.requiresMarketEvidence,p.step,size,p.usesTaker,p.compiled.usesAmounts,p.compiled.usesBtc,
+      const key=[p.phase?p.algorithmKey:p.strength?.ranked?p.strength.key:undefined,p.requiresMarketEvidence,p.step,size,p.usesTaker,p.compiled.usesAmounts,p.compiled.usesBtc,
         !!(p.compiled.usesDbl5||p.compiled.usesSbs5m||p.compiled.usesPrs6h||p.compiled.usesAti6h)].join('|');
       if(!windows.has(key))windows.set(key,load(hit,cut-size*p.step,cut,p,signal));
       const bars=await windows.get(key)!;

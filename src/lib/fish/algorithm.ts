@@ -1,3 +1,4 @@
+import {isPhase,phaseDefinitions,phaseChoices,phaseReader,type PhaseTarget} from './entryPhases';
 import {marketSeries,marketUnit,isMarketAdx,type MarketAdxSettings} from './marketAdx';
 import {rankingLimits,readStrength,STRENGTH_ID,strengthLabel} from './strengthDefinition';
 import {cumulativeStrength,rankChange,type StrengthMode,type StrengthRank} from './cumulativeStrength';
@@ -24,7 +25,7 @@ import { coreProgram, featureCoreName } from '@/lib/featureSource';
 import { formatUTC8 } from '@/lib/timeFormat';
 import { FISH_MAX_HISTORY_BARS } from './shared';
 export interface FishConstraint { id: string; text: string; enabled: boolean }
-import {captureLimitExpression,encodeFishRange,type FishRange} from './thresholdRange';
+import {withinCaptureLimit,captureLimitExpression,encodeFishRange,type FishRange} from './thresholdRange';
 export const FISH_STATE_HOLD = { threshold: 0.55, hours: 6 } as const;
 export const FISH_STATE_HOLD_ROUTES = [FISH_STATE_HOLD, { threshold: 0.66, hours: 3 }] as const;
 export const FISH_STATE_HOLD_TEXT = 'S > 0.55 连续至少 6 小时，或 S > 0.66 连续至少 3 小时';
@@ -135,6 +136,7 @@ function convergenceHistory(program: Program,params: Record<string,number>,minut
 }
 export interface StrengthEvidence extends StrengthRank {key:string;value:number}
 export interface FishProgram {
+  phase?:true;
   strength?:{market?:MarketAdxSettings;avgHours?:number;source:FishProgram;hours:number;mode:StrengthMode;lag:number;ranked:boolean;tail:Program;key:string};
   /** Native 5m state reader. The compiled price transport cannot be used as an indicator. */
   background?: {config: import('./backgroundRegistry').BackgroundConfig; metric: string};
@@ -267,11 +269,16 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
     warm=span+source.warm+Math.max(1,Math.ceil(Math.round(windowHours*3600000)/step))-1+lag+
       Math.max(programHistoryBars(program,params,step/60000),convergenceHistory(program,params,step/60000));
   }
+  const phase=isPhase(def.id);
+  if(phase){
+    if(step!==60000||frozen.formula!==phaseDefinitions[0].formula||!phaseChoices.some(c=>c.name===statistic)||enabled.length||settings.originCrossing||settings.crossing)throw Error("进退场期设置不兼容");
+    warm=1;
+  }
   const origin=settings.originCrossing;
   const extra=origin ? Math.ceil((Math.max(origin.maxHours??origin.minHours??0,origin.ageEnabled?origin.ageHours!:0)+(origin.priorHours??0))*3600000/step)+1 : 0;
   const N=warm+546+extra, constraintKey=constraintFingerprint(texts);
   const source=strength?.source.compiled;
-  return {...(strength?{strength,requiresMarketEvidence:!!(source?.usesDbl5||source?.usesSbs5m||source?.usesPrs6h||source?.usesAti6h)}:{}),
+  return {...(phase?{phase:true as const}:{}),...(strength?{strength,requiresMarketEvidence:!!(source?.usesDbl5||source?.usesSbs5m||source?.usesPrs6h||source?.usesAti6h)}:{}),
     usesTaker:!!strength?.source.usesTaker||inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (strength?':'+strength.key:'') + (origin ? ':'+JSON.stringify([origin.version,origin.start,origin.minHours,origin.maxHours,origin.priorHours,origin.priorExtreme,origin.allowPullback,origin.retain,...(hasOriginAge(origin.version)?[origin.ageEnabled,origin.ageEnabled?origin.ageHours:null,origin.requireTarget]:[])]) : '') + (crossing?.version===DURATION_VERSION ? ':'+crossing.version+':'+crossing.hours : crossing?.version===POINT_CROSSING_VERSION ? ':'+crossing.version : crossing ? ':'+crossing.version+':'+crossing.start+':'+crossing.hours : '') + (settings.triggerCount ? ':'+settings.triggerCount.version+':'+settings.triggerCount.n : '') + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
 }
 export interface FishValues { originTraces?:Array<OriginTrace|undefined>; DBL5C_details?:import('../impulse1115Classification').Impulse1115ClassificationRow[]; DBL5_details?:import('../dbl5m').Dbl5Row[]; DBL5P_details?:Dbl5GuardPlusRow[]; SBS5M_details?:import('../sbs5m').SbsRow[]; PRS6H_details?:import('../prs6h').PrsRow[]; value: Float64Array; average: Float64Array; main: Float64Array; constraints: Float64Array[]; condition: Float64Array }
@@ -322,7 +329,13 @@ function strengthResult(bars:readonly ResearchBar[],plan:FishProgram,inputs?:Par
   for(const [name,series] of Object.entries(named))evaluated.vars.set(name,series);
   return evaluated;
 }
-export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgram, inputs?: Parameters<typeof evaluateOnBars>[4]): FishValues {
+export function evaluateFishProgram(bars: readonly ResearchBar[],plan: FishProgram, inputs?: Parameters<typeof evaluateOnBars>[4],row?:PhaseTarget): FishValues {
+  if(plan.phase){
+    const read=row&&phaseReader(row,plan.def.id,plan.statisticName);
+    const average=Float64Array.from(bars,(bar:ResearchBar & {phaseValue?:number})=>bar.phaseValue??read?.(bar.openTime+plan.step)??NaN);
+    const main=average.map(v=>Number.isFinite(v)?Number(withinCaptureLimit(v,plan.settings,1)):NaN);
+    return {main,average,value:average,constraints:[],condition:main};
+  }
   if (plan.background) throw new Error('背景调查只可用已收盘的专用 5 分钟读数');
   const out:ReturnType<typeof evaluateOnBars>=plan.strength?strengthResult(bars,plan,inputs)
     :evaluateOnBars(bars,plan.compiled,plan.def,undefined,inputs),n=bars.length;
@@ -375,7 +388,7 @@ export interface FishSnapshot {
 export function classifyFishProgram(symbol:string,bars:readonly ResearchBar[],r:FishValues,cutoffMs:number,plan:FishProgram,countFrom?:number): {outcome:'hit'|'below'|'blocked'|'unknown'|'readings';signal?:TradeSignal;snapshot?:FishSnapshot;boundaryMs?:number;blockedBy?:number[]} {
   const end=bars.length-1,first=plan.warm-1;
   const dblEvent=isDbl5CaptureLine(plan.def.id);
-  const lineEvent=dblEvent||!!plan.settings.crossing;
+  const lineEvent=dblEvent||!!plan.phase||!!plan.settings.crossing;
   if(dblEvent && !r.DBL5_details?.at(-1)?.data_valid)return {outcome:'readings'};
   if(end<first||r.condition.length!==bars.length||!Number.isFinite(r.condition[end]))return {outcome:'readings'};
   if(!r.main[end])return {outcome:'below'};

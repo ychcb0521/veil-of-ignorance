@@ -1,3 +1,4 @@
+import {isPhase} from './entryPhases';
 import {isStrength} from './strengthDefinition';
 /**
  * Local-only reconstruction cache. Never use sim_* keys or persisted-state/cloud writers here.
@@ -20,6 +21,7 @@ export function reconstructionCacheKey(account: string | undefined, cards: reado
     const d = c.frozen?.definition ?? defs.find(d => d.id === c.featureId);
     return [c.featureId, c.enabled, c.pref.statistic ?? '结果', c.pref.direction, c.pref.threshold,
       d ? definitionKey(d) : null, d?.scale, d?.unit, '结果', isSellerFeature(c.featureId)?'<':'>',
+      ...(isPhase(c.featureId)?[c.featureId,c.pref.statistic]:[]),
       ...(isStrength(c.featureId)?[c.featureId,c.pref.time]:[]),
       ...(c.frozen ? [c.frozen.version, c.frozen.fingerprint] : [])];
   });

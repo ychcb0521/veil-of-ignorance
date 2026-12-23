@@ -1,3 +1,4 @@
+import {phaseReader} from './entryPhases';
 import {createStrengthMarket} from './strengthMarket';
 import { indicatorQuote } from '@/lib/volumeAdx';
 import { attachBackgroundFunding } from './backgroundFunding';
@@ -169,7 +170,13 @@ export function createFishReconstructionLoader(
     if (signal.aborted) throw new DOMException('已取消', 'AbortError');
     const blocked = isTuringCupSymbol(row.symbol) ? undefined : banned.get(exchange);
     if (blocked) throw blocked;
-    try { return await fetchWindow(...args); }
+    try {
+      const bars=await fetchWindow(...args),plan=args[3];
+      if(!plan.phase)return bars;
+      // Capture account data before the candles are passed to a worker.
+      const read=phaseReader(row,plan.def.id,plan.statisticName);
+      return bars.map(b=>({...b,phaseValue:read(b.openTime+plan.step)}));
+    }
     catch (error) {
       if (error instanceof FishError && error.kind === 'banned') banned.set(exchange, error);
       throw error;

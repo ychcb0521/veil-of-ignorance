@@ -1,3 +1,4 @@
+import {isPhase,phaseDefinitions,phaseChoices} from './entryPhases';
 import {DIRECTIONAL_TWO_ADX_DEF} from '@/lib/deepDig/features';
 import {isMarketAdx,marketChoices} from './marketAdx';
 import {readStrength,isStrength,marketDefinitions,strengthDefinition,strengthLabel} from './strengthDefinition';
@@ -29,13 +30,13 @@ export interface QualityFilterChoice { key: string; featureId: string; metric: s
 // includes the default source, and frozen strength selections remain readable.
 const withStrength=(defs:readonly DeepDigFeatureDef[],explicit=false)=>
   !explicit&&!defs.some(d=>d.id===DIRECTIONAL_TWO_ADX_DEF.id)?defs:
-    [...defs,...[strengthDefinition,...marketDefinitions].filter(d=>!defs.some(v=>v.id===d.id))];
+    [...defs,...[strengthDefinition,...marketDefinitions,...phaseDefinitions].filter(d=>!defs.some(v=>v.id===d.id))];
 function build(definitions: readonly DeepDigFeatureDef[], originalPeriod = false) {
   const choices: QualityFilterChoice[] = [], defs = new Map<string,DeepDigFeatureDef>();
   for (const def of withStrength(definitions)) {
-    if(isStrength(def.id)){
+    if(isPhase(def.id)||isStrength(def.id)){
       defs.set(def.id,def);
-      for(const {name:metric,label} of isMarketAdx(def.id)?marketChoices(def.id):strengthChoices)
+      for(const {name:metric,label} of isPhase(def.id)?phaseChoices:isMarketAdx(def.id)?marketChoices(def.id):strengthChoices)
         choices.push({key:def.id+':'+metric,featureId:def.id,metric,label:def.short+' '+label,group:def.short});
       continue;
     }
@@ -113,7 +114,7 @@ export function makeQualityBuyFilter(choiceKey: string, direction: '<' | '>', th
     return {id:'buy-'+shortFishHash(JSON.stringify([choiceKey,direction,threshold,snapshot.definitionKey])),
       label:background.label,metric:background.metric,direction,threshold,enabled,snapshot};
   }
-  const {choices,defs}=build(withStrength(definitions,isStrength(choiceKey.split(':')[0]))),choice=choices.find(c=>c.key===choiceKey),def=choice&&defs.get(choice.featureId);
+  const {choices,defs}=build(withStrength(definitions,isPhase(choiceKey.split(':')[0])||isStrength(choiceKey.split(':')[0]))),choice=choices.find(c=>c.key===choiceKey),def=choice&&defs.get(choice.featureId);
   if (!choice || !def) throw new Error('未知的过滤指标，请检查账号公式');
   if (!Number.isFinite(threshold)) throw new Error('过滤阈值须为有限数字');
   return { id:`buy-${shortFishHash(JSON.stringify([choiceKey,direction,threshold]))}`,label:metricLabel(choice,def),metric:choice.metric,direction,threshold,enabled,
@@ -124,7 +125,7 @@ function metricSnapshot(choice: QualityFilterChoice, def: DeepDigFeatureDef, thr
 }
 export function makeQualitySignalMetrics(choiceKeys: readonly string[], definitions: readonly DeepDigFeatureDef[]): QualitySignalMetric[] {
   if (!choiceKeys.length) return [];
-  const {choices, defs} = build(withStrength(definitions,choiceKeys.some(k=>isStrength(k.split(':')[0]))), true);
+  const {choices, defs} = build(withStrength(definitions,choiceKeys.some(k=>isPhase(k.split(':')[0])||isStrength(k.split(':')[0]))), true);
   return choiceKeys.map(key => {
     const distance = guardDistanceSignalChoices.find(choice => choice.key === key);
     const choice = distance ?? choices.find(choice => choice.key === key);

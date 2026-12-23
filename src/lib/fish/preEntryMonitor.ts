@@ -202,7 +202,7 @@ export async function collectPreEntryMonitor(
               }
               const window = cache.bars.slice((from - cache.from) / plan.step, (cut - cache.from) / plan.step);
               // Exact parity with static buy filtering: identical warm+1 window and unmodified formula.
-              const value = evaluateFishProgram(window, plan).average.at(-1)! * scale;
+              const value = evaluateFishProgram(window, plan,undefined,source).average.at(-1)! * scale;
               if (!Number.isFinite(value)) throw new Error(`${filter.label} 在 ${formatUTC8(cut)} 的读数缺失，已停止，未跳过缺口`);
               cache.cut = cut; cache.reading = { key: filter.id, value, at: cut };
             }

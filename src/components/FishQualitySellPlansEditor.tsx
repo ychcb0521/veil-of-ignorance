@@ -1,3 +1,4 @@
+import {isPhase} from '@/lib/fish/entryPhases';
 import { SellDurationOptions, SellDownCrossFields,sellDirection } from './SellDownCrossFields';
 import { crossDraft,crossFields,type DownCrossDraft } from '@/lib/fish/qualityDownCross';
 import { TriggerCountField } from './TriggerCountField';
@@ -396,7 +397,7 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     return <>
       <div className={`fish-plan-condition grid gap-1.5 ${priceStop ? 'grid-cols-[minmax(0,1fr)_3rem_minmax(9rem,max-content)]' : boxSell ? 'grid-cols-[minmax(0,1fr)_3rem_minmax(10rem,max-content)]' : 'grid-cols-[minmax(0,1fr)_6rem_minmax(6rem,max-content)]'}`}>
         <div className="flex min-w-0 items-center gap-1">
-          {select(choice, fieldLabel('指标'), next => set(next, next === STATIC_DRAWDOWN_SELL_CHOICE ? '>=' : priceStop || boxSell || dbl5SellChoiceLine(next) ? '<' : direction,
+          {select(choice, fieldLabel('指标'), next => isPhase(next.split(":")[0])?patchSeller(next,">","0",undefined,undefined):set(next, next === STATIC_DRAWDOWN_SELL_CHOICE ? '>=' : priceStop || boxSell || dbl5SellChoiceLine(next) ? '<' : direction,
             next === STATIC_DRAWDOWN_SELL_CHOICE && !priceStop ? String(DEFAULT_STATIC_DRAWDOWN_SELL_PCT) : dbl5SellChoiceLine(next) ? boxSell ? threshold : '0' : (priceStop && next !== STATIC_DRAWDOWN_SELL_CHOICE || boxSell) ? '' : threshold))}
           {(priceStop || boxSell) && <FishSettingsHelp label={heading+'成交规则说明'}>
             {priceStop ? <p>1 分钟行情模拟触价成交。止损线以首仓买入价计算，开盘跳空越线时按开盘价成交。</p>

@@ -1,3 +1,4 @@
+import {isPhase} from '@/lib/fish/entryPhases';
 import {SellDurationOptions,SellDownCrossFields,sellDirection} from './SellDownCrossFields';
 import {FishMetricTimeFields} from './FishMetricTimeFields';
 import {additionMetricTime,withMetricSnapshotTime,type AdditionMetricTime} from '@/lib/fish/qualityAdditionMetric';
@@ -60,7 +61,7 @@ export function MirrorEventEditor({draft:d,update}:{draft:EventDraft;update:(dra
       const snapshot=row.saved&&row.choice===row.saved.snapshot.featureId+':'+row.saved.rule.metric?row.saved.snapshot:undefined;
       const change=(patch:Partial<Row>)=>set({rows:d.rows.map((item,j)=>j===i?{...item,...patch}:item)});
       return <div className="flex min-w-0 flex-wrap items-center gap-1.5" key={i}>
-        <select aria-label={'镜像指标 '+(i+1)} className={field} value={feature} onChange={e=>change({choice:choices.find(c=>c.featureId===e.target.value)!.key,time:undefined})}>
+        <select aria-label={'镜像指标 '+(i+1)} className={field} value={feature} onChange={e=>change({choice:choices.find(c=>c.featureId===e.target.value)!.key,time:undefined,...(isPhase(e.target.value)?{direction:">",threshold:"0",cross:undefined}:{})})}>
           {!features.has(feature!)&&<option value={feature}>已存指标 {row.saved?.label}</option>}
           {[...features].map(([id,name])=><option key={id} value={id}>{name}</option>)}
         </select>

@@ -54,8 +54,8 @@ export type FishReconstructionLoader = ((row:TradeSignal,from:number,cut:number,
 const coinKey = (row:TradeSignal) => `${row.exchange??'binance'}|${row.market??'crypto'}|${row.symbol}`;
 export const reconstructionSignalKey = (row:TradeSignal) => `${coinKey(row)}@${row.timeMs}`;
 export const reconstructionDirection = (id:string):'>'|'<' => isSellerFeature(id)?'<':'>';
-const statisticFor=(plan:FishProgram)=>plan.strength?plan.statisticName:'结果';
-const directionFor=(plan:FishProgram)=>plan.strength||plan.settings.range?plan.settings.direction:reconstructionDirection(plan.def.id);
+const statisticFor=(plan:FishProgram)=>plan.phase||plan.strength?plan.statisticName:'结果';
+const directionFor=(plan:FishProgram)=>plan.phase||plan.strength||plan.settings.range?plan.settings.direction:reconstructionDirection(plan.def.id);
 const labelFor=(plan:FishProgram)=>{
   if(!plan.strength)return plan.def.short||plan.def.name;
   return plan.def.short+' · '+strengthChoices.find(c=>c.name===plan.statisticName)?.label;
@@ -83,7 +83,7 @@ interface Sample {
   currentRaw?:Float64Array; currentTimes?:number[]; reading?:number;
 }
 interface RangeCache { bars:Map<number,ResearchBar>; covered:Interval[]; coin:string; step:number; count:number }
-const rangeGroup = (plan:FishProgram) => `${plan.strength?.ranked?plan.strength.key:""}|${plan.step}|${plan.usesTaker}|${plan.compiled.usesBtc}`;
+const rangeGroup = (plan:FishProgram) => `${plan.phase?plan.algorithmKey:plan.strength?.ranked?plan.strength.key:""}|${plan.step}|${plan.usesTaker}|${plan.compiled.usesBtc}`;
 function quantile(values:readonly number[],q:number):number {
   const a=[...values].sort((x,y)=>x-y),at=(a.length-1)*q,lo=Math.floor(at),weight=at-lo;
   return weight===0?a[lo]:a[lo]*(1-weight)+a[lo+1]*weight;
@@ -167,7 +167,7 @@ export async function collectFishReconstruction(options:FishReconstructionOption
         const cache:RangeCache=ranges.get(key)??{bars:new Map<number,ResearchBar>(),covered:[],coin:sample.coin,step:plan.step,count:maximumCounts.get(group)!};ranges.set(key,cache);
         // A ranked tail needs the same warm-up history for every peer. Raw
         // range-cache fragments alone cannot rebuild a complete cross section.
-        if(plan.strength?.ranked){cache.covered=[];cache.bars.clear();}
+        if(plan.phase||plan.strength?.ranked){cache.covered=[];cache.bars.clear();}
         for(const [a,b] of uncovered(from,cut,cache.covered)){
           check(signal);let fetched:readonly ResearchBar[];
           try{fetched=await load(row,a,b,plan,signal);}catch(error){

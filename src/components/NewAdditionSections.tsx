@@ -1,3 +1,4 @@
+import {isPhase} from '@/lib/fish/entryPhases';
 import { SellDurationOptions, SellDownCrossFields,sellDirection } from './SellDownCrossFields';
 import { type DownCrossDraft } from '@/lib/fish/qualityDownCross';
 import { TriggerCountField } from './TriggerCountField';
@@ -174,7 +175,7 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
   const saved = row.savedStage ?? row.savedCondition;
   const comparison=inspection && isFullWindowPinChoice(row.choice);
   const select = (choice: string) => update({choice,time:choice.split(':')[0]===feature && row.time?.background ? row.time : undefined,savedCondition:undefined,savedStage:undefined,
-    ...(inspection && isFullWindowPinChoice(choice)
+    ...(isPhase(choice.split(":")[0])?{threshold:"0",direction:">",downCross:undefined}:inspection && isFullWindowPinChoice(choice)
       ? {threshold:pinInitialThreshold(choice),direction:defaultsToPinBelow(choice)?'>':'<'}
       : inspection && comparison ? {threshold:''} : {})});
   const seller=row===d.sellSwitch;

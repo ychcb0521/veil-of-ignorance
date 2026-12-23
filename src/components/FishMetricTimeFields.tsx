@@ -1,3 +1,4 @@
+import {isPhase} from '@/lib/fish/entryPhases';
 import { rankingFields, readStrength, isStrength } from '@/lib/fish/strengthDefinition';
 import { fishFeatureDefinitions } from '@/lib/fish/features';
 import { fishStatistics } from '@/lib/fish/algorithm';
@@ -61,6 +62,7 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
   if (!options) return null;
   const { base, periods, hours } = options;
   const time = draftTime ?? (snapshot && additionMetricTime(snapshot));
+  if (isPhase(base.id)) return <span className="text-xs text-muted-foreground">进场期信号库 · 符合为 1，不符为 0，缺记录不命中。选 &gt; 0 判断符合。</span>;
   if (isStrength(base.id)) {
     const saved = readStrength(base)!;
     const draft = time?.strength ?? {...saved,hours:String(saved.hours),compareHours:String(saved.compareHours)};
@@ -191,7 +193,7 @@ function StrengthFields({label,draft,change,disabled,className,metric}:{
   disabled?:boolean; className:string; metric?:string;
 }) {
   const defs = useMemo(()=>fishFeatureDefinitions(accountFeatureDefs()).flatMap(source=>{
-    if (isStrength(source.id)) return [];
+    if (isPhase(source.id)||isStrength(source.id)) return [];
     try {
       const metrics=sourceMetrics(source);
       return metrics.length ? [{source,metrics}] : [];

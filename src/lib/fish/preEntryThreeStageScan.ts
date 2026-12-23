@@ -107,7 +107,7 @@ async function readSignalGate(row: TradeSignal, signalAt: number, required: Entr
   let minute: ResearchBar | undefined;
   for (let cursor = from; cursor < at;) {
     const chunk = await loadQualityScanChunk(load, row, cursor, cursor, Math.min(at, cursor + 500 * M), transport, signal);
-    await Promise.all(readers.filter(r=>r.plan.strength).map(r=>r.preload(chunk.cut)));
+    await Promise.all(readers.filter(r=>r.plan.phase||r.plan.strength).map(r=>r.preload(chunk.cut)));
     for (const bar of chunk.bars) {
       for (const reader of readers) {
         reader.push(bar);
@@ -320,7 +320,7 @@ export async function collectPreEntryThreeStage(task:PreEntryRun,baseLoad:FishRe
             requestedCut=cursor+Math.max(1,Math.floor((requestedCut-cursor)/M/2))*M;
           }
         }
-        await Promise.all(readers.filter(r=>r.plan.strength).map(r=>r.preload(chunk.cut)));
+        await Promise.all(readers.filter(r=>r.plan.phase||r.plan.strength).map(r=>r.preload(chunk.cut)));
         for(const minute of chunk.bars){
           // Resume replays used to bypass the paint/yield branch below. Yield
           // independently of publishing, including warmup and already-saved time.

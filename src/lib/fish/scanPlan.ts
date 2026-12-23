@@ -1,3 +1,4 @@
+import {isPhase} from './entryPhases';
 import { isStarEvidence, STAR_EVIDENCE_DEFS } from './starEvidence';
 import { isSignalGate } from './razorLimits';
 import { crossingFields } from './crossing';
@@ -28,6 +29,7 @@ export interface FishScanSelection { exchanges: FishExchange[]; includeDuplicate
 export const compileFishPreference = (def: DeepDigFeatureDef, pref: FishPreference, fallback?:number, razors?:RazorBook, rolePlan?:string, trendEvidence?:TrendEvidenceSettings) => {
   if(isStarEvidence(def.id))throw Error('分钟量比和区间涨幅仅用于趋势证据+');
   const razor=boundRazor(razors,def.id,pref.statistic,rolePlan);
+  if(isPhase(def.id)&&(!['EP_SELF_SWITCH','EP_BTC_SWITCH'].includes(pref.statistic??'')||pref.direction!=='>'||pref.threshold.trim()!=='0'||Number(pref.count??1)!==1))throw Error('捕捞仅在进退场期切换时触发一次');
   return compileFishProgram(withFishDefinitionTime(def, pref.statistic ?? '结果', pref.time), { statistic:pref.statistic ?? '结果', ...triggerFields(pref.count),...crossingFields(pref),...captureLimit(pref.threshold.trim()||String(fallback??''),pref.direction), constraints:[], ...(trendEvidence?{trendEvidence}:{}), ...(razor ? {razor} : {}) });
 };
 

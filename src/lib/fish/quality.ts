@@ -788,7 +788,7 @@ export async function evaluateQualityFilter(row: QualitySample, f: QualityBuyFil
         if(from<0)throw Error('次数回看历史不足');
         const bars=await load({...row.source,timeMs:now},from,cut,plan,signal);
         validateFishBars(bars,cut,plan.warm+size,plan.step);
-        const values=evaluateFishProgram(bars,plan).average;
+        const values=evaluateFishProgram(bars,plan,undefined,row.source).average;
         for(let i=bars.length-size;i<bars.length;i++)observe(bars[i].openTime+plan.step,values[i]*scale);
       }
       return {key,value,at:cut,countMet};
@@ -804,7 +804,7 @@ export async function evaluateQualityFilter(row: QualitySample, f: QualityBuyFil
     if (from < 0) return { key, error: '公式预热所需历史不足' };
     const bars = await load({ ...row.source, timeMs: now }, from, cut, plan, signal);
     validateFishBars(bars, cut, (cut - from) / plan.step, plan.step);
-    const value = evaluateFishProgram(bars, plan).average.at(-1)! * scale;
+    const value = evaluateFishProgram(bars, plan,undefined,row.source).average.at(-1)! * scale;
     return Number.isFinite(value) ? { key, value, at: cut } : { key, error: '买入时刻读数缺失' };
   } catch (error) {
     abort(signal);
@@ -1093,12 +1093,12 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
           const requestedCut = Math.min(stop, cursor + 500 * plan.step), from = qualityHistoryFrom(load, cursor - plan.warm * plan.step, plan.step);
           if (from < 0) throw new Error('公式预热所需历史不足');
           const { bars, cut } = await loadQualityScanChunk(load, row, from, cursor, requestedCut, plan, signal);
-          const readings = evaluateFishProgram(bars, plan).average;
+          const readings = evaluateFishProgram(bars, plan,undefined,row).average;
           for (let i = 0; i < bars.length; i++) {
             const at = bars[i].openTime + plan.step;
             if (at <= entry || at <= cursor || at > end || prior?.instantMonitorSwitches && at < since) continue;
             const reading = readings[i] * scale;
-            if (!Number.isFinite(reading)) { if (qualityInitializationPending(load, readings, i)) continue; throw new Error('卖出指标存在缺失读数，不能越过缺口判断成交'); }
+            if (!Number.isFinite(reading)) { if (plan.phase||qualityInitializationPending(load, readings, i)) continue; throw new Error('卖出指标存在缺失读数，不能越过缺口判断成交'); }
             if (indicatorRule.downCross) {
               const event=crossings.read(indicatorRule,'closed',at,reading,plan.step);
               if(event.evidence){

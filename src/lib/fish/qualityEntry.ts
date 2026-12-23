@@ -29,7 +29,7 @@ export async function readQualityMetricAt(source: TradeSignal, snapshot: FishSna
   mode: QualityEntryReading['mode'] | 'signal', load: FishReconstructionLoader, now: number, signal: AbortSignal, label = '买入') {
   if (signal.aborted) throw new DOMException('已取消','AbortError');
   const {plan,scale} = qualityMetricPlan(snapshot,metric);
-  const closed = !!plan.strength || mode === 'closed' || mode === 'signal' && (researchReadsClosedOnly(plan.def) || plan.compiled.usesDbl5 || plan.compiled.usesSbs5m || plan.compiled.usesPrs6h);
+  const closed = !!plan.phase||!!plan.strength || mode === 'closed' || mode === 'signal' && (researchReadsClosedOnly(plan.def) || plan.compiled.usesDbl5 || plan.compiled.usesSbs5m || plan.compiled.usesPrs6h);
   const minute = Math.floor(time/60000)*60000;
   if (!Number.isFinite(time) || time <= 0) throw Error(`缺少有效${label}时间`);
   if (minute>Math.floor(now/60000)*60000) throw Error(`${label}时刻尚未到达，不能提前读取`);
@@ -50,7 +50,7 @@ export async function readQualityMetricAt(source: TradeSignal, snapshot: FishSna
     if(partial)bars=[...history,partial];
     at=minute;
   }
-  const values=evaluateFishProgram(bars,plan).average,value=values.at(-1)!*scale;
+  const values=evaluateFishProgram(bars,plan,undefined,source).average,value=values.at(-1)!*scale;
   if(!Number.isFinite(value)){
     if(qualityInitializationPending(load,values,values.length-1))return {initializing:true as const};
     throw new FishError(`${label}时刻的算法读数缺失`, 'readings');

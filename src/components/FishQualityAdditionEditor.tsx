@@ -1,3 +1,4 @@
+import {isPhase} from '@/lib/fish/entryPhases';
 import { SellDurationOptions, SellDownCrossFields,sellDirection } from './SellDownCrossFields';
 import { crossDraft,crossFields,type DownCrossDraft } from '@/lib/fish/qualityDownCross';
 import { TriggerCountField } from './TriggerCountField';
@@ -333,7 +334,7 @@ export function FishQualityAdditionEditor({draft:all,setDraft,vetoStages,setVeto
  const indicator=(row:ConditionDraft,label:string,update:(change:Partial<ConditionDraft>)=>void,disabled=!d.enabled,compact=false)=>{
   const feature=choices.find(c=>c.key===row.choice)?.featureId??row.choice.split(':')[0];
   const saved = row.savedStage ?? row.savedCondition;
-  const select = (choice: string) => update({choice,time:undefined,savedCondition:undefined,savedStage:undefined});
+  const select = (choice: string) => update({choice,time:undefined,savedCondition:undefined,savedStage:undefined,...(isPhase(choice.split(":")[0])?{threshold:"0",direction:">",downCross:undefined}:{})});
   const seller=row===d.sellSwitch;
   const columns=compact?'grid-cols-2 [@container(min-width:420px)]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]':'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.5rem_5rem]';
   return <div className="space-y-1.5"><div className={`grid gap-1.5 ${seller?'grid-cols-2':columns}`}>
