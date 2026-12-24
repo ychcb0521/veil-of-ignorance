@@ -1,3 +1,4 @@
+import { appendSignalIntrabar, validateSignalIntrabar } from './signalIntrabar';
 import { isSignalGate } from './razorLimits';
 import { STAR_VOLUME_ID } from './starEvidence';
 import type { CaptureWindow } from './captureExclusionCheck';
@@ -21,18 +22,19 @@ type Item = TrendEvidenceResult['items'][number];
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 function validate(spec:TrendEvidenceSettings){
   const {fingerprint,...rest}=spec;
-  if(spec.version!=='trend-evidence-v1'||spec.algorithms.length>FISH_MAX_ALGORITHMS||
+  if(spec.version!==(spec.algorithms.some(a=>a.intrabar!==undefined)?'trend-evidence-v2':'trend-evidence-v1')||spec.algorithms.length>FISH_MAX_ALGORITHMS||
     spec.required!==evidenceRequired(spec.mode,spec.algorithms.length,spec.required)||
     fingerprint!==shortFishHash(stableEntryJson(rest)))throw Error('趋势证据+ 版本或参数不一致，请重新捕捞');
-  return spec.algorithms.map(({feature,algorithm})=>{
+  return spec.algorithms.map(({feature,algorithm,intrabar})=>{
     const plan=compileFishProgram(feature,algorithm,'evidence');
     if(plan.unavailable)throw Error(plan.unavailable);
-    return plan;
+    if(intrabar!==undefined)validateSignalIntrabar(plan,intrabar);
+    return { ...plan, intrabar };
   });
 }
 
-// 取角色触发时各证据周期已收盘的末根。这里不寻找上穿，不套用主算法的持续时间或剃刀。
-async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstructionLoader,signal:AbortSignal,from:number) {
+// 默认取已收盘的末根；仅显式开启的盘中证据拼入信号前的分钟线。这里不寻找上穿，不套用主算法的持续时间或剃刀。
+async function observe(hit:TradeSignal, plans:ReturnType<typeof validate>,load:FishReconstructionLoader,signal:AbortSignal,from:number) {
   const items:Item[]=[];
   let minuteWindow:CaptureWindow|undefined;
   const windows=new Map<string,ReturnType<FishReconstructionLoader>>();
@@ -40,14 +42,15 @@ async function observe(hit:TradeSignal, plans:FishProgram[],load:FishReconstruct
     if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
     const cut=Math.floor(hit.timeMs/p.step)*p.step;
     const {statistic,direction,threshold,range}=p.settings;
-    const item:Item={featureId:p.def.id,statistic:statistic??'结果',cut,ok:false,rule:captureLimitText(direction,threshold,range)};
+    const item:Item={featureId:p.def.id,statistic:statistic??'结果',cut:p.intrabar?hit.timeMs:cut,ok:false,rule:captureLimitText(direction,threshold,range)};
     items.push(item);
     try{
       const size=p.warm+(p.settings.triggerCount?Math.max(1,Math.floor((cut-from)/p.step)+1):0);
       const key=[p.phase?p.algorithmKey:p.strength?.ranked?p.strength.key:undefined,p.requiresMarketEvidence,p.step,size,p.usesTaker,p.compiled.usesAmounts,p.compiled.usesBtc,
         !!(p.compiled.usesDbl5||p.compiled.usesSbs5m||p.compiled.usesPrs6h||p.compiled.usesAti6h)].join('|');
       if(!windows.has(key))windows.set(key,load(hit,cut-size*p.step,cut,p,signal));
-      const bars=await windows.get(key)!;
+      const history=await windows.get(key)!;
+      const bars=p.intrabar?await appendSignalIntrabar(history,hit,p,load,signal):history;
       // 复用本角色本次取得的完整分钟线，不能跨币或跨触发时间。
       if(p.def.id===STAR_VOLUME_ID)minuteWindow={step:p.step,count:bars.length,cut,bars:[...bars]};
       const readings=evaluateFishProgram(bars,p);
@@ -93,7 +96,7 @@ export function pendingEvidence(rows:Rows,plans:readonly FishProgram[],mode:Fish
 export function createTrendEvidenceCheck(plans:readonly FishProgram[],load:FishReconstructionLoader,signal:AbortSignal,
   anchor:number,hours?:number,history?:CandidateHistory,diagnosis=false){
   if(!plans.some(p=>p.settings.trendEvidence))return;
-  const compiled=new Map<string,FishProgram[]>();
+  const compiled=new Map<string,ReturnType<typeof validate>>();
   const checks=plans.map(p=>{
     const spec=p.settings.trendEvidence;
     if(!spec)return;

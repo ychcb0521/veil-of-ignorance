@@ -38,10 +38,10 @@ export const fishStateHold = (featureId: string, statistic: string | undefined, 
  * 与原来「选 CBI2、外层 avg 24h」逐位相同，且不会再出现「均值的均值」。H 只为读旧设置保留，不参与计算。
  */
 export interface TrendEvidenceSettings {
-  version: 'trend-evidence-v1';
+  version: 'trend-evidence-v1'|'trend-evidence-v2';
   mode: 'and'|'or'|'at-least';
   required: number;
-  algorithms: import('./intersection').FishAlgorithmInput[];
+  algorithms: (import('./intersection').FishAlgorithmInput & {intrabar?:'adx-signal-v1'})[];
   fingerprint:string;
 }
 export interface TrendEvidenceResult {
@@ -279,7 +279,7 @@ export function compileFishProgram(def: DeepDigFeatureDef,settings: FishAlgorith
   const N=warm+546+extra, constraintKey=constraintFingerprint(texts);
   const source=strength?.source.compiled;
   return {...(phase?{phase:true as const}:{}),...(strength?{strength,requiresMarketEvidence:!!(source?.usesDbl5||source?.usesSbs5m||source?.usesPrs6h||source?.usesAti6h)}:{}),
-    usesTaker:!!strength?.source.usesTaker||inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (strength?':'+strength.key:'') + (origin ? ':'+JSON.stringify([origin.version,origin.start,origin.minHours,origin.maxHours,origin.priorHours,origin.priorExtreme,origin.allowPullback,origin.retain,...(hasOriginAge(origin.version)?[origin.ageEnabled,origin.ageEnabled?origin.ageHours:null,origin.requireTarget]:[])]) : '') + (crossing?.version===DURATION_VERSION ? ':'+crossing.version+':'+crossing.hours : crossing?.version===POINT_CROSSING_VERSION ? ':'+crossing.version : crossing ? ':'+crossing.version+':'+crossing.start+':'+crossing.hours : '') + (settings.triggerCount ? ':'+settings.triggerCount.version+':'+settings.triggerCount.n : '') + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':trend-evidence-v1:'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
+    usesTaker:!!strength?.source.usesTaker||inputs.has('B')||inputs.has('S')||(full.usesPrs6h&&frozen.PRS6H_config?.volumeMode==='flow')||(full.usesAti6h&&frozen.ATI6H_volume_mode!=='bar_direction_proxy'),def:frozen,settings:config,compiled,resultName:result,statisticName,scale,unit,averageName,mainName,constraintNames,texts,constraintKey,algorithmKey:fishAlgorithmKey(frozen.id,undefined,settings.direction,settings.threshold,constraintKey,statistic,settings.range) + (strength?':'+strength.key:'') + (origin ? ':'+JSON.stringify([origin.version,origin.start,origin.minHours,origin.maxHours,origin.priorHours,origin.priorExtreme,origin.allowPullback,origin.retain,...(hasOriginAge(origin.version)?[origin.ageEnabled,origin.ageEnabled?origin.ageHours:null,origin.requireTarget]:[])]) : '') + (crossing?.version===DURATION_VERSION ? ':'+crossing.version+':'+crossing.hours : crossing?.version===POINT_CROSSING_VERSION ? ':'+crossing.version : crossing ? ':'+crossing.version+':'+crossing.start+':'+crossing.hours : '') + (settings.triggerCount ? ':'+settings.triggerCount.version+':'+settings.triggerCount.n : '') + (settings.razor ? ':razor-v1:'+settings.razor.fingerprint : '') + (settings.trendEvidence ? ':'+settings.trendEvidence.version+':'+settings.trendEvidence.fingerprint : ''),warm,N,step,stateHold,stateHoldAlternatives,unavailable:!Number.isFinite(N)||N>FISH_MAX_HISTORY_BARS?`需要 ${N} 根历史（含平滑收敛预热），超过 ${FISH_MAX_HISTORY_BARS} 根上限，暂不可扫`:undefined};
 }
 export interface FishValues { originTraces?:Array<OriginTrace|undefined>; DBL5C_details?:import('../impulse1115Classification').Impulse1115ClassificationRow[]; DBL5_details?:import('../dbl5m').Dbl5Row[]; DBL5P_details?:Dbl5GuardPlusRow[]; SBS5M_details?:import('../sbs5m').SbsRow[]; PRS6H_details?:import('../prs6h').PrsRow[]; value: Float64Array; average: Float64Array; main: Float64Array; constraints: Float64Array[]; condition: Float64Array }
 // The same frozen source is used for the local integral and every peer.

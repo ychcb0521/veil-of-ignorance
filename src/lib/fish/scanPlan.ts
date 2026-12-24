@@ -1,4 +1,5 @@
 import {isPhase} from './entryPhases';
+import { validateSignalIntrabar } from './signalIntrabar';
 import { isStarEvidence, STAR_EVIDENCE_DEFS } from './starEvidence';
 import { isSignalGate } from './razorLimits';
 import { crossingFields } from './crossing';
@@ -57,10 +58,12 @@ function compileEvidence(role:FishSniffRole, defs:readonly DeepDigFeatureDef[], 
       if(!def)throw Error('尚未找到特征值 '+card.featureId);
       const plan=compileEvidencePreference(def,card.pref);
       if(plan.unavailable)throw Error(plan.unavailable);
-      return {feature:plan.def,algorithm:plan.settings};
+      if(card.intrabar!==undefined)validateSignalIntrabar(plan,card.intrabar);
+      return {feature:plan.def,algorithm:plan.settings,...(card.intrabar?{intrabar:card.intrabar}:{})};
     }catch(error){throw Error('第 '+(e.cards.indexOf(card)+1)+' 项 · '+(error instanceof Error?error.message:String(error)));}
   });
-  const spec={version:'trend-evidence-v1' as const,mode:e.mode,required,algorithms};
+  const version=algorithms.some(a=>a.intrabar)?'trend-evidence-v2' as const:'trend-evidence-v1' as const;
+  const spec={version,mode:e.mode,required,algorithms};
   return {...spec,fingerprint:shortFishHash(stableEntryJson(spec))};
 }
 
