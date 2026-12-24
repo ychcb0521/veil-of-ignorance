@@ -4,7 +4,9 @@ import {FishMetricTimeFields} from './FishMetricTimeFields';
 import {additionMetricTime,withMetricSnapshotTime,type AdditionMetricTime} from '@/lib/fish/qualityAdditionMetric';
 import {useMemo} from 'react';
 import {useFeatureDefinitions} from '@/hooks/useFeatureDefinitions';
-import {NON_PROFIT_EXIT,eventStopLabels,type MirrorEvent} from '@/lib/fish/qualityMirror';
+import {DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF} from '@/lib/deepDig/features';
+import {STRENGTH_ID} from '@/lib/fish/strengthDefinition';
+import {MIRROR_I,NON_PROFIT_EXIT,eventStopLabels,type MirrorEvent} from '@/lib/fish/qualityMirror';
 import {qualityFilterDefinitions,qualityFilterMenuChoices} from '@/lib/fish/qualityFilters';
 import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
 import {defaultBoxBreak} from '@/lib/fish/qualityBoxStop';
@@ -14,10 +16,16 @@ import type {DeepDigFeatureDef} from '@/lib/deepDig/features';
 type Indicator=MirrorEvent['indicators'][number];
 interface Row {time?:AdditionMetricTime; choice:string; threshold:string; direction:'<'|'>'; cross?:DownCrossDraft; saved?:Indicator}
 export interface EventDraft {
+  schemeI?:{loss:string;profit:string;rank:string;saved?:MirrorEvent};
   nonProfitExit?:boolean; stop:MirrorEvent['stop']; match:MirrorEvent['match']; fee:string; minGain:string;
   breakGuard:boolean; box?:MirrorEvent['box']; rows:Row[];
 }
 export function eventDraft(e?:MirrorEvent):EventDraft {
+  if(e?.nonProfitExit===MIRROR_I){
+    // Do not reinterpret these five price-scoped conditions as a generic OR when deselected.
+    return {...eventDraft(),schemeI:{loss:String(e.indicators[0].rule.threshold),
+      profit:String(e.indicators[2].rule.threshold),rank:String(e.indicators[4].rule.threshold),saved:e}};
+  }
   return {nonProfitExit:!!e?.nonProfitExit,stop:e?.stop??'static',match:e?.match??'any',fee:String(e?.feePct??.05),minGain:e?.minGainPct?.toString()??'',
     breakGuard:e?!!e.breakGuard:true,box:e?.box,rows:e?.indicators.map(saved=>({
       choice:saved.snapshot.featureId+':'+saved.rule.metric,threshold:String(saved.rule.threshold),direction:saved.rule.direction==='>'?'>':'<',
@@ -25,6 +33,26 @@ export function eventDraft(e?:MirrorEvent):EventDraft {
     }))??[]};
 }
 export function parseEvent(d:EventDraft,defs:readonly DeepDigFeatureDef[]):MirrorEvent{
+  if(d.schemeI){
+    const {loss,profit,rank,saved}=d.schemeI;
+    if(saved){
+      // A threshold edit must not replace the frozen formulas with current library definitions.
+      const thresholds=[loss,loss,profit,profit,rank].map(raw=>raw.trim()?Number(raw):NaN);
+      if(!thresholds.every(Number.isFinite))throw Error('请填写 I 方案的三项门槛');
+      return {...saved,indicators:saved.indicators.map((row,i)=>{
+        const threshold=thresholds[i];
+        return row.rule.threshold===threshold?row:{...row,rule:{...row.rule,threshold},snapshot:{...row.snapshot,threshold}};
+      })};
+    }
+    const original=DIRECTIONAL_TWO_ADX_DEF,custom=TWO_ADX_RETURN_DEF;
+    const rows:Row[]=[loss,profit].flatMap(threshold=>[original,custom].map(source=>({
+      choice:source.id+':'+source.chartCore,threshold,direction:'<' as const,cross:{mode:'point' as const},time:{interval:'15m' as const}
+    })));
+    rows.push({choice:STRENGTH_ID+':STRENGTH_PERCENTILE',direction:'<',threshold:rank,cross:{mode:'point'},
+      time:{strength:{source:original,metric:original.chartCore!,mode:'net',hours:'12',compareHours:'6'}}});
+    const event=parseEvent({nonProfitExit:true,stop:'static',match:'any',fee:'0',minGain:'',breakGuard:false,rows},[original,custom]);
+    return {...event,nonProfitExit:MIRROR_I};
+  }
   return {...(d.nonProfitExit?{nonProfitExit:NON_PROFIT_EXIT}:{}),stop:d.stop,feePct:d.fee.trim()?Number(d.fee):NaN,match:d.match,
     ...(d.minGain.trim()?{minGainPct:Number(d.minGain)}:{}),
     ...(d.breakGuard?{breakGuard:true}:{}),
@@ -47,7 +75,20 @@ export function MirrorEventEditor({draft:d,update}:{draft:EventDraft;update:(dra
   const features=new Map(choices.map(c=>[c.featureId,c.group]));
   const set=(patch:Partial<EventDraft>)=>update({...d,...patch});
   const first=choices.find(c=>c.featureId==='directional-two-adx-v1')??choices[0];
-  return <div className="w-full min-w-0 space-y-2 text-xs">
+  const preset=<label className="flex items-center gap-2 font-medium"><input type="checkbox" checked={!!d.schemeI}
+    onChange={e=>set({schemeI:e.target.checked?{loss:'5',profit:'-5',rank:'95'}:undefined})}/> I 方案 · 双 ADX 按盈亏分流，亏损掉榜全平</label>;
+  if(d.schemeI){
+    const current=d.schemeI;
+    const input=(key:'loss'|'profit'|'rank',label:string)=><input type="number" step="any" aria-label={'I 方案'+label}
+      value={current[key]} className={num} onChange={e=>set({schemeI:{...current,[key]:e.target.value}})}/>;
+    return <div className="w-full min-w-0 space-y-2 text-xs">{preset}
+      <p>首次镜像前，15 分钟带方向的两因素 ADX 原版或自制任一下穿，按下一分钟开盘价比较成本。本根开盘须晚于入场。</p>
+      <div className="flex flex-wrap items-center gap-2">亏损或平价下穿 {input('loss','亏损或平价下穿')} 全平，盈利下穿 {input('profit','盈利下穿')} 按镜像平衡计算器减仓。</div>
+      <div className="flex flex-wrap items-center gap-2">币安 USDT-M · 5 分钟原版（14，3）12 小时净累积排名百分位下穿 {input('rank','排名百分位下穿')} 仅亏损全平。</div>
+      <p className="text-muted-foreground">下穿为前值 ≥ 门槛、当前值 &lt; 门槛。排名含并列，缺失不视为掉榜。沿用自由静态回撤和余仓设置，首次镜像后上述条件失效。</p>
+    </div>;
+  }
+  return <div className="w-full min-w-0 space-y-2 text-xs">{preset}
     <div className="flex flex-wrap items-center gap-2">
       <label>触发条件 <select aria-label="镜像事件组合" className={field} value={d.match} onChange={e=>set({match:e.target.value as EventDraft['match']})}>
         <option value="any">任一满足</option><option value="all">同一时刻全部满足</option>

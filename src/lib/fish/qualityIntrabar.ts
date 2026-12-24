@@ -1,5 +1,5 @@
 import {eventReader,type MirrorObservation} from './qualityMirrorEvent';
-import {EVENT_MIRROR_MODE} from './qualityMirror';
+import {MIRROR_I,EVENT_MIRROR_MODE} from './qualityMirror';
 import {HoldingCompassTracker} from './holdingCompassTracker';
 import {compassIdentity,type HoldingCompass} from './holdingCompass';
 import {DownCrossTracker,type CrossEvidence,type DownCross} from './qualityDownCross';
@@ -21,7 +21,7 @@ import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { TradeSignal } from '@/lib/signalLibrary';
 import { compileFishProgram, evaluateFishProgram, strengthValues, type FishProgram } from './algorithm';
 import type { FishReconstructionLoader } from './reconstruction';
-import { fishDelay, validateFishBars } from './shared';
+import { FishError, fishDelay, validateFishBars } from './shared';
 import { loadQualityScanChunk } from './qualityScanChunk';
 import { formatUTC8 } from '@/lib/timeFormat';
 import { activeHoldingVetoes, holdingVetoName, advanceQualityHolding, holdingVetoReading, minuteDropReading, minuteDropWindow, qualityConditionMet, qualityIntrabarStop, type QualityExitCause, type QualityHoldingPath, type QualityHoldingVeto, type QualityOperator } from './qualityVeto';
@@ -278,12 +278,24 @@ export async function findQualityIntrabarExit(o: {
       if(s.stage==='before'&&after||s.stage==='after'&&!after)continue;
       if(s.closeOnly && (at<=o.entry || at%s.plan.step!==0))continue;
       if(!s.strength&&!s.initialized)await initializeStream(s,at);
-      const closed=s.strength?await s.strength(at):undefined;
+      // I 方案允许入场所在 5m 收盘掉榜，仅首根补读前一收盘；不能跨断档补下穿。
+      const rankI=s.eventIndex===4 && o.mirror?.event?.nonProfitExit===MIRROR_I;
+      if(rankI&&((o.row.exchange??'binance')!=='binance'||o.row.market==='us_stock'))continue;
+      let closed;
+      try{closed=s.strength?await s.strength(at):undefined;}
+      catch(error){
+        if(rankI&&!signal.aborted&&error instanceof FishError&&(error.kind==='history'||error.kind==='gap'))continue;
+        throw error;
+      }
+      if(rankI && closed && at-s.plan.step<=o.entry){
+        const prior=closed.out.at(-2);
+        if(prior!=null&&Number.isFinite(prior))event!.observe(4,at-s.plan.step,prior*s.scale,s.plan.step);
+      }
       const bars=closed?.bars??(s.partial?[...s.history,s.partial]:s.history);
       const out=closed?.out??evaluateOnBars(bars,s.plan.compiled,s.plan.def,s.cache).vars.get(s.plan.averageName);
       const reading=(typeof out==='number'?out:out?.[bars.length-1]??NaN)*s.scale;
       if(!Number.isFinite(reading)) {
-        if((s.plan.phase||closed?.noNegative)&&!s.entryVeto){s.previous=undefined;continue;}
+        if((rankI||s.plan.phase||closed?.noNegative)&&!s.entryVeto){s.previous=undefined;continue;}
         const values = typeof out === 'number' ? [out] : out ?? [], index = typeof out === 'number' ? 0 : bars.length - 1;
         if(waitForTrade && s.plan.compiled.usesAmounts && zeroTradeReadingPending(bars,values,index)) { waitingForTrade = true; continue; }
         if(!s.previous&&qualityInitializationPending(o.load,values,index)) {

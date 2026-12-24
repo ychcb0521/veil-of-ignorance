@@ -52,7 +52,7 @@ import {MIRROR_DEADLINE_KIND,mirrorDeadlineAt,mirrorCompletedBy} from './quality
 import {MIRROR_LOSS_REVIEW_KIND,reviewMirrorLoss,type MirrorLossReviewStates,type MirrorLossReviewCheck} from './qualityMirrorLossReview';
 import { activeHoldingVetoes, holdingVetoName, advanceQualityHolding, holdingVetoIdentity, L0_DBL5, L0_DRAWDOWN, isSelectedL0, DBL5_PAYOFF_RISK_VERSION, LIMITED_PAYOFF_RISK_VERSION, validateHoldingVeto, type QualityHoldingVeto, type QualityExitCause } from './qualityVeto';
 
-import { mirrorIdentity, mirrorExecutionIdentity, validateQualityMirror, mirrorPnlBreakdown, type QualityMirrorTakeProfit, type QualityMirrorFill } from './qualityMirror';
+import { MIRROR_I, mirrorIdentity, mirrorExecutionIdentity, validateQualityMirror, mirrorPnlBreakdown, type QualityMirrorTakeProfit, type QualityMirrorFill } from './qualityMirror';
 
 import { staticDblDistancePct } from './dblDistancePct';
 import { DBL5_SELL_VERSION, isDbl5Sell, dbl5SellAsBox, initialDbl5RiskVetoes } from './qualityDbl5Sell';
@@ -1077,7 +1077,14 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         if (combo && !afterStaticSell && !afterBoxSell) conditions.push({ ...qualityMetricPlan(combo.after.snapshot, combo.after.rule.metric), rule: combo.after.rule, stage: 'after' as const });
         if(event&&!mirrorFill&&!sample.exitAudit)event.indicators.forEach(({snapshot,rule},eventIndex)=>{
           validateQualityExitRule(snapshot,rule);
-          conditions.push({...qualityMetricPlan(snapshot,rule.metric),rule,eventIndex,closeOnly:true});
+          const metric=qualityMetricPlan(snapshot,rule.metric);
+          if(event.nonProfitExit===MIRROR_I && eventIndex===4){
+            const strength=metric.plan.strength;
+            if(!strength?.ranked||strength.market||strength.hours!==12||strength.mode!=='net'||
+              strength.source.def.id!=='directional-two-adx-v1'||strength.source.statisticName!=='DIRECTIONAL_TWO_ADX'||
+              strength.source.step!==300000)throw Error('I 方案须使用 5 分钟原版 ADX 原值 12 小时净累积排名');
+          }
+          conditions.push({...metric,rule,eventIndex,closeOnly:true});
         });
         const replay = await findQualityIntrabarExit({ priorMirrorEvent:prior?.mirrorObservation,compassTracker,crossings,counts,countStage:prior?.activeSellStage?.afterAdditions, revisedBoundaries:revisedBoundaries(group), flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:event?(sample.exitAudit?undefined:group.mirrorTakeProfit):sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
