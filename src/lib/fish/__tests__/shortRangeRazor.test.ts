@@ -78,3 +78,29 @@ it('上三分之一含边界且连续收低才剔除，旧条件不限制位置'
   data[4].close=165;
   expect(await run([gate],data).result).toBeUndefined();
 });
+
+it('150分钟只扩展高低区间，保留30分钟版、短窗振幅与连续收低次数',async()=>{
+  const gate=parseGate(newGate('upper-third-streak-150m-v1'));
+  expect(parseGate(gateDraft(gate))).toEqual(gate);
+  const old=parseGate(newGate('upper-third-streak-5m-v1'));
+  const last=bars(90,160);
+  for(const b of last)b.high=190;
+  last[3].close=180;
+  last[4].close=170;
+  const data=[...Array.from({length:24},(_,i)=>({...last[0],openTime:cut+(i-30)*step})),...last];
+  data[0].high=250;
+  expect(await run([old],last).result).toBeTruthy();
+  const {load,result}=run([amplitude,gate],data);
+  expect(await result).toBeUndefined();
+  expect(load).toHaveBeenCalledOnce();
+  expect(load).toHaveBeenCalledWith(expect.anything(),cut-30*step,cut,expect.objectContaining({step}),expect.anything());
+  data[0].high=190;
+  expect(await run([gate],data).result).toContain('150 分钟');
+  last[5].close=159;
+  expect(await run([gate],data).result).toBeUndefined();
+  data[0].low=97;
+  expect(await run([gate],data).result).toBeTruthy();
+  last[4].close=159;
+  expect(await run([gate],data).result).toBeUndefined();
+  await expect(run([gate],data.slice(1)).result).rejects.toThrow();
+});

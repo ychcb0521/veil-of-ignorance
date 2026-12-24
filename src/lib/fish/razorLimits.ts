@@ -26,7 +26,9 @@ export const studyDefaults={
 } as const;
 export const DECAY_GATE='log-return-volatility-ratio-30m-v1';
 export const AMPLITUDE_GATE='amplitude-ratio-15m-v1';
+export const LONG_UPPER_GATE='upper-third-streak-150m-v1';
 export const rangeDefaults={
+  [LONG_UPPER_GATE]:{mode:'>=',lower:2,detail:'最新收盘价位于近 150 分钟高低区间的上 1/3，且 5m 收盘价连续降低'},
   'upper-third-streak-5m-v1':{mode:'>=',lower:2,detail:'最新收盘价位于近 30 分钟高低区间的上 1/3，且 5m 收盘价连续降低'},
   'falling-streak-5m-v1':{mode:'>=',lower:2,detail:'最近 6 根已收盘 5m · 收盘价逐根降低，走平或回升中断'},
   [DECAY_GATE]:{mode:'<',lower:0.7,detail:'最近 6 根 5m（30 分钟）收盘对数收益率总体标准差 ÷ 此前 6 根（30 分钟）· 前段为零时放行'},
@@ -36,11 +38,14 @@ export const rangeDefaults={
 export const fixedDefaults={...studyDefaults,...rangeDefaults};
 export type RangeKind=keyof typeof rangeDefaults;
 export function isRangeKind(k:string):k is RangeKind{return Object.prototype.hasOwnProperty.call(rangeDefaults,k);}
+export function hasLongUpperGate(book?:{plans:{gates?:RazorGate[]}[]}){
+  return !!book?.plans?.some(p=>p?.gates?.some(g=>g.kind===LONG_UPPER_GATE));
+}
 export function hasUpperFallingGate(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g.kind==='upper-third-streak-5m-v1'));
 }
 export function isFallingKind(kind:string){
-  return kind==='falling-streak-5m-v1'||kind==='upper-third-streak-5m-v1';
+  return kind===LONG_UPPER_GATE||kind==='falling-streak-5m-v1'||kind==='upper-third-streak-5m-v1';
 }
 export function hasFallingGate(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g.kind==='falling-streak-5m-v1'));
@@ -84,6 +89,7 @@ export function hasAdxRazor(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_RAZOR||g?.kind===ADX_ATR_RAZOR));
 }
 export const gateLabels={
+  [LONG_UPPER_GATE]:'150 分钟上 1/3 区间 · 5 分钟连续下跌',
   'upper-third-streak-5m-v1':'上 1/3 区间 · 5 分钟连续下跌',
   'falling-streak-5m-v1':'5 分钟连续下跌',
   [DECAY_GATE]:'价格波动衰退',

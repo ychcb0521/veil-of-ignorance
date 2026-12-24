@@ -10,7 +10,7 @@ import { findFishDownwardWick,fishWickWindowBars } from './downwardWick';
 import {signedAdx} from '../signedAdx';
 import {signedAdxAtrReturn} from '../signedAdxAtrReturn';
 import {adxRazorScores} from './adxRazorScores';
-import { DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import { LONG_UPPER_GATE,DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
 import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
 
@@ -65,7 +65,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     ? createCaptureExclusionCheck(validateCaptureExclusions(razor.rules),load,signal,razor.bands) : undefined;
   if(!gates.length&&!indicators) return;
   // 按本方案启用的分钟条件只申请一次最长窗口，仍按原顺序逐条判断。
-  const rangeCount=gates.some(g=>g.kind===DECAY_GATE)?13:6;
+  const rangeCount=gates.some(g=>g.kind===LONG_UPPER_GATE)?30:gates.some(g=>g.kind===DECAY_GATE)?13:6;
   const minuteCount=gates.filter(isMinuteGate).reduce((count,g)=>{
     if(!isWindowMddGate(g))return STAR_BARS;
     validateGate(g);
@@ -108,11 +108,21 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
         }
         let score:number|null;
         if(g.kind===DECAY_GATE){
-          if(decay===undefined)decay=volatilityDecay(rangeBars);
+          if(decay===undefined)decay=volatilityDecay(rangeBars.slice(-13));
           score=decay;
         }else{
           ranges??=shortRangeScores(rangeBars.slice(-6));
-          score=ranges[g.kind];
+          if(g.kind===LONG_UPPER_GATE){
+            let high=-Infinity,low=Infinity;
+            for(const b of rangeBars){
+              if(!Number.isFinite(b.high)||!Number.isFinite(b.low)||b.low<=0||b.high<b.low)
+                throw new FishError('150 分钟区间高低价异常','readings');
+              high=Math.max(high,b.high);
+              low=Math.min(low,b.low);
+            }
+            score=high>low && rangeBars.at(-1)!.close>=low+(high-low)*2/3
+              ? ranges['falling-streak-5m-v1'] : null;
+          }else score=ranges[g.kind];
         }
         if(score!==null&&rejects(g.limit,score)){
           if(isFallingKind(g.kind))return gateLabels[g.kind]+' · 最近至少 '+score+' 次 ≥ '+g.limit.lower+' 次';
