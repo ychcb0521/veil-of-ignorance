@@ -10,9 +10,28 @@ import { findFishDownwardWick,fishWickWindowBars } from './downwardWick';
 import {signedAdx} from '../signedAdx';
 import {signedAdxAtrReturn} from '../signedAdxAtrReturn';
 import {adxRazorScores} from './adxRazorScores';
-import { isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import { isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
 import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
+
+// 信号前六根完整 5m。前段振幅或区间为零时该比值无定义，沿用回放的放行规则。
+function shortRangeScores(bars:Awaited<ReturnType<FishReconstructionLoader>>){
+  let prior=0,recent=0,high=-Infinity,low=Infinity;
+  for(const [i,b] of bars.entries()){
+    if(![b.open,b.high,b.low,b.close].every(v=>Number.isFinite(v)&&v>0)
+      || b.low>Math.min(b.open,b.close)||b.high<Math.max(b.open,b.close))
+      throw new FishError('短期剃刀 5 分钟价格异常','readings');
+    const amplitude=(b.high-b.low)/b.open;
+    if(i<3)prior+=amplitude;
+    else recent+=amplitude;
+    high=Math.max(high,b.high);
+    low=Math.min(low,b.low);
+  }
+  return {
+    'amplitude-ratio-15m-v1':prior?recent/prior:null,
+    'price-position-30m-v1':high>low?(bars[5].close-low)/(high-low)*100:null,
+  };
+}
 
 export function routeCrowd(settings:{algorithm?:FishProgram['settings'];algorithms?:{algorithm:FishProgram['settings']}[]}) {
   const active=(s?:FishProgram['settings'])=>s?.razor?.gates?.some(g=>g.enabled&&g.kind==='crowd');
@@ -41,6 +60,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     let flow:ReturnType<typeof captureFlowReadings>;
     let adxBars:Awaited<ReturnType<typeof load>>|undefined;
     let study:ReturnType<typeof adxRazorScores>|undefined;
+    let ranges:ReturnType<typeof shortRangeScores>|undefined;
     const scores=new Map<string,number>();
     let readMinute:ReturnType<typeof minuteGateReader>|undefined;
     const five=Math.floor(anchor/FLOW_STEP)*FLOW_STEP;
@@ -57,7 +77,18 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     };
     for(const [i,g] of gates.entries()){
       if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-      if('limit' in g && isStudyKind(g.kind)){
+      if('limit' in g && isRangeKind(g.kind)){
+        validateGate(g);
+        if(!ranges){
+          const cut=Math.floor(hit/FLOW_STEP)*FLOW_STEP;
+          const bars=adxBars?.slice(-6)??await fetchBars(cut,6,FLOW_STEP,false);
+          validateFishBars(bars,cut,6,FLOW_STEP);
+          ranges=shortRangeScores(bars);
+        }
+        const score=ranges[g.kind];
+        if(score!==null&&rejects(g.limit,score))
+          return gateLabels[g.kind]+' · '+score+' < '+g.limit.lower+(g.kind==='price-position-30m-v1'?'%':'');
+      } else if('limit' in g && isStudyKind(g.kind)){
         validateGate(g);
         if(!study){
           const cut=Math.floor(hit/STAR_MINUTE)*STAR_MINUTE,count=2880;

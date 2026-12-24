@@ -1,4 +1,4 @@
-import {isStudyKind,studyDefaults,ADX_ATR_RAZOR,ADX_RAZOR,bandMode,gateLabels,isStarGateKind,starGateDefaults,WINDOW_MDD_HOURS,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
+import {isRangeKind,isStudyKind,fixedDefaults,ADX_ATR_RAZOR,ADX_RAZOR,bandMode,gateLabels,isStarGateKind,starGateDefaults,WINDOW_MDD_HOURS,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
 import {readPersistedStateRaw} from '@/lib/persistedStateStorage';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {parseBlacklistText,decodeCaptureBlacklist,FISH_CAPTURE_BLACKLIST_KEY} from '@/lib/fish/captureBlacklist';
@@ -20,7 +20,7 @@ export function gateDraft(g:RazorGate):GateDraft {
 export function parseGate(d:GateDraft):RazorGate {
   const {kind,enabled}=d;
   if(kind===ADX_RAZOR||kind===ADX_ATR_RAZOR)return {kind,enabled,limit:{mode:'<',lower:number(d.lower)}};
-  if(isStudyKind(kind))return {kind,enabled,limit:parseLimit(d)};
+  if(isRangeKind(kind)||isStudyKind(kind))return {kind,enabled,limit:parseLimit(d)};
   if(isStarGateKind(kind))return {kind,enabled,limit:parseLimit(d)};
   if(kind==='blacklist')return {kind,enabled,bases:parseBlacklistText(d.text)};
   if(kind==='crowd'||kind==='wick'||kind==='turnover'||kind==='window-mdd-1m-v1')return {kind,enabled,window:number(d.window),limit:parseLimit(d)};
@@ -33,7 +33,7 @@ export function savedBlacklist():string[] {
 }
 export function newGate(kind:RazorGate['kind']):GateDraft {
   const base={kind,enabled:true,mode:'>' as const,lower:'',upper:'',window:'',text:''};
-  if(isStudyKind(kind))return {...base,mode:studyDefaults[kind].mode,lower:String(studyDefaults[kind].lower)};
+  if(isRangeKind(kind)||isStudyKind(kind))return {...base,mode:fixedDefaults[kind].mode,lower:String(fixedDefaults[kind].lower)};
   if(isStarGateKind(kind)){
     const {lower,enabled}=starGateDefaults[kind];
     return {...base,lower:String(lower),enabled};
@@ -92,9 +92,9 @@ export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:bo
           placeholder="币名或交易对，用空格或逗号分隔" value={g.text} onChange={e=>patch({text:e.target.value})}/>
           {!g.text.trim()&&<button type="button" className="shrink-0 text-primary disabled:opacity-40"
             disabled={disabled||!savedList().length} onClick={()=>patch({text:savedList().join(' ')})}>复制旧名单</button>}</>:
-        isStudyKind(g.kind)?<><span>{g.mode}</span>
+        (isRangeKind(g.kind)||isStudyKind(g.kind))?<><span>{g.mode}</span>
           <input type="number" step="any" aria-label={label+' 阈值'} disabled={disabled} value={g.lower} onChange={e=>patch({lower:e.target.value})}/>
-          <span>剔除</span><span className="text-muted-foreground">{studyDefaults[g.kind].detail}</span></>:
+          <span>{g.kind==='price-position-30m-v1'?'% ':''}剔除</span><span className="text-muted-foreground">{fixedDefaults[g.kind].detail}</span></>:
         (g.kind===ADX_RAZOR||g.kind===ADX_ATR_RAZOR)?<><span>原值 &lt;</span>
           <input type="number" step="any" aria-label={label+' 阈值'} disabled={disabled} value={g.lower}
             onChange={e=>patch({lower:e.target.value})}/>

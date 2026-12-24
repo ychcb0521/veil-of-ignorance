@@ -24,13 +24,23 @@ export const studyDefaults={
   'price-vadx-1m-14-v1':{mode:'<',lower:-30,detail:'1m · 14, 3 · 即时'},
   'adx-direction-5m-gap24-v1':{mode:'>',lower:5,detail:'5m · 14, 3 · 24 小时'},
 } as const;
+export const rangeDefaults={
+  'amplitude-ratio-15m-v1':{mode:'<',lower:0.45,detail:'最近 3 根 5m 平均振幅 ÷ 此前 3 根 · (高−低)/开'},
+  'price-position-30m-v1':{mode:'<',lower:3,detail:'最近 6 根 5m · (收−最低)/(最高−最低)'},
+} as const;
+export const fixedDefaults={...studyDefaults,...rangeDefaults};
+export type RangeKind=keyof typeof rangeDefaults;
+export function isRangeKind(k:string):k is RangeKind{return Object.prototype.hasOwnProperty.call(rangeDefaults,k);}
+export function hasRangeGate(book?:{plans:{gates?:RazorGate[]}[]}){
+  return !!book?.plans?.some(p=>p?.gates?.some(g=>isRangeKind(g.kind)));
+}
 export type AdxStudyKind=keyof typeof studyDefaults;
 export function isStudyKind(k:string):k is AdxStudyKind{return Object.prototype.hasOwnProperty.call(studyDefaults,k);}
 export function hasStudy(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>isStudyKind(g.kind)));
 }
 export type RazorGate=WindowMddGate | {enabled:boolean} & (
-  {kind:AdxStudyKind;limit:RazorLimit} |
+  {kind:AdxStudyKind|RangeKind;limit:RazorLimit} |
   {kind:'short'|'joint'|'ctba'} |
   {kind:'blacklist'; bases:string[]} |
   {kind:typeof ADX_RAZOR|typeof ADX_ATR_RAZOR;limit:{mode:'<';lower:number}} |
@@ -47,7 +57,7 @@ export type MinuteGate=Extract<RazorGate,{kind:StarGateKind}>|WindowMddGate;
 export function isMinuteGate(gate:RazorGate):gate is MinuteGate {
   return isStarGate(gate)||isWindowMddGate(gate);
 }
-export function isSignalGate(gate:RazorGate){return isStudyKind(gate.kind)||gate.kind===ADX_RAZOR||gate.kind===ADX_ATR_RAZOR||isMinuteGate(gate);}
+export function isSignalGate(gate:RazorGate){return isRangeKind(gate.kind)||isStudyKind(gate.kind)||gate.kind===ADX_RAZOR||gate.kind===ADX_ATR_RAZOR||isMinuteGate(gate);}
 export function hasAdxAtrRazor(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_ATR_RAZOR));
 }
@@ -55,6 +65,8 @@ export function hasAdxRazor(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_RAZOR||g?.kind===ADX_ATR_RAZOR));
 }
 export const gateLabels={
+  'amplitude-ratio-15m-v1':'短期振幅突然萎缩',
+  'price-position-30m-v1':'短期价格跌至区间极低位置',
   'adx-price-3m-28-pos3-v1':'自制ADX价格加项纯正累积 3m',
   'adx-price-1m-14-pos24-v1':'自制ADX价格加项纯正累积 1m',
   'adx-custom-1m-28-ratio12-v1':'自制ADX正负累积比',
@@ -92,7 +104,12 @@ export function rejects(limit:RazorLimit,value:number) {
 }
 export function validateGate(gate:RazorGate) {
   if(typeof gate?.enabled!=='boolean'||(!isWindowMddGate(gate)&&!gateNames.includes(gate.kind))) throw Error('无法识别剃刀条件');
-  if(isStudyKind(gate.kind)){
+  if(isRangeKind(gate.kind)){
+    if(!('limit' in gate)||gate.limit?.mode!=='<'||'upper' in gate.limit||'window' in gate)
+      throw Error('短期剃刀仅支持小于指定阈值');
+    checkLimit(gate.limit);
+    if(gate.limit.lower<0||(gate.kind==='price-position-30m-v1'&&gate.limit.lower>100))throw Error('短期剃刀门槛超出范围');
+  } else if(isStudyKind(gate.kind)){
     if(!('limit' in gate))throw Error('缺少 ADX 剃刀门槛');
     checkLimit(gate.limit);
     if(gate.limit.mode!==studyDefaults[gate.kind].mode||'upper' in gate.limit||'window' in gate)throw Error('ADX 研究条件比较方向错误');
