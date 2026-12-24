@@ -27,6 +27,7 @@ export const studyDefaults={
 export const DECAY_GATE='log-return-volatility-ratio-30m-v1';
 export const AMPLITUDE_GATE='amplitude-ratio-15m-v1';
 export const rangeDefaults={
+  'upper-third-streak-5m-v1':{mode:'>=',lower:2,detail:'最新收盘价位于近 30 分钟高低区间的上 1/3，且 5m 收盘价连续降低'},
   'falling-streak-5m-v1':{mode:'>=',lower:2,detail:'最近 6 根已收盘 5m · 收盘价逐根降低，走平或回升中断'},
   [DECAY_GATE]:{mode:'<',lower:0.7,detail:'最近 6 根 5m（30 分钟）收盘对数收益率总体标准差 ÷ 此前 6 根（30 分钟）· 前段为零时放行'},
   'amplitude-ratio-15m-v1':{mode:'<',lower:0.45,detail:'最近 3 根 5m（15 分钟）平均振幅 ÷ 此前 3 根（15 分钟）· (高−低)/开'},
@@ -35,6 +36,12 @@ export const rangeDefaults={
 export const fixedDefaults={...studyDefaults,...rangeDefaults};
 export type RangeKind=keyof typeof rangeDefaults;
 export function isRangeKind(k:string):k is RangeKind{return Object.prototype.hasOwnProperty.call(rangeDefaults,k);}
+export function hasUpperFallingGate(book?:{plans:{gates?:RazorGate[]}[]}){
+  return !!book?.plans?.some(p=>p?.gates?.some(g=>g.kind==='upper-third-streak-5m-v1'));
+}
+export function isFallingKind(kind:string){
+  return kind==='falling-streak-5m-v1'||kind==='upper-third-streak-5m-v1';
+}
 export function hasFallingGate(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g.kind==='falling-streak-5m-v1'));
 }
@@ -77,6 +84,7 @@ export function hasAdxRazor(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_RAZOR||g?.kind===ADX_ATR_RAZOR));
 }
 export const gateLabels={
+  'upper-third-streak-5m-v1':'上 1/3 区间 · 5 分钟连续下跌',
   'falling-streak-5m-v1':'5 分钟连续下跌',
   [DECAY_GATE]:'价格波动衰退',
   'amplitude-ratio-15m-v1':'短期振幅突然萎缩',
@@ -118,7 +126,7 @@ export function rejects(limit:RazorLimit,value:number) {
 }
 export function validateGate(gate:RazorGate) {
   if(typeof gate?.enabled!=='boolean'||(!isWindowMddGate(gate)&&!gateNames.includes(gate.kind))) throw Error('无法识别剃刀条件');
-  if(gate.kind==='falling-streak-5m-v1'){
+  if('limit' in gate && isFallingKind(gate.kind)){
     if(gate.limit?.mode!=='>='||'upper' in gate.limit||'window' in gate||
        !Number.isInteger(gate.limit.lower)||gate.limit.lower<2||gate.limit.lower>5)
       throw Error('请设置连续下跌次数（2 至 5 次）');

@@ -58,3 +58,23 @@ it('横盘无定义时放行，断档报错',async()=>{
   expect(await run([amplitude,position],bars(0,100).map(b=>({...b,high:100}))).result).toBeUndefined();
   await expect(run([position],bars(45,101).slice(1)).result).rejects.toThrow();
 });
+
+it('上三分之一含边界且连续收低才剔除，旧条件不限制位置',async()=>{
+  const gate=parseGate(newGate('upper-third-streak-5m-v1'));
+  expect(parseGate(gateDraft(gate))).toEqual(gate);
+  const data=bars(85,160);
+  for(const b of data.slice(0,3))b.high=190;
+  data[3].close=180;
+  data[4].close=175;
+  expect(await run([gate],data).result).toContain('上 1/3');
+  data[5].close=159.99;
+  expect(await run([gate],data).result).toBeUndefined();
+  expect(await run([parseGate(newGate('falling-streak-5m-v1'))],data).result).toBeTruthy();
+  data[5].close=170;
+  expect(await run([gate],data).result).toBeTruthy();
+  expect(await run([parseGate({...gateDraft(gate),lower:'3'})],data).result).toBeUndefined();
+  data[4].close=170;
+  expect(await run([gate],data).result).toBeUndefined();
+  data[4].close=165;
+  expect(await run([gate],data).result).toBeUndefined();
+});

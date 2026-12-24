@@ -1,4 +1,4 @@
-import {DECAY_GATE,AMPLITUDE_GATE,isRangeKind,isStudyKind,fixedDefaults,ADX_ATR_RAZOR,ADX_RAZOR,bandMode,gateLabels,isStarGateKind,starGateDefaults,WINDOW_MDD_HOURS,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
+import {DECAY_GATE,AMPLITUDE_GATE,isFallingKind,isRangeKind,isStudyKind,fixedDefaults,ADX_ATR_RAZOR,ADX_RAZOR,bandMode,gateLabels,isStarGateKind,starGateDefaults,WINDOW_MDD_HOURS,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
 import {readPersistedStateRaw} from '@/lib/persistedStateStorage';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {parseBlacklistText,decodeCaptureBlacklist,FISH_CAPTURE_BLACKLIST_KEY} from '@/lib/fish/captureBlacklist';
@@ -96,8 +96,8 @@ export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:bo
           <RazorLimitFields value={g} disabled={disabled} label={label} onChange={patch}/>
           <span className="text-muted-foreground">{fixedDefaults[g.kind].detail}</span></>:
         (isRangeKind(g.kind)||isStudyKind(g.kind))?<><span>{g.mode==='>='?'≥':g.mode}</span>
-          <input type="number" {...(g.kind==='falling-streak-5m-v1'?{min:2,max:5,step:1}:{step:'any'})} aria-label={label+' 阈值'} disabled={disabled} value={g.lower} onChange={e=>patch({lower:e.target.value})}/>
-          <span>{g.kind==='price-position-30m-v1'?'% ':g.kind==='falling-streak-5m-v1'?'次 ':''}剔除</span><span className="text-muted-foreground">{fixedDefaults[g.kind].detail}</span></>:
+          <input type="number" {...(isFallingKind(g.kind)?{min:2,max:5,step:1}:{step:'any'})} aria-label={label+' 阈值'} disabled={disabled} value={g.lower} onChange={e=>patch({lower:e.target.value})}/>
+          <span>{g.kind==='price-position-30m-v1'?'% ':isFallingKind(g.kind)?'次 ':''}剔除</span><span className="text-muted-foreground">{fixedDefaults[g.kind].detail}</span></>:
         (g.kind===ADX_RAZOR||g.kind===ADX_ATR_RAZOR)?<><span>原值 &lt;</span>
           <input type="number" step="any" aria-label={label+' 阈值'} disabled={disabled} value={g.lower}
             onChange={e=>patch({lower:e.target.value})}/>

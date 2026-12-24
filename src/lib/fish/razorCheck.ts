@@ -10,7 +10,7 @@ import { findFishDownwardWick,fishWickWindowBars } from './downwardWick';
 import {signedAdx} from '../signedAdx';
 import {signedAdxAtrReturn} from '../signedAdxAtrReturn';
 import {adxRazorScores} from './adxRazorScores';
-import { DECAY_GATE,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import { DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
 import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
 
@@ -45,6 +45,7 @@ function shortRangeScores(bars:Awaited<ReturnType<FishReconstructionLoader>>){
   let streak=0;
   for(let i=bars.length-1;i>0&&bars[i].close<bars[i-1].close;i--)streak++;
   return {
+    'upper-third-streak-5m-v1':high>low && bars[5].close>=low+(high-low)*2/3 ? streak : null,
     'falling-streak-5m-v1':streak,
     'amplitude-ratio-15m-v1':prior?recent/prior:null,
     'price-position-30m-v1':high>low?(bars[5].close-low)/(high-low)*100:null,
@@ -114,7 +115,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
           score=ranges[g.kind];
         }
         if(score!==null&&rejects(g.limit,score)){
-          if(g.kind==='falling-streak-5m-v1')return gateLabels[g.kind]+' · 最近至少 '+score+' 次 ≥ '+g.limit.lower+' 次';
+          if(isFallingKind(g.kind))return gateLabels[g.kind]+' · 最近至少 '+score+' 次 ≥ '+g.limit.lower+' 次';
           const limit='upper' in g.limit
             ? (g.limit.mode==='inside'?'区间内':'区间外')+' ['+g.limit.lower+', '+g.limit.upper+']'
             : g.limit.mode+' '+g.limit.lower;
