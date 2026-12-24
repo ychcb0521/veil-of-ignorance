@@ -24,9 +24,12 @@ export const studyDefaults={
   'price-vadx-1m-14-v1':{mode:'<',lower:-30,detail:'1m · 14, 3 · 即时'},
   'adx-direction-5m-gap24-v1':{mode:'>',lower:5,detail:'5m · 14, 3 · 24 小时'},
 } as const;
+export const DECAY_GATE='log-return-volatility-ratio-30m-v1';
+export const AMPLITUDE_GATE='amplitude-ratio-15m-v1';
 export const rangeDefaults={
   'falling-streak-5m-v1':{mode:'>=',lower:2,detail:'最近 6 根已收盘 5m · 收盘价逐根降低，走平或回升中断'},
-  'amplitude-ratio-15m-v1':{mode:'<',lower:0.45,detail:'最近 3 根 5m 平均振幅 ÷ 此前 3 根 · (高−低)/开'},
+  [DECAY_GATE]:{mode:'<',lower:0.7,detail:'最近 6 根 5m（30 分钟）收盘对数收益率总体标准差 ÷ 此前 6 根（30 分钟）· 前段为零时放行'},
+  'amplitude-ratio-15m-v1':{mode:'<',lower:0.45,detail:'最近 3 根 5m（15 分钟）平均振幅 ÷ 此前 3 根（15 分钟）· (高−低)/开'},
   'price-position-30m-v1':{mode:'<',lower:3,detail:'最近 6 根 5m · (收−最低)/(最高−最低)'},
 } as const;
 export const fixedDefaults={...studyDefaults,...rangeDefaults};
@@ -34,6 +37,11 @@ export type RangeKind=keyof typeof rangeDefaults;
 export function isRangeKind(k:string):k is RangeKind{return Object.prototype.hasOwnProperty.call(rangeDefaults,k);}
 export function hasFallingGate(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g.kind==='falling-streak-5m-v1'));
+}
+// v25 只能识别旧的振幅 < 条件。仅新条件和其他比较方式切到新存储键。
+export function hasDecayGate(book?:{plans:{gates?:RazorGate[]}[]}) {
+  return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===DECAY_GATE ||
+    (g?.kind===AMPLITUDE_GATE && g.limit?.mode!=='<')));
 }
 export function hasRangeGate(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>isRangeKind(g.kind)));
@@ -70,6 +78,7 @@ export function hasAdxRazor(book?:{plans:{gates?:RazorGate[]}[]}){
 }
 export const gateLabels={
   'falling-streak-5m-v1':'5 分钟连续下跌',
+  [DECAY_GATE]:'价格波动衰退',
   'amplitude-ratio-15m-v1':'短期振幅突然萎缩',
   'price-position-30m-v1':'短期价格跌至区间极低位置',
   'adx-price-3m-28-pos3-v1':'自制ADX价格加项纯正累积 3m',
@@ -114,8 +123,10 @@ export function validateGate(gate:RazorGate) {
        !Number.isInteger(gate.limit.lower)||gate.limit.lower<2||gate.limit.lower>5)
       throw Error('请设置连续下跌次数（2 至 5 次）');
   } else if(isRangeKind(gate.kind)){
-    if(!('limit' in gate)||gate.limit?.mode!=='<'||'upper' in gate.limit||'window' in gate)
-      throw Error('短期剃刀仅支持小于指定阈值');
+    if(!('limit' in gate)||!gate.limit||'window' in gate||('upper' in gate.limit)!==bandMode(gate.limit.mode))
+      throw Error('短期剃刀比较方式无效');
+    if(gate.kind==='price-position-30m-v1' && gate.limit.mode!=='<')
+      throw Error('短期价格位置仅支持小于指定阈值');
     checkLimit(gate.limit);
     if(gate.limit.lower<0||(gate.kind==='price-position-30m-v1'&&gate.limit.lower>100))throw Error('短期剃刀门槛超出范围');
   } else if(isStudyKind(gate.kind)){

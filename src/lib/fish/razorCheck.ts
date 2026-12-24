@@ -10,9 +10,24 @@ import { findFishDownwardWick,fishWickWindowBars } from './downwardWick';
 import {signedAdx} from '../signedAdx';
 import {signedAdxAtrReturn} from '../signedAdxAtrReturn';
 import {adxRazorScores} from './adxRazorScores';
-import { isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import { DECAY_GATE,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
 import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
+
+// 两个相邻的 30 分钟窗口，12 个五分钟收益率共用边界收盘价。
+function volatilityDecay(bars:Awaited<ReturnType<FishReconstructionLoader>>) {
+  const logs=bars.map(b=>{
+    if(!Number.isFinite(b.close)||b.close<=0)throw new FishError('价格波动衰退缺少有效收盘价','readings');
+    return Math.log(b.close);
+  });
+  const returns=logs.slice(1).map((log,i)=>100*(log-logs[i]));
+  function deviation(values:number[]) {
+    const mean=values.reduce((sum,x)=>sum+x,0)/values.length;
+    return Math.sqrt(values.reduce((sum,x)=>sum+(x-mean)**2,0)/values.length);
+  }
+  const prior=deviation(returns.slice(0,6));
+  return prior>0?deviation(returns.slice(6))/prior:null;
+}
 
 // 信号前六根完整 5m。前段振幅或区间为零时该比值无定义，沿用回放的放行规则。
 function shortRangeScores(bars:Awaited<ReturnType<FishReconstructionLoader>>){
@@ -49,6 +64,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     ? createCaptureExclusionCheck(validateCaptureExclusions(razor.rules),load,signal,razor.bands) : undefined;
   if(!gates.length&&!indicators) return;
   // 按本方案启用的分钟条件只申请一次最长窗口，仍按原顺序逐条判断。
+  const rangeCount=gates.some(g=>g.kind===DECAY_GATE)?13:6;
   const minuteCount=gates.filter(isMinuteGate).reduce((count,g)=>{
     if(!isWindowMddGate(g))return STAR_BARS;
     validateGate(g);
@@ -63,6 +79,8 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     let flow:ReturnType<typeof captureFlowReadings>;
     let adxBars:Awaited<ReturnType<typeof load>>|undefined;
     let study:ReturnType<typeof adxRazorScores>|undefined;
+    let rangeBars:Awaited<ReturnType<typeof load>>|undefined;
+    let decay:number|null|undefined;
     let ranges:ReturnType<typeof shortRangeScores>|undefined;
     const scores=new Map<string,number>();
     let readMinute:ReturnType<typeof minuteGateReader>|undefined;
@@ -82,16 +100,25 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
       if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
       if('limit' in g && isRangeKind(g.kind)){
         validateGate(g);
-        if(!ranges){
-          const cut=Math.floor(hit/FLOW_STEP)*FLOW_STEP;
-          const bars=adxBars?.slice(-6)??await fetchBars(cut,6,FLOW_STEP,false);
-          validateFishBars(bars,cut,6,FLOW_STEP);
-          ranges=shortRangeScores(bars);
+        const cut=Math.floor(hit/FLOW_STEP)*FLOW_STEP;
+        if(!rangeBars){
+          rangeBars=adxBars?.slice(-rangeCount)??await fetchBars(cut,rangeCount,FLOW_STEP,false);
+          validateFishBars(rangeBars,cut,rangeCount,FLOW_STEP);
         }
-        const score=ranges[g.kind];
+        let score:number|null;
+        if(g.kind===DECAY_GATE){
+          if(decay===undefined)decay=volatilityDecay(rangeBars);
+          score=decay;
+        }else{
+          ranges??=shortRangeScores(rangeBars.slice(-6));
+          score=ranges[g.kind];
+        }
         if(score!==null&&rejects(g.limit,score)){
           if(g.kind==='falling-streak-5m-v1')return gateLabels[g.kind]+' · 最近至少 '+score+' 次 ≥ '+g.limit.lower+' 次';
-          return gateLabels[g.kind]+' · '+score+' < '+g.limit.lower+(g.kind==='price-position-30m-v1'?'%':'');
+          const limit='upper' in g.limit
+            ? (g.limit.mode==='inside'?'区间内':'区间外')+' ['+g.limit.lower+', '+g.limit.upper+']'
+            : g.limit.mode+' '+g.limit.lower;
+          return gateLabels[g.kind]+' · '+score+' '+limit+(g.kind==='price-position-30m-v1'?'%':'');
         }
       } else if('limit' in g && isStudyKind(g.kind)){
         validateGate(g);

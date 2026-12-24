@@ -1,4 +1,4 @@
-import {isRangeKind,isStudyKind,fixedDefaults,ADX_ATR_RAZOR,ADX_RAZOR,bandMode,gateLabels,isStarGateKind,starGateDefaults,WINDOW_MDD_HOURS,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
+import {DECAY_GATE,AMPLITUDE_GATE,isRangeKind,isStudyKind,fixedDefaults,ADX_ATR_RAZOR,ADX_RAZOR,bandMode,gateLabels,isStarGateKind,starGateDefaults,WINDOW_MDD_HOURS,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
 import {readPersistedStateRaw} from '@/lib/persistedStateStorage';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {parseBlacklistText,decodeCaptureBlacklist,FISH_CAPTURE_BLACKLIST_KEY} from '@/lib/fish/captureBlacklist';
@@ -32,8 +32,8 @@ export function savedBlacklist():string[] {
   catch{return [];}
 }
 export function newGate(kind:RazorGate['kind']):GateDraft {
-  const base={kind,enabled:true,mode:'>' as const,lower:'',upper:'',window:'',text:''};
-  if(isRangeKind(kind)||isStudyKind(kind))return {...base,mode:fixedDefaults[kind].mode,lower:String(fixedDefaults[kind].lower)};
+  const base:GateDraft={kind,enabled:true,mode:'>' as const,lower:'',upper:'',window:'',text:''};
+  if(isRangeKind(kind)||isStudyKind(kind))return {...base,enabled:kind!==DECAY_GATE,mode:fixedDefaults[kind].mode,lower:String(fixedDefaults[kind].lower)};
   if(isStarGateKind(kind)){
     const {lower,enabled}=starGateDefaults[kind];
     return {...base,lower:String(lower),enabled};
@@ -92,6 +92,9 @@ export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:bo
           placeholder="币名或交易对，用空格或逗号分隔" value={g.text} onChange={e=>patch({text:e.target.value})}/>
           {!g.text.trim()&&<button type="button" className="shrink-0 text-primary disabled:opacity-40"
             disabled={disabled||!savedList().length} onClick={()=>patch({text:savedList().join(' ')})}>复制旧名单</button>}</>:
+        (g.kind===DECAY_GATE||g.kind===AMPLITUDE_GATE)?<>
+          <RazorLimitFields value={g} disabled={disabled} label={label} onChange={patch}/>
+          <span className="text-muted-foreground">{fixedDefaults[g.kind].detail}</span></>:
         (isRangeKind(g.kind)||isStudyKind(g.kind))?<><span>{g.mode==='>='?'≥':g.mode}</span>
           <input type="number" {...(g.kind==='falling-streak-5m-v1'?{min:2,max:5,step:1}:{step:'any'})} aria-label={label+' 阈值'} disabled={disabled} value={g.lower} onChange={e=>patch({lower:e.target.value})}/>
           <span>{g.kind==='price-position-30m-v1'?'% ':g.kind==='falling-streak-5m-v1'?'次 ':''}剔除</span><span className="text-muted-foreground">{fixedDefaults[g.kind].detail}</span></>:

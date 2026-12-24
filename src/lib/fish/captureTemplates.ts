@@ -1,4 +1,4 @@
-import {hasFallingGate,hasRangeGate,hasStudy} from './razorLimits';
+import {hasDecayGate,hasFallingGate,hasRangeGate,hasStudy} from './razorLimits';
 import { DURATION_VERSION, POINT_CROSSING_VERSION } from './crossing';
 import { isDbl5CaptureLine } from './dbl5Capture';
 import { STAR_EVIDENCE_DEFS } from './starEvidence';
@@ -54,10 +54,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31 | 32; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if(hasDecayGate(settings.razors))return 32;
   if(hasFallingGate(settings.razors))return 31;
   if(hasRangeGate(settings.razors))return 30;
   if(hasStudy(settings.razors))return 29;

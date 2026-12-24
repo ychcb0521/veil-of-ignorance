@@ -1,3 +1,4 @@
+import {AMPLITUDE_GATE} from '@/lib/fish/razorLimits';
 import {RazorGateRows,newGate,gateDraft,parseGate,type GateDraft} from './FishRazorRows';import type {RazorBand} from '@/lib/fish/razorLimits';
 import { useMemo,useState } from 'react';
 import { type RazorBook, makeRazors, razorRoute, validateRazors } from '@/lib/fish/captureRazors';
@@ -160,7 +161,7 @@ export function FishRazorPlans({cards,editor,legacy,roles=[]}:{roles?:readonly i
       {active && <div key={active.id} className="razor-list border-t pt-2">
         <p className="mb-1 font-medium">{active.name} · 任一条件命中即剔除，区间含两端</p>
         <CaptureExclusionFields pinPreset="occamB" unified={{
-          add:kind=>update({gates:[...active.gates,newGate(kind)]}),
+          add:kind=>update({gates:[...active.gates,kind===AMPLITUDE_GATE?{...newGate(kind),enabled:false}:newGate(kind)]}),
           rows:<RazorGateRows gates={active.gates} locked={locked} change={gates=>update({gates})}/>,
         }} rows={active.rows} enabled={!locked} onChange={rows=>update({rows})}/>
       </div>}
