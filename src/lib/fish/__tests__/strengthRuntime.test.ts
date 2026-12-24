@@ -1,7 +1,7 @@
 import {collectFishReconstruction} from '../reconstruction';
 import {qualityPlanVersions,freezeSavedPlans,planVersionChanges} from '../qualityPlanVersions';
 import type {TradeSignal} from '../../signalLibrary';
-import {DIRECTIONAL_TWO_ADX_DEF,definitionKey} from '../../deepDig/features';
+import {DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF,definitionKey} from '../../deepDig/features';
 import {FishScanner} from '../../fishScanner';
 import type {FishDataAdapter} from '../adapters';
 import {createFishReconstructionLoader} from '../reconstructionLoader';
@@ -234,4 +234,23 @@ it('原值、AVG 与 AVG2 逐一使用真实的带方向双因素 ADX 公式，�
     results.add(actual);
   }
   expect(results.size).toBe(3);
+});
+
+it('同一信号的原版和自制正负比排名分别加载可用市场，不串用净累积或另一来源的名次',async()=>{
+  const {load,adapter}=runtime();
+  adapter.candles=async(m,cut,_signal,q)=>Array.from({length:q!.count},(_,i)=>{
+    const t=cut-(q!.count-i)*step;
+    const n=markets.findIndex(peer=>peer.symbol===m.symbol);
+    const c=100+Math.sin(t/step/7+n)*8;
+    return {...bars(1,c)[0],openTime:t,high:c+1,low:c-1,volume:15+Math.sin(t/step+n)};
+  });
+  const plans=[DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF].map(source=>
+    compile('STRENGTH_PERCENTILE',makeStrengthDefinition({...readStrength(def)!,source,metric:source.chartCore!,mode:'positiveRatio',hours:12})));
+  for(const [i,plan] of plans.entries()){
+    const data=await load(row,end-plan.warm*step,end,plan,signal);
+    const percentile=evaluateFishProgram(data,plan).average.at(-1)!;
+    expect(percentile).toBeGreaterThan(0);
+    expect(percentile).toBeLessThanOrEqual(100);
+    expect(evaluateFishProgram(data,plans[1-i]).average.at(-1)).toBeNaN();
+  }
 });

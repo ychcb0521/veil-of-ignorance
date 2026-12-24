@@ -26,6 +26,7 @@ import { useFishFeatures } from '@/hooks/useFishFeatures';
 import {type FishProgram} from '@/lib/fish/algorithm';
 import {fishTightenable,sameFamily} from '@/lib/fish/refilter';
 import {FISH_DEFAULT_ALGORITHMS,fishCardsKey as cardsKey,readFishCards as readCards,fishDefaultCards as defaultCards,readFishCaptureCombination,readFishSniffRoles,readFishRoleJoin,fishSniffRolesKey} from '@/lib/fish/cards';
+import { FishRatioRank } from './FishRatioRank';
 import { FishTrendEvidence } from './FishTrendEvidence';
 import { FishSniffRoleHeader, FishCardRoleSelect, FishOrderControls } from '@/components/FishSniffRoleHeader';
 import { withSniffRoles, sniffRoleCombination, legacyRoleCombination, newSniffRole, sniffRoleOf, joinRuleTexts, FISH_MAX_SNIFF_ROLES, type FishSniffRole } from '@/lib/fish/sniffRoles';
@@ -781,6 +782,9 @@ export function FishPanel(p: FishPanelProps) {
               onAdd={()=>addAlgorithm(role.id)} addBlocked={addBlocked}
               onChange={next=>editRole(next)} onDelete={()=>deleteRole(role.id)}/>
             {idx.map(i=>nodes[i])}
+            <FishRatioRank role={role} locked={running}
+              full={roles.reduce((n,r)=>n+(r.evidence?.cards.length??0),0)>=FISH_MAX_ALGORITHMS}
+              onAdd={next=>{setSavedNotice(null);setSaveError('');editRole(next);setChannel('evidence');}}/>
           </div>;});})()}
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 bg-muted/20 px-2 py-1.5">
