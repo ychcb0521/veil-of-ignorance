@@ -1,3 +1,5 @@
+import {MIRROR_I15,I_SIZING_RATE} from './mirrorISizing';
+export {MIRROR_I15};
 import {checkDownCross,sellThresholdText} from './qualityDownCross';
 import type {QualityGroup,QualityExitRule} from './quality';
 import type {BoxStopRule} from './qualityBoxStop';
@@ -6,8 +8,9 @@ export const EVENT_MIRROR_MODE='event-mirror-v1' as const;
 export const eventStopLabels={static:'镜像后自由静态回撤线',dbl5:'最新 DBL-5 防守线',higher:'两者取高'} as const;
 export const NON_PROFIT_EXIT='mirror-nonprofit-exit-v1';
 export const MIRROR_I='mirror-cost-adx-rank-i-v1';
+export const isMirrorI=(version?:string)=>version===MIRROR_I||version===MIRROR_I15;
 export interface MirrorEvent {
-  nonProfitExit?:typeof NON_PROFIT_EXIT|typeof MIRROR_I;
+  nonProfitExit?:typeof NON_PROFIT_EXIT|typeof MIRROR_I|typeof MIRROR_I15;
   stop:keyof typeof eventStopLabels;
   feePct:number;
   match:'any'|'all';
@@ -17,9 +20,9 @@ export interface MirrorEvent {
   indicators:{snapshot:QualityGroup['snapshot'];label:string;rule:QualityExitRule}[];
 }
 export function eventLabel(e:MirrorEvent) {
-  if(e.nonProfitExit===MIRROR_I){
+  if(isMirrorI(e.nonProfitExit)){
     const [loss,,gain,,rank]=e.indicators;
-    return 'I 方案 · 15 分钟双 ADX 任一：亏损或平价下穿 '+loss?.rule.threshold+' 全平，盈利下穿 '+gain?.rule.threshold+' 动态减仓 · 亏损时 5 分钟原版 12 小时净累积百分位下穿 '+rank?.rule.threshold+' 全平';
+    return 'I 方案 · 15 分钟双 ADX 任一：亏损或平价下穿 '+loss?.rule.threshold+' 全平，盈利下穿 '+gain?.rule.threshold+' 动态减仓 · 亏损时 5 分钟原版 12 小时净累积百分位下穿 '+rank?.rule.threshold+' 全平'+(e.nonProfitExit===MIRROR_I15?' · 减仓定量线为建仓价下方 1.5%（不改止损）':'');
   }
   const conditions=[...(e.breakGuard?['DBL-5 防守线断裂']:[]),...e.indicators.map(v=>v.label+' '+sellThresholdText(v.rule))];
   return (e.nonProfitExit?'亏损或平价全平，盈利减仓 · ':'')+(e.minGainPct!=null?'涨幅 ≥ '+e.minGainPct+'% 且 ':'')+'（'+conditions.join(e.match==='all'?' 且 ':' 或 ')+'） · '+eventStopLabels[e.stop]+' · 动态保本减仓（模拟单边 '+e.feePct+'%）';
@@ -30,12 +33,13 @@ export function eventMirrorFill(e:MirrorEvent,at:number,cost:number,price:number
   const staticLine=drawdown!=null&&drawdown>0&&drawdown<100?cost*(1-drawdown/100):undefined;
   if(e.stop!=='static'&&!(guard!>0&&Number.isFinite(guard)))return;
   if(e.stop!=='dbl5'&&!(staticLine!>0))return;
-  const stopLine=e.stop==='static'?staticLine!:e.stop==='dbl5'?guard!:Math.max(staticLine!,guard!);
-  const fee=e.feePct/100, breakEven=cost*(1+fee)/(1-fee);
+  const independent=e.nonProfitExit===MIRROR_I15;
+  const stopLine=independent?cost*(1-I_SIZING_RATE):e.stop==='static'?staticLine!:e.stop==='dbl5'?guard!:Math.max(staticLine!,guard!);
+  const fee=independent?0:e.feePct/100, breakEven=cost*(1+fee)/(1-fee);
   if(!(price>breakEven && breakEven>stopLine && price>=cost*(1+(e.minGainPct??0)/100)))return;
-  const fraction=(breakEven-stopLine)/(price-stopLine);
+  const fraction=independent?I_SIZING_RATE/(price/cost-1+I_SIZING_RATE):(breakEven-stopLine)/(price-stopLine);
   if(!(fraction>0&&fraction<1))return;
-  return {at,price,fraction,gainPct:(price/cost-1)*100,atOpen:true,event:{label,referencePrice:price,stopLine,
+  return {at,price,fraction,gainPct:(price/cost-1)*100,atOpen:true,event:{label,referencePrice:price,stopLine,...(independent?{sizing:MIRROR_I15}:{}),
     ...(guard!=null?{guard}:{}),...(staticLine!=null?{staticLine}:{})}};
 }
 
@@ -64,7 +68,7 @@ export interface QualityMirrorMissed { at: number; target: number }
 
 /** One limit take-profit per paper position, measured from its original entry. */
 export interface QualityMirrorTakeProfit { enabled: boolean; gainPct: number; sellPct: number; mode?: typeof DBL5_MIRROR_MODE | typeof EVENT_MIRROR_MODE; event?:MirrorEvent; liveSizing?: typeof LIVE_FEE_MIRROR; catchUp?: typeof MIRROR_CATCHUP_V1 }
-export interface QualityMirrorFill { event?:{stopLine:number;referencePrice:number;label:string;guard?:number;staticLine?:number}; estimate?:NonNullable<ReturnType<typeof import('./paperRecoveryPolicy').estimatePaperMirror>>['estimate'] | ReturnType<typeof import('./paperRecoveryPolicy').activationEstimate>['estimate']; at: number; price: number; fraction: number; gainPct: number; atOpen: boolean; /** Exchange execution timestamp, separate from the original strategy observation. */ executedAt?:number;
+export interface QualityMirrorFill { event?:{sizing?:typeof MIRROR_I15;stopLine:number;referencePrice:number;label:string;guard?:number;staticLine?:number}; estimate?:NonNullable<ReturnType<typeof import('./paperRecoveryPolicy').estimatePaperMirror>>['estimate'] | ReturnType<typeof import('./paperRecoveryPolicy').activationEstimate>['estimate']; at: number; price: number; fraction: number; gainPct: number; atOpen: boolean; /** Exchange execution timestamp, separate from the original strategy observation. */ executedAt?:number;
   /** 错过后按现价补卖：原触价时间、原镜像价与补卖时采用的止损线。 */
   catchUp?: { version: typeof MIRROR_CATCHUP_V1; missedAt: number; target: number; stopLine?: number } }
 export const defaultQualityMirror = (): QualityMirrorTakeProfit => ({ enabled: true, gainPct: 5, sellPct: 50 });
@@ -76,7 +80,7 @@ export function validateQualityMirror(rule?: QualityMirrorTakeProfit): void {
     const e=rule.event;
     if(!e || !Object.prototype.hasOwnProperty.call(eventStopLabels,e.stop)||!['any','all'].includes(e.match)||!Array.isArray(e.indicators)||(!e.breakGuard&&!e.indicators.length))
       throw Error('请设置镜像触发事件及保本参考线');
-    if(e.nonProfitExit===MIRROR_I){
+    if(isMirrorI(e.nonProfitExit)){
       const a=e.indicators;
       const metrics=['DIRECTIONAL_TWO_ADX','TWO_ADX_RETURN','DIRECTIONAL_TWO_ADX','TWO_ADX_RETURN','STRENGTH_PERCENTILE'];
       if(e.match!=='any'||e.breakGuard||e.box||a.length!==5||a.some(({rule:r,snapshot:s},i)=>
@@ -85,7 +89,7 @@ export function validateQualityMirror(rule?: QualityMirrorTakeProfit): void {
         a[0].rule.threshold!==a[1].rule.threshold||a[2].rule.threshold!==a[3].rule.threshold||
         !(a[4].rule.threshold>0&&a[4].rule.threshold<=100))throw Error('请核对 I 方案双 ADX 和排名下穿参数');
     }
-    if(e.nonProfitExit!==undefined&&((e.nonProfitExit!==NON_PROFIT_EXIT&&e.nonProfitExit!==MIRROR_I)||e.stop!=='static'||e.minGainPct!=null||e.feePct!==0))
+    if(e.nonProfitExit!==undefined&&((e.nonProfitExit!==NON_PROFIT_EXIT&&!isMirrorI(e.nonProfitExit))||e.stop!=='static'||e.minGainPct!=null||e.feePct!==0))
       throw Error('亏损或平价全平须用自由静态回撤线、定量费率 0 且不限最低涨幅');
     if(e.stop!=='static'&&e.breakGuard&&(!e.indicators.length||e.match==='all'))
       throw Error('断裂时原防守线已失效，请改用镜像后自由静态回撤线，或仅用指标触发');

@@ -1,5 +1,5 @@
 import {eventReader,type MirrorObservation} from './qualityMirrorEvent';
-import {MIRROR_I,EVENT_MIRROR_MODE} from './qualityMirror';
+import {isMirrorI,EVENT_MIRROR_MODE} from './qualityMirror';
 import {HoldingCompassTracker} from './holdingCompassTracker';
 import {compassIdentity,type HoldingCompass} from './holdingCompass';
 import {DownCrossTracker,type CrossEvidence,type DownCross} from './qualityDownCross';
@@ -279,7 +279,7 @@ export async function findQualityIntrabarExit(o: {
       if(s.closeOnly && (at<=o.entry || at%s.plan.step!==0))continue;
       if(!s.strength&&!s.initialized)await initializeStream(s,at);
       // I 方案允许入场所在 5m 收盘掉榜，仅首根补读前一收盘；不能跨断档补下穿。
-      const rankI=s.eventIndex===4 && o.mirror?.event?.nonProfitExit===MIRROR_I;
+      const rankI=s.eventIndex===4 && isMirrorI(o.mirror?.event?.nonProfitExit);
       if(rankI&&((o.row.exchange??'binance')!=='binance'||o.row.market==='us_stock'))continue;
       let closed;
       try{closed=s.strength?await s.strength(at):undefined;}

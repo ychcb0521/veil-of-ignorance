@@ -57,7 +57,7 @@ it('跨段只按对应价区下穿，首根开盘必须晚于入场，双命中�
   const result=await next.fill(minute(entry+3*step,open),100);
   if(kind==='none')expect(result).toBeUndefined();
   if(kind==='exit')expect(result).toMatchObject({exit:{fillPrice:open}});
-  if(kind==='trim')expect(result).toMatchObject({fraction:.5});
+  if(kind==='trim')expect(result).toMatchObject({fraction:expect.closeTo(.015/.065,12)});
  }
 });
 import {findQualityIntrabarExit} from '@/lib/fish/qualityIntrabar';
@@ -110,4 +110,18 @@ it('从持仓加载器和两币原始 K 线生成前后两根排名，入场所�
  const monitor={version:INSTANT_TEMPLATE_MONITOR,templateId:'I',name:'I',plan};
  const result=await evaluateInstantMonitor(sample,monitor,end,load,options.signal);
  expect(result).toMatchObject({status:'closed',endTime:at,endPrice:99,exitSnapshot:{cause:{label:expect.stringContaining('（50）')}}});
+});
+import {eventMirrorFill,MIRROR_I,MIRROR_I15} from '@/lib/fish/qualityMirror';
+it('I 新版独立 1.5% 定量不改变 5% 保护，旧版保存后不变',()=>{
+ const v2=parseEvent({...eventDraft(),schemeI:{loss:'5',profit:'-5',rank:'95',sizing15:true}},[]);
+ expect(v2.nonProfitExit).toBe('mirror-cost-adx-rank-i-v2');
+ const v1:typeof v2={...v2,nonProfitExit:MIRROR_I};
+ for(const e of [v1,v2]){
+  expect(parseEvent(eventDraft(JSON.parse(JSON.stringify(e))),[])).toEqual(e);
+  const result=eventMirrorFill(e,1,100,105,'signal',5)!;
+  expect(result.fraction).toBeCloseTo(e===v2 ? .015/(.05+.015):.5,13);
+  expect(result.event?.staticLine).toBe(95);
+  expect(result.event?.stopLine).toBe(e===v2?98.5:95);
+ }
+ expect(v2.nonProfitExit).toBe(MIRROR_I15);
 });

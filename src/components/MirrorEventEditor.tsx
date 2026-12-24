@@ -6,7 +6,7 @@ import {useMemo} from 'react';
 import {useFeatureDefinitions} from '@/hooks/useFeatureDefinitions';
 import {DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF} from '@/lib/deepDig/features';
 import {STRENGTH_ID} from '@/lib/fish/strengthDefinition';
-import {MIRROR_I,NON_PROFIT_EXIT,eventStopLabels,type MirrorEvent} from '@/lib/fish/qualityMirror';
+import {MIRROR_I15,isMirrorI,MIRROR_I,NON_PROFIT_EXIT,eventStopLabels,type MirrorEvent} from '@/lib/fish/qualityMirror';
 import {qualityFilterDefinitions,qualityFilterMenuChoices} from '@/lib/fish/qualityFilters';
 import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
 import {defaultBoxBreak} from '@/lib/fish/qualityBoxStop';
@@ -16,14 +16,14 @@ import type {DeepDigFeatureDef} from '@/lib/deepDig/features';
 type Indicator=MirrorEvent['indicators'][number];
 interface Row {time?:AdditionMetricTime; choice:string; threshold:string; direction:'<'|'>'; cross?:DownCrossDraft; saved?:Indicator}
 export interface EventDraft {
-  schemeI?:{loss:string;profit:string;rank:string;saved?:MirrorEvent};
+  schemeI?:{loss:string;profit:string;rank:string;sizing15?:boolean;saved?:MirrorEvent};
   nonProfitExit?:boolean; stop:MirrorEvent['stop']; match:MirrorEvent['match']; fee:string; minGain:string;
   breakGuard:boolean; box?:MirrorEvent['box']; rows:Row[];
 }
 export function eventDraft(e?:MirrorEvent):EventDraft {
-  if(e?.nonProfitExit===MIRROR_I){
+  if(e&&isMirrorI(e.nonProfitExit)){
     // Do not reinterpret these five price-scoped conditions as a generic OR when deselected.
-    return {...eventDraft(),schemeI:{loss:String(e.indicators[0].rule.threshold),
+    return {...eventDraft(),schemeI:{sizing15:e.nonProfitExit===MIRROR_I15,loss:String(e.indicators[0].rule.threshold),
       profit:String(e.indicators[2].rule.threshold),rank:String(e.indicators[4].rule.threshold),saved:e}};
   }
   return {nonProfitExit:!!e?.nonProfitExit,stop:e?.stop??'static',match:e?.match??'any',fee:String(e?.feePct??.05),minGain:e?.minGainPct?.toString()??'',
@@ -35,11 +35,12 @@ export function eventDraft(e?:MirrorEvent):EventDraft {
 export function parseEvent(d:EventDraft,defs:readonly DeepDigFeatureDef[]):MirrorEvent{
   if(d.schemeI){
     const {loss,profit,rank,saved}=d.schemeI;
+    const nonProfitExit=d.schemeI.sizing15===false?MIRROR_I:MIRROR_I15;
     if(saved){
       // A threshold edit must not replace the frozen formulas with current library definitions.
       const thresholds=[loss,loss,profit,profit,rank].map(raw=>raw.trim()?Number(raw):NaN);
       if(!thresholds.every(Number.isFinite))throw Error('请填写 I 方案的三项门槛');
-      return {...saved,indicators:saved.indicators.map((row,i)=>{
+      return {...saved,nonProfitExit,indicators:saved.indicators.map((row,i)=>{
         const threshold=thresholds[i];
         return row.rule.threshold===threshold?row:{...row,rule:{...row.rule,threshold},snapshot:{...row.snapshot,threshold}};
       })};
@@ -51,7 +52,7 @@ export function parseEvent(d:EventDraft,defs:readonly DeepDigFeatureDef[]):Mirro
     rows.push({choice:STRENGTH_ID+':STRENGTH_PERCENTILE',direction:'<',threshold:rank,cross:{mode:'point'},
       time:{strength:{source:original,metric:original.chartCore!,mode:'net',hours:'12',compareHours:'6'}}});
     const event=parseEvent({nonProfitExit:true,stop:'static',match:'any',fee:'0',minGain:'',breakGuard:false,rows},[original,custom]);
-    return {...event,nonProfitExit:MIRROR_I};
+    return {...event,nonProfitExit};
   }
   return {...(d.nonProfitExit?{nonProfitExit:NON_PROFIT_EXIT}:{}),stop:d.stop,feePct:d.fee.trim()?Number(d.fee):NaN,match:d.match,
     ...(d.minGain.trim()?{minGainPct:Number(d.minGain)}:{}),
@@ -82,6 +83,9 @@ export function MirrorEventEditor({draft:d,update}:{draft:EventDraft;update:(dra
     const input=(key:'loss'|'profit'|'rank',label:string)=><input type="number" step="any" aria-label={'I 方案'+label}
       value={current[key]} className={num} onChange={e=>set({schemeI:{...current,[key]:e.target.value}})}/>;
     return <div className="w-full min-w-0 space-y-2 text-xs">{preset}
+      <label className="flex items-center gap-2"><input type="checkbox" checked={current.sizing15!==false}
+        onChange={e=>set({schemeI:{...current,sizing15:e.target.checked}})}/> 盈利减仓按建仓价下方 1.5% 定量</label>
+      <p className="text-muted-foreground">{current.sizing15===false?'旧版按自由静态回撤线定量。':'减仓比例 = 1.5% ÷（价格涨幅 + 1.5%）。手续费另计，镜像前后实际止损不变。'}</p>
       <p>首次镜像前，15 分钟带方向的两因素 ADX 原版或自制任一下穿，按下一分钟开盘价比较成本。本根开盘须晚于入场。</p>
       <div className="flex flex-wrap items-center gap-2">亏损或平价下穿 {input('loss','亏损或平价下穿')} 全平，盈利下穿 {input('profit','盈利下穿')} 按镜像平衡计算器减仓。</div>
       <div className="flex flex-wrap items-center gap-2">币安 USDT-M · 5 分钟原版（14，3）12 小时净累积排名百分位下穿 {input('rank','排名百分位下穿')} 仅亏损全平。</div>

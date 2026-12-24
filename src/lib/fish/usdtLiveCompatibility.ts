@@ -7,10 +7,15 @@ import { hasIndependentEntryStopRule, persistentStaticStopPct } from './qualityS
 
 import { stagedHoldingVetoes } from './qualityVetoStages';
 import { isLimitedStaticDrawdownVeto } from './qualityVeto';
-import { LIVE_FEE_MIRROR } from './qualityMirror';
+import { MIRROR_I15, LIVE_FEE_MIRROR } from './qualityMirror';
 import { wantsTemplateLineNativeStop, wantsTightestNativeStop } from './usdtNativeStop';
 import { wantsLiveAdditionV2 } from './usdtLiveAddition';
 import { LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, liveEntryVersionOf } from './usdtLiveEntryV2';
+
+export function wantsMirrorI15(plan?:QualityGroup):boolean {
+  if(plan?.router)return wantsMirrorI15(plan.router.structure)||wantsMirrorI15(plan.router.attack);
+  return wantsEventMirror(plan)&&plan?.mirrorTakeProfit?.event?.nonProfitExit===MIRROR_I15;
+}
 
 export function wantsEventMirror(plan?: QualityGroup): boolean {
   if (!plan) return false;

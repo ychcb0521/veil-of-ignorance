@@ -1,3 +1,4 @@
+import {MIRROR_I15,I_SIZING_RATE} from '../src/lib/fish/mirrorISizing.ts';
 import type { MirrorEvent, QualityMirrorFill } from '../src/lib/fish/qualityMirror.ts';
 import Decimal from 'decimal.js-light';
 import type { UsdtFill } from './usdt-follow-store.ts';
@@ -85,9 +86,12 @@ export function sizeEventMirror(
   const guard=Number.isFinite(evidence.guard) && evidence.guard!>0 ? new Decimal(evidence.guard!) : undefined;
   if(rule.stop!=='static' && !guard)throw Error('事件镜像缺少有效的 DBL-5 防守线');
   if(rule.stop!=='dbl5' && !fixed)throw Error('事件镜像缺少镜像后自由静态回撤线');
-  const line=rule.stop==='static'?fixed!:rule.stop==='dbl5'?guard!:fixed!.gt(guard!)?fixed!:guard!;
-  const retained=new Decimal(1).minus(takerRate);
-  const deficit=cost.plus(openingFeeUsdt).minus(held.times(line).times(retained));
+  const independent=rule.nonProfitExit===MIRROR_I15;
+  if(independent&&(rule.stop!=='static'||rule.feePct!==0||evidence.sizing!==MIRROR_I15))
+    throw Error('I 方案减仓定量版本或参数不一致');
+  const line=independent?entry.times(new Decimal(1).minus(I_SIZING_RATE)):rule.stop==='static'?fixed!:rule.stop==='dbl5'?guard!:fixed!.gt(guard!)?fixed!:guard!;
+  const retained=new Decimal(1).minus(independent?0:takerRate);
+  const deficit=cost.plus(independent?0:openingFeeUsdt).minus(held.times(line).times(retained));
   const spread=new Decimal(bid).minus(line).times(retained);
   if(deficit.lte(0)||spread.lte(0)||spread.times(held).lte(deficit)||
       entry.times(new Decimal(rule.minGainPct??0).div(100).plus(1)).gt(bid))
@@ -101,6 +105,6 @@ export function sizeEventMirror(
     throw Error('事件镜像保本量不符合部分减仓或合约数量限制');
   return {quantity:sold.toFixed(lot.split('.')[1]?.length??0),percent:sold.div(held).times(100).toNumber(),
     openingFeeUsdt,takerRate,exitPrice:line.toNumber(),
-    event:{label:evidence.label,referencePrice:bid,stopLine:line.toNumber(),
+    event:{label:evidence.label,...(independent?{sizing:MIRROR_I15}:{}),referencePrice:bid,stopLine:line.toNumber(),
       ...(guard?{guard:guard.toNumber()}:{}),...(fixed?{staticLine:fixed.toNumber()}:{})}};
 }

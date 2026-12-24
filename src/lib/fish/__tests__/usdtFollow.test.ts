@@ -8,7 +8,7 @@ import {paperFollowSnapshot} from '../paperLiveConsistency';
 import {defaultBoxBreak} from '../qualityBoxStop';
 import {currentUsdtFollowCampaign} from '../usdtFollow';
 import { sizeEventMirror, sizeFeeMirror, readMirrorFees } from '../../../../scripts/usdt-fee-mirror';
-import { LIVE_FEE_MIRROR, mirrorIdentity } from '../qualityMirror';
+import { MIRROR_I15, LIVE_FEE_MIRROR, mirrorIdentity } from '../qualityMirror';
 import { feeMirrorDrawdown } from '../usdtLiveCompatibility';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -1459,6 +1459,9 @@ it('event mirror requires an upgraded executor and keeps paper receipts out of t
   frozen.mirror={at,price:105,gainPct:5,atOpen:true,fraction:.4,event:{stopLine:98,referencePrice:105,label:'测试'}};
   expect(currentUsdtFollowCampaign(incoming,true,at)).toBeUndefined();
   expect(currentUsdtFollowCampaign(incoming,true,at,true)).toBe(incoming);
+  frozen.admission.round.instantMonitor!.plan.mirrorTakeProfit!.event!.nonProfitExit=MIRROR_I15;
+  expect(currentUsdtFollowCampaign(incoming,true,at,true)).toBeUndefined();
+  expect(currentUsdtFollowCampaign(incoming,true,at,true,true)).toBe(incoming);
   expect(paperFollowSnapshot(incoming,at).actions.at(-1)).toMatchObject({action:'mirror',fraction:.4});
   expect(incoming.actions).toHaveLength(1);
 });
@@ -1477,12 +1480,12 @@ it('event mirror respects market lots, minimums, and never rounds a partial sale
   expect(()=>sizeEventMirror(market,fills,fees,103,{...rule,minGainPct:4},quote,2)).toThrow();
 });
 
-it.each(['static','dbl5','higher','loss','missing','fee-error'] as const)('event mirror sizes at the live bid and never falls back to the page percentage (%s)', async variant=>{
+it.each(['static','dbl5','higher','loss','missing','fee-error','i15'] as const)('event mirror sizes at the live bid and never falls back to the page percentage (%s)', async variant=>{
   const at=Date.now(), venue=exchange(), signal=campaign(at), store=makeStore(file());
   armedSignal(signal,at);
   const plan=signal.frozenMonitor!.admission.round.instantMonitor!.plan;
-  const stop=variant==='loss'||variant==='fee-error'?'static':variant==='missing'?'higher':variant;
-  plan.mirrorTakeProfit={enabled:true,mode:'event-mirror-v1',event:{stop,feePct:.05,match:'any',box:defaultBoxBreak(),
+  const stop=variant==='i15'||variant==='loss'||variant==='fee-error'?'static':variant==='missing'?'higher':variant;
+  plan.mirrorTakeProfit={enabled:true,mode:'event-mirror-v1',event:{stop,feePct:variant==='i15'?0:.05,match:'any',...(variant==='i15'?{nonProfitExit:MIRROR_I15}:{box:defaultBoxBreak()}),
     indicators:[{label:'ADX',snapshot:plan.snapshot,rule:{metric:'raw',direction:'<',threshold:20}}]},gainPct:0,sellPct:0};
   plan.holdingVetoes!.push({id:'free',label:'自由静态最大回撤',enabled:true,kind:'static-drawdown',direction:'>=',threshold:5});
   const guard={guardFollowPosition:vi.fn(async ()=>'covered' as const),entryGuard:vi.fn(async (_symbol,_leg,_guard,_op)=>{})};
@@ -1501,7 +1504,7 @@ it.each(['static','dbl5','higher','loss','missing','fee-error'] as const)('event
   const bid=variant==='loss'?4:4.5;
   venue.book.mockResolvedValue(String(bid));
   const mirror={at:clock,price:5,fraction:.5,gainPct:20,atOpen:true,
-    event:{stopLine:stop==='static'?4.043*.95:3.9,guard:variant==='missing'?undefined:3.9,referencePrice:5,label:'ADX'}};
+    event:{...(variant==='i15'?{sizing:MIRROR_I15} as const:{}),stopLine:stop==='static'?4.043*.95:3.9,guard:variant==='missing'?undefined:3.9,referencePrice:5,label:'ADX'}};
   const advance=binanceManualAdvance(managed,prior,{...prior,endTime:clock,mirrorFill:mirror})!;
   const invalid=structuredClone(advance.decision);
   if(invalid?.kind==='mirror')delete invalid.evidence.event;
@@ -1518,10 +1521,14 @@ it.each(['static','dbl5','higher','loss','missing','fee-error'] as const)('event
     return;
   }
   expect(sales,after.status.issue).toHaveLength(1);
-  const line=stop==='static'?4.043*.95:3.9;
+  const line=variant==='i15'?4.043*.985:stop==='static'?4.043*.95:3.9;
   const q=managed.entryQuantity;
-  const expected=Math.ceil((q*4.043+.02-q*line*.9995)/((bid-line)*.9995)*1000)/1000;
+  const expected=variant==='i15'?Math.ceil(q*.015/(bid/4.043-1+.015)*1000)/1000:Math.ceil((q*4.043+.02-q*line*.9995)/((bid-line)*.9995)*1000)/1000;
   expect(Number(sales[0][2].quantity)).toBe(expected);
+  if(variant==='i15'){
+    expect(after.managed!.checkpoint!.mirrorFill?.event?.staticLine).toBeCloseTo(4.043*.95,8);
+    expect(after.managed!.checkpoint!.mirrorFill?.event?.sizing).toBe(MIRROR_I15);
+  }
   expect(after.managed!.checkpoint!.mirrorFill).toMatchObject({price:4.003,fraction:expect.closeTo(expected/q,8),
     event:{stopLine:expect.closeTo(line,8),referencePrice:bid}});
   await runner.tick(clock+1);

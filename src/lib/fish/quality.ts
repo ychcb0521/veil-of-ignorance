@@ -52,7 +52,7 @@ import {MIRROR_DEADLINE_KIND,mirrorDeadlineAt,mirrorCompletedBy} from './quality
 import {MIRROR_LOSS_REVIEW_KIND,reviewMirrorLoss,type MirrorLossReviewStates,type MirrorLossReviewCheck} from './qualityMirrorLossReview';
 import { activeHoldingVetoes, holdingVetoName, advanceQualityHolding, holdingVetoIdentity, L0_DBL5, L0_DRAWDOWN, isSelectedL0, DBL5_PAYOFF_RISK_VERSION, LIMITED_PAYOFF_RISK_VERSION, validateHoldingVeto, type QualityHoldingVeto, type QualityExitCause } from './qualityVeto';
 
-import { MIRROR_I, mirrorIdentity, mirrorExecutionIdentity, validateQualityMirror, mirrorPnlBreakdown, type QualityMirrorTakeProfit, type QualityMirrorFill } from './qualityMirror';
+import { isMirrorI, mirrorIdentity, mirrorExecutionIdentity, validateQualityMirror, mirrorPnlBreakdown, type QualityMirrorTakeProfit, type QualityMirrorFill } from './qualityMirror';
 
 import { staticDblDistancePct } from './dblDistancePct';
 import { DBL5_SELL_VERSION, isDbl5Sell, dbl5SellAsBox, initialDbl5RiskVetoes } from './qualityDbl5Sell';
@@ -1078,7 +1078,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         if(event&&!mirrorFill&&!sample.exitAudit)event.indicators.forEach(({snapshot,rule},eventIndex)=>{
           validateQualityExitRule(snapshot,rule);
           const metric=qualityMetricPlan(snapshot,rule.metric);
-          if(event.nonProfitExit===MIRROR_I && eventIndex===4){
+          if(isMirrorI(event.nonProfitExit) && eventIndex===4){
             const strength=metric.plan.strength;
             if(!strength?.ranked||strength.market||strength.hours!==12||strength.mode!=='net'||
               strength.source.def.id!=='directional-two-adx-v1'||strength.source.statisticName!=='DIRECTIONAL_TWO_ADX'||

@@ -50,7 +50,7 @@ import { qualityComboIdentity, qualityVetoVersion } from './quality';
 import {isDbl5Sell} from './qualityDbl5Sell';
 import { isStaticDrawdownSell, qualityExitThresholdText, STATIC_DRAWDOWN_SELL_LABEL } from './qualityStaticDrawdownSell';
 import { activeHoldingVetoes, holdingVetoIdentity, holdingVetoLabel, validateHoldingVeto } from './qualityVeto';
-import { MIRROR_I, EVENT_MIRROR_MODE, mirrorLabel, DBL5_MIRROR_MODE, mirrorExecutionIdentity, mirrorIdentity } from './qualityMirror';
+import { MIRROR_I15, MIRROR_I, EVENT_MIRROR_MODE, mirrorLabel, DBL5_MIRROR_MODE, mirrorExecutionIdentity, mirrorIdentity } from './qualityMirror';
 import { ADDITION_ROUND_EXITS_VERSION, additionExitIdentity, ADDITION_PROFIT_FLOOR_VERSION, ADDITION_POSITION_FLOOR_INTRABAR_VERSION, activeDetectorPrerequisite, additionIdentity, additionIncreaseIdentity, additionMirrorIdentity, qualityAdditionConditions, qualityAdditionPrerequisites } from './qualityAddition';
 import { ADDITION_FIRST, qualityVetoStagesIdentity } from './qualityVetoStages';
 import { additionContinuationIdentity, additionContinuationLabel, validateAdditionContinuation } from './qualityAdditionContinuation';
@@ -264,6 +264,7 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   if(plan.mirrorTakeProfit?.enabled && plan.mirrorTakeProfit.mode===EVENT_MIRROR_MODE){
     const duration=plan.mirrorTakeProfit.event?.indicators.some(v=>v.rule.downCross?.version===SELL_DURATION_VERSION);
     add('mirror','镜像平衡减仓',mirrorLabel(plan.mirrorTakeProfit), EVENT_MIRROR_MODE+(plan.mirrorTakeProfit.event?.nonProfitExit?' · '+plan.mirrorTakeProfit.event.nonProfitExit:'')+(duration?' · '+SELL_DURATION_VERSION:'')+' · 参数 #'+shortFishHash(stableEntryJson(mirrorIdentity(plan.mirrorTakeProfit))),
+      plan.mirrorTakeProfit.event?.nonProfitExit===MIRROR_I15?'沿用 I 方案的双 ADX 和亏损掉榜规则。盈利仅按建仓价下方 1.5% 计算减仓数量，定量不计手续费，不改变前后止损。':
       plan.mirrorTakeProfit.event?.nonProfitExit===MIRROR_I?'首次镜像前，15 分钟原版或自制下穿按成本分流，5 分钟原版 12 小时净累积排名下穿仅亏损全平。':
       plan.mirrorTakeProfit.event?.nonProfitExit?'事件确认后按开盘价比较成本，亏损或平价全平，盈利按自由静态回撤线动态减仓一次。':'原生断裂或指标收盘确认，按事件后开盘价与所选止损线计算含费保本减仓比例，每笔一次。');
   } else if (plan.mirrorTakeProfit?.enabled) add('mirror', '镜像平衡减仓', plan.mirrorTakeProfit.mode===DBL5_MIRROR_MODE ? `DBL-5 反推触发价 · 卖 ${plan.mirrorTakeProfit.sellPct}%` : `涨 ${plan.mirrorTakeProfit.gainPct}% 卖 ${plan.mirrorTakeProfit.sellPct}%`, join(mirror), (plan.mirrorTakeProfit.liveSizing ? '模拟按固定比例，币安实盘按开仓实付费用和合约吃单费率计算镜像数量' : '限价镜像止盈，只卖一次') + (plan.mirrorTakeProfit.catchUp ? '。错过触价（读到时已超过 2 分钟）后，回放到实时分钟若开盘价仍高于镜像价，按（成本 − 止损线）÷（现价 − 止损线）市价补卖，不超过原定比例；已回落则不补' : ''));

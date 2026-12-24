@@ -1,5 +1,5 @@
 import {shortFishHash} from './algorithm';
-import { wantsEventMirror, wantsFeeMirror } from './usdtLiveCompatibility';
+import { wantsMirrorI15, wantsEventMirror, wantsFeeMirror } from './usdtLiveCompatibility';
 import { instantMonitorSize } from './instantMonitorExecution';
 import { instantPositionInput } from './instantCampaign';
 import { qualityAdditionFills, type QualityAdditionFill } from './qualityAddition';
@@ -184,7 +184,8 @@ export function requiresEventMirror(campaign:UsdtFollowCampaign) {
   return wantsEventMirror(campaign.frozenMonitor?.admission.round.instantMonitor?.plan);
 }
 
-export function currentUsdtFollowCampaign(campaign:UsdtFollowCampaign, supportsGuardPlus:boolean, now:number, eventMirrorSizing=false):UsdtFollowCampaign|undefined {
+export function currentUsdtFollowCampaign(campaign:UsdtFollowCampaign, supportsGuardPlus:boolean, now:number, eventMirrorSizing=false, mirrorI15Sizing=false):UsdtFollowCampaign|undefined {
+  if(!mirrorI15Sizing && wantsMirrorI15(campaign.frozenMonitor?.admission.round.instantMonitor?.plan))return;
   if(!eventMirrorSizing && requiresEventMirror(campaign))return;
   if(campaign.requiresGuardPlus&&!supportsGuardPlus)return;
   if(!campaign.requiresGuardPlus)return campaign;

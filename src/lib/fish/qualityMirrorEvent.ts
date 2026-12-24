@@ -1,6 +1,6 @@
 import {BOX_BREAK_VERSION,createBoxStopReader} from './qualityBoxStop';
 import {DownCrossTracker,sellThresholdText,type CrossState} from './qualityDownCross';
-import {MIRROR_I,NON_PROFIT_EXIT,eventMirrorFill,type MirrorEvent} from './qualityMirror';
+import {isMirrorI,NON_PROFIT_EXIT,eventMirrorFill,type MirrorEvent} from './qualityMirror';
 import {isLimitedStaticDrawdownVeto,qualityConditionMet,type QualityHoldingVeto} from './qualityVeto';
 import type {ResearchBar} from '../deepRsa/window';
 
@@ -43,7 +43,7 @@ export function eventReader(e:MirrorEvent,previous:MirrorObservation|undefined,
     if(e.breakGuard&&brokenAt===at)labels.push('DBL-5 防守线断裂');
     if(observation?.at===at)observation.rows.forEach((row,i)=>{
       const v=e.indicators[i];
-      if(e.nonProfitExit===MIRROR_I){
+      if(isMirrorI(e.nonProfitExit)){
         // Four 15m rows track both thresholds regardless of the price on the previous candle.
         // The fifth row is a separate loss-only exit, including the entry candle's 5m close.
         if(i===4){
@@ -53,7 +53,7 @@ export function eventReader(e:MirrorEvent,previous:MirrorObservation|undefined,
       if(row.matched)labels.push(v.label+' '+sellThresholdText(v.rule)+'（'+row.value+'）');
     });
     if(!labels.length||e.match==='all'&&labels.length!==e.indicators.length+Number(!!e.breakGuard))return;
-    if((e.nonProfitExit===NON_PROFIT_EXIT||e.nonProfitExit===MIRROR_I) && minute.open>0 && minute.open<=cost){
+    if((e.nonProfitExit===NON_PROFIT_EXIT||isMirrorI(e.nonProfitExit)) && minute.open>0 && minute.open<=cost){
       const exit:import('./qualityIntrabar').QualityTrigger={
         at,barOpenTime:at,atOpen:true,reading:minute.open,fillPrice:minute.open,
         cause:{kind:'indicator',id:e.nonProfitExit,label:labels.join('、')+' · 镜像亏损或平价全平',direction:'<=',threshold:cost}
