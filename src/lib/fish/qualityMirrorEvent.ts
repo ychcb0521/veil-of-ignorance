@@ -1,6 +1,6 @@
 import {BOX_BREAK_VERSION,createBoxStopReader} from './qualityBoxStop';
 import {DownCrossTracker,sellThresholdText,type CrossState} from './qualityDownCross';
-import {eventMirrorFill,type MirrorEvent} from './qualityMirror';
+import {NON_PROFIT_EXIT,eventMirrorFill,type MirrorEvent} from './qualityMirror';
 import {isLimitedStaticDrawdownVeto,qualityConditionMet,type QualityHoldingVeto} from './qualityVeto';
 import type {ResearchBar} from '../deepRsa/window';
 
@@ -46,6 +46,13 @@ export function eventReader(e:MirrorEvent,previous:MirrorObservation|undefined,
       if(row.matched)labels.push(v.label+' '+sellThresholdText(v.rule)+'（'+row.value+'）');
     });
     if(!labels.length||e.match==='all'&&labels.length!==e.indicators.length+Number(!!e.breakGuard))return;
+    if(e.nonProfitExit===NON_PROFIT_EXIT && minute.open>0 && minute.open<=cost){
+      const exit:import('./qualityIntrabar').QualityTrigger={
+        at,barOpenTime:at,atOpen:true,reading:minute.open,fillPrice:minute.open,
+        cause:{kind:'indicator',id:NON_PROFIT_EXIT,label:labels.join('、')+' · 镜像亏损或平价全平',direction:'<=',threshold:cost}
+      };
+      return {exit};
+    }
     return eventMirrorFill(e,at,cost,minute.open,labels.join('、'),dd,guard);
   }
   return {observe,fill,snapshot:()=>observation};

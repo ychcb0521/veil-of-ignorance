@@ -4,7 +4,9 @@ import type {BoxStopRule} from './qualityBoxStop';
 
 export const EVENT_MIRROR_MODE='event-mirror-v1' as const;
 export const eventStopLabels={static:'镜像后自由静态回撤线',dbl5:'最新 DBL-5 防守线',higher:'两者取高'} as const;
+export const NON_PROFIT_EXIT='mirror-nonprofit-exit-v1';
 export interface MirrorEvent {
+  nonProfitExit?:typeof NON_PROFIT_EXIT;
   stop:keyof typeof eventStopLabels;
   feePct:number;
   match:'any'|'all';
@@ -15,7 +17,7 @@ export interface MirrorEvent {
 }
 export function eventLabel(e:MirrorEvent) {
   const conditions=[...(e.breakGuard?['DBL-5 防守线断裂']:[]),...e.indicators.map(v=>v.label+' '+sellThresholdText(v.rule))];
-  return (e.minGainPct!=null?'涨幅 ≥ '+e.minGainPct+'% 且 ':'')+'（'+conditions.join(e.match==='all'?' 且 ':' 或 ')+'） · '+eventStopLabels[e.stop]+' · 动态保本减仓（模拟单边 '+e.feePct+'%）';
+  return (e.nonProfitExit?'亏损或平价全平，盈利减仓 · ':'')+(e.minGainPct!=null?'涨幅 ≥ '+e.minGainPct+'% 且 ':'')+'（'+conditions.join(e.match==='all'?' 且 ':' 或 ')+'） · '+eventStopLabels[e.stop]+' · 动态保本减仓（模拟单边 '+e.feePct+'%）';
 }
 
 /** Only an achievable partial sale counts. A missing source never switches stop modes. */
@@ -69,6 +71,8 @@ export function validateQualityMirror(rule?: QualityMirrorTakeProfit): void {
     const e=rule.event;
     if(!e || !Object.prototype.hasOwnProperty.call(eventStopLabels,e.stop)||!['any','all'].includes(e.match)||!Array.isArray(e.indicators)||(!e.breakGuard&&!e.indicators.length))
       throw Error('请设置镜像触发事件及保本参考线');
+    if(e.nonProfitExit!==undefined&&(e.nonProfitExit!==NON_PROFIT_EXIT||e.stop!=='static'||e.minGainPct!=null||e.feePct!==0))
+      throw Error('亏损或平价全平须用自由静态回撤线、定量费率 0 且不限最低涨幅');
     if(e.stop!=='static'&&e.breakGuard&&(!e.indicators.length||e.match==='all'))
       throw Error('断裂时原防守线已失效，请改用镜像后自由静态回撤线，或仅用指标触发');
     if(rule.catchUp||rule.liveSizing||rule.sellPct!==0||rule.gainPct!==0)throw Error('事件镜像仅按触发时价格动态定量');

@@ -263,8 +263,8 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   const mirror = [...versionTags(mirrorIdentity(plan.mirrorTakeProfit)), ...versionTags(mirrorExecutionIdentity(plan))];
   if(plan.mirrorTakeProfit?.enabled && plan.mirrorTakeProfit.mode===EVENT_MIRROR_MODE){
     const duration=plan.mirrorTakeProfit.event?.indicators.some(v=>v.rule.downCross?.version===SELL_DURATION_VERSION);
-    add('mirror','镜像平衡减仓',mirrorLabel(plan.mirrorTakeProfit), EVENT_MIRROR_MODE+(duration?' · '+SELL_DURATION_VERSION:'')+' · 参数 #'+shortFishHash(stableEntryJson(mirrorIdentity(plan.mirrorTakeProfit))),
-      '原生断裂或指标收盘确认，按事件后开盘价与所选止损线计算含费保本减仓比例，每笔一次。');
+    add('mirror','镜像平衡减仓',mirrorLabel(plan.mirrorTakeProfit), EVENT_MIRROR_MODE+(plan.mirrorTakeProfit.event?.nonProfitExit?' · '+plan.mirrorTakeProfit.event.nonProfitExit:'')+(duration?' · '+SELL_DURATION_VERSION:'')+' · 参数 #'+shortFishHash(stableEntryJson(mirrorIdentity(plan.mirrorTakeProfit))),
+      plan.mirrorTakeProfit.event?.nonProfitExit?'事件确认后按开盘价比较成本，亏损或平价全平，盈利按自由静态回撤线动态减仓一次。':'原生断裂或指标收盘确认，按事件后开盘价与所选止损线计算含费保本减仓比例，每笔一次。');
   } else if (plan.mirrorTakeProfit?.enabled) add('mirror', '镜像平衡减仓', plan.mirrorTakeProfit.mode===DBL5_MIRROR_MODE ? `DBL-5 反推触发价 · 卖 ${plan.mirrorTakeProfit.sellPct}%` : `涨 ${plan.mirrorTakeProfit.gainPct}% 卖 ${plan.mirrorTakeProfit.sellPct}%`, join(mirror), (plan.mirrorTakeProfit.liveSizing ? '模拟按固定比例，币安实盘按开仓实付费用和合约吃单费率计算镜像数量' : '限价镜像止盈，只卖一次') + (plan.mirrorTakeProfit.catchUp ? '。错过触价（读到时已超过 2 分钟）后，回放到实时分钟若开盘价仍高于镜像价，按（成本 − 止损线）÷（现价 − 止损线）市价补卖，不超过原定比例；已回落则不补' : ''));
   if (isSelectedL0(plan.payoffRiskVersion)) add('payoff-initial-risk','L0 选择',plan.payoffRiskVersion===L0_DBL5?'DBL-5 线':'限制静态最大回撤',plan.payoffRiskVersion,'首仓风险同时用于盈亏比止盈和结算盈亏比。');
   else if (plan.payoffRiskVersion) add('payoff-initial-risk', '盈亏比止盈', plan.payoffRiskVersion==='payoff-stop-dbl5-initial-risk-v3'?'首仓 DBL-5 执行线距离':'沿用首仓限制静态最大回撤', plan.payoffRiskVersion,

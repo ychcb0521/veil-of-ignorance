@@ -4,7 +4,7 @@ import {FishMetricTimeFields} from './FishMetricTimeFields';
 import {additionMetricTime,withMetricSnapshotTime,type AdditionMetricTime} from '@/lib/fish/qualityAdditionMetric';
 import {useMemo} from 'react';
 import {useFeatureDefinitions} from '@/hooks/useFeatureDefinitions';
-import {eventStopLabels,type MirrorEvent} from '@/lib/fish/qualityMirror';
+import {NON_PROFIT_EXIT,eventStopLabels,type MirrorEvent} from '@/lib/fish/qualityMirror';
 import {qualityFilterDefinitions,qualityFilterMenuChoices} from '@/lib/fish/qualityFilters';
 import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
 import {defaultBoxBreak} from '@/lib/fish/qualityBoxStop';
@@ -14,18 +14,18 @@ import type {DeepDigFeatureDef} from '@/lib/deepDig/features';
 type Indicator=MirrorEvent['indicators'][number];
 interface Row {time?:AdditionMetricTime; choice:string; threshold:string; direction:'<'|'>'; cross?:DownCrossDraft; saved?:Indicator}
 export interface EventDraft {
-  stop:MirrorEvent['stop']; match:MirrorEvent['match']; fee:string; minGain:string;
+  nonProfitExit?:boolean; stop:MirrorEvent['stop']; match:MirrorEvent['match']; fee:string; minGain:string;
   breakGuard:boolean; box?:MirrorEvent['box']; rows:Row[];
 }
 export function eventDraft(e?:MirrorEvent):EventDraft {
-  return {stop:e?.stop??'static',match:e?.match??'any',fee:String(e?.feePct??.05),minGain:e?.minGainPct?.toString()??'',
+  return {nonProfitExit:!!e?.nonProfitExit,stop:e?.stop??'static',match:e?.match??'any',fee:String(e?.feePct??.05),minGain:e?.minGainPct?.toString()??'',
     breakGuard:e?!!e.breakGuard:true,box:e?.box,rows:e?.indicators.map(saved=>({
       choice:saved.snapshot.featureId+':'+saved.rule.metric,threshold:String(saved.rule.threshold),direction:saved.rule.direction==='>'?'>':'<',
       time:additionMetricTime(saved.snapshot),cross:crossDraft(saved.rule.downCross),saved,
     }))??[]};
 }
 export function parseEvent(d:EventDraft,defs:readonly DeepDigFeatureDef[]):MirrorEvent{
-  return {stop:d.stop,feePct:d.fee.trim()?Number(d.fee):NaN,match:d.match,
+  return {...(d.nonProfitExit?{nonProfitExit:NON_PROFIT_EXIT}:{}),stop:d.stop,feePct:d.fee.trim()?Number(d.fee):NaN,match:d.match,
     ...(d.minGain.trim()?{minGainPct:Number(d.minGain)}:{}),
     ...(d.breakGuard?{breakGuard:true}:{}),
     ...(d.breakGuard||d.stop!=='static'?{box:d.box??defaultBoxBreak(defs)}:{}),
@@ -85,13 +85,16 @@ export function MirrorEventEditor({draft:d,update}:{draft:EventDraft;update:(dra
       </div>;
     })}
     <div className="flex flex-wrap items-center gap-2">
-      <label>定量参考线 <select aria-label="镜像定量参考线" className={field} value={d.stop} onChange={e=>set({stop:e.target.value as EventDraft['stop']})}>
+      <label className="flex items-center gap-1"><input type="checkbox" checked={!!d.nonProfitExit}
+        onChange={e=>set(e.target.checked?{nonProfitExit:true,stop:'static',fee:'0',minGain:''}:{nonProfitExit:false})}/>
+        亏损或平价全平，盈利按成本价和自由静态回撤线减仓（定量不计费）</label>
+      <label>定量参考线 <select disabled={d.nonProfitExit} aria-label="镜像定量参考线" className={field} value={d.stop} onChange={e=>set({stop:e.target.value as EventDraft['stop']})}>
         {Object.entries(eventStopLabels).map(([id,name])=><option key={id} value={id}>{name}</option>)}
       </select></label>
-      <label>触发时涨幅 ≥ <input type="number" min="0" step="any" className={num} placeholder="不限" value={d.minGain} onChange={e=>set({minGain:e.target.value})}/> %</label>
-      <label>模拟单边费率 <input type="number" min="0" step="any" className={num} value={d.fee} onChange={e=>set({fee:e.target.value})}/> %</label>
+      <label>触发时涨幅 ≥ <input type="number" min="0" step="any" className={num} placeholder="不限" disabled={d.nonProfitExit} value={d.minGain} onChange={e=>set({minGain:e.target.value})}/> %</label>
+      <label>模拟单边费率 <input type="number" min="0" step="any" className={num} disabled={d.nonProfitExit} value={d.fee} onChange={e=>set({fee:e.target.value})}/> %</label>
     </div>
-    <p className="leading-relaxed text-muted-foreground">指标按本周期收盘确认。模拟按下一分钟开盘价、实盘按下单前报价计算含费保本减仓量，只减一次。首次加仓须等镜像成交后。参考线仅用于定量，不新增止损单。缺线、无法部分保本或同时全平时不减仓。</p>
+    <p className="leading-relaxed text-muted-foreground">指标按本周期收盘确认。{d.nonProfitExit?'按下一分钟开盘价与成本价比较，盈利时按（成本价 − 止损价）÷（执行价 − 止损价）减仓一次。':'模拟按下一分钟开盘价、实盘按下单前报价计算含费保本减仓量，只减一次。'}首次加仓须等镜像成交后。参考线仅用于定量，不新增止损单。缺线、无法部分保本或同时全平时不减仓。</p>
     {d.breakGuard&&d.stop!=='static'&&<p className="text-amber-600">断裂时原防守线已失效，依赖该线的减仓不会执行。要在断裂时减仓，请选镜像后自由静态回撤线。</p>}
   </div>;
 }

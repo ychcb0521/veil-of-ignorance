@@ -125,3 +125,20 @@ it('重排 JSON 字段不变，实际修改门槛必须拒绝沿用版本',()=>{
  frozen.mirrorTakeProfit!.event.indicators[0].rule.threshold++;
  expect(planVersionChanges(frozen)).not.toEqual([]);
 });
+
+it.each([99,100,110])('事件镜像按开盘价 %s 分流，旧版不变',async price=>{
+ const g=plan(),market=loader(t=>t<T+4*M?bar(t):t===T+4*M?bar(t,100,104,100,104):bar(t,price));
+ const replay=()=>evaluateQualitySample(base,g,0,T+8*M,market,signal());
+ const old=await replay();
+ if(price<=100)expect(old.status).toBe('open');
+ g.mirrorTakeProfit!.event!.nonProfitExit='mirror-nonprofit-exit-v1';
+ const result=await replay();
+ if(price>100)expect(result.mirrorFill?.fraction).toBeCloseTo(1/3);
+ else {
+   expect(result.mirrorFill).toBeUndefined();
+   expect(result).toMatchObject({status:'closed',endPrice:price,endTime:T+5*M});
+   market.currentMinuteOpen=async()=>price;
+   const live=await evaluateQualitySample(base,g,0,T+5*M,market,signal(),undefined,100,T+5*M);
+   expect(live).toMatchObject({status:'closed',endPrice:price,endTime:T+5*M});
+ }
+});

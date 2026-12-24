@@ -1042,7 +1042,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     let replayedPrices: ResearchBar[] | undefined;
     let mirrorFill = prior?.mirrorFill;
     let mirrorObservation:MirrorObservation|undefined;
-    let openingEvent:((price:number)=>Promise<QualityMirrorFill|undefined>)|undefined;
+    let openingEvent:Awaited<ReturnType<typeof findQualityIntrabarExit>>['openingEvent'];
     const event=group.mirrorTakeProfit?.enabled&&group.mirrorTakeProfit.mode===EVENT_MIRROR_MODE?group.mirrorTakeProfit.event:undefined;
     let mirrorMissed = prior?.mirrorMissed;
     let boxStopStates=prior?.boxStopStates;
@@ -1139,7 +1139,13 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     if(!trigger && possibleEvent && openingEvent && liveAt!=null && !sample.exitAudit &&
         load.currentMinuteOpen && prices.at(-1)?.openTime===end-QUALITY_MINUTE){
       const open=await load.currentMinuteOpen?.(end);
-      if(open!=null&&open>0&&Number.isFinite(open))mirrorFill=await openingEvent(open);
+      if(open!=null&&open>0&&Number.isFinite(open)){
+        const decision=await openingEvent(open);
+        if(decision && 'exit' in decision){
+          trigger=decision.exit;
+          prices=[...prices,{openTime:end,open,high:open,low:open,close:open,volume:0,takerBuyVolume:null}];
+        }else mirrorFill=decision as QualityMirrorFill|undefined;
+      }
       else openingEventPending=true;
     }
     let exitBar = trigger ? prices.find(b => b.openTime === trigger.at) : undefined;

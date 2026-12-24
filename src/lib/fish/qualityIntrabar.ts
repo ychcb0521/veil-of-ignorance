@@ -110,7 +110,7 @@ export async function findQualityIntrabarExit(o: {
   sellerPeak?:number;
   /** Ordinary sellers only: hard vetoes never wait for this overlay. */
   confirmOrdinary?: (at:number, seller:string, met:boolean) => Promise<{ confirmed:boolean; evidence:import('./qualityAdvantage').QualityAdvantageState }>;
-}): Promise<{ mirrorObservation?:MirrorObservation; openingEvent?:(price:number)=>Promise<QualityMirrorFill|undefined>; openingBlock?: (price:number)=>Promise<string|undefined>; openingBoxBreak?: (price:number)=>Promise<QualityTrigger|undefined>; trigger?: QualityTrigger; prices: ResearchBar[]; mirrorFill?: QualityMirrorFill; mirrorMissed?: QualityMirrorMissed;boxStopStates?:Record<string,BoxStopState>;boxStopStateAt?:(at:number)=>Record<string,BoxStopState> }> {
+}): Promise<{ mirrorObservation?:MirrorObservation; openingEvent?:(price:number)=>Promise<QualityMirrorFill|{exit:QualityTrigger}|undefined>; openingBlock?: (price:number)=>Promise<string|undefined>; openingBoxBreak?: (price:number)=>Promise<QualityTrigger|undefined>; trigger?: QualityTrigger; prices: ResearchBar[]; mirrorFill?: QualityMirrorFill; mirrorMissed?: QualityMirrorMissed;boxStopStates?:Record<string,BoxStopState>;boxStopStateAt?:(at:number)=>Record<string,BoxStopState> }> {
   const {signal}=o;
   if (o.entryGate && o.matchMode !== 'all') throw Error('买前否决只用于全部条件同时满足的动态筛选');
   const waitForTrade = o.zeroTradePolicy === 'wait' && o.matchMode === 'all' && isTuringCupSymbol(o.row.symbol);
@@ -439,7 +439,12 @@ export async function findQualityIntrabarExit(o: {
         if (openSeller) { prices.push(minute); return { trigger: openSeller, prices, mirrorFill,mirrorMissed, ...boxState() }; }
         const hadMirror=!!mirrorFill;
         if(event&&!hadMirror&&minute.openTime>=(o.paperRecovery?.recoveryAt??0)){
-          mirrorFill=await event.fill(minute,holding.entry);
+          const decision=await event.fill(minute,holding.entry);
+          if(decision && 'exit' in decision){
+            prices.push(minute);
+            return {trigger:decision.exit,prices,mirrorMissed,...boxState()};
+          }
+          mirrorFill=decision as QualityMirrorFill|undefined;
           if(mirrorFill&&enabled.some(v=>v.mirrorStage?.stage==='before'))boxReader.deactivateBefore(postMirrorProtectionAt(mirrorFill)!);
         }
         const openProfit=mirrorAt(minute,true);
