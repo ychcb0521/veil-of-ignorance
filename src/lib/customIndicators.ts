@@ -322,9 +322,10 @@ export function bssPoints(dataList: KLineData[], recentHours: number | undefined
  */
 export const AVG_DEFAULT_HOURS = 24;
 /** 均线副图（第二个参数 = 均线时长 N）。 */
+const signedBssPanes=signedSums.map(x=>({...x,core:'BSS',kcName:'BSS_'+x.suffix,title:'BSS '+x.label}));
 const signedAdxPanes = [DIRECTIONAL_TWO_ADX,TWO_ADX_RETURN].flatMap(({core,name})=>
   signedSums.map(x=>({...x,core,kcName:core+'_'+x.suffix,title:name+' '+x.label})));
-export const hasSignedSums = (type:string)=>signedAdxPanes.some(x=>x.core===type);
+export const hasSignedSums = (type:string)=>type==='BSS'||signedAdxPanes.some(x=>x.core===type);
 const volumeAdxPanes = [...VOLUME_ADX, PRICE_VADX, DIRECTIONAL_TWO_ADX, TWO_ADX_RETURN];
 export const AVG_PARAM_INDICATORS = new Set([...signedAdxPanes.map(x=>x.kcName),'DIRECTIONAL_ADX_AVG', 'DIRECTIONAL_ADX_AVG2', 'DIRECTIONAL_ADX_ATR_AVG', 'DIRECTIONAL_ADX_ATR_AVG2', ...volumeAdxPanes.flatMap(s=>[s.core+'_AVG',s.core+'_AVG2']), 'ADX_AVG_CUSTOM', 'ADX_AVG2_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
 
@@ -385,7 +386,7 @@ export const INDICATOR_COMPANIONS: Record<string, { key: string; kcName: string 
     { key: 'ADX_SIGNED_RETURN_ATR#AVG2', kcName: 'ADX_SIGNED_RETURN_ATR_AVG2' },
   ],
   ADX: [{ key: 'ADX#AVG', kcName: 'ADX_AVG_CUSTOM' }, { key: 'ADX#AVG2', kcName: 'ADX_AVG2_CUSTOM' }],
-  BSS: [{ key: 'BSS#AVG', kcName: 'BSS_AVG_CUSTOM' }, { key: 'BSS#AVG2', kcName: 'BSS_AVG2_CUSTOM' }],
+  BSS: [{ key: 'BSS#AVG', kcName: 'BSS_AVG_CUSTOM' }, { key: 'BSS#AVG2', kcName: 'BSS_AVG2_CUSTOM' }, ...signedBssPanes.map(x=>({key:'BSS#'+x.suffix,kcName:x.kcName}))],
   CBA: [{ key: 'CBA#AVG', kcName: 'CBA_AVG_CUSTOM' }, { key: 'CBA#AVG2', kcName: 'CBA_AVG2_CUSTOM' }],
   CBI2: [{ key: 'CBI2#AVG', kcName: 'CBI2_AVG_CUSTOM' }, { key: 'CBI2#AVG2', kcName: 'CBI2_AVG2_CUSTOM' }],
   CTBA: [{key:'CTBA#AVG',kcName:'CTBA_AVG_CUSTOM'},{key:'CTBA#AVG2',kcName:'CTBA_AVG2_CUSTOM'}],
@@ -441,7 +442,7 @@ export type CustomPaneVisibility = typeof signedSums[number]['visibility'] | 'sh
 const adxPanes: Readonly<Record<string, { type: string; visibility: CustomPaneVisibility } | undefined>> = {
   ADX_CUSTOM: { type: 'ADX', visibility: 'showRaw' },
   ADX_AVG_CUSTOM: { type: 'ADX', visibility: 'showAverage' },
-  ...Object.fromEntries(signedAdxPanes.map(x=>[x.kcName,{type:x.core,visibility:x.visibility}])),
+  ...Object.fromEntries([...signedAdxPanes,...signedBssPanes].map(x=>[x.kcName,{type:x.core,visibility:x.visibility}])),
   ADX_AVG2_CUSTOM: { type: 'ADX', visibility: 'showAverage2' },
   DIRECTIONAL_ADX: { type: 'DIRECTIONAL_ADX', visibility: 'showRaw' },
   DIRECTIONAL_ADX_AVG: { type: 'DIRECTIONAL_ADX', visibility: 'showAverage' },
@@ -492,6 +493,8 @@ const nativeSmoothing: Record<string, number[]> = {
 export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; volumeWeight?: number; smoothBars?:number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
   if (nativeSmoothing[kcName]) return [ind.period, ...nativeSmoothing[kcName]];
   const adxType = adxPanes[kcName]?.type;
+  if(adxType==='BSS')return [ind.period,validHours(ind.avgHours,AVG_DEFAULT_HOURS),researchHistoryVersion(),
+    researchDefinitionVersion(BUYER_RESEARCH_INDICATORS.find(item=>item.id==='BSS')!)];
   if (isSmoothAdx(adxType) || hasVadxComponent(adxType)) {
     const params=[ind.period,ind.smoothBars??(hasVadxComponent(adxType)?3:ind.period)];
     if(adxType===TWO_ADX_RETURN.core)params.push(ind.returnWeight??10,ind.volumeWeight??0.1);
@@ -1476,6 +1479,21 @@ export function registerCustomIndicators() {
     ],
     calc: (dataList, indicator) => dspPoints(dataList, indicator.calcParams[0]).map(p => (p.a == null ? {} : { a: p.a })),
   });
+
+  for(const pane of signedBssPanes){
+    registerIndicator({
+      name:pane.kcName,shortName:pane.title,calcParams:[BSS_DEFAULTS.recentHours,AVG_DEFAULT_HOURS],
+      figures:[{key:'value',title:pane.title+': ',type:'line',styles:()=>({color:pane.mode==='negativeSum'?'#ef5350':pane.mode==='positiveSum'?'#0ECB81':'#d6a12b',size:1.5})}],
+      calc:(visible,indicator)=>{
+        const bars=withChartHistory(visible,indicator.extendData);
+        const source=BUYER_RESEARCH_INDICATORS.find(item=>item.id==='BSS')!;
+        const series=researchChartSeries(bars,source,indicator.calcParams[0],{
+          signedWindow:{mode:pane.mode,hours:indicator.calcParams[1]??AVG_DEFAULT_HOURS},
+        });
+        return series.core.slice(bars.length-visible.length).map(value=>value==null?{}:{value});
+      },
+    });
+  }
 
   // ─── BSS 买卖强度综合分（副图）───
   // 【用户要求】2026-10-18：BSS = 0.45·M标准化 + 0.25·V标准化 + 0.30·A，−1 ~ 1；订单簿 I 没有历史，去掉。计算在 bss.ts（与 Deep dig 同一份）。

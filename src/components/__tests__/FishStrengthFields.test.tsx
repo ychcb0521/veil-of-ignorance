@@ -29,6 +29,11 @@ it('独立编辑累积源指标参数、方向、累计窗口及对比时间',()
   expect(field('累积读数')).toHaveValue('TWO_ADX_RETURN');
   expect(field('累积时长（小时）')).toHaveValue(12);
   expect(field('源指标 平滑根数')).toHaveValue(null);
+  change('累积指标','bss');
+  expect(field('累积读数')).toHaveValue('BSS');
+  change('累积方式','positiveRatio');
+  expect(readStrength(withFishDefinitionTime(strengthDefinition,'STRENGTH_CHANGE',current)))
+    .toMatchObject({source:{id:'bss'},metric:'BSS',mode:'positiveRatio',hours:12,compareHours:3});
 });
 
 import {FishAlgorithmCard,type FishCard} from '../FishAlgorithmCard';

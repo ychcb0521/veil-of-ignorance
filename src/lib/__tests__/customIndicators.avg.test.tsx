@@ -101,11 +101,11 @@ describe('【用户要求】均线副图 avg_BSS = avg(BSS, N)、avg_a = avg(a, 
     expect(screen.queryAllByLabelText(/均线时长/)).toHaveLength(2);
   });
 
-  it('新开 BSS：默认近期窗口为 12 小时', () => {
+  it('新开 BSS 沿用内置公式近期窗口 1 小时，累积窗口独立', () => {
     const onChange = vi.fn();
     render(<IndicatorMenu open indicators={[]} onIndicatorsChange={onChange} onClose={() => {}} />);
     fireEvent.click(screen.getByText('BSS', { exact: true }));
-    expect(onChange).toHaveBeenCalledWith([expect.objectContaining({ type: 'BSS', period: 12 })]);
+    expect(onChange).toHaveBeenCalledWith([expect.objectContaining({ type: 'BSS', period: 1 })]);
   });
 });
 
@@ -113,6 +113,6 @@ describe('【用户要求】均线副图紧挨在原指标正下方（附属副�
   it('DSP：a → avg_a → A；BSS：主副图之后是 avg_BSS', () => {
     expect(INDICATOR_COMPANIONS.DSP.map(c => c.kcName)).toEqual(['DSP_V_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM', 'DSP_A_CUSTOM']);
     expect(INDICATOR_COMPANIONS.DSP_VA.map(c => c.kcName)).toEqual(['DSP_V_CUSTOM', 'DSP_V_AVG_CUSTOM', 'DSP_V_AVG2_CUSTOM']);
-    expect(INDICATOR_COMPANIONS.BSS.map(c => c.kcName)).toEqual(['BSS_AVG_CUSTOM', 'BSS_AVG2_CUSTOM']);
+    expect(INDICATOR_COMPANIONS.BSS.map(c => c.kcName)).toEqual(['BSS_AVG_CUSTOM', 'BSS_AVG2_CUSTOM', 'BSS_POS_SUM', 'BSS_NEG_SUM', 'BSS_POS_RATIO']);
   });
 });

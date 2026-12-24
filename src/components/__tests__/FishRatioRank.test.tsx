@@ -5,6 +5,16 @@ import {FishRatioRank} from '../FishRatioRank';
 import {compileEvidencePreference} from '@/lib/fish/scanPlan';
 import {strengthDefinition} from '@/lib/fish/strengthDefinition';
 import type {FishSniffRole} from '@/lib/fish/sniffRoles';
+it('BSS 正负比排名快捷入口保留成交额与主动买卖数据依赖',()=>{
+ const save=vi.fn();
+ render(<FishRatioRank role={role} locked={false} full={false} onAdd={save}/>);
+ fireEvent.click(screen.getByRole('button',{name:/BSS/}));
+ const card=JSON.parse(JSON.stringify(save.mock.calls[0][0])).evidence.cards[0];
+ const p=compileEvidencePreference(strengthDefinition,card.pref);
+ expect(p.strength).toMatchObject({mode:'positiveRatio',hours:12,ranked:true,source:{def:{id:'bss'},settings:{statistic:'BSS'}}});
+ expect(p.usesTaker).toBe(true);
+ expect(p.settings.range).toEqual({min:90});
+});
 const role:FishSniffRole={id:'r',name:'角色',combination:'or',razorId:'0'};
 it('原版和自制分别作为信号时的排名证据，保存重读后保留两项和原角色',()=>{
  const save=vi.fn();

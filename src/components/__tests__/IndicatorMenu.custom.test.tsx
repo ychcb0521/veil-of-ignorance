@@ -3,7 +3,7 @@ import {strengthDefinition} from '@/lib/fish/strengthDefinition';
 import { chartAmountFields } from '@/hooks/useBinanceData';
 import { replayIndicatorBars } from '@/hooks/useReplayIndicatorHistory';
 import { VOLUME_ADX } from '@/lib/volumeAdx';
-import { TWO_ADX_RETURN_DEF, DIRECTIONAL_TWO_ADX_DEF, PRICE_VADX_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF } from '@/lib/deepDig/features';
+import { BSS_DEF, TWO_ADX_RETURN_DEF, DIRECTIONAL_TWO_ADX_DEF, PRICE_VADX_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF } from '@/lib/deepDig/features';
 import { compileFishPreference } from '@/lib/fish/scanPlan';
 import { evaluateFishProgram } from '@/lib/fish/algorithm';
 import { mbiBars } from '@/lib/deepDig/__tests__/fixtures/mbiBars';
@@ -91,11 +91,11 @@ describe('自制区的十个特征值', () => {
     expect(indicatorCalcParams('COPP_CUSTOM',{period:14})).toEqual([14,11,10]);
     expect(indicatorCalcParams('KDJ',{period:11})).toEqual([11,3,3]);
   });
-  it.each([DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF])('$short 三种累积副图逐项启用，与捕捞读数一致',def=>{
+  it.each([DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF,{...BSS_DEF,chartCore:'BSS'}])('$short 三种累积副图逐项启用，与捕捞读数一致',def=>{
     const core=def.chartCore!,change=vi.fn();
-    const initial={type:core,period:14,enabled:true,avgHours:12,showAverage2:false};
+    const initial={type:core,period:core==='BSS'?1:14,enabled:true,avgHours:12,showAverage2:false};
     const bars=mbiBars(2000,300000);
-    const chart=bars.map(b=>({...b,timestamp:b.openTime}));
+    const chart=bars.map(b=>({...b,timestamp:b.openTime,turnover:b.quoteVolume,takerBuyTurnover:b.takerBuyQuoteVolume}));
     render(<IndicatorMenu open indicators={[initial]} onClose={()=>{}} onIndicatorsChange={change}/>);
     expect(visibleIndicatorCompanions(initial)).toEqual([]);
     for(const {mode,label,suffix} of signedSums){

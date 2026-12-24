@@ -1,7 +1,8 @@
 import {collectFishReconstruction} from '../reconstruction';
 import {qualityPlanVersions,freezeSavedPlans,planVersionChanges} from '../qualityPlanVersions';
 import type {TradeSignal} from '../../signalLibrary';
-import {DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF,definitionKey} from '../../deepDig/features';
+import {mbiBars} from '../../deepDig/__tests__/fixtures/mbiBars';
+import {BSS_DEF,DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF,definitionKey} from '../../deepDig/features';
 import {FishScanner} from '../../fishScanner';
 import type {FishDataAdapter} from '../adapters';
 import {createFishReconstructionLoader} from '../reconstructionLoader';
@@ -70,6 +71,18 @@ const runtime=(future=1000)=>{
   return {load,adapter,reads};
 };
 describe('同一时点的全市场排名',()=>{
+  it('BSS 正负比按同一时点主动买卖成交额排名，保留并列与名次变化',async()=>{
+    const {load,adapter}=runtime();
+    adapter.candles=async(m,cut,_signal,q)=>mbiBars(q!.count,step).map((b,i)=>({
+      ...b,openTime:cut-(q!.count-i)*step,
+      takerBuyQuoteVolume:b.quoteVolume!*(m.base==='AAA'?0.75:0.25)
+    }));
+    const feature=makeStrengthDefinition({source:BSS_DEF,metric:'BSS',mode:'positiveRatio',hours:12,compareHours:1});
+    const plan=compile('STRENGTH_CHANGE',feature);
+    const sample=await load(row,close-plan.N*step,close,plan,signal);
+    for(const [key,value] of Object.entries({STRENGTH_RANK:1,STRENGTH_TOTAL:3,STRENGTH_PERCENTILE:100,STRENGTH_CHANGE:0}))
+      expect(evaluateFishProgram(sample,compile(key,feature)).value.at(-1)).toBe(value);
+  });
   it('历史名单和已收盘 K 线逐时生效，未来价格不影响名次和变化',async()=>{
     for(const future of [2,1000]){
       const {load,reads}=runtime(future);

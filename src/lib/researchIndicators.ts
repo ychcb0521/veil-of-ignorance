@@ -1,3 +1,4 @@
+import {cumulativeStrength,type signedSums} from './fish/cumulativeStrength';
 import {IMPULSE_1115_CLASSIFICATION_RENDER_FIELDS} from './impulse1115ClassificationDisplay';
 import {
   IMPULSE_1115_CLASSIFICATION_CHART_ID,IMPULSE_1115_CLASSIFICATION_LABEL,IMPULSE_1115_CLASSIFICATION_VERSION,
@@ -355,14 +356,15 @@ function continueDisplay(data: KLineData[], key: string, result: DisplaySeries):
   }
   return result;
 }
-type ChartSeriesOptions = { backgroundResults?: readonly BackgroundResult[]; fetchReference?: boolean; averageHours?: number; guardVersion?: Dbl5GuardVersion };
+type ChartSeriesOptions = { signedWindow?: {mode:typeof signedSums[number]['mode'];hours:number}; backgroundResults?: readonly BackgroundResult[]; fetchReference?: boolean; averageHours?: number; guardVersion?: Dbl5GuardVersion };
 const liveSeriesCache = new WeakMap<KLineData[], Map<string, { generation: number; result: ReturnType<typeof calculateChartSeries> }>>();
 export function researchChartSeries(data: KLineData[], item: ResearchIndicator, period: number, options: ChartSeriesOptions = {}): DisplaySeries {
   // 背景指标必须绑定同标的调查快照，缺失时保留空点。
   if (isBackgroundIndicator(item)) return backgroundChartSeries(item, chartInterval(data) === 300000 ? options.backgroundResults ?? [] : [], data.map(bar => bar.timestamp));
   const generation = chartDataGenerations.get(data);
   const def = accountFeatureDef(item.featureId);
-  const guardKey = options.guardVersion ? `|${options.guardVersion}` : '';
+  const signedKey=options.signedWindow?'|'+options.signedWindow.mode+':'+options.signedWindow.hours:'';
+  const guardKey = signedKey + (options.guardVersion ? `|${options.guardVersion}` : '');
   const continuityKey = `${item.id}|${period}|${options.averageHours ?? 24}|${researchDefinitionVersion(item)}${guardKey}`;
   const continuous = isChartComputationEnabled(data);
   const finish = (result: DisplaySeries) => continuous ? continueDisplay(data, continuityKey, result) : result;
@@ -410,7 +412,8 @@ function calculateChartSeries(data: KLineData[], item: ResearchIndicator, period
   if (data.length) {
     const step = chartInterval(data);
     const dblStart=dbl5?(def.DBL5_initialization_start??data[0]?.DBL5_initialization_start as number|undefined):undefined;
-    const wanted=dblStart===undefined?chartFeatureHistoryBars(item.featureId,period,formula,def.sixSourceId||featureUsesMbiFamily(def)||item.marketEvidence||hourlyCda?step/60000:5):Math.max(0,(data[0].timestamp-dblStart)/step);
+    const extra=options.signedWindow?Math.ceil(options.signedWindow.hours*3600000/step):0;
+    const wanted=dblStart===undefined?extra+chartFeatureHistoryBars(item.featureId,period,formula,def.sixSourceId||featureUsesMbiFamily(def)||item.marketEvidence||hourlyCda?step/60000:5):Math.max(0,(data[0].timestamp-dblStart)/step);
     const namespace=item.marketEvidence?featureTemplateId(def):featureUsesMbi2(def)||item.featureId==='ctba_12h-bear'?item.featureId:undefined;
     const fetched = options.fetchReference !== false ? chartPrehistory(data,wanted,step,namespace) : EMPTY_HISTORY;
     if(dbl5&&options.fetchReference!==false&&!chartPrehistoryReady(data,wanted,step,namespace))return {...empty(),pending:true};
@@ -454,7 +457,7 @@ function calculateChartSeries(data: KLineData[], item: ResearchIndicator, period
   const out = chartFeatureSeries(data, item.featureId, period, ref, { formula, variables: [names.core, names.avg, names.avg2,...(item.components??[])], revision: `${dataRevision(data)}:${researchHistoryVersion()}:${usesBtc ? btcReferenceVersion() : 0}`,
     guardVersion: options.guardVersion,
     delta: generation == null ? undefined : { revision:generation, changes:chartDataChanges.get(data) ?? [], referenceVersion:usesBtc ? btcReferenceVersion() : 0 } });
-  const displayKey = `${visibleLength}|${options.averageHours ?? 24}|${def.scale}|${names.core}`;
+  const displayKey = `${visibleLength}|${options.averageHours ?? 24}|${def.scale}|${names.core}${options.signedWindow?'|'+options.signedWindow.mode+':'+options.signedWindow.hours:''}`;
   let displays = out ? displaySeriesCache.get(out) : undefined;
   const existing = displays?.get(displayKey);
   if (existing) return existing;
@@ -481,6 +484,13 @@ function calculateChartSeries(data: KLineData[], item: ResearchIndicator, period
       return value == null ? null : value * scale;
     });
   };
+  if(options.signedWindow){
+    const {mode,hours}=options.signedWindow;
+    const series=out?.vars.get(names.core);
+    const raw=data.map((_,i)=>series?.[i]==null?null:series[i]*def.scale);
+    const values=cumulativeStrength(raw,chartInterval(data),hours,mode,data.map(b=>b.timestamp));
+    return save({core:values.slice(visibleOffset),avg:[],avg2:[]});
+  }
   const components=item.components?{components:Object.fromEntries(item.components.map(name=>[name,scaled(name,false)]))}:{};
   // Do not use out.core: the last account expression may itself be the weighted average.
   if (options.averageHours != null) {

@@ -817,6 +817,9 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
           <Plus className="w-3.5 h-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
         )}
       </div>
+      {active && item.id==='BSS' && <div className="basis-full text-[10px] text-muted-foreground">
+        查看排名请在「累积强度」中选择 BSS，可显示百分位、绝对排名和排名变化。
+      </div>}
       {active && isMarketAdx(item.id)&&<div className="basis-full min-w-0 space-y-2 cursor-default py-1" onClick={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()}>
         <label className="flex items-center gap-2 text-xs">副图读数
           <select aria-label={item.nameZh+' 副图读数'} className="rounded border bg-background px-2 py-1"
