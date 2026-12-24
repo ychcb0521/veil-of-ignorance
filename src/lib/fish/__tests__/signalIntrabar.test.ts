@@ -6,7 +6,8 @@ import { captureTemplateVersion } from '../captureTemplates';
 const main={id:'a',role:'r',featureId:def.id,enabled:true,pref:{direction:'>' as const,threshold:'10',constraints:[]}};
 const evidence={...main,id:'b',pref:{...main.pref,time:{interval:'15m' as const,window:'12'},statistic:'avg_TWO_ADX_RETURN_2'}};
 function profile(intrabar?:'adx-signal-v1'){
-  return {version:1 as const,combination:'and' as const,cards:[main],roles:[{id:'r',name:'r',combination:'and' as const,evidence:{mode:'and' as const,cards:[{...evidence,intrabar}]}}]};
+  return {version:1 as const,lookbackHours:1,downwardWick:{enabled:false,hours:48,atrMultiple:3},
+    selection:{exchanges:['binance' as const],includeDuplicates:false},combination:'and' as const,cards:[main],roles:[{id:'r',name:'r',combination:'and' as const,evidence:{mode:'and' as const,cards:[{...evidence,intrabar}]}}]};
 }
 it('隔离已收盘证据与信号时刻证据，不改旧版算法',()=>{
  const old=profile(),next=profile('adx-signal-v1');

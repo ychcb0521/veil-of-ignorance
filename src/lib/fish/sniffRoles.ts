@@ -34,7 +34,7 @@ function validEvidence(e:FishTrendEvidence) {
     if(!c || typeof c.id!=='string'||!c.id||ids.has(c.id)||typeof c.enabled!=='boolean'||
       typeof c.featureId!=='string'||!c.featureId||!c.pref||typeof c.pref.threshold!=='string'||
       !['>','<'].includes(c.pref.direction)||!Array.isArray(c.pref.constraints))return false;
-    if(c.intrabar!==undefined && (c.intrabar!=='adx-signal-v1'||c.featureId!=='two-adx-return-v1'||c.pref.time?.interval!=='15m'))return false;
+    if(c.intrabar!==undefined && !(c.intrabar==='price-addend-signal-v1' && c.featureId==='adx-price-addend-3m-v1' && c.pref.time?.interval==='3m') && (c.intrabar!=='adx-signal-v1'||c.featureId!=='two-adx-return-v1'||c.pref.time?.interval!=='15m'))return false;
     ids.add(c.id);
   }
   return true;

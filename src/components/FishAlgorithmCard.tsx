@@ -1,3 +1,4 @@
+import {PRICE_3M,PRICE_INTRABAR} from '@/lib/fish/adxEvidence';
 import {isPhase} from '@/lib/fish/entryPhases';
 import { ROLLING_RETURN_ID, returnLabel } from '@/lib/fish/rollingReturn';
 import { isDbl5CaptureLine } from '@/lib/fish/dbl5Capture';
@@ -37,7 +38,7 @@ export const RECORDED_RANGES:Record<string,{statistic:string;low:string;high:str
 export function FishCheck({className='',...props}:InputHTMLAttributes<HTMLInputElement>){
  return <span className={`relative inline-flex h-3.5 w-3.5 shrink-0 ${className}`}><input {...props} type="checkbox" className="peer h-3.5 w-3.5 cursor-pointer appearance-none rounded-[4px] border border-muted-foreground/40 bg-background transition-colors checked:border-primary checked:bg-primary hover:border-muted-foreground/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"/><Check aria-hidden strokeWidth={3} className="pointer-events-none absolute inset-0.5 hidden h-2.5 w-2.5 text-primary-foreground peer-checked:block"/></span>;
 }
-export interface FishCard {intrabar?:'adx-signal-v1';id:string;featureId:string;enabled:boolean;pref:FishPreference;frozen?:FishCaptureDefinition;/** 所属嗅探角色 id（sniff-roles-v1）；没有＝第一个角色。 */role?:string}
+export interface FishCard {intrabar?:'adx-signal-v1'|typeof PRICE_INTRABAR;id:string;featureId:string;enabled:boolean;pref:FishPreference;frozen?:FishCaptureDefinition;/** 所属嗅探角色 id（sniff-roles-v1）；没有＝第一个角色。 */role?:string}
 interface FishAlgorithmOption {
   value: string;
   def: DeepDigFeatureDef;
@@ -86,6 +87,7 @@ function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] 
 }
 
 function allowsIntrabar(card:FishCard) {
+ if(card.featureId===PRICE_3M)return card.pref.time?.interval==='3m' && (card.pref.statistic??'结果')==='结果';
  const def=card.frozen?.definition??TWO_ADX_RETURN_DEF;
  return card.featureId===TWO_ADX_RETURN_DEF.id && (card.pref.time?.interval??intervalOf(def))==='15m'
    && ['TWO_ADX_RETURN','avg_TWO_ADX_RETURN','avg_TWO_ADX_RETURN_2','结果'].includes(card.pref.statistic??'结果');
@@ -240,10 +242,10 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
    <FishCheck aria-label={cardLabel+' 盘中读数'} checked={!!card.intrabar} disabled={locked||multipleTriggers}
      onChange={e=>{
        const {intrabar,...closed}=card;
-       onChange(e.target.checked?{...closed,intrabar:'adx-signal-v1'}:closed);
+       onChange(e.target.checked?{...closed,intrabar:card.featureId===PRICE_3M?PRICE_INTRABAR:'adx-signal-v1'}:closed);
      }}/>
-   <span>15 分钟盘中读数</span>
-   <span className="text-muted-foreground">{multipleTriggers?'请先将触发次数设为 1':card.intrabar?'只计算到主信号时刻，含当根已走部分':'使用最近已收盘的 15 分钟线'}</span>
+   <span>{card.featureId===PRICE_3M?3:15} 分钟盘中读数</span>
+   <span className="text-muted-foreground">{multipleTriggers?'请先将触发次数设为 1':card.intrabar?'只计算到主信号时刻，含当根已走部分':card.featureId===PRICE_3M?'使用最近已收盘的 3 分钟线':'使用最近已收盘的 15 分钟线'}</span>
  </label>}
  {verifiedDef?.id === B8_ID && <details className="ml-8 mt-1 max-w-prose text-[11px] leading-relaxed">
    <summary className="cursor-pointer font-medium">B8 三路互补 · 查看各路筛选条件</summary>

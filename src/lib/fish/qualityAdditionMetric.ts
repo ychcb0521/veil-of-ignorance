@@ -1,3 +1,4 @@
+import {adxEvidence} from './adxEvidence';
 import { makeStrengthDefinition, strengthLabel, readStrength, isStrength, type StrengthSettings } from './strengthDefinition';
 import { backgroundDefinitionKey, readBackgroundConfig, type BackgroundConfig } from './backgroundRegistry';
 import { usesHourlyCda } from '@/lib/cdaPeriods';
@@ -107,6 +108,7 @@ export function additionMetricTimeFields(formula: string, metric: string): TimeF
 }
 
 export function metricIntervalOptions(definition: DeepDigFeatureDef) {
+  if(adxEvidence.some(x=>x.id===definition.id))return [intervalOf(definition)];
   if (usesHourlyCda(definition)) return ['1h' as const];
   const compiled = compileFeatureFormula(definition.formula);
   if (compiled.usesDbl5 || compiled.usesSbs5m) return ['5m' as const];

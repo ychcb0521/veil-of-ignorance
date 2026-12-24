@@ -41,7 +41,7 @@ export interface TrendEvidenceSettings {
   version: 'trend-evidence-v1'|'trend-evidence-v2';
   mode: 'and'|'or'|'at-least';
   required: number;
-  algorithms: (import('./intersection').FishAlgorithmInput & {intrabar?:'adx-signal-v1'})[];
+  algorithms: (import('./intersection').FishAlgorithmInput & {intrabar?:'adx-signal-v1'|'price-addend-signal-v1'})[];
   fingerprint:string;
 }
 export interface TrendEvidenceResult {

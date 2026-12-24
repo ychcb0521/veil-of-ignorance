@@ -1,3 +1,4 @@
+import {PRICE_3M,PRICE_INTRABAR} from './adxEvidence';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { FishProgram } from './algorithm';
 import type { FishReconstructionLoader } from './reconstruction';
@@ -5,13 +6,15 @@ import { validateFishBars } from './shared';
 
 export const ADX_INTRABAR='adx-signal-v1' as const;
 export function validateSignalIntrabar(plan:FishProgram,mode:unknown) {
+  if(mode===PRICE_INTRABAR && plan.def.id===PRICE_3M && plan.step===180000 && plan.settings.statistic==='结果' &&
+    !plan.settings.triggerCount && !plan.compiled.usesBtc && !plan.usesTaker && !plan.compiled.usesAmounts)return;
   if(mode!==ADX_INTRABAR || plan.def.id!=='two-adx-return-v1'||plan.step!==900000||
      !['TWO_ADX_RETURN','avg_TWO_ADX_RETURN','avg_TWO_ADX_RETURN_2','结果'].includes(plan.statisticName)||
      plan.settings.triggerCount||plan.compiled.usesBtc||plan.usesTaker||plan.compiled.usesAmounts)
     throw Error('信号时刻盘中值仅支持 15 分钟自制两因素 ADX 原值、avg、avg₂，不能叠加次数');
 }
 
-/** 不请求尚未结束的 15 分钟 K 线。只从已结束的分钟线拼到信号边界。 */
+/** 不请求尚未结束的多分钟 K 线。只从已结束的分钟线拼到信号边界。 */
 export async function appendSignalIntrabar(history:readonly ResearchBar[],hit:Parameters<FishReconstructionLoader>[0],
   p:FishProgram,load:FishReconstructionLoader,signal:AbortSignal) {
   const end=hit.timeMs, start=Math.floor(end/p.step)*p.step;
