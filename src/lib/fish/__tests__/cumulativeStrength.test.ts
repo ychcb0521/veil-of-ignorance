@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { cumulativeStrength, rankStrength, rankChange } from '../cumulativeStrength';
 
 const H = 3_600_000;
+it('逐根求和，过期移除，无负值不算比值，缺口重新预热',()=>{
+  const a=[2,-3,4,-1,0,1,2,null,-2,-4,0];
+  expect(cumulativeStrength(a,H/4,.75,'positiveSum')).toEqual([null,null,6,4,4,1,3,null,null,null,0]);
+  expect(cumulativeStrength(a,H/4,.75,'negativeSum')).toEqual([null,null,-3,-4,-1,-1,0,null,null,null,-6]);
+  expect(cumulativeStrength(a,H/4,.75,'positiveRatio')).toEqual([null,null,2,1,4,1,null,null,null,null,0]);
+  expect(cumulativeStrength([1,-2,4],H,2,'positiveRatio',[0,2*H,3*H])).toEqual([null,null,2]);
+});
 describe('累积强度 · 按已收盘时间积分', () => {
   it('滚动窗口只读当时及更早的完整数据', () => {
     const a = [20,30,40,50,60,70,999];

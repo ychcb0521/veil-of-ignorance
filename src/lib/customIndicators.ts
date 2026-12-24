@@ -1,3 +1,4 @@
+import {cumulativeStrength,signedSums} from './fish/cumulativeStrength';
 import {marketLines,STRENGTH_CHART,strengthLines,strengthPlot} from './strengthChart';
 import { TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx, hasVadxComponent } from './directionalTwoAdx';
 import { PRICE_VADX, priceVadx } from './priceVadx';
@@ -321,8 +322,11 @@ export function bssPoints(dataList: KLineData[], recentHours: number | undefined
  */
 export const AVG_DEFAULT_HOURS = 24;
 /** 均线副图（第二个参数 = 均线时长 N）。 */
+const signedAdxPanes = [DIRECTIONAL_TWO_ADX,TWO_ADX_RETURN].flatMap(({core,name})=>
+  signedSums.map(x=>({...x,core,kcName:core+'_'+x.suffix,title:name+' '+x.label})));
+export const hasSignedSums = (type:string)=>signedAdxPanes.some(x=>x.core===type);
 const volumeAdxPanes = [...VOLUME_ADX, PRICE_VADX, DIRECTIONAL_TWO_ADX, TWO_ADX_RETURN];
-export const AVG_PARAM_INDICATORS = new Set(['DIRECTIONAL_ADX_AVG', 'DIRECTIONAL_ADX_AVG2', 'DIRECTIONAL_ADX_ATR_AVG', 'DIRECTIONAL_ADX_ATR_AVG2', ...volumeAdxPanes.flatMap(s=>[s.core+'_AVG',s.core+'_AVG2']), 'ADX_AVG_CUSTOM', 'ADX_AVG2_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
+export const AVG_PARAM_INDICATORS = new Set([...signedAdxPanes.map(x=>x.kcName),'DIRECTIONAL_ADX_AVG', 'DIRECTIONAL_ADX_AVG2', 'DIRECTIONAL_ADX_ATR_AVG', 'DIRECTIONAL_ADX_ATR_AVG2', ...volumeAdxPanes.flatMap(s=>[s.core+'_AVG',s.core+'_AVG2']), 'ADX_AVG_CUSTOM', 'ADX_AVG2_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
 
 const validHours = (h: unknown, fallback: number) => {
   const n = Number(h);
@@ -370,6 +374,7 @@ export const INDICATOR_COMPANIONS: Record<string, { key: string; kcName: string 
   ],
   ...Object.fromEntries(volumeAdxPanes.map(({core})=>[core, [
     {key:core+'#AVG',kcName:core+'_AVG'}, {key:core+'#AVG2',kcName:core+'_AVG2'},
+    ...signedAdxPanes.filter(x=>x.core===core).map(x=>({key:core+'#'+x.suffix,kcName:x.kcName})),
   ]])),
   ADX_SIGNED_RETURN: [
     { key: 'ADX_SIGNED_RETURN#AVG', kcName: 'ADX_SIGNED_RETURN_AVG' },
@@ -432,10 +437,11 @@ export function registerAccountFeatureIndicators(definitions: readonly DeepDigFe
   }
 }
 
-export type CustomPaneVisibility = 'showRaw' | 'showAverage' | 'showAverage2';
+export type CustomPaneVisibility = typeof signedSums[number]['visibility'] | 'showRaw' | 'showAverage' | 'showAverage2';
 const adxPanes: Readonly<Record<string, { type: string; visibility: CustomPaneVisibility } | undefined>> = {
   ADX_CUSTOM: { type: 'ADX', visibility: 'showRaw' },
   ADX_AVG_CUSTOM: { type: 'ADX', visibility: 'showAverage' },
+  ...Object.fromEntries(signedAdxPanes.map(x=>[x.kcName,{type:x.core,visibility:x.visibility}])),
   ADX_AVG2_CUSTOM: { type: 'ADX', visibility: 'showAverage2' },
   DIRECTIONAL_ADX: { type: 'DIRECTIONAL_ADX', visibility: 'showRaw' },
   DIRECTIONAL_ADX_AVG: { type: 'DIRECTIONAL_ADX', visibility: 'showAverage' },
@@ -462,10 +468,13 @@ export function customIndicatorPane(name: string) {
   return { type: item.id, visibility: (['showRaw', 'showAverage', 'showAverage2'] as const)[level] };
 }
 /** Visibility does not change formulas or the complete companion catalog. */
-export function visibleIndicatorCompanions(ind: { type: string; showRaw?: boolean; showAverage?: boolean; showAverage2?: boolean }) {
+export function paneVisible(ind:Partial<Record<CustomPaneVisibility,boolean>>, key:CustomPaneVisibility) {
+  return key==='showRaw'||key==='showAverage2' ? ind[key]!==false : !!ind[key];
+}
+export function visibleIndicatorCompanions(ind: { type: string } & Partial<Record<CustomPaneVisibility,boolean>>) {
   return (INDICATOR_COMPANIONS[ind.type] ?? []).filter(companion => {
     const pane = customIndicatorPane(companion.kcName);
-    return !pane || (pane.visibility === 'showAverage' ? !!ind.showAverage : ind[pane.visibility] !== false);
+    return !pane || paneVisible(ind,pane.visibility);
   });
 }
 
@@ -790,6 +799,7 @@ export function registerCustomIndicators() {
     ['raw', 'DIRECTIONAL_ADX_ATR', '带方向的 ADX（ATR版）'],
     ['avg', 'DIRECTIONAL_ADX_ATR_AVG', '带方向的 ADX（ATR版） avg'],
     ['avg2', 'DIRECTIONAL_ADX_ATR_AVG2', '带方向的 ADX（ATR版） avg₂'],
+    ...signedAdxPanes.map(x=>[x.mode,x.kcName,x.title] as const),
     ...volumeAdxPanes.flatMap(({core,name})=>[
       ['raw',core,name], ['avg',core+'_AVG',name+' avg'], ['avg2',core+'_AVG2',name+' avg₂'],
     ] as const),
@@ -836,6 +846,10 @@ export function registerCustomIndicators() {
           takerBuyQuoteVolume:b.takerBuyTurnover as number | undefined,
         })),smooth?indicator.calcParams[1]:undefined) : atrVersion ? signedAdxAtr(highs(bars), lows(bars), closes(bars), period)
           : weighted(highs(bars), lows(bars), closes(bars), period, weight);
+        if(kind==='positiveSum'||kind==='negativeSum'||kind==='positiveRatio'){
+          return cumulativeStrength(Array.from(raw),intervalMs,hours,kind,bars.map(b=>b.timestamp))
+            .slice(bars.length-visible.length).map(value=>value==null?{}:{value});
+        }
         const values = kind === 'raw' ? raw : displayAverage(raw, hours, kind, intervalMs / 60000);
         return Array.from(values.subarray(bars.length - visible.length), value => Number.isFinite(value) ? { value } : {});
       },

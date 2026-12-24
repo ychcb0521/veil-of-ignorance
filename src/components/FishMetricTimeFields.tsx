@@ -1,3 +1,4 @@
+import {signedSums} from '@/lib/fish/cumulativeStrength';
 import {isPhase} from '@/lib/fish/entryPhases';
 import { rankingFields, readStrength, isStrength } from '@/lib/fish/strengthDefinition';
 import { fishFeatureDefinitions } from '@/lib/fish/features';
@@ -252,7 +253,9 @@ function StrengthFields({label,draft,change,disabled,className,metric}:{
       <select aria-label={label+' 累积方式'} disabled={disabled} className={field} value={draft.mode}
         onChange={e=>update({mode:e.target.value as StrengthDraft['mode']})}>
         <option value="net">净累积</option><option value="positive">正向累积</option><option value="absolute">绝对值累积</option>
+        {signedSums.map(x=><option key={x.mode} value={x.mode}>{x.label}</option>)}
       </select>
+       {signedSums.some(x=>x.mode===draft.mode)&&<span className="text-muted-foreground">逐根求和，负值保留负号。正负比 = 正值总和 ÷ |负值总和|，无负值时留空。</span>}
       <label>过去 <input aria-label={label+' 累积时长（小时）'} type="number" min="0" step="any" className={input}
         value={draft.hours} disabled={disabled} onChange={e=>update({hours:e.target.value})}/> 小时</label>
       {!draft.ranking && metric==='STRENGTH_CHANGE' && <label>对比 <input aria-label={label+' 排名对比（小时前）'} type="number" min="0" step="any"

@@ -23,7 +23,8 @@ import { useState, useRef, useEffect, useLayoutEffect, useMemo, forwardRef, type
 import { createPortal } from 'react-dom';
 import { CircleHelp, Search, X, Plus, Check } from 'lucide-react';
 import type { IndicatorConfig } from './CandlestickChart';
-import { AVG_DEFAULT_HOURS, CUSTOM_INDICATOR_MAP, type CustomPaneVisibility } from '@/lib/customIndicators';
+import {signedSums} from '@/lib/fish/cumulativeStrength';
+import { hasSignedSums, paneVisible, AVG_DEFAULT_HOURS, CUSTOM_INDICATOR_MAP, type CustomPaneVisibility } from '@/lib/customIndicators';
 import { DSP_V_DEFINITION, DSP_V_STEPS, DSP_VZ_DEFINITION } from '@/lib/dynamicSchellingPoint';
 import { BSS_DEFINITION, BSS_STEPS } from '@/lib/bss';
 import { CBA_DEFINITION, CBA_STEPS } from '@/lib/cba';
@@ -509,7 +510,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
   };
 
   const togglePane = (id: string, visibility: CustomPaneVisibility) => {
-    onIndicatorsChange(indicators.map(i => i.type === id ? { ...i, [visibility]: visibility === 'showAverage' ? !i.showAverage : i[visibility] === false } : i));
+    onIndicatorsChange(indicators.map(i => i.type === id ? { ...i, [visibility]: !paneVisible(i,visibility) } : i));
   };
 
   if (!open) return null;
@@ -775,7 +776,7 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
             </>}
             {(item.avgDefault != null || AVG_HIGHLIGHT_SPECS.some(spec => spec.id === item.id)) && (
               <>
-                <span className="ml-0.5 text-[10px] text-muted-foreground" title={item.avgHint}>avg</span>
+                <span className="ml-0.5 text-[10px] text-muted-foreground" title={item.avgHint}>{hasSignedSums(item.id)?'均值及累积':'avg'}</span>
                 <ParamInput
                   value={active.avgHours ?? item.avgDefault ?? 24}
                   parse={v => { const n = Number(v); return v.trim() !== '' && Number.isFinite(n) && n > 0 ? n : null; }}
@@ -800,11 +801,12 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
             )}
             {item.category === 'custom' && !item.rawOnly && ([
               ['showRaw', '原值', '原值'], ['showAverage', 'avg', 'avg_x'], ['showAverage2', 'avg₂', 'avg_x_2'],
+              ...(hasSignedSums(item.id)?signedSums.map(x=>[x.visibility,x.label,x.label] as const):[]),
             ] as const).map(([visibility, label, accessibleLabel]) => {
-              const visible = visibility === 'showAverage' ? !!active.showAverage : active[visibility] !== false;
+              const visible = paneVisible(active,visibility);
               return <button key={visibility}
                 type="button" aria-pressed={visible} aria-label={`${item.nameZh} 显示 ${accessibleLabel}`}
-                title={`${visible ? '隐藏' : '恢复'}${label}副图`}
+                title={visibility==='showPositiveRatio'?'累积纯正值 ÷ |累积纯负值|，无负值时留空':`${visible ? '隐藏' : '恢复'}${label}副图`}
                 onClick={e => { e.stopPropagation(); onTogglePane(item.id, visibility); }}
                 className={`h-[18px] rounded border px-1.5 font-mono text-[10px] leading-none transition-colors ${visible ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground hover:text-foreground'}`}
               >{label}</button>;

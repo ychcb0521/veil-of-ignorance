@@ -34,7 +34,7 @@ function indicatorBars(settings: IndicatorConfig[], step: number) {
     const period = Number.isFinite(item.period) && item.period > 0 ? item.period : 14;
     const adx = isChartAdx(item);
     const hours = item.avgHours && Number.isFinite(item.avgHours) && item.avgHours > 0 ? item.avgHours : 24;
-    const averaged = item.showAverage || (item.showAverage2 !== false && (adx || item.avgHours != null || item.showAverage2));
+    const averaged = item.showPositiveSum || item.showNegativeSum || item.showPositiveRatio || item.showAverage || (item.showAverage2 !== false && (adx || item.avgHours != null || item.showAverage2));
     const window = averaged ? Math.ceil(hours * 3600000 / (adx ? step : Math.min(step,300000))) + 2 : 0;
     // A 24h rolling volume baseline feeds a second 24h z-score, before any chart average.
     if (hasVadxComponent(item.type)) {

@@ -1,6 +1,6 @@
 import {MARKET_ADX_ID,RELATIVE_ADX_ID,isMarketAdx,marketChoices,type MarketAdxSettings} from './marketAdx';
 import { DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF, intervalOf, type DeepDigFeatureDef } from '../deepDig/features';
-import type { StrengthMode } from './cumulativeStrength';
+import { signedSums, type StrengthMode } from './cumulativeStrength';
 
 export const STRENGTH_ID = 'fish-cumulative-strength-v1';
 export const RANK_OPTION='strength-ranking-v1';
@@ -54,7 +54,7 @@ function check(s: StrengthSettings) {
   }
   if(s?.ranking) rankingLimits(s.ranking);
   if (!s?.source?.id || !s.source.formula || isStrength(s.source.id) || !s.metric?.trim() ||
-      !['net','positive','absolute'].includes(s.mode)) throw Error('累积强度的源指标、读数或累积方式无效');
+      !['net','positive','absolute',...signedSums.map(x=>x.mode)].includes(s.mode)) throw Error('累积强度的源指标、读数或累积方式无效');
   for (const hours of [s.hours,s.compareHours]) {
     const span = Math.round(hours*3_600_000);
     if (!Number.isFinite(hours) || !Number.isSafeInteger(span) || span < 1) throw Error('累积窗口和排名对比时长须为正数（小时）');
@@ -67,7 +67,7 @@ const metadata = {
 export function strengthLabel(s:StrengthSettings,metric:string) {
   if(s.market)return [s.source.short,intervalOf(s.source),s.market.weight==='quote'?'当根成交额加权':'等权',
     ...(metric==='MKT_NET'?[s.hours+' 小时净累积']:metric.startsWith('avg_')?[s.compareHours+' 小时均值']:[])].join(' · ');
-  const mode={net:'净累积',positive:'正向累积',absolute:'绝对值累积'}[s.mode];
+  const mode={net:'净累积',positive:'正向累积',absolute:'绝对值累积',positiveSum:'累积纯正值',negativeSum:'累积纯负值',positiveRatio:'正负比'}[s.mode];
   const type=s.metric.startsWith('avg_') ? (s.metric.endsWith('_2')?'AVG2':'AVG') :
     s.metric==='结果'||s.metric===s.source.chartCore?'原值':s.metric;
   return [s.source.short+' '+type,intervalOf(s.source),s.hours+' 小时'+mode,

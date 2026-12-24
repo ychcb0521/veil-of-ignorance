@@ -98,6 +98,13 @@ describe('同一时点的全市场排名',()=>{
     adapter.candles=async(m,...args)=>{if(m.base==='CCC')throw new Error('network unavailable');return old(m,...args);};
     await expect(load(row,close-p.N*step,close,p,signal)).rejects.toThrow(/network unavailable/);
   });
+  it('正负比没有负值时跳过该信号，不能中断持仓监测',async()=>{
+    const {load}=runtime();
+    const plan=compile('STRENGTH',makeStrengthDefinition({...readStrength(def)!,mode:'positiveRatio'}));
+    const r=await findQualityIntrabarExit({plan,load,row,signal,entry:close-step,since:close-step,end,resumed:false,scale:1,
+      rule:{direction:'<',threshold:999}});
+    expect(r.trigger).toBeUndefined();
+  });
   it('卖出、加仓与镜像只在名次变化可知的收盘时刻触发',async()=>{
     const {load}=runtime();
     const metric='STRENGTH_CHANGE',plan=compile(metric);

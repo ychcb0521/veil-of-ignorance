@@ -19,7 +19,7 @@ import { evaluateOnBars } from '@/lib/deepDig/features';
 import { createFormulaEvaluationCache } from '@/lib/deepDig/formula';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { TradeSignal } from '@/lib/signalLibrary';
-import { compileFishProgram, evaluateFishProgram, type FishProgram } from './algorithm';
+import { compileFishProgram, evaluateFishProgram, strengthValues, type FishProgram } from './algorithm';
 import type { FishReconstructionLoader } from './reconstruction';
 import { fishDelay, validateFishBars } from './shared';
 import { loadQualityScanChunk } from './qualityScanChunk';
@@ -135,7 +135,7 @@ export async function findQualityIntrabarExit(o: {
   // Strength is observed only on the frozen source period's close. Use the
   // reconstruction loader (and its timestamped universe), never a partial minute bar.
   const strengthReader=(plan:FishProgram)=>{
-    let batch:{from:number;cut:number;bars:readonly ResearchBar[];values:Float64Array}|undefined;
+    let batch:{from:number;cut:number;bars:readonly ResearchBar[];values:Float64Array;negative?:ReturnType<typeof strengthValues>}|undefined;
     return async (at:number)=>{
       const {step}=plan;
       if(!batch||at>batch.cut||at<=batch.from){
@@ -145,7 +145,14 @@ export async function findQualityIntrabarExit(o: {
         batch={from,cut,bars,values:evaluateFishProgram(bars,plan,undefined,o.row).average};
       }
       const length=(at-batch.from)/step;
-      return {bars:batch.bars.slice(0,length),out:batch.values.subarray(0,length)};
+      // Only a complete window with a zero denominator may skip this observation.
+      // Missing source data and unavailable market ranks still follow the error path.
+      let noNegative=false;
+      if(plan.strength?.mode==='positiveRatio' && !Number.isFinite(batch.values[length-1])){
+        batch.negative??=strengthValues(batch.bars,{...plan.strength,mode:'negativeSum'});
+        noNegative=batch.negative[length-1]===0;
+      }
+      return {bars:batch.bars.slice(0,length),out:batch.values.subarray(0,length),noNegative};
     };
   };
   for(const c of inputs) {
@@ -276,7 +283,7 @@ export async function findQualityIntrabarExit(o: {
       const out=closed?.out??evaluateOnBars(bars,s.plan.compiled,s.plan.def,s.cache).vars.get(s.plan.averageName);
       const reading=(typeof out==='number'?out:out?.[bars.length-1]??NaN)*s.scale;
       if(!Number.isFinite(reading)) {
-        if(s.plan.phase&&!s.entryVeto){s.previous=undefined;continue;}
+        if((s.plan.phase||closed?.noNegative)&&!s.entryVeto){s.previous=undefined;continue;}
         const values = typeof out === 'number' ? [out] : out ?? [], index = typeof out === 'number' ? 0 : bars.length - 1;
         if(waitForTrade && s.plan.compiled.usesAmounts && zeroTradeReadingPending(bars,values,index)) { waitingForTrade = true; continue; }
         if(!s.previous&&qualityInitializationPending(o.load,values,index)) {

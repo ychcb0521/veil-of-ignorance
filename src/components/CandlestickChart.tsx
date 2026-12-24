@@ -42,6 +42,7 @@ import type { Dbl5GuardVersion } from '@/lib/dbl5m';
 import { BarChart3, ListOrdered, Eye, EyeOff } from "lucide-react";
 import { usePersistedState } from "@/hooks/usePersistedState";
 import type { TradeRecord } from "@/types/trading";
+import {signedSums} from '@/lib/fish/cumulativeStrength';
 import { registerCustomIndicators, CUSTOM_INDICATOR_MAP, INDICATOR_COMPANIONS, visibleIndicatorCompanions, customIndicatorPane, indicatorCalcParams } from "@/lib/customIndicators";
 import { researchIndicatorForKc, migrateResearchIndicators, invalidateResearchChartData, inheritForwardResearchChartData } from "@/lib/researchIndicators";
 import { configureResearchPaneAxis } from "@/lib/researchIndicatorAxes";
@@ -189,6 +190,9 @@ export interface IndicatorConfig {
   showRaw?: boolean;
   showAverage?: boolean;
   showAverage2?: boolean;
+  showPositiveSum?: boolean;
+  showNegativeSum?: boolean;
+  showPositiveRatio?: boolean;
   /** 【用户要求】动态谢林点的 a / avg_a 副图用 Z 分数版（涨跌先除以过去 24 小时的标准差）；没写 = 否。 */
   zscore?: boolean;
   color?: string;
@@ -2272,7 +2276,7 @@ function CandlestickChartComponent({
       const root = paneId ? chart.getDom?.(paneId, DomPosition.Main) : null;
       if (!pane || !root) continue;
       if (pane.visibility === "showRaw" && researchItems.some(item => item.id === pane.type && item.priceOverlay)) continue;
-      const label = marketLine?marketLine.title:strengthLine?'累积强度 · '+strengthLine.title:`${accountResearchIndicators(featureDefinitions).find(item => item.id === pane.type)?.short ?? INDICATOR_CHIP_LABEL[pane.type] ?? pane.type} · ${pane.visibility === 'showRaw' ? '原值' : pane.visibility === 'showAverage' ? 'avg' : 'avg₂'}`;
+      const label = marketLine?marketLine.title:strengthLine?'累积强度 · '+strengthLine.title:`${accountResearchIndicators(featureDefinitions).find(item => item.id === pane.type)?.short ?? INDICATOR_CHIP_LABEL[pane.type] ?? pane.type} · ${pane.visibility === 'showRaw' ? '原值' : pane.visibility === 'showAverage' ? 'avg' : signedSums.find(x=>x.visibility===pane.visibility)?.label ?? 'avg₂'}`;
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = '×';

@@ -1,3 +1,5 @@
+import {signedSums} from '@/lib/fish/cumulativeStrength';
+import {strengthDefinition} from '@/lib/fish/strengthDefinition';
 import { chartAmountFields } from '@/hooks/useBinanceData';
 import { replayIndicatorBars } from '@/hooks/useReplayIndicatorHistory';
 import { VOLUME_ADX } from '@/lib/volumeAdx';
@@ -88,6 +90,26 @@ describe('自制区的十个特征值', () => {
     expect(indicatorCalcParams('BOLL',{period:17})).toEqual([17,2]);
     expect(indicatorCalcParams('COPP_CUSTOM',{period:14})).toEqual([14,11,10]);
     expect(indicatorCalcParams('KDJ',{period:11})).toEqual([11,3,3]);
+  });
+  it.each([DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF])('$short 三种累积副图逐项启用，与捕捞读数一致',def=>{
+    const core=def.chartCore!,change=vi.fn();
+    const initial={type:core,period:14,enabled:true,avgHours:12,showAverage2:false};
+    const bars=mbiBars(2000,300000);
+    const chart=bars.map(b=>({...b,timestamp:b.openTime}));
+    render(<IndicatorMenu open indicators={[initial]} onClose={()=>{}} onIndicatorsChange={change}/>);
+    expect(visibleIndicatorCompanions(initial)).toEqual([]);
+    for(const {mode,label,suffix} of signedSums){
+      fireEvent.click(screen.getByLabelText(def.short+' 显示 '+label));
+      const config=change.mock.lastCall![0][0],key=core+'_'+suffix;
+      expect(visibleIndicatorCompanions(config).map(x=>x.kcName)).toEqual([key]);
+      const actual=registered.get(key).calc(chart,{calcParams:indicatorCalcParams(key,config)});
+      const plan=compileFishPreference(strengthDefinition,{statistic:'STRENGTH',direction:'>',threshold:'0',constraints:[],
+        time:{strength:{source:def,metric:core,mode,hours:'12',compareHours:'6'}}});
+      const expected=evaluateFishProgram(bars,plan).value;
+      const i=expected.findIndex((x,i)=>i>1500&&Number.isFinite(x));
+      expect(i).toBeGreaterThan(1500);
+      expect(actual[i].value).toBeCloseTo(expected[i],7);
+    }
   });
   it.each([PRICE_VADX_DEF,DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF])('$short uses traded coins, independent S and both averages on the chart and in replay',def=>{
     const core=def.chartCore!;
