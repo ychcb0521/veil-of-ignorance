@@ -27,7 +27,10 @@ function shortRangeScores(bars:Awaited<ReturnType<FishReconstructionLoader>>){
     high=Math.max(high,b.high);
     low=Math.min(low,b.low);
   }
+  let streak=0;
+  for(let i=bars.length-1;i>0&&bars[i].close<bars[i-1].close;i--)streak++;
   return {
+    'falling-streak-5m-v1':streak,
     'amplitude-ratio-15m-v1':prior?recent/prior:null,
     'price-position-30m-v1':high>low?(bars[5].close-low)/(high-low)*100:null,
   };
@@ -86,8 +89,10 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
           ranges=shortRangeScores(bars);
         }
         const score=ranges[g.kind];
-        if(score!==null&&rejects(g.limit,score))
+        if(score!==null&&rejects(g.limit,score)){
+          if(g.kind==='falling-streak-5m-v1')return gateLabels[g.kind]+' · 最近至少 '+score+' 次 ≥ '+g.limit.lower+' 次';
           return gateLabels[g.kind]+' · '+score+' < '+g.limit.lower+(g.kind==='price-position-30m-v1'?'%':'');
+        }
       } else if('limit' in g && isStudyKind(g.kind)){
         validateGate(g);
         if(!study){

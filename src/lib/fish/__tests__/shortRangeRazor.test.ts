@@ -31,6 +31,29 @@ it('两项独立保存，等于阈值放行，共用信号前六根收盘线', a
   expect(run([{...position,enabled:false}]).load).not.toHaveBeenCalled();
   expect(()=>validateGate({...position,limit:{mode:'<',lower:101}} as RazorGate)).toThrow();
 });
+it('连续两次收低即可剔除，不要求接近区间底部，平价或反弹中断',async()=>{
+  const gate=parseGate(newGate('falling-streak-5m-v1'));
+  expect(parseGate(gateDraft(gate))).toEqual(gate);
+  const data=bars(80,160);
+  data[3].close=170;
+  data[4].close=165;
+  expect(await run([position],data).result).toBeUndefined();
+  expect(await run([gate],data).result).toContain('连续下跌');
+  const three=parseGate({...gateDraft(gate),lower:'3'});
+  expect(await run([three],data).result).toBeUndefined();
+  data[2].close=175;
+  expect(await run([three],data).result).toContain('连续下跌');
+  for(const close of [165,166]) {
+    data[5].close=close;
+    expect(await run([gate],data).result).toBeUndefined();
+  }
+  data[3].close=165;
+  data[5].close=102;
+  expect(await run([gate],data).result).toBeUndefined();
+  expect(await run([position],data).result).toContain('短期价格');
+  expect(run([{...gate,enabled:false}]).load).not.toHaveBeenCalled();
+  for(const lower of ['1','2.5','6'])expect(()=>validateGate(parseGate({...gateDraft(gate),lower}))).toThrow();
+});
 it('横盘无定义时放行，断档报错',async()=>{
   expect(await run([amplitude,position],bars(0,100).map(b=>({...b,high:100}))).result).toBeUndefined();
   await expect(run([position],bars(45,101).slice(1)).result).rejects.toThrow();

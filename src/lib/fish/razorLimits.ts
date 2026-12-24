@@ -25,12 +25,16 @@ export const studyDefaults={
   'adx-direction-5m-gap24-v1':{mode:'>',lower:5,detail:'5m · 14, 3 · 24 小时'},
 } as const;
 export const rangeDefaults={
+  'falling-streak-5m-v1':{mode:'>=',lower:2,detail:'最近 6 根已收盘 5m · 收盘价逐根降低，走平或回升中断'},
   'amplitude-ratio-15m-v1':{mode:'<',lower:0.45,detail:'最近 3 根 5m 平均振幅 ÷ 此前 3 根 · (高−低)/开'},
   'price-position-30m-v1':{mode:'<',lower:3,detail:'最近 6 根 5m · (收−最低)/(最高−最低)'},
 } as const;
 export const fixedDefaults={...studyDefaults,...rangeDefaults};
 export type RangeKind=keyof typeof rangeDefaults;
 export function isRangeKind(k:string):k is RangeKind{return Object.prototype.hasOwnProperty.call(rangeDefaults,k);}
+export function hasFallingGate(book?:{plans:{gates?:RazorGate[]}[]}){
+  return !!book?.plans?.some(p=>p?.gates?.some(g=>g.kind==='falling-streak-5m-v1'));
+}
 export function hasRangeGate(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>isRangeKind(g.kind)));
 }
@@ -65,6 +69,7 @@ export function hasAdxRazor(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_RAZOR||g?.kind===ADX_ATR_RAZOR));
 }
 export const gateLabels={
+  'falling-streak-5m-v1':'5 分钟连续下跌',
   'amplitude-ratio-15m-v1':'短期振幅突然萎缩',
   'price-position-30m-v1':'短期价格跌至区间极低位置',
   'adx-price-3m-28-pos3-v1':'自制ADX价格加项纯正累积 3m',
@@ -104,7 +109,11 @@ export function rejects(limit:RazorLimit,value:number) {
 }
 export function validateGate(gate:RazorGate) {
   if(typeof gate?.enabled!=='boolean'||(!isWindowMddGate(gate)&&!gateNames.includes(gate.kind))) throw Error('无法识别剃刀条件');
-  if(isRangeKind(gate.kind)){
+  if(gate.kind==='falling-streak-5m-v1'){
+    if(gate.limit?.mode!=='>='||'upper' in gate.limit||'window' in gate||
+       !Number.isInteger(gate.limit.lower)||gate.limit.lower<2||gate.limit.lower>5)
+      throw Error('请设置连续下跌次数（2 至 5 次）');
+  } else if(isRangeKind(gate.kind)){
     if(!('limit' in gate)||gate.limit?.mode!=='<'||'upper' in gate.limit||'window' in gate)
       throw Error('短期剃刀仅支持小于指定阈值');
     checkLimit(gate.limit);
