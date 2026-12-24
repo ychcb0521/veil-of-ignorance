@@ -17,7 +17,7 @@ import { FishPopoverContent as PopoverContent } from '@/components/FishPopoverCo
 import {compileFishProgram,fishStatistics,fishStateHold,FISH_STATE_HOLD_TEXT} from '@/lib/fish/algorithm';
 import {fishSourceLabel} from '@/lib/fish/records';
 import { VOLUME_ADX } from '@/lib/volumeAdx';
-import {TWO_ADX_RETURN_DEF, DIRECTIONAL_TWO_ADX_DEF, PRICE_VADX_DEF, ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_DEF, type DeepDigFeatureDef} from '@/lib/deepDig/features';
+import {intervalOf, TWO_ADX_RETURN_DEF, DIRECTIONAL_TWO_ADX_DEF, PRICE_VADX_DEF, ADX_DEF, SIGNED_ADX_ATR_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_DEF, type DeepDigFeatureDef} from '@/lib/deepDig/features';
 import {readFishPreference,withFishDefaultThreshold,type FishPreference} from '@/lib/fish/preferences';
 import {Children,Fragment,isValidElement,useMemo,useEffect,useState,type InputHTMLAttributes,type ReactNode} from 'react';
 import {fishSuggestionTitle,mayFillFishThreshold,suggestedFishThreshold,type FishSuggestion} from '@/lib/fish/suggestions';
@@ -37,7 +37,7 @@ export const RECORDED_RANGES:Record<string,{statistic:string;low:string;high:str
 export function FishCheck({className='',...props}:InputHTMLAttributes<HTMLInputElement>){
  return <span className={`relative inline-flex h-3.5 w-3.5 shrink-0 ${className}`}><input {...props} type="checkbox" className="peer h-3.5 w-3.5 cursor-pointer appearance-none rounded-[4px] border border-muted-foreground/40 bg-background transition-colors checked:border-primary checked:bg-primary hover:border-muted-foreground/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"/><Check aria-hidden strokeWidth={3} className="pointer-events-none absolute inset-0.5 hidden h-2.5 w-2.5 text-primary-foreground peer-checked:block"/></span>;
 }
-export interface FishCard {id:string;featureId:string;enabled:boolean;pref:FishPreference;frozen?:FishCaptureDefinition;/** 所属嗅探角色 id（sniff-roles-v1）；没有＝第一个角色。 */role?:string}
+export interface FishCard {intrabar?:'adx-signal-v1';id:string;featureId:string;enabled:boolean;pref:FishPreference;frozen?:FishCaptureDefinition;/** 所属嗅探角色 id（sniff-roles-v1）；没有＝第一个角色。 */role?:string}
 interface FishAlgorithmOption {
   value: string;
   def: DeepDigFeatureDef;
@@ -85,7 +85,18 @@ function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] 
   return options;
 }
 
-export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,index,onChange,onDelete,canDelete=true,suggestion=null,computing='',queued=false,librarySize=0,footer,onRecalculate,recalculateDisabled=false,recalculating=false,initialPreference=readFishPreference}:{card:FishCard;binding?:ReactNode;order?:ReactNode;evidenceLabel?:string;defs:DeepDigFeatureDef[];locked:boolean;index:number;onChange:(card:FishCard)=>void;onDelete:()=>void;canDelete?:boolean;suggestion?:FishSuggestion|null;computing?:string;queued?:boolean;librarySize?:number;footer?:ReactNode;onRecalculate?:()=>void;recalculateDisabled?:boolean;recalculating?:boolean;initialPreference?:(featureId:string)=>FishPreference}) {
+function allowsIntrabar(card:FishCard) {
+ const def=card.frozen?.definition??TWO_ADX_RETURN_DEF;
+ return card.featureId===TWO_ADX_RETURN_DEF.id && (card.pref.time?.interval??intervalOf(def))==='15m'
+   && ['TWO_ADX_RETURN','avg_TWO_ADX_RETURN','avg_TWO_ADX_RETURN_2','结果'].includes(card.pref.statistic??'结果');
+}
+
+export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,index,onChange:emit,onDelete,canDelete=true,suggestion=null,computing='',queued=false,librarySize=0,footer,onRecalculate,recalculateDisabled=false,recalculating=false,initialPreference=readFishPreference}:{card:FishCard;binding?:ReactNode;order?:ReactNode;evidenceLabel?:string;defs:DeepDigFeatureDef[];locked:boolean;index:number;onChange:(card:FishCard)=>void;onDelete:()=>void;canDelete?:boolean;suggestion?:FishSuggestion|null;computing?:string;queued?:boolean;librarySize?:number;footer?:ReactNode;onRecalculate?:()=>void;recalculateDisabled?:boolean;recalculating?:boolean;initialPreference?:(featureId:string)=>FishPreference}) {
+ const onChange=(next:FishCard)=>{
+   if(!next.intrabar || allowsIntrabar(next)) return emit(next);
+   const {intrabar,...closed}=next;
+   emit(closed);
+ };
  const [expanded,setExpanded]=useState(false);
  const fixedEvidence=!!evidenceLabel && isStarEvidence(card.featureId);
  const details=!!binding || (!!evidenceLabel && !fixedEvidence);
@@ -94,6 +105,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  const phase=isPhase(card.featureId);
  const lineEvent=isDbl5CaptureLine(card.featureId);
  const p=card.pref,recorded=RECORDED_RANGES[card.featureId];
+ const multipleTriggers=p.count!==undefined && Number(p.count)!==1;
  const currentDef=defs.find(d=>d.id===card.featureId);
  let def=card.frozen?.definition??currentDef;
  const update=(patch:Partial<FishPreference>)=>onChange({...card,pref:{...p,...patch,constraints:[]}});
@@ -201,7 +213,7 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
    else update({direction,threshold,lastSuggestion:undefined});
  }}/>}
  </>}
- {!phase&&<TriggerCountField label={cardLabel} value={p.count} disabled={locked} onChange={count=>update({count:count==='1'?undefined:count})}/>}
+ {!phase&&!card.intrabar&&<TriggerCountField label={cardLabel} value={p.count} disabled={locked} onChange={count=>update({count:count==='1'?undefined:count})}/>}
  <Popover><PopoverTrigger asChild><button type="button" aria-label={`${cardLabel} 说明`} title="算法说明" className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/30 transition-colors hover:bg-muted/50 hover:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"><CircleHelp aria-hidden strokeWidth={1.4} className="h-3 w-3"/></button></PopoverTrigger><PopoverContent align="start" sideOffset={6} aria-label={`${cardLabel} 说明`} className="max-h-[min(60dvh,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-2rem)] space-y-2.5 overflow-y-auto p-3 text-[11px] leading-relaxed">
  <p className="font-medium text-foreground">{selectedName||`算法 ${index}`} · 说明</p>
  <div className="space-y-1 text-muted-foreground"><p>所选序列：{stats.find(s=>s.name===(p.statistic??'结果'))?.label??p.statistic??'结果'}</p><p>当前门槛：<span className="font-mono text-foreground/80">{p.originCrossing?originCrossingText(p.direction,p.threshold||'—',p.originCrossing):p.crossing?crossingText(p.direction,p.threshold||'—',p.crossing):captureLimitText(p.direction,p.threshold||'—')}</span>{unit?`（${unit}）`:''}，以已收盘读数判定。</p></div>
@@ -224,6 +236,15 @@ export function FishAlgorithmCard({card,binding,order,evidenceLabel,defs,locked,
  {!phase&&!lineEvent&&!fixedEvidence&&<FishMetricTimeFields label={evidenceLabel ?? (index===1?'捕捞算法':cardLabel)} metric={p.statistic??'结果'} definition={def}
    time={p.time} onChange={time=>time?.strength?.ranking?onChange({...card,pref:rankingPref(time)}):update({time,lastSuggestion:undefined})} disabled={locked} className="fish-algorithm-time mt-1 pl-8"/>}
  </div>
+ {evidenceLabel&&allowsIntrabar(card)&&<label className="ml-8 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+   <FishCheck aria-label={cardLabel+' 盘中读数'} checked={!!card.intrabar} disabled={locked||multipleTriggers}
+     onChange={e=>{
+       const {intrabar,...closed}=card;
+       onChange(e.target.checked?{...closed,intrabar:'adx-signal-v1'}:closed);
+     }}/>
+   <span>15 分钟盘中读数</span>
+   <span className="text-muted-foreground">{multipleTriggers?'请先将触发次数设为 1':card.intrabar?'只计算到主信号时刻，含当根已走部分':'使用最近已收盘的 15 分钟线'}</span>
+ </label>}
  {verifiedDef?.id === B8_ID && <details className="ml-8 mt-1 max-w-prose text-[11px] leading-relaxed">
    <summary className="cursor-pointer font-medium">B8 三路互补 · 查看各路筛选条件</summary>
    <div className="mt-1 space-y-1.5 break-words text-muted-foreground">
