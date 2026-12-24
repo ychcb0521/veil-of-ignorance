@@ -105,8 +105,12 @@ export function FishRazorPlans({cards,editor,legacy,roles=[]}:{roles?:readonly i
   const [open,setOpen]=useState(false);
   if(!value) return <p role="alert">剃刀方案校验失败，请重新载入完整模板。</p>;
   const {plans,bindings}=value;
-  const active=plans.find(p=>p.id===selected)??plans[0];
-  const count=cards.filter(c=>roles.find(r=>r.id===c.role)?.razorId??bindings[razorRoute(c.featureId,c.pref.statistic)]).length;
+  const boundId=(c:FishCard)=>(roles.find(r=>r.id===c.role)??roles[0])?.razorId??bindings[razorRoute(c.featureId,c.pref.statistic)];
+  const bound=new Set(cards.filter(c=>c.enabled).map(boundId).filter(Boolean));
+  const current=plans.filter(p=>bound.has(p.id));
+  const active=plans.find(p=>p.id===selected)??current[0]??plans[0];
+  const count=cards.filter(boundId).length;
+  const hint=current.length===1?' · 当前绑定 '+current[0].name:current.length>1?' · 启用卡绑定 '+current.length+' 个方案':'';
   const update=(patch:Partial<typeof active>)=>onChange({...value,plans:plans.map(p=>p===active?{...p,...patch}:p)});
   const add=()=>{
     let i=0,name='';
@@ -132,7 +136,7 @@ export function FishRazorPlans({cards,editor,legacy,roles=[]}:{roles?:readonly i
     select(zero.id);
     setMerged(added?`已补入 ${added} 项（未勾选），保存后生效`:'方案 0 已包含旧版全部条目');
   };
-  return <FishCaptureSettingsSection title="分路剃刀" hint={plans.length+' 个方案 · 已绑定 '+count+' / '+cards.length+(dirty?' · 未保存':'')}
+  return <FishCaptureSettingsSection title="分路剃刀" hint={plans.length+' 个方案 · 已绑定 '+count+' / '+cards.length+hint+(dirty?' · 未保存':'')}
     onToggle={e=>setOpen(e.currentTarget.open)}>
     {open && <div className="space-y-2 py-2 text-[11px]">
       <p className="text-muted-foreground">在「趋势指南针」的嗅探角色详细参数中绑定方案。未绑定则跳过分路筛选。共用方案的算法会一起更新。保存捕捞设置后生效。</p>
