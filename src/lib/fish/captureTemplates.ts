@@ -1,3 +1,4 @@
+import {hasStudy} from './razorLimits';
 import { DURATION_VERSION, POINT_CROSSING_VERSION } from './crossing';
 import { isDbl5CaptureLine } from './dbl5Capture';
 import { STAR_EVIDENCE_DEFS } from './starEvidence';
@@ -53,10 +54,11 @@ export interface FishCaptureTemplateSettings {
 export type FishCaptureTemplate = {
   id: string;
   updatedAt: number;
-} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28; name: string; settings: FishCaptureTemplateSettings });
+} & ({ deleted: true } | { deleted?: false; version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29; name: string; settings: FishCaptureTemplateSettings });
 
 // Older pages already reject unknown template versions at load and import.
 export const captureTemplateVersion = (settings: FishCaptureTemplateSettings) => {
+  if(hasStudy(settings.razors))return 29;
   if (settings.roles?.some(r=>r?.evidence?.cards?.some(c=>c?.intrabar==='price-addend-signal-v1'))) return 28;
   if (settings.roles?.some(r=>r?.evidence?.cards?.some(c=>c?.intrabar!==undefined))) return 27;
   if (settings.cards?.some(c=>c?.pref?.crossing?.version===DURATION_VERSION)) return 26;

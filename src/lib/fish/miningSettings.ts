@@ -1,6 +1,6 @@
 import { DURATION_VERSION, POINT_CROSSING_VERSION } from './crossing';
 import {normalizeSniffRoles,type FishSniffRole} from './sniffRoles';
-import {hasAdxAtrRazor,hasAdxRazor} from './razorLimits';
+import {hasStudy,hasAdxAtrRazor,hasAdxRazor} from './razorLimits';
 import { validateRazors,type RazorBook } from './captureRazors';
 import { z } from 'zod';
 import type { FishCard } from '@/components/FishAlgorithmCard';
@@ -158,7 +158,7 @@ export function copyCaptureToMining(settings: FishMiningSettings, selection: Fis
   const rules = miningRulesFromCards(cards);
   // 批量旧版只带逐卡绑定。使用新增剃刀的角色必须一并复制，否则会漏掉信号时刻的拦截。
   const roles=profile?.roles?.some(role=>role.razorId && razors?.plans.some(plan=>
-    plan.id===role.razorId && hasAdxRazor({plans:[plan]}))) ? structuredClone(profile.roles) : undefined;
+    plan.id===role.razorId && (hasAdxRazor({plans:[plan]})||hasStudy({plans:[plan]})))) ? structuredClone(profile.roles) : undefined;
   if(roles)rules.forEach((rule,i)=>{rule.role=cards[i].role??roles[0].id;});
   return {
     ...settings, selection: structuredClone(selection), rules: rules.length ? rules : settings.rules,

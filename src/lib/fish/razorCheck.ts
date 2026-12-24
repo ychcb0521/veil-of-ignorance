@@ -9,7 +9,8 @@ import { FLOW_BARS,FLOW_STEP,flowPlan,captureFlowReadings } from './turingFlow';
 import { findFishDownwardWick,fishWickWindowBars } from './downwardWick';
 import {signedAdx} from '../signedAdx';
 import {signedAdxAtrReturn} from '../signedAdxAtrReturn';
-import { ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import {adxRazorScores} from './adxRazorScores';
+import { isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
 import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
 
@@ -39,6 +40,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     const counts=gates.map((g,i)=>g.kind==='crowd'?crowds[i]?.observe(source,hit,g.window,anchor,lookback):undefined);
     let flow:ReturnType<typeof captureFlowReadings>;
     let adxBars:Awaited<ReturnType<typeof load>>|undefined;
+    let study:ReturnType<typeof adxRazorScores>|undefined;
     const scores=new Map<string,number>();
     let readMinute:ReturnType<typeof minuteGateReader>|undefined;
     const five=Math.floor(anchor/FLOW_STEP)*FLOW_STEP;
@@ -55,7 +57,23 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     };
     for(const [i,g] of gates.entries()){
       if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-      if(g.kind===ADX_RAZOR||g.kind===ADX_ATR_RAZOR){
+      if('limit' in g && isStudyKind(g.kind)){
+        validateGate(g);
+        if(!study){
+          const cut=Math.floor(hit/STAR_MINUTE)*STAR_MINUTE,count=2880;
+          const bars=await load({...row,timeMs:hit},cut-count*STAR_MINUTE,cut,{
+            ...price,step:STAR_MINUTE,N:count,def:{...price.def,interval:'1m'},
+            usesTaker:false,compiled:{...price.compiled,usesAmounts:false},
+          },signal);
+          validateFishBars(bars,cut,count,STAR_MINUTE);
+          if(bars.some(b=>![b.high,b.low,b.close].every(v=>Number.isFinite(v)&&v>0)||!Number.isFinite(b.volume)||b.volume<0))
+            throw new FishError('ADX 剃刀分钟行情不完整','readings');
+          study=adxRazorScores(bars);
+        }
+        const score=study[g.kind];
+        if(score!=null&&Number.isFinite(score)&&rejects(g.limit,score))
+          return gateLabels[g.kind]+' · '+score+' '+g.limit.mode+' '+g.limit.lower;
+      } else if(g.kind===ADX_RAZOR||g.kind===ADX_ATR_RAZOR){
         validateGate(g);
         const label=gateLabels[g.kind];
         let score=scores.get(g.kind);
