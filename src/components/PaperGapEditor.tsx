@@ -17,7 +17,7 @@ export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>v
     {value.doubleVeto&&<div className="rounded border px-2 py-2">
       {value.doubleVeto.version==='a5c-double-total3-v2'&&<div className="font-medium">本笔持仓累计否决 3 次后停止加仓。同一时刻只计一次，加仓成功不清零，退出规则不变。</div>}
       <strong className="text-primary">A5-C · 模拟镜像后均衡加仓</strong>
-      <div>DBL-5 新箱体确认 · 仅实线 · 1.5 ATR · 最多 3 次 · 不限最低涨幅</div>
+      <div>DBL-5 新箱体确认 · 仅实线 · 1.5 ATR · 最多 {value.doubleVeto.addition.maxRounds} 次 · 不限最低涨幅</div>
       <div>每次先查方案 0 的 15 项否决，再核验五项趋势佐证。缺读数跳过。加仓后按最新均衡线或 AVG₂ 退出。</div>
     </div>}
     <p className="text-muted-foreground">离线恢复 v3 · 所有币共用模拟成交时间。首笔放行，同币占用不重置。240 小时为 10 天，终点留空表示不限。实盘独立。</p>
