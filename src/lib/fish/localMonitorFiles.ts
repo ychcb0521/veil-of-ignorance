@@ -1,4 +1,4 @@
-import { a5Year25, a5Body, pinnedBody, pinnedIndex, pinnedFile } from './pinnedReplay';
+import { a5Four, a5Year25, a5Body, pinnedBody, pinnedIndex, pinnedFile } from './pinnedReplay';
 import { reviveAccountBlobValue } from '../accountBlobCodec';
 import type { QualityMonitorSetting, QualityMonitorRound, QualityMonitorRecord } from './qualityMonitorLibrary';
 
@@ -74,7 +74,7 @@ export async function readDiskCampaignRecord(owner: string, recordId: string, si
     pendingFile = undefined;
     return readRoundCampaignRecord(file, round, recordId, signal);
   }
-  if (bodyId === pinnedBody || bodyId === a5Body || bodyId === a5Year25) {
+  if (bodyId === pinnedBody || bodyId === a5Body || bodyId === a5Year25 || bodyId === a5Four) {
     const request = signal ?? new AbortController().signal;
     const round = await pinnedIndex(owner,request,bodyId);
     if (round) return readRoundCampaignRecord(await pinnedFile(round,request),round,recordId,signal);
