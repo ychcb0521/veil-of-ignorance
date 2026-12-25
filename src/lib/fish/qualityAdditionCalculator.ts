@@ -37,6 +37,7 @@ interface Options extends AtrSettings {
  positionVersion?:typeof HOLDING_LEDGER_ADDITION_VERSION;
  kStopVersion?:typeof ADDITION_K_TOUCH_VERSION;
  advantage?: import('./qualityAdvantage').QualityAdvantageRule;
+ totalThree?:boolean;
  doubleVeto?:(at:number)=>Promise<string|undefined>;
  readAdvantage?: (at:number)=>Promise<import('./qualityAdvantage').QualityAdvantageObservation>;
  structure?:StructureAdditionRule;
@@ -78,6 +79,10 @@ function atrReader(o:Options){
 }
 /** 【用户要求】2026-11-03 未加仓理由：支撑线上移（新 C）却没有加仓的每一次，记下第几次加仓、原因与读数。 */
 export interface AdditionSkipRecord {at:number;round:number;kind:string;label:string;reading:string;support?:number}
+// Resume from this holding's persisted veto log. A fill changes the round, never the count.
+export function cumulativeDoubleVetoes(previous:readonly Pick<AdditionVetoRecord,'kind'|'at'>[]=[]){
+ return new Set(previous.filter(v=>v.kind==='a5c-double-total3-v2').map(v=>v.at));
+}
 export interface AdditionVetoRecord {at:number;round:number;kind:string;label:string;reading:string;
  /** 冲高回落锁住时：要收复的最高点与锁住的 5 分钟边界（续算时据此恢复锁）。 */
  lockPeak?:number;lockAt?:number}
@@ -121,6 +126,7 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
  const atrVetoReaders=new Map<readonly QualityAdditionEntryVeto[],ReturnType<typeof createIndicatorEntryVetoReader>>();
  const isAtrVeto=(v:QualityAdditionEntryVeto)=>v.kind==='indicator'&&v.indicator?.snapshot.featureId===ATR_PRICE_PCT_DEF.id;
  const boxBreakReaders=new Map<string,ReturnType<typeof createVetoHistoryReader>>();
+ const rejectedAt=o.totalThree?cumulativeDoubleVetoes(o.previousVetoes):undefined;
  const vetoed:AdditionVetoRecord[]=[],reductions:QualityReductionFill[]=[...(o.previousReductions??[])];
  // 续算时从上一段最后一条锁住记录恢复（收复判断仍按之后的 5 分钟收盘）
  let pullbackLock:{peak:number;at:number}|undefined=(()=>{const r=[...(o.previousVetoes??[])].reverse().find(v=>v.lockPeak!=null&&v.lockAt!=null);return r?{peak:r.lockPeak!,at:r.lockAt!}:undefined;})();
@@ -313,7 +319,7 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   const firstFill=carried===0&&executions().length===0;
   const completed=carried+fills.length,roundNo=completed+1;
   const roundEntry=o.roundRules?.[completed],alternative=roundNo>=(o.attackFromRound??1)?roundEntry?.alternative:undefined,primaryRule=roundEntry??o;
-  const addsDone=completed>=(o.maxRounds??(o.repeat?Infinity:1))||!!primaryRule.unavailable&&(!alternative||!!alternative.unavailable),addEnd=Math.min(drop?Math.min(scanEnd,drop.at):scanEnd,o.additionsBlockedAt??Infinity);
+  const addsDone=(rejectedAt?.size??0)>=3||completed>=(o.maxRounds??(o.repeat?Infinity:1))||!!primaryRule.unavailable&&(!alternative||!!alternative.unavailable),addEnd=Math.min(drop?Math.min(scanEnd,drop.at):scanEnd,o.additionsBlockedAt??Infinity);
   if(addsDone||addEnd<=after){if(drop){const exit=await applyDrop(drop);if(exit)return done(exit);after=drop.at;continue;}return done(stop);}
   let round:RoundScan|Options=primaryRule;
   const soldBefore=o.notional/o.entryPrice*(halfMirror?.fraction??0);
@@ -633,9 +639,14 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   if(sized.error||!(sized.addCoins>0)){skip({at:hit.at,round:roundNo,support:hit.structureEvidence?.supportPrice,kind:'sizing',label:sized.error==='risk_budget_insufficient'?'持仓风险预算不足':sized.error==='mirror_profit_insufficient'?'落袋利润不够':sized.error==='price_not_above_support'?'价格不高于 K':'加仓量为 0',reading:sized.error==='risk_budget_insufficient'?`Q×K−持仓成本＋已实现净盈亏仍差 ${p8(sized.oldLossShortfall)} USDT，不能增加风险`:sized.error==='mirror_profit_insufficient'?`K ${p8(K)} 低于成本线 S ${p8(S)}，旧仓碰 K 的亏损比可用落袋利润多 ${p8(sized.oldLossShortfall)} USDT`:sized.error==='price_not_above_support'?`T ${p8(hit.price)} ≤ K ${p8(K)}`:`按平衡公式算出的加仓量 ${p8(sized.addCoins)} 枚`});continue;}
   const notional=sized.addCoins*hit.price;if(!Number.isFinite(notional)||!Number.isFinite(sized.addCoins))throw Error('加仓币数超出可计算范围');
   // Reject only the opportunity; original sizing inputs, successful rounds and mirror allocations stay intact.
+  if(rejectedAt?.has(hit.at))continue;
   const blocked=o.doubleVeto?await o.doubleVeto(hit.at):undefined;
   if(blocked){
-    vetoed.push({at:hit.at,round:roundNo,kind:'a5c-double-v1',label:'加仓双否决',reading:blocked});
+    if(rejectedAt){
+      rejectedAt.add(hit.at);
+      const label='加仓双否决 · 累计 '+rejectedAt.size+'/3'+(rejectedAt.size===3?' · 本笔停止加仓':'');
+      vetoed.push({at:hit.at,round:roundNo,kind:'a5c-double-total3-v2',label,reading:blocked});
+    }else vetoed.push({at:hit.at,round:roundNo,kind:'a5c-double-v1',label:'加仓双否决',reading:blocked});
     continue;
   }
   const advantage=o.readAdvantage?await o.readAdvantage(hit.at):undefined;

@@ -9,7 +9,7 @@ import {withinCaptureLimit} from './thresholdRange';
 import {createRazorCheck} from './razorCheck';
 
 export interface DoubleVeto {
-  version:'a5c-double-v1';
+  version:'a5c-double-v1'|'a5c-double-total3-v2';
   addition:QualityAdditionRule;
   capture:Pick<import('./accountSettings').FishAccountSettings,'cards'|'roles'|'razors'>;
 }
