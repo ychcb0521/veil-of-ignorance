@@ -122,7 +122,7 @@ const parallelColumns = [
   ['parallel:process', '推演过程', '按推演过程中的镜像前终止时间排序'],
 ] as const;
 type ParallelSortKey = typeof parallelColumns[number][0];
-type SortKey = ParallelSortKey | 'archive-metric'|'archive-reading'|'archive-percentile'|`signal-value:${string}` | `addition:${string}` | `entry:${string}` | `price-change:${string}` | `label:${string}` | PostExitSortKey | ScreeningSortKey | 'time' | 'mined-at' | 'catch-count' | 'catch-kind' | 'symbol' | 'market' | 'quality' | 'process' | 'detector' | 'detector-value' | `filter:${string}` | `sell:${string}` | `static:${string}` | `peak:${string}` | `mirror:${string}` | `mirror-time:${string}` | `held:${string}` | `relative:${string}` | `payoff:${string}` | `geometric:${string}`;
+type SortKey = 'actual-gap' | ParallelSortKey | 'archive-metric'|'archive-reading'|'archive-percentile'|`signal-value:${string}` | `addition:${string}` | `entry:${string}` | `price-change:${string}` | `label:${string}` | PostExitSortKey | ScreeningSortKey | 'time' | 'mined-at' | 'catch-count' | 'catch-kind' | 'symbol' | 'market' | 'quality' | 'process' | 'detector' | 'detector-value' | `filter:${string}` | `sell:${string}` | `static:${string}` | `peak:${string}` | `mirror:${string}` | `mirror-time:${string}` | `held:${string}` | `relative:${string}` | `payoff:${string}` | `geometric:${string}`;
 const TEXT_KEYS = new Set(['symbol', 'market', 'detector', 'catch-kind', 'parallel:plan']);
 /** 持仓时间：不到 1 小时写分钟，两天内写小时，再长写天。 */
 export function heldText(hours: number | null | undefined): string {
@@ -618,7 +618,17 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
   const searched = useMemo(() => lockedBatch ? batch : batch.filter(r => (!query.trim() || r.source.symbol.toUpperCase().includes(query.trim().toUpperCase())) &&
     (!catchKind||catchTypes.bySource.get(r.source)?.includes(catchKind)) &&
     (directoryChoice&&directoryChoice.kind===origin?(directoryKeys?directoryKeys.has(qualityEntryIdentity(r.source,r.enteredAt)):hasSource(r,'mined')&&sourceDirectoryIds(directoryChoice).some(id=>matchesMiningDirectory(r,study.groups,id))):!origin||origin!=='filter'&&hasSource(r,origin))), [lockedBatch,batch,query,catchKind,catchTypes,origin,directoryChoice,directoryKeys,study.groups]);
-  const narrowed = useMemo(() => activeAlgorithms.length ? searched.filter(r => activeAlgorithms.includes(r.detectorId ?? '')) : searched, [searched, activeAlgorithms]);
+  const showGap = useMemo(() => allRows.some(r => r.source.actualOpenGapMinutes !== undefined), [allRows]);
+  const [gapMin, setGapMin] = useState('');
+  const [gapMax, setGapMax] = useState('');
+  const narrowed = useMemo(() => {
+    const list = activeAlgorithms.length ? searched.filter(r => activeAlgorithms.includes(r.detectorId ?? '')) : searched;
+    if (!showGap || (!gapMin && !gapMax)) return list;
+    return list.filter(r => {
+      const gap = r.source.actualOpenGapMinutes;
+      return gap != null && (!gapMin || gap >= Number(gapMin)) && (!gapMax || gap <= Number(gapMax));
+    });
+  }, [searched, activeAlgorithms, showGap, gapMin, gapMax]);
   /** 各探测算法在当前来源 / 标的筛选下的信号条数（同一信号只计一次）。 */
   const detectorSignals = useMemo(() => { const ids = new Map<string, Set<string>>(); for (const r of searched) if (r.detectorId) { if (!ids.has(r.detectorId)) ids.set(r.detectorId, new Set()); ids.get(r.detectorId)!.add(r.signalId ?? r.id); } return ids; }, [searched]);
   // 一项默认算法可能对应几个历史版本的组：按信号去重计数
@@ -702,6 +712,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
         const field=sort==='archive-reading'?'reading':'percentile';
         return values.reduce<number|null>((max,r)=>r[field]===undefined?max:Math.max(max??r[field],r[field]),null);
       }
+      if (sort === 'actual-gap') return r.source.actualOpenGapMinutes ?? null;
       if (sort === 'time') return qualitySignalTime(r.source);
       if (sort === 'mined-at') return mergeCabinSignals ? captureTimes.get(qualityTableSignalKey(r)) ?? null : qualityTableCaptureTime(r);
       if (sort === 'symbol') return r.source.symbol;
@@ -879,9 +890,9 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
   // Short numeric readings keep compact tracks; archive dialogs give spare space to longer text and result groups.
   const stretch = (width: number, weight = 1) => ({width, weight});
   const showBtcPhase = !!directoryRows?.mining || origin === 'mined' || origin === 'fish' || origin === 'library';
-  const basicSpan = 4 + Number(showBtcPhase) + (directoryReadings?3:0) + Number(showCaptureTime) + (showCabinAlgorithms ? 2 : 0) + Number(showCabinProcess);
+  const basicSpan = 4 + Number(showGap) + Number(showBtcPhase) + (directoryReadings?3:0) + Number(showCaptureTime) + (showCabinAlgorithms ? 2 : 0) + Number(showCabinProcess);
   const columns = [
-    stretch(152), stretch(146), ...(directoryReadings?[stretch(132),88,100]:[]), ...(showCaptureTime ? [stretch(146)] : []),
+    stretch(152), stretch(146), ...(showGap ? [stretch(158)] : []), ...(directoryReadings?[stretch(132),88,100]:[]), ...(showCaptureTime ? [stretch(146)] : []),
     ...(showCabinAlgorithms ? [60, stretch(118,2)] : []), 52, 88, ...(showCabinProcess ? [72] : []), ...(showBtcPhase ? [68] : []),
     ...(showDetectorColumns ? [detectorExpanded ? 145 : 102, stretch(detectorExpanded ? 174 : 146)] : []),
     ...(showClassicProcess ? [84] : []), ...shownFilters.flatMap(({filter}) => isAtrPriceFilter(filter) ? [stretch(96), stretch(138)] : isDrawdownFilter(filter) ? [stretch(138), stretch(96)] : [stretch(138)]),
@@ -1066,6 +1077,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
           <td className={`${cell} sticky left-0 z-10 border-t border-border/40 bg-background font-mono group-hover:bg-accent`} title={`${(isTuringCupSymbol(row.source.symbol) ? '离线行情' : EXCHANGE_NAMES[row.source.exchange ?? 'binance'])} · 来源：${qualitySourceLabel(row)}`}><span className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5"><span className={`w-5 shrink-0 select-none text-right text-[9px] tabular-nums ${rowSelected(row) ? 'font-medium text-primary' : 'text-muted-foreground/55'}`} data-testid="quality-row-number">{index + 1}</span><input type="checkbox" aria-label={`选择 ${row.source.symbol} ${date(qualitySignalTime(row.source))}${row.detectorId ? ` ${detectorMap.get(row.detectorId)?.label} ${detectorMap.get(row.detectorId)?.snapshot.threshold}` : detectorExpanded ? ' 信号库' : ' 合并信号'}`} title="按住 Shift 点另一行可连续选择" checked={rowSelected(row)} ref={el => { if (el) el.indeterminate = !rowSelected(row) && members.some(member => selectedIds.has(member.id)); }} disabled={!tableReady || !!lockedBatch} onMouseDown={e => { if (e.shiftKey) e.preventDefault(); }} onChange={e => toggleRow(row.id, e.target.checked, (e.nativeEvent as MouseEvent).shiftKey === true)} className="h-3 w-3 shrink-0 accent-[hsl(var(--primary))]"/>{traded&&<CheckCircle2 aria-label="信号当日已交易" className="h-3 w-3 shrink-0 text-emerald-500"/>}<button type="button" aria-label={`查看 ${row.source.symbol} 盘面`} title={`查看 ${row.source.symbol} 在 ${date(row.source.timeMs)} 的盘面`} disabled={jumpDisabled} aria-busy={jumping || undefined} onClick={() => onJump?.(row.source)} className={`${wrapCell} min-w-0 max-w-full rounded-sm text-left text-primary transition-colors hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:text-inherit disabled:no-underline`}>{turingCupTicker(row.source.symbol)}</button>{jumping && <span role="status" className="font-sans text-[9px] text-muted-foreground">正在加载…</span>}{row.source.turingReplaySample && <span className="font-sans text-[9px] text-muted-foreground" title="图灵杯行情的模拟入场点">回放样本</span>}</span>{!isTuringCupSymbol(row.source.symbol) && row.source.exchange && row.source.exchange !== 'binance' && <span className="ml-1 font-sans text-[9px] text-muted-foreground">{EXCHANGE_NAMES[row.source.exchange]}</span>}</td>
 
           <td className={`${cell} border-t border-border/40 font-mono text-muted-foreground`} title={entries.length > 1 ? `合并 ${entries.length} 个入场记录 · 展开明细查看` : `模拟买入：${date(qualityMonitorEntryAt(row, rowTimeBasis))}（${rowTimeBasis ? qualityMonitorTimeLabels[rowTimeBasis] : row.source.preEntryMonitor||row.monitorEntry?'动态筛选首次满足':row.basis === 'detected' ? '实际发现' : row.basis === 'capture' ? '捕捞时刻' : row.basis === 'missing' ? '时间缺失' : isLibrary(row) ? qualitySourceLabel(row) + '信号时间' : '原始信号'}）`}><span className="inline-flex items-center gap-1">{date(qualitySignalTime(row.source))}{hasDayCampaign&&<span title="当日该标的已有交易战役" aria-label="当日已有战役" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/50"/>}</span></td>
+          {showGap && <td className={`${cell} border-t border-border/40 font-mono`} title={row.source.actualOpenGapMinutes == null ? '首笔或无记录' : row.source.actualOpenGapMinutes+' 分钟'}>{row.source.actualOpenGapMinutes == null ? '—' : Math.floor(row.source.actualOpenGapMinutes / 60)+'小时'+row.source.actualOpenGapMinutes % 60+'分钟'}</td>}
           {directoryReadings&&(['metric','reading','percentile'] as const).map(field=><td key={field} className={`${cell} border-t border-border/40 font-mono ${field==='metric'?wrapCell:'text-right tabular-nums'}`}>{evidence.length?evidence.map((r,i)=><div key={i}>{field==='metric'?r.metric:field==='reading'?detectorReadingText(r):percentilePosition(r)}</div>):'—'}</td>)}
           {showCaptureTime && (() => { const at = qualityTableCaptureTime(row); return <td className={`${cell} border-t border-border/40 font-mono text-muted-foreground`} data-testid="quality-mined-at-cell">{at ? date(at) : '—'}</td>; })()}
           {showCabinAlgorithms&&<>
@@ -1191,7 +1203,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
       <p>暂停继续沿用本轮冻结条件；要使用新条件和时限，选「从头重新筛选」。旧的无限时暂停轮次保留，主按钮另开有限时新轮次。保存方案只保存设置；「保存并开始三阶筛选」按新设置从头运行。</p>
       <p>持仓监测按各条记录自己的入场时间、当前方案及各条件的生效范围运行。已完成且条件未变的结果可沿用；要全部重算，从监测按钮右侧的 ▾ 选「从头重新计算」。</p>
       <p>在「来源」打开各库，勾选记录并导入组合表。表内删除只移除本表记录。静态过滤、手动筛选和持仓监测完成后，可在组合表保存到对应库。</p>
-      <p>信号库与图灵杯按信号时间入场，历史鱼按首次能发现的捕捞时刻入场，实时新鱼按实际发现时点入场；动态入选记录改用首次满足时间。图灵杯使用独立离线行情。收益未扣手续费、资金费和滑点；缺数据不计为零收益，重叠探测分组的盈亏不直接相加。</p>
+      <p>信号库与图灵杯按信号时间入场，历史鱼按首次能发现的捕捞时刻入场，实时新鱼按实际发现时点入场；动态入选记录改用首次满足时间。图灵杯使用独立离线行情。连续复投归档按已保存净额展示，其余模拟收益未扣手续费、资金费和滑点；缺数据不计为零收益，重叠探测分组的盈亏不直接相加。</p>
     </></FishQualityManual></>}
     {open && <div id={contentId} className={archiveKind ? "space-y-2" : "mt-2 space-y-2"}>
       {!archiveView&&<div className={fishRail} aria-label="鱼质量工作模块" data-testid="quality-modules">
@@ -1373,6 +1385,10 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
             <option value="">全部算法类型</option>{catchTypes.labels.map(type=><option key={type}>{type}</option>)}
           </select><ChevronDown aria-hidden className="pointer-events-none absolute right-1.5 top-2 h-3 w-3 text-muted-foreground/60"/>
         </label>}
+        {showGap && <span className="flex items-center gap-1">开仓间隔（分钟）
+          <input type="number" min={0} aria-label="最短开仓间隔" placeholder="最小" className={field+' w-20'} value={gapMin} onChange={e=>{setGapMin(e.target.value);resetScroll();}}/>至
+          <input type="number" min={0} aria-label="最长开仓间隔" placeholder="最大" className={field+' w-20'} value={gapMax} onChange={e=>{setGapMax(e.target.value);resetScroll();}}/>
+        </span>}
         <input aria-label="筛选鱼质量信号" placeholder="筛选标的…" value={query} onChange={e => { setQuery(e.target.value); resetScroll(); }} className={`${field} min-w-32 flex-1 placeholder:text-muted-foreground/50`}/>
         {workspace && groups.length > 0 && <DetectorPicker choices={detectorChoices} signalsOf={signalsOf} selected={activeAlgorithms} onChange={setAlgorithms}>
           <button type="button" aria-label="按探测算法筛选" title={chosenChoices.length ? chosenChoices.map(choiceText).join('、') : '按探测算法筛选'}
@@ -1431,6 +1447,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
           <tr className="bg-muted/40">
           <th className={`${cell} sticky left-0 z-30 bg-muted font-medium`} aria-sort={ariaSort('symbol')}><span className="flex items-center gap-1.5"><span aria-hidden className="w-5 shrink-0"/><input type="checkbox" aria-label="全选当前筛选信号" title="全选当前筛选下的所有行；按住 Shift 点两行可连续选择" checked={allSelected} ref={el => { if (el) el.indeterminate = selectedRows.length > 0 && !allSelected; }} disabled={!tableReady || !!lockedBatch} onChange={e => selectVisible(e.target.checked)} className="h-3 w-3 accent-[hsl(var(--primary))]"/>{sortButton('symbol', '标的')}</span></th>
           <th className={`${cell} font-medium`} aria-sort={ariaSort('time')}>{sortButton('time', '信号时间')}</th>
+          {showGap && <th className={cell} aria-sort={ariaSort('actual-gap')} title="全账户相邻实际建仓，相同时间按成交顺序，筛选后保持原值">{sortButton('actual-gap','距上次实际开仓的时间间隔')}</th>}
           {directoryReadings&&([['archive-metric','探测算法'],['archive-reading','探测值'],['archive-percentile','百分位位置']] as const).map(([key,label])=><th key={key} className={`${cell} font-medium ${key==='archive-metric'?'':'text-right'}`} aria-sort={ariaSort(key)}>{sortButton(key,label)}</th>)}
           {showCaptureTime && <th className={`${cell} font-medium`} data-testid="quality-mined-at-column" aria-sort={ariaSort('mined-at')} title="实际捕捞到该信号的时间（北京时间）。同一入场有多次捕捞时显示最近一次。">{sortButton('mined-at', '捕捞时间')}</th>}
           {showCabinAlgorithms&&<>

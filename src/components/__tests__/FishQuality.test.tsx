@@ -1879,3 +1879,17 @@ it('鱼质量首次进入默认折叠，可手动展开和收起', async () => {
     FISH_PANEL_DEFAULTS.quality = previous;
   }
 });
+
+it('按账户原始开仓间隔筛选并排序，同刻为零，首次为空', async()=>{
+ const s=defaultDetectorState();
+ s.study.samples.forEach((r,i)=>{r.source.actualOpenGapMinutes=[null,90,0,45][i];});
+ render(<FishQuality state={s}/>);
+ const upper=await screen.findByLabelText('最长开仓间隔');
+ fireEvent.change(upper,{target:{value:'90'}});
+ fireEvent.click(screen.getByText('距上次实际开仓的时间间隔'));
+ expect(screen.getAllByTestId('quality-fish-row')).toHaveLength(3);
+ expect(screen.getByText('1小时30分钟')).toBeTruthy();
+ fireEvent.change(upper,{target:{value:'0'}});
+ expect(screen.getAllByTestId('quality-fish-row')).toHaveLength(1);
+ expect(screen.getByText('0小时0分钟')).toBeTruthy();
+});

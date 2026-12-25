@@ -25,6 +25,8 @@ import { readPersistedStateRaw, writePersistedStateRaw } from './persistedStateS
 import type { SignalJumpIssue } from './signalJumpDiagnostics';
 
 export interface TradeSignal {
+  /** 归档时按账户全量成交排序。首笔为 null，未保存此信息的旧记录为 undefined。 */
+  actualOpenGapMinutes?: number | null;
   /** A new catch after an observed miss, including a repeated original timestamp. */
   fishOccurrence?: string;
   /** Independent entry-period history preserves the workbook name and classification. */

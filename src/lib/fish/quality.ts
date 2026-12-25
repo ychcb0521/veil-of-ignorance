@@ -153,6 +153,7 @@ export interface QualitySample {
   signalId?: string; detectorId?: string;
 }
 export interface QualityResult {
+  accountReplay?: { margin: number; equity: number; fee: number; funding: number; actualR: number };
   holdingCompassState?:CompassState;
   mirrorObservation?:MirrorObservation;
   openingEventPending?:true;
