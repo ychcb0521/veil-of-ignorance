@@ -225,7 +225,7 @@ export function FishLocalMonitorFiles({owner,active,renderTemplate,children}:{ow
   </>;
 }
 
-export function PinnedReplay({owner,renderTemplate,close}:{owner:string;renderTemplate:FishTemplateRenderer;close:()=>void}){
+export function PinnedReplay({owner,renderTemplate,close,body}:{body?:string;owner:string;renderTemplate:FishTemplateRenderer;close:()=>void}){
   const [round,setRound]=useState<DiskRound>();
   const [file,setFile]=useState<File>();
   const [issue,setIssue]=useState('');
@@ -236,10 +236,10 @@ export function PinnedReplay({owner,renderTemplate,close}:{owner:string;renderTe
     const controller=new AbortController();
     request.current=controller;
     setIssue('');
-    pinnedIndex(owner,controller.signal).then(r=>{if(!controller.signal.aborted)setRound(r);})
+    pinnedIndex(owner,controller.signal,body).then(r=>{if(!controller.signal.aborted)setRound(r);})
       .catch(e=>{if(!controller.signal.aborted)setIssue(problem(e));});
     return ()=>controller.abort();
-  },[owner,attempt]);
+  },[owner,attempt,body]);
   if(!round)return issue?<button className={link} onClick={()=>retry(a=>a+1)}>{issue} · 重试</button>:null;
   async function open(){
     if(file){setFile(undefined);return;}
