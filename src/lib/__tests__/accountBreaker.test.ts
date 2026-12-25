@@ -91,6 +91,10 @@ describe('account-circuit-breaker-v1', () => {
     h.advance(60_000); income = [...income, row(DAY0 + 86_400_002, 'REALIZED_PNL', '-10')];
     await h.breaker.poll();
     expect(h.paused).toBe(false); // only 10 more since the reset
+    h.advance(60_000); income = [...income, row(DAY0 + 86_400_003, 'REALIZED_PNL', '-40')];
+    await h.breaker.poll();
+    expect(h.breaker.tripped).toBe(true);
+    expect(h.paused).toBe(true);
   });
 
   it('keeps a manual pause when released, and turning off drops the trip', async () => {

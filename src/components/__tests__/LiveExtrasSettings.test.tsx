@@ -370,21 +370,21 @@ describe('LiveExtrasSettings 5 fixes', () => {
     expect(enabledStopOptions).toEqual([NATIVE_STOP_TEMPLATE_LINES_VERSION]);
   });
 
-  it('P2 #5: shows red triggered badge when drawdown reaches/exceeds threshold and green monitoring badge when healthy', () => {
+  it('only reports an executor trip and requires confirmation to reset it', async () => {
     expect(
       isAccountBreakerTriggered({
         version: ACCOUNT_BREAKER_VERSION,
         enabled: true,
         maxDrawdownPct: 10,
-        drawdownPct: -10.52,
+        drawdownPct: -3477.1,
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isAccountBreakerTriggered({
         version: ACCOUNT_BREAKER_VERSION,
         enabled: true,
         maxDrawdownPct: 10,
-        drawdownPct: -3.2,
+        drawdownPct: 10, lossUsdt: 80, maxLossUsdt: 50,
       }),
     ).toBe(false);
 
@@ -408,7 +408,7 @@ describe('LiveExtrasSettings 5 fixes', () => {
                 version: ACCOUNT_BREAKER_VERSION,
                 enabled: true,
                 maxDrawdownPct: 10,
-                drawdownPct: -2.1,
+                drawdownPct: -3477.1, checkedAt: Date.now(), equity:379.26,lossUsdt:0,
               },
             } as never}
             done={() => {}}
@@ -417,6 +417,10 @@ describe('LiveExtrasSettings 5 fixes', () => {
       </Dialog>,
     );
     expect(screen.getByTestId('live-extras-breaker-badge').textContent).toBe('熔断监控中');
+    expect(screen.getByText(/回撤 0%/)).toBeVisible();
+    expect(screen.queryByRole('button',{name:'解除熔断'})).toBeNull();
+    const configureBreaker=vi.fn().mockResolvedValue({accountBreaker:{version:ACCOUNT_BREAKER_VERSION,enabled:true}});
+
 
     rerender(
       <Dialog open>
@@ -430,8 +434,9 @@ describe('LiveExtrasSettings 5 fixes', () => {
                 version: ACCOUNT_BREAKER_VERSION,
                 enabled: true,
                 maxDrawdownPct: 10,
-                drawdownPct: -10.52,
-              },
+                drawdownPct: 0,
+                tripped:{at:Date.now(),reason:'达到回撤上限',pausedByBreaker:true},
+              },configureBreaker,
             } as never}
             done={() => {}}
           />
@@ -441,6 +446,15 @@ describe('LiveExtrasSettings 5 fixes', () => {
     const badge = screen.getByTestId('live-extras-breaker-badge');
     expect(badge.textContent).toBe('已触发熔断 · 暂停开仓');
     expect(badge.className).toContain('bg-destructive');
+    const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try{
+      const reset=screen.getByRole('button',{name:'解除熔断'});
+      fireEvent.click(reset);
+      expect(configureBreaker).not.toHaveBeenCalled();
+      fireEvent.click(reset);
+      await waitFor(()=>expect(configureBreaker).toHaveBeenCalledOnce());
+      expect(configureBreaker.mock.calls[0][0]).toEqual({reset:true});
+    }finally{confirm.mockRestore();}
   });
 });
 

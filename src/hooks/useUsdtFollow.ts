@@ -511,8 +511,14 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     readMirror<{cooldown:import('@/lib/fish/instantCooldown').CooldownStatus}>({command:'cooldown-release',symbol,id},signal,20000,true),[readMirror]);
   const configureLossPause=useCallback((request:{revision:number;threshold:number}|{revision:number;reset:true},signal:AbortSignal)=>
     readMirror<{lossPause:import('@/lib/fish/liveLossPause').LossPauseStatus}>({command:'loss-pause-config',...request},signal,20000,true),[readMirror]);
-  const configureBreaker = useCallback((request: { config: import('@/lib/fish/executorBreaker').AccountBreakerSettings } | { reset: true }, signal: AbortSignal) =>
-    readMirror<{accountBreaker: import('@/lib/fish/executorBreaker').AccountBreakerStatus}>({ command: 'account-breaker-config', ...request }, signal, 30_000, true), [readMirror]);
+  const configureBreaker = useCallback(async (request: { config: import('@/lib/fish/executorBreaker').AccountBreakerSettings } | { reset: true }, signal: AbortSignal) =>
+  {
+    const reply=await readMirror<{accountBreaker: import('@/lib/fish/executorBreaker').AccountBreakerStatus}>({ command: 'account-breaker-config', ...request }, signal, 30_000, true);
+    const next=reply.accountBreaker;
+    if(next)setState(previous=>previous.owner===owner && (previous.data.accountBreaker?.checkedAt??0)<=(next.checkedAt??Infinity)
+      ? {...previous,data:{...previous.data,accountBreaker:next}} : previous);
+    return reply;
+  }, [owner,readMirror]);
   const controlPosition = useCallback((request: UsdtPositionControlRequest, signal: AbortSignal) =>
     readMirror<UsdtPositionControlResult>({ command: 'position-control', request }, signal, 70_000), [readMirror]);
   const readDeskQuote = useCallback((symbol: string, signal: AbortSignal) =>

@@ -12,17 +12,27 @@ export interface AccountBreakerStatus extends AccountBreakerSettings {
 }
 
 export function isAccountBreakerTriggered(status?: AccountBreakerStatus): boolean {
-  if (!status) return false;
-  if (status.tripped) return true;
-  if (!status.enabled) return false;
-  if (status.maxLossUsdt != null && status.lossUsdt != null && Number.isFinite(status.lossUsdt) && status.lossUsdt >= status.maxLossUsdt) {
-    return true;
-  }
-  if (status.maxDrawdownPct != null && status.drawdownPct != null && Number.isFinite(status.drawdownPct)) {
-    // 兼容正数回撤（如 10.52 >= 10）或负数回撤（如 -10.52 绝对值 >= 10）
-    if (Math.abs(status.drawdownPct) >= status.maxDrawdownPct && status.drawdownPct !== 0) return true;
-  }
-  return false;
+  // Only the executor knows the loss offset and latched trip. Display readings are rounded.
+  return !!status?.tripped;
+}
+
+export function breakerDrawdownText(pct?:number) {
+  if(pct==null||!Number.isFinite(pct))return '';
+  return pct<0 ? ' · 回撤 0%（权益高于风控基准）' : ' · 回撤 '+pct+'%';
+}
+
+export function confirmBreakerReset(status:AccountBreakerStatus){
+  const trip=status.tripped;
+  if(!trip)return false;
+  return window.confirm(['确认解除本次账户熔断？',trip.reason,
+    '以当前权益和当日累计亏损为新基准，保留原阈值。',
+    trip.pausedByBreaker?'将允许新信号开仓及符合条件的加仓，不补开旧信号。':'触发前已暂停，解除后仍保持暂停。',
+    '已有持仓保护及其他风控继续生效。'].join('\n'));
+}
+
+export function verifyBreakerReset(status?:AccountBreakerStatus){
+  if(!status||status.version!==ACCOUNT_BREAKER_VERSION||status.tripped||!status.enabled)
+    throw Error('执行端未确认解除熔断并继续监控，请核对账户状态');
 }
 
 /** Parse the page's threshold inputs. Blank means "not used"; at least one is needed to switch on. */

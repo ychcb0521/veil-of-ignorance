@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
 import type { FishQualityState } from '@/hooks/useFishQuality';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
-import { accountBreakerSettings, isAccountBreakerTriggered } from '@/lib/fish/executorBreaker';
+import { breakerDrawdownText,confirmBreakerReset,verifyBreakerReset,accountBreakerSettings, isAccountBreakerTriggered } from '@/lib/fish/executorBreaker';
 import { mirrorPhaseLimitedStopExecutorWarning } from '@/lib/fish/usdtLiveCompatibility';
 import {
   executorBuildNumber,
@@ -296,13 +296,14 @@ export function LiveExtrasSettings({
   };
 
   const resetBreaker = async () => {
-    if (!follow?.connected || busy) return;
+    if (!follow?.connected || busy || !follow.accountBreaker || !confirmBreakerReset(follow.accountBreaker)) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      await follow.configureBreaker({ reset: true }, timeoutSignal(30_000));
-      setNotice('已解除账户熔断。');
+      const reply=await follow.configureBreaker({ reset: true }, timeoutSignal(30_000));
+      verifyBreakerReset(reply.accountBreaker);
+      setNotice(follow.accountBreaker.tripped?.pausedByBreaker?'已解除本次熔断，风控基准已更新。':'已解除本次熔断，原手动暂停仍然有效。');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '解除熔断失败');
     } finally {
@@ -682,7 +683,7 @@ export function LiveExtrasSettings({
           {breaker?.enabled && breaker.checkedAt !== undefined && (
             <p className="text-[10.5px] text-muted-foreground">
               当前实盘：{fmtTime(breaker.checkedAt)} 当日亏损 {breaker.lossUsdt} USDT · 权益 {breaker.equity}
-              {breaker.drawdownPct !== undefined && ` · 回撤 ${breaker.drawdownPct}%`}
+              {breakerDrawdownText(breaker.drawdownPct)}
             </p>
           )}
           {breaker?.tripped && (
@@ -693,7 +694,7 @@ export function LiveExtrasSettings({
               <button
                 type="button"
                 className="h-6 rounded border bg-background px-2 text-[10.5px] text-foreground hover:bg-muted disabled:opacity-50"
-                disabled={busy}
+                disabled={busy || !follow?.connected}
                 onClick={() => void resetBreaker()}
               >
                 解除熔断

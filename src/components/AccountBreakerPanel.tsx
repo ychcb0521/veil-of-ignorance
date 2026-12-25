@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { useUsdtFollow } from '@/hooks/useUsdtFollow';
 import { formatUTC8 } from '@/lib/timeFormat';
-import { accountBreakerSettings, isAccountBreakerTriggered, type AccountBreakerStatus } from '@/lib/fish/executorBreaker';
+import { breakerDrawdownText,confirmBreakerReset,verifyBreakerReset,accountBreakerSettings, isAccountBreakerTriggered, type AccountBreakerStatus } from '@/lib/fish/executorBreaker';
 import { FishSettingsHelp } from './FishSettingsHelp';
 
 type Follow = ReturnType<typeof useUsdtFollow>;
@@ -26,6 +26,7 @@ export function AccountBreakerPanel({ follow }: { follow: Follow }) {
     setBusy(true); setIssue('');
     try {
       const reply = await follow.configureBreaker(request, AbortSignal.timeout(30_000));
+      if('reset' in request)verifyBreakerReset(reply.accountBreaker);
       setLatest(reply.accountBreaker);
       setLoss(undefined); setDrawdown(undefined);
     } catch (error) { setIssue(error instanceof Error ? error.message : '账户熔断设置失败'); }
@@ -64,11 +65,11 @@ export function AccountBreakerPanel({ follow }: { follow: Follow }) {
       </div>
     </div>
     {state.enabled && state.checkedAt !== undefined && <p className="text-[10px] text-muted-foreground">
-      {time(state.checkedAt)} 当日亏损 {state.lossUsdt} USDT · 权益 {state.equity}{state.drawdownPct !== undefined && ` · 回撤 ${state.drawdownPct}%`}</p>}
+      {time(state.checkedAt)} 当日亏损 {state.lossUsdt} USDT · 权益 {state.equity}{breakerDrawdownText(state.drawdownPct)}</p>}
     {state.tripped && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-[10px] text-destructive" role="status">
       <span>{time(state.tripped.at)} {state.tripped.reason}，已暂停新开仓和加仓{state.tripped.pausedByBreaker ? '' : '（触发前已手动暂停，解除后仍保持暂停）'}</span>
       <button type="button" className="h-6 rounded border bg-background px-2 text-[10px] text-foreground hover:bg-muted disabled:opacity-50" disabled={busy}
-        onClick={() => void send({ reset: true })}>解除熔断</button>
+        onClick={() => {if(confirmBreakerReset(state))void send({ reset: true });}}>解除熔断</button>
     </div>}
     {state.error && <p role="status" className="text-[10px] text-amber-600 dark:text-amber-400">账户读取失败：{state.error}</p>}
     {issue && <p role="alert" className="text-[10px] text-destructive">{issue}</p>}
