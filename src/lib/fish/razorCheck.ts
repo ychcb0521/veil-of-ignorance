@@ -11,7 +11,7 @@ import {signedAdx} from '../signedAdx';
 import {signedAdxAtrReturn} from '../signedAdxAtrReturn';
 import {adxRazorScores} from './adxRazorScores';
 import {hourlyAdxRaw,HOUR_MS,HOURLY_ADX_BARS} from './hourlyAdxRazor';
-import { HOURLY_ADX_GATE,LONG_UPPER_GATE,DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import { HOURLY_BELOW_GATE,HOURLY_ADX_GATE,LONG_UPPER_GATE,DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
 import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
 
@@ -101,7 +101,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     };
     for(const [i,g] of gates.entries()){
       if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-      if(g.kind===HOURLY_ADX_GATE){
+      if(g.kind===HOURLY_ADX_GATE||g.kind===HOURLY_BELOW_GATE){
         validateGate(g);
         if(hourly===undefined){
           const cut=Math.floor(hit/HOUR_MS)*HOUR_MS;
@@ -114,7 +114,9 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
           if(value===null)throw new FishError('1 小时原版 ADX 原值尚未预热','history');
           hourly=value;
         }
-        if(hourly>=g.lower && hourly<g.upperExclusive)
+        if(g.kind===HOURLY_BELOW_GATE){
+          if(hourly<g.upperExclusive)return gateLabels[g.kind]+' · '+hourly+' < '+g.upperExclusive;
+        } else if(hourly>=g.lower && hourly<g.upperExclusive)
           return gateLabels[g.kind]+' · '+g.lower+' ≤ '+hourly+' < '+g.upperExclusive;
       } else if('limit' in g && isRangeKind(g.kind)){
         validateGate(g);

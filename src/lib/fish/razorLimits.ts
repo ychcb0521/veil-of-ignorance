@@ -1,4 +1,8 @@
 export const HOURLY_ADX_GATE='adx-original-1h-14-raw-v1';
+export const HOURLY_BELOW_GATE='adx-original-1h-14-below-v1';
+export function hasHourlyBelow(book?:{plans:{gates?:RazorGate[]}[]}){
+  return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===HOURLY_BELOW_GATE));
+}
 export function hasHourlyAdx(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===HOURLY_ADX_GATE));
 }
@@ -68,6 +72,7 @@ export function hasStudy(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>isStudyKind(g.kind)));
 }
 export type RazorGate=WindowMddGate | {enabled:boolean} & (
+  {kind:typeof HOURLY_BELOW_GATE;upperExclusive:number} |
   {kind:typeof HOURLY_ADX_GATE;lower:number;upperExclusive:number} |
   {kind:AdxStudyKind|RangeKind;limit:RazorLimit} |
   {kind:'short'|'joint'|'ctba'} |
@@ -86,7 +91,7 @@ export type MinuteGate=Extract<RazorGate,{kind:StarGateKind}>|WindowMddGate;
 export function isMinuteGate(gate:RazorGate):gate is MinuteGate {
   return isStarGate(gate)||isWindowMddGate(gate);
 }
-export function isSignalGate(gate:RazorGate){return gate.kind===HOURLY_ADX_GATE||isRangeKind(gate.kind)||isStudyKind(gate.kind)||gate.kind===ADX_RAZOR||gate.kind===ADX_ATR_RAZOR||isMinuteGate(gate);}
+export function isSignalGate(gate:RazorGate){return gate.kind===HOURLY_BELOW_GATE||gate.kind===HOURLY_ADX_GATE||isRangeKind(gate.kind)||isStudyKind(gate.kind)||gate.kind===ADX_RAZOR||gate.kind===ADX_ATR_RAZOR||isMinuteGate(gate);}
 export function hasAdxAtrRazor(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_ATR_RAZOR));
 }
@@ -94,6 +99,7 @@ export function hasAdxRazor(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_RAZOR||g?.kind===ADX_ATR_RAZOR));
 }
 export const gateLabels={
+  [HOURLY_BELOW_GATE]:'1 小时原版 ADX 原值',
   [HOURLY_ADX_GATE]:'1 小时原版 ADX 原值',
   [LONG_UPPER_GATE]:'150 分钟上 1/3 区间 · 5 分钟连续下跌',
   'upper-third-streak-5m-v1':'上 1/3 区间 · 5 分钟连续下跌',
@@ -116,7 +122,7 @@ export const gateLabels={
   'day-rise-1m-v1':'24 小时涨幅','day-vol-1m-v1':'24 小时实现波动率',
 };
 // 由原有最大回撤行选择周期，下拉菜单中不重复列出。
-export const gateNames=Object.keys(gateLabels).filter(k=>k!=='window-mdd-1m-v1') as (keyof typeof gateLabels)[];
+export const gateNames=Object.keys(gateLabels).filter(k=>k!=='window-mdd-1m-v1'&&k!==HOURLY_ADX_GATE) as (keyof typeof gateLabels)[];
 export const bandMode=(mode:string):mode is BandMode=>mode==='inside'||mode==='outside';
 
 export function checkLimit(limit:RazorLimit, intervalOnly=false) {
@@ -137,8 +143,11 @@ export function rejects(limit:RazorLimit,value:number) {
   }
 }
 export function validateGate(gate:RazorGate) {
-  if(typeof gate?.enabled!=='boolean'||(!isWindowMddGate(gate)&&!gateNames.includes(gate.kind))) throw Error('无法识别剃刀条件');
-  if(gate.kind===HOURLY_ADX_GATE){
+  if(typeof gate?.enabled!=='boolean'||(gate.kind!==HOURLY_ADX_GATE&&!isWindowMddGate(gate)&&!gateNames.includes(gate.kind))) throw Error('无法识别剃刀条件');
+  if(gate.kind===HOURLY_BELOW_GATE){
+    if('limit' in gate || 'lower' in gate || 'window' in gate || !Number.isFinite(gate.upperExclusive))
+      throw Error('1 小时原版 ADX 原值须填写有效阈值');
+  } else if(gate.kind===HOURLY_ADX_GATE){
     if('limit' in gate || 'window' in gate || !Number.isFinite(gate.lower) ||
        !Number.isFinite(gate.upperExclusive) || gate.lower>=gate.upperExclusive)
       throw Error('1 小时原版 ADX 原值须填写完整区间，下限必须小于上限');
