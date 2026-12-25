@@ -366,6 +366,7 @@ it('does not crash the route when monitoring starts and live results arrive in a
 it('allows a veto-only sell plan to run and be fixed for detector comparison without an ordinary threshold',async()=>{
  const {makeQualityHoldingVeto}=await import('@/lib/fish/qualityFilters');
  const s=state(),plan=s.study.sellPlans![0];plan.holdingVetoes=[makeQualityHoldingVeto('static-drawdown','>=',5)];
+ seedColumnResults(s);
  render(<FishQuality state={s}/>);
  expect(screen.queryByRole('button',{name:'设置状态 S 原始值卖出算法'})).toBeNull();
  // 【用户要求】2026-11-01 卖出列表头只留三栏名称（进程已删），与「静态最大回撤」同一行
@@ -443,7 +444,7 @@ it('keeps source filters working without source badges in detector comparison ro
   expect(screen.getAllByTestId('quality-fish-row')[0]).toHaveTextContent('CCCUSDT');
 });
 it('matches the cabin row layout, with two sells, one detector column, and three detector rows for one signal', () => {
-  const s = state(); render(<FishQuality state={s}/>);
+  const s = state(); seedColumnResults(s); render(<FishQuality state={s}/>);
   fireEvent.click(screen.getByRole('button',{name:'展开探测算法明细'}));
   expect(screen.getByTestId('fish-quality').parentElement).not.toHaveAttribute('data-testid', 'fish-cabin');
   expect(screen.getAllByTestId('quality-fish-row')).toHaveLength(3); expect(screen.getAllByTestId('quality-sell-column')).toHaveLength(2); expect(screen.getAllByTestId('quality-detector-column')).toHaveLength(1);
@@ -1117,9 +1118,18 @@ it('offers 1-minute and 5-minute fall vetoes with user percentage thresholds and
 });
 
 
+function seedColumnResults(s:FishQualityState){
+  const row=qualityDisplayRows(s.study)[0];
+  for(const p of s.study.sellPlans!){
+    const key=qualityResultKey(row,p,s.study.observeHours);
+    if(!s.study.results.some(r=>r.key===key))s.study.results.push({key,sampleId:row.id,groupId:p.id,status:'closed',entryTime:T,entryPrice:100,endTime:T+60000,endPrice:95,pnl:-5,returnPct:-5,evaluatedAt:T+60000});
+  }
+}
+
 it('separates matching sellers and collapses only the selected plan’s columns',()=>{
   const s=state(), original=s.study.sellPlans![0];
   s.study.sellPlans=[original,{...original,id:'copy',label:'独立副本'}];
+  seedColumnResults(s);
   render(<FishQuality state={s}/>);
   const group=screen.getByTestId('quality-monitor-group') as HTMLTableCellElement;
   const table=screen.getByTestId('quality-fish-table').querySelector('table')!;
@@ -1141,7 +1151,7 @@ it('separates matching sellers and collapses only the selected plan’s columns'
 });
 
 it('keeps the actual drawdown and removes the threshold column from the combination table and export', async () => {
-  const s = state(); render(<FishQuality state={s}/>);
+  const s = state(); seedColumnResults(s); render(<FishQuality state={s}/>);
   expect(screen.getByTestId('quality-monitor-group')).toHaveAttribute('colspan', '16');
   expect(screen.queryByRole('columnheader', { name: '限制静态最大回撤' })).not.toBeInTheDocument();
   expect(screen.queryByTestId('quality-limited-drawdown')).not.toBeInTheDocument();
@@ -1257,6 +1267,7 @@ it('saving an unrelated holding stop does not enable an absent mirror or rewrite
 it('shows executed mirror reductions after each peak column and sorts actual mirror price gains independently of final returns while absent fills stay last',()=>{
  const s=state();s.study=importQualityLibrary(s.study,['FILLED','ZERO','OFF'].map(symbol=>({id:symbol,symbol,timeMs:T,timeLabel:'',fallbackZone:''})));
  const [plan]=s.study.sellPlans!;plan.mirrorTakeProfit={enabled:true,gainPct:5,sellPct:50};
+ seedColumnResults(s);
  for(const row of qualityComparisonRows(s.study).filter(r=>r.origin==='library')) {
   const filled=row.source.symbol!=='OFF',gain=row.source.symbol==='ZERO'?0:7.5;
   s.study.results.push({key:qualityResultKey(row,plan,0),sampleId:row.id,groupId:plan.id,evaluatedAt:T,status:'closed',entryPrice:100,returnPct:gain,peakPct:15,...(filled?{mirrorFill:{at:T,price:row.source.symbol==='ZERO'?108:105,fraction:.5,gainPct:5,atOpen:false}}:{})});
@@ -1301,7 +1312,7 @@ it('places mirror elapsed time immediately after mirror reduction, sorts it nume
  const values=screen.getAllByTestId('quality-fish-row').map(row=>within(row).getAllByTestId('quality-mirror-time')[0].textContent);
  expect(values.slice(0,3)).toEqual(['0 秒','10 分钟','2.0 小时']);expect(values.slice(3).every(value=>value==='—')).toBe(true);
  fireEvent.click(screen.getByRole('button',{name:`展开${plan.label}卖后反事实`}));
- expect(screen.getByTestId('quality-monitor-group')).toHaveAttribute('colspan',String(s.study.sellPlans!.length*8+9));
+ expect(screen.getByTestId('quality-monitor-group')).toHaveAttribute('colspan',String(8+9));
  expect(table.querySelectorAll('colgroup col')).toHaveLength(table.tHead!.rows[2].cells.length);
  expect(JSON.stringify(s.study)).toBe(before);
 });
@@ -1440,7 +1451,7 @@ it('copies pending combination, per-round additions, mirror and both exit stages
 
 // 2026-11-02 相对涨幅后加「盈亏比」（交易战役同口径）
 it('shows the sell column as named, aligned parts: additions, geometric position, relative gain and payoff ratio (progress removed)',()=>{
- const s=state();render(<FishQuality state={s}/>);
+ const s=state();seedColumnResults(s);render(<FishQuality state={s}/>);
  const parts=screen.getAllByTestId('quality-sell-parts')[0];expect([...parts.children].map(c=>c.textContent)).toEqual(['加仓次数','几何仓位','相对涨幅','盈亏比']);
  const cells=screen.getAllByTestId('quality-sell-relative-gain');expect(cells.length).toBeGreaterThan(0);
  for(const c of cells){const button=c.parentElement!;expect([...button.children].map(x=>x.getAttribute('data-testid'))).toEqual(['quality-sell-additions','quality-sell-geometric','quality-sell-relative-gain','quality-sell-payoff']);}
@@ -1460,7 +1471,7 @@ it('groups detector, filter and entry columns under 买前过滤, renames 持仓
   s.clearFilterResults = vi.fn(); s.clearMonitorResults = vi.fn();
   render(<FishQuality state={s}/>);
   openBuyFilters();
-  const categories = screen.getByTestId('quality-algorithm-categories'), plans = s.study.sellPlans!.length;
+  const categories = screen.getByTestId('quality-algorithm-categories'), plans = 1; // only one plan has results
   expect(categories).toHaveTextContent('静态过滤'); expect(categories).toHaveTextContent('持仓监测');
   expect(categories).not.toHaveTextContent('过滤算法'); expect(categories).not.toHaveTextContent('卖出算法');
   expect(screen.getByTestId('quality-filter-group')).toHaveAttribute('colspan', '4'); expect(screen.queryByTestId('quality-entry-header')).toBeNull();
@@ -1892,4 +1903,20 @@ it('按账户原始开仓间隔筛选并排序，同刻为零，首次为空', a
  fireEvent.change(upper,{target:{value:'0'}});
  expect(screen.getAllByTestId('quality-fish-row')).toHaveLength(1);
  expect(screen.getByText('0小时0分钟')).toBeTruthy();
+});
+it('hides empty holding columns and appends newly populated plans across remounts',()=>{
+ const s=state(), a=s.study.sellPlans![0], b={...a,id:'column-b',label:'先运行'};
+ s.study.sellPlans=[a,b];
+ const row=qualityDisplayRows(s.study)[0];
+ const result=(p:typeof a)=>({key:qualityResultKey(row,p,s.study.observeHours),sampleId:row.id,groupId:p.id,status:'closed' as const,entryTime:T,entryPrice:100,endTime:T+60000,endPrice:95,pnl:-5,returnPct:-5,evaluatedAt:T+60000});
+ const show=()=> <FishQuality state={{...s,account:'column-order-test'}}/>;
+ const names=()=>screen.queryAllByRole('columnheader',{name:/^卖出方案 /}).map(h=>h.getAttribute('aria-label'));
+ const v=render(show());
+ expect(names()).toEqual([]);
+ s.study={...s.study,results:[result(b)]};v.rerender(show());
+ expect(names()).toEqual(['卖出方案 先运行']);
+ s.study={...s.study,results:[result(a),result(b)]};v.rerender(show());
+ const order=['卖出方案 先运行','卖出方案 '+a.label];
+ expect(names()).toEqual(order);
+ v.unmount();render(show());expect(names()).toEqual(order);
 });

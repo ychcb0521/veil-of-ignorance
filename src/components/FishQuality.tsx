@@ -49,6 +49,7 @@ import { defaultQualityAddition, qualityAdditionFills } from '@/lib/fish/quality
 import { useFeatureDefinitions } from '@/hooks/useFeatureDefinitions';
 import { qualitySalePriceChangePct, qualityPeakPct, qualityHalfMirror, qualityMirrorTimeHours, qualityMirrorTimeText, qualityAdditionSummary, qualityRelativeGain, qualityRelativeGainText, qualityPayoffRatio, qualityPayoffRatioText, qualityGeometricPosition, qualityGeometricPositionText } from '@/lib/fish/qualityPresentation';
 import { qualityVariables } from '@/lib/fish/qualityVariables';
+import {useMonitorColumns} from './useMonitorColumns';
 import { Fragment,useCallback,createContext,useContext,useId, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { clearParallelTableResults, loadImportedRegretTableResults, loadParallelTableResults, type ParallelTableResult } from '@/lib/fish/parallelUniverseStore';
 import { Link, useInRouterContext } from 'react-router-dom';
@@ -802,7 +803,17 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
       filter.metric === metric.metric && filter.snapshot.definitionKey === metric.snapshot.definitionKey ||
       (!archiveView && !templateTable && !!filter.staticDblDistance));
   }) : [];
-  const shownPlans = !hideMonitor && (!archiveKind || archiveKind==='monitor') ? plans : [];
+  const populatedPlans=useMemo(()=>{
+    if(!runScopeRows.length || (!templateTable && !results.length && !importedMonitor.plans.length))return [];
+    // Group IDs alone cannot distinguish stale runs with changed parameters.
+    const groups=new Set(results.map(r=>r.groupId));
+    return displayPlans.filter(plan=>
+      (templateTable||importedMonitor.entries.size||groups.has(plan.id)) &&
+      runScopeRows.some(row=>!!resultFor(row,plan)));
+  },[displayPlans,runScopeRows,templateTable,importedMonitor,resultMap,results,study.observeHours,monitorTimeBasisByRow,study.monitorTimeBasis]); // eslint-disable-line react-hooks/exhaustive-deps
+  const orderedPlans=useMonitorColumns(JSON.stringify(['veil:monitor-columns:v1',state.account??mining?.account,archiveKind??'working']),populatedPlans);
+  const shownPlans = !hideMonitor && (!archiveKind || archiveKind==='monitor') ? orderedPlans : [];
+  const hiddenCollapsed=localFolding?[]:plans.filter(p=>foldedPlans.has(p.id)&&!populatedPlans.includes(p));
   const showDetectorColumns = !workspace && !hideFilter && !archiveKind && !directoryReadings;
   const showCabinAlgorithms = archiveKind==='filter';
   const showCabinProcess = showCabinAlgorithms || !!archiveKind && batch.some(row=>!!row.source.fish||!!row.source.fishArchive);
@@ -812,7 +823,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
   const detectorChoices = useMemo(() => qualityDetectorChoices(groups), [groups]), chosenChoices = detectorChoices.filter(c => c.ids.some(id => activeAlgorithms.includes(id)));
   const requestPostExit=state.postExit?.request;
   const postExitPlanIds = !archiveView && open && ready && !hideMonitor && sortedRows.length && requestPostExit
-    ? postExitExpanded.filter(id => !foldedPlans.has(id) && plans.some(p => p.id === id)) : [];
+    ? postExitExpanded.filter(id => !foldedPlans.has(id) && shownPlans.some(p => p.id === id)) : [];
   const postExitScopeKey=JSON.stringify([postExitPlanIds,sortedRows.map(r=>r.signalId??r.id)]);
   const requestObservations=(retry=false)=>{if(postExitPlanIds.length)requestPostExit?.(postExitPlanIds,sortedRows.map(r=>r.signalId??r.id),retry);};
   useEffect(()=>{if(archiveView||!open||!ready||!postExitPlanIds.length)return;requestObservations();const timer=setInterval(()=>requestObservations(),60000);return()=>clearInterval(timer);},[open,ready,postExitScopeKey,study.results,requestPostExit]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -905,7 +916,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
   const tableMinWidth = columns.reduce((sum, column) => sum + (typeof column === 'number' ? column : column.width), 0);
   const stretchWeight = columns.reduce((sum, column) => sum + (typeof column === 'number' ? 0 : column.weight), 0);
   const [archiveTableWidth,setArchiveTableWidth]=useState(0);
-  const rowLayoutKey=JSON.stringify([entryExpanded,labelExpanded,postExitExpanded,foldedIds,detectorExpanded,plans.map(p=>p.id),archiveView ? [archiveTableWidth,tableMinWidth] : null]),priorRowLayout=useRef(rowLayoutKey),pendingTableScroll=useRef<{top:number;left:number}>();
+  const rowLayoutKey=JSON.stringify([entryExpanded,labelExpanded,postExitExpanded,foldedIds,detectorExpanded,shownPlans.map(p=>p.id),archiveView ? [archiveTableWidth,tableMinWidth] : null]),priorRowLayout=useRef(rowLayoutKey),pendingTableScroll=useRef<{top:number;left:number}>();
   const tableRef = useRef<HTMLDivElement>(null), [rowPx, setRowPx] = useState(ui?.rowPx ?? ROW_PX), [viewPx, setViewPx] = useState(0);
   const toggleTableHeight = () => {
     if (tableMaximized) {
@@ -1301,6 +1312,8 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
                 <ChevronDown aria-hidden className="h-3 w-3"/>
               </button>}/>
           </div>
+          {hiddenCollapsed.map(p=><button key={p.id} type="button" className="rounded border px-2 py-1 text-xs text-muted-foreground" disabled={running||!!state.archiving}
+            onClick={()=>togglePlan(p.id)}>展开监测 · {planHeadings.get(p.id)}</button>)}
           <Dialog open={monitorOpen} onOpenChange={setMonitorOpen}><DialogTrigger asChild><button type="button" className={`${qualitySettingsAction} ${vetoCount > 0 ? 'text-foreground' : ''}`} aria-label="持仓监测条件" title={vetoCount ? plans.map(p => `${planName(p)}：${activeHoldingVetoes(p.holdingVetoes).length} 条原始否决${p.vetoStages?.length?` · ${p.vetoStages.length} 个一票次数阶段`:''}${p.sellStages?.length?` · ${p.sellStages.length} 个卖出次数阶段`:''}${p.mirrorTakeProfit?.enabled && p.mirrorTakeProfit.event ? " · 事件镜像动态减仓" : p.mirrorTakeProfit?.enabled ? ` · 镜像平衡减仓 ${p.mirrorTakeProfit.gainPct}% / ${p.mirrorTakeProfit.sellPct}%` : ''}`).join('\n') : '选择和编辑卖出算法、条件加仓、镜像平衡减仓与持仓否决'}><Settings2 className="h-3 w-3"/>条件设置</button></DialogTrigger><FishConditionDialogContent>
 
               <FishConditionSettings dialog imageExport title="持仓监测条件" description="按方案设置首仓、卖出、加仓、镜像和持仓否决"><HoldingSettingsEditions state={state} confirmSaved={state.account ? () => confirmSavedMonitorPlans(state.account!) : undefined} activeId={monitorPlanId} onSelect={setMonitorPlanId} done={() => setMonitorOpen(false)} selectedCount={selectedCount} outsideHint={!selectedCount ? outsideHint : null}/></FishConditionSettings>
