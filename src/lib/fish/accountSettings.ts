@@ -1,4 +1,4 @@
-import {hasLongUpperGate,hasUpperFallingGate,hasDecayGate,hasFallingGate,hasRangeGate,hasStudy} from './razorLimits';
+import {hasHourlyAdx,hasLongUpperGate,hasUpperFallingGate,hasDecayGate,hasFallingGate,hasRangeGate,hasStudy} from './razorLimits';
 import { DURATION_VERSION, POINT_CROSSING_VERSION } from './crossing';
 import { requiredCount, triggerFields } from './triggerCount';
 import { hasAdxAtrRazor, hasAdxRazor, isStarGateKind, isWindowMddGate } from './razorLimits';
@@ -22,6 +22,7 @@ export const FISH_ACCOUNT_SETTINGS_KEY = 'fish-account-settings.v1';
 export const FISH_ACCOUNT_X3_KEY = 'fish-account-settings.v3';
 export const FISH_ACCOUNT_FULL_KEY = 'fish-account-settings.v4';
 export const FISH_ACCOUNT_FALLING_KEY='fish-account-settings.v25';
+export const FISH_ACCOUNT_HOURLY_ADX_KEY='fish-account-settings.v29';
 export const FISH_ACCOUNT_LONG_UPPER_KEY='fish-account-settings.v28';
 export const FISH_ACCOUNT_UPPER_FALLING_KEY='fish-account-settings.v27';
 export const FISH_ACCOUNT_DECAY_KEY='fish-account-settings.v26';
@@ -47,7 +48,7 @@ export const FISH_ACCOUNT_B8_KEY = 'fish-account-settings.v6';
 export const FISH_ACCOUNT_LEVEL_KEY = 'fish-account-settings.v5';
 // Highest priority first. Use the same generations for reads, subscriptions and cloud sync.
 export const protectedCaptureProfileKeys: readonly string[] = [
-  FISH_ACCOUNT_LONG_UPPER_KEY, FISH_ACCOUNT_UPPER_FALLING_KEY, FISH_ACCOUNT_DECAY_KEY, FISH_ACCOUNT_FALLING_KEY, FISH_ACCOUNT_RANGE_KEY, FISH_ACCOUNT_STUDY_KEY, FISH_ACCOUNT_PRICE_KEY, FISH_ACCOUNT_INTRABAR_KEY, FISH_ACCOUNT_DURATION_KEY, FISH_ACCOUNT_POINT_KEY, FISH_ACCOUNT_ADX_ATR_KEY, FISH_ACCOUNT_ADX_KEY, FISH_ACCOUNT_AGE_KEY, FISH_ACCOUNT_ORIGIN_KEY, FISH_ACCOUNT_CROSSING_KEY, FISH_ACCOUNT_WINDOW_MDD_KEY, FISH_ACCOUNT_STAR_KEY, FISH_ACCOUNT_COUNT_KEY, FISH_ACCOUNT_EVIDENCE_KEY,
+  FISH_ACCOUNT_HOURLY_ADX_KEY, FISH_ACCOUNT_LONG_UPPER_KEY, FISH_ACCOUNT_UPPER_FALLING_KEY, FISH_ACCOUNT_DECAY_KEY, FISH_ACCOUNT_FALLING_KEY, FISH_ACCOUNT_RANGE_KEY, FISH_ACCOUNT_STUDY_KEY, FISH_ACCOUNT_PRICE_KEY, FISH_ACCOUNT_INTRABAR_KEY, FISH_ACCOUNT_DURATION_KEY, FISH_ACCOUNT_POINT_KEY, FISH_ACCOUNT_ADX_ATR_KEY, FISH_ACCOUNT_ADX_KEY, FISH_ACCOUNT_AGE_KEY, FISH_ACCOUNT_ORIGIN_KEY, FISH_ACCOUNT_CROSSING_KEY, FISH_ACCOUNT_WINDOW_MDD_KEY, FISH_ACCOUNT_STAR_KEY, FISH_ACCOUNT_COUNT_KEY, FISH_ACCOUNT_EVIDENCE_KEY,
 ];
 export const versionedCaptureProfileKeys: readonly string[] = [
   ...protectedCaptureProfileKeys, FISH_ACCOUNT_CONTINUITY_KEY, FISH_ACCOUNT_BAND_KEY, FISH_ACCOUNT_RAZOR_KEY,
@@ -103,7 +104,7 @@ export function hasWindowMdd(settings: Pick<FishAccountSettings, 'razors'>): boo
 }
 
 const strictRoleKey = (key: string) => key.endsWith(FISH_ACCOUNT_EVIDENCE_KEY) ||
-  key.endsWith(FISH_ACCOUNT_STAR_KEY) || key.endsWith(FISH_ACCOUNT_WINDOW_MDD_KEY) || key.endsWith(FISH_ACCOUNT_CROSSING_KEY) || key.endsWith(FISH_ACCOUNT_ORIGIN_KEY) || key.endsWith(FISH_ACCOUNT_AGE_KEY) || key.endsWith(FISH_ACCOUNT_ADX_KEY) || key.endsWith(FISH_ACCOUNT_ADX_ATR_KEY) || key.endsWith(FISH_ACCOUNT_POINT_KEY) || key.endsWith(FISH_ACCOUNT_DURATION_KEY) || key.endsWith(FISH_ACCOUNT_INTRABAR_KEY) || key.endsWith(FISH_ACCOUNT_PRICE_KEY) || key.endsWith(FISH_ACCOUNT_STUDY_KEY) || key.endsWith(FISH_ACCOUNT_RANGE_KEY) || key.endsWith(FISH_ACCOUNT_FALLING_KEY) || key.endsWith(FISH_ACCOUNT_DECAY_KEY) || key.endsWith(FISH_ACCOUNT_UPPER_FALLING_KEY) || key.endsWith(FISH_ACCOUNT_LONG_UPPER_KEY);
+  key.endsWith(FISH_ACCOUNT_STAR_KEY) || key.endsWith(FISH_ACCOUNT_WINDOW_MDD_KEY) || key.endsWith(FISH_ACCOUNT_CROSSING_KEY) || key.endsWith(FISH_ACCOUNT_ORIGIN_KEY) || key.endsWith(FISH_ACCOUNT_AGE_KEY) || key.endsWith(FISH_ACCOUNT_ADX_KEY) || key.endsWith(FISH_ACCOUNT_ADX_ATR_KEY) || key.endsWith(FISH_ACCOUNT_POINT_KEY) || key.endsWith(FISH_ACCOUNT_DURATION_KEY) || key.endsWith(FISH_ACCOUNT_INTRABAR_KEY) || key.endsWith(FISH_ACCOUNT_PRICE_KEY) || key.endsWith(FISH_ACCOUNT_STUDY_KEY) || key.endsWith(FISH_ACCOUNT_RANGE_KEY) || key.endsWith(FISH_ACCOUNT_FALLING_KEY) || key.endsWith(FISH_ACCOUNT_DECAY_KEY) || key.endsWith(FISH_ACCOUNT_UPPER_FALLING_KEY) || key.endsWith(FISH_ACCOUNT_LONG_UPPER_KEY) || key.endsWith(FISH_ACCOUNT_HOURLY_ADX_KEY);
 
 /** 证据按角色绑定。损坏的关联不能降级成无证据的旧版捕捞。 */
 export function validateCaptureEvidence(profile: Pick<FishAccountSettings, 'cards'|'roles'|'roleJoin'>, evidenceProfile = false) {
@@ -146,6 +147,7 @@ export function captureProfileKey(prefix: string, profile: FishAccountSettings, 
   const star = current === FISH_ACCOUNT_STAR_KEY || hasStarCapture(profile);
   validateCaptureEvidence(profile, origin || crossing || windowMdd || star || strictRoleKey(current));
   const hasCounts = captureCounts(profile).length > 0;
+  if(current===FISH_ACCOUNT_HOURLY_ADX_KEY || hasHourlyAdx(profile.razors))return FISH_ACCOUNT_HOURLY_ADX_KEY;
   if(current===FISH_ACCOUNT_LONG_UPPER_KEY || hasLongUpperGate(profile.razors))return FISH_ACCOUNT_LONG_UPPER_KEY;
   if(current===FISH_ACCOUNT_UPPER_FALLING_KEY || hasUpperFallingGate(profile.razors))return FISH_ACCOUNT_UPPER_FALLING_KEY;
   if(current===FISH_ACCOUNT_DECAY_KEY || hasDecayGate(profile.razors))return FISH_ACCOUNT_DECAY_KEY;

@@ -1,3 +1,7 @@
+export const HOURLY_ADX_GATE='adx-original-1h-14-raw-v1';
+export function hasHourlyAdx(book?:{plans:{gates?:RazorGate[]}[]}){
+  return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===HOURLY_ADX_GATE));
+}
 export const ADX_ATR_RAZOR='adx-signed-return-atr-5m-v1';
 export const ADX_RAZOR='adx-signed-return-5m-v1';
 export type BandMode='inside'|'outside';
@@ -64,6 +68,7 @@ export function hasStudy(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>isStudyKind(g.kind)));
 }
 export type RazorGate=WindowMddGate | {enabled:boolean} & (
+  {kind:typeof HOURLY_ADX_GATE;lower:number;upperExclusive:number} |
   {kind:AdxStudyKind|RangeKind;limit:RazorLimit} |
   {kind:'short'|'joint'|'ctba'} |
   {kind:'blacklist'; bases:string[]} |
@@ -81,7 +86,7 @@ export type MinuteGate=Extract<RazorGate,{kind:StarGateKind}>|WindowMddGate;
 export function isMinuteGate(gate:RazorGate):gate is MinuteGate {
   return isStarGate(gate)||isWindowMddGate(gate);
 }
-export function isSignalGate(gate:RazorGate){return isRangeKind(gate.kind)||isStudyKind(gate.kind)||gate.kind===ADX_RAZOR||gate.kind===ADX_ATR_RAZOR||isMinuteGate(gate);}
+export function isSignalGate(gate:RazorGate){return gate.kind===HOURLY_ADX_GATE||isRangeKind(gate.kind)||isStudyKind(gate.kind)||gate.kind===ADX_RAZOR||gate.kind===ADX_ATR_RAZOR||isMinuteGate(gate);}
 export function hasAdxAtrRazor(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_ATR_RAZOR));
 }
@@ -89,6 +94,7 @@ export function hasAdxRazor(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_RAZOR||g?.kind===ADX_ATR_RAZOR));
 }
 export const gateLabels={
+  [HOURLY_ADX_GATE]:'1 小时原版 ADX 原值',
   [LONG_UPPER_GATE]:'150 分钟上 1/3 区间 · 5 分钟连续下跌',
   'upper-third-streak-5m-v1':'上 1/3 区间 · 5 分钟连续下跌',
   'falling-streak-5m-v1':'5 分钟连续下跌',
@@ -132,7 +138,11 @@ export function rejects(limit:RazorLimit,value:number) {
 }
 export function validateGate(gate:RazorGate) {
   if(typeof gate?.enabled!=='boolean'||(!isWindowMddGate(gate)&&!gateNames.includes(gate.kind))) throw Error('无法识别剃刀条件');
-  if('limit' in gate && isFallingKind(gate.kind)){
+  if(gate.kind===HOURLY_ADX_GATE){
+    if('limit' in gate || 'window' in gate || !Number.isFinite(gate.lower) ||
+       !Number.isFinite(gate.upperExclusive) || gate.lower>=gate.upperExclusive)
+      throw Error('1 小时原版 ADX 原值须填写完整区间，下限必须小于上限');
+  } else if('limit' in gate && isFallingKind(gate.kind)){
     if(gate.limit?.mode!=='>='||'upper' in gate.limit||'window' in gate||
        !Number.isInteger(gate.limit.lower)||gate.limit.lower<2||gate.limit.lower>5)
       throw Error('请设置连续下跌次数（2 至 5 次）');

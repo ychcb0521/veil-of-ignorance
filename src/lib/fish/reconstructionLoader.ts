@@ -116,7 +116,7 @@ export function createFishReconstructionLoader(
     const exchange = row.exchange ?? 'binance';
     const adapter = adapters.get(exchange);
     if (!adapter) throw new FishError(`不支持的交易所 ${exchange}`, 'history');
-    const query = { interval: intervalOf(plan.def), count, beforeCutoff: true, ...(plan.background ? {allowPartial:true} : {}),...((plan.requiresMarketEvidence||plan.compiled.usesDbl5||plan.compiled.usesSbs5m||plan.compiled.usesPrs6h||plan.compiled.usesAti6h)?{marketEvidence:true}:{}) };
+    const query = { interval: intervalOf(plan.def), count, beforeCutoff: true, ...(plan.background || plan.hourlyAdxWarmup ? {allowPartial:true} : {}),...((plan.requiresMarketEvidence||plan.compiled.usesDbl5||plan.compiled.usesSbs5m||plan.compiled.usesPrs6h||plan.compiled.usesAti6h)?{marketEvidence:true}:{}) };
     const retention = fishRetentionReason(exchange, cut, now, count, plan.step, plan.usesTaker, query.interval);
     if (retention) throw new FishError(`${EXCHANGE_NAMES[exchange]}：${retention}`, 'skipped');
     let market: FishMarket | undefined;
@@ -134,6 +134,11 @@ export function createFishReconstructionLoader(
     // Defend the evaluation boundary even against an injected/misbehaving adapter or a warm cache.
     const bounded = (bars: readonly ResearchBar[]) => bars.filter(b => b.openTime >= from && b.openTime + plan.step <= cut);
     const raw = bounded(await adapter.candles(market, cut, signal, query));
+    if (plan.hourlyAdxWarmup) {
+      // 627 is the warm-up cap, not a minimum listing age. The gate checks the actual reading.
+      validateFishBars(raw,cut,raw.length,plan.step);
+      return raw;
+    }
     if (plan.background) {
       // Newly listed assets may have fewer candles. Internal/terminal holes still fail.
       validateFishBars(raw, cut, raw.length, plan.step);

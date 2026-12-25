@@ -138,6 +138,7 @@ export interface StrengthEvidence extends StrengthRank {key:string;value:number}
 export interface FishProgram {
   phase?:true;
   strength?:{market?:MarketAdxSettings;avgHours?:number;source:FishProgram;hours:number;mode:StrengthMode;lag:number;ranked:boolean;tail:Program;key:string};
+  hourlyAdxWarmup?: true;
   /** Native 5m state reader. The compiled price transport cannot be used as an indicator. */
   background?: {config: import('./backgroundRegistry').BackgroundConfig; metric: string};
   /** Request verified quote precision and native market amounts for a direct price reader. */

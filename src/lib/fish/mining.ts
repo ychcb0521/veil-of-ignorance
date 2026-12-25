@@ -22,8 +22,8 @@ import { CAPTURE_CONTINUITY_192H_VERSION, CAPTURE_CONTINUITY_VERSION, LEGACY_CON
 import { signalTimeKey } from '@/lib/signalLibrary';
 import type { FishProgress } from '@/lib/fishScanner';
 import { fishCatchKey } from './records';
-import {hasAdxAtrRazor,hasAdxRazor} from './razorLimits';
-import { MINING_DURATION_ROUND_KEY, MINING_POINT_ROUND_KEY, MINING_ADX_ATR_ROUND_KEY, MINING_ADX_ROUND_KEY, MINING_AGE_ROUND_KEY, MINING_ORIGIN_ROUND_KEY, MINING_CROSSING_ROUND_KEY, MINING_COUNT_ROUND_KEY, usesMiningCounts, MINING_STATE_KEYS, MINING_GAP_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LEASE_LOGICAL_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, normalizeMiningState, newMiningState, nextMiningAnchor, type FishMiningRule, type FishMiningState } from './miningState';
+import {hasHourlyAdx,hasAdxAtrRazor,hasAdxRazor} from './razorLimits';
+import { MINING_HOURLY_ADX_ROUND_KEY, MINING_DURATION_ROUND_KEY, MINING_POINT_ROUND_KEY, MINING_ADX_ATR_ROUND_KEY, MINING_ADX_ROUND_KEY, MINING_AGE_ROUND_KEY, MINING_ORIGIN_ROUND_KEY, MINING_CROSSING_ROUND_KEY, MINING_COUNT_ROUND_KEY, usesMiningCounts, MINING_STATE_KEYS, MINING_GAP_ROUND_KEY, MINING_CONFIGURED_ROUND_KEY, MINING_TIMED_ROUND_KEY, MINING_LINKED_ROUND_KEY, MINING_BAND_ROUND_KEY, MINING_RAZOR_ROUND_KEY, MINING_EXCLUSION_ROUND_KEY, MINING_LEASE_LOGICAL_KEY, MINING_LOGICAL_KEY, MINING_ROUND_LOGICAL_KEY, MINING_RANGE_LOGICAL_KEY, normalizeMiningState, newMiningState, nextMiningAnchor, type FishMiningRule, type FishMiningState } from './miningState';
 export * from './miningState';
 
 export const miningKey = (logicalKey = MINING_LOGICAL_KEY) => `${getUserPrefix()}${logicalKey}`;
@@ -45,7 +45,8 @@ export function readMiningState({ userId = getUserId(), persistPresetUpgrade = t
 }
 export function saveMiningState(state: FishMiningState, now = Date.now()): void {
   const value = { ...state, savedAt: now };
-  const logicalKey = state.round && (state.rules.some(r=>r.crossing?.version===DURATION_VERSION)||readPersistedStateRaw(miningKey(MINING_DURATION_ROUND_KEY))!=null) ? MINING_DURATION_ROUND_KEY
+  const logicalKey = state.round && (hasHourlyAdx(state.scan?.razors)||readPersistedStateRaw(miningKey(MINING_HOURLY_ADX_ROUND_KEY))!=null) ? MINING_HOURLY_ADX_ROUND_KEY
+    : state.round && (state.rules.some(r=>r.crossing?.version===DURATION_VERSION)||readPersistedStateRaw(miningKey(MINING_DURATION_ROUND_KEY))!=null) ? MINING_DURATION_ROUND_KEY
     : state.round && (state.rules.some(r=>r.crossing?.version===POINT_CROSSING_VERSION)||readPersistedStateRaw(miningKey(MINING_POINT_ROUND_KEY))!=null) ? MINING_POINT_ROUND_KEY
     : state.round && (hasAdxAtrRazor(state.scan?.razors)||readPersistedStateRaw(miningKey(MINING_ADX_ATR_ROUND_KEY))!=null) ? MINING_ADX_ATR_ROUND_KEY
     : state.round && (hasAdxRazor(state.scan?.razors)||state.rules.some(r=>r.originCrossing?.version==='fish-origin-crossing-v3')||readPersistedStateRaw(miningKey(MINING_ADX_ROUND_KEY))!=null) ? MINING_ADX_ROUND_KEY

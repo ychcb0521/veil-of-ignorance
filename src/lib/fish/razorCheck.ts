@@ -10,7 +10,8 @@ import { findFishDownwardWick,fishWickWindowBars } from './downwardWick';
 import {signedAdx} from '../signedAdx';
 import {signedAdxAtrReturn} from '../signedAdxAtrReturn';
 import {adxRazorScores} from './adxRazorScores';
-import { LONG_UPPER_GATE,DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import {hourlyAdxRaw,HOUR_MS,HOURLY_ADX_BARS} from './hourlyAdxRazor';
+import { HOURLY_ADX_GATE,LONG_UPPER_GATE,DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
 import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
 
@@ -79,6 +80,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     const counts=gates.map((g,i)=>g.kind==='crowd'?crowds[i]?.observe(source,hit,g.window,anchor,lookback):undefined);
     let flow:ReturnType<typeof captureFlowReadings>;
     let adxBars:Awaited<ReturnType<typeof load>>|undefined;
+    let hourly:number|undefined;
     let study:ReturnType<typeof adxRazorScores>|undefined;
     let rangeBars:Awaited<ReturnType<typeof load>>|undefined;
     let decay:number|null|undefined;
@@ -99,7 +101,22 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     };
     for(const [i,g] of gates.entries()){
       if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-      if('limit' in g && isRangeKind(g.kind)){
+      if(g.kind===HOURLY_ADX_GATE){
+        validateGate(g);
+        if(hourly===undefined){
+          const cut=Math.floor(hit/HOUR_MS)*HOUR_MS;
+          const bars=await load({...row,timeMs:hit},cut-HOURLY_ADX_BARS*HOUR_MS,cut,{
+            ...price,hourlyAdxWarmup:true,step:HOUR_MS,N:HOURLY_ADX_BARS,def:{...price.def,interval:'1h'},
+            usesTaker:false,compiled:{...price.compiled,usesAmounts:false},
+          },signal);
+          if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
+          const value=hourlyAdxRaw(bars,hit);
+          if(value===null)throw new FishError('1 小时原版 ADX 原值尚未预热','history');
+          hourly=value;
+        }
+        if(hourly>=g.lower && hourly<g.upperExclusive)
+          return gateLabels[g.kind]+' · '+g.lower+' ≤ '+hourly+' < '+g.upperExclusive;
+      } else if('limit' in g && isRangeKind(g.kind)){
         validateGate(g);
         const cut=Math.floor(hit/FLOW_STEP)*FLOW_STEP;
         if(!rangeBars){
