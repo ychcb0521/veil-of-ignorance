@@ -191,15 +191,19 @@ export function FishLocalMonitorFiles({owner,active,renderTemplate,children}:{ow
   }
   const items = useMemo<FishDirectoryItem[]>(() => active && folder && !locked ? rounds.map(round => ({
     id: round.id, at: round.at, label: round.title, revision: round.bodyId,
-    summary: round.count + ' 条记录',
+    summary: '本机 · '+round.count + ' 条记录',
     content: close => <InlineRound folder={folder} round={round} renderTemplate={renderTemplate} close={close}/>,
     settings: async () => {
       const file = await (await folder.getFileHandle(round.data)).getFile();
       return <MonitorDirectorySettings settings={await readDiskSettings(file, round)}/>;
     },
   })) : [], [active, folder, locked, rounds, renderTemplate]);
-  const toolbar = owner && active && picker && <div className="flex flex-wrap items-center gap-2 text-xs">
-    <button type="button" className="monitor-file-button" onClick={()=>void bind(!!folder)}>
+  const toolbar = owner && active && picker && <div className="flex w-full flex-wrap items-center gap-3 rounded-lg border border-primary/25 bg-primary/5 p-3 text-xs">
+    <div className="min-w-0 flex-1 space-y-1">
+      <strong className="text-sm">{checking?'正在检查本机目录…':!folder?'本机监测库未绑定':locked?'本机监测库待授权':'本机监测库 · '+folder.name+' · '+rounds.length+' 轮'}</strong>
+      {!checking&&<p className="break-words text-muted-foreground">{!folder?<>本机回放尚未显示。点击绑定，选择存档文件夹，例如 <code className="select-all text-foreground">D:\VeilArchive\monitor-library</code></>:locked?'允许读取文件夹后才会显示本机回放。':'展开轮次，勾选记录后导入组合表。新增存档后可重读目录。'}</p>}
+    </div>
+    <button disabled={checking} type="button" className="monitor-file-button" onClick={()=>void bind(!!folder)}>
       {folder && !locked ? <RefreshCw aria-hidden size={14}/> : <FolderOpen aria-hidden size={14}/>}
       {folder?(locked?'授权本机监测库':'重读本机目录'):'绑定本机监测库'}
     </button>

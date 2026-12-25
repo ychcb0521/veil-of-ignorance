@@ -25,6 +25,7 @@ export function FishMonitorLibrary({study,ready=true,account,requestWorkspace,cl
  const library=study.monitorLibrary;
  const [libraryOpen,setLibraryOpen]=useState(false);
  const [recentSession,setRecentSession]=useState(false),[pageSize,setPageSize]=useState(RECENT_MONITOR_PAGE_SIZE);
+ const [diskOnly,setDiskOnly]=useState(false);
  const [search,setSearch]=useState('');
  const [checkedIndex,setCheckedIndex]=useState('');
  const [preferLocal,setPreferLocal]=useState(false);
@@ -32,7 +33,7 @@ export function FishMonitorLibrary({study,ready=true,account,requestWorkspace,cl
  const recent=useRecentMonitorDirectory(account,recentSession),directory=recent.directory;
  const usingCloudRecent=recentSession&&!usingLocalRecent&&!!directory,usingRecent=usingLocalRecent||usingCloudRecent;
  const recentPending=recentSession&&!usingLocalRecent&&!!account&&!directory&&recent.loading;
- const changeOpen=useCallback((open:boolean)=>{setLibraryOpen(open);setRecentSession(open);if(open){setPreferLocal(ready&&!!library);setCheckedIndex('');setPageSize(RECENT_MONITOR_PAGE_SIZE);setSearch('');}onOpenChange?.(open);},[onOpenChange,ready,library]);
+ const changeOpen=useCallback((open:boolean)=>{setLibraryOpen(open);setRecentSession(open);if(open){setDiskOnly(false);setPreferLocal(ready&&!!library);setCheckedIndex('');setPageSize(RECENT_MONITOR_PAGE_SIZE);setSearch('');}onOpenChange?.(open);},[onOpenChange,ready,library]);
  const recentItems=useMemo<FishDirectoryItem[]>(()=>!directory?[]:directory.entries.map(entry=>{
   const read=(signal?:AbortSignal)=>readRecentMonitorBody(directory,entry,signal);
   return {catalogOnly:true,id:entry.id,at:entry.at,label:entry.templateDirectory.title+' · '+entry.label,summary:entry.summary,
@@ -94,14 +95,15 @@ export function FishMonitorLibrary({study,ready=true,account,requestWorkspace,cl
      byId.set(disk.id,{...item,label:disk.label||item.label,settings:item.catalogOnly?disk.settings:item.settings});
    }
    const query=search.trim().toLowerCase();
-   const matching=[...byId.values()].filter(item=>!usingRecent||!edits[item.id]?.hidden&&(!query||
+   const localFilter=usingRecent&&diskItems.length>0;
+   const matching=(localFilter&&diskOnly?diskItems:[...byId.values()]).filter(item=>!usingRecent||!edits[item.id]?.hidden&&(!query||
      [item.id,item.label,item.templateGroup?.title,item.templateGroup?.originalTitle,edits[item.id]?.name,formatUTC8(item.at)]
        .some(value=>value?.toLowerCase().includes(query)))).sort((a,b)=>b.at-a.at||b.id.localeCompare(a.id));
    const visibleRecent=matching.length,shownRecent=usingRecent?matching.slice(0,pageSize):matching;
    return <FishLibraryTimeDirectory roundPreview={roundPreview} selectBeforeLoad={!!account} trashAccount={{owner:account,scope:'monitor'}} cleanupDirectory={cleanupDirectory} browseRounds={!usingRecent} loading={recentPending||!usingRecent&&!ready&&!loadError} loadError={usingRecent||recentPending?undefined:loadError} onRetry={onRetry}
   directorySearch={usingRecent?<FishDirectorySearch label="搜索监测目录" placeholder="搜索轮次、模板或日期…" value={search}
     onChange={value=>{setSearch(value);setPageSize(RECENT_MONITOR_PAGE_SIZE);}}/>:undefined}
-  notice={<div className="monitor-directory-tools">{localToolbar}{usingRecent?<p role="status" className="text-xs text-muted-foreground">北京时间 · 由近到远{!ready?(loadError?<>完整研究尚未恢复。{onRetry&&<button type="button" className="ml-2 underline" onClick={onRetry}>重试完整研究</button>}</>:null):<button type="button" className="ml-2 underline" onClick={()=>setRecentSession(false)}>查看全部轮次</button>}{!ready&&!!directory?.olderMonitorRounds?<>另有 {directory?.olderMonitorRounds} 轮尚无独立目录。{requestWorkspace&&<button type="button" className="underline" onClick={()=>{setPreferLocal(true);requestWorkspace();}}>载入旧版完整研究</button>}</>:''}</p>:recentSession&&recent.error?<p role="alert" className="text-xs text-muted-foreground">{recent.error} <button type="button" className="underline" onClick={recent.retry}>重试近期目录</button>{requestWorkspace&&<button type="button" className="ml-2 underline" onClick={()=>{setPreferLocal(true);requestWorkspace();}}>载入旧版完整研究</button>}</p>:undefined}</div>}
+  notice={<div className="monitor-directory-tools">{localToolbar}{localFilter&&<label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium"><input type="checkbox" checked={diskOnly} onChange={e=>{setDiskOnly(e.target.checked);setPageSize(RECENT_MONITOR_PAGE_SIZE);}}/>只看本机</label>}{usingRecent?<p role="status" className="text-xs text-muted-foreground">北京时间 · 由近到远{!ready?(loadError?<>完整研究尚未恢复。{onRetry&&<button type="button" className="ml-2 underline" onClick={onRetry}>重试完整研究</button>}</>:null):<button type="button" className="ml-2 underline" onClick={()=>setRecentSession(false)}>查看全部轮次</button>}{!ready&&!!directory?.olderMonitorRounds?<>另有 {directory?.olderMonitorRounds} 轮尚无独立目录。{requestWorkspace&&<button type="button" className="underline" onClick={()=>{setPreferLocal(true);requestWorkspace();}}>载入旧版完整研究</button>}</>:''}</p>:recentSession&&recent.error?<p role="alert" className="text-xs text-muted-foreground">{recent.error} <button type="button" className="underline" onClick={recent.retry}>重试近期目录</button>{requestWorkspace&&<button type="button" className="ml-2 underline" onClick={()=>{setPreferLocal(true);requestWorkspace();}}>载入旧版完整研究</button>}</p>:undefined}</div>}
   more={usingRecent && (pageSize<visibleRecent
     ? <FishScrollBoundary key={'rows-'+pageSize} onReach={()=>setPageSize(n=>n+RECENT_MONITOR_PAGE_SIZE)}/>
     : partialIndex && (recent.loading ? <p role="status">正在读取更早目录…</p>

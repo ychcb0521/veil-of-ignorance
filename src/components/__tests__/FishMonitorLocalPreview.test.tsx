@@ -96,3 +96,13 @@ it('interleaves disk, workspace and cloud rounds before paging and searching, wi
   expect(await screen.findByText('PAGE-0')).toBeVisible();
   expect(store.body).not.toHaveBeenCalled();
 });
+it('explains missing disk rounds and isolates local results after binding',async()=>{
+  store.folder.mockResolvedValue(undefined);
+  store.rounds.mockResolvedValue([{...disk,id:'local-only',title:'原值双2',count:904}]);
+  await expand();
+  expect(await screen.findByText('本机监测库未绑定')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'绑定本机监测库'}));
+  fireEvent.click(await screen.findByRole('checkbox',{name:'只看本机'}));
+  expect(screen.getByText(/原值双2/)).toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:'打开监测归档 '+id})).toBeNull();
+});
