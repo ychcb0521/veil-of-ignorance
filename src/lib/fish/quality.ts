@@ -1045,6 +1045,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     let mirrorFill = prior?.mirrorFill;
     let mirrorObservation:MirrorObservation|undefined;
     let openingEvent:Awaited<ReturnType<typeof findQualityIntrabarExit>>['openingEvent'];
+    const paperLossGuard=!sample.binanceEntry&&group.paperGap?.lossGuard==='paper-dbl5-loss-v1';
     const event=group.mirrorTakeProfit?.enabled&&group.mirrorTakeProfit.mode===EVENT_MIRROR_MODE?group.mirrorTakeProfit.event:undefined;
     let mirrorMissed = prior?.mirrorMissed;
     let boxStopStates=prior?.boxStopStates;
@@ -1088,7 +1089,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
           }
           conditions.push({...metric,rule,eventIndex,closeOnly:true});
         });
-        const replay = await findQualityIntrabarExit({ priorMirrorEvent:prior?.mirrorObservation,compassTracker,crossings,counts,countStage:prior?.activeSellStage?.afterAdditions, revisedBoundaries:revisedBoundaries(group), flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:event?(sample.exitAudit?undefined:group.mirrorTakeProfit):sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
+        const replay = await findQualityIntrabarExit({ paperLossGuard,priorMirrorEvent:prior?.mirrorObservation,compassTracker,crossings,counts,countStage:prior?.activeSellStage?.afterAdditions, revisedBoundaries:revisedBoundaries(group), flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:event?(sample.exitAudit?undefined:group.mirrorTakeProfit):sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
         openingEvent=replay.openingEvent;
         mirrorObservation=replay.mirrorObservation;
@@ -1143,7 +1144,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       if(hit){const {fillPrice:_fill,fillPeak:_peak,...rest}=hit;trigger={...rest,atOpen:true,...(open!=null?{fillPrice:open,fillPeak:open}:{})};}
     }
     let openingEventPending=false;
-    const possibleEvent=(event?.breakGuard && end%300_000===0) ||
+    const possibleEvent=((paperLossGuard||event?.breakGuard) && end%300_000===0) ||
       (mirrorObservation?.at===end && mirrorObservation.rows.some(v=>v.matched));
     if(!trigger && possibleEvent && openingEvent && liveAt!=null && !sample.exitAudit &&
         load.currentMinuteOpen && prices.at(-1)?.openTime===end-QUALITY_MINUTE){

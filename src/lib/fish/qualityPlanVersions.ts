@@ -23,7 +23,7 @@ import { ADDITION_INDICATOR_TIME_VERSION, INDICATOR_FORMULA_TIME_VERSION, INDICA
 import { expressionConditions } from './preEntryThreeStage';
 import {DBL5_1115_POSITION_RACE_VERSION,DBL5_GUARD_PLUS_LABEL,DBL5_GUARD_PLUS_PARAMS,DBL5_GUARD_PLUS_VERSION,IMPULSE_1115_CONFIGURABLE_K_VERSION,IMPULSE_1115_DISPLAY_NAME,IMPULSE_1115_POSITION_LABEL,dbl5GuardPlusParams} from '@/lib/dbl5GuardPlus';
 import {HOLDING_LEDGER_ADDITION_VERSION} from './qualityHoldingLedger';
-import {BOX_STOP_KIND,freezeBoxStop,isBoxBreak,isBoxSecondBreak,boxStopAlgorithmLabel,boxStopLabel,boxStopIdentity,boxStopRuleEntries} from './qualityBoxStop';
+import {defaultBoxBreak,BOX_STOP_KIND,freezeBoxStop,isBoxBreak,isBoxSecondBreak,boxStopAlgorithmLabel,boxStopLabel,boxStopIdentity,boxStopRuleEntries} from './qualityBoxStop';
 import { freezePreEntryConditions, preEntryConditionsVersion } from './preEntryConditions';
 import { routerFingerprint, routerVersionSummary, validateQualityRouter, equivalentRouterVersion } from './qualityPlanRouter';
 import { qualityAdvantageFingerprint, validateQualityAdvantage, QUALITY_ADVANTAGE_VERSION } from './qualityAdvantage';
@@ -404,7 +404,11 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   if (plan.sellStages?.length) add('sell-stages', '加仓后改用卖出', plan.sellStages.map(st => `第 ${st.afterAdditions} 次后 ${st.label}`).join('；'),
     join([...versionTags(qualitySellStagesIdentity(plan)), ...plan.sellStages.map(st => formulaFingerprint(st.snapshot))]), '某次加仓成交后换用的卖出算法');
   // 硬性终止条件本身的结构（类别、方向、门槛）已在名称里；这里另留一份完整指纹，门槛等任何改动都会被发现
-  if(plan.paperGap)out.push({key:'paper-gap',part:'模拟开仓',name:'全账户开仓间隔',version:gapIdentity(plan.paperGap),summary:'模拟首仓成交时间与跳过重置规则'});
+  if(plan.paperGap?.lossGuard){
+    const m=plan.mirrorTakeProfit;
+    if(!m?.enabled||m.mode!==EVENT_MIRROR_MODE||m.event?.nonProfitExit!==MIRROR_I15)throw Error('A5-B 红叉须配合 I 方案 1.5 倍镜像');
+  }
+  if(plan.paperGap)out.push({key:'paper-gap',part:'模拟开仓',name:'全账户开仓间隔',version:gapIdentity(plan.paperGap)+(plan.paperGap.lossGuard?' · '+shortFishHash(stableEntryJson(boxStopIdentity(defaultBoxBreak([],'dbl5-guard-v1')))):''),summary:plan.paperGap.lossGuard?'模拟首仓间隔及镜像前 DBL-5 亏损红叉全平':'模拟首仓成交时间与跳过重置规则'});
   if (vetoes.length) out.push({ key: 'hard-stop-params', part: '硬性终止', name: '条件参数', version: '参数 #' + shortFishHash(JSON.stringify(holdingVetoIdentity(plan.holdingVetoes))), summary: '各条硬性终止的类别、方向、门槛' });
   return out;
 }

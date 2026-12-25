@@ -125,3 +125,19 @@ it('I 新版独立 1.5% 定量不改变 5% 保护，旧版保存后不变',()=>{
  }
  expect(v2.nonProfitExit).toBe(MIRROR_I15);
 });
+import * as boxModule from '@/lib/fish/qualityBoxStop';
+it('A5-B 红叉仅在确认开盘亏损或平价退出，盈利不延后',async()=>{
+ const at=entry+300000;
+ const spy=vi.spyOn(boxModule,'createBoxStopReader').mockReturnValue({
+   read:async(_:unknown,o:any)=>o.onNativeGuard(at,undefined,true)
+ } as any);
+ try{
+   for(const open of [99,100,101]){
+     const reader=eventReader(create(),undefined,{...options,paperLossGuard:true});
+     const result=await reader.fill(minute(at,open),100);
+     expect(!!result&&'exit' in result).toBe(open<=100);
+     expect(await reader.fill(minute(at+60000,99),100)).toBeUndefined();
+   }
+   expect(await eventReader(create(),undefined,options).fill(minute(at,99),100)).toBeUndefined();
+ }finally{spy.mockRestore()}
+});

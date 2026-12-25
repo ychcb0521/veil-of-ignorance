@@ -1,7 +1,7 @@
 import type { InstantPositionSettings } from './instantPositionSettings';
 
 export type GapWindow={enabled:boolean; from:number; until:number|null; reset:boolean};
-export type PaperGap={version:'paper-gap-v1'; windows:GapWindow[]; fixedFive:boolean};
+export type PaperGap={version:'paper-gap-v1'; windows:GapWindow[]; fixedFive:boolean; lossGuard?:"paper-dbl5-loss-v1"};
 export const a5Gap=():PaperGap=>({version:'paper-gap-v1',fixedFive:true,windows:[
   {enabled:true,from:48,until:72,reset:false},
   {enabled:true,from:240,until:null,reset:true}
@@ -16,7 +16,8 @@ export function gapIdentity(g:PaperGap){
     if(enabled)end=until??Infinity;
     return [enabled,from,until,reset];
   });
-  return JSON.stringify([g.version,g.fixedFive,rows]);
+  if(g.lossGuard!==undefined&&g.lossGuard!=="paper-dbl5-loss-v1")throw Error("未知模拟红叉版本");
+  return JSON.stringify([g.version,g.fixedFive,rows,...(g.lossGuard?[g.lossGuard]:[])]);
 }
 export function gapDecision(g:PaperGap,at:number,last?:number){
   gapIdentity(g);

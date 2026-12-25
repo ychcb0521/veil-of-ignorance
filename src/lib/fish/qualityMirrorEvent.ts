@@ -1,4 +1,4 @@
-import {BOX_BREAK_VERSION,createBoxStopReader} from './qualityBoxStop';
+import {defaultBoxBreak,BOX_BREAK_VERSION,createBoxStopReader} from './qualityBoxStop';
 import {DownCrossTracker,sellThresholdText,type CrossState} from './qualityDownCross';
 import {isMirrorI,NON_PROFIT_EXIT,eventMirrorFill,type MirrorEvent} from './qualityMirror';
 import {isLimitedStaticDrawdownVeto,qualityConditionMet,type QualityHoldingVeto} from './qualityVeto';
@@ -17,10 +17,11 @@ export function eventDrawdown(vetoes:readonly QualityHoldingVeto[]){
 /** Keep event observations separate from ordinary sellers and from each other.
  * A matched candle remains pending only until its next opening trade. */
 export function eventReader(e:MirrorEvent,previous:MirrorObservation|undefined,
- o:Pick<Parameters<typeof createBoxStopReader>[0],'row'|'entry'|'since'|'load'|'signal'> & {vetoes?:readonly QualityHoldingVeto[]}) {
+ o:Pick<Parameters<typeof createBoxStopReader>[0],'row'|'entry'|'since'|'load'|'signal'> & {paperLossGuard?:boolean;vetoes?:readonly QualityHoldingVeto[]}) {
   if(e.box&&e.box.version!==BOX_BREAK_VERSION)throw Error('镜像须使用原生防守线断裂');
-  const box=e.box?createBoxStopReader({row:o.row,entry:o.entry,since:o.since,load:o.load,signal:o.signal,
-    vetoes:[{enabled:true,id:'event-guard',label:'镜像防守线',kind:'box-stop',direction:'>=',threshold:1,boxStop:e.box}]}):undefined;
+  const rule=o.paperLossGuard?defaultBoxBreak([],'dbl5-guard-v1'):e.box;
+  const box=rule?createBoxStopReader({paperLossGuard:o.paperLossGuard,row:o.row,entry:o.entry,since:o.since,load:o.load,signal:o.signal,
+    vetoes:[{enabled:true,id:'event-guard',label:'镜像防守线',kind:'box-stop',direction:'>=',threshold:1,boxStop:rule}]}):undefined;
   const dd=eventDrawdown(o.vetoes??[]);
   if(e.stop!=='dbl5'&&dd==null)throw Error('事件镜像须启用镜像后有效的自由静态最大回撤');
   let guard:number|undefined, brokenAt:number|undefined;
@@ -52,6 +53,8 @@ export function eventReader(e:MirrorEvent,previous:MirrorObservation|undefined,
       }
       if(row.matched)labels.push(v.label+' '+sellThresholdText(v.rule)+'（'+row.value+'）');
     });
+    if(o.paperLossGuard&&!labels.length&&brokenAt===at&&at%300000===0&&minute.open>0&&minute.open<=cost)
+      labels.push('DBL-5 亏损红叉');
     if(!labels.length||e.match==='all'&&labels.length!==e.indicators.length+Number(!!e.breakGuard))return;
     if((e.nonProfitExit===NON_PROFIT_EXIT||isMirrorI(e.nonProfitExit)) && minute.open>0 && minute.open<=cost){
       const exit:import('./qualityIntrabar').QualityTrigger={

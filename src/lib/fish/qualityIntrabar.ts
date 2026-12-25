@@ -91,6 +91,7 @@ export async function findQualityIntrabarExit(o: {
   entry: number; since: number; end: number; resumed: boolean; load: FishReconstructionLoader; signal: AbortSignal;
   holdingStartedAt?:number;
   /** Real positions may count only exchange-reconciled checkpoint fills. */
+  paperLossGuard?:boolean;
   priorMirrorEvent?:MirrorObservation;
   actualMirrorFillOnly?:boolean;
   continueAfterMirrorMarker?: boolean;
