@@ -1,11 +1,13 @@
 import { validDiskRound, type DiskRound } from './localMonitorFiles';
 
 export const pinnedBody = 'recent-v1-f3f28ed309f8d9bf6729a55df7a14619cee2a76a81a1015aad1be4e6fdd211cf';
+export const four24 = 'recent-v1-5696ee40b1cb117d84d9865c4960c09bf974640602d232b83ce39dcbadbce360';
 export const four25 = 'recent-v1-62777f24edc5bd1e8cfeaa1450664e51a255af0849583dc327e2191b130231d7';
 export const a5Four = 'recent-v1-de502b68301b6fdf4960dde14b049b90dd98bf5c76fde39be301c09d80c1c9c3';
 export const a5Year25 = 'recent-v1-ffa6133c24a118d172a24f46db1907bff01c58a9e68d62963e735d451e4add47';
 export const a5Body = 'recent-v1-abea143bb03d5b7ac06554a52462705ec5b4ec25895711ff40e23232a686597e';
 const catalog = new Map<string,{prefix:string;count:number}>([
+  [four24,{prefix:'veil_replay_a5four_24_v1_',count:412}],
   [four25,{prefix:'veil_replay_a5four_25_v1_',count:403}],
   [a5Four,{prefix:'veil_replay_a5four_26_v1_',count:356}],
   [a5Year25,{prefix:'veil_replay_a5c_2025_v1_',count:403}],
