@@ -1,7 +1,7 @@
 import {a5Gap,type PaperGap} from '@/lib/fish/paperGap';
 export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>void}){
  return <details open={!!value} className="rounded-md border px-3 py-2 text-xs">
-  <summary className="cursor-pointer font-medium">模拟首仓 · 全账户开仓间隔 {value?'· 已配置':''}</summary>
+  <summary className="cursor-pointer font-medium">{value?.doubleVeto?'模拟首仓与双否决均衡加仓':'模拟首仓 · 全账户开仓间隔'} {value?'· 已配置':''}</summary>
   <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={!!value} onChange={e=>set(e.target.checked?a5Gap():undefined)}/>启用模拟首仓规则（默认 A5）</label>
   {value&&<>
     {value.windows.map((w,i)=>{
@@ -14,6 +14,11 @@ export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>v
     })}
     <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={value.fixedFive} onChange={e=>set({...value,fixedFive:e.target.checked})}/>模拟首仓按可用资金 5% · 20 倍（覆盖通用仓位）</label>
     <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={!!value.lossGuard} onChange={e=>set({...value,lossGuard:e.target.checked?'paper-dbl5-loss-v1':undefined})}/>A5-B · 镜像前 DBL-5 红叉，下一分钟开盘亏损或平价全平，盈利忽略（模拟）</label>
+    {value.doubleVeto&&<div className="rounded border px-2 py-2">
+      <strong className="text-primary">A5-C · 模拟镜像后均衡加仓</strong>
+      <div>DBL-5 新箱体确认 · 仅实线 · 1.5 ATR · 最多 3 次 · 不限最低涨幅</div>
+      <div>每次先查方案 0 的 15 项否决，再核验五项趋势佐证。缺读数跳过。加仓后按最新均衡线或 AVG₂ 退出。</div>
+    </div>}
     <p className="text-muted-foreground">离线恢复 v3 · 所有币共用模拟成交时间。首笔放行，同币占用不重置。240 小时为 10 天，终点留空表示不限。实盘独立。</p>
   </>}
  </details>

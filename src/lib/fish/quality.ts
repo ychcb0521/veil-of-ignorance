@@ -535,6 +535,7 @@ export const hasArchivedEntryRules = (g: QualityGroup): boolean =>
 export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: number, timeBasis?: QualityMonitorTimeBasis,
   entryVersion: HoldingEntryVersion = HOLDING_DIRECT_ENTRY_V2) => {
   const identity: unknown[] = [s.signalId ?? s.id, qualityMonitorEntryAt(s, timeBasis), g.id, g.rule ?? null, hours, g.snapshot.definitionKey, g.snapshot.statistic, g.snapshot.interval, g.snapshot.scale, g.snapshot.H];
+  if(g.paperGap?.doubleVeto)identity.push(stableEntryJson(g.paperGap.doubleVeto));
   if (g.firstEntryVetoes?.length) identity.push([HISTORICAL_FIRST_ENTRY_V1,stableEntryJson(g.firstEntryVetoes)]);
   // Separate new runs from completed v1 rejections, including rules saved on a router branch.
   // Actual exchange fills already bypassed the legacy gate. Their checkpoint keys must not change.
@@ -1002,6 +1003,8 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       return { ...base, status: 'waiting', entryTime: entry, entryPrice: actualPrice ?? bars[0].open, reason: '已登记买入，待选择卖出规则后评估收益' };
     }
     validateQualityMirror(group.mirrorTakeProfit);
+    const double=!sample.binanceEntry?group.paperGap?.doubleVeto:undefined;
+    if(double)group={...group,addition:double.addition};
     validateQualityAddition(group.addition);
     validateQualityAdvantage(group);
     const prior = previous?.key === key && previous.status === 'open' && previous.entryPrice! > 0 && previous.endTime! >= entry && previous.endTime! <= end ? previous : undefined;
@@ -1219,6 +1222,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
           const opts:Parameters<typeof findCalculatorAdditions>[0]={onlyFilledStages:group.vetoStageMode===ADDITION_FIRST,additionsBlockedAt:sample.exitAudit ? since : additionsBlockedAt,positionVersion:config.positionVersion,candidates,required,unavailable,structure:config.source==='structure'?config.structure:undefined,roundRules,impulsePosition:config.impulsePosition,attackFromRound:config.attackFromRound,maxRounds:qualityAdditionRoundLimit(config),minGainPct:config.minGainPct,entryVetoes:config.entryVetoes,indicatorIncrease:config.indicatorIncrease,entryBufferAtr:config.entryBufferAtr,entryDistanceAtr:config.entryDistanceAtr,gainBasis:config.gainBasis,supportOffsetAtr:config.supportOffsetAtr,row,entry,entryPrice,notional:initialNotional,end:additionEnd,since,prices,previous:additionFills,marginRejected:prior?.marginRejectedAdditions,atrRejected,atrRejectExit:config.atrRejectExit,previousReductions:prior?.additionReductions,preBuyStopSales:prior?.preBuyStopSales,previousVetoes:prior?.additionVetoes,roundExits:config.roundExits,geometricLock:config.geometricLock,kStopVersion:config.kStopVersion,breakevenFloor:config.breakevenFloor,supportReduction:config.supportReduction,mirror:mirrorFill,repeat:config.repeat!==false,vetoes:group.holdingVetoes,initialPayoffRiskPct,pauseAfterAdditionCount,load,signal,
             continuation:config.continuation,
             carriedAdditions,impulse1115Position:config.impulse1115Position,classifiedImpulsePositions:config.classifiedImpulsePositions,liveAt,advantage:group.advantage,readAdvantage,ordinaryExit:closed?{at:finalTime,price:finalPrice,atOpen:trigger?.fillPrice==null||!!trigger.atOpen,mirror:trigger?.cause?.kind==='mirror-take-profit'}:undefined};
+          if(double)opts.doubleVeto=(await import('./paperDoubleVeto')).doubleVetoReader(double,row,load,signal);
           const calculated=await findCalculatorAdditions(opts);
           if(sample.paperRecovery && sample.exitAudit && !sample.binanceEntry){
             try{

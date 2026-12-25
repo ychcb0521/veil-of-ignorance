@@ -37,6 +37,7 @@ interface Options extends AtrSettings {
  positionVersion?:typeof HOLDING_LEDGER_ADDITION_VERSION;
  kStopVersion?:typeof ADDITION_K_TOUCH_VERSION;
  advantage?: import('./qualityAdvantage').QualityAdvantageRule;
+ doubleVeto?:(at:number)=>Promise<string|undefined>;
  readAdvantage?: (at:number)=>Promise<import('./qualityAdvantage').QualityAdvantageObservation>;
  structure?:StructureAdditionRule;
  preBuyStopSales?:readonly import('./qualityAddition').PositionSale[];
@@ -632,6 +633,11 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   if(sized.error||!(sized.addCoins>0)){skip({at:hit.at,round:roundNo,support:hit.structureEvidence?.supportPrice,kind:'sizing',label:sized.error==='risk_budget_insufficient'?'持仓风险预算不足':sized.error==='mirror_profit_insufficient'?'落袋利润不够':sized.error==='price_not_above_support'?'价格不高于 K':'加仓量为 0',reading:sized.error==='risk_budget_insufficient'?`Q×K−持仓成本＋已实现净盈亏仍差 ${p8(sized.oldLossShortfall)} USDT，不能增加风险`:sized.error==='mirror_profit_insufficient'?`K ${p8(K)} 低于成本线 S ${p8(S)}，旧仓碰 K 的亏损比可用落袋利润多 ${p8(sized.oldLossShortfall)} USDT`:sized.error==='price_not_above_support'?`T ${p8(hit.price)} ≤ K ${p8(K)}`:`按平衡公式算出的加仓量 ${p8(sized.addCoins)} 枚`});continue;}
   const notional=sized.addCoins*hit.price;if(!Number.isFinite(notional)||!Number.isFinite(sized.addCoins))throw Error('加仓币数超出可计算范围');
   // Reject only the opportunity; original sizing inputs, successful rounds and mirror allocations stay intact.
+  const blocked=o.doubleVeto?await o.doubleVeto(hit.at):undefined;
+  if(blocked){
+    vetoed.push({at:hit.at,round:roundNo,kind:'a5c-double-v1',label:'加仓双否决',reading:blocked});
+    continue;
+  }
   const advantage=o.readAdvantage?await o.readAdvantage(hit.at):undefined;
   if(o.advantage?.screenWeak&&advantage?.grade==='W'){
    vetoed.push({at:hit.at,round:roundNo,kind:'advantage-weak',label:'价格与状态 S 连续同步走弱',reading:JSON.stringify({...advantage,originalQuantity:sized.addCoins})});continue;
