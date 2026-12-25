@@ -1,3 +1,4 @@
+import { pinnedIndex, pinnedFile } from '@/lib/fish/pinnedReplay';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { newQualityStudy } from '@/lib/fish/quality';
 import type { FishDirectoryItem, FishTemplateRenderer } from './FishLibraryTimeDirectory';
@@ -222,4 +223,42 @@ export function FishLocalMonitorFiles({owner,active,renderTemplate,children}:{ow
   })}
 
   </>;
+}
+
+export function PinnedReplay({owner,renderTemplate,close}:{owner:string;renderTemplate:FishTemplateRenderer;close:()=>void}){
+  const [round,setRound]=useState<DiskRound>();
+  const [file,setFile]=useState<File>();
+  const [issue,setIssue]=useState('');
+  const [attempt,retry]=useState(0);
+  const [busy,setBusy]=useState(false);
+  const request=useRef<AbortController>();
+  useEffect(()=>{
+    const controller=new AbortController();
+    request.current=controller;
+    setIssue('');
+    pinnedIndex(owner,controller.signal).then(r=>{if(!controller.signal.aborted)setRound(r);})
+      .catch(e=>{if(!controller.signal.aborted)setIssue(problem(e));});
+    return ()=>controller.abort();
+  },[owner,attempt]);
+  if(!round)return issue?<button className={link} onClick={()=>retry(a=>a+1)}>{issue} · 重试</button>:null;
+  async function open(){
+    if(file){setFile(undefined);return;}
+    const signal=request.current?.signal;
+    if(!round||!signal||busy)return;
+    setBusy(true);setIssue('');
+    try{const value=await pinnedFile(round,signal);if(!signal.aborted)setFile(value);}
+    catch(e){if(!signal.aborted)setIssue(problem(e));}
+    finally{if(!signal.aborted)setBusy(false);}
+  }
+  return <section className="min-w-0 space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div><div className="text-xs font-medium text-primary">账号回放 · {round.count} 场交易战役</div>
+      <strong className="text-sm">{round.title}</strong></div>
+      <button type="button" className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" disabled={busy} aria-expanded={!!file} onClick={()=>void open()}>
+        {busy?'正在读取…':file?'收起组合表':'打开组合表'}
+      </button>
+    </div>
+    {issue&&<p role="alert">{issue}</p>}
+    {file&&<ArchiveTable file={file} round={round} renderTemplate={renderTemplate} close={close}/>}
+  </section>;
 }

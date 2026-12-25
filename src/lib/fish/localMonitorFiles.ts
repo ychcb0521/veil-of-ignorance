@@ -1,3 +1,4 @@
+import { pinnedBody, pinnedIndex, pinnedFile } from './pinnedReplay';
 import { reviveAccountBlobValue } from '../accountBlobCodec';
 import type { QualityMonitorSetting, QualityMonitorRound, QualityMonitorRecord } from './qualityMonitorLibrary';
 
@@ -72,6 +73,11 @@ export async function readDiskCampaignRecord(owner: string, recordId: string, si
     clearTimeout(timer);
     pendingFile = undefined;
     return readRoundCampaignRecord(file, round, recordId, signal);
+  }
+  if (bodyId === pinnedBody) {
+    const request = signal ?? new AbortController().signal;
+    const round = await pinnedIndex(owner,request);
+    if (round) return readRoundCampaignRecord(await pinnedFile(round,request),round,recordId,signal);
   }
   const separator = recordId.indexOf(':');
   if (separator < 0 || !recordId.startsWith('monitor-') || typeof indexedDB === 'undefined') return;
