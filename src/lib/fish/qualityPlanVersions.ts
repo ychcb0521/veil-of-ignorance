@@ -1,3 +1,4 @@
+import {gapIdentity} from '@/lib/fish/paperGap';
 import {isPhase} from './entryPhases';
 import {isMarketAdx} from './marketAdx';
 import {STRENGTH_ID} from './strengthDefinition';
@@ -403,6 +404,7 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   if (plan.sellStages?.length) add('sell-stages', '加仓后改用卖出', plan.sellStages.map(st => `第 ${st.afterAdditions} 次后 ${st.label}`).join('；'),
     join([...versionTags(qualitySellStagesIdentity(plan)), ...plan.sellStages.map(st => formulaFingerprint(st.snapshot))]), '某次加仓成交后换用的卖出算法');
   // 硬性终止条件本身的结构（类别、方向、门槛）已在名称里；这里另留一份完整指纹，门槛等任何改动都会被发现
+  if(plan.paperGap)out.push({key:'paper-gap',part:'模拟开仓',name:'全账户开仓间隔',version:gapIdentity(plan.paperGap),summary:'模拟首仓成交时间与跳过重置规则'});
   if (vetoes.length) out.push({ key: 'hard-stop-params', part: '硬性终止', name: '条件参数', version: '参数 #' + shortFishHash(JSON.stringify(holdingVetoIdentity(plan.holdingVetoes))), summary: '各条硬性终止的类别、方向、门槛' });
   return out;
 }

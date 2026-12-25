@@ -1,0 +1,36 @@
+import type { InstantPositionSettings } from './instantPositionSettings';
+
+export type GapWindow={enabled:boolean; from:number; until:number|null; reset:boolean};
+export type PaperGap={version:'paper-gap-v1'; windows:GapWindow[]; fixedFive:boolean};
+export const a5Gap=():PaperGap=>({version:'paper-gap-v1',fixedFive:true,windows:[
+  {enabled:true,from:48,until:72,reset:false},
+  {enabled:true,from:240,until:null,reset:true}
+]});
+export function gapIdentity(g:PaperGap){
+  if(g.version!=='paper-gap-v1'||typeof g.fixedFive!=='boolean'||g.windows.length!==2)throw Error('模拟开仓间隔配置无效');
+  let end=0;
+  const rows=g.windows.map(({enabled,from,until,reset})=>{
+    if(typeof enabled!=='boolean'||typeof reset!=='boolean'||!Number.isFinite(from)||from<=0||
+      (until!==null&&(!Number.isFinite(until)||until<=from))||
+      (enabled&&(from<end||(!reset&&until===null))))throw Error('请按升序设置不重叠的正数区间，无上限时须重置计时');
+    if(enabled)end=until??Infinity;
+    return [enabled,from,until,reset];
+  });
+  return JSON.stringify([g.version,g.fixedFive,rows]);
+}
+export function gapDecision(g:PaperGap,at:number,last?:number){
+  gapIdentity(g);
+  if(!Number.isSafeInteger(at)||at<=0||last!==undefined&&(!Number.isSafeInteger(last)||last>at))throw Error('开仓时间异常或早于已确认的计时起点');
+  const hours=last===undefined?-1:(at-last)/3600000;
+  const window=g.windows.find(w=>w.enabled&&hours>=w.from&&(w.until===null||hours<w.until));
+  return {skip:!!window,anchor:!window||window.reset?at:last,window};
+}
+export function paperSize(p:InstantPositionSettings|undefined,g?:PaperGap){
+  if(!p||!g?.fixedFive)return p;
+  const {adaptiveMargin,marginDecision,...rest}=p;
+  return {...rest,marginPct:5,leverage:20};
+}
+export function paperRound(round:import('./preEntryMonitor').PreEntryRound){
+  const g=round.instantMonitor?.plan?.paperGap;
+  return g?.fixedFive?{...round,instantPosition:paperSize(round.instantPosition,g)}:round;
+}

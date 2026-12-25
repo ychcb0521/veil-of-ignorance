@@ -1,0 +1,19 @@
+import {a5Gap,type PaperGap} from '@/lib/fish/paperGap';
+export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>void}){
+ return <details open={!!value} className="rounded-md border px-3 py-2 text-xs">
+  <summary className="cursor-pointer font-medium">模拟首仓 · 全账户开仓间隔 {value?'· 已配置':''}</summary>
+  <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={!!value} onChange={e=>set(e.target.checked?a5Gap():undefined)}/>启用模拟首仓规则（默认 A5）</label>
+  {value&&<>
+    {value.windows.map((w,i)=>{
+      const patch=(v:Partial<typeof w>)=>set({...value,windows:value.windows.map((a,j)=>i===j?{...a,...v}:a)});
+      return <div key={i} className="flex flex-wrap items-center gap-2 py-1">
+        <label><input type="checkbox" checked={w.enabled} onChange={e=>patch({enabled:e.target.checked})}/> 跳过区间 {i+1}</label>
+        {(['from','until'] as const).map(k=><label key={k}>{k==='from'?'≥ ':'且 < '}<input aria-label={'区间'+(i+1)+(k==='from'?'起点':'终点')} className="w-24 rounded border bg-background px-2 py-1" type="number" min="0" step="any" placeholder="不限" value={w[k]||''} onChange={e=>patch({[k]:e.target.value===''&&k==='until'?null:Number(e.target.value)})}/> 小时</label>)}
+        <label><input type="checkbox" checked={w.reset} onChange={e=>patch({reset:e.target.checked})}/> 跳过后重新计时</label>
+      </div>;
+    })}
+    <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={value.fixedFive} onChange={e=>set({...value,fixedFive:e.target.checked})}/>模拟首仓按可用资金 5% · 20 倍（覆盖通用仓位）</label>
+    <p className="text-muted-foreground">离线恢复 v3 · 所有币共用模拟成交时间。首笔放行，同币占用不重置。240 小时为 10 天，终点留空表示不限。实盘独立。</p>
+  </>}
+ </details>
+}

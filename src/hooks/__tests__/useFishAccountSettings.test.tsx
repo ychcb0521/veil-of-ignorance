@@ -33,7 +33,7 @@ import { resetFishAuto } from '@/lib/fish/autoScan';
 import { FISH_WICK_SETTINGS_KEY, readFishDownwardWick } from '@/lib/fish/downwardWick';
 import { ensureCaptureExclusionsReady } from '../useFishAccountSettings';
 import { FISH_ACCOUNT_CONTINUITY_KEY, FISH_CAPTURE_EXCLUSIONS_KEY } from '@/lib/fish/accountSettings';
-import { FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_MONITOR_V2_KEY, readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
+import { FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_KEY, FISH_INSTANT_MONITOR_V2_KEY, readInstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { DEFAULT_ADAPTIVE_MARGIN, DEFAULT_INSTANT_POSITION, FISH_INSTANT_POSITION_KEY, FISH_INSTANT_POSITION_V2_KEY, FISH_INSTANT_POSITION_V3_KEY, FISH_INSTANT_POSITION_V4_KEY, FISH_INSTANT_POSITION_V5_KEY, FISH_INSTANT_POSITION_V9_KEY, FISH_INSTANT_POSITION_V8_KEY, FISH_INSTANT_POSITION_V7_KEY, FISH_INSTANT_POSITION_V6_KEY, INSTANT_SETTLED_MIRROR_V5, INSTANT_REPORT_FLAT_V4, INSTANT_POSITIVE_NET_V3, INSTANT_MIRROR_WIN_V2, readInstantPositionSettings } from '@/lib/fish/instantPositionSettings';
 import { useInstantPositionSettings } from '../useInstantPositionSettings';
 import { captureExclusionKey, readCaptureExclusions } from '@/lib/fish/captureExclusions';
@@ -502,7 +502,7 @@ it('烹小鲜只读两版监测键，与捕捞批次并行且不提前放行整�
     const monitor=loadInstantMonitorPreferences(owner);
     expect(loadInstantMonitorPreferences(owner)).toBe(monitor);
     await vi.advanceTimersByTimeAsync(10);
-    expect(cloud.reads.filter(keys=>keys.includes(FISH_INSTANT_MONITOR_KEY))).toEqual([[FISH_INSTANT_MONITOR_V2_KEY,FISH_INSTANT_MONITOR_KEY]]);
+    expect(cloud.reads.filter(keys=>keys.includes(FISH_INSTANT_MONITOR_KEY))).toEqual([[FISH_INSTANT_MONITOR_V3_KEY,FISH_INSTANT_MONITOR_V2_KEY,FISH_INSTANT_MONITOR_KEY]]);
     expect(await monitor).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
     cloud.stallKey='';

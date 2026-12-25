@@ -11,6 +11,7 @@ export interface InstantDraftFields {
   monitor?: MonitorDraft;
   router?: LocalRouterFields;
   recovery?: boolean;
+  paperGap?:import('@/lib/fish/paperGap').PaperGap|null;
 }
 interface SavedDraft {
   raw:string;

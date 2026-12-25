@@ -1,3 +1,5 @@
+import {PaperGapEditor} from './PaperGapEditor';
+import {freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
 import { USDT_LINK_RECHECK, USDT_LIST_SUPERSEDED } from '@/lib/fish/usdtIssueText';
 import { FishStatusLine } from './FishStatusLine';
 import { useFishDeviceRole } from '@/lib/fish/deviceRoles';
@@ -51,6 +53,13 @@ function InstantHoldingPlanEditor({ plan, applied, templateId, recovery, setReco
   });
   const [restored,setRestored] = useState<InstantDraftFields>();
   const [notice,setNotice] = useState('');
+  const [gap,setGap]=useState(plan.paperGap);
+  const gapDirty=gap!==plan.paperGap;
+  const withGap=(p:QualityGroup)=>{
+    if(!gap&&!plan.paperGap)return p;
+    const {paperGap,frozenVersions,...base}=p;
+    return freezeQualityPlan({...base,...(gap?{paperGap:gap}:{})});
+  };
   const [usingLocal,setUsingLocal] = useState(false);
   const saveLocal = (readFields:()=>InstantDraftFields, validate:()=>void) => {
     if (!storage || saving) return;
@@ -58,7 +67,7 @@ function InstantHoldingPlanEditor({ plan, applied, templateId, recovery, setReco
     setNotice('');
     if (local.saved && !usingLocal && !window.confirm('覆盖当前原方案已有的本机草稿？')) return;
     try {
-      const saved=storage.write({...readFields(),recovery},local.saved);
+      const saved=storage.write({...readFields(),recovery,paperGap:gap??null},local.saved);
       setLocal({saved,issue:''});
       setUsingLocal(true);
     } catch {
@@ -82,12 +91,13 @@ function InstantHoldingPlanEditor({ plan, applied, templateId, recovery, setReco
     if (plans.length !== 1 || plans[0].id !== plan.id) throw Error('监测模板已变更，请重新选择');
     const next = replaceQualitySellPlans(study, plans).sellPlans?.[0];
     if (!next) throw Error('未找到持仓监测工作副本');
-    void apply(next);
+    void apply(withGap(next));
   };
   return <fieldset disabled={saving} className="min-w-0" onChangeCapture={()=>setNotice('')} onClickCapture={event=>{
     if ((event.target as HTMLElement).closest('button')) setNotice('');
   }}>
-    <NewHoldingSettings key={restored ? "restored" : "original"} plans={study.sellPlans} saveDraft={saveCopy} saveTemplate={saveTemplate} account={account} instant={{ templateName, onDirtyChange, restored, renderActions: (view,readFields) =>
+    <PaperGapEditor value={gap} set={g=>{setGap(g);if(g)setRecovery(true);onDirtyChange?.(true);}}/>
+    <NewHoldingSettings key={restored ? "restored" : "original"} plans={study.sellPlans} saveDraft={saveCopy} saveTemplate={saveTemplate?((p,n)=>saveTemplate(withGap(p),n)):undefined} account={account} instant={{ templateName, onDirtyChange:dirty=>onDirtyChange(dirty||gapDirty), restored, renderActions: (view,readFields) =>
       <>
         {(problem || view.error || error) && <p role="alert" className="w-full break-words text-destructive">{problem || view.error || error}</p>}
         {local.issue && <p role="alert" className="w-full text-destructive">{local.issue}</p>}
@@ -96,7 +106,7 @@ function InstantHoldingPlanEditor({ plan, applied, templateId, recovery, setReco
         {local.saved && !usingLocal && <button type="button" className="rounded-md border px-2 py-1.5" onClick={()=>{
           if (!local.saved || (view.dirty && !window.confirm('恢复本机草稿将替换当前未保存的编辑，继续？'))) return;
           setRestored(local.saved.fields);
-          setRecovery(!!local.saved.fields.recovery);
+          setRecovery(!!local.saved.fields.recovery);setGap(local.saved.fields.paperGap===undefined?plan.paperGap:local.saved.fields.paperGap??undefined);
           setUsingLocal(true);
           setProblem('');
           setNotice('已恢复本机草稿，未应用。');
@@ -108,7 +118,8 @@ function InstantHoldingPlanEditor({ plan, applied, templateId, recovery, setReco
           disabled={saving || draftOnly} onClick={() => {
             setProblem('');
             // 未编辑时直接保留所选模板快照。异步写入失败也不清除表单的修改标记。
-            if (!view.dirty) { void apply(); return; }
+            if(gap&&!recovery){setProblem('模拟首仓规则需要启用离线恢复 v3');return;}
+            if (!view.dirty) { try{void apply(gapDirty?withGap(plan):undefined);}catch(e){setProblem(String(e));}return; }
             try { saveCopy(view.build(undefined, plan.id)); }
             catch (cause) { setProblem(cause instanceof Error ? cause.message : '监测条件无效'); }
           }}>{saving ? '保存中…' : '保存设置'}</button>
@@ -177,6 +188,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
     setSaving(true);
     try {
       const next=plan && choice ? { ...choice, plan, name: plan.label } : choice;
+      if(next?.plan.paperGap&&!recovery)throw Error('模拟首仓规则需要启用离线恢复 v3');
       if(recovery && next) await monitor.save(next,'paper-recovery-v3'); else await monitor.save(next);
       if (mounted.current) done();
       return true;

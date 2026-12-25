@@ -105,6 +105,6 @@ export function sizeEventMirror(
     throw Error('事件镜像保本量不符合部分减仓或合约数量限制');
   return {quantity:sold.toFixed(lot.split('.')[1]?.length??0),percent:sold.div(held).times(100).toNumber(),
     openingFeeUsdt,takerRate,exitPrice:line.toNumber(),
-    event:{label:evidence.label,...(independent?{sizing:MIRROR_I15}:{}),referencePrice:bid,stopLine:line.toNumber(),
+    event:{label:evidence.label,...(independent?{sizing:MIRROR_I15} as const:{}),referencePrice:bid,stopLine:line.toNumber(),
       ...(guard?{guard:guard.toNumber()}:{}),...(fixed?{staticLine:fixed.toNumber()}:{})}};
 }

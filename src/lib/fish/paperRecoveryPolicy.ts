@@ -51,7 +51,7 @@ export async function assessPaperAdmission(record:PreEntryRecord,round:PreEntryR
   evaluate:(through:number,prior?:QualityResult)=>Promise<QualityResult>,
   firstTrade:(after:number)=>Promise<PaperTrade>):Promise<PaperAdmissionEvidence> {
   const times=paperConfirmation(record,round);
-  if(times.confirmedAt===times.signalAt)return {...times,state:'eligible'};
+  if(times.confirmedAt===times.signalAt&&!round.instantMonitor?.plan?.paperGap)return {...times,state:'eligible'};
   let prior:QualityResult|undefined;
   while(times.through>Math.floor(times.signalAt/60000)*60000){
     const result=await evaluate(times.through,prior);

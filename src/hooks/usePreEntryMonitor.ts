@@ -1,3 +1,4 @@
+import {paperRound,paperSize} from '@/lib/fish/paperGap';
 import {readInstantCampaignJob} from '@/lib/fish/instantCampaignStore';
 import {assessPaperAdmission,paperAdmissionDeadline,paperConfirmation,paperRecord,PAPER_ENTRY_VERIFICATION_MS,PAPER_RECOVERY_V3,type PaperAdmissionEvidence,type PaperAdmissionVerification} from '@/lib/fish/paperRecoveryPolicy';
 import {liveSymbolOccupied} from '@/lib/fish/instantAdmission';
@@ -261,7 +262,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         if (resuming && !accountCaptureAllows(owner,source)) return skipped('捕捞黑名单检查未通过，跳过开仓');
         const evidence = await assessPaperAdmission(record,completed,(through,prior)=>readPageInstantMonitor(
           {...record.sample,paperAdmissionCheckAt:times.confirmedAt},
-          monitor,record.matchedAt!,through,signal,prior,times.confirmedAt,completed.instantPosition),
+          monitor,record.matchedAt!,through,signal,prior,times.confirmedAt,paperSize(completed.instantPosition,monitor.plan?.paperGap)),
           after=>readPaperAdmissionTrade(source,after,signal,()=>{ trace.lastQuoteRequestAt = Date.now(); }));
         check();
         if (evidence.state !== 'eligible') return evidence;
@@ -281,7 +282,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
             }
           }
         };
-        const result = await reserveInstantAdmission(owner,child,completed,checkPaperReserve,resuming ? waitForPaperIdle : undefined);
+        const result = await reserveInstantAdmission(owner,child,paperRound(completed),checkPaperReserve,resuming ? waitForPaperIdle : undefined);
         if (result === true) return evidence;
         if (result === 'paper-full') trace.outcome = 'seat-full';
         return {...evidence, state:'unavailable', reason:result==='paper-full' ? '模拟盘名额已满' : '模拟同币占用或本次未获准开仓'};
@@ -345,7 +346,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
               ? '模拟准入已取消' : '消化吸收抢占后，模拟首仓续核已逾期');
             if (!active()) return;
             replace(final);
-            if (final.paperAdmission?.state==='eligible') onDeferredMatch?.({record:paperRecord(final,final.paperAdmission),round:completed});
+            if (final.paperAdmission?.state==='eligible') onDeferredMatch?.({record:paperRecord(final,final.paperAdmission),round:paperRound(completed)});
           } catch (cause) {
             if (!active()) return;
             trace.outcome = signal.aborted ? 'cancelled' : 'unavailable';
@@ -425,7 +426,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         unconfirmedAdmissions.current.delete(completed.id);
         setAutomaticError('');
         if (saved.status === 'matched') onMatch?.({ record: saved, round: completed });
-              else if(saved.paperAdmission?.state==='eligible') onMatch?.({record:paperRecord(saved,saved.paperAdmission),round:completed});
+              else if(saved.paperAdmission?.state==='eligible') onMatch?.({record:paperRecord(saved,saved.paperAdmission),round:paperRound(completed)});
       }
       void projectCompleted([saved]).catch(() => undefined);
       return true;
@@ -591,7 +592,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
               unconfirmedAdmissions.current.delete(completed.id);
               setAutomaticError('');
               if (saved.status === 'matched') onMatch({ record: saved, round: completed });
-              else if(saved.paperAdmission?.state==='eligible') onMatch({record:paperRecord(saved,saved.paperAdmission),round:completed});
+              else if(saved.paperAdmission?.state==='eligible') onMatch({record:paperRecord(saved,saved.paperAdmission),round:paperRound(completed)});
             }
           } catch (reason) {
             if (generation === epoch.current) setAutomaticError(reason instanceof Error ? reason.message : '入选结果尚未保存');

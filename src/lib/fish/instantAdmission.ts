@@ -1,3 +1,4 @@
+import {claimPaperGap} from '@/lib/fish/paperGapClock';
 import {instantMonitorSize} from './instantMonitorExecution';
 import { instantPositionInput } from './instantCampaign';
 import { readInstantCampaignJob, readOpenInstantPositions, readPendingInstantCampaignJobs, saveInstantPosition } from './instantCampaignStore';
@@ -78,6 +79,7 @@ export async function reserveInstantAdmission(owner: string, record: PreEntryRec
         failedInsideWrite = undefined;
         let guardRejected = false;
         let creating = false;
+        let rollback:(()=>Promise<void>)|undefined;
         try {
           if (waitForPaperIdle) await waitForPaperIdle();
           beforePaperReserve();
@@ -85,13 +87,25 @@ export async function reserveInstantAdmission(owner: string, record: PreEntryRec
             guardRejected = true;
           } else {
             instantMonitorSize(input.monitor,input.instantPosition);
+            const g=input.monitor?.plan?.paperGap;
+            if(g?.windows.some(w=>w.enabled)){
+              if(input.paperAdmission?.trade?.at!==input.buyAt)throw Error('模拟开仓间隔需要实际成交时间');
+              beforePaperReserve();
+              const decision=await claimPaperGap(owner,g,input.id,input.buyAt);
+              if(typeof decision==='string'&&decision)throw Error(decision);
+              if(typeof decision==='function')rollback=decision;
+            }
             creating = true;
             const saved = await saveInstantPosition(owner,input,undefined,checkAtWrite);
             return saved.input.recordId === input.recordId;
           }
         } catch (cause) {
           // A storage failure is ambiguous unless the transaction explicitly declined creation.
-          if (creating && !failedInsideWrite) throw cause;
+          if (creating && !failedInsideWrite) {
+            if(rollback && !(await priorJob()))await rollback();
+            throw cause;
+          }
+          if(rollback)await rollback();
           if (cause instanceof FishIdlePreempted && waitForPaperIdle) continue;
           const existing = await priorJob();
           if (existing) return priorEligible(existing);

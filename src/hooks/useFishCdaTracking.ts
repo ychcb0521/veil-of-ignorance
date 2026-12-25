@@ -1,3 +1,5 @@
+import {freezeQualityPlan,planVersionChanges} from '@/lib/fish/qualityPlanVersions';
+import {paperRound} from '@/lib/fish/paperGap';
 import {manualInstantMonitorClose as settlePaperExit} from '@/lib/fish/instantMonitorExecution';
 import {paperRecord,PAPER_RECOVERY_V3,activationEstimate,paperActivationTrade} from '@/lib/fish/paperRecoveryPolicy';
 import { auditSimulatedPosition, migrateSimulatedAuditDue, SIMULATED_AUDIT_PERIOD, validSimulatedWatch, type SimulatedWatch, type SimulatedAuditCommand } from '@/lib/fish/simulatedExitAudit';
@@ -144,9 +146,15 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
           {
             const monitor=round.instantMonitor;
             const {paperExecution:_paper,...liveMonitor}=monitor??{};
+            // The live book only receives the verified holding rules, never simulation admission options.
+            if('plan' in liveMonitor&&monitor?.plan?.paperGap&&monitor.plan.frozenVersions?.length&&!planVersionChanges(monitor.plan).length){
+              const {paperGap,frozenVersions,...holding}=monitor.plan;
+              const projected=freezeQualityPlan(holding);
+              if(frozenVersions.filter(v=>v.key!=='paper-gap').every(v=>projected.frozenVersions?.some(p=>p.key===v.key&&p.version===v.version)))liveMonitor.plan=projected;
+            }
             books.push({record:{...record,status:'matched',matchedAt:record.liveOnlyMatchedAt},round:monitor?{...round,instantMonitor:liveMonitor as typeof monitor}:round});
           }
-        if(record.paperAdmission.state==='eligible')books.push({record:paperRecord(record,record.paperAdmission),round});
+        if(record.paperAdmission.state==='eligible')books.push({record:paperRecord(record,record.paperAdmission),round:paperRound(round)});
         return books;
       }
       if (round && record.liveOnlyMatchedAt && record.status === 'unmatched' && round.liveCapturedAt && round.instantPosition?.balanceObservedAt && record.sample.source.seatBooks?.includes('live')!==false)

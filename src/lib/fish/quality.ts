@@ -65,6 +65,7 @@ export const QUALITY_MINUTE = 60_000;
 export type QualityEntryMode = 'capture' | 'signal';
 export interface QualityExitRule { downCross?:DownCross; triggerCount?: import('./triggerCount').Counted['triggerCount'];  metric: string; direction: '<' | '>' | '>='; threshold: number; version?: DownCross['version'] | typeof import('./qualityStaticDrawdownSell').STATIC_DRAWDOWN_SELL_VERSION | typeof import('./qualityStaticDrawdownSell').TIMED_STATIC_DRAWDOWN_VERSION | typeof DBL5_SELL_VERSION | typeof import("./qualityDbl5Sell").DBL5_SELL_OR_VERSION; boxSell?: import('./qualityBoxStop').BoxStopRule; bandThresholds?: number[]; mirrorScopeVersion?: typeof import('./qualityStaticDrawdownSell').PRE_MIRROR_STATIC_SELL_VERSION }
 export interface QualityGroup {
+  paperGap?:import('./paperGap').PaperGap;
   /** Historical snapshot only. Never bind a saved rule to a current opening. */
   firstEntryVetoes?: import('./qualityAdditionVeto').QualityAdditionEntryVeto[];
   impulse1115Classification?:HoldingImpulse1115Rule;

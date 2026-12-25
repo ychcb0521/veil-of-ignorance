@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getUnpersistedStateMetadata, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
-import { FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY, monitorPreferenceKey, monitorPreferenceKeys, type MonitorPreferenceKey, INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue, readInstantMonitorSettings, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
+import { FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY, monitorPreferenceKey, monitorPreferenceKeys, type MonitorPreferenceKey, INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue, readInstantMonitorSettings, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
 import { readFishPreferences, updateFishPreference } from '@/lib/fish/fishPreferencesDb';
 import { pushSimStateImmediately, sameJsonContent } from '@/lib/simStateSync';
 
 type Backup = { raw: string; savedAt: number; synced?: true };
 const backupKey = (owner: string, key: MonitorPreferenceKey) =>
-  (key === FISH_INSTANT_MONITOR_V2_KEY ? 'instant-monitor-settings.v2/' : 'instant-monitor-settings.v1/') + encodeURIComponent(owner);
+  (key === FISH_INSTANT_MONITOR_V3_KEY ? 'instant-monitor-settings.v3/' : key === FISH_INSTANT_MONITOR_V2_KEY ? 'instant-monitor-settings.v2/' : 'instant-monitor-settings.v1/') + encodeURIComponent(owner);
 const syncOptions = { preference: true, waitForRetry: true };
 type Pending = { owner: string; preference: MonitorPreferenceKey; backup: Backup; localBackup?: Promise<boolean> };
 
@@ -73,7 +73,7 @@ export function useInstantMonitorSettings(owner: string | undefined) {
     const restoreBackup = async () => {
       if (typeof indexedDB === 'undefined') return;
       const backups = await readFishPreferences<Backup | null>(monitorPreferenceKeys.map(k => backupKey(owner, k)));
-      const preference = initial[0] !== null || backups[0] ? FISH_INSTANT_MONITOR_V2_KEY : FISH_INSTANT_MONITOR_KEY;
+      const preference = monitorPreferenceKeys.find((k,i)=>initial[i]!==null||backups[i])??FISH_INSTANT_MONITOR_KEY;
       const index = monitorPreferenceKeys.indexOf(preference);
       const backup = backups[index], key = keys[index], startingRaw = initial[index];
       if (!active || !backup || pending.current || inFlight.current || readPersistedStateRaw(key) !== startingRaw ||
@@ -114,12 +114,13 @@ export function useInstantMonitorSettings(owner: string | undefined) {
   }, [owner, syncPending]);
   const save = useCallback(async (template?: InstantMonitorPlanChoice, paperExecution?:typeof import('@/lib/fish/paperRecoveryPolicy').PAPER_RECOVERY_V3) => {
     if (!owner) throw new Error('请先登录后保存持仓监测设置');
+    if(template?.plan.paperGap&&!paperExecution)throw Error('模拟首仓规则需要启用离线恢复 v3');
     const issue = template && instantMonitorTemplateIssue(template);
     if (issue) throw new Error(issue);
     const settings = template ? {
       version: INSTANT_TEMPLATE_MONITOR, ...(paperExecution?{paperExecution}:{}), templateId: template.id, name: template.name, plan: structuredClone(template.plan),
     } : null;
-    const preference = template?.plan.addition?.continuation || template?.plan.router?.structure.addition?.continuation ||
+    const preference = template?.plan.paperGap || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V3_KEY ? FISH_INSTANT_MONITOR_V3_KEY : template?.plan.addition?.continuation || template?.plan.router?.structure.addition?.continuation ||
       template?.plan.router?.attack.addition?.continuation ? FISH_INSTANT_MONITOR_V2_KEY : monitorPreferenceKey(owner);
     const key = getUserPrefix(owner) + preference;
     const backup = { raw: JSON.stringify(settings), savedAt: Date.now() };
