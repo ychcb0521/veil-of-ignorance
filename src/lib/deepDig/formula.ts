@@ -77,6 +77,7 @@ const ORIGINAL_FUNCTIONS: readonly FunctionSpec[] = [
   { name: 'clip', min: 3, max: 3, usage: 'clip(x, lo, hi)', help: '截断到 lo ~ hi' },
   { name:'two_adx_return', min:8, max:8, usage:'two_adx_return(H, L, C, BASE_VOLUME, 14, 3, 10, 0.1)', help:'带方向的两因素ADX-自制。在两项原值上分别加入价格和成交币数的单根对比涨跌幅，再等权合成。' },
   { name:'volume_efficiency', min:9,max:9,usage:'volume_efficiency(H, L, C, BASE_VOLUME, 14, 3, 1.5, 0.5, 1)',help:'量价效能，末三项为正量权重、负量权重、最小分母。' },
+  { name:'volume_abundance', min:9,max:9,usage:'volume_abundance(H, L, C, BASE_VOLUME, 14, 3, 1.5, 0.5, 1)',help:'量能充沛度，末三项为正量权重、负量权重、最小分母。' },
   { name:'momentum_adx', min:7, max:7, usage:'momentum_adx(H, L, C, BASE_VOLUME, 14, 3, 0)', help:'量能与动能ADX。末位 0 共振原值，1 双正，2 双负，3 动正量负，4 动负量正，5 背离合计。分项取绝对强度。' },
   { name:'directional_two_adx', min:6, max:6, usage:'directional_two_adx(H, L, C, BASE_VOLUME, 14, 3)', help:'带方向的两因素ADX。带方向的 ADX（ATR版）与带价格方向的VADX 原值各占一半。共用 N，S 仅平滑 VADX。' },
   { name:'price_vadx', min:4, max:4, usage:'price_vadx(C, BASE_VOLUME, 14, 3)', help:'带价格方向的VADX。收盘价与成交币数隔 N 根逐对比较，先按价格赋方向，最近 N 对取均值，最后按 S 根 Wilder 平滑。' },
@@ -198,7 +199,7 @@ export function programHistoryBars(program: Program, params: Record<string, numb
     else if (n.name === 'ago') extra = barsForHours(arg(1), barMinutes);
     else if (n.name === 'beta') extra = barsForHours(arg(2), barMinutes) - 1;
     else if (n.name === 'adx' || n.name === 'signed_adx' || n.name === 'signed_adx_atr' || n.name === 'signed_adx_atr_return') extra = 2 * arg(3) - 1;
-    else if (n.name === 'volume_efficiency' || n.name === 'momentum_adx' || n.name === 'directional_two_adx' || n.name === 'two_adx_return') extra=directionalTwoAdxHistory(arg(4),arg(5));
+    else if (n.name === 'volume_abundance' || n.name === 'volume_efficiency' || n.name === 'momentum_adx' || n.name === 'directional_two_adx' || n.name === 'two_adx_return') extra=directionalTwoAdxHistory(arg(4),arg(5));
     else if (n.name === 'price_vadx') extra=priceVadxHistory(arg(2),arg(3));
     else if (n.name === 'smooth_volume_adx' || n.name === 'smooth_volume_adx3') {
       const index=n.name==='smooth_volume_adx'?4:5;
@@ -888,12 +889,13 @@ function call(name: string, args: Value[], line: number, barMinutes: number, res
       return isSeries(x)&&isSeries(y)&&isSeries(z)&&isSeries(args[3])
         ? twoAdxReturn(x,y,z,args[3],n,s,p,v,memo?.times,barMinutes*60000):NaN;
     }
+    case 'volume_abundance':
     case 'volume_efficiency': {
       const [n,s,p,m,f]=[4,5,6,7,8].map(i=>scalarArg(args[i],name,'参数',line));
       if (![n,s].every(k=>Number.isSafeInteger(k)&&k>0)||![p,m,f].every(k=>Number.isFinite(k)&&k>0))
         throw new FormulaError('周期和平滑须为正整数，两项权重和最小分母须大于零',line);
       return isSeries(x)&&isSeries(y)&&isSeries(z)&&isSeries(args[3])
-        ? momentumSeries(6,x,y,z,args[3],n,s,memo?.times,barMinutes*60000,p,m,f):NaN;
+        ? momentumSeries(name==='volume_abundance'?7:6,x,y,z,args[3],n,s,memo?.times,barMinutes*60000,p,m,f):NaN;
     }
     case 'momentum_adx': {
       const n=scalarArg(args[4],name,'周期',line), s=scalarArg(args[5],name,'平滑根数',line);

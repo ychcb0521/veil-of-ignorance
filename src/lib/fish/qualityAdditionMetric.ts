@@ -23,7 +23,7 @@ export type StrengthDraft = Omit<StrengthSettings,'hours'|'compareHours'> & {
 export type AdditionMetricTime = Partial<Record<TimeField, string>> & { strength?: StrengthDraft; background?: BackgroundConfig; interval?: ResearchInterval; atrBars?: string; adxBars?: string; returnWeight?: string; volumeWeight?: string; ratioFloor?:string; smoothBars?: string };
 const atrPriceCall = /^(\s*ATRP\s*=\s*atr\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*\))/m;
 
-const effCall = /^(\s*VOLUME_EFFICIENCY\s*=\s*volume_efficiency\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
+const effCall = /^(\s*VOLUME_(?:EFFICIENCY|ABUNDANCE)\s*=\s*volume_(?:efficiency|abundance)\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
 const twoReturnCall = /^(\s*TWO_ADX_RETURN\s*=\s*two_adx_return\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
 const momentumCall = /^(\s*MOMENTUM_[A-Z]+\s*=\s*momentum_adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)(?=\s*,)/m;
 const twoAdxCall = /^(\s*DIRECTIONAL_TWO_ADX\s*=\s*directional_two_adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)(?=\s*\))/m;
@@ -36,7 +36,7 @@ const signedAdxCall = /^(\s*ADX_SIGNED_RETURN\s*=\s*signed_adx\(\s*H\s*,\s*L\s*,
 const signedAdxAtrReturnCall = /^(\s*ADX_SIGNED_RETURN_ATR\s*=\s*signed_adx_atr_return\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(\s*,\s*)((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
 export function metricBarPeriod(def: DeepDigFeatureDef) {
   const spec = def.id === ADX_DEF.id ? { name:'ADX', key:'adxBars' as const, call:adxCall }
-    : /^(six24-v1--)?volume-efficiency-v1$/.test(def.id) ? {name:def.short,key:'adxBars' as const,call:effCall}
+    : /^(six24-v1--)?volume-(efficiency|abundance)-v1$/.test(def.id) ? {name:def.short,key:'adxBars' as const,call:effCall}
     : /^(six24-v1--)?momentum-adx-/.test(def.id) ? {name:def.short,key:'adxBars' as const,call:momentumCall}
     : def.id==='two-adx-return-v1'||def.id==='six24-v1--two-adx-return-v1' ? {name:def.short,key:'adxBars' as const,call:twoReturnCall}
     : def.id==='directional-two-adx-v1'||def.id==='six24-v1--directional-two-adx-v1' ? {name:def.short,key:'adxBars' as const,call:twoAdxCall}
@@ -214,7 +214,7 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
   if (weightChanged && (!Number.isFinite(weight) || weight < 0)) throw Error('涨跌幅权重须为非负有限数');
   const floor=barPeriod?.ratioFloor!==undefined && time.ratioFloor?.trim()?Number(time.ratioFloor):barPeriod?.ratioFloor;
   const floorChanged=floor!==barPeriod?.ratioFloor;
-  if (floor!==undefined && ![floor,weight,volumeWeight].every(x=>x!==undefined&&Number.isFinite(x)&&x>0)) throw Error('量价效能的两项权重和最小分母须大于零');
+  if (floor!==undefined && ![floor,weight,volumeWeight].every(x=>x!==undefined&&Number.isFinite(x)&&x>0)) throw Error('量价指标的两项权重和最小分母须大于零');
   const smoothBars=barPeriod?.smooth && time.smoothBars?.trim()?Number(time.smoothBars):barPeriod?.smoothBars;
   const smoothChanged=smoothBars!==barPeriod?.smoothBars;
   if (smoothChanged && (!Number.isSafeInteger(smoothBars) || smoothBars<1)) throw Error('平滑根数须为正整数');

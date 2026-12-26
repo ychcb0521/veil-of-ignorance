@@ -9,12 +9,12 @@ import {evaluateFishProgram} from '../../fish/algorithm';
 import {groupDeepDigFeatures} from '../../customIndicatorGroups';
 import {mbiBars} from './fixtures/mbiBars';
 
-it('生成77个独立六段副图，旧定义与捕捞指纹不变，保存后不递归派生',()=>{
+it('生成78个独立六段副图，旧定义与捕捞指纹不变，保存后不递归派生',()=>{
  const base=mergeFeatureDefs([]),all=withSixBlockFeatures(base),six=all.filter(d=>d.sixSourceId);
- expect(six).toHaveLength(77);
- expect(six.map(s=>s.sixSourceId)).toEqual(expect.arrayContaining(['volume-efficiency-v1','momentum-adx-v1','momentum-adx-bull-v1','momentum-adx-bear-v1','momentum-adx-pn-v1','momentum-adx-np-v1','momentum-adx-div-v1','bss-100-v1','directional-adx-atr-v1','directional-adx-atr-vd-a-v1','directional-adx-atr-vd-v1','adx-signed-return-atr-v1','directional-adx-atr-vd-a-smooth-v1','directional-adx-atr-vd-smooth-v1','price-vadx-v1','directional-two-adx-v1','two-adx-return-v1']));
+ expect(six).toHaveLength(78);
+ expect(six.map(s=>s.sixSourceId)).toEqual(expect.arrayContaining(['volume-abundance-v1','volume-efficiency-v1','momentum-adx-v1','momentum-adx-bull-v1','momentum-adx-bear-v1','momentum-adx-pn-v1','momentum-adx-np-v1','momentum-adx-div-v1','bss-100-v1','directional-adx-atr-v1','directional-adx-atr-vd-a-v1','directional-adx-atr-vd-v1','adx-signed-return-atr-v1','directional-adx-atr-vd-a-smooth-v1','directional-adx-atr-vd-smooth-v1','price-vadx-v1','directional-two-adx-v1','two-adx-return-v1']));
  expect(groupDeepDigFeatures(all).find(g=>g.key==='six24')?.items).toEqual(six);
- expect(accountFeatureDefs().filter(d=>d.sixSourceId)).toHaveLength(77);
+ expect(accountFeatureDefs().filter(d=>d.sixSourceId)).toHaveLength(78);
  expect(fishFeatureDefinitions(all).filter(d=>!d.sixSourceId)).toEqual(fishFeatureDefinitions(base));
  expect(all.slice(0,base.length).map(definitionKey)).toEqual(base.map(definitionKey));
  const items=accountResearchIndicators(all);
