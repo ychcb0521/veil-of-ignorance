@@ -15,10 +15,11 @@ export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>v
     <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={value.fixedFive} onChange={e=>set({...value,fixedFive:e.target.checked})}/>模拟首仓按可用资金 5% · 20 倍（覆盖通用仓位）</label>
     <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={!!value.lossGuard} onChange={e=>set({...value,lossGuard:e.target.checked?'paper-dbl5-loss-v1':undefined})}/>A5-B · 镜像前 DBL-5 红叉，下一分钟开盘亏损或平价全平，盈利忽略（模拟）</label>
     {value.doubleVeto&&<div className="rounded border px-2 py-2">
-      {value.doubleVeto.version==='a5c-double-total3-v2'&&<div className="font-medium">本笔持仓累计否决 3 次后停止加仓。同一时刻只计一次，加仓成功不清零，退出规则不变。</div>}
+      {value.doubleVeto.version!=='a5c-double-v1'&&<div className="font-medium">本笔持仓累计否决 3 次后停止加仓。同一时刻只计一次，加仓成功不清零，退出规则不变。</div>}
+      {value.doubleVeto.version==='a5c-double-raw4-v3'&&<div>方案 0 含 5 分钟 ATR 占比 ＜0.3% 或 ＞4.5%、15 分钟 ＜1% 否决。另查已收盘 15 分钟原版、自制双因素 ADX 原值，任一 ＜−4 否决。</div>}
       <strong className="text-primary">A5-C · 模拟镜像后均衡加仓</strong>
       <div>DBL-5 新箱体确认 · 仅实线 · 1.5 ATR · 最多 {value.doubleVeto.addition.maxRounds} 次 · 不限最低涨幅</div>
-      <div>每次先查方案 0 的 15 项否决，再核验五项趋势佐证。缺读数跳过。加仓后按最新均衡线或 AVG₂ 退出。</div>
+      <div>每次先查方案 0 的 {value.doubleVeto.capture.razors.plans.reduce((n,p)=>n+p.rules.filter(r=>r.enabled).length+(p.gates??[]).filter(g=>g.enabled).length,0)} 项否决，再核验五项趋势佐证。缺读数跳过。加仓后按最新均衡线或 AVG₂ 退出。</div>
     </div>}
     <p className="text-muted-foreground">离线恢复 v3 · 所有币共用模拟成交时间。首笔放行，同币占用不重置。240 小时为 10 天，终点留空表示不限。实盘独立。</p>
   </>}

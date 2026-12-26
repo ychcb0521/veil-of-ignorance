@@ -28,3 +28,14 @@ it('方案0先否决；五项全部严格通过，盘中只用当时已闭合的
  load.mockRejectedValueOnce(Error('行情缺失'));
  expect(await run(t)).toContain('缺读数');
 });
+
+it('新模板只取完整15分钟组，旧模板不追加检查',async()=>{
+ const cut=900000000,at=cut+300000;
+ const load=vi.fn(async(_:unknown,start:number,end:number)=>{
+   if(end-start===900000000){expect(end).toBe(cut);return [];}
+   return [{openTime:start,high:41,low:39,volume:1,close:40}];
+ });
+ const run=(version:DoubleVeto['version'])=>doubleVetoReader({version,capture:{}} as DoubleVeto,{symbol:'AAAUSDT'} as never,load as never,new AbortController().signal)(at);
+ expect(await run('a5c-double-total3-v2')).toBeUndefined();
+ expect(await run('a5c-double-raw4-v3')).toContain('双 ADX 行情缺失');
+});

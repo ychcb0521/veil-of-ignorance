@@ -8,8 +8,10 @@ import {compileFishProgram,evaluateFishProgram} from './algorithm';
 import {withinCaptureLimit} from './thresholdRange';
 import {createRazorCheck} from './razorCheck';
 
+import {additionRawAdx,RAW_STEP} from './additionRawAdx';
+
 export interface DoubleVeto {
-  version:'a5c-double-v1'|'a5c-double-total3-v2';
+  version:'a5c-double-v1'|'a5c-double-total3-v2'|'a5c-double-raw4-v3';
   addition:QualityAdditionRule;
   capture:Pick<import('./accountSettings').FishAccountSettings,'cards'|'roles'|'razors'>;
 }
@@ -38,6 +40,11 @@ export function doubleVetoReader(cfg:DoubleVeto,row:TradeSignal,load:FishReconst
         }
         const value=evaluateFishProgram(bars,p).average.at(-1);
         if(value==null||!Number.isFinite(value)||!withinCaptureLimit(value,p.settings,p.scale))return '趋势佐证 '+(i+1)+' 未通过';
+      }
+      if(cfg.version==='a5c-double-raw4-v3'){
+        const cut=Math.floor(at/RAW_STEP)*RAW_STEP;
+        const bars=await load(row,cut-1000*RAW_STEP,cut,{...plan,atrPctWarmup:true},signal);
+        return additionRawAdx(bars,cut);
       }
     }catch(e){
       if(signal.aborted||e instanceof Error&&e.name==='AbortError')throw e;
