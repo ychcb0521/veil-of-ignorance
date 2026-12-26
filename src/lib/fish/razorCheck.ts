@@ -12,7 +12,8 @@ import {signedAdxAtrReturn} from '../signedAdxAtrReturn';
 import {adxRazorScores} from './adxRazorScores';
 import {hourlyAdxRaw,HOUR_MS,HOURLY_ADX_BARS} from './hourlyAdxRazor';
 import {signalAtrPct} from './signalAtrPct';
-import { ATR5_HIGH,ATR5,ATR15,HOURLY_BELOW_GATE,HOURLY_ADX_GATE,LONG_UPPER_GATE,DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import {momentumSeries} from '../directionalTwoAdx';
+import { MEMORY5,ATR5_HIGH,ATR5,ATR15,HOURLY_BELOW_GATE,HOURLY_ADX_GATE,LONG_UPPER_GATE,DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
 import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
 
@@ -103,7 +104,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     };
     for(const [i,g] of gates.entries()){
       if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-      if(g.kind===ATR5_HIGH||g.kind===ATR5||g.kind===ATR15){
+      if(g.kind===MEMORY5||g.kind===ATR5_HIGH||g.kind===ATR5||g.kind===ATR15){
         validateGate(g);
         const step=300000,cut=Math.floor(hit/step)*step;
         const count=gates.some(x=>x.kind===ATR15)?1500+(cut/step)%3:500;
@@ -112,6 +113,17 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
           usesTaker:false,compiled:{...price.compiled,usesAmounts:false},
         },signal);
         if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
+        if(g.kind===MEMORY5){
+          const bars=atrRows.filter(b=>b.openTime<cut).slice(-500);
+          const times=bars.map(b=>b.openTime);
+          if(!times.length||times.some((t,i)=>t!==cut-(bars.length-i)*step))
+            throw new FishError(gateLabels[g.kind]+' 已收盘行情不连续','history');
+          const value=momentumSeries(8,bars.map(b=>b.high),bars.map(b=>b.low),bars.map(b=>b.close),
+            bars.map(b=>b.volume),14,3,times,step,1.5,0.7,1,7).at(-1);
+          if(value==null||!Number.isFinite(value))throw new FishError(gateLabels[g.kind]+' 缺少有效读数','history');
+          if(value<g.upperExclusive)return gateLabels[g.kind]+' · '+value+' < '+g.upperExclusive;
+          continue;
+        }
         const pct=signalAtrPct(atrRows,hit,g.kind===ATR15?3:1);
         if(pct===null)throw new FishError(gateLabels[g.kind]+' 缺少已收盘行情','history');
         if(g.kind===ATR5_HIGH){

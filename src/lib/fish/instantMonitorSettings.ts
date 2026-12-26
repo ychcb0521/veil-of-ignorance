@@ -9,9 +9,11 @@ export const FISH_INSTANT_MONITOR_KEY = 'fish-instant-monitor-settings.v1';
 export const FISH_INSTANT_MONITOR_V2_KEY = 'fish-instant-monitor-settings.v2';
 export const FISH_INSTANT_MONITOR_V3_KEY = 'fish-instant-monitor-settings.v3';
 export const FISH_INSTANT_MONITOR_V4_KEY = 'fish-instant-monitor-settings.v4';
-export const monitorPreferenceKeys = [FISH_INSTANT_MONITOR_V4_KEY, FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY] as const;
+export const FISH_INSTANT_MONITOR_V5_KEY = 'fish-instant-monitor-settings.v5';
+export const monitorPreferenceKeys = [FISH_INSTANT_MONITOR_V5_KEY, FISH_INSTANT_MONITOR_V4_KEY, FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY] as const;
 export type MonitorPreferenceKey = typeof monitorPreferenceKeys[number];
 export function monitorPreferenceKey(owner: string): MonitorPreferenceKey {
+  if(readPersistedStateRaw(getUserPrefix(owner)+FISH_INSTANT_MONITOR_V5_KEY)!==null)return FISH_INSTANT_MONITOR_V5_KEY;
   if(readPersistedStateRaw(getUserPrefix(owner)+FISH_INSTANT_MONITOR_V4_KEY)!==null)return FISH_INSTANT_MONITOR_V4_KEY;
   if(readPersistedStateRaw(getUserPrefix(owner)+FISH_INSTANT_MONITOR_V3_KEY)!==null)return FISH_INSTANT_MONITOR_V3_KEY;
   // An explicit reset ('null') in v2 must not resurrect an older selection.

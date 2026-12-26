@@ -64,9 +64,26 @@ it('主备独立添加、保存、恢复和实际否决，旧模板保持独立'
    fireEvent.click(screen.getByLabelText(/启用5 分钟 ATR/));
    fireEvent.change(screen.getByLabelText(/5 分钟 ATR.*阈值/),{target:{value:id==='main'?'0.4':'0.6'}});
  }
+ fireEvent.change(await screen.findByLabelText('添加算法否决'),{target:{value:'gate:'+MEMORY5}});
+ expect(screen.getByLabelText(/量能充沛度.*阈值/)).toHaveValue(0);
+ expect(screen.getByLabelText(/启用量能充沛度/)).toBeChecked();
  view.unmount();
  const restored=validateRazors(JSON.parse(JSON.stringify(book)));
  expect(await check(restored.plans[0].gates!).result).toContain('5 分钟');
- expect(await check(restored.plans[1].gates!).result).toBeUndefined();
+ expect(restored.plans[1].gates!.at(-1)).toEqual(parseGate(newGate(MEMORY5)));
+ expect(await check(restored.plans[1].gates!.slice(0,-1)).result).toBeUndefined();
  expect(JSON.stringify(validateRazors(old))).toEqual(before);
+});
+import {MEMORY5} from '../razorLimits';
+import {momentumSeries} from '../../directionalTwoAdx';
+it('记忆剃刀用已收盘5分钟原值，负值否决、零值放行',async()=>{
+ const gate=parseGate(newGate(MEMORY5));
+ expect(gate).toEqual({kind:MEMORY5,enabled:true,upperExclusive:0});
+ const down=bars.map((b,i)=>({...b,open:2000-i,close:2000-i,high:2002-i,low:1998-i,volume:i+10}));
+ const data=down.slice(-501,-1);
+ const values=momentumSeries(8,data.map(b=>b.high),data.map(b=>b.low),data.map(b=>b.close),data.map(b=>b.volume),14,3,data.map(b=>b.openTime),300000,1.5,.7,1,7);
+ expect(values.at(-1)).toBeLessThan(0);
+ expect(await check([gate],down).result).toContain(String(values.at(-1)));
+ expect(await check([gate],down.map(b=>({...b,volume:10}))).result).toBeUndefined();
+ expect(await check([gate],down.map(b=>({...b,open:3000-b.open,close:3000-b.close,high:3000-b.low,low:3000-b.high}))).result).toBeUndefined();
 });

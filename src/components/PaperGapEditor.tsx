@@ -1,3 +1,4 @@
+import {MEMORY5} from '@/lib/fish/razorLimits';
 import {a5Gap,type PaperGap} from '@/lib/fish/paperGap';
 export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>void}){
  return <details open={!!value} className="rounded-md border px-3 py-2 text-xs">
@@ -22,6 +23,7 @@ export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>v
     {value.doubleVeto&&<div className="rounded border px-2 py-2">
       {value.doubleVeto.version!=='a5c-double-v1'&&<div className="font-medium">本笔持仓累计否决 3 次后停止加仓。同一时刻只计一次，加仓成功不清零，退出规则不变。</div>}
       {value.doubleVeto.version==='a5c-double-raw4-v3'&&<div>方案 0 含 5 分钟 ATR 占比 ＜0.3% 或 ＞4.5%、15 分钟 ＜1% 否决。另查已收盘 15 分钟原版、自制双因素 ADX 原值，任一 ＜−4 否决。</div>}
+      {value.doubleVeto.capture.razors?.plans.flatMap(p=>p.gates??[]).map((g,i)=>g.kind===MEMORY5&&g.enabled?<div key={i}>加仓否决 · 量能充沛度·记忆 5分钟原值 ＜ {g.upperExclusive}（14 / 3 / 7，正负权重 1.5 / 0.7，最小分母 1）</div>:null)}
       <strong className="text-primary">A5-C · 模拟镜像后均衡加仓</strong>
       <div>DBL-5 新箱体确认 · 仅实线 · 1.5 ATR · 最多 {value.doubleVeto.addition.maxRounds} 次 · 不限最低涨幅</div>
       <div>每次先查方案 0 的 {value.doubleVeto.capture.razors.plans.reduce((n,p)=>n+p.rules.filter(r=>r.enabled).length+(p.gates??[]).filter(g=>g.enabled).length,0)} 项否决，再核验五项趋势佐证。缺读数跳过。加仓后按最新均衡线或 AVG₂ 退出。</div>
