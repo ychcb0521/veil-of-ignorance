@@ -1,6 +1,6 @@
 import {cumulativeStrength,signedSums} from './fish/cumulativeStrength';
 import {marketLines,STRENGTH_CHART,strengthLines,strengthPlot} from './strengthChart';
-import { momentumAdx,momentumSeries,momentumSpec,TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx, hasVadxComponent } from './directionalTwoAdx';
+import { chartMomentum,momentumSeries,momentumSpec,TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx, hasVadxComponent } from './directionalTwoAdx';
 import { PRICE_VADX, priceVadx } from './priceVadx';
 import { VOLUME_ADX, volumeAdxValues, isSmoothAdx } from './volumeAdx';
 import { signedAdxAtrReturn } from './signedAdxAtrReturn';
@@ -323,11 +323,11 @@ export function bssPoints(dataList: KLineData[], recentHours: number | undefined
 export const AVG_DEFAULT_HOURS = 24;
 /** 均线副图（第二个参数 = 均线时长 N）。 */
 const signedBssPanes=signedSums.map(x=>({...x,core:'BSS',kcName:'BSS_'+x.suffix,title:'BSS '+x.label}));
-export const signedSumsFor = (core:string) => momentumSpec(core)?.mode ? signedSums.slice(0,1) : signedSums;
-const signedAdxPanes = [DIRECTIONAL_TWO_ADX,TWO_ADX_RETURN,...momentumAdx].flatMap(({core,name})=>
+export const signedSumsFor = (core:string) => momentumSpec(core)?.mode && core!=='VOLUME_EFFICIENCY' ? signedSums.slice(0,1) : signedSums;
+const signedAdxPanes = [DIRECTIONAL_TWO_ADX,TWO_ADX_RETURN,...chartMomentum].flatMap(({core,name})=>
   signedSumsFor(core).map(x=>({...x,core,kcName:core+'_'+x.suffix,title:name+' '+x.label})));
 export const hasSignedSums = (type:string)=>type==='BSS'||signedAdxPanes.some(x=>x.core===type);
-const volumeAdxPanes = [...VOLUME_ADX, PRICE_VADX, DIRECTIONAL_TWO_ADX, TWO_ADX_RETURN,...momentumAdx];
+const volumeAdxPanes = [...VOLUME_ADX, PRICE_VADX, DIRECTIONAL_TWO_ADX, TWO_ADX_RETURN,...chartMomentum];
 export const AVG_PARAM_INDICATORS = new Set([...signedAdxPanes.map(x=>x.kcName),'DIRECTIONAL_ADX_AVG', 'DIRECTIONAL_ADX_AVG2', 'DIRECTIONAL_ADX_ATR_AVG', 'DIRECTIONAL_ADX_ATR_AVG2', ...volumeAdxPanes.flatMap(s=>[s.core+'_AVG',s.core+'_AVG2']), 'ADX_AVG_CUSTOM', 'ADX_AVG2_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
 
 const validHours = (h: unknown, fallback: number) => {
@@ -491,13 +491,14 @@ const nativeSmoothing: Record<string, number[]> = {
   DMI:[6], TRIX:[9], EMV:[9], AO:[34], COPP_CUSTOM:[11,10],
 };
 
-export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; volumeWeight?: number; smoothBars?:number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
+export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; volumeWeight?: number; ratioFloor?:number; smoothBars?:number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
   if (nativeSmoothing[kcName]) return [ind.period, ...nativeSmoothing[kcName]];
   const adxType = adxPanes[kcName]?.type;
   if(adxType==='BSS')return [ind.period,validHours(ind.avgHours,AVG_DEFAULT_HOURS),researchHistoryVersion(),
     researchDefinitionVersion(BUYER_RESEARCH_INDICATORS.find(item=>item.id==='BSS')!)];
   if (isSmoothAdx(adxType) || hasVadxComponent(adxType)) {
     const params=[ind.period,ind.smoothBars??(hasVadxComponent(adxType)?3:ind.period)];
+    if(adxType==='VOLUME_EFFICIENCY')params.push(ind.returnWeight??1.5,ind.volumeWeight??0.5,ind.ratioFloor??1);
     if(adxType===TWO_ADX_RETURN.core)params.push(ind.returnWeight??10,ind.volumeWeight??0.1);
     if(kcName!==adxType)params.push(validHours(ind.avgHours,AVG_DEFAULT_HOURS));
     return params;
@@ -823,7 +824,7 @@ export function registerCustomIndicators() {
     const atrVersion = !!volume || adxPanes[name]?.type === 'DIRECTIONAL_ADX_ATR';
     const directional = atrVersion || adxPanes[name]?.type === 'DIRECTIONAL_ADX';
     const smooth = isSmoothAdx(volume?.core);
-    const defaults = withReturns ? [14,3,10,0.1] : vadx ? [14,3] : smooth ? [14,14] : directional ? [14] : [14, 10];
+    const defaults = momentum?.mode===6 ? [14,3,1.5,0.5,1] : withReturns ? [14,3,10,0.1] : vadx ? [14,3] : smooth ? [14,14] : directional ? [14] : [14, 10];
     registerIndicator({
       name, shortName: label,
       calcParams: kind === 'raw' ? defaults : [...defaults, AVG_DEFAULT_HOURS],
@@ -838,12 +839,12 @@ export function registerCustomIndicators() {
         const bars = withChartHistory(visible, indicator.extendData);
         const [period = 14] = indicator.calcParams;
         const weight = directional ? 0 : (indicator.calcParams[1] ?? 10);
-        const hours = indicator.calcParams[withReturns ? 4 : directional && !smooth ? 1 : 2] ?? AVG_DEFAULT_HOURS;
+        const hours = indicator.calcParams[momentum?.mode===6 ? 5 : withReturns ? 4 : directional && !smooth ? 1 : 2] ?? AVG_DEFAULT_HOURS;
         const intervalMs = vadx || volume || kind !== 'raw' ? inferIntervalMs(bars.map(bar=>({time:bar.timestamp}))) ?? DSP_BASE_INTERVAL_MS : DSP_BASE_INTERVAL_MS;
         const raw = withReturns ? twoAdxReturn(highs(bars),lows(bars),closes(bars),bars.map(b=>b.volume??NaN),
           period,indicator.calcParams[1],indicator.calcParams[2],indicator.calcParams[3],bars.map(b=>b.timestamp),intervalMs)
           : momentum ? momentumSeries(momentum.mode,highs(bars),lows(bars),closes(bars),bars.map(b=>b.volume??NaN),
-          period,indicator.calcParams[1]??3,bars.map(b=>b.timestamp),intervalMs)
+          period,indicator.calcParams[1]??3,bars.map(b=>b.timestamp),intervalMs,indicator.calcParams[2],indicator.calcParams[3],indicator.calcParams[4])
           : twoAdx ? directionalTwoAdx(highs(bars),lows(bars),closes(bars),bars.map(b=>b.volume??NaN),
           period,indicator.calcParams[1]??3,bars.map(b=>b.timestamp),intervalMs)
           : vadx ? priceVadx(closes(bars),bars.map(b=>b.volume??NaN),period,indicator.calcParams[1]??3,

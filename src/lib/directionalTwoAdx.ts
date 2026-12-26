@@ -44,7 +44,14 @@ export const momentumAdx = [
   {id:'momentum-adx-np-v1',core:'MOMENTUM_NP',name:'量能与动能ADX · 动负量正',mode:4,hint:'动能为负、量能为正'},
   {id:'momentum-adx-div-v1',core:'MOMENTUM_DIV',name:'量能与动能ADX · 背离强度',mode:5,hint:'动能与量能异号'},
 ] as const;
-export const momentumSpec = (core?:string) => momentumAdx.find(s=>s.core===core);
+export const efficiency = {id:'volume-efficiency-v1',core:'VOLUME_EFFICIENCY',name:'量价效能',mode:6} as const;
+export const chartMomentum = [...momentumAdx,efficiency] as const;
+export function efficiencyValue(a:number,v:number,positive=1.5,negative=0.5,floor=1){
+  if (![a,v,positive,negative,floor].every(Number.isFinite) || positive<=0 || negative<=0 || floor<=0) return NaN;
+  const result=a/Math.max(Math.abs(v),floor)*(v>0?positive:v<0?negative:1);
+  return Number.isFinite(result)?result:NaN;
+}
+export const momentumSpec = (core?:string) => chartMomentum.find(s=>s.core===core);
 
 export function momentumValue(a:number,v:number,mode:number) {
   if(!Number.isFinite(a)||!Number.isFinite(v)) return NaN;
@@ -56,8 +63,8 @@ export function momentumValue(a:number,v:number,mode:number) {
 }
 
 export function momentumSeries(mode:number,high:ArrayLike<number>,low:ArrayLike<number>,close:ArrayLike<number>,
-  volume:ArrayLike<number>,n=14,s=3,times?:ArrayLike<number>,step?:number) {
+  volume:ArrayLike<number>,n=14,s=3,times?:ArrayLike<number>,step?:number,positive=1.5,negative=0.5,floor=1) {
   const a=signedAdxAtr(high,low,close,n);
   const v=priceVadx(close,volume,n,s,times,step);
-  return a.map((value,i)=>momentumValue(value,v[i],mode));
+  return a.map((value,i)=>mode===6?efficiencyValue(value,v[i],positive,negative,floor):momentumValue(value,v[i],mode));
 }

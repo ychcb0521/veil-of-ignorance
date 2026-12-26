@@ -8,7 +8,7 @@ import {
   Stochastic, StochasticRSI, WilliamsR, MFI, OBV, VWAP, ROC,
   TRIX, ForceIndex, IchimokuCloud, PSAR, KeltnerChannels,
 } from 'technicalindicators';
-import { momentumAdx,momentumSpec,momentumSeries,TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx } from '@/lib/directionalTwoAdx';
+import { chartMomentum,momentumSpec,momentumSeries,TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx } from '@/lib/directionalTwoAdx';
 import { PRICE_VADX, priceVadx } from '@/lib/priceVadx';
 import { VOLUME_ADX, volumeAdxValues } from '@/lib/volumeAdx';
 import { inferIntervalMs } from '@/lib/dynamicSchellingPoint';
@@ -437,7 +437,7 @@ export const INDICATOR_PRESETS: {
   { type: 'ATR',  label: '真实波动幅度 (ATR)',     defaultPeriod: 14, isOverlay: false, color: '#EF4444' },
   { type: 'DIRECTIONAL_ADX', label: '带方向的 ADX', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
   { type: 'DIRECTIONAL_ADX_ATR', label: '带方向的 ADX（ATR版）', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
-  ...[...VOLUME_ADX,PRICE_VADX,DIRECTIONAL_TWO_ADX,TWO_ADX_RETURN,...momentumAdx].map(s=>({type:s.core,label:s.name,defaultPeriod:14,isOverlay:false,color:'#0ECB81'})),
+  ...[...VOLUME_ADX,PRICE_VADX,DIRECTIONAL_TWO_ADX,TWO_ADX_RETURN,...chartMomentum].map(s=>({type:s.core,label:s.name,defaultPeriod:14,isOverlay:false,color:'#0ECB81'})),
   { type: 'ADX_SIGNED_RETURN_ATR', label: 'ADX-自制（ATR版）', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
   { type: 'ADX_SIGNED_RETURN', label: 'ADX-自制', defaultPeriod: 14, isOverlay: false, color: '#0ECB81' },
   { type: 'ADX',  label: '平均趋向指数 (ADX)',     defaultPeriod: 14, isOverlay: false, color: '#FB923C' },
@@ -492,12 +492,12 @@ export type CalcResult =
   | { kind: 'ichimoku'; data: IchimokuResult[] }
   | { kind: 'boll'; data: BollBand[] };
 
-export function calculateIndicator(type: string, data: KlineData[], period: number, smoothBars?: number, returnWeight?: number, volumeWeight?: number): CalcResult | null {
+export function calculateIndicator(type: string, data: KlineData[], period: number, smoothBars?: number, returnWeight?: number, volumeWeight?: number, ratioFloor?:number): CalcResult | null {
   try {
     const momentum=momentumSpec(type);
     if(momentum){
       const scores=momentumSeries(momentum.mode,data.map(b=>b.high),data.map(b=>b.low),data.map(b=>b.close),
-        data.map(b=>b.volume),period,smoothBars,data.map(b=>b.time),inferIntervalMs(data)??300000);
+        data.map(b=>b.volume),period,smoothBars,data.map(b=>b.time),inferIntervalMs(data)??300000,returnWeight,volumeWeight,ratioFloor);
       return {kind:'line',data:data.flatMap((b,i)=>Number.isFinite(scores[i])?[{time:b.time,value:scores[i]}]:[])};
     }
     switch (type) {

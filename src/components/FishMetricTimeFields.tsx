@@ -114,9 +114,14 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
         }}/>
       根（留空{barPeriod.smoothBars?'沿用公式':'跟随周期'}）
     </label>}
+    {barPeriod?.ratioFloor!==undefined && <label className="inline-flex items-center gap-1">最小分母
+      <input aria-label={label+' 最小分母'} type="number" min="0" step="any" disabled={disabled}
+        value={time?.ratioFloor??''} placeholder={String(barPeriod.ratioFloor)} className={field+' w-24 font-mono'}
+        onChange={e=>onChange({...time,ratioFloor:e.target.value||undefined})}/>
+    </label>}
     {barPeriod?.returnWeight !== undefined && <label className="inline-flex items-center gap-1">
-      涨跌幅权重
-      <input aria-label={`${label} 涨跌幅权重`} type="number" min="0" step="any" disabled={disabled}
+      {barPeriod.ratioFloor!==undefined?'正量权重':'涨跌幅权重'}
+      <input aria-label={label+(barPeriod.ratioFloor!==undefined?' 正量权重':' 涨跌幅权重')} type="number" min="0" step="any" disabled={disabled}
         value={time?.returnWeight ?? ''} placeholder={String(barPeriod.returnWeight)} className={field + ' w-24 font-mono tabular-nums'}
         onChange={event => {
           const updated = { ...time };
@@ -126,8 +131,8 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
         }}/>
     </label>}
     {barPeriod?.volumeWeight !== undefined && <label className="inline-flex items-center gap-1">
-      成交量权重
-      <input aria-label={`${label} 成交量权重`} type="number" min="0" step="any" disabled={disabled}
+      {barPeriod.ratioFloor!==undefined?'负量权重':'成交量权重'}
+      <input aria-label={label+(barPeriod.ratioFloor!==undefined?' 负量权重':' 成交量权重')} type="number" min="0" step="any" disabled={disabled}
         value={time?.volumeWeight ?? ''} placeholder={String(barPeriod.volumeWeight)} className={field + ' w-24 font-mono tabular-nums'}
         onChange={event => {
           const updated = { ...time };
@@ -170,8 +175,9 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
     interval,
     barPeriod && (time?.[barPeriod.key] || barPeriod.bars) + ' 根',
     barPeriod?.smooth && '平滑 ' + (time?.smoothBars || barPeriod.smoothBars || '跟随周期'),
-    barPeriod?.volumeWeight !== undefined && '成交量权重 ' + (time?.volumeWeight || barPeriod.volumeWeight),
-    barPeriod?.returnWeight !== undefined && '权重 ' + (time?.returnWeight || barPeriod.returnWeight),
+    barPeriod?.ratioFloor!==undefined && '最小分母 '+(time?.ratioFloor||barPeriod.ratioFloor),
+    barPeriod?.volumeWeight !== undefined && (barPeriod.ratioFloor!==undefined?'负量权重 ':'成交量权重 ') + (time?.volumeWeight || barPeriod.volumeWeight),
+    barPeriod?.returnWeight !== undefined && (barPeriod.ratioFloor!==undefined?'正量权重 ':'权重 ') + (time?.returnWeight || barPeriod.returnWeight),
     ...hours.map(key => time?.[key] &&
       (key === 'window' ? '均值 ' : key === 'avgh' ? '回看 ' : '半衰期 ') + time[key] + 'h'),
   ].filter(Boolean).join(' · ');

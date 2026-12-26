@@ -1,0 +1,27 @@
+import {it,expect} from 'vitest';
+import {efficiencyValue} from '../directionalTwoAdx';
+import {EFFICIENCY_DEF,PRICE_VADX_DEF,DIRECTIONAL_ADX_ATR_DEF} from '../deepDig/features';
+import {compileFishPreference} from '../fish/scanPlan';
+import {evaluateFishProgram} from '../fish/algorithm';
+import {mbiBars} from '../deepDig/__tests__/fixtures/mbiBars';
+import {displayAverage} from '../avgHighlight';
+import {metricBarPeriod} from '../fish/qualityAdditionMetric';
+it('量价效能四象限、零、分母下限和缺失',()=>{
+ for(const [a,v,r] of [[30,10,4.5],[-30,10,-4.5],[30,-10,1.5],[-30,-10,-1.5],[30,0,30],[30,.01,45],[30,-.01,15],[0,0,0]])expect(efficiencyValue(a,v)).toBe(r);
+ expect(efficiencyValue(1,NaN)).toBeNaN();
+ expect(efficiencyValue(1,0,1,1,0)).toBeNaN();
+ expect(metricBarPeriod(EFFICIENCY_DEF)).toMatchObject({bars:14,smoothBars:3,ratioFloor:1,returnWeight:1.5,volumeWeight:.5});
+});
+it.each([false,true])('捕捞逐根与两个原值一致 %s',custom=>{
+ const bars=mbiBars(1600),time=custom?{adxBars:'7',smoothBars:'1',ratioFloor:'2',returnWeight:'2',volumeWeight:'0.25'}:{};
+ function read(def:typeof PRICE_VADX_DEF,statistic=def.chartCore!){
+  const plan=compileFishPreference(def,{statistic,direction:'>',threshold:'0',constraints:[],time});
+  return evaluateFishProgram(bars,plan).value;
+ }
+ const a=read(DIRECTIONAL_ADX_ATR_DEF),v=read(PRICE_VADX_DEF);
+ const expected=a.map((x,i)=>x/Math.max(Math.abs(v[i]),custom?2:1)*(v[i]>0?(custom?2:1.5):v[i]<0?(custom ? .25 : .5):1));
+ expect(expected.some(Number.isFinite)).toBe(true);
+ expect(read(EFFICIENCY_DEF)).toEqual(expected);
+ expect(read(EFFICIENCY_DEF,'avg_VOLUME_EFFICIENCY')).toEqual(displayAverage(expected,24,'avg',5));
+ expect(read(EFFICIENCY_DEF,'avg_VOLUME_EFFICIENCY_2')).toEqual(displayAverage(expected,24,'avg2',5));
+});

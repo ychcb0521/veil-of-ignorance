@@ -35,7 +35,7 @@ import { RESEARCH_INDICATORS, CUSTOM_RESEARCH_INDICATORS, researchDefaultPeriod 
 import { AVG_HIGHLIGHT_SPECS } from '@/lib/avgHighlight';
 import { isSmoothAdx } from '@/lib/volumeAdx';
 import { hasVadxComponent } from '@/lib/directionalTwoAdx';
-import { MOMENTUM_ADX_DEFS,TWO_ADX_RETURN_DEF, DIRECTIONAL_TWO_ADX_DEF, PRICE_VADX_DEF, SELLER_CONTROL_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, ADX_SIX_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
+import { EFFICIENCY_DEF,MOMENTUM_ADX_DEFS,TWO_ADX_RETURN_DEF, DIRECTIONAL_TWO_ADX_DEF, PRICE_VADX_DEF, SELLER_CONTROL_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, DIRECTIONAL_ADX_ATR_DEF, ADX_SIX_DEF, BUILTIN_FEATURES } from '@/lib/deepDig/features';
 import { BUILD_STAMP } from '@/lib/buildStamp';
 import {CLEAN_ACCELERATION_1116_COLOR,CLEAN_ACCELERATION_1116_DESCRIPTION,CLEAN_ACCELERATION_1116_ID,CLEAN_ACCELERATION_1116_NAME} from '@/lib/cleanAcceleration1116Chart';
 import { IMPULSE_5M_DISPLAY_NAME, IMPULSE_5M_ID, IMPULSE_5M_VERSION } from '@/lib/impulse5mChart';
@@ -226,7 +226,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
   { id:'PRICE_VADX', nameZh:PRICE_VADX_DEF.short, nameEn:'Price-directed VADX', isOverlay:false,
     defaultPeriod:14, periodUnit:'根', color:'#0ECB81', category:'custom', avgDefault:AVG_DEFAULT_HOURS,
     avgHint:'普通均值和四段加权均值的总时长（小时）', periodHint:'比较间隔与最近配对数 N（根）', description:PRICE_VADX_DEF.definition },
-  ...MOMENTUM_ADX_DEFS.map(def=>({id:def.chartCore!, nameZh:def.short, nameEn:def.chartCore!, isOverlay:false,
+  ...[EFFICIENCY_DEF,...MOMENTUM_ADX_DEFS].map(def=>({id:def.chartCore!, nameZh:def.short, nameEn:def.chartCore!, isOverlay:false,
     defaultPeriod:14, periodUnit:'根', color:'#0ECB81', category:'custom' as const, avgDefault:AVG_DEFAULT_HOURS,
     avgHint:'逐根计算后取均值或累积值（小时）',periodHint:'动能与量能共用周期 N（根）',description:def.definition})),
   { id:'DIRECTIONAL_TWO_ADX', nameZh:DIRECTIONAL_TWO_ADX_DEF.short, nameEn:'Directional ADX + VADX', isOverlay:false,
@@ -502,7 +502,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
       return next;
     }));
   };
-  const updateReturnWeight = (id: string, returnWeight: number, field:'returnWeight'|'volumeWeight'='returnWeight') => {
+  const updateReturnWeight = (id: string, returnWeight: number, field:'returnWeight'|'volumeWeight'|'ratioFloor'='returnWeight') => {
     onIndicatorsChange(indicators.map(i => i.type === id ? { ...i, [field]:returnWeight } : i));
   };
   const updateAvgHours = (id: string, avgHours: number) => {
@@ -674,7 +674,7 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
   onToggle: (item: IndicatorCatalogItem) => void;
   onUpdatePeriod: (id: string, period: number) => void;
   onUpdateSmoothBars: (id:string, smoothBars?:number) => void;
-  onUpdateReturnWeight: (id: string, weight: number, field?:'returnWeight'|'volumeWeight') => void;
+  onUpdateReturnWeight: (id: string, weight: number, field?:'returnWeight'|'volumeWeight'|'ratioFloor') => void;
   onUpdateAvgHours: (id: string, avgHours: number) => void;
   onToggleZ: (id: string) => void;
   onTogglePane: (id: string, visibility: CustomPaneVisibility) => void;
@@ -763,6 +763,12 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
               {active.smoothBars!=null && <ParamInput value={active.smoothBars} label={item.nameZh+' 平滑根数'}
                 parse={positiveBars} onCommit={s=>onUpdateSmoothBars(item.id,s)} title="成交量分项的 Wilder 平滑根数 S，1 表示直通"/>}
             </>}
+            {item.id==='VOLUME_EFFICIENCY' && ([['returnWeight','正量权重',1.5],['volumeWeight','负量权重',0.5],['ratioFloor','最小分母',1]] as const).map(([field,title,fallback])=>
+              <label key={field} className="flex items-center gap-1 text-[10px]">{title}
+                <ParamInput value={active[field]??fallback} label={item.nameZh+' '+title} title={title+'须大于零'}
+                  parse={raw=>Number.isFinite(Number(raw))&&Number(raw)>0?Number(raw):null}
+                  onCommit={w=>onUpdateReturnWeight(item.id,w,field)}/>
+              </label>)}
             {item.id==='TWO_ADX_RETURN' && <>
               <span className="text-[10px] text-muted-foreground">成交量权重</span>
               <ParamInput value={active.volumeWeight ?? 0.1} label={item.nameZh+' 成交量权重'}

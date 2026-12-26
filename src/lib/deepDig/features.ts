@@ -24,7 +24,7 @@ import { ctbaFormula, CTBA_DESCRIPTION, CTBA_12H_DEFAULTS } from '@/lib/ctba';
 import { CBA2_DEFINITION, CBA2_FORMULA } from '@/lib/cba2';
 import { MBI2_Z0, MBI2_TOOLTIP, mbi2HoursOf, mbi2NOf, mbi2Z0Of, mbi2BandOf, mbi2ConfirmOf, validateMbi2Params, type Mbi2Params } from '@/lib/mbi2';
 import { MBI_N, MBI_Z0, MBI_TOOLTIP, mbiNOf, mbiZ0Of, validateMbiParams, type MbiParams } from '@/lib/mbi';
-import { momentumAdx, DIRECTIONAL_TWO_ADX, TWO_ADX_RETURN } from '../directionalTwoAdx';
+import { efficiency,momentumAdx, DIRECTIONAL_TWO_ADX, TWO_ADX_RETURN } from '../directionalTwoAdx';
 import { PRICE_VADX } from '../priceVadx';
 import { VOLUME_ADX, volumeAdxFormula, indicatorQuote, isVolumeQuoteOnly, isSmoothAdx } from '../volumeAdx';
 import { appendResearchAverages } from '@/lib/researchAverageFormula';
@@ -1205,6 +1205,13 @@ export const DIRECTIONAL_TWO_ADX_DEF: DeepDigFeatureDef = {
     {core:'DIRECTIONAL_TWO_ADX',avg:'avg_DIRECTIONAL_TWO_ADX',avg2:'avg_DIRECTIONAL_TWO_ADX_2'})+'\nDIRECTIONAL_TWO_ADX = DIRECTIONAL_TWO_ADX',
 };
 
+export const EFFICIENCY_DEF:DeepDigFeatureDef={
+  ...ADX_DEF,id:efficiency.id,chartCore:efficiency.core,name:efficiency.name,short:efficiency.name,
+  definition:'带方向ADX（ATR版）÷ max(|带价格方向VADX|, 最小分母) × 权重。共用 N=14，VADX 平滑 3 根。VADX 正、负、零分别乘 1.5、0.5、1，最小分母默认 1。',
+  positive:'价格动能向上',control:'价格动能向下或为零',
+  formula:appendResearchAverages('VOLUME_EFFICIENCY = volume_efficiency(H, L, C, BASE_VOLUME, 14, 3, 1.5, 0.5, 1)',new Set([efficiency.core]),
+    {core:efficiency.core,avg:'avg_VOLUME_EFFICIENCY',avg2:'avg_VOLUME_EFFICIENCY_2'})+'\nVOLUME_EFFICIENCY = VOLUME_EFFICIENCY',
+};
 export const MOMENTUM_ADX_DEFS: DeepDigFeatureDef[] = momentumAdx.map(({id,core,name,mode,hint})=>({
   ...ADX_DEF,id,chartCore:core,name,short:name,
   definition:'动能为带方向ADX（ATR版），量能为带价格方向VADX。'+hint+
@@ -1250,7 +1257,7 @@ _near45m = avg(_direction, 0.75)
 ADX_SIX = 0 * full(_direction, 288) + (_far12 + _far6 + _far3 + _far90m + _far45m + _near45m) / 6`,
 } satisfies DeepDigFeatureDef;
 
-export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, PRICE_VADX_DEF, DIRECTIONAL_TWO_ADX_DEF, TWO_ADX_RETURN_DEF, ...MOMENTUM_ADX_DEFS];
+export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, PRICE_VADX_DEF, DIRECTIONAL_TWO_ADX_DEF, TWO_ADX_RETURN_DEF, ...MOMENTUM_ADX_DEFS,EFFICIENCY_DEF];
 
 /** 新增特征值的模板。 */
 export function newFeatureTemplate(now: number): DeepDigFeatureDef {
