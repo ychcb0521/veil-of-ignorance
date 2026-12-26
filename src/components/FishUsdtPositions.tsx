@@ -31,7 +31,7 @@ const POSITION_COLUMNS = [
   // 【用户要求】2026-12-07 币安实盘持仓还要显示杠杆倍数。
   { key: 'leverage', label: '杠杆', title: '币安实盘杠杆倍数（名义仓位 ÷ 起始保证金）' },
   { key: 'pnl', label: '浮动盈亏', title: '余仓浮动盈亏（币安标记价，手续费前）' }, { key: 'mirror', label: '镜像' },
-  { key: 'adds', label: '加仓', title: '实际加仓次数（按委托计）' }, { key: 'geometric', label: '几何仓位 M', title: '（1 − αf）× ∏（1 + αₖ），与交易战役同口径' },
+  { key: 'adds', label: '加仓', title: '实际加仓次数（按委托计）' }, { key: 'geometric', label: '几何仓位 M', title: '最后一次加仓后的即时持币数 ÷ 首仓总币数' },
   { key: 'payoff', label: '盈亏比 b', title: '（已实现 + 余仓浮动盈亏）÷ 初始最大预期亏损 L₀，手续费前' },
   { key: 'openedAt', label: '开仓' },
 ] as const;

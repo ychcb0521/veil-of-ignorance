@@ -45,28 +45,33 @@ function EffectivePriceChangeWorked({ basis }: { basis?: CampaignGeometricMetric
   </div>;
 }
 
-function PositionGeometricWorked({ basis, theoretical = false }: { basis?: CampaignGeometricMetrics['geometricMetricBasis']; theoretical?: boolean }) {
+function PositionGeometricWorked({ basis, actual, theoretical = false }: { actual?: number | null; basis?: CampaignGeometricMetrics['geometricMetricBasis']; theoretical?: boolean }) {
   const factors = basis?.theoreticalFactors;
   const ratios = theoretical ? factors?.every(Boolean) ? factors.map(factor => factor!.alpha) : null : basis?.addRatios ?? null;
   const reduction = basis?.earlyReductionFraction ?? null;
-  const result = positionGeometricMultiple(ratios ?? null, reduction);
-  if (result == null || ratios == null) return <p>{theoretical ? '缺少支撑线、加仓价、成本或首次减仓依据' : '缺少初始币量、首次减仓或实际加仓依据'}，暂不能展开计算。</p>;
+  const result = theoretical ? positionGeometricMultiple(ratios ?? null, reduction) : actual;
+  if (result == null || (theoretical && ratios == null)) return <p>{theoretical ? '缺少支撑线、加仓价、成本或首次减仓依据' : '缺少初始币量、首次减仓或实际加仓依据'}，暂不能展开计算。</p>;
   const number = (value: number) => Number(value.toPrecision(12)).toString();
   const first = theoretical ? null : basis?.firstAdd;
   return (
     <div data-testid="position-geometric-worked" className="space-y-2 rounded border border-border/60 bg-muted/40 p-2.5 text-foreground/85">
-      <div className="text-[10px] font-medium text-muted-foreground">本场计算过程 · {ratios.length} 次加仓</div>
+      <div className="text-[10px] font-medium text-muted-foreground">本场计算过程 · {ratios?.length ?? "—"} 次加仓</div>
+      {theoretical ? <>
       <div data-testid="position-geometric-substitution" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 font-mono tabular-nums">
         <span>(1 − {(reduction! * 100).toFixed(2)}%)</span>
-        {ratios.map((ratio, index) => <span key={index} className="whitespace-nowrap">× (1 + {(ratio * 100).toFixed(2)}%)</span>)}
+        {ratios!.map((ratio, index) => <span key={index} className="whitespace-nowrap">× (1 + {(ratio * 100).toFixed(2)}%)</span>)}
       </div>
       <div data-testid="position-geometric-factors" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 font-mono tabular-nums">
         <span>≈ {number(1 - reduction!)}</span>
-        {ratios.map((ratio, index) => <span key={index} className="whitespace-nowrap">× {number(1 + ratio)}</span>)}
+        {ratios!.map((ratio, index) => <span key={index} className="whitespace-nowrap">× {number(1 + ratio)}</span>)}
       </div>
+      </> : <div data-testid="position-geometric-substitution" className="font-mono tabular-nums">
+        {basis?.lastInventory || ratios?.length ? '最后一次加仓后的即时几何仓位' : '首仓保留倍数'}
+        {basis?.lastInventory && <div>({number(basis.lastInventory.before)} + {number(basis.lastInventory.added)}) ÷ {number(basis.lastInventory.initial)}</div>}
+      </div>}
       <div data-testid="position-geometric-result" className="border-t border-border/60 pt-2 font-mono font-semibold tabular-nums">≈ {result.toFixed(2)} 倍</div>
       <div className="text-[10px] text-muted-foreground">按完整精度计算；上述代入值与结果仅作四舍五入展示。</div>
-      <div className="text-[10px] text-muted-foreground">αf = 首次实际减仓币数 ÷ 初始主力与镜像合计币数；没有减仓取 0。不是所有早期减仓比例的累加。</div>
+      {theoretical && <div className="text-[10px] text-muted-foreground">αf = 首次实际减仓币数 ÷ 初始主力与镜像合计币数；没有减仓取 0。不是所有早期减仓比例的累加。</div>}
       {theoretical && factors?.map((factor, index) => factor && <div key={index} className="border-t border-border/60 pt-2 font-mono break-words">α{index + 1}理论 = max(0, {number(factor.support)} − {number(factor.costLine)}{factor.firstAdd || factor.bankedProfit ? ` + ${number(factor.bankedProfit)} ÷ ${number(factor.beforeCoins)}` : ''}) ÷ ({number(factor.addPrice)} − {number(factor.support)}) ≈ {(factor.alpha * 100).toFixed(2)}%</div>)}
       {first && <div data-testid="position-geometric-first-add" className="space-y-1.5 border-t border-border/60 pt-2">
         <div className="text-[10px] font-medium text-muted-foreground">首次加仓 · 覆盖预算与整体保本价</div>
@@ -819,7 +824,7 @@ export function buildCampaignPnlOverviewItems(metrics: CampaignPnlOverviewMetric
     key: 'positionGeometricMultiple', label: '几何仓位',
     value: formatActualTheoreticalMetric(metrics.positionGeometricMultiple, metrics.positionGeometricMultipleTheoretical, value => `${value.toFixed(2)}x`),
     color: '#1E2329', valueClassName: 'text-foreground/85',
-    help: <><p>几何仓位，即仓位几何累积倍数。</p><p>读数括号内为理论值，括号前为实际值。</p><p className="font-mono">几何仓位 = {POSITION_GEOMETRIC_FORMULA}</p><PositionGeometricWorked basis={metrics.geometricMetricBasis} /><p>{POSITION_GEOMETRIC_ALPHA_RULE}</p><p>最初的 1 对应初始主力与镜像仓位合计币数；先乘首次实际减仓后的保留比例，再累乘实际成交加仓因子。若还有其他减仓或重新入场，不等同于最终持仓 ÷ 初始总币数。依据不完整时显示「—」。</p>
+    help: <><p>实际几何仓位与成交明细最后一笔加仓的即时几何仓位一致。</p><p>读数括号内为理论值，括号前为实际值。</p><p className="font-mono">几何仓位 = {POSITION_GEOMETRIC_FORMULA}</p><PositionGeometricWorked basis={metrics.geometricMetricBasis} actual={metrics.positionGeometricMultiple} /><p>{POSITION_GEOMETRIC_ALPHA_RULE}</p><p>首仓包含初始主力和镜像。中途减仓按实际成交扣除，最终全平不计为仓位归零。依据不完整时显示「—」。</p>
       <div className="space-y-2 border-t border-border/60 pt-2" data-testid="position-geometric-theoretical-help">
         <p className="font-medium text-foreground">几何仓位（理论） <span className="font-mono tabular-nums">{metrics.positionGeometricMultipleTheoretical == null ? '—' : `${metrics.positionGeometricMultipleTheoretical.toFixed(2)}x`}</span></p>
         <p className="font-mono">{POSITION_THEORETICAL_FORMULA}</p><PositionGeometricWorked basis={metrics.geometricMetricBasis} theoretical /><p>{LEG_THEORETICAL_FACTOR_HINT}</p>

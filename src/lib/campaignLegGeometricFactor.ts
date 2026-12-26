@@ -1,7 +1,7 @@
 import { evaluateCampaignAddSizing, formatAddSizingCoinQuantity, resolveCampaignAddQuantitySteps, type AddSizingVerdict, type CampaignAddSizingInput } from '@/lib/campaignAddSizingCheck';
 
 export const LEG_GEOMETRIC_FACTOR_LABEL = '仓位的几何复利（1+α）';
-export const LEG_GEOMETRIC_FACTOR_HINT = '仓位的几何复利：本次仓位倍数 = 1 + α；α = 本次实际加仓币数 ÷ 加仓前实际持币数。按实际成交计算，不是可允许加仓上限。各次倍数的乘积再乘 (1−αf)，得到实际几何仓位；αf 为首次减仓币数占初始主力与镜像合计币数的比例。';
+export const LEG_GEOMETRIC_FACTOR_HINT = '仓位的几何复利：本次仓位倍数 = 1 + α；α = 本次实际加仓币数 ÷ 加仓前实际持币数。按实际成交计算，不是可允许加仓上限。实际几何仓位取最后一次加仓后的即时持币数 ÷ 初始主力与镜像合计币数。';
 
 export interface LegGeometricFactor {
   kind?: 'reduction';
@@ -43,16 +43,20 @@ export function buildCampaignLegTheoreticalFactors(input: CampaignAddSizingInput
   }));
 }
 
-/** Share the actual partial-close ledger with the campaign's alpha product. */
+// The final row and the overview must use the same unrounded inventory snapshot.
+export function campaignLegGeometricFactor(step: ReturnType<typeof resolveCampaignAddQuantitySteps>[number]): LegGeometricFactor | null {
+  const { beforeCoins, addCoins, initialCoins, openTime } = step;
+  if (!Number.isFinite(openTime) || beforeCoins == null || addCoins == null
+    || !(beforeCoins > 0 && addCoins > 0) || !Number.isFinite(beforeCoins + addCoins)) return null;
+  const multiple = 1 + addCoins / beforeCoins;
+  if (!Number.isFinite(multiple)) return null;
+  const after = initialCoins != null && initialCoins > 0 && Number.isFinite(initialCoins)
+    ? (beforeCoins + addCoins) / initialCoins : NaN;
+  return { beforeCoins, addCoins, multiple, positionAfter: Number.isFinite(after) && after > 0 ? after : undefined };
+}
+
 export function buildCampaignLegGeometricFactors(input: CampaignAddSizingInput): Map<string, LegGeometricFactor | null> {
-  return new Map(resolveCampaignAddQuantitySteps(input).map(step => {
-    const before = step.beforeCoins;
-    const added = step.addCoins;
-    const multiple = before != null && added != null ? 1 + added / before : NaN;
-    return [step.legId, Number.isFinite(step.openTime) && before != null && added != null
-      && before > 0 && added > 0 && [before, added, multiple].every(Number.isFinite)
-      ? { beforeCoins: before, addCoins: added, multiple, positionAfter: step.initialCoins && step.initialCoins > 0 ? (before + added) / step.initialCoins : undefined } : null];
-  }));
+  return new Map(resolveCampaignAddQuantitySteps(input).map(step => [step.legId, campaignLegGeometricFactor(step)]));
 }
 
 export function formatPositionAfterAdd(factor: LegGeometricFactor | null | undefined): string {

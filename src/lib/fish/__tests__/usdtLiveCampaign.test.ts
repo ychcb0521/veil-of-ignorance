@@ -245,3 +245,14 @@ it('matches the displayed loss amounts for three reconciled position histories',
   expect([-2.75899475, -.27355289, -.65558095, -1.15].map(positionHistoryPnlText))
     .toEqual(['-2.76', '-0.28', '-0.66', '-1.15']);
 });
+
+it('reads the inventory at the final add across split fills and intervening reductions', () => {
+  const [closed] = reconstructUsdtCampaigns('BEATUSDT', [], [buy,
+    {...buy, id:'13', orderId:'103', at:at+1000, quantity:'50'},
+    {...sell, id:'14', orderId:'104', at:at+2000, quantity:'70'},
+    {...buy, id:'15', orderId:'105', at:at+3000, quantity:'15'},
+    {...buy, id:'16', orderId:'105', at:at+3100, quantity:'25'},
+    {...sell, quantity:'120'}]);
+  const data = buildUsdtLiveCampaignData('fixture', closed);
+  expect(buildCampaignCardData(data).positionGeometricMultiple).toBeCloseTo(1.2);
+});

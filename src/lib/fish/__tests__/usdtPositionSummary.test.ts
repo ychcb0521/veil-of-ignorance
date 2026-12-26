@@ -24,3 +24,7 @@ it('缺风险读数时 b 显示为空；没有方案按 3%', () => {
   expect(usdtPositionSummary([fill('o', 'add', 1, 10)], 'long', 1, null).payoffRatio).toBeNull();
   expect(usdtPositionRiskPct(undefined)).toBe(3);
 });
+it('uses the final fill inventory after an intervening sale',()=>{
+ const s=usdtPositionSummary([fill('o','add',100,10),fill('a','add',100,11,1),fill('c','reduce',150,12,2),fill('b','add',50,13,3)],'long',0,5);
+ expect(s.geometric).toBe(1);
+});

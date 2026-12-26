@@ -24,7 +24,7 @@ describe('support-drop reduction (reduction calculator formula)', () => {
     expect(supportDropReduction({ held: 10, cost: 1000, realized: 50 }, 100, 90, 40)).toBeUndefined(); // 需减 50% > 上限 40%
     expect(supportDropReduction({ held: 10, cost: 1000, realized: 50 }, 90, 90, 80)).toBeUndefined();
   });
-  it('books the reduction in position PnL, keeps totals equal to per-lot cash flow, and shrinks the geometric position', () => {
+  it('books the reduction in position PnL, keeps totals equal to per-lot cash flow, and keeps the last add snapshot after a later reduction', () => {
     const add = fill(2000, 120, 1, 110, .5), reduction = cut(3000, 115, .4, 1.5, 50 + 120, 110, 105);
     const pos = additionPosition(100, 100, 108, true, [add], { at: 1000, price: 110, fraction: .5 }, [reduction]);
     expect(pos.reductionPnl).toBeCloseTo(.4 * 1.5 * 115 - .4 * 170);
@@ -32,7 +32,7 @@ describe('support-drop reduction (reduction calculator formula)', () => {
     const cash = .5 * 110 + .4 * 1.5 * 115 + .6 * 1.5 * 108 - (100 + 120);
     expect(pos.totalPnl).toBeCloseTo(cash, 9);
     const base = { status: 'closed' as const, entryPrice: 100, initialNotional: 100, mirrorFill: { at: 1000, price: 110, fraction: .5, atOpen: true, gainPct: 10 }, additionFills: [add], additionFill: add };
-    expect(qualityGeometricPosition({ ...base, additionReductions: [reduction] } as never)! / qualityGeometricPosition(base as never)!).toBeCloseTo(.6);
+    expect(qualityGeometricPosition({ ...base, additionReductions: [reduction] } as never)! / qualityGeometricPosition(base as never)!).toBeCloseTo(1);
   });
   it('shows the lowered K as a new stop order after the original one', () => {
     const add = fill(2000, 120, 1, 110, .5), r = cut(3000, 115, .4, 1.5, 170, 110, 105);

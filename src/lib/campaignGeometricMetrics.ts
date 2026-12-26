@@ -7,10 +7,10 @@ import { campaignPriceChange } from '@/lib/campaignMainPriceChange';
 import { buildTradeRecordLookup } from '@/lib/objectiveOperationTime';
 import type { TradeCampaign, TradeJournal } from '@/types/journal';
 import type { CampaignReverseHedgeOrder, TradeRecord } from '@/types/trading';
-import { buildCampaignLegTheoreticalFactors, type LegGeometricFactor, type LegTheoreticalGeometricFactor } from '@/lib/campaignLegGeometricFactor';
+import { campaignLegGeometricFactor, buildCampaignLegTheoreticalFactors, type LegGeometricFactor, type LegTheoreticalGeometricFactor } from '@/lib/campaignLegGeometricFactor';
 import { computeCampaignExecutionWear, type CampaignExecutionWear } from '@/lib/campaignExecutionWear';
 
-export const POSITION_GEOMETRIC_FORMULA = '(1 − αf) × ∏ₖ(1 + αₖ)';
+export const POSITION_GEOMETRIC_FORMULA = '最后一次加仓后的实际持币数 ÷ 首仓总币数';
 export const POSITION_THEORETICAL_FORMULA = '(1 − αf) × ∏ₖ(1 + αₖ理论)';
 export const EFFECTIVE_PRICE_CHANGE_FORMULA = '相对涨幅 G = (F − Kₘ) ÷ (E − K初)';
 export const EFFECTIVE_PRICE_CHANGE_RULE = '最后一截的有效涨幅价差相对于初始回撤价差的倍数 = 最后一截的有效涨幅价差 ÷ 初始回撤价差。E 为最初开仓时主力与镜像仓位合计的币数加权开仓价；K初 为该批开仓的初始止损线，沿用初始风险的委托依据，多条初始保护线取最大亏损边界，多笔初始主力按币数加权。E 与 K初 均固定，不随加仓或止损上移变化。F 与「首仓涨跌幅」的平仓价同源；Kₘ 为最后一次实际加仓时的新支撑线。';
@@ -21,7 +21,7 @@ export const MAGIC_B_SETTLEMENT_FORMULA = '神奇的 b = 已实现净盈亏 ÷ �
 export const MAGIC_B_METHODS_DESCRIPTION = `算法二 · 几何公式：${MAGIC_B_FORMULA}。方法三 · 神奇的 b（理论）：${MAGIC_B_THEORETICAL_FORMULA}。神奇的 b 指标采用算法二，方法三仅作理论对照。`;
 export const PAYOFF_RATIO_HEDGE_WEAR_FORMULA = '盈亏比（方法二） = 神奇的 b − 中途对冲空单的累积磨损值（−ΔR）';
 export const PAYOFF_RATIO_HEDGE_WEAR_RULE = 'ΔR = 中途对冲空单已实现盈亏之和 ÷ 初始最大预期亏损 L₀，亏损为负。中途对冲空单不包括参与「相对涨幅」计算的已触发空单（主力平仓那一刻把行情锁住、平仓价 F 取自它们的那几张）；只计已平仓、已实现的部分。空单以亏损结束时磨损为负、从神奇的 b 里扣掉；以盈利结束时为正、加回来。';
-export const MAGIC_B_RULE = '采用实际几何仓位（含首次减仓因子），相对涨幅以初始每币风险 E − K初 为分母。b 直接乘该比值，初始风险不再重复除一次；例如相对涨幅 2.00× 参与计算为 2。不再乘基数仓位比例 β，不追加结算修正。几何公式与已实现净盈亏 ÷ L₀ 的结算口径可能存在差异；缺少有效依据时显示「—」。';
+export const MAGIC_B_RULE = '采用实际几何仓位（最终即时几何仓位），相对涨幅以初始每币风险 E − K初 为分母。b 直接乘该比值，初始风险不再重复除一次；例如相对涨幅 2.00× 参与计算为 2。不再乘基数仓位比例 β，不追加结算修正。几何公式与已实现净盈亏 ÷ L₀ 的结算口径可能存在差异；缺少有效依据时显示「—」。';
 
 /**
  * 盈亏比读数后面的括号：（神奇的 b  磨损值）。磨损值带号、两位小数，亏损写「−0.35」（标红），盈利写「+0.35」。
@@ -84,6 +84,7 @@ export interface CampaignGeometricMetrics {
   /** 各项与逐腿拆分；只在详情页 / Legs 表 / 导出图用。 */
   executionWear?: CampaignExecutionWear | null;
   geometricMetricBasis: {
+    lastInventory?: { before: number; added: number; initial: number };
     initialCoins: number | null;
     initialEntryPrice?: number | null;
     initialStopPrice?: number | null;
@@ -97,7 +98,7 @@ export interface CampaignGeometricMetrics {
   };
 }
 
-/** Initial main + mirror coins are 1; retain the first cut and multiply observed add factors. */
+/** Product for theoretical factors or no adds only. Actual adds use final inventory. */
 export function positionGeometricMultiple(ratios: readonly number[] | null, reduction: number | null = 0): number | null {
   if (ratios == null
     || reduction == null || !Number.isFinite(reduction) || reduction < 0 || reduction > 1
@@ -181,7 +182,7 @@ export function computeCampaignGeometricMetrics(
   };
   const live = usdtLiveRiskMetrics(campaign);
   if (live) {
-    const multiple = positionGeometricMultiple(live.addRatios, live.earlyReduction);
+    const multiple = live.addCount ? live.finalAddPosition : positionGeometricMultiple(live.addRatios, live.earlyReduction);
     return { ...empty, positionGeometricMultiple: multiple, positionGeometricMultipleTheoretical: live.addCount ? null : multiple,
       geometricMetricBasis: { initialCoins: live.openingSize || null, initialEntryPrice: live.entryPrice, initialStopPrice: live.stop,
         earlyReductionFraction: live.earlyReduction, addRatios: live.addRatios, finalExitPrice: live.exitPrice, lastSupport: null } };
@@ -312,7 +313,10 @@ export function computeCampaignGeometricMetrics(
   const rise = effectivePriceChangePct(finalExitPrice, lastSupport, initialEntryPrice, initialStopPrice);
   const drawdownPct = computeInitialExpectedMaxDrawdownPct(campaign, legs, tradeRecords, orders);
   const riseMultiple = computeEffectivePriceChangeMultiple(rise, drawdownPct);
-  const multiple = !steps.length && initialCoins == null ? null : positionGeometricMultiple(addRatios, reduction);
+  // A reduction between adds invalidates the product of local ratios. Never substitute a prior row.
+  const multiple = lastAdd
+    ? campaignLegGeometricFactor(lastAdd)?.positionAfter ?? null
+    : initialCoins == null ? null : positionGeometricMultiple([], reduction);
   const theoreticalMap = buildCampaignLegTheoreticalFactors(input, verdicts ?? undefined);
   const theoreticalFactors = steps.map(step => theoreticalMap.get(step.legId) ?? null);
   const theoreticalRatios = theoreticalFactors.every(Boolean) ? theoreticalFactors.map(factor => factor!.alpha) : null;
@@ -336,6 +340,6 @@ export function computeCampaignGeometricMetrics(
     positionProfitTheoretical: computePositionProfit(unitProfit, theoreticalMultiple),
     hedgeWearR, hedgeWearUsd, hedgeWearLegCount: hedgePnls.length,
     executionWearR: executionWear.r, executionWearUsd: executionWear.usd, executionWear,
-    geometricMetricBasis: { initialCoins, initialEntryPrice, initialStopPrice, initialReductionFactors: reduction == null ? [] : initialReductionFactors, earlyReductionFraction: reduction, addRatios, finalExitPrice, lastSupport, firstAdd, theoreticalFactors },
+    geometricMetricBasis: { ...(lastAdd && multiple != null ? { lastInventory: { before: lastAdd.beforeCoins!, added: lastAdd.addCoins!, initial: lastAdd.initialCoins! } } : {}), initialCoins, initialEntryPrice, initialStopPrice, initialReductionFactors: reduction == null ? [] : initialReductionFactors, earlyReductionFraction: reduction, addRatios, finalExitPrice, lastSupport, firstAdd, theoreticalFactors },
   };
 }

@@ -4,7 +4,7 @@
  * 具体的你可以去交易战役中学习。其余的细节信息放到折叠中」。
  *
  * 与交易战役同口径（campaignGeometricMetrics / usdtLiveCampaignMetrics）：
- * - 几何仓位 M =（1 − αf）× ∏（1 + αₖ）。αf = 首次加仓前第一笔减仓币数 ÷ 首仓币数；αₖ = 第 k 次加仓币数 ÷ 加仓前持币数。
+ * - 几何仓位取最后一次加仓后的即时持币数与首仓币数之比。
  * - 盈亏比 b = 盈亏 ÷ 初始最大预期亏损 L₀，L₀ = 首仓名义金额 × 初始风险百分比。持仓中用「已实现 + 余仓浮动」即时计算，手续费前。
  */
 import type { QualityGroup } from './quality';
@@ -25,7 +25,8 @@ export function usdtPositionRiskPct(plan?: QualityGroup): number | null {
 
 export function usdtPositionSummary(fills: readonly UsdtMirrorFill[], direction: 'long' | 'short', unrealizedPnl: number, riskPct: number | null): UsdtPositionSummary {
   const sign = direction === 'long' ? 1 : -1, openingId = fills[0]?.orderId;
-  const adds = new Map<string, number>();
+  const adds = new Set<string>();
+  let afterAdd = 0;
   let held = 0, cost = 0, openingSize = 0, openingNotional = 0, firstCut = 0, realized = 0, valid = fills.length > 0;
   let firstCutId: string | undefined;
   for (const fill of fills) {
@@ -39,11 +40,11 @@ export function usdtPositionSummary(fills: readonly UsdtMirrorFill[], direction:
       if (!adds.size) { firstCutId ??= fill.orderId; if (firstCutId === fill.orderId) firstCut += sold; }
     } else {
       if (fill.orderId === openingId) { openingSize += qty; openingNotional += qty * price; }
-      else adds.set(fill.orderId, (adds.get(fill.orderId) ?? 1) * (1 + qty / held));
+      else { adds.add(fill.orderId); afterAdd = held + qty; }
       cost += qty * price; held += qty;
     }
   }
-  const geometric = valid && openingSize > 0 ? (1 - firstCut / openingSize) * [...adds.values()].reduce((m, f) => m * f, 1) : null;
+  const geometric = valid && openingSize > 0 ? (adds.size ? afterAdd / openingSize : 1 - firstCut / openingSize) : null;
   const loss = riskPct == null ? 0 : openingNotional * riskPct / 100;
   const payoffRatio = valid && loss > 0 && Number.isFinite(unrealizedPnl) ? (realized + unrealizedPnl) / loss : null;
   return { addCount: adds.size, geometric, realized: valid ? realized : null, payoffRatio, openingNotional };

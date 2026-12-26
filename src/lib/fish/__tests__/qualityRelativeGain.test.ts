@@ -101,3 +101,8 @@ it('uses the largest timed threshold for reported payoff even when the trade end
   expect(timed).toEqual(saved);
   expect(planVersionChanges(timed)).toEqual([]);
 });
+it('uses the last recorded pre-fill inventory, even if earlier local factors cannot be chained', async()=>{
+ const {qualityGeometricPosition}=await import('../qualityPresentation');
+ const result={status:'closed',initialNotional:1000,entryPrice:10,additionFills:[{at:1,quantity:100,sizing:{coinsBefore:100}},{at:2,quantity:50,sizing:{coinsBefore:50}}]};
+ expect(qualityGeometricPosition(result as never)).toBe(1);
+});

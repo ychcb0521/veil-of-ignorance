@@ -164,19 +164,18 @@ describe('buildCampaignPnlOverviewItems', () => {
     expect(items.find(item => item.key === 'payoffRatio')?.value).toBe('2.00');
     expect(items.find(item => item.key === 'arithmeticExpectancy')?.value).toBe('+0.50R');
   });
-  it('expands every actual plus-alpha factor without multiplying by early retention', () => {
+  it('shows the final instantaneous multiple instead of multiplying incompatible snapshots', () => {
     const items = buildCampaignPnlOverviewItems(winnerMetrics({
-      positionGeometricMultiple: 3,
-      geometricMetricBasis: { initialCoins: 10, earlyReductionFraction: 0.6, addRatios: [0.5, 1.5, 1], finalExitPrice: 220, lastSupport: 140 },
+      positionGeometricMultiple: 19.72,
+      geometricMetricBasis: { initialCoins: 10, earlyReductionFraction: .134, addRatios: [24.3469,42.4235,16.9696,8.9827], finalExitPrice: 220, lastSupport: 140 },
     }));
     const item = items.find(value => value.key === 'positionGeometricMultiple')!;
     const { container } = render(<>{item.help}</>);
-    expect(container.querySelector('[data-testid="position-geometric-substitution"]')).toHaveTextContent('(1 + 50.00%)× (1 + 150.00%)× (1 + 100.00%)');
-    expect(container.querySelector('[data-testid="position-geometric-substitution"]')).toHaveTextContent('(1 − 60.00%)');
-    expect(container.querySelector('[data-testid="position-geometric-factors"]')).toHaveTextContent('≈ 0.4× 1.5× 2.5× 2');
-    expect(container.querySelector('[data-testid="position-geometric-result"]')).toHaveTextContent('≈ 3.00 倍');
-    expect(container.textContent).toContain('3 次加仓');
-    expect(item.value).toBe('3.00x');
+    expect(container.querySelector('[data-testid="position-geometric-result"]')).toHaveTextContent('19.72 倍');
+    expect(container.textContent).toContain('即时几何仓位');
+    expect(container.textContent).not.toContain('2434.69%');
+    expect(container.textContent).toContain('4 次加仓');
+    expect(item.value).toBe('19.72x');
   });
 
   it('does not require the early-reduction fraction, and an empty add product is one', () => {
@@ -195,7 +194,7 @@ describe('buildCampaignPnlOverviewItems', () => {
 
   it('shows substituted first-add S0 and distinguishes the allowable ratio from the actual factor', () => {
     const item = buildCampaignPnlOverviewItems(winnerMetrics({
-      positionGeometricMultiple: 2,
+      positionGeometricMultiple: 1,
       geometricMetricBasis: { initialCoins: 10, earlyReductionFraction: 0.5, addRatios: [1], finalExitPrice: 220, lastSupport: 110,
         firstAdd: { beforeCoins: 5, addCoins: 5, costLine: 100, breakevenLine: 80, bankedProfit: 100, support: 110, addPrice: 130, allowedRatio: 1.5, actualRatio: 1,
           afterCoins: 10, afterCostLine: 115, afterBreakevenLine: 105 } },

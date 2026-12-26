@@ -1,3 +1,4 @@
+import { buildCampaignLegGeometricFactors } from '@/lib/campaignLegGeometricFactor';
 import { describe, expect, it } from 'vitest';
 import { computeCampaignGeometricMetrics, computeEffectivePriceChangeMultiple, computeMagicB, computePositionProfit, computeUnitProfit, computeUnitRise, effectivePriceChangePct, geometricFirstAddBasis, positionGeometricMultiple } from '@/lib/campaignGeometricMetrics';
 import { evaluateCampaignAddSizing, resolveCampaignAddQuantitySteps } from '@/lib/campaignAddSizingCheck';
@@ -46,6 +47,44 @@ function scenario(reduction = 0.5) {
 }
 
 describe('campaign geometric metrics', () => {
+  it('uses the final instantaneous multiple after an intervening exit, independent of list order', () => {
+    const data = scenario();
+    data.tradeRecords[2].closeTime = at(3);
+    data.legs[2].post_simulated_close_time = iso(3);
+    data.legs.reverse();
+    const { campaign, legs, tradeRecords } = data;
+    const result = computeCampaignGeometricMetrics(campaign, legs, tradeRecords);
+    const final = buildCampaignLegGeometricFactors(data).get('add2')!.positionAfter;
+    expect(final).toBe((5 + 18.75) / 10);
+    expect(result.positionGeometricMultiple).toBe(final);
+    expect(result.magicB).toBeCloseTo(final! * 8);
+    expect(result.positionProfit).toBeCloseTo(final! * result.unitProfit!);
+  });
+
+  it('matches the HFTUSDT final reading across four independently frozen pre-fill balances', () => {
+    const {campaign, legs, tradeRecords} = scenario();
+    legs.splice(4); tradeRecords.splice(4);
+    const quantities = [178373.53, 27596.04, 339586.21, 1718217.74, 2967235.51, 3654856.3];
+    const prices = [.06209, .06209, .07138, .0831, .0953, .10204];
+    // Reconstruct pre-fill quantities using the expanded factors shown in the screenshot.
+    const factors = [25.3469394281, 43.4235421878, 17.9695562154, 9.982696899];
+    for (const [i, quantity] of quantities.entries()) {
+      const price = prices[i], id = 'hft' + i, t = i < 2 ? 0 : i;
+      legs[i] = { ...(legs[i] ?? legs[3]), id, campaign_id:'fish-sell-hft', trade_record_id:id,
+        leg_role:i < 2 ? legs[i].leg_role : ('main_add_' + (i-1)) as TradeJournal['leg_role'],
+        leg_sequence:i, pre_simulated_time:iso(t), pre_entry_price:price, pre_position_size:quantity * price,
+        quality_addition_fill:i < 2 ? undefined : { at:at(t), price, quantity, notional:quantity * price,
+          sizing:{coinsBefore:quantity / (factors[i-2]-1)} } as TradeJournal['quality_addition_fill'] };
+      tradeRecords[i] = { ...(tradeRecords[i] ?? tradeRecords[3]), id, fillId:id, quantity, entryPrice:price, openTime:at(t) };
+    }
+    expect(factors.reduce((v,f)=>v*f,.866018830875).toFixed(2)).toBe("170987.10");
+    const details = [...buildCampaignLegGeometricFactors({legs,tradeRecords,reverseHedgeOrders:[]}).values()];
+    expect(details.map(f=>f?.positionAfter?.toFixed(2))).toEqual(['1.72','8.54','15.26','19.72']);
+    const result = computeCampaignGeometricMetrics(campaign, legs, tradeRecords);
+    expect(result.positionGeometricMultiple).toBe(details.at(-1)?.positionAfter);
+  });
+
+
   it('retains filled inventory after an unfilled add, even when its order id is journaled', () => {
     const { campaign, legs, tradeRecords } = scenario();
     const baseline = computeCampaignGeometricMetrics(campaign, legs, tradeRecords);
@@ -428,7 +467,7 @@ describe('campaign geometric metrics', () => {
     expect(result.geometricMetricBasis).not.toHaveProperty('magicBReconciliation');
   });
 
-  it.each([false, true])('multiple adds and intermediate reduction=%s retain actual-alpha geometry without settlement adjustment', intermediate => {
+  it.each([false, true])('multiple adds and intermediate reduction=%s use the final inventory without settlement adjustment', intermediate => {
     const data = scenario();
     const orders = [{ id: 'initial', side: 'SHORT', price: 90, status: 'cancelled', createdAt: at(0), cancelledAt: at(1) }] as CampaignReverseHedgeOrder[];
     if (intermediate) {
@@ -441,10 +480,9 @@ describe('campaign geometric metrics', () => {
     const result = computeCampaignGeometricMetrics(data.campaign, data.legs, data.tradeRecords, orders);
     const L0 = computeInitialExpectedMaxLoss(data.campaign, data.legs, data.tradeRecords, orders);
     expect(L0).toBe(100);
-    const steps = resolveCampaignAddQuantitySteps({ ...data, reverseHedgeOrders: orders });
-    const expectedC = steps.reduce((product, step) => product * (1 + step.addCoins! / step.beforeCoins!), 1);
-    expect(result.positionGeometricMultiple).toBeCloseTo(0.5 * expectedC, 10);
-    expect(result.magicB).toBeCloseTo(expectedC * 0.5 * 80 / (100 - 90), 10);
+    const finalInventory = 5 + 7.5 - (intermediate ? 2 : 0) + 18.75;
+    expect(result.positionGeometricMultiple).toBeCloseTo(finalInventory / 10, 10);
+    expect(result.magicB).toBeCloseTo(finalInventory / 10 * 80 / (100 - 90), 10);
   });
 
   it('changed net settlement, fees and liquidation PnL never override the same geometric inputs', () => {

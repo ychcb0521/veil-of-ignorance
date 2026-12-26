@@ -20,7 +20,7 @@ function measureFills(live: UsdtLiveCampaign) {
   let exitSize = 0, exitNotional = 0, firstCut = 0;
   let firstCutId: string | undefined;
   let acquired = 0, reduced = 0, proceeds = 0, peakQuantity = 0;
-  let valid = true;
+  let valid = true, finalAddPosition: number | null = null;
   for (const fill of live.fills) {
     const qty = Number(fill.positionQuantity), price = Number(fill.price);
     if (!(qty > 0 && price > 0 && Number.isFinite(price * qty))) { valid = false; continue; }
@@ -41,6 +41,8 @@ function measureFills(live: UsdtLiveCampaign) {
         openingSize += qty;
         openingNotional += qty * price;
       } else {
+        const after = (held + qty) / openingSize;
+        finalAddPosition = held > 0 && Number.isFinite(after) && after > 0 ? after : null;
         additions.add(fill.orderId);
         addFactors.set(fill.orderId, (addFactors.get(fill.orderId) ?? 1) * (1 + qty / held));
       }
@@ -59,6 +61,7 @@ function measureFills(live: UsdtLiveCampaign) {
     entryPrice: valid && openingSize > 0 ? openingNotional / openingSize : null,
     exitPrice: valid && exitSize > 0 ? exitNotional / exitSize : null,
     totalEntryNotional: valid ? totalEntryNotional : null, addCount: additions.size,
+    finalAddPosition: valid ? finalAddPosition : null,
     addRatios: valid ? Array.from(addFactors.values(), factor => factor - 1) : null,
     earlyReduction: valid && openingSize > 0 ? firstCut / openingSize : null,
     ...amounts };

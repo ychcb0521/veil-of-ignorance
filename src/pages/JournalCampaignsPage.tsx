@@ -600,7 +600,7 @@ const CAMPAIGN_METRIC_CHART_CONFIGS: readonly CampaignMetricChartConfig[] = [
     const magic = key === 'magicB';
     const label = quantity ? theoretical ? '几何仓位（理论）' : '几何仓位' : magic ? '神奇的 b' : '相对涨幅';
     const definition = quantity
-      ? `${theoretical ? POSITION_THEORETICAL_FORMULA : POSITION_GEOMETRIC_FORMULA}。${theoretical ? LEG_THEORETICAL_FACTOR_HINT : POSITION_GEOMETRIC_ALPHA_RULE}最初的 1 对应初始主力与镜像币数之和；αf 为首次实际减仓比例。`
+      ? `${theoretical ? POSITION_THEORETICAL_FORMULA : POSITION_GEOMETRIC_FORMULA}。${theoretical ? LEG_THEORETICAL_FACTOR_HINT : POSITION_GEOMETRIC_ALPHA_RULE}最初的 1 对应初始主力与镜像币数之和。`
       : magic ? `${MAGIC_B_METHODS_DESCRIPTION} ${MAGIC_B_RULE}`
       : `${EFFECTIVE_PRICE_CHANGE_FORMULA}。${EFFECTIVE_PRICE_CHANGE_RULE}`;
     const formatValue = (value: number) => magic ? formatSignedMetric(value) : `${value.toFixed(2)}${quantity ? 'x' : '×'}`;
@@ -2135,7 +2135,7 @@ const CampaignCard = memo(function CampaignCard({
             </dd>
           </div>
           <div data-testid="campaign-position-geometric-multiple" className={letteredCell('positionGeometricMultiple')} data-sort-highlight={litAttr('positionGeometricMultiple')}
-            aria-description={`几何仓位，即仓位几何累积倍数。几何仓位 = ${POSITION_GEOMETRIC_FORMULA}，初始主力与镜像币量为 1；αf 为首次实际减仓比例。几何仓位（理论）：${rowPositionGeometricMultipleTheoretical(row) == null ? '—' : formatPositionAmplification(rowPositionGeometricMultipleTheoretical(row)!)}。${LEG_THEORETICAL_FACTOR_HINT}`}>
+            aria-description={`实际几何仓位取最后一次加仓后的即时几何仓位。几何仓位 = ${POSITION_GEOMETRIC_FORMULA}，初始主力与镜像币量为 1。几何仓位（理论）：${rowPositionGeometricMultipleTheoretical(row) == null ? '—' : formatPositionAmplification(rowPositionGeometricMultipleTheoretical(row)!)}。${LEG_THEORETICAL_FACTOR_HINT}`}>
             <dt className={metricName('positionGeometricMultiple')}>{CARD_METRIC_LABEL.positionGeometricMultiple}</dt>
             <dd className={CARD_METRIC_VALUE_ROW}><span className={`${CARD_METRIC_VALUE} text-foreground/85`}>{readings.positionGeometricMultiple}</span></dd>
           </div>
@@ -5142,7 +5142,7 @@ export default function JournalCampaignsPage() {
                     ) : formula === 'positionGeometricMultipleSort' || formula === 'effectivePriceChangePctSort' ? (
                       <>
                         <div className="font-medium text-foreground">{formula === 'positionGeometricMultipleSort' ? '几何仓位' : '相对涨幅'}计算公式</div>
-                        {formula === 'positionGeometricMultipleSort' && <p className="mt-2">几何仓位，即仓位几何累积倍数。</p>}
+                        {formula === 'positionGeometricMultipleSort' && <p className="mt-2">实际几何仓位取最后一次加仓后的即时几何仓位。</p>}
                         <div className="mt-2 rounded bg-muted/60 px-2 py-1.5 font-mono text-foreground">
                           {formula === 'positionGeometricMultipleSort' ? POSITION_GEOMETRIC_FORMULA : EFFECTIVE_PRICE_CHANGE_FORMULA}
                         </div>
