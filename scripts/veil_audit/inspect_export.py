@@ -12,11 +12,14 @@ def groups(p):
             k=f.name[:-6]
             yield k,f,p/(k+'资金费.csv'),p/(k+'加仓明细.csv'),None
     else:
+        expected=set()
         for f in sorted(p.glob('??汇总.csv')):
             for g in read(f):
                 k=f.name[:2]+'D'+g['阈值']
                 check(re.fullmatch(r'\d\dD(base|\d+)',k),k)
+                expected.add(k+'.csv')
                 yield k,p/(k+'.csv'),p/(k+'fees.csv'),p/(k+'adds.csv'),g
+        check(expected=={f.name for f in p.glob('??D*.csv') if re.fullmatch(r'\d\dD(base|\d+)\.csv',f.name)},'unlisted trades')
 def inspect_group(t):
     k,f,fee,add,g=t
     rows=read(f)
@@ -51,6 +54,8 @@ def inspect_group(t):
         total+=net
         if r['结论']!='未平':R.append(m)
     if g:
+        for label in ('盈','亏'):
+            if label in g:check(sum(r['结论']==label for r in rows)==int(g[label]),k+label)
         check(len(R)==int(g['平仓']) and len(rows)==int(g['开仓']) and abs(sum(R)-D(g['R']))<D('.000001'),k+' summary')
         check(abs(total+1000-D(g['权益']))<D('.00001'),k+' equity')
         check(sum(map(len,adds.values()))==int(g['加仓']),k+' add total')
@@ -74,4 +79,3 @@ if __name__=='__main__':
     items=list(groups(p));check(items,'unsupported')
     for t in items:print(t[0],inspect_group(t)['rows'])
     print('veto',veto(p))
-
