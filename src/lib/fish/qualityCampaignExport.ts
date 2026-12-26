@@ -1,3 +1,4 @@
+import { reportFills } from '@/lib/fish/reportFills';
 import {IMPULSE_1115_STATUS} from '@/lib/impulse1115Classification';
 /**
  * 【用户要求】2026-11-04「持仓监测产生的交易战役的『持仓监测』点开之后，也可以导出详细信息。
@@ -57,7 +58,7 @@ function additionRows(fills: readonly QualityAdditionFill[], entryPrice?: number
 
 export function qualityCampaignSheets(campaign: TradeCampaign): XlsxSheet[] {
   const c = campaign.comparison, ev = c?.sellEvidence, plan = c?.monitorPlan, m = c?.holdingMetrics;
-  const fills = ev?.additionFills ?? (ev?.additionFill ? [ev.additionFill] : []);
+  const fills = reportFills(ev?.additionFills ?? (ev?.additionFill ? [ev.additionFill] : []));
   const events = campaign.actual_evolution ?? [];
   const entryAt = ms(campaign.opened_at), endAt = ms(campaign.closed_at), entryPrice = m?.entryPrice ?? events.find(e => e.event_type === 'main_opened')?.price ?? undefined;
   const exit = [...events].reverse().find(e => e.event_type === 'main_fully_closed'), exitPrice = exit?.price ?? undefined, mirror = ev?.mirrorFill;

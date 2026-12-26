@@ -119,7 +119,7 @@ export function campaignSummaryColumns(options: CampaignSummaryExportOptions): C
     // 【用户要求】2026-10-26 静态最大回撤紧跟动态最大回撤
     { header: '静态最大回撤（%）', width: 13, note: '有效持仓期间最不利价格离买入价的跌幅 ÷ 买入价：主多 = (买入价 − 最低价) ÷ 买入价，主空看最高价；从未跌破买入价为 0。与动态最大回撤同一窗口。', value: row => finite(row.staticMaxDrawdownPct) },
     { header: '仓位放大（倍）', width: 11, note: '（主方向总名义仓位 − 镜像止盈名义仓位）÷ 初始开仓名义仓位；分母保留最初主力与镜像合计敞口，各项都是名义仓位（开仓价 × 币量），单位 USDT。', value: row => finite(rowPositionAmplification(row)) },
-    { header: '几何仓位（倍）', width: 25, note: `实际几何仓位取最后一次加仓后的即时几何仓位。加仓后持币数除以首仓总币数，初始主力与镜像币数之和为 1。${POSITION_GEOMETRIC_ALPHA_RULE}`, value: row => finite(rowPositionGeometricMultiple(row)) },
+    { header: '几何仓位（倍）', width: 25, note: `实际几何仓位取最后一次加仓后的即时几何仓位。最后一次加仓后市值 ÷ 首仓按该成交价折算的市值（USDT），首仓含初始主力和镜像。${POSITION_GEOMETRIC_ALPHA_RULE}`, value: row => finite(rowPositionGeometricMultiple(row)) },
     { header: '几何仓位（理论）', width: 24, note: '几何仓位（理论），即理论仓位几何累积倍数。(1−αf) × ∏(1+α理论)；首次计入落袋预算，后续按实际加仓前成本线推算，不扣 G。', value: row => finite(rowPositionGeometricMultipleTheoretical(row)) },
     { header: '相对涨幅（倍）', width: 12, note: `${EFFECTIVE_PRICE_CHANGE_FORMULA}，按倍数导出公式比值。${EFFECTIVE_PRICE_CHANGE_RULE}`, value: row => finite(rowRelativePriceChange(row)) },
     { header: '盈亏比', width: 12, note: '已实现净盈亏 ÷ 初始最大预期亏损 L₀；没有加仓的战役同样计算。', value: row => finite(rowPayoffRatio(row)) },

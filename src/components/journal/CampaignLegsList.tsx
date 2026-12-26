@@ -896,7 +896,7 @@ export function CampaignLegsList({
               <span>1+α</span>
               <QuietInfo label="仓位的几何复利"><p>{LEG_GEOMETRIC_FACTOR_HINT}</p><p>{MIRROR_REDUCTION_FACTOR_HINT}</p><p>点击加仓行的倍数，查看实际币数代入的完整计算过程；镜像止盈行显示 1−αf，点击展开减仓过程。</p></QuietInfo>
             </div>
-            <div className="text-right whitespace-nowrap" title="本次成交后实际持币数 ÷ 首仓总币数（含初始镜像）">即时几何仓位</div>
+            <div className="text-right whitespace-nowrap" title="本次加仓后市值 ÷ 首仓按该成交价折算的市值（USDT）（含初始镜像）">即时几何仓位</div>
             <div className="flex items-center justify-end gap-0.5 whitespace-nowrap" aria-label="仓位的几何复利（理论）">
               <span>1+α<span className="text-[9px]">（理论）</span></span>
               <QuietInfo label="仓位的几何复利（理论）"><p>{LEG_THEORETICAL_FACTOR_HINT}</p><p>{MIRROR_REDUCTION_FACTOR_HINT}</p></QuietInfo>

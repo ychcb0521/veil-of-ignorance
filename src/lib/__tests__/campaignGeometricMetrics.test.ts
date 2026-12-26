@@ -1,4 +1,4 @@
-import { buildCampaignLegGeometricFactors } from '@/lib/campaignLegGeometricFactor';
+import { buildCampaignLegGeometricFactors, buildCampaignLegTheoreticalFactors } from '@/lib/campaignLegGeometricFactor';
 import { describe, expect, it } from 'vitest';
 import { computeCampaignGeometricMetrics, computeEffectivePriceChangeMultiple, computeMagicB, computePositionProfit, computeUnitProfit, computeUnitRise, effectivePriceChangePct, geometricFirstAddBasis, positionGeometricMultiple } from '@/lib/campaignGeometricMetrics';
 import { evaluateCampaignAddSizing, resolveCampaignAddQuantitySteps } from '@/lib/campaignAddSizingCheck';
@@ -61,7 +61,7 @@ describe('campaign geometric metrics', () => {
     expect(result.positionProfit).toBeCloseTo(final! * result.unitProfit!);
   });
 
-  it('matches the HFTUSDT final reading across four independently frozen pre-fill balances', () => {
+  it('uses the HFTUSDT account ledger despite four snapshots in 1000 USDT units', () => {
     const {campaign, legs, tradeRecords} = scenario();
     legs.splice(4); tradeRecords.splice(4);
     const quantities = [178373.53, 27596.04, 339586.21, 1718217.74, 2967235.51, 3654856.3];
@@ -74,14 +74,19 @@ describe('campaign geometric metrics', () => {
         leg_role:i < 2 ? legs[i].leg_role : ('main_add_' + (i-1)) as TradeJournal['leg_role'],
         leg_sequence:i, pre_simulated_time:iso(t), pre_entry_price:price, pre_position_size:quantity * price,
         quality_addition_fill:i < 2 ? undefined : { at:at(t), price, quantity, notional:quantity * price,
-          sizing:{coinsBefore:quantity / (factors[i-2]-1)} } as TradeJournal['quality_addition_fill'] };
-      tradeRecords[i] = { ...(tradeRecords[i] ?? tradeRecords[3]), id, fillId:id, quantity, entryPrice:price, openTime:at(t) };
+          sizing:{support:[.06786,.07957,.08854,.09411][i-2],coinsBefore:quantity / (factors[i-2]-1)} } as TradeJournal['quality_addition_fill'] };
+      tradeRecords[i] = { ...(tradeRecords[i] ?? tradeRecords[3]), id, fillId:id, quantity, entryPrice:price, openTime:at(t),exitPrice:i===1?.06811:.13129,pnl:quantity*((i===1?.06811:.13129)-price) };
     }
     expect(factors.reduce((v,f)=>v*f,.866018830875).toFixed(2)).toBe("170987.10");
     const details = [...buildCampaignLegGeometricFactors({legs,tradeRecords,reverseHedgeOrders:[]}).values()];
-    expect(details.map(f=>f?.positionAfter?.toFixed(2))).toEqual(['1.72','8.54','15.26','19.72']);
+    expect(details.map(f=>f?.market?.before.toFixed(2))).toEqual(['12732.30','43042.45','213107.71','530956.26']);
+    expect(details.map(f=>Number(((f!.multiple-1)*100).toFixed(2)))).toEqual([190.38,331.73,132.69,70.24]);
+    expect(details.map(f=>f?.multiple.toFixed(2))).toEqual(['2.90','4.32','2.33','1.70']);
+    expect(details.map(f=>f?.positionAfter?.toFixed(2))).toEqual(['2.51','10.86','25.26','43.01']);
     const result = computeCampaignGeometricMetrics(campaign, legs, tradeRecords);
     expect(result.positionGeometricMultiple).toBe(details.at(-1)?.positionAfter);
+    const theoretical=buildCampaignLegTheoreticalFactors({legs,tradeRecords,reverseHedgeOrders:[]});
+    expect([...theoretical.values()].map(f=>f?.multiple.toFixed(2))).toEqual(['2.90','4.23','2.32','1.70']);
   });
 
 

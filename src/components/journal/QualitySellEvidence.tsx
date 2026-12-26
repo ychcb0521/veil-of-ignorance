@@ -1,3 +1,4 @@
+import { reportFills } from '@/lib/fish/reportFills';
 import {mirrorLabel} from '@/lib/fish/qualityMirror';
 import {sellThresholdText} from '@/lib/fish/qualityDownCross';
 import { additionStructureEvidenceLabel } from '@/lib/fish/qualityAdditionStructure';
@@ -134,7 +135,7 @@ export function AdditionSkipEvidence({ evidence: e, children }: { evidence: NonN
   </aside>;
 }
 export function QualitySellEvidence(props: { live?: boolean; evidence: SellEvidence; children?: React.ReactNode; repair?: NonNullable<TradeCampaign['comparison']>['repair'] }) {
- const e=props.evidence,fills=qualityAdditionFills(e??{});if(!e)return null;
+ const e=props.evidence,fills=reportFills(qualityAdditionFills(e??{}));if(!e)return null;
  const outcome=e.triggerCause?.label??(e.executedAt!=null?'算法卖出':'持仓监测');
  const exitReason=e.exitReason??(e.triggerCause?`${e.triggerCause.label} ${e.triggerCause.direction} ${e.triggerCause.threshold}${['static-drawdown','dynamic-drawdown','drop-1m','drop-5m','sell-static-drawdown'].includes(e.triggerCause.kind)?'%':''}`:'历史记录未保存具体卖出原因');
  return <>{e.impulse1115Classification&&<FishHoldingImpulse1115Evidence value={e.impulse1115Classification}/>} {!props.live&&e.executedAt!=null&&<div data-testid="quality-sell-reason" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-border/70 bg-card px-3 py-2 text-[11px]"><span className="shrink-0 font-medium">卖出原因</span><span className="text-foreground/85">{exitReason}</span><span className="ml-auto font-mono text-[10px] text-muted-foreground">{formatUTC8(e.executedAt)}</span></div>}<details data-testid="quality-evidence-details" className="rounded border border-border/70 bg-card text-[11px]"><summary className="flex min-h-9 cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 text-muted-foreground hover:bg-muted/30"><span className="font-medium text-foreground">监测依据</span><span>{outcome}</span>{fills.length>0&&<span>加仓 {fills.length} 轮</span>}<span className="ml-auto text-[10px]">条件与成交明细 ▾</span></summary><div className="space-y-2 border-t border-border/50 p-2">{e?.addition?.enabled&&<aside className="mx-2 mb-2 space-y-1 rounded border border-primary/20 bg-primary/5 px-2 py-2 text-[11px]" data-testid="quality-addition-evidence"><b className="font-medium">条件加仓 · {fills.length?`已成交 ${fills.length} 轮`:'未触发'}</b>

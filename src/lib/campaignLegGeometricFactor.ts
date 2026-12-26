@@ -1,7 +1,7 @@
 import { evaluateCampaignAddSizing, formatAddSizingCoinQuantity, resolveCampaignAddQuantitySteps, type AddSizingVerdict, type CampaignAddSizingInput } from '@/lib/campaignAddSizingCheck';
 
 export const LEG_GEOMETRIC_FACTOR_LABEL = '仓位的几何复利（1+α）';
-export const LEG_GEOMETRIC_FACTOR_HINT = '仓位的几何复利：本次仓位倍数 = 1 + α；α = 本次实际加仓币数 ÷ 加仓前实际持币数。按实际成交计算，不是可允许加仓上限。实际几何仓位取最后一次加仓后的即时持币数 ÷ 初始主力与镜像合计币数。';
+export const LEG_GEOMETRIC_FACTOR_HINT = '仓位的几何复利：本次仓位倍数 = 1 + α；α = 本次实际加仓金额 ÷ 加仓前按本次成交价折算的市值（USDT）。按实际成交计算，不是可允许加仓上限。实际几何仓位取最后一次加仓后市值 ÷ 首仓按该成交价折算的市值（USDT）。';
 
 export interface LegGeometricFactor {
   kind?: 'reduction';
@@ -9,6 +9,7 @@ export interface LegGeometricFactor {
   addCoins: number;
   multiple: number;
   positionAfter?: number;
+  market?: {price:number;before:number;added:number;initial:number|null};
 }
 
 export interface LegTheoreticalGeometricFactor extends LegGeometricFactor {
@@ -48,11 +49,16 @@ export function campaignLegGeometricFactor(step: ReturnType<typeof resolveCampai
   const { beforeCoins, addCoins, initialCoins, openTime } = step;
   if (!Number.isFinite(openTime) || beforeCoins == null || addCoins == null
     || !(beforeCoins > 0 && addCoins > 0) || !Number.isFinite(beforeCoins + addCoins)) return null;
-  const multiple = 1 + addCoins / beforeCoins;
+  const {price,addedUsdt:added}=step;
+  if(price==null||added==null||!(price>0&&added>0))return null;
+  const before=beforeCoins*price;
+  const initial=initialCoins==null?null:initialCoins*price;
+  if(!(before>0)||!Number.isFinite(before+added))return null;
+  const multiple = 1 + added / before;
   if (!Number.isFinite(multiple)) return null;
   const after = initialCoins != null && initialCoins > 0 && Number.isFinite(initialCoins)
-    ? (beforeCoins + addCoins) / initialCoins : NaN;
-  return { beforeCoins, addCoins, multiple, positionAfter: Number.isFinite(after) && after > 0 ? after : undefined };
+    ? (before + added) / initial! : NaN;
+  return { beforeCoins, addCoins, multiple, market:{price,before,added,initial}, positionAfter: Number.isFinite(after) && after > 0 ? after : undefined };
 }
 
 export function buildCampaignLegGeometricFactors(input: CampaignAddSizingInput): Map<string, LegGeometricFactor | null> {
@@ -70,6 +76,7 @@ export function formatLegGeometricFactor(factor: LegGeometricFactor | null | und
 
 export function describeLegGeometricFactor(factor: LegGeometricFactor | null | undefined): string {
   if (factor?.kind === 'reduction') return `1 − αf = 1 − ${formatAddSizingCoinQuantity(factor.addCoins)} ÷ ${formatAddSizingCoinQuantity(factor.beforeCoins)} ≈ ${formatLegGeometricFactor(factor)}；减仓前基数包含初始主力与镜像币数。`;
+  if(factor?.market)return `1 + α = 1 + ${factor.market.added.toFixed(2)} USDT ÷ ${factor.market.before.toFixed(2)} USDT ≈ ${formatLegGeometricFactor(factor)}`;
   return factor
     ? `1 + α = 1 + ${formatAddSizingCoinQuantity(factor.addCoins)} ÷ ${formatAddSizingCoinQuantity(factor.beforeCoins)} ≈ ${formatLegGeometricFactor(factor)}；按完整精度计算，显示值四舍五入。`
     : '缺少实际加仓币数或加仓前持币数，无法计算。';

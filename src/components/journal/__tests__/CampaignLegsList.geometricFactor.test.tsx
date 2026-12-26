@@ -55,7 +55,7 @@ describe('Legs per-add geometric factor', () => {
     expect(screen.getByTestId('leg-geometric-factor-main')).toBeEmptyDOMElement();
     expect(screen.getByTestId('leg-geometric-factor-mirror')).toHaveTextContent('0.50×');
     expect(screen.getByTestId('leg-geometric-factor-theoretical-mirror')).toHaveTextContent('0.50×');
-    expect(screen.getByTestId('leg-geometric-factor-add1')).toHaveAttribute('title', expect.stringContaining('1 + 50.9 ÷ 10'));
+    expect(screen.getByTestId('leg-geometric-factor-add1')).toHaveAttribute('title', expect.stringContaining('1 + 6108.00 USDT ÷ 1200.00 USDT'));
     const factors = buildCampaignLegGeometricFactors(data);
     const product = factors.get('add1')!.multiple * factors.get('add2')!.multiple;
     expect(computeCampaignGeometricMetrics(data.campaign, data.legs, data.tradeRecords).positionGeometricMultiple).toBeCloseTo(0.5 * product, 12);
@@ -106,20 +106,20 @@ describe('Legs per-add geometric factor', () => {
     fireEvent.click(within(screen.getByTestId('leg-geometric-factor-add1')).getByRole('button'));
     let dialog = screen.getByTestId('leg-geometric-factor-detail-dialog');
     expect(within(dialog).getByRole('heading')).toHaveTextContent('加仓1 · 仓位的几何复利');
-    expect(dialog).toHaveTextContent('Q前 = 10 币');
-    expect(dialog).toHaveTextContent('ΔQ = 50.9 币');
-    expect(dialog).toHaveTextContent('α = ΔQ ÷ Q前 = 50.9 ÷ 10 ≈ 5.09（509.00%）');
-    expect(dialog).toHaveTextContent('Q后 = Q前 + ΔQ = 10 + 50.9 = 60.9 币');
-    expect(dialog).toHaveTextContent('60.9 ÷ 10 ≈ 6.09 ≈ 6.09×');
+    expect(dialog).toHaveTextContent('1200 USDT');
+    expect(dialog).toHaveTextContent('6108 USDT');
+    expect(dialog).toHaveTextContent('α = 6108 ÷ 1200 ≈ 509.00%');
+    expect(dialog).toHaveTextContent('120 USDT');
+    expect(dialog).toHaveTextContent('7308 ÷ 1200 ≈ 6.09×');
     fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
     expect(screen.queryByTestId('leg-geometric-factor-detail-dialog')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^按多单占比排序/ }));
     fireEvent.click(within(screen.getByTestId('leg-geometric-factor-add2')).getByRole('button'));
     dialog = screen.getByTestId('leg-geometric-factor-detail-dialog');
     expect(within(dialog).getByRole('heading')).toHaveTextContent('加仓2 · 仓位的几何复利');
-    expect(dialog).toHaveTextContent('Q前 = 60.9 币');
-    expect(dialog).toHaveTextContent('ΔQ = 30.45 币');
-    expect(dialog).toHaveTextContent('30.45 ÷ 60.9 ≈ 0.5（50.00%）');
+    expect(dialog).toHaveTextContent('8526 USDT');
+    expect(dialog).toHaveTextContent('4263 USDT');
+    expect(dialog).toHaveTextContent('4263 ÷ 8526 ≈ 50.00%');
     expect(within(dialog).getByTestId('leg-geometric-factor-detail-value')).toHaveTextContent('1.50×');
   });
 

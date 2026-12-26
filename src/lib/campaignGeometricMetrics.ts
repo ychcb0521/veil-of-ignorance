@@ -10,11 +10,11 @@ import type { CampaignReverseHedgeOrder, TradeRecord } from '@/types/trading';
 import { campaignLegGeometricFactor, buildCampaignLegTheoreticalFactors, type LegGeometricFactor, type LegTheoreticalGeometricFactor } from '@/lib/campaignLegGeometricFactor';
 import { computeCampaignExecutionWear, type CampaignExecutionWear } from '@/lib/campaignExecutionWear';
 
-export const POSITION_GEOMETRIC_FORMULA = '最后一次加仓后的实际持币数 ÷ 首仓总币数';
+export const POSITION_GEOMETRIC_FORMULA = '最后一次加仓后市值 ÷ 首仓按该成交价折算的市值（USDT）';
 export const POSITION_THEORETICAL_FORMULA = '(1 − αf) × ∏ₖ(1 + αₖ理论)';
 export const EFFECTIVE_PRICE_CHANGE_FORMULA = '相对涨幅 G = (F − Kₘ) ÷ (E − K初)';
 export const EFFECTIVE_PRICE_CHANGE_RULE = '最后一截的有效涨幅价差相对于初始回撤价差的倍数 = 最后一截的有效涨幅价差 ÷ 初始回撤价差。E 为最初开仓时主力与镜像仓位合计的币数加权开仓价；K初 为该批开仓的初始止损线，沿用初始风险的委托依据，多条初始保护线取最大亏损边界，多笔初始主力按币数加权。E 与 K初 均固定，不随加仓或止损上移变化。F 与「首仓涨跌幅」的平仓价同源；Kₘ 为最后一次实际加仓时的新支撑线。';
-export const POSITION_GEOMETRIC_ALPHA_RULE = 'αₖ = 第 k 次实际加仓币数 ÷ 加仓前实际持币数。首次覆盖预算 = G + Q₁(K₁ − S₁)，实际止损 K₁ 不变。加仓后整体保本价 = S后 − G ÷ Q后；Q后为加仓后的总币数，不能使用加仓前 Q₁。落袋利润只计入一次。';
+export const POSITION_GEOMETRIC_ALPHA_RULE = 'αₖ = 第 k 次实际加仓金额 ÷ 加仓前按本次成交价折算的市值（USDT）。首次覆盖预算 = G + Q₁(K₁ − S₁)，实际止损 K₁ 不变。加仓后整体保本价 = S后 − G ÷ Q后；Q后为加仓后的总币数，不能使用加仓前 Q₁。落袋利润只计入一次。';
 export const MAGIC_B_FORMULA = '神奇的 b = 几何仓位 × 相对涨幅';
 export const MAGIC_B_THEORETICAL_FORMULA = '神奇的 b（理论） = 几何仓位（理论） × 相对涨幅';
 export const MAGIC_B_SETTLEMENT_FORMULA = '神奇的 b = 已实现净盈亏 ÷ 初始最大预期亏损 L₀';
@@ -84,7 +84,7 @@ export interface CampaignGeometricMetrics {
   /** 各项与逐腿拆分；只在详情页 / Legs 表 / 导出图用。 */
   executionWear?: CampaignExecutionWear | null;
   geometricMetricBasis: {
-    lastInventory?: { before: number; added: number; initial: number };
+    lastInventory?: LegGeometricFactor['market'];
     initialCoins: number | null;
     initialEntryPrice?: number | null;
     initialStopPrice?: number | null;
@@ -235,7 +235,7 @@ export function computeCampaignGeometricMetrics(
   const input = { legs, tradeRecords, reverseHedgeOrders: orders, legExitPriceCorrections: corrections };
   const steps = resolveCampaignAddQuantitySteps(input).filter(step => legs.find(leg => leg.id === step.legId)?.direction === 'long');
   const validSteps = steps.every(step => Number.isFinite(step.openTime) && step.beforeCoins != null && step.beforeCoins > 0 && step.addCoins != null && step.addCoins > 0);
-  const addRatios = validSteps ? steps.map(step => step.addCoins! / step.beforeCoins!) : null;
+  const addRatios = validSteps ? steps.map(step => step.addedUsdt! / (step.beforeCoins! * step.price!)) : null;
   const settlement = computeCampaignRealizedPnl(campaign, legs, tradeRecords, corrections);
   const mainSide = legs.filter(leg => leg.direction === 'long' && (leg.leg_role === 'main_open' || leg.leg_role === 'mirror_tp' || (leg.leg_role ?? '').startsWith('main_add_')));
   const claimed = new Set<string>();
@@ -314,8 +314,9 @@ export function computeCampaignGeometricMetrics(
   const drawdownPct = computeInitialExpectedMaxDrawdownPct(campaign, legs, tradeRecords, orders);
   const riseMultiple = computeEffectivePriceChangeMultiple(rise, drawdownPct);
   // A reduction between adds invalidates the product of local ratios. Never substitute a prior row.
+  const finalFactor=lastAdd ? campaignLegGeometricFactor(lastAdd) : null;
   const multiple = lastAdd
-    ? campaignLegGeometricFactor(lastAdd)?.positionAfter ?? null
+    ? finalFactor?.positionAfter ?? null
     : initialCoins == null ? null : positionGeometricMultiple([], reduction);
   const theoreticalMap = buildCampaignLegTheoreticalFactors(input, verdicts ?? undefined);
   const theoreticalFactors = steps.map(step => theoreticalMap.get(step.legId) ?? null);
@@ -340,6 +341,6 @@ export function computeCampaignGeometricMetrics(
     positionProfitTheoretical: computePositionProfit(unitProfit, theoreticalMultiple),
     hedgeWearR, hedgeWearUsd, hedgeWearLegCount: hedgePnls.length,
     executionWearR: executionWear.r, executionWearUsd: executionWear.usd, executionWear,
-    geometricMetricBasis: { ...(lastAdd && multiple != null ? { lastInventory: { before: lastAdd.beforeCoins!, added: lastAdd.addCoins!, initial: lastAdd.initialCoins! } } : {}), initialCoins, initialEntryPrice, initialStopPrice, initialReductionFactors: reduction == null ? [] : initialReductionFactors, earlyReductionFraction: reduction, addRatios, finalExitPrice, lastSupport, firstAdd, theoreticalFactors },
+    geometricMetricBasis: { ...(lastAdd && multiple != null ? { lastInventory: finalFactor?.market } : {}), initialCoins, initialEntryPrice, initialStopPrice, initialReductionFactors: reduction == null ? [] : initialReductionFactors, earlyReductionFraction: reduction, addRatios, finalExitPrice, lastSupport, firstAdd, theoreticalFactors },
   };
 }

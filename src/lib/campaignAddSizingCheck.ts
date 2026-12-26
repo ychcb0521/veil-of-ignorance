@@ -1,3 +1,4 @@
+import { reportFills } from '@/lib/fish/reportFills';
 import {isPaperCampaignId} from '@/lib/campaignSections';
 import {HOLDING_LEDGER_ADDITION_VERSION} from '@/lib/fish/qualityHoldingLedger';
 /**
@@ -522,7 +523,7 @@ export function evaluateCampaignAddSizing(input: CampaignAddSizingInput): Map<st
 
     const frozen = fill && (fill.positionVersion === HOLDING_LEDGER_ADDITION_VERSION || fill.sizing?.profitFloor != null) && fill.at === t && fill.price === s2 ? fill.ledger : undefined;
     const frozenCoins = fill?.sizing?.coinsBefore;
-    if (frozen && positive(frozenCoins) && Number.isFinite(frozen.costBefore) && frozen.costBefore >= 0 && Number.isFinite(frozen.realizedBefore)) {
+    if (frozen && positive(frozenCoins) && (x1Coins===0 || Math.abs(x1Coins/frozenCoins-1)<1e-7) && Number.isFinite(frozen.costBefore) && frozen.costBefore >= 0 && Number.isFinite(frozen.realizedBefore)) {
       x1Coins = frozenCoins;
       costBasis = frozen.costBefore;
       cushion = (x1Coins * s1 - costBasis) * d;
@@ -616,7 +617,7 @@ export function evaluateCampaignAddSizing(input: CampaignAddSizingInput): Map<st
 
 /** Actual add ratios use the same partial-close ledger as validation, but do not require a stop order. */
 export function resolveCampaignAddQuantitySteps(input: CampaignAddSizingInput): Array<{
-  legId: string; openTime: number; initialCoins: number | null; beforeCoins: number | null; addCoins: number | null;
+  legId: string; openTime: number; price: number | null; addedUsdt: number | null; initialCoins: number | null; beforeCoins: number | null; addCoins: number | null;
 }> {
   const corrections = input.legExitPriceCorrections ?? {};
   const records = buildTradeRecordLookup(input.tradeRecords);
@@ -628,6 +629,9 @@ export function resolveCampaignAddQuantitySteps(input: CampaignAddSizingInput): 
     if (leg.leg_role === 'mirror_tp' && !leg.trade_record_id && !cuts.length && snapshot == null) return [];
     return [buildLedger(leg, executions.get(leg.id)!, cuts, snapshot, corrections)];
   });
+  const paperAdds=input.legs.filter(l=>isPaperCampaignId(l.campaign_id??undefined)&&l.quality_addition_fill);
+  const snapshots=reportFills(paperAdds.map(l=>l.quality_addition_fill!));
+  const byLeg=new Map(paperAdds.map((l,i)=>[l.id,snapshots[i]]));
   const openingCoins = (direction: TradeJournal['direction']) => {
     const opening = ledgers.filter(({leg}) => leg.direction === direction && (leg.leg_role === 'main_open' || leg.leg_role === 'mirror_tp'));
     if (!opening.length || opening.some(row => row.open == null)) return null;
@@ -653,15 +657,15 @@ export function resolveCampaignAddQuantitySteps(input: CampaignAddSizingInput): 
       if (ledger.coins == null || closed == null) beforeCoins = null;
       else if (beforeCoins != null) beforeCoins += Math.max(0, ledger.coins - closed);
     }
-    // The monitor records the inventory immediately before each fill. A same-bar
+    // Use the actual fill ledger. Imported sizing snapshots may be in model units. A same-bar
     // liquidation may carry the very same timestamp, but happened after the add.
-    const fill = isPaperCampaignId(add.campaign_id ?? undefined) ? add.quality_addition_fill : undefined;
-    if (fill && fill.at === t && fill.price === execution.entryPrice && fill.notional === add.pre_position_size
+    const fill = byLeg.get(add.id);
+    if (beforeCoins === 0 && fill && fill.at === t && fill.price === execution.entryPrice && fill.notional === add.pre_position_size
       && positive(fill.quantity) && positive(fill.sizing?.coinsBefore)) {
       beforeCoins = fill.sizing.coinsBefore;
     }
     return {
-      legId: add.id, openTime: t ?? Number.NaN, initialCoins: openingCoins(add.direction), beforeCoins,
+      legId: add.id, openTime: t ?? Number.NaN, price: execution.entryPrice ?? null, addedUsdt: add.pre_position_size ?? null, initialCoins: openingCoins(add.direction), beforeCoins,
       addCoins: positive(execution.entryPrice) && positive(add.pre_position_size) ? add.pre_position_size / execution.entryPrice : null,
     };
   }).sort((a, b) => a.openTime - b.openTime || sequence(input.legs.find(leg => leg.id === a.legId)!) - sequence(input.legs.find(leg => leg.id === b.legId)!));

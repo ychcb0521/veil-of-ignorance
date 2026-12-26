@@ -103,6 +103,29 @@ it('uses the largest timed threshold for reported payoff even when the trade end
 });
 it('uses the last recorded pre-fill inventory, even if earlier local factors cannot be chained', async()=>{
  const {qualityGeometricPosition}=await import('../qualityPresentation');
- const result={status:'closed',initialNotional:1000,entryPrice:10,additionFills:[{at:1,quantity:100,sizing:{coinsBefore:100}},{at:2,quantity:50,sizing:{coinsBefore:50}}]};
+ const result={status:'closed',initialNotional:1000,entryPrice:10,additionReductions:[{at:1.5,fraction:.75}],additionFills:[{at:1,quantity:100,sizing:{coinsBefore:100}},{at:2,quantity:50,sizing:{coinsBefore:50}}]};
  expect(qualityGeometricPosition(result as never)).toBe(1);
+});
+
+it('ignores unscaled simulation inventory when the quantity ledger is in account units',async()=>{
+ const {qualityGeometricPosition}=await import('../qualityPresentation');
+ expect(qualityGeometricPosition({status:'closed',initialNotional:10000,entryPrice:10,additionFills:[{at:1,quantity:1500,sizing:{coinsBefore:100}}]} as never)).toBe(2.5);
+});
+import {reportFills} from '../reportFills';
+it('converts model quantities and cash together without mutating raw fills or scaling a partial fill',()=>{
+ const row=(k:number)=>({quantity:30*k,sizing:{coinsBefore:10,baseCoins:25,mirrorCoins:5,mirrorUsed:2},ledger:{costBefore:20,realizedBefore:5,mirrorQuantityBefore:1}});
+ const fills=[row(12),row(12)];
+ const result=reportFills(fills as never);
+ expect(result[0].sizing?.coinsBefore).toBe(120);
+ expect(result[1].ledger?.realizedBefore).toBe(60);
+ expect(fills[0].sizing.coinsBefore).toBe(10);
+ const partial=[row(1),row(.5)];
+ expect(reportFills(partial as never)).toBe(partial);
+});
+
+it('prices the old balance at each fill using USDT alone, ignoring stale sizes',async()=>{
+ const {qualityGeometricPosition}=await import('../qualityPresentation');
+ const trade={status:'closed',initialNotional:1000,entryPrice:10,mirrorFill:{at:1,fraction:.2},
+ additionFills:[{at:2,price:20,notional:400,quantity:999},{at:4,price:30,notional:900}],additionReductions:[{at:3,fraction:.5}]};
+ expect(qualityGeometricPosition(trade as never)).toBeCloseTo(.8);
 });

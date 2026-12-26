@@ -204,7 +204,7 @@ describe('buildCampaignPnlOverviewItems', () => {
     expect(first).toHaveTextContent('实际止损 K₁ 不变');
     expect(first).toHaveTextContent('max(0, 110 − 100 + 100 ÷ 5) ÷ (130 − 110) ≈ 150.00%');
     expect(first).toHaveTextContent('115 − 100 ÷ 10 ≈ 105');
-    expect(first).toHaveTextContent('α₁实际 = 5 ÷ 5 ≈ 100.00%');
+    expect(first).toHaveTextContent('α₁实际 = 650 USDT ÷ 650 USDT ≈ 100.00%');
     expect(container.querySelector('[data-testid="position-geometric-result"]')).toHaveTextContent('1.00 倍');
   });
 

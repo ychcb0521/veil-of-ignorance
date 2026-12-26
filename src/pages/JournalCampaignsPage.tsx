@@ -2135,7 +2135,7 @@ const CampaignCard = memo(function CampaignCard({
             </dd>
           </div>
           <div data-testid="campaign-position-geometric-multiple" className={letteredCell('positionGeometricMultiple')} data-sort-highlight={litAttr('positionGeometricMultiple')}
-            aria-description={`实际几何仓位取最后一次加仓后的即时几何仓位。几何仓位 = ${POSITION_GEOMETRIC_FORMULA}，初始主力与镜像币量为 1。几何仓位（理论）：${rowPositionGeometricMultipleTheoretical(row) == null ? '—' : formatPositionAmplification(rowPositionGeometricMultipleTheoretical(row)!)}。${LEG_THEORETICAL_FACTOR_HINT}`}>
+            aria-description={`实际几何仓位取最后一次加仓后的即时几何仓位。几何仓位 = ${POSITION_GEOMETRIC_FORMULA}，首仓含初始主力和镜像。几何仓位（理论）：${rowPositionGeometricMultipleTheoretical(row) == null ? '—' : formatPositionAmplification(rowPositionGeometricMultipleTheoretical(row)!)}。${LEG_THEORETICAL_FACTOR_HINT}`}>
             <dt className={metricName('positionGeometricMultiple')}>{CARD_METRIC_LABEL.positionGeometricMultiple}</dt>
             <dd className={CARD_METRIC_VALUE_ROW}><span className={`${CARD_METRIC_VALUE} text-foreground/85`}>{readings.positionGeometricMultiple}</span></dd>
           </div>

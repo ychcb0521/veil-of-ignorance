@@ -67,7 +67,7 @@ function PositionGeometricWorked({ basis, actual, theoretical = false }: { actua
       </div>
       </> : <div data-testid="position-geometric-substitution" className="font-mono tabular-nums">
         {basis?.lastInventory || ratios?.length ? '最后一次加仓后的即时几何仓位' : '首仓保留倍数'}
-        {basis?.lastInventory && <div>({number(basis.lastInventory.before)} + {number(basis.lastInventory.added)}) ÷ {number(basis.lastInventory.initial)}</div>}
+        {basis?.lastInventory?.initial != null && <div>按成交价 {number(basis.lastInventory.price)} 折算（USDT）<br/>({number(basis.lastInventory.before)} + {number(basis.lastInventory.added)}) ÷ {number(basis.lastInventory.initial)}</div>}
       </div>}
       <div data-testid="position-geometric-result" className="border-t border-border/60 pt-2 font-mono font-semibold tabular-nums">≈ {result.toFixed(2)} 倍</div>
       <div className="text-[10px] text-muted-foreground">按完整精度计算；上述代入值与结果仅作四舍五入展示。</div>
@@ -78,7 +78,7 @@ function PositionGeometricWorked({ basis, actual, theoretical = false }: { actua
         <div className="text-[10px] text-muted-foreground">加仓前 Q₁；旧仓成本 S₁；实际止损 K₁ 不变。</div>
         <div className="font-mono tabular-nums break-words">α₁上限 = max(0, K₁ − S₁ + G ÷ Q₁) ÷ (T₁ − K₁)</div>
         <div className="font-mono tabular-nums break-words">= max(0, {number(first.support)} − {number(first.costLine)} + {number(first.bankedProfit)} ÷ {number(first.beforeCoins)}) ÷ ({number(first.addPrice)} − {number(first.support)}) ≈ {(first.allowedRatio * 100).toFixed(2)}%</div>
-        <div className="font-mono tabular-nums break-words">α₁实际 = {number(first.addCoins)} ÷ {number(first.beforeCoins)} ≈ {(first.actualRatio * 100).toFixed(2)}%</div>
+        <div className="font-mono tabular-nums break-words">α₁实际 = {number(first.addCoins*first.addPrice)} USDT ÷ {number(first.beforeCoins*first.addPrice)} USDT ≈ {(first.actualRatio * 100).toFixed(2)}%</div>
         {first.afterCoins != null && first.afterCostLine != null && first.afterBreakevenLine != null && <div className="space-y-1.5 border-t border-border/60 pt-2" data-testid="position-geometric-after-breakeven">
           <div className="text-[10px] font-medium text-muted-foreground">加仓后 · 整体保本价（未扣未来平仓费）</div>
           <div className="font-mono tabular-nums break-words">Q后 = Q₁ + ΔQ₁ = {number(first.beforeCoins)} + {number(first.addCoins)} = {number(first.afterCoins)}</div>

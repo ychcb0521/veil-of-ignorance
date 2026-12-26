@@ -12,7 +12,8 @@ export function LegGeometricFactorDialog({ ordinal, factor, theoretical, reducti
   reductionTheoretical?: boolean;
   onClose: () => void;
 }) {
-  const ratio = factor.addCoins / factor.beforeCoins;
+  const market=factor.market;
+  const ratio = market ? market.added/market.before : factor.addCoins / factor.beforeCoins;
   const reduction = factor.kind === 'reduction';
   const isTheory = !!theoretical || reductionTheoretical;
   const coins = formatAddSizingCoinQuantity;
@@ -33,6 +34,12 @@ export function LegGeometricFactorDialog({ ordinal, factor, theoretical, reducti
     ['④ 理论加仓比例', `α理论 = max(0, ${theoretical.addPrice > theoretical.support ? `${decimal(theoretical.adjustedSupport)} − ${decimal(theoretical.costLine)}` : `${decimal(theoretical.costLine)} − ${decimal(theoretical.adjustedSupport)}`}) ÷ |${decimal(theoretical.addPrice)} − ${decimal(theoretical.support)}| ≈ ${decimal(ratio)}（${(ratio * 100).toFixed(2)}%）`],
     ['⑤ 理论可加币数', `ΔQ理论 = Q前 × α理论 ≈ ${coins(factor.addCoins)} 币`],
     ['⑥ 仓位的几何复利（理论）', `1 + α理论 = 1 + ${decimal(ratio)} ≈ ${formatLegGeometricFactor(factor)}`],
+  ] : market ? [
+      ['本次成交价', decimal(market.price)+' USDT'],
+      ['加仓前市值', decimal(market.before)+' USDT'],
+      ['加仓金额', decimal(market.added)+' USDT'],
+      ['加仓比例', `α = ${decimal(market.added)} ÷ ${decimal(market.before)} ≈ ${(ratio*100).toFixed(2)}%`],
+      ['本轮倍数', `1 + α = ${decimal(market.before+market.added)} ÷ ${decimal(market.before)} ≈ ${formatLegGeometricFactor(factor)}`],
   ] : [
     ['① 加仓前持币数', `Q前 = ${coins(factor.beforeCoins)} 币`],
     ['② 实际新增币数', `ΔQ = ${coins(factor.addCoins)} 币`],
@@ -53,7 +60,7 @@ export function LegGeometricFactorDialog({ ordinal, factor, theoretical, reducti
             <QuietInfo label="仓位的几何复利"><p>{reduction ? MIRROR_REDUCTION_FACTOR_HINT : theoretical ? LEG_THEORETICAL_FACTOR_HINT : LEG_GEOMETRIC_FACTOR_HINT}</p></QuietInfo>
           </div>
           <div className="mt-1 text-3xl font-semibold tabular-nums text-[#0B8F70] dark:text-[#0ECB81]" data-testid="leg-geometric-factor-detail-value">{formatLegGeometricFactor(factor)}</div>
-          <div className="mt-2 text-xs text-muted-foreground">{reduction ? '减仓后剩余币数 ÷ 减仓前合计币数' : theoretical ? '按价格与覆盖预算推算 · 不是实际成交倍数' : '加仓后总币数 ÷ 加仓前实际持币数'}</div>
+          <div className="mt-2 text-xs text-muted-foreground">{reduction ? '减仓后剩余币数 ÷ 减仓前合计币数' : theoretical ? '按价格与覆盖预算推算 · 不是实际成交倍数' : '加仓后市值 ÷ 加仓前市值（同价，USDT）'}</div>
         </div>
         <div className="space-y-2 text-xs leading-relaxed">
           <div className="font-semibold">计算过程</div>

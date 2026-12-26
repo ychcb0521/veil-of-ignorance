@@ -40,38 +40,37 @@ export function qualityRelativeGain(plan:QualityRiskPlan,result?:QualityResult):
 export function qualityGeometricPosition(result?:QualityResult):number|null{
  if(!result||(result.status!=='open'&&result.status!=='closed'))return null;
  const E=result.entryPrice,notional=result.initialNotional;if(!(E!>0)||!(notional!>0)||!Number.isFinite(E)||!Number.isFinite(notional))return null;
- const fills=qualityAdditionFills(result),mirror=result.mirrorFill,initial=notional!/E!;
+ const fills=qualityAdditionFills(result),mirror=result.mirrorFill;
  const last=fills.at(-1);
  if(!last){
    const cut=result.status==='closed'&&mirror?mirror.fraction:0;
    return cut>=0&&cut<=1?1-cut:null;
  }
- // Same pre-fill snapshot as the campaign legs, even when earlier fills used a different scale.
- const before=last.sizing?.coinsBefore;
- if(before!=null){
-   const value=(before+last.quantity)/initial;
-   return before>0&&last.quantity>0&&Number.isFinite(value)?value:null;
- }
+ // Reprice all lots at the last fill. Only legacy rows without notional require quantity.
+ const atPrice=last.price>0?last.price:E!;
+ const markedInitial=notional!*(atPrice/E!);
+ const marked=fills.map(f=>f.price>0&&f.notional>0?f.notional*(atPrice/f.price):f.quantity*atPrice);
+ if(!marked.every(v=>Number.isFinite(v)&&v>0))return null;
  const cuts=(result.additionReductions??[]).filter(c=>c.at<=last.at);
  if(fills.some(f=>f.positionVersion===HOLDING_LEDGER_ADDITION_VERSION)){
    const p=replayQualityHoldingLedger({
-     notional:notional!,entryPrice:E!,entryAt:result.entryTime!,additions:fills,
+     notional:notional!,entryPrice:E!,entryAt:result.entryTime!,
+     additions:fills.map((f,i)=>({...f,quantity:marked[i]/atPrice})),
      mirror:mirror&&(mirror.at<last.at||mirror.at===last.at&&mirror.atOpen)?mirror:undefined,
      reductions:cuts,includeIntraminute:true,details:false
    });
-   return p.held/p.initialQuantity;
+   return p.held*atPrice/markedInitial;
  }
  const reduction=mirror&&mirror.at<=fills[0].at?mirror.fraction:0;
  if(!(reduction>=0&&reduction<=1))return null;
- let held=initial*(1-reduction);
- const steps=[...cuts.map(c=>({at:c.at,c})),...fills.map(f=>({at:f.at,f}))].sort((a,b)=>a.at-b.at);
+ let held=markedInitial*(1-reduction);
+ const steps=[...cuts.map(c=>({at:c.at,c})),...fills.map((f,i)=>({at:f.at,added:marked[i]}))].sort((a,b)=>a.at-b.at);
  for(const s of steps){
    if('c' in s){held*=1-s.c.fraction;continue;}
-   const q=s.f.sizing?.coinsBefore??held;
-   if(!(q>0)||!(s.f.quantity>0))return null;
-   held=q+s.f.quantity;
+   if(!(held>0))return null;
+   held+=s.added;
  }
- const value=held/initial;
+ const value=held/markedInitial;
  return Number.isFinite(value)?value:null;
 }
 export const qualityGeometricPositionText=(value:number|null)=>value==null?'—':`${value.toFixed(2)}x`;
