@@ -492,12 +492,12 @@ export type CalcResult =
   | { kind: 'ichimoku'; data: IchimokuResult[] }
   | { kind: 'boll'; data: BollBand[] };
 
-export function calculateIndicator(type: string, data: KlineData[], period: number, smoothBars?: number, returnWeight?: number, volumeWeight?: number, ratioFloor?:number): CalcResult | null {
+export function calculateIndicator(type: string, data: KlineData[], period: number, smoothBars?: number, returnWeight?: number, volumeWeight?: number, ratioFloor?:number,memoryBars?:number): CalcResult | null {
   try {
     const momentum=momentumSpec(type);
     if(momentum){
       const scores=momentumSeries(momentum.mode,data.map(b=>b.high),data.map(b=>b.low),data.map(b=>b.close),
-        data.map(b=>b.volume),period,smoothBars,data.map(b=>b.time),inferIntervalMs(data)??300000,returnWeight,volumeWeight,ratioFloor);
+        data.map(b=>b.volume),period,smoothBars,data.map(b=>b.time),inferIntervalMs(data)??300000,returnWeight,volumeWeight,ratioFloor,memoryBars);
       return {kind:'line',data:data.flatMap((b,i)=>Number.isFinite(scores[i])?[{time:b.time,value:scores[i]}]:[])};
     }
     switch (type) {

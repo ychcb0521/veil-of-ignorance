@@ -46,7 +46,33 @@ export const momentumAdx = [
 ] as const;
 export const efficiency = {id:'volume-efficiency-v1',core:'VOLUME_EFFICIENCY',name:'量价效能',mode:6} as const;
 export const abundance = {id:'volume-abundance-v1',core:'VOLUME_ABUNDANCE',name:'量能充沛度',mode:7} as const;
-export const chartMomentum = [...momentumAdx,efficiency,abundance] as const;
+export const memoryAbundance = {id:'volume-memory-v1',core:'VOLUME_MEMORY',name:'量能充沛度·记忆',mode:8} as const;
+
+export function memorySeries(a:ArrayLike<number>,v:ArrayLike<number>,period=14,positive=1.5,negative=0.5,floor=1,times?:ArrayLike<number>,step?:number){
+  const out=new Float64Array(a.length).fill(NaN);
+  if(!Number.isSafeInteger(period)||period<1||![positive,negative,floor].every(n=>Number.isFinite(n)&&n>0)) return out;
+  let up=0,down=0,price=0,count=0;
+  for(let i=0;i<a.length;i++){
+    const x=a[i],y=v[i];
+    const valid=Number.isFinite(x)&&Number.isFinite(y)&&(!times||Number.isFinite(times[i]));
+    if(!valid||(times&&step&&i>0&&times[i]-times[i-1]!==step)){
+      up=down=price=count=0;
+      if(!valid) continue;
+    }
+    const amount=Math.abs(y)*(y>0?positive:negative);
+    const u=x>0?amount:0,d=x<0?amount:0,p=Math.abs(x);
+    if(count<period){
+      up+=u;down+=d;price+=p;
+      if(++count<period) continue;
+      up/=period;down/=period;price/=period;
+    }else{
+      up+=(u-up)/period;down+=(d-down)/period;price+=(p-price)/period;
+    }
+    out[i]=(up-down)/Math.max(price,floor);
+  }
+  return out;
+}
+export const chartMomentum = [...momentumAdx,efficiency,abundance,memoryAbundance] as const;
 export function efficiencyValue(a:number,v:number,positive=1.5,negative=0.5,floor=1){
   if (![a,v,positive,negative,floor].every(Number.isFinite) || positive<=0 || negative<=0 || floor<=0) return NaN;
   const result=a/Math.max(Math.abs(v),floor)*(v>0?positive:v<0?negative:1);
@@ -71,8 +97,9 @@ export function momentumValue(a:number,v:number,mode:number) {
 }
 
 export function momentumSeries(mode:number,high:ArrayLike<number>,low:ArrayLike<number>,close:ArrayLike<number>,
-  volume:ArrayLike<number>,n=14,s=3,times?:ArrayLike<number>,step?:number,positive=1.5,negative=0.5,floor=1) {
+  volume:ArrayLike<number>,n=14,s=3,times?:ArrayLike<number>,step?:number,positive=1.5,negative=0.5,floor=1,memory=14) {
   const a=signedAdxAtr(high,low,close,n);
   const v=priceVadx(close,volume,n,s,times,step);
+  if(mode===8)return memorySeries(a,v,memory,positive,negative,floor,times,step);
   return a.map((value,i)=>mode===7?abundanceValue(value,v[i],positive,negative,floor):mode===6?efficiencyValue(value,v[i],positive,negative,floor):momentumValue(value,v[i],mode));
 }

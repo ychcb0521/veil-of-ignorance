@@ -20,10 +20,10 @@ type TimeField = 'window' | 'avgh' | 'hl';
 export type StrengthDraft = Omit<StrengthSettings,'hours'|'compareHours'> & {
   hours:string; compareHours:string; sourceTime?:AdditionMetricTime;
 };
-export type AdditionMetricTime = Partial<Record<TimeField, string>> & { strength?: StrengthDraft; background?: BackgroundConfig; interval?: ResearchInterval; atrBars?: string; adxBars?: string; returnWeight?: string; volumeWeight?: string; ratioFloor?:string; smoothBars?: string };
+export type AdditionMetricTime = Partial<Record<TimeField, string>> & { strength?: StrengthDraft; background?: BackgroundConfig; interval?: ResearchInterval; atrBars?: string; adxBars?: string; returnWeight?: string; volumeWeight?: string; ratioFloor?:string; memoryBars?:string; smoothBars?: string };
 const atrPriceCall = /^(\s*ATRP\s*=\s*atr\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*\))/m;
 
-const effCall = /^(\s*VOLUME_(?:EFFICIENCY|ABUNDANCE)\s*=\s*volume_(?:efficiency|abundance)\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
+const effCall = /^(\s*VOLUME_(?:EFFICIENCY|ABUNDANCE|MEMORY)\s*=\s*volume_(?:efficiency|abundance|memory)\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?:\s*,\s*(\d+))?(?=\s*\))/m;
 const twoReturnCall = /^(\s*TWO_ADX_RETURN\s*=\s*two_adx_return\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
 const momentumCall = /^(\s*MOMENTUM_[A-Z]+\s*=\s*momentum_adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)(?=\s*,)/m;
 const twoAdxCall = /^(\s*DIRECTIONAL_TWO_ADX\s*=\s*directional_two_adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)(?=\s*\))/m;
@@ -36,7 +36,7 @@ const signedAdxCall = /^(\s*ADX_SIGNED_RETURN\s*=\s*signed_adx\(\s*H\s*,\s*L\s*,
 const signedAdxAtrReturnCall = /^(\s*ADX_SIGNED_RETURN_ATR\s*=\s*signed_adx_atr_return\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(\s*,\s*)((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
 export function metricBarPeriod(def: DeepDigFeatureDef) {
   const spec = def.id === ADX_DEF.id ? { name:'ADX', key:'adxBars' as const, call:adxCall }
-    : /^(six24-v1--)?volume-(efficiency|abundance)-v1$/.test(def.id) ? {name:def.short,key:'adxBars' as const,call:effCall}
+    : /^(six24-v1--)?volume-(efficiency|abundance|memory)-v1$/.test(def.id) ? {name:def.short,key:'adxBars' as const,call:effCall}
     : /^(six24-v1--)?momentum-adx-/.test(def.id) ? {name:def.short,key:'adxBars' as const,call:momentumCall}
     : def.id==='two-adx-return-v1'||def.id==='six24-v1--two-adx-return-v1' ? {name:def.short,key:'adxBars' as const,call:twoReturnCall}
     : def.id==='directional-two-adx-v1'||def.id==='six24-v1--directional-two-adx-v1' ? {name:def.short,key:'adxBars' as const,call:twoAdxCall}
@@ -50,7 +50,7 @@ export function metricBarPeriod(def: DeepDigFeatureDef) {
     : def.id === ATR_PRICE_PCT_DEF.id ? { name:'ATR', key:'atrBars' as const, call:atrPriceCall } : undefined;
   const match = spec?.call.exec(def.formula);
   const smooth=spec?.call===effCall || spec?.call===momentumCall || spec?.call===smoothCall || spec?.call===vadxCall || spec?.call===twoAdxCall || spec?.call===twoReturnCall;
-  return spec && match ? {...spec, ratioFloor:spec.call===effCall?Number(match[6]):undefined, volumeWeight:spec.call===twoReturnCall||spec.call===effCall?Number(match[5]):undefined, bars:Number(match[2]), smooth, smoothBars:smooth && match[3] ? Number(match[3]):undefined, returnWeight:match[4] === undefined ? undefined : Number(match[4])} : undefined;
+  return spec && match ? {...spec, memoryBars:spec.call===effCall&&match[7]?Number(match[7]):undefined, ratioFloor:spec.call===effCall?Number(match[6]):undefined, volumeWeight:spec.call===twoReturnCall||spec.call===effCall?Number(match[5]):undefined, bars:Number(match[2]), smooth, smoothBars:smooth && match[3] ? Number(match[3]):undefined, returnWeight:match[4] === undefined ? undefined : Number(match[4])} : undefined;
 }
 type Expression = CompiledFeature['program']['statements'][number]['expr'];
 
@@ -178,7 +178,7 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
     const id = 'buy-'+shortFishHash(JSON.stringify([snapshot.featureId+':'+base.metric,base.direction,base.threshold,definitionKey]));
     return {...base,id,snapshot:{...snapshot,definitionKey}};
   }
-  if ((['interval','window','avgh','hl','atrBars','adxBars','returnWeight','volumeWeight','ratioFloor','smoothBars'] as const).every(field => time[field] === originalTime[field])) return base;
+  if ((['interval','window','avgh','hl','atrBars','adxBars','returnWeight','volumeWeight','ratioFloor','memoryBars','smoothBars'] as const).every(field => time[field] === originalTime[field])) return base;
   const key = JSON.parse(snapshot.definitionKey!) as unknown[];
   // The original key lets future edits start from the same frozen account formula.
   const original = key.slice(4).find((item): item is string => typeof item === 'string' && item.startsWith(BASE_FIELD));
@@ -213,24 +213,27 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
   const weightChanged = weight !== originalWeight;
   if (weightChanged && (!Number.isFinite(weight) || weight < 0)) throw Error('涨跌幅权重须为非负有限数');
   const floor=barPeriod?.ratioFloor!==undefined && time.ratioFloor?.trim()?Number(time.ratioFloor):barPeriod?.ratioFloor;
+  const memory=barPeriod?.memoryBars!==undefined && time.memoryBars?.trim()?Number(time.memoryBars):barPeriod?.memoryBars;
+  const memoryChanged=memory!==barPeriod?.memoryBars;
+  if(memory!==undefined&&(!Number.isSafeInteger(memory)||memory<1))throw Error('记忆周期须为正整数');
   const floorChanged=floor!==barPeriod?.ratioFloor;
   if (floor!==undefined && ![floor,weight,volumeWeight].every(x=>x!==undefined&&Number.isFinite(x)&&x>0)) throw Error('量价指标的两项权重和最小分母须大于零');
   const smoothBars=barPeriod?.smooth && time.smoothBars?.trim()?Number(time.smoothBars):barPeriod?.smoothBars;
   const smoothChanged=smoothBars!==barPeriod?.smoothBars;
   if (smoothChanged && (!Number.isSafeInteger(smoothBars) || smoothBars<1)) throw Error('平滑根数须为正整数');
-  if ((barsChanged || weightChanged || volumeChanged || floorChanged || smoothChanged) && barPeriod) {
+  if ((barsChanged || weightChanged || volumeChanged || floorChanged || memoryChanged || smoothChanged) && barPeriod) {
     if (!Number.isSafeInteger(bars) || bars < 1) throw Error(barPeriod.name + ' 周期须为正整数根 K 线');
     parts[0] = parts[0].replace(barPeriod.call, (_, prefix: string, _period: string, separator: string) =>
-      floor!==undefined ? prefix+[bars,smoothBars,weight,volumeWeight,floor].join(', ') :
+      floor!==undefined ? prefix+[bars,smoothBars,weight,volumeWeight,floor,...(memory===undefined?[]:[memory])].join(', ') :
       originalVolumeWeight!==undefined ? prefix + [bars,smoothBars,weight,volumeWeight].join(', ') :
       prefix + bars + (smoothBars===undefined?'':', '+smoothBars) + (originalWeight === undefined ? '' : separator + weight));
   }
-  const configured = periodChanged || barsChanged || weightChanged || volumeChanged || floorChanged || smoothChanged || selected.length > 0;
+  const configured = periodChanged || barsChanged || weightChanged || volumeChanged || floorChanged || memoryChanged || smoothChanged || selected.length > 0;
   if (configured) {
     const statements = compileFeatureFormula(parts[0]).program.statements;
     const names = new Set(statements.flatMap(s => s.name ? [s.name] : []));
     const metric = base.metric === '结果' ? statements.at(-1)?.name ?? base.metric : base.metric;
-    if (barsChanged || weightChanged || volumeChanged || floorChanged || smoothChanged || selected.length && (base.metric === '结果' || averageSeries(metric,names) && selected.some(([field])=>field!=='window'))) {
+    if (barsChanged || weightChanged || volumeChanged || floorChanged || memoryChanged || smoothChanged || selected.length && (base.metric === '结果' || averageSeries(metric,names) && selected.some(([field])=>field!=='window'))) {
       parts.push(INDICATOR_FORMULA_TIME_VERSION);
     }
     for (const [field, hours] of selected) {
@@ -253,6 +256,7 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
     const timeRecord: AdditionMetricTime = Object.fromEntries(selected.map(([field,hours]) => [field, String(hours)]));
     if (barsChanged && barPeriod) timeRecord[barPeriod.key] = String(bars);
     if (smoothChanged) timeRecord.smoothBars = String(smoothBars);
+    if(memoryChanged) timeRecord.memoryBars=String(memory);
     if (floorChanged) timeRecord.ratioFloor=String(floor);
     if (volumeChanged) timeRecord.volumeWeight=String(volumeWeight);
     if (weightChanged) timeRecord.returnWeight = String(weight);
@@ -266,7 +270,7 @@ export function withAdditionMetricTime(base: QualityBuyFilter, time: AdditionMet
     parts.push(ADDITION_INDICATOR_TIME_VERSION, TIME_FIELD + JSON.stringify(timeRecord), BASE_FIELD + baseKey, BASE_LABEL_FIELD + baseLabel);
   }
   const finalKey = configured ? JSON.stringify(parts) : baseKey;
-  const label = [baseLabel, ...(periodChanged ? [interval] : []), ...(barsChanged ? [`${barPeriod?.name} ${bars} 根`] : []), ...(smoothChanged ? ['平滑 '+smoothBars+' 根'] : []), ...(floorChanged?['最小分母 '+floor]:[]), ...(volumeChanged ? [(floor!==undefined?'负量权重 ':'成交量权重 ')+volumeWeight] : []), ...(weightChanged ? [(floor!==undefined?'正量权重 ':'涨跌幅权重 ')+weight] : []), ...selected.map(([field,hours]) => `${labels[field]} ${hours} 小时`)].join(' · ');
+  const label = [baseLabel, ...(periodChanged ? [interval] : []), ...(barsChanged ? [`${barPeriod?.name} ${bars} 根`] : []), ...(smoothChanged ? ['平滑 '+smoothBars+' 根'] : []), ...(memoryChanged?['记忆 '+memory+' 根']:[]), ...(floorChanged?['最小分母 '+floor]:[]), ...(volumeChanged ? [(floor!==undefined?'负量权重 ':'成交量权重 ')+volumeWeight] : []), ...(weightChanged ? [(floor!==undefined?'正量权重 ':'涨跌幅权重 ')+weight] : []), ...selected.map(([field,hours]) => `${labels[field]} ${hours} 小时`)].join(' · ');
   const next = { ...snapshot, definitionKey:finalKey, ...(periodChanged || originalTime.interval ? { interval } : {}) };
   if (configured) qualityMetricPlan(next, base.metric);
   const choice = snapshot.featureId + ':' + base.metric;

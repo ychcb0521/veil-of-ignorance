@@ -186,6 +186,7 @@ export interface IndicatorConfig {
   returnWeight?: number;
   volumeWeight?: number;
   ratioFloor?: number;
+  memoryBars?: number;
   smoothBars?: number;
   /** 自制区副图独立可见性：原值与 avg2 默认显示，普通 avg 默认隐藏。 */
   showRaw?: boolean;

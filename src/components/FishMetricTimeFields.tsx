@@ -114,6 +114,11 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
         }}/>
       根（留空{barPeriod.smoothBars?'沿用公式':'跟随周期'}）
     </label>}
+    {barPeriod?.memoryBars!==undefined && <label className="inline-flex items-center gap-1">记忆周期
+      <input aria-label={label+' 记忆周期'} type="number" min="1" step="1" disabled={disabled}
+        value={time?.memoryBars??''} placeholder={String(barPeriod.memoryBars)} className={field+' w-20 font-mono'}
+        onChange={e=>onChange({...time,memoryBars:e.target.value||undefined})}/>
+    </label>}
     {barPeriod?.ratioFloor!==undefined && <label className="inline-flex items-center gap-1">最小分母
       <input aria-label={label+' 最小分母'} type="number" min="0" step="any" disabled={disabled}
         value={time?.ratioFloor??''} placeholder={String(barPeriod.ratioFloor)} className={field+' w-24 font-mono'}
@@ -175,6 +180,7 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
     interval,
     barPeriod && (time?.[barPeriod.key] || barPeriod.bars) + ' 根',
     barPeriod?.smooth && '平滑 ' + (time?.smoothBars || barPeriod.smoothBars || '跟随周期'),
+    barPeriod?.memoryBars!==undefined && '记忆周期 '+(time?.memoryBars||barPeriod.memoryBars),
     barPeriod?.ratioFloor!==undefined && '最小分母 '+(time?.ratioFloor||barPeriod.ratioFloor),
     barPeriod?.volumeWeight !== undefined && (barPeriod.ratioFloor!==undefined?'负量权重 ':'成交量权重 ') + (time?.volumeWeight || barPeriod.volumeWeight),
     barPeriod?.returnWeight !== undefined && (barPeriod.ratioFloor!==undefined?'正量权重 ':'权重 ') + (time?.returnWeight || barPeriod.returnWeight),
