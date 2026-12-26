@@ -1,4 +1,4 @@
-import {HOURLY_BELOW_GATE,HOURLY_ADX_GATE,DECAY_GATE,AMPLITUDE_GATE,isFallingKind,isRangeKind,isStudyKind,fixedDefaults,ADX_ATR_RAZOR,ADX_RAZOR,bandMode,gateLabels,isStarGateKind,starGateDefaults,WINDOW_MDD_HOURS,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
+import {ATR5,ATR15,HOURLY_BELOW_GATE,HOURLY_ADX_GATE,DECAY_GATE,AMPLITUDE_GATE,isFallingKind,isRangeKind,isStudyKind,fixedDefaults,ADX_ATR_RAZOR,ADX_RAZOR,bandMode,gateLabels,isStarGateKind,starGateDefaults,WINDOW_MDD_HOURS,type RazorGate,type RazorLimit} from '@/lib/fish/razorLimits';
 import {readPersistedStateRaw} from '@/lib/persistedStateStorage';
 import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {parseBlacklistText,decodeCaptureBlacklist,FISH_CAPTURE_BLACKLIST_KEY} from '@/lib/fish/captureBlacklist';
@@ -14,14 +14,14 @@ export function parseLimit(d:LimitDraft):RazorLimit {
   return bandMode(d.mode)?{mode:d.mode,lower,upper:number(d.upper)}:{mode:d.mode,lower};
 }
 export function gateDraft(g:RazorGate):GateDraft {
-  if(g.kind===HOURLY_BELOW_GATE)return {...newGate(g.kind),enabled:g.enabled,upper:String(g.upperExclusive)};
+  if(g.kind===ATR5||g.kind===ATR15||g.kind===HOURLY_BELOW_GATE)return {...newGate(g.kind),enabled:g.enabled,upper:String(g.upperExclusive)};
   if(g.kind===HOURLY_ADX_GATE)return {...newGate(g.kind),enabled:g.enabled,lower:String(g.lower),upper:String(g.upperExclusive)};
   return {kind:g.kind,enabled:g.enabled,window:'window' in g?String(g.window):'',
     text:g.kind==='blacklist'?g.bases.join(' '):'',...limitDraft('limit' in g?g.limit:{mode:'>',lower:0})};
 }
 export function parseGate(d:GateDraft):RazorGate {
   const {kind,enabled}=d;
-  if(kind===HOURLY_BELOW_GATE)return {kind,enabled,upperExclusive:number(d.upper)};
+  if(kind===ATR5||kind===ATR15||kind===HOURLY_BELOW_GATE)return {kind,enabled,upperExclusive:number(d.upper)};
   if(kind===HOURLY_ADX_GATE)return {kind,enabled,lower:number(d.lower),upperExclusive:number(d.upper)};
   if(kind===ADX_RAZOR||kind===ADX_ATR_RAZOR)return {kind,enabled,limit:{mode:'<',lower:number(d.lower)}};
   if(isRangeKind(kind)||isStudyKind(kind))return {kind,enabled,limit:parseLimit(d)};
@@ -37,6 +37,7 @@ export function savedBlacklist():string[] {
 }
 export function newGate(kind:RazorGate['kind']):GateDraft {
   const base:GateDraft={kind,enabled:true,mode:'>' as const,lower:'',upper:'',window:'',text:''};
+  if(kind===ATR5||kind===ATR15)return {...base,enabled:false,mode:'<',upper:kind===ATR5?'0.5':'1'};
   if(kind===HOURLY_BELOW_GATE)return {...base,enabled:false,mode:'<',upper:'-5'};
   if(kind===HOURLY_ADX_GATE)return {...base,enabled:false,mode:'inside',lower:'-10',upper:'-5'};
   if(isRangeKind(kind)||isStudyKind(kind))return {...base,enabled:kind!==DECAY_GATE,mode:fixedDefaults[kind].mode,lower:String(fixedDefaults[kind].lower)};
@@ -98,6 +99,7 @@ export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:bo
           placeholder="币名或交易对，用空格或逗号分隔" value={g.text} onChange={e=>patch({text:e.target.value})}/>
           {!g.text.trim()&&<button type="button" className="shrink-0 text-primary disabled:opacity-40"
             disabled={disabled||!savedList().length} onClick={()=>patch({text:savedList().join(' ')})}>复制旧名单</button>}</>:
+        (g.kind===ATR5||g.kind===ATR15)?<>＜ <input type="number" min="0" step="any" aria-label={label+' 阈值'} disabled={disabled} value={g.upper} onChange={e=>patch({upper:e.target.value})}/>% <span className="text-muted-foreground">剔除 · 已收盘 ATR(14) ÷ 信号价</span></>:
         (g.kind===HOURLY_ADX_GATE||g.kind===HOURLY_BELOW_GATE)?<>
           <select aria-label={label+' 比较方式'} disabled={disabled} value={g.kind} onChange={e=>{
             const single=e.target.value===HOURLY_BELOW_GATE;

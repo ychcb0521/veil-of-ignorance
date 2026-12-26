@@ -11,7 +11,8 @@ import {signedAdx} from '../signedAdx';
 import {signedAdxAtrReturn} from '../signedAdxAtrReturn';
 import {adxRazorScores} from './adxRazorScores';
 import {hourlyAdxRaw,HOUR_MS,HOURLY_ADX_BARS} from './hourlyAdxRazor';
-import { HOURLY_BELOW_GATE,HOURLY_ADX_GATE,LONG_UPPER_GATE,DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import {signalAtrPct} from './signalAtrPct';
+import { ATR5,ATR15,HOURLY_BELOW_GATE,HOURLY_ADX_GATE,LONG_UPPER_GATE,DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
 import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
 
@@ -80,6 +81,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     const counts=gates.map((g,i)=>g.kind==='crowd'?crowds[i]?.observe(source,hit,g.window,anchor,lookback):undefined);
     let flow:ReturnType<typeof captureFlowReadings>;
     let adxBars:Awaited<ReturnType<typeof load>>|undefined;
+    let atrRows:Awaited<ReturnType<typeof load>>|undefined;
     let hourly:number|undefined;
     let study:ReturnType<typeof adxRazorScores>|undefined;
     let rangeBars:Awaited<ReturnType<typeof load>>|undefined;
@@ -101,7 +103,19 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     };
     for(const [i,g] of gates.entries()){
       if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-      if(g.kind===HOURLY_ADX_GATE||g.kind===HOURLY_BELOW_GATE){
+      if(g.kind===ATR5||g.kind===ATR15){
+        validateGate(g);
+        const step=300000,cut=Math.floor(hit/step)*step;
+        const count=gates.some(x=>x.kind===ATR15)?1500+(cut/step)%3:500;
+        atrRows??=await load({...row,timeMs:hit},cut-count*step,cut,{
+          ...price,atrPctWarmup:true,step,N:count,def:{...price.def,interval:'5m'},
+          usesTaker:false,compiled:{...price.compiled,usesAmounts:false},
+        },signal);
+        if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
+        const pct=signalAtrPct(atrRows,hit,g.kind===ATR5?1:3);
+        if(pct===null)throw new FishError(gateLabels[g.kind]+' 缺少已收盘行情','history');
+        if(pct<g.upperExclusive)return gateLabels[g.kind]+' · '+pct+'% < '+g.upperExclusive+'%';
+      } else if(g.kind===HOURLY_ADX_GATE||g.kind===HOURLY_BELOW_GATE){
         validateGate(g);
         if(hourly===undefined){
           const cut=Math.floor(hit/HOUR_MS)*HOUR_MS;

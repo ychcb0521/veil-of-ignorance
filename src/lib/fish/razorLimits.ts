@@ -1,4 +1,8 @@
 export const HOURLY_ADX_GATE='adx-original-1h-14-raw-v1';
+export const ATR5='atr14-5m-signal-pct-v1', ATR15='atr14-15m-signal-pct-v1';
+export function hasAtrPct(book?:{plans:{gates?:RazorGate[]}[]}){
+  return !!book?.plans?.some(p=>p?.gates?.some(g=>g.kind===ATR5||g.kind===ATR15));
+}
 export const HOURLY_BELOW_GATE='adx-original-1h-14-below-v1';
 export function hasHourlyBelow(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===HOURLY_BELOW_GATE));
@@ -72,6 +76,7 @@ export function hasStudy(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>isStudyKind(g.kind)));
 }
 export type RazorGate=WindowMddGate | {enabled:boolean} & (
+  {kind:typeof ATR5|typeof ATR15;upperExclusive:number} |
   {kind:typeof HOURLY_BELOW_GATE;upperExclusive:number} |
   {kind:typeof HOURLY_ADX_GATE;lower:number;upperExclusive:number} |
   {kind:AdxStudyKind|RangeKind;limit:RazorLimit} |
@@ -91,7 +96,7 @@ export type MinuteGate=Extract<RazorGate,{kind:StarGateKind}>|WindowMddGate;
 export function isMinuteGate(gate:RazorGate):gate is MinuteGate {
   return isStarGate(gate)||isWindowMddGate(gate);
 }
-export function isSignalGate(gate:RazorGate){return gate.kind===HOURLY_BELOW_GATE||gate.kind===HOURLY_ADX_GATE||isRangeKind(gate.kind)||isStudyKind(gate.kind)||gate.kind===ADX_RAZOR||gate.kind===ADX_ATR_RAZOR||isMinuteGate(gate);}
+export function isSignalGate(gate:RazorGate){return gate.kind===ATR5||gate.kind===ATR15||gate.kind===HOURLY_BELOW_GATE||gate.kind===HOURLY_ADX_GATE||isRangeKind(gate.kind)||isStudyKind(gate.kind)||gate.kind===ADX_RAZOR||gate.kind===ADX_ATR_RAZOR||isMinuteGate(gate);}
 export function hasAdxAtrRazor(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_ATR_RAZOR));
 }
@@ -99,6 +104,7 @@ export function hasAdxRazor(book?:{plans:{gates?:RazorGate[]}[]}){
   return !!book?.plans?.some(p=>p?.gates?.some(g=>g?.kind===ADX_RAZOR||g?.kind===ADX_ATR_RAZOR));
 }
 export const gateLabels={
+  [ATR5]:'5 分钟 ATR 占比',[ATR15]:'15 分钟 ATR 占比',
   [HOURLY_BELOW_GATE]:'1 小时原版 ADX 原值',
   [HOURLY_ADX_GATE]:'1 小时原版 ADX 原值',
   [LONG_UPPER_GATE]:'150 分钟上 1/3 区间 · 5 分钟连续下跌',
@@ -144,7 +150,9 @@ export function rejects(limit:RazorLimit,value:number) {
 }
 export function validateGate(gate:RazorGate) {
   if(typeof gate?.enabled!=='boolean'||(gate.kind!==HOURLY_ADX_GATE&&!isWindowMddGate(gate)&&!gateNames.includes(gate.kind))) throw Error('无法识别剃刀条件');
-  if(gate.kind===HOURLY_BELOW_GATE){
+  if(gate.kind===ATR5||gate.kind===ATR15){
+    if(!Number.isFinite(gate.upperExclusive)||gate.upperExclusive<0||'limit' in gate||'lower' in gate||'window' in gate)throw Error('ATR 占比阈值须为非负数');
+  } else if(gate.kind===HOURLY_BELOW_GATE){
     if('limit' in gate || 'lower' in gate || 'window' in gate || !Number.isFinite(gate.upperExclusive))
       throw Error('1 小时原版 ADX 原值须填写有效阈值');
   } else if(gate.kind===HOURLY_ADX_GATE){
