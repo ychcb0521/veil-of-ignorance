@@ -24,6 +24,7 @@ export type AdditionMetricTime = Partial<Record<TimeField, string>> & { strength
 const atrPriceCall = /^(\s*ATRP\s*=\s*atr\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(?=\s*\))/m;
 
 const twoReturnCall = /^(\s*TWO_ADX_RETURN\s*=\s*two_adx_return\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
+const momentumCall = /^(\s*MOMENTUM_[A-Z]+\s*=\s*momentum_adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)(?=\s*,)/m;
 const twoAdxCall = /^(\s*DIRECTIONAL_TWO_ADX\s*=\s*directional_two_adx\(\s*H\s*,\s*L\s*,\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)(?=\s*\))/m;
 const vadxCall = /^(\s*PRICE_VADX\s*=\s*price_vadx\(\s*C\s*,\s*BASE_VOLUME\s*,\s*)(\d+)\s*,\s*(\d+)(?=\s*\))/m;
 const smoothCall = /^(\s*DIRECTIONAL_ADX_ATR_VD(?:_A)?_SMOOTH\s*=\s*smooth_volume_adx3?\(\s*H\s*,\s*L\s*,\s*C\s*,\s*Q\s*,\s*(?:B\s*,\s*)?)(\d+)(?:\s*,\s*(\d+))?(?=\s*\))/m;
@@ -34,6 +35,7 @@ const signedAdxCall = /^(\s*ADX_SIGNED_RETURN\s*=\s*signed_adx\(\s*H\s*,\s*L\s*,
 const signedAdxAtrReturnCall = /^(\s*ADX_SIGNED_RETURN_ATR\s*=\s*signed_adx_atr_return\(\s*H\s*,\s*L\s*,\s*C\s*,\s*)(\d+)(\s*,\s*)((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*\))/m;
 export function metricBarPeriod(def: DeepDigFeatureDef) {
   const spec = def.id === ADX_DEF.id ? { name:'ADX', key:'adxBars' as const, call:adxCall }
+    : /^(six24-v1--)?momentum-adx-/.test(def.id) ? {name:def.short,key:'adxBars' as const,call:momentumCall}
     : def.id==='two-adx-return-v1'||def.id==='six24-v1--two-adx-return-v1' ? {name:def.short,key:'adxBars' as const,call:twoReturnCall}
     : def.id==='directional-two-adx-v1'||def.id==='six24-v1--directional-two-adx-v1' ? {name:def.short,key:'adxBars' as const,call:twoAdxCall}
     : def.id==='price-vadx-v1'||def.id==='six24-v1--price-vadx-v1' ? {name:def.short,key:'adxBars' as const,call:vadxCall}
@@ -45,7 +47,7 @@ export function metricBarPeriod(def: DeepDigFeatureDef) {
     : def.id === SIGNED_ADX_DEF.id ? { name:'ADX-自制', key:'adxBars' as const, call:signedAdxCall }
     : def.id === ATR_PRICE_PCT_DEF.id ? { name:'ATR', key:'atrBars' as const, call:atrPriceCall } : undefined;
   const match = spec?.call.exec(def.formula);
-  const smooth=spec?.call===smoothCall || spec?.call===vadxCall || spec?.call===twoAdxCall || spec?.call===twoReturnCall;
+  const smooth=spec?.call===momentumCall || spec?.call===smoothCall || spec?.call===vadxCall || spec?.call===twoAdxCall || spec?.call===twoReturnCall;
   return spec && match ? {...spec, volumeWeight:spec.call===twoReturnCall?Number(match[5]):undefined, bars:Number(match[2]), smooth, smoothBars:smooth && match[3] ? Number(match[3]):undefined, returnWeight:match[4] === undefined ? undefined : Number(match[4])} : undefined;
 }
 type Expression = CompiledFeature['program']['statements'][number]['expr'];

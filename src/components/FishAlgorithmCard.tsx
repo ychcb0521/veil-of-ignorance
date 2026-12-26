@@ -49,7 +49,7 @@ interface FishAlgorithmOption {
 
 const isBtcFreeOption = (def: DeepDigFeatureDef) =>
   Boolean(def.btcFreeSourceId) || /-no-btc(?:-|$)/i.test(def.id) || /无\s*BTC/i.test(def.short + ' ' + def.name);
-const isAdx = (def: DeepDigFeatureDef) => def.id === TWO_ADX_RETURN_DEF.id || def.id === DIRECTIONAL_TWO_ADX_DEF.id || def.id === PRICE_VADX_DEF.id || def.id === ADX_DEF.id || def.id === SIGNED_ADX_ATR_DEF.id || def.id === SIGNED_ADX_DEF.id || def.id === DIRECTIONAL_ADX_DEF.id || def.id === DIRECTIONAL_ADX_ATR_DEF.id || VOLUME_ADX.some(s=>s.id===def.id);
+const isAdx = (def: DeepDigFeatureDef) => def.id.startsWith('momentum-adx-') || def.id === TWO_ADX_RETURN_DEF.id || def.id === DIRECTIONAL_TWO_ADX_DEF.id || def.id === PRICE_VADX_DEF.id || def.id === ADX_DEF.id || def.id === SIGNED_ADX_ATR_DEF.id || def.id === SIGNED_ADX_DEF.id || def.id === DIRECTIONAL_ADX_DEF.id || def.id === DIRECTIONAL_ADX_ATR_DEF.id || VOLUME_ADX.some(s=>s.id===def.id);
 const optionCache = new WeakMap<DeepDigFeatureDef[], FishAlgorithmOption[]>();
 function fishAlgorithmOptions(defs: DeepDigFeatureDef[]): FishAlgorithmOption[] {
   const cached = optionCache.get(defs);

@@ -12,7 +12,7 @@
  *   - 算不出来（除以 0、ln 负数、序列开头没有前一根……）记为「空」：空参与运算结果还是空，nz() 可以把空换成 0。
  */
 
-import { twoAdxReturn, directionalTwoAdx, directionalTwoAdxHistory } from '../directionalTwoAdx';
+import { momentumSeries, twoAdxReturn, directionalTwoAdx, directionalTwoAdxHistory } from '../directionalTwoAdx';
 import { priceVadx, priceVadxHistory } from '../priceVadx';
 import { smoothAdxHistory } from '../smoothAdxHistory';
 import { signedAdxAtrReturn } from '../signedAdxAtrReturn';
@@ -76,6 +76,7 @@ const ORIGINAL_FUNCTIONS: readonly FunctionSpec[] = [
   { name: 'beta', min: 3, max: 3, usage: 'beta(y, x, h)', help: '过去 h 小时（含当根）y 对 x 的回归斜率：两个都有值的根才算，少于 2 根记空' },
   { name: 'clip', min: 3, max: 3, usage: 'clip(x, lo, hi)', help: '截断到 lo ~ hi' },
   { name:'two_adx_return', min:8, max:8, usage:'two_adx_return(H, L, C, BASE_VOLUME, 14, 3, 10, 0.1)', help:'带方向的两因素ADX-自制。在两项原值上分别加入价格和成交币数的单根对比涨跌幅，再等权合成。' },
+  { name:'momentum_adx', min:7, max:7, usage:'momentum_adx(H, L, C, BASE_VOLUME, 14, 3, 0)', help:'量能与动能ADX。末位 0 共振原值，1 双正，2 双负，3 动正量负，4 动负量正，5 背离合计。分项取绝对强度。' },
   { name:'directional_two_adx', min:6, max:6, usage:'directional_two_adx(H, L, C, BASE_VOLUME, 14, 3)', help:'带方向的两因素ADX。带方向的 ADX（ATR版）与带价格方向的VADX 原值各占一半。共用 N，S 仅平滑 VADX。' },
   { name:'price_vadx', min:4, max:4, usage:'price_vadx(C, BASE_VOLUME, 14, 3)', help:'带价格方向的VADX。收盘价与成交币数隔 N 根逐对比较，先按价格赋方向，最近 N 对取均值，最后按 S 根 Wilder 平滑。' },
   { name:'smooth_volume_adx', min:5, max:6, usage:'smooth_volume_adx(H, L, C, Q, N[, S])', help:'两因素 ADX（平滑版）。方向与成交量共用 N 根，成交量按 S 根 Wilder 平滑，省略 S 跟随 N。' },
@@ -196,7 +197,7 @@ export function programHistoryBars(program: Program, params: Record<string, numb
     else if (n.name === 'ago') extra = barsForHours(arg(1), barMinutes);
     else if (n.name === 'beta') extra = barsForHours(arg(2), barMinutes) - 1;
     else if (n.name === 'adx' || n.name === 'signed_adx' || n.name === 'signed_adx_atr' || n.name === 'signed_adx_atr_return') extra = 2 * arg(3) - 1;
-    else if (n.name === 'directional_two_adx' || n.name === 'two_adx_return') extra=directionalTwoAdxHistory(arg(4),arg(5));
+    else if (n.name === 'momentum_adx' || n.name === 'directional_two_adx' || n.name === 'two_adx_return') extra=directionalTwoAdxHistory(arg(4),arg(5));
     else if (n.name === 'price_vadx') extra=priceVadxHistory(arg(2),arg(3));
     else if (n.name === 'smooth_volume_adx' || n.name === 'smooth_volume_adx3') {
       const index=n.name==='smooth_volume_adx'?4:5;
@@ -885,6 +886,14 @@ function call(name: string, args: Value[], line: number, barMinutes: number, res
         throw new FormulaError('周期和平滑根数须为正整数，权重须为非负有限数',line);
       return isSeries(x)&&isSeries(y)&&isSeries(z)&&isSeries(args[3])
         ? twoAdxReturn(x,y,z,args[3],n,s,p,v,memo?.times,barMinutes*60000):NaN;
+    }
+    case 'momentum_adx': {
+      const n=scalarArg(args[4],name,'周期',line), s=scalarArg(args[5],name,'平滑根数',line);
+      const mode=scalarArg(args[6],name,'分项',line);
+      if (![n,s].every(k=>Number.isSafeInteger(k)&&k>0) || !Number.isInteger(mode) || mode<0 || mode>5)
+        throw new FormulaError('周期和平滑根数须为正整数，分项为 0 至 5 的整数',line);
+      return isSeries(x)&&isSeries(y)&&isSeries(z)&&isSeries(args[3])
+        ? momentumSeries(mode,x,y,z,args[3],n,s,memo?.times,barMinutes*60000):NaN;
     }
     case 'directional_two_adx': {
       const n=scalarArg(args[4],name,'周期',line),s=scalarArg(args[5],name,'VADX 平滑根数',line);

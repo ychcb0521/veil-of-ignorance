@@ -3,7 +3,7 @@ import {signedAdxAtr} from './signedAdxAtr';
 
 export const DIRECTIONAL_TWO_ADX = {id:'directional-two-adx-v1',core:'DIRECTIONAL_TWO_ADX',name:'带方向的两因素ADX'} as const;
 export const TWO_ADX_RETURN = {id:'two-adx-return-v1',core:'TWO_ADX_RETURN',name:'带方向的两因素ADX-自制'} as const;
-export const hasVadxComponent = (core?:string) => core===PRICE_VADX.core || core===DIRECTIONAL_TWO_ADX.core || core===TWO_ADX_RETURN.core;
+export const hasVadxComponent = (core?:string) => !!momentumSpec(core) || core===PRICE_VADX.core || core===DIRECTIONAL_TWO_ADX.core || core===TWO_ADX_RETURN.core;
 
 // Both branches run in parallel. The ATR direction has two Wilder stages.
 export function directionalTwoAdxHistory(n:number,s:number) {
@@ -35,4 +35,29 @@ export function twoAdxReturn(high:ArrayLike<number>,low:ArrayLike<number>,close:
     out[i]=Number.isFinite(score)?score:NaN;
   }
   return out;
+}
+export const momentumAdx = [
+  {id:'momentum-adx-v1',core:'MOMENTUM_ADX',name:'量能与动能ADX',mode:0,hint:'双正取正积，双负取负积，异号归零'},
+  {id:'momentum-adx-bull-v1',core:'MOMENTUM_BULL',name:'量能与动能ADX · 双正共振',mode:1,hint:'动能、量能均为正'},
+  {id:'momentum-adx-bear-v1',core:'MOMENTUM_BEAR',name:'量能与动能ADX · 双负共振',mode:2,hint:'动能、量能均为负'},
+  {id:'momentum-adx-pn-v1',core:'MOMENTUM_PN',name:'量能与动能ADX · 动正量负',mode:3,hint:'动能为正、量能为负'},
+  {id:'momentum-adx-np-v1',core:'MOMENTUM_NP',name:'量能与动能ADX · 动负量正',mode:4,hint:'动能为负、量能为正'},
+  {id:'momentum-adx-div-v1',core:'MOMENTUM_DIV',name:'量能与动能ADX · 背离强度',mode:5,hint:'动能与量能异号'},
+] as const;
+export const momentumSpec = (core?:string) => momentumAdx.find(s=>s.core===core);
+
+export function momentumValue(a:number,v:number,mode:number) {
+  if(!Number.isFinite(a)||!Number.isFinite(v)) return NaN;
+  if(!a||!v) return 0;
+  const quadrant = a>0 ? (v>0?1:3) : (v<0?2:4);
+  const strength = Math.abs(a*v);
+  if(mode===0) return quadrant===1 ? strength : quadrant===2 ? -strength : 0;
+  return (mode===quadrant || (mode===5 && quadrant>=3)) ? strength : 0;
+}
+
+export function momentumSeries(mode:number,high:ArrayLike<number>,low:ArrayLike<number>,close:ArrayLike<number>,
+  volume:ArrayLike<number>,n=14,s=3,times?:ArrayLike<number>,step?:number) {
+  const a=signedAdxAtr(high,low,close,n);
+  const v=priceVadx(close,volume,n,s,times,step);
+  return a.map((value,i)=>momentumValue(value,v[i],mode));
 }

@@ -1,6 +1,6 @@
 import {cumulativeStrength,signedSums} from './fish/cumulativeStrength';
 import {marketLines,STRENGTH_CHART,strengthLines,strengthPlot} from './strengthChart';
-import { TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx, hasVadxComponent } from './directionalTwoAdx';
+import { momentumAdx,momentumSeries,momentumSpec,TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx, hasVadxComponent } from './directionalTwoAdx';
 import { PRICE_VADX, priceVadx } from './priceVadx';
 import { VOLUME_ADX, volumeAdxValues, isSmoothAdx } from './volumeAdx';
 import { signedAdxAtrReturn } from './signedAdxAtrReturn';
@@ -323,10 +323,11 @@ export function bssPoints(dataList: KLineData[], recentHours: number | undefined
 export const AVG_DEFAULT_HOURS = 24;
 /** 均线副图（第二个参数 = 均线时长 N）。 */
 const signedBssPanes=signedSums.map(x=>({...x,core:'BSS',kcName:'BSS_'+x.suffix,title:'BSS '+x.label}));
-const signedAdxPanes = [DIRECTIONAL_TWO_ADX,TWO_ADX_RETURN].flatMap(({core,name})=>
-  signedSums.map(x=>({...x,core,kcName:core+'_'+x.suffix,title:name+' '+x.label})));
+export const signedSumsFor = (core:string) => momentumSpec(core)?.mode ? signedSums.slice(0,1) : signedSums;
+const signedAdxPanes = [DIRECTIONAL_TWO_ADX,TWO_ADX_RETURN,...momentumAdx].flatMap(({core,name})=>
+  signedSumsFor(core).map(x=>({...x,core,kcName:core+'_'+x.suffix,title:name+' '+x.label})));
 export const hasSignedSums = (type:string)=>type==='BSS'||signedAdxPanes.some(x=>x.core===type);
-const volumeAdxPanes = [...VOLUME_ADX, PRICE_VADX, DIRECTIONAL_TWO_ADX, TWO_ADX_RETURN];
+const volumeAdxPanes = [...VOLUME_ADX, PRICE_VADX, DIRECTIONAL_TWO_ADX, TWO_ADX_RETURN,...momentumAdx];
 export const AVG_PARAM_INDICATORS = new Set([...signedAdxPanes.map(x=>x.kcName),'DIRECTIONAL_ADX_AVG', 'DIRECTIONAL_ADX_AVG2', 'DIRECTIONAL_ADX_ATR_AVG', 'DIRECTIONAL_ADX_ATR_AVG2', ...volumeAdxPanes.flatMap(s=>[s.core+'_AVG',s.core+'_AVG2']), 'ADX_AVG_CUSTOM', 'ADX_AVG2_CUSTOM', 'DSP_OVERLAY_AVG_CUSTOM',...['PRS6H','ATI6H'].flatMap(id=>[researchKcName(id,1),researchKcName(id,2)]), ...AVG_HIGHLIGHT_SPECS.flatMap(spec => [researchKcName(spec.id, 1), researchKcName(spec.id, 2)])]);
 
 const validHours = (h: unknown, fallback: number) => {
@@ -815,6 +816,7 @@ export function registerCustomIndicators() {
   ] as const) {
     const vadx = hasVadxComponent(adxPanes[name]?.type);
     const withReturns = adxPanes[name]?.type===TWO_ADX_RETURN.core;
+    const momentum = momentumSpec(adxPanes[name]?.type);
     const twoAdx = adxPanes[name]?.type===DIRECTIONAL_TWO_ADX.core;
     const volume = VOLUME_ADX.find(s=>s.core===adxPanes[name]?.type);
     const weighted = adxPanes[name]?.type === 'ADX_SIGNED_RETURN_ATR' ? signedAdxAtrReturn : signedAdx;
@@ -840,6 +842,8 @@ export function registerCustomIndicators() {
         const intervalMs = vadx || volume || kind !== 'raw' ? inferIntervalMs(bars.map(bar=>({time:bar.timestamp}))) ?? DSP_BASE_INTERVAL_MS : DSP_BASE_INTERVAL_MS;
         const raw = withReturns ? twoAdxReturn(highs(bars),lows(bars),closes(bars),bars.map(b=>b.volume??NaN),
           period,indicator.calcParams[1],indicator.calcParams[2],indicator.calcParams[3],bars.map(b=>b.timestamp),intervalMs)
+          : momentum ? momentumSeries(momentum.mode,highs(bars),lows(bars),closes(bars),bars.map(b=>b.volume??NaN),
+          period,indicator.calcParams[1]??3,bars.map(b=>b.timestamp),intervalMs)
           : twoAdx ? directionalTwoAdx(highs(bars),lows(bars),closes(bars),bars.map(b=>b.volume??NaN),
           period,indicator.calcParams[1]??3,bars.map(b=>b.timestamp),intervalMs)
           : vadx ? priceVadx(closes(bars),bars.map(b=>b.volume??NaN),period,indicator.calcParams[1]??3,

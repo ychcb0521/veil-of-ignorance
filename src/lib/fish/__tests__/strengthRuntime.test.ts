@@ -2,7 +2,7 @@ import {collectFishReconstruction} from '../reconstruction';
 import {qualityPlanVersions,freezeSavedPlans,planVersionChanges} from '../qualityPlanVersions';
 import type {TradeSignal} from '../../signalLibrary';
 import {mbiBars} from '../../deepDig/__tests__/fixtures/mbiBars';
-import {BSS_DEF,DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF,definitionKey} from '../../deepDig/features';
+import {MOMENTUM_ADX_DEFS,BSS_DEF,DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF,definitionKey} from '../../deepDig/features';
 import {FishScanner} from '../../fishScanner';
 import type {FishDataAdapter} from '../adapters';
 import {createFishReconstructionLoader} from '../reconstructionLoader';
@@ -71,6 +71,21 @@ const runtime=(future=1000)=>{
   return {load,adapter,reads};
 };
 describe('同一时点的全市场排名',()=>{
+  it.each(MOMENTUM_ADX_DEFS)('$short 净累积按同期三标的排名，平盘并列',async source=>{
+    const {load,adapter}=runtime();
+    adapter.candles=async(m,cut,_signal,q)=>bars(q!.count,12).map((b,i)=>{
+      const close=m.base==='AAA'?100+i:100;
+      return {...b,openTime:cut-(q!.count-i)*step,high:close,low:close,close,volume:1+i};
+    });
+    const feature=makeStrengthDefinition({source,metric:source.chartCore!,mode:'net',hours:1,compareHours:1});
+    const plan=compile('STRENGTH_CHANGE',feature);
+    const sample=await load(row,close-plan.N*step,close,plan,signal);
+    for(const [key,value] of Object.entries({STRENGTH_RANK:1,STRENGTH_TOTAL:3,STRENGTH_PERCENTILE:100,STRENGTH_CHANGE:0}))
+      expect(evaluateFishProgram(sample,compile(key,feature)).value.at(-1)).toBe(value);
+    const value=evaluateFishProgram(sample,compile('STRENGTH',feature)).value.at(-1)!;
+    if(source===MOMENTUM_ADX_DEFS[0]||source===MOMENTUM_ADX_DEFS[1]) expect(value).toBeGreaterThan(0);
+    else expect(value).toBe(0);
+  });
   it('BSS 正负比按同一时点主动买卖成交额排名，保留并列与名次变化',async()=>{
     const {load,adapter}=runtime();
     adapter.candles=async(m,cut,_signal,q)=>mbiBars(q!.count,step).map((b,i)=>({
