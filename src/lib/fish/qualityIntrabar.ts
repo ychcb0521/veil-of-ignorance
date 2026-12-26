@@ -30,6 +30,19 @@ import type { QualityMirrorTakeProfit, QualityMirrorFill } from './qualityMirror
 import { ORIGINAL_STATIC_DRAWDOWN_SELL_LABEL, staticDrawdownThresholdAt, type StaticDrawdownSellRule } from './qualityStaticDrawdownSell';
 
 const MINUTE = 60_000;
+// Only observable paths in a closed minute: open to low, then high to close.
+// A high and a low alone cannot establish which came first.
+export function paperMinuteExit(minute:Pick<ResearchBar,'openTime'|'open'|'high'|'low'|'close'>,pct:number):QualityTrigger|undefined {
+  const {openTime,open,high,low,close}=minute;
+  if(![open,high,low,close,pct].every(v=>Number.isFinite(v)&&v>0)||pct>=100||low>Math.min(open,close)||high<Math.max(open,close))
+    throw Error('1分钟急跌保护的行情或阈值无效');
+  const factor=(100-pct)/100;
+  const fromOpen=low<open*factor*(1-1e-12);
+  if(!fromOpen&&!(close<high*factor*(1-1e-12)))return;
+  const ref=fromOpen?open:high;
+  return {at:openTime,barOpenTime:openTime,reading:100*(1-(fromOpen?low:close)/ref),fillPrice:ref*factor,fillPeak:ref,
+    cause:{id:'paper-minute-exit-v1',kind:'drop-1m',label:'1分钟急跌保护（模拟全平）',direction:'>',threshold:pct}};
+}
 export interface QualityTrigger {
   downCross?:CrossEvidence;
   flowExit?: import('./qualityFlow').FlowEvidence;
@@ -92,6 +105,7 @@ export async function findQualityIntrabarExit(o: {
   holdingStartedAt?:number;
   /** Real positions may count only exchange-reconciled checkpoint fills. */
   paperLossGuard?:boolean;
+  paperMinuteExitPct?:number;
   priorMirrorEvent?:MirrorObservation;
   actualMirrorFillOnly?:boolean;
   continueAfterMirrorMarker?: boolean;
@@ -482,6 +496,14 @@ export async function findQualityIntrabarExit(o: {
         // 开盘没越线：盘中碰到回撤止损价就按止损价卖出，不等这一分钟收完
         const stop=qualityIntrabarStop(holding,minute,activeRisk(minute.openTime));
         const priceSeller = staticSellAt(minute, false);
+        if(o.paperMinuteExitPct!==undefined&&!o.actualMirrorFillOnly){
+          const drop=paperMinuteExit(minute,o.paperMinuteExitPct);
+          const other=Math.max(priceSeller?.fillPrice??0,stop?.price??0,boxTrigger?.fillPrice??0);
+          if(drop&&(!other||(drop.fillPeak===minute.open&&drop.fillPrice!>other))){
+            prices.push(minute);
+            return {trigger:drop,prices,mirrorFill,mirrorMissed,...boxState()};
+          }
+        }
         if (priceSeller && priceSeller.fillPrice! > Math.max(stop?.price ?? 0, boxTrigger?.fillPrice ?? 0)) {
           prices.push(minute);
           return { trigger: priceSeller, prices, mirrorFill,mirrorMissed, ...boxState() };

@@ -8,9 +8,11 @@ export const FISH_INSTANT_MONITOR_KEY = 'fish-instant-monitor-settings.v1';
 // Older pages poll v1 while running. A new calculator must not replace their selection.
 export const FISH_INSTANT_MONITOR_V2_KEY = 'fish-instant-monitor-settings.v2';
 export const FISH_INSTANT_MONITOR_V3_KEY = 'fish-instant-monitor-settings.v3';
-export const monitorPreferenceKeys = [FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY] as const;
+export const FISH_INSTANT_MONITOR_V4_KEY = 'fish-instant-monitor-settings.v4';
+export const monitorPreferenceKeys = [FISH_INSTANT_MONITOR_V4_KEY, FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY] as const;
 export type MonitorPreferenceKey = typeof monitorPreferenceKeys[number];
 export function monitorPreferenceKey(owner: string): MonitorPreferenceKey {
+  if(readPersistedStateRaw(getUserPrefix(owner)+FISH_INSTANT_MONITOR_V4_KEY)!==null)return FISH_INSTANT_MONITOR_V4_KEY;
   if(readPersistedStateRaw(getUserPrefix(owner)+FISH_INSTANT_MONITOR_V3_KEY)!==null)return FISH_INSTANT_MONITOR_V3_KEY;
   // An explicit reset ('null') in v2 must not resurrect an older selection.
   return readPersistedStateRaw(getUserPrefix(owner) + FISH_INSTANT_MONITOR_V2_KEY) !== null
