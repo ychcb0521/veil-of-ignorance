@@ -1,0 +1,26 @@
+name: Veil offline acceptance
+on:
+  push:
+    branches: ["ops/acceptance-1226", "migrate-off-lovable"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/veil_audit/test_job.py -v
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - run: npm test -- boxAlgorithmVersions qualityPlanCatalogMerge fishCaptureRetry fishInstantPriority
+      - run: npm run build
