@@ -1,6 +1,6 @@
 import { DURATION_VERSION, POINT_CROSSING_VERSION } from './crossing';
 import {normalizeSniffRoles,type FishSniffRole} from './sniffRoles';
-import {hasAtrPct,hasHourlyBelow,hasHourlyAdx,hasRangeGate,hasStudy,hasAdxAtrRazor,hasAdxRazor} from './razorLimits';
+import {hasAtrHigh,hasAtrPct,hasHourlyBelow,hasHourlyAdx,hasRangeGate,hasStudy,hasAdxAtrRazor,hasAdxRazor} from './razorLimits';
 import { validateRazors,type RazorBook } from './captureRazors';
 import { z } from 'zod';
 import type { FishCard } from '@/components/FishAlgorithmCard';
@@ -28,6 +28,7 @@ import { readCaptureTurnoverSettings, validateFishTurnoverSettings } from './tur
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const MINING_SETTINGS_KEY = 'fish-mining-settings.v1';
+const MINING_ATR_HIGH_SETTINGS_KEY = 'fish-mining-settings.v16';
 const MINING_ATR_PCT_SETTINGS_KEY = 'fish-mining-settings.v15';
 const MINING_HOURLY_BELOW_SETTINGS_KEY = 'fish-mining-settings.v14';
 const MINING_HOURLY_ADX_SETTINGS_KEY = 'fish-mining-settings.v13';
@@ -93,7 +94,7 @@ const schema = z.object({
 
 export function readMiningSettings(userId = getUserId(), strict = false): FishMiningSettings | null {
   const prefix = getUserPrefix(userId);
-  const raw = readPersistedStateRaw(prefix + MINING_ATR_PCT_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_HOURLY_BELOW_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_HOURLY_ADX_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_DURATION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_POINT_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_ADX_ATR_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_ADX_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_AGE_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_ORIGIN_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_CROSSING_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_COUNT_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_SETTINGS_KEY);
+  const raw = readPersistedStateRaw(prefix + MINING_ATR_HIGH_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_ATR_PCT_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_HOURLY_BELOW_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_HOURLY_ADX_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_DURATION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_POINT_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_ADX_ATR_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_ADX_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_AGE_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_ORIGIN_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_CROSSING_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_COUNT_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_BAND_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_RAZOR_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_EXCLUSION_SETTINGS_KEY) ?? readPersistedStateRaw(prefix + MINING_SETTINGS_KEY);
   if (raw == null) return null;
   try {
     const result = schema.parse(JSON.parse(raw));
@@ -113,7 +114,7 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
     if (result.status !== 'hydrated' && result.status !== 'empty') throw new Error('无法读取账号的批量捕捞设置');
   };
 
-  await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY, MINING_RAZOR_SETTINGS_KEY, MINING_BAND_SETTINGS_KEY, MINING_COUNT_SETTINGS_KEY, MINING_CROSSING_SETTINGS_KEY, MINING_ORIGIN_SETTINGS_KEY, MINING_AGE_SETTINGS_KEY, MINING_ADX_SETTINGS_KEY, MINING_ADX_ATR_SETTINGS_KEY, MINING_POINT_SETTINGS_KEY, MINING_DURATION_SETTINGS_KEY, MINING_HOURLY_ADX_SETTINGS_KEY, MINING_HOURLY_BELOW_SETTINGS_KEY, MINING_ATR_PCT_SETTINGS_KEY]);
+  await hydrate([MINING_SETTINGS_KEY, MINING_EXCLUSION_SETTINGS_KEY, MINING_RAZOR_SETTINGS_KEY, MINING_BAND_SETTINGS_KEY, MINING_COUNT_SETTINGS_KEY, MINING_CROSSING_SETTINGS_KEY, MINING_ORIGIN_SETTINGS_KEY, MINING_AGE_SETTINGS_KEY, MINING_ADX_SETTINGS_KEY, MINING_ADX_ATR_SETTINGS_KEY, MINING_POINT_SETTINGS_KEY, MINING_DURATION_SETTINGS_KEY, MINING_HOURLY_ADX_SETTINGS_KEY, MINING_HOURLY_BELOW_SETTINGS_KEY, MINING_ATR_PCT_SETTINGS_KEY, MINING_ATR_HIGH_SETTINGS_KEY]);
   const saved = readMiningSettings(userId, true);
   if (saved) return saved;
   await hydrate(MINING_STATE_KEYS);
@@ -122,7 +123,8 @@ export async function loadMiningSettings(userId: string, capture: FishScanSelect
 
 export function saveMiningSettings(settings: FishMiningSettings, userId = getUserId()) {
   const prefix = getUserPrefix(userId);
-  const key = hasAtrPct(settings.scan.razors) || readPersistedStateRaw(prefix+MINING_ATR_PCT_SETTINGS_KEY)!==null ? MINING_ATR_PCT_SETTINGS_KEY
+  const key = hasAtrHigh(settings.scan.razors) || readPersistedStateRaw(prefix+MINING_ATR_HIGH_SETTINGS_KEY)!==null ? MINING_ATR_HIGH_SETTINGS_KEY
+    : hasAtrPct(settings.scan.razors) || readPersistedStateRaw(prefix+MINING_ATR_PCT_SETTINGS_KEY)!==null ? MINING_ATR_PCT_SETTINGS_KEY
     : hasHourlyBelow(settings.scan.razors) || readPersistedStateRaw(prefix+MINING_HOURLY_BELOW_SETTINGS_KEY)!==null ? MINING_HOURLY_BELOW_SETTINGS_KEY
     : hasHourlyAdx(settings.scan.razors) || readPersistedStateRaw(prefix+MINING_HOURLY_ADX_SETTINGS_KEY)!==null ? MINING_HOURLY_ADX_SETTINGS_KEY
     : settings.rules.some(r=>r.crossing?.version===DURATION_VERSION) || readPersistedStateRaw(prefix+MINING_DURATION_SETTINGS_KEY)!==null ? MINING_DURATION_SETTINGS_KEY
@@ -164,7 +166,7 @@ export function copyCaptureToMining(settings: FishMiningSettings, selection: Fis
   const rules = miningRulesFromCards(cards);
   // 批量旧版只带逐卡绑定。使用新增剃刀的角色必须一并复制，否则会漏掉信号时刻的拦截。
   const roles=profile?.roles?.some(role=>role.razorId && razors?.plans.some(plan=>
-    plan.id===role.razorId && (hasAtrPct({plans:[plan]})||hasHourlyBelow({plans:[plan]})||hasHourlyAdx({plans:[plan]})||hasAdxRazor({plans:[plan]})||hasStudy({plans:[plan]})||hasRangeGate({plans:[plan]})))) ? structuredClone(profile.roles) : undefined;
+    plan.id===role.razorId && (hasAtrHigh({plans:[plan]})||hasAtrPct({plans:[plan]})||hasHourlyBelow({plans:[plan]})||hasHourlyAdx({plans:[plan]})||hasAdxRazor({plans:[plan]})||hasStudy({plans:[plan]})||hasRangeGate({plans:[plan]})))) ? structuredClone(profile.roles) : undefined;
   if(roles)rules.forEach((rule,i)=>{rule.role=cards[i].role??roles[0].id;});
   return {
     ...settings, selection: structuredClone(selection), rules: rules.length ? rules : settings.rules,

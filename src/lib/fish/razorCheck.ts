@@ -12,7 +12,7 @@ import {signedAdxAtrReturn} from '../signedAdxAtrReturn';
 import {adxRazorScores} from './adxRazorScores';
 import {hourlyAdxRaw,HOUR_MS,HOURLY_ADX_BARS} from './hourlyAdxRazor';
 import {signalAtrPct} from './signalAtrPct';
-import { ATR5,ATR15,HOURLY_BELOW_GATE,HOURLY_ADX_GATE,LONG_UPPER_GATE,DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
+import { ATR5_HIGH,ATR5,ATR15,HOURLY_BELOW_GATE,HOURLY_ADX_GATE,LONG_UPPER_GATE,DECAY_GATE,isFallingKind,isRangeKind,isStudyKind,ADX_ATR_RAZOR,ADX_RAZOR,gateLabels,isMinuteGate,isWindowMddGate,rejects,validateGate } from './razorLimits';
 import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRazor';
 import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
 
@@ -103,7 +103,7 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
     };
     for(const [i,g] of gates.entries()){
       if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-      if(g.kind===ATR5||g.kind===ATR15){
+      if(g.kind===ATR5_HIGH||g.kind===ATR5||g.kind===ATR15){
         validateGate(g);
         const step=300000,cut=Math.floor(hit/step)*step;
         const count=gates.some(x=>x.kind===ATR15)?1500+(cut/step)%3:500;
@@ -112,9 +112,11 @@ export function createRazorCheck(plan:FishProgram,load:FishReconstructionLoader,
           usesTaker:false,compiled:{...price.compiled,usesAmounts:false},
         },signal);
         if(signal.aborted)throw new DOMException('捕捞已取消','AbortError');
-        const pct=signalAtrPct(atrRows,hit,g.kind===ATR5?1:3);
+        const pct=signalAtrPct(atrRows,hit,g.kind===ATR15?3:1);
         if(pct===null)throw new FishError(gateLabels[g.kind]+' 缺少已收盘行情','history');
-        if(pct<g.upperExclusive)return gateLabels[g.kind]+' · '+pct+'% < '+g.upperExclusive+'%';
+        if(g.kind===ATR5_HIGH){
+          if(pct>g.lowerExclusive)return gateLabels[g.kind]+' · '+pct+'% > '+g.lowerExclusive+'%';
+        } else if(pct<g.upperExclusive)return gateLabels[g.kind]+' · '+pct+'% < '+g.upperExclusive+'%';
       } else if(g.kind===HOURLY_ADX_GATE||g.kind===HOURLY_BELOW_GATE){
         validateGate(g);
         if(hourly===undefined){

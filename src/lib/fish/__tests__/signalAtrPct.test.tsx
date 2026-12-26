@@ -9,7 +9,7 @@ import {flowPlan} from '../turingFlow';
 import {makeRazors,validateRazors} from '../captureRazors';
 import {captureProfileKey} from '../accountSettings';
 import {captureTemplateVersion} from '../captureTemplates';
-import {ATR5,ATR15,type RazorGate} from '../razorLimits';
+import {ATR5_HIGH,ATR5,ATR15,type RazorGate} from '../razorLimits';
 import {signalAtrPct} from '../signalAtrPct';
 const cut=Date.UTC(2026,11,24),hit=cut+300000,HOUR_MS=3600000;
 const bars=Array.from({length:1502},(_,i)=>({openTime:hit+(i-1501)*300000,open:100,close:100,high:100.25,low:99.75,volume:123,takerBuyVolume:null}));
@@ -20,6 +20,16 @@ function check(gates:RazorGate[],data=bars) {
  const f=createRazorCheck({...p,settings:{...p.settings,razor:{...razor,fingerprint:'test'}}},load,new AbortController().signal);
  return {candles,result:f?.('binance',{symbol:'TESTUSDT',base:'TEST',instrument:'TESTUSDT',multiplier:1},cut+HOUR_MS,hit,cut)};
 }
+it('5 分钟双边界放行，区间外剔除',async()=>{
+ const low=parseGate({...newGate(ATR5),enabled:true});
+ const high=parseGate({...newGate(ATR5_HIGH),enabled:true});
+ for(const pct of [.25,.3,4.5,4.75]){
+   const data=bars.map(b=>({...b,close:1000,high:1000+pct*5,low:1000-pct*5}));
+   const result=await check([low,high],data).result;
+   if(pct===.3||pct===4.5)expect(result).toBeUndefined();
+   else expect(result).toContain('5 分钟');
+ }
+});
 it('5m 和 15m 严格小于，信号未完成的 15m 不参与 ATR，分母取 5m 收盘',async()=>{
  const five=parseGate({...newGate(ATR5),enabled:true}),quarter=parseGate({...newGate(ATR15),enabled:true});
  expect(await check([five]).result).toBeUndefined();
@@ -50,9 +60,9 @@ it('主备独立添加、保存、恢复和实际否决，旧模板保持独立'
  const {select,view}=await open();
  for(const id of ['main','backup']){
    fireEvent.change(select,{target:{value:id}});
-   fireEvent.change(await screen.findByLabelText('添加算法否决'),{target:{value:'gate:'+ATR5}});
+   fireEvent.change(await screen.findByLabelText('添加算法否决'),{target:{value:'gate:'+ATR5_HIGH}});
    fireEvent.click(screen.getByLabelText(/启用5 分钟 ATR/));
-   fireEvent.change(screen.getByLabelText(/5 分钟 ATR.*阈值/),{target:{value:id==='main'?'0.6':'0.4'}});
+   fireEvent.change(screen.getByLabelText(/5 分钟 ATR.*阈值/),{target:{value:id==='main'?'0.4':'0.6'}});
  }
  view.unmount();
  const restored=validateRazors(JSON.parse(JSON.stringify(book)));
