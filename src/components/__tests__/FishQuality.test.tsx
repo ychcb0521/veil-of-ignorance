@@ -1929,10 +1929,19 @@ it('组合表按信号时刻在市场前展示唯一的场外周期，保留未�
    <FishQuality state={s}/>
  </BtcPhaseContext.Provider>);
  const market=screen.getByRole('button',{name:'按市场排序'}).closest('th')!;
- const phase=screen.getByRole('columnheader',{name:'场外周期'});
+ const button=screen.getByRole('button',{name:'按场外周期排序'});
+ const phase=button.closest('th')!;
  expect(market.previousElementSibling).toBe(phase);
  for(const [i,label] of ['进场期','退场期','—'].entries()){
    const row=screen.getAllByTestId('quality-fish-row').find(r=>r.textContent?.includes('D'+i+'USDT'))!;
    expect(row.children[(phase as HTMLTableCellElement).cellIndex]).toHaveTextContent(label);
  }
+ const labels=()=>screen.getAllByTestId('quality-fish-row').map(row=>row.children[phase.cellIndex].textContent);
+ const unknown=labels().filter(label=>label==='—');
+ fireEvent.click(button);
+ expect(phase).toHaveAttribute('aria-sort','ascending');
+ expect(labels()).toEqual(['进场期','退场期',...unknown]);
+ fireEvent.click(button);
+ expect(phase).toHaveAttribute('aria-sort','descending');
+ expect(labels()).toEqual(['退场期','进场期',...unknown]);
 });

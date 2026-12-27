@@ -2,7 +2,7 @@ import {sellThresholdText} from '@/lib/fish/qualityDownCross';
 import { TriggerCountField } from './TriggerCountField';
 import {triggerFields} from '@/lib/fish/triggerCount';
 import { confirmSavedMonitorPlans } from '@/lib/fish/monitorCatalogSync';
-import { BtcSignalPhase } from './BtcSignalPhase';
+import { BtcPhaseContext, BtcSignalPhase } from './BtcSignalPhase';
 import { FISH_PANEL_DEFAULTS } from './fishPanelDefaults';
 import {detectorReadingText,percentilePosition} from '@/lib/fish/filterDetectorReadings';
 import {FishStudyRecoveryStatus} from './FishStudyRecoveryStatus';
@@ -123,8 +123,8 @@ const parallelColumns = [
   ['parallel:process', '推演过程', '按推演过程中的镜像前终止时间排序'],
 ] as const;
 type ParallelSortKey = typeof parallelColumns[number][0];
-type SortKey = 'actual-gap' | ParallelSortKey | 'archive-metric'|'archive-reading'|'archive-percentile'|`signal-value:${string}` | `addition:${string}` | `entry:${string}` | `price-change:${string}` | `label:${string}` | PostExitSortKey | ScreeningSortKey | 'time' | 'mined-at' | 'catch-count' | 'catch-kind' | 'symbol' | 'market' | 'quality' | 'process' | 'detector' | 'detector-value' | `filter:${string}` | `sell:${string}` | `static:${string}` | `peak:${string}` | `mirror:${string}` | `mirror-time:${string}` | `held:${string}` | `relative:${string}` | `payoff:${string}` | `geometric:${string}`;
-const TEXT_KEYS = new Set(['symbol', 'market', 'detector', 'catch-kind', 'parallel:plan']);
+type SortKey = 'btc-phase' | 'actual-gap' | ParallelSortKey | 'archive-metric'|'archive-reading'|'archive-percentile'|`signal-value:${string}` | `addition:${string}` | `entry:${string}` | `price-change:${string}` | `label:${string}` | PostExitSortKey | ScreeningSortKey | 'time' | 'mined-at' | 'catch-count' | 'catch-kind' | 'symbol' | 'market' | 'quality' | 'process' | 'detector' | 'detector-value' | `filter:${string}` | `sell:${string}` | `static:${string}` | `peak:${string}` | `mirror:${string}` | `mirror-time:${string}` | `held:${string}` | `relative:${string}` | `payoff:${string}` | `geometric:${string}`;
+const TEXT_KEYS = new Set(['btc-phase', 'symbol', 'market', 'detector', 'catch-kind', 'parallel:plan']);
 /** 持仓时间：不到 1 小时写分钟，两天内写小时，再长写天。 */
 export function heldText(hours: number | null | undefined): string {
   if (hours == null || !Number.isFinite(hours) || hours < 0) return '—';
@@ -688,6 +688,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
   const plansForSort = displayPlans;
   const runScopeRows = useMemo(() => lockedBatch ? narrowed : narrowed.filter(r => !month || signalMonthKey(qualitySignalTime(r.source)) === month), [lockedBatch, narrowed, month]);
   const mergeCabinSignals = (lockedBatch?.groupBySignal ?? (!!workspace || origin === 'fish')) && !detectorExpanded;
+  const btcPhase = useContext(BtcPhaseContext);
   const sortedRows = useMemo(() => {
     const captureTimes = new Map<string, number>();
     if (mergeCabinSignals && sort === 'mined-at') {
@@ -712,6 +713,10 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
         if(sort==='archive-metric')return values.map(value=>value.metric).join('、')||null;
         const field=sort==='archive-reading'?'reading':'percentile';
         return values.reduce<number|null>((max,r)=>r[field]===undefined?max:Math.max(max??r[field],r[field]),null);
+      }
+      if (sort === 'btc-phase') {
+        const phase = btcPhase(qualitySignalTime(r.source));
+        return phase === '进场期' ? 0 : phase === '退场期' ? 1 : null;
       }
       if (sort === 'actual-gap') return r.source.actualOpenGapMinutes ?? null;
       if (sort === 'time') return qualitySignalTime(r.source);
@@ -752,7 +757,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
       const order = typeof a.v === 'string' ? a.v.localeCompare(String(b.v)) : a.v - (b.v as number);
       return order * (ascending ? 1 : -1) || qualitySignalTime(b.r.source) - qualitySignalTime(a.r.source) || a.r.id.localeCompare(b.r.id);
     }).map(x => x.r);
-  }, [directoryReadings,runScopeRows, sort, ascending, detectorMap, resultMap, templateTable, catchTypes, archiveKind, plansForSort, monitorTimeBasisByRow, study.monitorTimeBasis, filterStatus, filterColumns, tableSignalMetrics, signalReadingMap, filterReadingMap, study.staticTimeByEntry, postExitReadings, entryReadings,screeningIndex,screeningRoundId,screeningRunId,mergeCabinSignals,screenName,parallelResults]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [btcPhase,directoryReadings,runScopeRows, sort, ascending, detectorMap, resultMap, templateTable, catchTypes, archiveKind, plansForSort, monitorTimeBasisByRow, study.monitorTimeBasis, filterStatus, filterColumns, tableSignalMetrics, signalReadingMap, filterReadingMap, study.staticTimeByEntry, postExitReadings, entryReadings,screeningIndex,screeningRoundId,screeningRunId,mergeCabinSignals,screenName,parallelResults]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows: QualityTableRow[] = useMemo(() => detectorExpanded ? sortedRows : collapseQualityTableRows(sortedRows, templateTable ? 'saved-entry' : mergeCabinSignals ? 'signal' : 'entry'), [sortedRows, detectorExpanded, mergeCabinSignals, templateTable]);
   // 表格为空时探测算法表头不显示：是它们滤空的，就在空状态里写明并给出清除
   const emptyByDetector = !rows.length && activeAlgorithms.length > 0 && searched.length > 0 && narrowed.length === 0;
@@ -1466,7 +1471,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
             <th className={`${cell} font-medium`} aria-sort={ariaSort('catch-count')}>{sortButton('catch-count','算法数量')}</th>
             <th className={`${cell} font-medium`} aria-sort={ariaSort('catch-kind')}>{sortButton('catch-kind','算法类型')}</th>
           </>}
-          <th className={`${cell} text-center font-medium`} title="按信号时间显示 BTC 进场期或退场期，暂无标记时显示 —">场外周期</th>
+          <th className={`${cell} text-center font-medium`} aria-sort={ariaSort('btc-phase')} title="按信号时间显示 BTC 进场期或退场期，暂无标记时显示 —">{sortButton('btc-phase','场外周期')}</th>
           <th className={`${cell} text-center font-medium`} aria-sort={ariaSort('market')}>{sortButton('market', '市场')}</th>
           <th className={`${cell} text-center font-medium`} aria-sort={ariaSort('quality')}>{sortButton('quality', '评分')}</th>
           {showCabinProcess&&<th className={`${cell} font-medium`} aria-sort={ariaSort('process')}>{sortButton('process','捕捞过程')}</th>}
