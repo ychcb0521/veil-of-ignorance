@@ -1,4 +1,5 @@
 import {PaperGapEditor} from './PaperGapEditor';
+import {paperGapForEdit} from '@/lib/fish/paperGap';
 import {freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
 import { USDT_LINK_RECHECK, USDT_LIST_SUPERSEDED } from '@/lib/fish/usdtIssueText';
 import { FishStatusLine } from './FishStatusLine';
@@ -53,7 +54,7 @@ function InstantHoldingPlanEditor({ plan, applied, templateId, recovery, setReco
   });
   const [restored,setRestored] = useState<InstantDraftFields>();
   const [notice,setNotice] = useState('');
-  const [gap,setGap]=useState(plan.paperGap);
+  const [gap,setGap]=useState(()=>paperGapForEdit(plan.paperGap));
   const gapDirty=gap!==plan.paperGap;
   const withGap=(p:QualityGroup)=>{
     if(!gap&&!plan.paperGap)return p;
@@ -106,7 +107,7 @@ function InstantHoldingPlanEditor({ plan, applied, templateId, recovery, setReco
         {local.saved && !usingLocal && <button type="button" className="rounded-md border px-2 py-1.5" onClick={()=>{
           if (!local.saved || (view.dirty && !window.confirm('恢复本机草稿将替换当前未保存的编辑，继续？'))) return;
           setRestored(local.saved.fields);
-          setRecovery(!!local.saved.fields.recovery);setGap(local.saved.fields.paperGap===undefined?plan.paperGap:local.saved.fields.paperGap??undefined);
+          setRecovery(!!local.saved.fields.recovery);setGap(paperGapForEdit(local.saved.fields.paperGap===undefined?plan.paperGap:local.saved.fields.paperGap??undefined));
           setUsingLocal(true);
           setProblem('');
           setNotice('已恢复本机草稿，未应用。');

@@ -180,6 +180,7 @@ const atrIdentity=(rule:QualityAdditionRoundRule)=>qualityAdditionAtrSettings(ru
 export const qualityAdditionRoundLimit=(rule:QualityAdditionRule)=>rule.maxRounds??(rule.repeat===false?1:Infinity);
 export const qualityAdditionRound=(rule:QualityAdditionRule,index:number):QualityAdditionRoundRule=>rule.rounds?.[index]??rule;
 export interface QualityAdditionFill {
+  paperRequestedQuantity?: number;
   executedAt?:number;
   positionVersion?:typeof HOLDING_LEDGER_ADDITION_VERSION;
   ledger?:{costBefore:number;realizedBefore:number;mirrorQuantityBefore:number;breakevenBefore:number};

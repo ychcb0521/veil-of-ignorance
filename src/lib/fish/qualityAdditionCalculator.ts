@@ -1,3 +1,4 @@
+import {affordablePaperQuantity,sharedPaperBudget} from './paperAdditionBudget';
 import { ATR_PRICE_PCT_DEF } from '@/lib/deepDig/features';
 import { formatUTC8 } from '@/lib/timeFormat';
 import {isClassifiedImpulsePositionVersion,createClassifiedImpulsePositionReader} from './qualityClassifiedImpulsePosition';
@@ -55,6 +56,8 @@ interface Options extends AtrSettings {
  /** 每轮的扫描规则；alternative＝这一轮的进攻备选（【用户要求】2026-11-05 每轮分流：两条同时等候，先满足者成交，同一分钟先保守）。 */
  roundRules?:(RoundScan&{alternative?:RoundScan})[];
  /** 【用户要求】2026-11-06 结构开局：进攻备选从第几次加仓起才参与竞速（缺省 1＝每一次）。 */
+ paperReserves?:import('./paperAdditionBudget').PaperReserveReader|null;
+ paperBudget?:import('./paperAdditionBudget').PaperAdditionBudget|null;
  attackFromRound?:number;maxRounds?:number;minGainPct?:number;row:TradeSignal;entry:number;entryPrice:number;notional:number;end:number;since:number;
  prices:readonly ResearchBar[];previous:readonly QualityAdditionFill[];marginRejected?:readonly QualityAdditionFill[];mirror?:QualityMirrorFill;repeat:boolean;liveAt?:number;carriedAdditions?:number;
  ordinaryExit?:{at:number;price:number;atOpen:boolean;mirror:boolean};load:FishReconstructionLoader;signal:AbortSignal;
@@ -630,7 +633,7 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
   // 于是 Q×(K−b)＝各仓按开仓价在 K 的浮盈垫 + G，与加仓校验同一笔账（b 高于或低于 K′ 都成立）。
   // 没有减仓时两种算法相等（平衡公式保证成本线＝上一次 K），仍用原式，旧结果逐位不变。
   // 只有 v2（version＝2）这样算；v1 的方案与模板照旧（2026-11-03 用户要求模板必须原样复原）。
-  const reduced=o.preBuyStopSales?.some(r=>r.at<=hit.at)||atrRejected.some(f=>f.at<=hit.at)||signals.some(f=>f.at<=hit.at)||reductions.some(r=>r.at<=hit.at&&(r.reductionVersion??activeExit().supportReduction?.version)===2),used=fills.reduce((n,f)=>n+(f.sizing?.mirrorUsed??0),0);
+  const reduced=fills.some(f=>f.paperRequestedQuantity!==undefined)||o.preBuyStopSales?.some(r=>r.at<=hit.at)||atrRejected.some(f=>f.at<=hit.at)||signals.some(f=>f.at<=hit.at)||reductions.some(r=>r.at<=hit.at&&(r.reductionVersion??activeExit().supportReduction?.version)===2),used=fills.reduce((n,f)=>n+(f.sizing?.mirrorUsed??0),0);
   const Sb=ledgerSizing?(cost-held.realized)/Q:reduced?(cost-(held.mirrorProfit+held.reductionProfit))/Q:S;
   const state=reduced?{...initialAddPositionState(Sb,Q,profit,cost/Q),mirrorProfitAllocated:profit,mirrorProfitAvailable:0}:{...initialAddPositionState(S,Q,profit,cost/Q),mirrorProfitAllocated:used,mirrorProfitAvailable:Math.max(0,profit-used)};
   const sized=ledgerSizing?calculateHoldingLedgerAddition(held,hit.price,K):calculateAddPosition({currentPrice:hit.price,support:K,state});after=hit.at;
@@ -677,7 +680,32 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
    const exitSignal={...addition,quantity:0,notional:0,sizing:{...addition.sizing!,mirrorUsed:0}};
    atrRejected.push(exitSignal);signalsOnly.add(exitSignal);fills.push(exitSignal);
    vetoed.push({at:hit.at,round:roundNo,kind:'indicator',label:atrBlock.label,reading:atrBlock.reading+'；未加仓，本轮卖出设置已启用'});
-  }else fills.push(addition);
+  }else {
+   if(o.paperBudget!==undefined){
+    const ledger=replayQualityHoldingLedger({notional:o.notional,entryPrice:o.entryPrice,entryAt:o.entry,
+      additions:executions(),mirror:o.mirror,reductions:[...reductions,...(o.preBuyStopSales??[])],through:hit.at});
+    const budget=o.paperReserves===undefined ? o.paperBudget :
+      sharedPaperBudget(o.paperBudget,hit.at,o.paperReserves ? await o.paperReserves(hit.at).catch(()=>null) : null);
+    const quantity=affordablePaperQuantity(budget,ledger,hit.price,addition.quantity);
+    if(!quantity){
+      skip({at:hit.at,round:roundNo,kind:'sizing',label:budget?'模拟可用资金不足或未达最低数量':'共享余额或成交规格未核实',reading:'扣费后无法成交，保留原持仓'});
+      continue;
+    }
+    if(quantity<addition.quantity){
+      addition.paperRequestedQuantity=addition.quantity;
+      addition.quantity=quantity;
+      addition.notional=quantity*hit.price;
+      const sizing=addition.sizing!;
+      sizing.baseCoins=Math.min(quantity,sizing.baseCoins);
+      sizing.mirrorCoins=quantity-sizing.baseCoins;
+      const releasedRisk=(sized.addCoins-quantity)*(hit.price-K);
+      const releasedMirror=Math.min(sized.mirrorCoins*(hit.price-K),releasedRisk,sized.mirrorUsed);
+      sizing.mirrorUsed=sized.mirrorUsed-releasedMirror;
+      sizing.coverageGap=sized.coverageGap+releasedRisk-releasedMirror;
+    }
+   }
+   fills.push(addition);
+  }
   if(carried+(o.onlyFilledStages?executions().length:fills.length)===o.pauseAfterAdditionCount)return {fills:executions(),...(atrRejected.length?{atrRejected}:{}),stageBoundary:{at:hit.at,price:hit.price},...(vetoed.length?{vetoed}:{}),...(reductions.length?{reductions}:{}),...(skipped.length?{skipped}:{})};
  }
  return done(findPositionExit(currentK().k,Math.max(o.since,currentK().at??o.since)));

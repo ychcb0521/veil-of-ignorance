@@ -125,6 +125,8 @@ export function qualityRuleText(g: QualityGroup): string {
 // An addition-only plan still needs a valued holding path, even without an exit threshold.
 export const hasQualityExit = (group: QualityGroup) => !!group.flowExit || !!group.router || !!group.addition?.enabled || (group.combo ? !!group.rule : !!group.rule || !!group.mirrorTakeProfit?.enabled || activeHoldingVetoes(group.holdingVetoes).length > 0);
 export interface QualitySample {
+  /** Ephemeral paper account reader, never serialized with the monitor result. */
+  paperReserves?:import('./paperAdditionBudget').PaperReserveReader;
   /** Explicit calculation anchor on a frozen static-filter input or archived result. */
   staticTime?: {basis: QualityMonitorTimeBasis; at: number | null};
   importedMonitoring?: import("./qualityTemplateTable").ImportedMonitoring[];
@@ -135,7 +137,7 @@ export interface QualitySample {
   /** Transient read-only replay from an exchange-confirmed checkpoint. */
   exitAudit?: true;
   paperAdmissionCheckAt?:number;
-  paperRecovery?:{version:'paper-recovery-v3';resumedAt?:number;trade?:import('./paperRecoveryPolicy').PaperTrade;order?:import('./paperRecoveryPolicy').PaperMirrorOrder};
+  paperRecovery?:{version:'paper-recovery-v3';additionBudget?:import('./paperAdditionBudget').PaperAdditionBudget;resumedAt?:number;trade?:import('./paperRecoveryPolicy').PaperTrade;order?:import('./paperRecoveryPolicy').PaperMirrorOrder};
   offlineReplayVersion?: 'paper-offline-replay-v2';
   /** mirror-catchup-v1：本次回放的实时时钟，用于判断镜像触价是否已错过。不参与结果身份。 */
   mirrorLiveAt?: number;
@@ -536,6 +538,7 @@ export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: numbe
   entryVersion: HoldingEntryVersion = HOLDING_DIRECT_ENTRY_V2) => {
   const identity: unknown[] = [s.signalId ?? s.id, qualityMonitorEntryAt(s, timeBasis), g.id, g.rule ?? null, hours, g.snapshot.definitionKey, g.snapshot.statistic, g.snapshot.interval, g.snapshot.scale, g.snapshot.H];
   if(!s.binanceEntry&&g.paperGap?.minuteExitPct!==undefined)identity.push(['paper-minute-exit-v1',g.paperGap.minuteExitPct]);
+  if(!s.binanceEntry&&g.paperGap?.additionBudget)identity.push(g.paperGap.additionBudget);
   if(g.paperGap?.doubleVeto)identity.push(stableEntryJson(g.paperGap.doubleVeto));
   if (g.firstEntryVetoes?.length) identity.push([HISTORICAL_FIRST_ENTRY_V1,stableEntryJson(g.firstEntryVetoes)]);
   // Separate new runs from completed v1 rejections, including rules saved on a router branch.
@@ -1220,7 +1223,12 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         const {candidates,required,unavailable}=buildAdditionCandidates(config),roundRules=config.rounds?.map((r,i)=>({...buildAdditionCandidates(r),...(config.alternativeRounds?.[i]?{alternative:buildAdditionCandidates(config.alternativeRounds[i])}:{})}));
         const additionEnd=closed&&trigger?.fillPrice!=null&&!trigger.atOpen?finalTime+QUALITY_MINUTE:finalTime;
         if(config.quantityMode==='calculator'){
-          const opts:Parameters<typeof findCalculatorAdditions>[0]={onlyFilledStages:group.vetoStageMode===ADDITION_FIRST,additionsBlockedAt:sample.exitAudit ? since : additionsBlockedAt,positionVersion:config.positionVersion,candidates,required,unavailable,structure:config.source==='structure'?config.structure:undefined,roundRules,impulsePosition:config.impulsePosition,attackFromRound:config.attackFromRound,maxRounds:qualityAdditionRoundLimit(config),minGainPct:config.minGainPct,entryVetoes:config.entryVetoes,indicatorIncrease:config.indicatorIncrease,entryBufferAtr:config.entryBufferAtr,entryDistanceAtr:config.entryDistanceAtr,gainBasis:config.gainBasis,supportOffsetAtr:config.supportOffsetAtr,row,entry,entryPrice,notional:initialNotional,end:additionEnd,since,prices,previous:additionFills,marginRejected:prior?.marginRejectedAdditions,atrRejected,atrRejectExit:config.atrRejectExit,previousReductions:prior?.additionReductions,preBuyStopSales:prior?.preBuyStopSales,previousVetoes:prior?.additionVetoes,roundExits:config.roundExits,geometricLock:config.geometricLock,kStopVersion:config.kStopVersion,breakevenFloor:config.breakevenFloor,supportReduction:config.supportReduction,mirror:mirrorFill,repeat:config.repeat!==false,vetoes:group.holdingVetoes,initialPayoffRiskPct,pauseAfterAdditionCount,load,signal,
+          const budgetedPaper = !sample.binanceEntry && !!(sample.paperRecovery || sample.paperReserves)
+            && group.paperGap?.additionBudget==='paper-add-shared-v2';
+          const opts:Parameters<typeof findCalculatorAdditions>[0]={
+            paperReserves:budgetedPaper ? sample.paperReserves??null : undefined,
+            paperBudget:budgetedPaper ? sample.paperRecovery?.additionBudget??null : undefined,
+            onlyFilledStages:group.vetoStageMode===ADDITION_FIRST,additionsBlockedAt:sample.exitAudit ? since : additionsBlockedAt,positionVersion:config.positionVersion,candidates,required,unavailable,structure:config.source==='structure'?config.structure:undefined,roundRules,impulsePosition:config.impulsePosition,attackFromRound:config.attackFromRound,maxRounds:qualityAdditionRoundLimit(config),minGainPct:config.minGainPct,entryVetoes:config.entryVetoes,indicatorIncrease:config.indicatorIncrease,entryBufferAtr:config.entryBufferAtr,entryDistanceAtr:config.entryDistanceAtr,gainBasis:config.gainBasis,supportOffsetAtr:config.supportOffsetAtr,row,entry,entryPrice,notional:initialNotional,end:additionEnd,since,prices,previous:additionFills,marginRejected:prior?.marginRejectedAdditions,atrRejected,atrRejectExit:config.atrRejectExit,previousReductions:prior?.additionReductions,preBuyStopSales:prior?.preBuyStopSales,previousVetoes:prior?.additionVetoes,roundExits:config.roundExits,geometricLock:config.geometricLock,kStopVersion:config.kStopVersion,breakevenFloor:config.breakevenFloor,supportReduction:config.supportReduction,mirror:mirrorFill,repeat:config.repeat!==false,vetoes:group.holdingVetoes,initialPayoffRiskPct,pauseAfterAdditionCount,load,signal,
             continuation:config.continuation,
             carriedAdditions,impulse1115Position:config.impulse1115Position,classifiedImpulsePositions:config.classifiedImpulsePositions,liveAt,advantage:group.advantage,readAdvantage,ordinaryExit:closed?{at:finalTime,price:finalPrice,atOpen:trigger?.fillPrice==null||!!trigger.atOpen,mirror:trigger?.cause?.kind==='mirror-take-profit'}:undefined};
           if(double?.version==='a5c-double-total3-v2'||double?.version==='a5c-double-raw4-v3')opts.totalThree=true;

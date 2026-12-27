@@ -1,3 +1,5 @@
+import {a5Gap} from '@/lib/fish/paperGap';
+import {FISH_INSTANT_MONITOR_V6_KEY} from '@/lib/fish/instantMonitorSettings';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { freezeQualityPlan } from '@/lib/fish/qualityPlanVersions';
@@ -103,4 +105,16 @@ it('keeps the old page selection intact and never revives it after a v2 reset', 
   expect(push.mock.calls[1][1]).toBe(FISH_INSTANT_MONITOR_V2_KEY);
   expect(readInstantMonitorSettings(owner)).toBeUndefined();
   expect(localStorage.getItem(key)).toBe(raw);
+});
+
+it('isolates the paper balance cap from older pages, including after clearing',async()=>{
+ const push=vi.mocked(pushSimStateImmediately).mockClear().mockResolvedValue(true);
+ const {result}=renderHook(()=>useInstantMonitorSettings(owner));
+ await waitFor(()=>expect(result.current.restoreStatus).toBe('ready'));
+ const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'budget'),
+   paperGap:{...a5Gap(),additionBudget:'paper-add-shared-v2'}});
+ await act(async()=>result.current.save({id:'budget',name:'缩量',plan},'paper-recovery-v3'));
+ expect(readInstantMonitorSettings(owner)?.plan.paperGap?.additionBudget).toBe('paper-add-shared-v2');
+ await act(async()=>result.current.save());
+ expect(push.mock.calls.map(c=>c[1])).toEqual([FISH_INSTANT_MONITOR_V6_KEY,FISH_INSTANT_MONITOR_V6_KEY]);
 });

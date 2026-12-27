@@ -1,3 +1,4 @@
+import {a5Gap} from '@/lib/fish/paperGap';
 import {HOLDING_LEDGER_ADDITION_VERSION,replayQualityHoldingLedger} from '@/lib/fish/qualityHoldingLedger';
 import {LiveAdditionVetoCache} from '@/lib/fish/liveAdditionVeto';
 import {findCalculatorAdditions} from '@/lib/fish/qualityAdditionCalculator';
@@ -522,4 +523,37 @@ it('refreshes the closed ATRP even without an addition candidate and recomputes 
  for(let m=3;m<=minutes;m++) prior=await run(g,load,m,prior);
  expect(cuts).toContain(boundary);
  expect(prior.additionFills??[]).toHaveLength(0);
+});
+
+it('paper cap debits fees and uses actual fills across resume, without changing old plans',async()=>{
+ const g=group(), old=freezeQualityPlan(g);
+ g.paperGap={...a5Gap(),additionBudget:'paper-add-shared-v2'};
+ const plan=freezeQualityPlan(g);
+ const budget={availableUsdt:10,leverage:10,takerRate:.0005,makerRate:.0002,stepSize:.01,minQty:.01,maxQty:100};
+ const simulate=(p:QualityGroup,b=budget,n=3,prior?:Awaited<ReturnType<typeof run>>)=>
+   evaluateQualitySample({...sample,paperReserves:async()=>[],paperRecovery:{version:'paper-recovery-v3',additionBudget:b}},p,0,T+n*M,loader(rising),new AbortController().signal,prior);
+ const full=await simulate(old), capped=await simulate(plan);
+ // A monitoring signal outside the paper book must retain its full plan amount.
+ expect((await run(plan,loader(rising),3)).additionFill).toEqual(full.additionFill);
+ const shared=(paperReserves:QualitySample['paperReserves'])=>evaluateQualitySample(
+   {...sample,paperReserves,paperRecovery:{version:'paper-recovery-v3',additionBudget:budget}},
+   plan,0,T+2*M,loader(rising),new AbortController().signal);
+ for(const read of [undefined,async()=>null,async()=>{throw Error('offline')}]){
+   const skipped=await shared(read);
+   expect(skipped.status).toBe('open');
+   expect(skipped.additionFill).toBeUndefined();
+ }
+ expect((await shared(async at=>[{at,availableUsdt:10,reserved:4}])).additionFill?.quantity).toBe(.31);
+ const ledgerPlan=freezeQualityPlan({...g,addition:{...g.addition!,positionVersion:HOLDING_LEDGER_ADDITION_VERSION}});
+ const ledger=await simulate(ledgerPlan);
+ expect(ledger.additionFill?.quantity).toBe(.67);
+ expect(ledger.additionFill?.sizing?.coverageGap).toBeCloseTo(3.99);
+ expect(capped.additionFill?.quantity).toBe(.67);
+ expect(capped.additionFill?.notional).toBeCloseTo(73.7);
+ expect(capped.totalInvested).toBeCloseTo(173.7);
+ expect(capped.additionFill?.sizing?.mirrorUsed).toBe(0);
+ expect((await simulate(plan,budget,3,await simulate(plan,budget,2))).additionFill).toEqual(capped.additionFill);
+ expect((await simulate(plan,{...budget,availableUsdt:10000})).additionFill).toEqual(full.additionFill);
+ expect((await simulate(plan,{...budget,minQty:1})).additionFill).toBeUndefined();
+ expect(planVersionChanges({...plan,paperGap:a5Gap()}).length).toBeGreaterThan(0);
 });
