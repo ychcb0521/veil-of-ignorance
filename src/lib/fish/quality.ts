@@ -137,7 +137,7 @@ export interface QualitySample {
   /** Transient read-only replay from an exchange-confirmed checkpoint. */
   exitAudit?: true;
   paperAdmissionCheckAt?:number;
-  paperRecovery?:{version:'paper-recovery-v3';additionPolicy?:import('./paperRecoveryPolicy').PaperAdmissionEvidence['additionPolicy'];additionBudget?:import('./paperAdditionBudget').PaperAdditionBudget;resumedAt?:number;trade?:import('./paperRecoveryPolicy').PaperTrade;order?:import('./paperRecoveryPolicy').PaperMirrorOrder};
+  paperRecovery?:{version:'paper-recovery-v3';memoryExit?:{version:'paper-memory-dual-v1';costs:import('./instantCosts').InstantCostModel};additionPolicy?:import('./paperRecoveryPolicy').PaperAdmissionEvidence['additionPolicy'];additionBudget?:import('./paperAdditionBudget').PaperAdditionBudget;resumedAt?:number;trade?:import('./paperRecoveryPolicy').PaperTrade;order?:import('./paperRecoveryPolicy').PaperMirrorOrder};
   offlineReplayVersion?: 'paper-offline-replay-v2';
   /** mirror-catchup-v1：本次回放的实时时钟，用于判断镜像触价是否已错过。不参与结果身份。 */
   mirrorLiveAt?: number;
@@ -819,7 +819,7 @@ export async function evaluateQualityFilter(row: QualitySample, f: QualityBuyFil
   }
 }
 
-const pricePlan = () => compileFishProgram({ id: 'quality-price', short: '价格', name: '价格', definition: '', formula: 'C', scale: 1, unit: '', positive: '1', control: '0', interval: '1m' }, { statistic: '结果', direction: '>', threshold: 0, constraints: [] });
+const pricePlan = (interval:'1m'|'5m'='1m') => compileFishProgram({ id: 'quality-price', short: '价格', name: '价格', definition: '', formula: 'C', scale: 1, unit: '', positive: '1', control: '0', interval }, { statistic: '结果', direction: '>', threshold: 0, constraints: [] });
 const abort = (signal: AbortSignal) => { if (signal.aborted) throw new DOMException('已取消', 'AbortError'); };
 /** Observe the saved timing policy causally; only the execution minute open contributes to a fill. */
 /** Replay each selected seller only until the next actual addition boundary. */
@@ -1280,6 +1280,43 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         if(additionGuardPlus&&additionGuardPlus.at>at)additionGuardPlus=undefined;
       }
     }
+    // Only v3 child holdings carry this stamp. Never infer it from a saved plan.
+    const memory=sample.paperRecovery?.memoryExit;
+    // A late fill can round the first checkpoint up to a 5m close.
+    const filledAt=sample.paperRecovery?.trade?.at??entry;
+    const afterMemory=since===Math.ceil(filledAt/QUALITY_MINUTE)*QUALITY_MINUTE ? filledAt : since;
+    const memoryEnd=Math.min(finalTime,(trigger?.at??Infinity)-1);
+    if(memory?.version==='paper-memory-dual-v1' && !sample.binanceEntry && !prior?.instantMonitorSwitches?.length &&
+       sample.source.seatBooks?.length===1 && sample.source.seatBooks[0]==='paper' && !prior?.followBasis &&
+       Math.floor(memoryEnd/300000)>Math.floor(afterMemory/300000)){
+      const {closedMemory,firstMemoryExit,memoryNet,STEP}=await import('./paperMemoryExit');
+      const {cachedInstantFunding}=await import('./instantFunding');
+      const cut=Math.floor(memoryEnd/STEP)*STEP;
+      const bars=await load(row,Math.floor(afterMemory/STEP)*STEP-1000*STEP,cut,pricePlan('5m'),signal);
+      const funding=cachedInstantFunding(sample.source,filledAt,cut-1);
+      const hit=firstMemoryExit(closedMemory(bars,cut),afterMemory,cut,trigger?.at??Infinity,
+        (at,price)=>memoryNet({entryAt:filledAt,entryPrice,notional:initialNotional,costs:memory.costs,
+          additions:additionFills,reductions:additionReductions,mirror:mirrorFill,funding},at,price));
+      if(hit){
+        const {at,value,side,net}=hit;
+        trigger={at,reading:value,atOpen:true,barOpenTime:at-STEP,paperMemory:{side,net}};
+        exitBar=prices.find(b=>b.openTime===at);
+        if(!exitBar && at===end && !sample.exitAudit){
+          const open=await load.currentMinuteOpen?.(at);
+          if(open && open>0 && Number.isFinite(open))exitBar={openTime:at,open,high:open,low:open,close:open,volume:0,takerBuyVolume:null};
+        }
+        closed=!!exitBar;finalTime=at;finalPrice=exitBar?.open??hit.close;
+        stopFill=undefined;sellStageBoundary=false;
+        additionFills=additionFills.filter(f=>f.at<at);additionFill=additionFills[0];
+        additionReductions=additionReductions?.filter(f=>f.at<at);
+        if(mirrorFill && mirrorFill.at>=at)mirrorFill=undefined;
+        atrRejected=atrRejected?.filter(f=>f.at<at);
+        additionVetoes=additionVetoes?.filter(v=>v.at<at);
+        additionSkips=additionSkips?.filter(v=>v.at<at);
+        if(additionGuardPlus && additionGuardPlus.at>=at)additionGuardPlus=undefined;
+        openingAdditionPreview=undefined;
+      }
+    }
     if(boxStopStateAt)boxStopStates=boxStopStateAt(finalTime);
     let openingImpulseDecision:QualityResult['openingImpulseDecision'];
     if(openingAdditionPreview?.openingFill){
@@ -1355,7 +1392,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       exitReading: closed ? trigger!.reading : undefined,
       pendingExit: !closed ? trigger : undefined,
       exitSnapshot: trigger?.barOpenTime != null ? {...(trigger.downCross?{downCross:trigger.downCross}:{}),...(trigger.flowExit?{flowExit:trigger.flowExit}:{}),barOpenTime:trigger.barOpenTime,observedAt:trigger.at,previous:trigger.previous,cause:trigger.cause,atOpen:trigger.atOpen,...(trigger.stage ? { stage: trigger.stage } : {}),...(trigger.advantage?{advantage:trigger.advantage}:{})} : undefined,
-      reason: trigger?.downCross ? (trigger.stage==='after'?'组合后段 · ':trigger.stage==='before'?'组合前段 · ':'')+
+      reason: trigger?.paperMemory ? `5 分钟量能充沛度·记忆原值 ${trigger.reading} 低于 ${trigger.paperMemory.side==='净亏'?'-1':'-10'}，整笔${trigger.paperMemory.side}（预估净额 ${trigger.paperMemory.net} U），${closed?'次开全平':'等待次开价全平'}` : trigger?.downCross ? (trigger.stage==='after'?'组合后段 · ':trigger.stage==='before'?'组合前段 · ':'')+
         sellThresholdText({direction:'<',threshold:trigger.downCross.threshold,downCross:trigger.downCross.rule})+
         '，第 '+trigger.downCross.hits+(trigger.downCross.rule.version===SELL_DURATION_VERSION?' 次持续达标（':' 次穿越（')+trigger.downCross.start.reading+' → '+trigger.downCross.end.reading+'）'+
         (trigger.advantage?'，优势分级 '+trigger.advantage.observation.grade+' 已确认 '+trigger.advantage.count+' 根':'')+

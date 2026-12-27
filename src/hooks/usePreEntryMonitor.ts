@@ -1,6 +1,6 @@
 import {paperRound,paperSize} from '@/lib/fish/paperGap';
 import {readInstantCampaignJob} from '@/lib/fish/instantCampaignStore';
-import {newPaperAdditionPolicy,assessPaperAdmission,paperAdmissionDeadline,paperConfirmation,paperRecord,PAPER_ENTRY_VERIFICATION_MS,PAPER_RECOVERY_V3,type PaperAdmissionEvidence,type PaperAdmissionVerification} from '@/lib/fish/paperRecoveryPolicy';
+import {newPaperMemoryExit,newPaperAdditionPolicy,assessPaperAdmission,paperAdmissionDeadline,paperConfirmation,paperRecord,PAPER_ENTRY_VERIFICATION_MS,PAPER_RECOVERY_V3,type PaperAdmissionEvidence,type PaperAdmissionVerification} from '@/lib/fish/paperRecoveryPolicy';
 import {liveSymbolOccupied} from '@/lib/fish/instantAdmission';
 import {FishIdlePreempted,fishDelay} from '@/lib/fish/shared';
 import {paperAdmissionIdle,readPageInstantMonitor,readPaperAdmissionTrade} from './useFish';
@@ -267,7 +267,8 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         check();
         if (verified.state !== 'eligible') return verified;
         const additionPolicy=newPaperAdditionPolicy(monitor);
-        const evidence=additionPolicy ? {...verified,additionPolicy} : verified;
+        const memoryExit=newPaperMemoryExit(monitor);
+        const evidence=memoryExit ? {...verified,memoryExit,...(additionPolicy?{additionPolicy}:{})} : verified;
         const child = paperRecord(record,evidence);
         const checkPaperReserve = () => {
           check();

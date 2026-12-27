@@ -454,7 +454,7 @@ it.each(['open','closed'] as const)('isolates a delayed v3 paper admission from 
   read.mockResolvedValue('900');await zero.refresh();
   expect(parent.paperAdmission?.state).toBe(status==='open'?'eligible':'strategy-exited');
   if(status==='open'){
-   expect(parent.paperAdmission).toMatchObject({additionPolicy:'paper-add-auto-v1'});
+   expect(parent.paperAdmission).toMatchObject({additionPolicy:'paper-add-auto-v1',memoryExit:'paper-memory-dual-v1'});
    expect(reserve.mock.calls[0][2].instantMonitor?.plan.paperGap?.additionBudget).toBeUndefined();
    expect(reserve.mock.calls[0][1]).toMatchObject({id:parent.id+'~paper-v3',sample:{source:{seatBooks:['paper']}},paperAdmission:{trade:{price:12.34,tradeId:'123'}}});
    expect(match).toHaveBeenCalledOnce();

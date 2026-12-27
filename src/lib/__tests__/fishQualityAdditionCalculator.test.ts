@@ -8,7 +8,9 @@ import {syncQualityThresholdDefinitions} from '@/lib/fish/qualityComparison';
 import {displayAverage} from '@/lib/avgHighlight';
 import { makeQualityBuyFilter, makeQualityHoldingVeto } from '@/lib/fish/qualityFilters';
 import {evaluateCampaignAddSizing} from '@/lib/campaignAddSizingCheck';
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
+import * as momentum from '../directionalTwoAdx';
+import {instantCostModel} from '../fish/instantCosts';
 import {evaluateQualitySample,newQualityStudy,qualityDefinition,type QualityGroup,type QualitySample} from '@/lib/fish/quality';
 import { INDICATOR_ENTRY_VETO_VERSION } from "@/lib/fish/qualityAdditionVeto";
 import { ATR_PRICE_PCT_DEF, CDA_HOURLY_DEF, definitionKey } from '@/lib/deepDig/features';
@@ -523,6 +525,27 @@ it('refreshes the closed ATRP even without an addition candidate and recomputes 
  for(let m=3;m<=minutes;m++) prior=await run(g,load,m,prior);
  expect(cuts).toContain(boundary);
  expect(prior.additionFills??[]).toHaveLength(0);
+});
+
+it('only stamped paper children close on a completed memory candle at the next open',async()=>{
+ const g=group();g.addition=undefined;g.mirrorTakeProfit=undefined;
+ const s:QualitySample={...sample,source:{...sample.source,seatBooks:['paper']},paperRecovery:{version:'paper-recovery-v3',
+   memoryExit:{version:'paper-memory-dual-v1',costs:instantCostModel()}}};
+ const load=loader(i=>bar(T+i*M,i===5?108:100));
+ const check=(row:QualitySample,n:number)=>evaluateQualitySample(row,g,0,T+n*M,load,new AbortController().signal);
+ const spy=vi.spyOn(momentum,'momentumSeries').mockImplementation((_mode,h)=>new Float64Array(h.length).fill(-2));
+ try{
+   expect((await check(s,4)).pendingExit).toBeUndefined();
+   expect((await check({...s,paperRecovery:{version:'paper-recovery-v3'}},6)).status).toBe('open');
+   expect((await check({...s,source:sample.source},6)).status).toBe('open');
+   expect(spy).not.toHaveBeenCalled();
+   const pending=await check(s,5);
+   expect(pending.pendingExit?.at).toBe(T+5*M);
+   const resumed=await evaluateQualitySample(s,g,0,T+6*M,load,new AbortController().signal,pending);
+   expect(resumed).toMatchObject({status:'closed',endTime:T+5*M,endPrice:108,reason:expect.stringContaining('净亏')});
+   expect(await check(s,6)).toMatchObject({status:'closed',endTime:T+5*M,endPrice:108,reason:expect.stringContaining('净亏')});
+   expect(spy.mock.calls[0].slice(8)).toEqual([300000,1.5,.7,1,7]);
+ }finally{spy.mockRestore();}
 });
 
 it('paper cap debits fees and uses actual fills across resume, without changing old plans',async()=>{
