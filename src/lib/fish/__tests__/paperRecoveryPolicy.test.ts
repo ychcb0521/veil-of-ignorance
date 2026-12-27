@@ -1,9 +1,23 @@
 import {firstVenuePaperTrade} from '../paperVenueTrade';
 import {expect,it,vi} from 'vitest';
-import {paperActivationTrade,activationEstimate,assessPaperAdmission,estimatePaperMirror,firstBinancePaperTrade,paperRecord,preparePaperMirror,PAPER_RECOVERY_V3} from '../paperRecoveryPolicy';
+import {newPaperAdditionPolicy,paperActivationTrade,activationEstimate,assessPaperAdmission,estimatePaperMirror,firstBinancePaperTrade,paperRecord,preparePaperMirror,PAPER_RECOVERY_V3} from '../paperRecoveryPolicy';
 import {mergePreEntryLibraries,type PreEntryRecord,type PreEntryRound} from '../preEntryMonitor';
 import type {QualityResult} from '../quality';
 
+it('derives shared sizing only for new v3 four-add A5-C admissions and never mutates the original',()=>{
+ const settings=(version:string,maxRounds=4,paperExecution:string='paper-recovery-v3')=>({
+   paperExecution,plan:{paperGap:{version:'paper-gap-v1',doubleVeto:{version,addition:{maxRounds,quantityMode:'calculator',enabled:true}}}}
+ }) as unknown as NonNullable<PreEntryRound['instantMonitor']>;
+ for(const version of ['a5c-double-raw4-v3','a5c-double-total3-v2']){
+   const monitor=settings(version),original=structuredClone(monitor);
+   expect(newPaperAdditionPolicy(monitor)).toBe('paper-add-auto-v1');
+   expect(monitor).toEqual(original);
+   expect(newPaperAdditionPolicy(settings(version,3))).toBeUndefined();
+   expect(newPaperAdditionPolicy(settings(version,4,'other'))).toBeUndefined();
+   expect(newPaperAdditionPolicy({...monitor,plan:{...monitor.plan,paperGap:undefined}})).toBeUndefined();
+ }
+ expect(newPaperAdditionPolicy(settings('a5c-double-v1'))).toBeUndefined();
+});
 const start=1700000100000, minute=60000, confirm=start+4*minute+3000,symbol='CAPUSDT';
 const rec={id:'capture',roundId:'round',matchedAt:start,sample:{source:{symbol,timeMs:start,seatBooks:['paper','live']}},updatedAt:start} as PreEntryRecord;
 const round={id:'round',updatedAt:confirm,liveConfirmedAt:confirm} as PreEntryRound;

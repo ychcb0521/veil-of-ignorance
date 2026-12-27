@@ -24,7 +24,17 @@ export interface PaperAdmissionVerification {
   finishedAt?: number;
   outcome?: 'verified' | 'timeout' | 'cancelled' | 'expired' | 'unavailable' | 'seat-full';
 }
+// Only fresh paper admissions are stamped. Never infer this from a restored holding's template.
+export const PAPER_ADD_AUTO = 'paper-add-auto-v1' as const;
+export function newPaperAdditionPolicy(monitor?:import('./instantMonitorSettings').InstantMonitorSettings){
+  const gap=monitor?.plan?.paperGap, dual=gap?.doubleVeto;
+  return monitor?.paperExecution===PAPER_RECOVERY_V3 && gap?.version==='paper-gap-v1' && !gap.additionBudget &&
+    (dual?.version==='a5c-double-total3-v2'||dual?.version==='a5c-double-raw4-v3') &&
+    dual.addition?.enabled && dual.addition.quantityMode==='calculator' && dual.addition.maxRounds===4
+    ? PAPER_ADD_AUTO : undefined;
+}
 export interface PaperAdmissionEvidence {
+  additionPolicy?:typeof PAPER_ADD_AUTO;
   version:typeof PAPER_RECOVERY_V3; capturedAt:number; confirmedAt:number; signalAt:number;
   verification?: PaperAdmissionVerification;
   through:number; state:'eligible'|'strategy-exited'|'entry-rejected'|'unverified'|'unavailable'; theoreticalExitAt?:number; reason?:string; trade?:PaperTrade;

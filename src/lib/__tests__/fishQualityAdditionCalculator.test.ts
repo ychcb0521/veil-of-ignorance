@@ -544,6 +544,11 @@ it('paper cap debits fees and uses actual fills across resume, without changing 
    expect(skipped.additionFill).toBeUndefined();
  }
  expect((await shared(async at=>[{at,availableUsdt:10,reserved:4}])).additionFill?.quantity).toBe(.31);
+ const automatic=await evaluateQualitySample({...sample,paperReserves:async()=>[],
+   paperRecovery:{version:'paper-recovery-v3',additionPolicy:'paper-add-auto-v1',additionBudget:budget}},
+   old,0,T+2*M,loader(rising),new AbortController().signal);
+ expect(automatic.additionFill?.quantity).toBe(.67);
+ expect(automatic.paperRecovery?.additionPolicy).toBe('paper-add-auto-v1');
  const ledgerPlan=freezeQualityPlan({...g,addition:{...g.addition!,positionVersion:HOLDING_LEDGER_ADDITION_VERSION}});
  const ledger=await simulate(ledgerPlan);
  expect(ledger.additionFill?.quantity).toBe(.67);

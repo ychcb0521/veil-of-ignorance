@@ -3,7 +3,7 @@ import {readPaperAdditionReserves} from '@/lib/fish/paperAdditionReserves';
 import {binanceSymbolFilters} from '@/lib/marketLotSize';
 import {paperRound} from '@/lib/fish/paperGap';
 import {manualInstantMonitorClose as settlePaperExit} from '@/lib/fish/instantMonitorExecution';
-import {paperRecord,PAPER_RECOVERY_V3,activationEstimate,paperActivationTrade} from '@/lib/fish/paperRecoveryPolicy';
+import {PAPER_ADD_AUTO,paperRecord,PAPER_RECOVERY_V3,activationEstimate,paperActivationTrade} from '@/lib/fish/paperRecoveryPolicy';
 import { auditSimulatedPosition, migrateSimulatedAuditDue, SIMULATED_AUDIT_PERIOD, validSimulatedWatch, type SimulatedWatch, type SimulatedAuditCommand } from '@/lib/fish/simulatedExitAudit';
 import { whenPageTradingIdle } from './useFish';
 import { liveEntryConfirmationValidFor, liveEntryRule } from '@/lib/fish/usdtLiveEntry';
@@ -466,7 +466,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
           const order=opened.paperMirrorOrder;
           if(order && (order.version!==PAPER_RECOVERY_V3 || order.id!==opened.id+':tp' || order.symbol!==(opened.source.binanceSymbol??opened.source.symbol) || order.effectiveAt<opened.buyAt))throw Error('模拟镜像委托凭据与本仓不符');
           seed.endTime=end;seed.paperRecovery={version:PAPER_RECOVERY_V3,trade,order};
-          if(monitor.plan.paperGap?.additionBudget && opened.costs && opened.instantPosition){
+          if(opened.paperAdmission?.additionPolicy===PAPER_ADD_AUTO)seed.paperRecovery.additionPolicy=PAPER_ADD_AUTO;
+          if((seed.paperRecovery.additionPolicy || monitor.plan.paperGap?.additionBudget) && opened.costs && opened.instantPosition){
             const market=binanceSymbolFilters('usdm',opened.source.binanceSymbol??opened.source.symbol)?.market;
             if(market)seed.paperRecovery.additionBudget={...market,availableUsdt:opened.instantPosition.availableUsdt,
               leverage:opened.leverage,takerRate:opened.costs.takerRate,makerRate:opened.costs.makerRate};
@@ -491,7 +492,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       }
       const result = await readPageInstantMonitor({...record.sample,
         ...(paper?{paperRecovery:checkpoint?.monitorResult?.paperRecovery}:{}),
-        ...(paper && monitor.plan.paperGap?.additionBudget==='paper-add-shared-v2' ?
+        ...(paper && (monitor.plan.paperGap?.additionBudget==='paper-add-shared-v2' ||
+          checkpoint?.monitorResult?.paperRecovery?.additionPolicy===PAPER_ADD_AUTO) ?
           {paperReserves:(at:number)=>readPaperAdditionReserves(owner,record.id,record.matchedAt!,at)} : {}),
         mirrorLiveAt: Date.now()}, monitor, record.matchedAt!, target, lifetime.signal, checkpoint?.monitorResult, undefined, round.instantPosition);
       if (lifetime.signal.aborted) throw Error('持仓监测已取消');

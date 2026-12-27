@@ -137,7 +137,7 @@ export interface QualitySample {
   /** Transient read-only replay from an exchange-confirmed checkpoint. */
   exitAudit?: true;
   paperAdmissionCheckAt?:number;
-  paperRecovery?:{version:'paper-recovery-v3';additionBudget?:import('./paperAdditionBudget').PaperAdditionBudget;resumedAt?:number;trade?:import('./paperRecoveryPolicy').PaperTrade;order?:import('./paperRecoveryPolicy').PaperMirrorOrder};
+  paperRecovery?:{version:'paper-recovery-v3';additionPolicy?:import('./paperRecoveryPolicy').PaperAdmissionEvidence['additionPolicy'];additionBudget?:import('./paperAdditionBudget').PaperAdditionBudget;resumedAt?:number;trade?:import('./paperRecoveryPolicy').PaperTrade;order?:import('./paperRecoveryPolicy').PaperMirrorOrder};
   offlineReplayVersion?: 'paper-offline-replay-v2';
   /** mirror-catchup-v1：本次回放的实时时钟，用于判断镜像触价是否已错过。不参与结果身份。 */
   mirrorLiveAt?: number;
@@ -1224,7 +1224,8 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         const additionEnd=closed&&trigger?.fillPrice!=null&&!trigger.atOpen?finalTime+QUALITY_MINUTE:finalTime;
         if(config.quantityMode==='calculator'){
           const budgetedPaper = !sample.binanceEntry && !!(sample.paperRecovery || sample.paperReserves)
-            && group.paperGap?.additionBudget==='paper-add-shared-v2';
+            && (group.paperGap?.additionBudget==='paper-add-shared-v2' ||
+              (sample.paperRecovery?.additionPolicy==='paper-add-auto-v1' && !prior?.instantMonitorSwitches?.length));
           const opts:Parameters<typeof findCalculatorAdditions>[0]={
             paperReserves:budgetedPaper ? sample.paperReserves??null : undefined,
             paperBudget:budgetedPaper ? sample.paperRecovery?.additionBudget??null : undefined,
