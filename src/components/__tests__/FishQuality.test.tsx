@@ -1,3 +1,4 @@
+import { BtcPhaseContext } from '../BtcSignalPhase';
 import { fireEvent, render, screen, cleanup, within, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FishQuality } from '@/components/FishQuality';
@@ -1007,7 +1008,7 @@ it('places independent filter results immediately after capture, runs without se
   openBuyFilters();
   const headerRows = screen.getByTestId('quality-fish-table').querySelectorAll('thead tr');
   const headers = within(headerRows[headerRows.length - 1] as HTMLElement).getAllByRole('columnheader'), filterColumn = screen.getByTestId('quality-filter-column');
-  expect(headers[6]).toHaveTextContent('捕捞过程'); expect(headers[7]).toBe(filterColumn); expect(filterColumn).toHaveTextContent('过滤 · 状态 S 原始值'); expect(filterColumn).toHaveTextContent('> 0.7');
+  expect(headers[7]).toHaveTextContent('捕捞过程'); expect(headers[8]).toBe(filterColumn); expect(filterColumn).toHaveTextContent('过滤 · 状态 S 原始值'); expect(filterColumn).toHaveTextContent('> 0.7');
   expect(screen.getAllByTestId('quality-filter-column')).toHaveLength(1);
   const run = screen.getByRole('button', { name: '开始过滤' }); expect(run).toBeEnabled(); fireEvent.click(run); expect(s.startFilter).toHaveBeenCalledTimes(1);
   const reading = (symbol: string) => within(screen.getAllByTestId('quality-fish-row').find(row => row.textContent!.includes(symbol))!).getByTestId('quality-filter-cell');
@@ -1919,4 +1920,19 @@ it('hides empty holding columns and appends newly populated plans across remount
  const order=['卖出方案 先运行','卖出方案 '+a.label];
  expect(names()).toEqual(order);
  v.unmount();render(show());expect(names()).toEqual(order);
+});
+
+it('组合表按信号时刻在市场前展示唯一的场外周期，保留未知',()=>{
+ const s=defaultDetectorState();
+ s.study.samples.forEach((r,i)=>{r.source.actualOpenGapMinutes=i;});
+ render(<BtcPhaseContext.Provider value={at=>at===T?'进场期':at===T+60000?'退场期':'—'}>
+   <FishQuality state={s}/>
+ </BtcPhaseContext.Provider>);
+ const market=screen.getByRole('button',{name:'按市场排序'}).closest('th')!;
+ const phase=screen.getByRole('columnheader',{name:'场外周期'});
+ expect(market.previousElementSibling).toBe(phase);
+ for(const [i,label] of ['进场期','退场期','—'].entries()){
+   const row=screen.getAllByTestId('quality-fish-row').find(r=>r.textContent?.includes('D'+i+'USDT'))!;
+   expect(row.children[(phase as HTMLTableCellElement).cellIndex]).toHaveTextContent(label);
+ }
 });
