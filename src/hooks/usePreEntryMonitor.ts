@@ -268,7 +268,7 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         if (verified.state !== 'eligible') return verified;
         const additionPolicy=newPaperAdditionPolicy(monitor);
         const memoryExit=newPaperMemoryExit(monitor);
-        const evidence=memoryExit ? {...verified,memoryExit,...(additionPolicy?{additionPolicy}:{})} : verified;
+        const evidence=memoryExit ? {...verified,memoryExit,...(monitor?.plan?.paperGap?.minuteExitPct===15?{roll60:true as const}:{}),...(additionPolicy?{additionPolicy}:{})} : verified;
         const child = paperRecord(record,evidence);
         const checkPaperReserve = () => {
           check();

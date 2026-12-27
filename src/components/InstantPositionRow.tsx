@@ -157,6 +157,7 @@ export function InstantPositionRow({ position, mirror, monitor, manual, live, ma
             {monitor?.mirrorFill?.estimate&&<p>模拟估算 · {monitor.mirrorFill.estimate.model==='contract-trade-no-slippage'?'生效分钟逐笔报价':monitor.mirrorFill.atOpen?'跳空按开盘价':'盘中按触发价'} · {monitor.mirrorFill.estimate.note} · 模拟委托 {monitor.mirrorFill.estimate.orderId}</p>}
             {!manual && !monitor?.instantMonitorSwitches?.length && position.paperAdmission?.memoryExit==='paper-memory-dual-v1' &&
               <p>模拟全平 · 5 分钟量能充沛度·记忆原值，整笔净亏时低于 −1，净盈时低于 −10。含预计平仓费和已知资金费。</p>}
+             {!manual && !monitor?.instantMonitorSwitches?.length && position.paperAdmission?.roll60 && <p>模拟全平 · 滚动 60 秒内从高点回撤严格超过 14%，按首次跌破成交价估算。</p>}
             {position.paperAdmission?.trade&&<p>迟准入成交报价 {formatBeijingTime(position.paperAdmission.trade.at)} · {position.paperAdmission.trade.price} · 合约成交编号 {position.paperAdmission.trade.tradeId}</p>}
             {monitor?.missedPaperAdditions?.map(a=><p key={a.round+'-'+a.at}>错过第 {a.round} 轮加仓 · {formatBeijingTime(a.at)} · 数量 {a.quantity??'缺少可核验数量'} · 未入账</p>)}
             {monitor?.missedPaperDetails&&<p>{monitor.missedPaperDetails}</p>}

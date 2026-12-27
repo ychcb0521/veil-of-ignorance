@@ -430,7 +430,7 @@ it.each([true,false,'paper-full'] as const)('admits without a screening run whil
 
 it.each(['open','closed'] as const)('isolates a delayed v3 paper admission from live delivery (%s)',async status=>{
  const monitors=await import('@/lib/fish/instantMonitorSettings'), data=await import('../useFish');
- const plan=vi.spyOn(monitors,'readInstantMonitorSettings').mockReturnValue({version:monitors.INSTANT_TEMPLATE_MONITOR,templateId:'saved',name:'saved',paperExecution:'paper-recovery-v3',plan:{id:'p',paperGap:{version:'paper-gap-v1',doubleVeto:{version:'a5c-double-total3-v2',addition:{enabled:true,quantityMode:'calculator',maxRounds:4}}}}} as never);
+ const plan=vi.spyOn(monitors,'readInstantMonitorSettings').mockReturnValue({version:monitors.INSTANT_TEMPLATE_MONITOR,templateId:'saved',name:'saved',paperExecution:'paper-recovery-v3',plan:{id:'p',paperGap:{version:'paper-gap-v1',minuteExitPct:15,doubleVeto:{version:'a5c-double-total3-v2',addition:{enabled:true,quantityMode:'calculator',maxRounds:4}}}}} as never);
  const durable=vi.spyOn(checkpoints,'readAutomaticPreEntryCheckpoint').mockResolvedValue(undefined);
  const lookup=vi.spyOn(campaigns,'readInstantCampaignJob').mockResolvedValue(undefined);
  const reserve=vi.spyOn(admissions,'reserveInstantAdmission').mockResolvedValue(true);
@@ -454,7 +454,7 @@ it.each(['open','closed'] as const)('isolates a delayed v3 paper admission from 
   read.mockResolvedValue('900');await zero.refresh();
   expect(parent.paperAdmission?.state).toBe(status==='open'?'eligible':'strategy-exited');
   if(status==='open'){
-   expect(parent.paperAdmission).toMatchObject({additionPolicy:'paper-add-auto-v1',memoryExit:'paper-memory-dual-v1'});
+   expect(parent.paperAdmission).toMatchObject({additionPolicy:'paper-add-auto-v1',memoryExit:'paper-memory-dual-v1',roll60:true});
    expect(reserve.mock.calls[0][2].instantMonitor?.plan.paperGap?.additionBudget).toBeUndefined();
    expect(reserve.mock.calls[0][1]).toMatchObject({id:parent.id+'~paper-v3',sample:{source:{seatBooks:['paper']}},paperAdmission:{trade:{price:12.34,tradeId:'123'}}});
    expect(match).toHaveBeenCalledOnce();

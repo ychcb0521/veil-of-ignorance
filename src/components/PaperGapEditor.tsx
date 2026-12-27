@@ -17,7 +17,8 @@ export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>v
     <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={!!value.lossGuard} onChange={e=>set({...value,lossGuard:e.target.checked?'paper-dbl5-loss-v1':undefined})}/>A5-B · 镜像前 DBL-5 红叉，下一分钟开盘亏损或平价全平，盈利忽略（模拟）</label>
     <div className="flex flex-wrap items-center gap-2 py-2">
       <label><input type="checkbox" checked={value.minuteExitPct!==undefined} onChange={e=>set({...value,minuteExitPct:e.target.checked?15:undefined})}/> 1分钟急跌保护（仅模拟）</label>
-      {value.minuteExitPct!==undefined&&<label>单分钟开盘至最低或最高至收盘回撤超过
+      {value.minuteExitPct===15 && value.doubleVeto?.addition?.maxRounds===4 && <p>新版 A5-C 四次均衡加仓 v3 新模拟仓使用滚动 60 秒回撤超过 14% 全平，替代下方旧版 15% 规则。其他自定义阈值仍按单分钟计算。</p>}
+      {value.minuteExitPct!==undefined&&<label>原规则 · 单分钟开盘至最低或最高至收盘回撤超过
         <input aria-label="1分钟急跌保护阈值" type="number" min="0.01" max="99.99" step="any" className="mx-1 w-16 rounded border bg-background px-2" value={value.minuteExitPct||''} onChange={e=>set({...value,minuteExitPct:Number(e.target.value)})}/>% 全平</label>}
     </div>
     <label className="flex items-center gap-2 py-2"><input type="checkbox" disabled={value.doubleVeto?.addition.maxRounds===4} checked={value.additionBudget==='paper-add-shared-v2'} onChange={e=>set({...value,additionBudget:e.target.checked?'paper-add-shared-v2':undefined})}/>模拟计算器加仓 · 保证金不足时按可用资金缩量（预留手续费，按市价步长向下取整）</label>

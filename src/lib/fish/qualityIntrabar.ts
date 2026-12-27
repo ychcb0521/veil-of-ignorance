@@ -106,6 +106,7 @@ export async function findQualityIntrabarExit(o: {
   holdingStartedAt?:number;
   /** Real positions may count only exchange-reconciled checkpoint fills. */
   paperLossGuard?:boolean;
+  paperRollEntry?:number;
   paperMinuteExitPct?:number;
   priorMirrorEvent?:MirrorObservation;
   actualMirrorFillOnly?:boolean;
@@ -446,12 +447,13 @@ export async function findQualityIntrabarExit(o: {
   const partialStreams=streams.filter(s=>!s.strength);
   transport.usesTaker=partialStreams.some(s=>s.plan.usesTaker);
   transport.compiled={...transport.compiled,usesBtc:partialStreams.some(s=>s.plan.compiled.usesBtc),usesAmounts:partialStreams.some(s=>s.plan.compiled.usesAmounts)};
+  let lastRollBar:ResearchBar|undefined;
   for(let cursor=start;cursor<o.end;) {
     if(signal.aborted)throw new DOMException('已暂停','AbortError');
     const {cut,bars:minutes}=await loadQualityScanChunk(o.load,o.row,cursor,cursor,Math.min(o.end,cursor+500*MINUTE),transport,signal);
     for(let i=0;i<minutes.length;i++) {
       if(signal.aborted)throw new DOMException('已暂停','AbortError');
-      const minute=minutes[i];
+      const minute=minutes[i],previousRollBar=lastRollBar;lastRollBar=minute;
       if(minute.openTime>=o.since) await refreshMirrorReference(minute);
       if(minute.openTime>=o.since){const deadline=checkDeadline(minute.openTime);if(deadline){prices.push(minute);return {trigger:deadline,prices,mirrorFill,mirrorMissed,...boxState()};}}
       let boxTrigger=minute.openTime>=o.since?await boxReader.read(minute):undefined;
@@ -497,7 +499,20 @@ export async function findQualityIntrabarExit(o: {
         // 开盘没越线：盘中碰到回撤止损价就按止损价卖出，不等这一分钟收完
         const stop=qualityIntrabarStop(holding,minute,activeRisk(minute.openTime));
         const priceSeller = staticSellAt(minute, false);
-        if(o.paperMinuteExitPct!==undefined&&!o.actualMirrorFillOnly){
+        if(o.paperRollEntry!==undefined&&!o.actualMirrorFillOnly){
+          const at=minute.openTime;
+          let peak=minute.high;
+          if(at>o.paperRollEntry){
+            const prev=previousRollBar??(await o.load(o.row,at-MINUTE,at,transport,signal))[0];
+            if(prev?.openTime!==at-MINUTE||!(prev.high>0))throw Error('滚动60秒缺少前一分钟行情');
+            peak=Math.max(peak,prev.high);
+          }
+          if(minute.low<peak*.86*(1-1e-12)){
+            const {rollingExit}=await import('./rollingExit');
+            const drop=await rollingExit(o.row.binanceSymbol??o.row.symbol,at,o.paperRollEntry,Math.max(priceSeller?.fillPrice??0,stop?.price??0,boxTrigger?.fillPrice??0),signal);
+            if(drop){prices.push(minute);return {trigger:drop,prices,mirrorFill,mirrorMissed,...boxState()};}
+          }
+        }else if(o.paperMinuteExitPct!==undefined&&!o.actualMirrorFillOnly){
           const drop=paperMinuteExit(minute,o.paperMinuteExitPct);
           const other=Math.max(priceSeller?.fillPrice??0,stop?.price??0,boxTrigger?.fillPrice??0);
           if(drop&&(!other||(drop.fillPeak===minute.open&&drop.fillPrice!>other))){

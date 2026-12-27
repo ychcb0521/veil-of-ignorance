@@ -466,6 +466,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
           const order=opened.paperMirrorOrder;
           if(order && (order.version!==PAPER_RECOVERY_V3 || order.id!==opened.id+':tp' || order.symbol!==(opened.source.binanceSymbol??opened.source.symbol) || order.effectiveAt<opened.buyAt))throw Error('模拟镜像委托凭据与本仓不符');
           seed.endTime=end;seed.paperRecovery={version:PAPER_RECOVERY_V3,trade,order};
+          if(opened.paperAdmission?.roll60)seed.paperRecovery.roll60=true;
           if(opened.paperAdmission?.memoryExit==='paper-memory-dual-v1' && opened.costs){
             seed.paperRecovery.memoryExit={version:opened.paperAdmission.memoryExit,costs:opened.costs};
           }

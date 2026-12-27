@@ -38,6 +38,7 @@ export function newPaperMemoryExit(monitor?:import('./instantMonitorSettings').I
     ? PAPER_MEMORY_EXIT : undefined;
 }
 export interface PaperAdmissionEvidence {
+  roll60?:true;
   memoryExit?:typeof PAPER_MEMORY_EXIT;
   additionPolicy?:typeof PAPER_ADD_AUTO;
   version:typeof PAPER_RECOVERY_V3; capturedAt:number; confirmedAt:number; signalAt:number;
