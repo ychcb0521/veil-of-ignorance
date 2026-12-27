@@ -44,10 +44,11 @@ export function isNewHoldingTemplate(template: QualityPlanTemplate, assigned?: R
 }
 const newTemplateId = () => `tpl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 export const activeQualityPlanTemplates = (study: Pick<FishQualityStudy, 'planTemplates'>): (QualityPlanTemplate & { plan: QualityGroup })[] =>
-  (study.planTemplates ?? []).filter((t): t is QualityPlanTemplate & { plan: QualityGroup } => !t.deleted && !!t.plan).sort((a, b) => b.savedAt - a.savedAt);
+  (study.planTemplates ?? []).filter((t): t is QualityPlanTemplate & { plan: QualityGroup } => !t.deleted && !!t.plan && !t.plan.initialization).sort((a, b) => b.savedAt - a.savedAt);
 
 export function saveQualityPlanTemplate(study: FishQualityStudy, plan: QualityGroup, name: string, now = Date.now(),scope?:{entryHours:number}): FishQualityStudy {
   if(scope&&(!Number.isFinite(scope.entryHours)||scope.entryHours<0||scope.entryHours>8784))throw Error('筛选时长须为 0～8784 小时');
+  if (plan.initialization) throw Error('该专用模板已停用。');
   const trimmed = name.trim();
   if (!trimmed) throw new Error('请填写模板名称');
   // 模板存的是这套方案实际冻结的版本；方案本身的版本已与代码不符时不能存（否则会把新版本当成旧版本存档）
@@ -107,6 +108,7 @@ export function mergeQualityPlanTemplates(left?: readonly QualityPlanTemplate[],
 }
 /** 从模板新建方案：全部参数照搬，换新编号与名称。买后设置先于目录到达时不含目录时间戳。 */
 export const qualityPlanFromTemplate = <T extends { id: string; name: string; plan: QualityGroup }>(template: T, id: string, label = template.name): QualityGroup => {
+  if (template.plan.initialization) throw Error('该专用模板已停用。');
   // 【用户要求】2026-11-02 模板冻结的算法版本与当前代码不同时不新建，免得按另一版逻辑运行
   const changes = planVersionChanges(template.plan);
   if (changes.length) throw new Error(`模板「${template.name}」的算法版本与当前代码不同：${changes.map(c => `${c.part}「${c.name}」${c.from ?? '（无）'} → ${c.to ?? '（已不存在）'}`).join('；')}`);

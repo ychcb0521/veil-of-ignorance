@@ -25,8 +25,7 @@ import { planVersionChanges } from '@/lib/fish/qualityPlanVersions';
 import { defaultEntryStallTurn5m } from '@/lib/fish/preEntryStallTurn5m';
 import { additionMetricTime, withMetricSnapshotTime, type AdditionMetricTime } from '@/lib/fish/qualityAdditionMetric';
 import { FishMetricTimeFields } from './FishMetricTimeFields';
-import { createTuringPreEntryPlan, validateTuringPreEntryPlan } from '@/lib/fish/qualityTuringPlan';
-import { TURING_SCREENING_INITIALIZATION_VERSION } from '@/lib/fish/qualityInitialization';
+import { validateTuringPreEntryPlan } from '@/lib/fish/qualityTuringPlan';
 
 const field='min-w-0 rounded border border-border/60 bg-background px-2';
 const button='screening-button disabled:opacity-40';
@@ -64,7 +63,7 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
   const [initialSettings] = useState(() => {
     if(frozen)return {plans:[frozen.plan],hours:frozen.hours};
     const current = automatic?.settings ?? monitor!.library.settings;
-    if (automatic && selectedPreEntryPlan(current?.plans)?.initialization === TURING_SCREENING_INITIALIZATION_VERSION) {
+    if (selectedPreEntryPlan(current?.plans)?.initialization) {
       return (monitor?.library.settingsHistory ?? []).slice().reverse().find(settings =>
         selectedPreEntryPlan(settings.plans)?.preEntryThreeStage && !selectedPreEntryPlan(settings.plans)?.initialization);
     }
@@ -95,9 +94,6 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
   const savedDraft = !!active && savedSettings?.plans.some(plan => plan.id === active.id && JSON.stringify(plan) === JSON.stringify(active))
     && !Object.keys(vetoDrafts).length && !Object.keys(hardDrafts).length && !Object.keys(metricTimes).length
     && Number(hours) === savedSettings.hours;
-  const otherSettings = !automatic && savedSettings && [savedSettings,...(monitor?.library.settingsHistory ?? []).slice().reverse()].find(settings =>
-    selectedPreEntryPlan(settings.plans)?.preEntryThreeStage &&
-    !!selectedPreEntryPlan(settings.plans)?.initialization !== !!active?.initialization);
   const retry=c?.observationBasis==='retry-origin-v2';
   const signalGate=usesSignalTimeGate(c?.version), trackedGate=usesTrackedGate(c?.version), steps=c?.steps;
   const signalAnchored = c?.version === PRE_ENTRY_SIGNAL_ANCHOR_VERSION;
@@ -270,16 +266,8 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
         <p className="screening-subtitle">{automatic ? '保存后用于后续捕到的新鱼' : '三阶准入 · 按首次满足时间入选'}</p>
       </>}
     </div><div className="screening-template-actions">
-      {!automatic && active && !active.initialization && <button type="button" className={button}
-        title={savedDraft ? '从图灵杯首根完整 K 线初始化；适用图灵杯标的' : '请先保存当前三阶方案'}
-        disabled={!state.ready || !monitor.ready || !savedDraft}
-        onClick={()=>guardAction(()=>usePlan(createTuringPreEntryPlan(active, definitions, id())))}>图灵杯副本</button>}
-      {otherSettings && <button type="button" className={button} disabled={!state.ready || !monitor.ready}
-        onClick={()=>guardAction(()=>{ const plan = structuredClone(selectedPreEntryPlan(otherSettings.plans)!); if (planVersionChanges(plan).length) throw Error('该方案的冻结版本不符'); usePlan(plan, otherSettings.hours); })}>
-        {active?.initialization ? '载入常规方案' : '载入已存图灵杯方案'}
-      </button>}
       {!automatic&&active&&<SaveTemplateButton index={0} ariaLabel="把当前筛选方案存为模板" defaultName={active.label} disabledReason={!state.savePlanTemplate||!state.ready?'模板尚未恢复':!monitor.ready?'筛选库尚未读取完成':!savedDraft?'请先保存当前三阶方案':undefined} onSave={name=>state.savePlanTemplate!(active.id,name)}/>}
-      {screeningEnabled && <TemplatePicker purpose="entry" allowTuring={!automatic} disabled={!state.ready} actions={{owner:state.account,templates:activeQualityPlanTemplates(state.study),save:(id,name)=>state.savePlanTemplate?.(id,name),remove:id=>state.deletePlanTemplate?.(id),restore:state.restorePlanTemplate}} onUse={template=>guardAction(()=>usePlan(qualityPlanFromTemplate(template,id()),template.entryHours))}/>}
+      {screeningEnabled && <TemplatePicker purpose="entry" disabled={!state.ready} actions={{owner:state.account,templates:activeQualityPlanTemplates(state.study),save:(id,name)=>state.savePlanTemplate?.(id,name),remove:id=>state.deletePlanTemplate?.(id),restore:state.restorePlanTemplate}} onUse={template=>guardAction(()=>usePlan(qualityPlanFromTemplate(template,id()),template.entryHours))}/>}
     </div></div>}
     {automatic && <label className="my-3 flex items-center gap-2">
       <input type="checkbox" checked={screeningEnabled} disabled={savingAutomatic} onChange={event=>{setScreeningEnabled(event.target.checked);setError('');}}/>
@@ -287,7 +275,7 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
     </label>}
     {automatic && !screeningEnabled && <p>新捕到的信号按原信号时间直接入选，随后应用仓位和「烹小鲜」中的设置。</p>}
     {screeningEnabled && <>
-    {!readOnly&&!active&&!!initialSettings?.plans.some(plan=>!automatic || plan.initialization !== TURING_SCREENING_INITIALIZATION_VERSION)&&<label className="block text-[11px]">{automatic ? '复制已保存的筛选方案' : '选择唯一保留的筛选方案'}<select aria-label={automatic ? '复制已保存的筛选方案' : '选择唯一保留的筛选方案'} className={field+' mt-1 w-full'} value="" onChange={e=>{
+    {!readOnly&&!active&&!!initialSettings?.plans.some(plan=>!plan.initialization)&&<label className="block text-[11px]">{automatic ? '复制已保存的筛选方案' : '选择唯一保留的筛选方案'}<select aria-label={automatic ? '复制已保存的筛选方案' : '选择唯一保留的筛选方案'} className={field+' mt-1 w-full'} value="" onChange={e=>{
       const saved=initialSettings.plans.find(p=>p.id===e.target.value);
       if (saved) {
         if (automatic && planVersionChanges(saved).length) {
@@ -298,9 +286,8 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
         const copy=copyAsThreeStage(saved), plan=automatic?{...copy,id:id()}:copy;
         setPlans([plan]);setActiveId(plan.id);
       }
-    }}><option value="">请选择已保存方案</option>{initialSettings.plans.filter(plan=>!automatic || plan.initialization !== TURING_SCREENING_INITIALIZATION_VERSION).map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>}
+    }}><option value="">请选择已保存方案</option>{initialSettings.plans.filter(plan=>!plan.initialization).map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>}
     {active&&c&&<>
-      {active.initialization && <p className="mt-2 text-muted-foreground">图灵杯专用 v1 · 从首根完整 K 线初始化，指标未就绪时等待读数。</p>}
       <div className="screening-basics">
         <label className="screening-form-label">方案名称<input className={field+' w-full'} aria-label="三阶方案名称" value={frozen?.displayName??active.label} onChange={e=>setPlans(plans.map(p=>p.id===active.id?{...p,label:e.target.value}:p))}/></label>
         <label className="screening-form-label">单标的筛选时限<span className="screening-time-field"><input aria-label="单标的筛选时限（小时）" className={field} type="number" min="0.016666666666666666" max="8784" step="any" value={hours} onChange={e=>setHours(e.target.value)}/>小时</span></label>
@@ -379,12 +366,6 @@ function ThreeStageSettings({state,selectedCount,done,onUseTemplate,automatic,di
             </section>;
           }):<section aria-label="状态 S 准入模块" data-testid="admission-indicator-module" className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-3"><div className="flex items-center gap-0.5"><input id={'state-event-'+active.id} className="mr-1.5 shrink-0" type="checkbox" aria-label="启用状态 S 事件准入" checked={false} onChange={()=>createEventAdmissionCopy()}/><h5 className="text-[11px] font-medium"><label htmlFor={'state-event-'+active.id} className="cursor-pointer">状态 S</label></h5><FishSettingsHelp label="事件 2 模块使用说明"><p>勾选后创建独立副本，默认条件为状态 S &gt; 0.8。副本中可单独修改指标、方向、门槛和确认时点；与防守线按“或”判断，原方案保留。</p></FishSettingsHelp></div><p className="text-[11px] text-muted-foreground">状态 S &gt; 0.8 · 勾选后可配置</p></section>}
         </div>
-        {!readOnly&&!automatic&&c.admission&&!active.initialization&&<button type="button" className={button+' text-primary'}
-          disabled={!state?.ready||!monitor?.ready||!savedDraft}
-          title={savedDraft?'沿用已保存的事件及门槛，从图灵杯归档首根完整 K 线初始化':'请先保存当前事件准入设置'}
-          onClick={()=>guardAction(()=>usePlan(createTuringPreEntryPlan(active,definitions,id())))}>
-          新建图灵杯事件准入副本
-        </button>}
         <button type="button" className={button} disabled={!choices.length} onClick={()=>retry?patch({admission:{...c.admission!,algorithms:[...c.admission!.algorithms,defaultAdmission()]}}):createEventAdmissionCopy(true,newCondition())}>添加事件</button>
         </>}
       </section>

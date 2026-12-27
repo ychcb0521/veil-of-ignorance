@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TimeControl } from '../TimeControl';
 import { SIGNAL_LIBRARY_STORAGE_KEY } from '@/lib/signalLibrary';
-import { openSignalLibrary as openLibrary } from '@/test/openSignalLibrary';
+import { openSignalLibrary as openLibrary, openSignalLibraryMenu } from '@/test/openSignalLibrary';
 
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u-1' } }) }));
 vi.mock('@/contexts/TradingContext', () => ({
@@ -90,7 +90,6 @@ describe('信号库展开面板', () => {
   it.each([
     ['进场期信号库', 'entry-period-signal-library-panel'],
     ['潜力区信号库', 'signal-library-panel'],
-    ['图灵杯', 'turing-cup-panel'],
   ])('可以在回放期间直接收起%s，并把焦点还给菜单', (name, panelId) => {
     renderControl();
     openLibrary(name);
@@ -120,21 +119,11 @@ describe('信号库展开面板', () => {
     expect(screen.getByTestId('entry-period-signal-library-panel')).toBeInTheDocument();
   });
 
-  it('keeps the 图灵杯 library separate and sends its ticker to the offline chart source', async () => {
-    const jump = vi.fn(async () => ({ ok: true as const }));
-    renderControl(jump);
-    openLibrary('图灵杯');
-    const turing = screen.getByTestId('turing-cup-panel');
-    expect(within(turing).getByText(/图灵杯暂无信号/)).toBeInTheDocument();
-    fireEvent.change(within(turing).getAllByRole('textbox').at(-1)!, {
-      target: { value: '2025-07-11 14:42\nACEUSDT 99' },
-    });
-    fireEvent.click(within(turing).getByRole('button', { name: '导入' }));
-    expect(within(turing).getByText(/99/)).toBeInTheDocument();
-    fireEvent.click(within(turing).getByTitle(/跳转到 ACEUSDT/));
-    await waitFor(() => expect(jump).toHaveBeenCalledWith('TURING:ACEUSDT', SIGNALS[1].timeMs));
-    await waitFor(() => expect(screen.queryByTestId('turing-cup-panel')).not.toBeInTheDocument());
-    openLibrary();
+  it('信号库不提供图灵杯入口，保留常规库', () => {
+    renderControl();
+    const menu = openSignalLibraryMenu();
+    expect(menu.queryByRole('menuitemcheckbox', { name: /图灵杯/ })).toBeNull();
+    fireEvent.click(menu.getByRole('menuitemcheckbox', { name: '潜力区信号库' }));
     expect(within(libraryRoot()).getByText(/0\.56/)).toBeInTheDocument();
     expect(within(libraryRoot()).queryByText(/99/)).not.toBeInTheDocument();
   });

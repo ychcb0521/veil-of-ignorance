@@ -112,7 +112,21 @@ function withCounterfactualTimes(study: FishQualityStudy, times: CounterfactualT
 export type QualityRunner = (options: QualityRunOptions) => Promise<void>;
 /** Mounted above the collapsible fish panel so new catches are recorded while it is closed. */
 const NO_SIGNALS: readonly TradeSignal[] = [];
-export function useFishQuality(owner: string | undefined, signals: readonly TradeSignal[], run: QualityRunner, library: readonly TradeSignal[] = NO_SIGNALS,mined:readonly TradeSignal[]=NO_SIGNALS, enabled = true, turing: readonly TradeSignal[] = NO_SIGNALS, workspaceMode = false, screeningEnabled = enabled) {
+// Only project current settings. Keep frozen campaign and monitor snapshots intact.
+export function activeFishSettings(study: FishQualityStudy): FishQualityStudy {
+  const retired = study.sellPlans?.some(plan => plan.initialization);
+  const selectionRetired = retired && study.sellPlans?.some(plan => plan.id === study.selectedSellId && plan.initialization);
+  const settings = study.turingStaticSettings;
+  if (!retired && !settings?.active) return study;
+  return {
+    ...study,
+    ...(selectionRetired ? {selectedSellId: undefined} : {}),
+    ...(retired ? {sellPlans: study.sellPlans!.filter(plan => !plan.initialization), sellPlansConfigured: true} : {}),
+    ...(settings?.active ? {turingStaticSettings: {...settings, active: false}} : {}),
+  };
+}
+
+export function useFishQuality(owner: string | undefined, signals: readonly TradeSignal[], run: QualityRunner, library: readonly TradeSignal[] = NO_SIGNALS,mined:readonly TradeSignal[]=NO_SIGNALS, enabled = true, _legacySignals: readonly TradeSignal[] = NO_SIGNALS, workspaceMode = false, screeningEnabled = enabled) {
   const definitions = useFeatureDefinitions();
   const historicalPreEntry = usePreEntryMonitor(owner, screeningEnabled, run, workspaceMode);
   const workspaceSources = useMemo(() => {
@@ -121,9 +135,8 @@ export function useFishQuality(owner: string | undefined, signals: readonly Trad
       fish: () => importQualityFish(newQualityStudy(), signals),
       mined: () => importQualityFish(newQualityStudy(), mined, Date.now(), 'mined'),
       library: () => importQualityLibrary(newQualityStudy(), library),
-      turing: () => importQualityLibrary(newQualityStudy(), turing, Date.now(), 'turing'),
     };
-  },[workspaceMode,signals,mined,library,turing]);
+  },[workspaceMode,signals,mined,library]);
 
   const [lockedBatch, setLockedBatchState] = useState(() => workspaceMode ? null : readQualityBatchLock(owner));
   const screeningScope = useRef<QualityScreeningScope>(lockedBatch ?? {});
@@ -155,9 +168,9 @@ export function useFishQuality(owner: string | undefined, signals: readonly Trad
   const collapsedPlansRef = useRef(collapsedMonitorPlans);
   // Settings have their own small, account-scoped store. Do not wait for the
   // historical research archive, or write a partial study back while it loads.
-  const settingsStudy = useMemo(() => applySavedQualityPlans({
+  const settingsStudy = useMemo(() => activeFishSettings(applySavedQualityPlans({
     ...newQualityStudy(), sellPlans: [], sellPlansConfigured: true, planTemplates: templateCatalog,
-  }, savedPlans), [savedPlans, templateCatalog]);
+  }, savedPlans)), [savedPlans, templateCatalog]);
   const settingsSnapshot = useRef({owner, study: settingsStudy, ready: savedPlansReady});
   settingsSnapshot.current = {owner, study: settingsStudy, ready: savedPlansReady};
   /**
@@ -210,7 +223,7 @@ export function useFishQuality(owner: string | undefined, signals: readonly Trad
     let next = preserveQualitySourceRatings(previous,preserveSourceDeletions(previous,apply(previous)));
     if(next!==previous&&persistPlans&&readyRef.current&&next.sellPlansConfigured&&next.sellPlans!==previous.sellPlans&&JSON.stringify(next.sellPlans)!==JSON.stringify(previous.sellPlans)){
       const entries=editSavedQualityPlans(readSavedQualityPlans(account.current),previous.sellPlans??[],next.sellPlans??[]);
-      next=applySavedQualityPlans(next,savedPlansWriter.current(entries));
+      next=activeFishSettings(applySavedQualityPlans(next,savedPlansWriter.current(entries)));
     }
     if (previous.workspaceUpdatedAt && (next.samples !== previous.samples || next.selectedRowIds !== previous.selectedRowIds || next.workspaceMonitorDraft !== previous.workspaceMonitorDraft)) {
       next = {...next,workspaceUpdatedAt:Math.max(Date.now(),previous.workspaceUpdatedAt+1)};
@@ -270,7 +283,7 @@ export function useFishQuality(owner: string | undefined, signals: readonly Trad
     void (lightweight?loadQualityWorkspaceExecution(owner,information.current.study!,settingsSnapshot.current.study).then(study=>({study,warning:undefined})):loadQualityStudy(owner)).then(value => {
       if (!active || epoch !== generation.current) return;
       if(lightweight){
-        let working=value.study;
+        let working=activeFishSettings(value.study);
         if(working.workspaceMonitorDraft)working={...working,workspaceMonitorDraft:recoverQualityMonitorRounds({...working,monitorLibrary:working.workspaceMonitorDraft}).monitorLibrary};
         if(working.workspaceFilterDraft)working=editWorkspaceFilter(working,recoverQualityFilterRounds);
         current.current=working;setStudy(working);readyRef.current=true;loaded=true;setReady(true);return;
@@ -306,6 +319,7 @@ export function useFishQuality(owner: string | undefined, signals: readonly Trad
         const entries=readSavedQualityPlans(owner),updated=editSavedQualityPlans(entries,value.study.sellPlans??[],restored.sellPlans??[]);
         if(JSON.stringify(updated)!==JSON.stringify(entries))savedPlansWriter.current(updated);
       }
+      restored = activeFishSettings(restored);
       current.current = restored; setStudy(restored); setWarning(value.warning ?? ''); setStudyReadWarning(value.warning ?? ''); readyRef.current = true; historicalLoaded.current=true; loaded = true; setReady(true);
     }).catch(cause => {
       if (!active || epoch !== generation.current) return;
@@ -323,7 +337,6 @@ export function useFishQuality(owner: string | undefined, signals: readonly Trad
   }, [definitions, ready, change]);
   useEffect(() => { if (!workspaceMode && ready && readyRef.current) change(s => importQualityFish(s, signals)); }, [signals, ready, change, workspaceMode]);
   useEffect(() => { if (!workspaceMode && ready && readyRef.current) change(s => importQualityLibrary(s, library)); }, [library, ready, change, workspaceMode]);
-  useEffect(() => { if (!workspaceMode && ready && readyRef.current && turing.length) change(s => importQualityLibrary(s, turing, Date.now(), 'turing')); }, [turing, ready, change, workspaceMode]);
   useEffect(() => { if (!workspaceMode && ready && readyRef.current) change(s => importQualityFish(s,mined,Date.now(),'mined')); }, [mined, ready, change, workspaceMode]);
   useEffect(() => {
     if (workspaceMode || !ready || !readyRef.current || !preEntry.ready) return;
@@ -1163,7 +1176,7 @@ export function useFishQuality(owner: string | undefined, signals: readonly Trad
   }, [change,pauseForSettings]);
   useEffect(()=>{
     if(!readyRef.current||account.current!==owner)return;
-    const restored=applySavedQualityPlans(current.current,savedPlans);
+    const restored=activeFishSettings(applySavedQualityPlans(current.current,savedPlans));
     if(restored!==current.current){pauseForSettings();change(()=>restored,false);}
     if(!current.current.sellPlansConfigured)return;
     const seeded=seedSavedQualityPlans(savedPlans,current.current.sellPlans);
@@ -1288,7 +1301,7 @@ export function useFishQuality(owner: string | undefined, signals: readonly Trad
 type CompleteFishQualityState=Omit<ReturnType<typeof useFishQuality>,'collapsedMonitorPlans'|'setMonitorPlanCollapsed'|'setSourceQuality'|'retryStudyLoad'|'monitorSettings'|'runParallelUniverse'|'saveHoldingTemplate'>&Partial<Pick<ReturnType<typeof useFishQuality>,'collapsedMonitorPlans'|'setMonitorPlanCollapsed'|'setSourceQuality'|'retryStudyLoad'|'monitorSettings'|'runParallelUniverse'|'saveHoldingTemplate'>>;
 type AutomationMonitorFields = 'automaticState' | 'automaticLibrary' | 'automaticReady' | 'instantReady' | 'instantLoadError' | 'missingCheckpoint' | 'startAutomatic' | 'pauseAutomatic' | 'automaticRunning' | 'automaticError' | 'savedLibrary' | 'saveWorkspaceScreening' | 'savingWorkspaceDraft';
 type QualityPreEntryView = Omit<CompleteFishQualityState['preEntry'], AutomationMonitorFields> & Partial<Pick<CompleteFishQualityState['preEntry'], AutomationMonitorFields>>;
-export type FishQualityState=Omit<CompleteFishQualityState,'requestStudyArchive'|'templateCatalog'|'workspace'|'signalValues'|'saveStaticSettings'|'runStaticSettings'|'cancelSignalValues'|'preEntry'|'selectPreEntryRecords'|'postExit'|'entry'|'account'|'deleteSources'|'archiving'|'loadMonitorArchive'|'restoreMonitorStudy'|'purgeMonitorEntries'|'purgeDirectorySource'|'setMonitorEntryHidden'|'setLibraryEntryHidden'|'renameLibraryEntry'|'clearFilterResults'|'clearScreeningResults'|'clearMonitorResults'|'savePlanSnapshot'|'restorePlanTemplate'|'copyFormalPlanTemplate'|'savePlanTemplate'|'deletePlanTemplate'|'renamePlanTemplate'|'selectMiningRecords'|'resumeMonitoring'|'resumeFiltering'|'lockedBatch'|'setLockedBatch'|'canResumeScreening'> & Partial<Pick<CompleteFishQualityState,'templateCatalog'|'signalValues'|'saveStaticSettings'|'runStaticSettings'|'cancelSignalValues'|'selectPreEntryRecords'|'postExit'|'entry'|'account'|'deleteSources'|'archiving'|'loadMonitorArchive'|'restoreMonitorStudy'|'purgeMonitorEntries'|'purgeDirectorySource'|'setMonitorEntryHidden'|'setLibraryEntryHidden'|'renameLibraryEntry'|'clearFilterResults'|'clearScreeningResults'|'clearMonitorResults'|'savePlanSnapshot'|'restorePlanTemplate'|'copyFormalPlanTemplate'|'savePlanTemplate'|'deletePlanTemplate'|'renamePlanTemplate'|'selectMiningRecords'|'resumeMonitoring'|'resumeFiltering'|'lockedBatch'|'setLockedBatch'|'canResumeScreening'>> & { workspace?: Omit<NonNullable<CompleteFishQualityState['workspace']>,'archiveReady'|'informationReady'|'importInformation'> & Partial<Pick<NonNullable<CompleteFishQualityState['workspace']>,'archiveReady'|'informationReady'|'importInformation'>>; workspaceTuringSource?: { onOpenChange: (open: boolean) => void; loading: boolean; error?: string; retry: () => void }; requestWorkspace?:()=>void; requestStudyArchive?:()=>void; requestScreeningArchive?:()=>void; monitorPreferencesReady?:boolean; requestMonitorPreferences?:()=>void; instantPreferenceStatus?: 'loading'|'ready'|'error'; retryInstantPreferences?:()=>void; preEntry?: QualityPreEntryView; cdaTracking?: FishCdaTracking; instantPosition?: ReturnType<typeof import('./useInstantPositionSettings').useInstantPositionSettings>; instantMonitor?: ReturnType<typeof import('./useInstantMonitorSettings').useInstantMonitorSettings>; automaticScreening?: { deviceStatus?: string; paused: boolean; pending: number; backgroundRecoveryOnly?: boolean; screeningPending?: boolean; directPending?: boolean; waitingReason?: string; awaitingMail: number; storageIssue: boolean; attemptIssue?: string; settings?: PreEntrySettings; saveSettings?: (plans: QualityGroup[], hours: number, enabled?: boolean) => Promise<void>; setAutoPaused: (paused: boolean) => void } };
+export type FishQualityState=Omit<CompleteFishQualityState,'requestStudyArchive'|'templateCatalog'|'workspace'|'signalValues'|'saveStaticSettings'|'runStaticSettings'|'cancelSignalValues'|'preEntry'|'selectPreEntryRecords'|'postExit'|'entry'|'account'|'deleteSources'|'archiving'|'loadMonitorArchive'|'restoreMonitorStudy'|'purgeMonitorEntries'|'purgeDirectorySource'|'setMonitorEntryHidden'|'setLibraryEntryHidden'|'renameLibraryEntry'|'clearFilterResults'|'clearScreeningResults'|'clearMonitorResults'|'savePlanSnapshot'|'restorePlanTemplate'|'copyFormalPlanTemplate'|'savePlanTemplate'|'deletePlanTemplate'|'renamePlanTemplate'|'selectMiningRecords'|'resumeMonitoring'|'resumeFiltering'|'lockedBatch'|'setLockedBatch'|'canResumeScreening'> & Partial<Pick<CompleteFishQualityState,'templateCatalog'|'signalValues'|'saveStaticSettings'|'runStaticSettings'|'cancelSignalValues'|'selectPreEntryRecords'|'postExit'|'entry'|'account'|'deleteSources'|'archiving'|'loadMonitorArchive'|'restoreMonitorStudy'|'purgeMonitorEntries'|'purgeDirectorySource'|'setMonitorEntryHidden'|'setLibraryEntryHidden'|'renameLibraryEntry'|'clearFilterResults'|'clearScreeningResults'|'clearMonitorResults'|'savePlanSnapshot'|'restorePlanTemplate'|'copyFormalPlanTemplate'|'savePlanTemplate'|'deletePlanTemplate'|'renamePlanTemplate'|'selectMiningRecords'|'resumeMonitoring'|'resumeFiltering'|'lockedBatch'|'setLockedBatch'|'canResumeScreening'>> & { workspace?: Omit<NonNullable<CompleteFishQualityState['workspace']>,'archiveReady'|'informationReady'|'importInformation'> & Partial<Pick<NonNullable<CompleteFishQualityState['workspace']>,'archiveReady'|'informationReady'|'importInformation'>>; requestWorkspace?:()=>void; requestStudyArchive?:()=>void; requestScreeningArchive?:()=>void; monitorPreferencesReady?:boolean; requestMonitorPreferences?:()=>void; instantPreferenceStatus?: 'loading'|'ready'|'error'; retryInstantPreferences?:()=>void; preEntry?: QualityPreEntryView; cdaTracking?: FishCdaTracking; instantPosition?: ReturnType<typeof import('./useInstantPositionSettings').useInstantPositionSettings>; instantMonitor?: ReturnType<typeof import('./useInstantMonitorSettings').useInstantMonitorSettings>; automaticScreening?: { deviceStatus?: string; paused: boolean; pending: number; backgroundRecoveryOnly?: boolean; screeningPending?: boolean; directPending?: boolean; waitingReason?: string; awaitingMail: number; storageIssue: boolean; attemptIssue?: string; settings?: PreEntrySettings; saveSettings?: (plans: QualityGroup[], hours: number, enabled?: boolean) => Promise<void>; setAutoPaused: (paused: boolean) => void } };
 
 /**
  * 持仓监测耗时（调试用）：每轮结束在控制台打一行汇总，并把明细放在 window.__veilQualityTimings，

@@ -13,8 +13,6 @@ import type { QualityTemplateName } from '@/lib/fish/qualityTemplateNames';
 import { beijingTemplateDay, exactTemplateValue, nextQualityPlanName, qualityTemplateNames } from '@/lib/fish/qualityTemplateNames';
 import { isNewHoldingTemplate, qualityTemplateKind } from '@/lib/fish/qualityPlanTemplates';
 import { useNewHoldingTemplateIds } from '@/hooks/useNewHoldingTemplateIds';
-import { createTuringQualityPlan } from '@/lib/fish/qualityTuringPlan';
-import { TURING_SCREENING_INITIALIZATION_VERSION } from '@/lib/fish/qualityInitialization';
 import { splitQualityBranches } from '@/lib/fish/qualitySplitBranches';
 import {FishQualitySavedPlanRecovery} from './FishQualitySavedPlanRecovery';
 import type {RecoverableQualityPlan} from '@/lib/fish/qualitySavedPlans';
@@ -107,7 +105,7 @@ function getTemplateDetails(plan: QualityGroup) {
 }
 
 type TemplatePickerActions = Omit<PlanTemplateActions, 'save'|'remove'> & Partial<Pick<PlanTemplateActions, 'save'|'remove'>>;
-export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allowTuring=true, browseOnly=false, holdingEdition='old', cooking=false }: {cooking?:boolean; purpose?:'sell'|'entry'|'static'; holdingEdition?:'old'|'new'; allowTuring?:boolean; actions: TemplatePickerActions; disabled: boolean; onUse?: (template: PlanTemplateActions['templates'][number]) => void; browseOnly?: boolean }) {
+export function TemplatePicker({ actions, disabled, onUse, purpose='sell', browseOnly=false, holdingEdition='old', cooking=false }: {cooking?:boolean; purpose?:'sell'|'entry'|'static'; holdingEdition?:'old'|'new';  actions: TemplatePickerActions; disabled: boolean; onUse?: (template: PlanTemplateActions['templates'][number]) => void; browseOnly?: boolean }) {
   const names=useQualityTemplateNames();
   const isNewLibrary = purpose === 'sell' && holdingEdition === 'new';
   const assigned = useNewHoldingTemplateIds(purpose === 'sell' ? actions.owner : undefined);
@@ -118,9 +116,9 @@ export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allow
   const templates=useMemo(() => actions.templates.filter(template => {
     const {plan}=template;
     if (purpose === 'sell' && !actions.includeBothHoldingEditions && isNewHoldingTemplate(template, assigned) !== isNewLibrary) return false;
-    return (allowTuring || plan.initialization !== TURING_SCREENING_INITIALIZATION_VERSION)
+    return !plan.initialization
     && qualityTemplateKind(template)===(purpose==='static'?'filter':purpose==='entry'?'screen':'monitor');
-  }), [actions.templates, actions.includeBothHoldingEditions, assigned, purpose, isNewLibrary, allowTuring]);
+  }), [actions.templates, actions.includeBothHoldingEditions, assigned, purpose, isNewLibrary]);
   const copyFormal=purpose==='sell'&&!browseOnly?actions.copyFormal:undefined;
   const nextFormalName=()=>{const day=beijingTemplateDay(Date.now())!;return nextQualityPlanName('monitor',[],names?.numberedCount('monitor',day)??0);};
   const [open, setOpen] = useState(false), [confirm, setConfirm] = useState(''), [versionsOf, setVersionsOf] = useState('');
@@ -138,8 +136,8 @@ export function TemplatePicker({ actions, disabled, onUse, purpose='sell', allow
       const kind = qualityTemplateKind(template);
       if (kind !== (purpose === 'sell' ? 'monitor' : purpose === 'entry' ? 'screen' : 'filter'))
         throw Error('请在对应的' + (kind === 'filter' ? '静态过滤' : kind === 'screen' ? '动态筛选' : '持仓监测') + '模板库导入。');
-      if (!allowTuring && plan.initialization === TURING_SCREENING_INITIALIZATION_VERSION)
-        throw Error('当前筛选库不支持图灵初始化模板。');
+      if (plan.initialization)
+        throw Error('该专用模板已停用。');
       if (template.entryHours !== undefined && (!Number.isFinite(template.entryHours) || template.entryHours < 0 || template.entryHours > 8784))
         throw Error('筛选模板中的观察时长无效。');
       getTemplateDetails(plan);
@@ -255,16 +253,6 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
     onSelectPlan?.(copyBase.id);
   };
   const uniqueLabel = (root: string) => { const labels = new Set(drafts.map(d => labelOf(d, baseOf(d)))); let label = root, n = 2; while (labels.has(label)) label = `${root}（${n++}）`; return label; };
-  const turingCopy = (source: Draft) => {
-    try {
-      const copy = createTuringQualityPlan(baseOf(source)!, definitions);
-      copy.label = uniqueLabel(copy.label);
-      // Seed editor drafts from the converted copy, never from the BTC-dependent source.
-      onCopyPlan?.({ ...copy, id: `turing:${copy.id}` }, copy);
-      change([...drafts, draftOf(copy)]);
-      onSelectPlan?.(copy.id);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '创建图灵杯副本失败'); }
-  };
   const fromTemplate = (template: PlanTemplateActions['templates'][number]) => {
     try {
       const label=purpose==='sell'?template.name:uniqueLabel(template.name);
@@ -490,8 +478,6 @@ export function FishQualitySellPlansEditor({ plans, ready, onSave, prepare, extr
         {purpose !== 'entry' && <select aria-label={`${action}算法 ` + (i + 1) + ' 类型'} disabled={isLegacyQualityPlan(baseOf(d)) || !!baseOf(d)?.router} className={field} value={d.combo ? 'combo' : 'single'} onChange={e => patch(d.id, { combo: e.target.value === 'combo' })}><option value="single">单一算法</option><option value="combo">分段组合</option></select>}
         {!readOnly&&!embedded&&!singlePlan&&baseOf(d)?.router&&<button type="button" aria-label={`拆分卖出组合 ${i+1}`} title="一并保存当前修改、原组合和两套独立方案；参数完整保留，不启动监测。" disabled={!ready} onClick={()=>splitBranches(d,i)} className="shrink-0 rounded border border-primary/25 px-1.5 py-0.5 text-[10px] text-primary disabled:opacity-40">{dirty||extraDirty?'保存并拆成结构型 / 进攻型':'拆成结构型 / 进攻型'}</button>}
         {!readOnly && !embedded && templates && <SaveTemplateButton index={i} holding={purpose==='sell'} defaultName={labelOf(d, baseOf(d))} disabledReason={!ready ? '尚未加载完成' : !plans.some(p => p.id === d.id) ? '新方案先点「保存全部方案」，再存为模板' : dirty || extraDirty ? '有未保存的修改：先点「保存全部方案」，模板保存的是已保存的设置' : undefined} onSave={name => templates.save(d.id, name)}/>}
-        {!readOnly && !embedded && !singlePlan && !baseOf(d)?.initialization && <button type="button" className="shrink-0 rounded border border-primary/25 px-1.5 py-0.5 text-[10px] text-primary disabled:opacity-40" disabled={!ready || dirty || extraDirty || !plans.some(p=>p.id===d.id)} title="原方案保留；新副本从图灵杯首根行情初始化，BTC 依赖改用已有独立无 BTC 版本。请先保存当前修改。" aria-label={'新建图灵杯专用副本 ' + (i + 1)} onClick={()=>turingCopy(d)}>图灵杯副本</button>}
-      {baseOf(d)?.initialization && <span className="text-[10px] text-amber-600" title="从实际首根行情初始化；初期读数与完整历史预热不同。原方案另行保留。">首根初始化 v1</span>}
       {!readOnly && !embedded && !singlePlan && <><button type="button" disabled={!ready} aria-label={`复制${action}算法 ` + (i + 1)} title={purpose==='entry'?'复制整套筛选算法和确认条件':'复制整套方案：含当前填写的组合算法、加仓、镜像平衡减仓和一票条件'} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40" onClick={() => duplicate(d, i)}><Copy className="h-3.5 w-3.5" /></button>
         <button type="button" aria-label={`删除${action}算法 ` + (i + 1)} className="rounded p-1 text-muted-foreground hover:text-destructive" onClick={() => change(drafts.filter(x => x.id !== d.id))}><X className="h-3.5 w-3.5" /></button></>}</div>
       {alias&&!readOnly&&<p className="text-[10.5px] text-muted-foreground">原名：{alias.originalName}</p>}

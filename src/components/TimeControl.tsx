@@ -28,7 +28,7 @@ import { BtcPhaseContext } from './BtcSignalPhase';
 import { buildBtcPhaseLookup, ENTRY_PERIOD_SIGNALS_KEY, ENTRY_PERIOD_MARKETS, entryPeriodEndLabel, entryPeriodMarketGroup, entryPeriodMarketLabel, mergeEntryPeriodSignals, type EntryPeriodMarket } from '@/lib/entryPeriodSignals';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { hydrateSimState } from '@/lib/simStateSync';
-import { isTuringCupSymbol, turingCupSymbol, turingCupTicker } from '@/lib/turingCupSymbol';
+import { isTuringCupSymbol } from '@/lib/turingCupSymbol';
 import { reconstructionMatches } from '@/components/FishReconstruction';
 import { useFish } from '@/hooks/useFish';
 import { isScreenedSource, screenedSourceKeys } from '@/lib/fish/screenedSources';
@@ -53,10 +53,6 @@ import { useTradingContext } from '@/contexts/TradingContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { SignalLibraryBackup } from './SignalLibraryBackup';
 import type { EntryPeriodSignal } from '@/lib/entryPeriodSignals';
-import { TuringCupReplayPanel } from '@/components/TuringCupReplayPanel';
-import { useTuringReplayArchive } from '@/hooks/useTuringReplayArchive';
-import { turingReplaySamples } from '@/lib/turingReplaySamples';
-import { sourceDeletionMatcher } from '@/lib/fish/libraryDeletion';
 import { listAllCampaigns } from '@/lib/journalApi';
 import { buildCampaignDayIndex, buildTradedDayIndex } from '@/lib/signalCampaignIndex';
 import { PreTradeSnapshotDialog } from '@/components/journal/PreTradeSnapshotDialog';
@@ -92,11 +88,10 @@ interface Props {
 
 const FISH_TIME_KEY = 'veil.fish.time';
 const EMPTY_SIGNALS: TradeSignal[] = [];
-type SignalLibraryKind = 'library' | 'entry-period' | 'turing';
+type SignalLibraryKind = 'library' | 'entry-period';
 const SIGNAL_LIBRARY_NAMES = {
   'entry-period': '进场期信号库',
   library: '潜力区信号库',
-  turing: '图灵杯',
 } satisfies Record<SignalLibraryKind, string>;
 
 function ReplayStartControls({ dateInput, onChange, onStart }: {
@@ -230,7 +225,6 @@ export function TimeControl({
     closeSignalLibrary();
   };
   const [library, setLibrary] = useState<SignalLibraryKind>('library');
-  const turing = library === 'turing';
   const entryPeriod = library === 'entry-period';
   const showBtcPhase = library === 'library' || entryPeriod;
   const entryLibraryOpen = signalLibOpen && entryPeriod;
@@ -267,7 +261,7 @@ export function TimeControl({
   const [onlineSignals, setOnlineSignals] = useSignalLibrary();
   const [entrySignals, setEntrySignals] = usePersistedState(ENTRY_PERIOD_SIGNALS_KEY, EMPTY_SIGNALS);
   const btcPhase = useMemo(() => buildBtcPhaseLookup(entrySignals), [entrySignals]);
-  const needsEntryPeriods = fishOpen || (signalLibOpen && !turing);
+  const needsEntryPeriods = fishOpen || signalLibOpen;
   const [entrySyncStatus, setEntrySyncStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [entrySyncAttempt, setEntrySyncAttempt] = useState(0);
   useEffect(() => {
@@ -296,22 +290,8 @@ export function TimeControl({
 
   const entrySignalsRef = useRef(entrySignals);
   entrySignalsRef.current = entrySignals;
-  const [savedTuringSignals, setSavedTuringSignals] = usePersistedState('turing_cup_signals_v1', EMPTY_SIGNALS);
   const [workspaceRequested, setWorkspaceRequested] = useState(fishOpen);
-  const [workspaceTuringOpen, setWorkspaceTuringOpen] = useState(false);
-  const needsTuringArchive = (turing && signalLibOpen) || (fishOpen && workspaceTuringOpen) || isTuringCupSymbol(activeSymbol ?? '');
-  const turingArchive = useTuringReplayArchive(user?.id, needsTuringArchive);
-  const replaySamples = useMemo(() => turingArchive.archive ? turingReplaySamples(turingArchive.archive) : EMPTY_SIGNALS, [turingArchive.archive]);
-  const replayIds = useMemo(() => new Set(replaySamples.map(signal => signal.id)), [replaySamples]);
-  const turingInputs = useMemo(() => {
-    const saved = Array.isArray(savedTuringSignals) ? savedTuringSignals.filter(signal =>
-      signal && typeof signal.id === 'string' && typeof signal.symbol === 'string' && isTuringCupSymbol(signal.symbol)
-      && Number.isFinite(signal.timeMs) && typeof signal.timeLabel === 'string' && typeof signal.fallbackZone === 'string'
-      && (!signal.turingReplaySample || replayIds.has(signal.id))
-    ) : EMPTY_SIGNALS;
-    return replaySamples.length ? mergeSignals(saved, replaySamples) : saved;
-  }, [savedTuringSignals, replaySamples, replayIds]);
-  const fishQuality = usePageFishQuality(fish.signals, onlineSignals, turingInputs, workspaceRequested || (signalLibOpen && !entryPeriod), false);
+  const fishQuality = usePageFishQuality(fish.signals, onlineSignals, EMPTY_SIGNALS, workspaceRequested || (signalLibOpen && !entryPeriod), false);
   const admittedSources = useMemo(() => screenedSourceKeys(fishQuality.preEntry?.library),
     [fishQuality.preEntry?.library.records, fishQuality.preEntry?.library.rounds]);
   useEffect(() => {
@@ -323,35 +303,14 @@ export function TimeControl({
   const panelQuality = {
     ...fishQuality,
     ...(!workspaceRequested ? { requestWorkspace: () => setWorkspaceRequested(true) } : {}),
-    workspaceTuringSource: {
-      onOpenChange: setWorkspaceTuringOpen,
-      loading: turingArchive.loading,
-      error: turingArchive.error,
-      retry: turingArchive.retry,
-    },
   };
-  const { deletedSources, resolvedLegacySources } = fishQuality.study;
-  const turingSignals = useMemo(() => {
-    const deleted = sourceDeletionMatcher(deletedSources, resolvedLegacySources);
-    return turingInputs.filter(signal => !signal.turingReplaySample || !deleted(signal, signal.timeMs, 'turing'));
-  }, [turingInputs, deletedSources, resolvedLegacySources]);
-  const visibleReplaySamples = useMemo(() => turingSignals.filter(signal => signal.turingReplaySample), [turingSignals]);
-  const setTuringSignals = useCallback((value: TradeSignal[] | ((previous: TradeSignal[]) => TradeSignal[])) => {
-    setSavedTuringSignals(previous => {
-      const saved = Array.isArray(previous) ? previous.filter(signal => signal && typeof signal.symbol === 'string') : [];
-      const next = typeof value === 'function' ? value(mergeSignals(saved, visibleReplaySamples)) : value;
-      // The archive regenerates sample rows. Persist only signals and user edits to those samples.
-      return next.filter(signal => !signal.turingReplaySample || signal.quality !== undefined || signal.jumpIssue !== undefined);
-    });
-  }, [setSavedTuringSignals, visibleReplaySamples]);
   const [signals, setSignals] = entryPeriod ? [entrySignals, setEntrySignals]
-    : turing ? [turingSignals, setTuringSignals] : [onlineSignals, setOnlineSignals];
+    : [onlineSignals, setOnlineSignals];
   const libraryName = SIGNAL_LIBRARY_NAMES[library];
   const onlineReconstruction = useFishReconstruction(user?.id, onlineSignals, fish.reconstruct);
-  const turingReconstruction = useFishReconstruction(user?.id, turingSignals, fish.reconstruct, true);
-  const reconstruction = turing ? turingReconstruction : onlineReconstruction;
+  const reconstruction = onlineReconstruction;
   // 定时自动捕捞：放在这里而不是面板里，面板收起时也照常按时捕
-  const reconstructionRunning = useRef(false); reconstructionRunning.current = onlineReconstruction.running || turingReconstruction.running;
+  const reconstructionRunning = useRef(false); reconstructionRunning.current = onlineReconstruction.running;
   const fishAuto = useFishAutoScan({ account: user?.id, selection: fishSelection,
     start: (settings, reportProgress) => fish.startWithProgress(settings, true, reportProgress), busy: () => fish.busy() || reconstructionRunning.current });
   const fishWasOpen = useRef(false);
@@ -387,14 +346,13 @@ export function TimeControl({
   const libraryMenu: { kind: SignalLibraryKind; count: number; title?: string }[] = [
     { kind: 'entry-period', count: entrySignals.length },
     { kind: 'library', count: onlineSignals.length, title: '上传「标的 + 时间 + 兜底区」，点开标的跳转盘面' },
-    { kind: 'turing', count: turingSignals.length, title: '使用导入的离线行情查看盘面和复盘' },
   ];
   const toggleLibrary = (next: SignalLibraryKind) => {
     signalLibraryView.current += 1;
     setFishOpen(false);
     if (next !== library) {
       setLibrary(next);
-      const nextSignals = next === 'entry-period' ? entrySignals : next === 'turing' ? turingSignals : onlineSignals;
+      const nextSignals = next === 'entry-period' ? entrySignals : onlineSignals;
       setImportOpen(nextSignals.length === 0);
       setMarketFilter('');
       setImportText('');
@@ -433,8 +391,7 @@ export function TimeControl({
     checked: number;
     total: number;
   } | null>(null);
-  const completedSignalAuditKeys = useRef<{ library?: string; turing?: string }>({});
-  const [turingCoverageWarning, setTuringCoverageWarning] = useState(false);
+  const completedSignalAuditKeys = useRef<{ library?: string }>({});
   /**
    * 行上的三个回调（跳转 / 删除 / 打分）必须**身份恒定**：
    * TimeControl 每跳一格模拟时间就重渲染一次（时钟、倍速、状态都挂在它身上），
@@ -466,11 +423,10 @@ export function TimeControl({
     if (!signalAuditKey) { setSignalAuditProgress(null); return; }
     const auditSignals = signalsRef.current.filter(s => !s.turingReplaySample && signalChartSymbol(s));
     if (auditSignals.length === 0) {
-      if (turing) setTuringCoverageWarning(false);
       setSignalAuditProgress(null);
       return;
     }
-    const source = turing ? 'turing' : 'library';
+    const source = 'library';
     if (completedSignalAuditKeys.current[source] === signalAuditKey) { setSignalAuditProgress(null); return; }
 
     const controller = new AbortController();
@@ -505,7 +461,6 @@ export function TimeControl({
       },
     ).then((summary) => {
       if (controller.signal.aborted) return;
-      if (turing) setTuringCoverageWarning(summary.retryableSymbols > 0);
       if (
         !summary.retryableReason
         && summary.retryableSymbols === 0
@@ -522,7 +477,6 @@ export function TimeControl({
   }, [
     signalAuditKey,
     setSignals,
-    turing,
     signalJumpInterval,
     signalJumpIntervalMs,
   ]);
@@ -605,8 +559,8 @@ export function TimeControl({
   }, [signalLibOpen, fishOpen, user?.id]);
 
   const doImport = (text: string) => {
-    const { signals: parsed, errors } = parseSignalText(text, turing ? turingCupSymbol : undefined);
-    const accepted = turing ? parsed : parsed.filter(signal => !isTuringCupSymbol(signal.symbol));
+    const { signals: parsed, errors } = parseSignalText(text);
+    const accepted = parsed.filter(signal => !isTuringCupSymbol(signal.symbol));
     setImportErrors(errors);
     if (accepted.length === 0) {
       toast.error('没有可导入的信号', { description: errors[0] ?? '请粘贴「日期时间表头 + 多行标的」或「标的, 时间, 兜底区」' });
@@ -659,14 +613,14 @@ export function TimeControl({
       if (!source) return;
       void (async () => {
         try {
-          await fishQuality.deleteSources?.([{ source, entry: null, origin: turing ? 'turing' : 'library' }]);
+          await fishQuality.deleteSources?.([{ source, entry: null, origin: 'library' }]);
           setSignals(previous => previous.filter(signal => signal.id !== id));
         } catch (error) {
           toast.error((error as Error).message);
         }
       })();
     },
-    [entryPeriod, setEntrySignals, fishQuality.deleteSources, setSignals, turing],
+    [entryPeriod, setEntrySignals, fishQuality.deleteSources, setSignals],
   );
   /**
    * 打分。setSignals 会将这次手动修改落盘，并顺着 saveSignals 推到云端；
@@ -681,8 +635,7 @@ export function TimeControl({
     if(fishSourcesRef.current.some(signal=>signalDedupKey(signal)===key))commitFish(fishSourcesRef.current.map(s => signalDedupKey(s) === key
       ? { ...s, quality, fishRatingUpdatedAt: Math.max(Date.now(), (s.fishRatingUpdatedAt ?? 0) + 1) } : s));
     if(onlineSignals.some(signal=>signalDedupKey(signal)===key))setOnlineSignals(previous=>setMatchingSourceQuality(previous,source,quality));
-    if(turingSignals.some(signal=>signalDedupKey(signal)===key))setTuringSignals(previous=>setMatchingSourceQuality(previous,source,quality));
-  },[commitFish,fishSourcesRef,qualityRatingsReady,saveSourceRating,onlineSignals,setOnlineSignals,turingSignals,setTuringSignals]);
+  },[commitFish,fishSourcesRef,qualityRatingsReady,saveSourceRating,onlineSignals,setOnlineSignals]);
   const rateQualitySourceRef = useRef(handleRateQualitySource);
   rateQualitySourceRef.current = handleRateQualitySource;
   const handleRateSignal = useCallback((id: string, next: number) => {
@@ -699,9 +652,6 @@ export function TimeControl({
   }, [entryPeriod, setEntrySignals]);
   const handleClearSignals = async () => {
     try {
-      if (turing && visibleReplaySamples.length) {
-        await fishQuality.deleteSources?.(visibleReplaySamples.map(source => ({ source, entry: null, origin: 'turing' })));
-      }
       setSignals([]);
       setImportErrors([]);
       toast.message(`${libraryName}已清空`);
@@ -731,11 +681,9 @@ export function TimeControl({
       }]);
       fileName = '进场期信号库-' + stamp + '.xlsx';
     } else {
-      const text = turing ? signals.map(signal =>
-        [turingCupTicker(signal.symbol), formatUTC8(signal.timeMs), signal.fallbackZone].join(', ')
-      ).join('\n') + '\n' : serializeSignals(signals);
+      const text = serializeSignals(signals);
       blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-      fileName = (turing ? 'turing-cup' : 'signal-library') + '-' + (stamp || 'export') + '.txt';
+      fileName = 'signal-library' + '-' + (stamp || 'export') + '.txt';
     }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -766,11 +714,8 @@ export function TimeControl({
     setPendingJump(request);
     try {
       const chartSymbol = signalChartSymbol(sig)!;
-      const result = await (sig.turingReplaySample
-        ? jumpTo(chartSymbol, sig.timeMs, { fromFirstCandle: true })
-        : jumpTo(chartSymbol, sig.timeMs));
+      const result = await jumpTo(chartSymbol, sig.timeMs);
       if (result.ok) {
-        if (sig.turingReplaySample) setDateInput(formatUTC8(sig.timeMs));
         if (sig.jumpIssue) {
           setSignals(prev => prev.map(item =>
             item.id === sig.id ? { ...item, jumpIssue: undefined } : item));
@@ -807,15 +752,12 @@ export function TimeControl({
     setPendingJump(request);
     const updateIssue = (issue: TradeSignal['jumpIssue']) => {
       if (fishSignal) fish.commit(fish.signalsRef.current.map(s => s.id === id ? { ...s, jumpIssue: issue } : s));
-      else (isTuringCupSymbol(sig.symbol) ? setTuringSignals : setOnlineSignals)(previous => previous.map(s => s.id === id ? { ...s, jumpIssue: issue } : s));
+      else if (!isTuringCupSymbol(sig.symbol)) setOnlineSignals(previous => previous.map(s => s.id === id ? { ...s, jumpIssue: issue } : s));
     };
     try {
-      const result = await (sig.turingReplaySample
-        ? jumpTo(chartSymbol, sig.timeMs, { fromFirstCandle: true })
-        : jumpTo(chartSymbol, sig.timeMs));
+      const result = await jumpTo(chartSymbol, sig.timeMs);
       if (pendingJumpRef.current !== request) return;
       if (result.ok) {
-        if (sig.turingReplaySample) setDateInput(formatUTC8(sig.timeMs));
         if (sig.jumpIssue) updateIssue(undefined);
         setFishOpen(false);
       } else {
@@ -828,7 +770,7 @@ export function TimeControl({
         setPendingJump(null);
       }
     }
-  }, [fish.commit, fish.signalsRef, rememberFishPosition, setOnlineSignals, setTuringSignals]);
+  }, [fish.commit, fish.signalsRef, rememberFishPosition, setOnlineSignals]);
 
   // 元素而不是内部组件：TimeControl 每跳一格时钟就重渲染，内部组件会被卸载重建、下拉面板随之关掉
   const speedButtons = <SpeedSelector speed={visualSpeed} onSelect={s => { setVisualSpeed(s); onSetSpeed(s); }} />;
@@ -889,7 +831,7 @@ export function TimeControl({
           </DropdownMenu>
         )}
 
-        <button type="button" aria-expanded={fishOpen} onClick={() => { collapseSignalLibrary(); if(!fishOpen)armQualityReturn(Date.now(),fishQuality.account); else setWorkspaceTuringOpen(false); setFishOpen(o => !o); }}
+        <button type="button" aria-expanded={fishOpen} onClick={() => { collapseSignalLibrary(); if(!fishOpen)armQualityReturn(Date.now(),fishQuality.account); setFishOpen(o => !o); }}
           className="fish-launch flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
           <Fish className="w-3 h-3" />渔
           <ChevronDown className={`w-3 h-3 transition-transform ${fishOpen ? 'rotate-180' : ''}`} />
@@ -937,7 +879,7 @@ export function TimeControl({
 
       {/* 信号库折叠面板 */}
       {signalLibOpen && (
-        <div key={libraryName} data-testid={entryPeriod ? 'entry-period-signal-library-panel' : turing ? 'turing-cup-panel' : 'signal-library-panel'} className="mt-2 border-t border-border/60 pt-2" onKeyDown={closeSignalLibraryOnEscape}>
+        <div key={libraryName} data-testid={entryPeriod ? 'entry-period-signal-library-panel' : 'signal-library-panel'} className="mt-2 border-t border-border/60 pt-2" onKeyDown={closeSignalLibraryOnEscape}>
 
           {/* 统一工具条：筛选 + 导入 / 导出 / 预检。
               原先「只放两个 12px 图标」的独立一行已并入这里——横向本来就过剩，
@@ -995,15 +937,13 @@ export function TimeControl({
                 </button>
               )}
               {!entryPeriod && signals.length > 0 && (
-                <SignalTurnoverButton turing={turing} signals={signals} run={fish.turnover} busyReason={fish.progress?.status === 'running' || reconstructionRunning.current ? '捕捞或复原进行中，结束后再统计' : undefined} />
+                <SignalTurnoverButton signals={signals} run={fish.turnover} busyReason={fish.progress?.status === 'running' || reconstructionRunning.current ? '捕捞或复原进行中，结束后再统计' : undefined} />
               )}
-              {(entryPeriod || turing) && <SignalLibraryBackup key={library + (user?.id ?? '')}
-                library={entryPeriod ? 'entry-period' : 'turing'} name={libraryName} signals={signals} disabled={entryNeedsSync || (turing && turingArchive.loading)}
+              {entryPeriod && <SignalLibraryBackup key={library + (user?.id ?? '')}
+                library="entry-period" name={libraryName} signals={signals} disabled={entryNeedsSync}
                 onImport={rows => {
                   if (entryPeriod) setEntrySignals(previous => mergeEntryPeriodSignals(previous, rows as EntryPeriodSignal[]));
-                  else setSavedTuringSignals(previous => mergeSignals(previous, rows.filter(row => !row.turingReplaySample || row.quality !== undefined || row.jumpIssue !== undefined)));
                 }} />}
-              {turing && user && <TuringCupReplayPanel key={user.id} accountId={user.id} source={turingArchive} />}
               {!entryPeriod && signalAuditProgress && (
                 <span
                   className="flex shrink-0 items-center gap-1 font-mono text-[10px] leading-4 text-muted-foreground/70"
@@ -1013,9 +953,6 @@ export function TimeControl({
                   <Loader2 className="h-2.5 w-2.5 animate-spin" />
                   预检 {signalAuditProgress.checked}/{signalAuditProgress.total}
                 </span>
-              )}
-              {turing && !signalAuditProgress && turingCoverageWarning && (
-                <span className="text-[10px] text-muted-foreground">部分信号缺少当前周期的离线 K 线</span>
               )}
               <button type="button" aria-label={`收起${libraryName}`} title={`收起${libraryName}`}
                 onClick={closeSignalLibrary}
@@ -1038,7 +975,7 @@ export function TimeControl({
           ) : (
             <div className="mb-1.5">
             <div className="mb-1.5 text-[10px] text-muted-foreground">
-              上传 / 粘贴信号 · 支持「<span className="font-mono text-foreground">日期时间表头 + 多行标的</span>」或「<span className="font-mono text-foreground">标的, 时间, 兜底区</span>」· 时间按 UTC+8 · {turing ? '标的需与离线行情一致' : '标的自动补 USDT'}
+              上传 / 粘贴信号 · 支持「<span className="font-mono text-foreground">日期时间表头 + 多行标的</span>」或「<span className="font-mono text-foreground">标的, 时间, 兜底区</span>」· 时间按 UTC+8 · 标的自动补 USDT
             </div>
             <textarea
               value={importText}
@@ -1091,7 +1028,7 @@ export function TimeControl({
             ) : sortedFiltered.length === 0 ? (
               <div className="rounded border border-dashed border-border/60 px-3 py-4 text-center text-[10px] text-muted-foreground">
                 {signals.length === 0
-                  ? entryPeriod ? '暂无进场期信号。上传 Excel 即可导入。' : turing ? '图灵杯暂无信号。导入行情文件后，回放样本会出现在这里，也可以上传或粘贴信号。' : '还没有信号。上传或粘贴「标的 + 时间 + 兜底区」后，这里会列出（可按标的或时间排序），点开即可越过手动输入、直接跳转盘面。'
+                  ? entryPeriod ? '暂无进场期信号。上传 Excel 即可导入。' : '还没有信号。上传或粘贴「标的 + 时间 + 兜底区」后，这里会列出（可按标的或时间排序），点开即可越过手动输入、直接跳转盘面。'
                   : '没有匹配的标的。'}
               </div>
             ) : (

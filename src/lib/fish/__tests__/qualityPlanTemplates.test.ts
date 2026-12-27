@@ -60,3 +60,14 @@ it('restores archived versions into a new entry without overwriting current or r
  expect(archived.holdingEdition).toBeUndefined();
  expect(restored.planTemplates![0]).toEqual(initial.planTemplates![0]);expect(t.id).not.toBe(archived.id);expect(t.name).toBe('好组合（恢复）');expect(t.plan).toEqual(archived.plan);expect(t.plan).not.toBe(archived.plan);
 });
+
+it('excludes retired templates from the active catalog and cannot copy them back', () => {
+  const archived = {...plan, initialization: 'turing-origin-v1' as const};
+  const study = saveQualityPlanTemplate(newQualityStudy(1), plan, '常规');
+  const old = {...study.planTemplates![0], id:'legacy', name:'历史副本', plan:archived};
+  study.planTemplates!.push(old);
+  expect(activeQualityPlanTemplates(study).map(t=>t.name)).toEqual(['常规']);
+  expect(() => qualityPlanFromTemplate(old,'copy')).toThrow(/停用/);
+  expect(() => saveQualityPlanTemplate(study,archived,'copy')).toThrow(/停用/);
+  expect(study.planTemplates![1]).toEqual(old);
+});

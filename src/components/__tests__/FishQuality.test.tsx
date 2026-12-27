@@ -283,19 +283,14 @@ it('saves detached structure/attack plans without rebuilding the selected branch
  }
  expect(plan).toEqual(before);expect(s.start).not.toHaveBeenCalled();
 },30000);
-it('saves a Turing copy without enabling default holding conditions or changing the original', () => {
+it('不再允许从持仓编辑器创建图灵杯方案', () => {
  const s=state(), original=structuredClone(s.study.sellPlans![0]);
  delete original.mirrorTakeProfit; delete original.addition;
  s.study.sellPlans=[original];
  render(<FishQuality state={s}/>);
  openOriginalMonitor();
- fireEvent.click(screen.getByLabelText('新建图灵杯专用副本 1'));
- fireEvent.click(screen.getByRole('button',{name:'保存全部 2 套方案'}));
- const saved=vi.mocked(s.setSellPlans).mock.calls[0][0];
- expect(saved[0]).toEqual(original);
- expect(saved[1].initialization).toBe('turing-origin-v1');
- expect(saved[1].mirrorTakeProfit).toBeUndefined(); expect(saved[1].addition).toBeUndefined();
- expect(saved[1].rule).toEqual(original.rule);
+ expect(screen.queryByLabelText(/新建图灵杯专用副本/)).toBeNull();
+ expect(s.setSellPlans).not.toHaveBeenCalled();
 },30000);
 it('keeps static and dynamic modules separate and opens the new three-stage settings', () => {
  const s=state();
@@ -1739,7 +1734,7 @@ it('opens the existing regret library from workspace sources even when buy filte
   expect(sourceToggle).toHaveAttribute('aria-expanded', 'false');
   expect(sources.getAllByRole('button')).toEqual([sourceToggle]);
   fireEvent.click(sourceToggle);
-  for (const name of ['信号库','图灵杯','鱼舱','捕捞库','过滤库','筛选库','后悔库','监测库']) {
+  for (const name of ['信号库','鱼舱','捕捞库','过滤库','筛选库','后悔库','监测库']) {
     expect(sources.getByRole('button', {name})).toBeVisible();
   }
   const openRegret = sources.getByRole('button', {name:'后悔库'});

@@ -16,7 +16,7 @@ export function downloadLibraryJson(name: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-type Library = 'entry-period' | 'turing';
+type Library = 'entry-period';
 export function readSignalBackup(text: string, library: Library): TradeSignal[] {
   const data = JSON.parse(text);
   if (data?.format !== 'veil-signal-library' || data.version !== 1 || data.library !== library ||
@@ -25,7 +25,7 @@ export function readSignalBackup(text: string, library: Library): TradeSignal[] 
     if (!row || typeof row.id !== 'string' || !row.id || typeof row.symbol !== 'string' || !row.symbol ||
         !Number.isSafeInteger(row.timeMs) || typeof row.timeLabel !== 'string' || typeof row.fallbackZone !== 'string')
       throw Error('备份包含无效信号');
-    if (library === 'turing' ? !isTuringCupSymbol(row.symbol) :
+    if (isTuringCupSymbol(row.symbol) || row.turingReplaySample ||
       !['进1', '进1(逼近)'].includes(row.entryPeriod?.mark) ||
       !['crypto','us','cn','unknown','indicator','commodity'].includes(row.entryPeriod?.market) ||
       (row.entryPeriod.endTimeMs !== undefined && !Number.isSafeInteger(row.entryPeriod.endTimeMs)))

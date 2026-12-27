@@ -5,7 +5,7 @@ import { PRE_ENTRY_INTRABAR_VERSION, PRE_ENTRY_ZERO_TRADE_VERSION, preEntrySigna
 import { FishScanner } from '../fishScanner';
 import { loadTuringReplayArchive, parseTuringReplayArchive } from '../turingCupReplayArchive';
 import { turingReplaySamples } from '../turingReplaySamples';
-import { createTuringQualityPlan } from '../fish/qualityTuringPlan';
+import { createTuringQualityPlan } from '@/test/legacyCupPlans';
 import { makeQualitySellPlan } from '../fish/qualitySellPlans';
 import { importQualityLibrary, newQualityStudy, qualityComparisonRows } from '../fish/quality';
 

@@ -6,7 +6,7 @@ import { FishScanner } from '../fishScanner';
 import { loadTuringReplayArchive, parseTuringReplayArchive } from '../turingCupReplayArchive';
 import { turingReplaySamples } from '../turingReplaySamples';
 import { buildFusionTemplatePlan } from '../fish/qualityBuiltinTemplates';
-import { createTuringQualityPlan } from '../fish/qualityTuringPlan';
+import { createTuringQualityPlan } from '@/test/legacyCupPlans';
 import { freezeQualityPlan, planVersionChanges } from '../fish/qualityPlanVersions';
 import { importQualityLibrary, newQualityStudy, qualityComparisonRows, type QualityResult } from '../fish/quality';
 

@@ -74,7 +74,6 @@ import { normalizeSignalQuality, signalMonthKey, type TradeSignal } from '@/lib/
 import {SignalQualityStars} from './SignalQualityStars';
 import {toast} from '@/lib/notificationCenter';
 import { isTuringCupSymbol, turingCupTicker } from '@/lib/turingCupSymbol';
-import { isDelayedTuringReplaySample } from '@/lib/turingReplaySamples';
 import { EXCHANGE_NAMES } from '@/lib/fish/exchanges';
 import { formatUTC8 } from '@/lib/timeFormat';
 import { hasQualityExit, qualityEntryIdentity, standaloneBuyFilters, activeStandaloneBuyFilters, activeBuyFilters, anyBuyFilters, qualityDrawdownPct, qualityDisplayRows, qualityFilterReadingKey, qualityFilterStatus, type QualityBuyFilter, type QualityFilterStatus, type QualityGroup, type QualityResult, type QualitySample, qualityRuleText } from '@/lib/fish/quality';
@@ -88,7 +87,6 @@ import {staticTimeSample} from '@/lib/fish/qualityFilterTime';
 import { ATR_PRICE_PCT_DEF } from '@/lib/deepDig/features';
 import { isAtrPriceFilter, qualityFilterCell, qualityFilterColumns, qualityFilterValue } from '@/lib/fish/qualityFilterColumns';
 import { activeSignalMetrics, SIGNAL_GUARD_PCT, makeSignalGuardFilter, signalGuardPercentMetric, signalReadingCell, signalReadingKey, type QualitySignalMetric } from '@/lib/fish/qualitySignalReadings';
-import { createStaticFilterPlan, createTuringStaticFilterPlan } from '@/lib/fish/qualityStaticFilterPlan';
 import { activeQualityPlanTemplates, qualityPlanFromTemplate } from '@/lib/fish/qualityPlanTemplates';
 import { SaveTemplateButton, TemplatePicker } from './FishQualitySellPlansEditor';
 import { rangeSelect } from '@/lib/listRangeSelect';
@@ -158,21 +156,17 @@ function BuyFilterEditor({ state, done, selectedCount, initialGuard }: { state: 
   const signalChoices = useMemo(() => qualityFilterMenuChoices(definitions, true), [definitions]);
   const signalGroups = [...new Set(signalChoices.map(choice => choice.group))];
   const savedFilters = standaloneBuyFilters(state.study);
-  const savedTuring = state.study.turingStaticSettings;
-  const activePlan = savedTuring?.active ? savedTuring.plan : undefined;
-  const [planDraft, setPlanDraft] = useState(activePlan);
   const [draft, setDraft] = useState(() => {
-    const existing = activePlan?.staticFilter?.filters ?? savedFilters;
+    const existing = savedFilters;
     return staticFilterDraft(initialGuard ? [...existing,makeSignalGuardFilter(initialGuard,0,3)] : existing);
   });
   const [readingDraft, setReadingDraft] = useState(() => signalMetricDraft(
-    (activePlan?.staticFilter?.metrics ?? state.study.signalMetrics ?? []).filter(metric =>
+    (state.study.signalMetrics ?? []).filter(metric =>
       !initialGuard || signalGuardPercentMetric(metric).id !== initialGuard.id)));
 
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(!!initialGuard);
-  const turing = !!planDraft?.initialization;
   const configured = readingDraft.length > 0 || draft.some(row => row.enabled);
   const canSave = state.ready && !!(readingDraft.length || draft.length || state.study.signalMetrics?.length || savedFilters.length);
   const busy = saving || state.filterRunning || state.signalValues?.running;
@@ -182,20 +176,15 @@ function BuyFilterEditor({ state, done, selectedCount, initialGuard }: { state: 
   };
   const add = () => {
     setDirty(true);
-    const choice = turing ? choices.find(choice => choice.key === 'state-no-btc-v1:state') : choices.find(choice => choice.key === 'state:state');
+    const choice = choices.find(choice => choice.key === 'state:state');
     const initial = choice ?? choices[0];
     setDraft(previous => [...previous, { choice: initial?.key ?? '', direction: initial?.featureId === ATR_PRICE_PCT_DEF.id ? '<' : '>', threshold: '0.7', enabled: true }]);
   };
   const loadPlan = (plan?: QualityGroup) => {
-    setPlanDraft(plan);
     setDraft(staticFilterDraft(plan?.staticFilter?.filters ?? savedFilters));
     setReadingDraft(signalMetricDraft(plan?.staticFilter?.metrics ?? state.study.signalMetrics ?? []));
-    setDirty(plan !== activePlan);
+    setDirty(true);
     setError('');
-  };
-  const createTuringCopy = () => {
-    try { loadPlan(createTuringStaticFilterPlan(savedFilters, state.study.signalMetrics ?? [], definitions)); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : '创建图灵杯副本失败'); }
   };
   const apply = async (run: boolean) => {
     setSaving(true);
@@ -241,13 +230,8 @@ function BuyFilterEditor({ state, done, selectedCount, initialGuard }: { state: 
       });
       const updatedFilters = filters.length !== savedFilters.length || filters.some((filter, i) => filter !== savedFilters[i]) ? filters : undefined;
       if (state.saveStaticSettings) {
-        const original = planDraft?.staticFilter;
-        const unchanged = original?.filters.length === filters.length && original.filters.every((f, index) => f === filters[index])
-          && original.metrics.length === metrics.length && original.metrics.every((m, index) => m === metrics[index]);
-        const turingPlan = turing ? unchanged ? planDraft : createStaticFilterPlan(filters, metrics, planDraft?.initialization)
-          : activePlan ? null : undefined;
-        const saved = turingPlan === undefined ? await state.saveStaticSettings(metrics, updatedFilters)
-          : await state.saveStaticSettings(metrics, updatedFilters, turingPlan);
+        const saved = state.study.turingStaticSettings?.active ? await state.saveStaticSettings(metrics, updatedFilters, null)
+          : await state.saveStaticSettings(metrics, updatedFilters);
         if (!saved) throw Error('设置尚未保存，请重试');
       } else if (updatedFilters) state.setFilters(updatedFilters);
       done();
@@ -261,13 +245,9 @@ function BuyFilterEditor({ state, done, selectedCount, initialGuard }: { state: 
   const moduleClass = 'space-y-3 rounded-lg border border-border/70 bg-background/45 p-3.5';
   return <div className="space-y-3" data-testid="quality-buy-filter-editor">
     {state.saveStaticSettings && <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="text-muted-foreground">{turing ? '图灵杯专用 v1 · 从首根完整 K 线初始化' : '常规历史预热'}</span>
+      <span className="text-muted-foreground">常规历史预热</span>
       <div className="flex flex-wrap items-center gap-1">
-        {!turing && <button type="button" className={button} disabled={!state.ready || !!busy || dirty || !!activePlan || !(savedFilters.length || state.study.signalMetrics?.length)}
-          title="先保存设置，再用已保存的条件与读数算法创建图灵杯副本" onClick={createTuringCopy}>图灵杯副本</button>}
-        {turing && <button type="button" className={button} disabled={!!busy} onClick={()=>loadPlan()}>载入常规设置</button>}
-        {!turing && savedTuring && <button type="button" className={button} disabled={!!busy} onClick={()=>loadPlan(savedTuring.plan)}>载入已存图灵杯设置</button>}
-        <SaveTemplateButton index={0} ariaLabel="把当前静态过滤设置存为模板" defaultName={turing ? '静态过滤 · 图灵杯专用 v1' : '静态过滤'}
+        <SaveTemplateButton index={0} ariaLabel="把当前静态过滤设置存为模板" defaultName="静态过滤"
           disabledReason={!state.ready || !state.savePlanTemplate ? '模板尚未恢复' : busy || dirty || !(draft.length || readingDraft.length) ? '请先保存当前静态过滤设置' : undefined}
           onSave={name=>state.savePlanTemplate!('static-filter',name)}/>
         <TemplatePicker purpose="static" disabled={!state.ready || !!busy}
@@ -581,7 +561,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
   const allRows = useMemo(() => {
     if (!open) return NO_QUALITY_ROWS;
     const rows = templateTable?.rows ?? qualityDisplayRows({ samples });
-    return archiveView && !importingArchive ? rows : rows.filter(row => !isDelayedTuringReplaySample(row.source));
+    return archiveView && !importingArchive ? rows : rows.filter(row => !isTuringCupSymbol(row.source.symbol) && !row.source.turingReplaySample);
   }, [templateTable, samples, archiveView, importingArchive, open]);
   const screeningResults=useMemo(()=>open ? qualityScreeningResults({screeningResults:study.screeningResults,screeningRounds:study.screeningRounds},archiveView?undefined:state.preEntry?.library,archiveView) : [],[study.screeningResults,study.screeningRounds,state.preEntry?.library,archiveView,open]);
   const screeningIndex=useMemo(()=>screeningResultIndex(screeningResults),[screeningResults]);
@@ -863,7 +843,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
   const outsideSelection = useMemo(() => {
     if (selectedTotal <= selectedCount) return null;
     const inside = new Set(scopedSelected.map(qualityTableSignalKey)), rows = selectedBatch.filter(r => !inside.has(qualityTableSignalKey(r)));
-    const bySource = (['mined', 'fish', 'library', 'turing', 'pre-entry'] as const).map(o => ({ o, n: countSignals(rows.filter(r => hasSource(r, o))) })).filter(x => x.n);
+    const bySource = (['mined', 'fish', 'library', 'pre-entry'] as const).map(o => ({ o, n: countSignals(rows.filter(r => hasSource(r, o))) })).filter(x => x.n);
     const names = QUALITY_SOURCE_NAMES;
     return { count: selectedTotal - selectedCount, text: bySource.map(x => `${names[x.o]} ${x.n}`).join('、') };
   }, [selectedBatch, scopedSelected, selectedTotal, selectedCount]);
@@ -871,7 +851,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
   const revealSelected = () => {
     const sel = selectedBatch;
     setDirectoryChoice(undefined);sourceDefaulted.current=true;
-    if (origin && (origin==='filter'||sel.some(r => !hasSource(r, origin)))) setOrigin((['mined', 'fish', 'library', 'turing', 'pre-entry'] as const).find(o => sel.every(r => hasSource(r, o))) ?? '');
+    if (origin && (origin==='filter'||sel.some(r => !hasSource(r, origin)))) setOrigin((['mined', 'fish', 'library', 'pre-entry'] as const).find(o => sel.every(r => hasSource(r, o))) ?? '');
     if (month && sel.some(r => signalMonthKey(qualitySignalTime(r.source)) !== month)) setMonth('');
     if (query.trim() && sel.some(r => !r.source.symbol.toUpperCase().includes(query.trim().toUpperCase()))) setQuery('');
     if (activeAlgorithms.length && sel.some(r => !activeAlgorithms.includes(r.detectorId ?? ''))) setAlgorithmsState([]);
@@ -1218,7 +1198,7 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
       <p>暂停继续沿用本轮冻结条件；要使用新条件和时限，选「从头重新筛选」。旧的无限时暂停轮次保留，主按钮另开有限时新轮次。保存方案只保存设置；「保存并开始三阶筛选」按新设置从头运行。</p>
       <p>持仓监测按各条记录自己的入场时间、当前方案及各条件的生效范围运行。已完成且条件未变的结果可沿用；要全部重算，从监测按钮右侧的 ▾ 选「从头重新计算」。</p>
       <p>在「来源」打开各库，勾选记录并导入组合表。表内删除只移除本表记录。静态过滤、手动筛选和持仓监测完成后，可在组合表保存到对应库。</p>
-      <p>信号库与图灵杯按信号时间入场，历史鱼按首次能发现的捕捞时刻入场，实时新鱼按实际发现时点入场；动态入选记录改用首次满足时间。图灵杯使用独立离线行情。连续复投归档按已保存净额展示，其余模拟收益未扣手续费、资金费和滑点；缺数据不计为零收益，重叠探测分组的盈亏不直接相加。</p>
+      <p>信号库按信号时间入场，历史鱼按首次能发现的捕捞时刻入场，实时新鱼按实际发现时点入场；动态入选记录改用首次满足时间。连续复投归档按已保存净额展示，其余模拟收益未扣手续费、资金费和滑点；缺数据不计为零收益，重叠探测分组的盈亏不直接相加。</p>
     </></FishQualityManual></>}
     {open && <div id={contentId} className={archiveKind ? "space-y-2" : "mt-2 space-y-2"}>
       {!archiveView&&<div className={fishRail} aria-label="鱼质量工作模块" data-testid="quality-modules">
@@ -1365,7 +1345,6 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
       {workspace && <div className="flex items-start gap-2" data-testid="quality-workspace-source-row">
         <div className="min-w-0 flex-1"><FishQualityModule title="来源" defaultOpen={false} icon={Database} testId="quality-workspace-sources">
         <FishWorkspaceSource name="信号库" loadSnapshot={workspace.sources?.library} onImport={importWorkspace} prepareImport={prepareSourceImport}/>
-        <FishWorkspaceSource name="图灵杯" loadSnapshot={workspace.sources?.turing} onImport={importWorkspace} prepareImport={prepareSourceImport} {...state.workspaceTuringSource}/>
         <FishWorkspaceSource name="鱼舱" loadSnapshot={workspace.sources?.fish} onImport={importWorkspace} prepareImport={prepareSourceImport}/>
         {mining ? <button type="button" className={fishSourceButton} onClick={()=>openWorkspaceLibrary('mined')}><Database aria-hidden className="h-3 w-3"/>捕捞库</button> :
           <FishWorkspaceSource name="捕捞库" loadSnapshot={workspace.sources?.mined} onImport={importWorkspace}/>}
@@ -1389,7 +1368,6 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
         {!workspace && <FishQualitySourcePicker value={origin} onSelect={selectSource} options={[
           {value:'',label:'全部来源',count:countSignals(batch)},
           {value:'library',label:'信号库',count:countSignals(batch.filter(r=>hasSource(r,'library')))},
-          {value:'turing',label:'图灵杯',count:countSignals(batch.filter(r=>hasSource(r,'turing')))},
           ...(!archiveView?[{value:'filter' as const,label:'过滤库',count:new Set(study.filterLibrary?.records.map(r=>qualityEntryIdentity(r.source,r.enteredAt))).size}]:[]),
           {value:'pre-entry',label:'筛选库',count:state.preEntry?new Set(state.preEntry.library.records.filter(r=>r.status==='matched').map(r=>[r.sample.source.symbol,r.matchedAt].join('|'))).size:countSignals(batch.filter(r=>hasSource(r,'pre-entry')))},
           {value:'mined',label:'捕捞库',count:countSignals(batch.filter(r=>hasSource(r,'mined')))},
@@ -1534,7 +1512,7 @@ export function ArchivedQualityBoard({ directoryRows, study, onJump, canJump, se
   canJump?: (source: TradeSignal) => boolean;
   selection?: { rowIds: string[]; onChange: (ids: readonly string[]) => void };
 }) {
-  const [localSelection, setLocalSelection] = useState(()=>directoryRows?.initiallySelected?qualityDisplayRows(study).filter(r=>!isDelayedTuringReplaySample(r.source)).map(r=>r.id):onImportRows ? [] : study.selectedRowIds ?? []);
+  const [localSelection, setLocalSelection] = useState(()=>directoryRows?.initiallySelected?qualityDisplayRows(study).filter(r=>!isTuringCupSymbol(r.source.symbol) && !r.source.turingReplaySample).map(r=>r.id):onImportRows ? [] : study.selectedRowIds ?? []);
   const selectedRowIds = selection?.rowIds ?? localSelection;
   const onSelectionChange = selection?.onChange;
   const state = useMemo(() => {

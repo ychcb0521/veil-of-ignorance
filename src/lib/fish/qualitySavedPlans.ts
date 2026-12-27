@@ -44,7 +44,7 @@ export interface RecoverableQualityPlan {plan:QualityGroup;at:number;source:stri
 /** Offer frozen historical snapshots for review. Never silently restore a user's deletions. */
 export function recoverableQualityPlans(study:FishQualityStudy,entries:readonly SavedQualityPlan[]=[]):RecoverableQualityPlan[]{
  const active=new Set(study.sellPlans?.map(p=>p.id)),candidates=new Map<string,RecoverableQualityPlan>();
- const add=(plan:QualityGroup|undefined,at:number,source:string)=>{if(!plan?.id||active.has(plan.id))return;const old=candidates.get(plan.id);if(!old||at>old.at)candidates.set(plan.id,{plan,at,source});};
+ const add=(plan:QualityGroup|undefined,at:number,source:string)=>{if(!plan?.id||plan.initialization||active.has(plan.id))return;const old=candidates.get(plan.id);if(!old||at>old.at)candidates.set(plan.id,{plan,at,source});};
  const times=new Map<string,number>();for(const r of study.monitorLibrary?.records??[])times.set(r.settingId,Math.max(times.get(r.settingId)??0,r.updatedAt));
  for(const s of study.monitorLibrary?.settings??[])add(s.plan,times.get(s.id)??0,'监测快照');
  for(const r of study.campaignRuns??[])add(r.plan,r.result.evaluatedAt,'战役快照');

@@ -1,10 +1,8 @@
-import type { DeepDigFeatureDef } from '../deepDig/features';
-import { shortFishHash } from './algorithm';
 import type { QualityBuyFilter, QualityGroup } from './quality';
 import { TURING_INITIALIZATION_VERSION } from './qualityInitialization';
 import { freezeQualityPlan, planVersionChanges } from './qualityPlanVersions';
 import type { QualitySignalMetric } from './qualitySignalReadings';
-import { turingScreeningMetric, validateTuringScreeningMetrics } from './qualityTuringPlan';
+import { validateTuringScreeningMetrics } from './qualityTuringPlan';
 
 export const STATIC_FILTER_VERSION = 'static-filter-v1';
 
@@ -33,17 +31,6 @@ export function createStaticFilterPlan(
     staticFilter: { version: STATIC_FILTER_VERSION, filters: [...filters], metrics: [...metrics] },
   };
   return freezeQualityPlan(structuredClone(plan));
-}
-
-export function createTuringStaticFilterPlan(
-  filters: readonly QualityBuyFilter[], metrics: readonly QualitySignalMetric[], definitions: readonly DeepDigFeatureDef[],
-): QualityGroup {
-  const copyMetrics = metrics.map(metric => {
-    const copy = turingScreeningMetric(metric, definitions);
-    return copy === metric ? metric : { ...copy, id: shortFishHash(JSON.stringify([copy.snapshot.featureId+':'+copy.metric, copy.snapshot.definitionKey, copy.snapshot.interval])) };
-  });
-  return createStaticFilterPlan(filters.map(filter => turingScreeningMetric(filter, definitions)),
-    [...new Map(copyMetrics.map(metric => [metric.id, metric])).values()], TURING_INITIALIZATION_VERSION);
 }
 
 export function validateTuringStaticFilterPlan(plan: QualityGroup) {

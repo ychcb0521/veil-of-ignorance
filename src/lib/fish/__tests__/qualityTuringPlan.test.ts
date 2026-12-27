@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
 import { BUILTIN_FEATURES, definitionKey } from '@/lib/deepDig/features';
-import { createTuringPreEntryPlan, createTuringQualityPlan } from '../qualityTuringPlan';
+import { createTuringPreEntryPlan, createTuringQualityPlan } from '@/test/legacyCupPlans';
 import { activeStandaloneBuyFilters, collectFishQuality, newQualityStudy, qualityComparisonRows, qualityFilterReadingKey, qualityMetricPlan, qualityResultKey, type QualityFilterReading, type QualityGroup, type QualitySample } from '../quality';
 import { freezeQualityPlan, planVersionChanges } from '../qualityPlanVersions';
-import { createTuringStaticFilterPlan } from '../qualityStaticFilterPlan';
+import { createTuringStaticFilterPlan } from '@/test/legacyCupPlans';
 import { activeSignalMetrics, signalReadingKey } from '../qualitySignalReadings';
 import { entryCondition, emptyPreEntryThreeStage, signalAnchoredPreEntryThreeStage } from '../preEntryThreeStage';
 import { makeQualityBuyFilter, makeQualitySignalMetrics } from '../qualityFilters';
@@ -81,9 +81,12 @@ it('runs both static tasks from the archive origin, retains old cache keys and r
  expect(qualityFilterSettingSignature([active])).not.toBe(qualityFilterSettingSignature([filter]));
  expect(filterReadings).toEqual([{key:qualityFilterReadingKey(row,active),value:101,at:time}]);
  expect(signalReadings).toEqual([{key:signalReadingKey(row,signalMetric),value:101,at:time}]);
- const template = saveQualityPlanTemplate(study,plan,'fixture template').planTemplates![0];
+ expect(()=>saveQualityPlanTemplate(study,plan,'fixture template')).toThrow('停用');
+ const template = {id:'old',name:'fixture template',plan};
  const roundTripped = JSON.parse(JSON.stringify(template));
- expect(qualityPlanFromTemplate(roundTripped,'copy').staticFilter).toEqual(plan.staticFilter);
+ expect(roundTripped.plan.staticFilter).toEqual(plan.staticFilter);
+ expect(planVersionChanges(roundTripped.plan)).toEqual([]);
+ expect(()=>qualityPlanFromTemplate(roundTripped,'copy')).toThrow('停用');
  roundTripped.plan.staticFilter.filters[0].threshold = 999;
- expect(()=>qualityPlanFromTemplate(roundTripped,'copy')).toThrow('算法版本');
+ expect(planVersionChanges(roundTripped.plan).length).toBeGreaterThan(0);
 });

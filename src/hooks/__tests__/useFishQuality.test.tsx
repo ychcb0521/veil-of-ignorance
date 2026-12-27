@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { FishWorkspaceSource } from '@/components/FishWorkspaceSource';
-import { useFishQuality } from '@/hooks/useFishQuality';
+import { activeFishSettings, useFishQuality } from '@/hooks/useFishQuality';
 import { newQualityStudy, importQualityFish, importQualityLibrary, qualityResultKey, qualityComparisonRows, qualityDisplayRows, qualityRunSamples, type QualityRunOptions } from '@/lib/fish/quality';
 import { definitionKey, BSS_DEF, STATE_DEF, FEATURES_KEY } from '@/lib/deepDig/features';
 import { __resetNotificationCenterForTests, isNotificationHistoryOnly } from '@/lib/notificationCenter';
@@ -109,7 +109,8 @@ it('opens the three workspace sources before recovery and imports into the resto
   const row = qualityComparisonRows(library)[0];
   expect(row.source.symbol).toBe(signal.symbol);
   expect(qualityComparisonRows(sources.fish())[0].source.symbol).toBe(signal.symbol);
-  expect(qualityComparisonRows(sources.turing())[0].source.symbol).toBe(replay.symbol);
+  expect(sources).not.toHaveProperty('turing');
+  expect(sources.mined).toBeTypeOf('function');
   expect(result.current.workspace!.importRows(library, [row.id])).toBe(false);
   expect(storage.save).not.toHaveBeenCalled();
 
@@ -1213,4 +1214,20 @@ it('runs all three stages on the locked batch despite later selection changes an
   expect(restored.result.current.lockedBatch?.rowIds).toEqual(rowIds);
   act(() => restored.result.current.setLockedBatch(null));
   expect(restored.result.current.lockedBatch).toBeNull();
+});
+
+it('retires cup settings and their selection without modifying the frozen snapshot', () => {
+  const study = newQualityStudy();
+  const regular = {id:'normal'} as import('@/lib/fish/quality').QualityGroup;
+  const retired = {...regular, id:'old', initialization:'turing-origin-v1' as const};
+  study.sellPlans = [regular, retired];
+  study.selectedSellId = retired.id;
+  study.turingStaticSettings = {active:true, plan:retired, updatedAt:1};
+  const before = structuredClone(study);
+  const current = activeFishSettings(study);
+  expect(current.sellPlans).toEqual([regular]);
+  expect(current.selectedSellId).toBeUndefined();
+  expect(current.turingStaticSettings).toEqual({...before.turingStaticSettings,active:false});
+  expect(activeFishSettings(current)).toBe(current);
+  expect(study).toEqual(before);
 });

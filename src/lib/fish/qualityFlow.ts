@@ -7,7 +7,7 @@ export const FLOW_SELL_VERSION = 'flow-turn-exit-5m-v1' as const;
 export type FlowExit = { version: typeof FLOW_SELL_VERSION; cba?: true; ctba?: true };
 export function flowExitIdentity(config: FlowExit) {
   if(config.version !== FLOW_SELL_VERSION || !(config.cba || config.ctba) ||
-    [config.cba,config.ctba].some(v=>v!==undefined&&v!==true))throw Error('图灵杯转弱卖出版本或条件无效');
+    [config.cba,config.ctba].some(v=>v!==undefined&&v!==true))throw Error('CBA/CTBA 转弱卖出版本或条件无效');
   return [FLOW_SELL_VERSION,FLOW_VERSION,!!config.cba,!!config.ctba];
 }
 type Context = {row:TradeSignal;load:FishReconstructionLoader;signal:AbortSignal};

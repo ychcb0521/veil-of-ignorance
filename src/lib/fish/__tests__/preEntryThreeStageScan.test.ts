@@ -10,7 +10,7 @@ import { withTuringInitialization } from '../qualityInitialization';
 import { defaultEntryStallTurn } from '../preEntryStallTurn';
 import { sample as dblBars } from '@/lib/__tests__/fixtures/dblBars';
 import { ADDITION_VETO_DEFAULTS, guardDistanceConfig } from '../qualityAdditionVeto';
-import { createTuringPreEntryPlan } from '../qualityTuringPlan';
+import { createTuringPreEntryPlan } from '@/test/legacyCupPlans';
 
 const mocked=vi.hoisted(()=>({events:[] as number[],broken:[] as number[]}));
 vi.mock('../preEntryGuardEvent',async original=>{
