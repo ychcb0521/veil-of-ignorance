@@ -289,3 +289,14 @@ it.each([[], [position]].map(positions=>({positions})))('labels cached positions
   expect(screen.queryByText('空仓')).toBeNull();
   if(positions.length) expect(screen.getByText('BEATUSDT')).toBeVisible();
 });
+
+it('opens only the selected live radar without toggling the exchange details',async()=>{
+  const live={snapshot:{observedAt:at,positions:[position]},histories:new Map()};
+  render(<UsdtPositionRows live={live as never}/>);
+  const button=screen.getByRole('button',{name:'BEATUSDT 趋势雷达'});
+  fireEvent.click(button);
+  expect(await screen.findByLabelText('BEATUSDT 趋势评分',{}, {timeout:5000})).toBeVisible();
+  expect(button.closest('details')).not.toHaveAttribute('open');
+  fireEvent.click(button);
+  expect(screen.queryByLabelText('BEATUSDT 趋势评分')).toBeNull();
+});

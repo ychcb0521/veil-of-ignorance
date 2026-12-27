@@ -18,7 +18,7 @@ import { STAR_BARS, STAR_MINUTE, minuteGateReader, rejectsStar } from './starRaz
 import { FishError,fishTurnoverCheck,validateFishBars } from './shared';
 
 // 两个相邻的 30 分钟窗口，12 个五分钟收益率共用边界收盘价。
-function volatilityDecay(bars:Awaited<ReturnType<FishReconstructionLoader>>) {
+export function volatilityDecay(bars:Awaited<ReturnType<FishReconstructionLoader>>) {
   const logs=bars.map(b=>{
     if(!Number.isFinite(b.close)||b.close<=0)throw new FishError('价格波动衰退缺少有效收盘价','readings');
     return Math.log(b.close);
@@ -33,7 +33,7 @@ function volatilityDecay(bars:Awaited<ReturnType<FishReconstructionLoader>>) {
 }
 
 // 信号前六根完整 5m。前段振幅或区间为零时该比值无定义，沿用回放的放行规则。
-function shortRangeScores(bars:Awaited<ReturnType<FishReconstructionLoader>>){
+export function shortRangeScores(bars:Awaited<ReturnType<FishReconstructionLoader>>){
   let prior=0,recent=0,high=-Infinity,low=Infinity;
   for(const [i,b] of bars.entries()){
     if(![b.open,b.high,b.low,b.close].every(v=>Number.isFinite(v)&&v>0)

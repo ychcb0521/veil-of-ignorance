@@ -1,7 +1,7 @@
 import { FishStatusLine } from './FishStatusLine';
 import { isUsdtTransientIssue, USDT_LIST_CACHED, USDT_LIST_RECHECK, USDT_RATE_LIMIT_TEXT, usdtIssueText } from '@/lib/fish/usdtIssueText';
 import { paperLiveDiverged, paperLiveSummary } from '@/lib/fish/paperLiveConsistency';
-import { useContext, useId, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, lazy, Suspense, useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { PositionChartOpenerContext } from '@/contexts/PositionChartOpenerContext';
 import {useQualityTemplateNames} from '@/contexts/QualityTemplateNamesContext';
 import { ArrowDown, ArrowUp, CandlestickChart, ChartNetwork, ChevronDown, ChevronRight, RefreshCw, Wallet } from 'lucide-react';
@@ -38,7 +38,8 @@ const POSITION_COLUMNS = [
 type PositionSortKey = typeof POSITION_COLUMNS[number]['key'];
 type PositionSort = { key: PositionSortKey; dir: 'asc' | 'desc' };
 // 【用户要求】2026-12-07 表格整行铺满，固定列宽靠左排列，右侧留白。
-const POSITION_GRID = 'grid w-full min-w-max justify-start grid-cols-[8.5rem_4rem_3.75rem_2.5rem_3.75rem_2.5rem_2.5rem_5.25rem_3.5rem_5rem_1.5rem_1.5rem] items-center gap-x-2 text-left';
+const PositionRadar=lazy(()=>import('./PositionRadar'));
+const POSITION_GRID = 'grid w-full min-w-max justify-start grid-cols-[11rem_4rem_3.75rem_2.5rem_3.75rem_2.5rem_2.5rem_5.25rem_3.5rem_5rem_1.5rem_1.5rem] items-center gap-x-2 text-left';
 const geometricCell = 'font-semibold text-foreground';
 const positionAction = 'inline-flex h-6 w-6 items-center justify-start rounded text-muted-foreground/80 hover:text-foreground focus-visible:text-foreground focus-visible:outline focus-visible:outline-1';
 function compactAlgorithm(label: string) {
@@ -53,11 +54,12 @@ function comparePositionValues(a: string | number | undefined, b: string | numbe
 type Follow = ReturnType<typeof useUsdtFollow>;
 type Live = ReturnType<typeof useUsdtLiveTrading> & { management?: ReturnType<typeof useBinanceManualMonitor> };
 
-export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? [], monitorTemplates, openingAlgorithms, followStatuses = []}:{
+export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? [], monitorTemplates, openingAlgorithms, radarCampaigns, followStatuses = []}:{
   live: Live;
   positions?: readonly UsdtMirrorPosition[];
   monitorTemplates?: readonly InstantMonitorPlanChoice[];
   openingAlgorithms?: ReadonlyMap<string, string>;
+  radarCampaigns?: Follow['radarCampaigns'];
   followStatuses?: readonly UsdtFollowStatus[];
 }) {
   const { snapshot, issue, histories } = live;
@@ -70,6 +72,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
   const [target, setTarget] = useState<InstantMonitorSwitchTarget>();
   // 【用户要求】2026-12-07 默认按开仓时间排（新开的在上），点表头可改。
   const openChart = useContext(PositionChartOpenerContext);
+  const [radar,setRadar]=useState<string>();
   const [sort, setSort] = useState<PositionSort>({ key: 'openedAt', dir: 'desc' });
   return <div data-compact={!positions.length || undefined} className="fish-positions__rows w-full min-w-0 space-y-1 rounded-md border border-border/60 bg-card/60 p-1.5 text-left text-[10px]">
     <div className="fish-position-sync">
@@ -178,13 +181,20 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
         mirror: mirrorFills.size ? 1 : 0, adds: summary?.addCount, geometric: summary?.geometric ?? undefined, payoff: summary?.payoffRatio ?? undefined,
         openedAt: evidence?.openedAt,
       };
-      return { index, values, node: <PositionDetails key={usdtMirrorKey(position)} evidence={evidence} mirrorFills={mirrorFills} asset={asset} unit={unit}>
+      const radarKey=usdtMirrorKey(position)+':'+evidence?.openedAt;
+      const show=radar===radarKey;
+      const source=show&&linked?radarCampaigns?.find(c=>c.id===linked.id):undefined;
+      const capture=source?.frozenMonitor?.admission?.round.instantMonitor?.plan.paperGap?.doubleVeto?.capture;
+      return { index, values, node: <Fragment key={usdtMirrorKey(position)}><PositionDetails evidence={evidence} mirrorFills={mirrorFills} asset={asset} unit={unit}>
         <summary className="cursor-pointer list-none rounded-md px-1 py-1 hover:bg-muted/50 focus-visible:outline focus-visible:outline-1 [&::-webkit-details-marker]:hidden">
           {/* 【用户要求】2026-12-07 一行只放关键读数，其余细节展开后查看。 */}
           <span className={POSITION_GRID}>
             <span className="inline-flex min-w-0 items-center gap-1">
               <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground group-open:rotate-90"/>
               <span title={position.symbol} className="truncate font-mono text-[11px] font-medium text-foreground/85">{position.symbol}</span>
+              <button type="button" aria-expanded={show} aria-label={position.symbol+' 趋势雷达'}
+                className="shrink-0 rounded border border-primary/40 px-1 text-[10px] text-primary hover:bg-primary/10"
+                onClick={e=>{e.preventDefault();e.stopPropagation();setRadar(show?undefined:radarKey);}}>雷达 {show?'▴':'▾'}</button>
               <span className={position.direction==='long'?'text-[var(--chart-profit)] opacity-80':'text-[var(--chart-loss)] opacity-80'}>{position.direction==='long'?'多':'空'}</span>
               {stopPriority?.winner === 'manual' && <span className="rounded bg-amber-500/15 px-1 text-[9px] font-medium text-amber-700 dark:text-amber-300" title="币安手动止损紧于系统模板止损，手动优先生效">手动优先</span>}
               {managed?.status.state === 'blocked' && !followed && <span className="text-destructive/80" title="托管待核对">待核对</span>}
@@ -259,7 +269,11 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
             onClick={() => setTarget({ symbol: position.symbol, current: managed.position.monitor, live: true,
               submit: monitor => update(binanceManualId(managed.position.anchor), managed.position.planEpoch ?? 0, monitor) })}>切换持仓监测方案</button>
         </div>}
-      </PositionDetails> };
+      </PositionDetails>
+      {show&&<Suspense fallback={<div className="p-3">正在载入趋势雷达…</div>}>
+        <PositionRadar key={radarKey} symbol={position.symbol} opened={evidence?.openedAt} caught={source?.frozenMonitor?.admission?.record.sample.source.instantCapture?.at}
+          frozen={JSON.stringify(capture??riskPlan?.paperGap?.doubleVeto?.capture)} origin={capture?'首仓冻结方案':'监测方案'}/>
+      </Suspense>}</Fragment> };
     }).sort((a, b) => comparePositionValues(a.values[sort.key], b.values[sort.key], sort.dir) || a.index - b.index).map(row => row.node)}
     </div></div>}
     {target && monitorTemplates && <InstantMonitorSwitchDialog target={target} templates={monitorTemplates} close={() => setTarget(undefined)}/>}
@@ -310,7 +324,7 @@ export function FishUsdtPositions({follow,live,monitorTemplates}:{follow:Follow;
     <div id={id} hidden={!open}>
       {open && (follow.connected && follow.positionMirror === 1 && live ?
         <>
-          <UsdtPositionRows live={live} monitorTemplates={monitorTemplates} followStatuses={follow.statuses} openingAlgorithms={follow.openingAlgorithms}/>
+          <UsdtPositionRows live={live} radarCampaigns={follow.radarCampaigns} monitorTemplates={monitorTemplates} followStatuses={follow.statuses} openingAlgorithms={follow.openingAlgorithms}/>
           {!follow.campaignMirror && <p className="px-2 pb-1 text-[10px] text-muted-foreground">更新本机执行端后可同步实盘战役。</p>}
           {follow.accountBreaker?.tripped && <p role="status" className="px-2 pb-1 text-[11px] text-destructive">账户已熔断（{follow.accountBreaker.tripped.reason}），请在「条件设置 → 实盘附加」解除。</p>}
           {follow.exitTakeover?.active && <p role="status" className="px-2 pb-1 text-[11px] text-amber-600 dark:text-amber-400">执行端正在接管退出判定，可在「条件设置 → 实盘附加」查看详情。</p>}
