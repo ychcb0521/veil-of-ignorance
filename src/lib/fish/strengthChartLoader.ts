@@ -61,14 +61,14 @@ export function strengthChartPlan(config?:StrengthChartConfig){
   return plan;
 }
 export async function loadStrengthChart(load:FishReconstructionLoader,row:TradeSignal,from:number,chartStep:number,
-    plan:FishProgram,showValue:boolean,signal:AbortSignal){
+    plan:FishProgram,showValue:boolean,signal:AbortSignal,sample=false){
   const {step}=plan, spec=plan.strength!;
   const through=Math.floor(row.timeMs/step)*step;
   const start=Math.floor(from/step)*step-plan.warm*step;
   if(start<0 || through<=start)throw Error('累积强度预热历史不足');
   let notice='';
   const bars=await load(row,start,through,plan,signal).catch(async error=>{
-    if(spec.market||signal.aborted||!showValue||!spec.ranked||!(error instanceof FishError&&error.kind==='history'))throw error;
+    if(spec.market||signal.aborted||(!showValue&&!String(error?.message).includes('缺少同时刻的全市场合约名单'))||!spec.ranked||!(error instanceof FishError&&error.kind==='history'))throw error;
     notice=error.message;
     const local=compileFishProgram(plan.def,{statistic:'STRENGTH',direction:'>',threshold:0,constraints:[]},'evidence');
     return load(row,start,through,local,signal);
@@ -91,8 +91,8 @@ export async function loadStrengthChart(load:FishReconstructionLoader,row:TradeS
     if(at>through)continue;
     const point:StrengthChartPoint={};
     if(scores[i]!=null)point.value=scores[i]!;
-    const r=(bar as typeof bar & {strengthRank?:{key:string;percentile:number;rank:number;value:number}}).strengthRank;
-    if(r&&r.key===spec.key){
+    const r=(bar as typeof bar & {strengthRank?:{key:string;percentile:number;rank:number;value:number;total:number}}).strengthRank;
+    if(r&&r.key===spec.key&&(!sample||r.total>1)){
       point.percentile=r.percentile;
       point.rank=r.rank;
       point.value=r.value;

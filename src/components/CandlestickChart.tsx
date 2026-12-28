@@ -2497,8 +2497,8 @@ function CandlestickChartComponent({
       </button>:null)}
       {strengthIndicator&&strengthChart.notice&&<button type="button"
         className="absolute bottom-6 left-2 z-20 max-w-[85%] truncate rounded bg-card/95 px-2 py-1 text-[11px] text-muted-foreground"
-        title={strengthChart.notice} disabled={strengthChart.notice==='计算中…'} onClick={strengthChart.retry}>
-        累积强度 · {strengthChart.notice}{strengthChart.notice!=='计算中…'?' · 重试':''}
+        title={strengthChart.notice} disabled={['计算中…','历史样本排名'].includes(strengthChart.notice)} onClick={strengthChart.retry}>
+        累积强度 · {strengthChart.notice}{!['计算中…','历史样本排名'].includes(strengthChart.notice)?' · 重试':''}
       </button>}
       {technicalHistory.error && !loadingOlder && (
         <button type="button" className="absolute top-1 left-1/2 -translate-x-1/2 z-30 rounded bg-card px-2 text-xs text-primary"

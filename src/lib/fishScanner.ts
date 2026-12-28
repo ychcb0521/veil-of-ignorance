@@ -628,8 +628,11 @@ export class FishScanner {
       return adapter.candles(market,cut,signal,query);
     }));
   }
-  strengthChartLoader(){
-    return createFishReconstructionLoader(this.adapters,signal=>this.serverTime(signal));
+  strengthChartLoader(sample?:(adapter:FishDataAdapter)=>FishDataAdapter){
+    const adapters=new Map(this.adapters);
+    const binance=adapters.get('binance');
+    if(sample&&binance)adapters.set('binance',sample(binance));
+    return createFishReconstructionLoader(adapters,signal=>this.serverTime(signal));
   }
   reconstruct(options:FishReconstructionOptions) {
     return this.exclusive(()=>collectFishReconstruction(options,createFishReconstructionLoader(this.adapters,async signal=>{

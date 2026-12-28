@@ -736,7 +736,11 @@ export function registerCustomIndicators() {
 
   try {
 
+  const cumulativeScale={center:0};
+  const cumulativeZero=zeroLine(ORANGE_DASH_LINE,0,'0');
   for(const line of [...strengthLines,...marketLines]){
+    const signed=line.name==='CS_VALUE'||line.name==='CS_CHANGE';
+    const color=(value:number)=>signed?averageAreaColor(value,cumulativeScale):line.color;
     registerKcIndicator<{value?:number}>({
       name:line.name,shortName:'id' in line?line.title:'累积强度 · '+line.title,calcParams:[],
       ...('id' in line?{createTooltipDataSource:({indicator,defaultStyles}:IndicatorCreateTooltipDataSourceParams)=>({
@@ -744,17 +748,21 @@ export function registerCustomIndicators() {
         icons:defaultStyles.tooltip.icons,values:undefined as never,
       })}:{}),
       precision:line.key==='value'?4:line.key==='percentile'?2:0,
-      figures:[{key:'value',title:line.unit?line.unit+': ': '值: ',type:'line',styles:()=>({color:line.color,size:2})}],
+      figures:[{key:'value',title:line.unit?line.unit+': ': '值: ',type:'line',styles:data=>({color:color(data.current.indicatorData?.value??NaN),size:2})}],
       calc:(bars,indicator)=>strengthPlot(bars,line.key,indicator.extendData),
-      draw:({ctx,indicator,visibleRange,xAxis,yAxis})=>{
+      draw:args=>{
+        const {ctx,indicator,visibleRange,xAxis,yAxis}=args;
+        const drawn=signed&&drawAverageArea(args,'value',cumulativeScale);
+        if(signed)cumulativeZero(args);
         const points=indicator.result;
-        ctx.save();ctx.fillStyle=line.color;
+        ctx.save();
         for(let i=Math.max(0,visibleRange.from);i<Math.min(visibleRange.to,points.length);i++){
           const value=points[i]?.value;
           if(value==null||points[i-1]?.value!=null||points[i+1]?.value!=null)continue;
+          ctx.fillStyle=color(value);
           ctx.beginPath();ctx.arc(xAxis.convertToPixel(i),yAxis.convertToPixel(value),2.5,0,Math.PI*2);ctx.fill();
         }
-        ctx.restore();return false;
+        ctx.restore();return drawn;
       },
     });
   }

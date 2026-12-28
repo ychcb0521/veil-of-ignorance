@@ -34,7 +34,23 @@ export function useStrengthChart(config:StrengthChartConfig|undefined,symbol:str
         const raw=selectedStrengthLines(config).some(l=>l.key==='value');
         const load=scanner.current.strengthChartLoader();
         const output=await loadStrengthChart(share?share(load,getUserPrefix()):load,row,first,chartStep,plan,raw,signal);
-        if(!signal.aborted)setResult({key,identity,...output});
+        if(signal.aborted)return;
+        if(!plan.strength?.market&&(row.exchange??'binance')==='binance'&&row.market!=='us_stock'&&
+            output.notice.includes('缺少同时刻的全市场合约名单')){
+          setResult({key,identity,...output,notice:'计算中…'});
+          try{
+            const {historicalChartAdapter}=await import('@/lib/fish/historicalStrength');
+            if(signal.aborted)return;
+            const sample=scanner.current.strengthChartLoader(historicalChartAdapter);
+            const ranked=await loadStrengthChart(sample,row,first,chartStep,plan,raw,signal,true);
+            if(signal.aborted)return;
+            setResult({key,identity,...ranked,notice:'历史样本排名'+(ranked.notice?' · '+ranked.notice:'')});
+          }catch(error){
+            if(!signal.aborted)setResult({key,identity,...output,notice:error instanceof Error?error.message:'历史排名加载失败'});
+          }
+          return;
+        }
+        setResult({key,identity,...output});
       }catch(error){
         if(!signal.aborted)setResult({key,identity,notice:error instanceof Error?error.message:'加载失败'});
       }

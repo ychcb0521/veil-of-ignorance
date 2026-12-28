@@ -64,6 +64,10 @@ describe('自制区的十个特征值', () => {
     expect(saved[0].strength).toMatchObject({lines:{percentile:false,value:true,rank:true,change:true},
       time:{strength:{compareHours:'3',hours:'12'}}});
     for(const name of ['CS_VALUE','CS_RANK','CS_PERCENTILE','CS_CHANGE']){
+      const figure=registered.get(name).figures[0];
+      expect(figure.type).toBe('line');
+      const color=(value:number)=>figure.styles({current:{indicatorData:{value}}}).color;
+      if(name==='CS_VALUE'||name==='CS_CHANGE')expect(color(2)).not.toBe(color(-2));
       const result=registered.get(name).calc([{timestamp:0},{timestamp:5}],{extendData:{through:10,step:5,chartStep:5,
         points:{5:{value:-2,percentile:97,rank:3,change:5}}}});
       expect(result).toEqual([{value:({CS_VALUE:-2,CS_PERCENTILE:97,CS_RANK:3,CS_CHANGE:5} as Record<string,number>)[name]},{}]);
