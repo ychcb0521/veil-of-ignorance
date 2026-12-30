@@ -79,6 +79,8 @@ export type InstantCampaignSnapshot = (InstantCampaignExecution & { version: 1 }
 export function instantPositionInput(record: PreEntryRecord, round: PreEntryRound, book: 'paper'|'live' = 'paper'): InstantPositionInput | undefined {
   if (book==='live' && (record.sample.source.a45 || round.instantPosition?.marginDecision?.a45)) return;
   if (record.liveOnlyMatchedAt && book === 'paper') return;
+  if(book==='paper'&&record.paperParentId&&round.instantMonitor?.plan.paperGap?.equityThree&&record.paperAdmission?.equityOrder)
+    round={...round,instantPosition:record.paperAdmission.equityOrder};
   const buyAt = record.matchedAt;
   if (record.roundId !== round.id || record.status !== 'matched' || !isAutomaticPreEntryRound(round) || round.state !== 'complete' || !Number.isSafeInteger(buyAt)
     || buyAt! <= 0) return;
@@ -100,7 +102,7 @@ export function instantCampaignInput(record: PreEntryRecord, round: PreEntryRoun
   const input = instantPositionInput(record, round);
   if (!input || !validScreenedSale(sell)) return;
   if (input.monitor && validInstantMonitorClose({ ...input, sell, monitorResult })) {
-    return { ...input, sell, monitorResult, metadata: instantCampaignMetadata(record, round) };
+    return { ...input, sell, monitorResult, metadata: input.instantPosition?.paperEquity ? input.metadata : instantCampaignMetadata(record, round) };
   }
   if (!input.monitor && sell.evidence?.version !== INSTANT_TEMPLATE_MONITOR && sell.at > input.buyAt) return { ...input, sell, metadata: instantCampaignMetadata(record, round) };
 }
@@ -143,6 +145,8 @@ export async function freezeInstantPosition(input: InstantPositionInput, load: F
     entryPrice = bars[0].open;
   }
   if (!(entryPrice > 0 && Number.isFinite(entryPrice))) throw Error('消化吸收缺少有效买入价');
+  if(input.paperAdmission && input.monitor?.plan.paperGap?.equityThree && !input.instantPosition?.paperEquity)
+    throw Error('模拟首仓缺少总权益凭证');
   const opened={...input,...instantMonitorSize(input.monitor,input.instantPosition),entryPrice};
   if(input.paperAdmission?.version==='paper-recovery-v3' && (input.source.exchange??'binance')==='binance'){
     const rule=nativeMirrorTakeProfitRule(input.monitor?.plan), symbol=input.source.binanceSymbol??input.source.symbol;

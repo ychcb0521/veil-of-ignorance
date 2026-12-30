@@ -48,7 +48,7 @@ export function InstantCampaignMetadataButtons({ campaign }: { campaign: TradeCa
       <FishFrozenScreeningSettings screening={screening} templateName={screening?.plan?names?.forPlan(screening.plan,'screen',screening.hours):undefined} label={comparison.monitorPlan ? undefined : comparison.planLabel}/>
     </MetadataButton>
     {instant.metadata?.position && <MetadataButton label="仓位设置" icon={<Wallet aria-hidden className="h-3.5 w-3.5"/>}>
-      <p>{instant.metadata.position.balanceObservedAt ? '入选时币安可用资金' : '模拟可用资金'} {instant.metadata.position.availableUsdt} USDT · 保证金比例 {instant.metadata.position.marginPct}%</p>
+      <p>{instant.metadata.position.paperEquity&&<>模拟总权益 {instant.metadata.position.paperEquity.equity} USDT · </>}{instant.metadata.position.balanceObservedAt ? '入选时币安可用资金' : '模拟可用资金'} {instant.metadata.position.availableUsdt} USDT · 保证金比例 {instant.metadata.position.marginPct}%</p>
       {instant.metadata.position.marginDecision && <p>
         按上一笔{instant.metadata.position.marginDecision.book === 'live' ? '实盘' : '模拟'}{instant.metadata.position.marginDecision.mirror
           ? <>{instant.metadata.position.adaptiveMargin?.version === INSTANT_SETTLED_MIRROR_V5 ? '镜像成交' : '镜像成交按盈利档'} · {new Date(instant.metadata.position.marginDecision.mirror.at).toLocaleString('zh-CN')}

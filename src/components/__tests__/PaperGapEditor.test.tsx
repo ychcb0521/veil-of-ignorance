@@ -12,8 +12,8 @@ it('enables A5, changes a bound and toggles timers independently',()=>{
  fireEvent.click(screen.getByLabelText(/启用模拟首仓规则/));
  const size=screen.getByLabelText('模拟首仓');
  expect(size).toHaveValue('5');
- fireEvent.change(size,{target:{value:'3'}});
- expect(size).toHaveValue('3');
+ fireEvent.change(size,{target:{value:'default'}});
+ expect(size).toHaveValue('default');
  expect(screen.getByLabelText('区间1起点')).toHaveValue(48);
  expect(screen.getByLabelText('区间1终点')).toHaveValue(72);
  expect(screen.getByLabelText('区间2起点')).toHaveValue(240);

@@ -27,6 +27,7 @@ export const INSTANT_SETTLED_MIRROR_V5 = 'instant-settled-mirror-v5';
 export interface MarginMirror { at: number; campaignId: string; orderId?: string; fillId?: string }
 export const DEFAULT_ADAPTIVE_MARGIN = { version: INSTANT_PRIOR_NET_V1, winPct: 5.5, lossPct: 1 } as const;
 export interface InstantPositionSettings {
+  paperEquity?:{initial:number;equity:number;room:number};
   version: 1;
   availableUsdt: number;
   marginPct: number;
@@ -136,8 +137,16 @@ export function sizeInstantEntry(settings: InstantPositionSettings) {
       throw Error('保证金比例与已冻结的盈亏档位不符');
   }
   if (!Number.isInteger(leverage) || leverage < 1 || leverage > 125) throw Error('杠杆须为 1 至 125 的整数');
-  const marginUsdt = availableUsdt * (marginPct / 100);
+  const frozen=settings.paperEquity;
+  if(frozen && (settings.balanceObservedAt || settings.adaptiveMargin || settings.marginDecision ||
+      marginPct!==3 || leverage!==20 || !Number.isFinite(frozen.equity) || !Number.isFinite(frozen.room)))
+    throw Error('模拟总权益凭证无效');
+  const marginUsdt = (frozen?.equity??availableUsdt) * (marginPct / 100);
   const notional = marginUsdt * leverage;
+  // Reserve margin, opening commission, 4.5% risk and commission at the stop price.
+  if(frozen && (marginUsdt+notional*.0005>availableUsdt ||
+    marginUsdt+notional*(.045+.0005*(1+.955))>frozen.room))
+    throw Error('模拟可用资金或风险预算不足');
   if (!Number.isFinite(notional) || marginUsdt <= 0) throw Error('首仓金额超出有效范围');
   return { marginUsdt, notional, leverage };
 }
@@ -166,7 +175,7 @@ export function positionPreferenceKey(owner: string) {
 
 /** An account preference cannot carry a prior admission's percentage, balance or decision. */
 export function instantPositionPreference(settings: InstantPositionSettings): InstantPositionSettings {
-  if (settings.marginDecision !== undefined) throw Error('不能将已入选仓位的盈亏取档记录保存为仓位设置');
+  if (settings.paperEquity || settings.marginDecision !== undefined) throw Error('不能将已入选仓位的盈亏取档记录保存为仓位设置');
   sizeInstantEntry(settings);
   const { availableUsdt, marginPct, leverage, adaptiveMargin } = settings;
   return { version: 1, availableUsdt, marginPct, leverage,

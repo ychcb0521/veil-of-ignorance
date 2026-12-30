@@ -42,6 +42,9 @@ export async function trendDSymbolHeld(owner: string, symbol: string, scan: Capt
 export async function reserveInstantAdmission(owner: string, record: PreEntryRecord, round: PreEntryRound, beforePaperReserve?: () => void, waitForPaperIdle?: () => Promise<void>):Promise<boolean|'paper-full'|'live-only'> {
   const input = instantPositionInput(record, round);
   if (!input) throw Error('消化吸收入场记录无法核验');
+  const equityMode=!!input.monitor?.plan.paperGap?.equityThree;
+  if(equityMode&&(!beforePaperReserve||!input.paperAdmission||!navigator.locks))
+    throw Error('总权益模拟需要离线恢复 v3 和账户锁');
   const reserve = async ():Promise<boolean|'paper-full'|'live-only'> => {
     const source=record.sample.source, symbol=input.source.binanceSymbol || input.source.symbol;
     const held=()=>liveChecks.get(owner)?.(input.source.symbol);
@@ -69,7 +72,11 @@ export async function reserveInstantAdmission(owner: string, record: PreEntryRec
     if (beforePaperReserve) {
       // A held response may acknowledge a prior task on this device. Keep its claim.
       const prior = await priorJob();
-      if (prior) return priorEligible(prior);
+      if (prior) {
+        if(equityMode&&input.paperAdmission&&prior.input.paperAdmission?.equityOrder)
+          input.paperAdmission.equityOrder=prior.input.paperAdmission.equityOrder;
+        return priorEligible(prior);
+      }
       let failedInsideWrite: {cause:unknown} | undefined;
       const checkAtWrite = () => {
         try { beforePaperReserve(); }
@@ -86,6 +93,16 @@ export async function reserveInstantAdmission(owner: string, record: PreEntryRec
           if (paperBlockedByHolding && !source.seatBooks?.includes('paper') && !seed.some(r=>r.id===input.id)) {
             guardRejected = true;
           } else {
+            if(equityMode){
+              const stops=input.monitor!.plan.holdingVetoes?.filter(v=>v.kind==='static-drawdown'&&v.enabled);
+              if(stops?.length!==2||stops.some(v=>v.threshold!==4.5))throw Error('总权益 3% 版本须启用双 4.5% 保护');
+              const {equityAtAdmission}=await import('./paperEquityLedger');
+              const order=await equityAtAdmission(owner,input.monitor!.templateId,input.buyAt);
+              beforePaperReserve();
+              input.paperAdmission!.equityOrder=order;
+              input.instantPosition=order;
+              if(input.metadata)input.metadata={...input.metadata,position:order};
+            }
             instantMonitorSize(input.monitor,input.instantPosition);
             const g=input.monitor?.plan?.paperGap;
             if(g?.windows.some(w=>w.enabled)){

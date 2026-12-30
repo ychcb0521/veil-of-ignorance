@@ -117,6 +117,10 @@ export async function readActiveInstantRecordIds(owner: string): Promise<string[
   return [...new Set([...jobs.map(job => job.input.recordId),...await liveOnlyRecords(owner)])];
 }
 // Read the paper queue afresh at an add decision. A pending entry has no trustworthy cost yet.
+export function readEquityJobs(owner:string,templateId:string){
+  return readInstantJobs(owner,job=>job.input.monitor?.templateId===templateId || isOpenJob(job) ||
+    (!job.synced&&!job.snapshot));
+}
 export async function readPaperBudgetPositions(owner:string) {
   const jobs=await readInstantJobs(owner, job=>isOpenJob(job) || !job.synced && !job.opened && !('sell' in job.input));
   return jobs.some(job=>!job.opened) ? null : jobs.map(job=>job.opened!);
