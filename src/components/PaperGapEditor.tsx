@@ -13,7 +13,14 @@ export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>v
         <label><input type="checkbox" checked={w.reset} onChange={e=>patch({reset:e.target.checked})}/> 跳过后重新计时</label>
       </div>;
     })}
-    <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={value.fixedFive} onChange={e=>set({...value,fixedFive:e.target.checked})}/>模拟首仓按可用资金 5% · 20 倍（覆盖通用仓位）</label>
+    <label className="flex items-center gap-2 py-2">模拟首仓
+      <select value={value.fixedThree?'3':value.fixedFive?'5':'default'}
+        onChange={e=>set({...value,fixedFive:e.target.value==='5',fixedThree:e.target.value==='3'?true:undefined})}>
+        <option value="default">沿用通用仓位</option>
+        <option value="5">可用资金 5% · 20 倍</option>
+        <option value="3">可用资金 3% · 20 倍</option>
+      </select>
+    </label>
     <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={!!value.lossGuard} onChange={e=>set({...value,lossGuard:e.target.checked?'paper-dbl5-loss-v1':undefined})}/>A5-B · 镜像前 DBL-5 红叉，下一分钟开盘亏损或平价全平，盈利忽略（模拟）</label>
     <div className="flex flex-wrap items-center gap-2 py-2">
       <label><input type="checkbox" checked={value.minuteExitPct!==undefined} onChange={e=>set({...value,minuteExitPct:e.target.checked?15:undefined})}/> 1分钟急跌保护（仅模拟）</label>

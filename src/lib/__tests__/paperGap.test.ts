@@ -14,6 +14,14 @@ it('A5 is account-wide with half-open boundaries and distinct resets',()=>{
  g.windows[1].reset=false;
  expect(()=>gapIdentity(g)).toThrow();
 });
+it('only the new fixed 3% paper version overrides sizing and keeps the old fingerprint distinct',()=>{
+ const g={...a5Gap(),fixedFive:false,fixedThree:true as const};
+ const p={version:1 as const,availableUsdt:830,marginPct:15,leverage:10};
+ expect(paperSize(p,g)).toEqual({...p,marginPct:3,leverage:20});
+ expect(p.marginPct).toBe(15);
+ expect(gapIdentity(g)).not.toBe(gapIdentity({...a5Gap(),fixedFive:false}));
+ expect(()=>gapIdentity({...g,fixedFive:true})).toThrow();
+});
 it('fixed paper size leaves linked settings unchanged',()=>{
  const p={version:1 as const,availableUsdt:1000,marginPct:15,leverage:10};
  expect(paperSize(p,a5Gap())).toMatchObject({marginPct:5,leverage:20});
