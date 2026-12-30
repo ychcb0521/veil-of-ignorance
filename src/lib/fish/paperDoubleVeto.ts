@@ -11,7 +11,7 @@ import {createRazorCheck} from './razorCheck';
 import {additionRawAdx,RAW_STEP} from './additionRawAdx';
 
 export interface DoubleVeto {
-  version:'a5c-double-v1'|'a5c-double-total3-v2'|'a5c-double-raw4-v3';
+  version:'a5c-double-v1'|'a5c-double-total3-v2'|'a5c-double-raw4-v3'|'a5c-net12-v4';
   addition:QualityAdditionRule;
   capture:Pick<import('./accountSettings').FishAccountSettings,'cards'|'roles'|'razors'>;
 }
@@ -41,10 +41,12 @@ export function doubleVetoReader(cfg:DoubleVeto,row:TradeSignal,load:FishReconst
         const value=evaluateFishProgram(bars,p).average.at(-1);
         if(value==null||!Number.isFinite(value)||!withinCaptureLimit(value,p.settings,p.scale))return '趋势佐证 '+(i+1)+' 未通过';
       }
-      if(cfg.version==='a5c-double-raw4-v3'){
+      if(cfg.version==='a5c-double-raw4-v3'||cfg.version==='a5c-net12-v4'){
         const cut=Math.floor(at/RAW_STEP)*RAW_STEP;
         const bars=await load(row,cut-1000*RAW_STEP,cut,{...plan,atrPctWarmup:true},signal);
-        return additionRawAdx(bars,cut);
+        const raw=additionRawAdx(bars,cut);
+        if(raw||cfg.version!=='a5c-net12-v4')return raw;
+        return await (await import('./additionNetAdx')).additionNetAdx(row,at,load,signal);
       }
     }catch(e){
       if(signal.aborted||e instanceof Error&&e.name==='AbortError')throw e;

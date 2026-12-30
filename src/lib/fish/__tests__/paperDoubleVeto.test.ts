@@ -39,3 +39,14 @@ it('新模板只取完整15分钟组，旧模板不追加检查',async()=>{
  expect(await run('a5c-double-total3-v2')).toBeUndefined();
  expect(await run('a5c-double-raw4-v3')).toContain('双 ADX 行情缺失');
 });
+
+vi.mock('../additionNetAdx',()=>({additionNetAdx:async()=> '12 小时净累积低于 0'}));
+it('原双 ADX 放行后仅新版本继续核对净累积',async()=>{
+ const at=900000000;
+ const load=async(_:unknown,start:number,end:number)=>Array.from({length:(end-start)/300000},(_,i)=>({
+  openTime:start+i*300000,high:42+i,low:39+i,volume:1+i,close:40+i
+ }));
+ const run=(version:DoubleVeto['version'])=>doubleVetoReader({version,capture:{}} as DoubleVeto,{symbol:'AAAUSDT'} as never,load as never,new AbortController().signal)(at);
+ expect(await run('a5c-double-raw4-v3')).toBeUndefined();
+ expect(await run('a5c-net12-v4')).toContain('净累积低于 0');
+});

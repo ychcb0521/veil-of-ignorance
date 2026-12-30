@@ -33,7 +33,8 @@ export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>v
     <div>按模拟账户共享余额核算，预留其他持仓占用。无法核对余额、步长或最低数量时跳过加仓。保存后仅对新仓生效。</div>
     {value.doubleVeto&&<div className="rounded border px-2 py-2">
       {value.doubleVeto.version!=='a5c-double-v1'&&<div className="font-medium">本笔持仓累计否决 3 次后停止加仓。同一时刻只计一次，加仓成功不清零，退出规则不变。</div>}
-      {value.doubleVeto.version==='a5c-double-raw4-v3'&&<div>方案 0 含 5 分钟 ATR 占比 ＜0.3% 或 ＞4.5%、15 分钟 ＜1% 否决。另查已收盘 15 分钟原版、自制双因素 ADX 原值，任一 ＜−4 否决。</div>}
+      {value.doubleVeto.version==='a5c-net12-v4'&&<div>加仓否决 · 带方向的两因素 ADX 原值（14 / 3），最近 48 根已收盘 15 分钟 K 线的 12 小时净累积 ＜ 0。缺读数时跳过本次加仓。</div>}
+      {(value.doubleVeto.version==='a5c-double-raw4-v3'||value.doubleVeto.version==='a5c-net12-v4')&&<div>方案 0 含 5 分钟 ATR 占比 ＜0.3% 或 ＞4.5%、15 分钟 ＜1% 否决。另查已收盘 15 分钟原版、自制双因素 ADX 原值，任一 ＜−4 否决。</div>}
       {value.doubleVeto.capture.razors?.plans.flatMap(p=>p.gates??[]).map((g,i)=>g.kind===MEMORY5&&g.enabled?<div key={i}>加仓否决 · 量能充沛度·记忆 5分钟原值 ＜ {g.upperExclusive}（14 / 3 / 7，正负权重 1.5 / 0.7，最小分母 1）</div>:null)}
       <strong className="text-primary">A5-C · 模拟镜像后均衡加仓</strong>
       <div>DBL-5 新箱体确认 · 仅实线 · 1.5 ATR · 最多 {value.doubleVeto.addition.maxRounds} 次 · 不限最低涨幅</div>

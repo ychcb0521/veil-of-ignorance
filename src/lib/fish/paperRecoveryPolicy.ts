@@ -33,7 +33,7 @@ export function newPaperAdditionPolicy(monitor?:import('./instantMonitorSettings
 export function newPaperMemoryExit(monitor?:import('./instantMonitorSettings').InstantMonitorSettings){
   const gap=monitor?.plan?.paperGap, dual=gap?.doubleVeto;
   return monitor?.paperExecution===PAPER_RECOVERY_V3 && gap?.version==='paper-gap-v1' &&
-    (dual?.version==='a5c-double-total3-v2'||dual?.version==='a5c-double-raw4-v3') &&
+    (dual?.version==='a5c-double-total3-v2'||dual?.version==='a5c-double-raw4-v3'||dual?.version==='a5c-net12-v4') &&
     dual.addition?.enabled && dual.addition.quantityMode==='calculator' && dual.addition.maxRounds===4
     ? PAPER_MEMORY_EXIT : undefined;
 }

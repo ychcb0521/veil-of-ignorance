@@ -405,7 +405,8 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
     join([...versionTags(qualitySellStagesIdentity(plan)), ...plan.sellStages.map(st => formulaFingerprint(st.snapshot))]), '某次加仓成交后换用的卖出算法');
   // 硬性终止条件本身的结构（类别、方向、门槛）已在名称里；这里另留一份完整指纹，门槛等任何改动都会被发现
   const double=plan.paperGap?.doubleVeto;
-  const raw4=double?.version==='a5c-double-raw4-v3';
+  const net12=double?.version==='a5c-net12-v4';
+  const raw4=net12||double?.version==='a5c-double-raw4-v3';
   const fourth=(raw4||double?.version==='a5c-double-total3-v2')&&double.addition.maxRounds===4;
   if(fourth){
     const rounds=double.addition.rounds;
@@ -421,7 +422,7 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   }
   const minutePct=plan.paperGap?.minuteExitPct;
   if(minutePct!==undefined&&!plan.mirrorTakeProfit?.enabled)throw Error('1分钟急跌保护需要模拟镜像监测');
-  if(plan.paperGap)out.push({key:'paper-gap',part:'模拟开仓',name:'全账户开仓间隔',version:gapIdentity(plan.paperGap)+(double?' · 双否决 #'+shortFishHash(stableEntryJson([double,qualityPlanVersions({...plan,paperGap:undefined,addition:double.addition}).map(v=>[v.key,v.version])])):'')+(plan.paperGap.lossGuard?' · '+shortFishHash(stableEntryJson(boxStopIdentity(defaultBoxBreak([],'dbl5-guard-v1')))):'')+(minutePct!==undefined?' · paper-minute-exit-v1/'+minutePct:''),summary:(plan.paperGap.equityThree?'模拟首仓按总权益 3% · 20 倍 · ':'')+(plan.paperGap.fixedThree?'模拟首仓按可用资金 3% · 20 倍 · ':'')+(plan.paperGap.additionBudget?'模拟加仓余额不足时缩量 · ':'')+(minutePct===undefined?'':'仅模拟 · 1分钟回撤超过 '+minutePct+'% 全平 · ')+(raw4?'模拟镜像后 · 任一 15 分钟 ADX 原值 < −4 否决 · 累计 3 次停止 · 最多 4 次 · 1.5 ATR':fourth?'模拟镜像后 · 最多加仓 4 次 · 累计否决 3 次停止加仓 · 1.5 ATR':double?.version==='a5c-double-total3-v2'?'模拟镜像后 · 双否决累计 3 次停止加仓 · 1.5 ATR':double?'模拟镜像后 · 双否决 · 均衡加仓 3 次 · 1.5 ATR':plan.paperGap.lossGuard?'模拟首仓间隔及镜像前 DBL-5 亏损红叉全平':'模拟首仓成交时间与跳过重置规则')});
+  if(plan.paperGap)out.push({key:'paper-gap',part:'模拟开仓',name:'全账户开仓间隔',version:gapIdentity(plan.paperGap)+(double?' · 双否决 #'+shortFishHash(stableEntryJson([double,qualityPlanVersions({...plan,paperGap:undefined,addition:double.addition}).map(v=>[v.key,v.version])])):'')+(plan.paperGap.lossGuard?' · '+shortFishHash(stableEntryJson(boxStopIdentity(defaultBoxBreak([],'dbl5-guard-v1')))):'')+(minutePct!==undefined?' · paper-minute-exit-v1/'+minutePct:''),summary:(net12?'加仓否决 · 15 分钟带方向的两因素 ADX 原值（14/3）12 小时净累积 < 0 · ':'')+(plan.paperGap.equityThree?'模拟首仓按总权益 3% · 20 倍 · ':'')+(plan.paperGap.fixedThree?'模拟首仓按可用资金 3% · 20 倍 · ':'')+(plan.paperGap.additionBudget?'模拟加仓余额不足时缩量 · ':'')+(minutePct===undefined?'':'仅模拟 · 1分钟回撤超过 '+minutePct+'% 全平 · ')+(raw4?'模拟镜像后 · 任一 15 分钟 ADX 原值 < −4 否决 · 累计 3 次停止 · 最多 4 次 · 1.5 ATR':fourth?'模拟镜像后 · 最多加仓 4 次 · 累计否决 3 次停止加仓 · 1.5 ATR':double?.version==='a5c-double-total3-v2'?'模拟镜像后 · 双否决累计 3 次停止加仓 · 1.5 ATR':double?'模拟镜像后 · 双否决 · 均衡加仓 3 次 · 1.5 ATR':plan.paperGap.lossGuard?'模拟首仓间隔及镜像前 DBL-5 亏损红叉全平':'模拟首仓成交时间与跳过重置规则')});
   if (vetoes.length) out.push({ key: 'hard-stop-params', part: '硬性终止', name: '条件参数', version: '参数 #' + shortFishHash(JSON.stringify(holdingVetoIdentity(plan.holdingVetoes))), summary: '各条硬性终止的类别、方向、门槛' });
   return out;
 }
