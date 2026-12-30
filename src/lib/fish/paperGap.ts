@@ -1,17 +1,18 @@
 import type { InstantPositionSettings } from './instantPositionSettings';
 
 export type GapWindow={enabled:boolean; from:number; until:number|null; reset:boolean};
-export type PaperGap={version:'paper-gap-v1'; windows:GapWindow[]; additionBudget?:'paper-add-shared-v2'; minuteExitPct?:number; fixedFive:boolean; fixedThree?:true; equityThree?:true; doubleVeto?:import('./paperDoubleVeto').DoubleVeto; lossGuard?:"paper-dbl5-loss-v1"};
+export type PaperGap={version:'paper-gap-v1'; windows:GapWindow[]; return373B?:'return373b-v1'; additionBudget?:'paper-add-shared-v2'; minuteExitPct?:number; fixedFive:boolean; fixedThree?:true; equityThree?:true; doubleVeto?:import('./paperDoubleVeto').DoubleVeto; lossGuard?:"paper-dbl5-loss-v1"};
 export const a5Gap=():PaperGap=>({version:'paper-gap-v1',fixedFive:true,windows:[
   {enabled:true,from:48,until:72,reset:false},
   {enabled:true,from:240,until:null,reset:true}
 ]});
 // Only an explicitly saved working copy gets the new policy; archived plans keep their identity.
 export function paperGapForEdit(g?:PaperGap):PaperGap|undefined{
-  return g?.doubleVeto?.addition.maxRounds===4 && !g.additionBudget
+  return g?.doubleVeto?.addition.maxRounds===4 && !g.return373B && !g.additionBudget
     ? {...g,additionBudget:'paper-add-shared-v2'} : g;
 }
 export function gapIdentity(g:PaperGap){
+  if(g.return373B!==undefined && (g.return373B!=='return373b-v1'||!g.equityThree||g.additionBudget))throw Error('Return373B 模拟预算版本冲突');
   if(g.equityThree!==undefined&&(g.equityThree!==true||g.fixedFive||g.fixedThree))throw Error('模拟权益版本冲突');
   if(g.fixedThree!==undefined&&(g.fixedThree!==true||g.fixedFive))throw Error('模拟首仓比例配置冲突');
   if(g.version!=='paper-gap-v1'||typeof g.fixedFive!=='boolean'||g.windows.length!==2)throw Error('模拟开仓间隔配置无效');
@@ -26,7 +27,7 @@ export function gapIdentity(g:PaperGap){
     return [enabled,from,until,reset];
   });
   if(g.lossGuard!==undefined&&g.lossGuard!=="paper-dbl5-loss-v1")throw Error("未知模拟红叉版本");
-  return JSON.stringify([g.version,g.fixedFive,rows,...(g.equityThree?['paper-equity-three-v1']:[]),...(g.fixedThree?['paper-fixed-three-v1']:[]),...(g.additionBudget?[g.additionBudget]:[]),...(g.lossGuard?[g.lossGuard]:[]),...(g.doubleVeto?[g.doubleVeto.version]:[])]);
+  return JSON.stringify([g.version,g.fixedFive,rows,...(g.return373B?[g.return373B]:[]),...(g.equityThree?['paper-equity-three-v1']:[]),...(g.fixedThree?['paper-fixed-three-v1']:[]),...(g.additionBudget?[g.additionBudget]:[]),...(g.lossGuard?[g.lossGuard]:[]),...(g.doubleVeto?[g.doubleVeto.version]:[])]);
 }
 export function gapDecision(g:PaperGap,at:number,last?:number){
   gapIdentity(g);

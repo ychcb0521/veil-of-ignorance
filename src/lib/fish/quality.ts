@@ -126,6 +126,7 @@ export function qualityRuleText(g: QualityGroup): string {
 export const hasQualityExit = (group: QualityGroup) => !!group.flowExit || !!group.router || !!group.addition?.enabled || (group.combo ? !!group.rule : !!group.rule || !!group.mirrorTakeProfit?.enabled || activeHoldingVetoes(group.holdingVetoes).length > 0);
 export interface QualitySample {
   /** Ephemeral paper account reader, never serialized with the monitor result. */
+  return373Reader?:import('./paperEquity').Return373Reader;
   paperReserves?:import('./paperAdditionBudget').PaperReserveReader;
   /** Explicit calculation anchor on a frozen static-filter input or archived result. */
   staticTime?: {basis: QualityMonitorTimeBasis; at: number | null};
@@ -538,6 +539,7 @@ export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: numbe
   entryVersion: HoldingEntryVersion = HOLDING_DIRECT_ENTRY_V2) => {
   const identity: unknown[] = [s.signalId ?? s.id, qualityMonitorEntryAt(s, timeBasis), g.id, g.rule ?? null, hours, g.snapshot.definitionKey, g.snapshot.statistic, g.snapshot.interval, g.snapshot.scale, g.snapshot.H];
   if(!s.binanceEntry&&g.paperGap?.minuteExitPct!==undefined)identity.push(['paper-minute-exit-v1',g.paperGap.minuteExitPct]);
+  if(!s.binanceEntry&&g.paperGap?.return373B)identity.push(g.paperGap.return373B);
   if(!s.binanceEntry&&g.paperGap?.additionBudget)identity.push(g.paperGap.additionBudget);
   if(g.paperGap?.doubleVeto)identity.push(stableEntryJson(g.paperGap.doubleVeto));
   if (g.firstEntryVetoes?.length) identity.push([HISTORICAL_FIRST_ENTRY_V1,stableEntryJson(g.firstEntryVetoes)]);
@@ -1225,10 +1227,12 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         const {candidates,required,unavailable}=buildAdditionCandidates(config),roundRules=config.rounds?.map((r,i)=>({...buildAdditionCandidates(r),...(config.alternativeRounds?.[i]?{alternative:buildAdditionCandidates(config.alternativeRounds[i])}:{})}));
         const additionEnd=closed&&trigger?.fillPrice!=null&&!trigger.atOpen?finalTime+QUALITY_MINUTE:finalTime;
         if(config.quantityMode==='calculator'){
-          const budgetedPaper = !sample.binanceEntry && !!(sample.paperRecovery || sample.paperReserves)
+          const strictPaper=!sample.binanceEntry && !!group.paperGap?.return373B;
+          const budgetedPaper = strictPaper || !sample.binanceEntry && !!(sample.paperRecovery || sample.paperReserves)
             && (group.paperGap?.additionBudget==='paper-add-shared-v2' ||
               (sample.paperRecovery?.additionPolicy==='paper-add-auto-v1' && !prior?.instantMonitorSwitches?.length));
           const opts:Parameters<typeof findCalculatorAdditions>[0]={
+            return373Reader:strictPaper ? sample.return373Reader??null : undefined,
             paperReserves:budgetedPaper ? sample.paperReserves??null : undefined,
             paperBudget:budgetedPaper ? sample.paperRecovery?.additionBudget??null : undefined,
             onlyFilledStages:group.vetoStageMode===ADDITION_FIRST,additionsBlockedAt:sample.exitAudit ? since : additionsBlockedAt,positionVersion:config.positionVersion,candidates,required,unavailable,structure:config.source==='structure'?config.structure:undefined,roundRules,impulsePosition:config.impulsePosition,attackFromRound:config.attackFromRound,maxRounds:qualityAdditionRoundLimit(config),minGainPct:config.minGainPct,entryVetoes:config.entryVetoes,indicatorIncrease:config.indicatorIncrease,entryBufferAtr:config.entryBufferAtr,entryDistanceAtr:config.entryDistanceAtr,gainBasis:config.gainBasis,supportOffsetAtr:config.supportOffsetAtr,row,entry,entryPrice,notional:initialNotional,end:additionEnd,since,prices,previous:additionFills,marginRejected:prior?.marginRejectedAdditions,atrRejected,atrRejectExit:config.atrRejectExit,previousReductions:prior?.additionReductions,preBuyStopSales:prior?.preBuyStopSales,previousVetoes:prior?.additionVetoes,roundExits:config.roundExits,geometricLock:config.geometricLock,kStopVersion:config.kStopVersion,breakevenFloor:config.breakevenFloor,supportReduction:config.supportReduction,mirror:mirrorFill,repeat:config.repeat!==false,vetoes:group.holdingVetoes,initialPayoffRiskPct,pauseAfterAdditionCount,load,signal,

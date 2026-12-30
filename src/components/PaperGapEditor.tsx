@@ -14,7 +14,7 @@ export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>v
       </div>;
     })}
     <label className="flex items-center gap-2 py-2">模拟首仓
-      <select value={value.equityThree?'equity':value.fixedThree?'3':value.fixedFive?'5':'default'}
+      <select disabled={!!value.return373B} value={value.equityThree?'equity':value.fixedThree?'3':value.fixedFive?'5':'default'}
         onChange={e=>set({...value,equityThree:e.target.value==='equity'?true:undefined,fixedFive:e.target.value==='5',fixedThree:e.target.value==='3'?true:undefined})}>
         <option value="default">沿用通用仓位</option>
         <option value="5">可用资金 5% · 20 倍</option>
@@ -29,12 +29,13 @@ export function PaperGapEditor({value,set}:{value?:PaperGap;set:(v?:PaperGap)=>v
       {value.minuteExitPct!==undefined&&<label>原规则 · 单分钟开盘至最低或最高至收盘回撤超过
         <input aria-label="1分钟急跌保护阈值" type="number" min="0.01" max="99.99" step="any" className="mx-1 w-16 rounded border bg-background px-2" value={value.minuteExitPct||''} onChange={e=>set({...value,minuteExitPct:Number(e.target.value)})}/>% 全平</label>}
     </div>
-    <label className="flex items-center gap-2 py-2"><input type="checkbox" disabled={value.doubleVeto?.addition.maxRounds===4} checked={value.additionBudget==='paper-add-shared-v2'} onChange={e=>set({...value,additionBudget:e.target.checked?'paper-add-shared-v2':undefined})}/>模拟计算器加仓 · 保证金不足时按可用资金缩量（预留手续费，按市价步长向下取整）</label>
+    <label className="flex items-center gap-2 py-2"><input type="checkbox" disabled={value.doubleVeto?.addition.maxRounds===4} checked={!!value.return373B || value.additionBudget==='paper-add-shared-v2'} onChange={e=>set({...value,additionBudget:e.target.checked?'paper-add-shared-v2':undefined})}/>模拟计算器加仓 · 保证金不足时按可用资金缩量（预留手续费，按市价步长向下取整）</label>
+    {value.return373B&&<div>Return373B · 首仓总权益 3% × 20，初始风险 2.7%。按含浮盈亏可用和现金风险余额双限，首仓不足跳过，加仓按成交时预算缩量。</div>}
     <div>按模拟账户共享余额核算，预留其他持仓占用。无法核对余额、步长或最低数量时跳过加仓。保存后仅对新仓生效。</div>
     {value.doubleVeto&&<div className="rounded border px-2 py-2">
       {value.doubleVeto.version!=='a5c-double-v1'&&<div className="font-medium">本笔持仓累计否决 3 次后停止加仓。同一时刻只计一次，加仓成功不清零，退出规则不变。</div>}
       {value.doubleVeto.version==='a5c-net12-v4'&&<div>加仓否决 · 带方向的两因素 ADX 原值（14 / 3），最近 48 根已收盘 15 分钟 K 线的 12 小时净累积 ＜ 0。缺读数时跳过本次加仓。</div>}
-      {(value.doubleVeto.version==='a5c-double-raw4-v3'||value.doubleVeto.version==='a5c-net12-v4')&&<div>方案 0 含 5 分钟 ATR 占比 ＜0.3% 或 ＞4.5%、15 分钟 ＜1% 否决。另查已收盘 15 分钟原版、自制双因素 ADX 原值，任一 ＜−4 否决。</div>}
+      {(value.doubleVeto.version==='a5c-double-raw4-v3'||value.doubleVeto.version==='a5c-net12-v4')&&<div>方案 0 含 5 分钟 ATR 占比 ＜0.3% 或 ＞4.5%、15 分钟 ＜{value.doubleVeto.capture.razors?.plans[0]?.gates?.flatMap(g=>g.kind==='atr14-15m-signal-pct-v1'?[g.upperExclusive]:[])[0]??1}% 否决。另查已收盘 15 分钟原版、自制双因素 ADX 原值，任一 ＜−4 否决。</div>}
       {value.doubleVeto.capture.razors?.plans.flatMap(p=>p.gates??[]).map((g,i)=>g.kind===MEMORY5&&g.enabled?<div key={i}>加仓否决 · 量能充沛度·记忆 5分钟原值 ＜ {g.upperExclusive}（14 / 3 / 7，正负权重 1.5 / 0.7，最小分母 1）</div>:null)}
       <strong className="text-primary">A5-C · 模拟镜像后均衡加仓</strong>
       <div>DBL-5 新箱体确认 · 仅实线 · 1.5 ATR · 最多 {value.doubleVeto.addition.maxRounds} 次 · 不限最低涨幅</div>

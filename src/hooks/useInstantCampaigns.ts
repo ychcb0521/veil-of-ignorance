@@ -144,7 +144,8 @@ export function useInstantCampaigns(owner: string | undefined, cda: FishCdaTrack
           if (!('sell' in job.input)) {
             if (!autoPositions || job.opened) continue;
             // instant-cost-v1：开仓那一刻冻结费率，之后改费率只影响新开的仓。
-            const opened = { ...await openPageInstantPosition(job.input, signal), costs: instantCostModel(readInstantFeeRates()) };
+            const opened = { ...await openPageInstantPosition(job.input, signal), costs: instantCostModel(job.input.paperAdmission && job.input.monitor?.plan.paperGap?.return373B
+              ? {takerRate:.0005,makerRate:.0005} : readInstantFeeRates()) };
             if (!signal.aborted) await saveInstantPosition(owner, job.input, opened);
             retries.delete(job.input.id);
             continue;

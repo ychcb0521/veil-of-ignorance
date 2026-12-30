@@ -97,7 +97,7 @@ export async function reserveInstantAdmission(owner: string, record: PreEntryRec
               const stops=input.monitor!.plan.holdingVetoes?.filter(v=>v.kind==='static-drawdown'&&v.enabled);
               if(stops?.length!==2||stops.some(v=>v.threshold!==4.5))throw Error('总权益 3% 版本须启用双 4.5% 保护');
               const {equityAtAdmission}=await import('./paperEquityLedger');
-              const order=await equityAtAdmission(owner,input.monitor!.templateId,input.buyAt);
+              const order=await equityAtAdmission(owner,input.monitor!.templateId,input.buyAt,!!input.monitor!.plan.paperGap?.return373B);
               beforePaperReserve();
               input.paperAdmission!.equityOrder=order;
               input.instantPosition=order;

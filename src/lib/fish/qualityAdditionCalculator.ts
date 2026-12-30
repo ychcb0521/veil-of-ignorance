@@ -1,3 +1,4 @@
+import {return373Quantity,type Return373Reader} from './paperEquity';
 import {affordablePaperQuantity,sharedPaperBudget} from './paperAdditionBudget';
 import { ATR_PRICE_PCT_DEF } from '@/lib/deepDig/features';
 import { formatUTC8 } from '@/lib/timeFormat';
@@ -56,6 +57,7 @@ interface Options extends AtrSettings {
  /** 每轮的扫描规则；alternative＝这一轮的进攻备选（【用户要求】2026-11-05 每轮分流：两条同时等候，先满足者成交，同一分钟先保守）。 */
  roundRules?:(RoundScan&{alternative?:RoundScan})[];
  /** 【用户要求】2026-11-06 结构开局：进攻备选从第几次加仓起才参与竞速（缺省 1＝每一次）。 */
+ return373Reader?:Return373Reader|null;
  paperReserves?:import('./paperAdditionBudget').PaperReserveReader|null;
  paperBudget?:import('./paperAdditionBudget').PaperAdditionBudget|null;
  attackFromRound?:number;maxRounds?:number;minGainPct?:number;row:TradeSignal;entry:number;entryPrice:number;notional:number;end:number;since:number;
@@ -684,11 +686,23 @@ export async function findCalculatorAdditions(o:Options):Promise<{fills:QualityA
    if(o.paperBudget!==undefined){
     const ledger=replayQualityHoldingLedger({notional:o.notional,entryPrice:o.entryPrice,entryAt:o.entry,
       additions:executions(),mirror:o.mirror,reductions:[...reductions,...(o.preBuyStopSales??[])],through:hit.at});
-    const budget=o.paperReserves===undefined ? o.paperBudget :
+    const strict=o.return373Reader!==undefined;
+    const budget=strict||o.paperReserves===undefined ? o.paperBudget :
       sharedPaperBudget(o.paperBudget,hit.at,o.paperReserves ? await o.paperReserves(hit.at).catch(()=>null) : null);
-    const quantity=affordablePaperQuantity(budget,ledger,hit.price,addition.quantity);
+    let mark=strict?o.prices.find(b=>b.openTime===hit.at-MINUTE)?.close:undefined;
+    if(strict && mark===undefined && o.return373Reader && budget){
+      const prior=await o.load(o.row,hit.at-MINUTE,hit.at,minutePlan,o.signal).catch(()=>[]);
+      if(prior.length===1&&prior[0].openTime===hit.at-MINUTE)mark=prior[0].close;
+    }
+    const balance=strict&&mark&&o.return373Reader&&budget ? await o.return373Reader(hit.at,mark,[
+      {at:o.entry,price:o.entryPrice,quantity:ledger.initialQuantity,side:'buy',maker:false},
+      ...executions().filter(f=>f.at<=hit.at).map(f=>({at:f.at,price:f.price,quantity:f.quantity,side:'buy' as const,maker:false})),
+      ...ledger.sales.map(s=>({at:s.at,price:s.price,quantity:s.quantity,side:'sell' as const,maker:s.kind==='mirror'}))
+    ],ledger).catch(()=>null):null;
+    const quantity=strict ? return373Quantity(budget,balance,hit.price,addition.quantity)
+      : affordablePaperQuantity(budget,ledger,hit.price,addition.quantity);
     if(!quantity){
-      skip({at:hit.at,round:roundNo,kind:'sizing',label:budget?'模拟可用资金不足或未达最低数量':'共享余额或成交规格未核实',reading:'扣费后无法成交，保留原持仓'});
+      skip({at:hit.at,round:roundNo,kind:'sizing',label:strict&&!balance?'Return373B 共享账本或估值未核实':budget?'模拟可用资金不足或未达最低数量':'共享余额或成交规格未核实',reading:'扣费后无法成交，保留原持仓'});
       continue;
     }
     if(quantity<addition.quantity){

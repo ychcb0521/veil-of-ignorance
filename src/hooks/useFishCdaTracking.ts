@@ -1,4 +1,5 @@
 import {freezeQualityPlan,planVersionChanges} from '@/lib/fish/qualityPlanVersions';
+import {return373Reader} from '@/lib/fish/paperEquityLedger';
 import {readPaperAdditionReserves} from '@/lib/fish/paperAdditionReserves';
 import {binanceSymbolFilters} from '@/lib/marketLotSize';
 import {paperRound} from '@/lib/fish/paperGap';
@@ -418,7 +419,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       const saved=read(record), base=saved?.monitorResult;
       if (record.liveOnlyMatchedAt || !base || saved?.manual || saved?.alert || !round.instantMonitor) return;
       const watch={id:record.id,sample:base.paperRecovery?{...record.sample,paperRecovery:base.paperRecovery}:record.sample,monitor:base.instantMonitorSwitches?.at(-1)?.to ?? round.instantMonitor,
-        position:round.instantPosition,buyAt:record.matchedAt!,base};
+        position:record.paperParentId && round.instantMonitor.plan.paperGap?.return373B
+          ? record.paperAdmission?.equityOrder : round.instantPosition,buyAt:record.matchedAt!,base};
       return validSimulatedWatch(watch) ? watch : undefined;
     };
     const onlineKey=configKey+':simulated-reconnected';
@@ -449,6 +451,9 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       const monitor = checkpoint?.monitorResult?.instantMonitorSwitches?.at(-1)?.to ?? round.instantMonitor!;
       const firstMinute = Math.floor(record.matchedAt! / 60000)*60000 + 60000;
       const paper=!!record.paperParentId && record.paperAdmission?.version===PAPER_RECOVERY_V3;
+      const strict=paper && !!monitor.plan.paperGap?.return373B;
+      const position=strict?record.paperAdmission?.equityOrder:round.instantPosition;
+      if(strict&&!position?.paperEquity)throw Error('Return373B 缺少首仓权益凭证');
       const recoverEntry = !record.liveOnlyMatchedAt && auditControl && !checkpoint?.monitorResult && (paper || target-firstMinute >= 60000);
       if (recoverEntry) {
         const opened=(await readOpenInstantPositions(owner)).find(row=>row.recordId===record.id && row.buyAt===record.matchedAt);
@@ -471,7 +476,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
             seed.paperRecovery.memoryExit={version:opened.paperAdmission.memoryExit,costs:opened.costs};
           }
           if(opened.paperAdmission?.additionPolicy===PAPER_ADD_AUTO)seed.paperRecovery.additionPolicy=PAPER_ADD_AUTO;
-          if((seed.paperRecovery.additionPolicy || monitor.plan.paperGap?.additionBudget) && opened.costs && opened.instantPosition){
+          if((monitor.plan.paperGap?.return373B || seed.paperRecovery.additionPolicy || monitor.plan.paperGap?.additionBudget) && opened.costs && opened.instantPosition){
             const market=binanceSymbolFilters('usdm',opened.source.binanceSymbol??opened.source.symbol)?.market;
             if(market)seed.paperRecovery.additionBudget={...market,availableUsdt:opened.instantPosition.availableUsdt,
               leverage:opened.leverage,takerRate:opened.costs.takerRate,makerRate:opened.costs.makerRate};
@@ -496,10 +501,12 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       }
       const result = await readPageInstantMonitor({...record.sample,
         ...(paper?{paperRecovery:checkpoint?.monitorResult?.paperRecovery}:{}),
-        ...(paper && (monitor.plan.paperGap?.additionBudget==='paper-add-shared-v2' ||
+        ...(paper && monitor.plan.paperGap?.return373B && navigator.locks ?
+          {return373Reader:return373Reader(owner,monitor.templateId,record.id,record.matchedAt!,lifetime.signal)} :
+          paper && (monitor.plan.paperGap?.additionBudget==='paper-add-shared-v2' ||
           checkpoint?.monitorResult?.paperRecovery?.additionPolicy===PAPER_ADD_AUTO) ?
           {paperReserves:(at:number)=>readPaperAdditionReserves(owner,record.id,record.matchedAt!,at)} : {}),
-        mirrorLiveAt: Date.now()}, monitor, record.matchedAt!, target, lifetime.signal, checkpoint?.monitorResult, undefined, round.instantPosition);
+        mirrorLiveAt: Date.now()}, monitor, record.matchedAt!, target, lifetime.signal, checkpoint?.monitorResult, undefined, position);
       if (lifetime.signal.aborted) throw Error('持仓监测已取消');
       if (result.status === 'error') throw Error(result.reason || '持仓监测行情待重试');
       return result;
@@ -750,6 +757,12 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         const templates = templateQueue.slice(0, 3);
         continueScan = templateQueue.length > templates.length || due.length < eligibleEntries.length;
         const legacy = admitted.filter(entry => !entry.round.instantMonitor && !read(entry.record)?.manual);
+        // Share the admission lock until the checkpoint is persisted. Concurrent
+        // paper positions must not both consume the same pre-add balance.
+        const track = (entry:ScreenedFishAdmission,run:()=>Promise<void>) =>
+          entry.record.paperParentId && entry.round.instantMonitor?.plan.paperGap?.return373B && navigator.locks
+            ? navigator.locks.request('veil-instant-admission:'+owner,{signal:lifetime.signal},run)
+            : run();
         await Promise.all([
           ...manualEntries.map(async entry => {
             try {
@@ -763,7 +776,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
               setError(errors.values().next().value ?? '');
             }
           }),
-          ...templates.map(async entry => {
+          ...templates.map(entry => track(entry,async () => {
             const { record } = entry;
             const target = targetFor(entry);
             // Diagnostics only: why the first live-entry checkpoint is late (shown in 首仓时间记录).
@@ -804,7 +817,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
               errors.set(record.id, record.sample.source.symbol + ' · ' + (cause instanceof Error ? cause.message : '持仓监测行情待重试'));
               setError(errors.values().next().value ?? '');
             }
-          }),
+          })),
           settings && legacy.length ? (async () => {
               const tasks = legacy.map(({ record }) => {
                 const checkpoint = read(record);
