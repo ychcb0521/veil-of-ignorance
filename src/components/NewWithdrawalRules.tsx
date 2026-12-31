@@ -3,7 +3,7 @@ import {useState} from 'react';
 import type {HoldingVetoDraft} from '@/lib/fish/qualityFilters';
 import {type Scope,scopeOf,setRoundConditions} from '@/lib/fish/newWithdrawalDraft';
 import type {VetoStagesDraft} from './FishQualityVetoStagesEditor';
-import {NewWithdrawalRows} from './NewWithdrawalRows';
+import {NewWithdrawalRows,type ExitFilter} from './NewWithdrawalRows';
 
 type Props = {
   rows: HoldingVetoDraft[];
@@ -16,9 +16,9 @@ type Props = {
   compact?: boolean;
 };
 
-export function PeriodRules({compact,scope, rows, update, label}: Pick<Props,'rows'|'update'|'compact'> & {scope: Scope; label:string}) {
+export function PeriodRules({compact,scope, rows, update, label,exitView,onViewChange}: ExitFilter & Pick<Props,'rows'|'update'|'compact'> & {scope: Scope; label:string}) {
 
-  return <NewWithdrawalRows compact={compact} scope={scope} rows={rows} update={update} labelPrefix={label}/>;
+  return <NewWithdrawalRows exitView={exitView} onViewChange={onViewChange} compact={compact} scope={scope} rows={rows} update={update} labelPrefix={label}/>;
 }
 
 export function RoundPicker({label,limit,value,onChange,compact}:{

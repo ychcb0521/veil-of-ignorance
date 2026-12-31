@@ -113,6 +113,7 @@ it('烹小鲜读取失败时展示同账号本机草稿，未编辑时核验后�
   openAfter();
   expect(requestMonitorPreferences).toHaveBeenCalledOnce();
   expect(screen.getByText(/本机草稿.*核对/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'减仓'}));
   const event=screen.getByLabelText('算法 / 指标事件');
   expect(event).toBeVisible();expect(event).toBeEnabled();
   expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();

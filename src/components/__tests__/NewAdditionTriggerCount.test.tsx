@@ -47,11 +47,19 @@ it('copies the cooking position trigger count into new rounds and restores separ
   expect(screen.getByLabelText('算法否决 1 触发次数')).toHaveValue(5);
   change(field,'3');
   button('消防通道');
-  const phases=screen.getByRole('group',{name:'撤出阶段'});
-  expect(within(phases).getAllByRole('button').map(b=>b.textContent)).toEqual(['全程通用','镜像前','镜像后未加仓前','加仓后']);
+  const phases=screen.getByRole('group',{name:'消防操作'});
+  expect(within(phases).getAllByRole('button').map(b=>b.textContent)).toEqual(['亏损全平','减仓','加仓','盈利全平']);
   expect(screen.queryByText('第 1 次加仓后',{selector:'button'})).toBeNull();
   expect(screen.getByLabelText('一票次数切换峰值口径')).toBeVisible();
-  button('加仓后');
+  button('减仓');
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).toBeVisible();
+  expect(screen.getByLabelText('支撑线下移时减仓')).toBeVisible();
+  expect(screen.queryByTestId('addition-sell')).toBeNull();
+  button('盈利全平');
+  expect(screen.getByLabelText('币安实盘止损口径')).not.toBeVisible();
+  expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeVisible();
+  button('加仓');
+  expect(screen.queryByLabelText('支撑线下移时减仓')).toBeNull();
   expect(screen.queryByLabelText('一票次数切换峰值口径')).toBeNull();
   expect(screen.getByRole('button',{name:'第 1 次加仓后'})).toHaveAttribute('aria-pressed','true');
   button('第 1 次加仓后');
@@ -94,7 +102,7 @@ it('copies the cooking position trigger count into new rounds and restores separ
   expect(screen.getByLabelText(field)).toHaveValue(3);
   change(field,'1');
   button('消防通道');
-  button('加仓后');
+  button('加仓');
   button('第 1 次加仓后');
   expect(screen.getByLabelText(exit+'触发次数')).toHaveValue(2);
   button('第 2 次加仓后');
@@ -110,8 +118,33 @@ it('copies the cooking position trigger count into new rounds and restores separ
 it('未启用加仓仍可进入加仓后，不显示通用条件或虚构轮次',()=>{
   const plan=freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'fire'));
   render(<NewHoldingSettings plans={[plan]} saveDraft={vi.fn()} instant={{renderActions:()=>null}}/>);
-  fireEvent.click(screen.getByRole('button',{name:'加仓后'}));
+  fireEvent.click(screen.getByRole('button',{name:'加仓'}));
   expect(screen.getByText(/暂无加仓轮次/)).toBeVisible();
   expect(screen.queryByRole('group',{name:'加仓后轮次'})).toBeNull();
-  expect(screen.getByLabelText('通用撤出预案')).not.toBeVisible();
+  expect(screen.queryByTestId('addition-sell')).toBeNull();
+});
+
+it('按用途展示全平条件，切换入口保留止盈阈值和共用指标',()=>{
+  const plan=freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'fire'));
+  render(<NewHoldingSettings plans={[plan]} saveDraft={vi.fn()} instant={{renderActions:()=>null}}/>);
+  const button=(text:string)=>fireEvent.click(screen.getByText(text,{selector:'button'}));
+  const general=within(screen.getByLabelText('通用撤出预案'));
+  const add=(name:string)=>{
+    fireEvent.click(general.getByText('添加条件'));
+    fireEvent.click(general.getByText(name));
+  };
+  expect(general.queryByText('添加盈亏比止盈')).toBeNull();
+  button('盈利全平');
+  expect(general.queryByText('添加箱体终止')).toBeNull();
+  add('添加盈亏比止盈');
+  const threshold=general.getByDisplayValue('5000').getAttribute('aria-label')!;
+  fireEvent.change(general.getByLabelText(threshold),{target:{value:'42'}});
+  add('添加指标条件');
+  const metric=general.getAllByLabelText(/通用 持仓否决 .* 指标$/).at(-1)!.getAttribute('aria-label')!;
+  const shared=general.getByLabelText(metric);
+  button('亏损全平');
+  expect(general.queryByLabelText(threshold)).toBeNull();
+  expect(general.getByLabelText(metric)).toBe(shared);
+  button('盈利全平');
+  expect(general.getByLabelText(threshold)).toHaveValue(42);
 });

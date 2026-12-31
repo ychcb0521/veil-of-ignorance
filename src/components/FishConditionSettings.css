@@ -312,3 +312,18 @@ div.fish-condition-scroll {
   .cook-form .fish-template-picker { flex-wrap:wrap; }
   .cook-form .fish-template-picker select { flex-basis:100%; }
 }
+
+/* 消防操作与适用阶段分层，窄屏允许换行。 */
+.cook-form .cook-withdrawal {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  padding: 3px;
+  border-radius: 8px;
+  background: hsl(var(--muted) / .65);
+}
+.cook-form .cook-withdrawal > button { padding: 7px 0; font-weight: 500; }
+.cook-form .cook-withdrawal > button[aria-pressed=true] {
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  box-shadow: 0 1px 3px rgb(0 0 0 / .12);
+}

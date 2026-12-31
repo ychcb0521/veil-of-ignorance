@@ -18,7 +18,14 @@ import {mirrorHardStopStage} from '@/lib/fish/qualityMirrorHardStopStages';
 import {scopeOf,type Scope} from '@/lib/fish/newWithdrawalDraft';
 
 type Row=HoldingVetoDraft;
-type Props={compact?:boolean;scope:Scope; rows:Row[]; update:(next:Row[])=>void; labelPrefix:string};
+type ExitView='亏损全平'|'盈利全平';
+export type ExitFilter={exitView?:ExitView;onViewChange?:(view:ExitView)=>void};
+function exitGroup(choice:string):ExitView|undefined {
+  if(choice===PAYOFF_STOP_KIND || choice===ADDITION_PROFIT_KIND)return '盈利全平';
+  if(isHoldingPriceChoice(choice)||choice===LIMITED_STATIC_DRAWDOWN_CHOICE||
+    [BOX_STOP_KIND,BOX_BREAK_CHOICE,BOX_SECOND_BREAK_CHOICE,BOX_SECOND_EXIT_CHOICE,MIRROR_LOSS_REVIEW_KIND,MIRROR_DEADLINE_KIND].includes(choice))return '亏损全平';
+}
+type Props=ExitFilter & {compact?:boolean;scope:Scope; rows:Row[]; update:(next:Row[])=>void; labelPrefix:string};
 
 const field='h-7 min-w-0 max-w-full rounded-md bg-muted/60 px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring';
 const action='flex items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs hover:bg-primary/10 hover:text-primary';
@@ -49,7 +56,7 @@ function groupsFor(rows:Row[],scope:Scope,copies:WeakMap<Row,string>) {
   return groups;
 }
 
-export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props) {
+export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix,exitView,onViewChange}:Props) {
   const definitions=useFeatureDefinitions();
   const choices=useMemo(()=>qualityFilterMenuChoices(definitions),[definitions]);
   const metricDefinitions=useMemo(()=>qualityFilterDefinitions(definitions),[definitions]);
@@ -69,7 +76,9 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
   const [copies]=useState(()=>initialCopies(rows,scope));
   const visible=groupsFor(rows,scope,copies);
   const [showInactive,setShowInactive]=useState(false);
-  const inactive=visible.filter(indices=>!rows[indices[0]].enabled).length;
+  // Retain the original row indices for edits, duplicate handling and frozen plans.
+  const matches=(choice:string)=>!exitView || !exitGroup(choice) || exitGroup(choice)===exitView;
+  const inactive=visible.filter(indices=>matches(rows[indices[0]].choice)&&!rows[indices[0]].enabled).length;
   const change=(i:number,fn:(row:Row)=>Row|null)=>update(rows.flatMap((row,index)=>{
     if(!visible[i].includes(index))return [row];
     const next=fn(row);
@@ -103,12 +112,13 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
     update([...rows,row]);
   };
   const button=(label:string,choice:string,extra?:()=>Partial<Row>,aria?:string)=>
-    <button type="button" className={action} aria-label={aria} onClick={()=>add(choice,extra?.())}>
+    !matches(choice)?null:<button type="button" className={action} aria-label={aria} onClick={()=>add(choice,extra?.())}>
       <Plus className="h-3 w-3 shrink-0"/>{label}
     </button>;
   return <div data-testid="quality-holding-veto-editor" className={compact ? 'cook-rules' : 'divide-y divide-border/50 border-t border-border/50'}>
     {visible.map((indices,i)=>{
       const d=rows[indices[0]];
+      if(!matches(d.choice))return null;
       if(compact && !d.enabled && !showInactive) return null;
       const choice=choices.find(c=>c.key===d.choice);
       const risk=isHoldingPriceChoice(d.choice)||d.choice===LIMITED_STATIC_DRAWDOWN_CHOICE;
@@ -138,6 +148,8 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
         <select aria-label={label+' 指标'} className={field+' flex-[1_1_10rem]'} value={d.choice}
           onChange={e=>{
             const next=e.target.value;
+            const group=exitGroup(next);
+            if(exitView && group && group!==exitView)onViewChange?.(group);
             change(i,row=>stage({choice:next,enabled:row.enabled,direction:row.direction,threshold:row.threshold.startsWith('[')?'':row.threshold,
               mirrorStage:row.mirrorStage,...defaults(next)}));
           }}>
@@ -208,7 +220,7 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix}:Props)
         const menu=e.currentTarget.closest('details');
         if(menu){menu.open=false;menu.querySelector('summary')?.focus();}
       }}>
-        {button('添加否决条件','static-drawdown')}
+        {exitView==='盈利全平' && cda ? button('添加指标条件',cda.key) : button('添加否决条件','static-drawdown')}
         {before&&button('添加镜像限时终止',MIRROR_LOSS_REVIEW_KIND)}
         {button('添加箱体终止',BOX_STOP_KIND,()=>({direction:'<='}))}
         {before&&button('添加 DBL-5 防守线和急拉线',BOX_STOP_KIND,()=>({

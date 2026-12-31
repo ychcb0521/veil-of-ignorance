@@ -67,6 +67,7 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
 }) {
   const inspection=useContext(Inspection);
   const cooking=useContext(Cooking);
+  const [action,setAction]=useState<'亏损全平'|'减仓'|'加仓'|'盈利全平'>('亏损全平');
   const [picked,setPhase]=useState(0);
   const [visited,setVisited]=useState({before:false,after:false});
   const [conversionError,setConversionError]=useState('');
@@ -85,7 +86,9 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
   const [selected,setSelected]=useState(0);
   const limit=draft.addition.enabled ? Math.min(100,Math.max(0,Math.floor(Number(draft.addition.maxRounds)||0))) : 0;
   const focused=cooking && !imageCapture;
-  const phase=picked;
+  const closing=action==='亏损全平'||action==='盈利全平';
+  const phase=closing?picked:3;
+  const exitView=focused && closing ? action : undefined;
   const round=focused?(phase===3?Math.min(Math.max(1,selected),limit):0):Math.min(selected,limit);
   const panel='fish-exit-panel space-y-2 rounded-lg border border-border px-3 py-2.5 text-xs';
   const line='flex min-h-9 items-center gap-1.5 border-t border-border/50 py-1';
@@ -97,9 +100,22 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
     <NewAdditionSections compact={focused} inspection inspectionRound={inspectionRound} positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>
     ) : <>
     {focused && <>
-      <div className="flex flex-wrap items-center gap-2">
+      <div role="group" aria-label="消防操作" className="cook-rounds cook-withdrawal" data-settings-image-skip="">
+        {(['亏损全平','减仓','加仓','盈利全平'] as const).map(item=>
+          <button type="button" key={item} onClick={()=>setAction(item)} aria-pressed={action===item}>{item}</button>)}
+      </div>
+      <div hidden={action!=='减仓'} className={panel}>
         <div className="min-w-0 flex-1 basis-96"><NewMirrorTrigger draft={draft.mirror} setDraft={mirror=>setDraft({...draft,mirror})}
           additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/></div>
+      </div>
+      {closing && <div className="flex flex-wrap items-center justify-between gap-2" data-settings-image-skip="">
+        <div role="group" aria-label="适用阶段" className="cook-rounds">
+          {['全程通用','镜像前','镜像后未加仓前'].map((label,i)=>
+            <button type="button" key={label} onClick={()=>{
+              setPhase(i);
+              if(i) setVisited(prev=>({...prev,[i===1?'before':'after']:true}));
+            }} aria-pressed={phase===i}>{label}</button>)}
+        </div>
         <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
           {priority ? '加仓优先' : <button type="button" className="rounded border px-2 py-1 hover:text-primary" onClick={enablePriority} aria-label="启用加仓优先">旧版 · 启用加仓优先</button>}
           <FishSettingsHelp label="撤出阶段说明">
@@ -108,34 +124,28 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
             <p>全程通用只填一次。各轮只需填写差异，同类覆盖，其他沿用。下轮未填时沿用上一轮的撤出条件。</p>
           </FishSettingsHelp>
         </div>
-      </div>
+      </div>}
+      {closing && <p data-settings-image-skip="" className="text-muted-foreground">按用途分组，指标条件两页共用。触发仍按原规则，不额外判断盈亏。</p>}
       {!priority && conversionError && <p role="alert" className="text-xs text-destructive">{conversionError}</p>}
-      <div role="group" aria-label="撤出阶段" className="cook-rounds cook-withdrawal" data-settings-image-skip="">
-        {['全程通用','镜像前','镜像后未加仓前','加仓后'].map((label,i)=>
-          <button type="button" key={label} onClick={()=>{
-            setPhase(i);
-            if(i===1 || i===2) setVisited(prev=>({...prev,[i===1?'before':'after']:true}));
-          }} aria-pressed={phase===i}>{label}</button>)}
-      </div>
-      {phase===3 && (limit>0 ?
-        <div role="group" aria-label="加仓后轮次" className="cook-rounds gap-y-1" data-settings-image-skip="">
+      {!closing && (limit>0 ?
+        <div role="group" aria-label={action==='减仓'?'减仓轮次':'加仓后轮次'} className="cook-rounds gap-y-1" data-settings-image-skip="">
           {Array.from({length:limit},(_,i)=>
             <button type="button" key={i} aria-pressed={round===i+1} onClick={()=>setSelected(i+1)}>第 {i+1} 次加仓后</button>)}
         </div> :
-        <p className="py-3 text-xs text-muted-foreground">暂无加仓轮次，请先在安检通道启用条件加仓并设置次数。</p>)}
+        action==='加仓' && <p className="py-3 text-xs text-muted-foreground">暂无加仓轮次，请先在安检通道启用条件加仓并设置次数。</p>)}
     </>}
     {imageCapture && priority && <p className="text-xs">加仓优先 · 仅未加仓时区分镜像前后，首次加仓成交后按累计次数切换。</p>}
-    <section hidden={focused && (phase!==0 && round===0)} className={panel} aria-label="通用撤出预案">
+    <section hidden={focused && ((phase!==0 && phase!==3) || (action==='减仓' && !limit))} className={panel} aria-label="通用撤出预案">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {!focused && <Heading index="01" title="通用撤出预案"/>}
         {!focused && limit>0 && <RoundPicker compact={focused} label="通用预案轮次" limit={limit} value={round} onChange={setSelected}/>}
       </div>
-      {(round===0 || imageCapture) && <>
+      {((round===0 && (!focused || phase!==3)) || imageCapture) && <>
         {focused && !draft.flowExit?.cba && !draft.flowExit?.ctba
           ? <details><summary className="cursor-pointer py-1 text-muted-foreground">5 分钟转弱卖出 · 未启用</summary>{flow}</details>
           : flow}
-        <PeriodRules compact={focused} scope="general" label="通用 " rows={draft.vetoes} update={update}/>
-        <div>
+        <PeriodRules exitView={exitView} onViewChange={setAction} compact={focused} scope="general" label="通用 " rows={draft.vetoes} update={update}/>
+        <div style={focused && action!=='亏损全平'?{display:'none'}:undefined}>
           <div className={line}>
             <label className={setting}>
               <span>L0 选择</span>
@@ -171,18 +181,6 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
           </div>
           <div className={line}>
             <label className={setting}>
-              <span>币安实盘加仓</span>
-              <span className="flex h-7 items-center gap-1.5 rounded-md bg-muted/50 px-2 text-[11px]">
-              <input type="checkbox" checked={draft.liveAdditionVersion===LIVE_ADDITION_V2}
-                onChange={event => setDraft({...draft, liveAdditionVersion: event.target.checked ? LIVE_ADDITION_V2 : undefined})}/>
-              完整执行</span>
-            </label>
-            <FishSettingsHelp label="实盘加仓说明"><p>{draft.liveAdditionVersion===LIVE_ADDITION_V2
-              ? '加仓补单有效期延长到信号后 5 分钟：超过 120 秒后，卖一价须不高于信号价 1% 且高于本轮支撑线，否则继续等待；执行端未见镜像实际成交时等待镜像成交；实盘风险预算小于方案金额时按缩小后的额度加仓。等待期间网页端的后续监测会暂停到加仓完成或作废，交易所止损照常保护。需要本机执行端更新到支持此项的版本。'
-              : '沿用原口径：信号后 120 秒内未送达、执行端未见镜像实际成交、或实盘风险预算小于方案金额，本轮加仓跳过。'}</p></FishSettingsHelp>
-          </div>
-          <div className={line}>
-            <label className={setting}>
               <span>币安实盘首仓有效期</span>
               <select className={field} aria-label="币安实盘首仓有效期" value={draft.liveEntryVersion ?? ''}
                 onChange={event => setDraft({...draft, liveEntryVersion: isLiveEntryVersion(event.target.value) ? event.target.value : undefined})}>
@@ -205,23 +203,37 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
           </div>
         </div>
       </>}
-      {focused && phase===0 && limit>0 && <SharedAdditionExits all={draft.addition}
+      {focused && action==='亏损全平' && phase===0 && limit>0 && <SharedAdditionExits all={draft.addition}
         setDraft={addition=>setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={updateStages}/>}
+      {(!focused || action==='加仓') && <div>
+          <div className={line}>
+            <label className={setting}>
+              <span>币安实盘加仓</span>
+              <span className="flex h-7 items-center gap-1.5 rounded-md bg-muted/50 px-2 text-[11px]">
+              <input type="checkbox" checked={draft.liveAdditionVersion===LIVE_ADDITION_V2}
+                onChange={event => setDraft({...draft, liveAdditionVersion: event.target.checked ? LIVE_ADDITION_V2 : undefined})}/>
+              完整执行</span>
+            </label>
+            <FishSettingsHelp label="实盘加仓说明"><p>{draft.liveAdditionVersion===LIVE_ADDITION_V2
+              ? '加仓补单有效期延长到信号后 5 分钟：超过 120 秒后，卖一价须不高于信号价 1% 且高于本轮支撑线，否则继续等待；执行端未见镜像实际成交时等待镜像成交；实盘风险预算小于方案金额时按缩小后的额度加仓。等待期间网页端的后续监测会暂停到加仓完成或作废，交易所止损照常保护。需要本机执行端更新到支持此项的版本。'
+              : '沿用原口径：信号后 120 秒内未送达、执行端未见镜像实际成交、或实盘风险预算小于方案金额，本轮加仓跳过。'}</p></FishSettingsHelp>
+          </div>
+      </div>}
       {(round>0 || (imageCapture && limit>0)) && <NewAdditionSections compact={focused} inspection={false}
-        inspectionRound={[Math.max(0,round-1),i=>setSelected(i+1)]}
+        reductionOnly={focused && action==='减仓'} inspectionRound={[Math.max(0,round-1),i=>setSelected(i+1)]}
         draft={draft.addition} setDraft={addition=>setDraft({...draft,addition})}
         vetoStages={draft.vetoStages} setVetoStages={updateStages}/>}
     </section>
     <section hidden={focused && phase!==1} className={panel} aria-label="镜像之前撤出预案">
       {!focused && <Heading index="02" title="镜像之前撤出预案"/>}
       {!focused && <NewMirrorTrigger draft={draft.mirror} setDraft={mirror => setDraft({...draft,mirror})} additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/>}
-      {focused ? visited.before && <PeriodRules compact scope="before" label="镜像前 " rows={draft.vetoes} update={update}/> :
+      {focused ? visited.before && <PeriodRules exitView={exitView} onViewChange={setAction} compact scope="before" label="镜像前 " rows={draft.vetoes} update={update}/> :
       <BeforeMirrorRules compact={focused} rows={draft.vetoes} update={update} stages={draft.vetoStages} updateStages={updateStages}
         enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}/>
     }</section>
     <section hidden={focused && phase!==2} className={panel} aria-label="镜像之后撤出预案">
       {!focused && <Heading index="03" title="镜像之后撤出预案"/>}
-      {focused ? visited.after && <PeriodRules compact scope="after" label="镜像后 未加仓 " rows={draft.vetoes} update={update}/> :
+      {focused ? visited.after && <PeriodRules exitView={exitView} onViewChange={setAction} compact scope="after" label="镜像后 未加仓 " rows={draft.vetoes} update={update}/> :
       <AfterMirrorRules compact={focused} rows={draft.vetoes} update={update} stages={draft.vetoStages}
         updateStages={updateStages} enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}
         mirrorEnabled={draft.mirror.enabled}/>}
