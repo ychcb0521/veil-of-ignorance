@@ -854,9 +854,10 @@ it('方案 0 汇总旧版全局剃刀：数值照旧，全部不勾选，保存�
     expect(screen.getByText('已勾选 0 项')).toBeInTheDocument();
     const list=screen.getByText(/^方案 0 · 任一条件命中即剔除/).closest('.razor-list') as HTMLElement;
     const boxes=within(list).getAllByRole('checkbox');
-    expect(boxes.length).toBeGreaterThanOrEqual(10);
+    expect(boxes.length).toBeGreaterThanOrEqual(6);
     boxes.forEach(b=>expect(b).not.toBeChecked());
-    for(const name of ['短窗 CBA','联合 CBA','CTBA','市场拥挤度','向下插针','币种黑名单'])expect(within(list).getAllByText(name).length).toBeGreaterThan(0);
+    for(const name of ['短窗 CBA','联合 CBA','CTBA','市场拥挤度'])expect(within(list).queryByText(name,{selector:'.razor-label'})).toBeNull();
+    for(const name of ['向下插针','币种黑名单'])expect(within(list).getAllByText(name).length).toBeGreaterThan(0);
     expect(within(list).getAllByText('成交额',{selector:'.razor-label'})).toHaveLength(3);
     expect(within(list).getByDisplayValue('RAVE ORDI')).toBeInTheDocument();
     expect(within(list).getByDisplayValue('10000000')).toBeInTheDocument();

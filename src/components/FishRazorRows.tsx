@@ -4,7 +4,7 @@ import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {parseBlacklistText,decodeCaptureBlacklist,FISH_CAPTURE_BLACKLIST_KEY} from '@/lib/fish/captureBlacklist';
 
 export type LimitDraft={mode:RazorLimit['mode'];lower:string;upper:string};
-export type GateDraft=LimitDraft & {kind:RazorGate['kind'];enabled:boolean;window:string;text:string};
+export type GateDraft=LimitDraft & {addedInEditor?:true;kind:RazorGate['kind'];enabled:boolean;window:string;text:string};
 export function limitDraft(limit:RazorLimit):LimitDraft {
   return {mode:limit.mode,lower:String(limit.lower),upper:'upper' in limit?String(limit.upper):''};
 }
@@ -77,14 +77,14 @@ export function RazorLimitFields({label,value,disabled,onChange}:{
 const pinnedKinds=['window-mdd-1m-v1','day-gap-1m-v1','day-rise-1m-v1','day-vol-1m-v1',ADX_RAZOR,ADX_ATR_RAZOR] as const;
 const displayKind=(kind:GateDraft['kind'])=>kind==='day-mdd-1m-v1'?'window-mdd-1m-v1':kind;
 
-// 只在界面补齐缺项。编辑时按原下标更新；旧方案的保存顺序、重复条件和指纹保持原样。
+// Preserve original indices and frozen plan contents. A newly added row must
+// stay editable even when its default is off.
+const omitUnchecked=new Set<GateDraft['kind']>([...pinnedKinds,'short','joint','ctba','crowd']);
 function displayRows(gates:GateDraft[]){
-  const rows=gates.map((gate,index)=>({gate,index}));
-  const pinned=pinnedKinds.flatMap(kind=>{
-    const saved=rows.filter(({gate})=>displayKind(gate.kind)===kind);
-    return saved.length?saved:[{gate:{...newGate(kind),enabled:false},index:-1}];
-  });
-  return [...pinned,...rows.filter(({gate})=>!pinnedKinds.some(kind=>kind===displayKind(gate.kind)))];
+  const rows=gates.map((gate,index)=>({gate,index})).filter(({gate})=>
+    gate.enabled||gate.addedInEditor||!omitUnchecked.has(displayKind(gate.kind)));
+  return [...pinnedKinds.flatMap(kind=>rows.filter(({gate})=>displayKind(gate.kind)===kind)),
+    ...rows.filter(({gate})=>!pinnedKinds.some(kind=>kind===displayKind(gate.kind)))];
 }
 
 export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:boolean;change:(rows:GateDraft[])=>void}) {
@@ -94,7 +94,7 @@ export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:bo
     const mdd=kind==='window-mdd-1m-v1';
     const label=gateLabels[g.kind]+' '+((mdd||kind===ADX_RAZOR||kind===ADX_ATR_RAZOR||isStarGateKind(kind)?position:i)+1);
     const disabled=locked||!g.enabled;
-    const patch=(p:Partial<GateDraft>)=>change(i<0?[...gates,{...g,...p}]:gates.map((v,j)=>i===j?{...v,...p}:v));
+    const patch=(p:Partial<GateDraft>)=>change(gates.map((v,j)=>i===j?{...v,...p}:v));
     return <div key={position} className="fish-razor-rule">
       <input type="checkbox" aria-label={'启用'+label} checked={g.enabled} disabled={locked} onChange={e=>patch({enabled:e.target.checked})}/>
       <span className="razor-label">{gateLabels[kind]}</span>
@@ -148,8 +148,8 @@ export function RazorGateRows({gates,locked,change}:{gates:GateDraft[];locked:bo
             <input type="number" step="any" value={g.window} aria-label={label+' 窗口'} disabled={disabled} onChange={e=>patch({window:e.target.value})}/>}
           <span>{g.kind==='crowd'?'分钟':'小时'}</span></label>
         </>}
-      {i>=0&&<button type="button" className="ml-auto h-7 w-7 text-muted-foreground hover:text-destructive" disabled={locked}
-        aria-label={'移除'+label} onClick={()=>change(gates.filter((_,j)=>j!==i))}>×</button>}
+      <button type="button" className="ml-auto h-7 w-7 text-muted-foreground hover:text-destructive" disabled={locked}
+        aria-label={'移除'+label} onClick={()=>change(gates.filter((_,j)=>j!==i))}>×</button>
     </div>;
   })}</>;
 }
