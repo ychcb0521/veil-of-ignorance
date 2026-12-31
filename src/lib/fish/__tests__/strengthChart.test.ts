@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest';
 import {loadStrengthChart,strengthChartPlan} from '../strengthChartLoader';
-import {strengthPlot} from '../../strengthChart';
+import {strengthPlot,strengthThrough} from '../../strengthChart';
 import {compileFishPreference} from '../scanPlan';
 import {strengthDefinition,readStrength} from '../strengthDefinition';
 import {FishError} from '../shared';
@@ -8,6 +8,14 @@ import type {FishReconstructionLoader} from '../reconstruction';
 import {evaluateFishProgram} from '../algorithm';
 
 const step=300000,cut=step*10000;
+it('static analysis covers the loaded right tail but playback cannot see it',()=>{
+  const last={time:cut-step};
+  const focus=cut-100*step;
+  expect(strengthThrough(last,step,focus,true,cut)).toBe(cut);
+  expect(strengthThrough(last,step,focus,false,cut)).toBe(focus);
+  expect(strengthThrough({...last,cba2Closed:false},step,focus,true,cut)).toBe(last.time);
+  expect(strengthThrough(last,step,focus,true,cut-1)).toBe(cut-60000);
+});
 const row={id:'abc',timeLabel:'',fallbackZone:'',symbol:'AAAUSDT',timeMs:cut};
 const signal=new AbortController().signal;
 const time={strength:{...readStrength(strengthDefinition)!,source:{...strengthDefinition,id:'fixture',formula:'PX = C'},metric:'PX',hours:'2',compareHours:'1'}};

@@ -6,7 +6,7 @@ import {subscribeAti6hMarketData} from '@/lib/ati6hMarketData';
 import { mbi2MinutesOf } from '@/lib/mbi2';
 import {shareMarketChartLoads} from '@/lib/fish/strengthChartLoader';
 import {useStrengthChart} from '@/hooks/useStrengthChart';
-import {marketLines,STRENGTH_CHART,selectedStrengthLines,strengthLines,type StrengthChartConfig} from '@/lib/strengthChart';
+import {strengthThrough,marketLines,STRENGTH_CHART,selectedStrengthLines,strengthLines,type StrengthChartConfig} from '@/lib/strengthChart';
 import { useCleanAccelerationMinutes, type AccelerationMarketSource } from '@/hooks/useCleanAccelerationMinutes';
 import { useFeatureDefinitions } from "@/hooks/useFeatureDefinitions";
 import { registerAccountFeatureIndicators } from "@/lib/customIndicators";
@@ -641,7 +641,8 @@ function CandlestickChartComponent({
   const strengthClock=accelerationClock??(lastSampleCandle?.cba2Closed===false?lastSampleCandle.time:strengthEnd);
   const chartArgs=[displayTimestampTransform||data.length<2?'':rawSymbol??symbol,data[0]?.time??0,
     Math.floor(Math.min(strengthClock,strengthEnd,Date.now())/60000)*60000,chartStep,accelerationSource] as const;
-  const strengthChart=useStrengthChart(strengthIndicator?(strengthIndicator.strength??{}):undefined,...chartArgs);
+  const strengthChart=useStrengthChart(strengthIndicator?(strengthIndicator.strength??{}):undefined,
+    chartArgs[0],chartArgs[1],strengthThrough(lastSampleCandle,chartStep,accelerationClock,analysisFitAll),chartStep,accelerationSource);
   const marketConfig=(marketId:string)=>{
     const saved=indicators.find(i=>i.enabled&&i.type===marketId);
     return saved?{...saved.strength,marketId}:undefined;

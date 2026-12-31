@@ -1,6 +1,14 @@
 import {MARKET_ADX_ID,RELATIVE_ADX_ID} from './fish/marketAdx';
 import type {AdditionMetricTime} from './fish/qualityAdditionMetric';
 
+export function strengthThrough(last:{time:number;cba2Closed?:boolean}|undefined,step:number,clock:number|undefined,fitAll:boolean,now=Date.now()){
+  const end=(last?.time??0)+step;
+  // Static analysis owns the entire loaded series. Its cursor only limits annotations.
+  const closedEnd=last?.cba2Closed===false?last.time:end;
+  const cutoff=fitAll?closedEnd:(clock??closedEnd);
+  return Math.floor(Math.min(cutoff,end,now)/60000)*60000;
+}
+
 export const STRENGTH_CHART='CUMULATIVE_STRENGTH';
 export const marketLines=[
   {id:MARKET_ADX_ID,key:'value',name:'MARKET_TWO_ADX',title:'大盘带方向的两因素 ADX',unit:'',color:'#0d9488'},
