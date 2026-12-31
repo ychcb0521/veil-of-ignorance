@@ -23,10 +23,10 @@ export function toggleMirror(draft:MirrorDraft,enabled:boolean):MirrorDraft{
   const next=enabled&&draft.previewMode!==undefined?selectMode(draft,draft.previewMode):draft;
   return {...next,enabled};
 }
-export function MirrorTriggerChoices({draft,setDraft}:{draft:MirrorDraft;setDraft:(d:MirrorDraft)=>void}){
+export function MirrorTriggerChoices({draft,setDraft,eventOnly=false}:{eventOnly?:boolean;draft:MirrorDraft;setDraft:(d:MirrorDraft)=>void}){
   const name=useId();
   return <div role="radiogroup" aria-label="镜像平衡减仓触发方式" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-    {modes.map(([mode,label])=><label key={mode} className="inline-flex min-h-7 items-center gap-1.5 whitespace-nowrap">
+    {modes.filter(([mode])=>!eventOnly||mode===EVENT_MIRROR_MODE).map(([mode,label])=><label key={mode} className="inline-flex min-h-7 items-center gap-1.5 whitespace-nowrap">
       <input type="radio" name={name} checked={mirrorSelection(draft)===mode} value={mode}
         className="accent-[hsl(var(--primary))]"
         onChange={()=>setDraft(draft.enabled?selectMode(draft,mode):{...draft,previewMode:mode})}/>

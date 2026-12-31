@@ -1,3 +1,5 @@
+import {NewMirrorTrigger} from '../NewMirrorTrigger';
+import {DBL5_MIRROR_MODE,EVENT_MIRROR_MODE} from '@/lib/fish/qualityMirror';
 import {afterEach, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {USDT_LIST_SUPERSEDED} from '@/lib/fish/usdtIssueText';
@@ -116,6 +118,9 @@ it('烹小鲜读取失败时展示同账号本机草稿，未编辑时核验后�
   fireEvent.click(screen.getByRole('button',{name:'减仓'}));
   const event=screen.getByLabelText('算法 / 指标事件');
   expect(event).toBeVisible();expect(event).toBeEnabled();
+  expect(screen.queryByRole('radio',{name:'固定涨幅'})).toBeNull();
+  expect(screen.queryByRole('radio',{name:'DBL-5 反推触发价'})).toBeNull();
+  expect(event).toBeChecked();
   expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeChecked();
   expect(screen.getByLabelText('持仓监测模板')).toBeDisabled();
   expect(screen.getByRole('button',{name:'保存设置'})).toBeDisabled();
@@ -153,7 +158,6 @@ it('烹小鲜读取失败和重试时可改事件镜像，核对同方案后仍�
   const field=(name:string)=>screen.getByLabelText(name);
   const click=(name:string)=>fireEvent.click(field(name));
   const change=(name:string,value:string)=>fireEvent.change(field(name),{target:{value}});
-  click('算法 / 指标事件');
   click('启用镜像平衡减仓策略');
   expect(field('算法 / 指标事件')).toBeChecked();
   fireEvent.click(screen.getByText('DBL-5 防守线断裂'));
@@ -340,7 +344,8 @@ it('本机草稿分开恢复两条条件分支各自的未完成编辑', () => {
   render(view(state));openAfter();
   fireEvent.click(screen.getByText('恢复本机草稿'));
   expect(branch('structure').getByLabelText('启用镜像平衡减仓策略')).toBeChecked();
-  expect(branch('structure').getByLabelText('算法 / 指标事件')).not.toBeChecked();
+  expect(branch('structure').getByLabelText('算法 / 指标事件')).toBeChecked();
+  expect(branch('structure').queryByLabelText('镜像门槛 1')).toBeNull();
   fireEvent.click(screen.getByRole('tab',{name:'进攻分支'}));
   expect(branch('attack').getByLabelText('算法 / 指标事件')).toBeChecked();
   expect(branch('attack').getByLabelText('镜像门槛 1')).toHaveValue(null);
@@ -484,4 +489,17 @@ it('keeps pairing collapsed during an automatic reconnect and available for a ne
   expect(screen.getByText('本机配对').closest('details')).not.toHaveAttribute('open');
   page.rerender(panel(false));
   expect(screen.getByText('本机配对').closest('details')).toHaveAttribute('open');
+});
+
+it.each([undefined,DBL5_MIRROR_MODE] as const)('烹小鲜保留启用中的旧镜像规则 %s，显式选择才切换',mode=>{
+  const setDraft=vi.fn();
+  const draft={enabled:true,mode,gainPct:'6',sellPct:'40'};
+  render(<NewMirrorTrigger profitOnly draft={draft} setDraft={setDraft} additionEnabled={false} holdingLedger={false}/>);
+  expect(screen.getAllByRole('radio')).toHaveLength(1);
+  const event=screen.getByRole('radio',{name:'算法 / 指标事件'});
+  expect(event).not.toBeChecked();
+  expect(screen.getByText(/沿用旧版/)).toBeVisible();
+  expect(setDraft).not.toHaveBeenCalled();
+  fireEvent.click(event);
+  expect(setDraft).toHaveBeenCalledWith(expect.objectContaining({enabled:true,mode:EVENT_MIRROR_MODE}));
 });

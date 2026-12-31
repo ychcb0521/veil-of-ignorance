@@ -9,17 +9,19 @@ const field='h-7 w-16 rounded-md bg-muted/60 px-1.5 text-right tabular-nums disa
 export function NewMirrorTrigger({draft,setDraft,additionEnabled,holdingLedger,profitOnly}:{profitOnly?:boolean;
   draft:MirrorDraft; setDraft:(next:MirrorDraft)=>void; additionEnabled:boolean; holdingLedger:boolean;
 }) {
+  // 烹小鲜仅预选事件模式，读取或保存旧模板不改变实际触发方式。
+  const choice:MirrorDraft=profitOnly&&!draft.enabled?{...draft,previewMode:EVENT_MIRROR_MODE}:draft;
   const feeSizing=draft.enabled && !draft.mode && draft.liveSizing === LIVE_FEE_MIRROR;
   return <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/50 pt-2 text-xs">
     <div className="flex items-center gap-1">
       <label className="inline-flex min-h-7 items-center gap-2 font-medium">
-        <input type="checkbox" aria-label="启用镜像平衡减仓策略" checked={draft.enabled} onChange={e=>setDraft(toggleMirror(draft,e.target.checked))}/>
+        <input type="checkbox" aria-label="启用镜像平衡减仓策略" checked={draft.enabled} onChange={e=>setDraft(toggleMirror(choice,e.target.checked))}/>
         镜像平衡减仓
       </label>
         <FishSettingsHelp label="镜像平衡减仓说明">
-          {mirrorSelection(draft)===EVENT_MIRROR_MODE?<p>事件确认后按最新价格动态定量，实际盈亏受成交价格和费用影响。</p>:<>
+          {mirrorSelection(choice)===EVENT_MIRROR_MODE?<p>事件确认后按最新价格动态定量，实际盈亏受成交价格和费用影响。</p>:<>
           <p>上涨时兑现一部分，余仓继续监测。每笔持仓仅触发一次。</p>
-          {mirrorSelection(draft) && <p>建仓时取最近的 DBL-5 防守线或急拉线。新线确认后，以新线和原开仓价重新计算触发价。</p>}
+          {mirrorSelection(choice) && <p>建仓时取最近的 DBL-5 防守线或急拉线。新线确认后，以新线和原开仓价重新计算触发价。</p>}
           <p>模拟按止盈限价成交，跳空高开超过门槛时按开盘价成交。同一分钟触及止损和止盈且先后不明时，按止损先成交。</p>
           <p>卖出比例按初始币数计算，设为 100% 时全部卖出。余仓沿用原卖出算法、确认周期、否决条件、买入价和阈值。</p>
           {draft.enabled && !draft.mode && <p>启用手续费保本量减仓时，币安实盘按镜像后的自由静态回撤计算减仓量，模拟仍用填写的卖出比例。</p>}
@@ -28,7 +30,9 @@ export function NewMirrorTrigger({draft,setDraft,additionEnabled,holdingLedger,p
           <p>设置应用后生效，历史结果保留。</p></>}
         </FishSettingsHelp>
     </div>
-      <MirrorTriggerChoices draft={draft} setDraft={setDraft}/>
+    {profitOnly&&draft.enabled&&draft.mode!==EVENT_MIRROR_MODE&&
+      <span className="text-muted-foreground">沿用旧版{draft.mode?'防守线':'涨幅'}规则</span>}
+    <MirrorTriggerChoices eventOnly={profitOnly} draft={choice} setDraft={setDraft}/>
     {draft.enabled && <>
       {!draft.mode && <label className="inline-flex items-center gap-2 text-muted-foreground">上涨
         <input aria-label="镜像平衡减仓涨幅" type="number" min="0" step="any" value={draft.gainPct} onChange={e=>setDraft({...draft,gainPct:e.target.value})} className={field+' text-foreground'}/> %
