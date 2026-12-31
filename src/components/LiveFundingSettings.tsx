@@ -43,7 +43,7 @@ export function LiveFundingSettings({follow,disabled}:Props){
       </button>}
     </div>
     <p>仅用于 1319 版 A5-C Return373B 固定 3% 的自动首仓。开仓前合约总权益低于 <strong>1,000 USDT</strong> 时，从同账号资金账户划入差额。加仓不补款。</p>
-    {follow?.connected && follow.live373===1 && <p className="text-muted-foreground">Return373B 实盘规则已接入 · 48 至 72 小时跳过新首仓，镜像后最多均衡加仓 4 次，累计否决 3 次后停加。补款开关只控制划转。</p>}
+    {follow?.connected && follow.live373===1 && <p className="text-muted-foreground">{follow.digest1344===1?'实盘规则 · 1344，开仓间隔按模板核验':'旧执行器 · 不支持新版实盘设置'}。补款开关仅控制划转。</p>}
     <p className="text-muted-foreground">资金不足或明确划转失败时，按剩余合约权益计算首仓，仍受网页额度和风控限制。结果未明时暂停该次开仓。</p>
     {!follow?.connected ? <p>连接已配对的本机执行器后查看和修改开关。</p>
       : !live ? <p>当前执行器未报告补款状态。请先切换到支持 Return373B 的 1323 版执行器。</p>

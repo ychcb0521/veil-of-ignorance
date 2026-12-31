@@ -1,3 +1,4 @@
+import {FishSettingsHelp} from './FishSettingsHelp';
 import {isPhase} from '@/lib/fish/entryPhases';
 import {SellDurationOptions,SellDownCrossFields,sellDirection} from './SellDownCrossFields';
 import {FishMetricTimeFields} from './FishMetricTimeFields';
@@ -69,6 +70,21 @@ export function parseEvent(d:EventDraft,defs:readonly DeepDigFeatureDef[]):Mirro
 }
 const field='h-7 min-w-0 max-w-full rounded-md bg-muted/60 px-1.5 text-foreground tabular-nums';
 const num=field+' w-24 text-right';
+function mirrorAdxRow(indicator:Indicator|undefined,def:DeepDigFeatureDef){
+  const snapshot=indicator?.snapshot;
+  let formula=def.formula;
+  if(snapshot){
+    // Read the frozen expression, never substitute the current library's parameters.
+    try{formula=JSON.parse(snapshot.definitionKey)[0];}catch{formula='';}
+  }
+  const expression=typeof formula==='string'?formula.split('\n')[0]:'';
+  const args=expression.match(/=\s*(?:directional_two_adx|two_adx_return)\(H,\s*L,\s*C,\s*BASE_VOLUME,\s*([\d.,\s+-]+)\)/)?.[1].split(',').map(v=>v.trim());
+  const params=args && (args.length===2||args.length===4)
+    ? args[0]+' · 平滑 '+args[1]+(args.length===4?' · 价格权重 '+args[2]+' · 量权重 '+args[3]:'')
+    : expression||'沿用冻结参数';
+  return {name:snapshot?.featureName??def.name,params,expression};
+}
+
 export function MirrorEventEditor({draft:d,update,view}:{view?:"loss"|"profit";draft:EventDraft;update:(draft:EventDraft)=>void}){
   const defs=useFeatureDefinitions();
   const choices=useMemo(()=>qualityFilterMenuChoices(defs),[defs]);
@@ -77,19 +93,36 @@ export function MirrorEventEditor({draft:d,update,view}:{view?:"loss"|"profit";d
   const set=(patch:Partial<EventDraft>)=>update({...d,...patch});
   const first=choices.find(c=>c.featureId==='directional-two-adx-v1')??choices[0];
   const preset=<label className="flex items-center gap-2 font-medium"><input type="checkbox" checked={!!d.schemeI}
-    onChange={e=>set({schemeI:e.target.checked?{loss:'5',profit:'-5',rank:'95'}:undefined})}/> I 方案 · 双 ADX 按盈亏分流，亏损掉榜全平</label>;
+    onChange={e=>set({schemeI:e.target.checked?{loss:'5',profit:'-5',rank:'95'}:undefined})}/> I 方案 · 镜像前双 ADX</label>;
   if(d.schemeI){
     const current=d.schemeI;
+    const offset=view==='profit'?2:0;
+    const algorithms=[DIRECTIONAL_TWO_ADX_DEF,TWO_ADX_RETURN_DEF].map((def,i)=>mirrorAdxRow(current.saved?.indicators[offset+i],def));
+    const threshold=(view==='profit'?current.profit:view==='loss'?current.loss:'').trim()||'门槛';
     const input=(key:'loss'|'profit'|'rank',label:string)=><input type="number" step="any" aria-label={'I 方案'+label}
       value={current[key]} className={num} onChange={e=>set({schemeI:{...current,[key]:e.target.value}})}/>;
     return <div className="w-full min-w-0 space-y-2 text-xs">{view!=='loss'&&preset}
       {view!=='loss'&&<><label className="flex items-center gap-2"><input type="checkbox" checked={current.sizing15!==false}
         onChange={e=>set({schemeI:{...current,sizing15:e.target.checked}})}/> 盈利减仓按建仓价下方 1.5% 定量</label>
       <p className="text-muted-foreground">{current.sizing15===false?'旧版按自由静态回撤线定量。':'减仓比例 = 1.5% ÷（价格涨幅 + 1.5%）。手续费另计，镜像前后实际止损不变。'}</p></>}
-      <p>首次镜像前，15 分钟带方向的两因素 ADX 原版或自制任一下穿，按下一分钟开盘价比较成本。本根开盘须晚于入场。</p>
-      <div className="flex flex-wrap items-center gap-2">{view!=='profit'&&<>亏损或平价下穿 {input('loss','亏损或平价下穿')} 全平。</>}{view!=='loss'&&<>盈利下穿 {input('profit','盈利下穿')} 按镜像平衡计算器减仓。</>}</div>
-      {view!=='profit'&&<div className="flex flex-wrap items-center gap-2">币安 USDT-M · 5 分钟原版（14，3）12 小时净累积排名百分位下穿 {input('rank','排名百分位下穿')} 仅亏损全平。</div>}
-      <p className="text-muted-foreground">下穿为前值 ≥ 门槛、当前值 &lt; 门槛。排名含并列，缺失不视为掉榜。沿用自由静态回撤和余仓设置，首次镜像后上述条件失效。</p>
+      <div className="grid max-w-fit grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1">
+        {algorithms.map(({name,params},index)=><div key={index} className="contents">
+          <span className="font-medium">{name}</span>
+          <span className="tabular-nums text-muted-foreground">{params}</span>
+        </div>)}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span>15m 原值 · 任一下穿</span>
+        {view!=='profit'&&<>{input('loss','亏损或平价下穿')} 亏损或平价全平</>}
+        {view!=='loss'&&<>{input('profit','盈利下穿')} 盈利时均衡减仓</>}
+        <FishSettingsHelp label="镜像前触发说明">
+          <p>同一条线前值 ≥ {threshold}，当前值 &lt; {threshold}。两条线共用门槛，任一满足即可。</p>
+          <p>仅首次镜像前生效。15 分钟 K 线须在入场后开盘，收盘确认后按下一分钟开盘价比较成本。</p>
+          {algorithms.map(({expression},index)=>expression&&<code key={index} className="block break-words">{expression}</code>)}
+          {view!=='profit'&&<p>币安 USDT-M · 5 分钟原版（14，3）12 小时净累积排名百分位，含并列，缺失不视为掉榜。</p>}
+        </FishSettingsHelp>
+      </div>
+      {view!=='profit'&&<div className="flex flex-wrap items-center gap-2">镜像前 · 12h 净累积排名百分位下穿 {input('rank','排名百分位下穿')} 仅亏损全平</div>}
     </div>;
   }
   return <div className="w-full min-w-0 space-y-2 text-xs">{preset}

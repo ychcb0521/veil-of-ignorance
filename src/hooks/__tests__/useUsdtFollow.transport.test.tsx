@@ -285,3 +285,22 @@ it('C1319 仅向已配对的安全路径发送单次设置，校验回执并拒�
   expect(wire).toHaveLength(2);
   expect(view.result.current.c1319).toEqual(on);
 });
+
+it.each([false,true])('only routes a new digest opening to a compatible executor (%s)',async compatible=>{
+ const {tracking,id}=admission();
+ const {record,round}=tracking.admitted[0];
+ record.liveOnlyMatchedAt=T;
+ round.instantMonitor!.templateId='tpl-my9wk860-7yvsxa';
+ round.liveDigest={version:'digest-1344',windows:[{from:48,until:72,enabled:true,reset:false},{from:240,until:null,enabled:false,reset:true}],minuteExitPct:15,doubleVeto:{} as never};
+ vi.stubGlobal('fetch',vi.fn(async (url:string,init:RequestInit)=>{
+   commands.push({url,...JSON.parse(init.body as string)});
+   return Response.json({connected:true,paused:false,startedAt:T-300000,executionSafety:2,instantSeatLimit:6,
+      handoff:{protocol:1},guardPlusAdditions:1,statuses:[],digest1344:compatible?1:undefined});
+ }));
+ renderHook(()=>useUsdtFollow('fixture',tracking));
+ await waitFor(()=>expect(sync().length).toBeGreaterThan(0));
+ if(compatible)await waitFor(()=>expect(sync().flatMap(c=>c.campaigns)).toContainEqual(expect.objectContaining({
+  id,frozenMonitor:expect.objectContaining({admission:expect.objectContaining({round:expect.objectContaining({liveDigest:round.liveDigest})})})
+ })));
+ else expect(sync().flatMap(c=>c.campaigns)).toEqual([]);
+});

@@ -56,6 +56,7 @@ export interface PreEntryRound {
   liveClaimedAt?: number;
   liveConfirmedAt?: number;
   instantPosition?: import('./instantPositionSettings').InstantPositionSettings;
+  liveDigest?: import('./liveDigest').LiveDigest;
   instantMonitor?: import('./instantMonitorSettings').InstantMonitorSettings;
   workspaceDraft?: true;
   workspaceSaved?: true;

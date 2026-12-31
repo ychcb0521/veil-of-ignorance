@@ -1,4 +1,4 @@
-import {eventDraft,parseEvent} from '../MirrorEventEditor';
+import {MirrorEventEditor,eventDraft,parseEvent} from '../MirrorEventEditor';
 import {DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF,evaluateOnBars} from '@/lib/deepDig/features';
 import {qualityMetricPlan,evaluateQualitySample,qualityResultKey,type QualitySample} from '@/lib/fish/quality';
 import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
@@ -176,4 +176,27 @@ it.each(['DIRECTIONAL_TWO_ADX','avg_DIRECTIONAL_TWO_ADX','avg_DIRECTIONAL_TWO_AD
  const blocked=await run(freezeQualityPlan(settings),6);
  expect(blocked.status).toBe('open');expect(blocked.mirrorFill).toBeUndefined();
  expect(JSON.stringify(original)).toBe(frozen);
+});
+
+it('镜像减仓展示两条冻结的原值算法，编辑共用门槛只更新盈利分支',()=>{
+ const initial=parseEvent({...eventDraft(),schemeI:{loss:'2',profit:'-4',rank:'95'}},[]);
+ let draft=eventDraft(initial);
+ function Form(){
+   const [value,set]=useState(draft);
+   return <MirrorEventEditor view="profit" draft={value} update={next=>{draft=next;set(next);}}/>;
+ }
+ render(<Form/>);
+ expect(screen.getByText('带方向的两因素ADX')).toBeVisible();
+ expect(screen.getByText('带方向的两因素ADX-自制')).toBeVisible();
+ expect(screen.getByText('14 · 平滑 3 · 价格权重 10 · 量权重 0.1')).toBeVisible();
+ expect(screen.getByText('15m 原值 · 任一下穿')).toBeVisible();
+ const input=screen.getByLabelText('I 方案盈利下穿');
+ expect(input).toHaveValue(-4);
+ fireEvent.click(screen.getByLabelText('镜像前触发说明'));
+ expect(screen.getByText(/前值 ≥ -4，当前值 < -4/)).toBeVisible();
+ fireEvent.change(input,{target:{value:'-6'}});
+ expect(screen.getByText(/前值 ≥ -6，当前值 < -6/)).toBeVisible();
+ const edited=parseEvent(draft,[]);
+ expect(edited.indicators.map(i=>i.rule.threshold)).toEqual([2,2,-6,-6,95]);
+ expect(edited.indicators.map(i=>i.snapshot.definitionKey)).toEqual(initial.indicators.map(i=>i.snapshot.definitionKey));
 });

@@ -1,7 +1,7 @@
 import {expect,it} from 'vitest';
 import {useState} from 'react';
 import {fireEvent,render,screen} from '@testing-library/react';
-import {PaperGapEditor} from '../PaperGapEditor';
+import {GapRules,PaperGapEditor} from '../PaperGapEditor';
 import {a5Gap} from '@/lib/fish/paperGap';
 import type {PaperGap} from '@/lib/fish/paperGap';
 it('enables A5, changes a bound and preserves hidden timers',()=>{
@@ -41,4 +41,30 @@ it('首仓摘要跟随编辑更新，折叠保留区间和规则说明',()=>{
  fireEvent.click(summary);
  expect(screen.getByLabelText('区间1起点')).toHaveValue(36);
  expect(screen.getByText('查看资金核算与执行规则').parentElement).not.toHaveAttribute('open');
+});
+
+it('精简模拟全平文案，保留急跌阈值和说明',()=>{
+ function Form(){
+  const [v,set]=useState<PaperGap|undefined>({...a5Gap(),minuteExitPct:15});
+  return <PaperGapEditor value={v} set={set} memory>
+   <GapRules.Consumer>{rules=>rules.loss}</GapRules.Consumer>
+  </PaperGapEditor>;
+ }
+ render(<Form/>);
+ expect(screen.getByText('净亏 · 5m 量能记忆 ＜ −1')).toBeVisible();
+ expect(screen.queryByText(/单分钟开盘至最低/)).toBeNull();
+ const input=screen.getByLabelText('1分钟急跌保护阈值');
+ fireEvent.change(input,{target:{value:'12'}});
+ expect(input).toHaveValue(12);
+ fireEvent.click(screen.getByLabelText('模拟全平说明'));
+ expect(screen.getByText(/单分钟开盘至最低/)).toBeVisible();
+});
+
+it('实盘模板显示首仓上限，说明不冒充已连接',()=>{
+ render(<PaperGapEditor live memory value={{...a5Gap(),return373B:'return373b-v1',equityThree:true,fixedFive:false}} set={()=>{}}>
+  <GapRules.Consumer>{rules=>rules.loss}</GapRules.Consumer>
+ </PaperGapEditor>);
+ expect(screen.getByLabelText('实盘首仓')).toHaveValue('equity');
+ expect(screen.queryByLabelText('模拟首仓')).toBeNull();
+ expect(screen.getByText('实盘全平')).toBeVisible();
 });

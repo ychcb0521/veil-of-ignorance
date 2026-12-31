@@ -2,6 +2,7 @@ import {freezeQualityPlan,planVersionChanges} from '@/lib/fish/qualityPlanVersio
 import {return373Reader} from '@/lib/fish/paperEquityLedger';
 import {readPaperAdditionReserves} from '@/lib/fish/paperAdditionReserves';
 import {binanceSymbolFilters} from '@/lib/marketLotSize';
+import {liveDigest} from '@/lib/fish/liveDigest';
 import {paperRound} from '@/lib/fish/paperGap';
 import {manualInstantMonitorClose as settlePaperExit} from '@/lib/fish/instantMonitorExecution';
 import {PAPER_ADD_AUTO,paperRecord,PAPER_RECOVERY_V3,activationEstimate,paperActivationTrade} from '@/lib/fish/paperRecoveryPolicy';
@@ -155,7 +156,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
               const projected=freezeQualityPlan(holding);
               if(frozenVersions.filter(v=>v.key!=='paper-gap').every(v=>projected.frozenVersions?.some(p=>p.key===v.key&&p.version===v.version)))liveMonitor.plan=projected;
             }
-            books.push({record:{...record,status:'matched',matchedAt:record.liveOnlyMatchedAt},round:monitor?{...round,instantMonitor:liveMonitor as typeof monitor}:round});
+            books.push({record:{...record,status:'matched',matchedAt:record.liveOnlyMatchedAt},round:monitor?{...round,liveDigest:liveMonitor.plan!==monitor.plan?liveDigest(monitor.templateId,monitor.plan.paperGap):undefined,instantMonitor:liveMonitor as typeof monitor}:round});
           }
         if(record.paperAdmission.state==='eligible')books.push({record:paperRecord(record,record.paperAdmission),round:paperRound(round)});
         return books;

@@ -1,4 +1,4 @@
-import {it,expect} from 'vitest';
+import {it,expect,vi} from 'vitest';
 import {paperMinuteExit,findQualityIntrabarExit} from '../qualityIntrabar';
 import {a5Gap,gapIdentity} from '../paperGap';
 const bar={openTime:1800000000000,open:100,high:100,low:85,close:90};
@@ -26,4 +26,22 @@ it('同一分钟更高的静态止损优先于急跌全平',async()=>{
   holding:{entry:.12658,peak:.12658,minimum:.12507,dynamic:0},paperMinuteExitPct:15,
   vetoes:[{id:'static',label:'静态止损',enabled:true,kind:'static-drawdown',direction:'>=',threshold:5}]} as Parameters<typeof findQualityIntrabarExit>[0]);
  expect(r.trigger?.fillPrice).toBeCloseTo(.120251,9);
+});
+
+it('实盘急跌只看入场后数据，区分自定义、滚动和关闭',async()=>{
+ const entry=1700000040000;
+ const minute={...bar,openTime:entry,volume:10,quoteVolume:1000,takerBuyVolume:null};
+ const run=async(pct?:number,delay=0)=>findQualityIntrabarExit({entry,since:entry,end:entry+60000,scale:1,resumed:false,signal:new AbortController().signal,
+   row:{symbol:'ABCUSDT'},plan:{step:60000,compiled:{}},load:async()=>[minute],
+   holding:{entry:100,peak:100,minimum:100,dynamic:0},actualMirrorFillOnly:true,liveDrop:pct?{entry:entry+delay,pct}:undefined} as Parameters<typeof findQualityIntrabarExit>[0]);
+ const request=vi.fn(async()=>Response.json([{T:entry+1,a:1,p:100},{T:entry+2,a:2,p:85}]));
+ vi.stubGlobal('fetch',request);
+ try{
+  expect((await run()).trigger).toBeUndefined();
+  expect((await run(10,1)).trigger).toBeUndefined();
+  expect((await run(10)).trigger?.cause?.id).toBe('live-minute-exit-v1');
+  expect(request).not.toHaveBeenCalled();
+  expect((await run(15)).trigger?.cause?.id).toBe('live-roll60-14-v1');
+  expect(request).toHaveBeenCalledTimes(1);
+ }finally{vi.unstubAllGlobals();}
 });

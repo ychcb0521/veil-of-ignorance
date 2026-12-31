@@ -32,6 +32,11 @@ import { ORIGINAL_STATIC_DRAWDOWN_SELL_LABEL, staticDrawdownThresholdAt, type St
 const MINUTE = 60_000;
 // Only observable paths in a closed minute: open to low, then high to close.
 // A high and a low alone cannot establish which came first.
+function liveDropTrigger(drop:QualityTrigger):QualityTrigger{
+  const rolling=drop.cause?.id==='paper-roll60-14-v1';
+  return {...drop,cause:drop.cause&&{...drop.cause,id:rolling?'live-roll60-14-v1':'live-minute-exit-v1',
+    label:rolling?'滚动60秒回撤超过14%（实盘全平）':'1分钟急跌保护（实盘全平）'}};
+}
 export function paperMinuteExit(minute:Pick<ResearchBar,'openTime'|'open'|'high'|'low'|'close'>,pct:number):QualityTrigger|undefined {
   const {openTime,open,high,low,close}=minute;
   if(![open,high,low,close,pct].every(v=>Number.isFinite(v)&&v>0)||pct>=100||low>Math.min(open,close)||high<Math.max(open,close))
@@ -106,6 +111,7 @@ export async function findQualityIntrabarExit(o: {
   holdingStartedAt?:number;
   /** Real positions may count only exchange-reconciled checkpoint fills. */
   paperLossGuard?:boolean;
+  liveDrop?:{entry:number;pct:number};
   paperRollEntry?:number;
   paperMinuteExitPct?:number;
   priorMirrorEvent?:MirrorObservation;
@@ -499,25 +505,28 @@ export async function findQualityIntrabarExit(o: {
         // 开盘没越线：盘中碰到回撤止损价就按止损价卖出，不等这一分钟收完
         const stop=qualityIntrabarStop(holding,minute,activeRisk(minute.openTime));
         const priceSeller = staticSellAt(minute, false);
-        if(o.paperRollEntry!==undefined&&!o.actualMirrorFillOnly){
+        const live=o.actualMirrorFillOnly?o.liveDrop:undefined;
+        const rollEntry=o.actualMirrorFillOnly?(live?.pct===15?live.entry:undefined):o.paperRollEntry;
+        const minutePct=o.actualMirrorFillOnly?(live&&live.pct!==15&&minute.openTime>=live.entry?live.pct:undefined):o.paperMinuteExitPct;
+        if(rollEntry!==undefined && minute.openTime+MINUTE>rollEntry){
           const at=minute.openTime;
           let peak=minute.high;
-          if(at>o.paperRollEntry){
+          if(at>rollEntry){
             const prev=previousRollBar??(await o.load(o.row,at-MINUTE,at,transport,signal))[0];
             if(prev?.openTime!==at-MINUTE||!(prev.high>0))throw Error('滚动60秒缺少前一分钟行情');
             peak=Math.max(peak,prev.high);
           }
           if(minute.low<peak*.86*(1-1e-12)){
             const {rollingExit}=await import('./rollingExit');
-            const drop=await rollingExit(o.row.binanceSymbol??o.row.symbol,at,o.paperRollEntry,Math.max(priceSeller?.fillPrice??0,stop?.price??0,boxTrigger?.fillPrice??0),signal);
-            if(drop){prices.push(minute);return {trigger:drop,prices,mirrorFill,mirrorMissed,...boxState()};}
+            const drop=await rollingExit(o.row.binanceSymbol??o.row.symbol,at,rollEntry,Math.max(priceSeller?.fillPrice??0,stop?.price??0,boxTrigger?.fillPrice??0),signal);
+            if(drop){prices.push(minute);return {trigger:live?liveDropTrigger(drop):drop,prices,mirrorFill,mirrorMissed,...boxState()};}
           }
-        }else if(o.paperMinuteExitPct!==undefined&&!o.actualMirrorFillOnly){
-          const drop=paperMinuteExit(minute,o.paperMinuteExitPct);
+        }else if(minutePct!==undefined){
+          const drop=paperMinuteExit(minute,minutePct);
           const other=Math.max(priceSeller?.fillPrice??0,stop?.price??0,boxTrigger?.fillPrice??0);
           if(drop&&(!other||(drop.fillPeak===minute.open&&drop.fillPrice!>other))){
             prices.push(minute);
-            return {trigger:drop,prices,mirrorFill,mirrorMissed,...boxState()};
+            return {trigger:live?liveDropTrigger(drop):drop,prices,mirrorFill,mirrorMissed,...boxState()};
           }
         }
         if (priceSeller && priceSeller.fillPrice! > Math.max(stop?.price ?? 0, boxTrigger?.fillPrice ?? 0)) {

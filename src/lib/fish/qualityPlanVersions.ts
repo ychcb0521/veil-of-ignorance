@@ -1,3 +1,4 @@
+import {checkDigest} from './liveDigest';
 import {gapIdentity} from '@/lib/fish/paperGap';
 import {isPhase} from './entryPhases';
 import {isMarketAdx} from './marketAdx';
@@ -422,6 +423,7 @@ export function qualityPlanVersions(plan: QualityGroup): PlanVersionEntry[] {
   }
   if(plan.live373){
     const v=plan.live373;
+    if(v.digest)checkDigest(v.digest);
     if(v.version!=='live-return373b-v1'||plan.paperGap||v.doubleVeto.version!=='a5c-double-raw4-v3'||
        !plan.addition?.enabled||plan.addition.maxRounds!==4||stableEntryJson(plan.addition)!==stableEntryJson(v.doubleVeto.addition)||
        plan.mirrorTakeProfit?.event?.nonProfitExit!==MIRROR_I15)throw Error('Return373B 实盘规则未对齐');

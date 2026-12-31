@@ -1,6 +1,7 @@
 import {CookingSection} from './CookingSection';
 import {newPaperMemoryExit} from '@/lib/fish/paperRecoveryPolicy';
 import {INSTANT_TEMPLATE_MONITOR} from '@/lib/fish/instantMonitorSettings';
+import {DIGEST_TEMPLATE} from '@/lib/fish/liveDigest';
 import {PaperGapEditor} from './PaperGapEditor';
 import {paperGapForEdit} from '@/lib/fish/paperGap';
 import {freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
@@ -100,7 +101,7 @@ function InstantHoldingPlanEditor({ basic, position, plan, applied, templateId, 
   return <fieldset disabled={saving} className="min-w-0" onChangeCapture={()=>setNotice('')} onClickCapture={event=>{
     if ((event.target as HTMLElement).closest('button')) setNotice('');
   }}>
-    <PaperGapEditor basic={basic} memory={recovery&&!!newPaperMemoryExit({version:INSTANT_TEMPLATE_MONITOR,paperExecution:'paper-recovery-v3',templateId,name:plan.label??templateId,plan:{...plan,paperGap:gap}})} position={position} value={gap} set={g=>{setGap(g);if(g)setRecovery(true);onDirtyChange?.(true);}}>
+    <PaperGapEditor live={templateId===DIGEST_TEMPLATE&&!!gap?.return373B} basic={basic} memory={recovery&&!!newPaperMemoryExit({version:INSTANT_TEMPLATE_MONITOR,paperExecution:'paper-recovery-v3',templateId,name:plan.label??templateId,plan:{...plan,paperGap:gap}})} position={position} value={gap} set={g=>{setGap(g);if(g)setRecovery(true);onDirtyChange?.(true);}}>
     <NewHoldingSettings key={restored ? "restored" : "original"} plans={study.sellPlans} saveDraft={saveCopy} saveTemplate={saveTemplate?((p,n)=>saveTemplate(withGap(p),n)):undefined} account={account} instant={{ templateName, onDirtyChange:dirty=>onDirtyChange(dirty||gapDirty), restored, renderActions: (view,readFields) =>
       <>
         {(problem || view.error || error) && <p role="alert" className="w-full break-words text-destructive">{problem || view.error || error}</p>}
@@ -133,7 +134,8 @@ function InstantHoldingPlanEditor({ basic, position, plan, applied, templateId, 
   </fieldset>;
 }
 
-function HoldingTemplateSettings({ state, done, preview, positionReady }: {
+function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecutor }: {
+  oldExecutor?: boolean;
   state: FishQualityState; done: () => void; preview?: ReactNode; positionReady: boolean;
 }) {
   const names=useQualityTemplateNames();
@@ -244,6 +246,8 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
     <div className="cook-account">
     {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving || draftOnly} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3</label>}
     </div>
+    {oldExecutor && choice?.id===DIGEST_TEMPLATE && choice.plan.paperGap?.return373B &&
+      <p role="status" className="text-xs text-destructive">当前执行器不支持新版规则，需切换至 1344 才能接收本模板的新实盘首仓。</p>}
     {liveCompat?.liveOpenBlockReason && (
       <div role="status" className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
         {liveCompat.liveOpenBlockReason && <p className="font-medium text-amber-300">币安实盘提示：{liveCompat.liveOpenBlockReason}</p>}
@@ -531,7 +535,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         event.preventDefault();
         settingsTrigger.current?.focus({ preventScroll: true });
       }}>
-        {settingsView === 'after' && <HoldingTemplateSettings key={state.account}
+        {settingsView === 'after' && <HoldingTemplateSettings key={state.account} oldExecutor={!!follow?.connected && follow.digest1344!==1}
           state={state} done={closeSettings} preview={waiting} positionReady={instantReady}/>}
         {settingsView === 'extras' && <LiveExtrasSettings state={state} follow={follow} done={closeSettings}/>}
       </FishConditionDialogContent>}
