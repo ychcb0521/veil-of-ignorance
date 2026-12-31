@@ -1,3 +1,4 @@
+import {FLOW_SELL_VERSION} from '@/lib/fish/qualityFlow';
 import {cleanup,fireEvent,render,screen,within} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {SIGNED_ADX_DEF} from '@/lib/deepDig/features';
@@ -12,6 +13,26 @@ import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from
 import { LIVE_ENTRY_V2, LIVE_ENTRY_V5 } from '@/lib/fish/usdtLiveEntryV2';
 
 afterEach(cleanup);
+
+it.each([false,true])('精简全平入口并保留原转弱规则 enabled=%s',enabled=>{
+  const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'fire'),
+    ...(enabled?{flowExit:{version:FLOW_SELL_VERSION,cba:true as const}}:{})});
+  const save=vi.fn();
+  render(<NewHoldingSettings plans={[plan]} saveDraft={save}
+    instant={{renderActions:editor=><button onClick={()=>save(editor.build(undefined,plan.id))}>保存设置</button>}}/>);
+  for(const action of ['亏损全平','盈利全平']){
+    fireEvent.click(screen.getByText(action,{selector:'button'}));
+    expect(screen.queryByText('5 分钟转弱卖出 · 未启用')).toBeNull();
+    expect(screen.queryByLabelText('启用加仓优先')).toBeNull();
+    expect(screen.queryByLabelText('撤出阶段说明')).toBeNull();
+    if(enabled)expect(screen.getByLabelText('CBA 转弱卖出')).toBeChecked();
+    else expect(screen.queryByLabelText('CBA 转弱卖出')).toBeNull();
+  }
+  fireEvent.click(screen.getByText('保存设置'));
+  const saved=save.mock.calls[0][0][0];
+  expect(saved.flowExit).toEqual(plan.flowExit);
+  expect(saved.vetoStageMode).toEqual(plan.vetoStageMode);
+});
 
 it.each([
   [L0_DRAWDOWN,NATIVE_STOP_TEMPLATE_LINES_VERSION,LIVE_ENTRY_V5,'首仓名义金额','保本线只用于','+2.5%'],

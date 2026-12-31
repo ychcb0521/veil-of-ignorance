@@ -14,7 +14,6 @@ import {createContext,useContext,type ReactNode,type ComponentProps} from 'react
 import {createPortal} from 'react-dom';
 import {NewAdditionSections,SharedAdditionExits} from './NewAdditionSections';
 import {AfterMirrorRules,BeforeMirrorRules,PeriodRules,RoundPicker} from './NewWithdrawalRules';
-import {additionFirstDraft} from '@/lib/fish/newWithdrawalDraft';
 import {ADDITION_FIRST} from '@/lib/fish/qualityVetoStages';
 import { NewMirrorTrigger } from './NewMirrorTrigger';
 import { FishSettingsHelp } from './FishSettingsHelp';
@@ -76,15 +75,7 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
   const inspection=useContext(Inspection);
   const cooking=useContext(Cooking);
   const {action,setAction,part,profitCut}=useContext(CookingView);
-  const [conversionError,setConversionError]=useState('');
   const priority=draft.vetoStages.mode===ADDITION_FIRST;
-  const enablePriority=()=>{
-    try {
-      const vetoStages=additionFirstDraft(draft.vetoStages,draft.vetoes);
-      setDraft({...draft,vetoStages,addition:{...draft.addition,atrRejectExit:undefined,marginRejectExit:undefined}});
-      setConversionError('');
-    } catch(error){setConversionError((error as Error).message);}
-  };
   const dedicated=!!useContext(GapRules).trigger;
   const standaloneRound=useState(0);
   const update=(vetoes:MonitorDraft['vetoes'])=>setDraft({...draft,vetoes});
@@ -134,20 +125,9 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
         <div className="min-w-0 flex-1 basis-96"><NewMirrorTrigger profitOnly draft={draft.mirror} setDraft={mirror=>setDraft({...draft,mirror})}
           additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/></div>
       </div>
-      {closing && <div className="flex flex-wrap items-center justify-between gap-2" data-settings-image-skip="">
-        <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-          {priority ? '加仓优先' : <button type="button" className="rounded border px-2 py-1 hover:text-primary" onClick={enablePriority} aria-label="启用加仓优先">启用加仓优先</button>}
-          <FishSettingsHelp label="撤出阶段说明">
-            <p>亏损与盈利全平共用指标条件，不额外判断盈亏。</p>
-            {!priority&&<p>当前沿用旧版规则。启用后只修改草稿，原模板不变。加仓各轮原有的镜像限制将取消，拒单不切换，整组替换改为同类覆盖。</p>}
-            <p>未加仓时，镜像成交前后按模板中已有的镜像条件执行。首次加仓成交后只按加仓次数切换，镜像减仓继续独立执行。</p>
-            <p>全程通用只填一次。各轮只需填写差异，同类覆盖，其他沿用。下轮未填时沿用上一轮的撤出条件。</p>
-          </FishSettingsHelp>
-        </div>
-      </div>}
+      {closing && priority && <p className="text-[11px] text-muted-foreground" data-settings-image-skip="">加仓优先</p>}
       {action==='亏损全平'&&draft.mirror.enabled&&draft.mirror.mode===EVENT_MIRROR_MODE&&draft.mirror.event?.schemeI&&
         <MirrorEventEditor view="loss" draft={draft.mirror.event} update={event=>setDraft({...draft,mirror:{...draft.mirror,event}})}/>}
-      {!priority && conversionError && <p role="alert" className="text-xs text-destructive">{conversionError}</p>}
       {action==='减仓'&&!profitCut&&<p className="text-muted-foreground">支撑下移减仓按原条件执行，不额外判断盈亏。{!limit&&'当前未启用按轮减仓。'}</p>}
       {action==='加仓'&&!limit&&!dedicated&&<p className="py-2 text-muted-foreground">暂无加仓轮次，可在加仓触发中启用条件加仓。</p>}
       {action==='减仓'&&!profitCut&&limit>0 &&
@@ -163,9 +143,7 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
         {!focused && limit>0 && <RoundPicker compact={focused} label="通用预案轮次" limit={limit} value={round} onChange={setSelected}/>}
       </div>
       {((round===0 && (!focused || closing)) || imageCapture) && <>
-        {focused && !draft.flowExit?.cba && !draft.flowExit?.ctba
-          ? <details><summary className="cursor-pointer py-1 text-muted-foreground">5 分钟转弱卖出 · 未启用</summary>{flow}</details>
-          : flow}
+        {(!cooking || draft.flowExit?.cba || draft.flowExit?.ctba) && flow}
         <PeriodRules exitView={exitView} onViewChange={setAction} compact={focused} scope={focused?"all":"general"} label="通用 " rows={draft.vetoes} update={update}/>
         <div style={focused && action!=='亏损全平'?{display:'none'}:undefined}>
           {cooking ? (
