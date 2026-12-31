@@ -1,3 +1,4 @@
+import {BEST_CAPTURE,BEST_NAME,bestCapture} from '@/lib/fish/best2026';
 import { FishTemplateImport } from './FishTemplateImport';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bookmark, BookmarkPlus, Download, Trash2 } from 'lucide-react';
@@ -19,7 +20,7 @@ interface Props {
   status: ReactNode;
   locked: boolean;
   snapshot(): FishCaptureTemplateSettings;
-  apply(settings: FishCaptureTemplateSettings): Promise<void>;
+  apply(settings: FishCaptureTemplateSettings, standard?:boolean): Promise<void>;
 }
 
 const bar = 'sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-border/50 bg-popover px-4 py-2.5 text-[11px]';
@@ -85,6 +86,7 @@ function AccountTemplates({ owner, locked, snapshot, apply, children, actions, s
     }
   };
   const entries = catalog.flatMap(row => 'settings' in row && !row.deleted ? [row] : []).sort((a, b) => b.updatedAt - a.updatedAt);
+  const reference=entries.find(row=>row.id===BEST_CAPTURE);
   const persistCopy=async(id:string,title:string,settings:FishCaptureTemplateSettings)=>{
     await persistFishAccountPreference(owner,FISH_CAPTURE_TEMPLATES_KEY,[
       ...readFishCaptureTemplates(owner).filter(row=>row.id!==id),
@@ -93,10 +95,14 @@ function AccountTemplates({ owner, locked, snapshot, apply, children, actions, s
     setCatalog(readFishCaptureTemplates(owner));
     setNotice('模板已同步到账号');
   };
-  const load=async(row:typeof entries[number])=>{
+  const load=async(row:typeof entries[number],standard=false)=>{
     if(row.version!==captureTemplateVersion(row.settings)) throw Error('当前版本无法核验此模板');
     const session=dialogSession.current;
-    await apply(row.settings);
+    if(standard){
+      const verified=await bestCapture(row);
+      if(getUserId()!==owner||dialogSession.current!==session)return;
+      await apply(verified,true);
+    } else await apply(row.settings);
     if(session===dialogSession.current){setOpen(false);}
   };
   const saveCopy=()=>void perform(async()=>{
@@ -115,9 +121,12 @@ function AccountTemplates({ owner, locked, snapshot, apply, children, actions, s
             if(row && window.confirm(`载入「${row.name}」将替换并保存整套捕捞设置，继续吗？`)) void perform(()=>load(row));
           }}>
           <option disabled value="">选择要载入的模板</option>
-          {entries.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
+          {entries.map(row=><option key={row.id} value={row.id}>{row.id!==BEST_CAPTURE&&row.name===BEST_NAME&&reference?'2026最优 · 同名副本':row.name}</option>)}
         </select>
       </label>
+      {reference&&<button type="button" className={action} disabled={busy||locked||copyName!==null} onClick={()=>{
+        if(window.confirm('载入并保存 2026最优捕捞设置？周期 114 秒，回看 2 分钟。'))void perform(()=>load(reference,true));
+      }}>载入 2026最优</button>}
       <div data-settings-image-skip=""><button type="button" className={action} aria-label="捕捞模板" disabled={copyName!==null} onClick={() => reset(true)}><Bookmark aria-hidden className="h-3 w-3"/>捕捞模板库<span>{entries.length}</span></button></div>
     </div>
     {children}

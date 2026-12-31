@@ -69,7 +69,7 @@ it('实盘模板显示首仓上限，说明不冒充已连接',()=>{
  render(<PaperGapEditor live memory value={{...a5Gap(),return373B:'return373b-v1',equityThree:true,fixedFive:false}} set={()=>{}}>
   <GapRules.Consumer>{rules=>rules.loss}</GapRules.Consumer>
  </PaperGapEditor>);
- expect(screen.getByText('实盘首仓 · 总权益 3% × 20 倍')).toBeVisible();
+ expect(screen.getByText('实盘首仓上限 · 总权益 3% × 20 倍，受实际预算限制')).toBeVisible();
  expect(screen.queryByRole('combobox',{name:'实盘首仓'})).toBeNull();
  expect(screen.queryByLabelText('保证金不足时缩量加仓')).toBeNull();
  expect(screen.getByText('保证金不足时缩量加仓 · 已启用')).toBeVisible();

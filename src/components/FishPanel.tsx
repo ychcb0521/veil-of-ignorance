@@ -1,3 +1,4 @@
+import {checkBestCapture} from '@/lib/fish/best2026';
 import { ROLLING_RETURN_ID } from '@/lib/fish/rollingReturn';
 import { isDbl5CaptureLine } from '@/lib/fish/dbl5Capture';
 import { loadRazorBook } from '@/lib/fish/captureRazors';
@@ -553,19 +554,29 @@ export function FishPanel(p: FishPanelProps) {
       setSavingParameters(false);
     }
   };
-  const applyCaptureTemplate = async (settings: FishCaptureTemplateSettings) => {
+  const applyCaptureTemplate = async (settings: FishCaptureTemplateSettings, standard=false) => {
     if (running || getUserPrefix() !== owner) throw Error('当前任务结束后可以载入模板');
     validateFishCaptureTemplate(settings);
-    const { cards, selection, lookback, schedule, wick, turnover } = structuredClone(settings);
+    const { cards, selection, lookback, wick, turnover } = structuredClone(settings);
+    const schedule=standard?{mode:auto?.mode??savedAccountSettings?.auto?.mode??'manual',hours:1.9/60}:settings.schedule;
     const combination = storedCombination(settings)!;
     const profile: FishAccountSettings = {
       continuityGapHours:settings.continuityGapHours ?? LEGACY_CONTINUITY_GAP_HOURS,
       version: 1, ...((settings.razors||savedRazors)?{razors:loadRazorBook(savedRazors,settings.razors)}:{}), ...captureFlowFields(structuredClone(settings.flow)), cards, ...combinationFields(combination), ...(settings.roleJoin?{roleJoin:settings.roleJoin}:{}), ...(settings.roles?{roles:structuredClone(settings.roles)}:{}), selection, lookbackHours: lookback.hours, lookbackFollowsInterval: lookback.followsInterval,
-      downwardWick: readLegacyFishDownwardWick(owner),
+      downwardWick: standard?wick:readLegacyFishDownwardWick(owner),
       auto: schedule ? fishAutoAccountSchedule(schedule, savedAccountSettings?.auto) : savedAccountSettings?.auto,
       captureScheduleRevision: schedule ? crypto.randomUUID() : savedAccountSettings?.captureScheduleRevision,
     };
+    if(standard)checkBestCapture(profile,settings);
     await applyCaptureSettings(profile, wick, turnover, settings.exclusions ?? [], schedule);
+    if(standard&&getUserPrefix()===owner){
+      checkBestCapture(readFishAccountSettings(),settings);
+      if(stableEntryJson([readFishDownwardWick(owner),readCaptureTurnoverSettings(owner),readCaptureExclusions(owner)])!==
+         stableEntryJson([wick,turnover,settings.exclusions??[]]))throw Error('全局插针、成交额或排除条件未对齐');
+      setEdited(undefined);
+      toast.success('2026最优 · 18 针 · 振幅比 ≤ 0.30 · 15m ATR < 0.77% · 114 秒 / 回看 2 分钟');
+      return;
+    }
     if (getUserPrefix() === owner) toast.success('捕捞模板已载入');
   };
 

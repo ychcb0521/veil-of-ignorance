@@ -69,7 +69,7 @@ export function PaperGapEditor({value,set,basic,position,children,memory,live=fa
  </CookingSection>
  <CookingSection kind="position">
  <div className="cook-account">{position}{value&&<>
-    {value.return373B ? <span className="py-2 font-medium">{mode}首仓 · 总权益 3% × 20 倍</span> :
+    {value.return373B ? <span className="py-2 font-medium">{live?'实盘首仓上限 · 总权益 3% × 20 倍，受实际预算限制':'模拟首仓 · 总权益 3% × 20 倍'}</span> :
     <label className="flex items-center gap-2 py-2">{mode}首仓
       <select value={value.equityThree?'equity':value.fixedThree?'3':value.fixedFive?'5':'default'}
         onChange={e=>set({...value,equityThree:e.target.value==='equity'?true:undefined,fixedFive:e.target.value==='5',fixedThree:e.target.value==='3'?true:undefined})}>

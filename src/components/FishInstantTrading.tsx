@@ -1,6 +1,7 @@
+import {bestMonitor,BEST_NAME,bestPositionIssue} from '@/lib/fish/best2026';
 import {CookingSection} from './CookingSection';
 import {newPaperMemoryExit} from '@/lib/fish/paperRecoveryPolicy';
-import {INSTANT_TEMPLATE_MONITOR} from '@/lib/fish/instantMonitorSettings';
+import {INSTANT_TEMPLATE_MONITOR,readInstantMonitorSettings} from '@/lib/fish/instantMonitorSettings';
 import {DIGEST_TEMPLATE} from '@/lib/fish/liveDigest';
 import {PaperGapEditor} from './PaperGapEditor';
 import {paperGapForEdit} from '@/lib/fish/paperGap';
@@ -158,6 +159,16 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
     mergeQualityPlanTemplates(state.study.planTemplates, state.monitorSettings?.study?.planTemplates), state.templateCatalog,
   )}).filter(t => qualityTemplateKind(t) === 'monitor'),
   [state.study.planTemplates, state.monitorSettings?.study?.planTemplates, state.templateCatalog]);
+  const reference=templates.find(t=>t.id===DIGEST_TEMPLATE);
+  const [verified,setVerified]=useState<{source:InstantMonitorPlanChoice;choice?:InstantMonitorPlanChoice}>();
+  useEffect(()=>{
+    if(!reference)return;
+    let active=true;
+    void bestMonitor(reference).then(choice=>{if(active)setVerified({source:reference,choice})},
+      ()=>{if(active)setVerified({source:reference})});
+    return ()=>{active=false};
+  },[reference]);
+  const standard=verified?.source===reference?verified?.choice:undefined;
   // An applied snapshot may already have edits even when its template ID matches the catalog.
   const [copy, setCopy] = useState<InstantMonitorPlanChoice>();
   const [revision, setRevision] = useState(0);
@@ -179,6 +190,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
     if (draftOnly) return;
     if (dirty && !window.confirm('切换模板会放弃工作副本中未保存的修改，继续切换？')) return;
     setDirty(false);
+    if(template&&template===standard)setRecovery(true);
     setCopy(template && structuredClone(template));
     setId(applied ? selected?.templateId ?? '' : template?.id ?? '');
     setRevision(n => n + 1);
@@ -186,6 +198,9 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
   };
   const choice = useMemo(() => copy ?? (selected && id === selected.templateId
     ? {id, name:selected.name, plan:selected.plan} : undefined), [copy,id,selected]);
+  const canonical=!!standard && choice?.id===standard.id && choice.name===BEST_NAME &&
+    stableEntryJson(choice.plan)===stableEntryJson(standard.plan);
+  const positionIssue=canonical?bestPositionIssue(state.account,positionReady&&!draftOnly?state.instantPosition?.settings:undefined):'';
   const choiceName=choice&&names?.forMonitor(choice.plan,choice.id);
   const issue = choice && instantMonitorTemplateIssue(choice);
   const liveCompat = useMemo(() => choice && !issue ? assessUsdtLiveCompatibility(choice.plan) : undefined, [choice, issue]);
@@ -197,6 +212,11 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
       const next=plan && choice ? { ...choice, plan, name: plan.label } : choice;
       if(next?.plan.paperGap&&!recovery)throw Error('模拟首仓规则需要启用离线恢复 v3');
       if(recovery && next) await monitor.save(next,'paper-recovery-v3'); else await monitor.save(next);
+      if(canonical && !plan && state.account){
+        const saved=readInstantMonitorSettings(state.account);
+        if(saved?.templateId!==DIGEST_TEMPLATE||saved.name!==BEST_NAME||saved.paperExecution!=='paper-recovery-v3'||
+           stableEntryJson(saved.plan)!==stableEntryJson(standard?.plan))throw Error('2026最优保存后读回不一致，请核对当前持仓模板');
+      }
       if (mounted.current) done();
       return true;
     } catch (cause) {
@@ -223,13 +243,15 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
     <div className="cook-template">
       <label className="fish-template-picker">
         <span className="font-medium">持仓监测模板</span>
-        <select className="min-w-0 rounded-md border bg-background px-2 py-1.5" value={copy ? copy.id : id ? 'applied:'+id : ''}
+        <select className="min-w-0 rounded-md border bg-background px-2 py-1.5" value={copy && canonical ? 'best:2026' : copy ? copy.id : id ? 'applied:'+id : ''}
           onChange={event => {
             const value=event.target.value;
-            if (selected && value === 'applied:'+selected.templateId) choose(undefined,true);
+            if(value==='best:2026'&&standard)choose(standard);
+            else if (selected && value === 'applied:'+selected.templateId) choose(undefined,true);
             else choose(templates.find(t => t.id === value));
           }} disabled={saving || draftOnly}>
           <option value="">消化吸收默认规则</option>
+          {standard&&<option value="best:2026">2026最优 · 基准</option>}
           {selected && <option value={'applied:'+selected.templateId}>{names?.forMonitor(selected.plan,selected.templateId)?.name??selected.name}{draftOnly ? '（本机）' : '（已应用）'}</option>}
           {copy && !templates.some(t=>t.id===copy.id) && <option value={copy.id}>{copy.name}（工作副本）</option>}
           {templates.map(t => <option key={t.id} value={t.id}>{t.formal?t.name:names?.names.get(t.id)?.name??t.name}</option>)}
@@ -238,6 +260,8 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
       {choiceName && choiceName.originalName !== choiceName.name && <FishSettingsHelp label="模板原名">
         <p className="break-words">原名：{choiceName.originalName}</p>
       </FishSettingsHelp>}
+      {!draftOnly && reference && <button type="button" className="rounded border px-2 py-1 text-xs" disabled={saving||!standard}
+        onClick={()=>choose(standard)}>{verified?.source===reference&&!standard?'基准版本不符':'载入 '+BEST_NAME}</button>}
       {!draftOnly && <div data-settings-image-skip="">
         <TemplatePicker cooking actions={{owner:state.account,templates,includeBothHoldingEditions:true,
           restore:state.restorePlanTemplate}} disabled={saving} onUse={choose}/>
@@ -246,6 +270,9 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
     <div className="cook-account">
     {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving || draftOnly} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3</label>}
     </div>
+    {canonical && recovery && !dirty &&
+      <p className="text-xs text-muted-foreground">2026最优 · {edited?'工作副本，保存后生效':positionIssue?'持仓模板匹配':'已应用'}
+        {positionIssue&&<span className="text-destructive"> · {positionIssue}</span>}</p>}
     {oldExecutor && choice?.id===DIGEST_TEMPLATE && choice.plan.paperGap?.return373B &&
       <p role="status" className="text-xs text-destructive">当前执行器不支持新版规则，需切换至 1344 才能接收本模板的新实盘首仓。</p>}
     {liveCompat?.liveOpenBlockReason && (
