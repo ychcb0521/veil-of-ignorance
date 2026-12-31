@@ -313,61 +313,79 @@ div.fish-condition-scroll {
   .cook-form .fish-template-picker select { flex-basis:100%; }
 }
 
-/* 消防操作与适用阶段分层，窄屏允许换行。 */
-.cook-form .cook-withdrawal {
-  display: grid;
-  grid-template-columns: repeat(4,minmax(0,1fr));
-  padding: 3px;
-  border-radius: 8px;
-  background: hsl(var(--muted) / .65);
-}
-.cook-form .cook-withdrawal > button { padding: 7px 0; font-weight: 500; }
-.cook-form .cook-withdrawal > button[aria-pressed=true] {
-  background: hsl(var(--background));
-  color: hsl(var(--foreground));
-  box-shadow: 0 1px 3px rgb(0 0 0 / .12);
-}
-
+/* 烹小鲜：宽屏共用标题列，窄屏按模块自然排布。 */
 .cook-form .cook-module {
-  --cook-gold: #f0b90b;
   min-width: 0;
-  border: 1px solid hsl(var(--border));
-  border-radius: 10px;
-  background: hsl(var(--popover));
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 12px;
+  padding: 14px 0;
 }
-.cook-form .cook-module + .cook-module { margin-top: 14px; }
-.cook-module .cook-title {
+.cook-form .cook-module + .cook-module {
+  margin-top: 0;
+  padding-top: 20px;
+  border-top: 1px solid hsl(var(--border));
+}
+.fish-condition-settings .cook-form .cook-title {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 14px;
-  border-radius: 9px 9px 0 0;
-  border-bottom: 1px solid hsl(var(--border));
-  background: color-mix(in srgb, var(--cook-gold) 7%, hsl(var(--popover)));
-  font-size: 14px;
-  font-weight: 600;
+  align-self: start;
+  min-height: 28px;
+  gap: 9px;
   color: hsl(var(--foreground));
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: .025em;
 }
-.cook-module .cook-title svg {
+.cook-title svg {
   flex: none;
-  width: 23px;
-  height: 23px;
-  padding: 3px;
-  border-radius: 6px;
-  background: var(--cook-gold);
-  color: #181a20;
+  stroke-width: 1.65;
+  color: hsl(var(--muted-foreground));
 }
-.cook-module .cook-content { padding: 10px 14px; min-width: 0; }
-.cook-content > :not([hidden]) ~ :not([hidden]) { margin-top: 9px; }
+.cook-module .cook-content { min-width: 0; }
+.cook-content > :not([hidden]) ~ :not([hidden]) { margin-top: 10px; }
 .fish-condition-settings .cook-module .cook-template { padding-block: 0; }
-.cook-form .cook-module .cook-gap { margin: 10px 0 0; border-radius: 6px; }
-.cook-module .cook-gap > summary { padding: 7px 10px; }
-.cook-module .cook-notes { color: hsl(var(--muted-foreground)); font-size: 12px; }
-.cook-module .cook-notes summary { cursor: pointer; }
-.fish-condition-settings .cook-content .sticky.bottom-0 { margin-inline: -14px; padding-inline: 14px; }
+.cook-module .cook-template button { background: transparent; color: hsl(var(--foreground)); }
+.cook-module .cook-template button:hover { background: hsl(var(--muted)); }
+.cook-form .cook-module .cook-gap { margin: 10px 0 0; border: 0; }
+.cook-module .cook-gap > summary { justify-content: flex-start; padding: 4px 0; background: transparent; gap: 10px; }
+.cook-module .cook-gap > summary::after { margin: 0 4px 3px; color: hsl(var(--muted-foreground)); }
+.cook-module .cook-gap > summary:hover, .cook-module .cook-notes summary:hover { color: hsl(var(--primary)); }
+.cook-module .cook-metrics { order: initial; flex-basis: auto; }
+.cook-module .cook-notes { border: 0; padding-top: 0; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.cook-module .cook-notes summary { list-style: none; color: inherit; cursor: pointer; }
+.cook-module .cook-notes summary::-webkit-details-marker { display: none; }
+.cook-module .cook-notes summary::before { display: inline-block; width: 16px; }
+.cook-form .cook-withdrawal {
+  gap: clamp(14px, 4cqw, 36px);
+  border-bottom: 1px solid hsl(var(--border));
+}
+.cook-form .cook-withdrawal > button {
+  position: relative;
+  padding: 4px 0 10px;
+  font-weight: 500;
+}
+.cook-form .cook-withdrawal > button[aria-pressed=true] {
+  color: hsl(var(--foreground));
+  font-weight: 600;
+  background: transparent;
+}
+.cook-withdrawal > button[aria-pressed=true]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: #f0b90b;
+}
+.cook-form .cook-module--fire { padding-bottom: 0; }
+.cook-form .fish-exit-panel { border: 0; padding-inline: 0; }
+@container (min-width: 900px) {
+  .cook-form .cook-module { grid-template-columns: 136px minmax(0,1fr); gap: 24px; }
+  .fish-condition-settings .cook-module .sticky.bottom-0 { margin-left: -176px; padding-left: 16px; }
+}
 @container (max-width: 540px) {
-  .cook-module .cook-content, .cook-module .cook-title { padding-inline: 9px; }
-  .fish-condition-settings .cook-content .sticky.bottom-0 { margin-inline: -9px; padding-inline: 9px; }
+  .cook-form .cook-module { padding-top: 8px; gap: 8px; }
+  .cook-form .cook-withdrawal { justify-content: space-between; gap: 6px; }
 }
 .cook-form .cook-account { font-size:12px; }
 .cook-form .cook-account select { border:1px solid hsl(var(--border));border-radius:6px;padding:5px 8px;max-width:100%; }
