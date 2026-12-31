@@ -33,6 +33,7 @@ import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from
 import { formatUTC8 } from '@/lib/timeFormat';
 import { LiveSeatSettings } from './LiveSeatSettings';
 import { LiveCooldownSettings } from './LiveCooldownSettings';
+import { LiveFundingSettings } from './LiveFundingSettings';
 import { LiveLossPauseSettings } from './LiveLossPauseSettings';
 import { FishConditionSettings } from './FishConditionSettings';
 import { FishSettingsHelp } from './FishSettingsHelp';
@@ -82,7 +83,7 @@ function MailDetails({ lines }: { lines: string[] }) {
 }
 
 /**
- * 消化吸收 · 实盘附加（live-extras-v1）
+ * 消化吸收 · 实盘辅助（live-extras-v1）
  * 与「持仓监测」并列，按时间顺序集中管理所有超出持仓监测范围的实盘执行、风控与看门狗规则，
  * 并保持与持仓监测一致的弹窗样式、分模块结构、模板保存与设置图导出。
  */
@@ -468,7 +469,7 @@ export function LiveExtrasSettings({
         (unchecked.length ? ' 未核对：' + unchecked.join('、') + '。' : ''));
     } catch (cause) {
       if(watchdogEdited.current.live)void refreshExecCloud(true);
-      const reason = cause instanceof Error ? cause.message : '应用实盘附加设置失败';
+      const reason = cause instanceof Error ? cause.message : '应用实盘辅助设置失败';
       setError((applied.length ? '已确认' + applied.join('、') + '。' : '') +
         (current ? current + '未确认。' : '') + reason + ' 后续步骤未执行。');
     } finally {
@@ -581,7 +582,7 @@ export function LiveExtrasSettings({
     <FishConditionSettings
       dialog
       imageExport
-      title="消化吸收 · 实盘附加"
+      title="消化吸收 · 实盘辅助"
       description="实盘执行、风控与报警"
     >
       <div className="space-y-2" data-testid="live-extras-settings">
@@ -704,6 +705,7 @@ export function LiveExtrasSettings({
 
         </section>
 
+        <LiveFundingSettings key={JSON.stringify([follow?.owner,follow?.c1319?.session,follow?.c1319?.revision,follow?.connected,follow?.handoff?.authorized,follow?.c1319?.pending])} follow={follow} disabled={busy}/>
         <LiveSeatSettings follow={follow} disabled={busy}/>
         <LiveCooldownSettings follow={follow} disabled={busy}/>
         <LiveLossPauseSettings follow={follow} disabled={busy}/>

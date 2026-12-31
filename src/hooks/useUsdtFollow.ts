@@ -85,8 +85,14 @@ interface FollowState {
   instantSeatLimit?:number;
   mirrorSeatRelease?:1;
   cooldown?:import('@/lib/fish/instantCooldown').CooldownStatus;
+  c1319?:FundingStatus;
   lossPause?:import('@/lib/fish/liveLossPause').LossPauseStatus & {issue?:string};
   accountBreaker?: import('@/lib/fish/executorBreaker').AccountBreakerStatus;
+}
+export interface FundingStatus {
+  version:1; session:string; revision:number; suffix:string; enabled:boolean; pending:boolean;
+  state?:'checking'|'dispatch'|'receipt'|'failed'|'complete'|'fallback';
+  at?:number; amount?:string; remainingEquity?:string;
 }
 const disconnected: FollowState = { connected: false, paused: false, startedAt: 0, statuses: [] };
 
@@ -338,7 +344,12 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         if (wire !== lastResponse) {
           lastReport = payload;
           lastResponse = wire;
-          setState({ owner, data: payload as FollowState });
+          setState(previous=>{
+            const saved=previous.owner===owner ? previous.data.c1319 : undefined;
+            // A poll that began before the edit must not roll back its acknowledgement.
+            return {owner,data:saved && saved.session===payload.c1319?.session && saved.revision>payload.c1319.revision
+              ? {...payload,c1319:saved} : payload as FollowState};
+          });
         }
         setIssue(stale ? payload.error : syncIssue || (!supportsSeatLimit ? '当前执行器未支持六席限制，新的实盘自动首仓暂缓' : ''));
       } catch (error) {
@@ -509,6 +520,21 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     readMirror<{liveSeatLimit:import('@/lib/fish/liveSeatLimit').LiveSeatStatus}>({command:'seat-limit-config',revision,limit},signal,20000,true),[readMirror]);
   const releaseCooldown=useCallback((symbol:string,id:string,signal:AbortSignal)=>
     readMirror<{cooldown:import('@/lib/fish/instantCooldown').CooldownStatus}>({command:'cooldown-release',symbol,id},signal,20000,true),[readMirror]);
+  const configureFunding=useCallback(async (status:FundingStatus,enabled:boolean,signal:AbortSignal)=>{
+    const {c1319:next}=await readMirror<{c1319?:FundingStatus}>({
+      command:'c1319-config',session:status.session,revision:status.revision,enabled,
+      ...(enabled?{confirm:'C1000'}:{}),
+    },signal,15000,true);
+    if(!next || next.version!==1 || next.session!==status.session || next.suffix!==status.suffix ||
+       next.revision!==status.revision+1 || next.enabled!==enabled)
+      throw Error('未收到有效的补款设置回执，请核对执行器状态');
+    setState(previous=>{
+      const current=previous.data.c1319;
+      return previous.owner===owner && current?.session===next.session && current.revision<next.revision
+        ? {...previous,data:{...previous.data,c1319:next}} : previous;
+    });
+    return next;
+  },[owner,readMirror]);
   const configureLossPause=useCallback((request:{revision:number;threshold:number}|{revision:number;reset:true},signal:AbortSignal)=>
     readMirror<{lossPause:import('@/lib/fish/liveLossPause').LossPauseStatus}>({command:'loss-pause-config',...request},signal,20000,true),[readMirror]);
   const configureBreaker = useCallback(async (request: { config: import('@/lib/fish/executorBreaker').AccountBreakerSettings } | { reset: true }, signal: AbortSignal) =>
@@ -590,6 +616,6 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     return rows;
   }, [campaigns, data.statuses, data.connected, data.mirrorI15Sizing, data.eventMirrorSizing, data.feeMirrorSizing, data.handoff?.authorized]);
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
-  return { ...data, radarCampaigns: campaigns, openingAlgorithms, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, readSeatLimit, configureSeatLimit, releaseCooldown, configureLossPause, readWatchdogBinding, verifyWatchdog, configureWatchdog, configureTakeover, configureBreaker, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
+  return { ...data, radarCampaigns: campaigns, openingAlgorithms, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, readSeatLimit, configureSeatLimit, configureFunding, releaseCooldown, configureLossPause, readWatchdogBinding, verifyWatchdog, configureWatchdog, configureTakeover, configureBreaker, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, selectManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
 }

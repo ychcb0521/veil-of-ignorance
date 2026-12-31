@@ -261,3 +261,27 @@ it('cancels delayed connection checks when the paired view goes away', async () 
   await vi.advanceTimersByTimeAsync(5000);
   expect(fetch).toHaveBeenCalledTimes(count);
 });
+
+it('C1319 仅向已配对的安全路径发送单次设置，校验回执并拒绝旧会话',async()=>{
+  const {tracking}=admission();
+  const off={version:1 as const,session:'s',revision:0,enabled:false,pending:false,suffix:'2345'};
+  const on={...off,revision:1,enabled:true};
+  const wire:Record<string,unknown>[]=[];
+  vi.mocked(fetch).mockImplementation(async(input,init)=>{
+    const body=JSON.parse(String(init?.body));
+    if(body.command==='c1319-config'){
+      wire.push({url:String(input),...body});
+      return Response.json({c1319:body.enabled?on:{...off,revision:2,session:'another'}});
+    }
+    return Response.json({connected:true,paused:true,startedAt:T-300_000,executionSafety:2,instantSeatLimit:6,statuses:[],c1319:off});
+  });
+  const view=renderHook(()=>useUsdtFollow('fixture',tracking));
+  await waitFor(()=>expect(view.result.current.c1319).toEqual(off));
+  await act(async()=>{await view.result.current.configureFunding(off,true,new AbortController().signal)});
+  expect(view.result.current.c1319).toEqual(on);
+  expect(wire).toEqual([{url:'http://127.0.0.1:47321/api/usdt-follow/safe',owner:'fixture',command:'c1319-config',
+    enabled:true,session:'s',revision:0,confirm:'C1000'}]);
+  await expect(view.result.current.configureFunding(on,false,new AbortController().signal)).rejects.toThrow('回执');
+  expect(wire).toHaveLength(2);
+  expect(view.result.current.c1319).toEqual(on);
+});

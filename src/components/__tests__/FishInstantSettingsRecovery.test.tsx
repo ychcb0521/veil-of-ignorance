@@ -49,7 +49,7 @@ it('keeps the archive warning short while processing and reveals the exact reaso
 function openAfter() {
   fireEvent.click(screen.getByRole('button',{name:'消化吸收条件设置'}));
   expect(screen.queryByRole('button',{name:'买前设置'})).toBeNull();
-  expect(screen.getByRole('button',{name:/实盘附加/})).toBeVisible();
+  expect(screen.getByRole('button',{name:/实盘辅助/})).toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'烹小鲜'}));
 }
 it('shows screening while the archive is loading and identifies the specific prerequisite when blocked', () => {

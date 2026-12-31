@@ -423,7 +423,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
               <ChevronRight aria-hidden className="ml-auto size-3.5 text-muted-foreground"/>
             </button>
             <button type="button" className={settingsItem} onClick={() => setSettingsView('extras')}>
-              <Shield aria-hidden className="size-3.5 shrink-0 text-muted-foreground"/>实盘附加
+              <Shield aria-hidden className="size-3.5 shrink-0 text-muted-foreground"/>实盘辅助
               {follow?.accountBreaker?.tripped && <span className="ml-auto text-[11px] text-destructive">已熔断</span>}
               <ChevronRight aria-hidden className={`size-3.5 text-muted-foreground ${follow?.accountBreaker?.tripped ? '' : 'ml-auto'}`}/>
             </button>

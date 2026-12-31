@@ -496,3 +496,32 @@ describe('实盘附加应用回执', () => {
     expect(follow.configureTakeover).toHaveBeenCalledTimes(1);
   });
 });
+
+it('C1319 由实盘辅助单独确认，旧端、断开和待核账均不允许修改',async()=>{
+ const state={account:'test',study:newQualityStudy(),ready:true} as FishQualityState;
+ const configureFunding=vi.fn(async(_s:unknown,_enabled:boolean)=>({}));
+ const status={version:1,enabled:false,revision:0,session:'unit',suffix:'2345',pending:false};
+ const panel=(c1319?:object,connected=true)=><Dialog open><DialogContent><LiveExtrasSettings state={state} done={()=>{}}
+   follow={{owner:'acct',connected,handoff:{authorized:true,stage:'active'},c1319,configureFunding} as never}/></DialogContent></Dialog>;
+ const view=render(panel());
+ expect(screen.getByRole('region',{name:'C 方案自动补款'})).toHaveTextContent('1322');
+ view.rerender(panel(status));
+ fireEvent.click(screen.getByRole('button',{name:'开启自动补款'}));
+ expect(configureFunding).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'取消开启'}));
+ expect(configureFunding).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'开启自动补款'}));
+ fireEvent.click(screen.getByRole('button',{name:'确认开启真实补款'}));
+ await waitFor(()=>expect(configureFunding).toHaveBeenCalledOnce());
+ expect(configureFunding.mock.calls[0].slice(0,2)).toEqual([status,true]);
+ const on={...status,enabled:true,revision:1};
+ view.rerender(panel(on));
+ fireEvent.click(screen.getByRole('button',{name:'关闭自动补款'}));
+ await waitFor(()=>expect(configureFunding).toHaveBeenCalledTimes(2));
+ expect(configureFunding.mock.calls[1].slice(0,2)).toEqual([on,false]);
+ view.rerender(panel({...on,pending:true}));
+ expect(screen.getByRole('button',{name:'关闭自动补款'})).toBeDisabled();
+ view.rerender(panel(on,false));
+ expect(screen.queryByRole('button',{name:'关闭自动补款'})).toBeNull();
+ view.unmount();
+});

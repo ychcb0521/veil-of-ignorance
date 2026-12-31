@@ -326,8 +326,8 @@ export function FishUsdtPositions({follow,live,monitorTemplates}:{follow:Follow;
         <>
           <UsdtPositionRows live={live} radarCampaigns={follow.radarCampaigns} monitorTemplates={monitorTemplates} followStatuses={follow.statuses} openingAlgorithms={follow.openingAlgorithms}/>
           {!follow.campaignMirror && <p className="px-2 pb-1 text-[10px] text-muted-foreground">更新本机执行端后可同步实盘战役。</p>}
-          {follow.accountBreaker?.tripped && <p role="status" className="px-2 pb-1 text-[11px] text-destructive">账户已熔断（{follow.accountBreaker.tripped.reason}），请在「条件设置 → 实盘附加」解除。</p>}
-          {follow.exitTakeover?.active && <p role="status" className="px-2 pb-1 text-[11px] text-amber-600 dark:text-amber-400">执行端正在接管退出判定，可在「条件设置 → 实盘附加」查看详情。</p>}
+          {follow.accountBreaker?.tripped && <p role="status" className="px-2 pb-1 text-[11px] text-destructive">账户已熔断（{follow.accountBreaker.tripped.reason}），请在「条件设置 → 实盘辅助」解除。</p>}
+          {follow.exitTakeover?.active && <p role="status" className="px-2 pb-1 text-[11px] text-amber-600 dark:text-amber-400">执行端正在接管退出判定，可在「条件设置 → 实盘辅助」查看详情。</p>}
         </> :
         <p role="status" className="px-2 pb-2 text-[10px] text-muted-foreground">{follow.connected?'请更新 Windows 本机执行端，再同步持仓。':follow.issue||'请先连接本机 U 本位执行端。'}</p>)}
     </div>
