@@ -600,16 +600,9 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
     (!catchKind||catchTypes.bySource.get(r.source)?.includes(catchKind)) &&
     (directoryChoice&&directoryChoice.kind===origin?(directoryKeys?directoryKeys.has(qualityEntryIdentity(r.source,r.enteredAt)):hasSource(r,'mined')&&sourceDirectoryIds(directoryChoice).some(id=>matchesMiningDirectory(r,study.groups,id))):!origin||origin!=='filter'&&hasSource(r,origin))), [lockedBatch,batch,query,catchKind,catchTypes,origin,directoryChoice,directoryKeys,study.groups]);
   const showGap = useMemo(() => allRows.some(r => r.source.actualOpenGapMinutes !== undefined), [allRows]);
-  const [gapMin, setGapMin] = useState('');
-  const [gapMax, setGapMax] = useState('');
-  const narrowed = useMemo(() => {
-    const list = activeAlgorithms.length ? searched.filter(r => activeAlgorithms.includes(r.detectorId ?? '')) : searched;
-    if (!showGap || (!gapMin && !gapMax)) return list;
-    return list.filter(r => {
-      const gap = r.source.actualOpenGapMinutes;
-      return gap != null && (!gapMin || gap >= Number(gapMin)) && (!gapMax || gap <= Number(gapMax));
-    });
-  }, [searched, activeAlgorithms, showGap, gapMin, gapMax]);
+  const narrowed = useMemo(() => activeAlgorithms.length
+    ? searched.filter(r => activeAlgorithms.includes(r.detectorId ?? ''))
+    : searched, [searched, activeAlgorithms]);
   /** 各探测算法在当前来源 / 标的筛选下的信号条数（同一信号只计一次）。 */
   const detectorSignals = useMemo(() => { const ids = new Map<string, Set<string>>(); for (const r of searched) if (r.detectorId) { if (!ids.has(r.detectorId)) ids.set(r.detectorId, new Set()); ids.get(r.detectorId)!.add(r.signalId ?? r.id); } return ids; }, [searched]);
   // 一项默认算法可能对应几个历史版本的组：按信号去重计数
@@ -1380,10 +1373,6 @@ export function FishQuality({ hidden, state, mining, onJump, onRate,canJump,jump
             <option value="">全部算法类型</option>{catchTypes.labels.map(type=><option key={type}>{type}</option>)}
           </select><ChevronDown aria-hidden className="pointer-events-none absolute right-1.5 top-2 h-3 w-3 text-muted-foreground/60"/>
         </label>}
-        {showGap && <span className="flex items-center gap-1">开仓间隔（分钟）
-          <input type="number" min={0} aria-label="最短开仓间隔" placeholder="最小" className={field+' w-20'} value={gapMin} onChange={e=>{setGapMin(e.target.value);resetScroll();}}/>至
-          <input type="number" min={0} aria-label="最长开仓间隔" placeholder="最大" className={field+' w-20'} value={gapMax} onChange={e=>{setGapMax(e.target.value);resetScroll();}}/>
-        </span>}
         <input aria-label="筛选鱼质量信号" placeholder="筛选标的…" value={query} onChange={e => { setQuery(e.target.value); resetScroll(); }} className={`${field} min-w-32 flex-1 placeholder:text-muted-foreground/50`}/>
         {workspace && groups.length > 0 && <DetectorPicker choices={detectorChoices} signalsOf={signalsOf} selected={activeAlgorithms} onChange={setAlgorithms}>
           <button type="button" aria-label="按探测算法筛选" title={chosenChoices.length ? chosenChoices.map(choiceText).join('、') : '按探测算法筛选'}

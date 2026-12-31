@@ -1887,18 +1887,20 @@ it('鱼质量首次进入默认折叠，可手动展开和收起', async () => {
   }
 });
 
-it('按账户原始开仓间隔筛选并排序，同刻为零，首次为空', async()=>{
+it('隐藏开仓间隔筛选，保留间隔列排序、同刻和首笔', async()=>{
  const s=defaultDetectorState();
  s.study.samples.forEach((r,i)=>{r.source.actualOpenGapMinutes=[null,90,0,45][i];});
  render(<FishQuality state={s}/>);
- const upper=await screen.findByLabelText('最长开仓间隔');
- fireEvent.change(upper,{target:{value:'90'}});
- fireEvent.click(screen.getByText('距上次实际开仓的时间间隔'));
- expect(screen.getAllByTestId('quality-fish-row')).toHaveLength(3);
- expect(screen.getByText('1小时30分钟')).toBeTruthy();
- fireEvent.change(upper,{target:{value:'0'}});
- expect(screen.getAllByTestId('quality-fish-row')).toHaveLength(1);
- expect(screen.getByText('0小时0分钟')).toBeTruthy();
+ const header=await screen.findByText('距上次实际开仓的时间间隔');
+ expect(screen.queryByLabelText('最长开仓间隔')).toBeNull();
+ expect(screen.queryByLabelText('最短开仓间隔')).toBeNull();
+ expect(screen.queryByText('开仓间隔（分钟）')).toBeNull();
+ const column=(header.closest('th') as HTMLTableCellElement).cellIndex;
+ const times=()=>screen.getAllByTestId('quality-fish-row').map(row=>row.querySelectorAll('td')[column].textContent);
+ fireEvent.click(header);
+ expect(times()).toEqual(['1小时30分钟','0小时45分钟','0小时0分钟','—']);
+ fireEvent.click(header);
+ expect(times()).toEqual(['0小时0分钟','0小时45分钟','1小时30分钟','—']);
 });
 it('hides empty holding columns and appends newly populated plans across remounts',()=>{
  const s=state(), a=s.study.sellPlans![0], b={...a,id:'column-b',label:'先运行'};
