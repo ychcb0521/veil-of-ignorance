@@ -269,6 +269,7 @@ export function PinnedReplay({owner,renderTemplate,close,body}:{body?:string;own
     {round.totals&&<ReplaySummary value={round.totals} count={round.count}/>}
     {calendar&&<CalendarDialog.Root open onOpenChange={showCalendar}>
       <CalendarDialog.Portal>
+        <CalendarDialog.Overlay className="fixed inset-0 z-[99998] bg-background"/>
         <CalendarDialog.Content aria-describedby={undefined} className="fixed inset-0 z-[99999] flex flex-col bg-background">
           <div className="flex h-8 shrink-0 items-center bg-[#122e3a] px-4 text-sm text-white">
             <CalendarDialog.Title className="sr-only">每日盈亏日历</CalendarDialog.Title>

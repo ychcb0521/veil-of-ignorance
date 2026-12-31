@@ -1,9 +1,10 @@
+import {qualityMonitorCampaignPath} from '@/lib/fish/qualityMonitorCampaign';
 import {PinnedReplay} from '../FishLocalMonitorFiles';
 import {cleanup,render,screen,fireEvent} from '@testing-library/react';
 import {expect,it,vi,afterEach} from 'vitest';
 const api=vi.hoisted(()=>({pinnedIndex:vi.fn(),pinnedFile:vi.fn(),hasPinnedCalendar:()=>true,calendarGroups:vi.fn()}));
 vi.mock('@/lib/fish/pinnedReplay',()=>api);
-afterEach(cleanup);
+afterEach(()=>{cleanup();vi.restoreAllMocks()});
 it('loads the calendar on demand, isolates replay content',async()=>{
  api.pinnedIndex.mockResolvedValue({bodyId:'b',title:'连续',count:832,pages:[]});
  api.calendarGroups.mockResolvedValue([{label:'</script><img>',end:'2026-12-26 00:30'}]);
@@ -19,4 +20,24 @@ it('loads the calendar on demand, isolates replay content',async()=>{
  fireEvent.click(screen.getByRole('button',{name:'返回监测库'}));
  expect(screen.queryByTitle('每日盈亏日历')).toBeNull();
  expect(api.pinnedFile).not.toHaveBeenCalled();
+});
+
+it('only opens archived campaigns from the active frame and selected replay group',async()=>{
+ const day='2025-01-02';
+ const open=vi.spyOn(window,'open').mockReturnValue(null);
+ api.pinnedIndex.mockResolvedValue({bodyId:'b',title:'连续',count:832,pages:[]});
+ api.calendarGroups.mockResolvedValue(['continuous','annual'].map(body=>({
+   body,days:{[day]:{pnl:3}},campaigns:{[day]:[{symbol:'ABC',entry:'01-02 08:41',pnl:3,id:body+':ABC-123'}]},
+ })));
+ render(<PinnedReplay owner="a" renderTemplate={()=>null} close={()=>{}}/>);
+ fireEvent.click(await screen.findByText('盈亏日历'));
+ const frame=await screen.findByTitle('每日盈亏日历') as HTMLIFrameElement;
+ const send=(source:Window|null,index:number)=>window.dispatchEvent(new MessageEvent('message',{
+   source,data:{type:'replay-campaign',day,index,group:1,url:'https://example.org'},
+ }));
+ send(window,0);
+ send(frame.contentWindow,5);
+ expect(open).not.toHaveBeenCalled();
+ send(frame.contentWindow,0);
+ expect(open).toHaveBeenCalledWith(qualityMonitorCampaignPath('annual:ABC-123')+'&archive=annual','_blank','noopener');
 });

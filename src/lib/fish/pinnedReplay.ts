@@ -1,3 +1,4 @@
+import {campaignDays} from './replayCampaignDays';
 import { validDiskRound, type DiskRound } from './localMonitorFiles';
 
 export const pinnedBody = 'recent-v1-f3f28ed309f8d9bf6729a55df7a14619cee2a76a81a1015aad1be4e6fdd211cf';
@@ -61,12 +62,22 @@ export async function calendarGroups(round:DiskRound, signal:AbortSignal) {
   const ids = [round.bodyId,...pinnedBodies.filter(id=>id!==round.bodyId && hasPinnedCalendar(id))];
   const groups = await Promise.all(ids.map(async id=>{
     const data = await read(round.owner,id,'daily',signal) as unknown as {
-      body:string; groupData:{entries:number;days:Record<string,unknown>}
+      body:string; groupData:{entries:number;days:Record<string,{pnl:number}>}
     } | null;
     if (!data && id!==round.bodyId) return null;
     if (data?.body!==id || data.groupData.entries!==catalog.get(id)?.count ||
         !Object.keys(data.groupData.days).length) throw Error('日历数据校验失败');
-    return data.groupData;
+    const group=data.groupData;
+    try {
+      const index=id===round.bodyId?round:await pinnedIndex(round.owner,signal,id);
+      if(!index)throw Error('缺少战役索引');
+      const campaigns=await campaignDays(await pinnedFile(index,signal),index,group.days,signal);
+      return {...group,body:id,campaigns};
+    } catch {
+      signal.throwIfAborted();
+      // Preserve the original daily totals even if the detailed archive is unavailable.
+      return {...group,body:id,campaigns:undefined};
+    }
   }));
-  return groups.filter(Boolean);
+  return groups.filter(g=>g!==null);
 }

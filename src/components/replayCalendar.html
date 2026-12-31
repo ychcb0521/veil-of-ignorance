@@ -45,8 +45,14 @@ header .wrap{height:40px}body>.wrap{height:max(557px,calc(100dvh - 40px));gap:4p
 .day{line-height:1.02;padding:0 5px}.day strong{font-size:12px}.day em,.day b{line-height:1}
 aside p{padding:2px 0}aside .detail{margin:2px 0}
 }
-#dailyTrades{padding:9px 10px;background:#eef4f7;border-radius:8px;margin:6px 0;font-size:13px}
-#dailyTrades strong{display:block;margin-bottom:4px;font-size:14px}#dailyTrades div{line-height:1.55;overflow-wrap:anywhere}#dailyTrades span{color:#526978;margin-right:6px}
+#campaigns{margin:10px 0 12px;border-block:1px solid #dce6ea;padding:6px 0}
+#campaigns h3{display:flex;justify-content:space-between;align-items:center;margin:6px 0}
+#campaigns h3 small{font-weight:400}
+#campaigns .campaign-row{display:flex;align-items:center;width:100%;gap:7px;padding:10px 3px;border:0;border-top:1px solid #edf1f3;border-radius:0;background:transparent;text-align:left;color:inherit;font:inherit;font-size:14px;cursor:pointer}
+#campaigns .campaign-row:hover,#campaigns .campaign-row:focus-visible{background:#eff5f7}
+.campaign-row span{overflow-wrap:anywhere}.campaign-row small{display:block}
+.campaign-row b{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.campaign-row::after{content:'›';color:#69818d;font-size:18px}
 </style>
 <header><div class="wrap flex"><div><small>无知之幕　 /　 离线模拟</small><h1>每日盈亏日历</h1></div><select id="group" aria-label="模拟组"></select></div></header>
 <div class="wrap"><div class="flex"><div id="context"></div><button id="export">导出当月 CSV ↓</button></div>
@@ -100,18 +106,18 @@ line('当月最大回撤',fmt(Math.max(...vals.map(v=>v.monthDD)))+'%')+line('�
 line('开仓 / 平仓',num('开仓')+' 笔 / '+num('平仓')+' 笔')+line('加仓 / 减仓',num('加仓')+' 次 / '+num('减仓')+' 次')+line('期末持仓',end.positions+' 笔')
 return
 }
-const ops=d.events.filter(e=>['开仓','加仓','减仓','平仓'].includes(e[1]))
-const symbols=new Set(ops.map(e=>e[2]))
-const byAction=kind=>ops.filter(e=>e[1]===kind)
-const trades='<section id="dailyTrades"><strong>新开 '+byAction('开仓').length+' 笔 · 涉及 '+symbols.size+' 个标的</strong>'+
-(['开仓','加仓','减仓','平仓'].map(kind=>{
- const list=byAction(kind)
- if(!list.length)return ''
- const counts=new Map()
- for(const e of list)counts.set(e[2],(counts.get(e[2])||0)+1)
- return '<div><span>'+kind+' '+list.length+(['加仓','减仓'].includes(kind)?' 次':' 笔')+'</span>'+Array.from(counts,([sym,n])=>esc(sym)+(n>1?' ×'+n:'')).join('、')+'</div>'
-}).join('')||'<small>当日无交易操作</small>')+'</section>'
-$('panel').innerHTML='<h3>'+day+(d.partial?' · 截至 '+(day===dates.at(-1)?g.end.slice(-5):'23:59'):'')+'</h3><div class="detail '+tone(d.pnl)+'">'+money(d.pnl)+' U</div>'+trades+line('日收益率',pct(d.pnl,d.open))+line('日初权益',fmt(d.open))+line('日末权益',fmt(d.end))+line('日内最高',fmt(d.high))+line('日内最低',fmt(d.bottom))+line('距历史峰值最大回撤',fmt(d.dd)+'%')+line('最低可用',fmt(d.low))+line('日末持仓',d.positions+' 笔')+(d.risk?'<div class="warn">可用资金为负 '+d.risk+' 分钟</div>':'')+'<hr><h3>操作与估值明细</h3><div class="events">'+(d.events.map(([t,act,coin,val,info])=>'<div class="evt"><div>'+esc(coin)+'<br><small>'+esc(t)+' '+esc(act)+'</small></div><div>'+((act==='平仓'||act==='未平估值')?money(val):fmt(val)+(act==='减仓'?'%':''))+'<br><small>'+esc(info)+'</small></div></div>').join('')||'<p class="muted">当日没有开仓、加减仓或平仓记录。</p>')+'</div><small>开仓、加仓列保证金，平仓列整笔净额。</small>'}
+const campaigns=d.campaigns
+const trades='<section id="campaigns"><h3>当日战役盈亏 <small>U</small></h3>'+
+  (!campaigns?'<p class="muted">战役明细暂不可用</p>':campaigns.map((c,i)=>
+    '<button type="button" class="campaign-row" data-index="'+i+'" title="新标签页查看完整战役"><span>'+esc(c.symbol)+
+    (campaigns.some(other=>other!==c&&other.symbol===c.symbol)?'<small>'+esc(c.entry)+' 开仓</small>':'')+
+    '</span><b class="'+tone(c.pnl)+'">'+money(c.pnl)+'</b></button>').join('')||'<p class="muted">当日无战役</p>')+'</section>'
+$('panel').innerHTML='<h3>'+day+(d.partial?' · 截至 '+(day===dates.at(-1)?g.end.slice(-5):'23:59'):'')+'</h3><div class="detail '+tone(d.pnl)+'">'+money(d.pnl)+' U</div>'+trades+line('日收益率',pct(d.pnl,d.open))+line('日初权益',fmt(d.open))+line('日末权益',fmt(d.end))+line('日内最高',fmt(d.high))+line('日内最低',fmt(d.bottom))+line('距历史峰值最大回撤',fmt(d.dd)+'%')+line('最低可用',fmt(d.low))+line('日末持仓',d.positions+' 笔')+(d.risk?'<div class="warn">可用资金为负 '+d.risk+' 分钟</div>':'')
+$('campaigns').onclick=e=>{
+ const row=e.target.closest('button[data-index]')
+ if(row)parent.postMessage({type:'replay-campaign',group:+$('group').value,day,index:+row.dataset.index},'*')
+}
+}
 $('whole').onclick=()=>jump(ym);$('group').onchange=init;$('prev').onclick=()=>jump(months[months.indexOf(ym)-1]);$('next').onclick=()=>jump(months[months.indexOf(ym)+1]);$('last').onclick=()=>show(dates.at(-1))
 $('year').onchange=()=>{let y=$('year').value,m=y+ym.slice(4);jump(months.includes(m)?m:months.find(k=>k.startsWith(y)))}
 $('export').onclick=()=>{let csv='日期,日初权益U,日末权益U,日盈亏U,收益率%,最低可用U,负可用分钟,当日相对历史峰值最大回撤%,完整日\r\n'+rows.map(k=>{let x=g.days[k];return [k,x.open,x.end,x.pnl,x.open?100*x.pnl/x.open:'',x.low,x.risk,x.dd,x.partial?'否':'是'].join(',')}).join('\r\n')
