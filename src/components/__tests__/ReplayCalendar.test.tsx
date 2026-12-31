@@ -1,22 +1,21 @@
 import {PinnedReplay} from '../FishLocalMonitorFiles';
 import {cleanup,render,screen,fireEvent} from '@testing-library/react';
 import {expect,it,vi,afterEach} from 'vitest';
-const api=vi.hoisted(()=>({pinnedIndex:vi.fn(),pinnedFile:vi.fn(),hasPinnedCalendar:()=>true,pinnedCalendar:vi.fn()}));
+const api=vi.hoisted(()=>({pinnedIndex:vi.fn(),pinnedFile:vi.fn(),hasPinnedCalendar:()=>true,calendarGroups:vi.fn()}));
 vi.mock('@/lib/fish/pinnedReplay',()=>api);
 afterEach(cleanup);
-it('loads the calendar on demand, switches years and displays the cutoff',async()=>{
+it('loads the calendar on demand, isolates replay content',async()=>{
  api.pinnedIndex.mockResolvedValue({bodyId:'b',title:'连续',count:832,pages:[]});
- api.pinnedCalendar.mockResolvedValue(['2025-12-01','2026-01-01','2026-12-01','2026-12-26'].map((date,i)=>({date,start:1000,end:1010,full:i!==3,free:900,dd:12})));
+ api.calendarGroups.mockResolvedValue([{label:'</script><img>',end:'2026-12-26 00:30'}]);
  render(<PinnedReplay owner="a" renderTemplate={()=>null} close={()=>{}}/>);
  const btn=await screen.findByText('盈亏日历');
- expect(api.pinnedCalendar).not.toHaveBeenCalled();
+ expect(api.calendarGroups).not.toHaveBeenCalled();
  fireEvent.click(btn);
- fireEvent.click(await screen.findByText('下月'));
- screen.getByText('2026-01-01');
- fireEvent.change(screen.getByLabelText('盈亏月份'),{target:{value:'2026-12'}});
- fireEvent.click(screen.getByText(/26 · 截至/));
- screen.getByText('2026-12-26 截至00:30');
+ const frame=await screen.findByTitle('每日盈亏日历');
+ expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-downloads');
+ expect(frame.getAttribute('srcdoc')).toContain('2026-12-26 00:30');
+ expect(frame.getAttribute('srcdoc')).not.toContain('</script><img>');
  fireEvent.click(screen.getByText('收起日历'));
- expect(screen.queryByLabelText('盈亏月份')).toBeNull();
+ expect(screen.queryByTitle('每日盈亏日历')).toBeNull();
  expect(api.pinnedFile).not.toHaveBeenCalled();
 });

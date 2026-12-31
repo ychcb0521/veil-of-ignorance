@@ -18,7 +18,7 @@ const catalog = new Map<string,{prefix:string;count:number}>([
   [pinnedBody,{prefix:'veil_replay_904_v1_',count:904}],
 ]);
 export const pinnedBodies = Array.from(catalog.keys());
-async function read(owner:string,body:string, part:'index'|'body'|'calendar', signal:AbortSignal) {
+async function read(owner:string,body:string, part:'index'|'body'|'calendar'|'daily', signal:AbortSignal) {
   const entry=catalog.get(body);
   if(!entry)throw Error('未知回放版本');
   const {supabase}=await import('@/integrations/supabase/client');
@@ -54,4 +54,19 @@ export async function pinnedCalendar(round:DiskRound,signal:AbortSignal){
     (i===0?d.start!==1000:Date.parse(d.date)-Date.parse(value.days[i-1].date)!==86400000||d.start!==value.days[i-1].end))||
     value.days.reduce((n,d)=>n+d.open,0)!==round.count)throw Error('回放日历不匹配');
   return value.days;
+}
+
+export async function calendarGroups(round:DiskRound, signal:AbortSignal) {
+  if (!hasPinnedCalendar(round.bodyId)) throw Error('未知日历');
+  const ids = [round.bodyId,...pinnedBodies.filter(id=>id!==round.bodyId && hasPinnedCalendar(id))];
+  const groups = await Promise.all(ids.map(async id=>{
+    const data = await read(round.owner,id,'daily',signal) as unknown as {
+      body:string; groupData:{entries:number;days:Record<string,unknown>}
+    } | null;
+    if (!data && id!==round.bodyId) return null;
+    if (data?.body!==id || data.groupData.entries!==catalog.get(id)?.count ||
+        !Object.keys(data.groupData.days).length) throw Error('日历数据校验失败');
+    return data.groupData;
+  }));
+  return groups.filter(Boolean);
 }
