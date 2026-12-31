@@ -502,10 +502,12 @@ it('C1319 由实盘辅助单独确认，旧端、断开和待核账均不允许�
  const configureFunding=vi.fn(async(_s:unknown,_enabled:boolean)=>({}));
  const status={version:1,enabled:false,revision:0,session:'unit',suffix:'2345',pending:false};
  const panel=(c1319?:object,connected=true)=><Dialog open><DialogContent><LiveExtrasSettings state={state} done={()=>{}}
-   follow={{owner:'acct',connected,handoff:{authorized:true,stage:'active'},c1319,configureFunding} as never}/></DialogContent></Dialog>;
+   follow={{owner:'acct',connected,handoff:{authorized:true,stage:'active'},c1319,live373:c1319?1:undefined,configureFunding} as never}/></DialogContent></Dialog>;
  const view=render(panel());
- expect(screen.getByRole('region',{name:'C 方案自动补款'})).toHaveTextContent('1322');
+ expect(screen.getByRole('region',{name:'C 方案自动补款'})).toHaveTextContent('1323');
+ expect(screen.getByRole('region',{name:'C 方案自动补款'})).not.toHaveTextContent('实盘规则已接入');
  view.rerender(panel(status));
+ expect(screen.getByRole('region',{name:'C 方案自动补款'})).toHaveTextContent('Return373B 实盘规则已接入');
  fireEvent.click(screen.getByRole('button',{name:'开启自动补款'}));
  expect(configureFunding).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole('button',{name:'取消开启'}));

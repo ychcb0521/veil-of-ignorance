@@ -80,7 +80,10 @@ export function binanceManualAdvance(position: BinanceManualPosition, prior: Qua
     }
     const moves = reductions.filter(evidence => evidence.fraction === 0 && evidence.at < decision.action.at);
     const atrRejected=observed.atrRejectedAdditions?.filter(f=>f.at<=decision.action.at);
-    const checkpoint=atrRejected?.length ? {...prior,atrRejectedAdditions:atrRejected} : prior;
+    // Preserve actual vetoes preceding this action even when several boundaries were read in one update.
+    const vetoes=position.monitor.plan.live373?observed.additionVetoes?.filter(v=>v.at<=decision.action.at):undefined;
+    const base=vetoes?.length?{...prior,additionVetoes:vetoes}:prior;
+    const checkpoint=atrRejected?.length ? {...base,atrRejectedAdditions:atrRejected} : base;
     return { decision, checkpoint: moves.length ? { ...checkpoint, additionReductions: [...(prior.additionReductions ?? []), ...moves] } : checkpoint };
   }
   if (observed.status === 'open' && ((observed.endTime ?? 0) > after || observed.mirrorLossReviews&&JSON.stringify(observed.mirrorLossReviews)!==JSON.stringify(prior.mirrorLossReviews)) && actions.length === 0) return { checkpoint: observed };

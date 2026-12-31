@@ -65,6 +65,8 @@ export const QUALITY_MINUTE = 60_000;
 export type QualityEntryMode = 'capture' | 'signal';
 export interface QualityExitRule { downCross?:DownCross; triggerCount?: import('./triggerCount').Counted['triggerCount'];  metric: string; direction: '<' | '>' | '>='; threshold: number; version?: DownCross['version'] | typeof import('./qualityStaticDrawdownSell').STATIC_DRAWDOWN_SELL_VERSION | typeof import('./qualityStaticDrawdownSell').TIMED_STATIC_DRAWDOWN_VERSION | typeof DBL5_SELL_VERSION | typeof import("./qualityDbl5Sell").DBL5_SELL_OR_VERSION; boxSell?: import('./qualityBoxStop').BoxStopRule; bandThresholds?: number[]; mirrorScopeVersion?: typeof import('./qualityStaticDrawdownSell').PRE_MIRROR_STATIC_SELL_VERSION }
 export interface QualityGroup {
+  /** Executor-created copy after the first confirmed fill. Never part of the saved paper template. */
+  live373?:{version:'live-return373b-v1';doubleVeto:import('./paperDoubleVeto').DoubleVeto};
   paperGap?:import('./paperGap').PaperGap;
   /** Historical snapshot only. Never bind a saved rule to a current opening. */
   firstEntryVetoes?: import('./qualityAdditionVeto').QualityAdditionEntryVeto[];
@@ -538,6 +540,7 @@ export const hasArchivedEntryRules = (g: QualityGroup): boolean =>
 export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: number, timeBasis?: QualityMonitorTimeBasis,
   entryVersion: HoldingEntryVersion = HOLDING_DIRECT_ENTRY_V2) => {
   const identity: unknown[] = [s.signalId ?? s.id, qualityMonitorEntryAt(s, timeBasis), g.id, g.rule ?? null, hours, g.snapshot.definitionKey, g.snapshot.statistic, g.snapshot.interval, g.snapshot.scale, g.snapshot.H];
+  if(g.live373)identity.push(stableEntryJson(g.live373));
   if(!s.binanceEntry&&g.paperGap?.minuteExitPct!==undefined)identity.push(['paper-minute-exit-v1',g.paperGap.minuteExitPct]);
   if(!s.binanceEntry&&g.paperGap?.return373B)identity.push(g.paperGap.return373B);
   if(!s.binanceEntry&&g.paperGap?.additionBudget)identity.push(g.paperGap.additionBudget);
@@ -1009,7 +1012,8 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       return { ...base, status: 'waiting', entryTime: entry, entryPrice: actualPrice ?? bars[0].open, reason: '已登记买入，待选择卖出规则后评估收益' };
     }
     validateQualityMirror(group.mirrorTakeProfit);
-    const double=!sample.binanceEntry?group.paperGap?.doubleVeto:undefined;
+    const live373=!!sample.binanceEntry && group.live373?.version==='live-return373b-v1';
+    const double=live373?group.live373!.doubleVeto:!sample.binanceEntry?group.paperGap?.doubleVeto:undefined;
     if(double)group={...group,addition:double.addition};
     validateQualityAddition(group.addition);
     validateQualityAdvantage(group);
@@ -1054,7 +1058,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     let mirrorFill = prior?.mirrorFill;
     let mirrorObservation:MirrorObservation|undefined;
     let openingEvent:Awaited<ReturnType<typeof findQualityIntrabarExit>>['openingEvent'];
-    const paperLossGuard=!sample.binanceEntry&&group.paperGap?.lossGuard==='paper-dbl5-loss-v1';
+    const paperLossGuard=live373 || !sample.binanceEntry&&group.paperGap?.lossGuard==='paper-dbl5-loss-v1';
     const event=group.mirrorTakeProfit?.enabled&&group.mirrorTakeProfit.mode===EVENT_MIRROR_MODE?group.mirrorTakeProfit.event:undefined;
     let mirrorMissed = prior?.mirrorMissed;
     let boxStopStates=prior?.boxStopStates;
@@ -1286,21 +1290,26 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         if(additionGuardPlus&&additionGuardPlus.at>at)additionGuardPlus=undefined;
       }
     }
-    // Only v3 child holdings carry this stamp. Never infer it from a saved plan.
-    const memory=sample.paperRecovery?.memoryExit;
+    // Live monitoring uses the exchange-confirmed checkpoint and the same fee convention as Return373B.
+    const memory=live373 ? {version:'paper-memory-dual-v1',costs:{version:'instant-cost-v1' as const,makerRate:.0005,takerRate:.0005}} : sample.paperRecovery?.memoryExit;
     // A late fill can round the first checkpoint up to a 5m close.
-    const filledAt=sample.paperRecovery?.trade?.at??entry;
+    const filledAt=live373?sample.source.timeMs:sample.paperRecovery?.trade?.at??entry;
     const afterMemory=since===Math.ceil(filledAt/QUALITY_MINUTE)*QUALITY_MINUTE ? filledAt : since;
     const memoryEnd=Math.min(finalTime,(trigger?.at??Infinity)-1);
-    if(memory?.version==='paper-memory-dual-v1' && !sample.binanceEntry && !prior?.instantMonitorSwitches?.length &&
-       sample.source.seatBooks?.length===1 && sample.source.seatBooks[0]==='paper' && !prior?.followBasis &&
+    if(memory?.version==='paper-memory-dual-v1' && !prior?.instantMonitorSwitches?.length &&
+       (live373 || !sample.binanceEntry && sample.source.seatBooks?.length===1 && sample.source.seatBooks[0]==='paper' && !prior?.followBasis) &&
        Math.floor(memoryEnd/300000)>Math.floor(afterMemory/300000)){
       const {closedMemory,firstMemoryExit,memoryNet,STEP}=await import('./paperMemoryExit');
-      const {cachedInstantFunding}=await import('./instantFunding');
+      const {cachedInstantFunding,loadInstantFunding}=await import('./instantFunding');
       const cut=Math.floor(memoryEnd/STEP)*STEP;
       const bars=await load(row,Math.floor(afterMemory/STEP)*STEP-1000*STEP,cut,pricePlan('5m'),signal);
-      const funding=cachedInstantFunding(sample.source,filledAt,cut-1);
-      const hit=firstMemoryExit(closedMemory(bars,cut),afterMemory,cut,trigger?.at??Infinity,
+      const readings=closedMemory(bars,cut);
+      let funding=cachedInstantFunding(sample.source,filledAt,cut-1);
+      if(live373 && readings.some(v=>v.at>afterMemory && v.value < -1) && (!funding||funding.through<cut-1)){
+        try{funding=await loadInstantFunding(sample.source,filledAt,cut-1,signal);}
+        catch(e){if(signal.aborted)throw e;} // Use the existing cached estimate, never suppress an independent stop.
+      }
+      const hit=firstMemoryExit(readings,afterMemory,cut,trigger?.at??Infinity,
         (at,price)=>memoryNet({entryAt:filledAt,entryPrice,notional:initialNotional,costs:memory.costs,
           additions:additionFills,reductions:additionReductions,mirror:mirrorFill,funding},at,price));
       if(hit){

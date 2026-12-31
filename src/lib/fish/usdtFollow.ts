@@ -16,6 +16,7 @@ export type UsdtFollowAction =
   | { id: string; at: number; action: 'add'; notional: number; impulseFreshUntil?: number }
   | { id: string; at: number; action: 'mirror' | 'support-reduction' | 'manual-reduction'; fraction: number; atOpen?: boolean };
 export interface UsdtFollowCampaign {
+  live373?:'live-return373b-v1';
   id: string;
   source: { symbol: string; exchange?: string; market?: string };
   admittedAt: number;
