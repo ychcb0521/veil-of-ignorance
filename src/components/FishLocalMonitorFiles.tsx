@@ -1,3 +1,4 @@
+import * as CalendarDialog from '@radix-ui/react-dialog';
 import {ReplaySummary,type ReplayTotals} from './ReplaySummary';
 import {ReplayCalendar} from './ReplayCalendar';
 import { pinnedIndex, pinnedFile, hasPinnedCalendar } from '@/lib/fish/pinnedReplay';
@@ -264,7 +265,17 @@ export function PinnedReplay({owner,renderTemplate,close,body}:{body?:string;own
       </button></div>
     </div>
     {round.totals&&<ReplaySummary value={round.totals} count={round.count}/>}
-    {calendar&&<ReplayCalendar key={round.bodyId} round={round}/>}
+    {calendar&&<CalendarDialog.Root open onOpenChange={showCalendar}>
+      <CalendarDialog.Portal>
+        <CalendarDialog.Content aria-describedby={undefined} className="fixed inset-0 z-[99999] flex flex-col bg-background">
+          <div className="flex h-8 shrink-0 items-center bg-[#122e3a] px-4 text-sm text-white">
+            <CalendarDialog.Title className="sr-only">每日盈亏日历</CalendarDialog.Title>
+            <CalendarDialog.Close className="hover:underline" aria-label="返回监测库">← 返回监测库</CalendarDialog.Close>
+          </div>
+          <ReplayCalendar key={round.bodyId} round={round}/>
+        </CalendarDialog.Content>
+      </CalendarDialog.Portal>
+    </CalendarDialog.Root>}
     {issue&&<p role="alert">{issue}</p>}
     {file&&<ArchiveTable file={file} round={round} renderTemplate={renderTemplate} close={close}/>}
   </section>;

@@ -15,7 +15,8 @@ it('loads the calendar on demand, isolates replay content',async()=>{
  expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-downloads');
  expect(frame.getAttribute('srcdoc')).toContain('2026-12-26 00:30');
  expect(frame.getAttribute('srcdoc')).not.toContain('</script><img>');
- fireEvent.click(screen.getByText('收起日历'));
+ expect(screen.getByRole('dialog',{name:'每日盈亏日历'}).classList.contains('inset-0')).toBe(true);
+ fireEvent.click(screen.getByRole('button',{name:'返回监测库'}));
  expect(screen.queryByTitle('每日盈亏日历')).toBeNull();
  expect(api.pinnedFile).not.toHaveBeenCalled();
 });

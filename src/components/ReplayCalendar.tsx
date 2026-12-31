@@ -22,5 +22,5 @@ export function ReplayCalendar({round}:{round:DiskRound}) {
   if(error)return <button type="button" onClick={()=>retry(attempt+1)}>日历读取失败，点击重试</button>;
   if(!doc)return <p role="status">正在读取逐日权益…</p>;
   return <iframe title="每日盈亏日历" sandbox="allow-scripts allow-downloads"
-    className="mt-2 block h-[85vh] min-h-[650px] w-full rounded-lg border" srcDoc={doc}/>;
+    className="block min-h-0 w-full flex-1 border-0" srcDoc={doc}/>;
 }
