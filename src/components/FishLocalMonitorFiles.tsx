@@ -1,3 +1,4 @@
+import {ReplaySummary,type ReplayTotals} from './ReplaySummary';
 import {ReplayCalendar} from './ReplayCalendar';
 import { pinnedIndex, pinnedFile, hasPinnedCalendar } from '@/lib/fish/pinnedReplay';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -228,7 +229,7 @@ export function FishLocalMonitorFiles({owner,active,renderTemplate,children}:{ow
 
 export function PinnedReplay({owner,renderTemplate,close,body}:{body?:string;owner:string;renderTemplate:FishTemplateRenderer;close:()=>void}){
   const [calendar,showCalendar]=useState(false);
-  const [round,setRound]=useState<DiskRound>();
+  const [round,setRound]=useState<DiskRound & {totals?:ReplayTotals}>();
   const [file,setFile]=useState<File>();
   const [issue,setIssue]=useState('');
   const [attempt,retry]=useState(0);
@@ -262,6 +263,7 @@ export function PinnedReplay({owner,renderTemplate,close,body}:{body?:string;own
         {busy?'正在读取…':file?'收起组合表':'打开组合表'}
       </button></div>
     </div>
+    {round.totals&&<ReplaySummary value={round.totals} count={round.count}/>}
     {calendar&&<ReplayCalendar key={round.bodyId} round={round}/>}
     {issue&&<p role="alert">{issue}</p>}
     {file&&<ArchiveTable file={file} round={round} renderTemplate={renderTemplate} close={close}/>}

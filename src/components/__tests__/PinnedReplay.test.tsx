@@ -20,3 +20,13 @@ it('does not offer the replay to an account without an index',async()=>{
   await api.pinnedIndex.mock.results[0].value;
   expect(view.container.childElementCount).toBe(0);
 });
+it('shows totals before opening a campaign and keeps the detail expandable',async()=>{
+ api.pinnedIndex.mockResolvedValue({title:'模拟',count:4,pages:[],totals:{
+ initial:1000,equity:1234.56,drawdown:.2,winRate:.5,totalR:9,trimmedR:-2,closed:4,avgWin:3,avgLoss:-1,ratio:3,fee:10,funding:7,adds:1,reductions:2,minFree:900,negativeMinutes:0,peak:2,winMonths:2,lossMonths:1}});
+ render(<PinnedReplay owner="a" renderTemplate={()=>null} close={()=>{}}/>);
+ await screen.findByText('1,234.56');
+ screen.getByText('+234.56');screen.getByText('23.46%');screen.getByText('20.00%');screen.getByText('-2.00');
+ fireEvent.click(screen.getByText('交易、费用与资金明细'));
+ screen.getByText('4 / 0');
+ expect(api.pinnedFile).not.toHaveBeenCalled();
+});
