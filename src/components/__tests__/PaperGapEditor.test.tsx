@@ -11,6 +11,11 @@ it('enables A5, changes a bound and preserves hidden timers',()=>{
  }
  render(<Form/>);
  fireEvent.click(screen.getByLabelText(/启用模拟首仓规则/));
+ const budget=screen.getByLabelText('保证金不足时缩量加仓');
+ fireEvent.click(budget);
+ expect(budget).toBeChecked();
+ fireEvent.click(budget);
+ expect(budget).not.toBeChecked();
  const size=screen.getByLabelText('模拟首仓');
  expect(size).toHaveValue('5');
  fireEvent.change(size,{target:{value:'default'}});
@@ -64,7 +69,10 @@ it('实盘模板显示首仓上限，说明不冒充已连接',()=>{
  render(<PaperGapEditor live memory value={{...a5Gap(),return373B:'return373b-v1',equityThree:true,fixedFive:false}} set={()=>{}}>
   <GapRules.Consumer>{rules=>rules.loss}</GapRules.Consumer>
  </PaperGapEditor>);
- expect(screen.getByLabelText('实盘首仓')).toHaveValue('equity');
+ expect(screen.getByText('实盘首仓 · 总权益 3% × 20 倍')).toBeVisible();
+ expect(screen.queryByRole('combobox',{name:'实盘首仓'})).toBeNull();
+ expect(screen.queryByLabelText('保证金不足时缩量加仓')).toBeNull();
+ expect(screen.getByText('保证金不足时缩量加仓 · 已启用')).toBeVisible();
  expect(screen.queryByLabelText('模拟首仓')).toBeNull();
  expect(screen.getByText('实盘全平')).toBeVisible();
 });

@@ -7,7 +7,7 @@ import { FishInstantPositionSettings } from '../FishInstantPositionSettings';
 afterEach(cleanup);
 const fixed = { ...DEFAULT_INSTANT_POSITION, leverage: 20 };
 const title = '按上一笔盈亏调整首仓保证金';
-const open = () => fireEvent.click(screen.getByLabelText('仓位设置'));
+const open = () => fireEvent.click(screen.getByRole('button',{name:'通用仓位'}));
 const toggle = () => fireEvent.click(screen.getByLabelText(title));
 const save = () => fireEvent.click(screen.getByRole('button', {name:'保存仓位设置'}));
 

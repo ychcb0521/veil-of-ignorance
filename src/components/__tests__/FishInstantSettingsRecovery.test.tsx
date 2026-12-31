@@ -80,8 +80,14 @@ it('edits position sizing inside after-buy settings and resets only simulated ca
   const save = vi.fn().mockResolvedValue(undefined);
   render(view(setup({instantPreferenceStatus:'ready', instantPosition: {settings:{version:1,availableUsdt:1234,marginPct:5,leverage:8},save,issue:'',refresh:vi.fn()}})));
   openAfter();
-  expect(screen.getByRole('checkbox',{name:'仓位设置'})).not.toBeChecked();
-  fireEvent.click(screen.getByRole('checkbox',{name:'仓位设置'}));
+  const toggle=screen.getByRole('button',{name:'通用仓位'});
+  expect(toggle).toHaveAttribute('aria-expanded','false');
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded','true');
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded','false');
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'通用仓位'}));
   fireEvent.change(screen.getByLabelText('模拟可用资金（USDT）'),{target:{value:'2000'}});
   expect(screen.getByText(/模拟首仓保证金 100 USDT · 首仓名义仓位 800 USDT/)).toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'重置模拟资金'}));
@@ -99,11 +105,11 @@ it('烹小鲜独立确认持仓方案后即使捕捞设置报错也可编辑，�
   openAfter();
   expect(screen.getByLabelText('持仓监测模板')).toHaveValue('applied:verified');
   expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
-  expect(screen.queryByRole('checkbox',{name:'仓位设置'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'通用仓位'})).toBeNull();
   for(const name of ['全程通用','镜像前','镜像后未加仓前']) expect(screen.queryByRole('button',{name})).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'盈利全平'}));
   page.rerender(view({...state,instantPreferenceStatus:'ready'}));
-  expect(screen.getByRole('checkbox',{name:'仓位设置'})).toBeEnabled();
+  expect(screen.getByRole('button',{name:'通用仓位'})).toBeEnabled();
   expect(screen.getByRole('button',{name:'盈利全平'})).toHaveAttribute('aria-pressed','true');
 });
 
@@ -385,7 +391,7 @@ it('shows the settled balance without issuing a new account request when opening
     usdtFollow:{connected:true,owner:'cached',orderDesk:1,readDeskQuote},
     balanceCalibration:{ready:true,refreshing:false,availableUsdt:1200,balanceObservedAt:Date.UTC(2026,10,22,10),campaigns:vi.fn(),refresh:vi.fn()}} as unknown as NonNullable<ComponentProps<typeof InstantPositionsContext.Provider>['value']>;
   render(<InstantPositionsContext.Provider value={live}>{view(setup({instantPreferenceStatus:'ready',instantPosition:{settings:{version:1,availableUsdt:800,marginPct:5,leverage:8},save,issue:'',refresh:vi.fn()}}))}</InstantPositionsContext.Provider>);
-  openAfter();fireEvent.click(screen.getByRole('checkbox',{name:'仓位设置'}));
+  openAfter();fireEvent.click(screen.getByRole('button',{name:'通用仓位'}));
   expect(screen.getByText(/币安已校准可用资金\s+1200 USDT/)).toBeVisible();
   expect(screen.getByText('预计首仓保证金 60 USDT · 首仓名义仓位 480 USDT')).toBeVisible();
   expect(screen.getByLabelText('模拟可用资金（USDT）')).toHaveValue(800);

@@ -69,17 +69,20 @@ export function PaperGapEditor({value,set,basic,position,children,memory,live=fa
  </CookingSection>
  <CookingSection kind="position">
  <div className="cook-account">{position}{value&&<>
+    {value.return373B ? <span className="py-2 font-medium">{mode}首仓 · 总权益 3% × 20 倍</span> :
     <label className="flex items-center gap-2 py-2">{mode}首仓
-      <select disabled={!!value.return373B} value={value.equityThree?'equity':value.fixedThree?'3':value.fixedFive?'5':'default'}
+      <select value={value.equityThree?'equity':value.fixedThree?'3':value.fixedFive?'5':'default'}
         onChange={e=>set({...value,equityThree:e.target.value==='equity'?true:undefined,fixedFive:e.target.value==='5',fixedThree:e.target.value==='3'?true:undefined})}>
         <option value="default">沿用通用仓位</option>
         <option value="5">可用资金 5% · 20 倍</option>
         {value.fixedThree&&<option value="3">可用资金 3% · 20 倍</option>}
         {value.equityThree&&<option value="equity">总权益 3% · 20 倍</option>}
       </select>
-    </label>
+    </label>}
     {value.doubleVeto?.addition.quantityMode==='calculator'&&<span>均衡加、减仓计算器</span>}
-    <label className="flex items-center gap-2 py-2"><input type="checkbox" disabled={value.doubleVeto?.addition.maxRounds===4} checked={!!value.return373B || value.additionBudget==='paper-add-shared-v2'} onChange={e=>set({...value,additionBudget:e.target.checked?'paper-add-shared-v2':undefined})}/>保证金不足时缩量加仓</label>
+    {value.return373B || value.doubleVeto?.addition.maxRounds===4
+      ? <span className="py-2">保证金不足时缩量加仓 · {value.return373B || value.additionBudget==='paper-add-shared-v2'?'已启用':'未启用'}</span>
+      : <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={value.additionBudget==='paper-add-shared-v2'} onChange={e=>set({...value,additionBudget:e.target.checked?'paper-add-shared-v2':undefined})}/>保证金不足时缩量加仓</label>}
  </>}</div>
  {value&&<>
   <details className="cook-notes">

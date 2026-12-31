@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react';
 import { FishSettingsHelp } from './FishSettingsHelp';
 import { useEffect, useRef, useState } from 'react';
 import { useScreenedInstantPositions } from '@/contexts/FishQualityContext';
@@ -130,7 +131,10 @@ export function FishInstantPositionSettings({ control, onApply, compact }: { com
   }, [refresh]);
   if (!control) return null;
   return <section className="fish-size-settings rounded-md border p-2 text-sm">
-    <label className="inline-flex items-center gap-2 font-medium"><input type="checkbox" checked={open} onChange={event => setOpen(event.target.checked)}/>仓位设置</label>
+    <button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}
+      className="inline-flex items-center gap-1.5 rounded-sm py-1 align-middle font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-primary">
+      通用仓位<ChevronDown aria-hidden="true" className={open?'h-4 w-4 rotate-180':'h-4 w-4 text-muted-foreground'}/>
+    </button>
     <span className="ml-3 text-xs text-muted-foreground">{control.settings?.adaptiveMargin
       ? control.settings.adaptiveMargin.version === INSTANT_SETTLED_MIRROR_V5
         ? <>方案 D · 镜像且净赚后 {control.settings.adaptiveMargin.winPct}% · 其他全平后 {control.settings.adaptiveMargin.lossPct}% · 首笔 {control.settings.marginPct}%</>
