@@ -18,15 +18,16 @@ export function PaperGapEditor({value,set,basic,position,children,memory,live=fa
       <FishSettingsHelp label={mode+"全平说明"}>
         {memory&&<p>整笔净亏时，检查 5 分钟量能充沛度·记忆原值。</p>}
         <p>A5-B 镜像前出现 DBL-5 红叉，下一分钟开盘亏损或平价时全平。</p>
-        <p>单分钟开盘至最低、最高至收盘，任一回撤超过阈值即全平。</p>
-        {value.doubleVeto?.addition?.maxRounds===4&&<p>A5-C 四次均衡加仓 v3 新仓将默认 15% 替换为滚动 60 秒回撤超过 14%。自定义阈值仍按单分钟计算。</p>}
+        {value.minuteExitPct!==undefined && (rolling
+          ? <p>从最近 60 秒内的最高成交价计算回撤，等于 14% 不触发。</p>
+          : <p>单分钟开盘至最低、最高至收盘，任一回撤超过阈值即全平。</p>)}
       </FishSettingsHelp>
     </div>
     <label className="flex items-center gap-2"><input type="checkbox" checked={!!value.lossGuard} onChange={e=>set({...value,lossGuard:e.target.checked?'paper-dbl5-loss-v1':undefined})}/>镜像前 DBL-5 红叉 · 次分钟开盘不盈利</label>
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex items-center gap-2"><input type="checkbox" checked={value.minuteExitPct!==undefined} onChange={e=>set({...value,minuteExitPct:e.target.checked?15:undefined})}/>急跌保护</label>
-      {rolling&&<span>v3 新仓 · 滚动 60 秒回撤 ＞ 14%</span>}
-      {value.minuteExitPct!==undefined&&<label className={rolling?'text-muted-foreground':undefined}>{rolling?'原单分钟':'单分钟'}回撤 ＞
+      {rolling ? <span>滚动60秒回撤 ＞ 14% 全平</span> :
+        value.minuteExitPct!==undefined&&<label>单分钟回撤 ＞
         <input aria-label="1分钟急跌保护阈值" type="number" min="0.01" max="99.99" step="any" className="mx-1 w-16 rounded border bg-background px-2" value={value.minuteExitPct||''} onChange={e=>set({...value,minuteExitPct:Number(e.target.value)})}/>%</label>}
     </div>
  </div>;

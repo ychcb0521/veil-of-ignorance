@@ -1,6 +1,6 @@
 import {expect,it} from 'vitest';
 import {useState} from 'react';
-import {fireEvent,render,screen} from '@testing-library/react';
+import {fireEvent,render,screen,within} from '@testing-library/react';
 import {GapRules,PaperGapEditor} from '../PaperGapEditor';
 import {a5Gap} from '@/lib/fish/paperGap';
 import type {PaperGap} from '@/lib/fish/paperGap';
@@ -67,4 +67,32 @@ it('实盘模板显示首仓上限，说明不冒充已连接',()=>{
  expect(screen.getByLabelText('实盘首仓')).toHaveValue('equity');
  expect(screen.queryByLabelText('模拟首仓')).toBeNull();
  expect(screen.getByText('实盘全平')).toBeVisible();
+});
+
+it.each([true,false])('滚动急跌只显示实际全平条件，开关保留冻结口径 live=%s',live=>{
+ const doubleVeto={version:'a5c-double-raw4-v3',addition:{maxRounds:4},capture:{razors:{plans:[]}}} as unknown as PaperGap['doubleVeto'];
+ const original={...a5Gap(),doubleVeto,minuteExitPct:15};
+ let current:PaperGap|undefined;
+ function Form(){
+  const [v,set]=useState<PaperGap|undefined>(original);
+  current=v;
+  return <PaperGapEditor value={v} set={set} memory live={live}>
+    <GapRules.Consumer>{rules=>rules.loss}</GapRules.Consumer>
+  </PaperGapEditor>;
+ }
+ const {container,unmount}=render(<Form/>);
+ const view=within(container);
+ const text='滚动60秒回撤 ＞ 14% 全平';
+ expect(view.getByText(text)).toBeVisible();
+ expect(view.queryByLabelText('1分钟急跌保护阈值')).toBeNull();
+ const toggle=view.getByLabelText('急跌保护');
+ fireEvent.click(toggle);
+ expect(current?.minuteExitPct).toBeUndefined();
+ expect(view.queryByText(text)).toBeNull();
+ fireEvent.click(toggle);
+ expect(current).toEqual(original);
+ expect(view.getByText(text)).toBeVisible();
+ fireEvent.click(view.getByLabelText((live?'实盘':'模拟')+'全平说明'));
+ expect(screen.getByText(/等于 14% 不触发/)).toBeVisible();
+ unmount();
 });
