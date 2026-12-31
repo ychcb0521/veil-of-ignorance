@@ -109,7 +109,7 @@ return
 const campaigns=d.campaigns
 const trades='<section id="campaigns"><h3>当日战役盈亏 <small>U</small></h3>'+
   (!campaigns?'<p class="muted">战役明细暂不可用</p>':campaigns.map((c,i)=>
-    '<button type="button" class="campaign-row" data-index="'+i+'" title="新标签页查看完整战役"><span>'+esc(c.symbol)+
+    '<button type="button" class="campaign-row" data-index="'+i+'" title="查看完整战役"><span>'+esc(c.symbol)+
     (campaigns.some(other=>other!==c&&other.symbol===c.symbol)?'<small>'+esc(c.entry)+' 开仓</small>':'')+
     '</span><b class="'+tone(c.pnl)+'">'+money(c.pnl)+'</b></button>').join('')||'<p class="muted">当日无战役</p>')+'</section>'
 $('panel').innerHTML='<h3>'+day+(d.partial?' · 截至 '+(day===dates.at(-1)?g.end.slice(-5):'23:59'):'')+'</h3><div class="detail '+tone(d.pnl)+'">'+money(d.pnl)+' U</div>'+trades+line('日收益率',pct(d.pnl,d.open))+line('日初权益',fmt(d.open))+line('日末权益',fmt(d.end))+line('日内最高',fmt(d.high))+line('日内最低',fmt(d.bottom))+line('距历史峰值最大回撤',fmt(d.dd)+'%')+line('最低可用',fmt(d.low))+line('日末持仓',d.positions+' 笔')+(d.risk?'<div class="warn">可用资金为负 '+d.risk+' 分钟</div>':'')

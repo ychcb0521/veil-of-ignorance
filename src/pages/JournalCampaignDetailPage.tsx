@@ -992,6 +992,8 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
   if (isInstantCampaignId(id) && !isUsdtLiveCampaignId(id) && !detailParams.has('instantMode')) detailParams.set('instantMode', 'sim');
   const monitorRecord = id && monitorCampaignRecordId(id);
   const archiveBodyId = monitorRecord ? detailParams.get('archive') ?? undefined : undefined;
+  const fromCalendar = archiveBodyId && detailParams.get('fromCalendar') === '1' && window.parent !== window;
+  detailParams.delete('fromCalendar');
   detailParams.delete('archive');
   const detailSearch = '?' + detailParams.toString();
   const { user, profile } = useAuth();
@@ -2478,7 +2480,7 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
         <div className="flex gap-3">
           {reconnectDirectory}
           <Button onClick={() => setLoadAttempt(value => value + 1)}>重试读取</Button>
-          <Button variant="outline" onClick={() => nav(`/journal/campaigns${detailSearch}`)}>返回战役列表</Button>
+          <Button variant="outline" onClick={() => fromCalendar ? window.parent.postMessage('calendar-back', window.location.origin) : nav(`/journal/campaigns${detailSearch}`)}>{fromCalendar ? '返回盈亏日历' : '返回战役列表'}</Button>
         </div>
       </div>
     </main>
@@ -2927,6 +2929,10 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
   };
 
   const handleBackToCampaigns = () => {
+    if (fromCalendar) {
+      window.parent.postMessage('calendar-back', window.location.origin);
+      return;
+    }
     const navigationState = location.state as CampaignDetailNavigationState | null;
     // 从战役列表、规则页或鱼质量进来的，退回上一条 history 记录：回到原来那一页的原样（排序、筛选、滚动位置）
     if (navigationState?.fromCampaignList || navigationState?.fromRules || navigationState?.fromFishQuality || navigationState?.fromInstantPosition) {
@@ -3017,8 +3023,8 @@ function CampaignDetail({ trading, batchExport }: {trading: DetailTradingInputs;
             <button
               type="button"
               onClick={handleBackToCampaigns}
-              aria-label={(location.state as CampaignDetailNavigationState | null)?.fromRules ? '返回规则' : (location.state as CampaignDetailNavigationState | null)?.fromFishQuality ? '返回鱼质量' : (location.state as CampaignDetailNavigationState | null)?.fromInstantPosition ? '返回仓位' : '返回进入前的交易战役列表'}
-              title={(location.state as CampaignDetailNavigationState | null)?.fromFishQuality ? '返回鱼质量（原来的位置）' : '返回进入前的列表状态'}
+              aria-label={fromCalendar ? '返回盈亏日历' : (location.state as CampaignDetailNavigationState | null)?.fromRules ? '返回规则' : (location.state as CampaignDetailNavigationState | null)?.fromFishQuality ? '返回鱼质量' : (location.state as CampaignDetailNavigationState | null)?.fromInstantPosition ? '返回仓位' : '返回进入前的交易战役列表'}
+              title={fromCalendar ? '返回盈亏日历' : (location.state as CampaignDetailNavigationState | null)?.fromFishQuality ? '返回鱼质量（原来的位置）' : '返回进入前的列表状态'}
               className="h-8 w-8 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-card"
             >
               <ArrowLeft className="w-4 h-4" />

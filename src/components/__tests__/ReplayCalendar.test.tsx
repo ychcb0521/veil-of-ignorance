@@ -1,6 +1,6 @@
 import {qualityMonitorCampaignPath} from '@/lib/fish/qualityMonitorCampaign';
 import {PinnedReplay} from '../FishLocalMonitorFiles';
-import {cleanup,render,screen,fireEvent} from '@testing-library/react';
+import {act,cleanup,render,screen,fireEvent} from '@testing-library/react';
 import {expect,it,vi,afterEach} from 'vitest';
 const api=vi.hoisted(()=>({pinnedIndex:vi.fn(),pinnedFile:vi.fn(),hasPinnedCalendar:()=>true,calendarGroups:vi.fn()}));
 vi.mock('@/lib/fish/pinnedReplay',()=>api);
@@ -38,6 +38,16 @@ it('only opens archived campaigns from the active frame and selected replay grou
  send(window,0);
  send(frame.contentWindow,5);
  expect(open).not.toHaveBeenCalled();
- send(frame.contentWindow,0);
- expect(open).toHaveBeenCalledWith(qualityMonitorCampaignPath('annual:ABC-123')+'&archive=annual','_blank','noopener');
+ act(()=>{send(frame.contentWindow,0)});
+ expect(open).not.toHaveBeenCalled();
+ const detail=await screen.findByTitle('日历交易战役');
+ expect(detail.getAttribute('src')).toBe(qualityMonitorCampaignPath('annual:ABC-123')+'&archive=annual&fromCalendar=1');
+ const closed=()=>act(async()=>{
+   await new Promise<void>(resolve=>{
+     window.addEventListener('popstate',()=>resolve(),{once:true});
+     window.history.back();
+   });
+ });
+ await closed();
+ expect(screen.getByTitle('每日盈亏日历')).toBe(frame);
 });
