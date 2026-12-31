@@ -1,3 +1,4 @@
+import {CookingSection} from './CookingSection';
 import {newPaperMemoryExit} from '@/lib/fish/paperRecoveryPolicy';
 import {INSTANT_TEMPLATE_MONITOR} from '@/lib/fish/instantMonitorSettings';
 import {PaperGapEditor} from './PaperGapEditor';
@@ -40,8 +41,8 @@ import { Switch } from './ui/switch';
 import { USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
 import { usdtHandoffBlockedText } from '@/lib/fish/usdtHandoffNotice';
 
-function InstantHoldingPlanEditor({ position, plan, applied, templateId, recovery, setRecovery, save, templateName, saving, draftOnly, error, saveTemplate, account, onDirtyChange }: {
-  position:ReactNode; applied?:InstantMonitorSettings; templateId:string; recovery:boolean; setRecovery:(value:boolean)=>void;
+function InstantHoldingPlanEditor({ basic, position, plan, applied, templateId, recovery, setRecovery, save, templateName, saving, draftOnly, error, saveTemplate, account, onDirtyChange }: {
+  basic:ReactNode; position:ReactNode; applied?:InstantMonitorSettings; templateId:string; recovery:boolean; setRecovery:(value:boolean)=>void;
   saveTemplate: FishQualityState['saveHoldingTemplate']; account?:string; onDirtyChange:(dirty:boolean)=>void;
   plan: QualityGroup; save: (plan?: QualityGroup) => Promise<boolean>; templateName?: QualityTemplateName;
   saving: boolean; draftOnly: boolean; error: string;
@@ -99,7 +100,7 @@ function InstantHoldingPlanEditor({ position, plan, applied, templateId, recover
   return <fieldset disabled={saving} className="min-w-0" onChangeCapture={()=>setNotice('')} onClickCapture={event=>{
     if ((event.target as HTMLElement).closest('button')) setNotice('');
   }}>
-    <PaperGapEditor memory={recovery&&!!newPaperMemoryExit({version:INSTANT_TEMPLATE_MONITOR,paperExecution:'paper-recovery-v3',templateId,name:plan.label??templateId,plan:{...plan,paperGap:gap}})} position={position} value={gap} set={g=>{setGap(g);if(g)setRecovery(true);onDirtyChange?.(true);}}>
+    <PaperGapEditor basic={basic} memory={recovery&&!!newPaperMemoryExit({version:INSTANT_TEMPLATE_MONITOR,paperExecution:'paper-recovery-v3',templateId,name:plan.label??templateId,plan:{...plan,paperGap:gap}})} position={position} value={gap} set={g=>{setGap(g);if(g)setRecovery(true);onDirtyChange?.(true);}}>
     <NewHoldingSettings key={restored ? "restored" : "original"} plans={study.sellPlans} saveDraft={saveCopy} saveTemplate={saveTemplate?((p,n)=>saveTemplate(withGap(p),n)):undefined} account={account} instant={{ templateName, onDirtyChange:dirty=>onDirtyChange(dirty||gapDirty), restored, renderActions: (view,readFields) =>
       <>
         {(problem || view.error || error) && <p role="alert" className="w-full break-words text-destructive">{problem || view.error || error}</p>}
@@ -216,16 +217,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
             <button type="button" className="text-primary" onClick={state.retryInstantPreferences}>重试读取</button>}
         </div>}
   </>;
-  return <FishConditionSettings dialog imageExport={!!editable} title="消化吸收 · 烹小鲜"
-    description={draftOnly ? editable ? '本机草稿 · 可保存到本机，核对一致后才能应用' : '本机副本 · 只读' : '保存设置仅影响新持仓'}>
-    {preview}
-    {changed && edited && !preview && !saving && <div role="alert" className="mb-2 space-y-1 text-xs">
-      <p>账号设置与草稿原方案不一致。已保留草稿，不能覆盖账号设置。</p>
-      <button type="button" className="rounded border px-2 py-1" onClick={loadCurrent}>放弃草稿并载入账号设置</button>
-    </div>}
-    <SettingsDraftOnly.Provider value={draftOnly}>
-    <div className="fish-after cook-form min-w-0 space-y-3">
-    <h3 className="cook-title">基础设置</h3>
+  const basic=<>
     <div className="cook-template">
       <label className="fish-template-picker">
         <span className="font-medium">持仓监测模板</span>
@@ -250,23 +242,36 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
       </div>}
     </div>
     <div className="cook-account">
-    {choice ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving || draftOnly} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3</label>
-      : <p className="text-muted-foreground">5 分钟收盘时 CDA 原始值低于 −10 或 DBL-5 防守线断裂则卖出。下跌 5% 止损，上涨 2% 卖出原始数量的 71.5%。</p>}
+    {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving || draftOnly} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3</label>}
     </div>
     {liveCompat?.liveOpenBlockReason && (
       <div role="status" className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
         {liveCompat.liveOpenBlockReason && <p className="font-medium text-amber-300">币安实盘提示：{liveCompat.liveOpenBlockReason}</p>}
       </div>
     )}
-    {editable ? <InstantHoldingPlanEditor position={position} key={revision} plan={editable.plan} applied={selected} templateId={editable.id} recovery={recovery} setRecovery={setRecovery} save={save} templateName={choiceName}
+  </>;
+  return <FishConditionSettings dialog imageExport={!!editable} title="消化吸收 · 烹小鲜"
+    description={draftOnly ? editable ? '本机草稿 · 可保存到本机，核对一致后才能应用' : '本机副本 · 只读' : '保存设置仅影响新持仓'}>
+    {preview}
+    {changed && edited && !preview && !saving && <div role="alert" className="mb-2 space-y-1 text-xs">
+      <p>账号设置与草稿原方案不一致。已保留草稿，不能覆盖账号设置。</p>
+      <button type="button" className="rounded border px-2 py-1" onClick={loadCurrent}>放弃草稿并载入账号设置</button>
+    </div>}
+    <SettingsDraftOnly.Provider value={draftOnly}>
+    <div className="fish-after cook-form min-w-0 space-y-3">
+    {editable ? <InstantHoldingPlanEditor basic={basic} position={position} key={revision} plan={editable.plan} applied={selected} templateId={editable.id} recovery={recovery} setRecovery={setRecovery} save={save} templateName={choiceName}
       saving={saving} draftOnly={draftOnly} error={error} saveTemplate={draftOnly ? undefined : state.saveHoldingTemplate} account={state.account} onDirtyChange={setDirty}/> : <>
-    {position}
+    <CookingSection kind="basic">{basic}</CookingSection>
+    <CookingSection kind="position">{position}</CookingSection>
+    <CookingSection kind="fire">
+    {!choice && <p className="text-muted-foreground">5 分钟收盘时 CDA 原始值低于 −10 或 DBL-5 防守线断裂则卖出。下跌 5% 止损，上涨 2% 卖出原始数量的 71.5%。</p>}
     {choice && !issue && isLegacyQualityPlan(choice.plan) && <details className="rounded-lg border p-3">
       <summary className="cursor-pointer text-xs">历史引擎 · 查看原持仓监测条件（只读）</summary>
       <fieldset disabled className="min-w-0">
         <FishQualityMonitorSettingsView plan={choice.plan} templateName={choiceName} savedOnly showSize={false}/>
       </fieldset>
     </details>}
+    </CookingSection>
     {saveNotice && <p role="status" className="text-muted-foreground">{saveNotice}</p>}
     {(error || issue) && <p role="alert" className="text-destructive">{error || issue}</p>}
     <div className="sticky bottom-0 -mx-4 flex flex-wrap justify-end gap-2 border-t px-4">

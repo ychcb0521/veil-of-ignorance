@@ -214,6 +214,11 @@ describe('FishInstantTrading holding template selector', () => {
     expect(save).not.toHaveBeenCalled();
     const phase = (name:string) => fireEvent.click(screen.getByRole('button',{name}));
     expect(screen.getByLabelText('通用撤出预案')).toBeVisible();
+    const modules=screen.getAllByRole('region',{name:/^(基础设置|仓位管理|消防通道)$/});
+    expect(modules.map(m=>m.querySelector('h3')?.textContent)).toEqual(['基础设置','仓位管理','消防通道']);
+    expect(modules[0]).toContainElement(screen.getByLabelText('持仓监测模板'));
+    expect(modules[0]).toContainElement(screen.getByText('开仓间隔'));
+    expect(modules[2]).toContainElement(screen.getByRole('group',{name:'消防操作'}));
     expect(screen.queryByText('管理卖出方案')).not.toBeInTheDocument();
     expect(screen.queryByTestId('quality-sell-plans-editor')).not.toBeInTheDocument();
     expect(screen.getByLabelText('镜像之前撤出预案')).not.toBeVisible();

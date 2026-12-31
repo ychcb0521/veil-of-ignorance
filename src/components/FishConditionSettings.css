@@ -328,8 +328,42 @@ div.fish-condition-scroll {
   box-shadow: 0 1px 3px rgb(0 0 0 / .12);
 }
 
-.cook-form .cook-title { display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;padding-top:8px; }
-.cook-form .cook-title::before { content:"";width:3px;height:14px;background:hsl(var(--primary));border-radius:2px; }
+.cook-module--basic { --module-color: 217 78% 48%; }
+.cook-module--position { --module-color: 171 83% 32%; }
+.cook-module--fire { --module-color: 24 90% 47%; }
+.cook-form .cook-module {
+  min-width: 0;
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  background: hsl(var(--popover));
+}
+.cook-form .cook-module + .cook-module { margin-top: 14px; }
+.cook-module .cook-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-radius: 9px 9px 0 0;
+  border-bottom: 1px solid hsl(var(--module-color) / .14);
+  background: linear-gradient(95deg, hsl(var(--module-color) / .105), hsl(var(--module-color) / .035));
+  font-size: 14px;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+}
+.cook-title svg { color: hsl(var(--module-color)); flex-shrink: 0; }
+.dark .cook-title svg { color: color-mix(in srgb,hsl(var(--module-color)),white 35%); }
+.cook-module .cook-content { padding: 10px 14px; min-width: 0; }
+.cook-content > :not([hidden]) ~ :not([hidden]) { margin-top: 9px; }
+.fish-condition-settings .cook-module .cook-template { padding-block: 0; }
+.cook-form .cook-module .cook-gap { margin: 10px 0 0; border-radius: 6px; }
+.cook-module .cook-gap > summary { padding: 7px 10px; }
+.cook-module .cook-notes { color: hsl(var(--muted-foreground)); font-size: 12px; }
+.cook-module .cook-notes summary { cursor: pointer; }
+.fish-condition-settings .cook-content .sticky.bottom-0 { margin-inline: -14px; padding-inline: 14px; }
+@container (max-width: 540px) {
+  .cook-module .cook-content, .cook-module .cook-title { padding-inline: 9px; }
+  .fish-condition-settings .cook-content .sticky.bottom-0 { margin-inline: -9px; padding-inline: 9px; }
+}
 .cook-form .cook-account { font-size:12px; }
 .cook-form .cook-account select { border:1px solid hsl(var(--border));border-radius:6px;padding:5px 8px;max-width:100%; }
 .cook-form .cook-position-fields > [hidden], .cook-form .holding-inspection [hidden] { display:none; }

@@ -1,9 +1,10 @@
+import {CookingSection} from './CookingSection';
 import {createContext,type ReactNode} from 'react';
 import {MEMORY5} from '@/lib/fish/razorLimits';
 import {a5Gap,type PaperGap} from '@/lib/fish/paperGap';
 
 export const GapRules=createContext<{loss?:ReactNode;profit?:ReactNode;balance?:ReactNode;trigger?:ReactNode;inspection?:ReactNode}>({});
-export function PaperGapEditor({value,set,position,children,memory}:{memory?:boolean;value?:PaperGap;set:(v?:PaperGap)=>void;position?:ReactNode;children?:ReactNode}){
+export function PaperGapEditor({value,set,basic,position,children,memory}:{basic?:ReactNode;memory?:boolean;value?:PaperGap;set:(v?:PaperGap)=>void;position?:ReactNode;children?:ReactNode}){
  const visible=value?.windows.map((w,i)=>({...w,i})).filter(w=>!(w.from===240 && w.until==null && w.reset));
  const intervals=visible?.filter(w=>w.enabled).map(w=>w.until==null?`≥ ${w.from} h`:`${w.from}–${w.until} h`);
  const profit=memory&&<p className="text-xs">模拟全平 · 整笔净盈时，5 分钟量能充沛度·记忆原值 ＜ −10</p>;
@@ -35,6 +36,8 @@ export function PaperGapEditor({value,set,position,children,memory}:{memory?:boo
       <div>DBL-5 新箱体确认 · 仅实线 · 最多 {value.doubleVeto.addition.maxRounds} 次 · 不限最低涨幅</div>
  </div>;
  return <>
+ <CookingSection kind="basic">
+ {basic}
  <details className="cook-gap">
   <summary><strong>开仓间隔</strong><span className="cook-metrics">{!value?'未启用':intervals?.length?'跳过 '+intervals.join('、'):'不跳过'}</span></summary>
   <div className="cook-fields"><section>
@@ -50,7 +53,8 @@ export function PaperGapEditor({value,set,position,children,memory}:{memory?:boo
     <p className="text-muted-foreground">所有币共用模拟成交时间，首笔放行，终点留空表示不限。{value?.windows.some(w=>w.enabled&&w.reset)&&'此模板另有计时规则生效，保留原设置。'}</p>
   </section></div>
  </details>
- <h3 className="cook-title">仓位与资金管理</h3>
+ </CookingSection>
+ <CookingSection kind="position">
  <div className="cook-account">{position}{value&&<>
     <label className="flex items-center gap-2 py-2">模拟首仓
       <select disabled={!!value.return373B} value={value.equityThree?'equity':value.fixedThree?'3':value.fixedFive?'5':'default'}
@@ -71,6 +75,9 @@ export function PaperGapEditor({value,set,position,children,memory}:{memory?:boo
     <div>按模拟账户共享余额核算，预留其他持仓占用。无法核对余额、步长或最低数量时跳过加仓。保存后仅对新仓生效。</div>
   </details>
  </>}
- <GapRules.Provider value={{loss,profit,balance,trigger,inspection}}>{children}</GapRules.Provider>
+ </CookingSection>
+ {children&&<CookingSection kind="fire">
+   <GapRules.Provider value={{loss,profit,balance,trigger,inspection}}>{children}</GapRules.Provider>
+ </CookingSection>}
  </>
 }

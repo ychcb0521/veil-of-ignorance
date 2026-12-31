@@ -381,7 +381,6 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
   const inspection=instant ? !imageCapture && action==='加仓' && part==='安检通道' : standalone;
   return <CookingView.Provider value={{action,setAction,part,profitCut}}><Cooking.Provider value={!!instant}><InvestigationEnabled.Provider value={inspection}><Inspection.Provider value={inspection}>
     {instant ? <>
-      <h3 className="cook-title">消防通道</h3>
       <div role="group" aria-label="消防操作" className="cook-rounds cook-withdrawal" data-settings-image-skip="">
         {actions.map(item=><button type="button" key={item} onClick={()=>{setAction(item);setPart('加仓触发')}} aria-pressed={action===item}>{item}</button>)}
       </div>
