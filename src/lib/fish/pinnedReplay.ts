@@ -18,7 +18,7 @@ const catalog = new Map<string,{prefix:string;count:number}>([
   [pinnedBody,{prefix:'veil_replay_904_v1_',count:904}],
 ]);
 export const pinnedBodies = Array.from(catalog.keys());
-async function read(owner:string,body:string, part:'index'|'body', signal:AbortSignal) {
+async function read(owner:string,body:string, part:'index'|'body'|'calendar', signal:AbortSignal) {
   const entry=catalog.get(body);
   if(!entry)throw Error('未知回放版本');
   const {supabase}=await import('@/integrations/supabase/client');
@@ -41,4 +41,17 @@ export async function pinnedFile(round:DiskRound, signal:AbortSignal){
   if('recent-v1-'+Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')!==round.bodyId)
     throw Error('回放文件校验失败');
   return new File([bytes],round.data);
+}
+
+export interface ReplayDay {date:string;start:number;end:number;open:number;add:number;close:number;held:number;free:number;dd:number;full:boolean}
+export function hasPinnedCalendar(body:string){
+  return catalog.get(body)?.prefix.startsWith('veil_replay_best26_')===true;
+}
+export async function pinnedCalendar(round:DiskRound,signal:AbortSignal){
+  const value=await read(round.owner,round.bodyId,'calendar',signal) as unknown as {body:string;days:ReplayDay[]};
+  if(!value||value.body!==round.bodyId||!Array.isArray(value.days)||!value.days.length||
+    value.days.some((d,i)=> !/^\d{4}-\d{2}-\d{2}$/.test(d.date)||![d.start,d.end,d.free,d.dd,d.open,d.close,d.add,d.held].every(Number.isFinite)||
+    (i===0?d.start!==1000:Date.parse(d.date)-Date.parse(value.days[i-1].date)!==86400000||d.start!==value.days[i-1].end))||
+    value.days.reduce((n,d)=>n+d.open,0)!==round.count)throw Error('回放日历不匹配');
+  return value.days;
 }

@@ -1,4 +1,5 @@
-import { pinnedIndex, pinnedFile } from '@/lib/fish/pinnedReplay';
+import {ReplayCalendar} from './ReplayCalendar';
+import { pinnedIndex, pinnedFile, hasPinnedCalendar } from '@/lib/fish/pinnedReplay';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { newQualityStudy } from '@/lib/fish/quality';
 import type { FishDirectoryItem, FishTemplateRenderer } from './FishLibraryTimeDirectory';
@@ -226,6 +227,7 @@ export function FishLocalMonitorFiles({owner,active,renderTemplate,children}:{ow
 }
 
 export function PinnedReplay({owner,renderTemplate,close,body}:{body?:string;owner:string;renderTemplate:FishTemplateRenderer;close:()=>void}){
+  const [calendar,showCalendar]=useState(false);
   const [round,setRound]=useState<DiskRound>();
   const [file,setFile]=useState<File>();
   const [issue,setIssue]=useState('');
@@ -254,10 +256,13 @@ export function PinnedReplay({owner,renderTemplate,close,body}:{body?:string;own
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><div className="text-xs font-medium text-primary">账号回放 · {round.count} 场交易战役</div>
       <strong className="text-sm">{round.title}</strong></div>
+      <div className="flex flex-wrap gap-2">
+      {round.bodyId&&hasPinnedCalendar(round.bodyId)&&<button type="button" aria-expanded={calendar} className="rounded-md border border-primary bg-background px-4 py-2 text-sm font-medium text-primary" onClick={()=>showCalendar(!calendar)}>{calendar?'收起日历':'盈亏日历'}</button>}
       <button type="button" className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" disabled={busy} aria-expanded={!!file} onClick={()=>void open()}>
         {busy?'正在读取…':file?'收起组合表':'打开组合表'}
-      </button>
+      </button></div>
     </div>
+    {calendar&&<ReplayCalendar key={round.bodyId} round={round}/>}
     {issue&&<p role="alert">{issue}</p>}
     {file&&<ArchiveTable file={file} round={round} renderTemplate={renderTemplate} close={close}/>}
   </section>;
