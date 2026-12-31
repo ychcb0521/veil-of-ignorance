@@ -1,3 +1,5 @@
+import {newPaperMemoryExit} from '@/lib/fish/paperRecoveryPolicy';
+import {INSTANT_TEMPLATE_MONITOR} from '@/lib/fish/instantMonitorSettings';
 import {PaperGapEditor} from './PaperGapEditor';
 import {paperGapForEdit} from '@/lib/fish/paperGap';
 import {freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
@@ -38,8 +40,8 @@ import { Switch } from './ui/switch';
 import { USDT_EXECUTION_SAFETY } from '@/lib/fish/usdtLiveEntry';
 import { usdtHandoffBlockedText } from '@/lib/fish/usdtHandoffNotice';
 
-function InstantHoldingPlanEditor({ plan, applied, templateId, recovery, setRecovery, save, templateName, saving, draftOnly, error, saveTemplate, account, onDirtyChange }: {
-  applied?:InstantMonitorSettings; templateId:string; recovery:boolean; setRecovery:(value:boolean)=>void;
+function InstantHoldingPlanEditor({ position, plan, applied, templateId, recovery, setRecovery, save, templateName, saving, draftOnly, error, saveTemplate, account, onDirtyChange }: {
+  position:ReactNode; applied?:InstantMonitorSettings; templateId:string; recovery:boolean; setRecovery:(value:boolean)=>void;
   saveTemplate: FishQualityState['saveHoldingTemplate']; account?:string; onDirtyChange:(dirty:boolean)=>void;
   plan: QualityGroup; save: (plan?: QualityGroup) => Promise<boolean>; templateName?: QualityTemplateName;
   saving: boolean; draftOnly: boolean; error: string;
@@ -97,7 +99,7 @@ function InstantHoldingPlanEditor({ plan, applied, templateId, recovery, setReco
   return <fieldset disabled={saving} className="min-w-0" onChangeCapture={()=>setNotice('')} onClickCapture={event=>{
     if ((event.target as HTMLElement).closest('button')) setNotice('');
   }}>
-    <PaperGapEditor value={gap} set={g=>{setGap(g);if(g)setRecovery(true);onDirtyChange?.(true);}}/>
+    <PaperGapEditor memory={recovery&&!!newPaperMemoryExit({version:INSTANT_TEMPLATE_MONITOR,paperExecution:'paper-recovery-v3',templateId,name:plan.label??templateId,plan:{...plan,paperGap:gap}})} position={position} value={gap} set={g=>{setGap(g);if(g)setRecovery(true);onDirtyChange?.(true);}}>
     <NewHoldingSettings key={restored ? "restored" : "original"} plans={study.sellPlans} saveDraft={saveCopy} saveTemplate={saveTemplate?((p,n)=>saveTemplate(withGap(p),n)):undefined} account={account} instant={{ templateName, onDirtyChange:dirty=>onDirtyChange(dirty||gapDirty), restored, renderActions: (view,readFields) =>
       <>
         {(problem || view.error || error) && <p role="alert" className="w-full break-words text-destructive">{problem || view.error || error}</p>}
@@ -126,6 +128,7 @@ function InstantHoldingPlanEditor({ plan, applied, templateId, recovery, setReco
           }}>{saving ? '保存中…' : '保存设置'}</button>
       </>
     }}/>
+    </PaperGapEditor>
   </fieldset>;
 }
 
@@ -205,6 +208,14 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
   if (preview && !selected) return <FishConditionSettings dialog description="核对账号保存的设置" title="消化吸收 · 烹小鲜">
     {preview}
   </FishConditionSettings>;
+  const position=<>
+    {positionReady && !draftOnly ? <FishInstantPositionSettings compact control={state.instantPosition}/>
+      : !draftOnly && state.instantPosition && <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+          仓位设置待核对，持仓方案可编辑。
+          {state.instantPreferenceStatus === 'error' && state.retryInstantPreferences &&
+            <button type="button" className="text-primary" onClick={state.retryInstantPreferences}>重试读取</button>}
+        </div>}
+  </>;
   return <FishConditionSettings dialog imageExport={!!editable} title="消化吸收 · 烹小鲜"
     description={draftOnly ? editable ? '本机草稿 · 可保存到本机，核对一致后才能应用' : '本机副本 · 只读' : '保存设置仅影响新持仓'}>
     {preview}
@@ -214,6 +225,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
     </div>}
     <SettingsDraftOnly.Provider value={draftOnly}>
     <div className="fish-after cook-form min-w-0 space-y-3">
+    <h3 className="cook-title">基础设置</h3>
     <div className="cook-template">
       <label className="fish-template-picker">
         <span className="font-medium">持仓监测模板</span>
@@ -238,12 +250,6 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
       </div>}
     </div>
     <div className="cook-account">
-    {positionReady && !draftOnly ? <FishInstantPositionSettings compact control={state.instantPosition}/>
-      : !draftOnly && state.instantPosition && <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-          仓位设置待核对，持仓方案可编辑。
-          {state.instantPreferenceStatus === 'error' && state.retryInstantPreferences &&
-            <button type="button" className="text-primary" onClick={state.retryInstantPreferences}>重试读取</button>}
-        </div>}
     {choice ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving || draftOnly} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3</label>
       : <p className="text-muted-foreground">5 分钟收盘时 CDA 原始值低于 −10 或 DBL-5 防守线断裂则卖出。下跌 5% 止损，上涨 2% 卖出原始数量的 71.5%。</p>}
     </div>
@@ -252,8 +258,9 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
         {liveCompat.liveOpenBlockReason && <p className="font-medium text-amber-300">币安实盘提示：{liveCompat.liveOpenBlockReason}</p>}
       </div>
     )}
-    {editable ? <InstantHoldingPlanEditor key={revision} plan={editable.plan} applied={selected} templateId={editable.id} recovery={recovery} setRecovery={setRecovery} save={save} templateName={choiceName}
+    {editable ? <InstantHoldingPlanEditor position={position} key={revision} plan={editable.plan} applied={selected} templateId={editable.id} recovery={recovery} setRecovery={setRecovery} save={save} templateName={choiceName}
       saving={saving} draftOnly={draftOnly} error={error} saveTemplate={draftOnly ? undefined : state.saveHoldingTemplate} account={state.account} onDirtyChange={setDirty}/> : <>
+    {position}
     {choice && !issue && isLegacyQualityPlan(choice.plan) && <details className="rounded-lg border p-3">
       <summary className="cursor-pointer text-xs">历史引擎 · 查看原持仓监测条件（只读）</summary>
       <fieldset disabled className="min-w-0">

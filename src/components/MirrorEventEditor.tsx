@@ -69,7 +69,7 @@ export function parseEvent(d:EventDraft,defs:readonly DeepDigFeatureDef[]):Mirro
 }
 const field='h-7 min-w-0 max-w-full rounded-md bg-muted/60 px-1.5 text-foreground tabular-nums';
 const num=field+' w-24 text-right';
-export function MirrorEventEditor({draft:d,update}:{draft:EventDraft;update:(draft:EventDraft)=>void}){
+export function MirrorEventEditor({draft:d,update,view}:{view?:"loss"|"profit";draft:EventDraft;update:(draft:EventDraft)=>void}){
   const defs=useFeatureDefinitions();
   const choices=useMemo(()=>qualityFilterMenuChoices(defs),[defs]);
   const definitions=useMemo(()=>qualityFilterDefinitions(defs),[defs]);
@@ -82,13 +82,13 @@ export function MirrorEventEditor({draft:d,update}:{draft:EventDraft;update:(dra
     const current=d.schemeI;
     const input=(key:'loss'|'profit'|'rank',label:string)=><input type="number" step="any" aria-label={'I 方案'+label}
       value={current[key]} className={num} onChange={e=>set({schemeI:{...current,[key]:e.target.value}})}/>;
-    return <div className="w-full min-w-0 space-y-2 text-xs">{preset}
-      <label className="flex items-center gap-2"><input type="checkbox" checked={current.sizing15!==false}
+    return <div className="w-full min-w-0 space-y-2 text-xs">{view!=='loss'&&preset}
+      {view!=='loss'&&<><label className="flex items-center gap-2"><input type="checkbox" checked={current.sizing15!==false}
         onChange={e=>set({schemeI:{...current,sizing15:e.target.checked}})}/> 盈利减仓按建仓价下方 1.5% 定量</label>
-      <p className="text-muted-foreground">{current.sizing15===false?'旧版按自由静态回撤线定量。':'减仓比例 = 1.5% ÷（价格涨幅 + 1.5%）。手续费另计，镜像前后实际止损不变。'}</p>
+      <p className="text-muted-foreground">{current.sizing15===false?'旧版按自由静态回撤线定量。':'减仓比例 = 1.5% ÷（价格涨幅 + 1.5%）。手续费另计，镜像前后实际止损不变。'}</p></>}
       <p>首次镜像前，15 分钟带方向的两因素 ADX 原版或自制任一下穿，按下一分钟开盘价比较成本。本根开盘须晚于入场。</p>
-      <div className="flex flex-wrap items-center gap-2">亏损或平价下穿 {input('loss','亏损或平价下穿')} 全平，盈利下穿 {input('profit','盈利下穿')} 按镜像平衡计算器减仓。</div>
-      <div className="flex flex-wrap items-center gap-2">币安 USDT-M · 5 分钟原版（14，3）12 小时净累积排名百分位下穿 {input('rank','排名百分位下穿')} 仅亏损全平。</div>
+      <div className="flex flex-wrap items-center gap-2">{view!=='profit'&&<>亏损或平价下穿 {input('loss','亏损或平价下穿')} 全平。</>}{view!=='loss'&&<>盈利下穿 {input('profit','盈利下穿')} 按镜像平衡计算器减仓。</>}</div>
+      {view!=='profit'&&<div className="flex flex-wrap items-center gap-2">币安 USDT-M · 5 分钟原版（14，3）12 小时净累积排名百分位下穿 {input('rank','排名百分位下穿')} 仅亏损全平。</div>}
       <p className="text-muted-foreground">下穿为前值 ≥ 门槛、当前值 &lt; 门槛。排名含并列，缺失不视为掉榜。沿用自由静态回撤和余仓设置，首次镜像后上述条件失效。</p>
     </div>;
   }

@@ -327,3 +327,9 @@ div.fish-condition-scroll {
   color: hsl(var(--foreground));
   box-shadow: 0 1px 3px rgb(0 0 0 / .12);
 }
+
+.cook-form .cook-title { display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;padding-top:8px; }
+.cook-form .cook-title::before { content:"";width:3px;height:14px;background:hsl(var(--primary));border-radius:2px; }
+.cook-form .cook-account { font-size:12px; }
+.cook-form .cook-account select { border:1px solid hsl(var(--border));border-radius:6px;padding:5px 8px;max-width:100%; }
+.cook-form .cook-position-fields > [hidden], .cook-form .holding-inspection [hidden] { display:none; }

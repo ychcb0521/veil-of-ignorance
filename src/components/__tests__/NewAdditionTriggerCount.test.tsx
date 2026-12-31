@@ -18,7 +18,7 @@ it('copies the cooking position trigger count into new rounds and restores separ
   const open=(selected:QualityGroup)=>{
     const view=render(<NewHoldingSettings plans={[selected]} saveDraft={save}
       instant={{renderActions:editor=><button onClick={()=>save(editor.build(undefined,selected.id))}>保存设置</button>}}/>);
-    button('安检通道');
+    button('加仓');button('安检通道');
     return view;
   };
   const change=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}});
@@ -28,7 +28,7 @@ it('copies the cooking position trigger count into new rounds and restores separ
   fireEvent.change(screen.getAllByLabelText('添加算法否决')[0],{target:{value:'adx-v1:ADX'}});
   change('算法否决 1 阈值','50');
   change('算法否决 1 触发次数','5');
-  button('位置');
+  button('加仓触发');
   change('加仓条件来源','custom');
   change('加仓条件 特征值',SIGNED_ADX_DEF.id);
   change('加仓条件 方向','<');
@@ -46,13 +46,14 @@ it('copies the cooking position trigger count into new rounds and restores separ
   expect(screen.getByLabelText('加仓方向条件 1 触发次数')).toHaveValue(6);
   expect(screen.getByLabelText('算法否决 1 触发次数')).toHaveValue(5);
   change(field,'3');
-  button('消防通道');
+  button('亏损全平');
   const phases=screen.getByRole('group',{name:'消防操作'});
   expect(within(phases).getAllByRole('button').map(b=>b.textContent)).toEqual(['亏损全平','减仓','加仓','盈利全平']);
   expect(screen.queryByText('第 1 次加仓后',{selector:'button'})).toBeNull();
   expect(screen.getByLabelText('一票次数切换峰值口径')).toBeVisible();
   button('减仓');
   expect(screen.getByLabelText('启用镜像平衡减仓策略')).toBeVisible();
+  button('亏损时减仓');
   expect(screen.getByLabelText('支撑线下移时减仓')).toBeVisible();
   expect(screen.queryByTestId('addition-sell')).toBeNull();
   button('盈利全平');
@@ -61,8 +62,10 @@ it('copies the cooking position trigger count into new rounds and restores separ
   button('加仓');
   expect(screen.queryByLabelText('支撑线下移时减仓')).toBeNull();
   expect(screen.queryByLabelText('一票次数切换峰值口径')).toBeNull();
-  expect(screen.getByRole('button',{name:'第 1 次加仓后'})).toHaveAttribute('aria-pressed','true');
-  button('第 1 次加仓后');
+  button('平衡线位置及冗余');
+  expect(screen.getByTestId('addition-prerequisites')).not.toBeVisible();
+  button('加仓触发');
+  fireEvent.click(screen.getByRole('tab',{name:'第 1 次'}));
   const section=within(screen.getByLabelText('通用撤出预案'));
   fireEvent.click(section.getByText('添加条件'));
   fireEvent.click(section.getByText('添加否决条件'));
@@ -74,7 +77,7 @@ it('copies the cooking position trigger count into new rounds and restores separ
   expect(screen.getByLabelText(exit+'触发次数')).toBeVisible();
   expect(screen.getByLabelText(exit+'触发次数')).toHaveValue(1);
   change(exit+'触发次数','2');
-  button('第 2 次加仓后');
+  second();
   fireEvent.click(screen.getByLabelText('第 2 次加仓后改用卖出算法'));
   change('第 2 次加仓后卖出 特征值',SIGNED_ADX_DEF.id);
   change('第 2 次加仓后卖出 指标门槛','10');
@@ -94,18 +97,18 @@ it('copies the cooking position trigger count into new rounds and restores separ
   session.unmount();
   open(saved);
   expect(screen.getByLabelText('算法否决 1 触发次数')).toHaveValue(5);
-  button('位置');
+  button('加仓触发');
   expect(screen.getByLabelText('加仓方向条件 1 触发次数')).toHaveValue(6);
   expect(screen.getByLabelText(field)).toHaveValue(2);
   change(field,'4');
   second();
   expect(screen.getByLabelText(field)).toHaveValue(3);
   change(field,'1');
-  button('消防通道');
+  button('亏损全平');
   button('加仓');
-  button('第 1 次加仓后');
+  fireEvent.click(screen.getByRole('tab',{name:'第 1 次'}));
   expect(screen.getByLabelText(exit+'触发次数')).toHaveValue(2);
-  button('第 2 次加仓后');
+  second();
   expect(screen.getByLabelText('第 2 次加仓后卖出 触发次数')).toHaveValue(7);
   button('保存设置');
   const updated=save.mock.calls[1][0][0].addition!;

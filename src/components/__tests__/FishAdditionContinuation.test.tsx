@@ -207,9 +207,9 @@ it.each([false,true])('edits a selected instant post-buy copy, preserving the te
   fireEvent.click(screen.getByRole('button',{name:'消化吸收条件设置'}));
   fireEvent.click(screen.getByRole('button',{name:/烹小鲜/}));
   fireEvent.change(screen.getByLabelText('持仓监测模板'),{target:{value:template.id}});
-  expect(screen.getByRole('button',{name:'消防通道'})).toHaveAttribute('aria-pressed','true');
+  expect(screen.getByRole('button',{name:'亏损全平'})).toHaveAttribute('aria-pressed','true');
   expect(saveChoice).not.toHaveBeenCalled();
-  open();
+  fireEvent.click(screen.getByRole('button',{name:'加仓'}));
   expect(field('rr')).toHaveValue(0.25);
   if (split) {
     expect(field('first')).toHaveValue(1.25);

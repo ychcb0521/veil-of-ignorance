@@ -6,7 +6,7 @@ import { LIVE_FEE_MIRROR, MIRROR_CATCHUP_LABEL, MIRROR_CATCHUP_V1 } from '@/lib/
 import type { MirrorDraft } from './FishQualityMirrorEditor';
 
 const field='h-7 w-16 rounded-md bg-muted/60 px-1.5 text-right tabular-nums disabled:opacity-50';
-export function NewMirrorTrigger({draft,setDraft,additionEnabled,holdingLedger}:{
+export function NewMirrorTrigger({draft,setDraft,additionEnabled,holdingLedger,profitOnly}:{profitOnly?:boolean;
   draft:MirrorDraft; setDraft:(next:MirrorDraft)=>void; additionEnabled:boolean; holdingLedger:boolean;
 }) {
   const feeSizing=draft.enabled && !draft.mode && draft.liveSizing === LIVE_FEE_MIRROR;
@@ -33,7 +33,7 @@ export function NewMirrorTrigger({draft,setDraft,additionEnabled,holdingLedger}:
       {!draft.mode && <label className="inline-flex items-center gap-2 text-muted-foreground">上涨
         <input aria-label="镜像平衡减仓涨幅" type="number" min="0" step="any" value={draft.gainPct} onChange={e=>setDraft({...draft,gainPct:e.target.value})} className={field+' text-foreground'}/> %
       </label>}
-      {draft.mode===EVENT_MIRROR_MODE ? draft.enabled && <MirrorEventEditor draft={draft.event??eventDraft()} update={event=>setDraft({...draft,event})}/> : <label className="inline-flex items-center gap-2 text-muted-foreground">{feeSizing ? '模拟卖出比例' : '卖出比例'}
+      {draft.mode===EVENT_MIRROR_MODE ? draft.enabled && <MirrorEventEditor view={profitOnly?'profit':undefined} draft={draft.event??eventDraft()} update={event=>setDraft({...draft,event})}/> : <label className="inline-flex items-center gap-2 text-muted-foreground">{feeSizing ? '模拟卖出比例' : '卖出比例'}
         <input aria-label="镜像平衡减仓卖出百分比" type="number" min="0" max="100" step="any" value={draft.sellPct} onChange={e=>setDraft({...draft,sellPct:e.target.value})} className={field+' text-foreground'}/> %
       </label>}
     {!draft.mode && <label className="flex items-center gap-2 text-[11px]">

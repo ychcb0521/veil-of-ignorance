@@ -64,9 +64,9 @@ describe('FishInstantTrading holding template selector', () => {
     expect(screen.getByLabelText('通用 启用持仓否决 1')).not.toBeChecked();
     expect(screen.getByLabelText('通用 持仓否决 1 阈值')).toHaveValue(10);
     fireEvent.change(field('终点'), {target:{value:'6'}});
-    click('安检通道');
+    click('加仓');click('安检通道');
     expect(screen.queryByRole('region',{name:'主卖出条件'})).toBeNull();
-    click('消防通道');
+    click('亏损全平');
     expect(field('终点')).toHaveValue(6);
     click('保存设置');
     await waitFor(()=>expect(save).toHaveBeenCalledOnce());
@@ -224,13 +224,13 @@ describe('FishInstantTrading holding template selector', () => {
     phase('镜像后未加仓前');
     expect(screen.getByLabelText('镜像之后撤出预案')).toBeVisible();
     expect(screen.getByLabelText('通用撤出预案')).not.toBeVisible();
-    phase('安检通道');
+    phase('加仓');phase('安检通道');
     expect(screen.getByTestId('addition-vetoes')).toBeVisible();
     expect(screen.getByTestId('addition-timing')).not.toBeVisible();
-    phase('位置');
+    phase('加仓触发');
     expect(screen.getByTestId('addition-timing')).toBeVisible();
     expect(screen.getByTestId('addition-vetoes')).not.toBeVisible();
-    phase('消防通道');
+    phase('亏损全平');
     phase('另存为模板');
     phase('保存模板');
     await waitFor(()=>expect(saveHoldingTemplate).toHaveBeenCalledOnce());

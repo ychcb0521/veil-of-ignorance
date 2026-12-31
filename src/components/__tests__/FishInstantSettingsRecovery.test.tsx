@@ -170,9 +170,9 @@ it('烹小鲜读取失败和重试时可改事件镜像，核对同方案后仍�
   page.rerender(view({...state,instantPreferenceStatus:'loading',instantMonitor:{...monitor,settings:undefined} as never}));
   expect(field('镜像指标 1 平滑根数')).toHaveValue(7);
   expect(screen.getByText('保存设置')).toBeDisabled();
-  fireEvent.click(screen.getByText('安检通道'));
+  fireEvent.click(screen.getByText('加仓',{selector:'button'}));fireEvent.click(screen.getByText('安检通道'));
   expect(screen.queryByText('背景调查')).toBeNull();
-  fireEvent.click(screen.getByText('消防通道'));
+  fireEvent.click(screen.getByText('亏损全平',{selector:'button'}));
   expect(write).not.toHaveBeenCalled();
   write.mockRestore();
   const {plan,name,templateId}=structuredClone(monitor.settings);
@@ -454,7 +454,7 @@ it('研究区未载完时，消化吸收的持仓监测条件仍可编辑保存�
   render(view(setup({ready:false, instantPreferenceStatus:'ready', instantMonitor})));
   openAfter();
   expect(screen.queryByText(/须本机执行端更新/)).toBeNull();
-  expect(screen.getByRole('group',{name:'新版持仓监测通道'})).toBeVisible();
+  expect(screen.getByRole('group',{name:'消防操作'})).toBeVisible();
   expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
 }, 30000);
 

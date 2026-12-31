@@ -73,16 +73,19 @@ function InspectionPanel({compact,hidden,title,round,info,children}:{compact?:bo
  </section>;
 }
 
-function PositionSetting({label,children,wide=false}:{label:ReactNode;children:ReactNode;wide?:boolean}){
- return <div className={`min-w-0 space-y-1${wide?' col-span-full':''}`}>
+function PositionSetting({hidden,label,children,wide=false}:{hidden?:boolean;label:ReactNode;children:ReactNode;wide?:boolean}){
+ return <div hidden={hidden} className={`min-w-0 space-y-1${wide?' col-span-full':''}`}>
   <div className="flex min-h-6 flex-wrap items-center gap-1 text-muted-foreground">{label}</div>
   {children}
  </div>;
 }
 /** vetoStages：每次加仓「卖出」里的否决条件，存为方案的 vetoStages（afterAdditions = 第几次），与硬性终止同一套条件和引擎。 */
-export function NewAdditionSections({compact,reductionOnly=false,inspection,inspectionRound,draft:all,setDraft,vetoStages,setVetoStages,imageRound,stickyRounds=false,positionExtra,onRemoveRound}:{compact?:boolean;reductionOnly?:boolean;inspection:boolean;inspectionRound?:[number,(index:number)=>void];onRemoveRound?:(addition:AdditionDraft,vetoStages?:VetoStagesDraft)=>void;draft:AdditionDraft;setDraft:(draft:AdditionDraft)=>void;vetoStages?:VetoStagesDraft;setVetoStages?:(draft:VetoStagesDraft)=>void;imageRound?:number;stickyRounds?:boolean;positionExtra?:ReactNode}) {
+export function NewAdditionSections({part,compact,reductionOnly=false,inspection,inspectionRound,draft:all,setDraft,vetoStages,setVetoStages,imageRound,stickyRounds=false,positionExtra,onRemoveRound}:{part?:'加仓触发'|'安检通道'|'平衡线位置及冗余';compact?:boolean;reductionOnly?:boolean;inspection:boolean;inspectionRound?:[number,(index:number)=>void];onRemoveRound?:(addition:AdditionDraft,vetoStages?:VetoStagesDraft)=>void;draft:AdditionDraft;setDraft:(draft:AdditionDraft)=>void;vetoStages?:VetoStagesDraft;setVetoStages?:(draft:VetoStagesDraft)=>void;imageRound?:number;stickyRounds?:boolean;positionExtra?:ReactNode}) {
  const imageCapture=useSettingsImageCapture();
- const [positionTab,setPositionTab]=useState(false);
+ const [position,setPositionTab]=useState(false);
+ const positionTab=part?part!=='安检通道':position;
+ const balance=part==='平衡线位置及冗余';
+ const trigger=part==='加仓触发';
  const defs=useFeatureDefinitions(),choices=useMemo(()=>inspection ? inspectionMetricChoices(defs) : qualityFilterMenuChoices(defs),[defs,inspection]);
  const features=[...new Map(choices.map(c=>[c.featureId,c.group])).entries()];
  const ownRound=useState(0);
@@ -239,7 +242,7 @@ export function NewAdditionSections({compact,reductionOnly=false,inspection,insp
  </section>;
  return <section className={inspection?"holding-inspection space-y-2 text-xs":"space-y-2 border-t border-border/50 pt-2 text-xs"} data-testid="quality-addition-editor">
   {inspection ? <>
-   <div className="flex flex-wrap items-center justify-between gap-2"><label className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"><input aria-label="启用条件加仓" type="checkbox" checked={d.enabled} onChange={e=>patch({enabled:e.target.checked})} className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"/>启用条件加仓</label>
+   <div hidden={!!part&&!trigger} className="flex flex-wrap items-center justify-between gap-2"><label className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"><input aria-label="启用条件加仓" type="checkbox" checked={d.enabled} onChange={e=>patch({enabled:e.target.checked})} className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"/>启用条件加仓</label>
   <div className="flex flex-wrap items-center gap-1">
     <label className="flex flex-wrap items-center gap-2 text-[11px]">加仓执行口径<select aria-label="加仓执行口径" className={field} value={all.positionVersion??'legacy-mirror'} onChange={e=>setDraft({...all,positionVersion:e.target.value==='legacy-mirror'?undefined:HOLDING_LEDGER_ADDITION_VERSION})}><option value={HOLDING_LEDGER_ADDITION_VERSION}>通用持仓账 · 镜像可选</option><option value="legacy-mirror">历史口径 · 镜像成交后</option></select></label>
     <FishSettingsHelp label="加仓执行口径说明"><p>{all.positionVersion===HOLDING_LEDGER_ADDITION_VERSION?'镜像不是加仓前提。未发生卖出时，按全部实际持仓、落袋盈亏 0 计算；发生镜像或减仓后，按当时余仓、剩余成本及已实现净盈亏计算。预算不足或已清仓时不加仓。':'此方案保留历史镜像前置规则。需要无镜像加仓时，选择通用持仓账并保存新方案或副本；旧模板和历史轮次不变。'}</p></FishSettingsHelp>
@@ -248,10 +251,10 @@ export function NewAdditionSections({compact,reductionOnly=false,inspection,insp
 
   {!compact&&<RejectedExitOptions all={all} setDraft={setDraft} vetoStages={vetoStages}/>}
   </>}
-  {inspection && imageRound == null && <FishAdditionContinuation enabled={all.enabled} value={all.continuation}
+  {inspection && (!part||trigger) && imageRound == null && <FishAdditionContinuation enabled={all.enabled} value={all.continuation}
     onChange={continuation=>setDraft({...all,continuation})}/>}
   {inspection && <div className={`flex flex-wrap items-center gap-2 ${stickyRounds ? 'addition-round-picker' : ''}`}>
-   {inspection && <>
+   {inspection && (!part||trigger) && <>
    <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
     最多加仓<input aria-label="最多加仓次数" type="number" min="1" max="100" step="1" disabled={!d.enabled} value={all.maxRounds} onChange={e=>setLimit(e.target.value)} className={field+' w-16'}/>次
    </label>
@@ -273,7 +276,7 @@ export function NewAdditionSections({compact,reductionOnly=false,inspection,insp
 
   {inspection ? <>
 
-  {compact && <div className="cook-phases" role="group" aria-label="加仓条件" data-settings-image-skip="">
+  {compact && !part && <div className="cook-phases" role="group" aria-label="加仓条件" data-settings-image-skip="">
     <button type="button" aria-pressed={!positionTab} onClick={()=>setPositionTab(false)}>否决</button>
     <button type="button" aria-pressed={positionTab} onClick={()=>setPositionTab(true)}>位置</button>
   </div>}
@@ -314,7 +317,7 @@ export function NewAdditionSections({compact,reductionOnly=false,inspection,insp
    </InfoBlock>
   </div>}>
    <div className="space-y-2 text-[11px]">
-    <div role="group" aria-label="本轮位置策略" className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3" data-testid="addition-position-choices">
+    <div hidden={balance} role="group" aria-label="本轮位置策略" className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3" data-testid="addition-position-choices">
      <label className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1.5 text-muted-foreground has-[:checked]:order-first has-[:checked]:bg-primary/10 has-[:checked]:font-medium has-[:checked]:text-primary">
       <input className="shrink-0" type="checkbox" checked={nativeActive&&combined} disabled={!d.enabled||!!d.impulse||nativeActive&&combined&&!d.impulse1115&&!d.classified?.length}
         onChange={e=>selectNativePosition(true,e.target.checked)}/>
@@ -353,22 +356,22 @@ export function NewAdditionSections({compact,reductionOnly=false,inspection,insp
    <div className="min-w-0 space-y-1 [container-type:inline-size]" data-testid="addition-defense-settings">
    {combined&&<h6 className="font-medium">防守线</h6>}
    <div className={compact?"cook-position-fields":"grid gap-x-3 gap-y-2 [@container(min-width:420px)]:grid-cols-2"}>
-    <PositionSetting label="位置算法">
+    <PositionSetting hidden={balance} label="位置算法">
     <select aria-label="加仓条件来源" disabled={!d.enabled||combined} value={d.source} className={field+' h-7 w-full'} onChange={e=>patch({source:e.target.value as AdditionDraft['source'],choice:d.choice||choices[0]?.key||'',...(e.target.value==='structure'?{structure:defaultStructureAddition(d.structure.algorithm,defs),structureBuffer:'0'}:{entryDistanceAtr:d.entryDistanceAtr||'2',supportOffsetAtr:d.supportOffsetAtr||'1.5'})})}><option value="structure">箱体 · DBL / SBS</option><option value="custom">指标 · S / T / K</option></select>
     </PositionSetting>
     {/* 【用户要求】2026-11-04 恢复「指标＋入场距离（S/T/K）」：指标达标、且 T 高出成本线 S 足够时加仓，K＝T−m×ATR */}
     {nativeActive&&d.source==='custom'&&<>
-    <PositionSetting label="加仓条件" wide>
+    <PositionSetting hidden={balance} label="加仓条件" wide>
      <div data-testid="addition-sttk-trigger">{indicator(d,'加仓条件 {x}',change=>patch(change),!d.enabled,true)}</div>
     </PositionSetting>
-    <PositionSetting label="入场距离">
+    <PositionSetting hidden={balance} label="入场距离">
     <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground" data-testid="addition-entry-distance">T ≥ S ＋<input aria-label="入场距离ATR倍数" type="number" min="0" step="any" placeholder="不限" disabled={!d.enabled} value={d.entryDistanceAtr??''} onChange={e=>patch({entryDistanceAtr:e.target.value})} className={cell+' w-24 max-w-full'}/>ATR<span className="text-[10px] text-muted-foreground/70">T 加仓价 · S 成本线</span></div>
     </PositionSetting>
-    <PositionSetting label="K =">
+    <PositionSetting hidden={trigger} label="K =">
     <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground" data-testid="addition-sttk-k">T −<input aria-label="K回撤ATR倍数" type="number" min="0" step="any" disabled={!d.enabled} value={d.supportOffsetAtr} onChange={e=>patch({supportOffsetAtr:e.target.value})} className={cell+' w-14'}/>× ATR</div>
     </PositionSetting></>}
     {nativeActive&&box&&<>
-    <PositionSetting label={<>箱体算法 <FishQualityInfo label="箱体算法版本说明"><BoxAlgorithmVersionNotes/></FishQualityInfo><span className="font-mono text-[10px] text-primary" data-testid="addition-box-version" title="保存时冻结的版本">{structureVersionLabel(d.structure)}</span></>}>
+    <PositionSetting hidden={balance} label={<>箱体算法 <FishQualityInfo label="箱体算法版本说明"><BoxAlgorithmVersionNotes/></FishQualityInfo><span className="font-mono text-[10px] text-primary" data-testid="addition-box-version" title="保存时冻结的版本">{structureVersionLabel(d.structure)}</span></>}>
     <select aria-label="箱体加仓算法" className={field+' h-7 w-full'} disabled={!d.enabled||combined} value={period==='1h'?'1h':d.structure.algorithm} onChange={e=>{
       const next=e.target.value;
       if(d.structure.algorithm==='dbl5'&&next!=='sbs5m'){
@@ -380,7 +383,7 @@ export function NewAdditionSections({compact,reductionOnly=false,inspection,insp
       patch({structure:next==='1h'?selectStructureTimeframe(structure,'1h',defs):structure});
     }}><option value="dbl5">{DBL5_PROFILES['5m'].label} · 达瓦斯下轨</option><option value="1h">{DBL5_PROFILES['1h'].label} · 达瓦斯下轨</option><option value="sbs5m">{boxAlgorithmVersion(CURRENT_BOX_VERSION.sbs5m)!.label} · 台阶支撑</option></select>
     </PositionSetting>
-    <PositionSetting label="箱体时间">
+    <PositionSetting hidden={balance} label="箱体时间">
     <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
       <span>K 线周期 5m</span>
       {d.structure.algorithm==='dbl5' ? <label>几何窗口 <input aria-label="箱体加仓几何窗口（分钟）" type="number" min={4*profile.minutes} max={2016*profile.minutes} step={profile.minutes}
@@ -391,31 +394,31 @@ export function NewAdditionSections({compact,reductionOnly=false,inspection,insp
           onChange={e=>{const box_formation_bars=e.target.valueAsNumber;patch({structure:{...d.structure,definition:{...d.structure.definition,SBS5M_config:{...d.structure.definition.SBS5M_config,box_formation_bars}}}});}}/> 根</label>}
     </div>
     </PositionSetting>
-    <PositionSetting label="触发事件">
+    <PositionSetting hidden={balance} label="触发事件">
     <select aria-label="箱体加仓时机" className={field+' h-7 w-full'} disabled={!d.enabled} value={d.structure.trigger} onChange={e=>patch({structure:{...d.structure,trigger:e.target.value as StructureAdditionRule['trigger']}})}><option value="raise">支撑抬高确认</option><option value="confirm">新箱体确认（含基准）</option>{d.structure.algorithm==='sbs5m'&&<option value="retest">独立回踩成功</option>}</select>
     </PositionSetting>
-    <PositionSetting label={combined?'防守线 K':'K ='}>
+    <PositionSetting hidden={trigger} label={combined?'防守线 K':'K ='}>
     <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground" data-testid="addition-k-row">
       <select aria-label="K基准箱体" title="旧C：上一箱体的支撑（多留一个箱体作冗余）；新C：本次事件刚产生的箱体支撑；防守线：DBL-5 分上涨 / 震荡留冗余、收盘确认跌破的线" className={field+' h-7 w-32 max-w-full'} disabled={!d.enabled||combined} value={d.structure.kSource??'previous'} onChange={e=>patch({structure:{...d.structure,kSource:e.target.value as NonNullable<StructureAdditionRule['kSource']>}})}><option value="previous">旧C</option><option value="current">新C</option>{d.structure.algorithm==='dbl5'&&<option value="guard">{dbl5GuardVersion(d.structure.definition.DBL5_config)===DBL5_RETEST_GUARD_VERSION?boxAlgorithmVersion(DBL5_RETEST_GUARD_VERSION)!.label:`${boxAlgorithmVersion(CURRENT_GUARD_VERSION)!.label}（更结实）`}</option>}</select>
       <span className="inline-flex items-center gap-1">−<input aria-label="箱体支撑冗余" type="number" min="0" step="any" disabled={!d.enabled} value={d.structureBuffer} onChange={e=>patch({structureBuffer:e.target.value,structure:{...d.structure,bufferUnit:'atr'}})} className={cell+' w-14'}/>{d.structure.bufferUnit==='percent'?'% × C':'× ATR'}</span>
     </div>
     </PositionSetting>
     {d.structure.kSource==='guard'&&<>
-    <PositionSetting label="版本">
+    <PositionSetting hidden={trigger} label="版本">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <Dbl5GuardVersionSelect value={dbl5GuardVersion(d.structure.definition.DBL5_config)} disabled={!d.enabled||combined}
           onChange={version=>patch({structure:selectStructureGuardVersion(d.structure,version)})}/>
         {dbl5GuardVersion(d.structure.definition.DBL5_config)===DBL5_RETEST_GUARD_VERSION&&<span className="text-[10px] text-muted-foreground">首根低点等独立回踩确认后再判断加仓</span>}
       </div>
     </PositionSetting>
-    <PositionSetting label={<>防守线 <FishQualityInfo label="防守线说明"><GuardLineNotes/></FishQualityInfo></>} wide>
+    <PositionSetting hidden={trigger} label={<>防守线 <FishQualityInfo label="防守线说明"><GuardLineNotes/></FishQualityInfo></>} wide>
      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-muted-foreground" data-testid="addition-guard-row">
       <select aria-label="防守线类型" className={field+' h-7 w-28 max-w-full'} disabled={!d.enabled} value={d.structure.guardTrendOnly?'trend':'both'} onChange={e=>patch({structure:{...d.structure,guardTrendOnly:e.target.value==='trend'?true:undefined}})}><option value="both">实线和虚线</option><option value="trend">只用实线</option></select>
       <label className="inline-flex max-w-full flex-wrap items-center gap-1">上涨期 箱底 −<span className="inline-flex items-center gap-1"><input aria-label="上涨期防守冗余" type="number" min="0" step="0.1" disabled={!d.enabled} value={d.structure.definition.DBL5_config?.guard_trend_atr??DBL5_GUARD_DEFAULTS.guard_trend_atr} onChange={e=>{const v=Number(e.target.value);if(e.target.value!==''&&Number.isFinite(v)&&v>=0)patch({structure:{...d.structure,definition:{...d.structure.definition,DBL5_config:{...d.structure.definition.DBL5_config,guard_trend_atr:v}}}});}} className={cell+' w-14'}/>ATR</span></label>
       <label className="inline-flex max-w-full flex-wrap items-center gap-1">震荡期 区间底 −<span className="inline-flex items-center gap-1"><input aria-label="震荡期防守冗余" type="number" min="0" step="0.1" disabled={!d.enabled} value={d.structure.definition.DBL5_config?.guard_range_atr??DBL5_GUARD_DEFAULTS.guard_range_atr} onChange={e=>{const v=Number(e.target.value);if(e.target.value!==''&&Number.isFinite(v)&&v>=0)patch({structure:{...d.structure,definition:{...d.structure.definition,DBL5_config:{...d.structure.definition.DBL5_config,guard_range_atr:v}}}});}} className={cell+' w-14'}/>ATR</span></label>
      </div>
     </PositionSetting></>}
-    <PositionSetting label={combined?'两线共用 K 最小距离':'最小距离'}>
+    <PositionSetting hidden={trigger} label={combined?'两线共用 K 最小距离':'最小距离'}>
     <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground" data-testid="addition-k-min-distance">K 离加仓价 ≥<span className="inline-flex items-center gap-1"><input aria-label="K最小距离" type="number" min="0" step="0.1" placeholder="不限" disabled={!d.enabled} value={d.structure.minDistancePct??''} onChange={e=>{const v=e.target.value.trim();patch({structure:{...d.structure,minDistancePct:v===''?undefined:Number(v)}});}} className={cell+' w-14'}/>%</span><span className="text-[10px] text-muted-foreground/70">不足按此算加仓量与止损</span></div>
     </PositionSetting></>}
    </div>
@@ -452,7 +455,7 @@ export function NewAdditionSections({compact,reductionOnly=false,inspection,insp
    {positionExtra&&<details className="text-[11px]"><summary className="cursor-pointer text-muted-foreground">分类结果显示设置（本方案）</summary>{positionExtra}</details>}
 
    </div>
-   <details className="space-y-2 border-t border-border/60 pt-2 text-[11px]" data-testid="addition-prerequisites">
+   <details hidden={balance} className="space-y-2 border-t border-border/60 pt-2 text-[11px]" data-testid="addition-prerequisites">
     <summary className="cursor-pointer font-medium">方向条件 · 第 {index+1} 次加仓</summary>
     <div className="text-muted-foreground"><p>方向条件本身不会触发加仓。只有在「位置」达到的那一刻，下列指标和涨幅门槛全部满足，这次加仓才成立；不满足就等下一个位置。指标只读当时最后一根已收盘 K 线。涨幅门槛＝那一刻收盘价相对最新成本线 S 的涨幅（首轮 S 为首次买入价，之后为上一次实际加仓的定量线）。探测算法：这条信号的原探测算法（或只选其中一个）在那一刻的读数，须沿原探测方向达到原门槛再提高 x%（调整量＝原门槛绝对值 × x%，原门槛为 0 时按 1 个单位）；信号没有所选的探测算法就不加仓。</p></div>
    <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-[11px]">

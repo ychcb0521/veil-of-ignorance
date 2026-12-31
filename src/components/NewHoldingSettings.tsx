@@ -1,3 +1,6 @@
+import {MirrorEventEditor} from './MirrorEventEditor';
+import {EVENT_MIRROR_MODE} from '@/lib/fish/qualityMirror';
+import {GapRules} from './PaperGapEditor';
 import { FishFlowExitEditor } from './FishFlowExitEditor';
 import { useQualityTemplateNames } from '@/contexts/QualityTemplateNamesContext';
 import { beijingTemplateDay, nextQualityPlanName } from '@/lib/fish/qualityTemplateNames';
@@ -35,6 +38,9 @@ import { EditableQualityRouter, useMonitorDrafts, monitorBaseKey, type MonitorDr
 
 const field = 'h-7 min-w-0 rounded-md border border-transparent bg-muted/50 px-2 text-[11px] outline-none hover:bg-muted focus-visible:border-ring/60';
 const Inspection = createContext(false);
+const actions=['亏损全平','减仓','加仓','盈利全平'] as const;
+const parts=['加仓触发','安检通道','平衡线位置及冗余'] as const;
+const CookingView=createContext<{action:typeof actions[number];setAction:(v:typeof actions[number])=>void;part:typeof parts[number];profitCut:boolean}>({action:'亏损全平',setAction:()=>{},part:'加仓触发',profitCut:true});
 const Cooking = createContext(false);
 
 function Heading({title,index}:{title:string;index:string}) {
@@ -49,8 +55,10 @@ function PlanFields({renderHolding,...props}:ComponentProps<typeof FishQualitySe
   const inspection=useContext(Inspection);
   const cooking=useContext(Cooking);
   const [slot,setSlot]=useState<HTMLDivElement|null>(null);
+  const {action}=useContext(CookingView);
+  const capture=useSettingsImageCapture();
   if(cooking && !props.embedded)
-    return <FishQualitySellPlansEditor {...props} cookingChannel={inspection ? 'inspection' : 'fire'} renderHolding={renderHolding}/>;
+    return <FishQualitySellPlansEditor {...props} cookingChannel={!capture && (inspection||action==='加仓'||action==='减仓') ? 'inspection' : 'fire'} renderHolding={renderHolding}/>;
   return <>
     <div hidden={inspection}>
       <details open={!props.plans.length} className="mb-2 text-xs">
@@ -67,7 +75,7 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
 }) {
   const inspection=useContext(Inspection);
   const cooking=useContext(Cooking);
-  const [action,setAction]=useState<'亏损全平'|'减仓'|'加仓'|'盈利全平'>('亏损全平');
+  const {action,setAction,part,profitCut}=useContext(CookingView);
   const [picked,setPhase]=useState(0);
   const [visited,setVisited]=useState({before:false,after:false});
   const [conversionError,setConversionError]=useState('');
@@ -79,7 +87,8 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
       setConversionError('');
     } catch(error){setConversionError((error as Error).message);}
   };
-  const inspectionRound=useState(0);
+  const dedicated=!!useContext(GapRules).trigger;
+  const standaloneRound=useState(0);
   const update=(vetoes:MonitorDraft['vetoes'])=>setDraft({...draft,vetoes});
   const updateStages=(vetoStages:VetoStagesDraft)=>setDraft({...draft,vetoStages});
   const imageCapture=useSettingsImageCapture();
@@ -94,18 +103,19 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
   const line='flex min-h-9 items-center gap-1.5 border-t border-border/50 py-1';
   const setting='grid min-w-0 flex-1 grid-cols-[7rem_minmax(0,1fr)] items-center gap-2 text-xs font-medium';
   const flow=<FishFlowExitEditor compact={focused} value={draft.flowExit} onChange={flowExit=>setDraft({...draft,flowExit})}/>;
+  const additionEditor=<InvestigationEnabled.Provider value={true}>
+    <NewAdditionSections compact={focused} inspection part={focused?part:undefined} inspectionRound={focused?[Math.max(0,round-1),i=>setSelected(i+1)]:standaloneRound} positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>
+  </InvestigationEnabled.Provider>;
   return <div className="space-y-3" data-testid="quality-monitor-editor" data-plan-id={plan.id}>
     {displayName && <p className="text-xs font-medium">当前方案 · {displayName}</p>}
-    {inspection ? (
-    <NewAdditionSections compact={focused} inspection inspectionRound={inspectionRound} positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>
-    ) : <>
+    {(inspection || (cooking && (action==='加仓'||imageCapture))) && <>
+    {focused&&dedicated&&!limit&&<details className="text-xs"><summary className="cursor-pointer text-muted-foreground">其他设置 · 通用条件加仓（未启用）</summary>{additionEditor}</details>}
+    {(!focused||!dedicated||!!limit)&&additionEditor}
+    </>}
+    {!inspection && <>
     {focused && <>
-      <div role="group" aria-label="消防操作" className="cook-rounds cook-withdrawal" data-settings-image-skip="">
-        {(['亏损全平','减仓','加仓','盈利全平'] as const).map(item=>
-          <button type="button" key={item} onClick={()=>setAction(item)} aria-pressed={action===item}>{item}</button>)}
-      </div>
-      <div hidden={action!=='减仓'} className={panel}>
-        <div className="min-w-0 flex-1 basis-96"><NewMirrorTrigger draft={draft.mirror} setDraft={mirror=>setDraft({...draft,mirror})}
+      <div hidden={action!=='减仓'||!profitCut} className={panel}>
+        <div className="min-w-0 flex-1 basis-96"><NewMirrorTrigger profitOnly draft={draft.mirror} setDraft={mirror=>setDraft({...draft,mirror})}
           additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/></div>
       </div>
       {closing && <div className="flex flex-wrap items-center justify-between gap-2" data-settings-image-skip="">
@@ -125,17 +135,20 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
           </FishSettingsHelp>
         </div>
       </div>}
+      {action==='亏损全平'&&phase===1&&draft.mirror.enabled&&draft.mirror.mode===EVENT_MIRROR_MODE&&draft.mirror.event?.schemeI&&
+        <MirrorEventEditor view="loss" draft={draft.mirror.event} update={event=>setDraft({...draft,mirror:{...draft.mirror,event}})}/>}
       {closing && <p data-settings-image-skip="" className="text-muted-foreground">按用途分组，指标条件两页共用。触发仍按原规则，不额外判断盈亏。</p>}
       {!priority && conversionError && <p role="alert" className="text-xs text-destructive">{conversionError}</p>}
-      {!closing && (limit>0 ?
-        <div role="group" aria-label={action==='减仓'?'减仓轮次':'加仓后轮次'} className="cook-rounds gap-y-1" data-settings-image-skip="">
+      {action==='减仓'&&!profitCut&&<p className="text-muted-foreground">支撑下移减仓按原条件执行，不额外判断盈亏。{!limit&&'当前未启用按轮减仓。'}</p>}
+      {action==='加仓'&&!limit&&!dedicated&&<p className="py-2 text-muted-foreground">暂无加仓轮次，可在加仓触发中启用条件加仓。</p>}
+      {action==='减仓'&&!profitCut&&limit>0 &&
+        <div role="group" aria-label="减仓轮次" className="cook-rounds gap-y-1" data-settings-image-skip="">
           {Array.from({length:limit},(_,i)=>
             <button type="button" key={i} aria-pressed={round===i+1} onClick={()=>setSelected(i+1)}>第 {i+1} 次加仓后</button>)}
-        </div> :
-        action==='加仓' && <p className="py-3 text-xs text-muted-foreground">暂无加仓轮次，请先在安检通道启用条件加仓并设置次数。</p>)}
+        </div>}
     </>}
     {imageCapture && priority && <p className="text-xs">加仓优先 · 仅未加仓时区分镜像前后，首次加仓成交后按累计次数切换。</p>}
-    <section hidden={focused && ((phase!==0 && phase!==3) || (action==='减仓' && !limit))} className={panel} aria-label="通用撤出预案">
+    <section hidden={focused && ((phase!==0 && phase!==3) || (action==='减仓' && (!limit||profitCut)) || (action==='加仓' && part!=='加仓触发'))} className={panel} aria-label="通用撤出预案">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {!focused && <Heading index="01" title="通用撤出预案"/>}
         {!focused && limit>0 && <RoundPicker compact={focused} label="通用预案轮次" limit={limit} value={round} onChange={setSelected}/>}
@@ -219,7 +232,7 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
               : '沿用原口径：信号后 120 秒内未送达、执行端未见镜像实际成交、或实盘风险预算小于方案金额，本轮加仓跳过。'}</p></FishSettingsHelp>
           </div>
       </div>}
-      {(round>0 || (imageCapture && limit>0)) && <NewAdditionSections compact={focused} inspection={false}
+      {((round>0 && (action!=='减仓'||!profitCut)) || (imageCapture && limit>0)) && <NewAdditionSections compact={focused} inspection={false}
         reductionOnly={focused && action==='减仓'} inspectionRound={[Math.max(0,round-1),i=>setSelected(i+1)]}
         draft={draft.addition} setDraft={addition=>setDraft({...draft,addition})}
         vetoStages={draft.vetoStages} setVetoStages={updateStages}/>}
@@ -360,13 +373,34 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
   };
   const { positions, setPositions, setDrafts, forPlan, changed, controllers, setRouterDirtyFlag,
     extraDirty, merge, copyDrafts } = useMonitorDrafts(plans, definitions, undefined, !!instant, instant?.restored?.monitor);
-  const [inspection,setInspection]=useState(false);
-  return <Cooking.Provider value={!!instant}><InvestigationEnabled.Provider value={inspection}><Inspection.Provider value={inspection}>
-    <div role="group" aria-label="新版持仓监测通道" className="fish-channel-tabs mb-2 flex border-b border-border">
+  const [standalone,setInspection]=useState(false);
+  const [action,setAction]=useState<typeof actions[number]>('亏损全平');
+  const [part,setPart]=useState<typeof parts[number]>('加仓触发');
+  const [profitCut,setProfitCut]=useState(true);
+  const rules=useContext(GapRules);
+  const inspection=instant ? !imageCapture && action==='加仓' && part==='安检通道' : standalone;
+  return <CookingView.Provider value={{action,setAction,part,profitCut}}><Cooking.Provider value={!!instant}><InvestigationEnabled.Provider value={inspection}><Inspection.Provider value={inspection}>
+    {instant ? <>
+      <h3 className="cook-title">消防通道</h3>
+      <div role="group" aria-label="消防操作" className="cook-rounds cook-withdrawal" data-settings-image-skip="">
+        {actions.map(item=><button type="button" key={item} onClick={()=>{setAction(item);setPart('加仓触发')}} aria-pressed={action===item}>{item}</button>)}
+      </div>
+      {action==='加仓'&&<div className="cook-phases" role="group" aria-label="加仓条件" data-settings-image-skip="">
+        {parts.map(item=><button key={item} type="button" aria-pressed={part===item} onClick={()=>setPart(item)}>{item}</button>)}
+      </div>}
+      {action==='减仓'&&<div className="cook-phases" role="group" aria-label="减仓分类" data-settings-image-skip="">
+        {['亏损时减仓','盈利时减仓'].map((item,i)=><button key={item} type="button" aria-pressed={profitCut===!!i} onClick={()=>setProfitCut(!!i)}>{item}</button>)}
+      </div>}
+      {(imageCapture||action==='亏损全平')&&rules.loss}
+      {(imageCapture||action==='盈利全平')&&rules.profit}
+      {(imageCapture||(action==='加仓'&&part==='平衡线位置及冗余'))&&rules.balance}
+      {(imageCapture||inspection)&&rules.inspection}
+      {(imageCapture||(action==='加仓'&&part==='加仓触发'))&&rules.trigger}
+    </> : <div role="group" aria-label="新版持仓监测通道"  className="fish-channel-tabs mb-2 flex border-b border-border">
       {['消防通道','安检通道'].map((name,i)=><button type="button" key={name} aria-pressed={inspection===(i===1)}
         onClick={()=>setInspection(i===1)}
         className="border-b-2 border-transparent px-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary">{name}</button>)}
-    </div>
+    </div>}
   <div className="contents" onChangeCapture={() => setReceipt(undefined)}>
   <PlanFields localSellFields={instant?.restored?.sell} onDirtyChange={instant?.onDirtyChange} plans={plans} ready singlePlan={!!instant} templateName={instant?.templateName} onSave={next=>{
     setReceipt(undefined);
@@ -426,5 +460,5 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
   }}/>
   </div>
     {inspection && !instant && <BackgroundInvestigation/>}
-  </Inspection.Provider></InvestigationEnabled.Provider></Cooking.Provider>;
+  </Inspection.Provider></InvestigationEnabled.Provider></Cooking.Provider></CookingView.Provider>;
 }

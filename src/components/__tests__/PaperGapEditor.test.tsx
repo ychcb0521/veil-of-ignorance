@@ -4,10 +4,10 @@ import {fireEvent,render,screen} from '@testing-library/react';
 import {PaperGapEditor} from '../PaperGapEditor';
 import {a5Gap} from '@/lib/fish/paperGap';
 import type {PaperGap} from '@/lib/fish/paperGap';
-it('enables A5, changes a bound and toggles timers independently',()=>{
+it('enables A5, changes a bound and preserves hidden timers',()=>{
  function Form(){
   const [v,set]=useState<PaperGap>();
-  return <PaperGapEditor value={v} set={set}/>;
+  return <><PaperGapEditor value={v} set={set}/><output>{JSON.stringify(v?.windows[1])}</output></>;
  }
  render(<Form/>);
  fireEvent.click(screen.getByLabelText(/启用模拟首仓规则/));
@@ -17,12 +17,12 @@ it('enables A5, changes a bound and toggles timers independently',()=>{
  expect(size).toHaveValue('default');
  expect(screen.getByLabelText('区间1起点')).toHaveValue(48);
  expect(screen.getByLabelText('区间1终点')).toHaveValue(72);
- expect(screen.getByLabelText('区间2起点')).toHaveValue(240);
+ expect(screen.queryByLabelText('区间2起点')).toBeNull();
  fireEvent.change(screen.getByLabelText('区间1起点'),{target:{value:'24'}});
- fireEvent.click(screen.getByLabelText('跳过区间 2'));
+ expect(screen.queryByText('跳过后重新计时')).toBeNull();
  expect(screen.getByLabelText('区间1起点')).toHaveValue(24);
  expect(screen.getByLabelText('跳过区间 1')).toBeChecked();
- expect(screen.getByLabelText('跳过区间 2')).not.toBeChecked();
+ expect(screen.getByRole('status').textContent).toBe(JSON.stringify(a5Gap().windows[1]));
 });
 
 it('首仓摘要跟随编辑更新，折叠保留区间和规则说明',()=>{
