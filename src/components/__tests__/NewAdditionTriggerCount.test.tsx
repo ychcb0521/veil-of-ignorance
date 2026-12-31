@@ -7,7 +7,32 @@ import {makeQualitySellPlan} from '@/lib/fish/qualitySellPlans';
 import {STATIC_DRAWDOWN_SELL_CHOICE} from '@/lib/fish/qualityStaticDrawdownSell';
 import NewHoldingSettings from '../NewHoldingSettings';
 
+import { L0_DBL5, L0_DRAWDOWN } from '@/lib/fish/qualityVeto';
+import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
+import { LIVE_ENTRY_V2, LIVE_ENTRY_V5 } from '@/lib/fish/usdtLiveEntryV2';
+
 afterEach(cleanup);
+
+it.each([
+  [L0_DRAWDOWN,NATIVE_STOP_TEMPLATE_LINES_VERSION,LIVE_ENTRY_V5,'首仓名义金额','保本线只用于','+2.5%'],
+  [L0_DBL5,NATIVE_STOP_TIGHTEST_VERSION,LIVE_ENTRY_V2,'首仓数量','加仓保底价','120 秒'],
+] as const)('keeps cooking rules read-only and preserves %s on save',(payoffRiskVersion,nativeStopVersion,liveEntryVersion,...terms)=>{
+  const rules={payoffRiskVersion,nativeStopVersion,liveEntryVersion};
+  const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'fire'),...rules});
+  const save=vi.fn();
+  render(<NewHoldingSettings plans={[plan]} saveDraft={save}
+    instant={{renderActions:editor=><button onClick={()=>save(editor.build(undefined,plan.id))}>保存设置</button>}}/>);
+  fireEvent.click(screen.getByText('亏损全平',{selector:'button'}));
+  for(const label of ['L0 选择','币安实盘止损口径','币安实盘首仓有效期']) expect(screen.queryByLabelText(label)).toBeNull();
+  const summary=screen.getByText('内置规则说明');
+  const details=summary.closest('details')!;
+  expect(details.open).toBe(false);
+  fireEvent.click(summary);
+  expect(details.open).toBe(true);
+  for(const term of terms) expect(details).toHaveTextContent(term);
+  fireEvent.click(screen.getByText('保存设置'));
+  expect(save.mock.calls[0][0][0]).toMatchObject(rules);
+});
 
 it('copies the cooking position trigger count into new rounds and restores separate edits',()=>{
   const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'fire'),
@@ -57,7 +82,7 @@ it('copies the cooking position trigger count into new rounds and restores separ
   expect(screen.getByLabelText('支撑线下移时减仓')).toBeVisible();
   expect(screen.queryByTestId('addition-sell')).toBeNull();
   button('盈利全平');
-  expect(screen.getByLabelText('币安实盘止损口径')).not.toBeVisible();
+  expect(screen.queryByLabelText('币安实盘止损口径')).toBeNull();
   expect(screen.getByLabelText('启用镜像平衡减仓策略')).not.toBeVisible();
   button('加仓');
   expect(screen.queryByLabelText('支撑线下移时减仓')).toBeNull();

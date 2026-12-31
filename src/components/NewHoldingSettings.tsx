@@ -99,6 +99,25 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
   const panel='fish-exit-panel space-y-2 rounded-lg border border-border px-3 py-2.5 text-xs';
   const line='flex min-h-9 items-center gap-1.5 border-t border-border/50 py-1';
   const setting='grid min-w-0 flex-1 grid-cols-[7rem_minmax(0,1fr)] items-center gap-2 text-xs font-medium';
+  const riskHelp=<p>{draft.payoffRiskVersion===L0_DRAWDOWN
+    ? 'L0 = 首仓名义金额 × 首仓限制静态最大回撤比例。'
+    : draft.payoffRiskVersion===L0_DBL5
+    ? 'L0 = 首仓数量 ×（买入价 − 首仓 DBL-5 执行线）。多条有效线取买入价下方最近的一条。'
+    : '沿用此方案已有的盈亏比计算规则。'}{isSelectedL0(draft.payoffRiskVersion) && ' 盈亏比和盈亏比止盈共用开仓时确定的 L0。'}</p>;
+  const stopHelp=<p>{draft.nativeStopVersion===NATIVE_STOP_TEMPLATE_LINES_VERSION
+    ? '保本线只用于加仓定量，不作为止损依据；保本线＋冗余才组成止损线。交易所止损单每次核对时，只在模板卖出线里取最高一条：当下阶段生效的触碰型箱体卖出线（含 DBL-5，已扣各自设定的冗余；标「镜像前」的只在镜像前、「镜像后」与镜像后保护只在镜像后）、静态回撤线、镜像后自由静态最大回撤线。加仓保本底线不挂交易所。同一阶段内只上移；镜像成交或加仓换阶段时按新阶段的模板线重新取。需要收盘确认的线不挂交易所，仍由网页端收盘后触发。需要本机执行端更新到支持此项的版本。'
+    : draft.nativeStopVersion===NATIVE_STOP_TIGHTEST_VERSION
+    ? '交易所止损单每次核对时，在最新已确认的触碰型箱体线（含 DBL-5）、静态回撤线、镜像后自由静态最大回撤线、加仓保底价中取最高一条，只上移、不下调。需要收盘确认的线不挂交易所，仍由网页端收盘后触发。需要本机执行端更新到支持此项的版本。'
+    : '沿用原口径：首仓按开仓时冻结的止损线，镜像成交后改用自由静态最大回撤线，加仓后改用加仓保底价。'}</p>;
+  const entryHelp=<p>{draft.liveEntryVersion===LIVE_ENTRY_V2
+    ? '首仓有效期从入选确认起算 120 秒：捕捞整轮扫描、逐条直接入选或筛选排队造成的延迟不再让实盘错过。首次捕到后超过 120 秒才下单时，卖一价须不高于模拟盘入场价 1%，否则在有效期内继续等待；首次捕到至入选确认超过 30 分钟的信号仍只进模拟盘。需要本机执行端更新到支持此项的版本。'
+    : draft.liveEntryVersion===LIVE_ENTRY_V5
+    ? '首仓有效期从首次捕到起算 300 秒，且全程卖一价须不高于模拟盘入场价 +2.5%（更便宜照买），超过 +2.5% 不追高、在有效期内继续等待；首次捕到至入选确认超过 300 秒的信号只进模拟盘。旧执行端仍按 120 秒处理。'
+    : draft.liveEntryVersion===LIVE_ENTRY_V3
+    ? '首仓有效期从首次捕到起算 300 秒；首次捕到至入选确认超过 300 秒的信号只进模拟盘。需要本机执行端 1049 及以后；旧执行端仍按 120 秒处理。'
+    : draft.liveEntryVersion===LIVE_ENTRY_V4
+    ? '首仓有效期从入选确认起算 300 秒。首次捕到满 300 秒后，卖一价须不高于模拟盘入场价 3%（更便宜照买），否则在有效期内继续等待；从首次捕到起最多等 30 分钟，首次捕到至入选确认超过 30 分钟的信号只进模拟盘。需要本机执行端 1049 及以后；旧执行端仍按 v2 的 120 秒、1% 处理。'
+    : '沿用原口径：首次捕到至入选确认须在 120 秒内，否则只进模拟盘，实盘不开首仓。'}</p>;
   const flow=<FishFlowExitEditor compact={focused} value={draft.flowExit} onChange={flowExit=>setDraft({...draft,flowExit})}/>;
   const additionEditor=<InvestigationEnabled.Provider value={true}>
     <NewAdditionSections compact={focused} inspection part={focused?part:undefined} inspectionRound={focused?[Math.max(0,round-1),i=>setSelected(i+1)]:standaloneRound} positionExtra={<FishHoldingImpulse1115Settings compact value={draft.impulse1115Classification} onChange={value=>setDraft({...draft,impulse1115Classification:value})}/>} stickyRounds onRemoveRound={(addition,vetoStages)=>setDraft({...draft,addition,vetoStages:vetoStages??draft.vetoStages})} draft={draft.addition} setDraft={addition => setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={vetoStages=>setDraft({...draft,vetoStages})}/>
@@ -149,61 +168,56 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
           : flow}
         <PeriodRules exitView={exitView} onViewChange={setAction} compact={focused} scope={focused?"all":"general"} label="通用 " rows={draft.vetoes} update={update}/>
         <div style={focused && action!=='亏损全平'?{display:'none'}:undefined}>
-          <div className={line}>
-            <label className={setting}>
-              <span>L0 选择</span>
-              <select className={field} value={isSelectedL0(draft.payoffRiskVersion) ? draft.payoffRiskVersion : ''}
-                onChange={event => setDraft({...draft, payoffRiskVersion: isSelectedL0(event.target.value) ? event.target.value : isSelectedL0(plan.payoffRiskVersion) ? undefined : plan.payoffRiskVersion})}>
-                <option value="">沿用原方案</option>
-                <option value={L0_DRAWDOWN}>限制静态最大回撤</option>
-                <option value={L0_DBL5}>DBL-5 线</option>
-              </select>
-            </label>
-            <FishSettingsHelp label="L0 计算说明"><p>{draft.payoffRiskVersion===L0_DRAWDOWN
-              ? 'L0 = 首仓名义金额 × 首仓限制静态最大回撤比例。'
-              : draft.payoffRiskVersion===L0_DBL5
-              ? 'L0 = 首仓数量 ×（买入价 − 首仓 DBL-5 执行线）。多条有效线取买入价下方最近的一条。'
-              : '沿用此方案已有的盈亏比计算规则。'}{isSelectedL0(draft.payoffRiskVersion) && ' 盈亏比和盈亏比止盈共用开仓时确定的 L0。'}</p></FishSettingsHelp>
-          </div>
-          <div className={line} data-testid="quality-native-stop">
-            <label className={setting}>
-              <span>币安实盘止损</span>
-              <select aria-label="币安实盘止损口径" className={field}
-                value={draft.nativeStopVersion ?? ''}
-                onChange={event => setDraft({...draft, nativeStopVersion: (event.target.value || undefined) as MonitorDraft['nativeStopVersion']})}>
-                {!draft.nativeStopVersion && <option value="" disabled>原口径（按阶段单一参照 · 已保存旧配置）</option>}
-                {draft.nativeStopVersion===NATIVE_STOP_TIGHTEST_VERSION && <option value={NATIVE_STOP_TIGHTEST_VERSION} disabled>取最小损失参照（v2，含加仓保本底线 · 已保存旧配置）</option>}
-                <option value={NATIVE_STOP_TEMPLATE_LINES_VERSION}>取模板卖出线（v3，保本线不作止损）</option>
-              </select>
-            </label>
-            <FishSettingsHelp label="交易所止损说明"><p>{draft.nativeStopVersion===NATIVE_STOP_TEMPLATE_LINES_VERSION
-              ? '保本线只用于加仓定量，不作为止损依据；保本线＋冗余才组成止损线。交易所止损单每次核对时，只在模板卖出线里取最高一条：当下阶段生效的触碰型箱体卖出线（含 DBL-5，已扣各自设定的冗余；标「镜像前」的只在镜像前、「镜像后」与镜像后保护只在镜像后）、静态回撤线、镜像后自由静态最大回撤线。加仓保本底线不挂交易所。同一阶段内只上移；镜像成交或加仓换阶段时按新阶段的模板线重新取。需要收盘确认的线不挂交易所，仍由网页端收盘后触发。需要本机执行端更新到支持此项的版本。'
-              : draft.nativeStopVersion===NATIVE_STOP_TIGHTEST_VERSION
-              ? '交易所止损单每次核对时，在最新已确认的触碰型箱体线（含 DBL-5）、静态回撤线、镜像后自由静态最大回撤线、加仓保底价中取最高一条，只上移、不下调。需要收盘确认的线不挂交易所，仍由网页端收盘后触发。需要本机执行端更新到支持此项的版本。'
-              : '沿用原口径：首仓按开仓时冻结的止损线，镜像成交后改用自由静态最大回撤线，加仓后改用加仓保底价。'}</p></FishSettingsHelp>
-          </div>
-          <div className={line}>
-            <label className={setting}>
-              <span>币安实盘首仓有效期</span>
-              <select className={field} aria-label="币安实盘首仓有效期" value={draft.liveEntryVersion ?? ''}
-                onChange={event => setDraft({...draft, liveEntryVersion: isLiveEntryVersion(event.target.value) ? event.target.value : undefined})}>
-                {!draft.liveEntryVersion && <option value="" disabled>捕到起 120 秒（原口径 · 已保存旧配置）</option>}
-                <option value={LIVE_ENTRY_V2}>入选起 120 秒（v2，超时限价 +1%）</option>
-                {draft.liveEntryVersion===LIVE_ENTRY_V3 && <option value={LIVE_ENTRY_V3} disabled>捕到起 300 秒（v3 · 已保存旧配置）</option>}
-                {draft.liveEntryVersion===LIVE_ENTRY_V4 && <option value={LIVE_ENTRY_V4} disabled>入选起 300 秒（v4，满 300s 限价 +3% · 已保存旧配置）</option>}
-                <option value={LIVE_ENTRY_V5}>捕到起 300 秒（v5，限价上限 +2.5%）</option>
-              </select>
-            </label>
-            <FishSettingsHelp label="实盘首仓说明"><p>{draft.liveEntryVersion===LIVE_ENTRY_V2
-              ? '首仓有效期从入选确认起算 120 秒：捕捞整轮扫描、逐条直接入选或筛选排队造成的延迟不再让实盘错过。首次捕到后超过 120 秒才下单时，卖一价须不高于模拟盘入场价 1%，否则在有效期内继续等待；首次捕到至入选确认超过 30 分钟的信号仍只进模拟盘。需要本机执行端更新到支持此项的版本。'
-              : draft.liveEntryVersion===LIVE_ENTRY_V5
-              ? '首仓有效期从首次捕到起算 300 秒，且全程卖一价须不高于模拟盘入场价 +2.5%（更便宜照买），超过 +2.5% 不追高、在有效期内继续等待；首次捕到至入选确认超过 300 秒的信号只进模拟盘。旧执行端仍按 120 秒处理。'
-              : draft.liveEntryVersion===LIVE_ENTRY_V3
-              ? '首仓有效期从首次捕到起算 300 秒；首次捕到至入选确认超过 300 秒的信号只进模拟盘。需要本机执行端 1049 及以后；旧执行端仍按 120 秒处理。'
-              : draft.liveEntryVersion===LIVE_ENTRY_V4
-              ? '首仓有效期从入选确认起算 300 秒。首次捕到满 300 秒后，卖一价须不高于模拟盘入场价 3%（更便宜照买），否则在有效期内继续等待；从首次捕到起最多等 30 分钟，首次捕到至入选确认超过 30 分钟的信号只进模拟盘。需要本机执行端 1049 及以后；旧执行端仍按 v2 的 120 秒、1% 处理。'
-              : '沿用原口径：首次捕到至入选确认须在 120 秒内，否则只进模拟盘，实盘不开首仓。'}</p></FishSettingsHelp>
-          </div>
+          {cooking ? (
+            <details className="border-t border-border/50 text-xs" open={imageCapture || undefined}>
+              <summary className="cursor-pointer py-2 text-muted-foreground hover:text-foreground">内置规则说明</summary>
+              <div className="space-y-3 pb-2 leading-relaxed text-muted-foreground">
+                <div><strong className="font-medium text-foreground">L0 计算</strong>{riskHelp}</div>
+                <div><strong className="font-medium text-foreground">币安实盘止损</strong>{stopHelp}</div>
+                <div><strong className="font-medium text-foreground">币安实盘首仓有效期</strong>{entryHelp}</div>
+              </div>
+            </details>
+          ) : <>
+            <div className={line}>
+              <label className={setting}>
+                <span>L0 选择</span>
+                <select className={field} value={isSelectedL0(draft.payoffRiskVersion) ? draft.payoffRiskVersion : ''}
+                  onChange={event => setDraft({...draft, payoffRiskVersion: isSelectedL0(event.target.value) ? event.target.value : isSelectedL0(plan.payoffRiskVersion) ? undefined : plan.payoffRiskVersion})}>
+                  <option value="">沿用原方案</option>
+                  <option value={L0_DRAWDOWN}>限制静态最大回撤</option>
+                  <option value={L0_DBL5}>DBL-5 线</option>
+                </select>
+              </label>
+              <FishSettingsHelp label="L0 计算说明">{riskHelp}</FishSettingsHelp>
+            </div>
+            <div className={line} data-testid="quality-native-stop">
+              <label className={setting}>
+                <span>币安实盘止损</span>
+                <select aria-label="币安实盘止损口径" className={field}
+                  value={draft.nativeStopVersion ?? ''}
+                  onChange={event => setDraft({...draft, nativeStopVersion: (event.target.value || undefined) as MonitorDraft['nativeStopVersion']})}>
+                  {!draft.nativeStopVersion && <option value="" disabled>原口径（按阶段单一参照 · 已保存旧配置）</option>}
+                  {draft.nativeStopVersion===NATIVE_STOP_TIGHTEST_VERSION && <option value={NATIVE_STOP_TIGHTEST_VERSION} disabled>取最小损失参照（v2，含加仓保本底线 · 已保存旧配置）</option>}
+                  <option value={NATIVE_STOP_TEMPLATE_LINES_VERSION}>取模板卖出线（v3，保本线不作止损）</option>
+                </select>
+              </label>
+              <FishSettingsHelp label="交易所止损说明">{stopHelp}</FishSettingsHelp>
+            </div>
+            <div className={line}>
+              <label className={setting}>
+                <span>币安实盘首仓有效期</span>
+                <select className={field} aria-label="币安实盘首仓有效期" value={draft.liveEntryVersion ?? ''}
+                  onChange={event => setDraft({...draft, liveEntryVersion: isLiveEntryVersion(event.target.value) ? event.target.value : undefined})}>
+                  {!draft.liveEntryVersion && <option value="" disabled>捕到起 120 秒（原口径 · 已保存旧配置）</option>}
+                  <option value={LIVE_ENTRY_V2}>入选起 120 秒（v2，超时限价 +1%）</option>
+                  {draft.liveEntryVersion===LIVE_ENTRY_V3 && <option value={LIVE_ENTRY_V3} disabled>捕到起 300 秒（v3 · 已保存旧配置）</option>}
+                  {draft.liveEntryVersion===LIVE_ENTRY_V4 && <option value={LIVE_ENTRY_V4} disabled>入选起 300 秒（v4，满 300s 限价 +3% · 已保存旧配置）</option>}
+                  <option value={LIVE_ENTRY_V5}>捕到起 300 秒（v5，限价上限 +2.5%）</option>
+                </select>
+              </label>
+              <FishSettingsHelp label="实盘首仓说明">{entryHelp}</FishSettingsHelp>
+            </div>
+          </>}
         </div>
       </>}
       {focused && action==='亏损全平' && limit>0 && <SharedAdditionExits all={draft.addition}
