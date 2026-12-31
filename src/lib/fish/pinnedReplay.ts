@@ -7,6 +7,9 @@ export const a5Four = 'recent-v1-de502b68301b6fdf4960dde14b049b90dd98bf5c76fde39
 export const a5Year25 = 'recent-v1-ffa6133c24a118d172a24f46db1907bff01c58a9e68d62963e735d451e4add47';
 export const a5Body = 'recent-v1-abea143bb03d5b7ac06554a52462705ec5b4ec25895711ff40e23232a686597e';
 const catalog = new Map<string,{prefix:string;count:number}>([
+  ['recent-v1-160c47ae66e7618805cb8fc1dd3595a389a10eac5b7c744549465c6d360b81fd',{prefix:'veil_replay_best26_420_v1_',count:420}],
+  ['recent-v1-6d5f25c1a999b9cff93f93029199363c0d8505f61be33f6c3350cd03ae03d430',{prefix:'veil_replay_best26_412_v1_',count:412}],
+  ['recent-v1-76a50bab1051a6711e04536b230daa64d9ab391601fc09c69862e6d41b02e85f',{prefix:'veil_replay_best26_832_v1_',count:832}],
   [four24,{prefix:'veil_replay_a5four_24_v1_',count:412}],
   [four25,{prefix:'veil_replay_a5four_25_v1_',count:403}],
   [a5Four,{prefix:'veil_replay_a5four_26_v1_',count:356}],
@@ -14,6 +17,7 @@ const catalog = new Map<string,{prefix:string;count:number}>([
   [a5Body,{prefix:'veil_replay_a5c_2026_v1_',count:355}],
   [pinnedBody,{prefix:'veil_replay_904_v1_',count:904}],
 ]);
+export const pinnedBodies = Array.from(catalog.keys());
 async function read(owner:string,body:string, part:'index'|'body', signal:AbortSignal) {
   const entry=catalog.get(body);
   if(!entry)throw Error('未知回放版本');
