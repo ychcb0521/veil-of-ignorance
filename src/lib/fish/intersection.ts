@@ -34,7 +34,7 @@ export const isFishRoleSet = (m: unknown): m is FishRoleSet => !!m && typeof m =
 /** 交集、先后补齐要每个算法都有结论才下判断；并集与嗅探角色（角色内可能是并集）缺的算法按没命中算。 */
 export const fishNeedsAllMembers = (m: FishCombination) => m === 'and' || m === 'all';
 export const sameFishCombination = (a: FishCombination, b: FishCombination) => a === b || JSON.stringify(a) === JSON.stringify(b);
-export const fishRoleModeName = (m: FishSniffMode) => m === 'ordered' ? '按指定顺序先后补齐' : m === 'or' ? '并集' : m === 'all' ? '先后补齐' : '交集';
+export const fishRoleModeName = (m: FishSniffMode) => m === 'ordered' ? '按序补齐' : m === 'or' ? '并集' : m === 'all' ? '任序补齐' : '交集';
 export const fishCombinationName = (m: FishCombination) => isFishRoleSet(m) ? (m.roleJoin==='and'?'角色交集':'嗅探角色') : fishRoleModeName(m);
 /** 同时满足的口径版本；账号设置里记作 combination:'and' + intersection（旧页面读到仍按交集，不会读坏）。 */
 export const FISH_SIMULTANEOUS_VERSION = 'simultaneous-v1';

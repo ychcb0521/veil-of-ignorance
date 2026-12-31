@@ -42,7 +42,7 @@ it('每个嗅探角色独立四选一，重复点击不能取消，重开保留�
 });
 it('两个及以上算法时可选交集 / 并集：默认交集；选并集后规则写「或」、开始捕捞沿用并集；跟账号记住',async()=>{
  render(panel());expect(screen.queryByLabelText('嗅探 1 号 合并方式')).toBeNull();
- fireEvent.click(screen.getByRole('button',{name:'+ 算法'}));const mode=screen.getByRole('radiogroup',{name:'嗅探 1 号 合并方式'});expect(within(mode).getAllByRole('radio').map(o=>o.closest('label')?.textContent)).toEqual(['交集','先后补齐','按指定顺序先后补齐','并集']);expect(screen.queryByText('多重算法',{exact:true})).toBeNull();expect(within(mode).getByRole('radio',{name:'交集'})).toBeChecked();expect(rule()).toHaveTextContent(' 且 ');
+ fireEvent.click(screen.getByRole('button',{name:'+ 算法'}));const mode=screen.getByRole('radiogroup',{name:'嗅探 1 号 合并方式'});expect(within(mode).getAllByRole('radio').map(o=>o.closest('label')?.textContent)).toEqual(['交集','按序补齐','任序补齐','并集']);expect(screen.queryByText('多重算法',{exact:true})).toBeNull();expect(within(mode).getByRole('radio',{name:'交集'})).toBeChecked();expect(rule()).toHaveTextContent(' 且 ');
  fireEvent.click(within(mode).getByRole('radio',{name:'并集'}));expect(rule()).toHaveTextContent(' 或 ');expect(rule()).not.toHaveTextContent(' 且 ');
  startCapture();openCaptureDialog();await vi.waitFor(()=>expect(start).toHaveBeenCalled());expect(start.mock.calls[0][0]).toMatchObject({combination:'or'});expect(start.mock.calls[0][0].algorithms).toHaveLength(2);
  cleanup();render(panel());expect(screen.getByRole('radio',{name:'并集'})).toBeChecked();

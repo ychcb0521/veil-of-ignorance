@@ -884,8 +884,8 @@ it('先后补齐（原同时满足）：缺省补齐间隔 6 小时；账号存 
  try{
   const view=render(panel());
   const mode=()=>screen.getByRole('radiogroup',{name:'嗅探 1 号 合并方式'});
-  fireEvent.click(within(mode()).getByRole('radio',{name:'先后补齐'}));
-  expect(within(mode()).getByRole('radio',{name:'先后补齐'})).toBeChecked();
+  fireEvent.click(within(mode()).getByRole('radio',{name:'任序补齐'}));
+  expect(within(mode()).getByRole('radio',{name:'任序补齐'})).toBeChecked();
   expect(within(mode()).getByRole('radio',{name:'交集'})).not.toBeChecked();
   expect(screen.getByLabelText('嗅探 1 号 补齐间隔小时')).toHaveValue(6);
   fireEvent.change(screen.getByLabelText('嗅探 1 号 补齐间隔小时'),{target:{value:'8'}});
@@ -895,7 +895,7 @@ it('先后补齐（原同时满足）：缺省补齐间隔 6 小时；账号存 
   expect(readFishAccountSettings()?.roles).toMatchObject([{name:'嗅探 1 号',combination:'all',windowHours:8}]);
   await waitFor(()=>expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled());
   view.unmount();render(panel());
-  expect(within(mode()).getByRole('radio',{name:'先后补齐'})).toBeChecked();
+  expect(within(mode()).getByRole('radio',{name:'任序补齐'})).toBeChecked();
   startCapture();
   await vi.waitFor(()=>expect(start).toHaveBeenCalled());
   const enabled=readFishAccountSettings()!.cards.filter(c=>c.enabled).length;
@@ -1031,7 +1031,7 @@ it('指定顺序可调换前两步，重新打开后手动与自动捕捞使用�
  const push=vi.spyOn(sync,'pushSimStateImmediately').mockResolvedValue(true);
  try{
   const view=render(panel());
-  const ordered=()=>screen.getByRole('radio',{name:'按指定顺序先后补齐'});
+  const ordered=()=>screen.getByRole('radio',{name:'按序补齐'});
   const original=features();
   fireEvent.click(ordered());
   expect(screen.getByLabelText('嗅探 1 号 补齐间隔小时')).toHaveValue(6);
@@ -1053,7 +1053,7 @@ it('指定顺序可调换前两步，重新打开后手动与自动捕捞使用�
   openCaptureDialog();
   expect(start.mock.calls.at(-1)![0].combination).toEqual(scan.combination);
   expect(start.mock.calls.at(-1)![0].algorithms.map(a=>a.feature.id)).toEqual(scan.algorithms!.map(a=>a.feature.id));
-  fireEvent.click(screen.getByRole('radio',{name:'先后补齐'}));
+  fireEvent.click(screen.getByRole('radio',{name:'任序补齐'}));
   expect(screen.queryByLabelText('上移第 2 步')).toBeNull();
   expect(screen.getByLabelText('嗅探 1 号 补齐间隔小时')).toHaveValue(3);
  }finally{push.mockRestore();}
@@ -1201,7 +1201,7 @@ it('指定顺序只启用一个算法也显示第 1 步，未参与的可按指�
  const flag=(n:number)=>screen.getByLabelText('启用算法 '+n,{selector:'input'});
  const original=features();
  fireEvent.click(flag(2));
- fireEvent.click(screen.getByRole('radio',{name:'按指定顺序先后补齐'}));
+ fireEvent.click(screen.getByRole('radio',{name:'按序补齐'}));
  expect(step(1)).toHaveDisplayValue('第 1 步');
  expect(step(2)).toHaveDisplayValue('未参与');
  expect(screen.getByLabelText('嗅探 1 号 补齐间隔小时')).toBeVisible();
@@ -1223,7 +1223,7 @@ it('直接选择第几步只移动同一角色的启用卡，跳过未勾选卡�
  render(panel());
  const original=features();
  fireEvent.click(screen.getByLabelText('启用算法 2',{selector:'input'}));
- fireEvent.click(screen.getByRole('radio',{name:'按指定顺序先后补齐'}));
+ fireEvent.click(screen.getByRole('radio',{name:'按序补齐'}));
  fireEvent.change(screen.getByLabelText('算法 4 补齐步骤'),{target:{value:'1'}});
  expect(features()).toEqual([original[3],original[1],original[0],original[2]]);
  expect(screen.getByLabelText('算法 2 补齐步骤')).toHaveDisplayValue('未参与');
