@@ -76,8 +76,6 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
   const inspection=useContext(Inspection);
   const cooking=useContext(Cooking);
   const {action,setAction,part,profitCut}=useContext(CookingView);
-  const [picked,setPhase]=useState(0);
-  const [visited,setVisited]=useState({before:false,after:false});
   const [conversionError,setConversionError]=useState('');
   const priority=draft.vetoStages.mode===ADDITION_FIRST;
   const enablePriority=()=>{
@@ -96,9 +94,8 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
   const limit=draft.addition.enabled ? Math.min(100,Math.max(0,Math.floor(Number(draft.addition.maxRounds)||0))) : 0;
   const focused=cooking && !imageCapture;
   const closing=action==='亏损全平'||action==='盈利全平';
-  const phase=closing?picked:3;
   const exitView=focused && closing ? action : undefined;
-  const round=focused?(phase===3?Math.min(Math.max(1,selected),limit):0):Math.min(selected,limit);
+  const round=focused?(!closing?Math.min(Math.max(1,selected),limit):0):Math.min(selected,limit);
   const panel='fish-exit-panel space-y-2 rounded-lg border border-border px-3 py-2.5 text-xs';
   const line='flex min-h-9 items-center gap-1.5 border-t border-border/50 py-1';
   const setting='grid min-w-0 flex-1 grid-cols-[7rem_minmax(0,1fr)] items-center gap-2 text-xs font-medium';
@@ -119,23 +116,16 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
           additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/></div>
       </div>
       {closing && <div className="flex flex-wrap items-center justify-between gap-2" data-settings-image-skip="">
-        <div role="group" aria-label="适用阶段" className="cook-rounds">
-          {['全程通用','镜像前','镜像后未加仓前'].map((label,i)=>
-            <button type="button" key={label} onClick={()=>{
-              setPhase(i);
-              if(i) setVisited(prev=>({...prev,[i===1?'before':'after']:true}));
-            }} aria-pressed={phase===i}>{label}</button>)}
-        </div>
         <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
           {priority ? '加仓优先' : <button type="button" className="rounded border px-2 py-1 hover:text-primary" onClick={enablePriority} aria-label="启用加仓优先">旧版 · 启用加仓优先</button>}
           <FishSettingsHelp label="撤出阶段说明">
             {!priority&&<p>当前沿用旧版规则。启用后只修改草稿，原模板不变。加仓各轮原有的镜像限制将取消，拒单不切换，整组替换改为同类覆盖。</p>}
-            <p>未加仓时，镜像成交前后分别使用对应页签。首次加仓成交后只按加仓次数切换，镜像减仓继续独立执行。</p>
+            <p>未加仓时，镜像成交前后按模板中已有的镜像条件执行。首次加仓成交后只按加仓次数切换，镜像减仓继续独立执行。</p>
             <p>全程通用只填一次。各轮只需填写差异，同类覆盖，其他沿用。下轮未填时沿用上一轮的撤出条件。</p>
           </FishSettingsHelp>
         </div>
       </div>}
-      {action==='亏损全平'&&phase===1&&draft.mirror.enabled&&draft.mirror.mode===EVENT_MIRROR_MODE&&draft.mirror.event?.schemeI&&
+      {action==='亏损全平'&&draft.mirror.enabled&&draft.mirror.mode===EVENT_MIRROR_MODE&&draft.mirror.event?.schemeI&&
         <MirrorEventEditor view="loss" draft={draft.mirror.event} update={event=>setDraft({...draft,mirror:{...draft.mirror,event}})}/>}
       {closing && <p data-settings-image-skip="" className="text-muted-foreground">按用途分组，指标条件两页共用。触发仍按原规则，不额外判断盈亏。</p>}
       {!priority && conversionError && <p role="alert" className="text-xs text-destructive">{conversionError}</p>}
@@ -148,16 +138,16 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
         </div>}
     </>}
     {imageCapture && priority && <p className="text-xs">加仓优先 · 仅未加仓时区分镜像前后，首次加仓成交后按累计次数切换。</p>}
-    <section hidden={focused && ((phase!==0 && phase!==3) || (action==='减仓' && (!limit||profitCut)) || (action==='加仓' && part!=='加仓触发'))} className={panel} aria-label="通用撤出预案">
+    <section hidden={focused && ((action==='减仓' && (!limit||profitCut)) || (action==='加仓' && part!=='加仓触发'))} className={panel} aria-label="通用撤出预案">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {!focused && <Heading index="01" title="通用撤出预案"/>}
         {!focused && limit>0 && <RoundPicker compact={focused} label="通用预案轮次" limit={limit} value={round} onChange={setSelected}/>}
       </div>
-      {((round===0 && (!focused || phase!==3)) || imageCapture) && <>
+      {((round===0 && (!focused || closing)) || imageCapture) && <>
         {focused && !draft.flowExit?.cba && !draft.flowExit?.ctba
           ? <details><summary className="cursor-pointer py-1 text-muted-foreground">5 分钟转弱卖出 · 未启用</summary>{flow}</details>
           : flow}
-        <PeriodRules exitView={exitView} onViewChange={setAction} compact={focused} scope="general" label="通用 " rows={draft.vetoes} update={update}/>
+        <PeriodRules exitView={exitView} onViewChange={setAction} compact={focused} scope={focused?"all":"general"} label="通用 " rows={draft.vetoes} update={update}/>
         <div style={focused && action!=='亏损全平'?{display:'none'}:undefined}>
           <div className={line}>
             <label className={setting}>
@@ -216,7 +206,7 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
           </div>
         </div>
       </>}
-      {focused && action==='亏损全平' && phase===0 && limit>0 && <SharedAdditionExits all={draft.addition}
+      {focused && action==='亏损全平' && limit>0 && <SharedAdditionExits all={draft.addition}
         setDraft={addition=>setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={updateStages}/>}
       {(!focused || action==='加仓') && <div>
           <div className={line}>
@@ -237,20 +227,20 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
         draft={draft.addition} setDraft={addition=>setDraft({...draft,addition})}
         vetoStages={draft.vetoStages} setVetoStages={updateStages}/>}
     </section>
-    <section hidden={focused && phase!==1} className={panel} aria-label="镜像之前撤出预案">
-      {!focused && <Heading index="02" title="镜像之前撤出预案"/>}
-      {!focused && <NewMirrorTrigger draft={draft.mirror} setDraft={mirror => setDraft({...draft,mirror})} additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/>}
-      {focused ? visited.before && <PeriodRules exitView={exitView} onViewChange={setAction} compact scope="before" label="镜像前 " rows={draft.vetoes} update={update}/> :
-      <BeforeMirrorRules compact={focused} rows={draft.vetoes} update={update} stages={draft.vetoStages} updateStages={updateStages}
-        enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}/>
-    }</section>
-    <section hidden={focused && phase!==2} className={panel} aria-label="镜像之后撤出预案">
-      {!focused && <Heading index="03" title="镜像之后撤出预案"/>}
-      {focused ? visited.after && <PeriodRules exitView={exitView} onViewChange={setAction} compact scope="after" label="镜像后 未加仓 " rows={draft.vetoes} update={update}/> :
-      <AfterMirrorRules compact={focused} rows={draft.vetoes} update={update} stages={draft.vetoStages}
-        updateStages={updateStages} enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}
-        mirrorEnabled={draft.mirror.enabled}/>}
-    </section>
+    {!focused && <>
+      <section className={panel} aria-label="镜像之前撤出预案">
+        <Heading index="02" title="镜像之前撤出预案"/>
+        <NewMirrorTrigger draft={draft.mirror} setDraft={mirror => setDraft({...draft,mirror})} additionEnabled={draft.addition.enabled} holdingLedger={draft.addition.positionVersion===HOLDING_LEDGER_ADDITION_VERSION}/>
+        <BeforeMirrorRules rows={draft.vetoes} update={update} stages={draft.vetoStages} updateStages={updateStages}
+          enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}/>
+      </section>
+      <section className={panel} aria-label="镜像之后撤出预案">
+        <Heading index="03" title="镜像之后撤出预案"/>
+        <AfterMirrorRules rows={draft.vetoes} update={update} stages={draft.vetoStages}
+          updateStages={updateStages} enabled={draft.addition.enabled} maxRounds={draft.addition.maxRounds}
+          mirrorEnabled={draft.mirror.enabled}/>
+      </section>
+    </>}
     </>}
   </div>;
 }

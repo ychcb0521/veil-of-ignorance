@@ -109,17 +109,18 @@ describe('FishInstantTrading holding template selector', () => {
     const first = open(plan);
     expect(screen.getByLabelText('通用 持仓否决 1 阈值')).toHaveValue(10);
     expect(field('通用')).toBeVisible();
-    expect(screen.queryByLabelText('镜像前 持仓否决 1 指标')).toBeNull();
-    expect(screen.queryByLabelText('镜像后 未加仓 持仓否决 1 指标')).toBeNull();
     expect(screen.queryByLabelText('通用 持仓否决 3 指标')).toBeNull();
     expect(field('通用')).toHaveValue(1);
     expect(screen.queryByLabelText('通用 持仓否决 2 触发次数')).toBeNull();
     fireEvent.change(field('通用'),{target:{value:'2'}});
-    click('镜像前');
+    const list=field('通用').closest('.cook-rules')!;
+    expect(list).toContainElement(field('镜像前'));
+    expect(list).toContainElement(field('镜像后 未加仓'));
+    expect(list.querySelectorAll(':scope > details')).toHaveLength(1);
+    expect(screen.queryByText('移至通用')).toBeNull();
     expect(field('镜像前')).toBeVisible();
     expect(field('镜像前')).toHaveValue(1);
     fireEvent.change(field('镜像前'),{target:{value:'3'}});
-    click('镜像后未加仓前');
     expect(field('镜像后 未加仓')).toBeVisible();
     expect(field('镜像后 未加仓')).toHaveValue(1);
     click('保存设置');
@@ -131,7 +132,6 @@ describe('FishInstantTrading holding template selector', () => {
     first.unmount();
     open(copy);
     expect(field('通用')).toHaveValue(2);
-    click('镜像前');
     expect(field('镜像前')).toHaveValue(3);
   }, 30000);
 
@@ -221,14 +221,8 @@ describe('FishInstantTrading holding template selector', () => {
     expect(modules[2]).toContainElement(screen.getByRole('group',{name:'消防操作'}));
     expect(screen.queryByText('管理卖出方案')).not.toBeInTheDocument();
     expect(screen.queryByTestId('quality-sell-plans-editor')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('镜像之前撤出预案')).not.toBeVisible();
-    expect(screen.getByRole('button',{name:'全程通用'})).toHaveAttribute('aria-pressed','true');
+    expect(screen.queryByRole('group',{name:'适用阶段'})).toBeNull();
     expect(screen.queryByLabelText('通用预案轮次')).toBeNull();
-    phase('镜像前');
-    expect(screen.getByLabelText('镜像之前撤出预案')).toBeVisible();
-    phase('镜像后未加仓前');
-    expect(screen.getByLabelText('镜像之后撤出预案')).toBeVisible();
-    expect(screen.getByLabelText('通用撤出预案')).not.toBeVisible();
     phase('加仓');phase('安检通道');
     expect(screen.getByTestId('addition-vetoes')).toBeVisible();
     expect(screen.getByTestId('addition-timing')).not.toBeVisible();

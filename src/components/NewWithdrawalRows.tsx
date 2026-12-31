@@ -25,13 +25,13 @@ function exitGroup(choice:string):ExitView|undefined {
   if(isHoldingPriceChoice(choice)||choice===LIMITED_STATIC_DRAWDOWN_CHOICE||
     [BOX_STOP_KIND,BOX_BREAK_CHOICE,BOX_SECOND_BREAK_CHOICE,BOX_SECOND_EXIT_CHOICE,MIRROR_LOSS_REVIEW_KIND,MIRROR_DEADLINE_KIND].includes(choice))return '亏损全平';
 }
-type Props=ExitFilter & {compact?:boolean;scope:Scope; rows:Row[]; update:(next:Row[])=>void; labelPrefix:string};
+type Props=ExitFilter & {compact?:boolean;scope:Scope | "all"; rows:Row[]; update:(next:Row[])=>void; labelPrefix:string};
 
 const field='h-7 min-w-0 max-w-full rounded-md bg-muted/60 px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring';
 const action='flex items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs hover:bg-primary/10 hover:text-primary';
 
 // Fold exact copies in the view only. Keep the original indices, including interleaved stages.
-function initialCopies(rows:Row[],scope:Scope) {
+function initialCopies(rows:Row[],scope:Scope | "all") {
   const copies=new WeakMap<Row,string>();
   if(scope==='before')for(const row of rows) {
     if(scopeOf(row)==='before' && row.threshold.trim())copies.set(row,JSON.stringify(row));
@@ -39,11 +39,11 @@ function initialCopies(rows:Row[],scope:Scope) {
   return copies;
 }
 
-function groupsFor(rows:Row[],scope:Scope,copies:WeakMap<Row,string>) {
+function groupsFor(rows:Row[],scope:Scope | "all",copies:WeakMap<Row,string>) {
   const groups:number[][]=[];
   const seen=new Map<string,number[]>();
   rows.forEach((row,index)=>{
-    if(scopeOf(row)!==scope)return;
+    if(scope!=='all' && scopeOf(row)!==scope)return;
     const key=copies.get(row);
     const previous=key && seen.get(key);
     if(previous)previous.push(index);
@@ -87,7 +87,7 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix,exitVie
     return next ? [next] : [];
   }));
   const patch=(i:number,p:Partial<Row>)=>change(i,row=>({...row,...p}));
-  const stage=(row:Row):Row=>scope==='general'||row.activation||row.mirrorStage
+  const stage=(row:Row):Row=>scope==='all'||scope==='general'||row.activation||row.mirrorStage
     ? row : {...row,mirrorStage:mirrorHardStopStage(scope)};
 
   function defaults(choice:string):Partial<Row> {
@@ -115,9 +115,14 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix,exitVie
     !matches(choice)?null:<button type="button" className={action} aria-label={aria} onClick={()=>add(choice,extra?.())}>
       <Plus className="h-3 w-3 shrink-0"/>{label}
     </button>;
+  const numbers={general:0,before:0,after:0};
   return <div data-testid="quality-holding-veto-editor" className={compact ? 'cook-rules' : 'divide-y divide-border/50 border-t border-border/50'}>
     {visible.map((indices,i)=>{
       const d=rows[indices[0]];
+      const period=scopeOf(d);
+      const before=period==='before',afterMirror=period==='after';
+      const number=++numbers[period];
+      const prefix=scope==='all' ? {general:'通用 ',before:'镜像前 ',after:'镜像后 未加仓 '}[period] : labelPrefix;
       if(!matches(d.choice))return null;
       if(compact && !d.enabled && !showInactive) return null;
       const choice=choices.find(c=>c.key===d.choice);
@@ -126,11 +131,11 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix,exitVie
       const periodic=d.choice===MIRROR_LOSS_REVIEW_KIND, deadline=d.choice===MIRROR_DEADLINE_KIND||periodic;
       const box=[BOX_STOP_KIND,BOX_BREAK_CHOICE,BOX_SECOND_BREAK_CHOICE,BOX_SECOND_EXIT_CHOICE].includes(d.choice);
       const indicator=choice || d.saved?.snapshot;
-      const label=labelPrefix+'持仓否决 '+(i+1);
+      const label=prefix+'持仓否决 '+number;
       const review=periodic && <FishMirrorLossReviewFields compact={compact} draft={d} label={label+' '} onChange={next=>patch(i,next)}/>;
       const rule=box ? d.boxStop??defaults(d.choice).boxStop : undefined;
       const editor=rule && <FishQualityBoxStopEditor afterMirror={afterMirror} rule={rule}
-          onChange={boxStop=>patch(i,{boxStop})} disabled={!d.enabled} prefix={labelPrefix+'箱体止损 '+(i+1)+' '} definitions={definitions}/>;
+          onChange={boxStop=>patch(i,{boxStop})} disabled={!d.enabled} prefix={prefix+'箱体止损 '+number+' '} definitions={definitions}/>;
       const boxEditor=compact && rule ? <details className="w-full pl-5" key={d.choice}>
         <summary className="cursor-pointer text-muted-foreground hover:text-primary">
           {boxStopRuleEntries(rule).filter(c=>c.enabled).map(({channel,rule:r})=>
@@ -140,7 +145,7 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix,exitVie
         {editor}
       </details> : editor;
       return <div key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 py-1.5 text-xs">
-        <input type="checkbox" className="h-3.5 w-3.5 shrink-0 accent-primary" aria-label={labelPrefix+'启用持仓否决 '+(i+1)}
+        <input type="checkbox" className="h-3.5 w-3.5 shrink-0 accent-primary" aria-label={prefix+'启用持仓否决 '+number}
           checked={d.enabled} onChange={e=>{
             if (compact && !e.target.checked) setShowInactive(true);
             patch(i,{enabled:e.target.checked});
@@ -151,7 +156,7 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix,exitVie
             const group=exitGroup(next);
             if(exitView && group && group!==exitView)onViewChange?.(group);
             change(i,row=>stage({choice:next,enabled:row.enabled,direction:row.direction,threshold:row.threshold.startsWith('[')?'':row.threshold,
-              mirrorStage:row.mirrorStage,...defaults(next)}));
+              mirrorStage:row.mirrorStage??(period==='general'?undefined:mirrorHardStopStage(period)),...defaults(next)}));
           }}>
           {d.choice.includes(':')&&!choice&&<option disabled value={d.choice}>已保存指标 · {d.saved?.label??d.choice}</option>}
           <optgroup label="回撤">
@@ -187,10 +192,10 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix,exitVie
         </div>}
         {indicator && <TriggerCountField label={label} value={d.count} onChange={count=>patch(i,{count})}/>}
         {indices.length>1 && <span className="text-muted-foreground" title="修改或移除时同步处理所有相同条目">相同 ×{indices.length}</span>}
-        {afterMirror&&!deadline&&<button type="button" className="text-[11px] text-primary" aria-label={'将镜像后条件 '+(i+1)+' 改为全程生效'}
+        {scope!=='all'&&afterMirror&&!deadline&&<button type="button" className="text-[11px] text-primary" aria-label={'将镜像后条件 '+number+' 改为全程生效'}
           onClick={()=>patch(i,{activation:undefined,mirrorStage:undefined})}>移至通用</button>}
         {compact && review}
-        <button type="button" aria-label={labelPrefix+'删除持仓否决 '+(i+1)} className="ml-auto rounded p-1 text-muted-foreground hover:text-destructive"
+        <button type="button" aria-label={prefix+'删除持仓否决 '+number} className="ml-auto rounded p-1 text-muted-foreground hover:text-destructive"
           onClick={()=>change(i,()=>null)}><X className="h-3.5 w-3.5"/></button>
         {!compact && review}
         {deadline&&!periodic&&<label className="inline-flex flex-wrap items-center gap-1">持仓

@@ -100,10 +100,11 @@ it('烹小鲜独立确认持仓方案后即使捕捞设置报错也可编辑，�
   expect(screen.getByLabelText('持仓监测模板')).toHaveValue('applied:verified');
   expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
   expect(screen.queryByRole('checkbox',{name:'仓位设置'})).toBeNull();
-  fireEvent.click(screen.getByRole('button',{name:'镜像前'}));
+  for(const name of ['全程通用','镜像前','镜像后未加仓前']) expect(screen.queryByRole('button',{name})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'盈利全平'}));
   page.rerender(view({...state,instantPreferenceStatus:'ready'}));
   expect(screen.getByRole('checkbox',{name:'仓位设置'})).toBeEnabled();
-  expect(screen.getByRole('button',{name:'镜像前'})).toHaveAttribute('aria-pressed','true');
+  expect(screen.getByRole('button',{name:'盈利全平'})).toHaveAttribute('aria-pressed','true');
 });
 
 it('烹小鲜读取失败时展示同账号本机草稿，未编辑时核验后直接使用新方案', () => {

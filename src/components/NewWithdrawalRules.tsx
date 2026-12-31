@@ -16,7 +16,7 @@ type Props = {
   compact?: boolean;
 };
 
-export function PeriodRules({compact,scope, rows, update, label,exitView,onViewChange}: ExitFilter & Pick<Props,'rows'|'update'|'compact'> & {scope: Scope; label:string}) {
+export function PeriodRules({compact,scope, rows, update, label,exitView,onViewChange}: ExitFilter & Pick<Props,'rows'|'update'|'compact'> & {scope: Scope | "all"; label:string}) {
 
   return <NewWithdrawalRows exitView={exitView} onViewChange={onViewChange} compact={compact} scope={scope} rows={rows} update={update} labelPrefix={label}/>;
 }
