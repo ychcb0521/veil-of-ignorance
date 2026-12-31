@@ -213,7 +213,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
       <button type="button" className="rounded border px-2 py-1" onClick={loadCurrent}>放弃草稿并载入账号设置</button>
     </div>}
     <SettingsDraftOnly.Provider value={draftOnly}>
-    <div className="fish-after min-w-0 space-y-3">
+    <div className="fish-after cook-form min-w-0 space-y-3">
     <div className="cook-template">
       <label className="fish-template-picker">
         <span className="font-medium">持仓监测模板</span>
@@ -237,6 +237,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
           restore:state.restorePlanTemplate}} disabled={saving} onUse={choose}/>
       </div>}
     </div>
+    <div className="cook-account">
     {positionReady && !draftOnly ? <FishInstantPositionSettings compact control={state.instantPosition}/>
       : !draftOnly && state.instantPosition && <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
           仓位设置待核对，持仓方案可编辑。
@@ -245,6 +246,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady }: {
         </div>}
     {choice ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving || draftOnly} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3</label>
       : <p className="text-muted-foreground">5 分钟收盘时 CDA 原始值低于 −10 或 DBL-5 防守线断裂则卖出。下跌 5% 止损，上涨 2% 卖出原始数量的 71.5%。</p>}
+    </div>
     {liveCompat?.liveOpenBlockReason && (
       <div role="status" className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
         {liveCompat.liveOpenBlockReason && <p className="font-medium text-amber-300">币安实盘提示：{liveCompat.liveOpenBlockReason}</p>}

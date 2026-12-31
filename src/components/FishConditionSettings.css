@@ -274,3 +274,41 @@ div.fish-condition-scroll {
 .fish-condition-settings .fish-after .fish-exit-panel > div:has(> [data-testid=quality-native-stop]) {
   grid-template-columns: minmax(0,1fr);
 }
+/* 烹小鲜 */
+.fish-condition-settings .cook-form { container-type:inline-size; }
+.fish-condition-settings .cook-form .cook-template { padding-block:6px; gap:8px; }
+.cook-form .cook-account { display:flex; flex-wrap:wrap; align-items:center; gap:6px 24px; }
+.fish-condition-settings .cook-form .fish-size-settings { background:transparent; padding:0; min-width:0; }
+.cook-account .fish-size-settings:has(.grid) { flex-basis:100%; }
+.cook-form .cook-gap { margin-block:4px 12px; border:1px solid hsl(var(--border)); border-radius:10px; }
+.cook-gap summary { cursor:pointer; list-style:none; }
+.cook-gap summary::-webkit-details-marker { display:none; }
+.cook-gap > summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; padding:12px 14px; border-radius:inherit; background:hsl(var(--muted)/.42); }
+.cook-gap > summary:hover { background:hsl(var(--muted)/.8); }
+.cook-gap > summary::after { content:""; width:7px; height:7px; margin-left:auto; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); }
+.cook-gap[open] > summary::after { transform:rotate(225deg); }
+.cook-metrics { display:flex; flex-wrap:wrap; gap:4px 12px; font-variant-numeric:tabular-nums; color:hsl(var(--muted-foreground)); }
+.cook-metrics > span:first-child { color:hsl(var(--foreground)); font-weight:500; }
+.cook-metrics > span+span { padding-left:12px; border-left:1px solid hsl(var(--border)); }
+.cook-fields { display:grid; padding:10px 14px; gap:10px 20px; line-height:1.65; }
+.cook-fields section { min-width:0; }
+.cook-fields section+section,.cook-notes { border-top:1px solid hsl(var(--border)); padding-top:10px; }
+.cook-fields section label { flex-wrap:wrap; }
+.cook-fields section select { max-width:100%; }
+.cook-fields section input[type=number] { width:5rem; }
+.cook-fields .cook-notes { grid-column:1/-1; color:hsl(var(--muted-foreground)); }
+.cook-notes summary { color:hsl(var(--foreground)); width:fit-content; }
+.cook-notes summary::before { content:"+ "; }
+.cook-notes[open] summary::before { content:"− "; }
+.cook-notes > *+* { margin-top:8px; }
+.fish-condition-settings .cook-form .fish-channel-tabs { gap:4px; }
+.cook-form .fish-channel-tabs button[aria-pressed=true] { background:hsl(var(--primary)/.09); border-radius:6px 6px 0 0; color:hsl(var(--foreground)); }
+@container (min-width: 940px) {
+  .cook-fields:has(section+section) { grid-template-columns:1.12fr 1fr; }
+  .cook-fields section+section { border-top:0; padding:6px 0 0 20px; border-left:1px solid hsl(var(--border)); }
+}
+@container (max-width: 690px) {
+  .cook-metrics { order:3; flex-basis:100%; }
+  .cook-form .fish-template-picker { flex-wrap:wrap; }
+  .cook-form .fish-template-picker select { flex-basis:100%; }
+}
