@@ -1,3 +1,4 @@
+import {ReplayStrategy} from './ReplayStrategy';
 import * as CalendarDialog from '@radix-ui/react-dialog';
 import {ReplaySummary,type ReplayTotals} from './ReplaySummary';
 import {ReplayCalendar} from './ReplayCalendar';
@@ -259,6 +260,7 @@ export function PinnedReplay({owner,renderTemplate,close,body}:{body?:string;own
       <div><div className="text-xs font-medium text-primary">账号回放 · {round.count} 场交易战役</div>
       <strong className="text-sm">{round.title}</strong></div>
       <div className="flex flex-wrap gap-2">
+      {round.bodyId&&hasPinnedCalendar(round.bodyId)&&<ReplayStrategy round={round} file={file}/>}
       {round.bodyId&&hasPinnedCalendar(round.bodyId)&&<button type="button" aria-expanded={calendar} className="rounded-md border border-primary bg-background px-4 py-2 text-sm font-medium text-primary" onClick={()=>showCalendar(!calendar)}>{calendar?'收起日历':'盈亏日历'}</button>}
       <button type="button" className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" disabled={busy} aria-expanded={!!file} onClick={()=>void open()}>
         {busy?'正在读取…':file?'收起组合表':'打开组合表'}
