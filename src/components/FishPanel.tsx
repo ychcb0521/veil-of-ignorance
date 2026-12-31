@@ -3,7 +3,7 @@ import { isDbl5CaptureLine } from '@/lib/fish/dbl5Capture';
 import { loadRazorBook } from '@/lib/fish/captureRazors';
 import { FishRazorPlans, useRazorEditor, parseRazors, type RazorDraft, type LegacyRazorSource } from './FishRazorPlans';
 import { savedBlacklist } from './FishRazorRows';
-import { indicatorVetoDrafts, parseIndicatorVetoRows, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
+import { indicatorVetoDrafts, type IndicatorVetoDraft } from '@/lib/fish/qualityEntryVetoDraft';
 import { fishRangeFields, captureLimitText } from '@/lib/fish/thresholdRange';
 import { useFishAccountSettings } from '@/hooks/useFishAccountSettings';
 import { DEFAULT_CONTINUITY_GAP_HOURS, LEGACY_CONTINUITY_GAP_HOURS, MAX_CONTINUITY_GAP_HOURS, validateContinuityGapHours } from '@/lib/fish/captureContinuity';
@@ -32,7 +32,7 @@ import { FishSniffRoleHeader, FishCardRoleSelect, FishOrderControls } from '@/co
 import { withSniffRoles, sniffRoleCombination, legacyRoleCombination, newSniffRole, sniffRoleOf, joinRuleTexts, FISH_MAX_SNIFF_ROLES, type FishSniffRole } from '@/lib/fish/sniffRoles';
 import { isFishRoleSet, fishCombinationName, type FishCombination, type FishRoleMode } from '@/lib/fish/intersection';
 import { FISH_MAX_ALGORITHMS, formatTurnoverWan } from '@/lib/fish/shared';
-import { readCaptureTurnoverSettings, validateFishTurnoverSettings, type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
+import { readCaptureTurnoverSettings, type FishTurnoverSettings } from '@/lib/fish/turnoverSettings';
 import { fishAutoAccountSchedule, fishIntervalMinutes, parseFishIntervalMinutes } from '@/lib/fish/autoScan';
 import type {FishAutoScan} from '@/hooks/useFishAutoScan';
 import { fishEmailAlgorithm } from '@/lib/fish/notify';
@@ -55,15 +55,14 @@ import { FishLibrary } from '@/components/FishLibrary';
 import { FishCabinTransfer } from './FishCabinTransfer';
 import { availableCapturePlans, fishCardPlans, compileFishPreference } from '@/lib/fish/scanPlan';
 import { FishWickDetails } from '@/components/FishWickDetails';
-import { FishTurnoverSettingsFields } from './FishTurnoverSettings';
-import { FishWickSettings, wickDraftFrom, parseWickDraft, type WickDraft } from '@/components/FishWickSettings';
-import { FishCaptureBlacklist, type BlacklistDraft, type BlacklistEditor } from './FishCaptureBlacklist';
-import { CaptureFlowFields, CapturePreEntryChecks } from './CaptureFlowFields';
-import { A45_FULL_VERSION, A45_VERSION, A45_X3_VERSION, captureFlowFields, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
+
+import { wickDraftFrom } from '@/components/FishWickSettings';
+
+import { captureFlowFields, initialCaptureFlow, type CaptureFlowSettings } from '@/lib/fish/captureFlowSettings';
 import { FishCaptureSettingsSection } from './FishCaptureSettingsSection';
 import './FishCaptureSettings.css';
 import './FishWorkspace.css';
-import { FishCaptureExclusions, useCaptureExclusionState, readSubmittedExclusions, rememberSubmittedExclusions, saveCaptureExclusions } from './FishCaptureExclusions';
+import { useCaptureExclusionState, saveCaptureExclusions } from './FishCaptureExclusions';
 import { readCaptureExclusions, validateCaptureExclusions, type CaptureExclusions } from '@/lib/fish/captureExclusions';
 import { Dialog } from './ui/dialog';
 import { FishConditionDialogContent, FishConditionSettings } from './FishConditionSettings';
@@ -300,10 +299,10 @@ export function FishPanel(p: FishPanelProps) {
   },[selectionSignature,p.roundPlans]);
   const [captureCopyRevision, setCaptureCopyRevision] = useState(0);
   const draftScope = owner + ':' + captureCopyRevision;
-  type CaptureDraft = {continuityGap?:string; razors?:RazorDraft;flow?:CaptureFlowSettings; wick?: WickDraft; turnover?: FishTurnoverSettings; exclusions?: IndicatorVetoDraft[]; fromPreset?: boolean};
+  type CaptureDraft = {continuityGap?:string; razors?:RazorDraft;flow?:CaptureFlowSettings;};
   const restored = useMemo<CaptureDraft>(() => {
     const submitted = readSubmittedFishAccountProfile(owner);
-    return {flow:submitted?.flow, continuityGap:submitted?.continuityGapHours?.toString(), exclusions:readSubmittedExclusions(owner)};
+    return {flow:submitted?.flow, continuityGap:submitted?.continuityGapHours?.toString()};
   }, [owner, captureCopyRevision]);
   const [edited, setEdited] = useState<{scope:string; fields:CaptureDraft}>();
   const fields = edited?.scope === draftScope ? edited.fields : restored;
@@ -312,31 +311,20 @@ export function FishPanel(p: FishPanelProps) {
   }));
   const razorEditor=useRazorEditor(savedRazors,fields.razors,running,razors=>editFields({razors}));
   const exclusionState = useCaptureExclusionState(userId, open.settings);
-  // A saved account list arriving late takes precedence over an unsubmitted preset, including an explicit [].
-  const superseded = fields.fromPreset && exclusionState.raw !== null && !readSubmittedExclusions(owner);
-  const draftExclusions = superseded ? undefined : fields.exclusions;
+
   const savedGap = savedAccountSettings?.continuityGapHours;
   const gapText = fields.continuityGap ?? String(savedGap ?? DEFAULT_CONTINUITY_GAP_HOURS);
   const gapHours = gapText.trim() ? Number(gapText) : NaN;
   const gapInvalid = !Number.isFinite(gapHours) || gapHours < 0 || gapHours > MAX_CONTINUITY_GAP_HOURS;
   const continuityFields = () => ({continuityGapHours:validateContinuityGapHours(gapHours)});
   const flowDraft = fields.flow ?? savedAccountSettings?.flow ?? initialCaptureFlow;
-  const flowHint = flowDraft.version===A45_FULL_VERSION ? '方案 A · 15% · 回撤不降档' : flowDraft.version===A45_X3_VERSION ? '方案 A · 15%' : flowDraft.version===A45_VERSION ? '方案 A' : [flowDraft.cba && (flowDraft.mode==='protect'?'联合 CBA':'短窗 CBA'),
-    flowDraft.ctba && 'CTBA', flowDraft.crowd && '拥挤度'].filter(Boolean).join(' · ') || '已关闭';
-  const turnoverDraft = fields.turnover ?? turnover;
-  const wickDraft = fields.wick ?? wickDraftFrom(downwardWick);
-  const turnoverHint = !turnoverDraft.enabled ? '已关闭' : turnoverDraft.floors.every(f => Number.isFinite(f.min) && f.min > 0)
-    ? turnoverDraft.floors.map(f => f.hours + 'h\u00a0' + formatTurnoverWan(f.min).replace(' ', '\u00a0')).join(' · ') : '待填写';
-  const wickHint = !wickDraft.enabled ? '已关闭' : Number(wickDraft.duration) > 0 && Number(wickDraft.multiple) > 0
-    ? `${wickDraft.duration} ${wickDraft.unit === 'hour' ? '小时' : '分钟'} · ${wickDraft.multiple} × ATR` : '待填写';
-  const exclusionRows = draftExclusions ?? exclusionState.defaults;
-  const blacklistDraft = useMemo(() => ({current: null as BlacklistDraft | null}), [owner]);
-  const blacklistEditor = useRef<BlacklistEditor>(null);
-  // 方案 0：按旧版全局剃刀当前显示的数值汇总；账号算法条件尚未读完时不提供汇总，免得漏项。
+
+
+  // 方案 0：仅从已保存的旧版条件汇总，不向新设置写入全局默认值；账号算法条件尚未读完时不提供汇总，免得漏项。
   const legacyRazors=():LegacyRazorSource=>{
     let saved:IndicatorVetoDraft[]=[];
     try{saved=indicatorVetoDrafts(validateCaptureExclusions(JSON.parse(exclusionState.raw??'[]')))??[];}catch{/* 显示为空，由用户手动补 */}
-    return {flow:flowDraft,turnover:turnoverDraft,wick:wickDraft,blacklist:savedBlacklist(),rows:exclusionRows??saved};
+    return {flow:flowDraft,turnover,wick:wickDraftFrom(downwardWick),blacklist:savedBlacklist(),rows:saved};
   };
   const [saveError, setSaveError] = useState('');
   const prepareAccountSave = (profile: FishAccountSettings) => {
@@ -367,7 +355,6 @@ export function FishPanel(p: FishPanelProps) {
     setSavingParameters(true);
     setSaveError('');
     setSavedNotice(null);
-    let checkingFilters = false;
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       const profile = parameterDraft();
@@ -381,38 +368,14 @@ export function FishPanel(p: FishPanelProps) {
         setChannel('other');
         throw new Error('请至少选择一家交易所');
       }
-      checkingFilters = true;
       if (profile.auto) {
         profile.captureScheduleRevision = crypto.randomUUID();
       }
-      const wick = fields.wick && parseWickDraft(fields.wick);
-      const nextTurnover = fields.turnover && validateFishTurnoverSettings(fields.turnover);
-      const exclusions = exclusionRows && validateCaptureExclusions(parseIndicatorVetoRows(exclusionRows));
-      const saveBlacklist = blacklistEditor.current?.prepareSave();
-      checkingFilters = false;
+
       if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
       const saveProfile = userId && prepareAccountSave(profile);
-      const runSave = async () => {
-        // A blacklist edit merges against the latest account list before we write the other preferences.
-        if (saveBlacklist) await saveBlacklist();
-        if (getUserPrefix() !== owner) throw new Error('捕捞账号已切换');
-        if (exclusions && exclusionState.defaults && readPersistedStateRaw(exclusionState.key) !== null) {
-          throw Error('账号已有排除条件更新，请核对后再保存');
-        }
-        const writes: Promise<void>[] = [];
-        if (wick) writes.push(saveDownwardWick(wick));
-        if (nextTurnover) writes.push(saveTurnover(nextTurnover));
-        if (exclusions) {
-          rememberSubmittedExclusions(owner, exclusions);
-          writes.push(saveCaptureExclusions(userId, exclusions));
-        }
-        if (saveProfile) writes.push(saveProfile());
-        const results = await Promise.allSettled(writes);
-        const failure = results.find(result => result.status === 'rejected');
-        if (failure?.status === 'rejected') throw failure.reason;
-      };
       await Promise.race([
-        runSave(),
+        saveProfile ? saveProfile() : Promise.resolve(),
         new Promise<never>((_resolve, reject) => {
           saveTimer = setTimeout(() => reject(new Error('保存超时（超过 25 秒未收到云端确认），请检查网络后重试')), 25_000);
         }),
@@ -423,13 +386,11 @@ export function FishPanel(p: FishPanelProps) {
         if (!writePersistedStateRaw(key, JSON.stringify(profile))) throw new Error('本机未能保存捕捞参数');
         notifyPersistedStateHydrated(key);
       }
-      if (exclusions) rememberSubmittedExclusions(owner);
       setEdited(current => current === edited ? {scope:draftScope, fields:{}} : current);
       const stamp = formatUTC8(Date.now()).slice(11, 19);
       setSavedNotice({ owner, text: userId ? `已保存并同步 · ${stamp}` : `已保存到本机 · ${stamp}` });
       toast.success(userId ? '捕捞设置已同步到账号' : '捕捞设置已保存到本机');
     } catch (cause) {
-      if (checkingFilters) setChannel('razor');
       setSaveError(cause instanceof Error ? cause.message : String(cause));
     } finally { clearTimeout(saveTimer); setSavingParameters(false); }
   };
@@ -560,9 +521,9 @@ export function FishPanel(p: FishPanelProps) {
       ...captureFlowFields(draft.flow), ...(draft.razors?{razors:draft.razors}:{}), cards: draft.cards, ...combinationFields(legacyRoleCombination(draft.cards,roles)), roles: draft.roles, ...(draft.roleJoin?{roleJoin:draft.roleJoin}:{}), selection: p.selection,
       lookback: { hours: draft.lookbackHours, followsInterval: draft.lookbackFollowsInterval },
       ...(auto && { schedule: { mode: auto.mode, hours: auto.hours } }),
-      exclusions: exclusionRows ? parseIndicatorVetoRows(exclusionRows) : readCaptureExclusions(owner),
-      wick: fields.wick ? parseWickDraft(fields.wick) : readFishDownwardWick(owner),
-      turnover: fields.turnover ? validateFishTurnoverSettings(fields.turnover) : readCaptureTurnoverSettings(owner),
+      exclusions: readCaptureExclusions(owner),
+      wick: readFishDownwardWick(owner),
+      turnover: readCaptureTurnoverSettings(owner),
     }, defs);
   };
   const applyCaptureSettings = async (profile: FishAccountSettings, wick: FishCaptureTemplateSettings['wick'],
@@ -587,7 +548,6 @@ export function FishPanel(p: FishPanelProps) {
       const failed = results.find(result => result.status === 'rejected');
       if (failed) throw failed.reason;
       if (!scheduleSaved) throw Error('本机未保存捕捞频率，请重试');
-      rememberSubmittedExclusions(owner);
       setCaptureCopyRevision(value => value + 1);
     } finally {
       setSavingParameters(false);
@@ -805,31 +765,7 @@ export function FishPanel(p: FishPanelProps) {
         className="fish-capture-settings__surface fish-razor">
         <FishRazorPlans roles={roles} key={draftScope} cards={currentCards} editor={razorEditor} legacy={exclusionState.pending?undefined:legacyRazors}/>
       </section>
-      <details hidden={channel !== 'razor'} className="fish-capture-settings__surface group/other">
-        <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium [&::-webkit-details-marker]:hidden">
-          <ChevronRight aria-hidden className="h-3 w-3 text-muted-foreground group-open/other:rotate-90"/>
-          全局过滤
-        </summary>
-        <section className="fish-razor" hidden={channel !== 'razor'} aria-label="全局过滤设置">
-          <h3>买前检查</h3>
-          <CapturePreEntryChecks value={flowDraft}/>
-          <FishCaptureSettingsSection title="首仓过滤" hint={'买前检查设置 · ' + flowHint + (fields.flow ? ' · 未保存' : '')}>
-            <CaptureFlowFields checksVisible value={flowDraft} onChange={flow=>editFields({flow})} locked={running || savingParameters}/>
-          </FishCaptureSettingsSection>
-          <h3>指标排除</h3>
-          <FishCaptureSettingsSection title="成交额门槛" hint={turnoverHint + (fields.turnover ? ' · 未保存' : '')}>
-            <fieldset disabled={running} aria-label="成交额门槛（USDT）" className="fish-razor-turnover min-w-0">
-              <FishTurnoverSettingsFields value={turnoverDraft} showUnit onChange={turnover => editFields({turnover})}/>
-            </fieldset>
-          </FishCaptureSettingsSection>
-          <FishCaptureSettingsSection title="向下插针" hint={wickHint + (fields.wick ? ' · 未保存' : '')}>
-            <FishWickSettings draft={wickDraft} locked={running} onChange={wick => editFields({wick})}/>
-          </FishCaptureSettingsSection>
-          <FishCaptureBlacklist key={owner} draftRef={blacklistDraft} editorRef={blacklistEditor} userId={userId} locked={running}/>
-          <FishCaptureExclusions key={draftScope} state={exclusionState} draft={draftExclusions} locked={savingParameters}
-            onDraft={exclusions => editFields({exclusions, fromPreset:!!exclusionState.defaults})}/>
-        </section>
-      </details>
+
       <section id="fish-capture-other" hidden={channel !== 'other'} aria-label="其他" className="fish-capture-settings__surface">
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">

@@ -23,7 +23,7 @@ beforeEach(() => {
   defs.list = fishFeatureDefinitions([CBI2_DEF,CBI_DEF,CBA_DEF,DRIFT_SPEED_Z_DEF,CDA_DEF,BSS_DEF,STATE_DEF]);
 });
 
-it.each([true,false])('waits for account hydration before seeding pin filters (saved empty list: %s)', async (savedEmpty) => {
+it.each([true,false])('does not seed removed global filters after hydration (saved empty list: %s)', async (savedEmpty) => {
   localStorage.setItem('sb-test-auth-token', JSON.stringify({ user: { id: 'pins-late-read' } }));
   const key = getUserPrefix() + FISH_CAPTURE_EXCLUSIONS_KEY;
   let finish!: () => void;
@@ -32,8 +32,8 @@ it.each([true,false])('waits for account hydration before seeding pin filters (s
   try {
     render(panel());
     fireEvent.click(screen.getByRole('button', { name: '奥卡姆剃刀' }));
-  fireEvent.click(screen.getByText('全局过滤',{selector:'summary'}));
-    fireEvent.click(screen.getByText('算法条件', { selector: 'summary' }));
+    expect(screen.queryByText('全局过滤')).toBeNull();
+    expect(screen.getByText('分路剃刀')).toBeVisible();
     await waitFor(() => expect(check).toHaveBeenCalled());
     expect(screen.queryAllByLabelText(/^启用算法否决 /)).toHaveLength(0);
     await act(async () => {
@@ -44,8 +44,7 @@ it.each([true,false])('waits for account hydration before seeding pin filters (s
       finish();
       await pending;
     });
-    await screen.findByLabelText('添加算法否决');
-    await waitFor(() => expect(screen.queryAllByLabelText(/^启用算法否决 /)).toHaveLength(savedEmpty ? 0 : 5));
+    expect(screen.queryByLabelText('添加算法否决')).toBeNull();
     expect(readPersistedStateRaw(key)).toBe(savedEmpty ? '[]' : null);
   } finally {
     cleanup();
@@ -53,3 +52,14 @@ it.each([true,false])('waits for account hydration before seeding pin filters (s
     localStorage.clear();
   }
 }, 30000);
+
+it('保存其他捕捞参数不会写入隐藏的默认过滤条件',async()=>{
+  const key=getUserPrefix()+FISH_CAPTURE_EXCLUSIONS_KEY;
+  render(panel());
+  fireEvent.click(screen.getByRole('radio',{name:'并集'}));
+  const save=screen.getByRole('button',{name:'保存设置'});
+  fireEvent.click(save);
+  await waitFor(()=>expect(save).toBeEnabled());
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(readPersistedStateRaw(key)).toBeNull();
+});
