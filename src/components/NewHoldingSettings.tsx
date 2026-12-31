@@ -9,7 +9,7 @@ import { InvestigationEnabled } from './InvestigationEnabled';
 import { BackgroundInvestigation } from './BackgroundInvestigation';
 import {createContext,useContext,type ReactNode,type ComponentProps} from 'react';
 import {createPortal} from 'react-dom';
-import {NewAdditionSections} from './NewAdditionSections';
+import {NewAdditionSections,SharedAdditionExits} from './NewAdditionSections';
 import {AfterMirrorRules,BeforeMirrorRules,PeriodRules,RoundPicker} from './NewWithdrawalRules';
 import {additionFirstDraft} from '@/lib/fish/newWithdrawalDraft';
 import {ADDITION_FIRST} from '@/lib/fish/qualityVetoStages';
@@ -85,8 +85,8 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
   const [selected,setSelected]=useState(0);
   const limit=draft.addition.enabled ? Math.min(100,Math.max(0,Math.floor(Number(draft.addition.maxRounds)||0))) : 0;
   const focused=cooking && !imageCapture;
-  const phase=picked>limit+2?0:picked;
-  const round=focused?Math.max(0,phase-2):Math.min(selected,limit);
+  const phase=picked;
+  const round=focused?(phase===3?Math.min(Math.max(1,selected),limit):0):Math.min(selected,limit);
   const panel='fish-exit-panel space-y-2 rounded-lg border border-border px-3 py-2.5 text-xs';
   const line='flex min-h-9 items-center gap-1.5 border-t border-border/50 py-1';
   const setting='grid min-w-0 flex-1 grid-cols-[7rem_minmax(0,1fr)] items-center gap-2 text-xs font-medium';
@@ -111,15 +111,21 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
       </div>
       {!priority && conversionError && <p role="alert" className="text-xs text-destructive">{conversionError}</p>}
       <div role="group" aria-label="撤出阶段" className="cook-rounds cook-withdrawal" data-settings-image-skip="">
-        {['全程通用','镜像前','镜像后未加仓前',...Array.from({length:limit},(_,i)=>`第 ${i+1} 次加仓后`)].map((label,i)=>
+        {['全程通用','镜像前','镜像后未加仓前','加仓后'].map((label,i)=>
           <button type="button" key={label} onClick={()=>{
             setPhase(i);
             if(i===1 || i===2) setVisited(prev=>({...prev,[i===1?'before':'after']:true}));
           }} aria-pressed={phase===i}>{label}</button>)}
       </div>
+      {phase===3 && (limit>0 ?
+        <div role="group" aria-label="加仓后轮次" className="cook-rounds gap-y-1" data-settings-image-skip="">
+          {Array.from({length:limit},(_,i)=>
+            <button type="button" key={i} aria-pressed={round===i+1} onClick={()=>setSelected(i+1)}>第 {i+1} 次加仓后</button>)}
+        </div> :
+        <p className="py-3 text-xs text-muted-foreground">暂无加仓轮次，请先在安检通道启用条件加仓并设置次数。</p>)}
     </>}
     {imageCapture && priority && <p className="text-xs">加仓优先 · 仅未加仓时区分镜像前后，首次加仓成交后按累计次数切换。</p>}
-    <section hidden={focused && (phase===1||phase===2)} className={panel} aria-label="通用撤出预案">
+    <section hidden={focused && (phase!==0 && round===0)} className={panel} aria-label="通用撤出预案">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {!focused && <Heading index="01" title="通用撤出预案"/>}
         {!focused && limit>0 && <RoundPicker compact={focused} label="通用预案轮次" limit={limit} value={round} onChange={setSelected}/>}
@@ -199,6 +205,8 @@ function HoldingMonitorEditor({ plan, draft, setDraft, displayName }: {
           </div>
         </div>
       </>}
+      {focused && phase===0 && limit>0 && <SharedAdditionExits all={draft.addition}
+        setDraft={addition=>setDraft({...draft,addition})} vetoStages={draft.vetoStages} setVetoStages={updateStages}/>}
       {(round>0 || (imageCapture && limit>0)) && <NewAdditionSections compact={focused} inspection={false}
         inspectionRound={[Math.max(0,round-1),i=>setSelected(i+1)]}
         draft={draft.addition} setDraft={addition=>setDraft({...draft,addition})}

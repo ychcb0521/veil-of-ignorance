@@ -47,6 +47,13 @@ it('copies the cooking position trigger count into new rounds and restores separ
   expect(screen.getByLabelText('算法否决 1 触发次数')).toHaveValue(5);
   change(field,'3');
   button('消防通道');
+  const phases=screen.getByRole('group',{name:'撤出阶段'});
+  expect(within(phases).getAllByRole('button').map(b=>b.textContent)).toEqual(['全程通用','镜像前','镜像后未加仓前','加仓后']);
+  expect(screen.queryByText('第 1 次加仓后',{selector:'button'})).toBeNull();
+  expect(screen.getByLabelText('一票次数切换峰值口径')).toBeVisible();
+  button('加仓后');
+  expect(screen.queryByLabelText('一票次数切换峰值口径')).toBeNull();
+  expect(screen.getByRole('button',{name:'第 1 次加仓后'})).toHaveAttribute('aria-pressed','true');
   button('第 1 次加仓后');
   const section=within(screen.getByLabelText('通用撤出预案'));
   fireEvent.click(section.getByText('添加条件'));
@@ -87,6 +94,7 @@ it('copies the cooking position trigger count into new rounds and restores separ
   expect(screen.getByLabelText(field)).toHaveValue(3);
   change(field,'1');
   button('消防通道');
+  button('加仓后');
   button('第 1 次加仓后');
   expect(screen.getByLabelText(exit+'触发次数')).toHaveValue(2);
   button('第 2 次加仓后');
@@ -98,3 +106,12 @@ it('copies the cooking position trigger count into new rounds and restores separ
   expect(updated.rounds![1].condition).not.toHaveProperty('triggerCount');
   expect(saved.addition!.rounds!.map(round=>round.condition?.triggerCount?.n)).toEqual([2,3]);
 },30000);
+
+it('未启用加仓仍可进入加仓后，不显示通用条件或虚构轮次',()=>{
+  const plan=freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'fire'));
+  render(<NewHoldingSettings plans={[plan]} saveDraft={vi.fn()} instant={{renderActions:()=>null}}/>);
+  fireEvent.click(screen.getByRole('button',{name:'加仓后'}));
+  expect(screen.getByText(/暂无加仓轮次/)).toBeVisible();
+  expect(screen.queryByRole('group',{name:'加仓后轮次'})).toBeNull();
+  expect(screen.getByLabelText('通用撤出预案')).not.toBeVisible();
+});

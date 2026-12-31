@@ -237,8 +237,7 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
   </div></div>
   </> : <>
 
-  {vetoStages?.mode!=='addition-first-v2' && <><label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.atrRejectExit} onChange={e=>setDraft({...all,atrRejectExit:e.target.checked?'atr-price-reject-exit-v1':undefined})}/>真实波动率占现价（%）否决加仓时仍启用本轮卖出设置</label>
-  <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.marginRejectExit} onChange={e=>setDraft({...all,marginRejectExit:e.target.checked?'margin-reject-exit-v1':undefined})}/>本金不足时仍启用本次加仓的卖出设置</label></>}
+  {!compact&&<RejectedExitOptions all={all} setDraft={setDraft} vetoStages={vetoStages}/>}
   </>}
   {inspection && imageRound == null && <FishAdditionContinuation enabled={all.enabled} value={all.continuation}
     onChange={continuation=>setDraft({...all,continuation})}/>}
@@ -526,10 +525,7 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
             <p className="text-[11px] text-muted-foreground">旧版 · 仅镜像{scope==='before'?'前':'后'}</p>
             <PeriodRules compact scope={scope} label={'第 '+n+' 次加仓后 '+scope+' '} rows={rows} update={update}/>
           </div>)}
-        <div className={compact?"cook-stage-fields":"grid gap-2 sm:grid-cols-2"}>
-      {vetoStages.mode!=='addition-first-v2' && <label className="space-y-1 text-[10px] text-muted-foreground">与已有条件（各次通用）<select aria-label="一票次数切换条件范围" className={field+' w-full'} value={vetoStages.mode} onChange={e=>setVetoStages({...vetoStages,mode:e.target.value as VetoStagesDraft['mode']})}><option value="overlay">同类替换，其余并存</option><option value="replace">整组替换</option></select></label>}
-      <label className="space-y-1 text-[10px] text-muted-foreground">回撤峰值（各次通用）<select aria-label="一票次数切换峰值口径" className={field+' w-full'} value={vetoStages.peakBasis} onChange={e=>setVetoStages({...vetoStages,peakBasis:e.target.value as VetoStagesDraft['peakBasis']})}><option value="stage">从本次加仓价重新记录</option><option value="holding">沿用持仓最高价</option></select></label>
-        </div>
+        {!compact&&<RoundExitOptions vetoStages={vetoStages} setVetoStages={setVetoStages}/>}
       </div>;
     })()}
    <label className="inline-flex items-center gap-1.5 text-[11px]"><input type="checkbox" aria-label={`第 ${index+1} 次加仓后改用卖出算法`} checked={d.sellSwitch.enabled} onChange={e=>patch({sellSwitch:{...d.sellSwitch,enabled:e.target.checked,choice:d.sellSwitch.choice||choices[0]?.key||''}})}/>本次加仓后改用卖出算法</label>
@@ -540,4 +536,27 @@ export function NewAdditionSections({compact,inspection,inspectionRound,draft:al
   </>}
   {imageCapture&&imageRound==null&&<div hidden data-settings-image-include="">{roundIndices.map(i=>i===index?null:<div key={i}><h4>第 {i+1} 次加仓 · 完整条件</h4><NewAdditionSections inspection={inspection} draft={all} setDraft={()=>{}} vetoStages={vetoStages} setVetoStages={()=>{}} imageRound={i}/></div>)}</div>}
  </section>;
+}
+
+type SharedExitProps = {
+ all:AdditionDraft;
+ setDraft:(draft:AdditionDraft)=>void;
+ vetoStages?:VetoStagesDraft;
+}
+function RejectedExitOptions({all,setDraft,vetoStages}:SharedExitProps){
+ return <>  {vetoStages?.mode!=='addition-first-v2' && <><label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.atrRejectExit} onChange={e=>setDraft({...all,atrRejectExit:e.target.checked?'atr-price-reject-exit-v1':undefined})}/>真实波动率占现价（%）否决加仓时仍启用本轮卖出设置</label>
+  <label className="flex items-center gap-2 text-[11px]"><input type="checkbox" disabled={!all.enabled} checked={!!all.marginRejectExit} onChange={e=>setDraft({...all,marginRejectExit:e.target.checked?'margin-reject-exit-v1':undefined})}/>本金不足时仍启用本次加仓的卖出设置</label></>}</>;
+}
+type RoundExitProps = {vetoStages:VetoStagesDraft;setVetoStages:(v:VetoStagesDraft)=>void};
+function RoundExitOptions({vetoStages,setVetoStages,compact}:RoundExitProps & {compact?:boolean}){
+ return (        <div className={compact?"cook-stage-fields":"grid gap-2 sm:grid-cols-2"}>
+      {vetoStages.mode!=='addition-first-v2' && <label className="space-y-1 text-[10px] text-muted-foreground">与已有条件（各次通用）<select aria-label="一票次数切换条件范围" className={field+' w-full'} value={vetoStages.mode} onChange={e=>setVetoStages({...vetoStages,mode:e.target.value as VetoStagesDraft['mode']})}><option value="overlay">同类替换，其余并存</option><option value="replace">整组替换</option></select></label>}
+      <label className="space-y-1 text-[10px] text-muted-foreground">回撤峰值（各次通用）<select aria-label="一票次数切换峰值口径" className={field+' w-full'} value={vetoStages.peakBasis} onChange={e=>setVetoStages({...vetoStages,peakBasis:e.target.value as VetoStagesDraft['peakBasis']})}><option value="stage">从本次加仓价重新记录</option><option value="holding">沿用持仓最高价</option></select></label>
+        </div>);
+}
+export function SharedAdditionExits(props:SharedExitProps & RoundExitProps){
+ return <div className="space-y-2 border-t pt-2">
+  <RejectedExitOptions {...props}/>
+  <RoundExitOptions {...props} compact/>
+ </div>;
 }
