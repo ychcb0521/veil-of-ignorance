@@ -18,5 +18,18 @@ export function calendarShare(days:Record<string,Day>,month:string){
      values.map((d,i)=>[Number(keys[i].slice(-2)),pct(d.pnl,Number(d.open)),
        (d.partial?1:0)+(Number(d.risk)>0?2:0)+(d.pnl>0?4:d.pnl<0?8:0)])];
  });
- return {month:btoa(JSON.stringify(data.filter(m=>m[0]===month))),all:btoa(JSON.stringify(data))};
+ return {all:btoa(JSON.stringify(data)),count:data.length};
+}
+export async function calendarFragment(all:string,ym:string){
+ const encode=(s:string)=>s.replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+ const fallback='v2.'+ym+'.'+encode(all);
+ if(typeof CompressionStream==='undefined'||typeof Blob.prototype.stream!=='function')return fallback;
+ try{
+   const stream=new Blob([atob(all)]).stream().pipeThrough(new CompressionStream('gzip'));
+   const bytes=new Uint8Array(await new Response(stream).arrayBuffer());
+   let compressed='';
+   for(const b of bytes)compressed+=String.fromCharCode(b);
+   const packed='gz2.'+ym+'.'+encode(btoa(compressed));
+   return packed.length<fallback.length?packed:fallback;
+ }catch{return fallback}
 }

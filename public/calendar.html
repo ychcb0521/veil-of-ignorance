@@ -81,24 +81,49 @@ function render(data,i){
   };
  }
 }
-function load(){
+let generation=0;
+async function unpack(raw){
+ const [format,ym,payload,extra]=raw.split('.');
+ if(!ym&&!raw.includes('.'))return [JSON.parse(atob(raw)),null];
+ if(!['v2','gz2'].includes(format)||extra!==undefined||!payload)throw Error();
+ let text=atob(payload.replaceAll('-','+').replaceAll('_','/'));
+ if(format==='gz2'){
+  const bytes=Uint8Array.from(text,c=>c.charCodeAt(0));
+  const reader=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  const decoder=new TextDecoder();
+  text='';
+  while(true){
+   const {done,value}=await reader.read();
+   if(done)break;
+   if(text.length+value.length>500000){await reader.cancel();throw Error()}
+   text+=decoder.decode(value);
+  }
+ }
+ return [JSON.parse(text),ym];
+}
+async function load(){
+ const current=++generation;
  const raw=embedded.startsWith('__')?location.hash.slice(1):embedded;
  $('nav').style.display='none';
  $('grid').replaceChildren();$('summary').replaceChildren();
  if(!raw){$('status').textContent='请从盈亏日历点击「分享」，生成带数据的链接。';return}
  try{
   if(raw.length>500000)throw Error();
-  const data=JSON.parse(atob(raw)),num=v=>v===null||Number.isFinite(v);
+  const [data,initial]=await unpack(raw);
+  if(current!==generation)return;
+  const num=v=>v===null||Number.isFinite(v);
   if(!Array.isArray(data)||!data.length||data.length>600||!data.every(([ym,r,d,days])=>
     typeof ym==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)&&num(r)&&num(d)&&Array.isArray(days)&&days.length&&days.length<=31&&
     days.every(([day,v,f])=>Number.isInteger(day)&&day>=1&&day<=31&&num(v)&&Number.isInteger(f)&&f>=0&&f<=15)))throw Error();
+  const first=initial===null?data.length-1:data.findIndex(row=>row[0]===initial);
+  if(first<0)throw Error();
   $('nav').style.display='flex';
   $('month').replaceChildren(...data.map(([ym],i)=>new Option(ym.replace('-',' 年 ')+' 月',i)));
   $('month').onchange=()=>render(data,$('month').selectedIndex);
   $('prev').onclick=()=>render(data,$('month').selectedIndex-1);
   $('next').onclick=()=>render(data,$('month').selectedIndex+1);
-  render(data,data.length-1);
- }catch{$('status').textContent='分享数据不完整，请重新获取。'}
+  render(data,first);
+ }catch{if(current!==generation)return;$('status').textContent='分享数据不完整，请重新获取。'}
 }
 if(embedded.startsWith('__'))window.addEventListener('hashchange',load);
 load();

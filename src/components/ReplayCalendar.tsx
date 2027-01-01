@@ -2,7 +2,7 @@ import {qualityMonitorCampaignPath} from '@/lib/fish/qualityMonitorCampaign';
 import {useEffect,useState,useRef} from 'react';
 import {calendarGroups} from '@/lib/fish/pinnedReplay';
 import type {DiskRound} from '@/lib/fish/localMonitorFiles';
-import {calendarShare} from '@/lib/fish/calendarShare';
+import {calendarShare,calendarFragment} from '@/lib/fish/calendarShare';
 import template from './replayCalendar.html?raw';
 
 export function ReplayCalendar({round}:{round:DiskRound}) {
@@ -91,11 +91,18 @@ export function ReplayCalendar({round}:{round:DiskRound}) {
 
 function SharePanel({share,close}:{share:ReturnType<typeof calendarShare>&{ym:string};close:()=>void}){
   const [message,setMessage]=useState('');
-  const url=new URL('/calendar.html',window.location.origin);
-  url.hash=share.month;
+  const [href,setHref]=useState('');
+  useEffect(()=>{
+    let active=true;
+    setHref('');
+    void calendarFragment(share.all,share.ym).then(fragment=>{
+      if(active)setHref(new URL('/calendar.html#'+fragment,window.location.origin).href);
+    });
+    return ()=>{active=false};
+  },[share]);
   const link=useRef<HTMLInputElement>(null);
   async function copy(){
-    try{await navigator.clipboard.writeText(url.href);setMessage('已复制当月链接')}
+    try{await navigator.clipboard.writeText(href);setMessage('已复制全部月份链接')}
     catch{link.current?.select();setMessage('请手动复制已选中的链接')}
   }
   async function download(){
@@ -103,7 +110,7 @@ function SharePanel({share,close}:{share:ReturnType<typeof calendarShare>&{ym:st
       const response=await fetch('/calendar.html',{credentials:'omit',redirect:'error'});
       const source=await response.text();
       if(!response.ok||!source.includes('__CALENDAR_DATA__'))throw Error();
-      const content=source.replace('__CALENDAR_DATA__',share.all);
+      const content=source.replace('__CALENDAR_DATA__','v2.'+share.ym+'.'+share.all);
       const file=URL.createObjectURL(new Blob([content],{type:'text/html;charset=utf-8'}));
       const a=document.createElement('a');
       a.href=file;a.download='交易日历-当前组.html';a.click();
@@ -116,11 +123,11 @@ function SharePanel({share,close}:{share:ReturnType<typeof calendarShare>&{ym:st
       <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">分享交易日历</h2>
         <button autoFocus aria-label="关闭分享" className="px-2 text-xl" onClick={close}>×</button></div>
       <p className="my-3 text-muted-foreground">仅含收益率、回撤、盈亏天数与风险标记。任何持有链接或文件的人均可查看。</p>
-      <label>{share.ym} · 当月链接
-        <input readOnly ref={link} onFocus={e=>e.target.select()} className="my-2 w-full rounded-md border bg-muted p-2" value={url.href}/>
+      <label>当前组全部 {share.count} 个月 · 打开时显示 {share.ym}
+        <input readOnly ref={link} onFocus={e=>e.target.select()} className="my-2 w-full rounded-md border bg-muted p-2" value={href}/>
       </label>
-      <div className="flex items-center gap-3"><button onClick={copy} className="flex-1 rounded-md bg-[#08745e] p-2 text-white">复制当月链接</button>
-        <a href={url.href} target="_blank" rel="noopener noreferrer" className="px-3 underline">预览</a></div>
+      <div className="flex items-center gap-3"><button disabled={!href} onClick={copy} className="flex-1 rounded-md bg-[#08745e] p-2 text-white">复制全部月份链接</button>
+        {href&&<a href={href} target="_blank" rel="noopener noreferrer" className="px-3 underline">预览</a>}</div>
       <button onClick={download} className="mt-4 w-full rounded-md border p-2">下载当前组全部月份 · HTML</button>
       <p role="status" className="mt-2 text-center text-xs">{message}</p>
     </section>
