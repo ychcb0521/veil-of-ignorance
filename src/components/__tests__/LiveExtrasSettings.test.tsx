@@ -260,7 +260,7 @@ describe('LiveExtrasSettings 5 fixes', () => {
     expect(screen.getByRole('button',{name:'冷静期 · 0 个合约生效'})).toBeTruthy();
     expect(follow.releaseCooldown).toHaveBeenCalledWith('EDENUSDT','order:trade',expect.anything());
   });
-  it('P0 #1: re-freezes working copy when applying liveEntryVersion/nativeStopVersion/liveAdditionVersion without version mismatch or mutating original plan', async () => {
+  it('P0 #1: re-freezes working copy when applying only liveAdditionVersion without version mismatch or mutating original plan', async () => {
     const originalPlan = makeFrozenMonitorPlan({
       liveEntryVersion: LIVE_ENTRY_V2,
       nativeStopVersion: NATIVE_STOP_TEMPLATE_LINES_VERSION,
@@ -300,15 +300,14 @@ describe('LiveExtrasSettings 5 fixes', () => {
       </Dialog>,
     );
 
-    // 切换首仓有效期 v2 -> v5，并勾选实盘加仓 v2
-    fireEvent.change(screen.getByLabelText('币安实盘首仓有效期'), { target: { value: LIVE_ENTRY_V5 } });
     fireEvent.click(screen.getByLabelText('币安实盘加仓：完整执行（v2）'));
     fireEvent.click(screen.getByRole('button', { name: '应用到当前实盘' }));
 
     await waitFor(() => expect(saveMonitor).toHaveBeenCalledTimes(1));
     const saved = savedChoices[0] as { plan: ReturnType<typeof makeFrozenMonitorPlan> };
     expect(saveMonitor.mock.calls[0][1 as number]).toBe('paper-recovery-v3');
-    expect(saved.plan.liveEntryVersion).toBe(LIVE_ENTRY_V5);
+    expect(saved.plan.liveEntryVersion).toBe(LIVE_ENTRY_V2);
+    expect(saved.plan.nativeStopVersion).toBe(NATIVE_STOP_TEMPLATE_LINES_VERSION);
     expect(saved.plan.liveAdditionVersion).toBe(LIVE_ADDITION_V2);
     expect(planVersionChanges(saved.plan)).toEqual([]);
     expect(instantMonitorTemplateIssue(saved as never)).toBeUndefined();
@@ -329,7 +328,7 @@ describe('LiveExtrasSettings 5 fixes', () => {
     expect(activeLiveExtrasTemplates(mergedAfterDelete).map(t => t.name)).toEqual(['实盘附加_20261209_B']);
   });
 
-  it('P1 #3 & #4: limits selectable options to v2/v3 for liveEntryVersion and v3 for nativeStopVersion while keeping legacy saved values readable', () => {
+  it('omits entry and stop controls even for legacy settings', () => {
     const legacyPlan = makeFrozenMonitorPlan({
       liveEntryVersion: LIVE_ENTRY_V4,
       nativeStopVersion: NATIVE_STOP_TIGHTEST_VERSION,
@@ -359,15 +358,9 @@ describe('LiveExtrasSettings 5 fixes', () => {
       </Dialog>,
     );
 
-    const entrySelect = screen.getByLabelText('币安实盘首仓有效期') as HTMLSelectElement;
-    expect(entrySelect.value).toBe(LIVE_ENTRY_V4);
-    const enabledEntryOptions = Array.from(entrySelect.options).filter(o => !o.disabled).map(o => o.value);
-    expect(enabledEntryOptions).toEqual([LIVE_ENTRY_V2, LIVE_ENTRY_V5]);
-
-    const stopSelect = screen.getByLabelText('币安实盘止损口径') as HTMLSelectElement;
-    expect(stopSelect.value).toBe(NATIVE_STOP_TIGHTEST_VERSION);
-    const enabledStopOptions = Array.from(stopSelect.options).filter(o => !o.disabled).map(o => o.value);
-    expect(enabledStopOptions).toEqual([NATIVE_STOP_TEMPLATE_LINES_VERSION]);
+    expect(screen.queryByLabelText('币安实盘首仓有效期')).toBeNull();
+    expect(screen.queryByLabelText('币安实盘止损口径')).toBeNull();
+    expect(screen.getByText('② 持仓中 · 加仓执行')).toBeTruthy();
   });
 
   it('only reports an executor trip and requires confirmation to reset it', async () => {
@@ -463,7 +456,7 @@ describe('实盘附加应用回执', () => {
     const plan = makeFrozenMonitorPlan({ liveEntryVersion: LIVE_ENTRY_V2 });
     const state = { account: 'user-a', instantMonitor: { settings: { templateId: 't', name: 'T', plan }, save } };
     render(<Dialog open><DialogContent><LiveExtrasSettings state={state as never} follow={follow as never} done={() => {}} /></DialogContent></Dialog>);
-    fireEvent.change(screen.getByLabelText('币安实盘首仓有效期'), { target: { value: LIVE_ENTRY_V5 } });
+    fireEvent.click(screen.getByLabelText('币安实盘加仓：完整执行（v2）'));
   };
   it('stops at a missing acknowledgement, unlocks the form and never advances on late completion', async () => {
     vi.useFakeTimers();
@@ -474,7 +467,7 @@ describe('实盘附加应用回执', () => {
       const button = screen.getByRole('button', { name: '应用到当前实盘' });
       fireEvent.click(button); fireEvent.click(button);
       expect(save).toHaveBeenCalledTimes(1);
-      expect(screen.getByText('正在确认首仓/止损/加仓工作副本…')).toBeTruthy();
+      expect(screen.getByText('正在确认加仓工作副本…')).toBeTruthy();
       await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
       expect(screen.getByRole('alert').textContent).toContain('结果待核对');
       expect((button as HTMLButtonElement).disabled).toBe(false);
@@ -491,7 +484,7 @@ describe('实盘附加应用回执', () => {
     fireEvent.click(box);
     fireEvent.click(screen.getByRole('button', { name: '应用到当前实盘' }));
     const err = await screen.findByRole('alert');
-    expect(err.textContent).toContain('已确认首仓/止损/加仓实盘口径');
+    expect(err.textContent).toContain('已确认加仓实盘口径');
     expect(err.textContent).toContain('执行端接管退出判定未确认');
     expect(follow.configureTakeover).toHaveBeenCalledTimes(1);
   });
@@ -502,12 +495,12 @@ it('C1319 由实盘辅助单独确认，旧端、断开和待核账均不允许�
  const configureFunding=vi.fn(async(_s:unknown,_enabled:boolean)=>({}));
  const status={version:1,enabled:false,revision:0,session:'unit',suffix:'2345',pending:false};
  const panel=(c1319?:object,connected=true)=><Dialog open><DialogContent><LiveExtrasSettings state={state} done={()=>{}}
-   follow={{owner:'acct',connected,handoff:{authorized:true,stage:'active'},c1319,live373:c1319?1:undefined,configureFunding} as never}/></DialogContent></Dialog>;
+   follow={{owner:'acct',connected,handoff:{authorized:true,stage:'active'},c1319,live373:c1319?1:undefined,digest1344:c1319?1:undefined,configureFunding} as never}/></DialogContent></Dialog>;
  const view=render(panel());
  expect(screen.getByRole('region',{name:'C 方案自动补款'})).toHaveTextContent('1323');
- expect(screen.getByRole('region',{name:'C 方案自动补款'})).not.toHaveTextContent('实盘规则已接入');
+ expect(screen.getByRole('region',{name:'C 方案自动补款'})).not.toHaveTextContent('实盘规则 · 1344');
  view.rerender(panel(status));
- expect(screen.getByRole('region',{name:'C 方案自动补款'})).toHaveTextContent('Return373B 实盘规则已接入');
+ expect(screen.getByRole('region',{name:'C 方案自动补款'})).toHaveTextContent('实盘规则 · 1344');
  fireEvent.click(screen.getByRole('button',{name:'开启自动补款'}));
  expect(configureFunding).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole('button',{name:'取消开启'}));

@@ -28,8 +28,6 @@ import {
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
 import { freezeQualityPlan, planVersionChanges } from '@/lib/fish/qualityPlanVersions';
 import { LIVE_ADDITION_V2 } from '@/lib/fish/usdtLiveAddition';
-import { isLiveEntryVersion, LIVE_ENTRY_V2, LIVE_ENTRY_V3, LIVE_ENTRY_V4, LIVE_ENTRY_V5 } from '@/lib/fish/usdtLiveEntryV2';
-import { NATIVE_STOP_TEMPLATE_LINES_VERSION, NATIVE_STOP_TIGHTEST_VERSION } from '@/lib/fish/usdtNativeStop';
 import { formatUTC8 } from '@/lib/timeFormat';
 import { LiveSeatSettings } from './LiveSeatSettings';
 import { LiveCooldownSettings } from './LiveCooldownSettings';
@@ -358,36 +356,30 @@ export function LiveExtrasSettings({
         }
       }
 
-      current = '首仓/止损/加仓工作副本';
-      // 2. 持仓监测方案里的实盘口径（首仓有效期、原生止损、实盘加仓）
+      current = '加仓工作副本';
+      // 2. 只更新加仓，保留当前监测方案的首仓与止损版本。
       if (monitor?.settings && currentPlan && !isLegacyQualityPlan(currentPlan)) {
         const planChanged =
-          draft.liveEntryVersion !== currentPlan.liveEntryVersion
-          || draft.nativeStopVersion !== currentPlan.nativeStopVersion
-          || draft.liveAdditionVersion !== currentPlan.liveAdditionVersion;
+          draft.liveAdditionVersion !== currentPlan.liveAdditionVersion;
         if (planChanged) {
           if (currentPlan.frozenVersions?.length && planVersionChanges(currentPlan).length) {
             throw Error('当前持仓监测工作副本的算法版本已与代码不一致，请先在「烹小鲜」重新选择模板');
           }
           const {
             frozenVersions: _previousVersions,
-            liveEntryVersion: _prevEntry,
-            nativeStopVersion: _prevStop,
             liveAdditionVersion: _prevAdd,
             ...planBase
           } = structuredClone(currentPlan);
           const nextPlan = freezeQualityPlan({
             ...planBase,
-            ...(draft.liveEntryVersion ? { liveEntryVersion: draft.liveEntryVersion } : {}),
-            ...(draft.nativeStopVersion ? { nativeStopVersion: draft.nativeStopVersion } : {}),
             ...(draft.liveAdditionVersion ? { liveAdditionVersion: draft.liveAdditionVersion } : {}),
           });
-          await step('首仓/止损/加仓工作副本', () => monitor.save({
+          await step('加仓工作副本', () => monitor.save({
             id: monitor.settings.templateId,
             name: monitor.settings.name,
             plan: nextPlan,
           }, monitor.settings?.paperExecution));
-          applied.push('首仓/止损/加仓实盘口径');
+          applied.push('加仓实盘口径');
         }
       }
 
@@ -495,24 +487,6 @@ export function LiveExtrasSettings({
     return (
       <button type="button" className={`h-7 rounded-md border px-2.5 text-[11px] disabled:opacity-40 ${style}`}
         disabled={busy || disabled} onClick={() => void editTemplate(action)}>{label}</button>
-    );
-  }
-
-  function versionField(label: string, current: string | undefined, change: (value: string) => void,
-    options: [value: string, name: string, legacy?: boolean][], hint: string, text: string) {
-    const selected = current ?? '';
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-2 font-medium">
-          {label}
-          <select aria-label={label} className={fieldClass} value={selected} disabled={busy}
-            onChange={event => change(event.target.value)}>
-            {options.map(([value, name, legacy]) => !legacy || value === selected
-              ? <option key={value} value={value} disabled={legacy}>{name}</option> : null)}
-          </select>
-        </label>
-        <FishSettingsHelp label={hint}><p>{text}</p></FishSettingsHelp>
-      </div>
     );
   }
 
@@ -710,53 +684,10 @@ export function LiveExtrasSettings({
         <LiveCooldownSettings follow={follow} disabled={busy}/>
         <LiveLossPauseSettings follow={follow} disabled={busy}/>
 
-        {/* ② 首仓开仓（信号入选 → 买入成交） */}
-        <section className={sectionClass} data-testid="live-extras-stage-2">
-          <div className="flex items-center gap-1.5">
-            <h4 className="font-medium">② 首仓开仓</h4>
-            <BuiltInRules label="首仓内置规则" rules={[
-              ['市价开仓 (market-v1)', '首仓与加仓采用市价单提交，避免限价挂单踏空。'],
-              ['首仓预热 (entry-prewarm-v1)', '等待首仓止损检查点期间提前预热逐仓模式、杠杆与旧挂单清理，缩短成交延迟。'],
-              ['静态百分比止损兜底 (entry-pct-fallback-v1)', '首仓箱体止损线尚未确认时，先按模板静态百分比止损线开仓并挂保护单，待箱体线确认后再上移。'],
-              ['未成交首仓 20 分钟作废', '超过 20 分钟仍未成交的空仓首单自动退役，不再阻塞同合约后续信号。'],
-            ]} />
-          </div>
-
-          {versionField('币安实盘首仓有效期', draft.liveEntryVersion, value =>
-            updateDraft({ liveEntryVersion: isLiveEntryVersion(value) ? value : undefined }), [
-            ['', '捕到起 120 秒（原口径 · 已保存旧配置）', true],
-            [LIVE_ENTRY_V2, '入选起 120 秒（v2，超时限价 +1%）'],
-            [LIVE_ENTRY_V3, '捕到起 300 秒（v3 · 已保存旧配置）', true],
-            [LIVE_ENTRY_V4, '入选起 300 秒（v4，满 300s 限价 +3% · 已保存旧配置）', true],
-            [LIVE_ENTRY_V5, '捕到起 300 秒（v5，限价上限 +2.5%）'],
-          ], '实盘首仓说明', '控制信号从捕到/入选到实盘下首仓的等待窗口及晚价保护。应用时会同步写入当前「烹小鲜」的持仓监测工作副本（不改历史已存模板）。')}
-
-        </section>
-
-        {/* ③ 持仓中 · 止损与镜像减仓 */}
-        <section className={sectionClass} data-testid="live-extras-stage-3">
-          <div className="flex items-center gap-1.5">
-            <h4 className="font-medium">③ 持仓中 · 止损与镜像减仓</h4>
-            <BuiltInRules label="止损与镜像内置规则" rules={[
-              ['买前预挂止损 (long-stop-before-buy-v1)', '实盘买入前先核对/准备止损保护，降低裸奔风险。'],
-              ['成交即时挂镜像止盈单 (exchange-mirror-fill-v1)', '首仓成交后直接按实盘成交价与手续费口径挂币安原生镜像止盈单。'],
-              ['低价科学计数法解析', '极低价合约止损/止盈触发价自动兼容科学计数法，防止精度拒单。'],
-            ]} />
-          </div>
-
-          {versionField('币安实盘止损口径', draft.nativeStopVersion, value =>
-            updateDraft({ nativeStopVersion: (value || undefined) as LiveExtrasConfig['nativeStopVersion'] }), [
-            ['', '原口径（按阶段单一参照 · 已保存旧配置）', true],
-            [NATIVE_STOP_TIGHTEST_VERSION, '取最小损失参照（v2，含加仓保本底线 · 已保存旧配置）', true],
-            [NATIVE_STOP_TEMPLATE_LINES_VERSION, '取模板卖出线（v3，保本线不作止损）'],
-          ], '交易所止损说明', 'v3 仅取当下阶段生效的模板触碰型卖出线（含 DBL-5 扣冗余、静态回撤线、镜像后自由静态回撤线）中最高一条挂交易所止损，保本线只用于加仓定量、不挂止损；同一阶段只上移不下调。')}
-
-        </section>
-
-        {/* ④ 持仓中 · 加仓执行 */}
+        {/* ② 持仓中 · 加仓执行 */}
         <section className={sectionClass} data-testid="live-extras-stage-4">
           <div className="flex items-center gap-1.5">
-            <h4 className="font-medium">④ 持仓中 · 加仓执行</h4>
+            <h4 className="font-medium">② 持仓中 · 加仓执行</h4>
             <BuiltInRules label="加仓内置规则" rules={[
               ['加仓快车道 (live-addition-fastlane-v1)', '加仓优先于新开仓执行；成交只核对一次，预挂止损后仅核对余仓数量。'],
               ['错过加仓不补', '因超时、离线或强平保护错过的加仓不事后追补，避免在错误价位放大风险。'],
@@ -769,11 +700,11 @@ export function LiveExtrasSettings({
 
         </section>
 
-        {/* ⑤ 退出与接管 */}
+        {/* ③ 退出与接管 */}
         <section className={sectionClass} data-testid="live-extras-stage-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <h4 className="font-medium">⑤ 退出与接管</h4>
+              <h4 className="font-medium">③ 退出与接管</h4>
               <BuiltInRules label="退出与接管内置规则" rules={[
                 ['平仓快车道 + 退避重试 (live-close-fastlane-v1)', '平仓拥有最高优先级，成交核对一次；失败时自动退避重试并确认全部平清。'],
                 ['模拟盘退出即令实盘退出 (paper-exit-follow-v1)', '模拟盘出现全部退出而实盘仍持有时，执行端约 1 秒内以市价全平实盘（已手动切接续方案的除外）。'],
@@ -805,10 +736,10 @@ export function LiveExtrasSettings({
           <p className="text-[11px]">模拟盘全平将联动实盘退出（手动接续除外）。</p>
         </section>
 
-        {/* ⑥ 离线看门狗与报警（全天候监控） */}
+        {/* ④ 离线看门狗与报警（全天候监控） */}
         <section className={sectionClass} data-testid="live-extras-stage-6">
           <div className="flex items-center gap-1.5">
-            <h4 className="font-medium">⑥ 离线看门狗与报警</h4>
+            <h4 className="font-medium">④ 离线看门狗与报警</h4>
           </div>
 
           {renderWatchdog('live', <>
