@@ -1,3 +1,4 @@
+import {hasNet24,withNet24,NET24_LABEL} from '@/lib/fish/razorNet24';
 import {FishSettingsHelp} from './FishSettingsHelp';
 import {CookingSection} from './CookingSection';
 import {createContext,type ReactNode} from 'react';
@@ -31,7 +32,14 @@ export function PaperGapEditor({value,set,basic,position,children,memory,live=fa
         <input aria-label="1分钟急跌保护阈值" type="number" min="0.01" max="99.99" step="any" className="mx-1 w-16 rounded border bg-background px-2" value={value.minuteExitPct||''} onChange={e=>set({...value,minuteExitPct:Number(e.target.value)})}/>%</label>}
     </div>
  </div>;
+ const dual=value?.doubleVeto,book=dual?.capture.razors;
  const inspection=value?.doubleVeto&&<div className="space-y-1 rounded-md bg-muted/50 p-3 text-xs">
+      {dual && book && dual.version==='a5c-double-raw4-v3' && book.plans.some(p=>p.name.trim()==='方案 0' && p.id===dual.capture.roles?.[0]?.razorId) &&
+       <label className="flex min-h-9 items-center gap-2 border-b py-2">
+        <input type="checkbox" checked={hasNet24(book)} onChange={e=>set({...value,doubleVeto:{...dual,
+          capture:{...dual.capture,razors:withNet24(book,e.target.checked)}}})}/>
+        {NET24_LABEL}
+       </label>}
       {value.doubleVeto.version!=='a5c-double-v1'&&<div className="font-medium">本笔持仓累计否决 3 次后停止加仓。同一时刻只计一次，加仓成功不清零，退出规则不变。</div>}
       {value.doubleVeto.version==='a5c-net12-v4'&&<div>加仓否决 · 带方向的两因素 ADX 原值（14 / 3），最近 48 根已收盘 15 分钟 K 线的 12 小时净累积 ＜ 0。缺读数时跳过本次加仓。</div>}
       {(value.doubleVeto.version==='a5c-double-raw4-v3'||value.doubleVeto.version==='a5c-net12-v4')&&<div>方案 0 含 5 分钟 ATR 占比 ＜0.3% 或 ＞4.5%、15 分钟 ＜{value.doubleVeto.capture.razors?.plans[0]?.gates?.flatMap(g=>g.kind==='atr14-15m-signal-pct-v1'?[g.upperExclusive]:[])[0]??1}% 否决。另查已收盘 15 分钟原版、自制双因素 ADX 原值，任一 ＜−4 否决。</div>}
@@ -87,7 +95,7 @@ export function PaperGapEditor({value,set,basic,position,children,memory,live=fa
  {value&&<>
   <details className="cook-notes">
     <summary>查看资金核算与执行规则</summary>
-    {live&&<div>需配套 1344 执行器核验模板。3% 为保证金上限，仍受网页预算和交易所杠杆限制。旧仓沿用原规则。</div>}
+    {live&&<div>需配套 {hasNet24(book)?1358:1344} 或兼容执行器核验模板。3% 为保证金上限，仍受网页预算和交易所杠杆限制。旧仓沿用原规则。</div>}
     {value.return373B&&<div>Return373B · 首仓总权益 3% × 20，初始风险 2.7%。按含浮盈亏可用和现金风险余额双限，首仓不足跳过，加仓按成交时预算缩量。</div>}
     <div>按{mode}账户共享余额核算，预留其他持仓占用。无法核对余额、步长或最低数量时跳过加仓。保存后仅对新仓生效。</div>
   </details>

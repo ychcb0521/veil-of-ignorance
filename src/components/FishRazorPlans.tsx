@@ -1,3 +1,5 @@
+import {NET24_LABEL,net24Rule} from '@/lib/fish/razorNet24';
+import {stableEntryJson} from '@/lib/fish/preEntryThreeStage';
 import {AMPLITUDE_GATE} from '@/lib/fish/razorLimits';
 import {RazorGateRows,newGate,gateDraft,parseGate,type GateDraft} from './FishRazorRows';import type {RazorBand} from '@/lib/fish/razorLimits';
 import { useMemo,useState } from 'react';
@@ -104,6 +106,7 @@ export function RoleRazorBinding({editor,cards,label,rolePlan,onBind}:{rolePlan?
 export function FishRazorPlans({cards,editor,legacy,roles=[]}:{roles?:readonly import('@/lib/fish/sniffRoles').FishSniffRole[];cards:FishCard[];editor:Editor;legacy?:()=>LegacyRazorSource}) {
   const {value,selected,select,locked,onChange,dirty}=editor;
   const [open,setOpen]=useState(false);
+  const netRow=useMemo(()=>indicatorVetoDrafts([net24Rule()])![0],[]);
   if(!value) return <p role="alert">剃刀方案校验失败，请重新载入完整模板。</p>;
   const {plans,bindings}=value;
   const boundId=(c:FishCard)=>(roles.find(r=>r.id===c.role)??roles[0])?.razorId??bindings[razorRoute(c.featureId,c.pref.statistic)];
@@ -111,6 +114,9 @@ export function FishRazorPlans({cards,editor,legacy,roles=[]}:{roles?:readonly i
   const current=plans.filter(p=>bound.has(p.id));
   const active=plans.find(p=>p.id===selected)??current[0]??plans[0];
   const count=cards.filter(boundId).length;
+  const netIndex=active?.name.trim()===LEGACY_PLAN_NAME ? active.rows.findIndex(row=>
+    !row.band && !row.count && row.threshold==='0' && stableEntryJson(row.base)===stableEntryJson(netRow.base) &&
+    stableEntryJson(row.time??{})===stableEntryJson(netRow.time??{})) : -1;
   const hint=current.length===1?' · 当前绑定 '+current[0].name:current.length>1?' · 启用卡绑定 '+current.length+' 个方案':'';
   const update=(patch:Partial<typeof active>)=>onChange({...value,plans:plans.map(p=>p===active?{...p,...patch}:p)});
   const add=()=>{
@@ -160,10 +166,20 @@ export function FishRazorPlans({cards,editor,legacy,roles=[]}:{roles?:readonly i
       </div>
       {active && <div key={active.id} className="razor-list border-t pt-2">
         <p className="mb-1 font-medium">{active.name} · 任一条件命中即剔除，区间含两端</p>
+        {active.name.trim()===LEGACY_PLAN_NAME && <label className="flex min-h-9 items-center gap-2 border-b py-2">
+          <input type="checkbox" disabled={locked} checked={netIndex>=0 && active.rows[netIndex].enabled}
+            onChange={e=>update({rows:netIndex<0?[...active.rows,structuredClone(netRow)]:
+              active.rows.map((r,i)=>i===netIndex?{...r,enabled:e.target.checked}:r)})}/>
+          {NET24_LABEL}
+        </label>}
         <CaptureExclusionFields pinPreset="occamB" unified={{
           add:kind=>update({gates:[...active.gates,{...newGate(kind),...(kind===AMPLITUDE_GATE?{enabled:false}:{}),addedInEditor:true}]}),
           rows:<RazorGateRows gates={active.gates} locked={locked} change={gates=>update({gates})}/>,
-        }} rows={active.rows} enabled={!locked} onChange={rows=>update({rows})}/>
+        }} rows={active.rows.filter((_,i)=>i!==netIndex)} enabled={!locked} onChange={rows=>{
+          const next=[...rows];
+          if(netIndex>=0)next.splice(netIndex,0,active.rows[netIndex]);
+          update({rows:next});
+        }}/>
       </div>}
     </div>}
   </FishCaptureSettingsSection>;

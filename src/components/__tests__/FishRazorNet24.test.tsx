@@ -1,0 +1,26 @@
+import {it,expect,vi} from 'vitest';
+import {fireEvent,render,screen} from '@testing-library/react';
+import {makeRazors} from '@/lib/fish/captureRazors';
+import {NET24_LABEL,hasNet24,withNet24} from '@/lib/fish/razorNet24';
+import {editRazors,parseRazors,FishRazorPlans} from '../FishRazorPlans';
+import {GapRules,PaperGapEditor} from '../PaperGapEditor';
+it('shows the same net 24h threshold for capture and the bound inspection copy',async()=>{
+ const original=makeRazors([{id:'z',name:'方案 0',rules:[]}],{});
+ const book=withNet24(original,true);
+ const change=vi.fn();
+ const view=render(<FishRazorPlans cards={[]} editor={{locked:false,dirty:false,value:editRazors(book),onChange:change,selected:'z',select:vi.fn()}}/>);
+ fireEvent.click(view.container.querySelector('summary')!);
+ const field=await screen.findByLabelText(NET24_LABEL);
+ expect(field).toBeChecked();
+ fireEvent.click(field);
+ expect(hasNet24(parseRazors(change.mock.calls[0][0]))).toBe(false);
+ view.unmount();
+ const set=vi.fn();
+ const value={fixedFive:false,windows:[],doubleVeto:{version:'a5c-double-raw4-v3',capture:{roles:[{razorId:'z'}],razors:book},addition:{maxRounds:4}}};
+ render(<PaperGapEditor value={value as never} set={set}><GapRules.Consumer>{x=>x.inspection}</GapRules.Consumer></PaperGapEditor>);
+ const veto=screen.getByLabelText(NET24_LABEL);
+ expect(veto).toBeChecked();
+ fireEvent.click(veto);
+ expect(set.mock.calls[0][0].doubleVeto.capture.razors).toEqual(original);
+ expect(hasNet24(book)).toBe(true);
+});

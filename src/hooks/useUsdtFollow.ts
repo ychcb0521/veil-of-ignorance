@@ -87,6 +87,7 @@ interface FollowState {
   mirrorSeatRelease?:1;
   cooldown?:import('@/lib/fish/instantCooldown').CooldownStatus;
   digest1344?:number;
+  net24Razor?:number;
   live373?:number;
   c1319?:FundingStatus;
   lossPause?:import('@/lib/fish/liveLossPause').LossPauseStatus & {issue?:string};
@@ -182,7 +183,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     const savedFull = new Set<string>(), writingFull=new Set<string>();
     let supportsEventMirror = false;
     let supportsFeeMirror = false;
-    let supportsDigest=false;
+    let supportsDigest=false,supportsNet24=false;
     let supportsGuardPlus = false;
     let supportsHandoff = false;
     let known = new Set<string>();
@@ -215,7 +216,9 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           && row.admittedAt >= startedAt && now - row.admittedAt <= liveEntryRuleOf(row.liveEntry).windowMs
           && allowsNew(row))
         .flatMap(row => {
-          if(row.frozenMonitor?.admission.round.liveDigest && !supportsDigest && !known.has(row.id))return [];
+          const digest=row.frozenMonitor?.admission.round.liveDigest;
+          if(digest && !known.has(row.id) && (!supportsDigest || (!supportsNet24 &&
+            digest.doubleVeto?.capture?.razors?.plans.some(p=>p.rules.some(r=>r.enabled && r.indicator?.metric==='STRENGTH')))))return [];
           const campaign = currentUsdtFollowCampaign(row, supportsGuardPlus, now, supportsEventMirror && supportsHandoff, control.current.mirrorI15Sizing===1);
           if (!campaign || campaign.liveEntry?.version === 2 && !supportsFeeMirror) return [];
           const { frozenMonitor, ...legacy } = campaign;
@@ -333,6 +336,8 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         const capabilityChanged=supportsGuardPlus!==(payload.guardPlusAdditions===1);
         if(supportsDigest!==(payload.digest1344===1))pending=true;
         supportsDigest=payload.digest1344===1;
+        if(supportsNet24!==(payload.net24Razor===1))pending=true;
+        supportsNet24=payload.net24Razor===1;
         supportsGuardPlus=payload.guardPlusAdditions===1;
         if (supportsEventMirror !== (payload.eventMirrorSizing === 1)) pending = true;
         supportsEventMirror = payload.eventMirrorSizing === 1;
