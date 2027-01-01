@@ -514,10 +514,10 @@ it.each([undefined,DBL5_MIRROR_MODE] as const)('烹小鲜保留启用中的旧�
 it('reads and disables same-symbol cooldown without editing the plan', async () => {
   const plan = freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'saved-plan'));
   const save=vi.fn().mockResolvedValue(undefined);
-  const instantMonitor = {restoreStatus:'ready',settings:{templateId:'t1',name:'监测',plan,paperExecution:'paper-recovery-v3',paperLossCooldown:'same-symbol-net-loss-24h-v1'},save,pendingCloud:false} as never;
+  const instantMonitor = {restoreStatus:'ready',settings:{templateId:'t1',name:'监测',plan,paperExecution:'paper-recovery-v3',paperLossCooldown:'same-symbol-net-loss-36h-v1'},save,pendingCloud:false} as never;
   render(view(setup({instantPreferenceStatus:'ready',instantMonitor})));
   openAfter();
-  const field=screen.getByLabelText('同币亏损冷却 24 小时');
+  const field=screen.getByLabelText('同币亏损冷却 36 小时');
   expect(field).toBeChecked();
   fireEvent.click(field);
   fireEvent.click(screen.getByRole('button',{name:'保存设置'}));

@@ -28,7 +28,7 @@ export const INSTANT_TEMPLATE_MONITOR = 'instant-template-monitor-v1' as const;
 export interface InstantMonitorSettings {
   manualBasePlan?: QualityGroup;
   manualActions?: import('./manualActions').ManualAction[];
-  paperLossCooldown?:typeof import('./paperLossCooldown').PAPER_LOSS_COOLDOWN;
+  paperLossCooldown?:import('./paperLossCooldown').PaperLossCooldown;
   paperExecution?:typeof import('./paperRecoveryPolicy').PAPER_RECOVERY_V3;
   version: typeof INSTANT_TEMPLATE_MONITOR;
   templateId: string;

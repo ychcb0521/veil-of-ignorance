@@ -431,7 +431,7 @@ it.each([true,false,'paper-full'] as const)('admits without a screening run whil
 it.each(['open','closed','blocked'] as const)('isolates a delayed v3 paper admission from live delivery (%s)',async status=>{
  const monitors=await import('@/lib/fish/instantMonitorSettings'), data=await import('../useFish');
  const gate=vi.spyOn(campaigns,'paperLossBlocked').mockResolvedValue(status==='blocked');
- const plan=vi.spyOn(monitors,'readInstantMonitorSettings').mockReturnValue({paperLossCooldown:'same-symbol-net-loss-24h-v1',version:monitors.INSTANT_TEMPLATE_MONITOR,templateId:'saved',name:'saved',paperExecution:'paper-recovery-v3',plan:{id:'p',paperGap:{version:'paper-gap-v1',minuteExitPct:15,doubleVeto:{version:'a5c-double-total3-v2',addition:{enabled:true,quantityMode:'calculator',maxRounds:4}}}}} as never);
+ const plan=vi.spyOn(monitors,'readInstantMonitorSettings').mockReturnValue({paperLossCooldown:'same-symbol-net-loss-36h-v1',version:monitors.INSTANT_TEMPLATE_MONITOR,templateId:'saved',name:'saved',paperExecution:'paper-recovery-v3',plan:{id:'p',paperGap:{version:'paper-gap-v1',minuteExitPct:15,doubleVeto:{version:'a5c-double-total3-v2',addition:{enabled:true,quantityMode:'calculator',maxRounds:4}}}}} as never);
  const durable=vi.spyOn(checkpoints,'readAutomaticPreEntryCheckpoint').mockResolvedValue(undefined);
  const lookup=vi.spyOn(campaigns,'readInstantCampaignJob').mockResolvedValue(undefined);
  const reserve=vi.spyOn(admissions,'reserveInstantAdmission').mockResolvedValue(true);
@@ -455,7 +455,7 @@ it.each(['open','closed','blocked'] as const)('isolates a delayed v3 paper admis
   read.mockResolvedValue('900');await zero.refresh();
   expect(gate.mock.calls[0][2]).toBe(captured);
   if(status==='blocked'){
-    expect(parent.paperAdmission?.reason).toContain('同币亏损冷却');
+    expect(parent.paperAdmission?.reason).toContain('同币亏损冷却 36 小时');
     expect(reserve).not.toHaveBeenCalled();
     expect(quote).not.toHaveBeenCalled();
     return;

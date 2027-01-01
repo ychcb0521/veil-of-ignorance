@@ -1,5 +1,6 @@
 import {bestMonitor,BEST_NAME,bestPositionIssue} from '@/lib/fish/best2026';
 import {CookingSection} from './CookingSection';
+import {cooldownHours} from '@/lib/fish/paperLossCooldown';
 import {newPaperMemoryExit} from '@/lib/fish/paperRecoveryPolicy';
 import {INSTANT_TEMPLATE_MONITOR,readInstantMonitorSettings} from '@/lib/fish/instantMonitorSettings';
 import {DIGEST_TEMPLATE} from '@/lib/fish/liveDigest';
@@ -147,6 +148,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
   const changed = useMemo(() => selected !== current && stableEntryJson(selected) !== stableEntryJson(current), [selected, current]);
   const draftOnly = !!preview || changed || !monitor;
   const [id, setId] = useState(selected?.templateId ?? '');
+  const hours=cooldownHours(selected?.paperLossCooldown)??36;
   const [cooldown,setCooldown]=useState(!!selected?.paperLossCooldown);
   const [recovery,setRecovery]=useState(selected?.paperExecution==='paper-recovery-v3');
   const [saving, setSaving] = useState(false);
@@ -270,7 +272,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
       </div>}
     </div>
     <div className="cook-account">
-    {choice && recovery && <label className="flex items-center gap-2 text-xs" title="同币全平净亏后，24 小时内扫到跳过开仓，满 24 小时放行。跳过不续期。"><input type="checkbox" checked={cooldown} disabled={saving || draftOnly} onChange={e=>setCooldown(e.target.checked)}/>同币亏损冷却 24 小时</label>}
+    {choice && recovery && <label className="flex items-center gap-2 text-xs" title={`同币全平净亏后，${hours} 小时内扫到跳过开仓，满 ${hours} 小时放行。跳过不续期。`}><input type="checkbox" checked={cooldown} disabled={saving || draftOnly} onChange={e=>setCooldown(e.target.checked)}/>同币亏损冷却 {hours} 小时</label>}
     {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving || draftOnly} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3</label>}
     </div>
     {canonical && recovery && !dirty &&

@@ -15,7 +15,7 @@ import { validScreenedSale } from './screenedCda';
 import { readFishPreferences, readFishPreferenceEntries, updateFishPreference } from './fishPreferencesDb';
 import { laterInstantReplayEntry, screenedReplayEntry, type InstantReplayEntry } from './latestScreenedReplaySymbol';
 import { computeCampaignRealizedPnl } from '../campaignRealizedPnl';
-import { LOSS_WINDOW, recentPaperClose, settledLoss } from './paperLossCooldown';
+import { recentPaperClose, settledLoss } from './paperLossCooldown';
 import { buildInstantCampaignData, validInstantMonitorClose, type InstantCampaignInput, type InstantCampaignSnapshot, type InstantPositionFill, type InstantPositionInput } from './instantCampaign';
 
 export const INSTANT_CAMPAIGN_EVENT = 'veil-instant-campaign-saved';
@@ -321,8 +321,8 @@ export async function linkedReportFlat(owner:string, followId:string, signalAt:n
 }
 
 // Resolve both queue generations before reading checkpoints. Never let a future settlement supply a prior net.
-export async function paperLossBlocked(owner:string, source:InstantPositionInput['source'], scan:number, signal:AbortSignal) {
-  const matches = (sale:InstantCampaignInput) => recentPaperClose(source,sale.source,sale.sell.at,scan);
+export async function paperLossBlocked(owner:string, source:InstantPositionInput['source'], scan:number, signal:AbortSignal, hours:24|36) {
+  const matches = (sale:InstantCampaignInput) => recentPaperClose(source,sale.source,sale.sell.at,scan,hours);
   const loss = (snapshot:InstantCampaignSnapshot) => {
     const {campaign,legs,tradeRecords} = buildInstantCampaignData(owner,snapshot);
     const {settled,total} = computeCampaignRealizedPnl(campaign,legs,tradeRecords);
@@ -340,7 +340,7 @@ export async function paperLossBlocked(owner:string, source:InstantPositionInput
   // The journal may still be restoring on a new device.
   pages: for await (const page of instantCampaignPages(owner,KEY_START,KEY_END,'value->sell->at',signal)) {
     for (const row of page) {
-      if (row.operationAt != null && row.operationAt <= scan - LOSS_WINDOW) break pages;
+      if (row.operationAt != null && row.operationAt <= scan - hours*3600000) break pages;
       const sale = decodeSnapshot(row);
       if (!sale) throw Error('平仓记录无法核验，跳过开仓');
       if (!matches(sale)) continue;

@@ -8,7 +8,10 @@ it('uses the original scan and full close, without extending the window',()=>{
   expect(recentPaperClose(source,source,close,close)).toBe(true);
   expect(recentPaperClose(source,{symbol:'XABCUSDT'},close,close+1)).toBe(false);
   expect(recentPaperClose(source,source,close,close+day-1)).toBe(true);
-  expect(recentPaperClose(source,source,close,close+day)).toBe(false);
+  expect(recentPaperClose(source,source,close,close+day)).toBe(true);
+  expect(recentPaperClose(source,source,close,close+36*3600000-1)).toBe(true);
+  expect(recentPaperClose(source,source,close,close+36*3600000)).toBe(false);
+  expect(recentPaperClose(source,source,close,close+day,24)).toBe(false);
 });
 it('requires settled negative net',()=>{
   expect(settledLoss(true,-0.01)).toBe(true);

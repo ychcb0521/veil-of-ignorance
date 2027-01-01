@@ -1,3 +1,4 @@
+import {PAPER_LOSS_COOLDOWN} from '@/lib/fish/paperLossCooldown';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getUnpersistedStateMetadata, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
@@ -118,8 +119,9 @@ export function useInstantMonitorSettings(owner: string | undefined) {
     if(template?.plan.paperGap&&!paperExecution)throw Error('模拟首仓规则需要启用离线恢复 v3');
     const issue = template && instantMonitorTemplateIssue(template);
     if (issue) throw new Error(issue);
+    const previousCooldown=readInstantMonitorSettings(owner)?.paperLossCooldown;
     const settings = template ? {
-      ...(paperExecution && (cooldown ?? !!readInstantMonitorSettings(owner)?.paperLossCooldown) ? {paperLossCooldown:'same-symbol-net-loss-24h-v1' as const} : {}),
+      ...(paperExecution && (cooldown ?? !!previousCooldown) ? {paperLossCooldown:previousCooldown??PAPER_LOSS_COOLDOWN} : {}),
       version: INSTANT_TEMPLATE_MONITOR, ...(paperExecution?{paperExecution}:{}), templateId: template.id, name: template.name, plan: structuredClone(template.plan),
     } : null;
     const preference = template?.plan.paperGap?.additionBudget || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V6_KEY ? FISH_INSTANT_MONITOR_V6_KEY : hasMemory5(template?.plan.paperGap?.doubleVeto?.capture.razors) || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V5_KEY ? FISH_INSTANT_MONITOR_V5_KEY : template?.plan.paperGap?.minuteExitPct!==undefined || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V4_KEY ? FISH_INSTANT_MONITOR_V4_KEY : template?.plan.paperGap || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V3_KEY ? FISH_INSTANT_MONITOR_V3_KEY : template?.plan.addition?.continuation || template?.plan.router?.structure.addition?.continuation ||
