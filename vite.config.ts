@@ -15,6 +15,7 @@ export default defineConfig(() => ({
       overlay: false,
     },
   },
+  build: { rollupOptions: { input: ['index.html','calendar-full.html'] } },
   plugins: [react(), mcpPlugin()],
   resolve: {
     alias: {

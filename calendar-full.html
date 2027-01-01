@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>无知之幕 · 每日盈亏</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f2f5f6;color:#162f3d;font:14px/1.55 system-ui,"Microsoft YaHei";font-variant-numeric:tabular-nums}header{background:#122d3a;color:white}.wrap{max-width:1420px;margin:auto;padding:18px 3%}.flex{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}h1,h2,p,h3{margin:0}h1{font-size:24px;letter-spacing:1px}small,.muted{color:#607886;font-size:12px}header small{color:#abcdcc}select,button{font:inherit;cursor:pointer;border-radius:7px;border:1px solid #d5e0e3;background:white;padding:7px 12px;color:inherit}header select{color:#163441;font-weight:600}button:disabled{opacity:.4;cursor:default}button:hover:not(:disabled){border-color:#337798}button:focus-visible,select:focus-visible{outline:3px solid #3383de}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}.card,article,aside{background:white;border:1px solid #dae4e7;border-radius:13px;padding:16px;min-width:0}.card strong{display:block;font-size:clamp(17px,1.65vw,26px);letter-spacing:-.5px;overflow-wrap:anywhere;margin-top:4px}.up{color:#087354}.down{color:#b33a3d}.body{display:grid;grid-template-columns:minmax(0,1fr) 306px;gap:15px}.months{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin:14px 0}.months button{padding:6px 0;border:0;background:#f0f4f6}.months .on{background:#183d52;color:white}.week,.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}.week span{text-align:center;color:#526977;font-size:12px;padding-bottom:6px}.day{display:flex;flex-direction:column;align-items:stretch;gap:5px;text-align:left;padding:7px 8px;min-height:88px;border:1px solid transparent;background:#f4f6f7;color:#566975}.day.up{background:#e4f5ed;color:#086846}.day.down{background:#fcebe9;color:#a73138}.day strong{font-size:clamp(11px,1vw,16px);letter-spacing:-.3px}.day em{font:12px system-ui}.day.sel{box-shadow:inset 0 0 0 2px #234c62}.day i{font-size:10px;font-style:normal;color:#9c4b09}.day b{font-size:12px}.day .flex{gap:0}.blank{background:repeating-linear-gradient(135deg,#fafbfc,#fafbfc 6px,#f5f7f8 6px,#f5f7f8 7px);border-radius:7px}.detail{font-size:23px;letter-spacing:-.6px;font-weight:700;margin:8px 0;word-break:break-all}aside p,.evt{display:flex;justify-content:space-between;gap:8px;padding:6px 0;align-items:baseline}aside p span{color:#5b7481}aside p b{word-break:break-all;text-align:right}hr{border:0;border-top:1px solid #e3eaed;margin:14px 0}.evt{font-size:12px;border-bottom:1px solid #eef1f3}.evt div:last-child{text-align:right;overflow-wrap:anywhere}.events{max-height:290px;overflow:auto}.legend{margin-top:12px;font-size:12px;color:#5d7280}.warn{color:#924710;background:#fff3db;border-radius:7px;padding:8px 12px;font-size:13px;margin:12px 0}footer{margin:16px 0 6px;color:#56707e;font-size:13px}#guide{margin-top:10px}#ym{display:flex;gap:6px}#ym button{padding:6px 10px}.legend span{margin-right:8px}
 @media(max-width:1040px){.body{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}.events{max-height:none}}@media(max-width:640px){.wrap{padding:12px 8px}article,.card,aside{padding:9px}.days,.week{gap:2px}.day{padding:5px 2px;min-height:69px;gap:3px}.day strong,.day em{font-size:10px;line-height:1.3;overflow-wrap:anywhere}.day b{font-size:11px}.months{grid-template-columns:repeat(6,1fr)}.card strong{font-size:16px}.cards{gap:5px}.day i{font-size:9px}.card small{display:block}select{max-width:100%}#ym{flex-wrap:wrap}}
@@ -52,6 +52,7 @@ aside p{padding:2px 0}aside .detail{margin:2px 0}
 #campaigns .campaign-row:hover,#campaigns .campaign-row:focus-visible{background:#eff5f7}
 .campaign-row span{overflow-wrap:anywhere}.campaign-row small{display:block}
 .campaign-row b{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.shared .campaign-row::after{display:none}.shared .campaign-row:disabled{opacity:1;cursor:default;color:inherit}
 .campaign-row::after{content:'›';color:#69818d;font-size:18px}
 #share{background:#08745e;color:white;padding:3px 12px;font-size:13px;border-color:#08745e}
 @media(max-width:680px){body>.wrap>.flex{flex-wrap:wrap}}
@@ -66,14 +67,16 @@ aside p{padding:2px 0}aside .detail{margin:2px 0}
 </article><aside id="panel" aria-live="polite"></aside></div>
 <footer><div id="guide"></div><details><summary>统计口径与风险说明</summary><div>北京时间 · 日盈亏为当日最后一分钟权益减上日末权益，首日从初始本金起算。含浮动盈亏、手续费和资金费。交易明细中的平仓净额覆盖整笔持仓，可能跨日。当月最大回撤从月初权益起按分钟计算，每月重新记录高点。单日明细的历史峰值从模拟开始累计。<br>历史研究，未模拟强平、分档、滑点及冲击。出现负可用时，模拟收益不代表实际可实现。</div></details></footer></div>
 <script>
-const groups=__GROUPS__, $=id=>document.getElementById(id), esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+let groups=null/*__GROUPS__*/;
+const shared=!groups;
+const $=id=>document.getElementById(id), esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 let g,dates,months,date,ym,rows
 const fmt=x=>x.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}),sign=x=>x>0?'+':x<0?'−':'',money=x=>sign(x)+fmt(Math.abs(x)),pct=(x,b)=>b?money(x/b*100)+'%':'—',tone=x=>x>0?'up':x<0?'down':''
 function mini(x){let a=Math.abs(x),s=sign(x);if(!x)return '0.00';if(a<.01)return s+'<0.01';for(let [n,l] of [[1e8,'亿'],[1e4,'万'],[1e3,'千']])if(a>=n&&(n!==1000||innerWidth<680))return s+(a/n).toFixed(innerWidth<680?(a/n>=100?0:1):2)+l;return s+a.toFixed(2)}
 $('week').innerHTML=Array.from('一二三四五六日',v=>'<span>周'+v+'</span>').join('')
-groups.forEach((a,i)=>$('group').add(new Option(a.label+'　'+(a.margin?a.margin+'%':''),i)))
+function fillGroups(){groups.forEach((a,i)=>$('group').add(new Option(a.label+'　'+(a.margin?a.margin+'%':''),i)))}
 function init(){g=groups[+$('group').value];dates=Object.keys(g.days).sort();months=[...new Set(dates.map(d=>d.slice(0,7)))];$('year').replaceChildren(...[...new Set(dates.map(d=>d.slice(0,4)))].map(y=>new Option(y+' 年',y)))
-$('context').textContent=g.start+' — '+g.end+'　·　初始 '+fmt(g.initial)+' U　·　'+g.entries+' 笔开仓 · '+Object.values(g.days).flatMap(d=>d.events).filter(e=>e[1]==='平仓').length+' 笔已平'
+$('context').textContent=g.start+' — '+g.end+'　·　初始 '+fmt(g.initial)+' U　·　'+g.entries+' 笔开仓 · '+Object.values(g.days).reduce((n,d)=>n+(d.counts?.[1]??d.events.filter(e=>e[1]==='平仓').length),0)+' 笔已平'
 $('guide').innerHTML=(g.fixed?'<div class="warn">固定原单仅用于比较，忽略了开仓时的资金不足。</div>':'')+esc(g.note||'')
 show(g.days[date]?date:months.includes(ym)?rows.at(-1):dates.at(-1),!!g.days[date])}
 const card=(name,v,caption,cl='')=>'<div class="card"><small>'+name+'</small><strong class="'+cl+'">'+v+'</strong><small>'+caption+'</small></div>'
@@ -96,7 +99,7 @@ el.onclick=()=>{show(k,k!==date);if(innerWidth<=1040)$('panel').scrollIntoView({
 $('panel').scrollTop=0
 const d=g.days[day],line=(k,v)=>'<p><span>'+k+'</span><b>'+v+'</b></p>'
 if(!selected){
-const events=vals.flatMap(v=>v.events),num=t=>events.filter(e=>e[1]===t).length
+const events=vals.flatMap(v=>v.events),num=t=>shared?vals.reduce((n,v)=>n+v.counts[['开仓','平仓','加仓','减仓'].indexOf(t)],0):events.filter(e=>e[1]===t).length
 const risk=vals.reduce((n,v)=>n+v.risk,0),end=vals.at(-1)
 const full=rows.length===new Date(+yr,m,0).getDate()&&!vals.some(v=>v.partial)
 const period=full?'完整自然月':rows[0]+' 至 '+rows.at(-1)+(rows.at(-1)===dates.at(-1)?' '+g.end.slice(-5):'')
@@ -111,7 +114,7 @@ return
 const campaigns=d.campaigns
 const trades='<section id="campaigns"><h3>当日战役盈亏 <small>U</small></h3>'+
   (!campaigns?'<p class="muted">战役明细暂不可用</p>':campaigns.map((c,i)=>
-    '<button type="button" class="campaign-row" data-index="'+i+'" title="查看完整战役"><span>'+esc(c.symbol)+
+    '<button type="button" class="campaign-row" '+(shared?'disabled':'data-index="'+i+'" title="查看完整战役"')+'><span>'+esc(c.symbol)+
     (campaigns.some(other=>other!==c&&other.symbol===c.symbol)?'<small>'+esc(c.entry)+' 开仓</small>':'')+
     '</span><b class="'+tone(c.pnl)+'">'+money(c.pnl)+'</b></button>').join('')||'<p class="muted">当日无战役</p>')+'</section>'
 $('panel').innerHTML='<h3>'+day+(d.partial?' · 截至 '+(day===dates.at(-1)?g.end.slice(-5):'23:59'):'')+'</h3><div class="detail '+tone(d.pnl)+'">'+money(d.pnl)+' U</div>'+trades+line('日收益率',pct(d.pnl,d.open))+line('日初权益',fmt(d.open))+line('日末权益',fmt(d.end))+line('日内最高',fmt(d.high))+line('日内最低',fmt(d.bottom))+line('距历史峰值最大回撤',fmt(d.dd)+'%')+line('最低可用',fmt(d.low))+line('日末持仓',d.positions+' 笔')+(d.risk?'<div class="warn">可用资金为负 '+d.risk+' 分钟</div>':'')
@@ -122,8 +125,57 @@ $('campaigns').onclick=e=>{
 }
 $('whole').onclick=()=>jump(ym);$('group').onchange=init;$('prev').onclick=()=>jump(months[months.indexOf(ym)-1]);$('next').onclick=()=>jump(months[months.indexOf(ym)+1]);$('last').onclick=()=>show(dates.at(-1))
 $('year').onchange=()=>{let y=$('year').value,m=y+ym.slice(4);jump(months.includes(m)?m:months.find(k=>k.startsWith(y)))}
-$('share').onclick=()=>parent.postMessage({type:'calendar-share',group:+$('group').value,month:ym},'*')
+$('share').onclick=()=>parent.postMessage({type:'calendar-share',group:+$('group').value,month:ym,day:date},'*')
 $('export').onclick=()=>{let csv='日期,日初权益U,日末权益U,日盈亏U,收益率%,最低可用U,负可用分钟,当日相对历史峰值最大回撤%,完整日\r\n'+rows.map(k=>{let x=g.days[k];return [k,x.open,x.end,x.pnl,x.open?100*x.pnl/x.open:'',x.low,x.risk,x.dd,x.partial?'否':'是'].join(',')}).join('\r\n')
 let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download=g.label+'-'+ym+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
-init()
+async function loadShared(raw){
+ if(!raw||raw.length>4000000)throw Error()
+ const [version,month,encoded,...extra]=raw.split('.')
+ if(!['v3','gz3'].includes(version)||extra.length||!encoded||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error()
+ let text=atob(encoded.replace(/-/g,'+').replace(/_/g,'/'))
+ if(version==='gz3'){
+   const data=Uint8Array.from(text,c=>c.charCodeAt(0))
+   const reader=new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
+   const decoder=new TextDecoder()
+   text=''
+   for(;;){
+     const {done,value}=await reader.read()
+     if(done)break
+     if(text.length+value.byteLength>3000000){await reader.cancel();throw Error()}
+     text+=decoder.decode(value)
+   }
+ }
+ const [start,end,initial,entries,days,selected]=JSON.parse(text)
+ if(![start,end].every(v=>typeof v==='string'&&/^\d{4}-\d\d-\d\d( \d\d:\d\d(:\d\d)?)?$/.test(v))||
+    !Number.isFinite(initial)||!Number.isSafeInteger(entries)||!Array.isArray(days)||days.length>20000)throw Error()
+ const records=Object.create(null)
+ for(const row of days){
+   if(!Array.isArray(row)||row.length!==17||!row.slice(1,16).every(Number.isFinite))throw Error()
+   const [key,open,end,pnl,high,bottom,low,dd,monthDD,risk,positions,partial,opens,closes,adds,reduces,trades]=row
+   if(typeof key!=='string'||!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(key)||records[key])throw Error()
+   const counts=[opens,closes,adds,reduces]
+   if(!counts.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error()
+   const campaigns=trades===null?undefined:trades.map(([symbol,entry,pnl])=>{
+     if(typeof symbol!=='string'||typeof entry!=='string'||!Number.isFinite(pnl))throw Error()
+     return {symbol,entry,pnl}
+   })
+   records[key]={open,end,pnl,high,bottom,low,dd,monthDD,risk,positions,partial,counts,campaigns,events:[]}
+ }
+ if(!Object.keys(records).some(k=>k.startsWith(month)))throw Error()
+ groups=[{label:'交易日历',start,end,initial,entries,days:records}]
+ fillGroups()
+ init()
+ if(typeof selected==='string'&&selected.startsWith(month+'-')&&records[selected])show(selected,true)
+ else jump(month)
+}
+if(shared){
+ document.body.classList.add('shared')
+ $('share').remove()
+ $('group').hidden=true
+ const embedded='__CALENDAR_DATA__'
+ if(embedded.startsWith('__'))window.addEventListener('hashchange',()=>location.reload())
+ loadShared(embedded.startsWith('__')?location.hash.slice(1):embedded).catch(()=>{
+   document.body.textContent='日历数据不完整，请重新获取完整链接或 HTML 文件。'
+ })
+}else{fillGroups();init()}
 </script></html>

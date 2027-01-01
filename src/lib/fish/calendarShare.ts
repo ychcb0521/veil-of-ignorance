@@ -20,16 +20,30 @@ export function calendarShare(days:Record<string,Day>,month:string){
  });
  return {all:btoa(JSON.stringify(data)),count:data.length};
 }
-export async function calendarFragment(all:string,ym:string){
- const encode=(s:string)=>s.replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
- const fallback='v2.'+ym+'.'+encode(all);
+type FullDay=Day & {high:number;bottom:number;low:number;dd:number;positions:number;events:unknown[][]};
+type Group={initial?:number;start?:string;end?:string;entries:number;days:Record<string,Day>;
+ campaigns?:Record<string,{symbol:string;entry:string;pnl:number}[]>};
+// Only public display fields. Never include archive routes, strategy, event text, or account IDs.
+export function fullCalendarShare(group:Group,selected?:string){
+ const rows=Object.keys(group.days).sort().map(key=>{
+   const d=group.days[key] as FullDay;
+   const counts=['开仓','平仓','加仓','减仓'].map(kind=>d.events?.filter(e=>e[1]===kind).length??0);
+   const trades=group.campaigns?.[key]?.map(c=>[c.symbol,c.entry,c.pnl])??null;
+   return [key,d.open,d.end,d.pnl,d.high,d.bottom,d.low,d.dd,d.monthDD,d.risk,d.positions,+!!d.partial,...counts,trades];
+ });
+ const data=[group.start,group.end,group.initial,group.entries,rows,selected];
+ return btoa(JSON.stringify(data).replace(/[^\x00-\x7f]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0')));
+}
+export async function calendarFragment(all:string,ym:string,version=2){
+ const encode=(s:string)=>s.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+ const fallback='v'+version+'.'+ym+'.'+encode(all);
  if(typeof CompressionStream==='undefined'||typeof Blob.prototype.stream!=='function')return fallback;
  try{
    const stream=new Blob([atob(all)]).stream().pipeThrough(new CompressionStream('gzip'));
    const bytes=new Uint8Array(await new Response(stream).arrayBuffer());
    let compressed='';
    for(const b of bytes)compressed+=String.fromCharCode(b);
-   const packed='gz2.'+ym+'.'+encode(btoa(compressed));
+   const packed='gz'+version+'.'+ym+'.'+encode(btoa(compressed));
    return packed.length<fallback.length?packed:fallback;
  }catch{return fallback}
 }
