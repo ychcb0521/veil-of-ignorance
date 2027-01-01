@@ -1,4 +1,3 @@
-import {hasNet24} from '@/lib/fish/razorNet24';
 import {bestMonitor,BEST_NAME,bestPositionIssue} from '@/lib/fish/best2026';
 import {CookingSection} from './CookingSection';
 import {newPaperMemoryExit} from '@/lib/fish/paperRecoveryPolicy';
@@ -136,8 +135,7 @@ function InstantHoldingPlanEditor({ basic, position, plan, applied, templateId, 
   </fieldset>;
 }
 
-function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecutor, oldNet24 }: {
-  oldNet24?:boolean;
+function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecutor }: {
   oldExecutor?: boolean;
   state: FishQualityState; done: () => void; preview?: ReactNode; positionReady: boolean;
 }) {
@@ -275,8 +273,6 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
     {canonical && recovery && !dirty &&
       <p className="text-xs text-muted-foreground">2026最优 · {edited?'工作副本，保存后生效':positionIssue?'持仓模板匹配':'已应用'}
         {positionIssue&&<span className="text-destructive"> · {positionIssue}</span>}</p>}
-    {oldNet24 && !oldExecutor && choice?.id===DIGEST_TEMPLATE && hasNet24(choice.plan.paperGap?.doubleVeto?.capture.razors) &&
-      <p role="status" className="text-xs text-destructive">24h 净累计安检需要 1358 或兼容执行器，新实盘首仓暂不可用。</p>}
     {oldExecutor && choice?.id===DIGEST_TEMPLATE && choice.plan.paperGap?.return373B &&
       <p role="status" className="text-xs text-destructive">当前执行器不支持新版规则，需切换至 1344 才能接收本模板的新实盘首仓。</p>}
     {liveCompat?.liveOpenBlockReason && (
@@ -566,7 +562,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         event.preventDefault();
         settingsTrigger.current?.focus({ preventScroll: true });
       }}>
-        {settingsView === 'after' && <HoldingTemplateSettings key={state.account} oldNet24={!!follow?.connected && follow.net24Razor!==1} oldExecutor={!!follow?.connected && follow.digest1344!==1}
+        {settingsView === 'after' && <HoldingTemplateSettings key={state.account} oldExecutor={!!follow?.connected && follow.digest1344!==1}
           state={state} done={closeSettings} preview={waiting} positionReady={instantReady}/>}
         {settingsView === 'extras' && <LiveExtrasSettings state={state} follow={follow} done={closeSettings}/>}
       </FishConditionDialogContent>}
