@@ -8,6 +8,9 @@ export const a5Four = 'recent-v1-de502b68301b6fdf4960dde14b049b90dd98bf5c76fde39
 export const a5Year25 = 'recent-v1-ffa6133c24a118d172a24f46db1907bff01c58a9e68d62963e735d451e4add47';
 export const a5Body = 'recent-v1-abea143bb03d5b7ac06554a52462705ec5b4ec25895711ff40e23232a686597e';
 const catalog = new Map<string,{prefix:string;count:number}>([
+  ['recent-v1-ce4ecefbccd3ff67e611790e04ea94e9a104f4971725db673dd246c07b3bd3e6',{prefix:'veil_replay_20270101_759_v1_',count:759}],
+  ['recent-v1-d0dba7a6a75bfd30b27d817448451b05e027bd8e181b605700864de42f74c96a',{prefix:'veil_replay_20270101_381_v1_',count:381}],
+  ['recent-v1-0dea63cb485b6397f391067a9f307788d888650c6d1db8087a9f15b33834c1fc',{prefix:'veil_replay_20270101_378_v1_',count:378}],
   ['recent-v1-160c47ae66e7618805cb8fc1dd3595a389a10eac5b7c744549465c6d360b81fd',{prefix:'veil_replay_best26_420_v1_',count:420}],
   ['recent-v1-6d5f25c1a999b9cff93f93029199363c0d8505f61be33f6c3350cd03ae03d430',{prefix:'veil_replay_best26_412_v1_',count:412}],
   ['recent-v1-76a50bab1051a6711e04536b230daa64d9ab391601fc09c69862e6d41b02e85f',{prefix:'veil_replay_best26_832_v1_',count:832}],
@@ -45,8 +48,11 @@ export async function pinnedFile(round:DiskRound, signal:AbortSignal){
 }
 
 export interface ReplayDay {date:string;start:number;end:number;open:number;add:number;close:number;held:number;free:number;dd:number;full:boolean}
+function calendarBatch(body:string){
+  return catalog.get(body)?.prefix.match(/^veil_replay_(best26|20270101)_/)?.[1];
+}
 export function hasPinnedCalendar(body:string){
-  return catalog.get(body)?.prefix.startsWith('veil_replay_best26_')===true;
+  return !!calendarBatch(body);
 }
 export async function pinnedCalendar(round:DiskRound,signal:AbortSignal){
   const value=await read(round.owner,round.bodyId,'calendar',signal) as unknown as {body:string;days:ReplayDay[]};
@@ -59,10 +65,10 @@ export async function pinnedCalendar(round:DiskRound,signal:AbortSignal){
 
 export async function calendarGroups(round:DiskRound, signal:AbortSignal) {
   if (!hasPinnedCalendar(round.bodyId)) throw Error('未知日历');
-  const ids = [round.bodyId,...pinnedBodies.filter(id=>id!==round.bodyId && hasPinnedCalendar(id))];
+  const ids = [round.bodyId,...pinnedBodies.filter(id=>id!==round.bodyId && calendarBatch(id)===calendarBatch(round.bodyId))];
   const groups = await Promise.all(ids.map(async id=>{
     const data = await read(round.owner,id,'daily',signal) as unknown as {
-      body:string; groupData:{entries:number;days:Record<string,{pnl:number}>}
+      body:string; closes?:Record<string,number>; groupData:{entries:number;days:Record<string,{pnl:number}>}
     } | null;
     if (!data && id!==round.bodyId) return null;
     if (data?.body!==id || data.groupData.entries!==catalog.get(id)?.count ||
@@ -71,7 +77,7 @@ export async function calendarGroups(round:DiskRound, signal:AbortSignal) {
     try {
       const index=id===round.bodyId?round:await pinnedIndex(round.owner,signal,id);
       if(!index)throw Error('缺少战役索引');
-      const campaigns=await campaignDays(await pinnedFile(index,signal),index,group.days,signal);
+      const campaigns=await campaignDays(await pinnedFile(index,signal),index,group.days,signal,data.closes);
       return {...group,body:id,campaigns};
     } catch {
       signal.throwIfAborted();

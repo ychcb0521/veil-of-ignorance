@@ -12,7 +12,7 @@ async function digest(bytes:ArrayBuffer){
 
 // Keys bind the public 23:59 Beijing minute closes to the exact frozen archive.
 // No account figures, trade IDs or symbols are stored in the quote table.
-export async function campaignDays(file:File,round:DiskRound,days:Record<string,{pnl:number}>,signal:AbortSignal){
+export async function campaignDays(file:File,round:DiskRound,days:Record<string,{pnl:number}>,signal:AbortSignal,closes:Record<string,number>=quotes){
   const salt=await digest(await new Blob(['calendar-close:',file]).arrayBuffer());
   const rows:Record<string,CampaignDay[]>=Object.fromEntries(Object.keys(days).map(k=>[k,[]]));
   for(let page=0;page<round.pages.length;page++){
@@ -36,7 +36,7 @@ export async function campaignDays(file:File,round:DiskRound,days:Record<string,
         let value=net;
         if(t+DAY<=end){
           const key=(await digest(encode(salt+':'+symbol+':'+day).buffer)).slice(0,24);
-          value=cash+qty*(quotes as Record<string,number>)[key];
+          value=cash+qty*closes[key];
         }
         if(!Number.isFinite(value)||!rows[day])throw Error('缺少日末估值');
         rows[day].push({id,symbol,entry,pnl:value-prev});
