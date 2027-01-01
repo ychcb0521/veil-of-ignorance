@@ -116,6 +116,8 @@ export async function findQualityIntrabarExit(o: {
   paperMinuteExitPct?:number;
   priorMirrorEvent?:MirrorObservation;
   actualMirrorFillOnly?:boolean;
+  /** A manual position may authorize the loss exit without the associated partial sale. */
+  skipEventReduction?:boolean;
   continueAfterMirrorMarker?: boolean;
   mirror?: QualityMirrorTakeProfit; mirrorFill?: QualityMirrorFill;
   /** mirror-catchup-v1：回放时刻（实时时钟）与上次回放记下的错过触价。 */
@@ -487,7 +489,7 @@ export async function findQualityIntrabarExit(o: {
             prices.push(minute);
             return {trigger:decision.exit,prices,mirrorMissed,...boxState()};
           }
-          mirrorFill=decision as QualityMirrorFill|undefined;
+          if(!o.skipEventReduction)mirrorFill=decision as QualityMirrorFill|undefined;
           if(mirrorFill&&enabled.some(v=>v.mirrorStage?.stage==='before'))boxReader.deactivateBefore(postMirrorProtectionAt(mirrorFill)!);
         }
         const openProfit=mirrorAt(minute,true);

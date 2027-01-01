@@ -26,6 +26,8 @@ export function monitorPreferenceKey(owner: string): MonitorPreferenceKey {
 export const INSTANT_TEMPLATE_MONITOR = 'instant-template-monitor-v1' as const;
 
 export interface InstantMonitorSettings {
+  manualBasePlan?: QualityGroup;
+  manualActions?: import('./manualActions').ManualAction[];
   paperExecution?:typeof import('./paperRecoveryPolicy').PAPER_RECOVERY_V3;
   version: typeof INSTANT_TEMPLATE_MONITOR;
   templateId: string;

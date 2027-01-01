@@ -73,7 +73,7 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
     follow.controlRevision !== undefined && template && !managed && !live.issue && campaignId && campaign &&
     !campaign.followId && campaign.asset === 'USDT' && position.direction === 'long' && position.positionSide !== 'SHORT' &&
     opening?.action === 'open' && campaign.fills.every(fill => fill.action === 'open')
-    ? { owner: follow.owner, campaignId, template, revision: follow.controlRevision, anchor: {
+    ? { legacyExecutor:live.management?.manualActions!==1, owner: follow.owner, campaignId, template, revision: follow.controlRevision, anchor: {
       symbol: position.symbol, positionSide: position.positionSide, openedAt: campaign.openedAt,
       openingOrderId: opening.orderId, openingTradeId: opening.id,
     } } : undefined;
@@ -87,12 +87,12 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
   };
   const consentCurrent = consent && offer && consent.owner === offer.owner &&
     consent.campaignId === offer.campaignId && consent.revision === offer.revision;
-  const confirmAdoption = async () => {
+  const confirmAdoption = async (actions: import('@/lib/fish/manualActions').ManualAction[]) => {
     if (!consent || !consentCurrent || !live.management || adopting) return;
     setAdopting(true);
     setAdoptIssue('');
     try {
-      await live.management.adopt(consent.anchor, consent.template, consent.revision);
+      await live.management.adopt(consent.anchor, consent.legacyExecutor ? consent.template : {...consent.template, manualActions:actions}, consent.revision);
       setConsent(undefined);
     } catch (error) {
       setAdoptIssue(error instanceof Error ? error.message : '策略托管待核对');
@@ -186,8 +186,8 @@ export function UsdtLivePositionCard({ position, live, follow, onOpenChart, side
         {render}
       </UsdtLivePositionActions>
     : render()}
-    <UsdtAdoptionDialog consent={consent} issue={adoptIssue} current={!!consentCurrent} busy={adopting}
-      onCancel={() => setConsent(undefined)} onConfirm={() => void confirmAdoption()}/></>;
+    <UsdtAdoptionDialog key={consent?.campaignId} consent={consent} issue={adoptIssue} current={!!consentCurrent} busy={adopting}
+      onCancel={() => setConsent(undefined)} onConfirm={actions => void confirmAdoption(actions)}/></>;
 }
 
 export function UsdtLivePositionSidebar({ positionKey, onOpenChart }: { positionKey: string; onOpenChart?: () => void }) {

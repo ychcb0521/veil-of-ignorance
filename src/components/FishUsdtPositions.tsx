@@ -13,6 +13,8 @@ import { usdtAmountText, usdtMirrorKey, usdtMirrorRevision, usdtPositionDecimal,
 import { fishSubHeading } from './FishSection';
 import { binanceManualId } from '@/lib/fish/binanceManualMonitor';
 import type { InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
+import { manualLabels } from '@/lib/fish/manualActions';
+import { UsdtAdoptionDialog, type UsdtAdoptionConsent } from './UsdtAdoptionDialog';
 import { InstantMonitorSwitchDialog, type InstantMonitorSwitchTarget } from './InstantMonitorSwitchDialog';
 import { confirmedUsdtPositionMirrorFills, findUsdtCampaignFollow, usdtLiveCampaignId } from '@/lib/fish/usdtLiveCampaign';
 import type { UsdtFollowStatus } from '@/lib/fish/usdtFollow';
@@ -67,6 +69,7 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
   const syncLabel = synced && '同步于 ' + synced + '（北京）';
   const transient = isUsdtTransientIssue(issue);
   const names=useQualityTemplateNames();
+  const [binding,setBinding] = useState<UsdtAdoptionConsent>();
   const [selectionBusy, setSelectionBusy] = useState(false);
   const [selectionIssue, setSelectionIssue] = useState('');
   const [target, setTarget] = useState<InstantMonitorSwitchTarget>();
@@ -251,6 +254,13 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
             className="rounded border px-2 py-1 text-primary hover:bg-muted disabled:opacity-50"
             title={managed ? '停止算法下单，已挂止盈止损单保留，继续同步币安成交' : '按真实余仓和均价开始监测'}
             onClick={async () => {
+              if (!managed && live.management?.template) {
+                if(live.management.controlRevision == null){setSelectionIssue('请重新连接执行器');return;}
+                setSelectionIssue('');
+                setBinding({anchor,legacyExecutor:live.management.manualActions!==1,template:live.management.template,campaignId:binanceManualId(anchor),
+                  owner:live.management.owner,revision:live.management.controlRevision});
+                return;
+              }
               setSelectionBusy(true); setSelectionIssue('');
               try { await select(anchor, !managed, managed ? managed.position.selectionRevision ?? 0 : detached?.revision); }
               catch (error) { setSelectionIssue(error instanceof Error ? error.message : '更新监测失败'); }
@@ -263,11 +273,12 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
             className="rounded border px-2 py-1 text-primary hover:bg-muted disabled:opacity-50"
             onClick={() => setTarget(followTarget)}>切换持仓监测方案</button>
         </div>}
-        {monitorTemplates && managed && !managed.position.followBasis && update && <div className="hidden group-open:block px-3 pb-2">
+        {managed && !managed.position.followBasis && update && <div className="hidden group-open:block px-3 pb-2">
           <button type="button" disabled={!!issue || managed.status.state !== 'tracking' || !!managed.position.pending}
             className="rounded border px-2 py-1 text-primary hover:bg-muted disabled:opacity-50"
-            onClick={() => setTarget({ symbol: position.symbol, current: managed.position.monitor, live: true,
-              submit: monitor => update(binanceManualId(managed.position.anchor), managed.position.planEpoch ?? 0, monitor) })}>切换持仓监测方案</button>
+            onClick={() => setTarget({ symbol: position.symbol, current: managed.position.monitor, live: true, manual:true, legacyExecutor:live.management?.manualActions!==1, allowCurrent:live.management?.manualActions===1,
+              submit: monitor => update(binanceManualId(managed.position.anchor), managed.position.planEpoch ?? 0, monitor) })}>调整托管动作与方案</button>
+          <span className="ml-2 text-muted-foreground">{managed.position.monitor.manualActions?.map(k=>manualLabels[k]).join(' · ') ?? '按完整模板'}</span>
         </div>}
       </PositionDetails>
       {show&&<Suspense fallback={<div className="p-3">正在载入趋势雷达…</div>}>
@@ -276,7 +287,22 @@ export function UsdtPositionRows({live, positions = live.snapshot?.positions ?? 
       </Suspense>}</Fragment> };
     }).sort((a, b) => comparePositionValues(a.values[sort.key], b.values[sort.key], sort.dir) || a.index - b.index).map(row => row.node)}
     </div></div>}
-    {target && monitorTemplates && <InstantMonitorSwitchDialog target={target} templates={monitorTemplates} close={() => setTarget(undefined)}/>}
+    {binding && <UsdtAdoptionDialog consent={binding} busy={selectionBusy} issue={selectionIssue}
+      current={live.management?.owner===binding.owner && live.management?.controlRevision===binding.revision &&
+        !live.management?.positions.some(r=>binanceManualId(r.position.anchor)===binding.campaignId) &&
+        live.management?.template?.templateId===binding.template.templateId && positions.some(p=>{
+          const anchor=manualPositionAnchor(live,p,followStatuses);
+          return anchor && binanceManualId(anchor)===binding.campaignId;
+        })}
+      onCancel={()=>{setBinding(undefined);setSelectionIssue('');}}
+      onConfirm={async actions=>{
+        if(selectionBusy || !live.management)return;
+        setSelectionBusy(true);setSelectionIssue('');
+        try{await live.management.adopt(binding.anchor,binding.legacyExecutor ? binding.template : {...binding.template,manualActions:actions},binding.revision);setBinding(undefined);}
+        catch(e){setSelectionIssue(e instanceof Error?e.message:'绑定失败');}
+        finally{setSelectionBusy(false);}
+      }}/>}
+    {target && <InstantMonitorSwitchDialog target={target} templates={monitorTemplates??[]} close={() => setTarget(undefined)}/>}
   </div>;
 }
 

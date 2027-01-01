@@ -1,3 +1,4 @@
+import { checkedActions, manualAllows } from './manualActions';
 import { openingImpulseFill } from './usdtFollow';
 import { qualityAdditionFills } from './qualityAddition';
 import {instantMonitorExitDue,instantMonitorSale} from './instantMonitorExecution';
@@ -21,6 +22,28 @@ export function binanceManualSeed(position: BinanceManualPosition, sample: Quali
 
 /** Collect only the first new strategy action. The following decision uses its actual fill. */
 export function binanceManualAdvance(position: BinanceManualPosition, prior: QualityResult, observed: QualityResult) {
+  const scope = position.followBasis ? undefined : position.monitor.manualActions;
+  const next = proposedAdvance(position,prior,observed);
+  if (!next || scope === undefined) return next;
+  if (!next.decision) {
+    // A valuation-only refresh must not discard the live quantity or carried cost.
+    return {...next,checkpoint:{...next.checkpoint,initialNotional:prior.initialNotional,
+      remainingQuantity:prior.remainingQuantity,remainingCost:prior.remainingCost,
+      realizedPnl:prior.realizedPnl,averageEntryPrice:prior.averageEntryPrice}};
+  }
+  const actions = checkedActions(scope);
+  const decision: BinanceManualDecision = next.decision;
+  const price = decision.kind === 'close' ? instantMonitorSale(observed).closePrice : undefined;
+  if (manualAllows(actions,decision.kind,prior,price,position.monitor.plan)) {
+    if (decision.kind === 'close') decision.signalPrice=price;
+    return next;
+  }
+  // Ignore only the disallowed signal, never carry its hypothetical fills or closed state.
+  return {checkpoint:{...prior,endTime:Math.max(prior.endTime!,Math.floor(decision.action.at/MANAGED_MINUTE)*MANAGED_MINUTE+MANAGED_MINUTE),
+    pendingExit:undefined,evaluatedAt:observed.evaluatedAt},decision:undefined};
+}
+
+function proposedAdvance(position: BinanceManualPosition, prior: QualityResult, observed: QualityResult) {
   if (observed.status === 'error') throw Error(observed.reason || '实盘持仓策略计算失败');
   if (observed.status === 'waiting') return;
   const id = 'managed-' + position.revision;

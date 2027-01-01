@@ -57,7 +57,7 @@ export type BinanceManualDecision = {
   | { kind: 'add'; evidence: QualityAdditionFill }
   | { kind: 'mirror'; evidence: QualityMirrorFill }
   | { kind: 'support-reduction'; evidence: QualityReductionFill }
-  | { kind: 'close'; reason: string }
+  | { kind: 'close'; reason: string; signalPrice?: number }
 );
 
 export const binanceManualId = (anchor: BinanceManualAnchor) =>

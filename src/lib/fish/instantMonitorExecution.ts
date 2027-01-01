@@ -1,4 +1,5 @@
-import { evaluateQualitySampleWithMarketRepair, qualityResultKey, QUALITY_MINUTE, QUALITY_NOTIONAL, type QualityResult, type QualitySample } from './quality';
+import { checkedActions, manualGuard } from './manualActions';
+import { pricePlan, evaluateQualitySampleWithMarketRepair, qualityResultKey, QUALITY_MINUTE, QUALITY_NOTIONAL, type QualityResult, type QualitySample } from './quality';
 import { evaluateLegacyQualitySample, isLegacyQualityPlan } from './qualityLegacyEngine';
 import { qualityPositionSize } from './qualityPositionManagement';
 import { planVersionChanges } from './qualityPlanVersions';
@@ -45,7 +46,26 @@ export async function evaluateInstantMonitor(sample: QualitySample, monitor: Ins
   if (previous?.instantMonitorSwitches && end < previous.endTime!) return previous;
   const notional = previous?.instantMonitorSwitches ? previous.initialNotional! : sample.binanceEntry
     ? sample.binanceEntry.quantity * sample.binanceEntry.price : 'notional' in size ? size.notional : size.marginUsdt * size.leverage;
-  const result = await evaluateQualitySampleWithMarketRepair(sample, plan, 0, end, initialized, signal, previous, notional,liveAt);
+  const scoped = sample.binanceEntry && !previous?.followBasis && monitor.manualActions !== undefined
+    ? checkedActions(monitor.manualActions) : undefined;
+  const line = scoped && previous && manualGuard(scoped,previous,plan);
+  const start = previous?.endTime;
+  let protection: {at:number;price:number} | undefined;
+  if (line && start && end > start) {
+    const bars = await initialized({...sample.source,timeMs:end},start,end,pricePlan(),signal);
+    if (bars.length !== (end-start)/QUALITY_MINUTE || bars.some((b,i)=>b.openTime!==start+i*QUALITY_MINUTE ||
+        !(b.low>0 && b.open>=b.low && Number.isFinite(b.open)))) throw Error('手动仓保护行情待核对');
+    const hit = bars.find(b=>b.low<=line);
+    if (hit) protection={at:hit.openTime,price:Math.min(line,hit.open)};
+  }
+  const result = await evaluateQualitySampleWithMarketRepair(scoped ? {...sample,manualActions:scoped} : sample,
+    plan, 0, protection ? protection.at+QUALITY_MINUTE : end, initialized, signal, previous, notional,liveAt);
+  if (protection && previous && (!instantMonitorExitDue(result) || instantMonitorSale(result).at>=protection.at)) {
+    // Only actual fills may change the line. Keep earlier proposals for chronological arbitration.
+    return {...(result.status==='open'||result.status==='closed'?result:previous),status:'closed' as const,
+      endTime:protection.at,endPrice:protection.price,pendingExit:undefined,exitSnapshot:undefined,
+      evaluatedAt:end,complete:true,reason:'手动仓配套保护线 '+line};
+  }
   return { ...result, ...(position ? { initialNotional: notional } : {}),
     ...(initialized.turingInitialization ? { initialization: initialized.turingInitialization } : {}) };
 }

@@ -64,6 +64,7 @@ interface FollowState {
   manualMonitor?: 1;
   manualMonitorFrom?: number;
   monitorSwitch?: 1;
+  manualActions?: 1;
   followMonitorSwitch?: typeof USDT_FOLLOW_MONITOR_BASIS;
   positionControls?: 1;
   orderDesk?: 1;
@@ -490,16 +491,17 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
   const syncSimulatedWatch = useCallback<import('@/lib/fish/simulatedExitAudit').SimulatedAuditCommand>((id,watch,signal) =>
     readMirror({command:'simulated-exit-watch',id,watch},signal,6000,true), [readMirror]);
   const readManualMonitor = useCallback((signal: AbortSignal) =>
-    readMirror<BinanceManualState>({ command: 'manual-monitor-status',live373:1,digest1344:1, atrRejectExit:1, marginRejectExit:1, followBasisVersion: USDT_FOLLOW_MONITOR_BASIS }, signal, 10_000), [readMirror]);
+    readMirror<BinanceManualState>({ command: 'manual-monitor-status',manualActions:1,live373:1,digest1344:1, atrRejectExit:1, marginRejectExit:1, followBasisVersion: USDT_FOLLOW_MONITOR_BASIS }, signal, 10_000), [readMirror]);
+  // A distinct wire version makes old executors reject a scoped binding rather than run the full template.
   const selectManualMonitor = useCallback((anchor: BinanceManualAnchor, enabled: boolean, selectionRevision: number | undefined,
     monitor: InstantMonitorSettings | undefined, controlRevision: number | undefined, automatic: boolean, signal: AbortSignal) =>
-    readMirror({ command: 'manual-monitor-selection', confirmed: true, anchor, enabled, selectionRevision, monitor,
+    readMirror({ command: 'manual-monitor-selection', confirmed: true, anchor, enabled, selectionRevision, monitor: manualWire(monitor),
       controlRevision, automatic }, signal, 60_000, true), [readMirror]);
   const adoptManualMonitor = useCallback((anchor: BinanceManualAnchor, monitor: InstantMonitorSettings, controlRevision: number, signal: AbortSignal) =>
-    readMirror({ command: 'manual-monitor-adopt', anchor, monitor, confirmed: true,
+    readMirror({ command: 'manual-monitor-adopt', anchor, monitor: manualWire(monitor), confirmed: true,
       controlRevision }, signal, 60_000, true), [readMirror]);
   const switchManualMonitor = useCallback((id: string, planEpoch: number, monitor: InstantMonitorSettings, signal: AbortSignal) =>
-    readMirror({ command: 'manual-monitor-switch', id, planEpoch, monitor, confirmed: true }, signal, 60_000, true), [readMirror]);
+    readMirror({ command: 'manual-monitor-switch', id, planEpoch, monitor: manualWire(monitor), confirmed: true }, signal, 60_000, true), [readMirror]);
   const switchFollowMonitor = useCallback((id: string, anchor: BinanceManualAnchor, planEpoch: number, monitor: InstantMonitorSettings, signal: AbortSignal) => {
     const entry = trackingRef.current.admitted?.find(({ record, round }) => instantPositionInput(record, round)?.id === id);
     const original = entry?.round.instantMonitor;
@@ -510,7 +512,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     }, signal, 60_000, true);
   }, [readMirror]);
   const advanceManualMonitor = useCallback((id: string, revision: number, checkpoint: QualityResult, decision: BinanceManualDecision | undefined, signal: AbortSignal, planEpoch?: number) =>
-    readMirror({ command: 'manual-monitor-update',live373:1,digest1344:1, id, revision, checkpoint, decision, planEpoch,
+    readMirror({ command: 'manual-monitor-update',manualActions:1,live373:1,digest1344:1, id, revision, checkpoint, decision, planEpoch,
       followBasisVersion: checkpoint.followBasis?.version }, signal, 15_000, true), [readMirror]);
   const readWatchdogBinding = useCallback((signal:AbortSignal)=>
     readMirror<{hash?:string}>({command:'watchdog-binding'},signal,20000,true),[readMirror]);
@@ -624,4 +626,8 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
   const missedEntries = useMemo(() => recentMissedEntries(entryReports, data.statuses, campaigns), [entryReports, data.statuses, campaigns]);
   return { ...data, radarCampaigns: campaigns, openingAlgorithms, entryReports, missedEntries, owner, syncSimulatedWatch, pairingReady: !!owner && pairing.owner === owner && (!!token || !!pairing.verified), paired: !!token, manuallyDisconnected: pairing.owner === owner && !!pairing.manual, issue, connect, disconnect, pause, resume, readSeatLimit, configureSeatLimit, configureFunding, releaseCooldown, configureLossPause, readWatchdogBinding, verifyWatchdog, configureWatchdog, configureTakeover, configureBreaker, readOpenOrders, changeOpenOrder, readPositions, readAuditPositions, readPositionHistory, readCampaigns,
     readManualMonitor, adoptManualMonitor, selectManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor, controlPosition, readDeskQuote, deskOpen, deskClose };
+}
+
+function manualWire(monitor?: InstantMonitorSettings) {
+  return monitor?.manualActions ? {...monitor,version:'manual-actions-v1'} : monitor;
 }

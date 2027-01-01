@@ -7,6 +7,8 @@ import { usdtMirrorRevision, type UsdtMirrorPosition } from '@/lib/fish/usdtPosi
 import type { UsdtFollowStatus } from '@/lib/fish/usdtFollow';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MANAGED_CLOSE_GRACE, MANAGED_MINUTE, binanceManualId, type BinanceManualAnchor, type BinanceManualState } from '@/lib/fish/binanceManualMonitor';
+import { allManualActions } from '@/lib/fish/manualActions';
+import { liveDigest } from '@/lib/fish/liveDigest';
 import { binanceManualAdvance, binanceManualSample, binanceManualSeed } from '@/lib/fish/binanceManualStrategy';
 import { instantMonitorTemplateIssue, type InstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
@@ -34,7 +36,7 @@ export function manualPositionAnchor(live: ReturnType<typeof useUsdtLiveTrading>
 export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>, live: ReturnType<typeof useUsdtLiveTrading>, settings?: InstantMonitorSettings) {
   const { owner, connected, manualMonitor, monitorSwitch, followMonitorSwitch, paused, executionSafety,
     readManualMonitor, adoptManualMonitor, switchManualMonitor, switchFollowMonitor, advanceManualMonitor } = follow;
-  const current = { live, executionSafety, settings, paused, authorized:follow.handoff?.authorized, statuses:follow.statuses,
+  const current = { live, manualActions:follow.manualActions, executionSafety, settings, paused, authorized:follow.handoff?.authorized, statuses:follow.statuses,
     since:follow.manualMonitorFrom, revision:follow.controlRevision };
   const input = useRef(current);
   input.current = current;
@@ -44,6 +46,8 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
   const adopt = useCallback(async (anchor: BinanceManualAnchor, monitor: InstantMonitorSettings, revision: number) => {
     if (!connected || paused || executionSafety !== USDT_EXECUTION_SAFETY)
       throw Error('实盘跟随未开启或执行端待更新');
+    monitor = compatibleManualMonitor(monitor, input.current.manualActions);
+    if (monitor.manualActions && (input.current.revision !== revision || input.current.settings?.templateId !== monitor.templateId)) throw Error('持仓方案已变化，请重新选择');
     const issue = instantMonitorTemplateIssue({ id: monitor.templateId, name: monitor.name, plan: monitor.plan });
     if (issue || isLegacyQualityPlan(monitor.plan)) throw Error(issue || '该历史模板暂不支持实盘托管');
     if (input.current.since !== undefined) {
@@ -61,12 +65,16 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
       if (issue || isLegacyQualityPlan(settings.plan)) throw Error(issue || '该历史模板暂不支持实盘托管');
     }
     const timeout = AbortSignal.timeout(65_000);
-    await selectManualMonitor(anchor, enabled, revision, enabled ? settings : undefined, controlRevision, automatic,
+    const useScopedDefault = enabled && automatic && input.current.manualActions===1 && settings &&
+      liveDigest(settings.templateId,settings.plan.paperGap);
+    const binding = useScopedDefault ? {...settings!,manualActions:allManualActions} : settings;
+    await selectManualMonitor(anchor, enabled, revision, enabled ? binding : undefined, controlRevision, automatic,
       lifetime ? AbortSignal.any([lifetime, timeout]) : timeout);
     if (!automatic) wake.current?.();
   },[selectManualMonitor]);
   const switchMonitor = useCallback(async (id: string, epoch: number, monitor: InstantMonitorSettings) => {
     if (!connected || monitorSwitch !== 1 || executionSafety !== USDT_EXECUTION_SAFETY) throw Error('请连接支持方案切换的本机执行端');
+    monitor = compatibleManualMonitor(monitor, input.current.manualActions);
     await switchManualMonitor(id, epoch, monitor, AbortSignal.timeout(65_000));
     wake.current?.();
   }, [connected, monitorSwitch, executionSafety, switchManualMonitor]);
@@ -164,6 +172,7 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
     };
   }, [owner, connected, manualMonitor, readManualMonitor, advanceManualMonitor, select]);
   return connected && manualMonitor === 1 ? {
+    owner, controlRevision: follow.controlRevision, manualActions: follow.manualActions,
     positions: view?.owner === owner ? view?.positions ?? [] : [],
     issue: view?.owner === owner ? view?.issue : undefined,
     mappingOnly: view?.owner === owner ? view.mappingOnly : undefined,
@@ -171,4 +180,9 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
     template: settings, adopt, switchMonitor: monitorSwitch === 1 ? switchMonitor : undefined,
     switchFollow: followMonitorSwitch === USDT_FOLLOW_MONITOR_BASIS ? switchFollow : undefined,
   } : undefined;
+}
+
+function compatibleManualMonitor(monitor: InstantMonitorSettings, capability?: number) {
+  if(!monitor.manualActions || capability===1)return monitor;
+  throw Error('逐仓动作需要 1353 或更新的配套执行器，原托管未改变');
 }

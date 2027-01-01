@@ -127,6 +127,7 @@ export function qualityRuleText(g: QualityGroup): string {
 // An addition-only plan still needs a valued holding path, even without an exit threshold.
 export const hasQualityExit = (group: QualityGroup) => !!group.flowExit || !!group.router || !!group.addition?.enabled || (group.combo ? !!group.rule : !!group.rule || !!group.mirrorTakeProfit?.enabled || activeHoldingVetoes(group.holdingVetoes).length > 0);
 export interface QualitySample {
+  manualActions?: import('./manualActions').ManualAction[];
   /** Ephemeral paper account reader, never serialized with the monitor result. */
   return373Reader?:import('./paperEquity').Return373Reader;
   paperReserves?:import('./paperAdditionBudget').PaperReserveReader;
@@ -824,7 +825,7 @@ export async function evaluateQualityFilter(row: QualitySample, f: QualityBuyFil
   }
 }
 
-const pricePlan = (interval:'1m'|'5m'='1m') => compileFishProgram({ id: 'quality-price', short: '价格', name: '价格', definition: '', formula: 'C', scale: 1, unit: '', positive: '1', control: '0', interval }, { statistic: '结果', direction: '>', threshold: 0, constraints: [] });
+export const pricePlan = (interval:'1m'|'5m'='1m') => compileFishProgram({ id: 'quality-price', short: '价格', name: '价格', definition: '', formula: 'C', scale: 1, unit: '', positive: '1', control: '0', interval }, { statistic: '结果', direction: '>', threshold: 0, constraints: [] });
 const abort = (signal: AbortSignal) => { if (signal.aborted) throw new DOMException('已取消', 'AbortError'); };
 /** Observe the saved timing policy causally; only the execution minute open contributes to a fill. */
 /** Replay each selected seller only until the next actual addition boundary. */
@@ -1011,6 +1012,9 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       validateFishBars(bars, entry + QUALITY_MINUTE, 1, QUALITY_MINUTE);
       return { ...base, status: 'waiting', entryTime: entry, entryPrice: actualPrice ?? bars[0].open, reason: '已登记买入，待选择卖出规则后评估收益' };
     }
+    const scope = sample.binanceEntry && !previous?.followBasis ? sample.manualActions : undefined;
+    if (scope && !scope.includes('reduce') && !previous?.mirrorFill && group.mirrorTakeProfit?.mode!==EVENT_MIRROR_MODE && group.mirrorTakeProfit?.sellPct!==100)
+      group = {...group, mirrorTakeProfit:undefined};
     validateQualityMirror(group.mirrorTakeProfit);
     const live373=!!sample.binanceEntry && group.live373?.version==='live-return373b-v1';
     const double=live373?group.live373!.doubleVeto:!sample.binanceEntry?group.paperGap?.doubleVeto:undefined;
@@ -1104,7 +1108,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         });
         const paperRollEntry=sample.paperRecovery?.roll60 && !sample.binanceEntry && !prior?.instantMonitorSwitches?.length &&
           sample.source.seatBooks?.length===1 && sample.source.seatBooks[0]==='paper' && !prior?.followBasis ? sample.paperRecovery.trade?.at??entry : undefined;
-        const replay = await findQualityIntrabarExit({ liveDrop:live373 && group.live373?.digest?.minuteExitPct!==undefined ? {entry:sample.source.timeMs,pct:group.live373.digest.minuteExitPct}:undefined, paperRollEntry,paperMinuteExitPct:sample.binanceEntry||paperRollEntry!==undefined?undefined:group.paperGap?.minuteExitPct,paperLossGuard,priorMirrorEvent:prior?.mirrorObservation,compassTracker,crossings,counts,countStage:prior?.activeSellStage?.afterAdditions, revisedBoundaries:revisedBoundaries(group), flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:event?(sample.exitAudit?undefined:group.mirrorTakeProfit):sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
+        const replay = await findQualityIntrabarExit({ liveDrop:live373 && group.live373?.digest?.minuteExitPct!==undefined ? {entry:sample.source.timeMs,pct:group.live373.digest.minuteExitPct}:undefined, paperRollEntry,paperMinuteExitPct:sample.binanceEntry||paperRollEntry!==undefined?undefined:group.paperGap?.minuteExitPct,paperLossGuard,priorMirrorEvent:prior?.mirrorObservation,compassTracker,crossings,counts,countStage:prior?.activeSellStage?.afterAdditions, revisedBoundaries:revisedBoundaries(group), flowExitAt,row,plan,scale,rule:indicatorRule,staticSell,afterStaticSell,boxSell,afterBoxSell,entry,holdingStartedAt:sample.binanceEntry?sample.source.timeMs:sample.enteredAt,skipEventReduction:!!scope&&!scope.includes('reduce'),actualMirrorFillOnly:!!sample.binanceEntry,since,end,resumed:!!prior,load,signal,conditions,vetoes,holding,boxStopStates,mirror:event?(sample.exitAudit?undefined:group.mirrorTakeProfit):sample.binanceEntry?.exchangeMirror === 'exchange-mirror-fill-v1' || sample.exitAudit && !sample.paperRecovery && sample.offlineReplayVersion !== 'paper-offline-replay-v2' && group.mirrorTakeProfit?.sellPct < 100 && !group.mirrorTakeProfit.catchUp ? undefined : group.mirrorTakeProfit,mirrorFill,paperRecovery:sample.paperRecovery?{order:sample.paperRecovery.order,remaining:prior?.remainingQuantity??(initialNotional/(prior?.entryPrice??actualPrice??holding?.entry??Infinity)),recoveryAt:sample.exitAudit?sample.mirrorLiveAt:sample.paperRecovery.resumedAt}:undefined,mirrorLiveAt:sample.mirrorLiveAt,mirrorMissed,ordinaryUntil,conditionsUntil,confirmOrdinary,continueAfterMirrorMarker,sellerPeak:prior?.entryPrice?prior.entryPrice*(1+(prior.peakPct??0)/100):undefined,ruleCloseOnly:group.execution!=='intrabar-1m' && !vetoes.length && !combo,
           ...(combo ? { ruleStage: 'before' as const, switchPct: combo.switchPct } : {}) });
         openingEvent=replay.openingEvent;
         mirrorObservation=replay.mirrorObservation;
@@ -1169,7 +1173,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         if(decision && 'exit' in decision){
           trigger=decision.exit;
           prices=[...prices,{openTime:end,open,high:open,low:open,close:open,volume:0,takerBuyVolume:null}];
-        }else mirrorFill=decision as QualityMirrorFill|undefined;
+        }else if(!scope || scope.includes('reduce')) mirrorFill=decision as QualityMirrorFill|undefined;
       }
       else openingEventPending=true;
     }
@@ -1190,9 +1194,9 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     };
     let additionFill=prior?.additionFill,additionFills=[...qualityAdditionFills(prior??{})], additionNote: string | undefined, additionVetoes=prior?.additionVetoes,additionReductions=prior?.additionReductions,additionSkips=prior?.additionSkips,additionSkipsFrom=prior?.additionSkipsFrom,impulseTimingAuditFrom=prior?.impulseTimingAuditFrom,additionGuardPlus=prior?.additionGuardPlus;
     const carriedAdditions=prior?.followBasis?.carriedAdditions??0;
-    if(group.addition?.enabled && ((!additionFill&&!carriedAdditions)||group.addition.quantityMode==='calculator')) {
+    if((!scope || scope.includes('add')) && group.addition?.enabled && ((!additionFill&&!carriedAdditions)||group.addition.quantityMode==='calculator')) {
       const config=group.addition;
-      if((event||config.positionVersion!==HOLDING_LEDGER_ADDITION_VERSION&&config.quantityMode)&&!isPartialMirror(mirrorFill)){
+      if((event||(scope && live373)||config.positionVersion!==HOLDING_LEDGER_ADDITION_VERSION&&config.quantityMode)&&!isPartialMirror(mirrorFill)){
         additionNote=!group.mirrorTakeProfit?.enabled?'首次加仓须先启用镜像止盈':group.mirrorTakeProfit.sellPct>=100?'镜像止盈卖出 100% 后没有余仓，不能加仓':'等待镜像止盈实际成交后再加仓';
       }else{
         const buildAdditionCandidates=(condition:QualityAdditionRoundRule)=>{
