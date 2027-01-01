@@ -113,12 +113,13 @@ export function useInstantMonitorSettings(owner: string | undefined) {
       if (inFlight.current?.item.owner === owner) inFlight.current = undefined;
     };
   }, [owner, syncPending]);
-  const save = useCallback(async (template?: InstantMonitorPlanChoice, paperExecution?:typeof import('@/lib/fish/paperRecoveryPolicy').PAPER_RECOVERY_V3) => {
+  const save = useCallback(async (template?: InstantMonitorPlanChoice, paperExecution?:typeof import('@/lib/fish/paperRecoveryPolicy').PAPER_RECOVERY_V3, cooldown?:boolean) => {
     if (!owner) throw new Error('请先登录后保存持仓监测设置');
     if(template?.plan.paperGap&&!paperExecution)throw Error('模拟首仓规则需要启用离线恢复 v3');
     const issue = template && instantMonitorTemplateIssue(template);
     if (issue) throw new Error(issue);
     const settings = template ? {
+      ...(paperExecution && (cooldown ?? !!readInstantMonitorSettings(owner)?.paperLossCooldown) ? {paperLossCooldown:'same-symbol-net-loss-24h-v1' as const} : {}),
       version: INSTANT_TEMPLATE_MONITOR, ...(paperExecution?{paperExecution}:{}), templateId: template.id, name: template.name, plan: structuredClone(template.plan),
     } : null;
     const preference = template?.plan.paperGap?.additionBudget || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V6_KEY ? FISH_INSTANT_MONITOR_V6_KEY : hasMemory5(template?.plan.paperGap?.doubleVeto?.capture.razors) || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V5_KEY ? FISH_INSTANT_MONITOR_V5_KEY : template?.plan.paperGap?.minuteExitPct!==undefined || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V4_KEY ? FISH_INSTANT_MONITOR_V4_KEY : template?.plan.paperGap || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V3_KEY ? FISH_INSTANT_MONITOR_V3_KEY : template?.plan.addition?.continuation || template?.plan.router?.structure.addition?.continuation ||

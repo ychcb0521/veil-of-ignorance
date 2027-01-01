@@ -147,6 +147,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
   const changed = useMemo(() => selected !== current && stableEntryJson(selected) !== stableEntryJson(current), [selected, current]);
   const draftOnly = !!preview || changed || !monitor;
   const [id, setId] = useState(selected?.templateId ?? '');
+  const [cooldown,setCooldown]=useState(!!selected?.paperLossCooldown);
   const [recovery,setRecovery]=useState(selected?.paperExecution==='paper-recovery-v3');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -176,13 +177,14 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
   const loadCurrent = useCallback(() => {
     setSelected(current);
     setId(current?.templateId ?? '');
+    setCooldown(!!current?.paperLossCooldown);
     setRecovery(current?.paperExecution === 'paper-recovery-v3');
     setCopy(undefined);
     setDirty(false);
     setRevision(n => n + 1);
     setError('');
   }, [current]);
-  const edited = dirty || !!copy || id !== (selected?.templateId ?? '') || recovery !== (selected?.paperExecution === 'paper-recovery-v3');
+  const edited = dirty || cooldown !== !!selected?.paperLossCooldown || !!copy || id !== (selected?.templateId ?? '') || recovery !== (selected?.paperExecution === 'paper-recovery-v3');
   useEffect(() => {
     if (changed && !edited && !saving && (!preview || current)) loadCurrent();
   }, [changed, edited, saving, preview, current, loadCurrent]);
@@ -211,7 +213,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
     try {
       const next=plan && choice ? { ...choice, plan, name: plan.label } : choice;
       if(next?.plan.paperGap&&!recovery)throw Error('模拟首仓规则需要启用离线恢复 v3');
-      if(recovery && next) await monitor.save(next,'paper-recovery-v3'); else await monitor.save(next);
+      if(recovery && next) await monitor.save(next,'paper-recovery-v3',cooldown); else await monitor.save(next);
       if(canonical && !plan && state.account){
         const saved=readInstantMonitorSettings(state.account);
         if(saved?.templateId!==DIGEST_TEMPLATE||saved.name!==BEST_NAME||saved.paperExecution!=='paper-recovery-v3'||
@@ -268,6 +270,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
       </div>}
     </div>
     <div className="cook-account">
+    {choice && recovery && <label className="flex items-center gap-2 text-xs" title="同币全平净亏后，24 小时内扫到跳过开仓，满 24 小时放行。跳过不续期。"><input type="checkbox" checked={cooldown} disabled={saving || draftOnly} onChange={e=>setCooldown(e.target.checked)}/>同币亏损冷却 24 小时</label>}
     {choice && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={recovery} disabled={saving || draftOnly} onChange={e=>setRecovery(e.target.checked)}/>新模拟仓使用离线恢复 v3</label>}
     </div>
     {canonical && recovery && !dirty &&

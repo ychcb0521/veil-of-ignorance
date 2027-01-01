@@ -428,13 +428,14 @@ it.each([true,false,'paper-full'] as const)('admits without a screening run whil
   } finally { reserve.mockRestore(); }
 });
 
-it.each(['open','closed'] as const)('isolates a delayed v3 paper admission from live delivery (%s)',async status=>{
+it.each(['open','closed','blocked'] as const)('isolates a delayed v3 paper admission from live delivery (%s)',async status=>{
  const monitors=await import('@/lib/fish/instantMonitorSettings'), data=await import('../useFish');
- const plan=vi.spyOn(monitors,'readInstantMonitorSettings').mockReturnValue({version:monitors.INSTANT_TEMPLATE_MONITOR,templateId:'saved',name:'saved',paperExecution:'paper-recovery-v3',plan:{id:'p',paperGap:{version:'paper-gap-v1',minuteExitPct:15,doubleVeto:{version:'a5c-double-total3-v2',addition:{enabled:true,quantityMode:'calculator',maxRounds:4}}}}} as never);
+ const gate=vi.spyOn(campaigns,'paperLossBlocked').mockResolvedValue(status==='blocked');
+ const plan=vi.spyOn(monitors,'readInstantMonitorSettings').mockReturnValue({paperLossCooldown:'same-symbol-net-loss-24h-v1',version:monitors.INSTANT_TEMPLATE_MONITOR,templateId:'saved',name:'saved',paperExecution:'paper-recovery-v3',plan:{id:'p',paperGap:{version:'paper-gap-v1',minuteExitPct:15,doubleVeto:{version:'a5c-double-total3-v2',addition:{enabled:true,quantityMode:'calculator',maxRounds:4}}}}} as never);
  const durable=vi.spyOn(checkpoints,'readAutomaticPreEntryCheckpoint').mockResolvedValue(undefined);
  const lookup=vi.spyOn(campaigns,'readInstantCampaignJob').mockResolvedValue(undefined);
  const reserve=vi.spyOn(admissions,'reserveInstantAdmission').mockResolvedValue(true);
- const evaluate=vi.spyOn(data,'readPageInstantMonitor').mockImplementation(async(_s,_m,_a,through)=>({status,endTime:status==='open'?through:t+60000,key:'p',sampleId:'s',groupId:'p',evaluatedAt:through}));
+ const evaluate=vi.spyOn(data,'readPageInstantMonitor').mockImplementation(async(_s,_m,_a,through)=>({status:status==='blocked'?'open':status,endTime:status==='open'?through:t+60000,key:'p',sampleId:'s',groupId:'p',evaluatedAt:through}));
  const quote=vi.spyOn(data,'readPaperAdmissionTrade').mockImplementation(async(source,after)=>({symbol:source.symbol,at:after,price:12.34,tradeId:'123'}));
  const owner='v3-'+status;
  const read=vi.fn().mockResolvedValue('0');
@@ -452,6 +453,13 @@ it.each(['open','closed'] as const)('isolates a delayed v3 paper admission from 
   expect(persisted?.instantPosition).toMatchObject({availableUsdt:800,liveBalanceIssue:expect.stringContaining('实盘')});
   expect(persisted?.instantPosition?.balanceObservedAt).toBeUndefined();
   read.mockResolvedValue('900');await zero.refresh();
+  expect(gate.mock.calls[0][2]).toBe(captured);
+  if(status==='blocked'){
+    expect(parent.paperAdmission?.reason).toContain('同币亏损冷却');
+    expect(reserve).not.toHaveBeenCalled();
+    expect(quote).not.toHaveBeenCalled();
+    return;
+  }
   expect(parent.paperAdmission?.state).toBe(status==='open'?'eligible':'strategy-exited');
   if(status==='open'){
    expect(parent.paperAdmission).toMatchObject({additionPolicy:'paper-add-auto-v1',memoryExit:'paper-memory-dual-v1',roll60:true});
@@ -459,7 +467,7 @@ it.each(['open','closed'] as const)('isolates a delayed v3 paper admission from 
    expect(reserve.mock.calls[0][1]).toMatchObject({id:parent.id+'~paper-v3',sample:{source:{seatBooks:['paper']}},paperAdmission:{trade:{price:12.34,tradeId:'123'}}});
    expect(match).toHaveBeenCalledOnce();
   }else{expect(reserve).not.toHaveBeenCalled();expect(quote).not.toHaveBeenCalled();}
- }finally{zero.dispose();h.unmount();[plan,durable,lookup,reserve,evaluate,quote].forEach(m=>m.mockRestore());}
+ }finally{zero.dispose();h.unmount();[gate,plan,durable,lookup,reserve,evaluate,quote].forEach(m=>m.mockRestore());}
 });
 
 it.each(['resume', 'expired', 'existing', 'paused', 'invalid', 'full', 'timeout'] as const)(

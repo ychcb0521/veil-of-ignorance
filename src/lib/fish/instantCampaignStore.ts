@@ -14,7 +14,9 @@ import { INSTANT_TEMPLATE_MONITOR } from './instantMonitorSettings';
 import { validScreenedSale } from './screenedCda';
 import { readFishPreferences, readFishPreferenceEntries, updateFishPreference } from './fishPreferencesDb';
 import { laterInstantReplayEntry, screenedReplayEntry, type InstantReplayEntry } from './latestScreenedReplaySymbol';
-import { validInstantMonitorClose, type InstantCampaignInput, type InstantCampaignSnapshot, type InstantPositionFill, type InstantPositionInput } from './instantCampaign';
+import { computeCampaignRealizedPnl } from '../campaignRealizedPnl';
+import { LOSS_WINDOW, recentPaperClose, settledLoss } from './paperLossCooldown';
+import { buildInstantCampaignData, validInstantMonitorClose, type InstantCampaignInput, type InstantCampaignSnapshot, type InstantPositionFill, type InstantPositionInput } from './instantCampaign';
 
 export const INSTANT_CAMPAIGN_EVENT = 'veil-instant-campaign-saved';
 const KEY = 'idb:instant-campaign-v1/';
@@ -319,6 +321,37 @@ export async function linkedReportFlat(owner:string, followId:string, signalAt:n
 }
 
 // Resolve both queue generations before reading checkpoints. Never let a future settlement supply a prior net.
+export async function paperLossBlocked(owner:string, source:InstantPositionInput['source'], scan:number, signal:AbortSignal) {
+  const matches = (sale:InstantCampaignInput) => recentPaperClose(source,sale.source,sale.sell.at,scan);
+  const loss = (snapshot:InstantCampaignSnapshot) => {
+    const {campaign,legs,tradeRecords} = buildInstantCampaignData(owner,snapshot);
+    const {settled,total} = computeCampaignRealizedPnl(campaign,legs,tradeRecords);
+    return settledLoss(settled,total);
+  };
+  const local = await projectInstantJobs(owner, job => {
+    const sale = job.snapshot ?? ('sell' in job.input ? job.input : undefined);
+    if (sale && matches(sale)) return {id:sale.id,snapshot:job.snapshot};
+  },signal);
+  const pending = new Set<string>();
+  for (const row of local) {
+    if (!row.snapshot) pending.add(row.id);
+    else if (loss(row.snapshot)) return true;
+  }
+  // The journal may still be restoring on a new device.
+  pages: for await (const page of instantCampaignPages(owner,KEY_START,KEY_END,'value->sell->at',signal)) {
+    for (const row of page) {
+      if (row.operationAt != null && row.operationAt <= scan - LOSS_WINDOW) break pages;
+      const sale = decodeSnapshot(row);
+      if (!sale) throw Error('平仓记录无法核验，跳过开仓');
+      if (!matches(sale)) continue;
+      pending.delete(sale.id);
+      if (loss(sale)) return true;
+    }
+  }
+  if (pending.size) throw Error('同币平仓净盈亏待核实，跳过开仓');
+  return false;
+}
+
 export async function readPaperMarginOutcome(owner: string, before: number, includeMirrors: boolean, a45Only?:A45Version) {
   const rows = await projectInstantJobs(owner, (job, prefix) => {
     const version = (job.snapshot ?? job.input).instantPosition?.marginDecision?.a45?.version;

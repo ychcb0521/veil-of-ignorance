@@ -149,7 +149,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         if(record.liveOnlyMatchedAt && round.liveCapturedAt && round.instantPosition?.balanceObservedAt)
           {
             const monitor=round.instantMonitor;
-            const {paperExecution:_paper,...liveMonitor}=monitor??{};
+            const {paperExecution:_paper,paperLossCooldown:_cooldown,...liveMonitor}=monitor??{};
             // The live book only receives the verified holding rules, never simulation admission options.
             if('plan' in liveMonitor&&monitor?.plan?.paperGap&&monitor.plan.frozenVersions?.length&&!planVersionChanges(monitor.plan).length){
               const {paperGap,frozenVersions,...holding}=monitor.plan;

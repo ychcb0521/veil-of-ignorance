@@ -1,5 +1,6 @@
 import {paperRound,paperSize} from '@/lib/fish/paperGap';
-import {readInstantCampaignJob} from '@/lib/fish/instantCampaignStore';
+import {PAPER_LOSS_COOLDOWN} from '@/lib/fish/paperLossCooldown';
+import {paperLossBlocked,readInstantCampaignJob} from '@/lib/fish/instantCampaignStore';
 import {newPaperMemoryExit,newPaperAdditionPolicy,assessPaperAdmission,paperAdmissionDeadline,paperConfirmation,paperRecord,PAPER_ENTRY_VERIFICATION_MS,PAPER_RECOVERY_V3,type PaperAdmissionEvidence,type PaperAdmissionVerification} from '@/lib/fish/paperRecoveryPolicy';
 import {liveSymbolOccupied} from '@/lib/fish/instantAdmission';
 import {FishIdlePreempted,fishDelay} from '@/lib/fish/shared';
@@ -260,6 +261,9 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         };
         check();
         if (resuming && !accountCaptureAllows(owner,source)) return skipped('捕捞黑名单检查未通过，跳过开仓');
+        if (monitor.paperLossCooldown === PAPER_LOSS_COOLDOWN && await paperLossBlocked(owner,source,times.capturedAt,signal))
+          return skipped('同币亏损冷却 24 小时，跳过开仓');
+        check();
         const verified = await assessPaperAdmission(record,completed,(through,prior)=>readPageInstantMonitor(
           {...record.sample,paperAdmissionCheckAt:times.confirmedAt},
           monitor,record.matchedAt!,through,signal,prior,times.confirmedAt,paperSize(completed.instantPosition,monitor.plan?.paperGap)),
