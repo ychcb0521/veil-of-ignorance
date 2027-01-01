@@ -1,3 +1,4 @@
+import {cachedRank} from './radarCache';
 import {fishCardPlans} from './scanPlan';
 import {fishFeatureDefinitions} from './features';
 import {mergeFeatureDefs} from '../deepDig/features';
@@ -29,7 +30,8 @@ export function mean(scores:(number|undefined)[]){
 }
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
 type Bars=Awaited<ReturnType<FishReconstructionLoader>>;
-export async function radarHistory(profile:DoubleVeto['capture'],symbol:string,end:number,load:FishReconstructionLoader,signal:AbortSignal){
+type Frame={at:number;groups:Item[][];axes:(number|undefined)[];total?:number;price?:number};
+export async function radarHistory(profile:DoubleVeto['capture'],symbol:string,end:number,load:FishReconstructionLoader,signal:AbortSignal,preview?:(frames:Frame[],status:string)=>void):Promise<Frame[]>{
   const {plans,error}=fishCardPlans(profile.cards,fishFeatureDefinitions(mergeFeatureDefs([])),profile.razors,profile.roles);
   if(error||!plans.length)throw Error(error||'未启用趋势条件');
   const row={symbol,base:symbol.replace(/USDT$/,''),exchange:'binance' as const,timeMs:end,id:'radar:'+symbol,timeLabel:'',fallbackZone:''};
@@ -54,26 +56,42 @@ export async function radarHistory(profile:DoubleVeto['capture'],symbol:string,e
       compiled:{...price.compiled,usesAmounts:step===tick}},signal);}
     catch(e){if(signal.aborted)throw new DOMException('已取消','AbortError');return [];}
   }
-  const minute=await prices(60000,gates.some(g=>isStudyKind(g.kind))?2880:jobs.some(j=>j.partial)?15:0,'1m');
   const five=await prices(tick,Math.max(30,...gates.map(g=>g.kind==='turnover'?g.window*12:g.kind==='wick'?fishWickWindowBars(g.window)+15:0)),'5m');
+  preview?.(snapshot(),'读取趋势及辅助指标…');
+  const minute=await prices(60000,gates.some(g=>isStudyKind(g.kind))?2880:jobs.some(j=>j.partial)?15:0,'1m');
   const hour=await prices(3600000,gates.some(g=>g.kind===HOURLY_BELOW_GATE)?HOURLY_ADX_BARS:0,'1h');
-  for(const {p,axis,partial} of jobs){
+  function snapshot(complete=false):Frame[]{
+    return frames.map(({at,groups})=>{
+      const axes=groups.map((items,i)=>i<2&&items.length!==jobs.filter(j=>j.axis===i).length?undefined:mean(items.map(x=>x.score)));
+      return {at,groups:groups.map(items=>items.slice()),axes,total:complete?mean(axes):undefined,price:five.find(b=>b.openTime===at-tick)?.close};
+    });
+  }
+  const ranked=jobs.filter(j=>j.p.strength?.ranked);
+  async function calculate({p,axis,partial}:typeof jobs[number],cacheOnly=false){
+
     if(signal.aborted)throw new DOMException('已取消','AbortError');
     const s=p.settings,lo=s.range?.min,hi=s.range?.max;
     const limit=s.range?[lo!=null?'≥ '+lo:'',hi!=null?'≤ '+hi:''].filter(Boolean).join(' 且 '):s.direction+' '+s.threshold;
     const name=[p.def.name,p.def.interval,p.strength&&p.strength.hours+'h',s.statistic==='结果'?'':s.statistic,partial?'盘中':''].filter(Boolean).join(' · ');
     let bars:Bars=[],issue='';
-    try{bars=await load(row,floor(start,p.step)-p.warm*p.step,floor(end,p.step),p,signal);}
+    const covered=p.strength?.ranked&&!partial&&!p.strength.market&&!p.phase&&
+      frames.every(({at})=>cachedRank(symbol,p.algorithmKey,floor(at,p.step))!=null);
+    if(!cacheOnly&&!covered)try{bars=await load(row,floor(start,p.step)-p.warm*p.step,floor(end,p.step),p,signal);}
     catch(e){if(signal.aborted)throw new DOMException('已取消','AbortError');issue=message(e);}
     for(const {at,groups} of frames){
       const item:Item={name,limit};groups[axis].push(item);
       try{
-        if(issue)throw Error(issue);
         const cut=floor(at,p.step);
-        let window:Bars=bars.filter(b=>b.openTime>=cut-p.warm*p.step&&b.openTime<cut);
-        validateFishBars(window,cut,p.warm,p.step);
-        if(partial)window=await appendSignalIntrabar(window,{...row,timeMs:at},p,async()=>minute.filter(b=>b.openTime>=cut&&b.openTime<at),signal);
-        const raw=evaluateFishProgram(window,p).average.at(-1)!;
+        const cached=p.strength?.ranked&&!partial&&!p.strength.market&&!p.phase?cachedRank(symbol,p.algorithmKey,cut):undefined;
+        let raw=cached;
+        if(raw==null){
+          if(cacheOnly)throw Error('等待同期排名');
+          if(issue)throw Error(issue);
+          let window:Bars=bars.filter(b=>b.openTime>=cut-p.warm*p.step&&b.openTime<cut);
+          validateFishBars(window,cut,p.warm,p.step);
+          if(partial)window=await appendSignalIntrabar(window,{...row,timeMs:at},p,async()=>minute.filter(b=>b.openTime>=cut&&b.openTime<at),signal);
+          raw=evaluateFishProgram(window,p).average.at(-1)!;
+        }
         if(!Number.isFinite(raw))throw Error('暂无完整读数或同期排名');
         const x=raw*p.scale;
         item.value=x;item.pass=withinCaptureLimit(raw,s,p.scale);
@@ -83,7 +101,11 @@ export async function radarHistory(profile:DoubleVeto['capture'],symbol:string,e
     }
     await new Promise(resolve=>setTimeout(resolve,0));
   }
-  return Promise.all(frames.map(async({at,groups},i)=>{
+  for(const job of jobs.filter(j=>!j.p.strength?.ranked)){
+    await calculate(job);
+    preview?.(snapshot(),'读取剩余指标…');
+  }
+  await Promise.all(frames.map(async({at,groups},i)=>{
     await new Promise(resolve=>setTimeout(resolve,i*12));
     if(signal.aborted)throw new DOMException('已取消','AbortError');
     function sample(data:Bars,n:number,step=tick){
@@ -132,7 +154,13 @@ export async function radarHistory(profile:DoubleVeto['capture'],symbol:string,e
         Object.assign(item,{value:v,pass:!rejects(l,v),score:points(v,l.lower,up)});
       }catch(e){item.issue=message(e);}
     }
-    const axes=groups.map(items=>mean(items.map(x=>x.score)));
-    return {at,groups,axes,total:mean(axes),price:five.find(b=>b.openTime===at-tick)?.close};
   }));
+  if(ranked.length){
+    const lengths=frames.map(f=>f.groups.map(g=>g.length));
+    for(const job of ranked)await calculate(job,true);
+    preview?.(snapshot(true),'补齐同期排名…');
+    frames.forEach((f,i)=>f.groups.forEach((g,j)=>{g.length=lengths[i][j];}));
+    for(const job of ranked)await calculate(job);
+  }
+  return snapshot(true);
 }

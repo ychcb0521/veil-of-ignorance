@@ -1,7 +1,8 @@
 import {useEffect,useState} from 'react';
 import {FishScanner} from '@/lib/fishScanner';
 import {readFishAccountSettings} from '@/lib/fish/accountSettings';
-import {radarHistory,tick} from '@/lib/fish/positionRadar';
+import {withRadarTimeout} from '@/lib/fish/radarCache';
+import {mean,radarHistory,tick} from '@/lib/fish/positionRadar';
 
 type Frames=Awaited<ReturnType<typeof radarHistory>>;
 const labels=['趋势指标','辅助指标','剃刀指标'];
@@ -27,21 +28,24 @@ export default function PositionRadar({symbol,opened,caught,frozen,origin}:{
   const [speed,rate]=useState(1);
   const [compare,change]=useState('hour');
   useEffect(()=>{
-    const abort=new AbortController();
+    let active:AbortController;
+    let disposed=false;
     let timer:number;
     set([]);warn('');
     async function run(){
+      const abort=active=new AbortController();
       try{
         const profile=frozen?JSON.parse(frozen):readFishAccountSettings();
         if(!profile)throw Error('未找到关联捕捞方案或当前捕捞设置');
         const end=Math.floor((Date.now()-5000)/tick)*tick;
-        const data=await radarHistory(profile,symbol,end,new FishScanner().strengthChartLoader(),abort.signal);
+        const data=await withRadarTimeout(abort,()=>radarHistory(profile,symbol,end,new FishScanner().strengthChartLoader(),abort.signal,
+          (partial,status)=>{if(!abort.signal.aborted&&!disposed){set(partial);warn(status);}}));
         if(!abort.signal.aborted){set(data);warn('');}
-      }catch(e){if(!abort.signal.aborted)warn(e instanceof Error?e.message:String(e));}
-      if(!abort.signal.aborted)timer=window.setTimeout(run,tick-((Date.now()-5000)%tick));
+      }catch(e){if(!disposed)warn(e instanceof Error?e.message:String(e));}
+      if(!disposed)timer=window.setTimeout(run,tick-((Date.now()-5000)%tick));
     }
     void run();
-    return ()=>{abort.abort();clearTimeout(timer);};
+    return ()=>{disposed=true;active.abort();clearTimeout(timer);};
   },[symbol,frozen,retry]);
   useEffect(()=>{
     if(!playing)return;
@@ -50,6 +54,7 @@ export default function PositionRadar({symbol,opened,caught,frozen,origin}:{
     return ()=>clearTimeout(id);
   },[playing,cursor,speed]);
   const f=frames[cursor];
+  const display=f?.groups.map((items,i)=>f.axes[i]??mean(items.flatMap(x=>x.score==null?[]:[x.score])));
   const find=(at?:number)=>frames.find(d=>at!=null&&at>=d.at&&at<d.at+tick);
   const base=compare==='hour'?frames[cursor-12]:compare==='open'?find(opened):compare==='caught'?find(caught):undefined;
   const jump=(n:number)=>{play(false);seek(n);};
@@ -59,7 +64,7 @@ export default function PositionRadar({symbol,opened,caught,frozen,origin}:{
       <button type="button" className={button+' ml-auto'} onClick={()=>reload(n=>n+1)}>重新读取</button>
     </div>
     {issue&&<p role="status" className="text-amber-600">{issue}</p>}
-    {!f&&!issue&&<p role="status">正在读取已收盘行情及同期排名…</p>}
+    {!f&&!issue&&<p role="status">正在读取已收盘行情…</p>}
     {f&&<>
       <div className="flex flex-wrap items-center gap-2">
         <span>趋势总分</span><strong className="text-2xl">{fmt(f.total)}</strong>/ 100
@@ -71,13 +76,14 @@ export default function PositionRadar({symbol,opened,caught,frozen,origin}:{
           <svg viewBox="0 0 360 248" className="w-full">
             {[20,40,60,80,100].map(r=><polygon key={r} points={polygon([r,r,r])} stroke={r===80?'#e5a02d':'currentColor'} strokeOpacity={r===80?1:.18} strokeDasharray={r===80?'4 3':undefined} fill="none"/>)}
             {base?.total!=null&&<polygon points={polygon(base.axes as number[])} fill="none" stroke="currentColor" strokeOpacity=".6" strokeDasharray="3 3"/>}
+            {f.total==null&&display.every(Number.isFinite)&&<polygon points={polygon(display as number[])} fill="none" stroke="#10b981" strokeDasharray="5 4" strokeWidth="2"/>}
             {f.total!=null&&<polygon points={polygon(f.axes as number[])} fill="#10b981" fillOpacity=".17" stroke="#10b981" strokeWidth="2"/>}
             {labels.map((name,i)=>{
-              const [x,y]=xy(i,100),r=f.axes[i],[cx,cy]=xy(i,r??0);
+              const [x,y]=xy(i,100),r=display[i],[cx,cy]=xy(i,r??0);
               return <g key={name} fill={colors[i]} className="cursor-pointer" onClick={()=>select(i)}>
                 <line x1="180" y1="148" x2={x} y2={y} stroke={colors[i]} strokeOpacity=".45"/>
                 {r!=null&&<circle cx={cx} cy={cy} r="5"/>}
-                <text textAnchor="middle" x={x} y={i?225:25} fontSize="14" fontWeight="600">{name} {fmt(r)}</text>
+                <text textAnchor="middle" x={x} y={i?225:25} fontSize="14" fontWeight="600">{name} {f.axes[i]==null&&r!=null?'≈':''}{fmt(r)}</text>
               </g>;
             })}
           </svg>
@@ -95,7 +101,7 @@ export default function PositionRadar({symbol,opened,caught,frozen,origin}:{
             className={'mb-1 flex w-full items-center gap-2 rounded border px-2 py-1.5 '+(axis===i?'bg-muted':'')}>
             <span style={{color:colors[i]}}>●</span>{name}
             <span className="text-muted-foreground">{f.groups[i].filter(x=>x.pass).length}/{f.groups[i].length} 达标</span>
-            <b className="ml-auto">{fmt(f.axes[i])}</b>
+            <b className="ml-auto">{f.axes[i]==null&&display[i]!=null?'≈':''}{fmt(display[i])}</b>
           </button>)}
           <div className="max-h-52 overflow-auto">
             {!f.groups[axis].length&&<p>该组未启用</p>}
@@ -110,7 +116,7 @@ export default function PositionRadar({symbol,opened,caught,frozen,origin}:{
           </div>
         </div>
       </div>
-      {f.total==null&&<p className="text-amber-600">三组未齐或读数缺失，暂不计算总分。点击各组查看原因。</p>}
+      {f.total==null&&<p className="text-amber-600">虚线及 ≈ 仅按已有读数预览，缺项不计总分。</p>}
       <svg viewBox="0 0 480 54" className="w-full" aria-label="近四小时总分">
         <path d="M0 12H480" stroke="#e5a02d" strokeDasharray="3 3"/>
         {frames.map((d,i)=>{const prev=frames[i-1]?.total;return d.total!=null&&prev!=null?<line key={i} x1={10*i-10} y1={52-prev/2} x2={10*i} y2={52-d.total/2} stroke="#10b981" strokeWidth="2"/>:null;})}

@@ -1,3 +1,4 @@
+import {rememberRank} from './fish/radarCache';
 import {createStrengthMarket} from '@/lib/fish/strengthMarket';
 import {strengthAccess} from '@/lib/fish/adapters';
 import { indicatorQuote } from '@/lib/volumeAdx';
@@ -1430,6 +1431,10 @@ export class FishScanner {
                 stage=`${plan.def.short}计算`;
                 if(plan.strength?.ranked)bars=[...await strengthMarket(adapter,market,bars,plan,local.signal)];
                 let readings=evaluateFishProgram(bars,plan,inputs,market);
+                if(exchange==='binance'&&!this.calculate&&options.anchorMs==null&&plan.strength?.ranked&&!plan.strength.market&&
+                    !plan.phase&&bars.at(-1)?.openTime===cut-plan.step){
+                  rememberRank(market.symbol,plan.algorithmKey,cut,readings.average.at(-1)??NaN);
+                }
                 // Optional numerical fixture injection used by transport tests; production always evaluates the composed program.
                 if(this.calculate){const r=this.calculate(bars);const main=Float64Array.from(r.average,a=>!Number.isFinite(a)?NaN:withinCaptureLimit(a,plan.settings,plan.scale)?1:0);readings={...readings,value:r.cbi2,average:r.average,main,condition:main};}
                 const classified=classifyFishProgram(market.symbol,bars,readings,cut,plan,node-(options.lookbackHours??1)*3600000);
