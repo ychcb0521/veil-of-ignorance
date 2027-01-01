@@ -1,3 +1,9 @@
+import {qualityConditionMet} from '@/lib/fish/qualityVeto';
+import {qualityMetricPlan} from '@/lib/fish/quality';
+import {evaluateFishProgram} from '@/lib/fish/algorithm';
+import {NewWithdrawalRows} from '../NewWithdrawalRows';
+import {parseHoldingVetoDraft,holdingVetoDraft} from '@/lib/fish/qualityFilters';
+import {DIRECTIONAL_TWO_ADX_DEF} from '@/lib/deepDig/features';
 import {cleanup,fireEvent,render,screen,within} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import NewHoldingSettings from '../NewHoldingSettings';
@@ -272,3 +278,33 @@ it('消防通道真实草稿保存事件镜像并恢复两因素ADX与参考线�
   expect(screen.getByLabelText('镜像指标 1 周期参数')).toHaveTextContent('5m · 28 根 · 平滑 1 · 均值 24h');
   expect(saved.snapshot).toEqual(plan.snapshot);
 },90000);
+
+it.each(['亏损全平','盈利全平'] as const)('adds one shared 24h net exit from %s',exitView=>{
+  const update=vi.fn();
+  const view=render(<NewWithdrawalRows compact scope="all" rows={[]} labelPrefix="" update={update} exitView={exitView}/>);
+  fireEvent.click(screen.getByText('添加条件'));
+  fireEvent.click(screen.getByText('双因素 ADX · 24h 净累计 < 0'));
+  const rules=parseHoldingVetoDraft(update.mock.calls[0][0],[DIRECTIONAL_TWO_ADX_DEF]);
+  expect(rules).toHaveLength(1);
+  expect(rules[0]).toMatchObject({enabled:true,kind:'indicator',metric:'STRENGTH',direction:'<',threshold:0,snapshot:{interval:'5m'}});
+  expect(rules[0].mirrorStage).toBeUndefined();
+  const {direction,threshold,snapshot,metric}=rules[0];
+  const {plan}=qualityMetricPlan(snapshot!,metric);
+  expect(plan.strength).toMatchObject({ranked:false,hours:24,mode:'net',source:{step:300000}});
+  expect(qualityConditionMet(0,direction,threshold)).toBe(false);
+  for(const sign of [-1,1]){
+    const bars=Array.from({length:plan.warm+300},(_,i)=>{
+      const close=10000+sign*i+Math.sin(i)*2;
+      return {openTime:i*300000,open:close,high:close+1,low:close-1,close,volume:10+i%7,quoteVolume:close*(10+i%7),takerBuyVolume:null};
+    });
+    const v=evaluateFishProgram(bars,plan).value.at(-1)!;
+    expect(Math.sign(v)).toBe(sign);
+    expect(qualityConditionMet(v,direction,threshold)).toBe(sign<0);
+  }
+  const rows=holdingVetoDraft(JSON.parse(JSON.stringify(rules)));
+  expect(rows[0].time?.strength).toMatchObject({metric:'DIRECTIONAL_TWO_ADX',hours:'24',mode:'net',source:{formula:DIRECTIONAL_TWO_ADX_DEF.formula}});
+  expect(parseHoldingVetoDraft(rows,[DIRECTIONAL_TWO_ADX_DEF])).toEqual(rules);
+  view.rerender(<NewWithdrawalRows compact scope="all" rows={rows} labelPrefix="" update={update} exitView={exitView==='亏损全平'?'盈利全平':'亏损全平'}/>);
+  expect(screen.queryByText('双因素 ADX · 24h 净累计 < 0')).toBeNull();
+  expect(screen.getByRole('checkbox')).toBeChecked();
+});

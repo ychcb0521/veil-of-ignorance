@@ -17,7 +17,20 @@ import { LIMITED_STATIC_DRAWDOWN_CHOICE, LIMITED_STATIC_DRAWDOWN_LABEL, FREE_STA
 import {mirrorHardStopStage} from '@/lib/fish/qualityMirrorHardStopStages';
 import {scopeOf,type Scope} from '@/lib/fish/newWithdrawalDraft';
 
+import {DIRECTIONAL_TWO_ADX_DEF} from '@/lib/deepDig/features';
+import {STRENGTH_ID} from '@/lib/fish/strengthDefinition';
+
 type Row=HoldingVetoDraft;
+const net24Choice=STRENGTH_ID+':STRENGTH';
+const net24Time={strength:{source:DIRECTIONAL_TWO_ADX_DEF,metric:'DIRECTIONAL_TWO_ADX',
+  sourceTime:{interval:'5m'},hours:'24',mode:'net',compareHours:'6'}} satisfies NonNullable<Row['time']>;
+function isNet24(row:Row){
+  const s=row.time?.strength;
+  return row.choice===net24Choice && !row.mirrorStage && !row.activation && row.enabled &&
+    row.direction==='<' && Number(row.threshold)===0 && Number(row.count||1)===1 &&
+    s?.metric==='DIRECTIONAL_TWO_ADX' && s.source.formula===DIRECTIONAL_TWO_ADX_DEF.formula &&
+    s.mode==='net' && Number(s.hours)===24 && s.sourceTime?.interval==='5m' && !s.ranking;
+}
 type ExitView='亏损全平'|'盈利全平';
 export type ExitFilter={exitView?:ExitView;onViewChange?:(view:ExitView)=>void};
 function exitGroup(choice:string):ExitView|undefined {
@@ -225,6 +238,10 @@ export function NewWithdrawalRows({compact,scope,rows,update,labelPrefix,exitVie
         const menu=e.currentTarget.closest('details');
         if(menu){menu.open=false;menu.querySelector('summary')?.focus();}
       }}>
+        {(scope==='all'||scope==='general') && !rows.some(isNet24) &&
+          button('双因素 ADX · 24h 净累计 < 0',net24Choice,()=>({
+            enabled:true,direction:'<',threshold:'0',time:structuredClone(net24Time),
+          }))}
         {exitView==='盈利全平' && cda ? button('添加指标条件',cda.key) : button('添加否决条件','static-drawdown')}
         {before&&button('添加镜像限时终止',MIRROR_LOSS_REVIEW_KIND)}
         {button('添加箱体终止',BOX_STOP_KIND,()=>({direction:'<='}))}
