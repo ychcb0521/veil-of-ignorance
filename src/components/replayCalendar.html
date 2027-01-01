@@ -53,9 +53,11 @@ aside p{padding:2px 0}aside .detail{margin:2px 0}
 .campaign-row span{overflow-wrap:anywhere}.campaign-row small{display:block}
 .campaign-row b{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
 .campaign-row::after{content:'›';color:#69818d;font-size:18px}
+#share{background:#08745e;color:white;padding:3px 12px;font-size:13px;border-color:#08745e}
+@media(max-width:680px){body>.wrap>.flex{flex-wrap:wrap}}
 </style>
 <header><div class="wrap flex"><div><small>无知之幕　 /　 离线模拟</small><h1>每日盈亏日历</h1></div><select id="group" aria-label="模拟组"></select></div></header>
-<div class="wrap"><div class="flex"><div id="context"></div><button id="export">导出当月 CSV ↓</button></div>
+<div class="wrap"><div class="flex"><div id="context"></div><div style="display:flex;gap:6px;flex-shrink:0"><button id="share">分享</button><button id="export">当月 CSV ↓</button></div></div>
 <div class="cards" id="cards"></div>
 <div class="body"><article>
 <div class="flex"><div id="ym"><button id="prev" aria-label="上月">‹</button><select id="year" aria-label="年份"></select><strong id="month" style="align-self:center"></strong><button id="next" aria-label="下月">›</button><button id="last">最新</button><button id="whole">全月</button></div><div id="stats"></div></div>
@@ -120,6 +122,7 @@ $('campaigns').onclick=e=>{
 }
 $('whole').onclick=()=>jump(ym);$('group').onchange=init;$('prev').onclick=()=>jump(months[months.indexOf(ym)-1]);$('next').onclick=()=>jump(months[months.indexOf(ym)+1]);$('last').onclick=()=>show(dates.at(-1))
 $('year').onchange=()=>{let y=$('year').value,m=y+ym.slice(4);jump(months.includes(m)?m:months.find(k=>k.startsWith(y)))}
+$('share').onclick=()=>parent.postMessage({type:'calendar-share',group:+$('group').value,month:ym},'*')
 $('export').onclick=()=>{let csv='日期,日初权益U,日末权益U,日盈亏U,收益率%,最低可用U,负可用分钟,当日相对历史峰值最大回撤%,完整日\r\n'+rows.map(k=>{let x=g.days[k];return [k,x.open,x.end,x.pnl,x.open?100*x.pnl/x.open:'',x.low,x.risk,x.dd,x.partial?'否':'是'].join(',')}).join('\r\n')
 let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download=g.label+'-'+ym+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 init()

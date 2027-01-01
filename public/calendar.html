@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>交易日历 · 无知之幕</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eff4f4;color:#173844;font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:920px;margin:4vh auto;padding:0 16px}
+header,nav,#status,footer{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{padding:22px 26px;color:white;background:#103440;border-radius:18px 18px 0 0}
+h1{margin:0;font-size:21px}header small{color:#abcec9;letter-spacing:.12em}
+button,select{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:8px;background:white}
+nav>*{padding:5px 10px;background:#214956}button:disabled{opacity:.35;cursor:default}
+article{background:white;border-radius:0 0 18px 18px;padding:24px;box-shadow:0 8px 32px #11333c0b}
+#summary,#grid{display:grid;gap:6px;grid-template-columns:repeat(7,minmax(0,1fr))}
+#summary{grid-template-columns:repeat(3,1fr);margin-bottom:22px}
+#summary div+div{padding-left:10%;border-left:1px solid #e3ebec}
+small,#grid span,footer{font-size:13px;color:#647c86}
+strong{display:block;font-size:clamp(18px,3vw,30px);letter-spacing:-.03em}
+#grid span{text-align:center;padding:5px}
+#grid button{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;background:#f3f6f7;padding:9px;min-height:78px;font-size:13px;overflow:hidden}
+#grid b{align-self:flex-end;font-size:clamp(12px,1.7vw,17px);max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#grid .up{background:#e2f6ef}.up{color:#007254}
+#grid .down{background:#fcecea}.down{color:#ac3935}
+#grid button:hover,#grid button[aria-pressed=true]{outline:2px solid #285766;outline-offset:-2px}
+#status{margin-top:20px;border-top:1px solid #e2eaec;padding-top:16px;flex-wrap:wrap}
+footer{padding:14px 2px;flex-wrap:wrap}
+@media(max-width:620px){
+main{margin:12px auto;padding:0 8px}header,article{padding:14px 10px}h1{font-size:17px}
+nav{gap:4px}nav>*{padding:5px 6px;font-size:14px}
+#grid{gap:3px}#grid button{min-height:56px;font-size:11px;padding:4px 2px}
+#grid b{font-size:clamp(9px,2.5vw,13px);align-self:center}
+footer,small,#grid span,#status{font-size:12px}strong{font-size:clamp(15px,4.6vw,22px)}
+}
+</style>
+<main><header><div><small>无知之幕</small><h1>交易日历</h1></div>
+<nav hidden id="nav"><button id="prev" aria-label="上月">‹</button><select id="month" aria-label="月份"></select><button id="next" aria-label="下月">›</button></nav></header>
+<article><div id="summary"></div><div id="grid"></div>
+<div id="status" aria-live="polite">请从盈亏日历点击「分享」，生成带数据的链接。</div></article>
+<footer><span>北京时间 · 历史回放 · 含浮盈亏、手续费和资金费 · 未计滑点与强平</span><span>日胜率按盈亏天数计算，持平日不计</span></footer></main>
+<script>
+'use strict';
+const embedded='__CALENDAR_DATA__';
+const $=id=>document.getElementById(id);
+const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n};
+const tone=n=>n>0?'up':n<0?'down':'';
+const pct=n=>n===null?'—':(n>0?'+':'')+(n!==0&&Math.abs(n)<.01?n.toFixed(4):n.toFixed(2))+'%';
+function render(data,i){
+ const [ym,ret,dd,days]=data[i], [year,m]=ym.split('-').map(Number);
+ $('month').selectedIndex=i;$('prev').disabled=i===0;$('next').disabled=i===data.length-1;
+ const win=days.filter(d=>d[2]&4).length,loss=days.filter(d=>d[2]&8).length;
+ const partial=days.length!==new Date(year,m,0).getDate()||days.some(d=>d[2]&1);
+ const summary=$('summary'),grid=$('grid');
+ summary.replaceChildren();grid.replaceChildren();
+ for(const [name,value,cls] of [[partial?'区间收益率':'月收益率',pct(ret),tone(ret)],['最大回撤',dd===null?'—':dd.toFixed(2)+'%','down'],['日胜率',win+loss?(win*100/(win+loss)).toFixed(1)+'%':'—','']]){
+  const box=node('div','');box.append(node('small',name),node('strong',value,cls));summary.append(box);
+ }
+ for(const day of '一二三四五六日')grid.append(node('span','周'+day));
+ const status=$('status');
+ function reset(){
+  status.replaceChildren(node('b',win+' 盈　'+loss+' 亏　'+(days.length-win-loss)+' 平'),
+   node('small',[partial?'非完整月':'',days.some(d=>d[2]&2)?'! 负可用':'',days.some(d=>d[2]&1)?'* 非完整日':'','点击日期查看'].filter(Boolean).join(' · ')));
+ }
+ reset();
+ let selected;
+ for(let j=0;j<(new Date(year,m-1,1).getDay()+6)%7;j++)grid.append(node('div',''));
+ for(let day=1;day<=new Date(year,m,0).getDate();day++){
+  const row=days.find(d=>d[0]===day),flag=row?.[2]||0;
+  const btn=node('button',day+(flag&1?'*':'')+(flag&2?'!':''),flag&4?'up':flag&8?'down':'');
+  grid.append(btn);btn.disabled=!row;if(!row)continue;
+  const label=ym+'-'+String(day).padStart(2,'0')+'　'+pct(row[1]);
+  btn.title=label;btn.setAttribute('aria-label',label);btn.setAttribute('aria-pressed','false');
+  btn.append(node('b',pct(row[1])));
+  btn.onclick=()=>{
+   selected?.setAttribute('aria-pressed','false');
+   if(selected===btn){selected=null;reset();return}
+   selected=btn;btn.setAttribute('aria-pressed','true');
+   status.replaceChildren(node('b',label,btn.className),node('small',(flag&1?'非完整日　':'')+(flag&2?'可用资金为负　':'')+'再点返回全月'));
+  };
+ }
+}
+function load(){
+ const raw=embedded.startsWith('__')?location.hash.slice(1):embedded;
+ $('nav').style.display='none';
+ $('grid').replaceChildren();$('summary').replaceChildren();
+ if(!raw){$('status').textContent='请从盈亏日历点击「分享」，生成带数据的链接。';return}
+ try{
+  if(raw.length>500000)throw Error();
+  const data=JSON.parse(atob(raw)),num=v=>v===null||Number.isFinite(v);
+  if(!Array.isArray(data)||!data.length||data.length>600||!data.every(([ym,r,d,days])=>
+    typeof ym==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)&&num(r)&&num(d)&&Array.isArray(days)&&days.length&&days.length<=31&&
+    days.every(([day,v,f])=>Number.isInteger(day)&&day>=1&&day<=31&&num(v)&&Number.isInteger(f)&&f>=0&&f<=15)))throw Error();
+  $('nav').style.display='flex';
+  $('month').replaceChildren(...data.map(([ym],i)=>new Option(ym.replace('-',' 年 ')+' 月',i)));
+  $('month').onchange=()=>render(data,$('month').selectedIndex);
+  $('prev').onclick=()=>render(data,$('month').selectedIndex-1);
+  $('next').onclick=()=>render(data,$('month').selectedIndex+1);
+  render(data,data.length-1);
+ }catch{$('status').textContent='分享数据不完整，请重新获取。'}
+}
+if(embedded.startsWith('__'))window.addEventListener('hashchange',load);
+load();
+</script></html>

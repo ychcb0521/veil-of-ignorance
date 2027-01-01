@@ -51,3 +51,22 @@ it('only opens archived campaigns from the active frame and selected replay grou
  await closed();
  expect(screen.getByTitle('每日盈亏日历')).toBe(frame);
 });
+
+it('shares only the selected group and month from the active frame',async()=>{
+ api.pinnedIndex.mockResolvedValue({bodyId:'b',title:'连续',count:832,pages:[]});
+ const day={open:500,end:505,pnl:5,monthDD:1,risk:0};
+ api.calendarGroups.mockResolvedValue([{days:{'2025-02-02':day}},{label:'PRIVATE',days:{'2026-01-01':day,'2026-02-02':day}}]);
+ render(<PinnedReplay owner="a" renderTemplate={()=>null} close={()=>{}}/>);
+ fireEvent.click(await screen.findByText('盈亏日历'));
+ const frame=await screen.findByTitle('每日盈亏日历') as HTMLIFrameElement;
+ const send=(source:Window|null)=>window.dispatchEvent(new MessageEvent('message',{
+   source,data:{type:'calendar-share',month:'2026-02',group:1}
+ }));
+ act(()=>{send(window)});
+ expect(screen.queryByText('复制当月链接')).toBeNull();
+ act(()=>{send(frame.contentWindow)});
+ const href=screen.getByText('预览').getAttribute('href')!;
+ expect(atob(new URL(href).hash.slice(1))).toEqual('[["2026-02",1,1,[[2,1,4]]]]');
+ fireEvent.click(screen.getByLabelText('关闭分享'));
+ expect(screen.getByTitle('每日盈亏日历')).toBe(frame);
+});

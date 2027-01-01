@@ -2,11 +2,13 @@ import {qualityMonitorCampaignPath} from '@/lib/fish/qualityMonitorCampaign';
 import {useEffect,useState,useRef} from 'react';
 import {calendarGroups} from '@/lib/fish/pinnedReplay';
 import type {DiskRound} from '@/lib/fish/localMonitorFiles';
+import {calendarShare} from '@/lib/fish/calendarShare';
 import template from './replayCalendar.html?raw';
 
 export function ReplayCalendar({round}:{round:DiskRound}) {
   const frame=useRef<HTMLIFrameElement>(null);
   const detail=useRef<HTMLIFrameElement>(null);
+  const [share,setShare]=useState<ReturnType<typeof calendarShare>&{ym:string}>();
   const [campaign,setCampaign]=useState('');
   const routes=useRef(new Set<string>());
   useEffect(()=>{
@@ -31,6 +33,7 @@ export function ReplayCalendar({round}:{round:DiskRound}) {
   const [attempt,retry]=useState(0);
   useEffect(()=>{
     const c=new AbortController();
+    setShare(undefined);
     setError(false);
     setDoc('');
     calendarGroups(round,c.signal).then(groups=>{
@@ -38,6 +41,13 @@ export function ReplayCalendar({round}:{round:DiskRound}) {
       // Only the active sandbox may request a row. Resolve the destination from verified records.
       function openCampaign(event:MessageEvent){
         const m=event.data;
+        if(frame.current && event.source===frame.current.contentWindow && m?.type==='calendar-share'){
+          if(!Number.isSafeInteger(m.group)||typeof m.month!=='string')return;
+          const days=groups[m.group]?.days;
+          if(days&&/^\d{4}-(0[1-9]|1[0-2])$/.test(m.month)&&Object.keys(days).some(day=>day.slice(0,7)===m.month))
+            setShare({...calendarShare(days,m.month),ym:m.month});
+          return;
+        }
         if(!frame.current||event.source!==frame.current.contentWindow||m?.type!=='replay-campaign'||
            !Number.isSafeInteger(m.group)||!Number.isSafeInteger(m.index)||typeof m.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(m.day))return;
         const group=groups[m.group];
@@ -68,6 +78,7 @@ export function ReplayCalendar({round}:{round:DiskRound}) {
   return <>
     <iframe ref={frame} tabIndex={campaign?-1:0} title="每日盈亏日历" sandbox="allow-scripts allow-downloads"
     className="block min-h-0 w-full flex-1 border-0" srcDoc={doc}/>
+    {share&&<SharePanel share={share} close={()=>setShare(undefined)}/>}
     {campaign&&<div className="absolute inset-0 z-10 flex flex-col bg-background" onKeyDown={e=>{
       if(e.key==='Escape'){e.stopPropagation();window.history.back()}
     }}>
@@ -76,4 +87,42 @@ export function ReplayCalendar({round}:{round:DiskRound}) {
       <iframe ref={detail} title="日历交易战役" className="min-h-0 w-full flex-1 border-0" src={campaign}/>
     </div>}
   </>;
+}
+
+function SharePanel({share,close}:{share:ReturnType<typeof calendarShare>&{ym:string};close:()=>void}){
+  const [message,setMessage]=useState('');
+  const url=new URL('/calendar.html',window.location.origin);
+  url.hash=share.month;
+  const link=useRef<HTMLInputElement>(null);
+  async function copy(){
+    try{await navigator.clipboard.writeText(url.href);setMessage('已复制当月链接')}
+    catch{link.current?.select();setMessage('请手动复制已选中的链接')}
+  }
+  async function download(){
+    try{
+      const response=await fetch('/calendar.html',{credentials:'omit',redirect:'error'});
+      const source=await response.text();
+      if(!response.ok||!source.includes('__CALENDAR_DATA__'))throw Error();
+      const content=source.replace('__CALENDAR_DATA__',share.all);
+      const file=URL.createObjectURL(new Blob([content],{type:'text/html;charset=utf-8'}));
+      const a=document.createElement('a');
+      a.href=file;a.download='交易日历-当前组.html';a.click();
+      setTimeout(()=>URL.revokeObjectURL(file),60000);
+      setMessage('已生成当前组全部月份的网页');
+    }catch{setMessage('网页生成失败，请重试')}
+  }
+  return <div className="absolute inset-0 z-20 grid place-items-center bg-black/40 p-3" onClick={e=>{if(e.target===e.currentTarget)close()}}>
+    <section role="dialog" aria-label="分享交易日历" className="w-full max-w-md rounded-xl bg-background p-5 text-sm shadow-xl">
+      <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">分享交易日历</h2>
+        <button autoFocus aria-label="关闭分享" className="px-2 text-xl" onClick={close}>×</button></div>
+      <p className="my-3 text-muted-foreground">仅含收益率、回撤、盈亏天数与风险标记。任何持有链接或文件的人均可查看。</p>
+      <label>{share.ym} · 当月链接
+        <input readOnly ref={link} onFocus={e=>e.target.select()} className="my-2 w-full rounded-md border bg-muted p-2" value={url.href}/>
+      </label>
+      <div className="flex items-center gap-3"><button onClick={copy} className="flex-1 rounded-md bg-[#08745e] p-2 text-white">复制当月链接</button>
+        <a href={url.href} target="_blank" rel="noopener noreferrer" className="px-3 underline">预览</a></div>
+      <button onClick={download} className="mt-4 w-full rounded-md border p-2">下载当前组全部月份 · HTML</button>
+      <p role="status" className="mt-2 text-center text-xs">{message}</p>
+    </section>
+  </div>
 }
