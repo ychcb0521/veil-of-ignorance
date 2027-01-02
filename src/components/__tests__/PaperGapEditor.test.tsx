@@ -147,19 +147,13 @@ it('五小时卖出与90%全平相互独立，取消后恢复原设置',()=>{
   return <PaperGapEditor value={v} set={set} memory><GapRules.Consumer>{r=>r.fullExit}</GapRules.Consumer></PaperGapEditor>;
  }
  render(<Form/>);
- const box=screen.getByLabelText(/卖出 · 5 小时高点回撤 ＞ 8%/);
- expect(screen.queryByText(/剃刀/)).toBeNull();
+ expect(screen.queryByText(/高点回撤 ＞ 8%/)).toBeNull();
  const fine=screen.getByLabelText(/卖出 · 5 小时高点回撤 ＞ 5%/);
  expect(fine).not.toBeChecked();
- expect(box).not.toBeChecked();
- fireEvent.click(box);
- expect(current).toEqual({...orig,razorBExit:'razor-b-5h-8-5-v1'});
  fireEvent.click(fine);
- expect(current).toEqual({...orig,razorBExit:'razor-b-5h-8-5-v1',razorB555Exit:'razor-b-5h-5-5-v1'});
+ expect(current).toEqual({...orig,razorB555Exit:'razor-b-5h-5-5-v1'});
  fireEvent.click(fine);
- expect(box).toBeChecked();
  expect(screen.getByLabelText(/持仓净累积回撤/)).toBeChecked();
- fireEvent.click(box);
  expect(JSON.parse(JSON.stringify(current))).toEqual(orig);
 });
 
@@ -171,10 +165,30 @@ it('实盘卖出单独选择，不继承模拟勾选，关闭后恢复旧模板'
   return <PaperGapEditor value={v} set={set} live memory><GapRules.Consumer>{r=>r.fullExit}</GapRules.Consumer></PaperGapEditor>;
  }
  render(<Form/>);
+ expect(screen.queryByText(/高点回撤 ＞ 8%/)).toBeNull();
  const net=screen.getByLabelText(/^实盘 · 持仓净累积/);
  const price=screen.getByLabelText(/^实盘 · 卖出 · 5 小时高点回撤 ＞ 5%/);
  expect(net).not.toBeChecked();expect(price).not.toBeChecked();
  fireEvent.click(net);fireEvent.click(price);
  expect(current).toEqual({...orig,liveExits:{version:'live-exits-v1',net90:true,price:5}});
  fireEvent.click(price);fireEvent.click(net);expect(current).toEqual(orig);
+});
+
+it('历史八档可移除，保留原件和其他规则，不能重新勾选',()=>{
+ const orig:PaperGap={...a5Gap(),razorBExit:'razor-b-5h-8-5-v1',liveExits:{version:'live-exits-v1',net90:true,price:8}};
+ let current:PaperGap|undefined;
+ function Form(){
+  const [v,set]=useState<PaperGap|undefined>(orig);current=v;
+  return <PaperGapEditor live value={v} set={set} memory><GapRules.Consumer>{r=>r.fullExit}</GapRules.Consumer></PaperGapEditor>;
+ }
+ render(<Form/>);
+ expect(current).toBe(orig);
+ expect(screen.queryByLabelText(/高点回撤 ＞ 8%/)).toBeNull();
+ fireEvent.click(screen.getByText('移除旧实盘规则'));
+ fireEvent.click(screen.getByText('移除旧模拟规则'));
+ expect(current?.liveExits).toEqual({version:'live-exits-v1',net90:true});
+ expect(current?.razorBExit).toBeUndefined();
+ expect(orig.liveExits?.price).toBe(8);
+ expect(orig.razorBExit).toBeDefined();
+ expect(screen.queryByText(/5\/8\/5/)).toBeNull();
 });

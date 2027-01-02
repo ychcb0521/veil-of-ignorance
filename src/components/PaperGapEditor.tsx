@@ -23,9 +23,10 @@ export function PaperGapEditor({value,set,basic,position,children,memory,live=fa
       <label className="flex items-center gap-2"><input type="checkbox" checked={!!exits?.net90}
         onChange={e=>updateLive(e.target.checked,exits?.price)}/>实盘 · 持仓净累积回撤 ≥ 90% 无条件全平</label>
       <p className="text-muted-foreground">每 5 分钟收线检查普通 12 小时净累积，从首笔成交起跟踪正峰，加减仓不重置。</p>
-      {([8,5] as const).map(p=><label key={p} className="flex items-center gap-2"><input type="checkbox" checked={exits?.price===p}
-        onChange={e=>updateLive(!!exits?.net90,e.target.checked?p:undefined)}/>实盘 · 卖出 · 5 小时高点回撤 ＞ {p}% 且区间位置 ＜ 5% 全平</label>)}
-      <p className="text-muted-foreground">两档价格规则选一，可与 90% 并用。含建仓前及当前的 300 根连续已收分钟线，缺口或无振幅跳过。任一已选规则满足即请求平掉余仓，不分盈亏，成交以交易所回报为准。旧仓沿用原设置。</p>
+      {exits?.price===8&&<p>旧实盘方案仍含 5/8/5，勾选下方规则可替换。<button type="button" className="underline" onClick={()=>updateLive(!!exits.net90)}>移除旧实盘规则</button></p>}
+      <label className="flex items-center gap-2"><input type="checkbox" checked={exits?.price===5}
+        onChange={e=>updateLive(!!exits?.net90,e.target.checked?5:undefined)}/>实盘 · 卖出 · 5 小时高点回撤 ＞ 5% 且区间位置 ＜ 5% 全平</label>
+      <p className="text-muted-foreground">可与 90% 并用。含建仓前及当前的 300 根连续已收分钟线，缺口或无振幅跳过。任一已选规则满足即请求平掉余仓，不分盈亏，成交以交易所回报为准。旧仓沿用原设置。</p>
       <p>实盘须保存并连接支持新版卖出的执行器，旧模拟勾选不会自动启用实盘。</p>
     </fieldset>}
     {live&&<p className="font-medium">模拟卖出 · 独立设置</p>}
@@ -36,18 +37,12 @@ export function PaperGapEditor({value,set,basic,position,children,memory,live=fa
         <span className="block text-muted-foreground">5 分钟收线 · 两因素 ADX 14/3 普通 12 小时净累积。从首笔成交跟踪最高正值，加减仓不重置。无论盈亏，次分钟开盘全平，原退出优先。</span>
       </span>
     </label>
-    <label className="flex items-start gap-2">
-      <input className="mt-0.5" type="checkbox" checked={!!value.razorBExit}
-        onChange={e=>set({...value,razorBExit:e.target.checked?'razor-b-5h-8-5-v1':undefined})}/>
-      <span>仅模拟 · 卖出 · 5 小时高点回撤 ＞ 8% 且区间位置 ＜ 5% 全平
-        <span className="block text-muted-foreground">每分钟收线，取含当前及建仓前的最近 300 根完整分钟线。区间位置为（收盘价 − 最低价）÷（最高价 − 最低价）。两项同时满足，不分盈亏，次分钟开盘全平。缺失或区间为零时跳过。</span>
-      </span>
-    </label>
+    {value.razorBExit&&<p>旧模拟方案仍含 5/8/5。<button type="button" className="underline" onClick={()=>{const {razorBExit,...rest}=value;set(rest);}}>移除旧模拟规则</button></p>}
     <label className="flex items-start gap-2">
       <input className="mt-0.5" type="checkbox" checked={!!value.razorB555Exit}
         onChange={e=>set({...value,razorB555Exit:e.target.checked?'razor-b-5h-5-5-v1':undefined})}/>
       <span>仅模拟 · 卖出 · 5 小时高点回撤 ＞ 5% 且区间位置 ＜ 5% 全平
-        <span className="block text-muted-foreground">取最近 300 根连续已收分钟线，包含当前和建仓前数据。缺口或高低相等时跳过。无论盈亏，次分钟开盘全平。两项卖出规则同时启用时，回撤超过 5% 即满足回撤条件。</span>
+        <span className="block text-muted-foreground">取最近 300 根连续已收分钟线，包含当前和建仓前数据。缺口或高低相等时跳过。无论盈亏，次分钟开盘全平。区间位置为（收盘价 − 最低价）÷（最高价 − 最低价）。</span>
       </span>
     </label>
     </>;
