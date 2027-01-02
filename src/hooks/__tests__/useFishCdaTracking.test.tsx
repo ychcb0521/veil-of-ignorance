@@ -453,3 +453,38 @@ it('gives a confirmed manual action priority over an unpublished automatic exit 
     else Reflect.deleteProperty(navigator, 'locks');
   }
 });
+
+it('starts live-only opening while an earlier paper scan is blocked', async () => {
+  const minute=60_000, minuteEnd=Date.UTC(2026,10,26,15,35), now=minuteEnd+11000;
+  vi.useFakeTimers({now});
+  const monitor={version:INSTANT_TEMPLATE_MONITOR, templateId:'entry',name:'entry',
+    plan:freezeQualityPlan(makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[]))};
+  const records:PreEntryRecord[]=['old','fresh'].map(id=>{
+    const time=id==='fresh'?now:minuteEnd-4*minute;
+    return {id,roundId:id,matchedAt:time,status:'matched',updatedAt:time,startTime:time,cursor:time,readings:[],
+      sample:{id,groups:[],enteredAt:time,importedAt:time,basis:'signal',source:{id,symbol:'OPUSDT',timeMs:time,timeLabel:'',fallbackZone:'',
+        ...(id==='fresh'?{instantCapture:{at:now,page:'test'}}:{})}}};
+  });
+  const rounds:PreEntryRound[]=records.map(r=>({id:r.id,instantTrading:true,startedAt:r.updatedAt,updatedAt:r.updatedAt,
+    state:'complete',filters:[],hours:1,instantMonitor:monitor, ...(r.id==='fresh'?{liveCapturedAt:now}:{})}));
+  for (const r of records) preferences.set(SCREENED_POSITION_KEY+'priority:'+r.id,{after:Math.floor(r.updatedAt/minute)*minute});
+  records[1].liveOnlyMatchedAt=now;
+  let release!:()=>void;
+  const blocked=new Promise<void>(resolve=>{release=resolve});
+  const calls:string[]=[];
+  vi.mocked(readPageInstantMonitor).mockImplementation(async (sample,_settings,_buyAt,through)=>{
+    calls.push(sample.id); if(sample.id==='old') await blocked;
+    expect(through).toBe(minuteEnd);
+    return {key:sample.id,sampleId:sample.id,groupId:monitor.plan.id,status:'open',evaluatedAt:through,endTime:through};
+  });
+  const old=records.slice(0,1);
+  const view=renderHook((count:number)=>useFishCdaTracking('priority',{version:1,records:count===1?old:records,rounds},true,{config:{enabled:false,emails:[]}} as never,true),{initialProps:1});
+  try {
+    await act(async()=>{});
+    expect(calls).toEqual(['old']);
+    view.rerender(2);
+    await act(async()=>{});
+    expect(calls).toEqual(['old','fresh']);
+    expect(view.result.current.monitorResults?.get('fresh')?.entryStopPreparedAt).toBe(now);
+  } finally { release(); view.unmount(); }
+});

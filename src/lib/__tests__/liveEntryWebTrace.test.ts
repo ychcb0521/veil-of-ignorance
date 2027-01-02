@@ -2,7 +2,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { createElement } from 'react';
-import { noteLiveEntryWebTry, readLiveEntryWebTrace } from '@/lib/fish/liveEntryWebTrace';
+import { noteLiveEntryWebStart, noteLiveEntryWebTry, readLiveEntryWebTrace } from '@/lib/fish/liveEntryWebTrace';
 import { UsdtEntryTimeline } from '@/components/UsdtEntryTimeline';
 
 beforeEach(() => localStorage.clear());
@@ -22,4 +22,11 @@ it('shows the web-side stages and reason in the entry timeline', () => {
   expect(screen.getByText('网页开始算检查点')).toBeInTheDocument();
   expect(screen.getByText('网页算出检查点')).toBeInTheDocument();
   expect(screen.getByText('持仓监测行情待重试（共尝试 4 次）')).toBeInTheDocument();
+});
+
+it('records computation start before the first market read finishes', () => {
+  noteLiveEntryWebStart('slow', 1000);
+  expect(readLiveEntryWebTrace('slow')).toEqual({ firstTryAt: 1000, lastTryAt: 1000, tries: 0 });
+  noteLiveEntryWebTry('slow', { computed: true }, 420000);
+  expect(readLiveEntryWebTrace('slow')).toMatchObject({ firstTryAt: 1000, computedAt: 420000, tries: 1 });
 });

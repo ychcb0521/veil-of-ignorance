@@ -32,6 +32,13 @@ function writeAll(rows: Record<string, LiveEntryWebTrace>, now: number) {
 }
 
 /** 记一次首仓检查点的计算尝试；reason 为空表示这次算出了可送出的检查点。 */
+export function noteLiveEntryWebStart(recordId: string, now = Date.now()) {
+  const rows = readAll();
+  if (rows[recordId]) return;
+  rows[recordId] = {firstTryAt: now, lastTryAt: now, tries: 0};
+  writeAll(rows, now);
+}
+
 export function noteLiveEntryWebTry(recordId: string, outcome: { computed: true } | { reason: string }, now = Date.now()) {
   const rows = readAll();
   const prior = rows[recordId];

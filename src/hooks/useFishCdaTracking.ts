@@ -31,7 +31,7 @@ import type { InstantMonitorSettings } from '@/lib/fish/instantMonitorSettings';
 import { rebaseInstantMonitor } from '@/lib/fish/instantMonitorSwitch';
 import { isLegacyQualityPlan } from '@/lib/fish/qualityLegacyEngine';
 import { readOpenInstantPositions, publishInstantCampaigns, saveInstantCampaignInput } from '@/lib/fish/instantCampaignStore';
-import { noteLiveEntryWebTry } from '@/lib/fish/liveEntryWebTrace';
+import { noteLiveEntryWebTry, noteLiveEntryWebStart } from '@/lib/fish/liveEntryWebTrace';
 import { qualityAdditionFills } from '@/lib/fish/qualityAddition';
 import { INSTANT_MANUAL_EXECUTION, INSTANT_MANUAL_MINUTE, applyInstantManualFill, cancelInstantProtection, instantManualTrigger, validateInstantManualLevels, type InstantManualAction, type InstantManualExecution } from '@/lib/fish/instantManualExecution';
 import { readInstantPositionQuote } from '@/lib/fish/instantPositionQuote';
@@ -699,9 +699,24 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       await saveManual(input, saved, { ...next, through: lastConsumed });
       for (const notice of notices) notice();
     };
+    // A paper scan can hold :scan across slow market reads. Only the separate
+    // live book's first checkpoint is independent of paper balances and exits.
+    const opening = new Set<string>();
+    const separateOpening = (entry: ScreenedFishAdmission) =>
+      autoPositions && !!entry.record.liveOnlyMatchedAt && !!entry.round.instantMonitor &&
+      !read(entry.record)?.monitorResult && !read(entry.record)?.manual && !read(entry.record)?.alert;
     const tick = () => {
       send();
-      if (scanning || lifetime.signal.aborted || navigator.onLine === false) return;
+      if (lifetime.signal.aborted || navigator.onLine === false) return;
+      const openings = current.current.entries.filter(separateOpening);
+      openings.sort((a,b) => Number(pendingLiveEntry(b)) - Number(pendingLiveEntry(a)));
+      for (const entry of openings) {
+        if (opening.size >= 3) break;
+        if (!opening.has(entry.record.id) && (pendingLiveEntry(entry) || opening.size < 1)) scan(entry);
+      }
+      if (!scanning) scan();
+    };
+    const scan = (live?: ScreenedFishAdmission) => {
       const step = autoPositions ? 60_000 : SCREENED_CDA_STEP;
       // Template market reads independently verify the exchange clock and the closed-bar cutoff.
       const now = Date.now();
@@ -714,17 +729,20 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
         return awaitingSimulatedExit(checkpoint)
           ? Math.min(templateTarget, checkpoint!.alert!.at + 60_000) : templateTarget;
       };
-      const eligibleEntries = current.current.entries.filter(entry => eligible(entry, targetFor(entry)));
+      const eligibleEntries = (live ? [live] : current.current.entries).filter(entry =>
+        (live || (!opening.has(entry.record.id) && !separateOpening(entry))) && eligible(entry, targetFor(entry)));
       const fresh = eligibleEntries.filter(pendingLiveEntry);
       const due = fresh.length
         ? eligibleEntries.filter(entry => pendingLiveEntry(entry) || read(entry.record)?.manual || read(entry.record)?.alert)
         : eligibleEntries;
       if (!due.length) return;
-      scanning = true;
+      if (live) opening.add(live.record.id);
+      else scanning = true;
       let continueScan = false;
-      void lock(configKey + ':scan', async () => {
+      void lock(configKey + (live ? ':live-opening:' + live.record.id : ':scan'), async () => {
         // The admission record must be durable before its first CDA evaluation.
         await refresh(due.map(entry => entry.record));
+        if (live && !separateOpening(live)) return;
         const candidates = due.filter(entry => eligible(entry, targetFor(entry)));
         const work = await Promise.all(candidates.map(async entry => {
           const { record, round } = entry;
@@ -790,6 +808,7 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
               const repeatOpening = pending?.through === target && stored?.after === target;
               const input = repeatOpening ? pending.checkpoint : stored;
               if (!repeatOpening) openingInputs.delete(record.id);
+              if (firstLive) noteLiveEntryWebStart(record.id);
               const result = await checkTemplate(entry, target, input);
               openingInputs.delete(record.id);
               const preview = result.openingAdditionPreview;
@@ -868,7 +887,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
           setError(cause instanceof Error ? cause.message : 'CDA 行情待重试');
         }
       }).finally(() => {
-        scanning = false;
+        if (live) opening.delete(live.record.id);
+        else scanning = false;
         if (!lifetime.signal.aborted && (continueScan || Math.floor(Date.now() / step) * step > templateTarget)) tick();
       });
     };
