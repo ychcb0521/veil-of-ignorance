@@ -1,3 +1,4 @@
+import {isNetFeature,isNetPane, NET_DD} from './rollingNet';
 import {cumulativeStrength,type signedSums} from './fish/cumulativeStrength';
 import {IMPULSE_1115_CLASSIFICATION_RENDER_FIELDS} from './impulse1115ClassificationDisplay';
 import {
@@ -15,7 +16,7 @@ import {ati6hMarketVersion,requestAti6hTickSize} from '@/lib/ati6hMarketData';
 import {ati6hDependencyOf} from '@/lib/deepDig/features';
 import { SELLER_RETENTION_SPECS, retentionComponents } from '@/lib/sellerRetention';
 import { accountFeatureDefs, chartFeaturePeriod, featureCoreName, namedChartFormula, hasSavedFeatureDefinition } from '@/lib/featureSource';
-import { featureTemplateId, featureUsesMbi, featureUsesMbi2, featureUsesMbiFamily, BUILTIN_FEATURES, ADX_SIX_DEF, BSS100_DEF, BSS_COMPONENT_FEATURES, IMPULSE_1115_CLASSIFICATION_DEF, type DeepDigFeatureDef } from '@/lib/deepDig/features';
+import { featureTemplateId, featureUsesMbi, featureUsesMbi2, featureUsesMbiFamily, BUILTIN_FEATURES, NET_ROLLING_DEFS, ADX_SIX_DEF, BSS100_DEF, BSS_COMPONENT_FEATURES, IMPULSE_1115_CLASSIFICATION_DEF, type DeepDigFeatureDef } from '@/lib/deepDig/features';
 import { CTBA_DEFAULTS, CTBA_ABSOLUTE_BOUND } from '@/lib/ctba';
 /** Deep dig chart features: raw value and the two named averages share one formula. */
 import { BACKGROUND_INDICATORS, backgroundChartSeries, isBackgroundIndicator } from './fish/backgroundIndicators';
@@ -65,6 +66,10 @@ export const IMPULSE_1115_CLASSIFICATION_CHART: ResearchIndicator = {
   rawOnly:true,priceOverlay:true,components:[...IMPULSE_1115_CLASSIFICATION_FIELDS.filter(n=>n!=='DBL5C'),...IMPULSE_1115_CLASSIFICATION_RENDER_FIELDS],
 };
 export const RESEARCH_INDICATORS = [
+  ...NET_ROLLING_DEFS.map(def=>({
+    id:def.chartCore!,featureId:def.id,core:def.chartCore!,short:def.short,name:def.name,rawOnly:true,
+    period:12,parameter:'累积时长',neutral:def.chartCore===NET_DD?55:95,min:0,max:0,seller:false,
+  })),
   { id: 'ADX_SIX', featureId: ADX_SIX_DEF.id, core: ADX_SIX_DEF.chartCore,
     short: ADX_SIX_DEF.short, name: ADX_SIX_DEF.name, rawOnly: true,
     period: 14, parameter: '方向周期', neutral: 0, min: -100, max: 100, seller: false },
@@ -121,6 +126,7 @@ const bssComponentCharts = new Set([BSS100_DEF, ...BSS_COMPONENT_FEATURES].map(d
 export const supportsAverageWindow = (item: Pick<ResearchIndicator, 'id' | 'templateId' | 'marketEvidence'>) =>
   !!item.marketEvidence || bssComponentCharts.has(item.templateId ?? item.id);
 export const researchAverageHours = (item: Pick<ResearchIndicator, 'featureId' | 'templateId'>) =>
+  isNetFeature(item.featureId) ? (accountFeatureDef(item.featureId)?.avgHours??12) :
   item.featureId === CDA_HOURLY_ID || item.templateId === CDA_HOURLY_CHART_ID ? CDA_HOURLY_AVERAGE_HOURS : 24;
 export const supportsDbl5GuardVersion = (item?: ResearchIndicator) =>
   !!item?.priceOverlay && item.core!=='DBL5P' && item.core!=='DBL5C' && (item.id === 'DBL5' || item.id === DBL5_HOURLY_CHART.id || item.id === GUARD_PLUS_0_CHART_ID || item.templateId?.startsWith('DBL5') === true);
@@ -137,14 +143,14 @@ export function researchIndicatorForFeature(def: DeepDigFeatureDef): ResearchInd
   const dbl5=dbl5ProfileForFeature(featureTemplateId(def));
   const standardOldName=dbl5?.timeframe==='5m'&&def.id===DBL5_ID&&def.short==='DBL-5';
   const useTemplateTitle = !def.focusVersion && !def.btcFreeSourceId;
-  return { ...(def.sixSourceId || template?.id === 'ADX_SIX' ? {rawOnly:true} : {}), ...(dbl5?{rawOnly:true,priceOverlay:(def.DBL5_dimension??'price')==='price'}:{}), ...(featureTemplateId(def)===SBS5M_ID?{rawOnly:true,priceOverlay:(def.SBS5M_dimension??'price')==='price'}:{}), ...((dbl5||['ati6h','prs6h',SBS5M_ID].includes(featureTemplateId(def)??''))?{marketEvidence:true}:{}), id: direct?.id ?? accountIndicatorId(def.id), featureId: def.id, core, short: standardOldName?DBL5_PROFILES['5m'].label:useTemplateTitle && def.short === builtin?.short ? template?.short ?? def.short : def.short, name: standardOldName?DBL5_PROFILES['5m'].label+' 防守线':useTemplateTitle && def.name === builtin?.name ? template?.name ?? def.name : def.name,
+  return { ...(def.sixSourceId || isNetPane(template?.id) || template?.id === 'ADX_SIX' ? {rawOnly:true} : {}), ...(dbl5?{rawOnly:true,priceOverlay:(def.DBL5_dimension??'price')==='price'}:{}), ...(featureTemplateId(def)===SBS5M_ID?{rawOnly:true,priceOverlay:(def.SBS5M_dimension??'price')==='price'}:{}), ...((dbl5||['ati6h','prs6h',SBS5M_ID].includes(featureTemplateId(def)??''))?{marketEvidence:true}:{}), id: direct?.id ?? accountIndicatorId(def.id), featureId: def.id, core, short: standardOldName?DBL5_PROFILES['5m'].label:useTemplateTitle && def.short === builtin?.short ? template?.short ?? def.short : def.short, name: standardOldName?DBL5_PROFILES['5m'].label+' 防守线':useTemplateTitle && def.name === builtin?.name ? template?.name ?? def.name : def.name,
     period: chartFeaturePeriod(def, template?.period ?? 6), parameter: template?.parameter ?? '半衰期', neutral: template?.neutral ?? 0,
     min: template?.min ?? 0, max: template?.max ?? 0, seller: template?.seller ?? false,
     ...('avgNeutral' in (template ?? {}) ? { avgNeutral: (template as ResearchIndicator).avgNeutral } : {}),
     ...('avgRange' in (template ?? {}) ? { avgRange: (template as ResearchIndicator).avgRange } : {}), templateId: template?.id, ...('neutralLabel' in (template ?? {})?{neutralLabel:(template as ResearchIndicator).neutralLabel}:{}), ...('components' in (template ?? {})?{components:(template as ResearchIndicator).components}:{}), ...('parameterUnit' in (template ?? {})?{parameterUnit:(template as ResearchIndicator).parameterUnit}:{}), ...(def.retentionSourceId?{components:retentionComponents(def.retentionPrefix),parameter:'原算法参数',neutral:0,avgNeutral:0}: {}) };
 }
 export function researchReadsClosedOnly(def: DeepDigFeatureDef, item = researchIndicatorForFeature(def)): boolean {
-  return !!item.marketEvidence || featureUsesMbiFamily(def) || featureTemplateId(def) === 'ctba';
+  return isNetPane(item.id) || !!item.marketEvidence || featureUsesMbiFamily(def) || featureTemplateId(def) === 'ctba';
 }
 const accountRegistryCache = new WeakMap<readonly DeepDigFeatureDef[], ResearchIndicator[]>();
 export function accountResearchIndicators(definitions: readonly DeepDigFeatureDef[] = accountFeatureDefs()): ResearchIndicator[] {
@@ -357,6 +363,14 @@ function continueDisplay(data: KLineData[], key: string, result: DisplaySeries):
   return result;
 }
 type ChartSeriesOptions = { signedWindow?: {mode:typeof signedSums[number]['mode'];hours:number}; backgroundResults?: readonly BackgroundResult[]; fetchReference?: boolean; averageHours?: number; guardVersion?: Dbl5GuardVersion };
+// The clock can close a bar without a new price tick or array generation.
+function netCloseKey(data: KLineData[], id: string) {
+  if (!isNetPane(id)) return '';
+  const now=Date.now();
+  let end=data.length;
+  while (end && (data[end-1].cba2Closed===false || data[end-1].timestamp+300000>now)) end--;
+  return '|closed:'+end;
+}
 const liveSeriesCache = new WeakMap<KLineData[], Map<string, { generation: number; result: ReturnType<typeof calculateChartSeries> }>>();
 export function researchChartSeries(data: KLineData[], item: ResearchIndicator, period: number, options: ChartSeriesOptions = {}): DisplaySeries {
   // 背景指标必须绑定同标的调查快照，缺失时保留空点。
@@ -364,15 +378,15 @@ export function researchChartSeries(data: KLineData[], item: ResearchIndicator, 
   const generation = chartDataGenerations.get(data);
   const def = accountFeatureDef(item.featureId);
   const signedKey=options.signedWindow?'|'+options.signedWindow.mode+':'+options.signedWindow.hours:'';
-  const guardKey = signedKey + (options.guardVersion ? `|${options.guardVersion}` : '');
-  const continuityKey = `${item.id}|${period}|${options.averageHours ?? 24}|${researchDefinitionVersion(item)}${guardKey}`;
+  const guardKey = signedKey + netCloseKey(data,item.id) + (options.guardVersion ? `|${options.guardVersion}` : '');
+  const continuityKey = `${item.id}|${period}|${options.averageHours ?? (isNetPane(item.id)?'def':24)}|${researchDefinitionVersion(item)}${guardKey}`;
   const continuous = isChartComputationEnabled(data);
   const finish = (result: DisplaySeries) => continuous ? continueDisplay(data, continuityKey, result) : result;
   // Establish lineage even while the first worker request is still pending.
   if (continuous) displayHistory(data);
   if (generation == null) return finish(calculateChartSeries(data, item, period, options));
   const mbiKey = def && featureUsesMbi(def) ? `|${def?.MBI_N}|${def?.MBI_Z0}` : def&&featureUsesMbi2(def)?`|${def.MBI2_T_HOURS}|${def.MBI2_BAND}|${def.MBI2_CONFIRM}` : '';
-  const key = `${item.id}|${period}|${options.averageHours ?? 24}|${options.fetchReference !== false}|${def?.formula}|${def?.scale}|${def?.halfLifeHours}|${def?.avgHours}|${researchHistoryVersion()}|${btcReferenceVersion()}|${item.marketEvidence?researchDefinitionVersion(item):''}${mbiKey}${guardKey}`;
+  const key = `${item.id}|${period}|${options.averageHours ?? (isNetPane(item.id)?'def':24)}|${options.fetchReference !== false}|${def?.formula}|${def?.scale}|${def?.halfLifeHours}|${def?.avgHours}|${researchHistoryVersion()}|${btcReferenceVersion()}|${item.marketEvidence?researchDefinitionVersion(item):''}${mbiKey}${guardKey}`;
   let cache = liveSeriesCache.get(data);
   // Raw and 24h companion panes read the same immutable display result during
   // one native update. Background completion must also invalidate this result.
@@ -390,6 +404,7 @@ function calculateChartSeries(data: KLineData[], item: ResearchIndicator, period
   if(item.marketEvidence&&options.fetchReference!==false&&typeof data[0]?.researchSymbol==='string')requestAti6hTickSize(data[0].researchSymbol);
   const empty = () => ({ core: data.map(() => null as number | null), avg: data.map(() => null as number | null), avg2: data.map(() => null as number | null) });
   const def = accountFeatureDef(item.featureId);
+  if (isNetPane(item.id) && chartInterval(data)!==300000) return empty();
   if (!def || (item.id === 'ADX_SIX' && chartInterval(data) !== 300_000)) return empty();
   if(def.sixSourceId && 2700000%chartInterval(data)!==0)return empty();
   if(def.retentionSourceId)item={...item,components:retentionComponents(def.retentionPrefix)};
@@ -398,7 +413,9 @@ function calculateChartSeries(data: KLineData[], item: ResearchIndicator, period
   let formula: string, usesBtc: boolean;
   try {
     ({ formula, usesBtc } = formulaPlan(item, def.formula));
-    if (options.averageHours != null && options.averageHours > defaultAverage) {
+    if (isNetPane(item.id)) {
+      if (options.averageHours != null) formula = formula.replace(/\bavgh\b/g, String(options.averageHours));
+    } else if (options.averageHours != null && options.averageHours > defaultAverage) {
       const core = researchSeriesNames(item, formula).core;
       let helper = '_display_average_history';
       while (formula.includes(helper)) helper += '_';
@@ -454,10 +471,10 @@ function calculateChartSeries(data: KLineData[], item: ResearchIndicator, period
   }
   const names = researchSeriesNames(item, formula);
   const generation = chartDataGenerations.get(data);
-  const out = chartFeatureSeries(data, item.featureId, period, ref, { formula, variables: [names.core, names.avg, names.avg2,...(item.components??[])], revision: `${dataRevision(data)}:${researchHistoryVersion()}:${usesBtc ? btcReferenceVersion() : 0}`,
+  const out = chartFeatureSeries(data, item.featureId, period, ref, { formula, variables: [names.core, names.avg, names.avg2,...(item.components??[])], revision: `${dataRevision(data)}:${researchHistoryVersion()}:${usesBtc ? btcReferenceVersion() : 0}${netCloseKey(data,item.id)}`,
     guardVersion: options.guardVersion,
     delta: generation == null ? undefined : { revision:generation, changes:chartDataChanges.get(data) ?? [], referenceVersion:usesBtc ? btcReferenceVersion() : 0 } });
-  const displayKey = `${visibleLength}|${options.averageHours ?? 24}|${def.scale}|${names.core}${options.signedWindow?'|'+options.signedWindow.mode+':'+options.signedWindow.hours:''}`;
+  const displayKey = `${visibleLength}|${options.averageHours ?? (isNetPane(item.id)?'def':24)}|${def.scale}|${names.core}${options.signedWindow?'|'+options.signedWindow.mode+':'+options.signedWindow.hours:''}`;
   let displays = out ? displaySeriesCache.get(out) : undefined;
   const existing = displays?.get(displayKey);
   if (existing) return existing;
@@ -493,6 +510,7 @@ function calculateChartSeries(data: KLineData[], item: ResearchIndicator, period
   }
   const components=item.components?{components:Object.fromEntries(item.components.map(name=>[name,scaled(name,false)]))}:{};
   // Do not use out.core: the last account expression may itself be the weighted average.
+  if (isNetPane(item.id)) return save({core:scaled(names.core),avg:[],avg2:[]});
   if (options.averageHours != null) {
     if (options.averageHours === defaultAverage) return save({ core: scaled(names.core), avg: scaled(names.avg), avg2: scaled(names.avg2),...components });
     const core = out?.vars.get(names.core) ?? data.map(() => null);

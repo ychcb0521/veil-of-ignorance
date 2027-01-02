@@ -1,3 +1,4 @@
+import {isNetPane, NET_DD} from '@/lib/rollingNet';
 import {IMPULSE_1115_CLASSIFICATION_CHART_ID} from '@/lib/impulse1115Classification';
 import {IMPULSE_1115_CLASS_COLORS,IMPULSE_1115_CLASSIFICATION_DESCRIPTION} from '@/lib/impulse1115ClassificationDisplay';
 import { CDA_HOURLY_CHART_ID, CDA_HOURLY_AVERAGE_HOURS } from '@/lib/cdaPeriods';
@@ -471,9 +472,9 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
     const rival = EXCLUSIVE_PAIRS[item.id];
     const replaced = rival ? indicators.find(i => i.type === rival) : undefined;
     const kept = replaced ? indicators.filter(i => i.type !== rival) : indicators;
-    const avgHours = item.avgDefault == null ? undefined : (replaced?.avgHours ?? item.avgDefault);
-    const zscore = item.id === 'DSP_Z' || (item.zHint != null && replaced?.zscore) ? true : undefined;
     const research = researchItems.find(r => r.id === item.id);
+    const avgHours = isNetPane(item.id) ? (replaced?.avgHours ?? definitions.find(d=>d.id===research?.featureId)?.avgHours ?? 12) : item.avgDefault == null ? undefined : (replaced?.avgHours ?? item.avgDefault);
+    const zscore = item.id === 'DSP_Z' || (item.zHint != null && replaced?.zscore) ? true : undefined;
     const legacyDef = definitions.find(def => def.id === (item.id === 'CBI' ? 'cbi' : item.id === 'CBA-2' ? 'cba-2' : ''));
     const mbi2Feature=item.id==='MBI2'?'mbi2':item.id==='MBI2_BEAR'?'mbi2-bear':null;
     const mbi2Auto=!!mbi2Feature&&definitions.find(d=>d.id===mbi2Feature)?.MBI2_T_HOURS==null;
@@ -508,7 +509,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
       return next;
     }));
   };
-  const updateReturnWeight = (id: string, returnWeight: number, field:'returnWeight'|'volumeWeight'|'ratioFloor'|'memoryBars'|'cusumK'='returnWeight') => {
+  const updateReturnWeight = (id: string, returnWeight: number, field:'returnWeight'|'volumeWeight'|'ratioFloor'|'memoryBars'|'cusumK'|'netReferencePct'='returnWeight') => {
     onIndicatorsChange(indicators.map(i => i.type === id ? { ...i, [field]:returnWeight } : i));
   };
   const updateAvgHours = (id: string, avgHours: number) => {
@@ -680,7 +681,7 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
   onToggle: (item: IndicatorCatalogItem) => void;
   onUpdatePeriod: (id: string, period: number) => void;
   onUpdateSmoothBars: (id:string, smoothBars?:number) => void;
-  onUpdateReturnWeight: (id: string, weight: number, field?:'returnWeight'|'volumeWeight'|'ratioFloor'|'memoryBars'|'cusumK') => void;
+  onUpdateReturnWeight: (id: string, weight: number, field?:'returnWeight'|'volumeWeight'|'ratioFloor'|'memoryBars'|'cusumK'|'netReferencePct') => void;
   onUpdateAvgHours: (id: string, avgHours: number) => void;
   onToggleZ: (id: string) => void;
   onTogglePane: (id: string, visibility: CustomPaneVisibility) => void;
@@ -744,6 +745,7 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
         </select>}
         {active ? (
           <>
+            {isNetPane(item.id)&&<span className="text-[10px]">5m 累积</span>}
             {item.id===STRENGTH_CHART||isMarketAdx(item.id)?null:item.fixedPeriod?<span className="text-[10px] text-muted-foreground"
               title={item.id===IMPULSE_5M_ID?IMPULSE_5M_VERSION:plainFiveMinute?item.description:'在 Deep Dig 的定义参数中设置'}>
               {item.id.startsWith('FEATURE_six24-v1--')?'24h · 六段':plainFiveMinute?'5m':`${item.fixedInterval??'5m'} · 定义参数`}
@@ -755,6 +757,17 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
               label={`${item.nameZh} 参数`}
             />}
             {!item.fixedPeriod&&item.periodUnit && <span className="-ml-1 text-[10px] text-muted-foreground">{item.periodUnit}</span>}
+            {isNetPane(item.id)&&<>
+              <label className="inline-flex items-center gap-1 text-[10px]">滚动
+                <ParamInput value={active.avgHours??12} label={item.nameZh+' 滚动小时'} title="含当前的同币历史窗口（小时）"
+                  parse={v=>Number.isFinite(+v)&&+v>0?+v:null} onCommit={v=>onUpdateAvgHours(item.id,v)}/>h
+              </label>
+              <label className="inline-flex items-center gap-1 text-[10px]">参考
+                <ParamInput value={active.netReferencePct??(item.id===NET_DD?55:95)} label={item.nameZh+' 参考百分比'} title="独立参考线，不改变捕捞阈值"
+                  parse={v=>v.trim()&&Number.isFinite(+v)&&+v>=0&&(item.id===NET_DD||+v<=100)?+v:null}
+                  onCommit={v=>onUpdateReturnWeight(item.id,v,'netReferencePct')}/>%
+              </label>
+            </>}
             {(item.id==='TREND_CUSUM'||item.id==='TREND_MATURITY') && <label className="inline-flex items-center gap-1 text-[10px]">偏移 K
               <ParamInput value={active.cusumK??(item.id==='TREND_MATURITY'?5:0)} label={item.id==='TREND_MATURITY'?'成熟度偏移 K':'CUSUM 偏移 K'} title="每根扣除的方向分，0 ≤ K < 100"
                 parse={raw=>raw.trim() && Number(raw)>=0 && Number(raw)<100 ? Number(raw) : null}

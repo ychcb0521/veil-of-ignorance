@@ -1,13 +1,13 @@
 import {instantPositionRaw,parseInstantPositionPreference,type InstantPositionSettings} from './instantPositionSettings';
 import {freezeQualityPlan} from './qualityPlanVersions';
 import {stableEntryJson} from './preEntryThreeStage';
-import {captureTemplateVersion,validateFishCaptureTemplate,type FishCaptureTemplate,type FishCaptureTemplateSettings} from './captureTemplates';
+import {freezeFishCaptureTemplate,captureTemplateVersion,validateFishCaptureTemplate,type FishCaptureTemplate,type FishCaptureTemplateSettings} from './captureTemplates';
 import {DIGEST_TEMPLATE,liveDigest} from './liveDigest';
 import {instantMonitorTemplateIssue,type InstantMonitorPlanChoice} from './instantMonitorSettings';
 import type {FishAccountSettings} from './accountSettings';
 import {fishCardPlans} from './scanPlan';
 import {fishFeatureDefinitions} from './features';
-import {mergeFeatureDefs} from '../deepDig/features';
+import {NET_ROLLING_DEFS, mergeFeatureDefs} from '../deepDig/features';
 
 // Pin the account's original pair without shipping private settings or rewriting either template.
 export const BEST_CAPTURE='1ec11655-1313-45ff-ba55-56522e9c11c9';
@@ -26,6 +26,22 @@ export async function bestCapture(row:FishCaptureTemplate){
   validateFishCaptureTemplate(copy.settings);
   return copy.settings;
 }
+export const BEST_55_NAME='2026最优＋55%';
+const helperId='best-2026-net-drawdown-55-v1';
+export async function bestCapture55(row:FishCaptureTemplate) {
+  // bestCapture authenticates the complete source and returns a deep copy.
+  const draft=await bestCapture(row);
+  const evidence=draft.roles?.[0]?.evidence;
+  if(draft.roles?.length!==1 || !evidence || evidence.mode!=='and' ||
+     evidence.cards.filter(card=>card.enabled).length!==5) throw Error('原版五项趋势证据不完整');
+  evidence.cards.push({
+    id:helperId, featureId:'net-drawdown-v1', enabled:true,
+    pref:{direction:'<',threshold:'55',statistic:'结果',constraints:[]},
+  });
+  delete draft.roleFingerprint;
+  return freezeFishCaptureTemplate(draft,NET_ROLLING_DEFS);
+}
+
 export async function bestMonitor(row:InstantMonitorPlanChoice){
   const copy=structuredClone(row);
   if(copy.id!==DIGEST_TEMPLATE||instantMonitorTemplateIssue(copy))throw Error('2026最优持仓版本不匹配，未载入');
@@ -49,8 +65,14 @@ export function checkBestCapture(actual:FishAccountSettings|null,ref:FishCapture
     stableEntryJson([actual.selection,actual.cards,actual.roles,actual.razors?.bindings])!==
     stableEntryJson([ref.selection,ref.cards,ref.roles,ref.razors?.bindings]))return fail();
   const {plans,error}=fishCardPlans(actual.cards,fishFeatureDefinitions(mergeFeatureDefs([])),actual.razors,actual.roles);
+  const plus=ref.roles?.[0]?.evidence?.cards.at(-1)?.id===helperId;
+  const count=plus?6:5;
+  if(plus && plans.some(p=>{
+    const extra=p.settings.trendEvidence?.algorithms.at(-1);
+    return extra?.feature.id!=='net-drawdown-v1'||extra.algorithm.direction!=='<'||extra.algorithm.threshold!==55;
+  }))fail();
   if(error||plans.length!==2||plans.some(p=>p.settings.razor?.fingerprint!=='1kluzqdx8ivih'||
-     p.settings.trendEvidence?.required!==5||p.settings.trendEvidence.algorithms.length!==5))fail();
+     p.settings.trendEvidence?.required!==count||p.settings.trendEvidence.algorithms.length!==count))fail();
 }
 
 // A matching monitor does not prove the account's independent position budget.

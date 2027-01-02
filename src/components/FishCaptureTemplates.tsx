@@ -1,4 +1,4 @@
-import {BEST_CAPTURE,BEST_NAME,bestCapture} from '@/lib/fish/best2026';
+import {BEST_CAPTURE,BEST_NAME,BEST_55_NAME,bestCapture,bestCapture55} from '@/lib/fish/best2026';
 import { FishTemplateImport } from './FishTemplateImport';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bookmark, BookmarkPlus, Download, Trash2 } from 'lucide-react';
@@ -95,11 +95,11 @@ function AccountTemplates({ owner, locked, snapshot, apply, children, actions, s
     setCatalog(readFishCaptureTemplates(owner));
     setNotice('模板已同步到账号');
   };
-  const load=async(row:typeof entries[number],standard=false)=>{
+  const load=async(row:typeof entries[number],standard:boolean|'plus55'=false)=>{
     if(row.version!==captureTemplateVersion(row.settings)) throw Error('当前版本无法核验此模板');
     const session=dialogSession.current;
     if(standard){
-      const verified=await bestCapture(row);
+      const verified=standard==='plus55'?await bestCapture55(row):await bestCapture(row);
       if(getUserId()!==owner||dialogSession.current!==session)return;
       await apply(verified,true);
     } else await apply(row.settings);
@@ -127,6 +127,12 @@ function AccountTemplates({ owner, locked, snapshot, apply, children, actions, s
       {reference&&<button type="button" className={action} disabled={busy||locked||copyName!==null} onClick={()=>{
         if(window.confirm('载入并保存 2026最优捕捞设置？周期 114 秒，回看 2 分钟。'))void perform(()=>load(reference,true));
       }}>载入 2026最优</button>}
+      {reference&&<button type="button" className={action} disabled={busy||locked||copyName!==null}
+        title="趋势辅助 · 原五项全部通过，且同币普通净累积正峰回撤严格小于 55%。初捕、重捕均检查。"
+        onClick={()=>{
+          if(window.confirm('载入并保存 '+BEST_55_NAME+' 捕捞设置？原五项全部通过，另加趋势辅助：5m 普通净累积 12h，滚动 12h 正峰回撤 < 55%。初捕和重捕均生效。周期 114 秒，回看 2 分钟。保留原模板。'))
+            void perform(()=>load(reference,'plus55'));
+        }}>载入 {BEST_55_NAME}</button>}
       <div data-settings-image-skip=""><button type="button" className={action} aria-label="捕捞模板" disabled={copyName!==null} onClick={() => reset(true)}><Bookmark aria-hidden className="h-3 w-3"/>捕捞模板库<span>{entries.length}</span></button></div>
     </div>
     {children}

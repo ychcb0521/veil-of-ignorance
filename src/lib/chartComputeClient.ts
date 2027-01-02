@@ -1,3 +1,4 @@
+import {isNetFeature} from './rollingNet';
 import { dbl5ProfileForFeature } from '@/lib/dbl5m';
 import {dbl5TickAt} from '@/lib/dbl5mMarketRules';
 import type {ResearchBar} from '@/lib/deepRsa/window';
@@ -99,7 +100,7 @@ async function pump() {
   const template = featureTemplateId(r.def) ?? '';
   const usesEvidenceVolume = !!dbl5ProfileForFeature(template)||['ati6h', 'prs6h', 'sbs_5m'].includes(template);
   const hideFormingAmounts = !!r.def.retentionSourceId || template === 'ctba' || usesEvidenceVolume;
-  const hideFormingClose = hideFormingAmounts || featureUsesMbiFamily(r.def);
+  const hideFormingClose = isNetFeature(template) || hideFormingAmounts || featureUsesMbiFamily(r.def);
   const step = intervalMs(r.params.interval ?? '5m'), now = Date.now();
   const number = (value: unknown) => typeof value === 'number' ? value : NaN;
   for (let i = from; i < n; i++) {

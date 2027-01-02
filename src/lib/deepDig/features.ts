@@ -1271,7 +1271,15 @@ _near45m = avg(_direction, 0.75)
 ADX_SIX = 0 * full(_direction, 288) + (_far12 + _far6 + _far3 + _far90m + _far45m + _near45m) / 6`,
 } satisfies DeepDigFeatureDef;
 
-export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, PRICE_VADX_DEF, DIRECTIONAL_TWO_ADX_DEF, TWO_ADX_RETURN_DEF, ...MOMENTUM_ADX_DEFS,EFFICIENCY_DEF,ABUNDANCE_DEF,MEMORY_DEF];
+export const NET_ROLLING_DEFS = [
+  ['net-drawdown-v1','NET_DRAWDOWN','净累积峰值回撤','net_drawdown_v1','正峰至当前回撤百分比，峰值非正时无读数。'],
+  ['net-percentile-v1','NET_PERCENTILE','净累积同币滚动百分位','net_percentile_v1','同币历史中不高于当前值的占比，并列取上界，不是全市场排名。'],
+].map(([id,chartCore,name,fn,hint]): DeepDigFeatureDef => ({
+  ...ADX_DEF, id, chartCore, name, short:name, unit:'%', halfLifeHours:12, avgHours:12,
+  formula:chartCore+' = '+fn+'(directional_two_adx(H, L, C, BASE_VOLUME, 14, 3), hl, avgh)',
+  definition:'带方向的两因素 ADX 14/3，普通净累积 hl 小时，滚动 avgh 小时，均默认 12 小时。含当前已收盘值，缺口重新预热。'+hint,
+}));
+export const BUILTIN_FEATURES: readonly DeepDigFeatureDef[] = [...ORIGINAL_BUILTIN_FEATURES, CDA_HOURLY_DEF, ...DBL5_HOURLY_FEATURES, DBL5_GUARD_PLUS_DEF, IMPULSE_1115_CLASSIFICATION_DEF, ...SELLER_FOCUS_FEATURES, ...BTC_FREE_FEATURES, ATR_PRICE_PCT_DEF, ...BSS_COMPONENT_FEATURES, ADX_DEF, SIGNED_ADX_DEF, DIRECTIONAL_ADX_DEF, ADX_SIX_DEF, BSS100_DEF, DIRECTIONAL_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_DEF, DIRECTIONAL_ADX_ATR_VD_DEF, SIGNED_ADX_ATR_DEF, DIRECTIONAL_ADX_ATR_VD_A_SMOOTH_DEF, DIRECTIONAL_ADX_ATR_VD_SMOOTH_DEF, PRICE_VADX_DEF, DIRECTIONAL_TWO_ADX_DEF, TWO_ADX_RETURN_DEF, ...MOMENTUM_ADX_DEFS,EFFICIENCY_DEF,ABUNDANCE_DEF,MEMORY_DEF,...NET_ROLLING_DEFS];
 
 /** 新增特征值的模板。 */
 export function newFeatureTemplate(now: number): DeepDigFeatureDef {

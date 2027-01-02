@@ -1,3 +1,4 @@
+import {isNetFeature} from './rollingNet';
 import { CDA_HOURLY_ID, usesHourlyCda } from '@/lib/cdaPeriods';
 import {impulse1115ReferenceDisplayVars} from './impulse1115ClassificationDisplay';
 import {dbl5ProfileForFeature,withDbl5GuardVersion,type Dbl5GuardVersion} from '@/lib/dbl5m';
@@ -102,7 +103,7 @@ export const chartFeatureDef = (id: string): DeepDigFeatureDef | undefined => ac
  */
 const CHART_PARAM: Record<string, { param: 'hl' | 'avgh' } | { constant: string }> = {
   prs6h:{param:'hl'}, ati6h:{param:'hl'}, 'drift-speed': { param: 'hl' }, 'drift-speed-z': { param: 'hl' }, cba: { param: 'hl' }, 'cba-2': { param: 'hl' },
-  state: { param: 'avgh' }, state2: { param: 'avgh' }, cdi2: { param: 'avgh' }, 'seller-control': { param: 'hl' }, dss: { constant: 'n' }, cda: { param: 'hl' }, [CDA_HOURLY_ID]: { param: 'hl' },
+  'net-drawdown-v1':{param:'hl'}, 'net-percentile-v1':{param:'hl'}, state: { param: 'avgh' }, state2: { param: 'avgh' }, cdi2: { param: 'avgh' }, 'seller-control': { param: 'hl' }, dss: { constant: 'n' }, cda: { param: 'hl' }, [CDA_HOURLY_ID]: { param: 'hl' },
   ctba: { constant:'N' }, cbi2: { param: 'avgh' }, bss: { constant: 'n' },
   'bss-100-v1': { constant: 'n' }, 'bss-mz-v1': { constant: 'n' }, 'bss-vd-v1': { constant: 'n' }, 'bss-a-v1': { constant: 'n' }, cbi: { constant: 'h' },
 };
@@ -340,7 +341,7 @@ export function chartFeatureSeries(dataList: KLineData[], featureId: string, per
       const d = dataList[i];
       const b = bars[i] ?? (bars[i] = {} as ResearchBar);
       b.openTime = d.timestamp; b.open = d.open; b.high = d.high; b.low = d.low;
-      b.close = (def.retentionSourceId || usesMbi || usesMbi2 || marketEvidence || templateId === 'ctba') && (d.cba2Closed === false || d.timestamp + intervalMs(params.interval) > Date.now()) ? NaN : d.close;
+      b.close = (isNetFeature(templateId) || def.retentionSourceId || usesMbi || usesMbi2 || marketEvidence || templateId === 'ctba') && (d.cba2Closed === false || d.timestamp + intervalMs(params.interval) > Date.now()) ? NaN : d.close;
       b.volume = typeof d.volume === 'number' ? d.volume : NaN; b.takerBuyVolume = null;
       b.quoteVolume = marketEvidence&&typeof d.ATI6H_quoteVolume==='number'?d.ATI6H_quoteVolume:typeof d.turnover === 'number' ? d.turnover : null;
       if ((templateId==='directional-adx-atr-vd-v1' || templateId==='directional-adx-atr-vd-smooth-v1') && b.quoteVolume==null) b.quoteVolume=typeof d.volumeAdxQuote==='number'?d.volumeAdxQuote:typeof d.ATI6H_quoteVolume==='number'?d.ATI6H_quoteVolume:null;

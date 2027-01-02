@@ -136,3 +136,23 @@ it('捕捞过程显示同一时刻的强度、名次、总数、百分位和变�
   render(<FishProcessDetail signal={out.signal!}/>);
   expect(screen.getByTestId('fish-process-detail')).toHaveTextContent('上升 2 名');
 });
+
+import {NET_ROLLING_DEFS} from '@/lib/deepDig/features';
+it.each(NET_ROLLING_DEFS)('$id 下拉选用后可独立配置累积与滚动窗口',def=>{
+  let saved:FishCard;
+  function Card(){
+    const [card,set]=useState<FishCard>({id:'4',featureId:DIRECTIONAL_TWO_ADX_DEF.id,enabled:true,
+      pref:{statistic:'DIRECTIONAL_TWO_ADX',direction:'>',threshold:'0',constraints:[]}});
+    saved=card;
+    return <FishAlgorithmCard card={card} index={4} locked={false}
+      defs={[DIRECTIONAL_TWO_ADX_DEF,...NET_ROLLING_DEFS]} onChange={set} onDelete={()=>{}}/>;
+  }
+  render(<Card/>);
+  const change=(key:string,value:string)=>fireEvent.change(screen.getByLabelText('算法 4 '+key),{target:{value}});
+  change('特征值',def.id);
+  change('累积时长（小时）','6');
+  change('滚动时长（小时）','8');
+  const plan=compileFishPreference(def,JSON.parse(JSON.stringify(saved!.pref)));
+  expect(plan.def).toMatchObject({halfLifeHours:6,avgHours:8});
+  expect(plan.settings.threshold).toBe(def.id==='net-drawdown-v1'?55:95);
+});

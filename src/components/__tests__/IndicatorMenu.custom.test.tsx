@@ -21,10 +21,32 @@ const registered = vi.hoisted(() => new Map<string, any>());
 vi.mock('klinecharts', () => ({ registerIndicator: (template: any) => registered.set(template.name, template) }));
 registerCustomIndicators();
 beforeEach(() => localStorage.clear());
-const ids = ['DSP_VA', 'BSS', 'CBA', 'DSP_Z', 'CBI2', 'MBI', 'CTBA', 'ADX_SIX', 'BSS100', 'BSS_MZ', 'BSS_VD', 'BSS_A', 'DBL5', 'DBL5_1H', 'DBL5_GUARD_PLUS', 'DBL5_DISTANCE', 'DBL5_WIDTH', 'DBL5_AGE', 'DBL5_1H_DISTANCE', 'DBL5_1H_WIDTH', 'DBL5_1H_AGE', 'SBS5M', 'SBS5M_QUALITY', 'SBS5M_DISTANCE', 'SBS5M_STEP', 'PRS6H', 'ATI6H', 'STATE', 'STATE2', 'CDI2', 'SELLER_CONTROL', 'DSS', 'CDA', 'CDA_1H', 'MBI_BEAR', 'CTBA_BEAR', 'MBI2', 'CTBA_12H', 'MBI2_BEAR', 'CTBA_12H_BEAR', ...SELLER_RETENTION_SPECS.map(s=>s.chartId)];
+const ids = ['DSP_VA', 'BSS', 'CBA', 'DSP_Z', 'CBI2', 'MBI', 'CTBA', 'NET_DRAWDOWN','NET_PERCENTILE','ADX_SIX', 'BSS100', 'BSS_MZ', 'BSS_VD', 'BSS_A', 'DBL5', 'DBL5_1H', 'DBL5_GUARD_PLUS', 'DBL5_DISTANCE', 'DBL5_WIDTH', 'DBL5_AGE', 'DBL5_1H_DISTANCE', 'DBL5_1H_WIDTH', 'DBL5_1H_AGE', 'SBS5M', 'SBS5M_QUALITY', 'SBS5M_DISTANCE', 'SBS5M_STEP', 'PRS6H', 'ATI6H', 'STATE', 'STATE2', 'CDI2', 'SELLER_CONTROL', 'DSS', 'CDA', 'CDA_1H', 'MBI_BEAR', 'CTBA_BEAR', 'MBI2', 'CTBA_12H', 'MBI2_BEAR', 'CTBA_12H_BEAR', ...SELLER_RETENTION_SPECS.map(s=>s.chartId)];
 const name = (id: string) => INDICATOR_CATALOG.find(item => item.id === id)?.nameZh??accountResearchIndicators().find(item=>item.id===id)!.short;
 
 describe('自制区的十个特征值', () => {
+  it('两个净累积副图的时间及参考百分比各自保留',()=>{
+    let saved:IndicatorConfig[]=[];
+    function Menu(){
+      const [items,set]=useState<IndicatorConfig[]>([]);
+      return <IndicatorMenu open indicators={items} onClose={()=>{}} onIndicatorsChange={next=>{saved=next;set(next);}}/>;
+    }
+    render(<Menu/>);
+    for(const id of ['NET_DRAWDOWN','NET_PERCENTILE'])fireEvent.click(screen.getByText(name(id)));
+    const change=(label:string,value:string)=>{
+      const input=screen.getByLabelText(label);
+      fireEvent.change(input,{target:{value}});
+      fireEvent.blur(input);
+    };
+    change(name('NET_DRAWDOWN')+' 参数','8');
+    change(name('NET_DRAWDOWN')+' 滚动小时','4');
+    change(name('NET_PERCENTILE')+' 参考百分比','72');
+    const restored=JSON.parse(JSON.stringify(saved)) as IndicatorConfig[];
+    const params=(id:string)=>indicatorCalcParams(CUSTOM_INDICATOR_MAP[id],restored.find(c=>c.type===id)!).slice(0,3);
+    expect(params('NET_DRAWDOWN')).toEqual([8,4,55]);
+    expect(params('NET_PERCENTILE')).toEqual([12,12,72]);
+  });
+
   it('大盘与相对强度可同时开启，分别设定权重和窗口',()=>{
     let saved:IndicatorConfig[]=[];
     function Menu(){
@@ -570,12 +592,14 @@ describe('自制区的十个特征值', () => {
     expect(changed.mock.lastCall![0]).toEqual([]);
   });
 
-  it('十项默认隐藏普通均值，avg 按钮只切换可见性，保留参数、原值和加权均值', () => {
+  it('十项默认隐藏普通均值，avg 按钮只切换可见性，保留参数、原值和加权均值', async () => {
     const initial = ids.map(type => ({ type, period: 6, enabled: true }));
     const changed = vi.fn();
     function Menu() { const [items,setItems] = useState<IndicatorConfig[]>(initial); return <IndicatorMenu open indicators={items} onClose={() => {}} onIndicatorsChange={next => {setItems(next);changed(next)}}/>; }
     render(<Menu />); fireEvent.click(screen.getByRole('button',{name:'自制区'}));
-    for(const id of ids.filter(id=>id!=='ADX_SIX'&&!id.startsWith('SBS5M')&&!id.startsWith('DBL5'))){
+    for(const id of ids.filter(id=>!id.startsWith('NET_')&&id!=='ADX_SIX'&&!id.startsWith('SBS5M')&&!id.startsWith('DBL5'))){
+      // 大目录逐项点击时让出事件循环，避免阻塞测试进程的 RPC。
+      await new Promise(resolve=>setTimeout(resolve,0));
       const ind=initial.find(i=>i.type===id)!;
       expect(visibleIndicatorCompanions(ind).some(c=>c.kcName.includes('_AVG_CUSTOM'))).toBe(false);
       expect(visibleIndicatorCompanions(ind).some(c=>c.kcName.includes('_AVG2_CUSTOM'))).toBe(true);

@@ -574,7 +574,7 @@ export function FishPanel(p: FishPanelProps) {
       if(stableEntryJson([readFishDownwardWick(owner),readCaptureTurnoverSettings(owner),readCaptureExclusions(owner)])!==
          stableEntryJson([wick,turnover,settings.exclusions??[]]))throw Error('全局插针、成交额或排除条件未对齐');
       setEdited(undefined);
-      toast.success('2026最优 · 18 针 · 振幅比 ≤ 0.30 · 15m ATR < 0.77% · 114 秒 / 回看 2 分钟');
+      toast.success((settings.roles?.[0]?.evidence?.cards.some(c=>c.enabled&&c.featureId==='net-drawdown-v1')?'2026最优＋55% · 趋势辅助已启用':'2026最优')+' · 18 针 · 振幅比 ≤ 0.30 · 15m ATR < 0.77% · 114 秒 / 回看 2 分钟');
       return;
     }
     if (getUserPrefix() === owner) toast.success('捕捞模板已载入');
@@ -769,6 +769,8 @@ export function FishPanel(p: FishPanelProps) {
         </section>
       </div>
       <section id="fish-capture-evidence" hidden={channel !== 'evidence'} aria-label="趋势证据+" className="fish-capture-settings__surface">
+        {roles.some(role=>role.evidence?.cards.some(c=>c.enabled&&c.featureId==='net-drawdown-v1'))&&
+          <p className="text-xs text-muted-foreground">趋势辅助 · 净累积峰值回撤按角色信号时刻的已收盘值判断，初捕、重捕均检查。请核对下方各项门槛和通过方式。</p>}
         <FishTrendEvidence roles={roles} defs={defs} locked={running}
           onChange={role=>{if(!running){setSavedNotice(null);setSaveError('');editRole(role);}}}/>
       </section>

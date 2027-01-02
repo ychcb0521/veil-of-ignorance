@@ -1,7 +1,7 @@
 import {getUserPrefix} from '@/lib/userStoragePrefix';
 import {FISH_INSTANT_POSITION_KEY,FISH_INSTANT_POSITION_V2_KEY} from '../instantPositionSettings';
 import {expect,it} from 'vitest';
-import {bestPositionIssue,BEST_CAPTURE,bestCapture,bestMonitor,checkBestCapture} from '../best2026';
+import {bestPositionIssue,BEST_CAPTURE,bestCapture,bestCapture55,bestMonitor,checkBestCapture} from '../best2026';
 import {DIGEST_TEMPLATE} from '../liveDigest';
 import type {FishCaptureTemplate,FishCaptureTemplateSettings} from '../captureTemplates';
 import type {InstantMonitorPlanChoice} from '../instantMonitorSettings';
@@ -9,6 +9,7 @@ import type {FishAccountSettings} from '../accountSettings';
 
 it('同名副本和版本错误的原件不能成为基准',async()=>{
   const copy={name:'2026最优',id:'other',settings:{cards:[]},version:1} as unknown as FishCaptureTemplate;
+  await expect(bestCapture55(copy)).rejects.toThrow('原件不匹配');
   await expect(bestCapture(copy)).rejects.toThrow('原件不匹配');
   await expect(bestCapture({...copy,id:BEST_CAPTURE,version:39} as FishCaptureTemplate)).rejects.toThrow();
   const monitor={id:'other',name:'2026最优',plan:{}} as InstantMonitorPlanChoice;

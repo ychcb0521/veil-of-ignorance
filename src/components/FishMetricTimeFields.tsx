@@ -1,3 +1,4 @@
+import {isNetFeature} from '@/lib/rollingNet';
 import {signedSums} from '@/lib/fish/cumulativeStrength';
 import {isPhase} from '@/lib/fish/entryPhases';
 import { rankingFields, readStrength, isStrength } from '@/lib/fish/strengthDefinition';
@@ -147,7 +148,7 @@ export function FishMetricTimeFields({ label, metric, featureId, definition, sna
         }}/>
     </label>}
     {hours.map(key => {
-      const name = key === 'window' ? '均值窗口' : key === 'avgh' ? (base.id===ROLLING_RETURN_ID?'涨幅周期':'公式回看') : '半衰期';
+      const name = isNetFeature(base.id) && key !== 'window' ? (key==='hl'?'累积时长':'滚动时长') : key === 'window' ? '均值窗口' : key === 'avgh' ? (base.id===ROLLING_RETURN_ID?'涨幅周期':'公式回看') : '半衰期';
       const value = time?.[key] ?? '';
       const set = (value: string) => {
         const next = { ...time };

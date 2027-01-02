@@ -1,3 +1,4 @@
+import {rollingNet} from '../rollingNet';
 /**
  * Deep dig 的小公式语言：特征值公式（逐根 K 线的序列）与分组标准（每场战役的读数）共用。
  *
@@ -66,6 +67,8 @@ const ORIGINAL_FUNCTIONS: readonly FunctionSpec[] = [
   { name: 'full', min: 2, max: 2, usage: 'full(x, n)', help: '最近 n 根全部存在且有效时返回当根 x，否则记空（不补零）' },
   { name: 'peak', min: 2, max: 2, usage: 'peak(x, n)', help: '最近 n 根最大值，必须满 n 根且没有缺值' },
   { name: 'wsum', min: 3, max: 3, usage: 'wsum(x, h, n)', help: '时间衰减加权和：最近 n 根（含当根），第 i 根权重 2^(−(t − i) ÷ h)，h、n 都以根计；空值跳过，一个都没有记空' },
+  { name:'net_drawdown_v1', min:3, max:3, usage:'net_drawdown_v1(X, 12, 12)', help:'净累积正峰回撤百分比，参数为源序列、累积小时、滚动小时。' },
+  { name:'net_percentile_v1', min:3, max:3, usage:'net_percentile_v1(X, 12, 12)', help:'同币历史净累积百分位，含当前，并列取上界，两个时间参数单位为小时。' },
   { name: 'rsum', min: 2, max: 2, usage: 'rsum(x, h)', help: '过去 h 小时的和（含当根）：空值跳过，一个都没有记空' },
   { name: 'median', min: 2, max: 2, usage: 'median(x, h)', help: '过去 h 小时的中位数（含当根）：空值跳过，一个都没有记空' },
   { name: 'mad', min: 2, max: 2, usage: 'mad(x, h)', help: '过去 h 小时的中位数绝对偏差 median(|x − 中位数|)（含当根）：空值跳过；稳健 z = (x − 中性点) ÷ (1.4826 × mad)' },
@@ -193,7 +196,8 @@ export function programHistoryBars(program: Program, params: Record<string, numb
     const inherited = Math.max(0, ...n.args.map(depth));
     const arg = (i: number, fallback = NaN) => n.args[i] ? scalar(n.args[i]) : fallback;
     let extra = 0;
-    if (['avg','sd','median','mad','rscale','zscore','rsum'].includes(n.name)) extra = barsForHours(arg(1), barMinutes) - 1;
+    if (n.name==='net_drawdown_v1'||n.name==='net_percentile_v1') extra=Math.ceil(arg(1)*60/barMinutes)+Math.ceil(arg(2)*60/barMinutes)-2;
+    else if (['avg','sd','median','mad','rscale','zscore','rsum'].includes(n.name)) extra = barsForHours(arg(1), barMinutes) - 1;
     else if (['full','peak','sma','sum','highest','lowest','msum'].includes(n.name)) extra = arg(1) - 1;
     else if (n.name === 'wsum') extra = arg(2) - 1;
     else if (n.name === 'prev') extra = arg(1, 1);
@@ -908,6 +912,11 @@ function call(name: string, args: Value[], line: number, barMinutes: number, res
         throw new FormulaError('周期和平滑根数须为正整数，分项为 0 至 5 的整数',line);
       return isSeries(x)&&isSeries(y)&&isSeries(z)&&isSeries(args[3])
         ? momentumSeries(mode,x,y,z,args[3],n,s,memo?.times,barMinutes*60000):NaN;
+    }
+    case 'net_drawdown_v1': case 'net_percentile_v1': {
+      const integral=scalarArg(y,name,'累积小时',line), window=scalarArg(z,name,'滚动小时',line);
+      if (!isSeries(x) || !(integral>0 && window>0)) throw new FormulaError('需要序列和两个正数小时',line);
+      return rollingNet(x,memo?.times,Math.round(barMinutes*60000),integral,window,name==='net_percentile_v1');
     }
     case 'directional_two_adx': {
       const n=scalarArg(args[4],name,'周期',line),s=scalarArg(args[5],name,'VADX 平滑根数',line);

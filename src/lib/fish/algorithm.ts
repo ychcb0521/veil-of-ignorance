@@ -107,7 +107,8 @@ function convergenceHistory(program: Program,params: Record<string,number>,minut
     const inherited=Math.max(0,...n.args.map(depth)),arg=(i:number,fallback=NaN)=>n.args[i]?scalar(n.args[i]):fallback;
     const hours=(i:number,fallback=NaN)=>Math.max(1,Math.ceil(arg(i,fallback)*60/minutes));
     let extra=0;
-    if(['avg','sd','median','mad','rscale','zscore','rsum'].includes(n.name))extra=hours(1)-1;
+    if(n.name==='net_drawdown_v1'||n.name==='net_percentile_v1')extra=hours(1)+hours(2)-2;
+    else if(['avg','sd','median','mad','rscale','zscore','rsum'].includes(n.name))extra=hours(1)-1;
     else if(['full','peak','sma','sum','highest','lowest','msum'].includes(n.name))extra=arg(1)-1;
     else if(n.name==='wsum')extra=arg(2)-1;
     else if(n.name==='prev')extra=arg(1,1);

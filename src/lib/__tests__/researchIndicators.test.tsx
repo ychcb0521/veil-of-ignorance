@@ -75,7 +75,7 @@ it.each(['BSS100','BSS_MZ','BSS_VD','BSS_A'])('%s uses the selected lookback for
 const dblIds=['DBL5','DBL5_DISTANCE','DBL5_WIDTH','DBL5_AGE'];
 const hourlyDblIds=['DBL5_1H','DBL5_1H_DISTANCE','DBL5_1H_WIDTH','DBL5_1H_AGE'];
 const sbsIds=['SBS5M','SBS5M_QUALITY','SBS5M_DISTANCE','SBS5M_STEP'];
-const rawOnly=new Set(['ADX_SIX',...dblIds,...hourlyDblIds,'DBL5_GUARD_PLUS',...sbsIds]);
+const rawOnly=new Set(['NET_DRAWDOWN','NET_PERCENTILE','ADX_SIX',...dblIds,...hourlyDblIds,'DBL5_GUARD_PLUS',...sbsIds]);
 const hourly=new Set([...hourlyDblIds,'CDA_1H']);
 const overlayKeys:Record<string,string[]>={
   DBL5:['value','DBL5_upper','_DBL5_guard'],
@@ -155,6 +155,7 @@ describe('Deep dig 公式、原值图层与均值副图', () => {
     const actual = researchChartSeries(k, item, item.period, { fetchReference: false });
     if (dbl || item.id==='CDA_1H') expect(actual.core.some(Number.isFinite)).toBe(true);
     for (const [series, name] of [[actual.core, item.core], [actual.avg, `avg_${item.core}`], [actual.avg2, `avg_${item.core}_2`]] as const) {
+      if(item.id.startsWith('NET_') && name!==item.core){expect(series).toEqual([]);continue;}
       for (let i = 0; i < k.length; i++) {
         const x = val(expected.vars, name, i);
         if (x == null) expect(series[i]).toBeNull(); else expect(series[i]).toBeCloseTo(x * def.scale, 10);
@@ -235,7 +236,7 @@ describe('Deep dig 公式、原值图层与均值副图', () => {
       ...group(['BSS100','BSS_MZ','BSS_VD','BSS_A'],1),
       ...group([...dblIds,...hourlyDblIds,'DBL5_GUARD_PLUS'],3),
       ...group(sbsIds,6),
-      ADX_SIX:14, PRS6H:3.5, ATI6H:3.5,
+      NET_DRAWDOWN:3.5, NET_PERCENTILE:3.5, ADX_SIX:14, PRS6H:3.5, ATI6H:3.5,
       STATE:18.5, STATE2:18.5, CDI2:18.5, SELLER_CONTROL:3.5, DSS:2.5, CDA:3.5, CDA_1H:3.5,
       MBI_BEAR:25, CTBA_BEAR:576, MBI2:25*5/60, CTBA_12H:144, MBI2_BEAR:25*5/60, CTBA_12H_BEAR:144,
       CDI2_RETAIN:18.5, SELLER_CONTROL_RETAIN:3.5, DSS_RETAIN:1, MBI_BEAR_RETAIN:25,
@@ -320,4 +321,19 @@ it.each(['MBI2_BEAR','CTBA_12H_BEAR'])('%s registers raw/avg/avg2, an adaptive a
     expect(tooltip.values).toHaveLength(4);expect(result.at(-1)).toEqual(before);
     if(id==='CTBA_12H_BEAR')expect(tooltip.calcParamsText).toContain('EMA 8/24');
   }
+});
+
+it.each(['NET_PERCENTILE','NET_DRAWDOWN'])('%s 只展示已收盘值，缓存随收线时刻更新', id=>{
+  const item=RESEARCH_INDICATORS.find(i=>i.id===id)!;
+  const data:KLineData[]=klines(2400).map((bar,i)=>({...bar,open:100+i,high:102+i,low:99+i,close:101+i,volume:100+i}));
+  const end=data.at(-1)!.timestamp+300000;
+  const calc=()=>researchChartSeries(data,item,12,{averageHours:12,fetchReference:false}).core.at(-1);
+  const now=vi.spyOn(Date,'now').mockReturnValue(end-1);
+  try{
+    expect(calc()).toBeNull();
+    now.mockReturnValue(end);
+    expect(Number.isFinite(calc())).toBe(true);
+    data.at(-1)!.cba2Closed=false;
+    expect(calc()).toBeNull();
+  }finally{now.mockRestore()}
 });

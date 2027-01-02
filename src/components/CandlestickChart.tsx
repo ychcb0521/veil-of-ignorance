@@ -184,6 +184,7 @@ export interface IndicatorConfig {
   /** 【用户要求】副图均线 avg(·, N) 的时长 N（小时）：BSS、DSP 的 a 副图用；没写 = 24。 */
   avgHours?: number;
   cusumK?: number;
+  netReferencePct?: number;
   returnWeight?: number;
   volumeWeight?: number;
   ratioFloor?: number;

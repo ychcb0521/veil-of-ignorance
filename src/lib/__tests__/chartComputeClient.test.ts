@@ -89,7 +89,7 @@ it('seller retention workers receive no forming price or turnover and preserve c
 });
 it('background MBI and CTBA retain the same forming-bar masks as synchronous charts',async()=>{
  const c=await import('../chartComputeClient');
- for(const family of ['mbi','ctba']){
+ for(const family of ['mbi','ctba','net-drawdown-v1','net-percentile-v1']){
   const bars=data().map((b,i)=>({...b,cba2Closed:i===0}));
   const def={...request(bars,family).def,id:family,chartTemplate:family,formula:family==='mbi'?'X=mbiz(C,25)':'X=C'};
   c.requestChartComputation(family,{...request(bars,family),def});const job=fake.messages.at(-1),packet=new Float64Array(job.packet);

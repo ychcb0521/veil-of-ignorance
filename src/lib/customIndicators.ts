@@ -1,3 +1,4 @@
+import {isNetPane} from './rollingNet';
 import {cumulativeStrength,signedSums} from './fish/cumulativeStrength';
 import {marketLines,STRENGTH_CHART,strengthLines,strengthPlot} from './strengthChart';
 import {maturityPlot,type MaturityPoint} from './trendMaturity';
@@ -431,7 +432,7 @@ export function registerAccountFeatureIndicators(definitions: readonly DeepDigFe
           color: color((data.next?.indicatorData as { value?: number } | undefined)?.value ?? (data.current.indicatorData as { value?: number } | undefined)?.value), size: 1.5,
         }) }],
         calc: (data, indicator) => {
-          const values = researchChartSeries(data, item, indicator.calcParams[0],level>0&&supportsAverageWindow(item)?{averageHours:indicator.calcParams[1]??24}:{});
+          const values = researchChartSeries(data, item, indicator.calcParams[0],isNetPane(item.id)?{averageHours:indicator.calcParams[1]??12}:level>0&&supportsAverageWindow(item)?{averageHours:indicator.calcParams[1]??24}:{});
           const rows=indicatorRows(indicator, level === 0 ? values.core : level === 1 ? values.avg : values.avg2, 'value');
           const missing=!(level===0?values.core:level===1?values.avg:values.avg2).some(v=>v!=null&&Number.isFinite(v));
           return rows.map((row,i)=>({...row,__pending:values.pending?1:0,__missing:missing?1:0,...(values.components?Object.fromEntries(Object.entries(values.components).map(([name,series])=>[name,series[i]??undefined])):{})}));
@@ -494,7 +495,7 @@ const nativeSmoothing: Record<string, number[]> = {
   DMI:[6], TRIX:[9], EMV:[9], AO:[34], COPP_CUSTOM:[11,10],
 };
 
-export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; volumeWeight?: number; ratioFloor?:number; memoryBars?:number; cusumK?:number; smoothBars?:number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
+export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; volumeWeight?: number; ratioFloor?:number; memoryBars?:number; cusumK?:number; netReferencePct?:number; smoothBars?:number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
   if(kcName==='TREND_MATURITY')return [ind.cusumK??5];
   if(kcName==='TREND_CUSUM'||kcName==='TREND_CUSUM_DD')return [ind.cusumK??0];
   if (nativeSmoothing[kcName]) return [ind.period, ...nativeSmoothing[kcName]];
@@ -525,6 +526,8 @@ export function indicatorCalcParams(kcName: string, ind: { type?: string; period
   if (kcName === 'DSP_OVERLAY_AVG_CUSTOM') return [ind.period, validHours(ind.avgHours, AVG_DEFAULT_HOURS), z, btcReferenceVersion() + researchHistoryVersion(), researchDefinitionVersion(dsp)];
   if (kcName === 'DSP_V_AVG_CUSTOM') return [ind.period, validHours(ind.avgHours, AVG_DEFAULT_HOURS), z, btcReferenceVersion() + researchHistoryVersion(), researchDefinitionVersion(dsp)];
   if (kcName === 'DSP_V_AVG2_CUSTOM') return [ind.period, z, btcReferenceVersion() + researchHistoryVersion(), researchDefinitionVersion(dsp)];
+  if(research && isNetPane(research.id)) return [ind.period, validHours(ind.avgHours, chartFeatureDef(research.featureId)?.avgHours ?? 12),
+    ind.netReferencePct ?? research.neutral, btcReferenceVersion()+researchHistoryVersion(), researchDefinitionVersion(research)];
   if(research&&supportsAverageWindow(research)&&kcName!==researchKcName(research.id))return [ind.period,validHours(ind.avgHours,AVG_DEFAULT_HOURS),btcReferenceVersion()+researchHistoryVersion(),researchDefinitionVersion(research)];
   if (research) return [ind.period, btcReferenceVersion() + researchHistoryVersion(), researchDefinitionVersion(research),
     ...(ind.guardVersion&&supportsDbl5GuardVersion(research)?[dbl5ChartGuardParam(ind.guardVersion)]:[])];
@@ -1732,12 +1735,18 @@ export function registerCustomIndicators() {
       const line = level > 0 && 'avgNeutral' in item ? item.avgNeutral : item.neutral;
       registerIndicator({
         name: researchKcName(item.id, level), shortName: label,
-        calcParams: supportsAverageWindow(item)&&level>0?[item.period,AVG_DEFAULT_HOURS,0,0]:[item.period,0,0], precision: level === 0 ? (item.id === 'CDA' || item.id === CDA_HOURLY_CHART_ID ? 2 : 3) : 8,
+        calcParams: isNetPane(item.id)?[12,12,item.neutral,0,0]:supportsAverageWindow(item)&&level>0?[item.period,AVG_DEFAULT_HOURS,0,0]:[item.period,0,0], precision: level === 0 ? (item.id === 'CDA' || item.id === CDA_HOURLY_CHART_ID ? 2 : 3) : 8,
         draw: args => {
           if (item.seller) A_ZERO_LINE(args);
-          return zeroLine(ORANGE_DASH_LINE, line, 'neutralLabel' in item ? item.neutralLabel : undefined)(args);
+          return zeroLine(ORANGE_DASH_LINE, isNetPane(item.id)?args.indicator.calcParams[2]:line, 'neutralLabel' in item ? item.neutralLabel : undefined)(args);
         },
         createTooltipDataSource: ({ indicator, defaultStyles, crosshair }) => {
+          if(isNetPane(item.id)){
+            const [hours,window,ref]=indicator.calcParams;
+            const row=indicator.result[crosshair?.dataIndex??indicator.result.length-1] as {value?:number}|undefined;
+            return {name:label,calcParamsText:' · 5m 累积 '+hours+'h · 滚动 '+window+'h · 参考 '+ref+'%',icons:defaultStyles.tooltip.icons,
+              values:[{title:label+': ',value:row?.value==null?'—':Number(row.value.toPrecision(7))+'%'}]};
+          }
           if(level>0&&supportsAverageWindow(item)){const row=indicator.result[crosshair?.dataIndex??indicator.result.length-1] as Record<string,number>|undefined;return {name:label,calcParamsText:`(${indicator.calcParams[1]??24}h) · 展示均值`,icons:defaultStyles.tooltip.icons,values:[{title:label+': ',value:row?.value==null?'—':Number(row.value.toPrecision(7)).toString()}]};}
           if('marketEvidence' in item&&item.marketEvidence){
             return {name:label,calcParamsText:`(${indicator.calcParams[0]}h)`,icons:defaultStyles.tooltip.icons,values:undefined as never};
@@ -1771,7 +1780,7 @@ export function registerCustomIndicators() {
           return { color, size: 1.5 };
         } }],
         calc: (dataList, indicator) => {
-          const values = researchChartSeries(dataList, item, indicator.calcParams[0],level>0&&supportsAverageWindow(item)?{averageHours:indicator.calcParams[1]??24}:{});
+          const values = researchChartSeries(dataList, item, indicator.calcParams[0],isNetPane(item.id)?{averageHours:indicator.calcParams[1]??12}:level>0&&supportsAverageWindow(item)?{averageHours:indicator.calcParams[1]??24}:{});
           const rows = indicatorRows(indicator, level === 0 ? values.core : level === 1 ? values.avg : values.avg2, 'value');
           return values.components ? rows.map((row, i) => ({ ...row,
             ...Object.fromEntries(Object.entries(values.components).map(([name,series]) => [name, series[i] ?? undefined])),

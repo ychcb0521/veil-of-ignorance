@@ -1,3 +1,4 @@
+import {isNetFeature} from '@/lib/rollingNet';
 import {Impulse1115ClassificationSettings} from './Impulse1115ClassificationSettings';
 import {IMPULSE_1115_CLASSIFICATION_DESCRIPTION} from '@/lib/impulse1115ClassificationDisplay';
 import { CDA_HOURLY_TIME_SCALE, usesHourlyCda } from '@/lib/cdaPeriods';
@@ -558,13 +559,13 @@ export function KlineSettings({ value, onChange, uses, testId }: {
         <span className="text-[11px] text-muted-foreground">α = 1/{mbiNOf(value)} · 预热 {5 * mbiNOf(value)} 根 · κ = {(mbiNOf(value) / Math.sqrt(2 * mbiNOf(value) - 1)).toFixed(6)}</span>
       </div>}
       {value.id !== 'mbi' && !featureUsesMbi2(value) && <HoursPicker
-        label="半衰期" ariaLabel="半衰期" presets={scaleHours(HALF_LIFE_PRESETS)} value={value.halfLifeHours} testId={`${testId}-hl`}
+        label={isNetFeature(value.id)?"累积时长":"半衰期"} ariaLabel={isNetFeature(value.id)?"累积时长":"半衰期"} presets={scaleHours(HALF_LIFE_PRESETS)} value={value.halfLifeHours} testId={`${testId}-hl`}
         onChange={h => onChange({ ...value, halfLifeHours: h })}
         summary={<>hl = {fmtBars(barsPerHalfLife(value))} 根 {ivLabel} K 线</>}
         unused={uses && !uses.hl ? 'hl' : null}
       />}
       {!featureUsesMbi2(value)&&<HoursPicker
-        label={featureUsesMbi(value) ? '曲线范围' : '平均时长'} ariaLabel="平均时长" presets={scaleHours(AVG_HOURS_PRESETS)} value={value.avgHours} testId={`${testId}-avg`}
+        label={isNetFeature(value.id)?'滚动时长':featureUsesMbi(value) ? '曲线范围' : '平均时长'} ariaLabel={isNetFeature(value.id)?'滚动时长':'平均时长'} presets={scaleHours(AVG_HOURS_PRESETS)} value={value.avgHours} testId={`${testId}-avg`}
         onChange={h => onChange({ ...value, avgHours: h })}
         summary={featureUsesMbi(value) ? <>锚点前后各 {value.avgHours} 小时；均值窗口在公式中设置</> : <>avgh = {barsPerAvg(value)} 根</>}
         unused={value.id !== 'mbi' && uses && !uses.avgh ? 'avgh' : null}
