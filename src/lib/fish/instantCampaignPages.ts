@@ -17,16 +17,17 @@ type ArchiveRow = { key: string; value: unknown; operationAt: number | null };
 type ArchiveTime = 'value->sell->at' | 'value->campaign->openedAt';
 
 /** Stable account-scoped pagination, including records that share the same operation time. */
-export async function* instantCampaignPages(owner: string, start: string, end: string, time: ArchiveTime, signal?: AbortSignal) {
+export async function* instantCampaignPages(owner: string, start: string, end: string, time: ArchiveTime, signal?: AbortSignal, after?: number) {
+  let probe = after !== undefined;
   let cursor: ArchiveRow | undefined;
   for (;;) {
     signal?.throwIfAborted();
-    const limit = cursor ? CAMPAIGN_BATCH : RECENT_CAMPAIGNS;
+    const limit = probe ? 1 : cursor ? CAMPAIGN_BATCH : RECENT_CAMPAIGNS;
     let rows: ArchiveRow[] | undefined;
     let lastError: unknown;
     for (let attempt = 0; attempt < PAGE_MAX_ATTEMPTS; attempt++) {
       signal?.throwIfAborted();
-      const query = supabase.from('user_sim_state' as never).select('key,value,operationAt:' + time)
+      const query = supabase.from('user_sim_state' as never).select((probe ? 'key,operationAt:' : 'key,value,operationAt:') + time)
         .eq('user_id', owner).gte('key', start).lt('key', end)
         .order(time, {ascending: false, nullsFirst: false}).order('key').limit(limit)
         .setHeader(INSTANT_CAMPAIGN_HEADER, '1');
@@ -63,6 +64,12 @@ export async function* instantCampaignPages(owner: string, start: string, end: s
     if (!rows.length) return;
     const last = rows[rows.length - 1];
     if (!last.key || last.key === cursor?.key) throw Error('消化吸收战役分页游标无效');
+    if (probe) {
+      // Same ordering as the full page. Unknown times still require the original validation.
+      if (last.operationAt != null && last.operationAt <= after!) return;
+      probe = false;
+      continue;
+    }
     yield rows;
     if (rows.length < limit) return;
     cursor = last;

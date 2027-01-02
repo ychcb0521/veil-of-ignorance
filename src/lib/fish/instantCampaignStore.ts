@@ -338,9 +338,10 @@ export async function paperLossBlocked(owner:string, source:InstantPositionInput
     else if (loss(row.snapshot)) return true;
   }
   // The journal may still be restoring on a new device.
-  pages: for await (const page of instantCampaignPages(owner,KEY_START,KEY_END,'value->sell->at',signal)) {
+  const after = scan - hours*3600000;
+  pages: for await (const page of instantCampaignPages(owner,KEY_START,KEY_END,'value->sell->at',signal,after)) {
     for (const row of page) {
-      if (row.operationAt != null && row.operationAt <= scan - hours*3600000) break pages;
+      if (row.operationAt != null && row.operationAt <= after) break pages;
       const sale = decodeSnapshot(row);
       if (!sale) throw Error('平仓记录无法核验，跳过开仓');
       if (!matches(sale)) continue;

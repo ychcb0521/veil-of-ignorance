@@ -25,3 +25,20 @@ it('returns the newest ten before requesting older records, continuing through e
   expect(url(2).get('or')).toContain('key.gt."row49"');
   expect((await pages.next()).done).toBe(true);
 });
+
+it.each([99,100,101,null])('checks the newest sale before downloading cooldown evidence (%s)',async operationAt=>{
+  request.mockReset();
+  const row={key:'row1',operationAt};
+  request.mockResolvedValueOnce(Response.json([row]));
+  const details={...row,value:{sale:true}};
+  request.mockResolvedValueOnce(Response.json([details]));
+  const pages=instantCampaignPages('owner','row','rp','value->sell->at',undefined,100);
+  const first=await pages.next();
+  const url=new URL(String(request.mock.calls[0][0])).searchParams;
+  expect(url.get('select')).toBe('key,operationAt:value->sell->at');
+  expect(url.get('limit')).toBe('1');
+  expect(url.get('user_id')).toBe('eq.owner');
+  const expired=operationAt!==null && operationAt<=100;
+  expect(request).toHaveBeenCalledTimes(expired?1:2);
+  expect(first.value).toEqual(expired?undefined:[details]);
+});
