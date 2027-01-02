@@ -134,3 +134,16 @@ it('runs two independent evidence reads but leaves the third slot to live work',
   } finally {release();done();await pending}
   expect(order).toEqual([1,2,0,3]);
 });
+
+it.each([false,true])('gives the live book precedence over a paper exit (live=%s)',async live=>{
+  const scanner=new FishScanner(), signal=new AbortController().signal;
+  const pool=(scanner as unknown as {pool:FishRequestPool}).pool;
+  const priority:boolean[]=[];
+  vi.spyOn(scanner as any,'qualityMarket').mockImplementation(async (_,task:AbortSignal)=>{
+    priority.push(pool.isPrioritized(task));
+    throw Error('test market failure');
+  });
+  const sample={source:{symbol:'AAAUSDT'},paperRecovery:{version:'paper-recovery-v3'},...(live?{binanceEntry:{}}:{})};
+  await expect(scanner.trackInstantMonitor(sample as never,{} as never,60000,180000,signal)).rejects.toThrow('test market failure');
+  expect(priority).toEqual([live]);
+});

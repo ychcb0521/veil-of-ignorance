@@ -7,7 +7,7 @@ import { recentMissedEntries } from '@/lib/fish/usdtMissedEntries';
 import { deviceRole } from '@/lib/fish/deviceRoles';
 import { USDT_LINK_RECHECK } from '@/lib/fish/usdtIssueText';
 import { watchExecutorHeartbeat } from '@/lib/fish/usdtHeartbeat';
-import { watchMinuteBoundary } from '@/lib/fish/instantMinuteStream';
+import { exitReads, watchExitChecks } from '@/lib/fish/instantMinuteStream';
 import { MANAGED_CLOSE_GRACE } from '@/lib/fish/binanceManualMonitor';
 import { usdtMirrorRevision, type UsdtMirrorHistory, type UsdtMirrorPosition, type UsdtMirrorSnapshot } from '@/lib/fish/usdtPositionMirror';
 import type { UsdtCampaignBatch, UsdtLiveCampaign } from '@/lib/fish/usdtLiveCampaign';
@@ -569,32 +569,29 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
   useEffect(() => {
     if (!owner || !token || !data.connected || !data.handoff?.authorized || data.handoff.stage !== 'active') return;
     const abort = new AbortController();
-    let busy = false;
     const tick = async () => {
-      if (busy || abort.signal.aborted) return;
-      busy = true;
       try {
         const frozen = await readMirror<{epoch:number; campaigns:{campaign:UsdtFollowCampaign;revision:number}[]}>(
           {command:'handoff-monitor-state'},abort.signal,15_000);
         const market = await import('./useFish');
-        for (const saved of frozen.campaigns) {
-          if (abort.signal.aborted) return;
-          const next = await advanceFrozenUsdtFollow(saved.campaign,Date.now(), (state,end) => {
+        const reads=exitReads(frozen.campaigns,abort.signal,async saved=>
+          advanceFrozenUsdtFollow(saved.campaign,Date.now(), (state,end) => {
             const {record,round} = state.admission;
             const monitor = state.checkpoint?.instantMonitorSwitches?.at(-1)?.to ?? round.instantMonitor!;
             return market.readPageInstantMonitor({...record.sample,mirrorLiveAt:Date.now()},monitor,record.matchedAt!,end,abort.signal,state.checkpoint,undefined,round.instantPosition);
-          }, (from,to) => market.readPageInstantCampaignCandles(saved.campaign.frozenMonitor!.admission.record.sample.source,'1m',from,to,abort.signal));
+          }, (from,to) => market.readPageInstantCampaignCandles(saved.campaign.frozenMonitor!.admission.record.sample.source,'1m',from,to,abort.signal)));
+        for await (const {row:saved,result} of reads) {
+          if (abort.signal.aborted) return;
+          const next=result();
           if (next) await readMirror({command:'handoff-monitor-update',epoch:frozen.epoch,revision:saved.revision,campaign:next},
             abort.signal,15_000,true);
         }
       } catch (error) {
         if (!abort.signal.aborted) setIssue(error instanceof Error ? error.message : '交接持仓监测等待恢复');
-      } finally { busy = false; }
+      }
     };
-    const stopBoundary=watchMinuteBoundary(() => void tick(), MANAGED_CLOSE_GRACE);
-    const timer = setInterval(() => void tick(),6000);
-    void tick();
-    return () => { abort.abort(); clearInterval(timer); stopBoundary(); };
+    watchExitChecks(tick,MANAGED_CLOSE_GRACE,abort.signal);
+    return () => abort.abort();
   },[owner,token,data.connected,data.handoff?.authorized,data.handoff?.stage,readMirror]);
   const entryReports = useMemo(() => {
     const rows = data.statuses.filter(row => row.issue).map(row => ({ id: row.id, symbol: row.symbol, issue: row.issue!, orderId: row.orderId }));

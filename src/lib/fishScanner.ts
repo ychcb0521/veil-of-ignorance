@@ -408,6 +408,7 @@ export class FishScanner {
   async trackInstantMonitor(sample: QualitySample, monitor: InstantMonitorSettings, buyAt: number,
     target: number, signal: AbortSignal, previous?: QualityResult, exchangeAt?: number, position?: import('./fish/instantPositionSettings').InstantPositionSettings) {
     const admission = signal;
+    const paperExit = !!sample.paperRecovery && !sample.binanceEntry && !previous?.followBasis && !sample.exitAudit;
     const read = async (signal: AbortSignal) => {
       const { symbol } = sample.source;
       const historical = sample.paperAdmissionCheckAt != null;
@@ -415,7 +416,7 @@ export class FishScanner {
       const streamTime = clock && clock.symbol === symbol && clock.at === sample.paperAdmissionCheckAt && clock.now >= target
         ? clock.now : !historical && !sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance'
         ? instantStreamClock(symbol, target) : undefined;
-      const { now, load, marketEnd, marketStart } = await this.qualityMarket([symbol], signal, undefined, streamTime, historical);
+      const { now, load, marketEnd, marketStart } = await this.qualityMarket([symbol], signal, undefined, streamTime, historical || paperExit);
       if (historical && !marketEnd && now >= target)
         this.paperClocks.set(admission, {symbol, at:sample.paperAdmissionCheckAt!, now});
       const end = Math.min(target, await marketEnd?.(symbol) ?? now);
@@ -452,7 +453,7 @@ export class FishScanner {
       } : load;
       return evaluateInstantMonitor(instantMonitorSample(sample, buyAt), monitor, end, bounded, signal, previous, start,exchangeAt??Date.now(),position);
     };
-    return sample.paperAdmissionCheckAt!=null ? this.pool.paperEvidence(signal,read) : sample.exitAudit ? read(signal) : this.instant(signal, read, true);
+    return sample.paperAdmissionCheckAt!=null || paperExit ? this.pool.paperEvidence(signal,read) : sample.exitAudit ? read(signal) : this.instant(signal, read, true);
   }
 
   async openInstantPosition(input: InstantPositionInput, signal: AbortSignal) {
@@ -472,13 +473,14 @@ export class FishScanner {
   }
 
   async buildInstantCampaign(input: InstantCampaignInput, signal: AbortSignal) {
-    return this.instant(signal, async signal => {
+    const read = async (signal:AbortSignal) => {
       let market: ReturnType<FishScanner['qualityMarket']> | undefined;
       return freezeInstantCampaign(input, async (...args) => {
-        market ??= this.qualityMarket([input.source.symbol], signal);
+        market ??= this.qualityMarket([input.source.symbol], signal, undefined, undefined, !!input.paperAdmission);
         return (await market).load(...args);
       }, signal);
-    });
+    };
+    return input.paperAdmission ? this.pool.paperEvidence(signal,read) : this.instant(signal,read);
   }
 
   async readInstantImpulseWindows(source:InstantCampaignInput['source'],entry:number,end:number,signal:AbortSignal) {

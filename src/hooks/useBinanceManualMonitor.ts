@@ -1,6 +1,6 @@
 import { saveUsdtMonitorReceipt } from '@/lib/fish/usdtLiveCampaignStore';
 import { groupSymbolIssues } from '@/lib/fish/groupSymbolIssues';
-import { watchMinuteBoundary } from '@/lib/fish/instantMinuteStream';
+import { exitReads, watchExitChecks } from '@/lib/fish/instantMinuteStream';
 import { deviceRole } from '@/lib/fish/deviceRoles';
 import { findUsdtCampaignFollow } from '@/lib/fish/usdtLiveCampaign';
 import { usdtMirrorRevision, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
@@ -89,31 +89,32 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
     const lifetime = new AbortController();
     const { signal } = lifetime;
     const evaluated = new Map<string, {revision:number; end:number}>();
-    let busy = false;
     let hasManaged = false;
     const retryAt = new Map<string, number>();
     const sync = async () => {
-      if (busy || signal.aborted) return;
       if (!hasManaged && !input.current.live.snapshot?.positions.length) return;
-      busy = true;
       try {
         let state = await readManualMonitor(signal);
         if (signal.aborted) return;
         hasManaged = !!state.positions.length;
         const issues: { symbol: string; text: string }[] = [];
-        for (const { position, status } of state.positions) {
+        const observedAt=state.observedAt;
+        const end=Math.floor((observedAt-MANAGED_CLOSE_GRACE)/MANAGED_MINUTE)*MANAGED_MINUTE;
+        const due=state.positions.filter(({position,status})=>!position.pending && status.state==='tracking');
+        const reads=exitReads(due,signal,async({position,status})=>{
+          const id=position.followBasis ? status.id : binanceManualId(position.anchor);
+          const sample=binanceManualSample(position), base=binanceManualSeed(position,sample);
+          const evaluationKey=id+':'+(position.planEpoch ?? 0), cached=evaluated.get(evaluationKey);
+          if(end<=base.endTime! || cached?.revision===position.revision && cached.end>=end) return;
+          const result=await readPageInstantMonitor({...sample,mirrorLiveAt:observedAt},position.monitor,sample.enteredAt!,end,signal,base,observedAt);
+          return {id,evaluationKey,base,result};
+        });
+        for await (const {row:{position},result:read} of reads) {
           if (signal.aborted) return;
-          if (position.pending || status.state !== 'tracking') continue;
-          const id = position.followBasis ? status.id : binanceManualId(position.anchor);
-          const sample = binanceManualSample(position);
-          const base = binanceManualSeed(position, sample);
-          const end = Math.floor((state.observedAt - MANAGED_CLOSE_GRACE) / MANAGED_MINUTE) * MANAGED_MINUTE;
-          const evaluationKey = id + ':' + (position.planEpoch ?? 0);
-          const cached = evaluated.get(evaluationKey);
-          if (end <= base.endTime! || cached?.revision === position.revision && cached.end >= end) continue;
           try {
-            const result = await readPageInstantMonitor({...sample, mirrorLiveAt: state.observedAt}, position.monitor, sample.enteredAt!, end, signal, base, state.observedAt);
-            if (signal.aborted) return;
+            const ready=read();
+            if (!ready) continue;
+            const {id,evaluationKey,base,result}=ready;
             const next = binanceManualAdvance(position, base, result);
             if (next?.decision?.kind === 'add' && input.current.executionSafety !== USDT_EXECUTION_SAFETY) continue;
             // Retry from the original closed checkpoint while the first trade is unavailable.
@@ -153,21 +154,14 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
       } catch (error) {
         if (!signal.aborted) setView(previous => ({ owner, positions: previous?.owner === owner ? previous.positions : [], mappingOnly:previous?.owner === owner ? previous.mappingOnly : undefined,
           issue: error instanceof Error ? error.message : '手动仓位等待同步' }));
-      } finally {
-        busy = false;
       }
     };
-    const refresh = () => void sync();
+    const refresh = watchExitChecks(sync,MANAGED_CLOSE_GRACE,signal);
     wake.current = refresh;
-    const timer = window.setInterval(refresh, 6000);
-    const stopBoundary=watchMinuteBoundary(refresh, MANAGED_CLOSE_GRACE);
     document.addEventListener('visibilitychange', refresh);
-    refresh();
     return () => {
       lifetime.abort();
       wake.current = undefined;
-      window.clearInterval(timer);
-      stopBoundary();
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [owner, connected, manualMonitor, readManualMonitor, advanceManualMonitor, select]);

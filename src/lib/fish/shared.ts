@@ -168,7 +168,7 @@ export class FishRequestPool {
       throw signal.aborted ? signal.reason : error;
     } finally {
       parent.removeEventListener('abort', cancel);
-      if (paper) this.paper.delete(signal);
+      if (paper) { task.abort(); this.paper.delete(signal); }
       else this.idleRead = undefined;
     }
   }

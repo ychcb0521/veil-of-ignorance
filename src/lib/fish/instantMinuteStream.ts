@@ -18,10 +18,41 @@ export function instantMinuteOpening(symbol: string, at: number) {
 export function watchMinuteBoundary(wake: () => void, grace: number) {
   let timer: ReturnType<typeof setTimeout>;
   const schedule = () => {
-    timer = setTimeout(() => { wake(); schedule(); }, MINUTE - Date.now() % MINUTE + grace);
+    timer = setTimeout(() => { wake(); schedule(); }, MINUTE - ((Date.now() - grace) % MINUTE + MINUTE) % MINUTE);
   };
   schedule();
   return () => clearTimeout(timer);
+}
+
+// Coalesce minute boundaries while the execution service is busy. Ordinary
+// polls do not create an unbounded retry loop on a slow connection.
+export function watchExitChecks(check:()=>Promise<void>, grace:number, signal:AbortSignal) {
+  let busy=false, pending=false;
+  const refresh=async()=>{
+    if (busy || signal.aborted) return;
+    busy=true;
+    try {
+      do { pending=false; await check(); } while (pending && !signal.aborted);
+    } finally { busy=false; }
+  };
+  const stop=watchMinuteBoundary(()=>{pending=true; void refresh()},grace);
+  const timer=setInterval(refresh,6000);
+  signal.addEventListener('abort',()=>{stop();clearInterval(timer)}, {once:true});
+  void refresh();
+  return refresh;
+}
+
+// Start at most one additional independent read. Return its result in input
+// order so that acknowledgements and any trading decisions remain serial.
+export async function* exitReads<T,R>(rows:readonly T[], signal:AbortSignal, read:(row:T)=>Promise<R>) {
+  const start=(row:T)=>read(row).then(value=>()=>value, error=>()=>{throw error});
+  let next=rows.length && !signal.aborted ? start(rows[0]) : undefined;
+  for(let i=0;next && !signal.aborted;i++){
+    const current=next;
+    next=i+1<rows.length ? start(rows[i+1]) : undefined;
+    const result=await current;
+    if (!signal.aborted) yield {row:rows[i],result};
+  }
 }
 
 /** Wake on market messages, independently of browser timer alignment. */
