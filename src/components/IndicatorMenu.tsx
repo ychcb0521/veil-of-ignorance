@@ -229,6 +229,9 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
   ...[EFFICIENCY_DEF,ABUNDANCE_DEF,MEMORY_DEF,...MOMENTUM_ADX_DEFS].map(def=>({id:def.chartCore!, nameZh:def.short, nameEn:def.chartCore!, isOverlay:false,
     defaultPeriod:14, periodUnit:'根', color:'#0ECB81', category:'custom' as const, avgDefault:AVG_DEFAULT_HOURS,
     avgHint:'逐根计算后取均值或累积值（小时）',periodHint:'动能与量能共用周期 N（根）',description:def.definition})),
+  { id:'TREND_CUSUM',nameZh:'趋势累积 CUSUM',nameEn:'Directional ADX CUSUM',isOverlay:false,
+    defaultPeriod:14,color:'#0d9488',category:'custom',fixedPeriod:true,rawOnly:true,
+    description:'仅 5m 已收盘。两因素方向 ADX（14,3）每根扣 K 后按小时累加，下限 0。紫线为本轮峰值，橙线为回撤，25% 仅供参考。自加载历史起算，补载历史可改变初值，缺口后重算。'},
   { id:'DIRECTIONAL_TWO_ADX', nameZh:DIRECTIONAL_TWO_ADX_DEF.short, nameEn:'Directional ADX + VADX', isOverlay:false,
     defaultPeriod:14, periodUnit:'根', color:'#0ECB81', category:'custom', avgDefault:AVG_DEFAULT_HOURS,
     avgHint:'合成后普通均值和四段加权均值的总时长（小时）', periodHint:'ATR 方向分和 VADX 共用的周期 N（根）', description:DIRECTIONAL_TWO_ADX_DEF.definition },
@@ -502,7 +505,7 @@ export function IndicatorMenu({ open, onClose, indicators, onIndicatorsChange, m
       return next;
     }));
   };
-  const updateReturnWeight = (id: string, returnWeight: number, field:'returnWeight'|'volumeWeight'|'ratioFloor'|'memoryBars'='returnWeight') => {
+  const updateReturnWeight = (id: string, returnWeight: number, field:'returnWeight'|'volumeWeight'|'ratioFloor'|'memoryBars'|'cusumK'='returnWeight') => {
     onIndicatorsChange(indicators.map(i => i.type === id ? { ...i, [field]:returnWeight } : i));
   };
   const updateAvgHours = (id: string, avgHours: number) => {
@@ -674,7 +677,7 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
   onToggle: (item: IndicatorCatalogItem) => void;
   onUpdatePeriod: (id: string, period: number) => void;
   onUpdateSmoothBars: (id:string, smoothBars?:number) => void;
-  onUpdateReturnWeight: (id: string, weight: number, field?:'returnWeight'|'volumeWeight'|'ratioFloor'|'memoryBars') => void;
+  onUpdateReturnWeight: (id: string, weight: number, field?:'returnWeight'|'volumeWeight'|'ratioFloor'|'memoryBars'|'cusumK') => void;
   onUpdateAvgHours: (id: string, avgHours: number) => void;
   onToggleZ: (id: string) => void;
   onTogglePane: (id: string, visibility: CustomPaneVisibility) => void;
@@ -686,7 +689,7 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
   const custom = item.category === 'custom';
   const [descriptionOpen, setDescriptionOpen] = useState(false);
 
-  const plainFiveMinute = ['ADX_SIX', CLEAN_ACCELERATION_1116_ID, IMPULSE_5M_ID, IMPULSE_1115_CHART_ID, IMPULSE_1115_CLASSIFICATION_CHART_ID, GUARD_1115_CHART_ID, GUARD_PLUS_0_CHART_ID].includes(item.id);
+  const plainFiveMinute = ['TREND_CUSUM','ADX_SIX', CLEAN_ACCELERATION_1116_ID, IMPULSE_5M_ID, IMPULSE_1115_CHART_ID, IMPULSE_1115_CLASSIFICATION_CHART_ID, GUARD_1115_CHART_ID, GUARD_PLUS_0_CHART_ID].includes(item.id);
   return (
     <div
       ref={ref}
@@ -749,6 +752,11 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
               label={`${item.nameZh} 参数`}
             />}
             {!item.fixedPeriod&&item.periodUnit && <span className="-ml-1 text-[10px] text-muted-foreground">{item.periodUnit}</span>}
+            {item.id==='TREND_CUSUM' && <label className="inline-flex items-center gap-1 text-[10px]">偏移 K
+              <ParamInput value={active.cusumK??0} label="CUSUM 偏移 K" title="每根扣除的方向分，0 ≤ K < 100"
+                parse={raw=>raw.trim() && Number(raw)>=0 && Number(raw)<100 ? Number(raw) : null}
+                onCommit={k=>onUpdateReturnWeight(item.id,k,'cusumK')}/>
+            </label>}
             {hasVadxComponent(item.id) && <>
               <span className="text-[10px] text-muted-foreground">{item.id!=='PRICE_VADX'?'VADX 平滑 S':'平滑 S'}</span>
               <ParamInput value={active.smoothBars??3} label={item.nameZh+' 平滑根数'}

@@ -515,7 +515,7 @@ describe('自制区的十个特征值', () => {
     expect(within(group).getByText('5m · 定义参数')).toBeInTheDocument();expect(registered.has('SBS5M_CUSTOM')).toBe(true);
   });
   it('按 Deep dig 图示的顺序集中列出十项，均可添加；成交量分类不再混入这些特征值', () => {
-    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual(['fish-market-adx-v1','fish-relative-adx-v1','CUMULATIVE_STRENGTH',CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'ADX_SIGNED_RETURN_ATR', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','DIRECTIONAL_ADX_ATR_VD_A_SMOOTH','DIRECTIONAL_ADX_ATR_VD_SMOOTH','PRICE_VADX','VOLUME_EFFICIENCY','VOLUME_ABUNDANCE','VOLUME_MEMORY','MOMENTUM_ADX','MOMENTUM_BULL','MOMENTUM_BEAR','MOMENTUM_PN','MOMENTUM_NP','MOMENTUM_DIV','DIRECTIONAL_TWO_ADX','TWO_ADX_RETURN', ...ids]);
+    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual(['fish-market-adx-v1','fish-relative-adx-v1','CUMULATIVE_STRENGTH',CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'ADX_SIGNED_RETURN_ATR', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','DIRECTIONAL_ADX_ATR_VD_A_SMOOTH','DIRECTIONAL_ADX_ATR_VD_SMOOTH','PRICE_VADX','VOLUME_EFFICIENCY','VOLUME_ABUNDANCE','VOLUME_MEMORY','MOMENTUM_ADX','MOMENTUM_BULL','MOMENTUM_BEAR','MOMENTUM_PN','MOMENTUM_NP','MOMENTUM_DIV','TREND_CUSUM','DIRECTIONAL_TWO_ADX','TWO_ADX_RETURN', ...ids]);
     const changed = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={() => {}} onIndicatorsChange={changed} />);
     expect(screen.getByRole('button', { name: '自制区' })).toHaveAttribute('aria-pressed', 'true');
@@ -657,4 +657,23 @@ describe('自制区的十个特征值', () => {
     expect(indicatorCalcParams('DSP_V_CUSTOM', { period: 12 })).toEqual([12, 0, expect.any(Number), expect.any(Number)]);
     expect(indicatorCalcParams('DSP_Z_V_CUSTOM', { period: 6 })).toEqual([6, 1, expect.any(Number), expect.any(Number)]);
   });
+});
+it('CUSUM 两幅图共享 K，当前值和峰值独立于回撤百分比',()=>{
+  let saved:IndicatorConfig[]=[];
+  function Menu(){
+    const [items,set]=useState<IndicatorConfig[]>([]);
+    return <IndicatorMenu open indicators={items} onClose={()=>{}} onIndicatorsChange={next=>{saved=next;set(next);}}/>;
+  }
+  render(<Menu/>);
+  fireEvent.click(screen.getByText('趋势累积 CUSUM'));
+  const input=screen.getByLabelText('CUSUM 偏移 K');
+  fireEvent.change(input,{target:{value:'5'}});
+  fireEvent.blur(input);
+  expect(saved[0].cusumK).toBe(5);
+  const names=[CUSTOM_INDICATOR_MAP[saved[0].type],...visibleIndicatorCompanions(saved[0]).map(c=>c.kcName)];
+  expect(names).toEqual(['TREND_CUSUM','TREND_CUSUM_DD']);
+  for(const n of names){
+    expect(indicatorCalcParams(n,saved[0])).toEqual([5]);
+    expect(registered.get(n).figures.map((f:any)=>f.key)).toEqual(n.endsWith('DD')?['dd','level']:['peak','value']);
+  }
 });

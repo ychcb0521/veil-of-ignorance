@@ -131,7 +131,7 @@ const OVERLAY_INDICATOR_IDS = new Set([
 ]);
 
 /** 右上角小标签上的名字（默认用指标 id）。 */
-const INDICATOR_CHIP_LABEL: Record<string, string> = { DSP_VA: "DSP·a", DSP_Z: "DSP·az", STATE: "状态 S", STATE2: "状态 S2", SELLER_CONTROL: "DSP·bc", [IMPULSE_5M_ID]: IMPULSE_5M_DISPLAY_NAME, [CLEAN_ACCELERATION_1116_ID]: CLEAN_ACCELERATION_1116_NAME };
+const INDICATOR_CHIP_LABEL: Record<string, string> = { TREND_CUSUM:"CUSUM", DSP_VA: "DSP·a", DSP_Z: "DSP·az", STATE: "状态 S", STATE2: "状态 S2", SELLER_CONTROL: "DSP·bc", [IMPULSE_5M_ID]: IMPULSE_5M_DISPLAY_NAME, [CLEAN_ACCELERATION_1116_ID]: CLEAN_ACCELERATION_1116_NAME };
 /** 只有附属副图、没有主指标的菜单项。 */
 const COMPANION_ONLY = new Set(["DSP_VA", "DSP_Z"]);
 const COMPANION_KC_NAME: Record<string, string> = Object.fromEntries(
@@ -183,6 +183,7 @@ export interface IndicatorConfig {
   guardVersion?: Dbl5GuardVersion;
   /** 【用户要求】副图均线 avg(·, N) 的时长 N（小时）：BSS、DSP 的 a 副图用；没写 = 24。 */
   avgHours?: number;
+  cusumK?: number;
   returnWeight?: number;
   volumeWeight?: number;
   ratioFloor?: number;

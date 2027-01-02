@@ -1,5 +1,6 @@
 import {cumulativeStrength,signedSums} from './fish/cumulativeStrength';
 import {marketLines,STRENGTH_CHART,strengthLines,strengthPlot} from './strengthChart';
+import {trendCusumChart} from './trendCusum';
 import { chartMomentum,momentumSeries,momentumSpec,TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx, hasVadxComponent } from './directionalTwoAdx';
 import { PRICE_VADX, priceVadx } from './priceVadx';
 import { VOLUME_ADX, volumeAdxValues, isSmoothAdx } from './volumeAdx';
@@ -353,6 +354,7 @@ const DSP_COMPANIONS = [
   { key: 'DSP#A', kcName: 'DSP_A_CUSTOM' },
 ];
 export const INDICATOR_COMPANIONS: Record<string, { key: string; kcName: string }[]> = {
+  TREND_CUSUM:[{key:'TREND_CUSUM#DD',kcName:'TREND_CUSUM_DD'}],
   DSP: DSP_COMPANIONS,
   // 普通版与 Z 版各有三条序列；保留旧原值 / avg 的 pane key。
   DSP_VA: [
@@ -491,7 +493,8 @@ const nativeSmoothing: Record<string, number[]> = {
   DMI:[6], TRIX:[9], EMV:[9], AO:[34], COPP_CUSTOM:[11,10],
 };
 
-export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; volumeWeight?: number; ratioFloor?:number; memoryBars?:number; smoothBars?:number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
+export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; volumeWeight?: number; ratioFloor?:number; memoryBars?:number; cusumK?:number; smoothBars?:number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
+  if(kcName==='TREND_CUSUM'||kcName==='TREND_CUSUM_DD')return [ind.cusumK??0];
   if (nativeSmoothing[kcName]) return [ind.period, ...nativeSmoothing[kcName]];
   const adxType = adxPanes[kcName]?.type;
   if(adxType==='BSS')return [ind.period,validHours(ind.avgHours,AVG_DEFAULT_HOURS),researchHistoryVersion(),
@@ -1679,6 +1682,21 @@ export function registerCustomIndicators() {
 
   // One source of truth: the account's Deep dig formula, including both named averages.
   registerCleanAcceleration1116Chart();
+  for(const drawdown of [false,true]){
+    registerKcIndicator({
+      name:drawdown?'TREND_CUSUM_DD':'TREND_CUSUM',
+      shortName:drawdown?'CUSUM 回撤 %':'CUSUM 累积与峰值',
+      precision:2,calcParams:[0],
+      figures:drawdown?[
+        {key:'dd',title:'回撤 %: ',type:'line',styles:()=>({color:'#f97316',size:2})},
+        {key:'level',title:'参考 %: ',type:'line',styles:()=>({color:'#94a3b8',size:1})},
+      ]:[
+        {key:'peak',title:'峰值: ',type:'line',styles:()=>({color:'#a78bfa',size:1})},
+        {key:'value',title:'累积: ',type:'line',styles:()=>({color:'#0d9488',size:2})},
+      ],
+      calc:(bars,indicator)=>trendCusumChart(bars,indicator.calcParams[0]??0),
+    });
+  }
   registerImpulse5mChart();
   registerImpulse1115Chart(IMPULSE_1115_CHART);
   registerImpulse1115ClassificationChart(IMPULSE_1115_CLASSIFICATION_CHART);
@@ -1754,6 +1772,7 @@ export function registerCustomIndicators() {
  */
 export const CUSTOM_INDICATOR_MAP: Record<string, string> = {
   ...Object.fromEntries(marketLines.map(l=>[l.id,l.name])),
+  TREND_CUSUM:'TREND_CUSUM',
   [STRENGTH_CHART]:strengthLines[0].name,
   [CLEAN_ACCELERATION_1116_ID]: CLEAN_ACCELERATION_1116_INDICATOR,
   [IMPULSE_5M_ID]: IMPULSE_5M_INDICATOR,
