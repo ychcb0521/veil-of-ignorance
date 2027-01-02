@@ -4,13 +4,21 @@ import {createContext,type ReactNode} from 'react';
 import {MEMORY5} from '@/lib/fish/razorLimits';
 import {a5Gap,type PaperGap} from '@/lib/fish/paperGap';
 
-export const GapRules=createContext<{loss?:ReactNode;profit?:ReactNode;balance?:ReactNode;trigger?:ReactNode;inspection?:ReactNode}>({});
+export const GapRules=createContext<{fullExit?:ReactNode;loss?:ReactNode;profit?:ReactNode;balance?:ReactNode;trigger?:ReactNode;inspection?:ReactNode}>({});
 export function PaperGapEditor({value,set,basic,position,children,memory,live=false}:{live?:boolean;basic?:ReactNode;memory?:boolean;value?:PaperGap;set:(v?:PaperGap)=>void;position?:ReactNode;children?:ReactNode}){
  const visible=value?.windows.map((w,i)=>({...w,i})).filter(w=>!(w.from===240 && w.until==null && w.reset));
  const intervals=visible?.filter(w=>w.enabled).map(w=>w.until==null?`≥ ${w.from} h`:`${w.from}–${w.until} h`);
  const mode=live?'实盘':'模拟';
  const rolling=value?.minuteExitPct===15 && value.doubleVeto?.addition?.maxRounds===4;
  const profit=memory&&<p className="text-xs">{mode} · 净盈 · 5m 量能记忆 ＜ −10</p>;
+ const fullExit=value&&
+    <label className="flex items-start gap-2">
+      <input className="mt-0.5" type="checkbox" checked={!!value.holdingNetExit}
+        onChange={e=>set({...value,holdingNetExit:e.target.checked?'holding-net-dd90-v1':undefined})}/>
+      <span>仅模拟 · 持仓净累积回撤 ≥ 90% 无条件全平
+        <span className="block text-muted-foreground">5 分钟收线 · 两因素 ADX 14/3 普通 12 小时净累积。从首笔成交跟踪最高正值，加减仓不重置。无论盈亏，次分钟开盘全平，原退出优先。</span>
+      </span>
+    </label>;
  const loss=value&&<div className="space-y-2 py-1 text-xs">
     <div className="flex flex-wrap items-center gap-2">
       <span className="font-medium text-muted-foreground">{mode}全平</span>
@@ -94,7 +102,7 @@ export function PaperGapEditor({value,set,basic,position,children,memory,live=fa
  </>}
  </CookingSection>
  {children&&<CookingSection kind="fire">
-   <GapRules.Provider value={{loss,profit,balance,trigger,inspection}}>{children}</GapRules.Provider>
+   <GapRules.Provider value={{fullExit,loss,profit,balance,trigger,inspection}}>{children}</GapRules.Provider>
  </CookingSection>}
  </>
 }

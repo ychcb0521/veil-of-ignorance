@@ -55,6 +55,16 @@ export async function bestMonitor(row:InstantMonitorPlanChoice){
   return {id:copy.id,name:BEST_NAME,plan:copy.plan};
 }
 
+// Derive only from the verified holding snapshot. The separate capture choice
+// remains untouched, as do the account's independent size and cooldown settings.
+export function withNet90(verified:Awaited<ReturnType<typeof bestMonitor>>){
+  const {frozenVersions,paperGap,...base}=structuredClone(verified.plan);
+  if(!paperGap)throw Error('缺少持仓基准');
+  return {...verified,name:'2026最优＋90%全平',plan:freezeQualityPlan({
+    ...base,paperGap:{...paperGap,holdingNetExit:'holding-net-dd90-v1'},
+  })};
+}
+
 // The catalog may retain unrelated plans. Verify the role actually bound to each compiled card.
 export function checkBestCapture(actual:FishAccountSettings|null,ref:FishCaptureTemplateSettings){
   const fail=()=>{throw Error('2026最优捕捞配置核验未通过，请重新载入');};

@@ -1,5 +1,5 @@
 import {a5Gap} from '@/lib/fish/paperGap';
-import {FISH_INSTANT_MONITOR_V6_KEY} from '@/lib/fish/instantMonitorSettings';
+import {FISH_INSTANT_MONITOR_V6_KEY,FISH_INSTANT_MONITOR_V7_KEY} from '@/lib/fish/instantMonitorSettings';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { freezeQualityPlan } from '@/lib/fish/qualityPlanVersions';
@@ -117,4 +117,25 @@ it('isolates the paper balance cap from older pages, including after clearing',a
  expect(readInstantMonitorSettings(owner)?.plan.paperGap?.additionBudget).toBe('paper-add-shared-v2');
  await act(async()=>result.current.save());
  expect(push.mock.calls.map(c=>c[1])).toEqual([FISH_INSTANT_MONITOR_V6_KEY,FISH_INSTANT_MONITOR_V6_KEY]);
+});
+
+it('持仓90%使用独立版本键，重开可读、清空不覆盖旧方案',async()=>{
+ const push=vi.mocked(pushSimStateImmediately).mockClear().mockResolvedValue(true);
+ const legacy=getUserPrefix(owner)+FISH_INSTANT_MONITOR_V6_KEY;
+ const current=getUserPrefix(owner)+FISH_INSTANT_MONITOR_V7_KEY;
+ localStorage.setItem(legacy,'null');
+ try{
+  const {result,unmount}=renderHook(()=>useInstantMonitorSettings(owner));
+  await waitFor(()=>expect(result.current.restoreStatus).toBe('ready'));
+  const plan=freezeQualityPlan({...makeQualitySellPlan(STATIC_DRAWDOWN_SELL_CHOICE,'>=',3,[],undefined,'net'),
+    paperGap:{...a5Gap(),holdingNetExit:'holding-net-dd90-v1'}});
+  await act(async()=>result.current.save({id:'net',name:'持仓90%',plan},'paper-recovery-v3',true));
+  unmount();
+  const reopened=renderHook(()=>useInstantMonitorSettings(owner));
+  await waitFor(()=>expect(reopened.result.current.restoreStatus).toBe('ready'));
+  expect(reopened.result.current.settings?.plan.paperGap?.holdingNetExit).toBe('holding-net-dd90-v1');
+  await act(async()=>reopened.result.current.save());
+  expect(push.mock.calls.map(c=>c[1])).toEqual([FISH_INSTANT_MONITOR_V7_KEY,FISH_INSTANT_MONITOR_V7_KEY]);
+  expect(localStorage.getItem(legacy)).toBe('null');
+ }finally{localStorage.removeItem(legacy);localStorage.removeItem(current);}
 });

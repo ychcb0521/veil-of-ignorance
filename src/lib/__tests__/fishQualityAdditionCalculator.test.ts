@@ -585,3 +585,41 @@ it('paper cap debits fees and uses actual fills across resume, without changing 
  expect((await simulate(plan,{...budget,minQty:1})).additionFill).toBeUndefined();
  expect(planVersionChanges({...plan,paperGap:a5Gap()}).length).toBeGreaterThan(0);
 });
+
+it.each([90,100,108])('持仓净累积回撤达到90%%，成交价%s，原方案不受影响且可从待成交状态恢复',async price=>{
+ const g=group();g.addition=undefined;g.mirrorTakeProfit=undefined;
+ const old=freezeQualityPlan({...g,paperGap:a5Gap()});
+ const plan=freezeQualityPlan({...g,paperGap:{...a5Gap(),holdingNetExit:'holding-net-dd90-v1'}});
+ const load=loader(i=>bar(T+i*M,i===10?price:100));
+ const spy=vi.spyOn(momentum,'directionalTwoAdx').mockImplementation((h,_l,_c,_v,_n,_s,times)=>{
+   const raw=new Float64Array(h.length).fill(1);
+   for(let i=0;i<raw.length;i++)if(times![i]===T+5*M)raw[i]=-140;
+   return raw;
+ });
+ try{
+   expect((await run(old,load,11)).status).toBe('open');
+   const saved=await run(plan,load,5);
+   expect(saved.holdingNetPeak?.peak).toBeCloseTo(12);
+   const pending=await run(plan,load,10,saved);
+   expect(pending.pendingExit?.at).toBe(T+10*M);
+   for(const result of [await run(plan,load,11,pending),await run(plan,load,11)])
+     expect(result).toMatchObject({status:'closed',endTime:T+10*M,endPrice:price,reason:expect.stringContaining('回撤 ≥ 90%')});
+ }finally{spy.mockRestore();}
+});
+
+it('持仓正峰与原量能记忆同刻触发，保留原退出',async()=>{
+ const g=group();g.addition=undefined;g.mirrorTakeProfit=undefined;
+ g.paperGap={...a5Gap(),holdingNetExit:'holding-net-dd90-v1'};
+ const s:QualitySample={...sample,source:{...sample.source,seatBooks:['paper']},paperRecovery:{version:'paper-recovery-v3',
+   memoryExit:{version:'paper-memory-dual-v1',costs:instantCostModel()}}};
+ const load=loader(i=>bar(T+i*M,100));
+ const adx=vi.spyOn(momentum,'directionalTwoAdx').mockImplementation(h=>{
+  const raw=new Float64Array(h.length).fill(1);raw[raw.length-1]=-150;return raw;
+ });
+ const mem=vi.spyOn(momentum,'momentumSeries').mockImplementation((_mode,h)=>new Float64Array(h.length).fill(-2));
+ try{
+  const result=await evaluateQualitySample(s,g,0,T+6*M,load,new AbortController().signal);
+  expect(result).toMatchObject({status:'closed',endTime:T+5*M,reason:expect.stringContaining('量能充沛度')});
+  expect(adx).not.toHaveBeenCalled();
+ }finally{adx.mockRestore();mem.mockRestore();}
+});

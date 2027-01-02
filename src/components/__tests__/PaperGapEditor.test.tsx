@@ -104,3 +104,18 @@ it.each([true,false])('滚动急跌只显示实际全平条件，开关保留冻
  expect(screen.getByText(/等于 14% 不触发/)).toBeVisible();
  unmount();
 });
+
+it('独立启停净累积90%全平，不改急跌保护',()=>{
+ function Form(){
+  const [v,set]=useState<PaperGap|undefined>({...a5Gap(),minuteExitPct:12});
+  return <PaperGapEditor value={v} set={set} memory>
+   <GapRules.Consumer>{rules=><>{rules.fullExit}{rules.loss}</>}</GapRules.Consumer>
+  </PaperGapEditor>;
+ }
+ render(<Form/>);
+ const input=screen.getByLabelText(/持仓净累积回撤/);
+ expect(input).not.toBeChecked();
+ fireEvent.click(input);expect(input).toBeChecked();
+ fireEvent.click(input);expect(input).not.toBeChecked();
+ expect(screen.getByLabelText('1分钟急跌保护阈值')).toHaveValue(12);
+});

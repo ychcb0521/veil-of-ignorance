@@ -3,13 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getUnpersistedStateMetadata, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import {hasMemory5} from '@/lib/fish/razorLimits';
-import { FISH_INSTANT_MONITOR_V6_KEY, FISH_INSTANT_MONITOR_V5_KEY, FISH_INSTANT_MONITOR_V4_KEY, FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY, monitorPreferenceKey, monitorPreferenceKeys, type MonitorPreferenceKey, INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue, readInstantMonitorSettings, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
+import { FISH_INSTANT_MONITOR_V7_KEY, FISH_INSTANT_MONITOR_V6_KEY, FISH_INSTANT_MONITOR_V5_KEY, FISH_INSTANT_MONITOR_V4_KEY, FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY, monitorPreferenceKey, monitorPreferenceKeys, type MonitorPreferenceKey, INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue, readInstantMonitorSettings, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
 import { readFishPreferences, updateFishPreference } from '@/lib/fish/fishPreferencesDb';
 import { pushSimStateImmediately, sameJsonContent } from '@/lib/simStateSync';
 
 type Backup = { raw: string; savedAt: number; synced?: true };
 const backupKey = (owner: string, key: MonitorPreferenceKey) =>
-  (key === FISH_INSTANT_MONITOR_V6_KEY ? 'instant-monitor-settings.v6/' : key === FISH_INSTANT_MONITOR_V5_KEY ? 'instant-monitor-settings.v5/' : key === FISH_INSTANT_MONITOR_V4_KEY ? 'instant-monitor-settings.v4/' : key === FISH_INSTANT_MONITOR_V3_KEY ? 'instant-monitor-settings.v3/' : key === FISH_INSTANT_MONITOR_V2_KEY ? 'instant-monitor-settings.v2/' : 'instant-monitor-settings.v1/') + encodeURIComponent(owner);
+  (key === FISH_INSTANT_MONITOR_V7_KEY ? 'instant-monitor-settings.v7/' : key === FISH_INSTANT_MONITOR_V6_KEY ? 'instant-monitor-settings.v6/' : key === FISH_INSTANT_MONITOR_V5_KEY ? 'instant-monitor-settings.v5/' : key === FISH_INSTANT_MONITOR_V4_KEY ? 'instant-monitor-settings.v4/' : key === FISH_INSTANT_MONITOR_V3_KEY ? 'instant-monitor-settings.v3/' : key === FISH_INSTANT_MONITOR_V2_KEY ? 'instant-monitor-settings.v2/' : 'instant-monitor-settings.v1/') + encodeURIComponent(owner);
 const syncOptions = { preference: true, waitForRetry: true };
 type Pending = { owner: string; preference: MonitorPreferenceKey; backup: Backup; localBackup?: Promise<boolean> };
 
@@ -124,7 +124,8 @@ export function useInstantMonitorSettings(owner: string | undefined) {
       ...(paperExecution && (cooldown ?? !!previousCooldown) ? {paperLossCooldown:previousCooldown??PAPER_LOSS_COOLDOWN} : {}),
       version: INSTANT_TEMPLATE_MONITOR, ...(paperExecution?{paperExecution}:{}), templateId: template.id, name: template.name, plan: structuredClone(template.plan),
     } : null;
-    const preference = template?.plan.paperGap?.additionBudget || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V6_KEY ? FISH_INSTANT_MONITOR_V6_KEY : hasMemory5(template?.plan.paperGap?.doubleVeto?.capture.razors) || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V5_KEY ? FISH_INSTANT_MONITOR_V5_KEY : template?.plan.paperGap?.minuteExitPct!==undefined || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V4_KEY ? FISH_INSTANT_MONITOR_V4_KEY : template?.plan.paperGap || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V3_KEY ? FISH_INSTANT_MONITOR_V3_KEY : template?.plan.addition?.continuation || template?.plan.router?.structure.addition?.continuation ||
+    const preference = template?.plan.paperGap?.holdingNetExit || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V7_KEY
+      ? FISH_INSTANT_MONITOR_V7_KEY : template?.plan.paperGap?.additionBudget || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V6_KEY ? FISH_INSTANT_MONITOR_V6_KEY : hasMemory5(template?.plan.paperGap?.doubleVeto?.capture.razors) || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V5_KEY ? FISH_INSTANT_MONITOR_V5_KEY : template?.plan.paperGap?.minuteExitPct!==undefined || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V4_KEY ? FISH_INSTANT_MONITOR_V4_KEY : template?.plan.paperGap || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V3_KEY ? FISH_INSTANT_MONITOR_V3_KEY : template?.plan.addition?.continuation || template?.plan.router?.structure.addition?.continuation ||
       template?.plan.router?.attack.addition?.continuation ? FISH_INSTANT_MONITOR_V2_KEY : monitorPreferenceKey(owner);
     const key = getUserPrefix(owner) + preference;
     const backup = { raw: JSON.stringify(settings), savedAt: Date.now() };

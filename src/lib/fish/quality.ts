@@ -218,6 +218,7 @@ export interface QualityResult {
   activeVetoStage?:QualityVetoStageActivation;vetoStageSwitches?:QualityVetoStageActivation[];vetoPath?:import('./qualityVeto').QualityHoldingPath;
   activeSellStage?:QualitySellStageActivation; sellStageSwitches?:QualitySellStageActivation[];
   exitReading?: number;
+  holdingNetPeak?: import('./holdingNetExit').NetPeak;
   pendingExit?: QualityTrigger;
   exitSnapshot?: { downCross?:CrossEvidence; flowExit?:QualityTrigger['flowExit']; barOpenTime: number; observedAt: number; previous?: { at: number; reading: number }; cause?: QualityExitCause; atOpen?:boolean; stage?: 'before' | 'after'; advantage?:QualityAdvantageState };
 }
@@ -542,6 +543,7 @@ export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: numbe
   entryVersion: HoldingEntryVersion = HOLDING_DIRECT_ENTRY_V2) => {
   const identity: unknown[] = [s.signalId ?? s.id, qualityMonitorEntryAt(s, timeBasis), g.id, g.rule ?? null, hours, g.snapshot.definitionKey, g.snapshot.statistic, g.snapshot.interval, g.snapshot.scale, g.snapshot.H];
   if(g.live373)identity.push(stableEntryJson(g.live373));
+  if(!s.binanceEntry&&g.paperGap?.holdingNetExit)identity.push(g.paperGap.holdingNetExit);
   if(!s.binanceEntry&&g.paperGap?.minuteExitPct!==undefined)identity.push(['paper-minute-exit-v1',g.paperGap.minuteExitPct]);
   if(!s.binanceEntry&&g.paperGap?.return373B)identity.push(g.paperGap.return373B);
   if(!s.binanceEntry&&g.paperGap?.additionBudget)identity.push(g.paperGap.additionBudget);
@@ -1299,6 +1301,8 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     // A late fill can round the first checkpoint up to a 5m close.
     const filledAt=live373?sample.source.timeMs:sample.paperRecovery?.trade?.at??entry;
     const afterMemory=since===Math.ceil(filledAt/QUALITY_MINUTE)*QUALITY_MINUTE ? filledAt : since;
+    let holdingNetPeak=prior?.holdingNetPeak;
+    let nextOpenExit: {signal:QualityTrigger; close:number}|undefined;
     const memoryEnd=Math.min(finalTime,(trigger?.at??Infinity)-1);
     if(memory?.version==='paper-memory-dual-v1' && !prior?.instantMonitorSwitches?.length &&
        (live373 || !sample.binanceEntry && sample.source.seatBooks?.length===1 && sample.source.seatBooks[0]==='paper' && !prior?.followBasis) &&
@@ -1318,23 +1322,44 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
           additions:additionFills,reductions:additionReductions,mirror:mirrorFill,funding},at,price));
       if(hit){
         const {at,value,side,net}=hit;
-        trigger={at,reading:value,atOpen:true,barOpenTime:at-STEP,paperMemory:{side,net}};
-        exitBar=prices.find(b=>b.openTime===at);
-        if(!exitBar && at===end && !sample.exitAudit){
-          const open=await load.currentMinuteOpen?.(at);
-          if(open && open>0 && Number.isFinite(open))exitBar={openTime:at,open,high:open,low:open,close:open,volume:0,takerBuyVolume:null};
-        }
-        closed=!!exitBar;finalTime=at;finalPrice=exitBar?.open??hit.close;
-        stopFill=undefined;sellStageBoundary=false;
-        additionFills=additionFills.filter(f=>f.at<at);additionFill=additionFills[0];
-        additionReductions=additionReductions?.filter(f=>f.at<at);
-        if(mirrorFill && mirrorFill.at>=at)mirrorFill=undefined;
-        atrRejected=atrRejected?.filter(f=>f.at<at);
-        additionVetoes=additionVetoes?.filter(v=>v.at<at);
-        additionSkips=additionSkips?.filter(v=>v.at<at);
-        if(additionGuardPlus && additionGuardPlus.at>=at)additionGuardPlus=undefined;
-        openingAdditionPreview=undefined;
+        nextOpenExit={signal:{at,reading:value,atOpen:true,barOpenTime:at-STEP,paperMemory:{side,net}},close:hit.close};
       }
+    }
+    // Existing exits (including the memory rule) win ties. Reconstruct from
+    // the actual first fill when a checkpoint has no saved peak.
+    if(group.paperGap?.holdingNetExit==='holding-net-dd90-v1' && !sample.binanceEntry && !live373 && !prior?.followBasis){
+      const {STEP,scanNetPeak,holdingNetRows}=await import('./holdingNetExit');
+      const cut=Math.floor(Math.min(memoryEnd,(nextOpenExit?.signal.at??Infinity)-1)/STEP)*STEP;
+      if(cut>afterMemory){
+        const saved=holdingNetPeak?.entry===filledAt && holdingNetPeak.through<=afterMemory ? holdingNetPeak : undefined;
+        const start=Math.floor((saved?.through??filledAt)/STEP)*STEP;
+        const bars=await load(row,start-1000*STEP,cut,pricePlan('5m'),signal);
+        const {state,hit}=scanNetPeak(holdingNetRows(bars,cut),filledAt,afterMemory,cut,saved);
+        holdingNetPeak=state;
+        if(hit){
+          const {at,value,peak,close}=hit;
+          nextOpenExit={signal:{at,reading:value,atOpen:true,barOpenTime:at-STEP,holdingNetExit:{peak,value}},close};
+        }
+      }
+    }
+    if(nextOpenExit){
+      trigger=nextOpenExit.signal;
+      const at=trigger.at;
+      exitBar=prices.find(b=>b.openTime===at);
+      if(!exitBar && at===end && !sample.exitAudit){
+        const open=await load.currentMinuteOpen?.(at);
+        if(open && open>0 && Number.isFinite(open))exitBar={openTime:at,open,high:open,low:open,close:open,volume:0,takerBuyVolume:null};
+      }
+      closed=!!exitBar;finalTime=at;finalPrice=exitBar?.open??nextOpenExit.close;
+      stopFill=undefined;sellStageBoundary=false;
+      additionFills=additionFills.filter(f=>f.at<at);additionFill=additionFills[0];
+      additionReductions=additionReductions?.filter(f=>f.at<at);
+      if(mirrorFill && mirrorFill.at>=at)mirrorFill=undefined;
+      atrRejected=atrRejected?.filter(f=>f.at<at);
+      additionVetoes=additionVetoes?.filter(v=>v.at<at);
+      additionSkips=additionSkips?.filter(v=>v.at<at);
+      if(additionGuardPlus && additionGuardPlus.at>=at)additionGuardPlus=undefined;
+      openingAdditionPreview=undefined;
     }
     if(boxStopStateAt)boxStopStates=boxStopStateAt(finalTime);
     let openingImpulseDecision:QualityResult['openingImpulseDecision'];
@@ -1409,9 +1434,10 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       drawdownPct: Math.max(prior?.drawdownPct ?? 0, exitDrawdown, vetoDynamic, computeHoldingDynamicMaxDrawdownPct({ ...args, klines: drawdownBars, startMs: prior ? since - QUALITY_MINUTE : since }) ?? 0), uncapturedPct: peakPct - returnPct,
       heldHours: (finalTime - entry) / 3_600_000, complete: !sellStageBoundary&&(closed || end >= limit && !trigger),
       exitReading: closed ? trigger!.reading : undefined,
+      ...(holdingNetPeak?{holdingNetPeak}:{}),
       pendingExit: !closed ? trigger : undefined,
       exitSnapshot: trigger?.barOpenTime != null ? {...(trigger.downCross?{downCross:trigger.downCross}:{}),...(trigger.flowExit?{flowExit:trigger.flowExit}:{}),barOpenTime:trigger.barOpenTime,observedAt:trigger.at,previous:trigger.previous,cause:trigger.cause,atOpen:trigger.atOpen,...(trigger.stage ? { stage: trigger.stage } : {}),...(trigger.advantage?{advantage:trigger.advantage}:{})} : undefined,
-      reason: trigger?.paperMemory ? `5 分钟量能充沛度·记忆原值 ${trigger.reading} 低于 ${trigger.paperMemory.side==='净亏'?'-1':'-10'}，整笔${trigger.paperMemory.side}（预估净额 ${trigger.paperMemory.net} U），${closed?'次开全平':'等待次开价全平'}` : trigger?.downCross ? (trigger.stage==='after'?'组合后段 · ':trigger.stage==='before'?'组合前段 · ':'')+
+      reason: trigger?.holdingNetExit ? `5 分钟普通 12 小时净累积从持仓正峰 ${trigger.holdingNetExit.peak} 回落至 ${trigger.reading}，回撤 ≥ 90%，${closed?'次开全平':'等待次开价全平'}` : trigger?.paperMemory ? `5 分钟量能充沛度·记忆原值 ${trigger.reading} 低于 ${trigger.paperMemory.side==='净亏'?'-1':'-10'}，整笔${trigger.paperMemory.side}（预估净额 ${trigger.paperMemory.net} U），${closed?'次开全平':'等待次开价全平'}` : trigger?.downCross ? (trigger.stage==='after'?'组合后段 · ':trigger.stage==='before'?'组合前段 · ':'')+
         sellThresholdText({direction:'<',threshold:trigger.downCross.threshold,downCross:trigger.downCross.rule})+
         '，第 '+trigger.downCross.hits+(trigger.downCross.rule.version===SELL_DURATION_VERSION?' 次持续达标（':' 次穿越（')+trigger.downCross.start.reading+' → '+trigger.downCross.end.reading+'）'+
         (trigger.advantage?'，优势分级 '+trigger.advantage.observation.grade+' 已确认 '+trigger.advantage.count+' 根':'')+

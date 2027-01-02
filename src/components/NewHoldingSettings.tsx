@@ -372,6 +372,7 @@ export default function NewHoldingSettings({addMonitor,plans,saveDraft,saveTempl
       {action==='减仓'&&<div className="cook-phases" role="group" aria-label="减仓分类" data-settings-image-skip="">
         {['亏损时减仓','盈利时减仓'].map((item,i)=><button key={item} type="button" aria-pressed={profitCut===!!i} onClick={()=>setProfitCut(!!i)}>{item}</button>)}
       </div>}
+      {(imageCapture||action==='亏损全平'||action==='盈利全平')&&rules.fullExit}
       {(imageCapture||action==='亏损全平')&&rules.loss}
       {(imageCapture||action==='盈利全平')&&rules.profit}
       {(imageCapture||(action==='加仓'&&part==='平衡线位置及冗余'))&&rules.balance}
