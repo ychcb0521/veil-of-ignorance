@@ -315,6 +315,7 @@ export function useReplayKlines(
   toTime: number,
   interval: string = '1m',
   source?: import('@/lib/fish/instantCampaign').InstantCampaignInput['source'],
+  priority: ReplayKlineRequestPriority = 'interactive',
 ): UseReplayKlinesResult {
   const [klines, setKlines] = useState<KlineData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -348,7 +349,7 @@ export function useReplayKlines(
     setError(null);
     const read = async () => {
       if (!source || ((!source.exchange || source.exchange === 'binance') && source.market !== 'us_stock')) {
-        return fetchReplayKlineRange(symbol, interval, fromTime, toTime, controller.signal);
+        return fetchReplayKlineRange(symbol, interval, fromTime, toTime, controller.signal, {priority});
       }
       const { RESEARCH_INTERVALS } = await import('@/lib/deepRsa/marketData');
       const native = RESEARCH_INTERVALS.find(item => item === interval);
@@ -377,7 +378,7 @@ export function useReplayKlines(
       cancelled = true;
       controller.abort();
     };
-  }, [symbol, interval, fromTime, toTime, reloadKey, requestKey, source]);
+  }, [symbol, interval, fromTime, toTime, reloadKey, requestKey, source, priority]);
 
   const settled = settledKey === requestKey;
   return {

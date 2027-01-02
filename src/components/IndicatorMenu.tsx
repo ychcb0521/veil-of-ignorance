@@ -229,6 +229,9 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = shortCustomNames([
   ...[EFFICIENCY_DEF,ABUNDANCE_DEF,MEMORY_DEF,...MOMENTUM_ADX_DEFS].map(def=>({id:def.chartCore!, nameZh:def.short, nameEn:def.chartCore!, isOverlay:false,
     defaultPeriod:14, periodUnit:'根', color:'#0ECB81', category:'custom' as const, avgDefault:AVG_DEFAULT_HOURS,
     avgHint:'逐根计算后取均值或累积值（小时）',periodHint:'动能与量能共用周期 N（根）',description:def.definition})),
+  { id:'TREND_MATURITY',nameZh:'趋势成熟度 ADX',nameEn:'Trend Maturity ADX',isOverlay:false,
+    defaultPeriod:14,color:'#0d9488',category:'custom',fixedPeriod:true,rawOnly:true,
+    description:'5m 两因素方向 ADX（14,3）做 CUSUM，峰值达 5 强度小时确认。对比近 180 天已结束的同币趋势，峰值和持续时间百分位各占一半。少于 30 轮不评分。高分不代表即将反转。'},
   { id:'TREND_CUSUM',nameZh:'趋势累积 CUSUM',nameEn:'Directional ADX CUSUM',isOverlay:false,
     defaultPeriod:14,color:'#0d9488',category:'custom',fixedPeriod:true,rawOnly:true,
     description:'仅 5m 已收盘。两因素方向 ADX（14,3）每根扣 K 后按小时累加，下限 0。紫线为本轮峰值，橙线为回撤，25% 仅供参考。自加载历史起算，补载历史可改变初值，缺口后重算。'},
@@ -689,7 +692,7 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
   const custom = item.category === 'custom';
   const [descriptionOpen, setDescriptionOpen] = useState(false);
 
-  const plainFiveMinute = ['TREND_CUSUM','ADX_SIX', CLEAN_ACCELERATION_1116_ID, IMPULSE_5M_ID, IMPULSE_1115_CHART_ID, IMPULSE_1115_CLASSIFICATION_CHART_ID, GUARD_1115_CHART_ID, GUARD_PLUS_0_CHART_ID].includes(item.id);
+  const plainFiveMinute = ['TREND_MATURITY','TREND_CUSUM','ADX_SIX', CLEAN_ACCELERATION_1116_ID, IMPULSE_5M_ID, IMPULSE_1115_CHART_ID, IMPULSE_1115_CLASSIFICATION_CHART_ID, GUARD_1115_CHART_ID, GUARD_PLUS_0_CHART_ID].includes(item.id);
   return (
     <div
       ref={ref}
@@ -752,8 +755,8 @@ const IndicatorRow = forwardRef<HTMLDivElement, {
               label={`${item.nameZh} 参数`}
             />}
             {!item.fixedPeriod&&item.periodUnit && <span className="-ml-1 text-[10px] text-muted-foreground">{item.periodUnit}</span>}
-            {item.id==='TREND_CUSUM' && <label className="inline-flex items-center gap-1 text-[10px]">偏移 K
-              <ParamInput value={active.cusumK??0} label="CUSUM 偏移 K" title="每根扣除的方向分，0 ≤ K < 100"
+            {(item.id==='TREND_CUSUM'||item.id==='TREND_MATURITY') && <label className="inline-flex items-center gap-1 text-[10px]">偏移 K
+              <ParamInput value={active.cusumK??(item.id==='TREND_MATURITY'?5:0)} label={item.id==='TREND_MATURITY'?'成熟度偏移 K':'CUSUM 偏移 K'} title="每根扣除的方向分，0 ≤ K < 100"
                 parse={raw=>raw.trim() && Number(raw)>=0 && Number(raw)<100 ? Number(raw) : null}
                 onCommit={k=>onUpdateReturnWeight(item.id,k,'cusumK')}/>
             </label>}

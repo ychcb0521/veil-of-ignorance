@@ -515,7 +515,7 @@ describe('自制区的十个特征值', () => {
     expect(within(group).getByText('5m · 定义参数')).toBeInTheDocument();expect(registered.has('SBS5M_CUSTOM')).toBe(true);
   });
   it('按 Deep dig 图示的顺序集中列出十项，均可添加；成交量分类不再混入这些特征值', () => {
-    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual(['fish-market-adx-v1','fish-relative-adx-v1','CUMULATIVE_STRENGTH',CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'ADX_SIGNED_RETURN_ATR', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','DIRECTIONAL_ADX_ATR_VD_A_SMOOTH','DIRECTIONAL_ADX_ATR_VD_SMOOTH','PRICE_VADX','VOLUME_EFFICIENCY','VOLUME_ABUNDANCE','VOLUME_MEMORY','MOMENTUM_ADX','MOMENTUM_BULL','MOMENTUM_BEAR','MOMENTUM_PN','MOMENTUM_NP','MOMENTUM_DIV','TREND_CUSUM','DIRECTIONAL_TWO_ADX','TWO_ADX_RETURN', ...ids]);
+    expect(INDICATOR_CATALOG.filter(item => item.category === 'custom').map(item => item.id)).toEqual(['fish-market-adx-v1','fish-relative-adx-v1','CUMULATIVE_STRENGTH',CLEAN_ACCELERATION_1116_ID,'IMPULSE_5M',IMPULSE_1115_CHART_ID,'DBL5_IMPULSE_1115_STATES',GUARD_PLUS_0_CHART_ID,GUARD_1115_CHART_ID, 'ADX', 'ADX_SIGNED_RETURN', 'ADX_SIGNED_RETURN_ATR', 'DIRECTIONAL_ADX', 'DIRECTIONAL_ADX_ATR', 'DIRECTIONAL_ADX_ATR_VD_A','DIRECTIONAL_ADX_ATR_VD','DIRECTIONAL_ADX_ATR_VD_A_SMOOTH','DIRECTIONAL_ADX_ATR_VD_SMOOTH','PRICE_VADX','VOLUME_EFFICIENCY','VOLUME_ABUNDANCE','VOLUME_MEMORY','MOMENTUM_ADX','MOMENTUM_BULL','MOMENTUM_BEAR','MOMENTUM_PN','MOMENTUM_NP','MOMENTUM_DIV','TREND_MATURITY','TREND_CUSUM','DIRECTIONAL_TWO_ADX','TWO_ADX_RETURN', ...ids]);
     const changed = vi.fn();
     render(<IndicatorMenu open indicators={[]} onClose={() => {}} onIndicatorsChange={changed} />);
     expect(screen.getByRole('button', { name: '自制区' })).toHaveAttribute('aria-pressed', 'true');
@@ -676,4 +676,23 @@ it('CUSUM 两幅图共享 K，当前值和峰值独立于回撤百分比',()=>{
     expect(indicatorCalcParams(n,saved[0])).toEqual([5]);
     expect(registered.get(n).figures.map((f:any)=>f.key)).toEqual(n.endsWith('DD')?['dd','level']:['peak','value']);
   }
+});
+it('趋势成熟度 ADX 独立启用、修改 K、还原且不改 CUSUM',()=>{
+  let saved:IndicatorConfig[]=[];
+  function Menu(){
+    const [items,set]=useState<IndicatorConfig[]>([]);
+    return <IndicatorMenu open indicators={items} onClose={()=>{}} onIndicatorsChange={next=>{saved=next;set(next);}}/>;
+  }
+  render(<Menu/>);
+  for(const name of ['趋势累积 CUSUM','趋势成熟度 ADX'])fireEvent.click(screen.getByText(name));
+  const id='TREND_MATURITY';
+  expect(CUSTOM_INDICATOR_MAP[id]).toBe(id);
+  expect(indicatorCalcParams(id,saved[1])).toEqual([5]);
+  const input=screen.getByLabelText('成熟度偏移 K');
+  fireEvent.change(input,{target:{value:'2.5'}});
+  fireEvent.blur(input);
+  const restored=JSON.parse(JSON.stringify(saved));
+  expect(indicatorCalcParams(id,restored[1])).toEqual([2.5]);
+  expect(indicatorCalcParams('TREND_CUSUM',restored[0])).toEqual([0]);
+  expect(registered.get(id).figures.map((f:any)=>f.key)).toEqual(['peakRank','ageRank','value']);
 });

@@ -1,5 +1,6 @@
 import {cumulativeStrength,signedSums} from './fish/cumulativeStrength';
 import {marketLines,STRENGTH_CHART,strengthLines,strengthPlot} from './strengthChart';
+import {maturityPlot,type MaturityPoint} from './trendMaturity';
 import {trendCusumChart} from './trendCusum';
 import { chartMomentum,momentumSeries,momentumSpec,TWO_ADX_RETURN, twoAdxReturn, DIRECTIONAL_TWO_ADX, directionalTwoAdx, hasVadxComponent } from './directionalTwoAdx';
 import { PRICE_VADX, priceVadx } from './priceVadx';
@@ -494,6 +495,7 @@ const nativeSmoothing: Record<string, number[]> = {
 };
 
 export function indicatorCalcParams(kcName: string, ind: { type?: string; period: number; avgHours?: number; returnWeight?: number; volumeWeight?: number; ratioFloor?:number; memoryBars?:number; cusumK?:number; smoothBars?:number; zscore?: boolean; guardVersion?: Dbl5GuardVersion }): number[] {
+  if(kcName==='TREND_MATURITY')return [ind.cusumK??5];
   if(kcName==='TREND_CUSUM'||kcName==='TREND_CUSUM_DD')return [ind.cusumK??0];
   if (nativeSmoothing[kcName]) return [ind.period, ...nativeSmoothing[kcName]];
   const adxType = adxPanes[kcName]?.type;
@@ -1682,6 +1684,25 @@ export function registerCustomIndicators() {
 
   // One source of truth: the account's Deep dig formula, including both named averages.
   registerCleanAcceleration1116Chart();
+  registerKcIndicator<MaturityPoint>({
+    name:'TREND_MATURITY',shortName:'趋势成熟度 ADX',precision:1,calcParams:[5],
+    figures:[
+      {key:'peakRank',title:'峰值分位: ',type:'line',styles:()=>({color:'#a78bfa',size:1})},
+      {key:'ageRank',title:'年龄分位: ',type:'line',styles:()=>({color:'#f59e0b',size:1})},
+      {key:'value',title:'成熟度: ',type:'line',styles:()=>({color:'#0d9488',size:2})},
+    ],
+    createTooltipDataSource:({indicator,crosshair,defaultStyles})=>{
+      const i=crosshair.dataIndex??indicator.result.length-1;
+      const row=indicator.result[i];
+      const n=row?.count;
+      const status=n==null?'待收线或预热':n<30?'样本 '+n+'/30':n+' 轮 · '+(row.value==null?'等待确认':((row.age??0)/12).toFixed(2)+'h');
+      return {name:'趋势成熟度 ADX',calcParamsText:' · K='+indicator.calcParams[0]+' · '+status,
+        icons:defaultStyles.tooltip.icons,values:indicator.figures.map(f=>({
+          title:f.title??'',value:row?.[f.key as keyof MaturityPoint]?.toFixed(1)??'—'
+        }))};
+    },
+    calc:(bars,indicator)=>maturityPlot(bars,indicator.extendData,indicator.calcParams[0]??5),
+  });
   for(const drawdown of [false,true]){
     registerKcIndicator({
       name:drawdown?'TREND_CUSUM_DD':'TREND_CUSUM',
@@ -1772,6 +1793,7 @@ export function registerCustomIndicators() {
  */
 export const CUSTOM_INDICATOR_MAP: Record<string, string> = {
   ...Object.fromEntries(marketLines.map(l=>[l.id,l.name])),
+  TREND_MATURITY:'TREND_MATURITY',
   TREND_CUSUM:'TREND_CUSUM',
   [STRENGTH_CHART]:strengthLines[0].name,
   [CLEAN_ACCELERATION_1116_ID]: CLEAN_ACCELERATION_1116_INDICATOR,

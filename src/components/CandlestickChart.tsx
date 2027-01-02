@@ -131,7 +131,7 @@ const OVERLAY_INDICATOR_IDS = new Set([
 ]);
 
 /** 右上角小标签上的名字（默认用指标 id）。 */
-const INDICATOR_CHIP_LABEL: Record<string, string> = { TREND_CUSUM:"CUSUM", DSP_VA: "DSP·a", DSP_Z: "DSP·az", STATE: "状态 S", STATE2: "状态 S2", SELLER_CONTROL: "DSP·bc", [IMPULSE_5M_ID]: IMPULSE_5M_DISPLAY_NAME, [CLEAN_ACCELERATION_1116_ID]: CLEAN_ACCELERATION_1116_NAME };
+const INDICATOR_CHIP_LABEL: Record<string, string> = { TREND_MATURITY:"成熟度 ADX", TREND_CUSUM:"CUSUM", DSP_VA: "DSP·a", DSP_Z: "DSP·az", STATE: "状态 S", STATE2: "状态 S2", SELLER_CONTROL: "DSP·bc", [IMPULSE_5M_ID]: IMPULSE_5M_DISPLAY_NAME, [CLEAN_ACCELERATION_1116_ID]: CLEAN_ACCELERATION_1116_NAME };
 /** 只有附属副图、没有主指标的菜单项。 */
 const COMPANION_ONLY = new Set(["DSP_VA", "DSP_Z"]);
 const COMPANION_KC_NAME: Record<string, string> = Object.fromEntries(
@@ -626,11 +626,16 @@ function CandlestickChartComponent({
     const independent = new Set(accountResearchIndicators(featureDefinitions).map(item=>item.id));
     independent.add(CLEAN_ACCELERATION_1116_ID);
     independent.add(STRENGTH_CHART);
+    independent.add('TREND_MATURITY');
     for(const line of marketLines)independent.add(line.id);
     return indicators.filter(item=>item.enabled && !independent.has(item.type));
   }, [indicators, featureDefinitions]);
   const technicalHistory = useTechnicalHistory(displayTimestampTransform || data.length < 2 ? '' : rawSymbol ?? symbol,
     data[0]?.time ?? 0, mbi2ChartMinutes*60000, technicalIndicators, accelerationSource);
+  const maturityEnabled=indicators.some(i=>i.enabled&&i.type==='TREND_MATURITY');
+  const maturityActive=maturityEnabled&&mbi2ChartMinutes===5&&!displayTimestampTransform&&data.length>=2;
+  const maturityHistory=useTechnicalHistory(maturityActive?(rawSymbol??symbol):'',data[0]?.time??0,
+    mbi2ChartMinutes*60000,[],accelerationSource,true);
   const fiveMinuteAcceleration = mbi2ChartMinutes===5 && !displayTimestampTransform
     && indicators.some(item=>item.type===CLEAN_ACCELERATION_1116_ID && item.enabled);
   const lastSampleCandle = data.at(-1);
@@ -2331,6 +2336,9 @@ function CandlestickChartComponent({
       }
     }
   }, [technicalIndicators, technicalHistory.history]);
+  useEffect(()=>{
+    if(maturityEnabled)chartRef.current?.overrideIndicator({name:'TREND_MATURITY',extendData:maturityHistory.history});
+  },[indicators,maturityEnabled,maturityHistory.history]);
 
   // Pane colors sampled from the supplied Binance light/dark references.
   // Neutral surfaces and clear gutters carry the hierarchy; charts keep their colors.
@@ -2502,6 +2510,11 @@ function CandlestickChartComponent({
         title={strengthChart.notice} disabled={['计算中…','历史样本排名'].includes(strengthChart.notice)} onClick={strengthChart.retry}>
         累积强度 · {strengthChart.notice}{!['计算中…','历史样本排名'].includes(strengthChart.notice)?' · 重试':''}
       </button>}
+      {maturityEnabled&&(!maturityActive||maturityHistory.loading||maturityHistory.error)&&
+        <button type="button" className="absolute top-8 left-2 z-20 rounded bg-card/95 px-2 py-1 text-xs text-muted-foreground"
+          disabled={!maturityHistory.error} title={maturityHistory.error??undefined} onClick={maturityHistory.retry}>
+          趋势成熟度 ADX · {!maturityActive?'请使用原始 5m 盘面':maturityHistory.error?'历史加载失败，点击重试':'加载 180 天对照样本…'}
+        </button>}
       {technicalHistory.error && !loadingOlder && (
         <button type="button" className="absolute top-1 left-1/2 -translate-x-1/2 z-30 rounded bg-card px-2 text-xs text-primary"
           title={technicalHistory.error} onClick={technicalHistory.retry}>指标历史加载失败，点击重试</button>

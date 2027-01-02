@@ -1,3 +1,4 @@
+import {MATURITY_BARS} from '@/lib/trendMaturity';
 import { momentumSpec,TWO_ADX_RETURN, DIRECTIONAL_TWO_ADX, directionalTwoAdxHistory, hasVadxComponent } from '@/lib/directionalTwoAdx';
 import { priceVadxHistory } from '@/lib/priceVadx';
 import { smoothAdxHistory } from '@/lib/smoothAdxHistory';
@@ -50,19 +51,19 @@ function indicatorBars(settings: IndicatorConfig[], step: number) {
 
 // Keep the seed outside the chart timeline, including after loading older candles.
 export function useTechnicalHistory(symbol: string, before: number, step: number,
-  settings: IndicatorConfig[], source?: AccelerationMarketSource) {
-  const count = useMemo(()=>Math.min(12000,settings.reduce((max,item)=>{
+  settings: IndicatorConfig[], source?: AccelerationMarketSource, maturity=false) {
+  const count = useMemo(()=>maturity ? (step===300000?MATURITY_BARS:0) : Math.min(12000,settings.reduce((max,item)=>{
     if (isChartAdx(item)) return Math.max(max,indicatorBars([item],step));
     const period = Number.isFinite(item.period) && item.period > 0 ? item.period : 14;
     // DSP and CBA-2 express their decay in 5m-based hours. CBI also uses
     // a 24h baseline. Standard rolling indicators express periods in bars.
     const unit = ['DSP','CBA-2'].includes(item.type) ? 12 : 1;
     return Math.max(max, item.type==='CBI' ? 576 : 128, Math.ceil(24*period*unit));
-  },0)),[settings,step]);
+  },0)),[settings,step,maturity]);
   const interval = count && symbol ? chartHistoryInterval(step) : undefined;
   const from = historyStart(before,count,step);
   const need = !!interval && from < before;
-  const prefix = useReplayKlines(need ? symbol : '', from, usesCampaignReader(source) ? before : before-1, interval, source);
+  const prefix = useReplayKlines(need ? symbol : '', from, usesCampaignReader(source) ? before : before-1, interval, source,maturity?'background':'interactive');
   const history = useMemo(()=>{
     if (!need || prefix.loading || prefix.error) return null;
     const bars = normalizeReplayKlines(prefix.klines.filter(b=>b.time>=from && b.time<before))
