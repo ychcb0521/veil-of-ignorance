@@ -118,3 +118,19 @@ it('复核不占实盘保留位，另一笔复核排队可取消，普通捕捞�
   finish(); await first; release(); await capture;
   expect(order).toEqual(['paper','live','capture']);
 });
+
+it('runs two independent evidence reads but leaves the third slot to live work',async()=>{
+  const pool=new FishRequestPool(true), parent=new AbortController();
+  const order:number[]=[];
+  let release!:()=>void;
+  const gate=new Promise<void>(done=>{release=done});
+  const pending=pool.paperEvidence(parent.signal,sg=>Promise.all([1,2,3].map(n=>
+    pool.run(async()=>{order.push(n);await gate},sg))));
+  await Promise.resolve();
+  const live=new AbortController().signal,done=pool.prioritize(live);
+  try {
+    await pool.run(async()=>order.push(0),live);
+    expect(order).toEqual([1,2,0]);
+  } finally {release();done();await pending}
+  expect(order).toEqual([1,2,0,3]);
+});

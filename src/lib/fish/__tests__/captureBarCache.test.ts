@@ -19,8 +19,31 @@ it('reuses only overlapping closed Binance bars and fetches every missing candle
   const start=1000*step;
   expect(await read(market,start,sig,q)).toEqual(data(start,200));
   expect(await read(market,start,sig,q)).toEqual(data(start,200));expect(candles).toHaveBeenCalledTimes(1);
+  const paper:FishDataAdapter['candles']=(m,t,s,query)=>cache.wrap(original,true).candles(m,t,s,{...query!,beforeCutoff:true});
+  const past=start-4*step;
+  expect(await paper(market,past,sig,{...q,count:120})).toEqual(data(past,120));
+  expect(candles).toHaveBeenCalledTimes(1);
+  expect(await paper(market,start+2*step,sig,{...q,count:207})).toEqual(data(start+2*step,207));
+  expect(candles.mock.calls.slice(1).map(c=>c[3]?.count)).toEqual([5,2]);
+  expect(await paper(market,start,sig,q)).toEqual(data(start,200));
+  expect(candles).toHaveBeenCalledTimes(3);
+  await paper(market,start,sig,{...q,marketEvidence:true});
+  expect(candles.mock.calls.at(-1)![3]?.marketEvidence).toBe(true);
   expect(await read(market,start+2*step,sig,q)).toEqual(data(start+2*step,200));
   expect(candles.mock.calls.at(-1)![3]?.count).toBe(2);
   await read(market,start-3*step,sig,q);expect(candles.mock.calls.at(-1)![3]?.count).toBe(200);
   await read(market,start+step,sig,{...q,marketEvidence:true}); expect(candles.mock.calls.at(-1)![3]?.count).toBe(200);
+});
+
+it('waits for both pages and rejects a gap or cancellation without returning partial evidence',async()=>{
+  const market={symbol:'XUSDT',base:'X',instrument:'XUSDT',multiplier:1};
+  const cache=new CaptureBarCache(), q={interval:'5m' as const,count:1060,beforeCutoff:true};
+  const controller=new AbortController();
+  const candles=vi.fn<FishDataAdapter['candles']>(async()=>[]);
+  const read=cache.wrap({exchange:'binance',list:async()=>[],btc:()=>market,candles,taker:async(_,b)=>b},true).candles;
+  await expect(read(market,1060*300000,controller.signal,q)).rejects.toThrow();
+  expect(candles.mock.calls.map(c=>c[3]?.count)).toEqual([1000,60]);
+  controller.abort(new DOMException('deadline','TimeoutError'));
+  await expect(read(market,1060*300000,controller.signal,q)).rejects.toMatchObject({name:'TimeoutError'});
+  expect(candles).toHaveBeenCalledTimes(2);
 });

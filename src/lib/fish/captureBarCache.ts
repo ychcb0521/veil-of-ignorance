@@ -1,9 +1,16 @@
+import {intervalMs} from '@/lib/deepRsa/marketData';
+import {validateFishBars} from './shared';
 import {strengthAccess} from '@/lib/fish/adapters';
 import type { ResearchBar } from '@/lib/deepRsa/window';
 import type { FishDataAdapter } from './adapters';
 
 const STEP = 300_000;
 type Window = { start:number; end:number; packed:ArrayBuffer };
+
+async function unpack(window:Window):Promise<ResearchBar[]> {
+  const stream=new Blob([window.packed]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).json();
+}
 
 /** Page-local public 5m scan history. Compression keeps a whole market universe in a bounded cache.
  * Only complete normalized Binance windows enter it. Trade monitoring retains its own request path. */
@@ -12,9 +19,38 @@ export class CaptureBarCache {
   private bytes = 0;
   constructor(private limit = 96 * 1024 * 1024) {}
 
-  wrap(adapter:FishDataAdapter):FishDataAdapter {
+  wrap(adapter:FishDataAdapter, paper=false):FishDataAdapter {
     const candles:FishDataAdapter['candles'] = async (market,cut,signal,q) => {
-      if (q?.interval !== '5m' || q.count < 100 || q.marketEvidence || market.market === 'us_stock' ||
+      if (paper && adapter.exchange==='binance' && q?.beforeCutoff && !q.marketEvidence && market.market!=='us_stock') {
+        if(signal.aborted)throw signal.reason;
+        const step=intervalMs(q.interval), from=cut-q.count*step;
+        const window=q.interval==='5m' ? this.windows.get(market.instrument) : undefined;
+        let middle:ResearchBar[]=[];
+        if (window && window.start<cut && window.end>from && (cut-window.end)%step===0) {
+          const left=Math.max(from,window.start), right=Math.min(window.end,cut);
+          try {
+            const rows=(await unpack(window)).slice((left-window.start)/step,(right-window.start)/step);
+            validateFishBars(rows,right,(right-left)/step,step);
+            middle=rows;
+          } catch { /* A corrupt or unavailable capture is a cache miss. */ }
+        }
+        if(signal.aborted)throw signal.reason;
+        if (!middle.length && (q.count<=1000 || !['1m','5m','15m'].includes(q.interval)))
+          return adapter.candles(market,cut,signal,q);
+        const left=middle[0]?.openTime ?? Math.min(cut,from+1000*step);
+        const right=middle.length ? middle[middle.length-1].openTime+step : left;
+        const load=async(a:number,b:number):Promise<ResearchBar[]>=>a===b ? [] :
+          adapter.candles(market,b,signal,{...q,count:(b-a)/step,allowPartial:true});
+        // Complete both reads before releasing the paper priority token, including on failure.
+        const [head,tail]=await Promise.allSettled([load(from,left),load(right,cut)]);
+        if(signal.aborted)throw signal.reason;
+        if(head.status==='rejected')throw head.reason;
+        if(tail.status==='rejected')throw tail.reason;
+        const bars=head.value.concat(middle,tail.value);
+        if(!q.allowPartial)validateFishBars(bars,cut,q.count,step);
+        return bars;
+      }
+      if (paper || q?.interval !== '5m' || q.count < 100 || q.marketEvidence || market.market === 'us_stock' ||
           typeof CompressionStream === 'undefined' || typeof DecompressionStream === 'undefined' || typeof Blob.prototype.stream !== 'function')
         return adapter.candles(market,cut,signal,q);
       const start = cut - q.count * STEP, key = market.instrument;
@@ -22,8 +58,7 @@ export class CaptureBarCache {
       let bars:ResearchBar[] | undefined;
       if (cached && cached.start <= start && cached.end > start && cached.end <= cut) {
         try {
-          const stream = new Blob([cached.packed]).stream().pipeThrough(new DecompressionStream('gzip'));
-          bars = (await new Response(stream).json() as ResearchBar[]).slice((start-cached.start)/STEP);
+          bars = (await unpack(cached)).slice((start-cached.start)/STEP);
         } catch { /* Fetch the original window on a cache miss. */ }
         if (signal.aborted) throw new DOMException('取消捕捞','AbortError');
         if (bars && cached.end < cut) {

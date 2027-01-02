@@ -415,7 +415,7 @@ export class FishScanner {
       const streamTime = clock && clock.symbol === symbol && clock.at === sample.paperAdmissionCheckAt && clock.now >= target
         ? clock.now : !historical && !sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance'
         ? instantStreamClock(symbol, target) : undefined;
-      const { now, load, marketEnd, marketStart } = await this.qualityMarket([symbol], signal, undefined, streamTime);
+      const { now, load, marketEnd, marketStart } = await this.qualityMarket([symbol], signal, undefined, streamTime, historical);
       if (historical && !marketEnd && now >= target)
         this.paperClocks.set(admission, {symbol, at:sample.paperAdmissionCheckAt!, now});
       const end = Math.min(target, await marketEnd?.(symbol) ?? now);
@@ -527,11 +527,14 @@ export class FishScanner {
     return { adapters, onlineClock };
   }
 
-  private async qualityMarket(symbols: readonly string[], signal: AbortSignal, onWaiting?: (until?:number)=>void, streamTime?: number) {
+  private async qualityMarket(symbols: readonly string[], signal: AbortSignal, onWaiting?: (until?:number)=>void, streamTime?: number, paper=false) {
     const { adapters, onlineClock } = this.marketForTask(signal, until => {
       this.pool.setPriorityWaiting(signal, !!until);
       onWaiting?.(until);
     });
+    const venue=adapters.get('binance');
+    if (paper && venue && this.adapters.get('binance') instanceof FishAdapter)
+      adapters.set('binance',this.captureBarCache.wrap(venue,true));
     const hasOffline = symbols.some(isTuringCupSymbol);
     const now = hasOffline ? Date.now() : streamTime ?? await onlineClock();
     const load = createFishReconstructionLoader(adapters, hasOffline ? onlineClock : async () => now);

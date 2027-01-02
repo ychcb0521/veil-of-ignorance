@@ -113,7 +113,7 @@ export class FishRequestPool {
   private urgent: (() => void)[] = [];
   private paper = new WeakSet<AbortSignal>();
   private paperQueue: (() => void)[] = [];
-  private paperActive = false;
+  private paperActive = 0;
   private ordinary: (() => void)[] = [];
   private liveSignals = new Map<AbortSignal, boolean>();
 
@@ -148,7 +148,7 @@ export class FishRequestPool {
     return this.reserveForLive && !this.isPrioritized(signal) ? 5 : 0;
   }
 
-  // Deadlined entry evidence can use one non-reserved slot, below live reads and above capture.
+  // Deadlined entry evidence can use two non-reserved slots when live is idle, below live reads and above capture.
   async paperEvidence<T>(signal: AbortSignal, read: (sg: AbortSignal) => Promise<T>): Promise<T> {
     return this.backgroundRead(signal, read, true);
   }
@@ -175,7 +175,7 @@ export class FishRequestPool {
 
   private dispatch() {
     while (this.active < 3) {
-      const start = this.urgent.shift() ?? (!this.paperActive && this.active < 2 ? this.paperQueue.shift() : undefined) ?? (![...this.liveSignals.values()].some(Boolean) && this.active < (this.reserveForLive ? 2 : 3) ? this.ordinary.shift() : undefined);
+      const start = this.urgent.shift() ?? (this.active < 2 && (!this.liveSignals.size || !this.paperActive) ? this.paperQueue.shift() : undefined) ?? (![...this.liveSignals.values()].some(Boolean) && this.active < (this.reserveForLive ? 2 : 3) ? this.ordinary.shift() : undefined);
       if (!start) return;
       this.active++;
       start();
@@ -187,7 +187,7 @@ export class FishRequestPool {
     const paper = this.paper.has(signal);
     const queue = this.isPrioritized(signal) ? this.urgent : paper ? this.paperQueue : this.ordinary;
     await new Promise<void>((resolve, reject) => {
-      const start = () => { if (paper) this.paperActive = true; signal.removeEventListener('abort', stop); resolve(); };
+      const start = () => { if (paper) this.paperActive++; signal.removeEventListener('abort', stop); resolve(); };
       const stop = () => {
         queue.splice(queue.indexOf(start), 1);
         reject(new DOMException('已取消', 'AbortError'));
@@ -197,7 +197,7 @@ export class FishRequestPool {
       this.dispatch();
     });
     try { check(signal); return await task(); }
-    finally { if (paper) this.paperActive = false; this.active--; this.dispatch(); }
+    finally { if (paper) this.paperActive--; this.active--; this.dispatch(); }
   }
 }
 
