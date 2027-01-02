@@ -17,8 +17,8 @@ export function gapIdentity(g:PaperGap){
   if(g.fixedThree!==undefined&&(g.fixedThree!==true||g.fixedFive))throw Error('模拟首仓比例配置冲突');
   if(g.version!=='paper-gap-v1'||typeof g.fixedFive!=='boolean'||g.windows.length!==2)throw Error('模拟开仓间隔配置无效');
   if(g.additionNet55!==undefined && (g.additionNet55!=='addition-net-dd55-v1'||!g.doubleVeto))throw Error('持仓加仓净累积否决需要双否决方案及正确版本');
-  if(g.razorB555Exit!==undefined && g.razorB555Exit!=='razor-b-5h-5-5-v1')throw Error('未知奥卡姆剃刀B 5/5/5卖出版本');
-  if(g.razorBExit!==undefined && g.razorBExit!=='razor-b-5h-8-5-v1')throw Error('未知奥卡姆剃刀B卖出版本');
+  if(g.razorB555Exit!==undefined && g.razorB555Exit!=='razor-b-5h-5-5-v1')throw Error('未知卖出版本（5/5/5）');
+  if(g.razorBExit!==undefined && g.razorBExit!=='razor-b-5h-8-5-v1')throw Error('未知卖出版本（5/8/5）');
   if(g.holdingNetExit!==undefined && g.holdingNetExit!=='holding-net-dd90-v1')throw Error('未知持仓净累积回撤版本');
   if(g.minuteExitPct!==undefined && (!Number.isFinite(g.minuteExitPct)||g.minuteExitPct<=0||g.minuteExitPct>=100))throw Error('1分钟急跌保护须大于0且小于100');
   if(g.additionBudget!==undefined&&g.additionBudget!=='paper-add-shared-v2')throw Error('未知模拟加仓资金版本');

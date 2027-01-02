@@ -82,7 +82,7 @@ export function qualityStaticDrawdownReason(result?: Pick<QualityResult, 'exitSn
   const cause = result?.exitSnapshot?.cause;
   if (cause?.kind === 'sell-static-drawdown') return result?.reason?.replace(ORIGINAL_STATIC_DRAWDOWN_SELL_LABEL, STATIC_DRAWDOWN_SELL_LABEL);
   if (cause?.kind === 'static-drawdown' && cause.label) return isLimitedStaticDrawdownVeto(cause)?result?.reason:result?.reason?.replace(cause.label, FREE_STATIC_DRAWDOWN_LABEL);
-  return result?.reason;
+  return result?.reason?.replace(/^奥卡姆剃刀 B · 5 小时高点回撤/, '卖出 · 5 小时高点回撤');
 }
 
 /** Reporting only: keep the risk unit fixed across all five holding-time bands. */

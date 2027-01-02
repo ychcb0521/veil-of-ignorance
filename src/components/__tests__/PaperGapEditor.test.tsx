@@ -139,7 +139,7 @@ it('安检通道独立保存第六项，不重置全平及原五项',()=>{
  expect(JSON.parse(JSON.stringify(current))).toEqual(original);
 });
 
-it('剃刀B与90%全平相互独立，取消后恢复原设置',()=>{
+it('五小时卖出与90%全平相互独立，取消后恢复原设置',()=>{
  const orig:PaperGap={...a5Gap(),holdingNetExit:'holding-net-dd90-v1'};
  let current:PaperGap|undefined;
  function Form(){
@@ -147,8 +147,9 @@ it('剃刀B与90%全平相互独立，取消后恢复原设置',()=>{
   return <PaperGapEditor value={v} set={set} memory><GapRules.Consumer>{r=>r.fullExit}</GapRules.Consumer></PaperGapEditor>;
  }
  render(<Form/>);
- const box=screen.getByLabelText(/奥卡姆剃刀 B · 5 小时高点回撤 ＞ 8%/);
- const fine=screen.getByLabelText(/奥卡姆剃刀 B · 5 小时高点回撤 ＞ 5%/);
+ const box=screen.getByLabelText(/卖出 · 5 小时高点回撤 ＞ 8%/);
+ expect(screen.queryByText(/剃刀/)).toBeNull();
+ const fine=screen.getByLabelText(/卖出 · 5 小时高点回撤 ＞ 5%/);
  expect(fine).not.toBeChecked();
  expect(box).not.toBeChecked();
  fireEvent.click(box);

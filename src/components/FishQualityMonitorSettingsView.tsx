@@ -73,7 +73,7 @@ export function SavedMonitorVersions({plan}:{plan:QualityGroup}){
   if(!plan.frozenVersions?.length)return <p className="text-muted-foreground">原设置未记录算法版本。</p>;
   return <ul className="space-y-1">{plan.frozenVersions.map(entry=><li key={entry.key} className="break-words">
     {entry.part} · {entry.name} · {entry.version}
-    {entry.summary&&<p className="text-muted-foreground">{entry.summary}</p>}
+    {entry.summary&&<p className="text-muted-foreground">{entry.key==='paper-gap' ? entry.summary.replaceAll('奥卡姆剃刀B 5小时','卖出 · 5小时') : entry.summary}</p>}
   </li>)}</ul>;
 }
 /** 战役元数据底部的入口按钮。 */
