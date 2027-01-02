@@ -14,7 +14,7 @@ const original:FishSniffRole={id:'a',name:'甲',combination:'ordered',windowHour
   evidence:{mode:'at-least',minimum:3,cards:[1,2,3,4].map(oldCard)}};
 const defs=[CBI2_DEF];
 
-it('旧角色直接展示量比和涨幅，未勾选不写入，勾选一项仅追加它并保留旧组合、门槛与 N',()=>{
+it('趋势辅助不再固定列出量比和涨幅，已有角色组合、门槛与 N 保持原样',()=>{
   const update=vi.fn();
   const before=JSON.stringify(original);
   function Example(){
@@ -25,60 +25,32 @@ it('旧角色直接展示量比和涨幅，未勾选不写入，勾选一项仅�
   const a=within(screen.getByRole('group',{name:'甲 趋势证据'}));
   expect(a.getByText('4 / 4 个启用')).toBeVisible();
   expect(a.getByLabelText('甲 证据最少满足项数')).toHaveValue('3');
-  const ratio=a.getByLabelText('启用甲 最近1小时量比');
-  expect(ratio).not.toBeChecked();
-  expect(a.getByLabelText('启用甲 最近6小时涨幅')).not.toBeChecked();
+  expect(screen.queryAllByLabelText(/启用.*最近(1小时量比|6小时涨幅)/)).toHaveLength(0);
   expect(update).not.toHaveBeenCalled();
-  fireEvent.click(ratio);
-  const next:FishSniffRole=update.mock.calls[0][0];
-  expect(next).toEqual({...original,evidence:{...original.evidence,cards:[...original.evidence!.cards,expect.objectContaining({
-    id:expect.any(String),enabled:true,featureId:STAR_VOLUME_ID,pref:expect.objectContaining({threshold:'1',direction:'>'}),
-    frozen:expect.objectContaining({definition:expect.objectContaining({id:STAR_VOLUME_ID})}),
-  })]}});
+  fireEvent.click(a.getByLabelText('为甲增加证据'));
+  expect(update.mock.calls[0][0]).toEqual({...original,evidence:{...original.evidence,cards:[...original.evidence!.cards,expect.objectContaining({featureId:CBI2_DEF.id})]}});
   expect(JSON.stringify(original)).toBe(before);
-  expect(a.queryByLabelText('启用甲 最近1小时量比')).toBeNull();
-  expect(a.getByText('5 / 5 个启用')).toBeVisible();
-  expect(a.getByLabelText('甲 证据最少满足项数')).toHaveValue('3');
-  fireEvent.change(a.getByLabelText('甲 证据 5 阈值'),{target:{value:'1.8'}});
-  fireEvent.click(a.getByLabelText('启用甲 证据 5'));
-  expect(a.queryByLabelText('启用甲 最近1小时量比')).toBeNull();
-  expect(a.getByLabelText('甲 证据 5 阈值')).toHaveValue(1.8);
-  expect(a.getByText('4 / 5 个启用')).toBeVisible();
-  expect(screen.getByLabelText('启用乙 最近1小时量比')).not.toBeChecked();
 });
 
-it('空角色可直接勾选涨幅，读取已保存的两项包括停用卡不再追加入口',()=>{
+it('已保存的量比和涨幅仍按原门槛与启用状态恢复，不增添快捷行',()=>{
   const update=vi.fn();
-  const view=render(<FishTrendEvidence defs={[]} locked={false} roles={[empty]} onChange={update}/>);
-  expect(screen.getByText('0 / 0 个启用')).toBeVisible();
-  fireEvent.click(screen.getByLabelText('启用乙 最近6小时涨幅'));
-  const rise=update.mock.calls[0][0];
-  expect(rise).toMatchObject({id:empty.id,evidence:{mode:'or',cards:[{
-    featureId:STAR_RISE_ID,enabled:true,pref:{direction:'>',threshold:'0'},frozen:{definition:{id:STAR_RISE_ID}},
-  }]}});
-  const show=(role:FishSniffRole)=>view.rerender(<FishTrendEvidence defs={[]} locked={false} roles={[role]} onChange={update}/>);
-  show(rise);
-  fireEvent.click(screen.getByLabelText('启用乙 最近1小时量比'));
-  const saved=update.mock.calls[1][0];
-  saved.evidence.cards[0].enabled=false;
-  saved.evidence.cards[0].pref.threshold='2.5';
-  show(saved);
+  const saved:FishSniffRole={...empty,evidence:{mode:'or',cards:[STAR_RISE_ID,STAR_VOLUME_ID].map((featureId,i)=>({
+    id:'saved'+i,featureId,enabled:i===1,pref:{threshold:i?'1':'2.5',direction:'>',constraints:[]},
+  }))}};
+  render(<FishTrendEvidence defs={[]} locked={false} roles={[saved]} onChange={update}/>);
   expect(screen.getAllByRole('checkbox')).toHaveLength(2);
   expect(screen.getByLabelText('乙 证据 1 阈值')).toHaveValue(2.5);
   expect(screen.getByLabelText('启用乙 证据 1')).not.toBeChecked();
   expect(screen.getByLabelText('启用乙 证据 2')).toBeChecked();
-  expect(update).toHaveBeenCalledTimes(2);
+  expect(update).not.toHaveBeenCalled();
 });
 
-it('运行中或其他角色占满配额时，空角色两项仍显示但不允许增加',()=>{
+it('锁定或配额用尽时不显示两个快捷入口且不能增加证据',()=>{
   const update=vi.fn();
   const view=render(<FishTrendEvidence defs={defs} locked roles={[empty]} onChange={update}/>);
   const check=()=>{
-    for(const label of ['启用乙 最近1小时量比','启用乙 最近6小时涨幅']){
-      const button=screen.getByLabelText(label);
-      expect(button).toBeDisabled();
-      fireEvent.click(button);
-    }
+    expect(screen.queryAllByLabelText(/启用乙 最近/)).toHaveLength(0);
+    expect(screen.getByLabelText('为乙增加证据')).toBeDisabled();
     expect(update).not.toHaveBeenCalled();
   };
   check();

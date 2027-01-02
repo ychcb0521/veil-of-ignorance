@@ -4,7 +4,7 @@ import {freezeCaptureDefinition} from '@/lib/fish/captureDefinition';
 import {CircleHelp, Plus} from 'lucide-react';
 import {Popover, PopoverTrigger} from './ui/popover';
 import {FishPopoverContent} from './FishPopoverContent';
-import {FishAlgorithmCard, FishCheck, type FishCard} from './FishAlgorithmCard';
+import {FishAlgorithmCard, type FishCard} from './FishAlgorithmCard';
 import type {DeepDigFeatureDef} from '@/lib/deepDig/features';
 import {readFishPreference, type FishPreference} from '@/lib/fish/preferences';
 import {FISH_MAX_ALGORITHMS} from '@/lib/fish/shared';
@@ -86,17 +86,6 @@ function EvidenceGroup({role, name, defs, locked, full, onChange}: Omit<Props,'r
       evidenceLabel={name+' 证据 '+(i+1)} locked={locked} initialPreference={initialPreference}
       onChange={next=>replace(cards.map(c=>c.id===card.id?next:c))}
       onDelete={()=>replace(cards.filter(c=>c.id!==card.id))}/>)}
-    {/* 旧角色仅显示缺少的入口，勾选后才新增证据，避免改变已保存的组合和指纹。 */}
-    {STAR_EVIDENCE_DEFS.map(def=>{
-      if (cards.some(c=>c.featureId===def.id)) return null;
-      const pref=initialPreference(def.id);
-      return <label key={def.id} title={full?`所有角色合计最多 ${FISH_MAX_ALGORITHMS} 条证据`:def.definition}
-        className={`flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1 text-[11px] ${locked||full?'cursor-default':'cursor-pointer hover:bg-muted/20'}`}>
-        <FishCheck aria-label={'启用'+name+' '+def.name} disabled={locked||full} checked={false} onChange={()=>add(def)}/>
-        <span className="w-32 font-medium">{def.name}</span>
-        <span className="text-muted-foreground tabular-nums">{pref.direction} {pref.threshold} {def.unit}</span>
-      </label>;
-    })}
   </div>;
 }
 
