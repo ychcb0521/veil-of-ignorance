@@ -119,3 +119,22 @@ it('独立启停净累积90%全平，不改急跌保护',()=>{
  fireEvent.click(input);expect(input).not.toBeChecked();
  expect(screen.getByLabelText('1分钟急跌保护阈值')).toHaveValue(12);
 });
+
+it('安检通道独立保存第六项，不重置全平及原五项',()=>{
+ const doubleVeto={version:'a5c-double-raw4-v3',addition:{maxRounds:4},capture:{razors:{plans:[]}}} as unknown as PaperGap['doubleVeto'];
+ const original:PaperGap={...a5Gap(),doubleVeto,holdingNetExit:'holding-net-dd90-v1'};
+ let current:PaperGap|undefined;
+ function Form({init}:{init:PaperGap}){
+  const [v,set]=useState<PaperGap|undefined>(init);current=v;
+  return <PaperGapEditor value={v} set={set} memory><GapRules.Consumer>{rules=>rules.inspection}</GapRules.Consumer></PaperGapEditor>;
+ }
+ const first=render(<Form init={original}/>);
+ fireEvent.click(screen.getByLabelText(/加仓趋势辅助/));
+ expect(current).toEqual({...original,additionNet55:'addition-net-dd55-v1'});
+ first.unmount();
+ render(<Form init={JSON.parse(JSON.stringify(current))}/>);
+ expect(screen.getByLabelText(/加仓趋势辅助/)).toBeChecked();
+ expect(screen.getByText(/六项趋势佐证/)).toBeVisible();
+ fireEvent.click(screen.getByLabelText(/加仓趋势辅助/));
+ expect(JSON.parse(JSON.stringify(current))).toEqual(original);
+});

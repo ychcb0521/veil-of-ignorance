@@ -27,6 +27,7 @@ export async function bestCapture(row:FishCaptureTemplate){
   return copy.settings;
 }
 export const BEST_55_NAME='2026最优＋55%';
+import {NET55} from './net55';
 const helperId='best-2026-net-drawdown-55-v1';
 export async function bestCapture55(row:FishCaptureTemplate) {
   // bestCapture authenticates the complete source and returns a deep copy.
@@ -35,8 +36,8 @@ export async function bestCapture55(row:FishCaptureTemplate) {
   if(draft.roles?.length!==1 || !evidence || evidence.mode!=='and' ||
      evidence.cards.filter(card=>card.enabled).length!==5) throw Error('原版五项趋势证据不完整');
   evidence.cards.push({
-    id:helperId, featureId:'net-drawdown-v1', enabled:true,
-    pref:{direction:'<',threshold:'55',statistic:'结果',constraints:[]},
+    id:helperId, featureId:NET55.id, enabled:true,
+    pref:{direction:NET55.direction,threshold:String(NET55.threshold),statistic:NET55.statistic,constraints:[]},
   });
   delete draft.roleFingerprint;
   return freezeFishCaptureTemplate(draft,NET_ROLLING_DEFS);

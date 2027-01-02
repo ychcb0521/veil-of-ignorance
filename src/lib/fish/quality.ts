@@ -543,6 +543,7 @@ export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: numbe
   entryVersion: HoldingEntryVersion = HOLDING_DIRECT_ENTRY_V2) => {
   const identity: unknown[] = [s.signalId ?? s.id, qualityMonitorEntryAt(s, timeBasis), g.id, g.rule ?? null, hours, g.snapshot.definitionKey, g.snapshot.statistic, g.snapshot.interval, g.snapshot.scale, g.snapshot.H];
   if(g.live373)identity.push(stableEntryJson(g.live373));
+  if(!s.binanceEntry&&g.paperGap?.additionNet55)identity.push(g.paperGap.additionNet55);
   if(!s.binanceEntry&&g.paperGap?.holdingNetExit)identity.push(g.paperGap.holdingNetExit);
   if(!s.binanceEntry&&g.paperGap?.minuteExitPct!==undefined)identity.push(['paper-minute-exit-v1',g.paperGap.minuteExitPct]);
   if(!s.binanceEntry&&g.paperGap?.return373B)identity.push(g.paperGap.return373B);
@@ -1249,7 +1250,8 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
             continuation:config.continuation,
             carriedAdditions,impulse1115Position:config.impulse1115Position,classifiedImpulsePositions:config.classifiedImpulsePositions,liveAt,advantage:group.advantage,readAdvantage,ordinaryExit:closed?{at:finalTime,price:finalPrice,atOpen:trigger?.fillPrice==null||!!trigger.atOpen,mirror:trigger?.cause?.kind==='mirror-take-profit'}:undefined};
           if(double?.version==='a5c-double-total3-v2'||double?.version==='a5c-double-raw4-v3'||double?.version==='a5c-net12-v4')opts.totalThree=true;
-          if(double)opts.doubleVeto=(await import('./paperDoubleVeto')).doubleVetoReader(double,row,load,signal);
+          if(double)opts.doubleVeto=(await import('./paperDoubleVeto')).doubleVetoReader(double,row,load,signal,
+            sample.binanceEntry ? undefined : group.paperGap?.additionNet55);
           const calculated=await findCalculatorAdditions(opts);
           if(sample.paperRecovery && sample.exitAudit && !sample.binanceEntry){
             try{

@@ -44,7 +44,14 @@ export function PaperGapEditor({value,set,basic,position,children,memory,live=fa
       {value.doubleVeto.version==='a5c-net12-v4'&&<div>加仓否决 · 带方向的两因素 ADX 原值（14 / 3），最近 48 根已收盘 15 分钟 K 线的 12 小时净累积 ＜ 0。缺读数时跳过本次加仓。</div>}
       {(value.doubleVeto.version==='a5c-double-raw4-v3'||value.doubleVeto.version==='a5c-net12-v4')&&<div>方案 0 含 5 分钟 ATR 占比 ＜0.3% 或 ＞4.5%、15 分钟 ＜{value.doubleVeto.capture.razors?.plans[0]?.gates?.flatMap(g=>g.kind==='atr14-15m-signal-pct-v1'?[g.upperExclusive]:[])[0]??1}% 否决。另查已收盘 15 分钟原版、自制双因素 ADX 原值，任一 ＜−4 否决。</div>}
       {value.doubleVeto.capture.razors?.plans.flatMap(p=>p.gates??[]).map((g,i)=>g.kind===MEMORY5&&g.enabled?<div key={i}>加仓否决 · 量能充沛度·记忆 5分钟原值 ＜ {g.upperExclusive}（14 / 3 / 7，正负权重 1.5 / 0.7，最小分母 1）</div>:null)}
-      <div>每次先查方案 0 的 {value.doubleVeto.capture.razors.plans.reduce((n,p)=>n+p.rules.filter(r=>r.enabled).length+(p.gates??[]).filter(g=>g.enabled).length,0)} 项否决，再核验五项趋势佐证。缺读数跳过。加仓后按最新均衡线或 AVG₂ 退出。</div>
+      <label className="flex items-start gap-2 py-1">
+        <input type="checkbox" className="mt-0.5" checked={!!value.additionNet55}
+          onChange={e=>set({...value,additionNet55:e.target.checked?'addition-net-dd55-v1':undefined})}/>
+        <span>仅模拟 · 加仓趋势辅助 · 净累积滚动正峰回撤 ＜ 55%
+          <span className="block text-muted-foreground">与捕捞「2026最优＋55%」一致。每轮按本币已收 5 分钟两因素 ADX 14/3 普通 12 小时净累积，取最近 144 个读数（含当前）。达到 55%、峰值非正或缺读数均否决加仓。</span>
+        </span>
+      </label>
+      <div>每次先查方案 0 的 {value.doubleVeto.capture.razors.plans.reduce((n,p)=>n+p.rules.filter(r=>r.enabled).length+(p.gates??[]).filter(g=>g.enabled).length,0)} 项否决，再核验{value.additionNet55?"六":"五"}项趋势佐证。缺读数跳过。加仓后按最新均衡线或 AVG₂ 退出。</div>
  </div>;
  const addition=value?.doubleVeto?.addition;
  const balance=addition&&<div className="space-y-1 text-xs">
