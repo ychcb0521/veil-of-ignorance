@@ -138,3 +138,20 @@ it('安检通道独立保存第六项，不重置全平及原五项',()=>{
  fireEvent.click(screen.getByLabelText(/加仓趋势辅助/));
  expect(JSON.parse(JSON.stringify(current))).toEqual(original);
 });
+
+it('剃刀B与90%全平相互独立，取消后恢复原设置',()=>{
+ const orig:PaperGap={...a5Gap(),holdingNetExit:'holding-net-dd90-v1'};
+ let current:PaperGap|undefined;
+ function Form(){
+  const [v,set]=useState<PaperGap|undefined>(orig);current=v;
+  return <PaperGapEditor value={v} set={set} memory><GapRules.Consumer>{r=>r.fullExit}</GapRules.Consumer></PaperGapEditor>;
+ }
+ render(<Form/>);
+ const box=screen.getByLabelText(/奥卡姆剃刀 B/);
+ expect(box).not.toBeChecked();
+ fireEvent.click(box);
+ expect(current).toEqual({...orig,razorBExit:'razor-b-5h-8-5-v1'});
+ expect(screen.getByLabelText(/持仓净累积回撤/)).toBeChecked();
+ fireEvent.click(box);
+ expect(JSON.parse(JSON.stringify(current))).toEqual(orig);
+});

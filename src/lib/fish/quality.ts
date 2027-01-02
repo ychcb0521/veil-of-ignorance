@@ -220,7 +220,7 @@ export interface QualityResult {
   exitReading?: number;
   holdingNetPeak?: import('./holdingNetExit').NetPeak;
   pendingExit?: QualityTrigger;
-  exitSnapshot?: { downCross?:CrossEvidence; flowExit?:QualityTrigger['flowExit']; barOpenTime: number; observedAt: number; previous?: { at: number; reading: number }; cause?: QualityExitCause; atOpen?:boolean; stage?: 'before' | 'after'; advantage?:QualityAdvantageState };
+  exitSnapshot?: { razorBExit?:QualityTrigger['razorBExit']; downCross?:CrossEvidence; flowExit?:QualityTrigger['flowExit']; barOpenTime: number; observedAt: number; previous?: { at: number; reading: number }; cause?: QualityExitCause; atOpen?:boolean; stage?: 'before' | 'after'; advantage?:QualityAdvantageState };
 }
 /** Drawdowns are nonnegative losses; an absent measurement is never a measured zero. */
 /** 持仓否决试验的版本号：同步过的方案为 v3（止损价成交），旧试验保持 v2。 */
@@ -544,6 +544,7 @@ export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: numbe
   const identity: unknown[] = [s.signalId ?? s.id, qualityMonitorEntryAt(s, timeBasis), g.id, g.rule ?? null, hours, g.snapshot.definitionKey, g.snapshot.statistic, g.snapshot.interval, g.snapshot.scale, g.snapshot.H];
   if(g.live373)identity.push(stableEntryJson(g.live373));
   if(!s.binanceEntry&&g.paperGap?.additionNet55)identity.push(g.paperGap.additionNet55);
+  if(!s.binanceEntry&&g.paperGap?.razorBExit)identity.push(g.paperGap.razorBExit);
   if(!s.binanceEntry&&g.paperGap?.holdingNetExit)identity.push(g.paperGap.holdingNetExit);
   if(!s.binanceEntry&&g.paperGap?.minuteExitPct!==undefined)identity.push(['paper-minute-exit-v1',g.paperGap.minuteExitPct]);
   if(!s.binanceEntry&&g.paperGap?.return373B)identity.push(g.paperGap.return373B);
@@ -1344,6 +1345,23 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         }
       }
     }
+    if(group.paperGap?.razorBExit==='razor-b-5h-8-5-v1' && !sample.binanceEntry && !live373 && !prior?.followBasis){
+      // A stop reached inside the next minute must not preempt its opening sale.
+      const atOpen=trigger && (trigger.atOpen || trigger.fillPrice==null);
+      const through=Math.min(finalTime,atOpen?trigger.at-1:Infinity,(nextOpenExit?.signal.at??Infinity)-1);
+      const first=Math.floor(afterMemory/QUALITY_MINUTE)*QUALITY_MINUTE;
+      if(first+QUALITY_MINUTE<=through){
+        const {firstRazorB,RAZOR_B_BARS}=await import('./razorB');
+        const start=first-(RAZOR_B_BARS-1)*QUALITY_MINUTE;
+        const history=await load(row,start,since,pp,signal);
+        const bars=history.filter(b=>b.openTime>=start&&b.openTime<since).concat(prices);
+        const hit=firstRazorB(bars,afterMemory,through);
+        if(hit){
+          const {at,close,...evidence}=hit;
+          nextOpenExit={signal:{at,reading:hit.position,atOpen:true,barOpenTime:at-QUALITY_MINUTE,razorBExit:evidence},close};
+        }
+      }
+    }
     if(nextOpenExit){
       trigger=nextOpenExit.signal;
       const at=trigger.at;
@@ -1356,7 +1374,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       stopFill=undefined;sellStageBoundary=false;
       additionFills=additionFills.filter(f=>f.at<at);additionFill=additionFills[0];
       additionReductions=additionReductions?.filter(f=>f.at<at);
-      if(mirrorFill && mirrorFill.at>=at)mirrorFill=undefined;
+      if(mirrorFill && (mirrorFill.at>at || mirrorFill.at===at && !(trigger.razorBExit && mirrorFill.atOpen)))mirrorFill=undefined;
       atrRejected=atrRejected?.filter(f=>f.at<at);
       additionVetoes=additionVetoes?.filter(v=>v.at<at);
       additionSkips=additionSkips?.filter(v=>v.at<at);
@@ -1378,7 +1396,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     if(savedAdditionBlock!=null&&savedAdditionBlock<=finalTime)additionNote='首次箱体断裂已确认，本笔持仓停止后续加仓；第二次独立断裂时终止，其他卖出条件继续生效';
     // New additions may precede a mirror found by the initial price replay.
     // Earlier K exits/stage pauses cannot retain that speculative future sale.
-    if(group.addition?.positionVersion===HOLDING_LEDGER_ADDITION_VERSION&&mirrorFill&&(mirrorFill.at>finalTime||mirrorFill.at===finalTime&&(sellStageBoundary||closed&&trigger?.cause?.kind!=='mirror-take-profit')&&(trigger?.atOpen||!mirrorFill.atOpen)))mirrorFill=undefined;
+    if(group.addition?.positionVersion===HOLDING_LEDGER_ADDITION_VERSION&&mirrorFill&&(mirrorFill.at>finalTime||mirrorFill.at===finalTime&&!(trigger?.razorBExit&&mirrorFill.atOpen)&&(sellStageBoundary||closed&&trigger?.cause?.kind!=='mirror-take-profit')&&(trigger?.atOpen||!mirrorFill.atOpen)))mirrorFill=undefined;
     const held = prices.filter(b => b.openTime < finalTime);
     // Truncate speculative soft confirmations at the actual earlier addition/K/hard exit.
     const savedAdvantage=advantageChecks.filter(s=>s.at<=finalTime).at(-1)??prior?.advantageState;
@@ -1438,8 +1456,8 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       exitReading: closed ? trigger!.reading : undefined,
       ...(holdingNetPeak?{holdingNetPeak}:{}),
       pendingExit: !closed ? trigger : undefined,
-      exitSnapshot: trigger?.barOpenTime != null ? {...(trigger.downCross?{downCross:trigger.downCross}:{}),...(trigger.flowExit?{flowExit:trigger.flowExit}:{}),barOpenTime:trigger.barOpenTime,observedAt:trigger.at,previous:trigger.previous,cause:trigger.cause,atOpen:trigger.atOpen,...(trigger.stage ? { stage: trigger.stage } : {}),...(trigger.advantage?{advantage:trigger.advantage}:{})} : undefined,
-      reason: trigger?.holdingNetExit ? `5 分钟普通 12 小时净累积从持仓正峰 ${trigger.holdingNetExit.peak} 回落至 ${trigger.reading}，回撤 ≥ 90%，${closed?'次开全平':'等待次开价全平'}` : trigger?.paperMemory ? `5 分钟量能充沛度·记忆原值 ${trigger.reading} 低于 ${trigger.paperMemory.side==='净亏'?'-1':'-10'}，整笔${trigger.paperMemory.side}（预估净额 ${trigger.paperMemory.net} U），${closed?'次开全平':'等待次开价全平'}` : trigger?.downCross ? (trigger.stage==='after'?'组合后段 · ':trigger.stage==='before'?'组合前段 · ':'')+
+      exitSnapshot: trigger?.barOpenTime != null ? {...(trigger.razorBExit?{razorBExit:trigger.razorBExit}:{}),...(trigger.downCross?{downCross:trigger.downCross}:{}),...(trigger.flowExit?{flowExit:trigger.flowExit}:{}),barOpenTime:trigger.barOpenTime,observedAt:trigger.at,previous:trigger.previous,cause:trigger.cause,atOpen:trigger.atOpen,...(trigger.stage ? { stage: trigger.stage } : {}),...(trigger.advantage?{advantage:trigger.advantage}:{})} : undefined,
+      reason: trigger?.razorBExit ? '奥卡姆剃刀 B · 5 小时高点回撤 '+trigger.razorBExit.drop+'% ＞ 8%，区间位置 '+trigger.razorBExit.position+'% ＜ 5%，'+(closed?'次开全平':'等待次开价全平') : trigger?.holdingNetExit ? `5 分钟普通 12 小时净累积从持仓正峰 ${trigger.holdingNetExit.peak} 回落至 ${trigger.reading}，回撤 ≥ 90%，${closed?'次开全平':'等待次开价全平'}` : trigger?.paperMemory ? `5 分钟量能充沛度·记忆原值 ${trigger.reading} 低于 ${trigger.paperMemory.side==='净亏'?'-1':'-10'}，整笔${trigger.paperMemory.side}（预估净额 ${trigger.paperMemory.net} U），${closed?'次开全平':'等待次开价全平'}` : trigger?.downCross ? (trigger.stage==='after'?'组合后段 · ':trigger.stage==='before'?'组合前段 · ':'')+
         sellThresholdText({direction:'<',threshold:trigger.downCross.threshold,downCross:trigger.downCross.rule})+
         '，第 '+trigger.downCross.hits+(trigger.downCross.rule.version===SELL_DURATION_VERSION?' 次持续达标（':' 次穿越（')+trigger.downCross.start.reading+' → '+trigger.downCross.end.reading+'）'+
         (trigger.advantage?'，优势分级 '+trigger.advantage.observation.grade+' 已确认 '+trigger.advantage.count+' 根':'')+
