@@ -1,7 +1,7 @@
 import type { InstantPositionSettings } from './instantPositionSettings';
 
 export type GapWindow={enabled:boolean; from:number; until:number|null; reset:boolean};
-export type PaperGap={version:'paper-gap-v1'; windows:GapWindow[]; return373B?:'return373b-v1'; additionBudget?:'paper-add-shared-v2'; minuteExitPct?:number; additionNet55?:'addition-net-dd55-v1'; razorBExit?:typeof import('./razorB').RAZOR_B; holdingNetExit?:'holding-net-dd90-v1'; fixedFive:boolean; fixedThree?:true; equityThree?:true; doubleVeto?:import('./paperDoubleVeto').DoubleVeto; lossGuard?:"paper-dbl5-loss-v1"};
+export type PaperGap={version:'paper-gap-v1'; windows:GapWindow[]; return373B?:'return373b-v1'; additionBudget?:'paper-add-shared-v2'; minuteExitPct?:number; additionNet55?:'addition-net-dd55-v1'; razorB555Exit?:typeof import('./razorB').RAZOR_B_555; razorBExit?:typeof import('./razorB').RAZOR_B; holdingNetExit?:'holding-net-dd90-v1'; fixedFive:boolean; fixedThree?:true; equityThree?:true; doubleVeto?:import('./paperDoubleVeto').DoubleVeto; lossGuard?:"paper-dbl5-loss-v1"};
 export const a5Gap=():PaperGap=>({version:'paper-gap-v1',fixedFive:true,windows:[
   {enabled:true,from:48,until:72,reset:false},
   {enabled:true,from:240,until:null,reset:true}
@@ -17,6 +17,7 @@ export function gapIdentity(g:PaperGap){
   if(g.fixedThree!==undefined&&(g.fixedThree!==true||g.fixedFive))throw Error('模拟首仓比例配置冲突');
   if(g.version!=='paper-gap-v1'||typeof g.fixedFive!=='boolean'||g.windows.length!==2)throw Error('模拟开仓间隔配置无效');
   if(g.additionNet55!==undefined && (g.additionNet55!=='addition-net-dd55-v1'||!g.doubleVeto))throw Error('持仓加仓净累积否决需要双否决方案及正确版本');
+  if(g.razorB555Exit!==undefined && g.razorB555Exit!=='razor-b-5h-5-5-v1')throw Error('未知奥卡姆剃刀B 5/5/5卖出版本');
   if(g.razorBExit!==undefined && g.razorBExit!=='razor-b-5h-8-5-v1')throw Error('未知奥卡姆剃刀B卖出版本');
   if(g.holdingNetExit!==undefined && g.holdingNetExit!=='holding-net-dd90-v1')throw Error('未知持仓净累积回撤版本');
   if(g.minuteExitPct!==undefined && (!Number.isFinite(g.minuteExitPct)||g.minuteExitPct<=0||g.minuteExitPct>=100))throw Error('1分钟急跌保护须大于0且小于100');

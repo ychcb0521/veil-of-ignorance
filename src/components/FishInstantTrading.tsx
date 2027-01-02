@@ -260,7 +260,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
           <option value="">消化吸收默认规则</option>
           {standard&&<option value="best:2026">2026最优 · 基准</option>}
           {net90&&<option value="best:net90">{net90.name} · 模拟</option>}
-          {selected && <option value={'applied:'+selected.templateId}>{selected.plan.paperGap?.razorBExit?'剃刀 B · 5h 8%/5% ＋ ':''}{selected.plan.paperGap?.additionNet55 ? (selected.plan.paperGap.holdingNetExit?'加仓 ＜ 55% ＋ 全平 ≥ 90% · 模拟':'加仓 ＜ 55% · 模拟') : selected.plan.paperGap?.holdingNetExit ? '持仓净累积回撤 ≥ 90% · 模拟' : names?.forMonitor(selected.plan,selected.templateId)?.name??selected.name}{draftOnly ? '（本机）' : '（已应用）'}</option>}
+          {selected && <option value={'applied:'+selected.templateId}>{selected.plan.paperGap?.razorB555Exit?'剃刀 B · 5h 5%/5% ＋ ':''}{selected.plan.paperGap?.razorBExit?'剃刀 B · 5h 8%/5% ＋ ':''}{selected.plan.paperGap?.additionNet55 ? (selected.plan.paperGap.holdingNetExit?'加仓 ＜ 55% ＋ 全平 ≥ 90% · 模拟':'加仓 ＜ 55% · 模拟') : selected.plan.paperGap?.holdingNetExit ? '持仓净累积回撤 ≥ 90% · 模拟' : names?.forMonitor(selected.plan,selected.templateId)?.name??selected.name}{draftOnly ? '（本机）' : '（已应用）'}</option>}
           {copy && !templates.some(t=>t.id===copy.id) && <option value={copy.id}>{copy.name}（工作副本）</option>}
           {templates.map(t => <option key={t.id} value={t.id}>{t.formal?t.name:names?.names.get(t.id)?.name??t.name}</option>)}
         </select>

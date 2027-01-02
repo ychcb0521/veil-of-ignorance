@@ -147,10 +147,16 @@ it('剃刀B与90%全平相互独立，取消后恢复原设置',()=>{
   return <PaperGapEditor value={v} set={set} memory><GapRules.Consumer>{r=>r.fullExit}</GapRules.Consumer></PaperGapEditor>;
  }
  render(<Form/>);
- const box=screen.getByLabelText(/奥卡姆剃刀 B/);
+ const box=screen.getByLabelText(/奥卡姆剃刀 B · 5 小时高点回撤 ＞ 8%/);
+ const fine=screen.getByLabelText(/奥卡姆剃刀 B · 5 小时高点回撤 ＞ 5%/);
+ expect(fine).not.toBeChecked();
  expect(box).not.toBeChecked();
  fireEvent.click(box);
  expect(current).toEqual({...orig,razorBExit:'razor-b-5h-8-5-v1'});
+ fireEvent.click(fine);
+ expect(current).toEqual({...orig,razorBExit:'razor-b-5h-8-5-v1',razorB555Exit:'razor-b-5h-5-5-v1'});
+ fireEvent.click(fine);
+ expect(box).toBeChecked();
  expect(screen.getByLabelText(/持仓净累积回撤/)).toBeChecked();
  fireEvent.click(box);
  expect(JSON.parse(JSON.stringify(current))).toEqual(orig);

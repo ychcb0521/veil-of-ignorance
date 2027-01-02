@@ -26,6 +26,13 @@ export function PaperGapEditor({value,set,basic,position,children,memory,live=fa
         <span className="block text-muted-foreground">每分钟收线，取含当前及建仓前的最近 300 根完整分钟线。区间位置为（收盘价 − 最低价）÷（最高价 − 最低价）。两项同时满足，不分盈亏，次分钟开盘全平。缺失或区间为零时跳过。</span>
       </span>
     </label>
+    <label className="flex items-start gap-2">
+      <input className="mt-0.5" type="checkbox" checked={!!value.razorB555Exit}
+        onChange={e=>set({...value,razorB555Exit:e.target.checked?'razor-b-5h-5-5-v1':undefined})}/>
+      <span>仅模拟 · 奥卡姆剃刀 B · 5 小时高点回撤 ＞ 5% 且区间位置 ＜ 5% 全平
+        <span className="block text-muted-foreground">取最近 300 根连续已收分钟线，包含当前和建仓前数据。缺口或高低相等时跳过。无论盈亏，次分钟开盘全平。两项剃刀同时启用时，回撤超过 5% 即满足回撤条件。</span>
+      </span>
+    </label>
     </>;
  const loss=value&&<div className="space-y-2 py-1 text-xs">
     <div className="flex flex-wrap items-center gap-2">

@@ -544,6 +544,7 @@ export const qualityResultKey = (s: QualitySample, g: QualityGroup, hours: numbe
   const identity: unknown[] = [s.signalId ?? s.id, qualityMonitorEntryAt(s, timeBasis), g.id, g.rule ?? null, hours, g.snapshot.definitionKey, g.snapshot.statistic, g.snapshot.interval, g.snapshot.scale, g.snapshot.H];
   if(g.live373)identity.push(stableEntryJson(g.live373));
   if(!s.binanceEntry&&g.paperGap?.additionNet55)identity.push(g.paperGap.additionNet55);
+  if(!s.binanceEntry&&g.paperGap?.razorB555Exit)identity.push(g.paperGap.razorB555Exit);
   if(!s.binanceEntry&&g.paperGap?.razorBExit)identity.push(g.paperGap.razorBExit);
   if(!s.binanceEntry&&g.paperGap?.holdingNetExit)identity.push(g.paperGap.holdingNetExit);
   if(!s.binanceEntry&&g.paperGap?.minuteExitPct!==undefined)identity.push(['paper-minute-exit-v1',g.paperGap.minuteExitPct]);
@@ -1345,7 +1346,9 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         }
       }
     }
-    if(group.paperGap?.razorBExit==='razor-b-5h-8-5-v1' && !sample.binanceEntry && !live373 && !prior?.followBasis){
+    // The 5% condition includes all 8% hits under the same window and position bound.
+    const razorDrop=group.paperGap?.razorB555Exit==='razor-b-5h-5-5-v1'?5:group.paperGap?.razorBExit==='razor-b-5h-8-5-v1'?8:undefined;
+    if(razorDrop && !sample.binanceEntry && !live373 && !prior?.followBasis){
       // A stop reached inside the next minute must not preempt its opening sale.
       const atOpen=trigger && (trigger.atOpen || trigger.fillPrice==null);
       const through=Math.min(finalTime,atOpen?trigger.at-1:Infinity,(nextOpenExit?.signal.at??Infinity)-1);
@@ -1355,10 +1358,10 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
         const start=first-(RAZOR_B_BARS-1)*QUALITY_MINUTE;
         const history=await load(row,start,since,pp,signal);
         const bars=history.filter(b=>b.openTime>=start&&b.openTime<since).concat(prices);
-        const hit=firstRazorB(bars,afterMemory,through);
+        const hit=firstRazorB(bars,afterMemory,through,razorDrop);
         if(hit){
           const {at,close,...evidence}=hit;
-          nextOpenExit={signal:{at,reading:hit.position,atOpen:true,barOpenTime:at-QUALITY_MINUTE,razorBExit:evidence},close};
+          nextOpenExit={signal:{at,reading:hit.position,atOpen:true,barOpenTime:at-QUALITY_MINUTE,razorBExit:razorDrop===5?{...evidence,dropPct:5}:evidence},close};
         }
       }
     }
@@ -1457,7 +1460,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       ...(holdingNetPeak?{holdingNetPeak}:{}),
       pendingExit: !closed ? trigger : undefined,
       exitSnapshot: trigger?.barOpenTime != null ? {...(trigger.razorBExit?{razorBExit:trigger.razorBExit}:{}),...(trigger.downCross?{downCross:trigger.downCross}:{}),...(trigger.flowExit?{flowExit:trigger.flowExit}:{}),barOpenTime:trigger.barOpenTime,observedAt:trigger.at,previous:trigger.previous,cause:trigger.cause,atOpen:trigger.atOpen,...(trigger.stage ? { stage: trigger.stage } : {}),...(trigger.advantage?{advantage:trigger.advantage}:{})} : undefined,
-      reason: trigger?.razorBExit ? '奥卡姆剃刀 B · 5 小时高点回撤 '+trigger.razorBExit.drop+'% ＞ 8%，区间位置 '+trigger.razorBExit.position+'% ＜ 5%，'+(closed?'次开全平':'等待次开价全平') : trigger?.holdingNetExit ? `5 分钟普通 12 小时净累积从持仓正峰 ${trigger.holdingNetExit.peak} 回落至 ${trigger.reading}，回撤 ≥ 90%，${closed?'次开全平':'等待次开价全平'}` : trigger?.paperMemory ? `5 分钟量能充沛度·记忆原值 ${trigger.reading} 低于 ${trigger.paperMemory.side==='净亏'?'-1':'-10'}，整笔${trigger.paperMemory.side}（预估净额 ${trigger.paperMemory.net} U），${closed?'次开全平':'等待次开价全平'}` : trigger?.downCross ? (trigger.stage==='after'?'组合后段 · ':trigger.stage==='before'?'组合前段 · ':'')+
+      reason: trigger?.razorBExit ? '奥卡姆剃刀 B · 5 小时高点回撤 '+trigger.razorBExit.drop+'% ＞ '+(trigger.razorBExit.dropPct??8)+'%，区间位置 '+trigger.razorBExit.position+'% ＜ 5%，'+(closed?'次开全平':'等待次开价全平') : trigger?.holdingNetExit ? `5 分钟普通 12 小时净累积从持仓正峰 ${trigger.holdingNetExit.peak} 回落至 ${trigger.reading}，回撤 ≥ 90%，${closed?'次开全平':'等待次开价全平'}` : trigger?.paperMemory ? `5 分钟量能充沛度·记忆原值 ${trigger.reading} 低于 ${trigger.paperMemory.side==='净亏'?'-1':'-10'}，整笔${trigger.paperMemory.side}（预估净额 ${trigger.paperMemory.net} U），${closed?'次开全平':'等待次开价全平'}` : trigger?.downCross ? (trigger.stage==='after'?'组合后段 · ':trigger.stage==='before'?'组合前段 · ':'')+
         sellThresholdText({direction:'<',threshold:trigger.downCross.threshold,downCross:trigger.downCross.rule})+
         '，第 '+trigger.downCross.hits+(trigger.downCross.rule.version===SELL_DURATION_VERSION?' 次持续达标（':' 次穿越（')+trigger.downCross.start.reading+' → '+trigger.downCross.end.reading+'）'+
         (trigger.advantage?'，优势分级 '+trigger.advantage.observation.grade+' 已确认 '+trigger.advantage.count+' 根':'')+
