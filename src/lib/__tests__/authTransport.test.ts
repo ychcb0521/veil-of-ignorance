@@ -32,7 +32,7 @@ const settingsSite = 'https://www.veilofignorance.tech';
 const settingsDb = 'https://elynuzxnvjzypjgzkemc.supabase.co/rest/v1/user_sim_state';
 const monitorKeys = 'fish-instant-monitor-settings.v2,fish-instant-monitor-settings.v1';
 const settingRead = (keys: string) => settingsDb + '?select=key%2Cvalue%2Cupdated_at&key=not.like.idb%3A%25&user_id=eq.owner&key=in.(' + keys + ')';
-it.each([monitorKeys,'fish-account-settings.v1,fish_notify_v1,fish_mail_transport_v1'])('正式域名跨域取不到 %s 时能从站内核对，保留账号和两条 key 过滤', async keys => {
+it.each([monitorKeys,...[10,11].map(n=>Array.from({length:n},(_,i)=>'fish-instant-monitor-settings.v'+(n-i)).join(',')),'fish-account-settings.v1,fish_notify_v1,fish_mail_transport_v1'])('正式域名跨域取不到 %s 时能从站内核对，保留账号和两条 key 过滤', async keys => {
   const upstream = settingRead(keys);
   const gateway = settingsSite + '/instant-campaign-api' + new URL(upstream).search;
   const row = {key:keys.split(',')[0],value:{plan:{label:'监测_20261221_B'}}};

@@ -3,13 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getUnpersistedStateMetadata, readPersistedStateRaw, subscribePersistedStateHydration, writePersistedStateRaw } from '@/lib/persistedStateStorage';
 import { getUserPrefix } from '@/lib/userStoragePrefix';
 import {hasMemory5} from '@/lib/fish/razorLimits';
-import { FISH_INSTANT_MONITOR_V10_KEY,FISH_INSTANT_MONITOR_V9_KEY,FISH_INSTANT_MONITOR_V8_KEY, FISH_INSTANT_MONITOR_V7_KEY, FISH_INSTANT_MONITOR_V6_KEY, FISH_INSTANT_MONITOR_V5_KEY, FISH_INSTANT_MONITOR_V4_KEY, FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY, monitorPreferenceKey, monitorPreferenceKeys, type MonitorPreferenceKey, INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue, readInstantMonitorSettings, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
+import { FISH_INSTANT_MONITOR_V11_KEY,FISH_INSTANT_MONITOR_V10_KEY,FISH_INSTANT_MONITOR_V9_KEY,FISH_INSTANT_MONITOR_V8_KEY, FISH_INSTANT_MONITOR_V7_KEY, FISH_INSTANT_MONITOR_V6_KEY, FISH_INSTANT_MONITOR_V5_KEY, FISH_INSTANT_MONITOR_V4_KEY, FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY, monitorPreferenceKey, monitorPreferenceKeys, type MonitorPreferenceKey, INSTANT_TEMPLATE_MONITOR, instantMonitorTemplateIssue, readInstantMonitorSettings, type InstantMonitorPlanChoice } from '@/lib/fish/instantMonitorSettings';
 import { readFishPreferences, updateFishPreference } from '@/lib/fish/fishPreferencesDb';
 import { pushSimStateImmediately, sameJsonContent } from '@/lib/simStateSync';
 
 type Backup = { raw: string; savedAt: number; synced?: true };
 const backupKey = (owner: string, key: MonitorPreferenceKey) =>
-  (key === FISH_INSTANT_MONITOR_V10_KEY ? 'instant-monitor-settings.v10/' : key === FISH_INSTANT_MONITOR_V9_KEY ? 'instant-monitor-settings.v9/' : key === FISH_INSTANT_MONITOR_V8_KEY ? 'instant-monitor-settings.v8/' : key === FISH_INSTANT_MONITOR_V7_KEY ? 'instant-monitor-settings.v7/' : key === FISH_INSTANT_MONITOR_V6_KEY ? 'instant-monitor-settings.v6/' : key === FISH_INSTANT_MONITOR_V5_KEY ? 'instant-monitor-settings.v5/' : key === FISH_INSTANT_MONITOR_V4_KEY ? 'instant-monitor-settings.v4/' : key === FISH_INSTANT_MONITOR_V3_KEY ? 'instant-monitor-settings.v3/' : key === FISH_INSTANT_MONITOR_V2_KEY ? 'instant-monitor-settings.v2/' : 'instant-monitor-settings.v1/') + encodeURIComponent(owner);
+  (key === FISH_INSTANT_MONITOR_V11_KEY ? 'instant-monitor-settings.v11/' : key === FISH_INSTANT_MONITOR_V10_KEY ? 'instant-monitor-settings.v10/' : key === FISH_INSTANT_MONITOR_V9_KEY ? 'instant-monitor-settings.v9/' : key === FISH_INSTANT_MONITOR_V8_KEY ? 'instant-monitor-settings.v8/' : key === FISH_INSTANT_MONITOR_V7_KEY ? 'instant-monitor-settings.v7/' : key === FISH_INSTANT_MONITOR_V6_KEY ? 'instant-monitor-settings.v6/' : key === FISH_INSTANT_MONITOR_V5_KEY ? 'instant-monitor-settings.v5/' : key === FISH_INSTANT_MONITOR_V4_KEY ? 'instant-monitor-settings.v4/' : key === FISH_INSTANT_MONITOR_V3_KEY ? 'instant-monitor-settings.v3/' : key === FISH_INSTANT_MONITOR_V2_KEY ? 'instant-monitor-settings.v2/' : 'instant-monitor-settings.v1/') + encodeURIComponent(owner);
 const syncOptions = { preference: true, waitForRetry: true };
 type Pending = { owner: string; preference: MonitorPreferenceKey; backup: Backup; localBackup?: Promise<boolean> };
 
@@ -124,7 +124,8 @@ export function useInstantMonitorSettings(owner: string | undefined) {
       ...(paperExecution && (cooldown ?? !!previousCooldown) ? {paperLossCooldown:previousCooldown??PAPER_LOSS_COOLDOWN} : {}),
       version: INSTANT_TEMPLATE_MONITOR, ...(paperExecution?{paperExecution}:{}), templateId: template.id, name: template.name, plan: structuredClone(template.plan),
     } : null;
-    const preference = template?.plan.paperGap?.razorB555Exit || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V10_KEY
+    const preference = template?.plan.paperGap?.liveExits || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V11_KEY
+      ? FISH_INSTANT_MONITOR_V11_KEY : template?.plan.paperGap?.razorB555Exit || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V10_KEY
       ? FISH_INSTANT_MONITOR_V10_KEY : template?.plan.paperGap?.razorBExit || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V9_KEY
       ? FISH_INSTANT_MONITOR_V9_KEY : template?.plan.paperGap?.additionNet55 || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V8_KEY
       ? FISH_INSTANT_MONITOR_V8_KEY : template?.plan.paperGap?.holdingNetExit || monitorPreferenceKey(owner)===FISH_INSTANT_MONITOR_V7_KEY

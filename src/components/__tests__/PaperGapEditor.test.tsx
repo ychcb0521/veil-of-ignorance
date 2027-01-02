@@ -162,3 +162,19 @@ it('五小时卖出与90%全平相互独立，取消后恢复原设置',()=>{
  fireEvent.click(box);
  expect(JSON.parse(JSON.stringify(current))).toEqual(orig);
 });
+
+it('实盘卖出单独选择，不继承模拟勾选，关闭后恢复旧模板',()=>{
+ const orig:PaperGap={...a5Gap(),holdingNetExit:'holding-net-dd90-v1',razorB555Exit:'razor-b-5h-5-5-v1'};
+ let current:PaperGap|undefined;
+ function Form(){
+  const [v,set]=useState<PaperGap|undefined>(orig);current=v;
+  return <PaperGapEditor value={v} set={set} live memory><GapRules.Consumer>{r=>r.fullExit}</GapRules.Consumer></PaperGapEditor>;
+ }
+ render(<Form/>);
+ const net=screen.getByLabelText(/^实盘 · 持仓净累积/);
+ const price=screen.getByLabelText(/^实盘 · 卖出 · 5 小时高点回撤 ＞ 5%/);
+ expect(net).not.toBeChecked();expect(price).not.toBeChecked();
+ fireEvent.click(net);fireEvent.click(price);
+ expect(current).toEqual({...orig,liveExits:{version:'live-exits-v1',net90:true,price:5}});
+ fireEvent.click(price);fireEvent.click(net);expect(current).toEqual(orig);
+});

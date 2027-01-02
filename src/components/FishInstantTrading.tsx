@@ -3,7 +3,7 @@ import {CookingSection} from './CookingSection';
 import {cooldownHours} from '@/lib/fish/paperLossCooldown';
 import {newPaperMemoryExit} from '@/lib/fish/paperRecoveryPolicy';
 import {INSTANT_TEMPLATE_MONITOR,readInstantMonitorSettings} from '@/lib/fish/instantMonitorSettings';
-import {DIGEST_TEMPLATE} from '@/lib/fish/liveDigest';
+import {DIGEST_TEMPLATE,liveDigest} from '@/lib/fish/liveDigest';
 import {PaperGapEditor} from './PaperGapEditor';
 import {paperGapForEdit} from '@/lib/fish/paperGap';
 import {freezeQualityPlan} from '@/lib/fish/qualityPlanVersions';
@@ -136,8 +136,8 @@ function InstantHoldingPlanEditor({ basic, position, plan, applied, templateId, 
   </fieldset>;
 }
 
-function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecutor }: {
-  oldExecutor?: boolean;
+function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecutor, supportsLiveExits }: {
+  oldExecutor?: boolean; supportsLiveExits?:boolean;
   state: FishQualityState; done: () => void; preview?: ReactNode; positionReady: boolean;
 }) {
   const names=useQualityTemplateNames();
@@ -216,6 +216,10 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
     setSaving(true);
     try {
       const next=plan && choice ? { ...choice, plan, name: plan.label } : choice;
+      if(next?.plan.paperGap?.liveExits){
+        if(!supportsLiveExits)throw Error('实盘卖出未应用，请连接支持 1373 卖出的执行器再保存。');
+        if(!liveDigest(next.id,next.plan.paperGap)?.liveExits)throw Error('实盘卖出模板不匹配，未保存。');
+      }
       if(next?.plan.paperGap&&!recovery)throw Error('模拟首仓规则需要启用离线恢复 v3');
       if(recovery && next) await monitor.save(next,'paper-recovery-v3',cooldown); else await monitor.save(next);
       if(canonical && !plan && state.account){
@@ -260,7 +264,7 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
           <option value="">消化吸收默认规则</option>
           {standard&&<option value="best:2026">2026最优 · 基准</option>}
           {net90&&<option value="best:net90">{net90.name} · 模拟</option>}
-          {selected && <option value={'applied:'+selected.templateId}>{selected.plan.paperGap?.razorB555Exit?'卖出 · 5h 5%/5% ＋ ':''}{selected.plan.paperGap?.razorBExit?'卖出 · 5h 8%/5% ＋ ':''}{selected.plan.paperGap?.additionNet55 ? (selected.plan.paperGap.holdingNetExit?'加仓 ＜ 55% ＋ 全平 ≥ 90% · 模拟':'加仓 ＜ 55% · 模拟') : selected.plan.paperGap?.holdingNetExit ? '持仓净累积回撤 ≥ 90% · 模拟' : names?.forMonitor(selected.plan,selected.templateId)?.name??selected.name}{draftOnly ? '（本机）' : '（已应用）'}</option>}
+          {selected && <option value={'applied:'+selected.templateId}>{selected.plan.paperGap?.liveExits&&('实盘卖出 '+[selected.plan.paperGap.liveExits.net90?'90%':'',selected.plan.paperGap.liveExits.price?'5h '+selected.plan.paperGap.liveExits.price+'%/5%':''].filter(Boolean).join(' ＋ ')+' ｜ ')}{selected.plan.paperGap?.razorB555Exit?'卖出 · 5h 5%/5% ＋ ':''}{selected.plan.paperGap?.razorBExit?'卖出 · 5h 8%/5% ＋ ':''}{selected.plan.paperGap?.additionNet55 ? (selected.plan.paperGap.holdingNetExit?'加仓 ＜ 55% ＋ 全平 ≥ 90% · 模拟':'加仓 ＜ 55% · 模拟') : selected.plan.paperGap?.holdingNetExit ? '持仓净累积回撤 ≥ 90% · 模拟' : names?.forMonitor(selected.plan,selected.templateId)?.name??selected.name}{draftOnly ? '（本机）' : '（已应用）'}</option>}
           {copy && !templates.some(t=>t.id===copy.id) && <option value={copy.id}>{copy.name}（工作副本）</option>}
           {templates.map(t => <option key={t.id} value={t.id}>{t.formal?t.name:names?.names.get(t.id)?.name??t.name}</option>)}
         </select>
@@ -284,7 +288,9 @@ function HoldingTemplateSettings({ state, done, preview, positionReady, oldExecu
     {canonical && recovery && !dirty &&
       <p className="text-xs text-muted-foreground">{referencePlan?.name} · {edited?'工作副本，保存后生效':positionIssue?'持仓模板匹配':'已应用'}
         {positionIssue&&<span className="text-destructive"> · {positionIssue}</span>}</p>}
-    {!dirty && choice?.plan.paperGap?.holdingNetExit && <p className="text-xs text-muted-foreground">
+    {choice?.id===DIGEST_TEMPLATE&&choice.plan.paperGap?.return373B&&!supportsLiveExits&&
+      <p role="status" className="text-xs text-destructive">尚未连接支持 1373 实盘卖出的执行器。新增实盘卖出不可用，模拟设置独立。</p>}
+    {!dirty && choice?.plan.paperGap?.holdingNetExit && !choice.plan.paperGap.liveExits && <p className="text-xs text-muted-foreground">
       持仓正峰回撤 ≥ 90% 仅用于新模拟仓。捕捞请另选「2026最优＋55%」，实盘执行器沿用原规则。
     </p>}
     {oldExecutor && choice?.id===DIGEST_TEMPLATE && choice.plan.paperGap?.return373B &&
@@ -576,7 +582,7 @@ export function FishInstantTrading({ state, capturing, children }: { state: Fish
         event.preventDefault();
         settingsTrigger.current?.focus({ preventScroll: true });
       }}>
-        {settingsView === 'after' && <HoldingTemplateSettings key={state.account} oldExecutor={!!follow?.connected && follow.digest1344!==1}
+        {settingsView === 'after' && <HoldingTemplateSettings key={state.account} supportsLiveExits={!!follow?.connected&&follow.exits1373===1&&follow.digest1344===1} oldExecutor={!!follow?.connected && follow.digest1344!==1}
           state={state} done={closeSettings} preview={waiting} positionReady={instantReady}/>}
         {settingsView === 'extras' && <LiveExtrasSettings state={state} follow={follow} done={closeSettings}/>}
       </FishConditionDialogContent>}

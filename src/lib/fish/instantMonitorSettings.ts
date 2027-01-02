@@ -12,12 +12,14 @@ export const FISH_INSTANT_MONITOR_V4_KEY = 'fish-instant-monitor-settings.v4';
 export const FISH_INSTANT_MONITOR_V5_KEY = 'fish-instant-monitor-settings.v5';
 export const FISH_INSTANT_MONITOR_V6_KEY = 'fish-instant-monitor-settings.v6';
 export const FISH_INSTANT_MONITOR_V7_KEY = 'fish-instant-monitor-settings.v7';
+export const FISH_INSTANT_MONITOR_V11_KEY = 'fish-instant-monitor-settings.v11';
 export const FISH_INSTANT_MONITOR_V10_KEY = 'fish-instant-monitor-settings.v10';
 export const FISH_INSTANT_MONITOR_V9_KEY = 'fish-instant-monitor-settings.v9';
 export const FISH_INSTANT_MONITOR_V8_KEY = 'fish-instant-monitor-settings.v8';
-export const monitorPreferenceKeys = [FISH_INSTANT_MONITOR_V10_KEY,FISH_INSTANT_MONITOR_V9_KEY,FISH_INSTANT_MONITOR_V8_KEY, FISH_INSTANT_MONITOR_V7_KEY, FISH_INSTANT_MONITOR_V6_KEY, FISH_INSTANT_MONITOR_V5_KEY, FISH_INSTANT_MONITOR_V4_KEY, FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY] as const;
+export const monitorPreferenceKeys = [FISH_INSTANT_MONITOR_V11_KEY,FISH_INSTANT_MONITOR_V10_KEY,FISH_INSTANT_MONITOR_V9_KEY,FISH_INSTANT_MONITOR_V8_KEY, FISH_INSTANT_MONITOR_V7_KEY, FISH_INSTANT_MONITOR_V6_KEY, FISH_INSTANT_MONITOR_V5_KEY, FISH_INSTANT_MONITOR_V4_KEY, FISH_INSTANT_MONITOR_V3_KEY, FISH_INSTANT_MONITOR_V2_KEY, FISH_INSTANT_MONITOR_KEY] as const;
 export type MonitorPreferenceKey = typeof monitorPreferenceKeys[number];
 export function monitorPreferenceKey(owner: string): MonitorPreferenceKey {
+  if(readPersistedStateRaw(getUserPrefix(owner)+FISH_INSTANT_MONITOR_V11_KEY)!==null)return FISH_INSTANT_MONITOR_V11_KEY;
   if(readPersistedStateRaw(getUserPrefix(owner)+FISH_INSTANT_MONITOR_V10_KEY)!==null)return FISH_INSTANT_MONITOR_V10_KEY;
   if(readPersistedStateRaw(getUserPrefix(owner)+FISH_INSTANT_MONITOR_V9_KEY)!==null)return FISH_INSTANT_MONITOR_V9_KEY;
   if(readPersistedStateRaw(getUserPrefix(owner)+FISH_INSTANT_MONITOR_V8_KEY)!==null)return FISH_INSTANT_MONITOR_V8_KEY;

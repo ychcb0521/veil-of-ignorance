@@ -1331,7 +1331,9 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     }
     // Existing exits (including the memory rule) win ties. Reconstruct from
     // the actual first fill when a checkpoint has no saved peak.
-    if(group.paperGap?.holdingNetExit==='holding-net-dd90-v1' && !sample.binanceEntry && !live373 && !prior?.followBasis){
+    const liveExits=live373 && group.live373?.digest?.version==='digest-1373' ? group.live373.digest.liveExits : undefined;
+    const paperExitAllowed=!sample.binanceEntry&&!prior?.followBasis;
+    if(liveExits?.net90 || (paperExitAllowed&&group.paperGap?.holdingNetExit==='holding-net-dd90-v1')){
       const {STEP,scanNetPeak,holdingNetRows}=await import('./holdingNetExit');
       const cut=Math.floor(Math.min(memoryEnd,(nextOpenExit?.signal.at??Infinity)-1)/STEP)*STEP;
       if(cut>afterMemory){
@@ -1347,8 +1349,8 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       }
     }
     // The 5% condition includes all 8% hits under the same window and position bound.
-    const razorDrop=group.paperGap?.razorB555Exit==='razor-b-5h-5-5-v1'?5:group.paperGap?.razorBExit==='razor-b-5h-8-5-v1'?8:undefined;
-    if(razorDrop && !sample.binanceEntry && !live373 && !prior?.followBasis){
+    const razorDrop=sample.binanceEntry?liveExits?.price:group.paperGap?.razorB555Exit==='razor-b-5h-5-5-v1'?5:group.paperGap?.razorBExit==='razor-b-5h-8-5-v1'?8:undefined;
+    if(razorDrop && (paperExitAllowed||liveExits?.price)){
       // A stop reached inside the next minute must not preempt its opening sale.
       const atOpen=trigger && (trigger.atOpen || trigger.fillPrice==null);
       const through=Math.min(finalTime,atOpen?trigger.at-1:Infinity,(nextOpenExit?.signal.at??Infinity)-1);
@@ -1367,6 +1369,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
     }
     if(nextOpenExit){
       trigger=nextOpenExit.signal;
+      if(liveExits&&(trigger.razorBExit||trigger.holdingNetExit))trigger.liveMarketExit=true;
       const at=trigger.at;
       exitBar=prices.find(b=>b.openTime===at);
       if(!exitBar && at===end && !sample.exitAudit){
@@ -1460,7 +1463,7 @@ async function evaluateQualityPhase(sample: QualitySample, group: QualityGroup, 
       ...(holdingNetPeak?{holdingNetPeak}:{}),
       pendingExit: !closed ? trigger : undefined,
       exitSnapshot: trigger?.barOpenTime != null ? {...(trigger.razorBExit?{razorBExit:trigger.razorBExit}:{}),...(trigger.downCross?{downCross:trigger.downCross}:{}),...(trigger.flowExit?{flowExit:trigger.flowExit}:{}),barOpenTime:trigger.barOpenTime,observedAt:trigger.at,previous:trigger.previous,cause:trigger.cause,atOpen:trigger.atOpen,...(trigger.stage ? { stage: trigger.stage } : {}),...(trigger.advantage?{advantage:trigger.advantage}:{})} : undefined,
-      reason: trigger?.razorBExit ? '卖出 · 5 小时高点回撤 '+trigger.razorBExit.drop+'% ＞ '+(trigger.razorBExit.dropPct??8)+'%，区间位置 '+trigger.razorBExit.position+'% ＜ 5%，'+(closed?'次开全平':'等待次开价全平') : trigger?.holdingNetExit ? `5 分钟普通 12 小时净累积从持仓正峰 ${trigger.holdingNetExit.peak} 回落至 ${trigger.reading}，回撤 ≥ 90%，${closed?'次开全平':'等待次开价全平'}` : trigger?.paperMemory ? `5 分钟量能充沛度·记忆原值 ${trigger.reading} 低于 ${trigger.paperMemory.side==='净亏'?'-1':'-10'}，整笔${trigger.paperMemory.side}（预估净额 ${trigger.paperMemory.net} U），${closed?'次开全平':'等待次开价全平'}` : trigger?.downCross ? (trigger.stage==='after'?'组合后段 · ':trigger.stage==='before'?'组合前段 · ':'')+
+      reason: trigger?.razorBExit ? '卖出 · 5 小时高点回撤 '+trigger.razorBExit.drop+'% ＞ '+(trigger.razorBExit.dropPct??8)+'%，区间位置 '+trigger.razorBExit.position+'% ＜ 5%，'+(trigger.liveMarketExit?'实盘请求全平':closed?'次开全平':'等待次开价全平') : trigger?.holdingNetExit ? `5 分钟普通 12 小时净累积从持仓正峰 ${trigger.holdingNetExit.peak} 回落至 ${trigger.reading}，回撤 ≥ 90%，${trigger.liveMarketExit?'实盘请求全平':closed?'次开全平':'等待次开价全平'}` : trigger?.paperMemory ? `5 分钟量能充沛度·记忆原值 ${trigger.reading} 低于 ${trigger.paperMemory.side==='净亏'?'-1':'-10'}，整笔${trigger.paperMemory.side}（预估净额 ${trigger.paperMemory.net} U），${closed?'次开全平':'等待次开价全平'}` : trigger?.downCross ? (trigger.stage==='after'?'组合后段 · ':trigger.stage==='before'?'组合前段 · ':'')+
         sellThresholdText({direction:'<',threshold:trigger.downCross.threshold,downCross:trigger.downCross.rule})+
         '，第 '+trigger.downCross.hits+(trigger.downCross.rule.version===SELL_DURATION_VERSION?' 次持续达标（':' 次穿越（')+trigger.downCross.start.reading+' → '+trigger.downCross.end.reading+'）'+
         (trigger.advantage?'，优势分级 '+trigger.advantage.observation.grade+' 已确认 '+trigger.advantage.count+' 根':'')+

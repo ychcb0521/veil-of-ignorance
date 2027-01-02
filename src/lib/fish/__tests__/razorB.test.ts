@@ -42,6 +42,19 @@ it('整段与续算同一开盘价全平，旧方案不变，缺次开价挂起'
  expect(pending.pendingExit?.razorBExit).toBeDefined();
  for(const part of [prev,pending])expect(await run(plan,T+3*M,part)).toMatchObject({status:'closed',endTime:full.endTime,endPrice:full.endPrice,reason:full.reason});
  low=94;
+ const liveSample:QualitySample={...sample,binanceEntry:{version:'binance-manual-monitor-v1',orderId:'1',price:99,quantity:1}};
+ const live=(price:5|8,until=T+3*M)=>evaluateQualitySample(liveSample,{...group,live373:{version:'live-return373b-v1',doubleVeto:{addition:{enabled:false}} as never,digest:{version:'digest-1373',windows:[],liveExits:{version:'live-exits-v1',price}}}},0,until,load,new AbortController().signal,undefined,99);
+ const observed=await live(5);
+ const {binanceManualAdvance}=await import('../binanceManualStrategy');
+ const decision=binanceManualAdvance({revision:1,monitor:{plan:group}} as never,{endTime:T,status:'open'} as never,observed)?.decision;
+ expect(decision).toMatchObject({kind:'close',action:{action:'close',at:T+2*M}});
+ expect(observed).toMatchObject({status:'closed',endTime:T+2*M,exitSnapshot:{razorBExit:{dropPct:5}}});
+ const noQuote=await live(5,T+2*M);
+ expect(noQuote.pendingExit?.liveMarketExit).toBe(true);
+ expect(binanceManualAdvance({revision:1,monitor:{plan:group}} as never,{endTime:T,status:'open'} as never,noQuote)?.decision?.kind).toBe('close');
+ expect((await live(8)).status).toBe('open');
+ expect((await evaluateQualitySample(liveSample,plan,0,T+3*M,load,new AbortController().signal,undefined,99)).status).toBe('open');
+
  expect((await run(plan,T+3*M)).status).toBe('open');
  for(const gap of [a5Gap(),plan.paperGap!]){
    const fine:QualityGroup={...group,paperGap:{...gap,razorB555Exit:'razor-b-5h-5-5-v1'}};

@@ -87,6 +87,7 @@ interface FollowState {
   mirrorSeatRelease?:1;
   cooldown?:import('@/lib/fish/instantCooldown').CooldownStatus;
   digest1344?:number;
+  exits1373?:number;
   live373?:number;
   c1319?:FundingStatus;
   lossPause?:import('@/lib/fish/liveLossPause').LossPauseStatus & {issue?:string};
@@ -182,7 +183,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     const savedFull = new Set<string>(), writingFull=new Set<string>();
     let supportsEventMirror = false;
     let supportsFeeMirror = false;
-    let supportsDigest=false;
+    let supportsDigest=false, supportsExits=false;
     let supportsGuardPlus = false;
     let supportsHandoff = false;
     let known = new Set<string>();
@@ -215,6 +216,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
           && row.admittedAt >= startedAt && now - row.admittedAt <= liveEntryRuleOf(row.liveEntry).windowMs
           && allowsNew(row))
         .flatMap(row => {
+          if(row.frozenMonitor?.admission.round.liveDigest?.version==='digest-1373' && (!supportsExits||!supportsDigest||!supportsHandoff))return [];
           if(row.frozenMonitor?.admission.round.liveDigest && !supportsDigest && !known.has(row.id))return [];
           const campaign = currentUsdtFollowCampaign(row, supportsGuardPlus, now, supportsEventMirror && supportsHandoff, control.current.mirrorI15Sizing===1);
           if (!campaign || campaign.liveEntry?.version === 2 && !supportsFeeMirror) return [];
@@ -231,7 +233,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
         credentials: 'omit', redirect: 'error', priority: 'high',
         signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(kind === 'status' ? 6000 : 12000)]),
-        body: JSON.stringify({ owner, command: kind, campaigns: entries, live373:1,digest1344:1,
+        body: JSON.stringify({ owner, command: kind, campaigns: entries, live373:1,digest1344:1,exits1373:1,
           ...(kind==='sync' && cooldownStatus ? {cooldownCaptures:cooldownCaptures()}:{}),
           ...(kind==='sync' && savedFull.size ? {seatReceipts:[...savedFull].slice(0,100)}:{}),
           ...(revision === undefined ? {} : {controlRevision: revision}) }),
@@ -333,6 +335,8 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
         const capabilityChanged=supportsGuardPlus!==(payload.guardPlusAdditions===1);
         if(supportsDigest!==(payload.digest1344===1))pending=true;
         supportsDigest=payload.digest1344===1;
+        if(supportsExits!==(payload.exits1373===1))pending=true;
+        supportsExits=payload.exits1373===1;
         supportsGuardPlus=payload.guardPlusAdditions===1;
         if (supportsEventMirror !== (payload.eventMirrorSizing === 1)) pending = true;
         supportsEventMirror = payload.eventMirrorSizing === 1;
@@ -491,7 +495,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
   const syncSimulatedWatch = useCallback<import('@/lib/fish/simulatedExitAudit').SimulatedAuditCommand>((id,watch,signal) =>
     readMirror({command:'simulated-exit-watch',id,watch},signal,6000,true), [readMirror]);
   const readManualMonitor = useCallback((signal: AbortSignal) =>
-    readMirror<BinanceManualState>({ command: 'manual-monitor-status',manualActions:1,live373:1,digest1344:1, atrRejectExit:1, marginRejectExit:1, followBasisVersion: USDT_FOLLOW_MONITOR_BASIS }, signal, 10_000), [readMirror]);
+    readMirror<BinanceManualState>({ command: 'manual-monitor-status',manualActions:1,live373:1,digest1344:1,exits1373:1, atrRejectExit:1, marginRejectExit:1, followBasisVersion: USDT_FOLLOW_MONITOR_BASIS }, signal, 10_000), [readMirror]);
   // A distinct wire version makes old executors reject a scoped binding rather than run the full template.
   const selectManualMonitor = useCallback((anchor: BinanceManualAnchor, enabled: boolean, selectionRevision: number | undefined,
     monitor: InstantMonitorSettings | undefined, controlRevision: number | undefined, automatic: boolean, signal: AbortSignal) =>
@@ -512,7 +516,7 @@ export function useUsdtFollow(owner: string | undefined, tracking: FishCdaTracki
     }, signal, 60_000, true);
   }, [readMirror]);
   const advanceManualMonitor = useCallback((id: string, revision: number, checkpoint: QualityResult, decision: BinanceManualDecision | undefined, signal: AbortSignal, planEpoch?: number) =>
-    readMirror({ command: 'manual-monitor-update',manualActions:1,live373:1,digest1344:1, id, revision, checkpoint, decision, planEpoch,
+    readMirror({ command: 'manual-monitor-update',manualActions:1,live373:1,digest1344:1,exits1373:1, id, revision, checkpoint, decision, planEpoch,
       followBasisVersion: checkpoint.followBasis?.version }, signal, 15_000, true), [readMirror]);
   const readWatchdogBinding = useCallback((signal:AbortSignal)=>
     readMirror<{hash?:string}>({command:'watchdog-binding'},signal,20000,true),[readMirror]);

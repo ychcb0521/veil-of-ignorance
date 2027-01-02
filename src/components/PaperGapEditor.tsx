@@ -11,7 +11,24 @@ export function PaperGapEditor({value,set,basic,position,children,memory,live=fa
  const mode=live?'实盘':'模拟';
  const rolling=value?.minuteExitPct===15 && value.doubleVeto?.addition?.maxRounds===4;
  const profit=memory&&<p className="text-xs">{mode} · 净盈 · 5m 量能记忆 ＜ −10</p>;
+ const exits=value?.liveExits;
+ const updateLive=(net90:boolean,price?:5|8)=>{
+   if(!value)return;
+   const {liveExits:old,...base}=value;
+   set(net90||price?{...base,liveExits:{version:'live-exits-v1',...(net90?{net90:true}:{}),...(price?{price}:{})}}:base);
+ };
  const fullExit=value&&<>
+    {live&&<fieldset className="space-y-2 border-b pb-3">
+      <legend className="font-medium">实盘卖出 · 新仓</legend>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={!!exits?.net90}
+        onChange={e=>updateLive(e.target.checked,exits?.price)}/>实盘 · 持仓净累积回撤 ≥ 90% 无条件全平</label>
+      <p className="text-muted-foreground">每 5 分钟收线检查普通 12 小时净累积，从首笔成交起跟踪正峰，加减仓不重置。</p>
+      {([8,5] as const).map(p=><label key={p} className="flex items-center gap-2"><input type="checkbox" checked={exits?.price===p}
+        onChange={e=>updateLive(!!exits?.net90,e.target.checked?p:undefined)}/>实盘 · 卖出 · 5 小时高点回撤 ＞ {p}% 且区间位置 ＜ 5% 全平</label>)}
+      <p className="text-muted-foreground">两档价格规则选一，可与 90% 并用。含建仓前及当前的 300 根连续已收分钟线，缺口或无振幅跳过。任一已选规则满足即请求平掉余仓，不分盈亏，成交以交易所回报为准。旧仓沿用原设置。</p>
+      <p>实盘须保存并连接支持新版卖出的执行器，旧模拟勾选不会自动启用实盘。</p>
+    </fieldset>}
+    {live&&<p className="font-medium">模拟卖出 · 独立设置</p>}
     <label className="flex items-start gap-2">
       <input className="mt-0.5" type="checkbox" checked={!!value.holdingNetExit}
         onChange={e=>set({...value,holdingNetExit:e.target.checked?'holding-net-dd90-v1':undefined})}/>

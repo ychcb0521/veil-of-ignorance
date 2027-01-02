@@ -14,7 +14,9 @@ export function settingsReadGatewayUrl(target: URL, siteOrigin?: string): string
   const selected = filters.find(item => item.startsWith('in.(') && item.endsWith(')'));
   if (!selected) return null;
   const keys = selected.slice(4, -1).split(',').map(key => key.replace(/^"|"$/g, ''));
-  const monitor = keys.length === 2 && keys.includes('fish-instant-monitor-settings.v2') && keys.includes('fish-instant-monitor-settings.v1');
+  // Match the complete versioned monitor read only. Never forward unrelated keys.
+  const monitor = [2,10,11].includes(keys.length) && Array.from({length:keys.length},(_,i)=>
+    'fish-instant-monitor-settings.v'+(i+1)).every(key=>keys.includes(key));
   const account = keys.includes('fish-account-settings.v1') && keys.includes('fish_notify_v1') && keys.includes('fish_mail_transport_v1');
   return monitor || account ? siteOrigin + '/instant-campaign-api' + target.search : null;
 }

@@ -139,7 +139,7 @@ async function readPreferenceGroup(owner: string, keys: string[], timeoutMs?: nu
   return false;
 }
 
-// The editor needs only the applied v2/v1 selection. Keep these keys out of
+// The editor reads the versioned monitor choices as one selection. Keep these keys out of
 // the general request so a slower, older response cannot overwrite this read.
 const monitorReads = new Map<string, Promise<boolean>>();
 export function loadInstantMonitorPreferences(owner: string) {

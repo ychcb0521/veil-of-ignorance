@@ -75,12 +75,12 @@ export async function evaluateInstantMonitor(sample: QualitySample, monitor: Ins
 /** 立即市价退出的挂起原因：镜像限时终止，以及 DBL-5 防守线红叉（2026-12-08 起不等下一根 1 分钟收盘）。 */
 export const isImmediatePendingExit=(cause?:QualityExitCause)=>isMirrorClockExit(cause)||!!cause?.boxBreakEvidence;
 export function instantMonitorExitDue(result:QualityResult):boolean {
-  return result.status==='closed'||result.status==='open'&&isImmediatePendingExit(result.pendingExit?.cause)
+  return result.status==='closed'||result.status==='open'&&(isImmediatePendingExit(result.pendingExit?.cause)||result.pendingExit?.liveMarketExit===true)
     &&Number.isFinite(result.pendingExit!.at)&&result.pendingExit!.at<=result.evaluatedAt
     &&Number.isFinite(result.endPrice)&&result.endPrice!>0;
 }
 export function instantMonitorSale(result: QualityResult): ScreenedCdaTrigger {
-  const pending=result.status==='open'&&result.pendingExit&&isImmediatePendingExit(result.pendingExit.cause)&&instantMonitorExitDue(result)?result.pendingExit:undefined;
+  const pending=result.status==='open'&&result.pendingExit&&instantMonitorExitDue(result)?result.pendingExit:undefined;
   return { at: pending?pending.at:result.endTime!, closePrice: pending?.cause?.boxBreakEvidence&&pending.fillPrice!=null?pending.fillPrice:result.endPrice!,
     evidence: { version: INSTANT_TEMPLATE_MONITOR, reason: 'template', detail: result.reason || '持仓监测模板触发卖出' } };
 }

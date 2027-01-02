@@ -49,6 +49,7 @@ export function paperMinuteExit(minute:Pick<ResearchBar,'openTime'|'open'|'high'
     cause:{id:'paper-minute-exit-v1',kind:'drop-1m',label:'1分钟急跌保护（模拟全平）',direction:'>',threshold:pct}};
 }
 export interface QualityTrigger {
+  liveMarketExit?:true;
   razorBExit?:{dropPct?:5|8;high:number;low:number;drop:number;position:number};
   holdingNetExit?:{peak:number;value:number};
   paperMemory?:{side:string;net:number};

@@ -1,7 +1,13 @@
 import type { InstantPositionSettings } from './instantPositionSettings';
 
 export type GapWindow={enabled:boolean; from:number; until:number|null; reset:boolean};
-export type PaperGap={version:'paper-gap-v1'; windows:GapWindow[]; return373B?:'return373b-v1'; additionBudget?:'paper-add-shared-v2'; minuteExitPct?:number; additionNet55?:'addition-net-dd55-v1'; razorB555Exit?:typeof import('./razorB').RAZOR_B_555; razorBExit?:typeof import('./razorB').RAZOR_B; holdingNetExit?:'holding-net-dd90-v1'; fixedFive:boolean; fixedThree?:true; equityThree?:true; doubleVeto?:import('./paperDoubleVeto').DoubleVeto; lossGuard?:"paper-dbl5-loss-v1"};
+export type LiveExits={version:'live-exits-v1';net90?:true;price?:5|8};
+export function checkLiveExits(x:LiveExits){
+ if(!x||x.version!=='live-exits-v1'||(!x.net90&&!x.price)||
+   (x.net90!==undefined&&x.net90!==true)||(x.price!==undefined&&x.price!==5&&x.price!==8)||
+   Object.keys(x).some(k=>!['version','net90','price'].includes(k)))throw Error('实盘全平规则版本或参数不支持');
+}
+export type PaperGap={liveExits?:LiveExits;version:'paper-gap-v1'; windows:GapWindow[]; return373B?:'return373b-v1'; additionBudget?:'paper-add-shared-v2'; minuteExitPct?:number; additionNet55?:'addition-net-dd55-v1'; razorB555Exit?:typeof import('./razorB').RAZOR_B_555; razorBExit?:typeof import('./razorB').RAZOR_B; holdingNetExit?:'holding-net-dd90-v1'; fixedFive:boolean; fixedThree?:true; equityThree?:true; doubleVeto?:import('./paperDoubleVeto').DoubleVeto; lossGuard?:"paper-dbl5-loss-v1"};
 export const a5Gap=():PaperGap=>({version:'paper-gap-v1',fixedFive:true,windows:[
   {enabled:true,from:48,until:72,reset:false},
   {enabled:true,from:240,until:null,reset:true}
@@ -16,6 +22,10 @@ export function gapIdentity(g:PaperGap){
   if(g.equityThree!==undefined&&(g.equityThree!==true||g.fixedFive||g.fixedThree))throw Error('模拟权益版本冲突');
   if(g.fixedThree!==undefined&&(g.fixedThree!==true||g.fixedFive))throw Error('模拟首仓比例配置冲突');
   if(g.version!=='paper-gap-v1'||typeof g.fixedFive!=='boolean'||g.windows.length!==2)throw Error('模拟开仓间隔配置无效');
+  if(g.liveExits!==undefined){
+    checkLiveExits(g.liveExits);
+    if(!g.return373B||!g.equityThree||g.additionBudget||g.doubleVeto?.version!=='a5c-double-raw4-v3'||g.windows.some(w=>w.enabled&&w.reset))throw Error('实盘卖出需使用匹配的持仓模板');
+  }
   if(g.additionNet55!==undefined && (g.additionNet55!=='addition-net-dd55-v1'||!g.doubleVeto))throw Error('持仓加仓净累积否决需要双否决方案及正确版本');
   if(g.razorB555Exit!==undefined && g.razorB555Exit!=='razor-b-5h-5-5-v1')throw Error('未知卖出版本（5/5/5）');
   if(g.razorBExit!==undefined && g.razorBExit!=='razor-b-5h-8-5-v1')throw Error('未知卖出版本（5/8/5）');
@@ -31,7 +41,7 @@ export function gapIdentity(g:PaperGap){
     return [enabled,from,until,reset];
   });
   if(g.lossGuard!==undefined&&g.lossGuard!=="paper-dbl5-loss-v1")throw Error("未知模拟红叉版本");
-  return JSON.stringify([g.version,g.fixedFive,rows,...(g.return373B?[g.return373B]:[]),...(g.equityThree?['paper-equity-three-v1']:[]),...(g.fixedThree?['paper-fixed-three-v1']:[]),...(g.additionBudget?[g.additionBudget]:[]),...(g.lossGuard?[g.lossGuard]:[]),...(g.doubleVeto?[g.doubleVeto.version]:[])]);
+  return JSON.stringify([g.version,g.fixedFive,rows,...(g.liveExits?[[g.liveExits.version,!!g.liveExits.net90,g.liveExits.price??0]]:[]),...(g.return373B?[g.return373B]:[]),...(g.equityThree?['paper-equity-three-v1']:[]),...(g.fixedThree?['paper-fixed-three-v1']:[]),...(g.additionBudget?[g.additionBudget]:[]),...(g.lossGuard?[g.lossGuard]:[]),...(g.doubleVeto?[g.doubleVeto.version]:[])]);
 }
 export function gapDecision(g:PaperGap,at:number,last?:number){
   gapIdentity(g);
