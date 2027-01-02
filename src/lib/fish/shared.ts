@@ -124,21 +124,9 @@ export class FishRequestPool {
   async whenLiveIdle<T>(signal: AbortSignal, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
     if (signal.aborted) throw signal.reason ?? new DOMException('已取消', 'AbortError');
     if (this.liveSignals.size || this.idleRead) throw new FishIdlePreempted('waiting');
-    const task = new AbortController();
-    this.idleRead = task;
-    const cancel = () => task.abort(signal.reason);
-    if (signal.aborted) cancel(); else signal.addEventListener('abort', cancel, {once:true});
-    try {
-      if (task.signal.aborted) throw task.signal.reason;
-      const result = await read(task.signal);
-      if (task.signal.aborted) throw task.signal.reason;
-      return result;
-    } catch (cause) {
-      if (task.signal.aborted) throw task.signal.reason;
-      throw cause;
-    }
-    finally { signal.removeEventListener('abort', cancel); this.idleRead = undefined; }
+    return this.backgroundRead(signal, read, false);
   }
+
 
   prioritize(signal: AbortSignal) {
     this.idleRead?.abort(new FishIdlePreempted('reading'));
@@ -162,21 +150,26 @@ export class FishRequestPool {
 
   // Deadlined entry evidence can use one non-reserved slot, below live reads and above capture.
   async paperEvidence<T>(signal: AbortSignal, read: (sg: AbortSignal) => Promise<T>): Promise<T> {
-    const task = new AbortController();
-    const stop = () => task.abort(signal.reason);
-    if (signal.aborted) stop();
-    else signal.addEventListener('abort', stop, {once:true});
-    this.paper.add(task.signal);
+    return this.backgroundRead(signal, read, true);
+  }
+
+  private async backgroundRead<T>(parent: AbortSignal, read: (signal: AbortSignal) => Promise<T>, paper: boolean) {
+    if (parent.aborted) throw parent.reason;
+    const task = new AbortController(), { signal } = task;
+    const cancel = () => task.abort(parent.reason);
+    parent.addEventListener('abort', cancel, { once: true });
+    if (paper) this.paper.add(signal);
+    else this.idleRead = task;
     try {
-      if (task.signal.aborted) throw task.signal.reason;
-      const result = await read(task.signal);
-      if (task.signal.aborted) throw task.signal.reason;
+      const result = await read(signal);
+      if (signal.aborted) throw signal.reason;
       return result;
     } catch (error) {
-      throw task.signal.aborted ? task.signal.reason : error;
+      throw signal.aborted ? signal.reason : error;
     } finally {
-      signal.removeEventListener('abort', stop);
-      this.paper.delete(task.signal);
+      parent.removeEventListener('abort', cancel);
+      if (paper) this.paper.delete(signal);
+      else this.idleRead = undefined;
     }
   }
 

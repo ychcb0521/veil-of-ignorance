@@ -1,3 +1,4 @@
+import {fishDelay} from './shared';
 import type {PreEntryRecord, PreEntryRound} from './preEntryMonitor';
 import type {QualityResult} from './quality';
 import {assertBinancePublicAllowed,noteBinanceRateLimit} from '../binanceRateLimit';
@@ -94,11 +95,7 @@ export async function firstBinancePaperTrade(symbol:string,after:number,signal:A
   if(!response.ok){if([418,429].includes(response.status))noteBinanceRateLimit(response);throw Error('确认后的合约成交报价尚不可用');}
   const rows=await response.json(), t=Array.isArray(rows)&&rows[0];
   if(Array.isArray(rows)&&rows.length===0 && end<after+3599999){
-    await new Promise<void>((resolve,reject)=>{
-      const stop=()=>{clearTimeout(timer);reject(signal.reason);};
-      const timer=setTimeout(()=>{signal.removeEventListener('abort',stop);resolve();},750);
-      signal.addEventListener('abort',stop,{once:true});if(signal.aborted)stop();
-    });
+    await fishDelay(750,signal).catch(error=>{throw signal.aborted ? signal.reason : error;});
     continue;
   }
   if(!t||!Number.isSafeInteger(t.T)||t.T<after||t.T>end||!Number.isSafeInteger(t.a)||!(Number(t.p)>0&&Number.isFinite(Number(t.p)))||!(Number(t.q)>0))throw Error('缺少确认后的首笔合约成交');

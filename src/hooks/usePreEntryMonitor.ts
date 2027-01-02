@@ -265,9 +265,10 @@ export function usePreEntryMonitor(owner: string | undefined, enabled: boolean, 
         if (hours && await paperLossBlocked(owner,source,times.capturedAt,signal,hours))
           return skipped(`同币亏损冷却 ${hours} 小时，跳过开仓`);
         check();
-        const verified = await assessPaperAdmission(record,completed,(through,prior)=>readPageInstantMonitor(
-          {...record.sample,paperAdmissionCheckAt:times.confirmedAt},
-          monitor,record.matchedAt!,through,signal,prior,times.confirmedAt,paperSize(completed.instantPosition,monitor.plan?.paperGap)),
+        const sample = {...record.sample,paperAdmissionCheckAt:times.confirmedAt};
+        const size = paperSize(completed.instantPosition,monitor.plan?.paperGap);
+        const verified = await assessPaperAdmission(record,completed,
+          (through,prior)=>readPageInstantMonitor(sample,monitor,record.matchedAt!,through,signal,prior,times.confirmedAt,size),
           after=>readPaperAdmissionTrade(source,after,signal,()=>{ trace.lastQuoteRequestAt = Date.now(); }));
         check();
         if (verified.state !== 'eligible') return verified;

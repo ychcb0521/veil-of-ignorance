@@ -402,14 +402,22 @@ export class FishScanner {
     });
   }
 
+  // One historical admission may advance through multiple checkpoints. Reuse
+  // only a clock that already proves the entire requested interval is closed.
+  private paperClocks = new WeakMap<AbortSignal, {symbol:string; at:number; now:number}>();
   async trackInstantMonitor(sample: QualitySample, monitor: InstantMonitorSettings, buyAt: number,
     target: number, signal: AbortSignal, previous?: QualityResult, exchangeAt?: number, position?: import('./fish/instantPositionSettings').InstantPositionSettings) {
+    const admission = signal;
     const read = async (signal: AbortSignal) => {
       const { symbol } = sample.source;
       const historical = sample.paperAdmissionCheckAt != null;
-      const streamTime = !historical && !sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance'
+      const clock = historical && previous ? this.paperClocks.get(admission) : undefined;
+      const streamTime = clock && clock.symbol === symbol && clock.at === sample.paperAdmissionCheckAt && clock.now >= target
+        ? clock.now : !historical && !sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance'
         ? instantStreamClock(symbol, target) : undefined;
       const { now, load, marketEnd, marketStart } = await this.qualityMarket([symbol], signal, undefined, streamTime);
+      if (historical && !marketEnd && now >= target)
+        this.paperClocks.set(admission, {symbol, at:sample.paperAdmissionCheckAt!, now});
       const end = Math.min(target, await marketEnd?.(symbol) ?? now);
       const start = monitor.plan.initialization ? await marketStart?.(symbol) : undefined;
       const closedMinute = Math.floor(now / 60_000) * 60_000;
