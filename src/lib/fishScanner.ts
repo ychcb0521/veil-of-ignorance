@@ -9,7 +9,7 @@ import { isTrendDBarSignal } from './fish/trendD';
 import { roundBarInputs } from '@/lib/deepDig/features';
 import { WickProgress } from './fish/wickProgress';
 import { LiveAdditionVetoCache } from './fish/liveAdditionVeto';
-import { instantMinuteOpening, instantStreamClock } from './fish/instantMinuteStream';
+import { closedMinute as streamedMinute, instantMinuteOpening, instantStreamClock } from './fish/instantMinuteStream';
 import { captureMarketOrder } from '@/lib/fish/captureMarketOrder';
 import { validateCaptureExclusions, type CaptureExclusions } from './fish/captureExclusions';
 import { admitted, type Accepted, captureAdmission, candidateKey, type CaptureAdmissionOptions, type CandidateAdmissions, type Candidate } from './fish/captureAdmission';
@@ -402,8 +402,6 @@ export class FishScanner {
     });
   }
 
-  // One historical admission may advance through multiple checkpoints. Reuse
-  // only a clock that already proves the entire requested interval is closed.
   private paperClocks = new WeakMap<AbortSignal, {symbol:string; at:number; now:number}>();
   async trackInstantMonitor(sample: QualitySample, monitor: InstantMonitorSettings, buyAt: number,
     target: number, signal: AbortSignal, previous?: QualityResult, exchangeAt?: number, position?: import('./fish/instantPositionSettings').InstantPositionSettings) {
@@ -413,8 +411,12 @@ export class FishScanner {
       const { symbol } = sample.source;
       const historical = sample.paperAdmissionCheckAt != null;
       const clock = historical && previous ? this.paperClocks.get(admission) : undefined;
+      const binance = !sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance' && sample.source.market!=='us_stock' && !isTuringCupSymbol(symbol);
+      const bar=binance && streamedMinute(symbol,target);
+      const adapter=this.adapters.get('binance');
+      if (bar && adapter instanceof FishAdapter) adapter.seedMinutes(symbol,[bar]);
       const streamTime = clock && clock.symbol === symbol && clock.at === sample.paperAdmissionCheckAt && clock.now >= target
-        ? clock.now : !historical && !sample.exitAudit && (sample.source.exchange ?? 'binance') === 'binance'
+        ? clock.now : binance
         ? instantStreamClock(symbol, target) : undefined;
       const { now, load, marketEnd, marketStart } = await this.qualityMarket([symbol], signal, undefined, streamTime, historical || paperExit);
       if (historical && !marketEnd && now >= target)

@@ -6,6 +6,9 @@ import { FishWeightBudget, fishDelay } from '../src/lib/fish/shared';
 import { evaluateInstantMonitor, instantMonitorSample } from '../src/lib/fish/instantMonitorExecution';
 import type { readPageInstantMonitor } from '../src/hooks/useFish';
 
+// Carry only closed, public minute candles between isolated decisions. Keep
+// account state, plan revisions, order ownership and cancellation per task.
+const minutes = new Map<string,NonNullable<ReturnType<FishAdapter['recentMinutes']>>>();
 const task = 'veil-native-exit-audit-v1';
 type Evaluate = typeof readPageInstantMonitor;
 type Args = Parameters<Evaluate>;
@@ -31,13 +34,15 @@ async function replay(input: Input) {
   const now = Number((await read('time',1)).serverTime);
   if (!Number.isSafeInteger(now) || end > now || !Number.isSafeInteger(liveAt) || liveAt > now + 30000) throw Error('等待币安时钟确认');
   const adapter = new FishAdapter('binance', read, () => true);
+  if (workerData.minutes) adapter.seedMinutes(sample.source.symbol,workerData.minutes);
   const load = createFishReconstructionLoader(new Map([['binance', adapter]]), async () => now);
-  return evaluateInstantMonitor(instantMonitorSample(sample, buyAt), monitor, end, load, signal, previous, undefined, liveAt, input.position);
+  const result=await evaluateInstantMonitor(instantMonitorSample(sample, buyAt), monitor, end, load, signal, previous, undefined, liveAt, input.position);
+  return {result,minutes:adapter.recentMinutes(sample.source.symbol,end)};
 }
 
 export const isAuditWorker = workerData?.task === task && !!parentPort;
 export async function runAuditWorker() {
-  try { parentPort!.postMessage({result:await replay(workerData.input),cooldown:readBinanceCooldown()}); }
+  try { parentPort!.postMessage({...await replay(workerData.input),cooldown:readBinanceCooldown()}); }
   catch (error) { parentPort!.postMessage({error:error instanceof Error ? error.message : '行情核验失败',cooldown:readBinanceCooldown()}); }
 }
 
@@ -45,7 +50,8 @@ let cooldown: BinanceCooldown | null = null;
 export const evaluateNativeExit: Evaluate = async (sample, monitor, buyAt, end, signal, previous, liveAt, position) => {
   signal.throwIfAborted();
   if (cooldown && cooldown.until > Date.now()) throw new BinanceRateLimitError(cooldown);
-  const worker = new Worker(new URL(import.meta.url), {workerData:{task, input:{sample,monitor,buyAt,end,previous,liveAt,position}}});
+  const symbol=sample.source.symbol;
+  const worker = new Worker(new URL(import.meta.url), {workerData:{task, minutes:minutes.get(symbol), input:{sample,monitor,buyAt,end,previous,liveAt,position}}});
   try {
     return await new Promise<Awaited<ReturnType<Evaluate>>>((resolve,reject) => {
       const abort = () => reject(new DOMException('消化吸收优先','AbortError'));
@@ -54,7 +60,12 @@ export const evaluateNativeExit: Evaluate = async (sample, monitor, buyAt, end, 
       worker.once('error',reject);
       worker.once('message', msg => {
         if (msg.cooldown) cooldown = msg.cooldown;
-        if (msg.error) reject(Error(msg.error)); else resolve(msg.result);
+        if (msg.error) return reject(Error(msg.error));
+        if (!signal.aborted && msg.minutes?.length && msg.minutes.at(-1).openTime >= (minutes.get(symbol)?.at(-1)?.openTime ?? 0)) {
+          minutes.set(symbol,msg.minutes);
+          if (minutes.size>32) minutes.delete(minutes.keys().next().value!);
+        }
+        resolve(msg.result);
       });
     });
   } finally { await worker.terminate(); }

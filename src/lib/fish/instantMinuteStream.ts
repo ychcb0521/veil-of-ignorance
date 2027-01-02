@@ -1,3 +1,11 @@
+import {parseBinanceKlineRow,type ResearchBar} from '../deepRsa/window';
+
+const finals=new Map<string,ResearchBar>();
+export function closedMinute(symbol:string,cut:number) {
+  const bar=finals.get(symbol);
+  return bar && bar.openTime+MINUTE===cut ? bar : undefined;
+}
+
 const MINUTE = 60_000;
 const openings = new Map<string, { at: number; price: number }>();
 const eventTimes = new Map<string, number>();
@@ -55,9 +63,31 @@ export async function* exitReads<T,R>(rows:readonly T[], signal:AbortSignal, rea
   }
 }
 
-/** Wake on market messages, independently of browser timer alignment. */
+// A live and a simulated book can observe the same contract. Share its
+// socket until the last reader leaves; a stale socket cannot publish after that.
+const subscriptions = new Map<string,Set<()=>void>>();
 export function watchInstantMinuteStreams(symbols: string[], wake: () => void) {
-  const watched = new Set(symbols);
+  const fresh = [...new Set(symbols)].filter(s=>!subscriptions.has(s));
+  const notify=()=>wake();
+  for (const s of symbols) {
+    if (!subscriptions.has(s)) subscriptions.set(s,new Set());
+    subscriptions.get(s)!.add(notify);
+  }
+  for(let i=0;i<fresh.length;i+=64) connectMinutes(fresh.slice(i,i+64));
+  return ()=>{
+    for(const s of symbols){
+      const listeners=subscriptions.get(s);
+      if (!listeners?.delete(notify) || listeners.size) continue;
+      subscriptions.delete(s);
+      openings.delete(s);eventTimes.delete(s);finals.delete(s);
+      const release=streamsBySymbol.get(s);
+      streamsBySymbol.delete(s);
+      release?.();
+    }
+  };
+}
+const streamsBySymbol=new Map<string,()=>void>();
+function connectMinutes(symbols:string[]) {
   const streams = symbols.map(symbol => encodeURIComponent(symbol.toLowerCase()) + '@kline_1m').join('/');
   let socket: WebSocket | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -76,12 +106,19 @@ export function watchInstantMinuteStreams(symbols: string[], wake: () => void) {
       let data;
       try { data = JSON.parse(event.data)?.data; } catch { return; }
       const k = data?.k;
-      if (!k || data.e !== 'kline' || !watched.has(data.s) || k.s !== data.s || k.i !== '1m'
+      if (!k || streamsBySymbol.get(data.s)!==release || data.e !== 'kline' || k.s !== data.s || k.i !== '1m'
         || !Number.isSafeInteger(k.t) || k.t % MINUTE !== 0 || k.T !== k.t + MINUTE - 1) return;
       backoff = 1000;
       if (Number.isSafeInteger(data.E) && data.E >= k.t && data.E <= k.T + 5000 && Math.abs(Date.now() - data.E) <= 5000) {
         eventTimes.set(data.s, Math.max(eventTimes.get(data.s) ?? 0, data.E));
+        if (k.x===true && data.E>=k.T && k.t%MINUTE===0 && k.t>(finals.get(data.s)?.openTime??-1) &&
+            [k.o,k.h,k.l,k.c,k.v,k.q,k.V,k.Q].every(v=>typeof v==='string' && v.trim()!=='')) {
+          const bar=parseBinanceKlineRow([k.t,k.o,k.h,k.l,k.c,k.v,k.T,k.q,k.n,k.V,k.Q]);
+          if (bar && bar.quoteVolume!=null && bar.takerBuyVolume!=null && bar.takerBuyQuoteVolume!=null)
+            finals.set(data.s,bar);
+        }
       }
+      const wake=()=>subscriptions.get(data.s)?.forEach(fn=>fn());
       const price = Number(k.o);
       const last = openings.get(data.s);
       if (Number(k.n) > 0 && price > 0 && Number.isFinite(price) && (!last || last.at < k.t)) {
@@ -91,11 +128,12 @@ export function watchInstantMinuteStreams(symbols: string[], wake: () => void) {
     };
     socket.onclose = reconnect;
   };
-  connect();
-  return () => {
+  const release=()=>{
+    if(symbols.some(s=>streamsBySymbol.get(s)===release))return;
     stopped = true;
     clearTimeout(retry);
     if (socket) { socket.onclose = null; socket.close(); }
-    for (const symbol of symbols) { openings.delete(symbol); eventTimes.delete(symbol); }
   };
+  symbols.forEach(s=>streamsBySymbol.set(s,release));
+  connect();
 }

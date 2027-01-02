@@ -5,7 +5,7 @@ import {binanceSymbolFilters} from '@/lib/marketLotSize';
 import {liveDigest} from '@/lib/fish/liveDigest';
 import {paperRound} from '@/lib/fish/paperGap';
 import {manualInstantMonitorClose as settlePaperExit} from '@/lib/fish/instantMonitorExecution';
-import {PAPER_ADD_AUTO,paperRecord,PAPER_RECOVERY_V3,activationEstimate,paperActivationTrade} from '@/lib/fish/paperRecoveryPolicy';
+import {PAPER_ENTRY_MAX_AGE_MS,PAPER_ADD_AUTO,paperRecord,PAPER_RECOVERY_V3,activationEstimate,paperActivationTrade} from '@/lib/fish/paperRecoveryPolicy';
 import { auditSimulatedPosition, migrateSimulatedAuditDue, SIMULATED_AUDIT_PERIOD, validSimulatedWatch, type SimulatedWatch, type SimulatedAuditCommand } from '@/lib/fish/simulatedExitAudit';
 import { whenPageTradingIdle } from './useFish';
 import { liveEntryConfirmationValidFor, liveEntryRule } from '@/lib/fish/usdtLiveEntry';
@@ -1064,6 +1064,11 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
   useEffect(() => { wake.current?.(); }, [entries, notify.config]);
   const counts = useMemo(() => {
     const streamSymbols = new Set<string>();
+    if (autoPositions && ready && owner) for (const {paperAdmission:receipt,sample} of library?.records ?? []) {
+      if (receipt?.state==='unverified' && Date.now()-receipt.capturedAt<PAPER_ENTRY_MAX_AGE_MS &&
+          (sample.source.exchange??'binance')==='binance' && /^[\p{L}\d]+USDT$/u.test(sample.source.symbol))
+        streamSymbols.add(sample.source.symbol);
+    }
     let active = 0, awaitingMail = 0, watching = false;
     for (const { record, round } of entries) {
       const key = jobPrefix + encodeURIComponent(record.id);
@@ -1071,7 +1076,8 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       if (!checkpoint?.alert || awaitingSimulatedExit(checkpoint)) {
         if(!record.liveOnlyMatchedAt) active++;
         const source = record.sample.source;
-        if (round.instantMonitor && checkpoint?.monitorResult?.status === 'open' && !checkpoint.manual
+        const opening = !checkpoint?.monitorResult && round.liveCapturedAt && Date.now()-round.liveCapturedAt<liveEntryRule(liveEntryVersionOf(round.instantMonitor?.plan)).windowMs;
+        if (round.instantMonitor && (opening || checkpoint?.monitorResult?.status === 'open') && !checkpoint?.manual
           && (source.exchange ?? 'binance') === 'binance' && /^[\p{L}\d]+USDT$/u.test(source.symbol)) {
           streamSymbols.add(source.symbol);
         }
@@ -1080,15 +1086,10 @@ export function useFishCdaTracking(owner: string | undefined, library: PreEntryL
       if (!record.liveOnlyMatchedAt && checkpoint?.alert && !checkpoint.delivered) awaitingMail++;
     }
     return { active, awaitingMail, watching, streamSymbols: [...streamSymbols].sort().join(',') };
-  }, [entries, jobPrefix, revision]);
+  }, [entries, jobPrefix, revision, autoPositions, ready, owner, library?.records]);
   useEffect(() => {
     if (!autoPositions || !counts.streamSymbols || typeof WebSocket === 'undefined') return;
-    const symbols = counts.streamSymbols.split(',');
-    const cleanups = [];
-    for (let offset = 0; offset < symbols.length; offset += 64) {
-      cleanups.push(watchInstantMinuteStreams(symbols.slice(offset, offset + 64), () => wake.current?.()));
-    }
-    return () => cleanups.forEach(close => close());
+    return watchInstantMinuteStreams(counts.streamSymbols.split(','), () => wake.current?.());
   }, [autoPositions, owner, counts.streamSymbols]);
   const shouldPoll = counts.watching || (counts.awaitingMail > 0 && notify.config.enabled && !fishNotifyMissing(notify.config));
   useEffect(() => { setPoll.current?.(shouldPoll); }, [shouldPoll, configKey, activeSettings, autoPositions]);

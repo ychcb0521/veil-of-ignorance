@@ -1,6 +1,6 @@
 import { saveUsdtMonitorReceipt } from '@/lib/fish/usdtLiveCampaignStore';
 import { groupSymbolIssues } from '@/lib/fish/groupSymbolIssues';
-import { exitReads, watchExitChecks } from '@/lib/fish/instantMinuteStream';
+import { exitReads, watchExitChecks, watchInstantMinuteStreams } from '@/lib/fish/instantMinuteStream';
 import { deviceRole } from '@/lib/fish/deviceRoles';
 import { findUsdtCampaignFollow } from '@/lib/fish/usdtLiveCampaign';
 import { usdtMirrorRevision, type UsdtMirrorPosition } from '@/lib/fish/usdtPositionMirror';
@@ -43,6 +43,11 @@ export function useBinanceManualMonitor(follow: ReturnType<typeof useUsdtFollow>
   const {selectManualMonitor} = follow;
   const wake = useRef<() => void>();
   const [view, setView] = useState<{ owner: string; positions: BinanceManualState['positions']; mappingOnly?: BinanceManualState['mappingOnly']; issue?: string }>();
+  const symbols=connected && manualMonitor===1 && owner && view?.owner===owner
+    ? [...new Set(view.positions.filter(p=>p.status.state==='tracking').map(p=>p.position.anchor.symbol))].sort().join(',') : '';
+  useEffect(()=>{
+    if(symbols && typeof WebSocket!=='undefined')return watchInstantMinuteStreams(symbols.split(','),()=>wake.current?.());
+  },[symbols]);
   const adopt = useCallback(async (anchor: BinanceManualAnchor, monitor: InstantMonitorSettings, revision: number) => {
     if (!connected || paused || executionSafety !== USDT_EXECUTION_SAFETY)
       throw Error('实盘跟随未开启或执行端待更新');

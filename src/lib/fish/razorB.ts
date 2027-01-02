@@ -15,7 +15,8 @@ export function razorBHit(high:number,low:number,close:number,dropPct:5|8=8){
 
 // after is exclusive and through is the last observable minute close.
 export function firstRazorB(bars:readonly Pick<ResearchBar,'openTime'|'high'|'low'|'close'>[],after:number,through:number,dropPct:5|8=8){
-  let run=0;
+  // Retain the latest extrema until one expires or a discontinuity resets the window.
+  let run=0,peak=-1,trough=-1;
   for(let i=0;i<bars.length;i++){
     const {openTime,high,low,close}=bars[i],at=openTime+MINUTE;
     if(at>through)break;
@@ -23,11 +24,18 @@ export function firstRazorB(bars:readonly Pick<ResearchBar,'openTime'|'high'|'lo
       run=0;continue;
     }
     run=i&&bars[i-1].openTime+MINUTE===openTime?run+1:1;
-    if(run<RAZOR_B_BARS||at<=after)continue;
-    let H=high,L=low;
-    for(let j=i-1;j>i-RAZOR_B_BARS;j--){
-      H=Math.max(H,bars[j].high);L=Math.min(L,bars[j].low);
+    if(run<RAZOR_B_BARS || at<=after)continue;
+    if(run===RAZOR_B_BARS || peak<0 || peak<=i-RAZOR_B_BARS || trough<=i-RAZOR_B_BARS){
+      peak=trough=i;
+      for(let j=i-1;j>i-RAZOR_B_BARS;j--){
+        if(bars[j].high>bars[peak].high)peak=j;
+        if(bars[j].low<bars[trough].low)trough=j;
+      }
+    }else{
+      if(high>=bars[peak].high)peak=i;
+      if(low<=bars[trough].low)trough=i;
     }
+    const H=bars[peak].high,L=bars[trough].low;
     if(!razorBHit(H,L,close,dropPct))continue;
     return {at,close,high:H,low:L,drop:100*(H-close)/H,position:100*(close-L)/(H-L)};
   }

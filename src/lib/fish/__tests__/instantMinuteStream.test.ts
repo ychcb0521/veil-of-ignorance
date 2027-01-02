@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { instantMinuteOpening, instantStreamClock, watchInstantMinuteStreams } from '../instantMinuteStream';
+import { closedMinute, instantMinuteOpening, instantStreamClock, watchInstantMinuteStreams } from '../instantMinuteStream';
 
 it('wakes on the first trade or close and isolates the opening price by market and minute', () => {
   const at = 60_000, wake = vi.fn();
@@ -37,4 +37,37 @@ it('accepts only a recent exchange clock for the watched symbol after the reques
     vi.setSystemTime(now+5100);
     expect(instantStreamClock('NIGHTUSDT',t)).toBeUndefined();
   } finally { stop(); vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
+it('accepts only a fresh final kline and retains its exact price strings',()=>{
+ const t=600000,E=t+60000,s='SEIUSDT';
+ vi.useFakeTimers({now:E});
+ let socket:any;
+ vi.stubGlobal('WebSocket',class{constructor(){socket=this}close(){}});
+ const stop=watchInstantMinuteStreams([s],()=>{});
+ const send=(x:boolean,h='4.00')=>socket.onmessage({data:JSON.stringify({data:{e:'kline',s,E,k:{
+  s,t,T:E-1,i:'1m',o:'3.00',c:'3.50',l:'2.50',h,n:2,v:'10',q:'30',V:'1',Q:'3',x}}})});
+ try {
+  send(false);send(true,'0.1');expect(closedMinute(s,E)).toBeUndefined();
+  send(true);expect(closedMinute(s,t)).toBeUndefined();
+  expect(closedMinute(s,E)).toMatchObject({openTime:t,close:3.5,DBL5_prices:{high:'4.00'},takerBuyQuoteVolume:3});
+  expect(closedMinute('OTHERUSDT',E)).toBeUndefined();
+ } finally {stop();vi.useRealTimers();vi.unstubAllGlobals()}
+ expect(closedMinute(s,E)).toBeUndefined();
+});
+
+it('shares a symbol across books and does not stop a live reader with a paper reader',()=>{
+ const sockets:any[]=[];
+ vi.stubGlobal('WebSocket',class {constructor(){sockets.push(this)} close=vi.fn()});
+ const live=vi.fn(), paper=vi.fn(),s='AAAUSDT';
+ const endPaper=watchInstantMinuteStreams([s],paper),endLive=watchInstantMinuteStreams([s],live);
+ try{
+   expect(sockets).toHaveLength(1);
+   endPaper();
+   expect(sockets[0].close).not.toHaveBeenCalled();
+   sockets[0].onmessage({data:JSON.stringify({data:{e:'kline',s,k:{s,i:'1m',t:60000,T:119999,n:1,o:'5'}}})});
+   expect(live).toHaveBeenCalledOnce();
+   expect(paper).not.toHaveBeenCalled();
+ }finally{endPaper();endLive();vi.unstubAllGlobals()}
+ expect(sockets[0].close).toHaveBeenCalledOnce();
 });

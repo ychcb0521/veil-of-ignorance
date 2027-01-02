@@ -104,6 +104,14 @@ export class FishAdapter implements FishDataAdapter {
     if(rows.length>cap)rows.sort((a,b)=>Math.abs(a.openTime-cut)-Math.abs(b.openTime-cut)).splice(cap);
     rows.sort((a,b)=>a.openTime-b.openTime);this.cache.set(key,rows);
   }
+  // Only normalized, already closed public candles. The ordinary gap loader
+  // still checks the exact requested range and all indicator evidence.
+  seedMinutes(symbol:string,bars:ResearchBar[]) {
+    if (this.exchange==='binance' && bars.length) this.remember(symbol+'|1m',bars);
+  }
+  recentMinutes(symbol:string,cut:number) {
+    return this.cache.get(symbol+'|1m')?.filter(b=>b.openTime+60000<=cut).slice(-300);
+  }
   private markets: FishMarket[] = [];
   private readonly fundingWindows = new Map<string, {from:number; cut:number; events:{fundingTime:number; rate:number}[]}>();
   async backgroundFunding(symbol:string, from:number, cut:number, signal:AbortSignal) {
